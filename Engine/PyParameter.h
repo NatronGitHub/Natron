@@ -784,7 +784,12 @@ public:
      **/
     void setValue(int value, int dimension = 0);
 
-    void setValue(const QString& label);
+    /**
+     * @brief Set the value from an option. A StrChoice param takes an option ID, else a label, exactly (the first
+     * option that has it); an option that it doesn't have leaves the value unchanged, with a warning. Other choices:
+     * as set(label).
+     **/
+    void setValue(const QString& option);
 
     /**
      * @brief If this parameter is animated for the given dimension, this function returns a value interpolated between the
@@ -797,6 +802,20 @@ public:
      * @brief Set a new keyframe on the parameter at the given time. If a keyframe already exists, it will modify it.
      **/
     void setValueAtTime(int value, double time, int dimension = 0);
+
+    /**
+     * @brief setValueAtTime() with an option, as setValue(option) takes it: an option ID or a label (a StrChoice param
+     * matches them exactly), or nothing changes, with a warning.
+     **/
+    void setValueAtTime(const QString& option, double time, int dimension = 0);
+
+    /**
+     * @brief The option ID of the value (getOption() of getValue()), at the current time or at time; empty if the value
+     * is not an option. The value of a StrChoice param is its option ID: its index changes when the plug-in reorders
+     * its options.
+     **/
+    QString getValueID(int dimension = 0) const;
+    QString getValueIDAtTime(double time, int dimension = 0) const;
 
     /**
      * @brief Set the default value for the given dimension
@@ -849,6 +868,14 @@ public:
      * You should not call this directly.
      **/
     int addAsDependencyOf(int fromExprDimension, Param* param, int thisDimension);
+
+private:
+
+    // The index of option in the options of knob, as setValue(option) finds it; -1 if there is none
+    static int optionIndex(const KnobChoicePtr& knob, const QString& option);
+
+    // option, from setValue() or setValueAtTime(), is not an option of knob: the value stays, with a warning
+    static void warnUnknownOption(const KnobChoicePtr& knob, const QString& option);
 };
 
 class BooleanParam

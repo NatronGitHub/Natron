@@ -25,7 +25,7 @@
 //   stopRender() waited for it forever;
 // - the end of the render, or an abort, woke the scheduler thread before it waited: it waited forever
 //   (#1607; the scheduler waits until the render finishes or is aborted before it takes bufMutex).
-// The output is a DiskCache node, a built-in writer, after net.natron.test.Params (whose render does nothing).
+// The output is a DiskCache node, a built-in writer, after net.natron.test.Params (whose render fills its output with 0).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:

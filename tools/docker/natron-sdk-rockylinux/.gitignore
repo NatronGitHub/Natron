@@ -7,6 +7,7 @@ build-natron.sh
 build-plugins.sh
 checkout-repository.sh
 common.sh
+sdk-common.sh
 compiler-common.sh
 createBuildOptionsFile.sh
 ensure-ssh-identity.sh
@@ -30,3 +31,12 @@ Dockerfile.stage*
 Dockerfile.final
 check-commercial-bundle.sh
 macos-release.sh
+natron-sdk-sources
+check-gpl-libraw.sh
+check-gpl-libraw_test.sh
+check-licenses.sh
+check-plugin-bundles.sh
+check-plugin-bundles_test.sh
+qt-modules.sh
+release-ref.sh
+release-ref_test.sh

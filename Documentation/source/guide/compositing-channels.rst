@@ -104,6 +104,43 @@ Shuffle, have their own layer parameters instead:
   :ref:`Layers and alpha <readers-layers>`);
 - Shuffle builds a layer from channels of its inputs (below).
 
+.. _channels-layer-conversion:
+
+Layers with fewer channels
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A node that processes RGBA can read a layer that has fewer channels, for
+example a depth pass selected in its **Source Layer** menu, or an alpha-only
+image connected to its input. Natron converts it to RGBA:
+
+- a one-channel layer that is not an alpha, such as ``depth.Z``, is copied
+  into red, green, blue and alpha: a depth of 5 gives (5, 5, 5, 5);
+- an alpha-only image (a matte), or a one-channel layer whose channel is
+  ``A``, has no color: red, green and blue are 0, and its alpha is kept. This
+  is also what a node gets when its layer menu selects such a layer;
+- the channels that a layer does not have read as 0: a motion vector layer,
+  which has two channels, gives red and green, and 0 in blue. A layer
+  without an alpha channel, such as RGB, gets an alpha of 1, or of 0 in the
+  background of a Roto or RotoPaint node, so that its shapes are drawn over
+  it.
+
+Roto and RotoPaint follow the same rules for their **Bg** input. The Viewer
+shows a one-channel layer as a grey image.
+
+The Read node does its own conversion when it reads a file, or a layer chosen
+in its **Output Layer** menu, that has one channel. It outputs **Alpha** only
+when that channel is the alpha of the file, or is named ``A`` or ``alpha``. A
+channel named ``R``, ``G`` or ``B`` goes to that color channel, and any other
+channel, such as a depth ``Z``, goes to red, green and blue (**RGB**): the
+nodes below see a grey, opaque image. For a layer of a multi-layer file, to
+get the value in the alpha too, as above, leave the Read node's **Output
+Layer** alone and select the layer in the layer menu of the node that uses it.
+
+In a project saved by Natron 2.5 or earlier, the hidden project setting
+:ref:`Natron 2.5 Alpha to Color <project-natron25-alpha-to-color>` is on,
+and every one-channel image or layer, alpha or not, is copied into red,
+green, blue and alpha, as Natron 2.5 did.
+
 Moving channels with Shuffle
 ----------------------------
 

@@ -104,91 +104,34 @@ run_with_backtrace() {
     return "$status"
 }
 
-# common.sh is sourced multiple times across scripts so it may already have set CWD
-if [ -z "${CWD:-}" ]; then
-    CWD="$(pwd)"
-fi
+# The paths, the platform (PKGOS), the Linux SDK prefix and architecture, the pinned pip versions,
+# MKJOBS: the settings that the Linux SDK build shares with these scripts
+# shellcheck source=sdk-common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/sdk-common.sh"
 
-# Set common paths used across scripts
-if [ -z "${WORKSPACE+x}" ] && [ -z "${GEN_DOCKERFILE+x}" ]; then
-    (>&2 echo "Error: 'WORKSPACE' env is not defined -- required for build")
-    exit 1
-fi
-TMP_PATH="${WORKSPACE:-}/tmp"
-SRC_PATH="${WORKSPACE:-}/src"
-INC_PATH="$CWD/include"
-# posix name for temporary directory
-TMPDIR=${TMPDIR:-/tmp}
-export TMPDIR
+# The valgrind command of the Linux x86_64 package scripts (build-natron.sh, build-Linux-installer.sh),
+# run with NATRON_VALGRIND_ENV:
+# - no error limit (by default memcheck stops reporting after 10,000,000 errors, or 1,000 different
+#   ones, so that an error repeated in a loop hides all the later ones), and exit status 99 if any
+#   error remains outside the suppressions, which fails the job (valgrind_status explains it);
+# - each error printed with its suppression and 40 frames, so that an exact one can be added to
+#   include/natron/valgrind.supp.
+# QT_ENABLE_REGEXP_JIT=0: the PCRE2 JIT of QRegularExpression generates code that valgrind can't
+# follow (frames "???" with no object) and that reads 16 bytes at a time past the end of the string;
+# without it, PCRE2's interpreter gives the same matches, and valgrind checks them.
+NATRON_VALGRIND=(valgrind --tool=memcheck --error-limit=no --error-exitcode=99 --num-callers=40 --gen-suppressions=all --suppressions="$INC_PATH/natron/valgrind.supp")
+NATRON_VALGRIND_ENV=(QT_ENABLE_REGEXP_JIT=0)
 
-LANG="C"
-export LANG
-GSED="sed -b"
-GSORT="sort"
-TIMEOUT="timeout"
-#WGET="wget --referer https://natron.fr/"
-
-# tell curl to continue downloads, follow redirects and retry transient network errors (a DNS
-# failure, a reset connection, an HTTP 5xx; --retry-all-errors needs curl 7.71: macOS 12, Rocky
-# Linux 9 and MSYS2 have it)
-curlopts="--location --continue-at - --retry 5 --retry-delay 10 --retry-all-errors"
-CURL="curl $curlopts"
-
-# Get OS
-#
-system="$(uname -s)"
-case "$system" in
-Linux)
-    PKGOS=${PKGOS:-Linux}
-    ;;
-Msys|MSYS_NT-*|MINGW64_NT-*|MINGW32_NT-*|UCRT64_NT-*|CLANG64_NT-*|CLANGARM64_NT-*)
-    # MSYS2: uname -s is "<MSYSTEM>_NT-<Windows version>"
-    PKGOS=${PKGOS:-Windows}
-    ;;
-Darwin)
-    PKGOS=${PKGOS:-OSX}
-    ;;
-*)
-    (>&2 echo "$system not supported!")
-    exit 1
-    ;;
-esac
-
-# Figure out architecture: 32bit, 64bit or Universal
-#
-# Default build flags
-# backward compat with BIT for older build systems
-BITS=${BITS:-${BIT:-}}
-#SDK_VERSION=CY2015 # obsolete
-SDK_VERSION=sdk
-
-
-if [ "$PKGOS" = "Linux" ]; then
-    if [ -z "${ARCH:-}" ]; then
-        case $(uname -m) in
-            i?86) ARCH=i686 ;;
-            arm64) ARCH=aarch64 ;; # e.g. when generating a Dockerfile on macOS
-            *) ARCH=$(uname -m) ;;
-        esac
-        export ARCH
+# valgrind_status STATUS: prints why a NATRON_VALGRIND run failed, returns STATUS
+valgrind_status() {
+    if [ "$1" = 99 ]; then
+        echo "*** valgrind found memory errors (each one is printed above with its suppression): fix them, or add the exact suppression of a false positive to tools/jenkins/include/natron/valgrind.supp"
     fi
-    
-    if [ "$ARCH" = "i686" ]; then
-        BITS=32
-    elif [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "aarch64" ]; then
-        BITS=64
-    else
-        (>&2 echo "Error: unsupported Linux architecture: $ARCH")
-        exit 1
-    fi
-    SDK_HOME="/opt/Natron-$SDK_VERSION"
-    # Path where GPL builds are stored
-    CUSTOM_BUILDS_PATH="$SDK_HOME"
+    return "$1"
+}
 
-    if [ "${COMPILE_TYPE:-}" = "debug" ] && [ "$PKGOS" = "Linux" ]; then
-        SDK_VERSION="${SDK_VERSION}-debug"
-    fi
-elif [ "$PKGOS" = "OSX" ]; then
+# macOS and Windows: the SDK prefix and the architecture (Linux: sdk-common.sh)
+if [ "$PKGOS" = "OSX" ]; then
     macosx=$(uname -r | sed 's|\([0-9][0-9]*\)\.[0-9][0-9]*\.[0-9][0-9]*|\1|')
     case "$macosx" in
         [1-8])
@@ -306,9 +249,6 @@ elif [ "$PKGOS" = "Windows" ]; then
     TMP_PATH="$TMP_PATH${BITS}"
     # Path where GPL builds are stored
     CUSTOM_BUILDS_PATH="$SDK_HOME"
-else
-    (>&2 echo "Error: Unsupported build platform PKGOS=$PKGOS")
-    exit 1
 fi
 
 GIT=git
@@ -359,73 +299,63 @@ if [ -z "${CURRENT_DATE:-}" ]; then
     CURRENT_DATE=$(date -u "+%Y%m%d%H%M")
 fi
 
-# Repo settings
-#
-if [ -f repo.sh ]; then
-    source repo.sh
-elif [ -f local.sh ]; then
-    source local.sh
-else
-    REPO_DEST=buildmaster@downloads.natron.fr:../www/downloads.natron.fr
-    REPO_URL=http://downloads.natron.fr
-fi
+# The Python packages that the installers (build-{Linux,OSX,Windows}-installer.sh) put into the
+# bundled Python, besides pip, setuptools, wheel and packaging (sdk-common.sh), at fixed versions
+# and checked against the sha256 of their PyPI wheels (pip --require-hashes), as there. Pure Python:
+BUNDLED_PYTHON_REQUIREMENTS=(
+    "qtpy==2.4.3 --hash=sha256:72095afe13673e017946cc258b8d5da43314197b741ed2890e563cf384b51aa1"
+    "six==1.17.0 --hash=sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274"
+)
+# compiled: the abi3 wheels for Linux (x86_64, aarch64) and macOS (x86_64, arm64); not installed on
+# Windows
+BUNDLED_PYTHON_PSUTIL="psutil==7.2.2 \
+--hash=sha256:076a2d2f923fd4821644f5ba89f059523da90dc9014e85f8e45a5774ca5bc6f9 \
+--hash=sha256:b0726cecd84f9474419d67252add4ac0cd9811b04d61123054b9fb6f57df6e9e \
+--hash=sha256:ed0cace939114f62738d808fdcecd4c869222507e266e574799e9c0faa17d486 \
+--hash=sha256:1a7b04c10f32cc88ab39cbf606e117fd74721c831c98a27dc04578deb0c16979"
 
-# Natron mirror of the SDK source tarballs (on SourceForge): build-Linux-sdk.sh only uses it when
-# every other source of a package fails (see download_urls() there)
-THIRD_PARTY_SRC_URL=https://sourceforge.net/projects/natron/files/Third_Party/Sources
-THIRD_PARTY_BIN_URL=https://natrongithub.github.io/files/bin
-
-# get-pip.py and the Python packages that the installers (build-{Linux,OSX,Windows}-installer.sh)
-# put into the bundled Python, at fixed versions, so that a release doesn't depend on the day it
-# was built. get-pip.py comes from a fixed pypa/get-pip commit (pip 26.3, Python 3.10 or later)
-# and is checked against its sha256 before it runs. To update: take the commit of a newer
-# pypa/get-pip tag and its sha256, and versions that support the bundled Pythons (3.11 to 3.14).
-GET_PIP_COMMIT=8c427468071b5d15717839ffd76c53a96df8b703
-GET_PIP_SHA256=356e0d0de21cdc348c3394084d90939b85e4246c4d14c76aee6ca4f46646ea98
-GET_PIP_PIP=pip==26.3
-# get-pip.py also installs the latest setuptools and wheel (which needs packaging) when the Python
-# is older than 3.12 and doesn't have them, as in the Linux and macOS bundles (Python 3.11): the
-# Linux and macOS installers pass these pins to it. Windows (Python 3.12 or later) doesn't get them.
-GET_PIP_SETUPTOOLS=(setuptools==84.2.1 wheel==0.48.0 packaging==26.4)
-# pure Python (packaging: needed by qtpy, and pinned as in GET_PIP_SETUPTOOLS)
-BUNDLED_PYTHON_PACKAGES=(qtpy==2.4.3 packaging==26.4 six==1.17.0)
-# compiled (abi3 wheels for Linux and macOS, x86_64 and arm64; not installed on Windows)
-BUNDLED_PYTHON_PSUTIL=psutil==7.2.2
-
-# Downloads get-pip.py (see GET_PIP_COMMIT) into the current directory and checks its sha256.
-fetch_get_pip() {
-    local sum
-    rm -f get-pip.py
-    $CURL --fail --output get-pip.py "https://raw.githubusercontent.com/pypa/get-pip/${GET_PIP_COMMIT}/public/get-pip.py"
-    if command -v sha256sum >/dev/null 2>&1; then
-        sum=$(sha256sum get-pip.py | cut -d' ' -f1)
-    else
-        sum=$(shasum -a 256 get-pip.py | cut -d' ' -f1)
+# bundle_python_packages PYTHON [OPTION...] -- REQUIREMENT...: installs pip (PYTHON_PIP_VERSION)
+# with PYTHON, from its PyPI wheel, checked against PYTHON_PIP_WHEEL_SHA256 (the wheel's pip
+# installs the wheel), then the REQUIREMENTs (pip requirement lines with
+# their sha256, e.g. BUNDLED_PYTHON_REQUIREMENTS) with pip --require-hashes, from wheels only.
+# Each OPTION is passed to both pip install commands (e.g. --upgrade --target DIR).
+bundle_python_packages() {
+    local python="$1" pip_opts=() d whl sum
+    shift
+    while [ $# -gt 0 ] && [ "$1" != "--" ]; do
+        pip_opts+=("$1")
+        shift
+    done
+    [ $# -eq 0 ] || shift
+    d=$(mktemp -d "${TMPDIR:-/tmp}/bundle-python.XXXXXX")
+    # PYTHON is a native program on Windows: give it Windows paths for the wheel and the
+    # requirements file, rather than rely on MSYS2's argument conversion (MSYS2's /tmp is not
+    # D:/tmp).
+    if [ "$PKGOS" = "Windows" ]; then
+        d=$(cygpath -m "$d")
     fi
-    if [ "$sum" != "$GET_PIP_SHA256" ]; then
-        (>&2 echo "Error: get-pip.py has sha256 $sum, expected $GET_PIP_SHA256")
+    whl="$d/pip-${PYTHON_PIP_VERSION}-py3-none-any.whl"
+    $CURL --fail --output "$whl" "https://files.pythonhosted.org/packages/py3/p/pip/pip-${PYTHON_PIP_VERSION}-py3-none-any.whl"
+    if command -v sha256sum >/dev/null 2>&1; then
+        sum=$(sha256sum "$whl" | cut -d' ' -f1)
+    else
+        sum=$(shasum -a 256 "$whl" | cut -d' ' -f1)
+    fi
+    if [ "$sum" != "$PYTHON_PIP_WHEEL_SHA256" ]; then
+        (>&2 echo "Error: $whl has sha256 $sum, expected $PYTHON_PIP_WHEEL_SHA256")
         exit 1
     fi
+    # Run the wheel's pip as a module, the wheel in place of the current directory on sys.path, not
+    # as "$python" "$whl/pip": on Windows, pip refuses to install itself when its program name
+    # (sys.argv[0]) is "pip" ("To modify pip, please run ... -m pip"), and "-m pip" alone would run
+    # the pip that PYTHON already has, if any (none in the Linux and Windows bundles).
+    "$python" -c 'import runpy, sys; sys.path[0] = sys.argv.pop(1); runpy.run_module("pip", run_name="__main__", alter_sys=True)' \
+        "$whl" install --no-index --no-deps ${pip_opts[@]+"${pip_opts[@]}"} "$whl"
+    printf '%s\n' "$@" > "$d/requirements.txt"
+    "$python" -m pip install --require-hashes --only-binary :all: ${pip_opts[@]+"${pip_opts[@]}"} -r "$d/requirements.txt"
+    rm -rf "$d"
 }
 
-
-# Threads
-#
-# Set build threads to 2 if not exists
-if [ -z "${MKJOBS:-}" ]; then
-    case "$system" in
-    Linux)
-        DEFAULT_MKJOBS=$(nproc)
-        ;;
-    Darwin)
-        DEFAULT_MKJOBS=$(sysctl -n hw.ncpu)
-        ;;
-    *)
-        DEFAULT_MKJOBS=2
-        ;;
-    esac
-    MKJOBS=$DEFAULT_MKJOBS
-fi
 
 rsync_remote () {
     local from="$1"
@@ -588,63 +518,23 @@ else
 fi
 
 
-# Print the qmake binary of a Qt prefix, if there is one.
-# MSYS2 renamed Qt5's qmake to qmake-qt5 when it made Qt6 the default Qt
-# (msys2/MINGW-packages 389f888c), so an unsuffixed qmake is now either absent
-# or belongs to a different Qt major version. Probe the suffixed names first.
-find_qmake() {
-    local prefix="$1"
-    local name exe
-    for name in "qmake-qt${QT_VERSION_MAJOR}" "qmake${QT_VERSION_MAJOR}" qmake; do
-        for exe in "$prefix/bin/$name" "$prefix/bin/$name.exe"; do
-            if [ -x "$exe" ]; then
-                echo "$exe"
-                return 0
-            fi
-        done
-    done
-    return 1
-}
-
-QMAKE_IN_SDK_HOME=
-if [ -d "$SDK_HOME/qt${QT_VERSION_MAJOR}" ]; then
-    QTDIR="$SDK_HOME/qt${QT_VERSION_MAJOR}"
-elif [ -d "$SDK_HOME/libexec/qt${QT_VERSION_MAJOR}" ]; then
-    QTDIR="$SDK_HOME/libexec/qt${QT_VERSION_MAJOR}"
-elif QMAKE_IN_SDK_HOME=$(find_qmake "$SDK_HOME"); then
-    QTDIR="$SDK_HOME"
-else
-    (>&2 echo "Warning: Qt cannot be found in $SDK_HOME or $SDK_HOME/qt${QT_VERSION_MAJOR}")
+# The Qt prefix (QTDIR): the first of $SDK_HOME/qt<N> (Linux SDK), $SDK_HOME/libexec/qt<N>
+# (MacPorts) and $SDK_HOME (MSYS2) that has Qt's CMake package, lib/cmake/Qt<N>/Qt<N>Config.cmake
+# (launchBuildMain.sh then reads its version, and stops if there is none).
+QTDIR=
+for _qt_prefix in "$SDK_HOME/qt${QT_VERSION_MAJOR}" "$SDK_HOME/libexec/qt${QT_VERSION_MAJOR}" "$SDK_HOME"; do
+    if [ -f "$_qt_prefix/lib/cmake/Qt${QT_VERSION_MAJOR}/Qt${QT_VERSION_MAJOR}Config.cmake" ]; then
+        QTDIR="$_qt_prefix"
+        break
+    fi
+done
+unset _qt_prefix
+if [ -z "$QTDIR" ]; then
+    (>&2 echo "Warning: Qt ${QT_VERSION_MAJOR} cannot be found in $SDK_HOME/qt${QT_VERSION_MAJOR}, $SDK_HOME/libexec/qt${QT_VERSION_MAJOR} or $SDK_HOME")
     (>&2 echo "Info: setting QTDIR=$SDK_HOME/qt${QT_VERSION_MAJOR}")
     QTDIR="$SDK_HOME/qt${QT_VERSION_MAJOR}"
 fi
-
-# The qmake binary can be overridden explicitly with NATRON_QMAKE, e.g. to build
-# against a Qt that does not follow any of the layouts probed above (QTDIR is
-# still the probed one). A QMAKE inherited from the environment is not trusted:
-# it may come from an unrelated tool or shell profile, and would silently take
-# precedence over the probe. It is replaced by the probe result, with a warning
-# when it differs (common.sh is sourced again by child scripts, which inherit
-# the QMAKE exported below, so an identical value is expected and silent).
-if [ -n "$QMAKE_IN_SDK_HOME" ]; then
-    QMAKE_PROBED="$QMAKE_IN_SDK_HOME"
-else
-    QMAKE_PROBED=$(find_qmake "$QTDIR") || QMAKE_PROBED="$QTDIR/bin/qmake"
-fi
-if [ -n "${NATRON_QMAKE:-}" ]; then
-    if [ "${NATRON_QMAKE}" != "${QMAKE:-}" ]; then
-        (>&2 echo "Info: using NATRON_QMAKE=${NATRON_QMAKE} instead of the probed ${QMAKE_PROBED}")
-    fi
-    QMAKE="${NATRON_QMAKE}"
-else
-    if [ -n "${QMAKE:-}" ] && [ "${QMAKE}" != "${QMAKE_PROBED}" ]; then
-        (>&2 echo "Warning: ignoring QMAKE=${QMAKE} from the environment, using ${QMAKE_PROBED}")
-        (>&2 echo "Info: set NATRON_QMAKE to override the qmake binary")
-    fi
-    QMAKE="${QMAKE_PROBED}"
-fi
-unset QMAKE_PROBED
-export QTDIR QMAKE
+export QTDIR
 
 BOOST_ROOT="$SDK_HOME"
 
@@ -671,6 +561,15 @@ else
     QT_VERSION=$(pkg-config --modversion Qt${QT_VERSION_MAJOR}Core 2>/dev/null || true)
 fi
 QT_VERSION_MINOR=$(echo $QT_VERSION | cut -d. -f2)
+
+# The licence tools of tools/license (check-static-lgpl.sh, source-archive.sh), which the
+# installers run: those of the Natron checkout, the commit being built, else (a commit older than
+# these tools) those next to these scripts. In the Linux SDK container, the scripts are in /home
+# without tools/license.
+LICENSE_TOOLS="$TMP_PATH/Natron/tools/license"
+if [ ! -x "$LICENSE_TOOLS/check-static-lgpl.sh" ]; then
+    LICENSE_TOOLS="$CWD/../license"
+fi
 
 # Load compiler related stuff
 source $CWD/compiler-common.sh

@@ -20,6 +20,9 @@ p_choice.setOptions([("first", ""), ("second", ""), ("third", "")])
 p_string = node.createStringParam("tString", "String")
 p_2d = node.createDouble2DParam("tDouble2D", "Double 2D")
 p_color = node.createColorParam("tColor", "Color", False)
+for i in range(3):  # a display range makes its slider visible, and with it the button that folds the channels
+    p_color.setDisplayMinimum(0.0, i)
+    p_color.setDisplayMaximum(1.0, i)
 p_file = node.createFileParam("tFile", "File")
 p_button = node.createButtonParam("tButton", "Button")
 p_group = node.createGroupParam("tGroup", "Group")
@@ -103,17 +106,68 @@ check(p_2d.get()[0] == 0.0 and p_2d.get()[1] == 4.0, "undo of x of Double 2D: %r
 undo(panel)
 check(p_2d.get()[1] == 0.0, "undo of y of Double 2D: %r" % (p_2d.get(),))
 
-# Color: typing in the folded field sets all the channels
+# Color: typing in the folded field sets all the channels.
+# The edit, its undo and its redo are one value change each: one "After param changed" call, which reads the new
+# value of every channel. Their undo command set the channels with the changes of all but the last one blocked, but it
+# called unblockValueChanges() for every channel after one blockValueChanges(): every channel was reported, the first
+# calls with the channels after it not set yet, and the block counter of the parameter went negative.
+color_calls = []
+
+
+def onColorChanged(thisParam, thisNode, thisGroup, app, userEdited):
+    if thisParam.getScriptName() == "tColor":
+        color_calls.append(tuple(thisParam.getValue(i) for i in range(3)))
+
+
+__main__.natronTestOnColorChanged = onColorChanged
+node.getParam("onParamChanged").set("natronTestOnColorChanged")
 boxes = param_widgets("tColor", "SpinBox")
-check(len(boxes) >= 1, "tColor: no spin box")
+if len(boxes) > 1:  # fold the channels with the dimension switch button (all equal: no question)
+    switch = [w for w in param_widgets("tColor", "Button") if w.isCheckable() and w.isChecked()]
+    check(len(switch) == 1, "tColor: %d checked dimension switch buttons" % len(switch))
+    mouse_click(switch[0])
+    wait_idle()
+    boxes = param_widgets("tColor", "SpinBox")
+check(len(boxes) == 1, "tColor: %d spin boxes, expected the folded field" % len(boxes))
 set_field(boxes[0], "0.5")
 c = p_color.get()
-check(abs(c.r - 0.5) < 1e-9, "typed Color red: %r" % ((c.r, c.g, c.b),))
-if len(boxes) == 1:  # folded: one field for all the channels
-    check(abs(c.g - 0.5) < 1e-9 and abs(c.b - 0.5) < 1e-9, "typed folded Color: %r" % ((c.r, c.g, c.b),))
+check(abs(c.r - 0.5) < 1e-9 and abs(c.g - 0.5) < 1e-9 and abs(c.b - 0.5) < 1e-9,
+      "typed folded Color: %r" % ((c.r, c.g, c.b),))
+check(color_calls == [(0.5, 0.5, 0.5)], "typed folded Color: callbacks %r" % (color_calls,))
+del color_calls[:]
 undo(panel)
 c = p_color.get()
 check((c.r, c.g, c.b) == (0.0, 0.0, 0.0), "undo of the Color: %r" % ((c.r, c.g, c.b),))
+check(color_calls == [(0.0, 0.0, 0.0)], "undo of the folded Color: callbacks %r" % (color_calls,))
+del color_calls[:]
+redo(panel)
+check(color_calls == [(0.5, 0.5, 0.5)], "redo of the folded Color: callbacks %r" % (color_calls,))
+undo(panel)
+# The same with an animated Color, whose edit modifies the keys at the current frame (keys at frame 1), or adds them
+# (keys at frame 10 only): the undo sets the old keys back, or removes the new ones, with the old values.
+for key_frame in (1, 10):
+    for i in range(3):
+        p_color.setValueAtTime(0.25, key_frame, i)
+    wait_idle()
+    del color_calls[:]
+    set_field(only(param_widgets("tColor", "SpinBox"), "animated tColor spin box"), "0.5")
+    what = "animated folded Color, keys at frame %d" % key_frame
+    check(color_calls == [(0.5, 0.5, 0.5)], "typed %s: callbacks %r" % (what, color_calls))
+    check([p_color.getNumKeys(i) for i in range(3)] == [1 if key_frame == 1 else 2] * 3,
+          "typed %s: keys %r" % (what, [p_color.getNumKeys(i) for i in range(3)]))
+    del color_calls[:]
+    undo(panel)
+    check(color_calls == [(0.25, 0.25, 0.25)], "undo of the %s: callbacks %r" % (what, color_calls))
+    check([p_color.getNumKeys(i) for i in range(3)] == [1] * 3,
+          "undo of the %s: keys %r" % (what, [p_color.getNumKeys(i) for i in range(3)]))
+    del color_calls[:]
+    redo(panel)
+    check(color_calls == [(0.5, 0.5, 0.5)], "redo of the %s: callbacks %r" % (what, color_calls))
+    undo(panel)
+    for i in range(3):
+        p_color.removeAnimation(i)
+    wait_idle()
+node.getParam("onParamChanged").set("")
 
 # File: type a path and Return
 line = only(param_widgets("tFile", "LineEdit"), "tFile line edit")

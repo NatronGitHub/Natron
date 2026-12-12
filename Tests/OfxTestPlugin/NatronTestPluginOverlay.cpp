@@ -91,14 +91,18 @@ defineClips(OfxImageEffectHandle effect)
 }
 
 OfxStatus
-commonAction(const char* action)
+commonAction(const char* action,
+             OfxImageEffectHandle effect,
+             OfxPropertySetHandle inArgs)
 {
     if (std::strcmp(action, kOfxActionLoad) == 0) {
         return onLoad();
     }
-    if ( (std::strcmp(action, kOfxActionCreateInstance) == 0) || (std::strcmp(action, kOfxActionDestroyInstance) == 0) ||
-         (std::strcmp(action, kOfxImageEffectActionRender) == 0) ) {
+    if ( (std::strcmp(action, kOfxActionCreateInstance) == 0) || (std::strcmp(action, kOfxActionDestroyInstance) == 0) ) {
         return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
+        return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
 
     return kOfxStatReplyDefault;
@@ -178,7 +182,8 @@ OfxStatus
 overlayPluginMain(const std::string& id,
                   bool hasV1,
                   const char* action,
-                  const void* handle)
+                  const void* handle,
+                  OfxPropertySetHandle inArgs)
 {
     OfxImageEffectHandle effect = (OfxImageEffectHandle)handle;
 
@@ -205,19 +210,19 @@ overlayPluginMain(const std::string& id,
         return defineClips(effect);
     }
 
-    return commonAction(action);
+    return commonAction(action, effect, inArgs);
 }
 
 OfxStatus
-overlayV1V2PluginMain(const char* action, const void* handle, OfxPropertySetHandle /*inArgs*/, OfxPropertySetHandle /*outArgs*/)
+overlayV1V2PluginMain(const char* action, const void* handle, OfxPropertySetHandle inArgs, OfxPropertySetHandle /*outArgs*/)
 {
-    return overlayPluginMain("OverlayV1V2", true, action, handle);
+    return overlayPluginMain("OverlayV1V2", true, action, handle, inArgs);
 }
 
 OfxStatus
-overlayV2PluginMain(const char* action, const void* handle, OfxPropertySetHandle /*inArgs*/, OfxPropertySetHandle /*outArgs*/)
+overlayV2PluginMain(const char* action, const void* handle, OfxPropertySetHandle inArgs, OfxPropertySetHandle /*outArgs*/)
 {
-    return overlayPluginMain("OverlayV2", false, action, handle);
+    return overlayPluginMain("OverlayV2", false, action, handle, inArgs);
 }
 
 void

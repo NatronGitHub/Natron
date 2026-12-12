@@ -56,6 +56,12 @@ Run it from the top of a Natron checkout, after `git fetch origin`, with
     # Editorial pass: rewrite the topmost version for users, by hand.
     tools/utils/collect-changelog.py --commit   # commit CHANGELOG.md as is
 
+The topmost version of CHANGELOG.md, as edited by hand, is the source of
+truth: --write only adds the new lines and regroups the section; it keeps
+the lines already there (it merges two lines only when they differ by their
+references alone, and regrouping a section twice changes nothing), so the
+editorial pass only has to fold the new lines in.
+
 --commit uses the message that --write saved in the git directory; it
 fetches nothing and pushes nothing. --write refuses to run while
 CHANGELOG.md has uncommitted changes (--force overrides). The procedure,
@@ -259,7 +265,8 @@ COMPONENTS = (
 # The plug-in bundles, in the order of their groups in the Plugins section.
 BUNDLES = ('openfx-io', 'openfx-misc', 'openfx-arena', 'openfx-gmic')
 
-_PREFIX_RE = re.compile(r'^- (?P<prefix>[^:]{1,60}?):(?:\s|$)')
+# The head of a line may list several plug-ins, hence the long limit.
+_PREFIX_RE = re.compile(r'^- (?P<prefix>[^:]{1,200}?):(?:\s|$)')
 _PAREN_RE = re.compile(r'\s*\([^)]*\)')
 _REF_TOKEN = r'\(?(?:[\w.-]+/)?[\w.-]*#\d+\)?'
 _TRAILING_REFS_RE = re.compile(rf'(?:\s+{_REF_TOKEN})+\s*$')

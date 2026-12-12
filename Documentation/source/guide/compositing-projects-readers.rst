@@ -176,7 +176,16 @@ more formats.
      - ``jpg``, ``jpeg``, ``jpe``, ``jif``, ``jfif``, ``jfi``
      - ReadOIIO
      - WriteOIIO
-     - 8-bit, lossy, no alpha.
+     - 8-bit, lossy, no alpha. The Natron builds read an Ultra HDR JPEG (a
+       JPEG with an HDR gain map, as written by recent phones) as its HDR
+       image: linear, 16-bit float, with alpha. That image keeps the
+       primaries of the file (Display P3 on most phones, sometimes
+       Rec. 2020). ReadOIIO picks the OCIO config's matching linear
+       color space (by name, alias, role, interop ID, or OCIO's
+       built-in color space recognition). If the config has none, as
+       in the blender, natron and nuke-default configs, it reads the
+       image as linear Rec. 709 without a gamut conversion and shows a
+       warning; a Display P3 image then looks slightly desaturated.
    * - JPEG 2000
      - ``jp2``, ``j2k``
      - ReadOIIO
@@ -230,8 +239,8 @@ more formats.
      - ``webp``
      - ReadOIIO
      - WriteOIIO
-     - Depends on the build (WebP support in OpenImageIO). The macOS builds
-       do not have it.
+     - The Natron builds for macOS, Linux and Windows have it; other builds
+       depend on WebP support in OpenImageIO.
    * - GIF
      - ``gif``
      - ReadFFmpeg
@@ -322,8 +331,10 @@ Layers and alpha
 When a file contains several layers (EXR, TIFF, PSD, XCF, SVG, PDF, ...), the
 **Output Layer** parameter of the Read node selects the layer that goes to the
 main color channels. All the layers are also available downstream, for example
-with a :ref:`Shuffle <net.sf.openfx.ShufflePlugin>` node. See
-:doc:`compositing-channels`.
+with a :ref:`Shuffle <net.sf.openfx.ShufflePlugin>` node, or with the layer
+menus of the nodes. See :doc:`compositing-channels`, and
+:ref:`channels-layer-conversion` for what a node gets from a layer with
+fewer than four channels, such as a depth pass.
 
 To write several layers in one file, check **All Planes** in WriteOIIO and
 write to OpenEXR.
@@ -337,6 +348,16 @@ converts back to its **File Colorspace** using its **Input Premult**. These
 parameters are guessed from the file type, so check them with log footage and
 with files that do not follow the usual conventions (see
 :ref:`fr.inria.built-in.Read` and :ref:`fr.inria.built-in.Write`).
+ReadOIIO guesses the **File Colorspace** from the color space that the file
+declares (or, when it declares none, from the name of its ICC profile, for the
+common sRGB, Rec. 709 and Cineon ones), when the OCIO config has a matching
+one, and from the bit depth otherwise: sRGB for 8-bit files, Cineon log for
+10- to 16-bit Cineon and DPX files, Rec. 709 for other 10- to 16-bit integer
+files, and linear (``scene_linear``) for the others. When the config lacks
+that guess too, the **File Colorspace** stays at its default,
+``scene_linear``. When the file declares a color space (or one of these ICC
+profiles) that the config lacks, ReadOIIO also shows a warning until you set
+the **File Colorspace** yourself; a file that declares none gets no warning.
 
 .. _compositing-projects-readers-patterns:
 
@@ -433,7 +454,8 @@ is a good choice for a high-quality master that other applications can read.
 For distribution files, render an image sequence or a high-quality master
 first, then convert it with ``ffmpeg``: this gives access to all the options of
 the encoders, and to audio. WriteFFmpeg does not write audio. See
-:doc:`tutorials-ffmpeg`.
+:doc:`tutorials-ffmpeg`, and :doc:`tutorials-delivery` for the format to give
+to each recipient.
 
 
 .. _compositing-projects-readers-gpl:

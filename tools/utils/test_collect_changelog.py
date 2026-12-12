@@ -236,6 +236,24 @@ class ReorganizeTest(unittest.TestCase):
             '- The bundled Eigen library is updated to 3.4.1, a bug-fix '
             'release: fixes.'))
         self.assertIsNone(cc.component_of('- No component at all. #1'))
+        # Several plug-ins may share a line, so the head can be long.
+        self.assertEqual(cc.component_of(
+            '- AdjustRoD 2, CheckerBoard 2, ColorBars 2, Constant, Solid, '
+            'CopyRectangle 3, Crop 2, Radial 3, Rectangle 3: edges.'),
+            'AdjustRoD 2')
+
+    def test_long_plugin_heads_sort_by_name(self):
+        text = '\n'.join([
+            '## Version 3', '', '### Plugins', '',
+            '- Shuffle 4: a. openfx-misc#2',
+            '- Transform, TransformMasked, CornerPin, CornerPinMasked, '
+            'Card3D, Reformat, DirBlur: b. openfx-misc#3',
+            '- AdjustRoD 2, CheckerBoard 2, ColorBars 2, Constant, Solid, '
+            'CopyRectangle 3, Crop 2, Radial 3, Rectangle 3: c. openfx-misc#1',
+            '', ''])
+        new, _, _ = cc.insert_entries(text, [])
+        self.assertEqual([line[:12] for line in new.splitlines()[4:7]],
+                         ['- AdjustRoD ', '- Shuffle 4:', '- Transform,'])
 
     def test_groups_and_merges(self):
         text = '\n'.join([

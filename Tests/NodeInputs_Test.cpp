@@ -281,6 +281,30 @@ TEST(NodeInputs, CycleCheckOfAConnectionAtTheEndOfAChainVisitsNoNode)
     EXPECT_TRUE( chain[kLength / 2]->checkIfConnectingInputIsOk( chain[kLength / 4].get() ) );
 }
 
+// Reconnecting an input that is already connected (dragging its arrow in the Node Graph onto another node) to a node
+// downstream of it closes a cycle: canConnectInput() says so, as for an unconnected input, instead of
+// eCanConnectInput_inputAlreadyConnected, which the Node Graph accepts (replaceInput() then refused it silently).
+// A reconnection without a cycle is still eCanConnectInput_inputAlreadyConnected.
+TEST(NodeInputs, ReconnectionClosingACycleIsRefused)
+{
+    NatronTest::NodeScope nodes;
+    NodePtr top = nodes.create(PLUGINID_NATRON_DOT);
+    NodePtr a = nodes.create(PLUGINID_NATRON_DOT);
+    NodePtr b = nodes.create(PLUGINID_NATRON_DOT);
+    NodePtr other = nodes.create(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE( top && a && b && other );
+    ASSERT_TRUE( a->connectInput(top, 0) );
+    ASSERT_TRUE( b->connectInput(a, 0) );
+
+    EXPECT_EQ( Node::eCanConnectInput_graphCycles, a->canConnectInput(b, 0) ) << "A's input replaced by B, below A";
+    EXPECT_EQ( Node::eCanConnectInput_graphCycles, a->canConnectInput(a, 0) ) << "A's input replaced by A itself";
+    EXPECT_EQ( Node::eCanConnectInput_inputAlreadyConnected, a->canConnectInput(other, 0) );
+    EXPECT_EQ( Node::eCanConnectInput_inputAlreadyConnected, a->canConnectInput(top, 0) ) << "the same input again";
+    // unconnected: the cycle was already refused
+    ASSERT_EQ( 0, a->disconnectInput(0) );
+    EXPECT_EQ( Node::eCanConnectInput_graphCycles, a->canConnectInput(b, 0) );
+}
+
 // A path through a node that deactivate() took out of the graph (deleted, kept for undo) doesn't count: A -> D -> B,
 // with D deactivated and B still connected to it, as Python can leave them (a GUI deletion also deletes or
 // disconnects the outputs of a deleted node). The render outputs of A no longer list D, so that the walk downstream

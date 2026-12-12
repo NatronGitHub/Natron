@@ -312,6 +312,52 @@ same shape:
 
 The image is now stored with square pixels, and looks the same in the Viewer.
 
+Inputs with different pixel aspect ratios
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Most nodes with several inputs, such as Merge, need all their inputs to have
+the same pixel aspect ratio, and Natron does not resample the images by
+itself. When you connect, in the Node Graph, an input whose pixel aspect ratio
+differs from the one of the other inputs of such a node, Natron asks what to
+do:
+
+- **Insert a Reformat** (the default): a Reformat node is inserted between the
+  two nodes. It resamples the new input to the pixel aspect ratio of the other
+  inputs (To Box, Distort, Preserve BBox, the box keeps the displayed size of
+  the image), so the image keeps its place and its displayed shape, also
+  outside of its format. Its label says what it does, e.g. "Reformat1 (PAR 2
+  to 1)". One undo removes both the Reformat and the connection.
+- **Connect anyway**: the input is connected as it is. The node then treats
+  its pixels as if they had the pixel aspect ratio of the other inputs, and
+  the result is distorted.
+- **Cancel**: nothing changes.
+
+The same question comes when you drop a node onto an arrow: for its own input,
+which gets the node above, and for the node below, if the output of the
+dropped node has another pixel aspect ratio than the other inputs of the node
+below. Without the Reformat plug-in, Natron warns and connects. In Python,
+``Effect.connectInput()`` raises ``ValueError`` for such an input, and
+``Effect.connectInputWithReformat()`` inserts the Reformat.
+
+The new input is the one that is resampled, even if its pixel aspect ratio is
+the smaller one: a square-pixel image connected to a node whose other inputs
+have a pixel aspect ratio of 2 loses half of its horizontal resolution. To
+keep it, cancel, and resample the other inputs instead with Reformat nodes of
+your own. The inserted Reformat moves an image whose format does not start at
+(0, 0) (some EXR files have such a display window) so that its format starts
+there.
+
+The connections that Natron makes for you ask the same question: when a node
+is created with another node selected and gets connected to it (a PyPlug
+too, once the nodes inside it are created), and when a node dropped on another
+one creates a Merge (Cancel then creates no Merge).
+
+Natron does not ask when it loads: projects, PyPlugs and Python projects that
+already connect such inputs load as they were saved, and the node shows a
+warning in the Node Graph. If the pixel aspect ratio of an input changes after
+it was connected (for example, a Read node that loads another file), the node
+shows that warning too: insert the Reformat by hand, as above.
+
 
 Workflow: conforming a plate to the shot resolution
 ###################################################

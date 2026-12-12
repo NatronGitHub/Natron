@@ -40,7 +40,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <list>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -53,6 +55,8 @@
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/Bezier.h"
+#include "Engine/Curve.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/Format.h"
 #include "Engine/Image.h"
@@ -326,6 +330,18 @@ protected:
         return _nodesInProjectFile ? NatronTest::createNode(pluginID) : _nodes.create(pluginID);
     }
 
+    // Whether roto.<path> of the RotoPaint node is the Python attribute of the item at path: the item whose script name
+    // is the last part of path (RotoContext::declareItemAsPythonField())
+    bool hasPythonAttribute(const std::string& path) const
+    {
+        const std::string attribute = _rotoPaint->getApp()->getAppIDString() + "." + _rotoPaint->getFullyQualifiedName() + ".roto." + path;
+        const std::string name = path.substr(path.rfind('.') + 1); // the whole path if it has no '.'
+        std::string error;
+
+        return NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("assert " + attribute + ".getScriptName() == \"" + name + "\"\n",
+                                                                                &error, 0);
+    }
+
     NatronTest::ProjectResetScope _projectReset;
     NatronTest::NodeScope _nodes;
     bool _nodesInProjectFile = false;
@@ -446,7 +462,8 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffset)
 // #2416: Natron 2.5 and earlier cloned frame t - offset for a Relative offset. A project they saved keeps its render:
 // its offset is negated when it is loaded. Here a Relative offset of -1, saved as a text project, then loaded as saved by
 // Natron 2.6 (frame 2 clones frame 1, dark), and as saved by 2.5 (+1: frame 2 clones frame 3, the Rectangle of frame
-// 2, bright).
+// 2, bright). Another stroke (away from the first) has an animated Relative offset, -1 at frame 1 and 2 at frame 3:
+// a 2.5 project keeps its keyframes, negated (#2438).
 TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
 {
     if (!_hasPlugins) {
@@ -462,6 +479,20 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeClone, 16., line(50., 20., 50., 80.));
     ASSERT_TRUE( bool(stroke) );
     stroke->getTimeOffsetKnob()->setValue(-1);
+    RotoStrokeItemPtr animated = stroke->getContext()->makeStroke(eRotoStrokeTypeClone, "Stroke", false);
+    ASSERT_TRUE( bool(animated) );
+    {
+        std::vector<RotoPoint> points;
+        for (const Point& p : line(90., 20., 90., 80.)) {
+            points.push_back( RotoPoint(p, 1., 0.01 * points.size()) );
+        }
+        animated->addStroke(points);
+        animated->setStrokeFinished();
+    }
+    animated->getTimeOffsetKnob()->setValueAtTime(1., -1, ViewSpec::all(), 0);
+    animated->getTimeOffsetKnob()->setValueAtTime(3., 2, ViewSpec::all(), 0);
+    const std::string animatedName = animated->getScriptName();
+    animated.reset();
     KnobBoolPtr strokeBlackOutside = std::dynamic_pointer_cast<KnobBool>( stroke->getKnobByName("blackOutside") );
     ASSERT_TRUE( bool(strokeBlackOutside) );
     const bool savedBlackOutside = strokeBlackOutside->getValue();
@@ -499,6 +530,12 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
         RotoStrokeItemPtr loaded = std::dynamic_pointer_cast<RotoStrokeItem>( rotoPaint->getRotoContext()->getItemByName(strokeName) );
         ASSERT_TRUE( bool(loaded) );
         EXPECT_EQ( (minor == 5) ? 1 : -1, loaded->getTimeOffsetKnob()->getValue() );
+        RotoStrokeItemPtr loadedAnimated = std::dynamic_pointer_cast<RotoStrokeItem>( rotoPaint->getRotoContext()->getItemByName(animatedName) );
+        ASSERT_TRUE( bool(loadedAnimated) );
+        const KnobIntPtr animatedOffset = loadedAnimated->getTimeOffsetKnob();
+        EXPECT_EQ( 2, animatedOffset->getKeyFramesCount(ViewSpec::current(), 0) ) << "the keyframes are kept";
+        EXPECT_EQ( (minor == 5) ? 1 : -1, animatedOffset->getValueAtTime(1., 0) );
+        EXPECT_EQ( (minor == 5) ? -2 : 2, animatedOffset->getValueAtTime(3., 0) );
         // the clone of a 2.5 project keeps the transparent outside of its source, its Black Outside is the saved one
         // (#2417)
         KnobBoolPtr extendEdges = std::dynamic_pointer_cast<KnobBool>( loaded->getEffectNode()->getKnobByName("extendEdges") );
@@ -1009,7 +1046,7 @@ TEST_F(RotoPaintStrokeRenderTest, CloneStrokeWithRowsRenders)
 }
 
 // A Clone stroke pasted in the session (the Roto panel's paste: a new stroke whose nodes are made, which gets the values
-// of the copied one, then whose nodes are made again) cloned as if it had no clone transform until the project was
+// of the copied one; its nodes were then made again, #2494) cloned as if it had no clone transform until the project was
 // loaded again: making its nodes didn't give its Transform node its clone parameters, as loading does. A stroke along
 // x = 30 cloning the bright region 30 px away, and its pasted copy, the original deactivated: the copy clones the same.
 TEST_F(RotoPaintStrokeRenderTest, PastedCloneStrokeKeepsItsTransform)
@@ -1036,7 +1073,6 @@ TEST_F(RotoPaintStrokeRenderTest, PastedCloneStrokeKeepsItsTransform)
     copy->createNodes();
     stroke->getParentLayer()->insertItem(copy, 0);
     copy->clone( stroke.get() );
-    copy->createNodes();
     copy->setScriptName("Clone2");
     // the original only on frame 100
     KnobChoicePtr lifeTime = std::dynamic_pointer_cast<KnobChoice>( stroke->getKnobByName("lifeTime") );
@@ -1131,7 +1167,6 @@ TEST_F(RotoPaintStrokeRenderTest, PastedCloneStrokeKeepsItsCenter)
     copy->createNodes();
     stroke->getParentLayer()->insertItem(copy, 0);
     copy->clone( stroke.get() );
-    copy->createNodes();
     copy->setScriptName("Clone2");
     KnobDoublePtr copyCenter = std::dynamic_pointer_cast<KnobDouble>( copy->getEffectNode()->getKnobByName("center") );
     ASSERT_TRUE( bool(copyCenter) );
@@ -1284,4 +1319,384 @@ TEST_F(RotoPaintStrokeRenderTest, CloneStrokeOfAnOlderPythonProjectGetsTheProjec
     EXPECT_EQ( 100., center->getValue(1) );
     EXPECT_EQ( 100., transformCenter->getValue(0) );
     EXPECT_EQ( 100., transformCenter->getValue(1) );
+}
+
+// #2494: a stroke pasted in the session (the Roto panel's paste, RotoContext::makeItemCopy()) rendered
+// as if its Activated were on and its Opacity 1 until the project was loaded again. A Brush stroke at y = 50 across
+// the dark region, its opacity 0.5, and its pasted copy, the original deactivated: the copy paints half its colour
+// over the background; with Activated off (a Custom lifetime), it paints nothing.
+TEST_F(RotoPaintStrokeRenderTest, PastedStrokeKeepsItsActivatedAndOpacity)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 10., line(10., 50., 40., 50.));
+    ASSERT_TRUE( bool(stroke) );
+    stroke->getBuildupKnob()->setValue(false); // the dabs of opacity 0.5 don't build up to 1
+    stroke->getOpacityKnob()->setValue(0.5);
+    const double expected = kDark * 0.5 + 1. * 0.5; // the colour of the stroke is white
+    ASSERT_NEAR(expected, redAt(renderAt(_rotoPaint, 1.), 25, 50), 1e-5) << "the original stroke";
+
+    // the paste of the Roto panel (Gui/RotoPanel.cpp: the copy, then its redo())
+    RotoStrokeItemPtr copy = std::dynamic_pointer_cast<RotoStrokeItem>( RotoContext::makeItemCopy( stroke, "Brush2", RotoLayerPtr() ) );
+    ASSERT_TRUE( bool(copy) );
+    stroke->getContext()->addItem(stroke->getParentLayer(), 0, copy, RotoItem::eSelectionReasonOther);
+    // the original only on frame 100
+    KnobChoicePtr lifeTime = std::dynamic_pointer_cast<KnobChoice>( stroke->getKnobByName("lifeTime") );
+    ASSERT_TRUE( bool(lifeTime) );
+    lifeTime->setValue(1); // Single
+    stroke->getLifeTimeFrameKnob()->setValue(100);
+    EXPECT_NEAR(expected, redAt(renderAt(_rotoPaint, 1.), 25, 50), 1e-5) << "the pasted copy";
+
+    KnobChoicePtr copyLifeTime = std::dynamic_pointer_cast<KnobChoice>( copy->getKnobByName("lifeTime") );
+    ASSERT_TRUE( bool(copyLifeTime) );
+    copyLifeTime->setValue(4); // Custom
+    copy->getActivatedKnob()->setValue(false);
+    EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 1.), 25, 50), 1e-5) << "the pasted copy, deactivated";
+}
+
+// #2494: a shape pasted with the Roto panel. The copy, made with the original's name and renamed, took the Python
+// attribute of the original (RotoItem::setScriptName() renamed the attribute of the copy's former name, which is the
+// original's): roto.Layer1.Bezier1 raised AttributeError, and inserting the copy printed Python errors. The names of
+// the copies: "Bezier1_copy", then "Bezier1_copy_1" and "Bezier1_copy_2" (the third copy got the second's name:
+// RotoItem::setScriptName() checked that the name tried, "Bezier1_copy 1", was free, and set "Bezier1_copy_1", so a
+// rename to "Bezier1_copy 1" now fails). The paste onto another shape (RotoItem::cloneKeepingPlace()) leaves the
+// copied shape's attribute, and the target's.
+TEST_F(RotoPaintStrokeRenderTest, PastedShapeLeavesThePythonAttributeOfTheOriginal)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    _rotoPaint = create(PLUGINID_NATRON_ROTOPAINT);
+    ASSERT_TRUE( _rotoPaint && _rotoPaint->getRotoContext() );
+    const RotoContextPtr context = _rotoPaint->getRotoContext();
+    const BezierPtr shape = context->makeBezier(10., 10., kRotoBezierBaseName, 1., false);
+    ASSERT_TRUE( bool(shape) );
+    const std::string original = shape->getFullyQualifiedName();
+    ASSERT_TRUE( hasPythonAttribute(original) ) << original;
+
+    std::vector<RotoItemPtr> copies;
+    testing::internal::CaptureStdout(); // the Python errors (AppInstance::appendToScriptEditor())
+    for (int i = 0; i < 3; ++i) {
+        // the paste (Gui/RotoPanel.cpp: the copy, then its redo())
+        copies.push_back( RotoContext::makeItemCopy( shape, context->getItemCopyName(shape), RotoLayerPtr() ) );
+        if ( copies.back() ) {
+            context->addItem(shape->getParentLayer(), 0, copies.back(), RotoItem::eSelectionReasonOther);
+        }
+    }
+    const std::string output = testing::internal::GetCapturedStdout();
+    EXPECT_EQ( std::string::npos, output.find("Traceback") ) << output;
+    EXPECT_TRUE( hasPythonAttribute(original) ) << "the original, " << original;
+    const char* const names[] = { "_copy", "_copy_1", "_copy_2" };
+    for (int i = 0; i < 3; ++i) {
+        ASSERT_TRUE( bool(copies[i]) );
+        EXPECT_EQ( shape->getScriptName() + names[i], copies[i]->getScriptName() );
+        EXPECT_TRUE( hasPythonAttribute( copies[i]->getFullyQualifiedName() ) ) << "the copy, " << copies[i]->getFullyQualifiedName();
+    }
+    const std::string shapeName = shape->getScriptName();
+    EXPECT_FALSE( shape->setScriptName(shapeName + "_copy 1") ) << "the name of the second copy, with a space";
+    EXPECT_EQ( shapeName, shape->getScriptName() );
+
+    // the paste onto a shape (PasteItemUndoCommand::redo())
+    const BezierPtr target = context->makeBezier(50., 50., kRotoBezierBaseName, 1., false);
+    ASSERT_TRUE( bool(target) );
+    const std::string targetName = target->getScriptName();
+    testing::internal::CaptureStdout();
+    target->cloneKeepingPlace( shape.get() );
+    const std::string pasteOutput = testing::internal::GetCapturedStdout();
+    EXPECT_EQ( std::string::npos, pasteOutput.find("Traceback") ) << pasteOutput;
+    EXPECT_EQ( targetName, target->getScriptName() );
+    EXPECT_TRUE( hasPythonAttribute(original) ) << "after a paste onto a shape, the original, " << original;
+    EXPECT_TRUE( hasPythonAttribute( target->getFullyQualifiedName() ) ) << "the target, " << target->getFullyQualifiedName();
+}
+
+// #2494: a paste onto a shape of another layer (PasteItemUndoCommand::redo() and undo()) gave the target the copied
+// shape's layer and label (RotoItem::clone()): its nodes connected as if it were in that layer (an assertion in
+// findPreviousOfItemInLayer() in a Debug build), and the panel showed the copied shape's label. The target keeps its
+// layer, name and label (RotoItem::cloneKeepingPlace()), and its Python attribute.
+TEST_F(RotoPaintStrokeRenderTest, PasteOntoAShapeOfAnotherLayerKeepsItsLayerAndLabel)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    _rotoPaint = create(PLUGINID_NATRON_ROTOPAINT);
+    ASSERT_TRUE( _rotoPaint && _rotoPaint->getRotoContext() );
+    const RotoContextPtr context = _rotoPaint->getRotoContext();
+    const BezierPtr shape = context->makeBezier(10., 10., kRotoBezierBaseName, 1., false);
+    ASSERT_TRUE( bool(shape) );
+    shape->setLabel("Copied");
+    const RotoLayerPtr layer = context->addLayer(); // selected: the next shape goes in it
+    ASSERT_TRUE(layer && shape->getParentLayer() && layer != shape->getParentLayer());
+    const BezierPtr target = context->makeBezier(50., 50., kRotoBezierBaseName, 1., false);
+    ASSERT_TRUE( bool(target) );
+    ASSERT_EQ( layer, target->getParentLayer() );
+    target->setLabel("Target");
+    const std::string targetName = target->getScriptName();
+    // the former state of the target, which undo() gives back
+    const BezierPtr former( new Bezier( context, targetName, RotoLayerPtr(), false ) );
+    former->createNodes();
+    former->clone( target.get() );
+
+    testing::internal::CaptureStdout();
+    for (const BezierPtr& from : { shape, former }) { // redo(), then undo()
+        target->cloneKeepingPlace( from.get() );
+        target->refreshNodesConnections(); // as the next change of the target does
+    }
+    const std::string output = testing::internal::GetCapturedStdout();
+    EXPECT_EQ( std::string::npos, output.find("Traceback") ) << output;
+    EXPECT_EQ( layer, target->getParentLayer() );
+    EXPECT_EQ( targetName, target->getScriptName() );
+    EXPECT_EQ( std::string("Target"), target->getLabel() );
+    EXPECT_TRUE( hasPythonAttribute( target->getFullyQualifiedName() ) ) << target->getFullyQualifiedName();
+    EXPECT_TRUE( hasPythonAttribute( shape->getFullyQualifiedName() ) ) << shape->getFullyQualifiedName();
+}
+
+// #2494: one paste of a layer and of a shape in it (PasteItemUndoCommand: the names are given to all the copies before
+// redo() inserts them) named both copies of the shape "Bezier1_copy": the names given together are taken too
+// (RotoContext::getItemCopyName()).
+TEST_F(RotoPaintStrokeRenderTest, CopiesPastedTogetherGetNamesOfTheirOwn)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    _rotoPaint = create(PLUGINID_NATRON_ROTOPAINT);
+    ASSERT_TRUE( _rotoPaint && _rotoPaint->getRotoContext() );
+    const RotoContextPtr context = _rotoPaint->getRotoContext();
+    const BezierPtr shape = context->makeBezier(10., 10., kRotoBezierBaseName, 1., false);
+    ASSERT_TRUE( bool(shape) );
+    const RotoLayerPtr layer = shape->getParentLayer();
+    ASSERT_TRUE( bool(layer) );
+
+    testing::internal::CaptureStdout();
+    std::set<std::string> given;
+    const RotoLayerPtr layerCopy = std::dynamic_pointer_cast<RotoLayer>( RotoContext::makeItemCopy( layer, layer->getScriptName(), RotoLayerPtr() ) );
+    const RotoItemPtr shapeCopy = RotoContext::makeItemCopy( shape, context->getItemCopyName(shape, &given), RotoLayerPtr() );
+    if (layerCopy && shapeCopy) {
+        context->setItemCopyNames(layerCopy, &given);
+        context->addItem(layer, 0, layerCopy, RotoItem::eSelectionReasonOther);
+        context->addItem(layer, 0, shapeCopy, RotoItem::eSelectionReasonOther);
+    }
+    const std::string output = testing::internal::GetCapturedStdout();
+    ASSERT_TRUE(layerCopy && shapeCopy);
+    const std::list<RotoItemPtr> items = layerCopy->getItems_mt_safe();
+    ASSERT_EQ( 1u, items.size() );
+    const RotoItemPtr shapeCopyInLayer = items.front();
+    EXPECT_NE( shapeCopy->getScriptName(), shapeCopyInLayer->getScriptName() );
+    EXPECT_EQ( std::string::npos, output.find("Traceback") ) << output;
+    for (const RotoItemPtr& item : { shapeCopy, shapeCopyInLayer }) {
+        EXPECT_TRUE( hasPythonAttribute( item->getFullyQualifiedName() ) ) << item->getFullyQualifiedName();
+    }
+}
+
+// #2493: a layer copied in the session (the Roto panel's paste or duplicate of a layer: RotoContext::makeItemCopy(),
+// a new layer that clones the copied one) gave its strokes the default parameters and its shapes the over operator:
+// their nodes were made, but they didn't get the values of the items they copy; a layer in it threw
+// (std::bad_weak_ptr). A layer with a Brush stroke at y = 50 across the dark region (opacity 0.5, size 10), and a
+// layer in it with a grey square on the bright region, multiplied, and its copy, the originals deactivated: the copies
+// have the values of the originals and render as they did. The copies have the names of copies ("<name>_copy", as the
+// panel names them), the originals and the copies their Python attributes, and no Python error is printed.
+TEST_F(RotoPaintStrokeRenderTest, CopiedLayerKeepsTheValuesOfItsItems)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 10., line(10., 50., 40., 50.));
+    ASSERT_TRUE( bool(stroke) );
+    stroke->getBuildupKnob()->setValue(false); // the dabs of opacity 0.5 don't build up to 1
+    stroke->getOpacityKnob()->setValue(0.5);
+    const RotoContextPtr context = stroke->getContext();
+    const RotoLayerPtr layer = stroke->getParentLayer();
+    ASSERT_TRUE( bool(layer) );
+    // the layer in it, with the square
+    const RotoLayerPtr nested( new RotoLayer( context, "Nested", RotoLayerPtr() ) );
+    context->addItem(layer, 0, nested, RotoItem::eSelectionReasonOther);
+    const BezierPtr square = context->makeBezier(60., 20., kRotoBezierBaseName, 1., false);
+    ASSERT_TRUE( bool(square) );
+    for (const auto& p : { std::make_pair(90., 20.), std::make_pair(90., 40.), std::make_pair(60., 40.) }) {
+        square->addControlPoint(p.first, p.second, 1.);
+    }
+    square->setCurveFinished(true);
+    nested->insertItem(square, 0);
+    square->getColorKnob()->setValue(0.5, ViewSpec::all(), 0);
+    square->getColorKnob()->setValue(0.5, ViewSpec::all(), 1);
+    square->getColorKnob()->setValue(0.5, ViewSpec::all(), 2);
+    square->getOperatorKnob()->setValue( (int)eMergeMultiply, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+    const double expected = kDark * 0.5 + 1. * 0.5; // the colour of the stroke is white
+    const double multiplied = kBright * 0.5;
+    {
+        const ImagePtr image = renderAt(_rotoPaint, 1.);
+        ASSERT_NEAR(expected, redAt(image, 25, 50), 1e-5) << "the original stroke";
+        ASSERT_NEAR(kDark, redAt(image, 25, 57), 1e-5) << "outside the original stroke";
+        ASSERT_NEAR(multiplied, redAt(image, 75, 30), 1e-5) << "the original square";
+    }
+
+    // the paste of a layer in the Roto panel (Gui/RotoPanel.cpp: the copy, renamed with its items, then its redo())
+    testing::internal::CaptureStdout(); // the Python errors (AppInstance::appendToScriptEditor())
+    const RotoLayerPtr copy = std::dynamic_pointer_cast<RotoLayer>( RotoContext::makeItemCopy( layer, layer->getScriptName(), RotoLayerPtr() ) );
+    if (copy) {
+        context->setItemCopyNames(copy);
+        context->addItem(layer, 0, copy, RotoItem::eSelectionReasonOther);
+    }
+    std::string output = testing::internal::GetCapturedStdout();
+    ASSERT_TRUE( bool(copy) );
+    EXPECT_EQ( layer->getScriptName() + "_copy", copy->getScriptName() );
+    const std::list<RotoItemPtr> items = copy->getItems_mt_safe();
+    ASSERT_EQ( 2u, items.size() );
+    RotoLayerPtr copiedNested;
+    RotoStrokeItemPtr copiedStroke;
+    for (const RotoItemPtr& item : items) {
+        copiedNested = copiedNested ? copiedNested : std::dynamic_pointer_cast<RotoLayer>(item);
+        copiedStroke = copiedStroke ? copiedStroke : std::dynamic_pointer_cast<RotoStrokeItem>(item);
+    }
+    ASSERT_TRUE(copiedStroke && copiedNested);
+    EXPECT_NE(nested, copiedNested);
+    EXPECT_EQ(copy, copiedNested->getParentLayer());
+    EXPECT_EQ( 0.5, copiedStroke->getOpacityKnob()->getValue() );
+    EXPECT_EQ( 10., copiedStroke->getBrushSizeKnob()->getValue() );
+    EXPECT_EQ( 1., copiedStroke->getBrushHardnessKnob()->getValue() );
+    EXPECT_FALSE( copiedStroke->getBuildupKnob()->getValue() );
+    const std::list<RotoItemPtr> nestedItems = copiedNested->getItems_mt_safe();
+    ASSERT_EQ( 1u, nestedItems.size() );
+    const BezierPtr copiedSquare = std::dynamic_pointer_cast<Bezier>( nestedItems.front() );
+    ASSERT_TRUE( bool(copiedSquare) );
+    EXPECT_NE(square, copiedSquare);
+    EXPECT_EQ( (int)eMergeMultiply, copiedSquare->getCompositingOperator() );
+    EXPECT_EQ( nested->getScriptName() + "_copy", copiedNested->getScriptName() );
+    EXPECT_EQ( square->getScriptName() + "_copy", copiedSquare->getScriptName() );
+    // the undo and the redo of the paste: the layers of the copy are the context's again
+    testing::internal::CaptureStdout();
+    context->removeItem(copy, RotoItem::eSelectionReasonOther);
+    context->addItem(layer, 0, copy, RotoItem::eSelectionReasonOther);
+    output += testing::internal::GetCapturedStdout();
+    const std::list<RotoLayerPtr>& layers = context->getLayers();
+    EXPECT_NE( layers.end(), std::find(layers.begin(), layers.end(), copiedNested) ) << "the layer in the copy, after the redo";
+    // the Python attributes of the originals and of the copies (RotoItem::setScriptName() renamed the original's for
+    // each copy renamed), and no Python error
+    EXPECT_EQ( std::string::npos, output.find("Traceback") ) << output;
+    const std::vector<RotoItemPtr> declared = { layer, nested, square, copy, copiedNested, copiedSquare };
+    for (const RotoItemPtr& item : declared) {
+        EXPECT_TRUE( hasPythonAttribute( item->getFullyQualifiedName() ) ) << item->getFullyQualifiedName();
+    }
+    // the originals only on frame 100
+    for (const RotoDrawableItemPtr& item : { RotoDrawableItemPtr(stroke), RotoDrawableItemPtr(square) }) {
+        KnobChoicePtr lifeTime = std::dynamic_pointer_cast<KnobChoice>( item->getKnobByName("lifeTime") );
+        ASSERT_TRUE( bool(lifeTime) );
+        lifeTime->setValue(1); // Single
+        item->getLifeTimeFrameKnob()->setValue(100);
+    }
+    const ImagePtr image = renderAt(_rotoPaint, 1.);
+    EXPECT_NEAR(expected, redAt(image, 25, 50), 1e-5) << "the copied stroke";
+    EXPECT_NEAR(kDark, redAt(image, 25, 57), 1e-5) << "outside the copied stroke";
+    EXPECT_NEAR(multiplied, redAt(image, 75, 30), 1e-5) << "the copied square, multiplied";
+}
+
+// #2438: an animated Clone time offset in the Relative mode: each frame clones the frame at its own offset. The stroke's
+// TimeOffset node had one offset, the value at the current frame when the offset last changed. The scene of
+// CloneTimeOffset, the offset keyed +1 at frame 1 and -1 at frame 2: frame 1 shows frame 2 under the stroke (bright),
+// frame 2 shows frame 1 (dark).
+TEST_F(RotoPaintStrokeRenderTest, AnimatedRelativeCloneTimeOffset)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    NodePtr background = makeBackground({ { 0., 50., 40., 80., 70. }, { 1., 10., 40., 40., 70. }, { 2., 50., 40., 80., 70. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeClone, 16., line(50., 20., 50., 80.));
+    ASSERT_TRUE( bool(stroke) );
+    KnobIntPtr timeOffset = stroke->getTimeOffsetKnob();
+    ASSERT_TRUE( bool(timeOffset) );
+    ASSERT_EQ( 0, stroke->getTimeOffsetModeKnob()->getValue() ); // Relative
+    timeOffset->setValueAtTime(1., 1, ViewSpec::all(), 0);
+    timeOffset->setValueAtTime(2., -1, ViewSpec::all(), 0);
+    EXPECT_NEAR(kBright, redAt(renderAt(_rotoPaint, 1.), 54, 55), 1e-6) << "frame 1 clones frame 2";
+    EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 2.), 54, 55), 1e-6) << "frame 2 clones frame 1";
+    EXPECT_NEAR(kBright, redAt(renderAt(_rotoPaint, 2.), 65, 55), 1e-6) << "outside the stroke, 16 px wide";
+}
+
+// #2438: the frames that an animated Relative offset clones between and past its keyframes, and after a keyframe is
+// deleted (the FrameHold node follows the edits of the keyframes). The background is bright under the stroke on the
+// even frames, dark on the odd ones (frames 1 to 5).
+TEST_F(RotoPaintStrokeRenderTest, AnimatedRelativeCloneTimeOffsetBetweenAndPastItsKeys)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    NodePtr background = makeBackground({ { 1., 10., 40., 40., 70. }, { 2., 50., 40., 80., 70. }, { 3., 10., 40., 40., 70. },
+        { 4., 50., 40., 80., 70. }, { 5., 10., 40., 40., 70. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeClone, 16., line(50., 20., 50., 80.));
+    ASSERT_TRUE( bool(stroke) );
+    KnobIntPtr timeOffset = stroke->getTimeOffsetKnob();
+    ASSERT_TRUE( bool(timeOffset) );
+    ASSERT_EQ( 0, stroke->getTimeOffsetModeKnob()->getValue() ); // Relative
+    timeOffset->setValueAtTime(1., 1, ViewSpec::all(), 0);
+    timeOffset->setValueAtTime(2., -1, ViewSpec::all(), 0);
+    EXPECT_NEAR(kBright, redAt(renderAt(_rotoPaint, 3.), 54, 55), 1e-6) << "frame 3, past the last keyframe, clones frame 2";
+    EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 4.), 54, 55), 1e-6) << "frame 4 clones frame 3";
+
+    // a Constant keyframe at frame 1, then one at frame 4: frames 2 and 3 have the offset of frame 1
+    static_cast<KnobI&>(*timeOffset).deleteValueAtTime(eCurveChangeReasonInternal, 2., ViewSpec::all(), 0, true);
+    timeOffset->setValueAtTime(4., 0, ViewSpec::all(), 0);
+    KeyFrame key;
+    ASSERT_TRUE( timeOffset->setInterpolationAtTime(eCurveChangeReasonInternal, ViewSpec::all(), 0, 1., eKeyframeTypeConstant, &key) );
+    EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 2.), 54, 55), 1e-6) << "frame 2 clones frame 3";
+    EXPECT_NEAR(kBright, redAt(renderAt(_rotoPaint, 3.), 54, 55), 1e-6) << "frame 3 clones frame 4";
+    EXPECT_NEAR(kBright, redAt(renderAt(_rotoPaint, 4.), 54, 55), 1e-6) << "frame 4, offset 0";
+
+    // the keyframe of frame 4 deleted: the offset is that of frame 1 everywhere
+    static_cast<KnobI&>(*timeOffset).deleteValueAtTime(eCurveChangeReasonInternal, 4., ViewSpec::all(), 0, true);
+    EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 4.), 54, 55), 1e-6) << "frame 4 clones frame 5";
+}
+
+// #2469: a soft Smear brush (hardness 0, size 20) across the edge at x = 50, from x = 30 to x = 70, near the reference
+// host's render of that scene (row y = 50, and column x = 52 across the stroke). The Smear had the Natron 2.5 dab,
+// wider at hardness 0: it dragged the dark side further (0.34 at x = 52, the reference host 0.21); it has the dab of
+// the other strokes. The rest of the difference is the bilinear move of the image at each dot, which blurs a bit. The
+// column checks at 0.02 are those that the Natron 2.5 dab fails (0.80 at y = 46, 0.68 at y = 52).
+TEST_F(RotoPaintStrokeRenderTest, SoftSmearMatchesReferenceHost)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSmear, 20., line(30., 50., 70., 50.));
+    ASSERT_TRUE( bool(stroke) );
+    stroke->getBrushHardnessKnob()->setValue(0.);
+    const ImagePtr image = renderAt(_rotoPaint, 1.);
+    ASSERT_TRUE( bool(image) );
+    // the reference host's render, x = 48 to 62
+    const double row[] = { 0.100, 0.104, 0.210, 0.561, 0.841, 0.897, 0.900, 0.900 };
+    for (int i = 0; i < 8; ++i) {
+        EXPECT_NEAR(row[i], redAt(image, 48 + 2 * i, 50), 0.12) << "x = " << 48 + 2 * i;
+    }
+    // across the stroke, at x = 52, y = 44 to 56: the dab is as wide as the reference host's
+    const double column[] = { 0.899, 0.828, 0.371, 0.210, 0.637, 0.890, 0.900 };
+    for (int i = 0; i < 7; ++i) {
+        EXPECT_NEAR(column[i], redAt(image, 52, 44 + 2 * i), (i == 2 || i == 3) ? 0.12 : 0.02) << "y = " << 44 + 2 * i;
+    }
+}
+
+// #2469: the Smear strokes of a Natron 2.5 project (natron25Brush on) keep the Natron 2.5 dot, as the other strokes keep
+// its dab: the scene of SoftSmearMatchesReferenceHost renders as in Natron 2.5.
+TEST_F(RotoPaintStrokeRenderTest, SmearOfNatron25ProjectKeepsItsDot)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSmear, 20., line(30., 50., 70., 50.));
+    ASSERT_TRUE( bool(stroke) );
+    stroke->getBrushHardnessKnob()->setValue(0.);
+    stroke->getNatron25BrushKnob()->setValue(true);
+    const ImagePtr image = renderAt(_rotoPaint, 1.);
+    ASSERT_TRUE( bool(image) );
+    EXPECT_NEAR(0.344, redAt(image, 52, 50), 0.01);
+    EXPECT_NEAR(0.802, redAt(image, 52, 46), 0.01);
+    EXPECT_NEAR(0.681, redAt(image, 52, 52), 0.01);
 }

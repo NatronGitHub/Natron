@@ -302,6 +302,11 @@ Image::convertToFormatInternalForColorSpace(const RectI & renderWindow,
         return;
     }
 
+    // a one-channel source that isn't alpha-only (depth.Z), converted to color: its value in every channel, converted
+    // like RGB (with the conversion of Natron 2.5, copied as the alpha-only images are)
+    const bool oneChannelIsGrey = (srcNComps == 1) && (alphaToColor != eAlphaToColorCopyAlpha) &&
+                                  !srcImg.getComponents().isAlphaOnly();
+
     const Color::Lut* const srcLut = lutFromColorspace( (ViewerColorSpaceEnum)srcColorSpace );
     const Color::Lut* const dstLut = lutFromColorspace( (ViewerColorSpaceEnum)dstColorSpace );
     bool srcLutOp = useColorspaces && srcLut != nullptr;
@@ -358,10 +363,11 @@ Image::convertToFormatInternalForColorSpace(const RectI & renderWindow,
                     assert( !std::isnan(dstPixels[0]) ); // check for NaN
 #                 endif
                 } else { // if (dstNComps == 1) {
-                    if (srcNComps == 1) {
+                    if ( (srcNComps == 1) && !oneChannelIsGrey ) {
                         // An alpha-only image has no colour (or XY) channel: they are 0, and its alpha is the alpha
                         // of an RGBA image. An alpha-only A merged over B gives a black matte, as in the reference
-                        // host. Natron 2.5 and earlier copied the alpha into every channel (eAlphaToColorCopyAlpha).
+                        // host. Natron 2.5 and earlier copied the one channel into every channel
+                        // (eAlphaToColorCopyAlpha), whether it is alpha or not.
                         const DSTPIX pix = convertPixelDepth<SRCPIX, DSTPIX>(srcPixels[0]);
 #                     ifdef DEBUG_NAN
                         assert( !std::isnan(pix) ); // check for NaN
@@ -374,7 +380,8 @@ Image::convertToFormatInternalForColorSpace(const RectI & renderWindow,
                             dstPixels[3] = pix;
                         }
                     } else {
-                        ///In this case we've XY, RGB or RGBA input and outputs
+                        ///In this case we've XY, RGB or RGBA input and outputs, or a one-channel plane that isn't
+                        ///alpha (depth.Z), whose value goes to every colour (or XY) channel, converted like them
                         assert(srcNComps != dstNComps);
 
                         const bool unpremultChannel = ( //srcNComps == 4 && // test already done in convertToFormatInternalForDepth
@@ -390,11 +397,11 @@ Image::convertToFormatInternalForColorSpace(const RectI & renderWindow,
                         }
 
                         for (int k = 0; k < 3 && k < dstNComps; ++k) {
-                            if (k >= srcNComps) { // e.g. srcNComps = 2 && dstNComps == 3 or 4
+                            if ( (srcNComps > 1) && (k >= srcNComps) ) { // e.g. srcNComps = 2 && dstNComps == 3 or 4
                                 dstPixels[k] =  0;
                                 continue;
                             }
-                            SRCPIX sourcePixel = srcPixels[k];
+                            SRCPIX sourcePixel = srcPixels[(srcNComps == 1) ? 0 : k];
                             DSTPIX pix;
                             if ( !useColorspaces || (!srcLutOp && !dstLutOp) ) {
                                 if (dstMaxValue == 255) {
@@ -445,13 +452,19 @@ Image::convertToFormatInternalForColorSpace(const RectI & renderWindow,
                             } // if (!useColorspaces || (!srcLut && !dstLut)) {
                             dstPixels[k] =  pix;
 #                 ifdef DEBUG_NAN
-                            assert( (std::isnan)(srcPixels[k]) || !std::isnan(dstPixels[k]) ); // check for NaN
+                            assert( (std::isnan)(sourcePixel) || !std::isnan(dstPixels[k]) ); // check for NaN
 #                 endif
                         } // for (int k = 0; k < k < 3 && k < dstNComps; ++k) {
 
                         if (dstNComps == 4) {
-                            // For alpha channel, fill with 1, we reach here only if converting RGB-->RGBA or XY--->RGBA
-                            dstPixels[3] =  convertPixelDepth<float, DSTPIX>(useAlpha0 ? 0.f : 1.f);
+                            if (srcNComps == 1) {
+                                // the value of a one-channel plane is its alpha too, as in Natron 2.5 and the
+                                // reference host: depth.Z = 5 gives (5, 5, 5, 5)
+                                dstPixels[3] = convertPixelDepth<SRCPIX, DSTPIX>(srcPixels[0]);
+                            } else {
+                                // For alpha channel, fill with 1, we reach here only if converting RGB-->RGBA or XY--->RGBA
+                                dstPixels[3] =  convertPixelDepth<float, DSTPIX>(useAlpha0 ? 0.f : 1.f);
+                            }
                         }
                     } // if (srcNComps == 1) {
                 } // if (dstNComps == 1) {

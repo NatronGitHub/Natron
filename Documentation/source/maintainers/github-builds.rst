@@ -54,6 +54,9 @@ Overview
    * - *Project Python round trip* (``project_python_roundtrip.yml``)
      - Sunday 13:37 UTC; by hand
      - the Python project format against the ``.ntp``, on the packages
+   * - *Release version feed* (``release_feed.yml``)
+     - a stable pre-release is turned into a release; by hand
+     - ``LATEST_VERSION.txt``, an asset of that release (`The update feeds`_)
    * - *Build pacman repo* (``build_pacman_repo.yml``)
      - by hand; ``v*`` tags
      - the Windows package repository (``tools/MINGW-packages``)
@@ -81,7 +84,7 @@ runs ``ctest`` (the ``Tests`` google-test binary, the Python-driven
 ``NatronRenderer`` tests and the GUI tests, see :ref:`maint-tests`):
 
 - **Linux** (``unix_test``): Ubuntu 24.04 with its Qt 5, PySide2 5.15.13 and
-  Python 3.12 (pinned: Ubuntu 26.04 no longer ships PySide2), gcc, ``make``.
+  Python 3.12 (pinned: Ubuntu 26.04 no longer ships PySide2), gcc and Ninja.
   Before building, it runs the unit tests of the Python tools (``python3 -m unittest discover -s
   tools/utils -p 'test_*.py'``). The tests use the ``natron_testing``
   builds of openfx-io and openfx-misc (Ubuntu 24.04 zips) and
@@ -91,8 +94,8 @@ runs ``ctest`` (the ``Tests`` google-test binary, the Python-driven
   need Natron's package repository, which only the plug-ins and the Windows
   package use. The tests use the ``natron_testing`` UCRT64 builds of openfx-io and
   openfx-misc.
-- **macOS** (``macos-test``): macOS 15 arm64, the system (Xcode) clang and
-  MacPorts libraries (Python 3.11, PySide2), never Homebrew, which the job
+- **macOS** (``macos-test``): macOS 15 arm64, the system (Xcode) clang,
+  MacPorts' CMake and Ninja and MacPorts libraries (Python 3.11, PySide2), never Homebrew, which the job
   takes off the ``PATH``. ``/opt/local`` is restored from a cache keyed on the
   MacPorts version, the overlay (``tools/MacPorts``), the port list and
   ``MACPORTS_CACHE_VERSION`` (bump it to drop the cache). There are no prebuilt
@@ -187,9 +190,10 @@ RB-2.6, one after the other (after the plug-in repositories' Saturday runs):
        Linux and Windows results
    * - 04:47
      - ``linux_packages.yml``
-     - nothing if the build key is unchanged; else SDK image (only if its
-       definition changed) and ``linux-sdk`` archive, archives,
-       Natron-Tests, ``natron_testing``, ``natron-weekly``
+     - if the build key is unchanged, only Natron-Tests, on the matching
+       ``natron-weekly`` build; else SDK image (only if its definition
+       changed) and ``linux-sdk`` archive, archives, Natron-Tests,
+       ``natron_testing``, ``natron-weekly``
    * - 05:17
      - ``macos_x86_64.yml``
      - SDK (reused, updated or rebuilt; ``macos-sdk``), DMG, Natron-Tests,
@@ -223,10 +227,13 @@ is how Natron's workflows apply them:
   those commits (``IO_COMMIT``, ``MISC_COMMIT``, ``ARENA_COMMIT`` and
   ``GMIC_COMMIT`` of ``launchBuildMain.sh``). A scheduled run whose key is the
   one recorded with the newest ``natron-weekly`` build of both archs
-  (``-build-key.txt``; ``sdk_release.sh unchanged``) skips everything else,
-  and its summary says "unchanged since <date> (<key>)". Its ``test`` and
-  ``test_latest`` jobs skip too for now; ``skip_tests=false`` in ``build_key``
-  makes them run on the ``natron_testing`` archives. A
+  (``-build-key.txt``; ``sdk_release.sh unchanged``) skips the SDK, package
+  and publishing jobs, and its summary says "unchanged since <date> (<key>)". Its ``test`` and
+  ``test_latest`` jobs (rolling: dnf in ``rockylinux/rockylinux:9``, apt on
+  the Ubuntu runner) still run, on the ``natron-weekly`` build of that key for
+  each arch (``weekly_x86_64`` and ``weekly_aarch64`` of ``build_key``,
+  downloaded with ``sdk_release.sh download``); a failure fails the run, and
+  nothing is published. A
   ``rebuild_sdk`` run keeps the key (same hash) and replaces the
   ``linux-sdk`` archive of that hash.
 - **macos_x86_64.yml, macos_arm64.yml and build_installer.yml** never skip
@@ -256,7 +263,7 @@ the parts and checks the ``.sha256``); ``sdk_release_test.sh`` (run by
 full SDK is two
 downloads: the osmesa-install OSMesa/LLVM archive of the platform and
 architecture (release ``osmesa-mesa-<Mesa>-llvm-<LLVM>`` of
-`osmesa-install <https://github.com/devernay/osmesa-install/releases>`_,
+`osmesa-install <https://github.com/devernay/osmesa-install/releases>`__,
 with ``SHA256SUMS``), then the newest Natron SDK archive:
 
 .. list-table::
@@ -293,6 +300,13 @@ with ``SHA256SUMS``), then the newest Natron SDK archive:
        without a ``.sha256`` need theirs uploaded once by hand
        (``tools/MINGW-packages/README.md``)
 
+Next to each SDK archive and zip that these workflows publish,
+``<archive>.SOURCES.txt`` and ``<archive>.sources.tar.xz`` say where its
+source is and list it: they are uploaded with the archive, and ``prune``
+deletes them with it. The Linux SDK image has the same files
+(`The SDK image`_). The archives and images made before them have none (see
+:doc:`sdk-source-mirror` for what to do with them).
+
 The macOS and Linux SDKs still build their own OSMesa and LLVM
 (the same Mesa 25.0.7 and LLVM 19.1.7), which their archives carry, so the
 osmesa-install archive is only needed for builds outside these SDKs. CI
@@ -316,7 +330,8 @@ reads the SDKs this way:
   their versions: those versions if dnf still has them, else the current
   ones), ``. /opt/Natron-sdk/natron-sdk-env.sh`` sets the environment of the
   image, and the build runs under ``scl enable gcc-toolset-14``, as in CI.
-  ``natron-sdk.txt`` has the hash, the image digest, the commit and the run.
+  ``natron-sdk.txt`` has the hash, the image digest, the commit and the run,
+  and the image's label, which names the commit that built the image.
   **This route is rolling** (the container and its packages move): a job that
   wants the build-key skip builds in the pinned image
   ``ghcr.io/natrongithub/natron-sdk-rockylinux9:<hash>-<arch>`` instead.
@@ -360,11 +375,15 @@ All of Natron's dependencies are built in the Rocky Linux 9 SDK Docker image
 ``ghcr.io/natrongithub/natron-sdk-rockylinux9``.
 
 - **The SDK hash.** The ``build_key`` job hashes the git tree entries of
-  everything the SDK build uses: ``tools/jenkins/include/scripts/build-Linux-sdk.sh``,
+  everything the SDK build uses (``.github/workflows/linux_sdk_hash.sh``):
+  ``tools/jenkins/include/scripts/build-Linux-sdk.sh``,
   ``tools/jenkins/include/scripts/pkg``, ``tools/jenkins/include/patches``,
-  ``tools/jenkins/common.sh``, ``tools/jenkins/compiler-common.sh`` and
+  ``tools/jenkins/sdk-common.sh`` (the settings that the SDK build shares
+  with the Natron build scripts, which source it through ``common.sh``) and
   ``tools/docker/natron-sdk-rockylinux`` (first 16 hex digits of the
-  sha256). The image is tagged ``:<hash>`` (multi-arch), ``:<hash>-amd64`` and
+  sha256). ``common.sh``, ``compiler-common.sh`` and the other Natron build
+  scripts are not part of it: the package job runs them from its own
+  checkout, not from their copies in the image. The image is tagged ``:<hash>`` (multi-arch), ``:<hash>-amd64`` and
   ``:<hash>-arm64``; on the default branch, ``:latest`` moves to it.
 - **What triggers a rebuild:** only a change of one of those files (a new
   hash with no image yet), or a manual run with ``rebuild_sdk`` checked,
@@ -373,7 +392,7 @@ All of Natron's dependencies are built in the Rocky Linux 9 SDK Docker image
   is, so a weekly run doesn't pick up new Rocky Linux packages by itself.
 - **Stages.** The whole SDK takes longer than the 6 hours a GitHub-hosted job
   may run, so ``tools/docker/natron-sdk-rockylinux/split-stages.sh`` splits
-  its Dockerfile into stages (``STAGE_ENDS="postgresql libheif ffmpeg"``),
+  its Dockerfile into stages (``STAGE_ENDS="git libheif ffmpeg"``),
   each built by one job (``sdk_stage1`` to ``sdk_stage4``, then
   ``sdk_final``) of ``linux_sdk_stage.yml`` and pushed as
   ``:<hash>-<arch>-stage<N>``. A stage that already exists (a re-run) isn't
@@ -381,9 +400,15 @@ All of Natron's dependencies are built in the Rocky Linux 9 SDK Docker image
   cache (``:buildcache-<arch>-<stage>``), which only the default branch
   updates. Changing ``STAGE_ENDS`` changes the hash, and the number of
   ``sdk_stage<N>`` jobs in ``linux_packages.yml`` must match it.
+- **The directions to its source.** ``build.sh`` runs
+  ``tools/license/source-archive.sh collect -S`` and puts its
+  ``SOURCES.txt`` into the image as ``/opt/Natron-sdk/SOURCES.txt``, with
+  the manifest as ``/opt/Natron-sdk.sources.tar.xz`` and the label
+  ``org.natrongithub.sdk.sources``, which names the file and the
+  ``Natron-<commit>/`` folder on SourceForge (:doc:`sdk-source-mirror`).
 - **The archive.** On RB-2.6, ``sdk_archive`` publishes the image's
   ``SDK_HOME`` on the ``linux-sdk`` release, once per hash (`The SDK
-  releases`_).
+  releases`_), with the image's two files next to it.
 
 The archives and their tests
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -503,6 +528,43 @@ natron-weekly, where it marks the build as complete (on natron_testing it goes
 up with the package). ``publish_weekly_test.sh`` tests it with a fake ``gh``,
 in ``ci.yml``.
 
+The update feeds
+~~~~~~~~~~~~~~~~
+
+Natron's update check at launch reads two files, written by
+``.github/workflows/version_feed.sh`` (the version of ``Global/Macros.h``,
+the development status, the build number, the date and the commit). When a
+file is missing (a 404), the check offers nothing.
+
+- ``LATEST_VERSION.txt``, the latest stable release. ``release_feed.yml``
+  uploads it to a stable release when its pre-release is turned into a
+  release (see `Releases`_), with the build number 0 of the release builds.
+  GitHub runs that workflow from the tag, so only the releases tagged after
+  it was added get the file. Natron reads
+  ``releases/latest/download/LATEST_VERSION.txt``, which redirects to the
+  asset of the release that GitHub marks as the latest, so the pre-releases
+  never change it. Natron 2.5 and older read
+  ``https://natrongithub.github.io/LATEST_VERSION.txt``: the deployment
+  workflow of the site,
+  `jekyll.yml <https://github.com/NatronGitHub/natrongithub.github.io/blob/main/.github/workflows/jekyll.yml>`_,
+  downloads the file from that URL before it builds the site, and deploys
+  the site without it while the URL is a 404.
+- ``LATEST_WEEKLY-<os>-<arch>.txt``, the latest weekly build of one
+  platform, with the platform names of the dated packages
+  (``Linux-x86_64``, ``Linux-aarch64``, ``macOS-arm64``, ``macOS-x86_64``,
+  ``Windows-x86_64``, ``Windows-arm64``). Only snapshot builds read it, the
+  file of their own platform. Each package job's ``publish_weekly.sh``
+  replaces the file of its platform on natron-weekly after the package,
+  under that stable name, which the 30-day pruning never deletes (it only
+  deletes the dated names). A platform whose package failed keeps the feed
+  of its last published package. natron-weekly must stay a pre-release
+  (``publish_weekly.sh`` marks it as one again otherwise), so that
+  ``releases/latest`` is the latest stable release.
+
+A snapshot build compares its build date (``NATRON_BUILD_DATE``, which
+``build-natron.sh`` sets from the date of the build) and its commit with
+those of the weekly build, and is offered the newer of the two files.
+
 Windows
 -------
 
@@ -558,22 +620,23 @@ The Windows installer and portable zip
 ``windows-2022`` and, in the weekly and tag runs (or with ``msystem``), in
 CLANGARM64 on ``windows-11-arm``, with the package repository pinned by
 ``windows_pacman_repo_version.txt``. Windows has two separate downloads,
-made from the same portable tree: the installer, ``<name>-Setup.exe``
-(Inno Setup: ``Natron.iss``, compiled with ``/DNatronSource=<tree>``, so the
-files are compressed in it, and ``/DNatronLicense=<file>``, the licence page
-written by ``build-Windows-installer.sh``), and the portable zip, which users
-unzip and run in place (its files at its root, so that *Extract All* makes one
-folder named after the zip; no Setup.exe in it). The ``win-installer`` job
-makes both, checks that the zip holds only the portable tree and that its paths
-stay under ``MAX_PATH`` when extracted into a Downloads folder, checks that
-every plug-in loads (``verify_plugin_loads.cpp``), runs the bundle without
-MSYS2, installs, upgrades, runs and uninstalls Natron with the Setup.exe, and
-compares the tree's file list and DLLs with the 2.6.0-alpha1 package (the
-``compare-<installer>`` artifact). Its artifacts are the zip itself (so
-downloading it gives a zip that holds the portable zip) and the Setup.exe
-(``<name>-Setup``). The build runs in a short workspace path (``D:/nbw``;
-``C:/nbw`` on ``windows-11-arm``, which has no ``D:`` drive), because of
-Windows' 260-character ``MAX_PATH``.
+made from the same portable tree: the installer, ``<name>-Setup.exe`` (Inno
+Setup: ``Natron.iss``, compiled with ``/DNatronSource=<tree>``, so the files
+are compressed in it, ``/DNatronLicense=<file>``, the licence page written by
+``build-Windows-installer.sh``, and ``/DGmicBundle=<name>``, the G'MIC bundle,
+whose name has G'MIC's major version: ``GMIC4.ofx.bundle``), and the portable
+zip, which users unzip and run in place (its files at its root, so that
+*Extract All* makes one folder named after the zip; no Setup.exe in it). The
+``win-installer`` job makes both, checks that the zip holds only the portable
+tree and that its paths stay under ``MAX_PATH`` when extracted into a Downloads
+folder, checks that every plug-in loads (``verify_plugin_loads.cpp``), runs the
+bundle without MSYS2, installs, upgrades, runs and uninstalls Natron with the
+Setup.exe, and compares the tree's file list and DLLs with the 2.6.0-alpha1
+package (the ``compare-<installer>`` artifact). Its artifacts are the zip
+itself (so downloading it gives a zip that holds the portable zip) and the
+Setup.exe (``<name>-Setup``). The build runs in a short workspace path
+(``D:/nbw``; ``C:/nbw`` on ``windows-11-arm``, which has no ``D:`` drive),
+because of Windows' 260-character ``MAX_PATH``.
 
 The ``natron-tests`` job then runs Natron-Tests on Natron as users get it:
 on a fresh runner that never had MSYS2 (``windows-latest``, or
@@ -629,9 +692,11 @@ and runners:
 
    - *Key, reuse and update.* The SDK artifact,
      ``natron-sdk-macos-<arch>-<key>`` (kept 90 days), is keyed by a hash of
-     what defines it (``tools/MacPorts``, ``provision.sh``,
-     ``check-minos.sh``, ``tools/jenkins/macos-release.sh``,
-     ``macos_sdk.sh``). On RB-2.6, the SDK that built a DMG is also
+     what defines it, and only that (``tools/MacPorts`` without its
+     ``skills``, ``provision.sh``, ``check-minos.sh``,
+     ``tools/jenkins/macos-release.sh``, ``tools/jenkins/omp-probe.cpp``,
+     ``macos_sdk.sh``): the Natron build (``provision.sh``'s ``build`` step
+     runs ``tools/tart/build-dmg.sh``) is not part of it. On RB-2.6, the SDK that built a DMG is also
      published on the ``macos-sdk`` release (`The SDK releases`_). The
      ``find`` job (``macos_sdk.sh find``, on a Linux runner) looks at that
      release, then among the earlier runs of the same workflow: it reuses an
@@ -834,8 +899,12 @@ Other workflows
   RB-2.6), or the ``linux_packages.yml`` or ``build_installer.yml`` run given
   by ``package_run_id``; ``natron_build=source`` builds ``natron_ref``
   instead (RelWithDebInfo, for backtraces with symbols), e.g. a commit before
-  a fix. ctest runs a short version without BayMax (``RenderSoakTest``, and
-  ``RenderSoakNoThreadsTest`` with multithreading off) in every CI build.
+  a fix. When every run of the first cycle of graphs, drivers and
+  configurations fails without a stall, the soak stops there; the job summary
+  gives the result, and which commit the soaked Natron is of, and of when.
+  ctest runs a short version without BayMax
+  (``RenderSoakTest``, and ``RenderSoakNoThreadsTest`` with multithreading
+  off) in every CI build.
 - **Project Python round trip** (``project_python_roundtrip.yml``, weekly
   and by hand): ``Tests/gui/run_ntp_python_roundtrip_test.py`` saves each
   Natron-Tests project (BayMax and Spaceship included) and each project of
@@ -843,7 +912,8 @@ Other workflows
   as a text ``.ntp`` again, and compares the two ``.ntp`` files. It
   builds nothing: it uses the Linux x86_64 archive of ``natron_testing`` and
   the Windows portable zip of the last successful ``build_installer.yml``
-  run on RB-2.6 (a manual run can name other runs). A difference fails the job
+  run on RB-2.6 (a manual run can name other runs); the job summary says
+  which commit each package is of, and of when. A difference fails the job
   unless ``Tests/gui/ntp_python_roundtrip_allowlist.txt`` lists it, with the
   issue that tracks it; remove the entry when the issue is fixed. The
   ``NtpPythonRoundTripTest`` ctest runs the same check on the built-in
@@ -897,6 +967,10 @@ Natron's GitHub releases are made from tags:
       done
       git tag -a v2.6.0-rc1 -m "Natron 2.6.0-rc1" && git push origin v2.6.0-rc1
 
+  For a stable release (``v2.6.0``), regenerate and commit Natron's plug-in
+  pages before tagging Natron, and commit the plug-in repositories' new
+  baselines after it (see :ref:`maint-guidelines-releases`).
+
   ``tools/tart/natron-build.sh -b v2.6.0-rc1`` makes the same release build
   locally. A stable tag (``v2.6.0``) only triggers ``build_installer.yml``:
   run ``linux_packages.yml`` and the macOS workflows by hand on the tag. ``linux_packages.yml`` attaches
@@ -920,6 +994,22 @@ Natron's GitHub releases are made from tags:
   with the plug-in branch heads of that moment). If a test fails, withdraw
   the DMGs from the release until it is fixed (see "Test a DMG on a bare
   macOS 14" in ``tools/tart/README.md``).
+- **For each release, before it is announced**, stage and upload the source
+  code of its packages to SourceForge, and keep the "Source code:" line in the
+  release notes (see "The corresponding source of the packages" in
+  :doc:`sdk-source-mirror`); the sources of the packages of the weekly and
+  on-demand runs are uploaded on the day of each run.
+- **To publish a stable release**, once its packages are attached and
+  tested, turn its pre-release into the latest release::
+
+      gh release edit v2.6.0 -R NatronGitHub/Natron --prerelease=false --latest
+
+  That runs ``release_feed.yml``, which uploads ``LATEST_VERSION.txt`` to
+  it (`The update feeds`_); check that the asset is there. Then deploy the
+  site once by hand, so that it serves the new file to Natron 2.5 and
+  older::
+
+      gh workflow run jekyll.yml -R NatronGitHub/natrongithub.github.io
 
 How to
 ------

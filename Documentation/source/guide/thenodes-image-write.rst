@@ -127,6 +127,8 @@ QuickTime and other movie options:
 See also
 --------
 
+- :ref:`tutorials-delivery`: which format to deliver to an editor, a web
+  site or a chat, and how to check it.
 - :ref:`tutorials-ffmpeg-di`: producing ProRes, DNxHR and other digital
   intermediates.
 - :ref:`tutorials-ffmpeg-hevc`: encoding HEVC (H.265) from Natron or with

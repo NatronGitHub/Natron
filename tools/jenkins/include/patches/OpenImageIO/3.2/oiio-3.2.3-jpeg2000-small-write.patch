@@ -1,0 +1,52 @@
+diff --git a/src/jpeg2000.imageio/jpeg2000output.cpp b/src/jpeg2000.imageio/jpeg2000output.cpp
+index 538861051..7b9ea3393 100644
+--- a/src/jpeg2000.imageio/jpeg2000output.cpp
++++ b/src/jpeg2000.imageio/jpeg2000output.cpp
+@@ -329,7 +329,7 @@ Jpeg2000Output::write_scanline(int y, int z, TypeDesc format, const void* data,
+             copy_scanline<uint16_t>(y, z, data);
+ 
+     if (y == m_spec.height - 1)
+-        save_image();
++        return save_image();
+ 
+     return true;
+ }
+@@ -410,14 +410,19 @@ Jpeg2000Output::save_image()
+ #endif
+ 
+     m_codec = create_compressor();
+-    if (!m_codec)
++    if (!m_codec) {
++        errorfmt("Cannot create a JPEG 2000 encoder for \"{}\"", m_filename);
+         return false;
++    }
+ 
+     opj_set_error_handler(m_codec, openjpeg_error_callback, this);
+     opj_set_warning_handler(m_codec, openjpeg_dummy_callback, NULL);
+     opj_set_info_handler(m_codec, openjpeg_dummy_callback, NULL);
+ 
+-    opj_setup_encoder(m_codec, &m_compression_parameters, m_image);
++    if (!opj_setup_encoder(m_codec, &m_compression_parameters, m_image)) {
++        errorfmt("Failed write jpeg2000::save_image");
++        return false;
++    }
+ 
+ #if OIIO_OPJ_VERSION >= 20400
+     // Set up multithread in OpenJPEG library -- added in OpenJPEG 2.2,
+@@ -623,6 +628,16 @@ Jpeg2000Output::setup_compression_params()
+     m_compression_parameters.tcp_numlayers++;
+     m_compression_parameters.cp_disto_alloc = 1;
+ 
++    // OpenJPEG needs each tile-component to be at least 2^(numresolution-1)
++    // samples wide and high, and otherwise fails in opj_end_compress(). The
++    // codestream is not tiled, so use fewer resolutions for small images.
++    const int64_t min_size = std::min(m_spec.width, m_spec.height);
++    int numresolution      = 1;
++    while (numresolution < m_compression_parameters.numresolution
++           && (int64_t(1) << numresolution) <= min_size)
++        ++numresolution;
++    m_compression_parameters.numresolution = numresolution;
++
+     const ParamValue* is_cinema2k = m_spec.find_attribute("jpeg2000:Cinema2K",
+                                                           TypeDesc::UINT);
+     if (is_cinema2k)

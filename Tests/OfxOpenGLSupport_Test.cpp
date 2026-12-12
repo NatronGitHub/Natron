@@ -45,6 +45,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <ofxGPURender.h>
+
 #include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
@@ -55,6 +57,7 @@
 #include "Engine/Node.h"
 #include "Engine/GPUContextPool.h"
 #include "Engine/ParallelRenderArgs.h"
+#include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/Settings.h"
 #include "Engine/TimeLine.h"
@@ -64,15 +67,24 @@
 // Tests/OfxTestPlugin/NatronTestPluginOpenGL.cpp
 #define kNatronTestPluginGLAttachFailed "net.natron.test.GLAttachFailed"
 #define kNatronTestPluginGLAttachFailedNeeded "net.natron.test.GLAttachFailedNeeded"
+#define kNatronTestPluginGLAttachFailedNeededCPU "net.natron.test.GLAttachFailedNeededCPU"
 
 NATRON_NAMESPACE_USING
 
 namespace {
+// OpenGL first: without a usable OpenGL renderer at startup, the plug-in scan doesn't offer GLAttachFailedNeeded
+// (HostSupport's ImageEffect::canRenderOnHost()), and the test is skipped rather than failed (TestsOpenGLSoftware runs
+// it on Linux with a software renderer)
 bool
 canRunTest(const char* pluginID,
            bool needsOpenGL)
 {
-    return NatronTestPlugin::requireTestPlugins({ pluginID }) && ( !needsOpenGL || NatronTest::requireOpenGLRendering() );
+    if (needsOpenGL) {
+        return NatronTest::requireOpenGLRendering() && NatronTestPlugin::requireTestPlugins({ pluginID });
+    }
+
+    return NatronTestPlugin::requireGPUOnlyTestPlugin( pluginID,
+                                                       NatronTestPlugin::hostSupportsAnyGPUApi({ kOfxImageEffectPropOpenGLRenderSupported }) );
 }
 
 using NatronTest::createNode;
@@ -142,6 +154,35 @@ renderFrame(const NodePtr& node,
 
     return outputPlanes.begin()->second;
 }
+// Turns off the OpenGL switch of a plug-in (Preferences > Plug-ins) while it lives
+class PluginOpenGLOff
+{
+public:
+    explicit PluginOpenGLOff(const char* pluginID)
+        : _plugin( appPTR->getPluginBinary(QString::fromUtf8(pluginID), -1, -1, false) )
+    {
+        if (_plugin) {
+            _wasEnabled = _plugin->isOpenGLEnabled();
+            _plugin->setOpenGLEnabled(false);
+        }
+    }
+
+    ~PluginOpenGLOff()
+    {
+        if (_plugin) {
+            _plugin->setOpenGLEnabled(_wasEnabled);
+        }
+    }
+
+    PluginOpenGLOff(const PluginOpenGLOff&) = delete;
+    PluginOpenGLOff& operator=(const PluginOpenGLOff&) = delete;
+
+    Plugin* plugin() const { return _plugin; }
+
+private:
+    Plugin* _plugin;
+    bool _wasEnabled = true;
+};
 } // anonymous namespace
 
 // ContextAttached fails: the frame is rendered on the CPU, and OpenGL is not tried again.
@@ -170,6 +211,31 @@ TEST(OfxOpenGLSupport, ContextAttachFailedRendersOnTheCPU)
     EXPECT_EQ( attach + 1, NatronTestPlugin::counter("GLAttachFailed.attach") );
     EXPECT_EQ( cpuRenders + 2, NatronTestPlugin::counter("GLAttachFailed.cpuRenders") );
     EXPECT_EQ( 0, NatronTestPlugin::counter("GLAttachFailed.detach") );
+
+    node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+}
+
+// The same plug-in (OpenGL "true"), with its OpenGL switch off in Preferences > Plug-ins: it renders on the CPU
+// without taking an OpenGL context (Node::getCurrentOpenGLRenderSupport()).
+TEST(OfxOpenGLSupport, ContextAttachNotTriedWhenOpenGLIsOffForThePlugin)
+{
+    if ( !canRunTest(kNatronTestPluginGLAttachFailed, true) ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler(Settings::eEnableOpenGLEnabled);
+    PluginOpenGLOff off(kNatronTestPluginGLAttachFailed);
+    ASSERT_TRUE( off.plugin() );
+    NodePtr node = createNode(kNatronTestPluginGLAttachFailed);
+    ASSERT_TRUE( bool(node) );
+    EXPECT_EQ( ePluginOpenGLRenderSupportNone, node->getCurrentOpenGLRenderSupport() );
+
+    const int attach = NatronTestPlugin::counter("GLAttachFailed.attach");
+    const int glRenders = NatronTestPlugin::counter("GLAttachFailed.glRenders");
+    const int cpuRenders = NatronTestPlugin::counter("GLAttachFailed.cpuRenders");
+    EXPECT_TRUE( bool( renderFrame(node, 1.) ) );
+    EXPECT_EQ( attach, NatronTestPlugin::counter("GLAttachFailed.attach") ) << "no OpenGL context";
+    EXPECT_EQ( glRenders, NatronTestPlugin::counter("GLAttachFailed.glRenders") );
+    EXPECT_EQ( cpuRenders + 1, NatronTestPlugin::counter("GLAttachFailed.cpuRenders") );
 
     node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
 }
@@ -218,6 +284,106 @@ TEST(OfxOpenGLSupport, NeededButDisabled)
     EXPECT_FALSE( bool( renderFrame(node, 1.) ) );
     EXPECT_EQ( attach, NatronTestPlugin::counter("GLAttachFailedNeeded.attach") );
     EXPECT_EQ( cpuRenders, NatronTestPlugin::counter("GLAttachFailedNeeded.cpuRenders") );
+
+    node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+}
+
+// A plug-in that needs OpenGL but set kOfxImageEffectPropCPURenderSupported to "true" itself may render on the CPU
+// (openfx HostSupport's ImageEffect::canRenderOnCPU()): when attaching the context fails, the frame is rendered again
+// on the CPU (OpenGL::cpuRetryAllowed()), and OpenGL is not tried again. With the default "true", it fails
+// (ContextAttachFailedNeeded).
+TEST(OfxOpenGLSupport, ContextAttachFailedNeededWithCPURendersOnTheCPU)
+{
+    if ( !canRunTest(kNatronTestPluginGLAttachFailedNeededCPU, true) ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler(Settings::eEnableOpenGLEnabled);
+    NodePtr node = createNode(kNatronTestPluginGLAttachFailedNeededCPU);
+    ASSERT_TRUE( bool(node) );
+    ASSERT_EQ( ePluginOpenGLRenderSupportNeeded, node->getPlugin()->getPluginOpenGLRenderSupport() );
+    EXPECT_TRUE( node->getEffectInstance()->canRenderOnCPU() );
+    ASSERT_EQ( ePluginOpenGLRenderSupportYes, node->getCurrentOpenGLRenderSupport() ) << "renders as OpenGL \"true\"";
+
+    const int attach = NatronTestPlugin::counter("GLAttachFailedNeededCPU.attach");
+    const int glRenders = NatronTestPlugin::counter("GLAttachFailedNeededCPU.glRenders");
+    const int cpuRenders = NatronTestPlugin::counter("GLAttachFailedNeededCPU.cpuRenders");
+    EXPECT_TRUE( bool( renderFrame(node, 1.) ) ) << "the render failed instead of falling back to the CPU";
+    EXPECT_EQ( attach + 1, NatronTestPlugin::counter("GLAttachFailedNeededCPU.attach") );
+    EXPECT_EQ( cpuRenders + 1, NatronTestPlugin::counter("GLAttachFailedNeededCPU.cpuRenders") );
+    EXPECT_TRUE( bool( renderFrame(node, 2.) ) );
+    EXPECT_EQ( attach + 1, NatronTestPlugin::counter("GLAttachFailedNeededCPU.attach") ) << "OpenGL is not tried again";
+    EXPECT_EQ( cpuRenders + 2, NatronTestPlugin::counter("GLAttachFailedNeededCPU.cpuRenders") );
+    EXPECT_EQ( glRenders, NatronTestPlugin::counter("GLAttachFailedNeededCPU.glRenders") );
+
+    node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+}
+
+// The same plug-in, rendered where OpenGL rendering is disabled: it renders on the CPU (NeededButDisabled: it fails
+// with the default "true").
+TEST(OfxOpenGLSupport, NeededButDisabledWithCPURendersOnTheCPU)
+{
+    if ( !canRunTest(kNatronTestPluginGLAttachFailedNeededCPU, false) ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering disabler(Settings::eEnableOpenGLDisabled);
+    ASSERT_FALSE( appPTR->getCurrentSettings()->isOpenGLRenderingEnabled() );
+    NodePtr node = createNode(kNatronTestPluginGLAttachFailedNeededCPU);
+    ASSERT_TRUE( bool(node) );
+
+    const int attach = NatronTestPlugin::counter("GLAttachFailedNeededCPU.attach");
+    const int cpuRenders = NatronTestPlugin::counter("GLAttachFailedNeededCPU.cpuRenders");
+    EXPECT_TRUE( bool( renderFrame(node, 1.) ) );
+    EXPECT_EQ( attach, NatronTestPlugin::counter("GLAttachFailedNeededCPU.attach") );
+    EXPECT_EQ( cpuRenders + 1, NatronTestPlugin::counter("GLAttachFailedNeededCPU.cpuRenders") );
+
+    node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+}
+
+// The same plug-in, where OpenGL rendering is enabled but the node's GPU Rendering is Disabled: as a plug-in whose
+// OpenGL is "true", it renders on the CPU without taking an OpenGL context (Node::getCurrentOpenGLRenderSupport()
+// checks the node, the project and a failed attach for it too).
+TEST(OfxOpenGLSupport, NeededButDisabledOnTheNodeWithCPURendersOnTheCPU)
+{
+    if ( !canRunTest(kNatronTestPluginGLAttachFailedNeededCPU, true) ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler(Settings::eEnableOpenGLEnabled);
+    NodePtr node = createNode(kNatronTestPluginGLAttachFailedNeededCPU);
+    ASSERT_TRUE( bool(node) );
+    KnobChoicePtr nodeGPU = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("enableGPURendering") );
+    ASSERT_TRUE(nodeGPU);
+    nodeGPU->setValue(1); // Disabled
+    EXPECT_EQ( ePluginOpenGLRenderSupportNone, node->getCurrentOpenGLRenderSupport() );
+
+    const int attach = NatronTestPlugin::counter("GLAttachFailedNeededCPU.attach");
+    const int cpuRenders = NatronTestPlugin::counter("GLAttachFailedNeededCPU.cpuRenders");
+    EXPECT_TRUE( bool( renderFrame(node, 1.) ) );
+    EXPECT_EQ( attach, NatronTestPlugin::counter("GLAttachFailedNeededCPU.attach") ) << "no OpenGL context";
+    EXPECT_EQ( cpuRenders + 1, NatronTestPlugin::counter("GLAttachFailedNeededCPU.cpuRenders") );
+
+    node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+}
+
+// The same plug-in, with its OpenGL switch off in Preferences > Plug-ins: it renders on the CPU without taking an
+// OpenGL context, as a plug-in whose OpenGL is "true" (ContextAttachNotTriedWhenOpenGLIsOffForThePlugin). A plug-in
+// that needs OpenGL without its own CPU "true" fails there, with the reason (renderRoI).
+TEST(OfxOpenGLSupport, NeededButDisabledForThePluginWithCPURendersOnTheCPU)
+{
+    if ( !canRunTest(kNatronTestPluginGLAttachFailedNeededCPU, true) ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler(Settings::eEnableOpenGLEnabled);
+    PluginOpenGLOff off(kNatronTestPluginGLAttachFailedNeededCPU);
+    ASSERT_TRUE( off.plugin() );
+    NodePtr node = createNode(kNatronTestPluginGLAttachFailedNeededCPU);
+    ASSERT_TRUE( bool(node) );
+    EXPECT_EQ( ePluginOpenGLRenderSupportNone, node->getCurrentOpenGLRenderSupport() );
+
+    const int attach = NatronTestPlugin::counter("GLAttachFailedNeededCPU.attach");
+    const int cpuRenders = NatronTestPlugin::counter("GLAttachFailedNeededCPU.cpuRenders");
+    EXPECT_TRUE( bool( renderFrame(node, 1.) ) );
+    EXPECT_EQ( attach, NatronTestPlugin::counter("GLAttachFailedNeededCPU.attach") ) << "no OpenGL context";
+    EXPECT_EQ( cpuRenders + 1, NatronTestPlugin::counter("GLAttachFailedNeededCPU.cpuRenders") );
 
     node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
 }

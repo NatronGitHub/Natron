@@ -28,6 +28,7 @@
 
 #include "Global/Macros.h"
 
+#include <array>
 #include <atomic>
 
 #include "Node.h"
@@ -337,6 +338,9 @@ public:
 
     //to the inputs in a thread-safe manner.
     EffectInstancePtr effect;  //< the effect hosted by this node
+    // protects effect: render threads copy it (Node::getEffectInstance()) while the main thread may reset it
+    // (Node::destroyNode())
+    mutable QMutex effectMutex;
 
     ///The accepted components in input and in output of the plug-in
     ///These two are also protected by inputsMutex
@@ -405,6 +409,8 @@ public:
     KnobBoolWPtr previewEnabledKnob;
     KnobBoolWPtr disableNodeKnob;
     KnobChoiceWPtr openglRenderingEnabledKnob;
+    /// the node's checkbox of each GPU API its plug-in supports (enable<API>Rendering), by GPUApi
+    std::array<KnobBoolWPtr, 4> gpuApiKnobs;
     KnobIntWPtr lifeTimeKnob;
     KnobBoolWPtr enableLifeTimeKnob;
     KnobStringWPtr knobChangedCallback;

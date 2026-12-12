@@ -224,7 +224,9 @@ by other nodes, nor the renders.
 **Auto-contrast**
    Adjusts gain and offset automatically to the range of values in the
    visible part of the image. This is useful for images with values far
-   outside the 0–1 range, such as depth or motion vectors.
+   outside the 0–1 range, such as depth or motion vectors. Infinite and NaN
+   values are left out of the range, so the infinite background of a depth
+   image doesn't flatten the rest of it.
 
 **Gamma**
    Applied after the gain and after the viewer color process, to the values

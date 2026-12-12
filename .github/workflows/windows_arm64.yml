@@ -161,7 +161,7 @@ jobs:
         run: |
           set -eo pipefail
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ inputs.config }}
-          cmake --build build
+          cmake --build build -j$(nproc)
           # the test plug-in is in the ARM64 folder that HostSupport searches (ofxhArchDirs.h)
           ls build/Tests/OfxPlugins/NatronTestPlugin.ofx.bundle/Contents/Win-arm64/
 
@@ -184,7 +184,7 @@ jobs:
           cmake -S openfx-io -B build-openfx-io -G Ninja -DCMAKE_BUILD_TYPE=Release -DOFX_CXX_STANDARD=17 \
             -DSEEXPR_HOME="$(cygpath -m "$MINGW_PREFIX")" \
             -DCMAKE_INSTALL_PREFIX="$(cygpath -m "$PWD/build")" -DPLUGIN_INSTALLDIR=Plugins
-          cmake --build build-openfx-io
+          cmake --build build-openfx-io -j$(nproc)
           cmake --install build-openfx-io
           ls build/Plugins/IO.ofx.bundle/Contents/Win-arm64/
 

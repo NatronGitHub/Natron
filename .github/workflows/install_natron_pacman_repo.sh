@@ -45,16 +45,38 @@ if [[ -e "${NATRON_REPO_DIR}/natron.db.tar.gz" ]]; then
     echo "Using the package repository already in ${NATRON_REPO_DIR}"
     REPO_URLS=()
 fi
+# fetch URL FILE: download URL into FILE (-O: never FILE.1)
+fetch() {
+    wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused --no-verbose -O "$2" "$1"
+}
+# sha256_ok ZIP: ZIP matches the checksum of ZIP.sha256 (sha256sum format, uploaded with it by
+# sdk_release.sh). This catches a corrupt or truncated download and a zip replaced without its
+# checksum; a zip republished with its new .sha256 still passes (#2168).
+sha256_ok() {
+    local expected actual
+    expected=$(tr -d '\r' < "$1.sha256" | awk 'NR == 1 { print tolower($1) }')
+    actual=$(sha256sum "$1" | awk '{ print $1 }')
+    if ! [[ "$expected" =~ ^[0-9a-f]{64}$ ]]; then
+        echo "::warning::$1.sha256 has no sha256"
+        return 1
+    elif [[ "$actual" != "$expected" ]]; then
+        echo "::warning::$1: sha256 $actual, expected $expected (from $1.sha256)"
+        return 1
+    fi
+}
 for repo_url in "${REPO_URLS[@]}"; do
     echo "Trying ${repo_url}/${REPO_RELEASE_PATH}"
-    # -O always writes to ${ZIP_FILENAME} (never ${ZIP_FILENAME}.1). wget leaves
-    # an empty or truncated file behind on failure, and a truncated zip can also
-    # come from an interrupted transfer, so remove it unless it is a valid zip.
-    if wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused --no-verbose -O "${ZIP_FILENAME}" "${repo_url}/${REPO_RELEASE_PATH}" && unzip -tq "${ZIP_FILENAME}" > /dev/null; then
-        echo "Fetched ${ZIP_FILENAME} from ${repo_url}"
+    # wget leaves an empty or truncated file behind on failure, and a truncated zip can also
+    # come from an interrupted transfer, so remove it unless its checksum matches and it is a
+    # valid zip. A zip without its .sha256 is not used either.
+    if fetch "${repo_url}/${REPO_RELEASE_PATH}" "${ZIP_FILENAME}" &&
+           fetch "${repo_url}/${REPO_RELEASE_PATH}.sha256" "${ZIP_FILENAME}.sha256" &&
+           sha256_ok "${ZIP_FILENAME}" && unzip -tq "${ZIP_FILENAME}" > /dev/null; then
+        echo "Fetched ${ZIP_FILENAME} from ${repo_url} (sha256 checked)"
+        rm -f "${ZIP_FILENAME}.sha256"
         break
     fi
-    rm -f "${ZIP_FILENAME}"
+    rm -f "${ZIP_FILENAME}" "${ZIP_FILENAME}.sha256"
 done
 
 if [[ -e "${NATRON_REPO_DIR}/natron.db.tar.gz" && ! -e ${ZIP_FILENAME} ]]; then
@@ -63,7 +85,7 @@ elif [[ -e ${ZIP_FILENAME} ]]; then
     unzip ${ZIP_FILENAME}
 elif [[ "${NATRON_REPO_NO_LOCAL_BUILD:-}" == "1" ]]; then
     # (build_installer.yml: building the whole repository takes hours, and needs Inno Setup)
-    echo "::error::${ZIP_FILENAME} is not on the windows-mingw-package-repo release: publish it, or (manual runs only) run the workflow with pacman_repo_run_id set to a \"Build pacman repo\" run of version ${WINDOWS_PACMAN_REPO_VERSION}"
+    echo "::error::no ${ZIP_FILENAME} with a matching .sha256 on the windows-mingw-package-repo release (see the warnings above): publish both (sdk_release.sh upload does), or (manual runs only) run the workflow with pacman_repo_run_id set to a \"Build pacman repo\" run of version ${WINDOWS_PACMAN_REPO_VERSION}"
     exit 1
 else
     echo "Failed to fetch ${ZIP_FILENAME}"

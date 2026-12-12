@@ -67,6 +67,10 @@
 #define kMergeOFXParamOperation "operation"
 #define kMergeOFXParamInvertMask "maskInvert"
 #define kConstantOFXParamColor "color"
+#define kGeneratorParamExtent "extent"
+#define kGeneratorParamExtentOptionDefault "default" // the RoD of the Source, if it is connected
+#define kMergeOFXParamBBox "bbox"
+#define kMergeOFXParamBBoxOptionB "b"
 #define kBlurCImgParamSize "size"
 #define kBlurCImgParamBoundary "boundary"
 #define kBlurCImgParamBoundaryOptionDirichlet "black"
@@ -123,15 +127,38 @@ isLoadingProjectOlderThan26(const RotoContext& context)
     return app && app->getProject()->isLoadingProjectOlderThan26();
 }
 
-// Whether item is a shape or a solid stroke whose operator is from, in a project of Natron 2.5 or earlier that is
-// loading: it becomes minus (B - a colour, 2.5's from). The other strokes merge as they did in 2.5: their from stays.
+// Whether item is a shape or a solid stroke of a project of Natron 2.5 or earlier that is loading: its operator from
+// becomes minus (B - a colour, 2.5's from, convertFromToMinus()). The other strokes merge as they did in 2.5: their
+// from stays.
 static bool
-isFromOfProjectOlderThan26(const RotoDrawableItem& item)
+convertsFromOfProjectOlderThan26(const RotoDrawableItem& item)
 {
     const RotoStrokeItem* isStroke = dynamic_cast<const RotoStrokeItem*>(&item);
 
-    return ( !isStroke || (isStroke->getBrushType() == eRotoStrokeTypeSolid) ) &&
-           ( item.getCompositingOperator() == (int)eMergeFrom ) && isLoadingProjectOlderThan26( *item.getContext() );
+    return ( !isStroke || (isStroke->getBrushType() == eRotoStrokeTypeSolid) ) && isLoadingProjectOlderThan26( *item.getContext() );
+}
+
+// Makes the from of an operator minus: its value, or each of its keyframes that is from, whatever the current frame
+// (#2476: an animated operator renders each frame with its keyframe, #2406). False if it has no from.
+static bool
+convertFromToMinus(KnobChoice& compOperator)
+{
+    const CurvePtr curve = compOperator.getCurve(ViewSpec::current(), 0);
+    const KeyFrameSet keys = curve ? curve->getKeyFrames_mt_safe() : KeyFrameSet();
+    bool converted = false;
+
+    for (const KeyFrame& k : keys) {
+        if ( (int)k.getValue() == (int)eMergeFrom ) {
+            compOperator.setValueAtTime(k.getTime(), (int)eMergeMinus, ViewSpec::all(), 0);
+            converted = true;
+        }
+    }
+    if ( keys.empty() && (compOperator.getValue() == (int)eMergeFrom) ) {
+        compOperator.setValue( (int)eMergeMinus );
+        converted = true;
+    }
+
+    return converted;
 }
 
 RotoDrawableItem::RotoDrawableItem(const RotoContextPtr& context,
@@ -355,7 +382,8 @@ setBlurBoundary(Node& blurNode,
     }
 }
 
-static void copyCloneTimeOffset(KnobInt& timeOffset, Node& timeOffsetNode, Node& frameHoldNode);
+static bool isRelativeAnimatedTimeOffset(KnobInt& timeOffset, KnobChoice& timeOffsetMode);
+static void copyCloneTimeOffset(KnobInt& timeOffset, KnobChoice& timeOffsetMode, Node& timeOffsetNode, Node& frameHoldNode);
 
 // The Extend Edges of the Transform node of a Clone or Reveal stroke (#2417), if the Transform plug-in has it
 // (openfx-misc, with SupportExt's extendEdges): with Black Outside off, the transformed source is extended beyond its
@@ -490,6 +518,18 @@ RotoDrawableItem::createBlendNodes()
         }
     }
     copyColorToConstant(*_imp->color, *_imp->colorNode);
+    // The colour has the RoD of its Source (refreshNodesConnections() connects it), and so has the blend of the image
+    // with the colour: the item's bounding box, or the image below it, also where it is outside the project format
+    // (#2449). The colour had the RoD of the project format: the blend of the whole frame was computed for every such
+    // item (#2442), and the colour was 0 outside the format.
+    KnobChoicePtr extent = std::dynamic_pointer_cast<KnobChoice>( _imp->colorNode->getKnobByName(kGeneratorParamExtent) );
+    if (extent) {
+        extent->setValueFromID(kGeneratorParamExtentOptionDefault, 0);
+    }
+    KnobChoicePtr bbox = std::dynamic_pointer_cast<KnobChoice>( _imp->blendNode->getKnobByName(kMergeOFXParamBBox) );
+    if (bbox) {
+        bbox->setValueFromID(kMergeOFXParamBBoxOptionB, 0);
+    }
 } // RotoDrawableItem::createBlendNodes
 
 void
@@ -682,7 +722,7 @@ RotoDrawableItem::createNodes(bool connectNodes)
     if ( (type == eRotoStrokeTypeClone) || (type == eRotoStrokeTypeReveal) ) {
         // the values of the stroke: a pasted copy has them already
         copyCloneKnobsToTransform();
-        copyCloneTimeOffset(*_imp->timeOffset, *_imp->timeOffsetNode, *_imp->frameHoldNode);
+        copyCloneTimeOffset(*_imp->timeOffset, *_imp->timeOffsetMode, *_imp->timeOffsetNode, *_imp->frameHoldNode);
     }
 
     if (connectNodes) {
@@ -714,6 +754,7 @@ RotoDrawableItem::disconnectNodes()
         _imp->frameHoldNode->disconnectInput(0);
     }
     if (_imp->blendNode) {
+        _imp->colorNode->disconnectInput(0);
         _imp->blendNode->disconnectInput(0);
         _imp->blendNode->disconnectInput(1);
     }
@@ -840,12 +881,46 @@ RotoDrawableItem::findPreviousInHierarchy()
     return findPreviousOfItemInLayer(layer.get(), this);
 }
 
+// Whether a Clone or Reveal stroke clones through its FrameHold node in the Relative mode: its offset is animated, which
+// TimeOffset's offset can't be (copyCloneTimeOffset())
+static bool
+isRelativeAnimatedTimeOffset(KnobInt& timeOffset,
+                             KnobChoice& timeOffsetMode)
+{
+    return (timeOffsetMode.getValue() == 0) && timeOffset.isAnimated(0);
+}
+
+// The frames that an animated Relative time offset clones, t + offset(t) at each frame t, as the curve of the frame of
+// a FrameHold node (#2438). Each keyframe of the offset gives one at the same frame, its value and its slopes plus
+// those of t (1), so that a cubic or linear segment between two keyframes is the offset's plus t, and so is the
+// extrapolation. After a Constant keyframe, the offset is the same up to the next keyframe: the frames go up by 1 a
+// frame, to one frame before the next keyframe (one more keyframe), then to the next offset.
+static void
+makeRelativeCloneFrames(const KeyFrameSet& offsetKeys,
+                        Curve* frames)
+{
+    for (KeyFrameSet::const_iterator it = offsetKeys.begin(); it != offsetKeys.end(); ++it) {
+        const bool constant = (it->getInterpolation() == eKeyframeTypeConstant);
+        frames->addKeyFrame( KeyFrame(it->getTime(), it->getTime() + it->getValue(), it->getLeftDerivative() + 1.,
+                                      constant ? 1. : it->getRightDerivative() + 1., eKeyframeTypeBroken) );
+        KeyFrameSet::const_iterator next = it;
+        ++next;
+        if ( constant && ( next != offsetKeys.end() ) && (next->getTime() - 1. > it->getTime()) ) {
+            const double t = next->getTime() - 1.;
+            frames->addKeyFrame( KeyFrame(t, t + it->getValue(), 1., 1., eKeyframeTypeBroken) );
+        }
+    }
+}
+
 // Copies the Clone time offset of a Clone or Reveal stroke to its TimeOffset node (the Relative mode: the stroke clones
-// the frame at that offset from the current one) and to its FrameHold node (Absolute: the frame number). TimeOffset
+// the frame at that offset from the current one) and to its FrameHold node (Absolute: the frame number; Relative,
+// when the offset is animated: the current frame plus the offset at that frame, which TimeOffset can't do). TimeOffset
 // shows frame t - offset of its input ("frame f from the input will be at f + offset"), hence the minus sign; its
-// offset is an integer in TimeOffset 1, a double since TimeOffset 2, and does not animate (#2416).
+// offset is an integer in TimeOffset 1, a double since TimeOffset 2, and does not animate (#2416): it has the offset
+// at the current frame.
 static void
 copyCloneTimeOffset(KnobInt& timeOffset,
+                    KnobChoice& timeOffsetMode,
                     Node& timeOffsetNode,
                     Node& frameHoldNode)
 {
@@ -858,7 +933,16 @@ copyCloneTimeOffset(KnobInt& timeOffset,
         isInt->setValue(-value);
     }
     KnobInt* firstFrame = dynamic_cast<KnobInt*>( frameHoldNode.getKnobByName(kFrameHoldParamFirstFrame).get() );
-    if (firstFrame) {
+    if (!firstFrame) {
+        return;
+    }
+    // the curve of the offset, or of the panel's if the stroke is selected (its master)
+    const CurvePtr curve = timeOffset.getCurve(ViewSpec::current(), 0);
+    if ( curve && isRelativeAnimatedTimeOffset(timeOffset, timeOffsetMode) ) {
+        Curve frames;
+        makeRelativeCloneFrames(curve->getKeyFrames_mt_safe(), &frames);
+        firstFrame->cloneCurve(ViewSpec::all(), 0, frames);
+    } else {
         firstFrame->clone(&timeOffset);
     }
 }
@@ -902,10 +986,9 @@ RotoDrawableItem::rotoKnobChanged(const KnobIPtr& knob,
         getContext()->s_breakMultiStroke();
     }
 
-    if ( (knob == compKnob) && isFromOfProjectOlderThan26(*this) ) {
-        // set by a PyPlug of a Natron 2.5 project while it loads: as 2.5 rendered it (see load())
-        compKnob->setValue( (int)eMergeMinus );
-
+    if ( (knob == compKnob) && convertsFromOfProjectOlderThan26(*this) && convertFromToMinus(*compKnob) ) {
+        // set by a PyPlug of a Natron 2.5 project while it loads: as 2.5 rendered it (see load()); the change of the
+        // conversion comes here again
         return;
     }
     if (knob == compKnob) {
@@ -960,9 +1043,9 @@ RotoDrawableItem::rotoKnobChanged(const KnobIPtr& knob,
         setBlurBoundary( *_imp->effectNode, _imp->natron25Brush->getValue() );
     } else if ( (knob == _imp->natron25Brush) && ( (type == eRotoStrokeTypeClone) || (type == eRotoStrokeTypeReveal) ) && _imp->effectNode ) {
         setCloneExtendEdges( *_imp->effectNode, _imp->natron25Brush->getValue() );
-    } else if ( (knob == _imp->timeOffset) && _imp->timeOffsetNode ) {
-        copyCloneTimeOffset(*_imp->timeOffset, *_imp->timeOffsetNode, *_imp->frameHoldNode);
-    } else if ( (knob == _imp->timeOffsetMode) && _imp->timeOffsetNode ) {
+    } else if ( ( (knob == _imp->timeOffset) || (knob == _imp->timeOffsetMode) ) && _imp->timeOffsetNode ) {
+        // the mode and the animation of the offset choose the node that clones (refreshNodesConnections())
+        copyCloneTimeOffset(*_imp->timeOffset, *_imp->timeOffsetMode, *_imp->timeOffsetNode, *_imp->frameHoldNode);
         refreshNodesConnections();
     }
 
@@ -1135,10 +1218,11 @@ RotoDrawableItem::refreshNodesConnections()
             effectInput = _imp->effectNode;
         } else {
             double timeOffsetMode_i = _imp->timeOffsetMode->getValue();
-            if (timeOffsetMode_i == 0) {
+            if ( (timeOffsetMode_i == 0) && !isRelativeAnimatedTimeOffset(*_imp->timeOffset, *_imp->timeOffsetMode) ) {
                 //relative
                 effectInput = _imp->timeOffsetNode;
             } else {
+                // absolute, or relative and animated (see copyCloneTimeOffset())
                 effectInput = _imp->frameHoldNode;
             }
             if (_imp->effectNode->getInput(0) != effectInput) {
@@ -1161,6 +1245,22 @@ RotoDrawableItem::refreshNodesConnections()
             createBlendNodes();
         }
         if (blendColor) {
+            // The Source of the colour gives it its RoD (see createBlendNodes()). The effect node, which draws the
+            // item, has the item's bounding box: the colour and the blend work there only (#2442). For an item that
+            // covers the project format (at the current frame, when the nodes are connected), that saves nothing and
+            // costs one more render of the item: the image below, which the blend renders anyway, and whose RoD has
+            // the overscan (#2449).
+            Format format;
+            getContext()->getNode()->getApp()->getProject()->getProjectDefaultFormat(&format);
+            const RectD box = getBoundingBox( getContext()->getNode()->getApp()->getTimeLine()->currentFrame() );
+            const bool coversTheFormat = (box.x1 <= format.x1) && (box.y1 <= format.y1) && (box.x2 >= format.x2) && (box.y2 >= format.y2);
+            const NodePtr colorSource = coversTheFormat ? upstreamNode : _imp->effectNode;
+            if (_imp->colorNode->getInput(0) != colorSource) {
+                _imp->colorNode->disconnectInput(0);
+                if (colorSource) {
+                    _imp->colorNode->connectInputBase(colorSource, 0);
+                }
+            }
             if (_imp->blendNode->getInput(0) != _imp->colorNode) {
                 _imp->blendNode->disconnectInput(0);
                 _imp->blendNode->connectInputBase(_imp->colorNode, 0); // B
@@ -1174,6 +1274,7 @@ RotoDrawableItem::refreshNodesConnections()
             copyOperatorToMerge(*_imp->compOperator, isOperatorAnimatedPerFrame(), *_imp->blendNode);
         } else if (_imp->blendNode) {
             // no longer used: not an output of the tree upstream
+            _imp->colorNode->disconnectInput(0);
             _imp->blendNode->disconnectInput(0);
             _imp->blendNode->disconnectInput(1);
         }
@@ -1423,10 +1524,10 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
     // A project saved before the fall-off curve existed has none: by Natron 2.5 or earlier, the item got the Natron 2.5
     // curve when it was made (see isLoadingProjectOlderThan26()); by a development version of 2.6, the default
     // (Linear). A saved curve, default or not, is kept. And from becomes minus in a 2.5 project.
-    if ( isFromOfProjectOlderThan26(*this) ) {
+    if ( convertsFromOfProjectOlderThan26(*this) ) {
         KnobSignalSlotHandlerPtr handler = _imp->compOperator->getSignalSlotHandler();
         handler->blockSignals(true);
-        _imp->compOperator->setValue( (int)eMergeMinus );
+        convertFromToMinus(*_imp->compOperator);
         handler->blockSignals(false);
     }
 
@@ -1444,14 +1545,23 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
         copyCloneKnobsToTransform();
 
         // Natron 2.5 and earlier cloned frame t - offset for a Relative offset (#2416): a project saved by them keeps
-        // its render (its offset is negated, a value: TimeOffset's offset does not animate)
+        // its render, its offset negated. An animated offset has each keyframe negated: Natron 2.5 rendered it with
+        // one offset (its TimeOffset node had the value at the current frame when the offset last changed, #2438),
+        // the keyframes are followed at each frame.
         if ( (_imp->timeOffsetMode->getValue() == 0) && isLoadingProjectOlderThan26( *getContext() ) ) {
             KnobSignalSlotHandlerPtr handler = _imp->timeOffset->getSignalSlotHandler();
             handler->blockSignals(true);
-            _imp->timeOffset->setValue( -_imp->timeOffset->getValue() );
+            const CurvePtr curve = _imp->timeOffset->getCurve(ViewSpec::current(), 0);
+            const KeyFrameSet keys = curve ? curve->getKeyFrames_mt_safe() : KeyFrameSet();
+            for (const KeyFrame& k : keys) {
+                _imp->timeOffset->setValueAtTime(k.getTime(), -(int)k.getValue(), ViewSpec::all(), 0);
+            }
+            if ( keys.empty() ) {
+                _imp->timeOffset->setValue( -_imp->timeOffset->getValue() );
+            }
             handler->blockSignals(false);
         }
-        copyCloneTimeOffset(*_imp->timeOffset, *_imp->timeOffsetNode, *_imp->frameHoldNode);
+        copyCloneTimeOffset(*_imp->timeOffset, *_imp->timeOffsetMode, *_imp->timeOffsetNode, *_imp->frameHoldNode);
     } else if (type == eRotoStrokeTypeBlur) {
         KnobIPtr knob = _imp->effectNode->getKnobByName(kBlurCImgParamSize);
         KnobDouble* isDbl = dynamic_cast<KnobDouble*>( knob.get() );
@@ -1963,6 +2073,7 @@ RotoDrawableItem::setExtraMatrix(bool setKeyframe,
                                  const Transform::Matrix3x3& mat)
 {
     _imp->extraMatrix->beginChanges();
+    KnobDimensionsChange_RAII change(_imp->extraMatrix); // one change of the matrix, not one per coefficient
     if (setKeyframe) {
         _imp->extraMatrix->setValueAtTime(time, mat.a, ViewSpec::all(), 0); _imp->extraMatrix->setValueAtTime(time, mat.b, ViewSpec::all(), 1); _imp->extraMatrix->setValueAtTime(time, mat.c, ViewSpec::all(), 2);
         _imp->extraMatrix->setValueAtTime(time, mat.d, ViewSpec::all(), 3); _imp->extraMatrix->setValueAtTime(time, mat.e, ViewSpec::all(), 4); _imp->extraMatrix->setValueAtTime(time, mat.f, ViewSpec::all(), 5);
@@ -1972,6 +2083,7 @@ RotoDrawableItem::setExtraMatrix(bool setKeyframe,
         _imp->extraMatrix->setValue(mat.d, ViewSpec::all(), 3); _imp->extraMatrix->setValue(mat.e, ViewSpec::all(), 4); _imp->extraMatrix->setValue(mat.f, ViewSpec::all(), 5);
         _imp->extraMatrix->setValue(mat.g, ViewSpec::all(), 6); _imp->extraMatrix->setValue(mat.h, ViewSpec::all(), 7); _imp->extraMatrix->setValue(mat.i, ViewSpec::all(), 8);
     }
+    change.end();
     _imp->extraMatrix->endChanges();
 }
 

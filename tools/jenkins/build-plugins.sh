@@ -53,7 +53,8 @@ if [ "${DEBUG_SCRIPTS:-}" = "1" ]; then
         fi
     fi
     if [ "$BUILD_GMIC" = "1" ]; then
-        if [ -d "$TMP_BINARIES_PATH/OFX/Plugins/GMIC.ofx.bundle" ] || [ -d "$TMP_BINARIES_PATH/Natron.app/Contents/Plugins/OFX/Natron/GMIC.ofx.bundle" ]; then
+        # GMIC<G'MIC major>.ofx.bundle (GMIC4.ofx.bundle, #2671)
+        if compgen -G "$TMP_BINARIES_PATH/OFX/Plugins/GMIC*.ofx.bundle" > /dev/null || compgen -G "$TMP_BINARIES_PATH/Natron.app/Contents/Plugins/OFX/Natron/GMIC*.ofx.bundle" > /dev/null; then
             BUILD_GMIC=0
         fi
     fi
@@ -249,11 +250,12 @@ function ofx_cmake_build() {
             args+=(-DOFX_DEPLOY_STRICT_MINOS=ON)
         fi
     fi
-    if command -v ninja >/dev/null 2>&1; then
-        args+=(-G Ninja)
-    elif [ "$PKGOS" = "Windows" ]; then
-        args+=(-G "MSYS Makefiles")
+    # every CMake build uses Ninja (the SDKs, MacPorts and MSYS2 provide it)
+    if ! command -v ninja >/dev/null 2>&1; then
+        echo "Error: ninja not found in PATH"
+        exit 1
     fi
+    args+=(-G Ninja)
     rm -rf build
     mkdir -p build
     set -x

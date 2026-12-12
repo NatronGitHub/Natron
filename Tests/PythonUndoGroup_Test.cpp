@@ -37,11 +37,14 @@
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/Bezier.h"
 #include "Engine/EffectInstance.h"
+#include "Engine/ImagePlaneDesc.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/PythonUndoGroup.h"
+#include "Engine/RotoContext.h"
 
 #include "TestUtils.h"
 
@@ -756,4 +759,131 @@ TEST(PythonUndoGroup, LaterStepInnerInputsInDeletedGroup)
     }
     c->undo();
     s->undo();
+}
+
+// #2533: the links of the parameters of selected Roto shapes to the node's (RotoContext::selectInternal()) are the
+// selection's: an undo group doesn't record or restore them. Shapes A and B selected, A's opacity set to 0.25 in a
+// group (A then keeps its own value), the selection cleared, then Undo: A gets its former opacity back, without
+// following the node's Opacity, which it did; Redo gives it 0.25 again (it got the node's value).
+TEST(PythonUndoGroup, RotoSelectionLinksAreNotRestored)
+{
+    NatronTest::ProjectResetScope resetProject;
+    NatronTest::NodeScope nodes;
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE, PLUGINID_OFX_ROTO, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    NodePtr roto = nodes.create(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE( roto && roto->getRotoContext() );
+    const RotoContextPtr context = roto->getRotoContext();
+    BezierPtr a = context->makeBezier(10., 10., kRotoBezierBaseName, 1., false);
+    BezierPtr b = context->makeBezier(20., 20., kRotoBezierBaseName, 1., false);
+    ASSERT_TRUE(a && b);
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    context->select(a, RotoItem::eSelectionReasonOther);
+    context->select(b, RotoItem::eSelectionReasonOther);
+    const KnobIPtr opacity = a->getOpacityKnob();
+    const KnobIPtr nodeOpacity = roto->getKnobByName( opacity->getName() );
+    ASSERT_TRUE( bool(nodeOpacity) );
+    ASSERT_EQ( nodeOpacity, opacity->getMaster(0).second ) << "A follows the node's Opacity";
+
+    PythonUndoGroupCommand command("set A");
+    command.recordKnob(opacity);
+    a->getOpacityKnob()->setValue(0.25, ViewSpec::current(), 0);
+    command.finish();
+    ASSERT_FALSE( command.isEmpty() );
+    ASSERT_DOUBLE_EQ( 0.25, a->getOpacity(1.) );
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+
+    command.redo(); // the first redo does nothing: the edits are made
+    command.undo();
+    EXPECT_FALSE( opacity->isSlave(0) ) << "A doesn't follow the node's Opacity, not selected";
+    EXPECT_DOUBLE_EQ( 1., a->getOpacity(1.) );
+    command.redo();
+    EXPECT_FALSE( opacity->isSlave(0) );
+    EXPECT_DOUBLE_EQ( 0.25, a->getOpacity(1.) );
+}
+
+// #2533: a script that sets a parameter of a Roto node in an undo group sets it on every selected shape, also on
+// those that kept their own value; the undo of the group gives each its own value back. A and B have opacities 0.3
+// and 0.7, the node's Opacity is set to 0.6 in a group, Undo: 0.3 and 0.7; Redo: 0.6 for both.
+TEST(PythonUndoGroup, RotoNodeEditUndoGivesTheShapesTheirOwnValues)
+{
+    NatronTest::ProjectResetScope resetProject;
+    NatronTest::NodeScope nodes;
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE, PLUGINID_OFX_ROTO, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    NodePtr roto = nodes.create(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE( roto && roto->getRotoContext() );
+    const RotoContextPtr context = roto->getRotoContext();
+    BezierPtr a = context->makeBezier(10., 10., kRotoBezierBaseName, 1., false);
+    BezierPtr b = context->makeBezier(20., 20., kRotoBezierBaseName, 1., false);
+    ASSERT_TRUE(a && b);
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    a->getOpacityKnob()->setValue(0.3);
+    b->getOpacityKnob()->setValue(0.7);
+    context->select(a, RotoItem::eSelectionReasonOther);
+    context->select(b, RotoItem::eSelectionReasonOther);
+    const KnobDoublePtr nodeOpacity = std::dynamic_pointer_cast<KnobDouble>( roto->getKnobByName( a->getOpacityKnob()->getName() ) );
+    ASSERT_TRUE( bool(nodeOpacity) );
+
+    PythonUndoGroupCommand command("set the node's Opacity");
+    command.recordKnob(nodeOpacity);
+    nodeOpacity->setValue(0.6, ViewSpec::all(), 0, eValueChangedReasonPluginEdited, NULL);
+    command.finish();
+    ASSERT_FALSE( command.isEmpty() );
+    ASSERT_DOUBLE_EQ( 0.6, a->getOpacity(1.) );
+    ASSERT_DOUBLE_EQ( 0.6, b->getOpacity(1.) );
+
+    command.redo(); // the first redo does nothing: the edits are made
+    command.undo();
+    EXPECT_DOUBLE_EQ( 0.3, a->getOpacity(1.) ) << "after the undo";
+    EXPECT_DOUBLE_EQ( 0.7, b->getOpacity(1.) ) << "after the undo";
+    command.redo();
+    EXPECT_DOUBLE_EQ( 0.6, a->getOpacity(1.) ) << "after the redo";
+    EXPECT_DOUBLE_EQ( 0.6, b->getOpacity(1.) ) << "after the redo";
+}
+
+// The undo of a group that set a menu that was never set gives back a menu that was never set: the copy of the knob
+// that the group records got the option that the menu showed, which the undo made its active entry. A layer menu
+// (Shuffle's output layer, "none" until its inputs are connected) then kept "none" as a missing option once its
+// inputs were connected, which the project files save as a chosen option (#2744, as #2729).
+TEST(PythonUndoGroup, UndoGivesBackAMenuThatWasNeverSet)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_SHUFFLE, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr shuffle = nodes.create(PLUGINID_OFX_SHUFFLE);
+    NodePtr constant = nodes.create(PLUGINID_OFX_CONSTANT);
+    ASSERT_TRUE(shuffle && constant);
+    KnobChoicePtr layer = std::dynamic_pointer_cast<KnobChoice>( shuffle->getKnobByName("outputLayer") );
+    ASSERT_TRUE( bool(layer) );
+    const std::string color = ImagePlaneDesc::getRGBAComponents().getPlaneOption().id;
+    ASSERT_NE( color, layer->getEntryID_mt_safe(0) ); // the options without the inputs
+    ASSERT_GE( layer->getNumEntries(), 2 );
+    ASSERT_EQ( std::string(), layer->getActiveEntryIfSet().id ); // never set
+
+    // what "with app.undoGroup('Layer'): p.setValue(1)" does
+    PythonUndoGroupCommand command("Layer");
+    command.recordKnob(layer);
+    layer->setValue(1);
+    command.finish();
+    ASSERT_FALSE( command.isEmpty() );
+    EXPECT_EQ( layer->getEntryID_mt_safe(1), layer->getActiveEntryIfSet().id );
+
+    command.redo(); // the first redo does nothing
+    command.undo();
+    EXPECT_EQ( 0, layer->getValue() );
+    EXPECT_EQ( std::string(), layer->getActiveEntryIfSet().id ) << "the undo gives back a menu that was never set";
+    command.redo();
+    EXPECT_EQ( layer->getEntryID_mt_safe(1), layer->getActiveEntryIfSet().id ) << "the redo sets it again";
+    command.undo();
+
+    for (int i = 0; i < shuffle->getNInputs(); ++i) {
+        ASSERT_TRUE( shuffle->connectInput(constant, i) );
+    }
+    ASSERT_EQ( color, layer->getEntryID_mt_safe(0) );
+    EXPECT_EQ( std::string(), layer->getPendingOptionID() );
+    EXPECT_EQ( color, layer->getActiveEntry().id );
 }

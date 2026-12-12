@@ -191,5 +191,7 @@ See also
 --------
 
 - :doc:`tutorials-keying`: step-by-step keying and despill tutorials.
+- :doc:`tutorials-keying-luminance`: luminance mattes, for footage shot
+  without a screen.
 - :doc:`tutorials-hsvtool`: using HSVTool as a keyer, from a range of hues,
   saturations and brightnesses.

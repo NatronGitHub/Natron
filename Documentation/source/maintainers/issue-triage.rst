@@ -80,7 +80,8 @@ Reproduce with a forced software/GL-fallback path (the README documents
 probe and of the viewer's OpenGL check relative to the main window.
 
 **Silent render stall with CPU→0.** A render that stops with CPU near zero is
-waiting, not busy: the signature of a **deadlock or a lost wake-up**. Three
+waiting, not busy: the signature of a **deadlock or a lost wake-up** (check
+the stuck threads against the lock order of :ref:`maint-threading`). Three
 loci are worth checking together:
 
 - the scheduler threads — ``OutputSchedulerThread`` / ``GenericSchedulerThread``

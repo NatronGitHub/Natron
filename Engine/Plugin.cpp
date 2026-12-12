@@ -25,6 +25,8 @@
 
 #include "Plugin.h"
 
+#include "Engine/GPURender.h"
+
 #include <algorithm>
 #include <cassert>
 #include <locale>
@@ -289,7 +291,32 @@ Plugin::getOfxDesc(ContextEnum* ctx) const
 bool
 Plugin::getIsUserCreatable() const
 {
-    return !_isInternalOnly && _activated;
+    return !_isInternalOnly && _activated && isOffered();
+}
+
+bool
+Plugin::isOffered(std::string* reason) const
+{
+    std::lock_guard<std::mutex> l(_offeredMutex);
+
+    if (reason) {
+        *reason = _notOfferedReason;
+    }
+
+    return _offered;
+}
+
+bool
+Plugin::setOffered(bool offered,
+                   const std::string& reason)
+{
+    std::lock_guard<std::mutex> l(_offeredMutex);
+    const bool changed = (_offered != offered);
+
+    _offered = offered;
+    _notOfferedReason = offered ? std::string() : reason;
+
+    return changed;
 }
 
 void
@@ -328,13 +355,72 @@ Plugin::setMultiThreadingEnabled(bool b)
 bool
 Plugin::isOpenGLEnabled() const
 {
-    return _openglActivated;
+    return isGPUApiEnabled(GPUApi::OpenGL);
 }
 
 void
 Plugin::setOpenGLEnabled(bool b)
 {
-    _openglActivated = b;
+    setGPUApiEnabled(GPUApi::OpenGL, b);
+}
+
+bool
+Plugin::isGPUApiEnabled(GPUApi api) const
+{
+    return _gpuApiEnabled[static_cast<int>(api)];
+}
+
+void
+Plugin::setGPUApiEnabled(GPUApi api,
+                         bool b)
+{
+    _gpuApiEnabled[static_cast<int>(api)] = b;
+}
+
+void
+Plugin::setGPUSupport(GPUApi api,
+                      GPUSupport support)
+{
+    _gpuSupport[static_cast<int>(api)] = static_cast<int>(support);
+}
+
+GPUSupport
+Plugin::getGPUSupport(GPUApi api) const
+{
+    if (api == GPUApi::OpenGL) {
+        switch (_openglRenderSupport) {
+        case ePluginOpenGLRenderSupportNone:
+            return GPUSupport::None;
+        case ePluginOpenGLRenderSupportYes:
+            return GPUSupport::Yes;
+        case ePluginOpenGLRenderSupportNeeded:
+            return GPUSupport::Needed;
+        }
+    }
+
+    return static_cast<GPUSupport>(_gpuSupport[static_cast<int>(api)]);
+}
+
+bool
+Plugin::supportsAnyGPUApi() const
+{
+    for (GPUApi api : gpuApis()) {
+        if (getGPUSupport(api) != GPUSupport::None) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool
+Plugin::declaresGPUApi(GPUApi api) const
+{
+    if (api == GPUApi::OpenGL) {
+        return getGPUSupport(api) != GPUSupport::None;
+    }
+
+    return (_declaredGPUApis & gpuApiBit(api) ) != 0;
 }
 
 void
@@ -343,7 +429,7 @@ Plugin::restoreDefaultFlags()
     _activated = !_isDeprecated;
     _renderScaleEnabled = true;
     _multiThreadingEnabled = true;
-    _openglActivated = true;
+    _gpuApiEnabled.fill(true);
 }
 
 void

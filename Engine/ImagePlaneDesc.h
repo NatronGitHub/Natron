@@ -101,6 +101,10 @@ public:
 
     static bool isColorPlane(const std::string& layerID);
 
+    // Is its only channel A (the Alpha of the color plane, or the A of another layer)? A one-channel plane that isn't
+    // alpha (depth.Z, a mask layer) converts to color as a grey image (Image::convertToFormat()).
+    bool isAlphaOnly() const;
+
     /**
      * @brief Returns the number of channels in this plane.
      **/

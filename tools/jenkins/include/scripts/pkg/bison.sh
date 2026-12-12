@@ -13,11 +13,6 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/bin/bison" ]; }; }; then
     start_build
     untar "$SRC_PATH/$BISON_TAR"
     pushd "bison-${BISON_VERSION}"
-    # 2 patches for use with glibc 2.28 and up. (for bison 3.0.4)
-    if version_gt 3.1.0 "$BISON_VERSION"; then
-	patch -Np1 -i "$INC_PATH"/patches/bison/0001-fflush-adjust-to-glibc-2.28-libio.h-removal.patch
-	patch -Np1 -i "$INC_PATH"/patches/bison/0002-fflush-be-more-paranoid-about-libio.h-change.patch
-    fi
     env CFLAGS="$BF" CXXFLAGS="$BF" ./configure --prefix="$SDK_HOME"
     # parallel build sometimes dies with:
     # make[1]: Entering directory `/tmp/bison-3.4.1'

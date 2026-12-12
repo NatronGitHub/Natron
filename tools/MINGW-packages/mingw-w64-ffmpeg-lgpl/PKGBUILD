@@ -13,8 +13,8 @@
 _realname=ffmpeg
 pkgbase="mingw-w64-natron_${_realname}-lgpl"
 pkgname="${MINGW_PACKAGE_PREFIX}-natron_${_realname}-lgpl"
-pkgver=9.0.2
-pkgrel=3
+pkgver=9.1
+pkgrel=1
 pkgdesc="Complete solution to record, convert and stream audio and video, LGPL build for Natron (COMMERCIAL builds) (mingw-w64)"
 arch=('any')
 mingw_arch=('ucrt64' 'clangarm64')
@@ -33,6 +33,7 @@ depends=("${MINGW_PACKAGE_PREFIX}-aom"
          "${MINGW_PACKAGE_PREFIX}-libvorbis"
          "${MINGW_PACKAGE_PREFIX}-libvpx"
          "${MINGW_PACKAGE_PREFIX}-libwebp"
+         $([[ ${MINGW_PACKAGE_PREFIX} == *-clang-aarch64* ]] || echo "${MINGW_PACKAGE_PREFIX}-libvpl")
          "${MINGW_PACKAGE_PREFIX}-openh264"
          "${MINGW_PACKAGE_PREFIX}-openjpeg2"
          "${MINGW_PACKAGE_PREFIX}-opus"
@@ -42,7 +43,9 @@ depends=("${MINGW_PACKAGE_PREFIX}-aom"
          "${MINGW_PACKAGE_PREFIX}-zlib")
 makedepends=("${MINGW_PACKAGE_PREFIX}-cc"
              "${MINGW_PACKAGE_PREFIX}-pkgconf"
-             "${MINGW_PACKAGE_PREFIX}-nasm")
+             "${MINGW_PACKAGE_PREFIX}-nasm"
+             $([[ ${MINGW_PACKAGE_PREFIX} == *-clang-aarch64* ]] || echo "${MINGW_PACKAGE_PREFIX}-amf-headers")
+             $([[ ${MINGW_PACKAGE_PREFIX} == *-clang-aarch64* ]] || echo "${MINGW_PACKAGE_PREFIX}-ffnvcodec-headers"))
 # patch-libavcodec-simple_idct10-saturate.diff: the patch of Natron's macOS and Linux FFmpeg
 # (NatronGitHub/Natron#1601): 10-bit DNxHD/DNxHR decoded with black columns on ARM64, which
 # uses FFmpeg's C 10-bit IDCT (x86 uses its SIMD version, which saturates).
@@ -51,14 +54,13 @@ makedepends=("${MINGW_PACKAGE_PREFIX}-cc"
 source=(https://ffmpeg.org/releases/${_realname}-${pkgver}.tar.xz
         patch-libavcodec-simple_idct10-saturate.diff
         patch-libavcodec-dnxhdenc-mb_qscale.diff)
-sha256sums=('8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e'
+sha256sums=('1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433'
             '328d3a95101aaf8b73869a0a93788f5eb37161424a1566abdb437705836e079e'
             'd8e00ed145b38fbce972d9b5a56257edfdf3d2322f94aa9fea8cde81ed74d8f2')
 
 prepare() {
   cd "${srcdir}/${_realname}-${pkgver}"
-  # rename VERSION to avoid a conflict with the C++20 <version> header (as MSYS2 does)
-  mv VERSION VERSION.txt
+  # FFmpeg 9.1 has FF_VERSION, not VERSION, so nothing clashes with the C++20 <version> header
   patch -p0 -i "${srcdir}/patch-libavcodec-simple_idct10-saturate.diff"
   patch -p0 -i "${srcdir}/patch-libavcodec-dnxhdenc-mb_qscale.diff"
 }
@@ -71,9 +73,24 @@ build() {
   mkdir -p "${srcdir}/build-${MINGW_CHOST}"
   cd "${srcdir}/build-${MINGW_CHOST}"
 
+  # The hardware encoders that openfx-io's WriteFFmpeg offers: Media Foundation (h264_mf,
+  # hevc_mf, av1_mf: the GPU vendors' and Windows' own encoders), and on x86-64, as on Linux,
+  # NVIDIA NVENC (ffnvcodec headers), AMD AMF (AMF headers) and Intel QSV (libvpl, whose
+  # libvpl-2.dll is bundled). NVENC and AMF load the driver's DLL at run time (LoadLibrary), and
+  # libvpl loads Intel's runtime: nothing of the drivers is linked or bundled, and without the
+  # hardware the encoder only fails to open. Windows on Arm has no NVIDIA, AMD or Intel GPU, so
+  # CLANGARM64 has only Media Foundation (as MSYS2's own ffmpeg, which has no AMF or NVENC there).
+  # None of these is version3 or nonfree in FFmpeg's configure (ffnvcodec enables CUDA's dynamic
+  # loader, not cuda_nvcc or cuda_sdk, which are nonfree); check() verifies it.
+  local -a hw_encoders=(--enable-mediafoundation)
+  if [[ ${MINGW_PACKAGE_PREFIX} != *-clang-aarch64* ]]; then
+    hw_encoders+=(--enable-ffnvcodec --enable-nvenc --enable-amf --enable-libvpl)
+  fi
+
   # The same options as Natron's macOS (tools/MacPorts/multimedia/ffmpeg, +natronmini) and Linux
   # (tools/jenkins/include/scripts/pkg/ffmpeg.sh) FFmpeg, apart from the threads and the hardware
-  # codecs: --disable-autodetect, so that only these libraries are used. Keep the three in step.
+  # codecs (DXVA2, D3D11VA and Media Foundation are Windows-only): --disable-autodetect, so that
+  # only these libraries are used. Keep the three in step.
   ../${_realname}-${pkgver}/configure \
     --prefix=${MINGW_PREFIX}/ffmpeg-lgpl \
     --target-os=mingw32 \
@@ -91,6 +108,7 @@ build() {
     --enable-w32threads \
     --enable-dxva2 \
     --enable-d3d11va \
+    "${hw_encoders[@]}" \
     --enable-avfilter \
     --enable-swscale \
     --enable-swresample \
@@ -148,6 +166,19 @@ check() {
     echo "Error: natron_ffmpeg-lgpl is configured with GPL, version3 or nonfree code"
     return 1
   fi
+  # each hardware encoder is there (configure silently leaves out an encoder whose header type
+  # is missing, e.g. av1_nvenc without NV_ENC_PIC_PARAMS_AV1)
+  local encoders=(H264_MF HEVC_MF AV1_MF)
+  if [[ ${MINGW_PACKAGE_PREFIX} != *-clang-aarch64* ]]; then
+    encoders+=(H264_NVENC HEVC_NVENC AV1_NVENC H264_AMF HEVC_AMF AV1_AMF H264_QSV HEVC_QSV AV1_QSV)
+  fi
+  local e
+  for e in "${encoders[@]}"; do
+    if ! grep -q -x "#define CONFIG_${e}_ENCODER 1" config_components.h; then
+      echo "Error: natron_ffmpeg-lgpl is configured without the ${e,,} encoder"
+      return 1
+    fi
+  done
   for lib in libavcodec libavdevice libavfilter libavformat libavutil libswresample libswscale; do
     if ! grep -a -q "${lib} license: LGPL version 2.1 or later" ${lib}/*.dll; then
       echo "Error: ${lib} is not LGPL 2.1 or later"

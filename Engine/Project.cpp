@@ -965,10 +965,19 @@ Project::loadPythonProjectInternal(const QString & path,
     _imp->guiDataWithoutGui.reset();
     // the script sets the GUI data of the nodes (see onGuiDataSet())
     _imp->pythonProjectSetGuiData = false;
-    _imp->runningPythonProjectScript = true;
     std::string error;
-    const bool scriptOk = getApp()->runPythonProjectScript(filePath, &error);
-    _imp->runningPythonProjectScript = false;
+    bool scriptOk;
+    {
+        // raised while the script runs, also if it throws: createNodeInternal() exempts its nodes
+        // (isRunningPythonProjectScript())
+        struct RunningScript
+        {
+            std::atomic<bool>& flag;
+            explicit RunningScript(std::atomic<bool>& f) : flag(f) { flag = true; }
+            ~RunningScript() { flag = false; }
+        } running(_imp->runningPythonProjectScript);
+        scriptOk = getApp()->runPythonProjectScript(filePath, &error);
+    }
     const bool hasGuiData = _imp->pythonProjectSetGuiData;
     if (!scriptOk) {
         // the script stopped at the first error: the project is incomplete (loadProjectImpl() sets fileLoadedWithErrors())
@@ -1974,11 +1983,11 @@ Project::initializeKnobs()
         _imp->gpuSupport->populateChoices(entries);
     }
     _imp->gpuSupport->setAnimationEnabled(false);
-    _imp->gpuSupport->setHintToolTip( tr("Select when to activate GPU rendering for plug-ins. Note that if the OpenGL Rendering parameter in the Preferences/GPU Rendering is set to disabled then GPU rendering will not be activated regardless of that value.") );
+    _imp->gpuSupport->setHintToolTip( tr("Select when to activate GPU rendering for plug-ins. Note that a GPU API (Metal, CUDA, OpenCL, OpenGL) whose rendering is disabled in Preferences/GPU Rendering is not used, regardless of that value.") );
     _imp->gpuSupport->setEvaluateOnChange(false);
-    // enabled by the OpenGL Rendering preference, by default: the state isn't project data, which an .ntp would save
+    // enabled by the GPU rendering preferences (any API), by default: the state isn't project data, which an .ntp would save
     // as a change (KnobHelper::hasModificationsForSerialization()) (#2005)
-    _imp->gpuSupport->setDefaultEnabled(0, appPTR->getCurrentSettings()->isOpenGLRenderingEnabled());
+    _imp->gpuSupport->setDefaultEnabled(0, appPTR->getCurrentSettings()->isAnyGPURenderingEnabled());
     page->addKnob(_imp->gpuSupport);
 
     _imp->natron25AlphaToColor = AppManager::createKnob<KnobBool>( this, tr("Natron 2.5 Alpha to Color") );
@@ -1986,11 +1995,17 @@ Project::initializeKnobs()
     _imp->natron25AlphaToColor->setDefaultValue(false);
     _imp->natron25AlphaToColor->setAnimationEnabled(false);
     _imp->natron25AlphaToColor->setEvaluateOnChange(false);
-    _imp->natron25AlphaToColor->setHintToolTip( tr("When checked, an alpha-only image (a matte) that a node gets or renders "
-                                                    "where it needs color (RGB or RGBA) has its alpha in red, green and "
-                                                    "blue, as in Natron 2.5 and earlier. When unchecked, red, green and "
-                                                    "blue are black. Checked when a project saved by Natron 2.5 or "
-                                                    "earlier opens, and saved with it; unchecked in new projects.") );
+    _imp->natron25AlphaToColor->setHintToolTip( tr("Converts alpha-only images to color as Natron 2.5 and earlier did: "
+                                                    "an alpha-only image (a matte) that a node gets or renders where it "
+                                                    "needs color (RGB or RGBA) has its alpha in red, green and blue, "
+                                                    "instead of black. A one-channel layer that is not an alpha (a depth "
+                                                    "pass) has its value in red, green, blue and alpha either way. "
+                                                    "Natron turns it on when it opens a project saved by Natron 2.5 or "
+                                                    "earlier, and the project saves it while it is on; it is off in new "
+                                                    "projects.") );
+    // hidden from the panel (a compatibility setting, set by the project load; Python sets it by its name); secret by
+    // default, so that its state isn't a change that a new project saves (KnobHelper::hasModificationsForSerialization())
+    _imp->natron25AlphaToColor->setSecretByDefault(true);
     page->addKnob(_imp->natron25AlphaToColor);
 
     KnobPagePtr viewsPage = AppManager::createKnob<KnobPage>( this, tr("Views") );
@@ -2478,7 +2493,7 @@ Project::getProjectViewsCount() const
 bool
 Project::isGPURenderingEnabledInProject() const
 {
-    if (!appPTR->getCurrentSettings()->isOpenGLRenderingEnabled()) {
+    if (!appPTR->getCurrentSettings()->isAnyGPURenderingEnabled()) {
         return false;
     }
     int index = _imp->gpuSupport->getValue();
@@ -2755,7 +2770,7 @@ Project::load(const ProjectSerialization & obj,
 
     // the state that the file has, which an older Natron saved, came from the preferences of the computer that saved
     // it (#2005)
-    _imp->gpuSupport->setDefaultEnabled(0, appPTR->getCurrentSettings()->isOpenGLRenderingEnabled());
+    _imp->gpuSupport->setDefaultEnabled(0, appPTR->getCurrentSettings()->isAnyGPURenderingEnabled());
 
     return status;
 }
@@ -2797,8 +2812,9 @@ Project::onKnobValueChanged(KnobI* knob,
         Q_EMIT projectViewsChanged();
         shouldAutoSave = true;
     } else if  ( knob == _imp->defaultLayersList.get() ) {
-        if (reason == eValueChangedReasonUserEdited) {
-            ///default layers change, notify all nodes so they rebuild their layers menus
+        // the nodes rebuild their layer menus, also after a change that is not a user edit: Restore Defaults,
+        // app.addProjectLayer() (#2787)
+        if ( !isLoadingProject() ) {
             forceComputeInputDependentDataOnAllTrees();
         }
         shouldAutoSave = true;
@@ -2917,7 +2933,7 @@ Project::onKnobValueChanged(KnobI* knob,
 void
 Project::refreshOpenGLRenderingFlagOnNodes()
 {
-    _imp->gpuSupport->setDefaultEnabled(0, appPTR->getCurrentSettings()->isOpenGLRenderingEnabled());
+    _imp->gpuSupport->setDefaultEnabled(0, appPTR->getCurrentSettings()->isAnyGPURenderingEnabled());
 
     const bool activated = isGPURenderingEnabledInProject();
     NodesList allNodes;
@@ -2933,6 +2949,12 @@ Project::isLoadingProject() const
     QMutexLocker l(&_imp->isLoadingProjectMutex);
 
     return _imp->isLoadingProject;
+}
+
+bool
+Project::isRunningPythonProjectScript() const
+{
+    return _imp->runningPythonProjectScript;
 }
 
 AlphaToColorEnum
@@ -3139,6 +3161,27 @@ Project::removeLockFile()
     QString lockFilePath = getLockAbsoluteFilePath();
 
     if ( QFile::exists(lockFilePath) ) {
+        QFile::remove(lockFilePath);
+    }
+}
+
+void
+Project::removeOwnLockFile()
+{
+    const QString lockFilePath = getLockAbsoluteFilePath();
+
+    if ( lockFilePath.isEmpty() || !QFile::exists(lockFilePath) ) {
+        return;
+    }
+    QString author;
+    QString lastsave;
+    QString host;
+    qint64 pid = 0;
+    // written by this process (createLockFile()): its PID on this host. A process of another host, which shares the
+    // project's folder, can have the same PID.
+    if ( getLockFileInfos(QString::fromUtf8( _imp->getProjectPath().c_str() ), QString::fromUtf8( _imp->getProjectFilename().c_str() ),
+                          &author, &lastsave, &host, &pid) &&
+         ( pid == QCoreApplication::applicationPid() ) && ( host == QHostInfo::localHostName() ) ) {
         QFile::remove(lockFilePath);
     }
 }
@@ -3472,21 +3515,7 @@ Project::doResetEnd(bool aboutToQuit)
 {
     _imp->runOnProjectCloseCallback();
 
-    QString lockFilePath = getLockAbsoluteFilePath();
-    QString projectPath = QString::fromUtf8( _imp->getProjectPath().c_str() );
-    QString projectFilename = QString::fromUtf8( _imp->getProjectFilename().c_str() );
-    ///Remove the lock file if we own it
-    if ( QFile::exists(lockFilePath) ) {
-        QString author;
-        QString lastsave;
-        QString host;
-        qint64 pid;
-        if ( getLockFileInfos(projectPath, projectFilename, &author, &lastsave, &host, &pid) ) {
-            if ( pid == QCoreApplication::applicationPid() ) {
-                QFile::remove(lockFilePath);
-            }
-        }
-    }
+    removeOwnLockFile();
 
 
     if (aboutToQuit) {
@@ -4353,8 +4382,10 @@ Project::setFrameRange(int first,
                        int last)
 {
     beginChanges();
+    KnobDimensionsChange_RAII change(_imp->frameRange); // one change of the range: its handler sees both ends
     _imp->frameRange->setValue(first, ViewSpec::all(), 0);
     _imp->frameRange->setValue(last, ViewSpec::all(), 1);
+    change.end();
     endChanges();
 }
 
@@ -4364,11 +4395,7 @@ Project::recomputeFrameRangeFromReaders()
     int first = 1, last = 1;
 
     recomputeFrameRangeForAllReaders(&first, &last);
-
-    beginChanges();
-    _imp->frameRange->setValue(first, ViewSpec::all(), 0);
-    _imp->frameRange->setValue(last,  ViewSpec::all(), 1);
-    endChanges();
+    setFrameRange(first, last);
 }
 
 void

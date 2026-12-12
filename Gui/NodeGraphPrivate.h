@@ -214,6 +214,13 @@ public:
     bool _refreshOverlays;
     Edge* _highLightedEdge;
     NodeGuiPtr _mergeHintNode;
+    // the node created last with an undo command, while it is created (from createNodeGUI() to endNodeCreation()),
+    // and that command, which the stack owns: the Reformats that the automatic connections of the node insert are
+    // added to it (see connectAutomatically()); for a Group, the node that was selected when it was created (its
+    // automatic connection waits for the nodes inside it, see setCreationSelection())
+    AddMultipleNodesCommand* _creationCommand;
+    NodeGuiWPtr _createdNode;
+    NodeGuiWPtr _creationSelection;
 
     ///This is a hint edge we show when _highLightedEdge is not NULL to display a possible connection.
     Edge* _hintInputEdge;

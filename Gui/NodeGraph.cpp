@@ -447,7 +447,12 @@ NodeGraph::createNodeGUI(const NodePtr & node,
 
     bool addUndoRedo = args.getProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand);
     if (addUndoRedo) {
-        pushUndoCommand( new AddMultipleNodesCommand(this, node_ui) );
+        // until endNodeCreation(): the nodes created without an undo command meanwhile (the Reformats of its
+        // automatic connections, the nodes inside a Group or a PyPlug) keep it
+        _imp->_creationCommand = new AddMultipleNodesCommand(this, node_ui);
+        _imp->_createdNode = node_ui;
+        _imp->_creationSelection.reset();
+        pushUndoCommand(_imp->_creationCommand);
     } else if ( !serialization && !isGrp ) {
         selectNode(node_ui, false);
     }

@@ -63,6 +63,10 @@ list(APPEND NatronEngine_SOURCES
     ../libs/SequenceParsing/SequenceParsing.cpp
 )
 add_library(NatronEngine STATIC ${NatronEngine_HEADERS} ${NatronEngine_SOURCES})
+# the date of a snapshot build, for the update check (see the top-level CMakeLists.txt)
+if(NOT NATRON_BUILD_DATE STREQUAL "")
+    set_property(SOURCE AppInstance.cpp APPEND PROPERTY COMPILE_DEFINITIONS NATRON_BUILD_DATE=${NATRON_BUILD_DATE})
+endif()
 # The bundled libraries come first: their include directories are SYSTEM, and
 # SYSTEM include directories are searched in this order, so their headers stay
 # ahead of an installed copy (e.g. ceres or glog in /opt/local/include).
@@ -77,6 +81,7 @@ target_link_libraries(NatronEngine
     PUBLIC
         HostSupport
         HostSupportOpenGL
+        HostSupportOpenCL
         Boost::headers
         Boost::serialization
         PkgConfig::Cairo
@@ -95,6 +100,17 @@ target_link_libraries(NatronEngine
         # libdl is separate in glibc < 2.34
         ${CMAKE_DL_LIBS}
 )
+
+if(APPLE)
+    # Engine/GPURenderMetal.h (openfx::HostSupportMetal, macOS only)
+    target_link_libraries(NatronEngine PUBLIC HostSupportMetal)
+    target_compile_definitions(NatronEngine PUBLIC NATRON_HAVE_METAL)
+endif()
+if(TARGET HostSupportCUDA)
+    # CUDA renders (GPURenderCUDA.cpp): Linux and Windows; NATRON_HAVE_CUDA is public, for the tests
+    target_link_libraries(NatronEngine PUBLIC HostSupportCUDA)
+    target_compile_definitions(NatronEngine PUBLIC NATRON_HAVE_CUDA)
+endif()
 
 if(WIN32)
     #System library is required on windows to map network share names from drive letters
@@ -120,6 +136,9 @@ target_include_directories(NatronEngine SYSTEM PRIVATE ../libs/SequenceParsing)
 set_property(SOURCE ../libs/SequenceParsing/SequenceParsing.cpp
     APPEND PROPERTY COMPILE_OPTIONS ${NATRON_THIRD_PARTY_NO_WARNINGS})
 target_compile_definitions(NatronEngine
+    PUBLIC
+        # Engine/GPURenderOpenCL.h (openfx::HostSupportOpenCL)
+        NATRON_HAVE_OPENCL
     PRIVATE
         QT_NO_KEYWORDS
 )

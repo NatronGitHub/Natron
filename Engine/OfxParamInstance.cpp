@@ -348,10 +348,13 @@ copyFrom(const OFX::Host::Param::Instance & fromParam,
     // "This copies the value of paramFrom to paramTo, including any animation it may have" (paramCopy, ofxParam.h): a
     // paramTo that doesn't animate gets the value without the keyframes (#2341)
     to->dropKeyFramesIfNotAnimating();
-    double curTime = to->getCurrentTime();
+    // one kOfxActionInstanceChanged for the copy, with all the copied values (not one per dimension, the first ones
+    // with the others not reported yet)
+    std::set<int> dimensions;
     for (int i = 0; i < nDims; ++i) {
-        to->evaluateValueChange(toStartDim + i, curTime, ViewIdx(0),  eValueChangedReasonPluginEdited);
+        dimensions.insert(toStartDim + i);
     }
+    to->evaluateValueChanges(dimensions, to->getCurrentTime(), ViewIdx(0), eValueChangedReasonPluginEdited);
     to->endChanges();
 
     return kOfxStatOK;
@@ -2029,6 +2032,10 @@ OfxStrChoiceInstance::OfxStrChoiceInstance(const OfxEffectInstancePtr& node,
     choice->blockValueChanges();
     choice->setDefaultValue(defaultOptionIndex(), 0);
     choice->unblockValueChanges();
+    // as a Choice param: a menu whose options are slash-separated paths (a Natron extension), and the tooltips of the
+    // options (kOfxParamPropChoiceLabelOption, choiceOptionFromProperties()), which HostSupport declares on StrChoice
+    // params
+    choice->setCascading( properties.getIntProperty(kNatronOfxParamPropChoiceCascading) != 0 );
     // Unlike OfxChoiceInstance, the slots that copy the entries of the knob back to the options
     // (onChoiceMenuPopulated()...) are not connected: they are for the options that Natron adds to Choice
     // params (kNatronOfxParamPropChoiceHostCanAddOptions), and StrChoice params have none.
@@ -2120,10 +2127,21 @@ OfxStrChoiceInstance::set(const char* v)
 }
 
 OfxStatus
-OfxStrChoiceInstance::set(OfxTime /*time*/,
+OfxStrChoiceInstance::set(OfxTime time,
                           const char* v)
 {
-    return set(v);
+    KnobChoicePtr knob = _imp->knob.lock();
+    if (!knob) {
+        return kOfxStatFailed;
+    }
+    const int index = v ? optionIndex(v) : -1;
+    if (index < 0) {
+        return kOfxStatErrValue;
+    }
+    // (the value at all times if the param doesn't animate)
+    knob->setValueAtTimeFromPlugin(time, index, ViewSpec::current(), 0);
+
+    return kOfxStatOK;
 }
 
 OfxStatus
@@ -2289,23 +2307,114 @@ OfxStrChoiceInstance::setDisplayOrder()
     knob->setDisplayOrder( choiceDisplayOrderFromProperties( getProperties() ) );
 }
 
-// paramCopy: StrChoice params don't animate, and the value is the enum, not the option index (the two params
-// may have different options)
+// paramCopy: "This copies the value of paramFrom to paramTo, including any animation it may have" (ofxParam.h). The
+// value is the enum, not the option index: the two params may have different options. The keyframes are copied as
+// Choice keyframes are (OfxKeyFrame::copyFrom()), then each one gets the index of its enum in this param.
 OfxStatus
 OfxStrChoiceInstance::copyFrom(const OFX::Host::Param::Instance &instance,
-                               OfxTime /*offset*/,
-                               const OfxRangeD* /*range*/)
+                               OfxTime offset,
+                               const OfxRangeD* range)
 {
     const OfxStrChoiceInstance* other = dynamic_cast<const OfxStrChoiceInstance*>(&instance);
     if (!other) {
         return kOfxStatErrBadHandle;
     }
     KnobChoicePtr otherKnob = other->_imp->knob.lock();
-    if (!otherKnob) {
+    KnobChoicePtr knob = _imp->knob.lock();
+    if (!otherKnob || !knob) {
         return kOfxStatErrBadHandle;
     }
+    if ( !otherKnob->isAnimated(0) ) {
+        return set( otherKnob->getEntryID_mt_safe( otherKnob->getValue() ).c_str() );
+    }
+    // "To choose all animation in paramFrom set frameRange to [0, 0]"
+    const bool allKeys = !range || ( (range->min == 0.) && (range->max == 0.) );
+    // The options of the copied keyframes, at their times in this param (KnobChoice::pasteKeyframeOptions()): a keyframe
+    // whose enum is missing in the other param (it has the default meanwhile) keeps it here too, and gets it if this
+    // param has it. Each keyframe must have an option of this param: its kept enum, or the enum of its value.
+    const KnobChoice::KeyframeOptions otherOptions = otherKnob->copyKeyframeOptions(0);
+    KnobChoice::KeyframeOptions options;
+    int firstIndex = -1; // the index here of the first copied keyframe
+    for (KnobChoice::KeyframeOptions::const_iterator it = otherOptions.begin(); it != otherOptions.end(); ++it) {
+        if ( !allKeys && ( (it->first < range->min) || (it->first > range->max) ) ) {
+            continue;
+        }
+        int index = optionIndex(it->second.id);
+        if ( (index < 0) && it->second.missing ) {
+            // the option that it has meanwhile
+            index = optionIndex( otherKnob->getEntryID_mt_safe( (int)otherKnob->getValueAtTime(it->first, 0, ViewIdx(0), false, true) ) );
+        }
+        if (index < 0) {
+            return kOfxStatErrValue;
+        }
+        if ( options.empty() ) {
+            firstIndex = index;
+        }
+        options[it->first + offset] = it->second;
+    }
+    if ( !knob->isAnimationEnabled() ) {
+        // as OfxKeyFrame::copyFrom(): a param that doesn't animate gets the value of the first keyframe (#2341)
+        if ( options.empty() ) {
+            return set( otherKnob->getEntryID_mt_safe( otherKnob->getValue() ).c_str() );
+        }
+        knob->setValueFromPlugin(firstIndex, ViewSpec::current(), 0);
 
-    return set( otherKnob->getEntryID_mt_safe( otherKnob->getValue() ).c_str() );
+        return kOfxStatOK;
+    }
+    // The plug-in gets one change, with the final keyframes and value: each endChanges() calls instanceChanged, nested
+    // or not, so the steps are silent and the change comes at the end. OfxKeyFrame::copyFrom() copies the indices of the
+    // other param, which are those of its options: the keyframes then get their options here
+    knob->beginChanges();
+    knob->blockValueChanges();
+    const OfxStatus stat = OfxKeyFrame::copyFrom(instance, *this, otherKnob, knob, offset, range);
+    if (stat == kOfxStatOK) {
+        // the value under the keyframes, by its option ID, as set() does for a param that doesn't animate
+        const int index = optionIndex( otherKnob->getEntryID_mt_safe( otherKnob->getValue() ) );
+        if (index >= 0) {
+            knob->setValue(index, ViewSpec::all(), 0, eValueChangedReasonPluginEdited, NULL);
+        }
+        knob->pasteKeyframeOptions(options, 0);
+    }
+    knob->unblockValueChanges();
+    if (stat == kOfxStatOK) {
+        knob->evaluateValueChange(0, knob->getCurrentTime(), ViewIdx(0), eValueChangedReasonPluginEdited);
+    }
+    knob->endChanges();
+
+    return stat;
+}
+
+OfxStatus
+OfxStrChoiceInstance::getNumKeys(unsigned int &nKeys) const
+{
+    return OfxKeyFrame::getNumKeys(_imp->knob.lock().get(), nKeys);
+}
+
+OfxStatus
+OfxStrChoiceInstance::getKeyTime(int nth,
+                                 OfxTime & time) const
+{
+    return OfxKeyFrame::getKeyTime(_imp->knob.lock(), nth, time);
+}
+
+OfxStatus
+OfxStrChoiceInstance::getKeyIndex(OfxTime time,
+                                  int direction,
+                                  int & index) const
+{
+    return OfxKeyFrame::getKeyIndex(_imp->knob.lock(), time, direction, index);
+}
+
+OfxStatus
+OfxStrChoiceInstance::deleteKey(OfxTime time)
+{
+    return OfxKeyFrame::deleteKey(_imp->knob.lock(), time);
+}
+
+OfxStatus
+OfxStrChoiceInstance::deleteAllKeys()
+{
+    return OfxKeyFrame::deleteAllKeys( _imp->knob.lock() );
 }
 
 KnobIPtr

@@ -69,6 +69,7 @@ CLANG_DIAG_ON(unknown-pragmas)
 #include "Engine/KnobTypes.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/GPUContextPool.h"
+#include "Engine/GPURender.h"
 #include "Engine/Node.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/NodeMetadata.h"
@@ -77,6 +78,7 @@ CLANG_DIAG_ON(unknown-pragmas)
 #include "Engine/OfxImageEffectInstance.h"
 #include "Engine/OfxOverlayInteract.h"
 #include "Engine/OfxParamInstance.h"
+#include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/ReadNode.h"
 #include "Engine/RotoLayer.h"
@@ -547,6 +549,29 @@ warnExtraSingleInstance(const OFX::Host::ImageEffect::ImageEffectPlugin* plugin,
                                      .arg(label).arg(other) );
 }
 
+// records on the plug-in whether its kOfxActionCreateInstance said that it is not licensed, for the missing-plug-ins
+// reason (#2290)
+void
+setUnlicensed(const Node& node,
+              OfxStatus stat)
+{
+    const Plugin* plugin = node.getPlugin();
+    if (!plugin) {
+        return;
+    }
+    // (Node::getPlugin() is const: the application's plug-in list gives the same plug-in)
+    Plugin* binary = 0;
+    try {
+        binary = appPTR->getPluginBinary(plugin->getPluginID(), plugin->getMajorVersion(), plugin->getMinorVersion(), false,
+                                         false /*offeredFirst*/);
+    } catch (const std::exception&) {
+        binary = 0;
+    }
+    if (binary) {
+        binary->setUnlicensed(stat == kOfxStatUnlicensed);
+    }
+}
+
 NATRON_NAMESPACE_ANONYMOUS_EXIT
 
 void
@@ -707,7 +732,7 @@ OfxEffectInstance::createOfxImageEffectInstance(OFX::Host::ImageEffect::ImageEff
                     if ( selKnob->getEvaluateOnChange() || selKnob->getIsPersistent() || !selKnob->getIsSecret() ) {
                         qDebug() << "Warning:" << getNode()->getScriptName_mt_safe().c_str()
                                  << ": the selection rectangle state parameter should have"
-                                 << "kOfxParamPropEvaluateOnChange=0, kOfxParamPropPersistent=0 and kOfxParamPropSecret=1";
+                                 << "kOfxParamPropEvaluateOnChange=0, kOfxParamPropPersistant=0 and kOfxParamPropSecret=1";
                     }
                     selKnob->setEvaluateOnChange(false);
                     selKnob->setIsPersistent(false);
@@ -769,6 +794,7 @@ OfxEffectInstance::createOfxImageEffectInstance(OFX::Host::ImageEffect::ImageEff
                 QReadLocker preferencesLocker(&_imp->preferencesLock);
                 stat = _imp->effect->createInstanceAction();
             }
+            setUnlicensed(*getNode(), stat);
             _imp->created = true;
             // WriteOIIO sets the visibility of its Views parameter from the format in its constructor:
             // hide it if the file name has a view pattern.
@@ -805,6 +831,9 @@ OfxEffectInstance::createOfxImageEffectInstance(OFX::Host::ImageEffect::ImageEff
         // This is not always possible (e.g. if a param has a wrong value).
         if (supportsRenderScaleMaybe() == eSupportsMaybe) {
             // does the effect support renderscale?
+            // The effect is not initialized yet, so getFrameRange() returns the default range:
+            // the union of the connected inputs' ranges, or these sentinels for an effect with
+            // no connected input, which then probes at the current frame.
             double first = std::numeric_limits<int>::min(), last = std::numeric_limits<int>::max();
             getFrameRange(&first, &last);
             if ( (first == std::numeric_limits<int>::min()) || (last == std::numeric_limits<int>::max()) ) {
@@ -1034,6 +1063,7 @@ OfxEffectInstance::resumeSingleInstance()
         QReadLocker preferencesLocker(&_imp->preferencesLock);
         stat = _imp->effect->createInstanceAction();
     }
+    setUnlicensed(*getNode(), stat);
     if ( (stat != kOfxStatOK) && (stat != kOfxStatReplyDefault) ) {
         // The node stays, without a plug-in instance, and says so. Not quite what the spec asks: after a
         // failed kOfxActionCreateInstance "the host should destroy the instance handle and not attempt to
@@ -1105,7 +1135,9 @@ OfxEffectInstance::createRenderClone()
 bool
 OfxEffectInstance::isEffectCreated() const
 {
-    return _imp->created;
+    // created: kOfxActionCreateInstance succeeded and the instance is not suspended; initialized: the host has
+    // finished setting the instance up (createOfxImageEffectInstance(), resumeSingleInstance())
+    return _imp->created && _imp->initialized;
 }
 
 bool
@@ -2346,7 +2378,10 @@ OfxEffectInstance::getFrameRange(double *first,
                                  double *last)
 {
     assert(_imp->context != eContextNone);
-    if (!_imp->initialized) {
+    if ( !isEffectCreated() ) {
+        // no time domain action yet (or any more): the default, which getFrameRange_public() doesn't cache (#2439)
+        EffectInstance::getFrameRange(first, last);
+
         return;
     }
     OfxRangeD range;
@@ -2722,6 +2757,29 @@ OfxEffectInstance::render(const RenderActionArgs& args)
             }
         }
 
+        // A render with a buffer API (OpenCL, Metal, CUDA): the session of this action (opened by renderRoI(), see
+        // GPURenderSession) takes the host's output image, gives the plug-in the API's images, and copies the render
+        // window back after the action
+        GPURenderSession* gpuSession = args.useOpenGL ? nullptr : GPURenderSessionThread::find(*_imp->effect);
+        if (gpuSession) {
+            OFX::Host::ImageEffect::Image* cpuOutput = nullptr;
+            {
+                // the host's image, not the session's
+                const GPURenderSessionThread::CPUImages cpuImages(*_imp->effect);
+                cpuOutput = _imp->outputClip->getImage( (OfxTime)args.time, nullptr );
+            }
+            if (!cpuOutput) {
+                return eStatusFailed;
+            }
+            if ( !gpuSession->setOutput(*_imp->outputClip, cpuOutput, ofxRoI) ) {
+                // out of GPU memory, or no API image for the output: render again without the API
+                qDebug() << getScriptName_mt_safe().c_str() << gpuApiName( gpuSession->api() )
+                         << "render: no output image - rendering without it";
+
+                return eStatusOutOfMemory;
+            }
+        }
+
         ///Take the preferences lock so that it cannot be modified throughout the action.
         QReadLocker preferencesLocker(&_imp->preferencesLock);
         stat = _imp->effect->renderAction( (OfxTime)args.time,
@@ -2756,6 +2814,24 @@ OfxEffectInstance::render(const RenderActionArgs& args)
                     stat = kOfxStatErrMemory;
                 }
             }
+        }
+        if (gpuSession) {
+            if ( gpuSession->failed() ) {
+                // an image couldn't be copied to or from the API: render again without it, whatever the action
+                // returned
+                setThreadLocalOpenGLInputTextureFailed();
+            } else if (stat == kOfxStatOK) {
+                if ( gpuSession->readOutput() ) {
+                    logGPURender( gpuSession->api(), getScriptName_mt_safe(), args.time, gpuSession->deviceName() );
+                } else {
+                    stat = kOfxStatErrMemory;
+                }
+            }
+        }
+        if ( gpuSession && ( (stat == kOfxStatGPURenderFailed) || (stat == kOfxStatGPUOutOfMemory) || (stat == kOfxStatErrMemory) ) ) {
+            // the buffer APIs' failures, as OpenGL's below (HostSupport's <API>::gpuFailed()): render again without the
+            // API (the next one, or the CPU)
+            return eStatusOutOfMemory;
         }
     }
 
@@ -3480,6 +3556,30 @@ OfxEffectInstance::supportsOpenGLRender() const
 
         return ePluginOpenGLRenderSupportNeeded;
     }
+}
+
+GPUSupport
+OfxEffectInstance::supportsGPURender(GPUApi api) const
+{
+    if ( (api == GPUApi::OpenGL) || !effectInstance() ) {
+        return GPUSupport::None;
+    }
+    const GPUApiBackend* backend = appPTR->getGPUBackend(api);
+
+    return backend ? backend->pluginSupport( *effectInstance() ) : GPUSupport::None;
+}
+
+bool
+OfxEffectInstance::canRenderOnCPU() const
+{
+    if ( !effectInstance() ) {
+        return true;
+    }
+    // openfx HostSupport's rule (ImageEffect::canRenderOnCPU()): the CPU unless kOfxImageEffectPropCPURenderSupported
+    // is "false", or OpenGL is "needed" and the plug-in didn't set kOfxImageEffectPropCPURenderSupported to "true"
+    // itself (then it may render on the CPU, and retry there after a failed OpenGL render). OpenCL, Metal and CUDA
+    // have no "needed": "A host treats a plug-in's "needed" as "true"" (ofxGPURender.h, bufferApiSupport()).
+    return OFX::Host::ImageEffect::canRenderOnCPU( *effectInstance() );
 }
 
 bool

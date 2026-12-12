@@ -96,7 +96,8 @@ typedef OfxRangeD RangeD;
 //Increment this to wipe all disk cache structure and ensure that the user has a clean cache when starting the next version of Natron
 // 5: viewer tile files could share tiles before #1125/#1126
 // 6: viewer tiles that the image only partly covered kept stale pixels before #2143
-#define NATRON_CACHE_VERSION 6
+// 7: one-channel planes that aren't alpha (depth.Z) were cached black in color before #2554
+#define NATRON_CACHE_VERSION 7
 #define kNatronCacheVersionSettingsKey "NatronCacheVersionSettingsKey"
 // The cache version of a disk cache folder that is not the default one (see AppManager::exchangeCacheVersionInFolder())
 #define kNatronCacheVersionFileName "NatronCacheVersion.txt"

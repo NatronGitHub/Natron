@@ -2,18 +2,19 @@
 
 # Install FFmpeg
 # see http://www.linuxfromscratch.org/blfs/view/svn/multimedia/ffmpeg.html
-FFMPEG_VERSION=9.0.2
+FFMPEG_VERSION=9.1
 # see https://ffmpeg.org/download.html
-FFMPEG_VERSION_LIBAVCODEC=63.1.102
+FFMPEG_VERSION_LIBAVCODEC=63.24.100
 FFMPEG_TAR="ffmpeg-${FFMPEG_VERSION}.tar.xz"
-FFMPEG_SHA256=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
+FFMPEG_SHA256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
 FFMPEG_SITE="https://ffmpeg.org/releases"
-# 9.0.2 + the 10-bit simple IDCT saturation patch (openfx-io#266, "+idct10sat") and the dnxhd
+# 9.1 + the 10-bit simple IDCT saturation patch (openfx-io#266, "+idct10sat") and the dnxhd
 # encoder mb_qscale patch (openfx-io#267, "+dnxqscale"), as on macOS (tools/MacPorts/multimedia/ffmpeg).
 # Drop each patch, and its suffix, with the first release that contains the fix.
-# "+natronmini2" (permanent): the configure options of the macOS +natronmini variant and of
-# Windows (--disable-autodetect, no harfbuzz); change it when they change, so that SDKs rebuild.
-FFMPEG_SDK_VERSION="${FFMPEG_VERSION}+idct10sat+dnxqscale+natronmini2"
+# "+natronmini3" (permanent): the configure options of the macOS +natronmini variant and of
+# Windows (--disable-autodetect, no harfbuzz; 3: the hardware encoders); change it when they
+# change, so that SDKs rebuild.
+FFMPEG_SDK_VERSION="${FFMPEG_VERSION}+idct10sat+dnxqscale+natronmini3"
 if download_step; then
     download "$FFMPEG_SITE" "$FFMPEG_TAR" "$FFMPEG_SHA256"
 fi
@@ -34,8 +35,9 @@ if build_step && { force_build || { [ ! -d "$SDK_HOME/ffmpeg-gpl2" ] || [ ! -d "
     patch -p0 -i "$INC_PATH/patches/FFmpeg/patch-libavcodec-dnxhdenc-mb_qscale.diff"
     # The same options as macOS (tools/MacPorts/multimedia/ffmpeg, +natronmini) and Windows
     # (tools/MINGW-packages/mingw-w64-ffmpeg-gpl2 and -lgpl), apart from the threads and the
-    # hardware codecs: --disable-autodetect, so that only these libraries are used (not ALSA,
-    # V4L2 or VA-API, whatever the SDK image has). Keep the three in step.
+    # hardware codecs (VideoToolbox on macOS; Media Foundation, DXVA2 and D3D11VA on Windows):
+    # --disable-autodetect, so that only these libraries are used (not ALSA, V4L2 or VA-API,
+    # whatever the SDK image has). Keep the three in step.
     LGPL_SETTINGS=(
         "--disable-autodetect" "--enable-pthreads"
         "--enable-avfilter" "--enable-swscale" "--enable-swresample"
@@ -46,6 +48,15 @@ if build_step && { force_build || { [ ! -d "$SDK_HOME/ffmpeg-gpl2" ] || [ ! -d "
         "--enable-librsvg"
         "--enable-libmp3lame" "--enable-libopus" "--enable-libvorbis" "--enable-libspeex" "--enable-libsoxr"
         "--enable-libmodplug"
+        # The hardware encoders, which openfx-io's WriteFFmpeg offers (as on Windows): NVIDIA
+        # NVENC (h264/hevc/av1_nvenc, through the nv-codec-headers), AMD AMF (h264/hevc/av1_amf,
+        # through the AMF headers) and Intel QSV (h264/hevc/av1/vp9/mpeg2/mjpeg_qsv, through
+        # libvpl, which is bundled). NVENC and AMF load the driver's libraries at run time
+        # (dlopen), and libvpl loads Intel's runtime: nothing of the drivers is linked or bundled,
+        # and without the hardware the encoder only fails to open. ffnvcodec enables CUDA's
+        # dynamic loader, not CUDA code (no cuda_nvcc or cuda_sdk, which are nonfree); no NVDEC
+        # or CUVID decoders.
+        "--enable-ffnvcodec" "--enable-nvenc" "--enable-amf" "--enable-libvpl"
         "--disable-iconv" "--disable-libvmaf" "--disable-libplacebo" "--disable-opencl" "--disable-vulkan"
         # no subtitles (libass, fontconfig, freetype, fribidi), Blu-ray (libbluray), TLS (gnutls:
         # https) or display support (#1531)
@@ -58,9 +69,11 @@ if build_step && { force_build || { [ ! -d "$SDK_HOME/ffmpeg-gpl2" ] || [ ! -d "
     fi
     # GPL version 2 or later: no --enable-version3, which would make the binaries GPL 3 (or LGPL 3
     # for the LGPL build), and never --enable-nonfree. None of the enabled libraries requires
-    # version3 (configure fails otherwise): in FFmpeg 9.0.2 the version3 ones are gmp, libaribb24,
-    # liblensfun, libopencore-amr*, libvo-amrwbenc, mbedtls, rkmpp and OpenSSL 3, and libsmbclient
-    # (GPL 3).
+    # version3 (configure fails otherwise): in FFmpeg 9.1 the version3 ones are gmp, libaribb24,
+    # libastcenc, liblensfun, libopencore-amr*, libvo-amrwbenc, mbedtls, rkmpp and OpenSSL 3, and
+    # libsmbclient (GPL 3), and the nonfree ones decklink, libfdk_aac, libfdk_xhe_aac, libmpeghdec,
+    # cuda_nvcc and cuda_sdk (EXTERNAL_LIBRARY_NONFREE_LIST, HWACCEL_LIBRARY_NONFREE_LIST):
+    # ffnvcodec, nvenc, amf and libvpl are in none of these lists.
     GPL_SETTINGS=( "${LGPL_SETTINGS[@]}" "--enable-gpl" "--enable-libx264" "--enable-libx265" "--enable-libxvid" )
     # ffmpeg_check_license LICENSE: fail unless configure gave FFmpeg that licence (the string of
     # "ffmpeg -L" and av*_license()) and no version3 or nonfree code, as the macOS ffmpeg-lgpl
@@ -76,13 +89,28 @@ if build_step && { force_build || { [ ! -d "$SDK_HOME/ffmpeg-gpl2" ] || [ ! -d "
         fi
     }
 
+    # ffmpeg_check_hw_encoders: fail unless configure enabled each hardware encoder (an encoder
+    # whose header type is missing, e.g. av1_nvenc without NV_ENC_PIC_PARAMS_AV1, is silently left
+    # out)
+    ffmpeg_check_hw_encoders() {
+        local e
+        for e in H264_NVENC HEVC_NVENC AV1_NVENC H264_AMF HEVC_AMF AV1_AMF H264_QSV HEVC_QSV AV1_QSV; do
+            if ! grep -q -x "#define CONFIG_${e}_ENCODER 1" config_components.h; then
+                (>&2 echo "Error: FFmpeg is configured without the $(echo "$e" | tr '[:upper:]' '[:lower:]') encoder")
+                exit 1
+            fi
+        done
+    }
+
     env CFLAGS="$BF" CXXFLAGS="$BF" ./configure --prefix="$SDK_HOME/ffmpeg-gpl2" --libdir="$SDK_HOME/ffmpeg-gpl2/lib" --enable-shared --disable-static "${GPL_SETTINGS[@]}"
     ffmpeg_check_license "GPL version 2 or later"
+    ffmpeg_check_hw_encoders
     make -j${MKJOBS}
     make install
     make distclean
     env CFLAGS="$BF" CXXFLAGS="$BF" ./configure --prefix="$SDK_HOME/ffmpeg-lgpl" --libdir="$SDK_HOME/ffmpeg-lgpl/lib" --enable-shared --disable-static "${LGPL_SETTINGS[@]}"
     ffmpeg_check_license "LGPL version 2.1 or later"
+    ffmpeg_check_hw_encoders
     make install
     mkdir -p "$SDK_HOME/share/natron-sdk"
     echo "$FFMPEG_SDK_VERSION" > "$SDK_HOME/share/natron-sdk/ffmpeg.version"

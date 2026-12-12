@@ -270,54 +270,68 @@ private:
 };
 } // anon namespace
 
-// A frame render holds its context for the whole frame; a frame render nested on the same thread reuses it, and the
-// context goes back to the pool when the outer one ends.
-TEST(OpenGLRenderers, FrameLeaseReusedOnThread)
+// A frame render holds no context outside its OpenGL actions; an action takes one, an action nested in it (or in a
+// frame render nested in it) on the same thread reuses it, and the outermost one gives it back.
+TEST(OpenGLRenderers, ContextTakenOnlyDuringTheGLActions)
 {
     if ( !NatronTest::requireOpenGLRendering() ) {
         return;
     }
     NatronTest::ScopedOpenGLRendering enabler;
     ScopedDevices devices(1);
+    GPUContextPool* pool = appPTR->getGPUContextPool();
+    const char otherFrame = 0;
+    const auto contextIsFree = [pool, &otherFrame]() {
+        int device = -1;
+        OFX::Host::OpenGL::Context* c = pool->acquire(&otherFrame, &device, false);
+        if (c) {
+            pool->release(&otherFrame, device);
+        }
+
+        return c != nullptr;
+    };
     OFX::Host::OpenGL::Context* context = nullptr;
     {
-        OpenGLFrameLease outer(true, false, AbortableRenderInfo::create(false, 0));
-        ASSERT_NE( nullptr, outer.context() );
-        context = outer.context();
+        OpenGLFrameLease frame(true, false, AbortableRenderInfo::create(false, 0));
+        EXPECT_TRUE( frame.wanted() );
+        EXPECT_TRUE( frame.mayUseOpenGLOnThisThread() );
+        EXPECT_EQ( nullptr, OpenGLFrameLease::contextOfThisThread() ) << "before its first OpenGL action";
+        EXPECT_TRUE( contextIsFree() );
         {
-            OpenGLFrameLease nested(true, false, AbortableRenderInfo::create(false, 0));
-            EXPECT_EQ( context, nested.context() );
-            EXPECT_EQ( context, nested.contextForThisThread() );
+            OpenGLActionContext action(frame);
+            ASSERT_NE( nullptr, action.context() );
+            context = action.context();
+            EXPECT_EQ( context, OpenGLFrameLease::contextOfThisThread() );
+            EXPECT_FALSE( contextIsFree() ) << "the only context is the action's";
+            {
+                OpenGLActionContext nested(frame);
+                EXPECT_EQ( context, nested.context() );
+                OpenGLFrameLease nestedFrame(true, false, AbortableRenderInfo::create(false, 0));
+                OpenGLActionContext inNestedFrame(nestedFrame);
+                EXPECT_EQ( context, inNestedFrame.context() );
+            }
+            EXPECT_EQ( context, OpenGLFrameLease::contextOfThisThread() ) << "the outer action still holds it";
             // not in a tile or a thread function, even on the frame's thread (#1927)
             const OpenGLParallelWork parallelWork;
-            EXPECT_EQ( nullptr, nested.contextForThisThread() );
+            EXPECT_FALSE( frame.mayUseOpenGLOnThisThread() );
+            OpenGLActionContext inParallelWork(frame);
+            EXPECT_EQ( nullptr, inParallelWork.context() );
         }
-        // the only context is still the frame's
-        int device = -1;
-        EXPECT_EQ( nullptr, appPTR->getGPUContextPool()->acquire(&context, &device, false) );
+        EXPECT_EQ( nullptr, OpenGLFrameLease::contextOfThisThread() ) << "between two OpenGL actions";
+        EXPECT_TRUE( contextIsFree() );
+        OpenGLActionContext next(frame);
+        EXPECT_EQ( context, next.context() ) << "the frame's device";
     }
-    // released: the next frame gets it
-    {
-        OpenGLFrameLease next(true, false, AbortableRenderInfo::create(false, 0));
-        EXPECT_EQ( context, next.context() );
-    }
-    // a frame whose tree has no node that renders with OpenGL takes no context
+    EXPECT_TRUE( contextIsFree() );
+    // a frame whose tree has no node that renders with OpenGL never takes one
     OpenGLFrameLease cpuFrame(false, false, AbortableRenderInfo::create(false, 0));
-    EXPECT_EQ( nullptr, cpuFrame.context() );
-    // a frame render nested in it that renders with OpenGL takes the free context, and gives it back when it ends
-    {
-        OpenGLFrameLease nested(true, false, AbortableRenderInfo::create(false, 0));
-        EXPECT_EQ( context, nested.context() );
-    }
-    {
-        OpenGLFrameLease next(true, false, AbortableRenderInfo::create(false, 0));
-        EXPECT_EQ( context, next.context() ) << "the nested frame kept the context";
-    }
+    EXPECT_FALSE( cpuFrame.mayUseOpenGLOnThisThread() );
+    OpenGLActionContext none(cpuFrame);
+    EXPECT_EQ( nullptr, none.context() );
 }
 
-// A render on another thread on behalf of a frame (a tile, a thread of the multi-thread suite) gets no context: only
-// the frame's thread renders with OpenGL (#1927), so that such a render never waits for the frame's context, which
-// the frame's thread holds while it waits for that render, and the result doesn't depend on the free contexts.
+// A render on another thread on behalf of a frame (a tile, a thread of the multi-thread suite) takes no context: only
+// the frame's thread renders with OpenGL (#1927), so that the result doesn't depend on the free contexts.
 TEST(OpenGLRenderers, OtherThreadRendersOnTheCPU)
 {
     if ( !NatronTest::requireOpenGLRendering() ) {
@@ -326,19 +340,22 @@ TEST(OpenGLRenderers, OtherThreadRendersOnTheCPU)
     NatronTest::ScopedOpenGLRendering enabler;
     ScopedDevices devices(2); // even with a free context
     OpenGLFrameLease frame(true, false, AbortableRenderInfo::create(false, 0));
-    ASSERT_NE( nullptr, frame.context() );
-    std::future<OFX::Host::OpenGL::Context*> f = std::async(std::launch::async, [&frame]() {
-        return frame.contextForThisThread();
+    OpenGLActionContext action(frame);
+    ASSERT_NE( nullptr, action.context() );
+    std::future<bool> f = std::async(std::launch::async, [&frame]() {
+        OpenGLActionContext other(frame);
+
+        return frame.mayUseOpenGLOnThisThread() || other.context();
     });
     ASSERT_EQ( std::future_status::ready, f.wait_for( std::chrono::seconds(30) ) );
-    EXPECT_EQ( nullptr, f.get() );
-    EXPECT_EQ( frame.context(), frame.contextForThisThread() );
+    EXPECT_FALSE( f.get() );
+    EXPECT_TRUE( frame.mayUseOpenGLOnThisThread() );
 }
 
-// A frame render that can't wait for a context (the main thread, e.g. the render args of an action or of a project load)
-// returns at once, without one, while all the contexts are leased; a render thread's frame render waits, and stops
+// An OpenGL action that can't wait for a context (the main thread, e.g. the render args of an action or of a project
+// load) gets none at once while all the contexts are held; an action of a render thread's frame render waits, and stops
 // waiting when its render is aborted (ContextPool's abort callback, woken by AbortableRenderInfo::setAborted())
-TEST(OpenGLRenderers, LeaseNeverWaitsOnTheMainThreadAndHonoursAbort)
+TEST(OpenGLRenderers, ActionNeverWaitsOnTheMainThreadAndHonoursAbort)
 {
     if ( !NatronTest::requireOpenGLRendering() ) {
         return;
@@ -346,13 +363,14 @@ TEST(OpenGLRenderers, LeaseNeverWaitsOnTheMainThreadAndHonoursAbort)
     NatronTest::ScopedOpenGLRendering enabler;
     ScopedDevices devices(1);
     const AbortableRenderInfoPtr noAbort = AbortableRenderInfo::create(false, 0);
-    // the only context, leased by a frame render on another thread until the test ends
-    std::promise<bool> leased;
+    // the only context, held by an OpenGL action of a frame render on another thread until the test ends
+    std::promise<bool> held;
     std::promise<void> done;
     std::shared_future<void> doneFuture = done.get_future().share();
-    std::thread holder([&leased, doneFuture, noAbort]() {
+    std::thread holder([&held, doneFuture, noAbort]() {
         OpenGLFrameLease frame(true, false, noAbort);
-        leased.set_value(frame.context() != nullptr);
+        OpenGLActionContext action(frame);
+        held.set_value(action.context() != nullptr);
         doneFuture.wait();
     });
     struct Join
@@ -361,19 +379,22 @@ TEST(OpenGLRenderers, LeaseNeverWaitsOnTheMainThreadAndHonoursAbort)
         std::thread& thread;
         ~Join() { done.set_value(); thread.join(); }
     } join{done, holder};
-    ASSERT_TRUE( leased.get_future().get() );
+    ASSERT_TRUE( held.get_future().get() );
     {
         const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
         OpenGLFrameLease mainThread(true, true /*isFrameRender*/, noAbort);
-        EXPECT_EQ( nullptr, mainThread.context() );
+        OpenGLActionContext action(mainThread);
+        EXPECT_EQ( nullptr, action.context() );
         EXPECT_LT( std::chrono::steady_clock::now() - start, std::chrono::seconds(5) );
     }
     // a render thread waits, until its render is aborted
     const AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(true, 0);
     std::future<OFX::Host::OpenGL::Context*> f = std::async(std::launch::async, [abortInfo]() {
         OpenGLFrameLease frame(true, true, abortInfo);
+        EXPECT_EQ( nullptr, OpenGLFrameLease::contextOfThisThread() ) << "the frame waits for nothing before its action";
+        OpenGLActionContext action(frame);
 
-        return frame.context();
+        return action.context();
     });
     EXPECT_EQ( std::future_status::timeout, f.wait_for( std::chrono::milliseconds(200) ) ) << "it didn't wait";
     abortInfo->setAborted();

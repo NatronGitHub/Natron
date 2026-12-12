@@ -44,6 +44,7 @@
 #include "Engine/Bezier.h"
 #include "Engine/Transform.h"
 #include "Engine/AppInstance.h"
+#include "Engine/AppManager.h"
 #include "Engine/ViewerInstance.h"
 
 NATRON_NAMESPACE_ENTER
@@ -1128,7 +1129,7 @@ RotoPaintInteract::checkViewersAreDirectlyConnected()
     }
 }
 
-void
+bool
 RotoPaintInteract::makeStroke(bool prepareForLater,
                               const RotoPoint& point)
 {
@@ -1174,7 +1175,7 @@ RotoPaintInteract::makeStroke(bool prepareForLater,
         break;
     default:
 
-        return;
+        return false;
     }
 
     RotoContextPtr context = p->publicInterface->getNode()->getRotoContext();
@@ -1185,11 +1186,24 @@ RotoPaintInteract::makeStroke(bool prepareForLater,
              ( strokeBeingPaint->getBrushType() == strokeType) &&
              strokeBeingPaint->isEmpty() ) {
             ///We already have a fresh stroke prepared for that type
-            return;
+            return true;
         }
         std::string name = context->generateUniqueName(itemName);
-        strokeBeingPaint.reset( new RotoStrokeItem( strokeType, context, name, RotoLayerPtr() ) );
-        strokeBeingPaint->createNodes(false);
+        RotoStrokeItemPtr stroke( new RotoStrokeItem( strokeType, context, name, RotoLayerPtr() ) );
+        try {
+            stroke->createNodes(false);
+        } catch (const std::exception& e) {
+            // a plug-in that the stroke needs is missing (e.g. CImgBlur for a Blur stroke): the tool paints nothing,
+            // and says why when the user paints (not when the tool is selected, e.g. by X on its way to another
+            // tool), instead of the exception leaving the event handler, which aborted Natron (#2457)
+            strokeBeingPaint.reset();
+            if (!prepareForLater) {
+                Dialogs::errorDialog( p->publicInterface->getNode()->getLabel_mt_safe(), e.what() );
+            }
+
+            return false;
+        }
+        strokeBeingPaint = stroke;
         strokeBeingPaint->setNewStrokeDefaults();
     }
 
@@ -1261,6 +1275,8 @@ RotoPaintInteract::makeStroke(bool prepareForLater,
         context->getNode()->getApp()->setUserIsPainting(context->getNode(), strokeBeingPaint, true);
         strokeBeingPaint->appendPoint(true, point);
     }
+
+    return true;
 } // RotoGui::RotoGuiPrivate::makeStroke
 
 bool

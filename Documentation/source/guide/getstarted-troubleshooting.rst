@@ -4,7 +4,10 @@
 Troubleshooting
 ===============
 
-Natron has bugs, as any software does.
+Natron has bugs, as any software does. Before reporting one, check the
+:doc:`common questions <getstarted-faq-common>`: many surprises (the size of
+the Viewer, a Roto node that does not mask, a black render, a video that does
+not play) have a simple explanation.
 
 Natron is also a free and open-source software, and bugs are fixed by volunteers when they have some spare time, so please be tolerant and do not expect your bug to be fixed within the hour. It may take days, weeks, or it may even never be fixed.
 
@@ -75,5 +78,18 @@ If the viewer displays an error message about OpenGL, GPU rendering probably fai
 #. Now uncheck "Enable GPU Render" in the Shadertoy node and click the refresh/recycle button on the top of the viewer. Click again "Renderer Info..." and it should say it now uses Mesa in the ``GL_VERSION``. Does it fix the issue? If yes, you may try the next step to globally disable OpenGL rendering in Natron.
 #. To work around the problem, set "OpenGL Rendering" to "Disabled" in Edit → Preferences → GPU Rendering, click "Save", restart Natron, check that GPU rendering is still disabled in the preferences, and test your project.
 
+On macOS, plug-ins that support Metal render with Metal first. If a node renders wrongly or fails only with Metal, uncheck its **Metal** checkbox (under **GPU Rendering** in the node's **Node** tab): it then renders with the next GPU API it supports, or on the CPU. To turn Metal off for every node, set "Metal Rendering" to "Disabled" in Edit → Preferences → GPU Rendering. "Prefer Metal textures" there gives Metal textures instead of Metal buffers to the plug-ins that support both: try it, or turn it off again, if such a plug-in renders wrongly.
+
 
 If there is an error similar to ``Shadertoy3: Can not render: glGetString(GL_VERSION) failed.``, set "No. of OpenGL Contexts" to 5 in Edit → Preferences → GPU Rendering, click "Save" and restart Natron.
+
+CUDA Rendering Issues
+---------------------
+
+CUDA rendering is only available on Linux and Windows, with an NVIDIA graphics card and its driver (see :ref:`system-requirements`).
+
+- If Edit → Preferences → GPU Rendering shows no "CUDA Rendering" setting, Natron found no CUDA device: check that the NVIDIA driver is installed (``nvidia-smi`` lists the cards), and that the ``CUDA_VISIBLE_DEVICES`` environment variable, if it is set, does not hide them. Natron only sees the devices that ``CUDA_VISIBLE_DEVICES`` lets through.
+- "Active CUDA devices" has one checkbox per device. With several devices checked, each frame renders on one of them. Natron remembers the checked devices by their UUID, the one ``nvidia-smi -L`` prints: if a device is gone (another card, another ``CUDA_VISIBLE_DEVICES``), Natron writes a warning in the error log and renders on the first device instead.
+- On a GPU split into MIG instances, a program can only use one MIG instance: set ``CUDA_VISIBLE_DEVICES`` to the UUID of the one Natron should use (``MIG-...``, from ``nvidia-smi -L``).
+- If a plug-in's CUDA render fails, the frame is rendered again on the CPU, or with the next GPU API the node can use. If the error broke the device (an error such as "an illegal memory access was encountered" in the error log), Natron stops using that device until it restarts: restart Natron to use it again.
+- To keep a plug-in off CUDA, uncheck **CUDA** under **GPU Rendering** in the node's **Node** tab; to turn CUDA off for all nodes, set "CUDA Rendering" to "Disabled" in Edit → Preferences → GPU Rendering.

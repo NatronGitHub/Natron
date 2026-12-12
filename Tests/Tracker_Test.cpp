@@ -282,7 +282,6 @@ similarityApply(const Robust::Vec4& S,
 
     Robust::Vec2 p2;
     similarityApply(S, p1, &p2);
-    Robust::Mat2 m;
     Point ret;
     ret.x = p2(0);
     ret.y = p2(1);

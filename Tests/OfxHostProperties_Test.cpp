@@ -52,6 +52,7 @@
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
+#include "Engine/GPURender.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/OfxHost.h"
@@ -106,9 +107,28 @@ TEST(OfxHostProperties, NotYetSupported15Features)
     ASSERT_TRUE(OFX::Host::ImageEffect::gImageEffectHost != NULL);
     OFX::Host::Property::Set& props = hostProps();
     EXPECT_EQ( std::string("true"), props.getStringProperty(kOfxImageEffectPropCPURenderSupported) );
-    EXPECT_EQ( std::string("false"), props.getStringProperty(kOfxImageEffectPropCudaRenderSupported) );
-    EXPECT_EQ( std::string("false"), props.getStringProperty(kOfxImageEffectPropMetalRenderSupported) );
-    EXPECT_EQ( std::string("false"), props.getStringProperty(kOfxImageEffectPropOpenCLRenderSupported) );
+    // CUDA (GPURenderCUDA.cpp, Linux and Windows): "true", streams included, when a CUDA device can render
+    {
+        const GPUApiBackend* cuda = appPTR->getGPUBackend(GPUApi::CUDA);
+        const std::string renders = (cuda && cuda->hasUsableDevice()) ? "true" : "false";
+        EXPECT_EQ( renders, props.getStringProperty(kOfxImageEffectPropCudaRenderSupported) );
+        EXPECT_EQ( renders, props.getStringProperty(kOfxImageEffectPropCudaStreamSupported) );
+    }
+    // Metal (macOS): both ways of passing images when a Metal device can render, whatever the Preferences
+    const GPUApiBackend* metal = appPTR->getGPUBackend(GPUApi::Metal);
+    const std::string metalSupported = ( metal && metal->hasUsableDevice() ) ? "true" : "false";
+    EXPECT_EQ( metalSupported, props.getStringProperty(kOfxImageEffectPropMetalRenderSupported) );
+    EXPECT_EQ( metalSupported, props.getStringProperty(kOfxImageEffectPropMetalTextureSupported) );
+    // OpenCL (GPURenderOpenCL.cpp): "true" when an OpenCL device can render (not a CPU device, unless
+    // NATRON_OPENCL_ALLOW_CPU_DEVICE=1); OpenCL Images only if OpenCL renders
+    {
+        const GPUApiBackend* openCL = appPTR->getGPUBackend(GPUApi::OpenCL);
+        const bool renders = openCL && openCL->hasUsableDevice();
+        EXPECT_EQ( std::string(renders ? "true" : "false"), props.getStringProperty(kOfxImageEffectPropOpenCLRenderSupported) );
+        if (!renders) {
+            EXPECT_EQ( std::string("false"), props.getStringProperty(kOfxImageEffectPropOpenCLSupported) );
+        }
+    }
     EXPECT_EQ( std::string(kOfxImageEffectColourManagementNone), props.getStringProperty(kOfxImageEffectPropColourManagementStyle) );
 }
 

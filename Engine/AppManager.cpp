@@ -130,6 +130,7 @@
 #include "Engine/AppInstance.h"
 #include "Engine/Backdrop.h"
 #include "Engine/CLArgs.h"
+#include "Engine/DebuggerBacktrace.h"
 #include "Engine/DiskCacheNode.h"
 #include "Engine/Dot.h"
 #include "Engine/FileSystemModel.h"
@@ -274,6 +275,9 @@ backTraceSigSegvHandler(int sig,
     char **messages = (char **)NULL;
     int i, trace_size = 0;
     ucontext_t *uc = (ucontext_t *)secret;
+
+    // all the threads, when the tests ask for it (NATRON_BACKTRACE_COMMAND); below, the crashing thread only
+    DebuggerBacktrace::printFatal(sig == SIGSEGV ? "SIGSEGV" : "signal");
 
     /* Do something useful with siginfo_t */
     if (sig == SIGSEGV) {
@@ -455,7 +459,11 @@ AppManager::loadFromArgs(const CLArgs& cl)
     // The OpenGL renderers, once, before the OFX plug-in scan: the plug-ins are described with OpenGL rendering
     // only if a context can be created (kOfxImageEffectPropOpenGLRenderSupported)
     _imp->renderingContextPool.reset( new GPUContextPool() );
+    setGPUStartupLogging(true);
     _imp->probeOpenGLRendering();
+    // The other GPU APIs, likewise: the host descriptor declares an API only if a device can render with it
+    _imp->probeGPUApis();
+    setGPUStartupLogging(false);
 
     //  QCoreApplication will hold a reference to that appManagerArgc integer until it dies.
     //  Thus ensure that the QCoreApplication is destroyed when returning this function.
@@ -548,6 +556,8 @@ AppManager::~AppManager()
 {
     // The atexit hook of Python, run by Py_Finalize() in tearDownPython() below, must not clean up: this does it
     _imp->destroying = true;
+    // first: its thread trims _nodeCache, through appPTR
+    _imp->memoryPressureMonitor.reset();
 #ifdef __NATRON_UNIX__
     disarmShutDownSignalPipe();
 #endif
@@ -934,6 +944,9 @@ AppManager::loadInternal(const CLArgs& cl)
 
     Log::instance(); //< enable logging
 
+    // the tests' NATRON_BACKTRACE_COMMAND: the backtraces of all the threads on an abort
+    DebuggerBacktrace::installFromEnvironment();
+
 # ifdef __NATRON_UNIX__
     setUpShutDownSignalNotifier();
     setShutDownSignal(SIGINT);   // shut down on ctrl-c
@@ -956,6 +969,12 @@ AppManager::loadInternal(const CLArgs& cl)
     }
     _imp->_settings->populateOpenGLRenderers( hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering, 0) ?
                                               getOpenGLRenderers() : std::vector<OpenGLRendererInfo>() );
+    // and the devices of the other GPU APIs (their settings stay hidden without a backend or a device)
+    for (GPUApi api : gpuApis()) {
+        if (api != GPUApi::OpenGL) {
+            _imp->_settings->populateGPUDevices(api);
+        }
+    }
 
 
     // Settings: we must load these and set the custom settings (using python) ASAP, before creating the OFX Plugin Cache
@@ -1114,6 +1133,7 @@ AppManager::loadInternalAfterInitGui(const CLArgs& cl)
         _imp->_diskCache = std::make_shared<Cache<Image> >("DiskCache", NATRON_CACHE_VERSION, maxDiskCacheNode, 0.);
         _imp->_viewerCache = std::make_shared<Cache<FrameEntry> >("ViewerCache", NATRON_CACHE_VERSION, viewerCacheSize, 0.);
         _imp->setViewerCacheTileSize();
+        _imp->startMemoryPressureMonitor();
     } catch (std::logic_error&) {
         // ignore
     }
@@ -1302,10 +1322,19 @@ AppManager::newAppInstanceInternal(const CLArgs& cl,
 
     ++_imp->_availableID;
 
+    // The instance is removed without closing its project: remove the lock file that the load wrote, which would make
+    // the next session ask whether the project is open elsewhere (e.g. a NatronRenderer script that raised, #2557)
+    auto removeLockFile = [&instance]() {
+        ProjectPtr project = instance->getProject();
+        if (project) {
+            project->removeOwnLockFile();
+        }
+    };
     try {
         instance->load(cl, makeEmptyInstance);
     } catch (const std::exception & e) {
         Dialogs::errorDialog( NATRON_APPLICATION_NAME, e.what(), false );
+        removeLockFile();
         // _availableID was already incremented: remove the instance that failed to load by its own ID
         removeInstance( instance->getAppID() );
         instance.reset();
@@ -1314,6 +1343,7 @@ AppManager::newAppInstanceInternal(const CLArgs& cl,
         return instance;
     } catch (...) {
         Dialogs::errorDialog( NATRON_APPLICATION_NAME, tr("Cannot load project").toStdString(), false );
+        removeLockFile();
         // _availableID was already incremented: remove the instance that failed to load by its own ID
         removeInstance( instance->getAppID() );
         instance.reset();
@@ -1479,6 +1509,12 @@ AppManager::clearAllCaches()
 
     clearDiskCache();
     clearNodeCache();
+    // the GPU APIs' caches (OpenCL's program binaries)
+    for (GPUApi api : gpuApis()) {
+        if (GPUApiBackend* backend = getGPUBackend(api)) {
+            backend->clearCaches();
+        }
+    }
 
 
     ///for each app instance clear all its nodes cache
@@ -1653,7 +1689,7 @@ AppManager::onAllPluginsLoaded()
         PluginVersionsOrdered::reverse_iterator first = it->second.rbegin();
         bool isUserCreatable = false;
         for (PluginVersionsOrdered::reverse_iterator itver = it->second.rbegin(); itver != it->second.rend(); ++itver) {
-            if ( (*itver)->getIsUserCreatable() ) {
+            if ( isListedPlugin(**itver) ) {
                 isUserCreatable = true;
             } else {
                 (*itver)->setLabelWithoutSuffix( (*itver)->getPluginLabel() );
@@ -1675,7 +1711,7 @@ AppManager::onAllPluginsLoaded()
             PluginVersionsOrdered::reverse_iterator other = it2->second.rbegin();
             bool isOtherUserCreatable = false;
             for (PluginVersionsOrdered::reverse_iterator it2ver = it2->second.rbegin(); it2ver != it2->second.rend(); ++it2ver) {
-                if ( (*it2ver)->getIsUserCreatable() ) {
+                if ( isListedPlugin(**it2ver) ) {
                     isOtherUserCreatable = true;
                     break;
                 }
@@ -1699,13 +1735,52 @@ AppManager::onAllPluginsLoaded()
 
 
         for (PluginVersionsOrdered::reverse_iterator itver = it->second.rbegin(); itver != it->second.rend(); ++itver) {
-            if ( (*itver)->getIsUserCreatable() ) {
+            if ( isListedPlugin(**itver) ) {
                 (*itver)->setLabelWithoutSuffix(labelWithoutSuffix);
                 onPluginLoaded(*itver);
             }
         }
     }
 } // AppManager::onAllPluginsLoaded
+
+bool
+AppManager::isListedPlugin(const Plugin& plugin)
+{
+    // whether it is offered or not: the labels don't change when the plug-ins offered do (refreshOfferedPlugins())
+    return !plugin.getIsForInternalUseOnly() && plugin.isActivated();
+}
+
+void
+AppManager::refreshOfferedPlugins()
+{
+    // the GUI rebuilds its menus (onOfferedPluginsChanged())
+    assert( QThread::currentThread() == qApp->thread() );
+    bool changed = false;
+
+    for (PluginsMap::const_iterator it = _imp->_plugins.begin(); it != _imp->_plugins.end(); ++it) {
+        for (PluginVersionsOrdered::const_iterator itver = it->second.begin(); itver != it->second.end(); ++itver) {
+            Plugin* plugin = *itver;
+            const OFX::Host::ImageEffect::ImageEffectPlugin* ofxPlugin = plugin->getOfxPlugin();
+            if (!ofxPlugin) {
+                continue;
+            }
+            std::string reason;
+            const bool offered = OfxHost::canOfferPlugin(*ofxPlugin, &reason);
+            if ( !plugin->setOffered(offered, reason) ) {
+                continue;
+            }
+            changed = true;
+            const QString id = plugin->getPluginID() + QString::fromUtf8(" %1.%2").arg( plugin->getMajorVersion() ).arg( plugin->getMinorVersion() );
+            const QString message = offered ? tr("%1 is now offered for new nodes: a GPU device that it can render with was found.").arg(id)
+                                    : tr("%1 is no longer offered for new nodes: %2. Its nodes stay, but their renders fail until a device is found again.")
+                                    .arg( id, QString::fromUtf8( reason.c_str() ) );
+            writeToErrorLog_mt_safe( QLatin1String("OpenFX"), QDateTime::currentDateTime(), message );
+        }
+    }
+    if (changed) {
+        onOfferedPluginsChanged();
+    }
+}
 
 template <typename PLUGIN>
 void
@@ -2374,61 +2449,98 @@ AppManager::getPluginBinaryFromOldID(const QString & pluginId,
         friendlyLabel += QString::fromUtf8("  [") + grouping + QChar::fromLatin1(']');
 
         if (friendlyLabel == pluginId) {
-            if (majorVersion == -1) {
-                // -1 means we want to load the highest version existing
-                return *( it->second.rbegin() );
-            }
-
-            PluginsMap::const_iterator foundID = it;
-            
-            // see also OFX::Host::PluginCache::getPluginById()
-            // see also AppManager::getPluginBinary()
-
-            // Let's be a bit smarter than HostSupport.
-            // The best compatible plugin is, by order of preference
-            // - the plugin with the same major version and the highest minor
-            // - the plugin with the closest major above and the highest minor
-            // - the plugin with the highest major and the highest minor
-            //
-            // For example, if versions (1,0) (1,2) (3,1) (3,4) (4,2) are available,
-            // - asking for (1,0) returns (1,2)
-            // - asking for (2,7) returns (3,4)
-            // - asking for (3,1) returns (3,4)
-            // - asking for (6,0) returns (4,2)
-
-            // Try to find the exact major version, with the highest minor
-            // (thus the reverse iterator)
-            Plugin* nextPlugin = *(foundID->second.rbegin());
-            int nextVersion = nextPlugin->getMajorVersion();
-            for (PluginVersionsOrdered::const_reverse_iterator itver = foundID->second.rbegin(); itver != foundID->second.rend(); ++itver) {
-                int thisMajorVersion = (*itver)->getMajorVersion();
-                if (thisMajorVersion == majorVersion) {
-                    return *itver;
-                } else if (thisMajorVersion > majorVersion &&
-                           thisMajorVersion < nextVersion) {
-                    nextPlugin = *itver;
-                    nextVersion = thisMajorVersion;
-                } else if (thisMajorVersion < majorVersion) {
-                    // no need to continue
-                    break;
-                }
-            }
-            assert(nextPlugin != NULL); // there should be at least one version
-
-            // Could not find the exact version... get the major version above,
-            // else the highest version.
-            return nextPlugin;
+            // the version of an old project, as saved (findBestPluginVersion(), see also getPluginBinary())
+            return findBestPluginVersion(it->second, majorVersion, false);
         }
     }
 
     return 0;
 }
 
+// Let's be a bit smarter than HostSupport.
+// The best compatible plugin is, by order of preference
+// - the plugin with the same major version and the highest minor
+// - the plugin with the closest major above and the highest minor
+// - the plugin with the highest major and the highest minor
+//
+// For example, if versions (1,0) (1,2) (3,1) (3,4) (4,2) are available,
+// - asking for (1,0) returns (1,2)
+// - asking for (2,7) returns (3,4)
+// - asking for (3,1) returns (3,4)
+// - asking for (6,0) returns (4,2)
+// - asking for -1 returns (4,2), the highest version
+//
+// see also OFX::Host::PluginCache::getPluginById()
+// static
+Plugin*
+AppManager::findBestPluginVersion(const PluginVersionsOrdered& versions,
+                                  int majorVersion,
+                                  bool offeredOnly)
+{
+    Plugin* highest = NULL;
+    Plugin* nextPlugin = NULL;
+    // reverse iterator: the highest minor of each major comes first
+    for (PluginVersionsOrdered::const_reverse_iterator itver = versions.rbegin(); itver != versions.rend(); ++itver) {
+        if ( offeredOnly && !(*itver)->isOffered() ) {
+            continue;
+        }
+        if (!highest) {
+            highest = *itver;
+            if (majorVersion == -1) {
+                return highest;
+            }
+        }
+        int thisMajorVersion = (*itver)->getMajorVersion();
+        if (thisMajorVersion == majorVersion) {
+            return *itver;
+        } else if (thisMajorVersion > majorVersion) {
+            // the closest major above: the majors decrease, and the first version of each is its highest minor
+            if ( !nextPlugin || (thisMajorVersion < nextPlugin->getMajorVersion()) ) {
+                nextPlugin = *itver;
+            }
+        } else {
+            // no need to continue
+            break;
+        }
+    }
+
+    // Could not find the exact version... get the major version above,
+    // else the highest version.
+    return nextPlugin ? nextPlugin : highest;
+}
+
+// static
+Plugin*
+AppManager::choosePluginVersion(const PluginVersionsOrdered& versions,
+                                int majorVersion,
+                                bool offeredFirst)
+{
+    Plugin* any = findBestPluginVersion(versions, majorVersion, false);
+    if (!any) {
+        return NULL;
+    }
+    // A version that is offered for new nodes (Plugin::isOffered()) comes first, so that creating a node without a
+    // version, or with a major version that doesn't exist, doesn't pick a version that createNode() refuses.
+    Plugin* offered = findBestPluginVersion(versions, majorVersion, true);
+    if ( (majorVersion != -1) && (any->getMajorVersion() == majorVersion) ) {
+        // The major version asked for exists. A new node gets its highest offered minor, if one is; a project's node
+        // (!offeredFirst) keeps that major with its highest minor, offered or not: its nodes stay.
+        if ( offeredFirst && offered && (offered->getMajorVersion() == majorVersion) ) {
+            return offered;
+        }
+
+        return any;
+    }
+
+    return offered ? offered : any;
+}
+
 Plugin*
 AppManager::getPluginBinary(const QString & pluginId,
                             int majorVersion,
                             int minorVersion,
-                            bool convertToLowerCase) const
+                            bool convertToLowerCase,
+                            bool offeredFirst) const
 {
     Q_UNUSED(minorVersion);
     
@@ -2453,45 +2565,7 @@ AppManager::getPluginBinary(const QString & pluginId,
         // see also OFX::Host::PluginCache::getPluginById()
         // see also AppManager::getPluginBinaryFromOldID()
 
-        if (majorVersion == -1) {
-            // -1 means we want to load the highest version existing
-            return *foundID->second.rbegin();
-        }
-
-        // Let's be a bit smarter than HostSupport.
-        // The best compatible plugin is, by order of preference
-        // - the plugin with the same major version and the highest minor
-        // - the plugin with the closest major above and the highest minor
-        // - the plugin with the highest major and the highest minor
-        //
-        // For example, if versions (1,0) (1,2) (3,1) (3,4) (4,2) are available,
-        // - asking for (1,0) returns (1,2)
-        // - asking for (2,7) returns (3,4)
-        // - asking for (3,1) returns (3,4)
-        // - asking for (6,0) returns (4,2)
-
-        // Try to find the exact major version, with the highest minor
-        // (thus the reverse iterator)
-        Plugin* nextPlugin = *(foundID->second.rbegin());
-        int nextVersion = nextPlugin->getMajorVersion();
-        for (PluginVersionsOrdered::const_reverse_iterator itver = foundID->second.rbegin(); itver != foundID->second.rend(); ++itver) {
-            int thisMajorVersion = (*itver)->getMajorVersion();
-            if (thisMajorVersion == majorVersion) {
-                return *itver;
-            } else if (thisMajorVersion > majorVersion &&
-                       thisMajorVersion < nextVersion) {
-                nextPlugin = *itver;
-                nextVersion = thisMajorVersion;
-            } else if (thisMajorVersion < majorVersion) {
-                // no need to continue
-                break;
-            }
-        }
-        assert(nextPlugin != NULL); // there should be at least one version
-
-        // Could not find the exact version... get the major version above,
-        // else the highest version.
-        return nextPlugin;
+        return choosePluginVersion(foundID->second, majorVersion, offeredFirst);
     }
     QString exc = QString::fromUtf8("Couldn't find a plugin attached to the ID %1, with a major version of %2")
                   .arg(pluginId)
@@ -3425,24 +3499,48 @@ AppManager::isNodeCacheAlmostFull() const
 }
 
 void
-AppManager::checkCacheFreeMemoryIsGoodEnough()
+AppManager::trimNodeCache(double keepFraction)
 {
-    ///Before allocating the memory check that there's enough space to fit in memory
-    size_t systemRAMToKeepFree = getSystemTotalRAM() * appPTR->getCurrentSettings()->getUnreachableRamPercent();
-    size_t totalFreeRAM = getAmountFreePhysicalRAM();
-
-    while (totalFreeRAM <= systemRAMToKeepFree) {
-#ifdef NATRON_DEBUG_CACHE
-        qDebug() << "Total system free RAM is below the threshold:" << printAsRAM(totalFreeRAM)
-        << ", clearing least recently used NodeCache image...";
-#endif
-        if ( !_imp->_nodeCache->evictLRUInMemoryEntry() ) {
-            break;
-        }
-
-
-        totalFreeRAM = getAmountFreePhysicalRAM();
+    if (!_imp->_nodeCache) {
+        return;
     }
+#ifdef NATRON_DEBUG_CACHE
+    qDebug() << "The system is short of memory: trimming the NodeCache to" << keepFraction << "of" << printAsRAM( _imp->_nodeCache->getMemoryCacheSize() );
+#endif
+    _imp->_nodeCache->trimInMemoryPortion(keepFraction);
+}
+
+void
+AppManager::allowNodeCacheGrowth()
+{
+    if (_imp->_nodeCache) {
+        _imp->_nodeCache->allowGrowth();
+    }
+}
+
+void
+AppManagerPrivate::startMemoryPressureMonitor()
+{
+    if (!_nodeCache) {
+        return;
+    }
+    const std::function<U64()> ramToKeepFree = [this] {
+        return U64( getSystemTotalRAM() * _settings->getUnreachableRamPercent() );
+    };
+    const std::function<void(double)> trim = [](double keepFraction) { appPTR->trimNodeCache(keepFraction); };
+    const std::function<void()> allowGrowth = [] { appPTR->allowNodeCacheGrowth(); };
+    memoryPressureMonitor = std::make_unique<MemoryPressureMonitor>(createSystemMemoryPressureSource(ramToKeepFree), trim, allowGrowth);
+    memoryPressureMonitor->start();
+}
+
+std::unique_ptr<MemoryPressureSource>
+AppManager::setMemoryPressureSource(std::unique_ptr<MemoryPressureSource> source)
+{
+    if (!_imp->memoryPressureMonitor) {
+        return std::unique_ptr<MemoryPressureSource>();
+    }
+
+    return _imp->memoryPressureMonitor->setSource( std::move(source) );
 }
 
 void
@@ -4116,58 +4214,77 @@ AppManager::getSupportedWriterFileFormats(std::vector<std::string>* formats) con
     }
 }
 
+bool
+AppManager::isIOPluginOffered(const std::string& pluginID) const
+{
+    // the maps have every reader and writer, offered or not (Plugin::isOffered() follows the re-probes): one of its
+    // versions is offered
+    PluginsMap::const_iterator found = _imp->_plugins.find(pluginID);
+
+    if ( found == _imp->_plugins.end() ) {
+        return true;
+    }
+    for (PluginVersionsOrdered::const_iterator it = found->second.begin(); it != found->second.end(); ++it) {
+        if ( (*it)->isOffered() ) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void
+AppManager::getOfferedIOPlugins(const IOPluginsMap& map,
+                                const std::string& format,
+                                IOPluginSetForFormat* plugins) const
+{
+    // This will perform a case insensitive find
+    IOPluginsMap::const_iterator found = map.find(format);
+
+    if ( found == map.end() ) {
+        return;
+    }
+    for (IOPluginSetForFormat::const_iterator it = found->second.begin(); it != found->second.end(); ++it) {
+        if ( isIOPluginOffered(it->pluginID) ) {
+            plugins->insert(*it);
+        }
+    }
+}
+
 void
 AppManager::getReadersForFormat(const std::string& format,
                                 IOPluginSetForFormat* decoders) const
 {
-    // This will perform a case insensitive find
-    IOPluginsMap::const_iterator found = _imp->readerPlugins.find(format);
-
-    if ( found == _imp->readerPlugins.end() ) {
-        return;
-    }
-    *decoders = found->second;
+    getOfferedIOPlugins(_imp->readerPlugins, format, decoders);
 }
 
 void
 AppManager::getWritersForFormat(const std::string& format,
                                 IOPluginSetForFormat* encoders) const
 {
-    // This will perform a case insensitive find
-    IOPluginsMap::const_iterator found = _imp->writerPlugins.find(format);
-
-    if ( found == _imp->writerPlugins.end() ) {
-        return;
-    }
-    *encoders = found->second;
+    getOfferedIOPlugins(_imp->writerPlugins, format, encoders);
 }
 
 std::string
 AppManager::getReaderPluginIDForFileType(const std::string & extension) const
 {
-    // This will perform a case insensitive find
-    IOPluginsMap::const_iterator found = _imp->readerPlugins.find(extension);
+    IOPluginSetForFormat readers;
 
-    if ( found == _imp->readerPlugins.end() ) {
-        return std::string();
-    }
+    getReadersForFormat(extension, &readers);
+
     // Return the "best" plug-in (i.e: higher score)
-
-    return found->second.empty() ? std::string() : found->second.rbegin()->pluginID;
+    return readers.empty() ? std::string() : readers.rbegin()->pluginID;
 }
 
 std::string
 AppManager::getWriterPluginIDForFileType(const std::string & extension) const
 {
-    // This will perform a case insensitive find
-    IOPluginsMap::const_iterator found = _imp->writerPlugins.find(extension);
+    IOPluginSetForFormat writers;
 
-    if ( found == _imp->writerPlugins.end() ) {
-        return std::string();
-    }
+    getWritersForFormat(extension, &writers);
+
     // Return the "best" plug-in (i.e: higher score)
-
-    return found->second.empty() ? std::string() : found->second.rbegin()->pluginID;
+    return writers.empty() ? std::string() : writers.rbegin()->pluginID;
 }
 
 
@@ -4229,6 +4346,41 @@ GPUContextPool*
 AppManager::getGPUContextPool() const
 {
     return _imp->renderingContextPool.get();
+}
+
+GPUApiBackend*
+AppManager::getGPUBackend(GPUApi api) const
+{
+    return _imp->gpuBackends[static_cast<int>(api)].get();
+}
+
+bool
+AppManager::reprobeGPUApi(GPUApi api,
+                          std::string* why)
+{
+    GPUApiBackend* backend = getGPUBackend(api);
+    if (!backend) {
+        if (why) {
+            *why = std::string(gpuApiName(api)) + " is not built in";
+        }
+
+        return false;
+    }
+    const bool ok = backend->probe(why);
+    // the host properties of the API follow its devices, as at startup (OfxHost): the renders' sessions check them
+    // (HostSupport's "If a plug-in and host have both set kOfxImageEffectProp<API>RenderSupported="true"")
+    if (_imp->ofxHost) {
+        backend->setHostProperties( _imp->ofxHost->getProperties() );
+    }
+    if (_imp->_settings) {
+        _imp->_settings->populateGPUDevices(api);
+        _imp->_settings->restoreGPUDevices(api);
+    }
+    // the scan's rule with the new properties: a plug-in that can only render with the API is offered again when a
+    // device is found, and no longer when the last one is gone (#2688)
+    refreshOfferedPlugins();
+
+    return ok;
 }
 
 void

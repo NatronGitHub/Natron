@@ -37,13 +37,17 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <future>
 #include <iostream>
 #include <map>
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
+#include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppManager.h"
+#include "Engine/GPUContextPool.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/Project.h"
@@ -54,6 +58,7 @@
 #define kNatronTestPluginRenderLockUnsafe "net.natron.test.RenderLockUnsafe"
 #define kNatronTestPluginRenderLockInstanceSafe "net.natron.test.RenderLockInstanceSafe"
 #define kNatronTestPluginRenderLockUnsafeGL "net.natron.test.RenderLockUnsafeGL"
+#define kNatronTestPluginTileFetcher "net.natron.test.TileFetcher"
 
 NATRON_NAMESPACE_USING
 
@@ -131,7 +136,7 @@ requireRenderLockPlugins()
     }
     for (const char* label : { "Unsafe", "InstanceSafe", "UnsafeGL", "Test" }) {
         for (const char* counter : { ".inRender", ".waitTimeout", ".fetched", ".renderedByFetcher", ".renderedElsewhere", ".overlap", ".concurrent",
-                                     ".glRenders", ".textureErrMemory" }) {
+                                     ".glRenders", ".textureErrMemory", ".glThreadFunctions", ".glSpawnedThreads" }) {
             NatronTestPlugin::setCounter(std::string("RenderLock.") + label + counter, 0);
         }
         for (int time : kRenderLockTimes) {
@@ -150,10 +155,12 @@ public:
     RenderThread(const NodePtr& output,
                  double frame,
                  std::atomic<int>& finished,
-                 bool allowGPURendering = true)
+                 bool allowGPURendering = true,
+                 bool isFrameRender = false)
         : _rendered(false)
-        , _thread([this, output, frame, &finished, allowGPURendering]() {
-        _rendered = bool( NatronTestPlugin::renderFrame(output, frame, allowGPURendering) );
+        , _thread([this, output, frame, &finished, allowGPURendering, isFrameRender]() {
+        _rendered = bool( NatronTestPlugin::renderFrame(output, frame, allowGPURendering, AbortableRenderInfoPtr(), nullptr, 0, true,
+                                                        isFrameRender) );
         ++finished;
     })
     {
@@ -217,12 +224,11 @@ TEST(OfxRenderLock, LockOfInstanceSafeNode)
 
     // The images that the render of frame 2 (of U1) and the render of frame 1 (of S) need before they take the
     // lock of S and P's lock, already in the cache: the renders get them without waiting for the lock that the
-    // other one holds. The test holds them, since the cache never evicts an image in use: when the free RAM is below
-    // the "System RAM to keep free" preference, the cache evicts the images not in use before it creates one, and the
-    // render of frame 1 would then render S(1) again and wait for the lock of S. The test must not depend on how much
-    // RAM is free: at 90 %, the cache evicts before each new image on nearly every machine.
-    NatronTest::ScopedRAMToKeepFree lowOnRAM(90);
-    ASSERT_TRUE( lowOnRAM.isValid() );
+    // other one holds. The test holds them, since the cache never evicts an image in use: when the system is short of
+    // memory, the cache evicts images not in use, and the render of frame 1 would then render S(1) again and wait for
+    // the lock of S. The test must not depend on how much memory is free: the cache sees no memory pressure.
+    NatronTest::ScopedMemoryPressure noPressure(eMemoryPressureLevelNormal);
+    ASSERT_TRUE( noPressure.isValid() );
     ImagePtr u1Frame2 = NatronTestPlugin::renderFrame(u1, 2.);
     ASSERT_TRUE( bool(u1Frame2) );
     ImagePtr sFrame1 = NatronTestPlugin::renderFrame(s, 1.);
@@ -364,12 +370,18 @@ requireOpenGLRenderLock(NatronTest::ScopedOpenGLRendering& enabler)
 }
 } // anonymous namespace
 
+// the tests of the suite check that no OfxImage of their renders is left (NoImageLeftTest)
+class OfxRenderLockGPU
+    : public NatronTestPlugin::NoImageLeftTest
+{
+};
+
 // Generator -> X (Instance-safe) -> B (Unsafe plug-in P, OpenGL) -> U2 (P, OpenGL):
 // - the render of frame 2 of B, on the CPU, holds the node lock of B, and B's action fetches the frame 102 of X with
 //   P's lock released; the action of X waits until the OpenGL render of U2 could not fetch B(101);
 // - the OpenGL render of frame 1 of U2 holds P's lock and the OpenGL context, and fetches the frame 101 of B, which
 //   needs the node lock of B, while the render of B waits for P's lock to go on.
-TEST(OfxRenderLockGPU, NodeLockOfAnotherNode)
+TEST_F(OfxRenderLockGPU, NodeLockOfAnotherNode)
 {
     NatronTest::ScopedOpenGLRendering enabler;
     if ( !requireOpenGLRenderLock(enabler) ) {
@@ -419,7 +431,7 @@ TEST(OfxRenderLockGPU, NodeLockOfAnotherNode)
 // frame f of U2 holds P's lock and the OpenGL context, and fetches the frame f + 100 of U1, whose pixels the render
 // of that frame (on the CPU, on another thread) has marked before it waits for P's lock. Before #1998 the OpenGL
 // render waited for these pixels with P's lock held.
-TEST(OfxRenderLockGPU, PixelsRenderedElsewhere)
+TEST_F(OfxRenderLockGPU, PixelsRenderedElsewhere)
 {
     NatronTest::ScopedOpenGLRendering enabler;
     if ( !requireOpenGLRenderLock(enabler) ) {
@@ -475,7 +487,7 @@ TEST(OfxRenderLockGPU, PixelsRenderedElsewhere)
 // N asks for no region of its input (see NatronTestPluginRenderLock.cpp), so only its action fetches X. The render
 // of N(101) must not wait (U2 holds the OpenGL context), nor be cached without its input, nor set a persistent
 // message on N: U2 renders the frame again on the CPU, which renders N(101) again once X is free.
-TEST(OfxRenderLockGPU, RefusedWaitInAnUpstreamAction)
+TEST_F(OfxRenderLockGPU, RefusedWaitInAnUpstreamAction)
 {
     NatronTest::ScopedOpenGLRendering enabler;
     if ( !requireOpenGLRenderLock(enabler) ) {
@@ -521,4 +533,123 @@ TEST(OfxRenderLockGPU, RefusedWaitInAnUpstreamAction)
     EXPECT_FALSE( n->hasPersistentMessage() );
     EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.UnsafeGL.overlap") );
     EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.UnsafeGL.concurrent") );
+}
+
+// The OpenGL context is taken last, in the OpenGL action, after the render locks: a frame render waits for it with its
+// render locks held, and a thread that holds a context waits for nothing (the tests above: the renders upstream of its
+// action only try their locks). One context, held by another frame's OpenGL action (on a thread of the test):
+// - the frame render of U1 (Unsafe plug-in P, OpenGL) takes the node lock of U1 and P's lock, then waits for the context
+//   in its OpenGL action;
+// - a CPU render of U3 (P) waits for P's lock meanwhile;
+// - once the other action gives the context back, U1 renders with it, then U3. With the context taken for the whole
+//   frame (before), U1's frame waited for it before its locks, and U3 rendered meanwhile.
+TEST_F(OfxRenderLockGPU, FrameWaitsForTheContextAfterItsLocks)
+{
+    NatronTest::ScopedOpenGLRendering enabler;
+    if ( !requireOpenGLRenderLock(enabler) ) {
+        return;
+    }
+    GPUContextPool* pool = appPTR->getGPUContextPool();
+    ASSERT_TRUE(pool);
+    struct OneContext
+    {
+        GPUContextPool* pool;
+        std::vector<int> devices;
+        explicit OneContext(GPUContextPool* p)
+            : pool(p)
+            , devices( p->devices() )
+        {
+            pool->setDevices(std::vector<int>( 1, devices.front() ), 1);
+        }
+
+        ~OneContext() { pool->setDevices( devices, appPTR->getCurrentSettings()->getMaxOpenGLContexts() ); }
+    } oneContext(pool);
+    ASSERT_EQ( 1, pool->maxContexts() );
+
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr u1 = nodes.create(kNatronTestPluginRenderLockUnsafeGL);
+    NodePtr u3 = nodes.create(kNatronTestPluginRenderLockUnsafeGL);
+    ASSERT_TRUE( connect(generator, u1) );
+    ASSERT_TRUE( connect(generator, u3) );
+    ASSERT_EQ( ePluginOpenGLRenderSupportYes, u1->getCurrentOpenGLRenderSupport() );
+
+    // the other frame's OpenGL action, which holds the only context until the test gives it back
+    std::promise<bool> held;
+    std::promise<void> give;
+    std::shared_future<void> given = give.get_future().share();
+    std::thread holder([&held, given]() {
+        OpenGLFrameLease frame( true, false, AbortableRenderInfo::create(false, 0) );
+        OpenGLActionContext action(frame);
+        held.set_value(action.context() != nullptr);
+        given.wait();
+    });
+    struct Give
+    {
+        std::promise<void>& give;
+        std::thread& thread;
+        bool given = false;
+        void now() { if (!given) { given = true; give.set_value(); thread.join(); } }
+        ~Give() { now(); }
+    } giveBack{give, holder};
+    ASSERT_TRUE( held.get_future().get() );
+
+    std::atomic<int> finished(0);
+    RenderThread renderU1(u1, 1., finished, true, true /*isFrameRender*/);
+    std::this_thread::sleep_for( std::chrono::milliseconds(300) );
+    RenderThread renderU3(u3, 1., finished, false /*allowGPURendering*/);
+    std::this_thread::sleep_for( std::chrono::milliseconds(300) );
+    EXPECT_EQ( 0, finished.load() ) << "U1 waits for the context with P's lock, which U3 waits for";
+    EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.UnsafeGL.glRenders") );
+    giveBack.now();
+    waitOrExit(finished, 2);
+    EXPECT_TRUE( renderU1.join() );
+    EXPECT_TRUE( renderU3.join() );
+    EXPECT_EQ( 1, NatronTestPlugin::counter("RenderLock.UnsafeGL.glRenders") ) << "U1 rendered with the context";
+    EXPECT_EQ( 1, NatronTestPlugin::counter("RenderLock.UnsafeGL.glThreadFunctions") ) << "one thread function, on the action's thread";
+    EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.UnsafeGL.glSpawnedThreads") )
+            << "the multi-thread suite ran on the thread that holds the context";
+    EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.UnsafeGL.overlap") );
+    EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.UnsafeGL.concurrent") );
+}
+
+// While a thread holds an OpenGL context, the tiles of a render it does run on that thread: tile threads could wait
+// for render locks or pixels of a thread that waits for the context. Generator -> TileFetcher (a CPU filter rendered
+// in tiles in parallel, fully safe) -> U (Unsafe plug-in, OpenGL): the OpenGL action of U fetches a region of frame
+// 101 of TileFetcher, whose middle is cached, so that the rest is rendered as several tiles, in the action.
+TEST_F(OfxRenderLockGPU, TilesFetchedInAnOpenGLActionRenderOnItsThread)
+{
+    NatronTest::ScopedOpenGLRendering enabler;
+    if ( !requireOpenGLRenderLock(enabler) || !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginTileFetcher }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr tiles = nodes.create(kNatronTestPluginTileFetcher);
+    NodePtr u = nodes.create(kNatronTestPluginRenderLockUnsafeGL);
+    ASSERT_TRUE( connect(generator, tiles) );
+    ASSERT_TRUE( connect(tiles, u) );
+    ASSERT_TRUE( setFetchTime(u, 1.) );
+    ASSERT_TRUE( setWaitFor(u, "-") );
+    KnobIntPtr fetchSize = std::dynamic_pointer_cast<KnobInt>( u->getKnobByName("fetchSize") );
+    ASSERT_TRUE(fetchSize);
+    fetchSize->setValue(512);
+    // the middle of frame 101 of TileFetcher cached first (and kept: no eviction), so that the rest of the region is
+    // several rectangles
+    KnobBoolPtr forceCaching = std::dynamic_pointer_cast<KnobBool>( tiles->getKnobByName("forceCaching") );
+    ASSERT_TRUE(forceCaching);
+    forceCaching->setValue(true);
+    NatronTest::ScopedMemoryPressure noEviction(eMemoryPressureLevelNormal);
+    ASSERT_TRUE( noEviction.isValid() );
+    appPTR->waitForCacheThreads();
+    const RectI middle(200, 200, 300, 300);
+    ASSERT_TRUE( NatronTestPlugin::renderFrame(tiles, 101., false, AbortableRenderInfoPtr(), &middle) );
+
+    NatronTestPlugin::setCounter("TileFetcher.threads", 0);
+    const int tileRenders = NatronTestPlugin::counter("TileFetcher.renders");
+    ASSERT_TRUE( NatronTestPlugin::renderFrame(u, 1.) );
+    ASSERT_EQ( 1, NatronTestPlugin::counter("RenderLock.UnsafeGL.glRenders") ) << "U did not render with OpenGL";
+    EXPECT_EQ( 1, NatronTestPlugin::counter("RenderLock.UnsafeGL.fetched") );
+    EXPECT_LE( 2, NatronTestPlugin::counter("TileFetcher.renders") - tileRenders ) << "not several tiles";
+    EXPECT_EQ( 1, NatronTestPlugin::counter("TileFetcher.threads") ) << "the tiles were rendered on several threads";
 }

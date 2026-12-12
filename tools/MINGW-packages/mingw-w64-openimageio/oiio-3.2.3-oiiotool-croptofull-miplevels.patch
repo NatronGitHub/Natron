@@ -1,0 +1,49 @@
+diff --git src/oiiotool/oiiotool.cpp src/oiiotool/oiiotool.cpp
+index 63a076d..df26e82 100644
+--- src/oiiotool/oiiotool.cpp
++++ src/oiiotool/oiiotool.cpp
+@@ -4394,25 +4394,32 @@ action_croptofull(Oiiotool& ot, cspan<const char*> argv)
+     ImageRecRef A     = ot.curimg;
+     int subimages     = allsubimages ? A->subimages() : 1;
+     bool crops_needed = false;
++    std::vector<int> miplevels(subimages);
+     for (int s = 0; s < subimages; ++s) {
+-        crops_needed |= ((*A)(s).roi() != (*A)(s).roi_full());
++        miplevels[s] = A->miplevels(s);
++        for (int m = 0; m < miplevels[s]; ++m)
++            crops_needed |= ((*A)(s, m).roi() != (*A)(s, m).roi_full());
+     }
+ 
+     if (crops_needed) {
+         ot.pop();
+-        ImageRecRef R(new ImageRec(A->name(), subimages));
++        // Crop every MIP level to its own full window, so that a MIP-mapped
++        // image keeps its levels.
++        ImageRecRef R(new ImageRec(A->name(), subimages, miplevels));
+         ot.push(R);
+-        for (int s = 0; s < subimages; ++s) {
+-            const ImageBuf& Aib((*A)(s, 0));
+-            ImageBuf& Rib((*R)(s, 0));
+-            ROI roi = (Aib.roi() != Aib.roi_full()) ? Aib.roi_full()
+-                                                    : Aib.roi();
+-            bool ok = ImageBufAlgo::crop(Rib, Aib, roi);
+-            if (!ok) {
+-                ot.error(command, Rib.geterror());
+-                break;
++        bool ok = true;
++        for (int s = 0; s < subimages && ok; ++s) {
++            for (int m = 0; m < miplevels[s] && ok; ++m) {
++                const ImageBuf& Aib((*A)(s, m));
++                ImageBuf& Rib((*R)(s, m));
++                ROI roi = (Aib.roi() != Aib.roi_full()) ? Aib.roi_full()
++                                                        : Aib.roi();
++                ok      = ImageBufAlgo::crop(Rib, Aib, roi);
++                if (ok)
++                    R->update_spec_from_imagebuf(s, m);
++                else
++                    ot.error(command, Rib.geterror());
+             }
+-            R->update_spec_from_imagebuf(s, 0);
+         }
+     }
+ }

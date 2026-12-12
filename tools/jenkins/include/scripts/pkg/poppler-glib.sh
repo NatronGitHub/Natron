@@ -37,8 +37,8 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/pkgconfig/poppler-glib
                      -DBUILD_GTK_TESTS=OFF -DBUILD_QT5_TESTS=OFF -DBUILD_QT6_TESTS=OFF -DBUILD_CPP_TESTS=OFF -DBUILD_MANUAL_TESTS=OFF
                      -DCMAKE_INSTALL_LIBDIR=lib ) # poppler >= 25 needs C++23 (GCC 14)
     cmake .. -DCMAKE_INSTALL_PREFIX="$SDK_HOME" -DCMAKE_C_FLAGS="$BF" -DCMAKE_CXX_FLAGS="$BF" -DCMAKE_BUILD_TYPE="$CMAKE_BUILD_TYPE" -DENABLE_XPDF_HEADERS=ON -DENABLE_UNSTABLE_API_ABI_HEADERS=ON "${natron_options[@]}"
-    make -j${MKJOBS}
-    make install
+    cmake --build . -j"${MKJOBS}"
+    cmake --install .
     popd
     popd
     rm -rf "poppler-${POPPLER_VERSION}"

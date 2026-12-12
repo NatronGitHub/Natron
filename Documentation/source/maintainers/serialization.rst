@@ -35,6 +35,10 @@ XML archives (``boost::archive::xml_oarchive`` / ``xml_iarchive``).
    (``ProjectGuiSerialization``, through ``AppInstance::saveProjectGui`` /
    ``loadProjectGui``, implemented in ``Gui``).
 
+Reading the archive creates no node. What the load then does with what it
+read (creating the nodes, connecting them, restoring their links, and the
+actions it calls) is in :ref:`maint-lifecycle-load`.
+
 The same classes serialize the node clipboard: ``NodeGraph::copySelectedNodes``
 (``Gui/NodeGraph40.cpp``) writes a ``NodeClipBoard`` to an XML string, which
 is how nodes can be copied between two Natron windows.

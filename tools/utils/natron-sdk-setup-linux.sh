@@ -38,12 +38,12 @@ echo "# Compile OFX plugins with:"
 echo "cd \"$TOP_SOURCES\""
 echo 'for d in openfx-io openfx-misc openfx-arena openfx-gmic; do'
 echo ' extra=; [ $d = openfx-gmic ] && extra=-DGMIC_STATIC_DEPS=OFF # the SDK has no -fPIC static zlib/libpng'
-echo ' (cd $d && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$SDK" -DSEEXPR_HOME="$SDK" -DPLUGIN_INSTALLDIR="$OFX_PLUGIN_PATH" $extra && cmake --build build -j4 && cmake --install build)'
+echo ' (cd $d && cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$SDK" -DSEEXPR_HOME="$SDK" -DPLUGIN_INSTALLDIR="$OFX_PLUGIN_PATH" $extra && cmake --build build -j4 && cmake --install build)'
 echo 'done'
 echo "# (the bundles are installed in \$OFX_PLUGIN_PATH, $OFX_PLUGIN_PATH)"
 echo "# Compile Natron with:"
 echo "cd \"$NATRON\""
-echo 'cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH="$SDK/qt5;$SDK" -DPython3_EXECUTABLE="$SDK/bin/python3" && cmake --build build -j4'
+echo 'cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH="$SDK/qt5;$SDK" -DPython3_EXECUTABLE="$SDK/bin/python3" && cmake --build build -j4'
 echo "# Run Natron with:"
 echo "cd \"$NATRON\""
 echo 'env FONTCONFIG_FILE="$NATRON/Gui/Resources/etc/fonts/fonts.conf" \'

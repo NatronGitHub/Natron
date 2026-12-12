@@ -82,7 +82,7 @@ Table 1: ofxParam.h, host properties
    * - H9
      - `ofxParam.h:684-692 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L684-L692>`__ SupportsStrChoiceAnimation (1.5)
      - DEFAULT
-     - OfxHost.cpp sets it to 0: StrChoice params don't animate (their keyframes would hold option indices, which change when the plug-in reorders its options); kOfxParamPropAnimates = 1 is ignored with a warning (OIEI.cpp ``warnIfAnimates``)
+     - OfxHost.cpp sets it to 1: a StrChoice param whose plug-in sets kOfxParamPropAnimates = 1 animates with step interpolation, as a Choice param. Its keyframes hold option indices, and a project saves the enum of each one next to its index (``KnobChoice::getKeyframeOptionIDs()``): a loaded keyframe gets the option of its enum, or the default if the plug-in removed it, with a warning in the log (``KnobChoice::restoreKeyframeOptions()``). The keyframes also follow their enums when the plug-in changes the options of an instance (``KnobChoice::remapKeyframeOptions()``)
      - OK
    * - H10
      - `ofxParam.h:694-702 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L694-L702>`__ SupportsStrChoice (1.5)
@@ -116,7 +116,7 @@ Table 2: ofxParam.h, parameter types
    * - T2
      - `ofxParam.h:49 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L49>`__ StrChoice (1.5)
      - MAY
-     - SupportsStrChoice=1, so paramDefine accepts them; OIEI ``newParam`` makes an ``OfxStrChoiceInstance``: a ``KnobChoice`` whose entry IDs are the enums and labels the options (ChoiceParam in Python). paramGetValue/paramSetValue pass the enum (kOfxStatErrValue for another string; per-thread storage for the returned string), the default is the plug-in's enum or the first option
+     - SupportsStrChoice=1, so paramDefine accepts them; OIEI ``newParam`` makes an ``OfxStrChoiceInstance``: a ``KnobChoice`` whose entry IDs are the enums and labels the options (ChoiceParam in Python). paramGetValue/paramSetValue pass the enum (kOfxStatErrValue for another string; per-thread storage for the returned string), the default is the plug-in's enum or the first option. The keyframe functions (paramSetValueAtTime, paramGetNumKeys, paramGetKeyTime, paramGetKeyIndex, paramDeleteKey, paramDeleteAllKeys) work on a StrChoice param that animates (H9)
      - OK
    * - T3
      - `ofxParam.h:67-85 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L67-L85>`__ Bytes + OfxBytes
@@ -260,7 +260,7 @@ Table 3: ofxParam.h, parameter properties
    * - P7
      - `ofxParam.h:323-332 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L323-L332>`__ Persistant default 1: "should be saved"
      - MUST
-     - hP.cpp:551 (the fork names it kOfxParamPropPersistent, same string); OIEI.cpp:716-733 ``setIsPersistent`` (forced 0 for Group/Page); NodeSerialization.cpp:105-112 skips non-persistent knobs (unless they have an expression or link)
+     - hP.cpp:551 (``OfxParamPropPersistant``, the string of kOfxParamPropPersistant); OIEI.cpp:716-733 ``setIsPersistent`` (forced 0 for Group/Page); NodeSerialization.cpp:105-112 skips non-persistent knobs (unless they have an expression or link)
      - OK
    * - P8
      - `ofxParam.h:334-343 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L334-L343>`__ EvaluateOnChange default 1, inst rw
@@ -486,7 +486,7 @@ Table 4: OfxParameterSuiteV1 (`ofxParam.h:905-1278 <https://github.com/AcademySo
    * - S15
      - paramCopy `ofxParam.h:1216-1237 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1216-L1237>`__: "copies the value of paramFrom to paramTo, including any animation... All the previous values in paramTo will be lost"; frameRange NULL or **[0,0] = all**; dstOffset
      - MUST
-     - Every type's ``copyFrom`` calls ``OfxKeyFrame::copyFrom`` (OPI.cpp), which clones all the dimensions with ``KnobI::clone(from, dstOffset, frameRange)`` (values and keys), or, for the rectangle halves and matrix rows that share a knob (Double2D, Integer2D, Double3D), only their own dimensions, from a snapshot when both are in the same knob; then it sends a plug-in-edited value change for each copied dimension. frameRange [0,0] means all keys; dstOffset is a double (``KnobHelper::cloneCurves``); params of different types → kOfxStatErrBadHandle. StrChoice copies the enum (its options may differ); Parametric copies its curves, which don't depend on time, so offset and range don't apply. Tests/OfxParamCopy_Test.cpp covers every type
+     - Every type's ``copyFrom`` calls ``OfxKeyFrame::copyFrom`` (OPI.cpp), which clones all the dimensions with ``KnobI::clone(from, dstOffset, frameRange)`` (values and keys), or, for the rectangle halves and matrix rows that share a knob (Double2D, Integer2D, Double3D), only their own dimensions, from a snapshot when both are in the same knob; then it sends a plug-in-edited value change for each copied dimension. frameRange [0,0] means all keys; dstOffset is a double (``KnobHelper::cloneCurves``); params of different types → kOfxStatErrBadHandle. StrChoice copies the enums of the value and of the keyframes (its options may differ: kOfxStatErrValue if paramTo doesn't have one of them); Parametric copies its curves, which don't depend on time, so offset and range don't apply. Tests/OfxParamCopy_Test.cpp covers every type
      - OK
    * - S16
      - paramEditBegin `ofxParam.h:1240-1258 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1240-L1258>`__ "start of a set of parameter changes that should be considered part of a single undo/redo block"; ``name`` = "label to attach to any undo/redo string"

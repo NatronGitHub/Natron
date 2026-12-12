@@ -528,8 +528,9 @@ WriteNodePrivate::destroyWriteNode()
 
 
     //This will remove the GUI of non generic parameters
+    // The old encoder is still set here, so the panel keeps its ID, version and help (see
+    // DockablePanel::onKnobsRecreated()) until the next encoder replaces them, or for good if none matches the file.
     _publicInterface->recreateKnobs(true);
-//#pragma message WARN("TODO: if Gui, refresh pluginID, version, help tooltip in DockablePanel to reflect embedded node change")
 
     if (embeddedNode) {
         embeddedNode->destroyNode(true, false);
@@ -962,7 +963,7 @@ WriteNodePrivate::createWriteNode(bool throwErrors,
 
     //This will refresh the GUI with this Reader specific parameters
     _publicInterface->recreateKnobs(true);
-//#pragma message WARN("TODO: if Gui, refresh pluginID, version, help tooltip in DockablePanel to reflect embedded node change")
+    // the panel also shows the ID, version and help of the new plug-in (DockablePanel::onKnobsRecreated(), #191)
 
     KnobIPtr knob = writeNode ? writeNode->getKnobByName(kOfxImageEffectFileParamName) : _publicInterface->getKnobByName(kOfxImageEffectFileParamName);
     if (knob) {
@@ -978,7 +979,7 @@ WriteNodePrivate::refreshPluginSelectorKnob()
     assert(fileKnob);
     std::string filePattern = fileKnob->getValue();
     std::vector<ChoiceOption> entries;
-    entries.push_back(ChoiceOption(kPluginSelectorParamEntryDefault, "", tr("Use the default plug-in chosen from the Preferences to write this file format").toStdString()));
+    entries.push_back(ChoiceOption(kPluginSelectorParamEntryDefault, "", tr("Use the plug-in that Natron prefers for this file extension").toStdString()));
 
     QString qpattern = QString::fromUtf8( filePattern.c_str() );
     std::string ext = QtCompat::removeFileExtension(qpattern).toLower().toStdString();
@@ -1098,7 +1099,7 @@ std::string
 WriteNode::getPluginDescription() const
 {
     return "Node used to write images or videos on disk. The image/video is identified by its filename and "
-           "its extension. Given the extension, the Writer selected from the Preferences to encode that specific format will be used. ";
+           "its extension. Unless another encoder is chosen, the one that Natron prefers for that extension is used. ";
 }
 
 void
@@ -1154,7 +1155,7 @@ WriteNode::initializeKnobs()
     pluginSelector->setAnimationEnabled(false);
     pluginSelector->setName(kNatronWriteNodeParamEncodingPluginChoice);
     pluginSelector->setHintToolTip( tr("Select the internal encoder plug-in used for this file format. By default this uses "
-                                       "the plug-in selected for this file extension in the Preferences.") );
+                                       "the plug-in that Natron prefers for this file extension.") );
     pluginSelector->setEvaluateOnChange(false);
     _imp->pluginSelectorKnob = pluginSelector;
     controlpage->addKnob(pluginSelector);

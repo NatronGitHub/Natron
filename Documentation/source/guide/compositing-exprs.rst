@@ -320,3 +320,6 @@ The Developers Guide covers expressions in more depth:
   functions available on parameters, such as ``setExpression()`` to set an
   expression from a script;
 - :ref:`ExprUtils <ExprUtils>`: noise and interpolation functions.
+
+The :doc:`motion graphics tutorial <tutorials-motiongraphics>` uses noise
+expressions for a smooth wiggle and a slow flicker.

@@ -1800,6 +1800,11 @@ TrackScheduler::TrackScheduler(TrackerParamsProvider* paramsProvider,
 
 TrackScheduler::~TrackScheduler()
 {
+    // Stop the thread here, not in ~GenericSchedulerThread(): there, this object is no longer a TrackScheduler, while
+    // the running thread still calls its virtual functions (GenericSchedulerThread::run())
+    if ( quitThread(false) ) {
+        waitForThreadToQuit_enforce_blocking();
+    }
 }
 
 bool

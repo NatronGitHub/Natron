@@ -75,6 +75,7 @@ AddKeysCommand::AddKeysCommand(CurveWidget *editor,
 AddKeysCommand::AddKeysCommand(CurveWidget *editor,
                                const CurveGuiPtr& curve,
                                const std::vector<KeyFrame> & keys,
+                               const KnobChoice::KeyframeOptions& options,
                                QUndoCommand *parent)
     : QUndoCommand(parent)
     , _keys()
@@ -93,6 +94,7 @@ AddKeysCommand::AddKeysCommand(CurveWidget *editor,
     }
     k.knobUI = guiKnob;
     k.keyframes = keys;
+    k.options = options;
     _keys.push_back(k);
 
     setText( addKeysText(_keys) );
@@ -194,6 +196,11 @@ AddKeysCommand::addOrRemoveKeyframe(bool isSetKeyCommand,
                 } // if (isKnobCurve) {
             } // for (std::size_t i = 0; i < it->second.size(); ++i) {
         } // if (guiKnob) {
+        KnobChoice* isChoice = dynamic_cast<KnobChoice*>( knob.get() );
+        if ( add && isChoice && isKnobCurve ) {
+            // pasted keyframes get the options of the copied ones
+            isChoice->pasteKeyframeOptions( it->options, isKnobCurve->getDimension() );
+        }
         if (knob) {
             knob->endChanges();
         }
@@ -203,14 +210,38 @@ AddKeysCommand::addOrRemoveKeyframe(bool isSetKeyCommand,
 } // addOrRemoveKeyframe
 
 void
+AddKeysCommand::recordItemStates()
+{
+    for (KeysToAddList::const_iterator it = _keys.begin(); it != _keys.end(); ++it) {
+        const KnobGuiPtr guiKnob = it->knobUI.lock();
+        const KnobCurveGui* isKnobCurve = dynamic_cast<const KnobCurveGui*>( it->curveUI.get() );
+        const KnobIPtr knob = guiKnob ? guiKnob->getKnob() : ( isKnobCurve ? isKnobCurve->getInternalKnob() : KnobIPtr() );
+        if (knob) {
+            _itemStates.record(knob);
+        }
+        // a shape keyframe pasted at the time of one of its keyframes replaces nothing, and its undo keeps it
+        const BezierCPCurveGui* isBezierCurve = dynamic_cast<const BezierCPCurveGui*>( it->curveUI.get() );
+        if (isBezierCurve) {
+            _shapes.record( isBezierCurve->getBezier() );
+        }
+    }
+}
+
+void
 AddKeysCommand::undo()
 {
     addOrRemoveKeyframe(false, false);
+    // the shapes get back the keyframes they had, with their points
+    _shapes.restore();
+    _shapes.evaluate();
+    // the selected Roto items that kept their own value get it back (#2533)
+    _itemStates.restore();
 }
 
 void
 AddKeysCommand::redo()
 {
+    recordItemStates();
     addOrRemoveKeyframe(false, true);
 }
 
@@ -225,7 +256,7 @@ SetKeysCommand::SetKeysCommand(CurveWidget *editor,
                                const CurveGuiPtr& curve,
                                const std::vector<KeyFrame> & keys,
                                QUndoCommand *parent)
-    : AddKeysCommand(editor, curve, keys, parent)
+    : AddKeysCommand(editor, curve, keys, KnobChoice::KeyframeOptions(), parent)
     , _guiCurve(curve)
     , _oldCurve()
 {
@@ -233,6 +264,10 @@ SetKeysCommand::SetKeysCommand(CurveWidget *editor,
 
     assert(internalCurve);
     _oldCurve.reset( new Curve(*internalCurve) );
+    KnobCurveGui* isKnobCurve = dynamic_cast<KnobCurveGui*>( curve.get() );
+    if (isKnobCurve) {
+        _oldOptions.record( isKnobCurve->getInternalKnob() );
+    }
 }
 
 void
@@ -246,17 +281,22 @@ SetKeysCommand::undo()
         KnobParametricPtr isParametric = std::dynamic_pointer_cast<KnobParametric>(knob);
         if (!isParametric) {
             knob->cloneCurve(ViewSpec::all(), isKnobCurve->getDimension(), *_oldCurve);
+            _oldOptions.restore();
         } else {
             _guiCurve->getInternalCurve()->clone(*_oldCurve);
         }
     } else if (isBezierCurve) {
-        // not implemented
+        _shapes.restore();
+        _shapes.evaluate();
     }
+    // the selected Roto items that kept their own value get it back (#2533)
+    _itemStates.restore();
 }
 
 void
 SetKeysCommand::redo()
 {
+    recordItemStates();
     addOrRemoveKeyframe(true, true);
 }
 
@@ -311,24 +351,17 @@ RemoveKeysCommand::addOrRemoveKeyframe(bool add)
                 if (isKnobCurve) {
 
                     if (add) {
-                        int time = it->second[i].getTime();
-
                         if (isParametric) {
                             StatusEnum st = isParametric->addControlPoint( eValueChangedReasonUserEdited, isKnobCurve->getDimension(), it->second[i].getTime(), it->second[i].getValue() );
                             Q_UNUSED(st);
                         } else {
-                            KnobDoubleBase* isDouble = dynamic_cast<KnobDoubleBase*>( knob.get() );
-                            KnobBoolBase* isBool = dynamic_cast<KnobBoolBase*>( knob.get() );
-                            KnobIntBase* isInt = dynamic_cast<KnobIntBase*>( knob.get() );
                             KnobStringBase* isString = dynamic_cast<KnobStringBase*>( knob.get() );
-                            if (isDouble) {
-                                isDouble->setValueAtTime( time, isDouble->getValueAtTime( time, 0, ViewIdx(0) ), ViewIdx(0), isKnobCurve->getDimension() );
-                            } else if (isBool) {
-                                isBool->setValueAtTime( time,   isBool->getValueAtTime( time,   0, ViewIdx(0) ), ViewIdx(0), isKnobCurve->getDimension() );
-                            } else if (isInt) {
-                                isInt->setValueAtTime( time,    isInt->getValueAtTime( time,    0, ViewIdx(0) ), ViewIdx(0), isKnobCurve->getDimension() );
-                            } else if (isString) {
+                            if (isString) {
+                                const int time = it->second[i].getTime();
                                 isString->setValueAtTime( time, isString->getValueAtTime( time, 0, ViewIdx(0) ), ViewIdx(0), isKnobCurve->getDimension() );
+                            } else if (knob) {
+                                // the removed keyframe, with its value and interpolation, not the value there now
+                                knob->setKeyFrame( it->second[i], ViewIdx(0), isKnobCurve->getDimension(), eValueChangedReasonUserEdited );
                             }
                         }
                     } else {
@@ -369,11 +402,30 @@ void
 RemoveKeysCommand::undo()
 {
     addOrRemoveKeyframe(true);
+    // the shapes get back their points at the keyframes, not the ones interpolated there
+    _shapes.restore();
+    _shapes.evaluate();
+    // the selected Roto items that kept their own value get it back (#2533)
+    _itemStates.restore();
+    // the keyframes get back the missing options that they kept
+    _options.restore();
 }
 
 void
 RemoveKeysCommand::redo()
 {
+    // the selected Roto items that keep their own value, which the removal replaces (#2533)
+    for (std::map<CurveGuiPtr, std::vector<KeyFrame> >::const_iterator it = _keys.begin(); it != _keys.end(); ++it) {
+        const KnobCurveGui* isKnobCurve = dynamic_cast<const KnobCurveGui*>( it->first.get() );
+        if (isKnobCurve) {
+            _itemStates.record( isKnobCurve->getInternalKnob() );
+            _options.record( isKnobCurve->getInternalKnob() );
+        }
+        const BezierCPCurveGui* isBezierCurve = dynamic_cast<const BezierCPCurveGui*>( it->first.get() );
+        if (isBezierCurve) {
+            _shapes.record( isBezierCurve->getBezier() );
+        }
+    }
     addOrRemoveKeyframe(false);
 }
 
@@ -869,6 +921,7 @@ TransformKeysCommand::TransformKeysCommand(CurveWidget* widget,
             CurvePtr curve = knob->getCurve( ViewIdx(0), isKnobCurve->getDimension() );
             if (curve) {
                 _oldCurves[it->first] = std::make_shared<Curve>(*curve);
+                _oldOptions.record(knob);
             }
         }
         for (std::list<KeyPtr>::const_iterator k = it->second.begin(); k != it->second.end(); ++k) {
@@ -984,6 +1037,7 @@ TransformKeysCommand::transformKeys(const Transform::Matrix3x3& matrix,
             CurvePtr curve = isKnobCurve->getInternalKnob()->getCurve( ViewIdx(0), isKnobCurve->getDimension() );
             if (curve) {
                 _newCurves[it->first] = std::make_shared<Curve>(*curve);
+                _newOptions.record( isKnobCurve->getInternalKnob() );
             }
         }
         for (std::list<std::pair<KeyPtr, KeyFrame> >::const_iterator it = _oldKeys.begin(); it != _oldKeys.end(); ++it) {
@@ -999,6 +1053,12 @@ TransformKeysCommand::transformKeys(const Transform::Matrix3x3& matrix,
         } else {
             transform(matrix, it->first.get(), it->second);
         }
+    }
+    // the keyframes get back the missing options that they kept (cloneCurve() keeps only those of the same keyframes)
+    if (undo) {
+        _oldOptions.restore();
+    } else {
+        _newOptions.restore();
     }
     const std::list<std::pair<KeyPtr, KeyFrame> >& keys = undo ? _oldKeys : _newKeys;
     for (std::list<std::pair<KeyPtr, KeyFrame> >::const_iterator it = keys.begin(); it != keys.end(); ++it) {
@@ -1063,6 +1123,7 @@ TransformKeysCommand::mergeWith(const QUndoCommand * command)
         // the state after the transform changed: saved again at the next undo
         _newCurves.clear();
         _newKeys.clear();
+        _newOptions = ChoiceKeyframeOptionStates();
 
         return true;
     } else {

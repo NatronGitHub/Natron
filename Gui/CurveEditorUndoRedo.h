@@ -40,6 +40,8 @@ CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 
 #include "Engine/Curve.h"
+#include "Engine/KnobTypes.h"
+#include "Engine/RotoContext.h"
 #include "Engine/Transform.h"
 
 #include "Gui/GuiFwd.h"
@@ -117,6 +119,8 @@ public:
         KnobGuiWPtr knobUI;
         int dimension;
         std::vector<KeyFrame> keyframes;
+        // the options that keyframes pasted to a choice param get, by keyframe time (KnobChoice::pasteKeyframeOptions())
+        KnobChoice::KeyframeOptions options;
     };
 
     typedef std::list<KeyToAdd > KeysToAddList;
@@ -128,6 +132,7 @@ public:
     AddKeysCommand(CurveWidget *editor,
                    const CurveGuiPtr& curve,
                    const std::vector<KeyFrame> & keys,
+                   const KnobChoice::KeyframeOptions& options = KnobChoice::KeyframeOptions(),
                    QUndoCommand *parent = 0);
 
     virtual ~AddKeysCommand() OVERRIDE
@@ -138,9 +143,14 @@ protected:
 
     void addOrRemoveKeyframe(bool isSetKeyCommand, bool add);
 
+    // records the parameters of the keys for the selected Roto items that keep their own value (#2533), and the shapes
+    void recordItemStates();
 
     virtual void undo() OVERRIDE;
     virtual void redo() OVERRIDE;
+
+    RotoItemKnobStates _itemStates; // the selected Roto items that kept their own value before the keys
+    BezierShapeStates _shapes; // the shapes of the keys, with their keyframes and points before the keys
 
 private:
     KeysToAddList _keys;
@@ -174,6 +184,7 @@ private:
 private:
     CurveGuiPtr _guiCurve;
     CurvePtr _oldCurve;
+    ChoiceKeyframeOptionStates _oldOptions; // the missing options that the keyframes of _oldCurve keep
 };
 
 //////////////////////////////REMOVE  MULTIPLE KEYS COMMAND//////////////////////////////////////////////
@@ -201,6 +212,9 @@ private:
 private:
     std::map<CurveGuiPtr, std::vector<KeyFrame> > _keys;
     CurveWidget* _curveWidget;
+    RotoItemKnobStates _itemStates; // the selected Roto items that kept their own value before the removal
+    ChoiceKeyframeOptionStates _options; // the missing options that the removed keyframes kept
+    BezierShapeStates _shapes; // the shapes whose keyframes are removed, with their points at those keyframes
 };
 
 //////////////////////////////MOVE KEY COMMAND//////////////////////////////////////////////
@@ -382,9 +396,11 @@ private:
     Transform::Matrix3x3 _matrix, _invMatrix;
     std::map<CurveGuiPtr, CurvePtr> _oldCurves; // the curves of the parameters before the transform
     std::list<std::pair<KeyPtr, KeyFrame> > _oldKeys; // the selected keyframes before the transform
+    ChoiceKeyframeOptionStates _oldOptions; // the missing options that the keyframes of _oldCurves keep
     // after the transform (saved at the first undo), so that a redo gives them back exactly too
     std::map<CurveGuiPtr, CurvePtr> _newCurves;
     std::list<std::pair<KeyPtr, KeyFrame> > _newKeys;
+    ChoiceKeyframeOptionStates _newOptions;
 };
 
 NATRON_NAMESPACE_EXIT

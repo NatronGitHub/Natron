@@ -81,25 +81,10 @@ MoveControlPointsUndoCommand::MoveControlPointsUndoCommand(const RotoPaintIntera
 
     roto->getSelection(&_selectedCurves, &_selectedPoints);
 
-    ///we make a copy of the points
+    // the shapes of the points, all their points: with auto-keying, a move at a frame without a keyframe adds one
+    // to every point of the shape
     for (SelectedCpList::iterator it = _pointsToDrag.begin(); it != _pointsToDrag.end(); ++it) {
-        CpPtr first, second;
-        if ( it->first->isFeatherPoint() ) {
-            first.reset( new FeatherPoint( it->first->getBezier() ) );
-            first->clone( *(it->first) );
-        } else {
-            first.reset( new BezierCP( *(it->first) ) );
-        }
-
-        if (it->second) {
-            if ( it->second->isFeatherPoint() ) {
-                second.reset( new FeatherPoint( it->second->getBezier() ) );
-                second->clone( *(it->second) );
-            } else {
-                second.reset( new BezierCP( *(it->second) ) );
-            }
-        }
-        _originalPoints.push_back( std::make_pair(first, second) );
+        _shapes.record( it->first->getBezier() );
     }
 
     for (SelectedCpList::iterator it = _pointsToDrag.begin(); it != _pointsToDrag.end(); ++it) {
@@ -118,23 +103,8 @@ MoveControlPointsUndoCommand::~MoveControlPointsUndoCommand()
 void
 MoveControlPointsUndoCommand::undo()
 {
-    SelectedCpList::iterator cpIt = _originalPoints.begin();
-    std::set<Bezier*> beziers;
-
-    for (SelectedCpList::iterator it = _pointsToDrag.begin(); it != _pointsToDrag.end(); ++it) {
-        beziers.insert( it->first->getBezier().get() );
-    }
-
-    for (SelectedCpList::iterator it = _pointsToDrag.begin(); it != _pointsToDrag.end(); ++it, ++cpIt) {
-        it->first->clone(*cpIt->first);
-        if (it->second) {
-            it->second->clone(*cpIt->second);
-        }
-    }
-
-    for (std::set<Bezier*>::iterator it = beziers.begin(); it != beziers.end(); ++it) {
-        (*it)->incrementNodesAge();
-    }
+    // the points and the keyframes of the shapes before the move
+    _shapes.restore();
 
     RotoPaintInteractPtr roto = _roto.lock();
     roto->evaluate(true);
@@ -233,8 +203,8 @@ TransformUndoCommand::TransformUndoCommand(const RotoPaintInteractPtr& roto,
     , _matrix()
     , _time(time)
     , _selectedCurves()
-    , _originalPoints()
     , _selectedPoints()
+    , _shapes()
 {
     _matrix = std::make_shared<Transform::Matrix3x3>();
 
@@ -246,14 +216,10 @@ TransformUndoCommand::TransformUndoCommand(const RotoPaintInteractPtr& roto,
 
 
     *_matrix = Transform::matTransformCanonical(tx, ty, sx, sy, skewX, skewY, true, (rot), centerX, centerY);
-    ///we make a copy of the points
+    // the shapes of the points, all their points: with auto-keying, a transform at a frame without a keyframe adds
+    // one to every point of the shape
     for (SelectedCpList::iterator it = _selectedPoints.begin(); it != _selectedPoints.end(); ++it) {
-        CpPtr first( new BezierCP( *(it->first) ) );
-        CpPtr second;
-        if (it->second) {
-            second.reset( new BezierCP( *(it->second) ) );
-        }
-        _originalPoints.push_back( std::make_pair(first, second) );
+        _shapes.record( it->first->getBezier() );
     }
 
     setText( tr("Transform control points").toStdString() );
@@ -266,24 +232,8 @@ TransformUndoCommand::~TransformUndoCommand()
 void
 TransformUndoCommand::undo()
 {
-    SelectedCpList::iterator cpIt = _originalPoints.begin();
-    std::set<Bezier*> beziers;
-
-    for (SelectedCpList::iterator it = _selectedPoints.begin(); it != _selectedPoints.end(); ++it) {
-        beziers.insert( it->first->getBezier().get() );
-    }
-
-    for (std::set<Bezier*>::iterator it = beziers.begin(); it != beziers.end(); ++it) {
-        (*it)->incrementNodesAge();
-    }
-
-
-    for (SelectedCpList::iterator it = _selectedPoints.begin(); it != _selectedPoints.end(); ++it, ++cpIt) {
-        it->first->clone(*cpIt->first);
-        if (it->second) {
-            it->second->clone(*cpIt->second);
-        }
-    }
+    // the points and the keyframes of the shapes before the transform
+    _shapes.restore();
 
     RotoPaintInteractPtr roto = _roto.lock();
     if (!roto) {
@@ -366,7 +316,10 @@ AddPointUndoCommand::AddPointUndoCommand(const RotoPaintInteractPtr& roto,
     , _curve(curve)
     , _index(index)
     , _t(t)
+    , _shapes()
 {
+    // the whole shape: with auto-keying, a point added at a frame without a keyframe adds one to every point
+    _shapes.record(_curve);
     setText( tr("Add control point").toStdString() );
 }
 
@@ -383,6 +336,8 @@ AddPointUndoCommand::undo()
         return;
     }
     _curve->removeControlPointByIndex(_index + 1);
+    // the points and the keyframes of the shape before the point was added
+    _shapes.restore();
     roto->setSelection( _curve, std::make_pair( CpPtr(), CpPtr() ) );
     roto->evaluate(true);
 }
@@ -756,24 +711,13 @@ MoveTangentUndoCommand::MoveTangentUndoCommand(const RotoPaintInteractPtr& roto,
     , _rippleEditEnabled( roto->getContext()->isRippleEditEnabled() )
     , _time(time)
     , _tangentBeingDragged(cp)
-    , _oldCp()
-    , _oldFp()
+    , _shapes()
     , _left(left)
     , _breakTangents(breakTangents)
 {
     roto->getSelection(&_selectedCurves, &_selectedPoints);
-    BezierCPPtr counterPart;
-    if ( cp->isFeatherPoint() ) {
-        counterPart = _tangentBeingDragged->getBezier()->getControlPointForFeatherPoint(_tangentBeingDragged);
-        _oldCp.reset( new BezierCP(*counterPart) );
-        _oldFp.reset( new BezierCP(*_tangentBeingDragged) );
-    } else {
-        counterPart = _tangentBeingDragged->getBezier()->getFeatherPointForControlPoint(_tangentBeingDragged);
-        _oldCp.reset( new BezierCP(*_tangentBeingDragged) );
-        if (counterPart) {
-            _oldFp.reset( new BezierCP(*counterPart) );
-        }
-    }
+    // the whole shape: with auto-keying, a move at a frame without a keyframe adds one to every point of the shape
+    _shapes.record( _tangentBeingDragged->getBezier() );
 
     setText( tr("Move control point tangent").toStdString() );
 }
@@ -875,22 +819,8 @@ MoveTangentUndoCommand::undo()
         return;
     }
 
-    BezierCPPtr counterPart;
-
-    if ( _tangentBeingDragged->isFeatherPoint() ) {
-        counterPart = _tangentBeingDragged->getBezier()->getControlPointForFeatherPoint(_tangentBeingDragged);
-        if (counterPart) {
-            counterPart->clone(*_oldCp);
-        }
-        _tangentBeingDragged->clone(*_oldFp);
-    } else {
-        counterPart = _tangentBeingDragged->getBezier()->getFeatherPointForControlPoint(_tangentBeingDragged);
-        if (counterPart) {
-            counterPart->clone(*_oldFp);
-        }
-        _tangentBeingDragged->clone(*_oldCp);
-    }
-    _tangentBeingDragged->getBezier()->incrementNodesAge();
+    // the points and the keyframes of the shape before the move
+    _shapes.restore();
     if (_firstRedoCalled) {
         roto->setSelection(_selectedCurves, _selectedPoints);
     }
@@ -912,15 +842,9 @@ MoveTangentUndoCommand::redo()
     if ( _tangentBeingDragged->isFeatherPoint() ) {
         cp = _tangentBeingDragged->getBezier()->getControlPointForFeatherPoint(_tangentBeingDragged);
         fp = _tangentBeingDragged;
-        _oldCp->clone(*cp);
-        _oldFp->clone(*fp);
     } else {
         cp = _tangentBeingDragged;
         fp = _tangentBeingDragged->getBezier()->getFeatherPointForControlPoint(_tangentBeingDragged);
-        if (fp) {
-            _oldFp->clone(*fp);
-        }
-        _oldCp->clone(*cp);
     }
 
     _tangentBeingDragged->getBezier()->incrementNodesAge();
@@ -979,13 +903,13 @@ MoveFeatherBarUndoCommand::MoveFeatherBarUndoCommand(const RotoPaintInteractPtr&
     , _rippleEditEnabled( roto->getContext()->isRippleEditEnabled() )
     , _time(time)
     , _curve()
-    , _oldPoint()
     , _newPoint(point)
+    , _shapes()
 {
     _curve = std::dynamic_pointer_cast<Bezier>( roto->getContext()->getItemByName( point.first->getBezier()->getScriptName() ) );
     assert(_curve);
-    _oldPoint.first.reset( new BezierCP(*_newPoint.first) );
-    _oldPoint.second.reset( new BezierCP(*_newPoint.second) );
+    // the whole shape: with auto-keying, a move at a frame without a keyframe adds one to every point of the shape
+    _shapes.record(_curve);
     setText( tr("Move control point feather bar").toStdString() );
 }
 
@@ -1001,9 +925,8 @@ MoveFeatherBarUndoCommand::undo()
     if (!roto) {
         return;
     }
-    _newPoint.first->clone(*_oldPoint.first);
-    _newPoint.second->clone(*_oldPoint.second);
-    _newPoint.first->getBezier()->incrementNodesAge();
+    // the points and the keyframes of the shape before the move
+    _shapes.restore();
     roto->evaluate(true);
     roto->setSelection(_curve, _newPoint);
 }
@@ -1261,13 +1184,11 @@ SmoothCuspUndoCommand::SmoothCuspUndoCommand(const RotoPaintInteractPtr& roto,
     , _cusp(cusp)
     , curves(data)
     , _pixelScale(pixelScale)
+    , _shapes()
 {
-    for (std::list<SmoothCuspCurveData>::iterator it = curves.begin(); it != curves.end(); ++it) {
-        for (SelectedPointList::const_iterator it2 = it->newPoints.begin(); it2 != it->newPoints.end(); ++it2) {
-            BezierCPPtr firstCpy( new BezierCP(*(*it2).first) );
-            BezierCPPtr secondCpy( new BezierCP(*(*it2).second) );
-            it->oldPoints.push_back( std::make_pair(firstCpy, secondCpy) );
-        }
+    // the whole shapes: with auto-keying, a smooth or cusp at a frame without a keyframe adds one to every point
+    for (std::list<SmoothCuspCurveData>::const_iterator it = curves.begin(); it != curves.end(); ++it) {
+        _shapes.record(it->curve);
     }
     if (_cusp) {
         setText( tr("Cusp points").toStdString() );
@@ -1288,16 +1209,8 @@ SmoothCuspUndoCommand::undo()
     if (!roto) {
         return;
     }
-    for (std::list<SmoothCuspCurveData>::iterator it = curves.begin(); it != curves.end(); ++it) {
-        SelectedPointList::const_iterator itOld = it->oldPoints.begin();
-        for (SelectedPointList::const_iterator itNew = it->newPoints.begin();
-             itNew != it->newPoints.end(); ++itNew, ++itOld) {
-            itNew->first->clone(*itOld->first);
-            itNew->second->clone(*itOld->second);
-            it->curve->incrementNodesAge();
-        }
-    }
-
+    // the points and the keyframes of the shapes before the smooth or cusp
+    _shapes.restore();
     roto->evaluate(true);
 }
 
@@ -1310,12 +1223,8 @@ SmoothCuspUndoCommand::redo()
         return;
     }
     for (std::list<SmoothCuspCurveData>::iterator it = curves.begin(); it != curves.end(); ++it) {
-        SelectedPointList::const_iterator itOld = it->oldPoints.begin();
         for (SelectedPointList::const_iterator itNew = it->newPoints.begin();
-             itNew != it->newPoints.end(); ++itNew, ++itOld) {
-            itOld->first->clone(*itNew->first);
-            itOld->second->clone(*itNew->second);
-
+             itNew != it->newPoints.end(); ++itNew) {
             for (int i = 0; i < _count; ++i) {
                 int index = it->curve->getControlPointIndex( (*itNew).first->isFeatherPoint() ? (*itNew).second : (*itNew).first );
                 assert(index != -1);
@@ -1791,6 +1700,67 @@ MakeRectangleUndoCommand::mergeWith(const UndoCommandPtr &other)
     _constrained = sCmd->_constrained;
 
     return true;
+}
+
+////////////////////////////////////
+
+ShapeKeyframesUndoCommand::ShapeKeyframesUndoCommand(const RotoContextPtr& context,
+                                                     const std::string& text,
+                                                     const std::function<void()>& action)
+    : UndoCommand()
+    , _context(context)
+    , _action(action)
+    , _firstRedoCalled(false)
+    , _before()
+    , _after()
+{
+    _before = record();
+    setText(text);
+}
+
+ShapeKeyframesUndoCommand::~ShapeKeyframesUndoCommand()
+{
+}
+
+BezierShapeStates
+ShapeKeyframesUndoCommand::record() const
+{
+    BezierShapeStates states;
+    RotoContextPtr context = _context.lock();
+
+    if (context) {
+        // all the shapes, also those of the selected layers and the hidden ones
+        const std::list<RotoDrawableItemPtr> items = context->getCurvesByRenderOrder(false);
+        for (std::list<RotoDrawableItemPtr>::const_iterator it = items.begin(); it != items.end(); ++it) {
+            states.record( std::dynamic_pointer_cast<Bezier>(*it) );
+        }
+    }
+
+    return states;
+}
+
+void
+ShapeKeyframesUndoCommand::undo()
+{
+    _before.restore();
+    _before.evaluate();
+}
+
+void
+ShapeKeyframesUndoCommand::redo()
+{
+    if (_firstRedoCalled) {
+        _after.restore();
+        _after.evaluate();
+
+        return;
+    }
+    _firstRedoCalled = true;
+    _action();
+    _after = record();
+    // only the shapes that the action changed are restored and evaluated
+    BezierShapeStates::keepChangedKeyframes(&_before, &_after);
+    _after.evaluate();
 }
 
 NATRON_NAMESPACE_EXIT

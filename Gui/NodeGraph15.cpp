@@ -26,7 +26,9 @@
 #include "NodeGraph.h"
 #include "NodeGraphPrivate.h"
 
+#include <memory>
 #include <stdexcept>
+#include <vector>
 
 GCC_DIAG_UNUSED_PRIVATE_FIELD_OFF
 CLANG_DIAG_OFF(deprecated)
@@ -34,6 +36,8 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QMouseEvent>
 #include <QCursor>
 #include <QApplication>
+#include <QMessageBox>
+#include <QPushButton>
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
@@ -42,6 +46,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/Node.h"
+#include "Engine/PixelAspectReformat.h"
 #include "Engine/Settings.h"
 
 #include "Gui/BackdropGui.h"
@@ -60,26 +65,84 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 
 
 NATRON_NAMESPACE_ENTER
-static bool
-handleConnectionError(const NodeGuiPtr& outputNode,
+
+namespace {
+// What to do with a connection that the user made in the node graph
+enum ConnectionAnswerEnum
+{
+    eConnectionAnswerConnect,
+    eConnectionAnswerInsertReformat, // through a Reformat that resamples the input to the PAR of the other inputs
+    eConnectionAnswerCancel, // the user cancelled it: the input stays as it was
+    eConnectionAnswerRefused // the connection is not possible
+};
+
+// The question when the new input of a node that doesn't support inputs with different pixel aspect ratios
+// has another PAR than its other inputs, and the Reformat plug-in is available: "Insert a Reformat" (the
+// default, also the answer with --no-dialogs), "Connect anyway" or "Cancel".
+ConnectionAnswerEnum
+askInsertReformat(QWidget* parent,
+                  const QString& title,
+                  const QString& text)
+{
+    if ( appPTR->isDialogsDisabled() ) {
+        Dialogs::printDismissedDialog( title.toStdString(), text.toStdString() );
+
+        return eConnectionAnswerInsertReformat;
+    }
+    QMessageBox question(QMessageBox::Question, title, text, QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel,
+                         parent, Qt::Dialog | Qt::MSWindowsFixedSizeDialogHint);
+    Gui::setQMessageBoxAppropriateFont(&question);
+    question.button(QMessageBox::Yes)->setText( QCoreApplication::translate("NodeGraph", "Insert a Reformat") );
+    question.button(QMessageBox::No)->setText( QCoreApplication::translate("NodeGraph", "Connect anyway") );
+    question.setDefaultButton(QMessageBox::Yes);
+    question.setEscapeButton(QMessageBox::Cancel);
+    ignore_result( question.exec() );
+    QAbstractButton* clicked = question.clickedButton();
+    const QMessageBox::StandardButton answer = clicked ? question.standardButton(clicked) : QMessageBox::Cancel;
+    if (answer == QMessageBox::Yes) {
+        return eConnectionAnswerInsertReformat;
+    } else if (answer == QMessageBox::No) {
+        return eConnectionAnswerConnect;
+    }
+
+    return eConnectionAnswerCancel;
+}
+
+// Whether inputNode may be connected to the input inputNb of outputNode, with the dialogs that explain why
+// not, or ask what to do (*targetPAR is then the PAR of the Reformat to insert).
+ConnectionAnswerEnum
+handleConnectionError(QWidget* parent,
+                      const NodeGuiPtr& outputNode,
                       const NodeGuiPtr& inputNode,
-                      int inputNb)
+                      int inputNb,
+                      double* targetPAR)
 {
     Node::CanConnectInputReturnValue linkRetCode = outputNode->getNode()->canConnectInput(inputNode->getNode(), inputNb);
 
-    if ( (linkRetCode != Node::eCanConnectInput_ok) && (linkRetCode != Node::eCanConnectInput_inputAlreadyConnected) ) {
-        if (linkRetCode == Node::eCanConnectInput_differentPars) {
-            QString error = QCoreApplication::translate("NodeGraph", "%1 and %2 do not have the same pixel aspect ratio (%3 vs. %4), and %1 does not support inputs with different pixel aspect ratio.\n"
-                                                        "This might yield unwanted results.")
-                            .arg( QString::fromUtf8( outputNode->getNode()->getLabel().c_str() ) )
-                            .arg( QString::fromUtf8( inputNode->getNode()->getLabel().c_str() ) )
-                            .arg( outputNode->getNode()->getEffectInstance()->getAspectRatio(-1) )
-                            .arg( inputNode->getNode()->getEffectInstance()->getAspectRatio(-1) );
-            Dialogs::warningDialog( QCoreApplication::translate("NodeGraph", "Different pixel aspect").toStdString(),
-                                    error.toStdString() );
+    // also when the input is reconnected (canConnectInput() then says eCanConnectInput_inputAlreadyConnected):
+    // the PAR of the input that is replaced doesn't count
+    double inputPAR;
+    if ( ( (linkRetCode == Node::eCanConnectInput_ok) || (linkRetCode == Node::eCanConnectInput_inputAlreadyConnected) ||
+           (linkRetCode == Node::eCanConnectInput_differentPars) || (linkRetCode == Node::eCanConnectInput_differentFPS) ) &&
+         PixelAspectReformat::getMismatch(*outputNode->getNode(), inputNode->getNode(), inputNb, &inputPAR, targetPAR) ) {
+        const QString mismatch = PixelAspectReformat::mismatchMessage(*outputNode->getNode(), *inputNode->getNode(), inputPAR, *targetPAR);
+        const std::string title = QCoreApplication::translate("NodeGraph", "Different pixel aspect").toStdString();
+        if ( PixelAspectReformat::isAvailable() ) {
+            const QString question = mismatch + QLatin1Char('\n') +
+                                     QCoreApplication::translate("NodeGraph", "Insert a Reformat node that resamples %1 to a pixel aspect ratio of %2?")
+                                     .arg( QString::fromUtf8( inputNode->getNode()->getLabel().c_str() ) )
+                                     .arg(*targetPAR);
 
-            return true;
-        } else if (linkRetCode == Node::eCanConnectInput_differentFPS) {
+            return askInsertReformat(parent, QString::fromUtf8( title.c_str() ), question);
+        }
+        Dialogs::warningDialog( title, ( mismatch + QLatin1Char('\n') +
+                                         QCoreApplication::translate("NodeGraph", "This might yield unwanted results.") ).toStdString() );
+
+        return eConnectionAnswerConnect;
+    }
+
+    if ( (linkRetCode != Node::eCanConnectInput_ok) && (linkRetCode != Node::eCanConnectInput_inputAlreadyConnected) ) {
+        if (linkRetCode == Node::eCanConnectInput_differentFPS) {
             QString error = QCoreApplication::translate("NodeGraph", "%1 and %2 do not have the same frame rate (%3 vs. %4).\n"
                                                         "This might yield unwanted results.\n"
                                                         "Either change the FPS from the Read node parameters or change the settings of the project.")
@@ -90,7 +153,7 @@ handleConnectionError(const NodeGuiPtr& outputNode,
             Dialogs::warningDialog( QCoreApplication::translate("NodeGraph", "Different frame rate").toStdString(),
                                     error.toStdString() );
 
-            return true;
+            return eConnectionAnswerConnect;
         } else if (linkRetCode == Node::eCanConnectInput_groupHasNoOutput) {
             QString error = QCoreApplication::translate("NodeGraph", "You cannot connect %1 to %2, because it is a group which does not have an Output node.")
                             .arg( QString::fromUtf8( outputNode->getNode()->getLabel().c_str() ) )
@@ -107,7 +170,7 @@ handleConnectionError(const NodeGuiPtr& outputNode,
                                   error.toStdString() );;
         }
 
-        return false;
+        return eConnectionAnswerRefused;
     }
 
     if ( (linkRetCode == Node::eCanConnectInput_ok) && outputNode->getNode()->getEffectInstance()->isReader() &&
@@ -121,8 +184,254 @@ handleConnectionError(const NodeGuiPtr& outputNode,
                                                             "when the render of the Writer or RunScript is done.").toStdString() );
     }
 
-    return true;
+    return eConnectionAnswerConnect;
 } // handleConnectionError
+
+// Adds to parent the commands that connect newSrc to the input of edge through a new Reformat node that resamples
+// it to targetPAR (the node is created now), and returns them; none if it could not be created.
+std::vector<QUndoCommand*>
+addInsertReformatCommands(NodeGraph* graph,
+                          Edge* edge,
+                          const NodeGuiPtr& newSrc,
+                          double targetPAR,
+                          QUndoCommand* parent)
+{
+    NodeGuiPtr dst = edge->getDest();
+    NodePtr reformat = PixelAspectReformat::create(newSrc->getNode(), dst->getNode(), targetPAR);
+    NodeGuiPtr reformatGui = reformat ? std::dynamic_pointer_cast<NodeGui>( reformat->getNodeGui() ) : NodeGuiPtr();
+    Edge* reformatInput = reformatGui ? reformatGui->getInputArrow(0) : 0;
+    if (!reformatInput) {
+        if (reformat) {
+            reformat->destroyNode(false, false);
+        }
+        Dialogs::errorDialog( QCoreApplication::translate("NodeGraph", "Reformat").toStdString(),
+                              QCoreApplication::translate("NodeGraph", "The Reformat node could not be created.").toStdString() );
+
+        return std::vector<QUndoCommand*>();
+    }
+
+    return std::vector<QUndoCommand*> {
+               new AddMultipleNodesCommand(graph, reformatGui, parent),
+               new ConnectCommand(graph, reformatInput, NodeGuiPtr(), newSrc, parent),
+               new ConnectCommand(graph, edge, edge->getSource(), reformatGui, parent)
+    };
+}
+
+// Connects newSrc to the input of edge as the user asked: directly, or through a new Reformat node that resamples
+// it to targetPAR. The Reformat and the connections are one undo step. Returns false if nothing was connected.
+bool
+connectEdge(NodeGraph* graph,
+            Edge* edge,
+            const NodeGuiPtr& newSrc,
+            ConnectionAnswerEnum answer,
+            double targetPAR)
+{
+    if ( (answer == eConnectionAnswerCancel) || (answer == eConnectionAnswerRefused) ) {
+        return false;
+    }
+    if (answer == eConnectionAnswerConnect) {
+        graph->pushUndoCommand( new ConnectCommand(graph, edge, edge->getSource(), newSrc) );
+
+        return true;
+    }
+    std::unique_ptr<QUndoCommand> command( new QUndoCommand( QCoreApplication::translate("NodeGraph", "Insert Reformat") ) );
+    if ( addInsertReformatCommands(graph, edge, newSrc, targetPAR, command.get()).empty() ) {
+        return false;
+    }
+    graph->pushUndoCommand( command.release() );
+
+    return true;
+}
+
+// The commands of a drop of a node onto an arrow, which are done before they are pushed: the node is inserted
+// first, so that its output PAR is known (it may come from its new input), then the question is asked. redo() does
+// nothing the first time, when the stack pushes it.
+class DoneCommand
+    : public QUndoCommand
+{
+public:
+    explicit DoneCommand(const QString& text)
+        : QUndoCommand(text)
+    {
+    }
+
+    void redo() OVERRIDE FINAL
+    {
+        if (_done) {
+            _done = false;
+
+            return;
+        }
+        QUndoCommand::redo();
+    }
+
+private:
+    bool _done = true;
+};
+
+// A node dropped onto another one: merge (just created, without undo command) gets the dropped node on its input
+// aIndex, and the other one on bIndex. If the latter has another PAR, the user is asked, as for the other
+// connections: insert a Reformat, connect anyway, or cancel (no Merge). The Merge, its connections and the Reformat
+// are one undo step.
+void
+mergeNodes(NodeGraph* graph,
+           const NodeGuiPtr& merge,
+           int aIndex,
+           const NodeGuiPtr& dropped,
+           int bIndex,
+           const NodeGuiPtr& other)
+{
+    std::unique_ptr<DoneCommand> command( new DoneCommand( QCoreApplication::translate("NodeGraph", "Merge") ) );
+    std::vector<QUndoCommand*> done {
+        new AddMultipleNodesCommand(graph, merge, command.get()),
+        new ConnectCommand(graph, merge->getInputArrow(aIndex), NodeGuiPtr(), dropped, command.get())
+    };
+    for (QUndoCommand* c : done) {
+        c->redo();
+    }
+    Edge* bEdge = merge->getInputArrow(bIndex);
+    double inputPAR, targetPAR;
+    ConnectionAnswerEnum answer = eConnectionAnswerConnect;
+    if ( PixelAspectReformat::getMismatch(*merge->getNode(), other->getNode(), bIndex, &inputPAR, &targetPAR) ) {
+        answer = handleConnectionError(graph, merge, other, bIndex, &targetPAR);
+    }
+    if ( (answer == eConnectionAnswerCancel) || (answer == eConnectionAnswerRefused) ) {
+        command->undo(); // the Merge is destroyed with the undone command
+
+        return;
+    }
+    if (answer == eConnectionAnswerInsertReformat) {
+        done = addInsertReformatCommands(graph, bEdge, other, targetPAR, command.get());
+    } else {
+        done = { new ConnectCommand(graph, bEdge, NodeGuiPtr(), other, command.get()) };
+    }
+    for (QUndoCommand* c : done) {
+        c->redo();
+    }
+    graph->pushUndoCommand( command.release() );
+}
+
+// Drops node onto edge (an input arrow): node is inserted there, its preferred input connected to the source of
+// edge. If that input then has another PAR than the other inputs of node, or the output of node another PAR than
+// the other inputs of the node below, the user is asked, as for the other connections: insert a Reformat, connect
+// anyway, or cancel the insertion. The insertion and the Reformats are one undo step.
+void
+insertNodeOnEdge(NodeGraph* graph,
+                 Edge* edge,
+                 const NodeGuiPtr& node)
+{
+    const NodeGuiPtr dst = edge->getDest();
+    const NodeGuiPtr src = edge->getSource();
+    const int inputNb = edge->getInputNumber();
+    // the input of node that InsertNodeCommand connects to src, if not connected to it already
+    const int nodeInput = node->getNode()->getPreferredInputForConnection();
+    bool connectsNodeInput = src && (nodeInput != -1);
+    for (const NodeWPtr& input : node->getNode()->getGuiInputs()) {
+        if ( src && (input.lock() == src->getNode()) ) {
+            connectsNodeInput = false;
+        }
+    }
+    double inputPAR, targetPAR;
+    ConnectionAnswerEnum nodeAnswer = eConnectionAnswerConnect;
+    double nodeTargetPAR = 1.;
+    if ( connectsNodeInput && PixelAspectReformat::getMismatch(*node->getNode(), src->getNode(), nodeInput, &inputPAR, &nodeTargetPAR) ) {
+        nodeAnswer = handleConnectionError(graph, node, src, nodeInput, &nodeTargetPAR);
+        if ( (nodeAnswer == eConnectionAnswerCancel) || (nodeAnswer == eConnectionAnswerRefused) ) {
+            return;
+        }
+    }
+
+    std::unique_ptr<DoneCommand> command( new DoneCommand( QCoreApplication::translate("NodeGraph", "Insert node") ) );
+    ( new InsertNodeCommand(graph, edge, node, command.get()) )->redo();
+    if (nodeAnswer == eConnectionAnswerInsertReformat) {
+        // in their order, as the stack would do them (a failed creation leaves the insertion alone)
+        for ( QUndoCommand* c : addInsertReformatCommands(graph, node->getInputArrow(nodeInput), src, nodeTargetPAR, command.get()) ) {
+            c->redo();
+        }
+    }
+    if ( dst && PixelAspectReformat::getMismatch(*dst->getNode(), node->getNode(), inputNb, &inputPAR, &targetPAR) ) {
+        const ConnectionAnswerEnum answer = handleConnectionError(graph, dst, node, inputNb, &targetPAR);
+        if ( (answer == eConnectionAnswerCancel) || (answer == eConnectionAnswerRefused) ) {
+            command->undo(); // also the Reformat of the input of node, which is destroyed with the command
+
+            return;
+        }
+        if (answer == eConnectionAnswerInsertReformat) {
+            for ( QUndoCommand* c : addInsertReformatCommands(graph, edge, node, targetPAR, command.get()) ) {
+                c->redo();
+            }
+        }
+    }
+    graph->pushUndoCommand( command.release() );
+}
+} // anon namespace
+
+bool
+NodeGraph::connectAutomatically(const NodeGuiPtr& output,
+                                int inputNb,
+                                const NodeGuiPtr& input,
+                                AddMultipleNodesCommand* creationCommand)
+{
+    double inputPAR, targetPAR;
+
+    if ( !output || !input || !PixelAspectReformat::getMismatch(*output->getNode(), input->getNode(), inputNb, &inputPAR, &targetPAR) ) {
+        return false;
+    }
+    const ConnectionAnswerEnum answer = handleConnectionError(this, output, input, inputNb, &targetPAR);
+    if (answer == eConnectionAnswerConnect) {
+        ignore_result( output->getNode()->replaceInput(input->getNode(), inputNb) );
+    } else if (answer == eConnectionAnswerInsertReformat) {
+        NodePtr reformat = PixelAspectReformat::create(input->getNode(), output->getNode(), targetPAR);
+        NodeGuiPtr reformatGui = reformat ? std::dynamic_pointer_cast<NodeGui>( reformat->getNodeGui() ) : NodeGuiPtr();
+        if ( !reformatGui || !reformat->connectInput(input->getNode(), 0) || !output->getNode()->replaceInput(reformat, inputNb) ) {
+            if (reformat) {
+                reformat->destroyNode(false, false);
+            }
+            Dialogs::errorDialog( QCoreApplication::translate("NodeGraph", "Reformat").toStdString(),
+                                  QCoreApplication::translate("NodeGraph", "The Reformat node could not be created.").toStdString() );
+        } else if (creationCommand) {
+            // undone and redone with the created node
+            creationCommand->addNode(reformatGui);
+        }
+        // the Reformat was selected when it was created: the next node created goes below the created node
+        selectNode(input, false);
+    }
+
+    // Cancel: not connected
+    return true;
+}
+
+void
+NodeGraph::endNodeCreation(const NodeGuiPtr& node)
+{
+    if ( node && (_imp->_createdNode.lock() == node) ) {
+        _imp->_creationCommand = NULL;
+        _imp->_createdNode.reset();
+        _imp->_creationSelection.reset();
+    }
+}
+
+bool
+NodeGraph::setCreationSelection(const NodeGuiPtr& node,
+                                const NodeGuiPtr& selected)
+{
+    if ( !node || (_imp->_createdNode.lock() != node) ) {
+        return false;
+    }
+    _imp->_creationSelection = selected;
+
+    return true;
+}
+
+NodeGuiPtr
+NodeGraph::getCreationSelection(const NodeGuiPtr& node) const
+{
+    if ( !node || (_imp->_createdNode.lock() != node) ) {
+        return NodeGuiPtr();
+    }
+
+    return _imp->_creationSelection.lock();
+}
 
 void
 NodeGraph::mouseReleaseEvent(QMouseEvent* e)
@@ -149,26 +458,26 @@ NodeGraph::mouseReleaseEvent(QMouseEvent* e)
         if (nearbyItemCode == eNearbyItemNode) {
             NodeGuiPtr targetNode = nearbyNode->shared_from_this();
             if (targetNode != nodeHoldingEdge) {
+                double targetPAR = 1.;
                 if ( !_imp->_arrowSelected->isOutputEdge() ) {
-                    bool ok = handleConnectionError( nodeHoldingEdge, targetNode, _imp->_arrowSelected->getInputNumber() );
+                    const int inputNb = _imp->_arrowSelected->getInputNumber();
+                    const ConnectionAnswerEnum answer = handleConnectionError(this, nodeHoldingEdge, targetNode, inputNb, &targetPAR);
                     _imp->_arrowSelected->stackBefore( targetNode.get() );
-                    if (ok) {
-                        foundSrc = true;
-                        pushUndoCommand( new ConnectCommand(this, _imp->_arrowSelected, _imp->_arrowSelected->getSource(), targetNode) );
-                    }
+                    // a refused connection disconnects the input (below), a cancelled one leaves it as it was, as
+                    // does a reconnection that would close a cycle (onto a node below)
+                    ignore_result( connectEdge(this, _imp->_arrowSelected, targetNode, answer, targetPAR) );
+                    foundSrc = (answer != eConnectionAnswerRefused) ||
+                               ( _imp->_arrowSelected->hasSource() &&
+                                 (nodeHoldingEdge->getNode()->canConnectInput(targetNode->getNode(), inputNb) == Node::eCanConnectInput_graphCycles) );
                 } else {
                     // Find the input edge of the node we just released the mouse over,
                     // and use that edge to connect to the source of the selected edge.
                     int preferredInput = targetNode->getNode()->getPreferredInputForConnection();
                     if (preferredInput != -1) {
-                        bool ok = handleConnectionError(targetNode, nodeHoldingEdge, preferredInput);
-                        if (ok) {
-                            Edge* foundInput = targetNode->getInputArrow(preferredInput);
-                            assert(foundInput);
-                            foundSrc = true;
-                            pushUndoCommand( new ConnectCommand( this, foundInput,
-                                                                 foundInput->getSource(), _imp->_arrowSelected->getSource() ) );
-                        }
+                        const ConnectionAnswerEnum answer = handleConnectionError(this, targetNode, nodeHoldingEdge, preferredInput, &targetPAR);
+                        Edge* foundInput = targetNode->getInputArrow(preferredInput);
+                        assert(foundInput);
+                        foundSrc = connectEdge(this, foundInput, _imp->_arrowSelected->getSource(), answer, targetPAR);
                     }
                 }
             }
@@ -238,11 +547,14 @@ NodeGraph::mouseReleaseEvent(QMouseEvent* e)
                     if (prefInput != -1) {
                         Edge* inputEdge = selectedNode->getInputArrow(prefInput);
                         assert(inputEdge);
-                        pushUndoCommand( new ConnectCommand( this, inputEdge, inputEdge->getSource(),
-                                                             _imp->_highLightedEdge->getSource() ) );
+                        // the same question as for the other connections
+                        const NodeGuiPtr src = _imp->_highLightedEdge->getSource();
+                        double targetPAR = 1.;
+                        const ConnectionAnswerEnum answer = handleConnectionError(this, selectedNode, src, prefInput, &targetPAR);
+                        ignore_result( connectEdge(this, inputEdge, src, answer, targetPAR) );
                     }
                 } else {
-                    pushUndoCommand( new InsertNodeCommand(this, _imp->_highLightedEdge, selectedNode) );
+                    insertNodeOnEdge(this, _imp->_highLightedEdge, selectedNode);
                 } // if ( _imp->_highLightedEdge->isOutputEdge() )
 
                 _imp->_highLightedEdge = 0;
@@ -293,8 +605,7 @@ NodeGraph::mouseReleaseEvent(QMouseEvent* e)
                         int aIndex = mergeNode->getInputNumberFromLabel("A");
                         int bIndex = mergeNode->getInputNumberFromLabel("B");
                         assert(aIndex != -1 && bIndex != -1);
-                        mergeNode->connectInput(selectedNode->getNode(), aIndex);
-                        mergeNode->connectInput(_imp->_mergeHintNode->getNode(), bIndex);
+                        mergeNodes(this, nodeGui, aIndex, selectedNode, bIndex, _imp->_mergeHintNode);
                     }
                 }
 

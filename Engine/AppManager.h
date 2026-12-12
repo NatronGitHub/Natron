@@ -30,6 +30,7 @@
 
 #include <functional>
 #include <list>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -204,10 +205,21 @@ public:
     const AppInstanceVec& getAppInstances() const WARN_UNUSED_RETURN;
     AppInstancePtr getTopLevelInstance () const WARN_UNUSED_RETURN;
     const PluginsMap & getPluginsList() const WARN_UNUSED_RETURN;
+    /// the version of pluginId for majorVersion (-1: the highest) that choosePluginVersion() picks; throws if pluginId
+    /// isn't found
     Plugin* getPluginBinary(const QString & pluginId,
                             int majorVersion,
                             int minorVersion,
-                            bool convertToLowerCase) const WARN_UNUSED_RETURN;
+                            bool convertToLowerCase,
+                            bool offeredFirst = true) const WARN_UNUSED_RETURN;
+
+    /// The best compatible version among versions (those offered only if offeredOnly; NULL if there is none): the
+    /// highest minor of majorVersion, else of the closest major above, else the highest version (-1: the highest).
+    static Plugin* findBestPluginVersion(const PluginVersionsOrdered& versions, int majorVersion, bool offeredOnly) WARN_UNUSED_RETURN;
+    /// The version of a new node (offeredFirst) or of a project's node (!offeredFirst): an offered version
+    /// (Plugin::isOffered()) first, except that a major version that exists is kept; a project's node keeps its
+    /// highest minor, offered or not, a new node gets its highest offered minor, if one is.
+    static Plugin* choosePluginVersion(const PluginVersionsOrdered& versions, int majorVersion, bool offeredFirst) WARN_UNUSED_RETURN;
     Plugin* getPluginBinaryFromOldID(const QString & pluginId, int majorVersion, int minorVersion) const WARN_UNUSED_RETURN;
 
     /*Find a builtin format with the same resolution and aspect ratio*/
@@ -450,10 +462,17 @@ public:
     void decreaseNCacheFilesOpened();
 
     /**
-     * @brief Called by the caches to check that there's enough free memory on the computer to perform the allocation.
-     * WARNING: This function may remove some entries from the caches.
+     * @brief Replaces the source of the memory pressure monitor, which trims the node cache when the system is short of
+     * memory (the tests use a fake source), and returns the previous one (none before the caches are created).
      **/
-    void checkCacheFreeMemoryIsGoodEnough();
+    std::unique_ptr<MemoryPressureSource> setMemoryPressureSource(std::unique_ptr<MemoryPressureSource> source);
+
+    // trims the node cache to keepFraction of its size, the least recently used images first (see
+    // Cache::trimInMemoryPortion())
+    void trimNodeCache(double keepFraction);
+
+    // removes the cap of trimNodeCache(): the node cache may grow again
+    void allowNodeCacheGrowth();
 
     void onCheckerboardSettingsChanged() { Q_EMIT checkerboardSettingsChanged(); }
 
@@ -639,6 +658,11 @@ public:
     AppTLS* getAppTLS() const;
     const OfxHost* getOFXHost() const;
     GPUContextPool* getGPUContextPool() const;
+    /// the backend of a GPU API (GPURender.h), nullptr if this build or OS doesn't have the API
+    GPUApiBackend* getGPUBackend(GPUApi api) const;
+    /// Lists the devices of api again (the tests, e.g. with a fake driver), while no render runs, and updates the
+    /// host properties of the API and the plug-ins offered (refreshOfferedPlugins()); false if none. Main thread.
+    bool reprobeGPUApi(GPUApi api, std::string* why = nullptr);
 
 
     /**
@@ -740,10 +764,12 @@ public:
 
     void getSupportedWriterFileFormats(std::vector<std::string>* formats) const;
 
+    /// the readers of format that are offered (Plugin::isOffered(); the map has them all)
     void getReadersForFormat(const std::string& format, IOPluginSetForFormat* decoders) const;
 
     void getWritersForFormat(const std::string& format, IOPluginSetForFormat* encoders) const;
 
+    /// the readers and writers that are offered (Plugin::isOffered()), of the highest evaluation first
     std::string getReaderPluginIDForFileType(const std::string & extension) const;
     std::string getWriterPluginIDForFileType(const std::string & extension) const;
 
@@ -825,13 +851,19 @@ protected:
     {
     }
 
-    virtual void ignorePlugin(Plugin* /*plugin*/)
-    {
-    }
-
+    /// a plug-in that is not for internal use only, and that the Preferences don't deactivate, after all the plug-ins
+    /// are loaded (onAllPluginsLoaded()), and again for each after onOfferedPluginsChanged(): its shortcuts, and its
+    /// entry in the plug-in menus if it is user-creatable (Plugin::getIsUserCreatable(): offered too)
     virtual void onPluginLoaded(Plugin* /*plugin*/) {}
 
+    /// the plug-ins offered changed (refreshOfferedPlugins()): the plug-in menus are made again
+    virtual void onOfferedPluginsChanged() {}
+
     virtual void onAllPluginsLoaded();
+
+    /// not for internal use only, and not deactivated in the Preferences: onPluginLoaded() gets it, whether it is
+    /// offered or not
+    static bool isListedPlugin(const Plugin& plugin);
 
     virtual void initBuiltinPythonModules();
 
@@ -863,6 +895,20 @@ private:
     void quitOnShutDownSignal();
 
     bool loadInternal(const CLArgs& cl);
+
+    /// one of the versions of the reader or writer is offered (Plugin::isOffered()); true if it isn't registered
+    bool isIOPluginOffered(const std::string& pluginID) const;
+    /// the readers or writers of format in map (readerPlugins or writerPlugins) that are offered
+    void getOfferedIOPlugins(const IOPluginsMap& map, const std::string& format, IOPluginSetForFormat* plugins) const;
+
+    /**
+     * @brief Recomputes which OpenFX plug-ins are offered for new nodes (Plugin::isOffered(), OfxHost::canOfferPlugin())
+     * from the GPU properties that the host descriptor has now, on the main thread while no render runs
+     * (reprobeGPUApi()). When that changes, it says so in the error log and rebuilds the plug-in menus
+     * (onOfferedPluginsChanged()). The nodes of a plug-in that is no longer offered stay, and render as before: a
+     * plug-in that can't render on the CPU fails its renders with an error until a device is found again.
+     **/
+    void refreshOfferedPlugins();
 
     void setUpShutDownSignalNotifier();
 

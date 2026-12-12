@@ -33,10 +33,12 @@
 #include <fstream>
 #include <functional>
 #include <list>
+#include <map>
 #include <set>
 #include <cstddef>
 #include <utility>
 #include <algorithm> // min, max
+#include <limits>
 #include <string>
 #include <stdexcept>
 
@@ -216,6 +218,7 @@ private:
 class CacheCleanerThread
     : public QThread
 {
+    // Taken after Cache::_lock (latestNodeHash()), never before it
     mutable QMutex _requestQueueMutex;
     struct CleanRequest
     {
@@ -224,7 +227,20 @@ class CacheCleanerThread
         bool removeAll = false; // quitThread() queues a default-initialized request
     };
 
+    // The latest node hash queued for a holder, while a request of the holder (not removeAll) is queued or being
+    // processed. A node's hash often changes several times in a row (its input is connected, then a parameter is set),
+    // and the node may render with its latest hash before the earlier requests are processed: a request removes the
+    // entries without the latest hash, not those without the hash it was queued with, which would remove the images
+    // just rendered (#2222). A holder has at most one such request queued, which does the work of all of them.
+    struct PendingHash
+    {
+        U64 latest = 0;
+        bool queued = false; // a request of the holder is in _requestsQueues, not only being processed
+    };
+
     std::list<CleanRequest> _requestsQueues;
+    std::map<std::string, PendingHash> _pendingHashes;
+    bool _paused;
     QWaitCondition _requestsQueueNotEmptyCond;
     CacheAPI* cache;
     QMutex mustQuitMutex;
@@ -237,6 +253,8 @@ public:
         : QThread()
         , _requestQueueMutex()
         , _requestsQueues()
+        , _pendingHashes()
+        , _paused(false)
         , _requestsQueueNotEmptyCond()
         , cache(cache)
         , mustQuitMutex()
@@ -256,6 +274,14 @@ public:
     {
         {
             QMutexLocker k(&_requestQueueMutex);
+            if (!removeAll) {
+                PendingHash& pending = _pendingHashes[holderID];
+                pending.latest = nodeHash;
+                if (pending.queued) {
+                    return;
+                }
+                pending.queued = true;
+            }
             CleanRequest r;
             r.holderID = holderID;
             r.nodeHash = nodeHash;
@@ -272,6 +298,10 @@ public:
 
     void quitThread()
     {
+        {
+            QMutexLocker k(&_requestQueueMutex);
+            _paused = false;
+        }
         if ( !isRunning() ) {
             return;
         }
@@ -301,6 +331,27 @@ public:
         return !_requestsQueues.empty();
     }
 
+    /// For the tests: while paused, the thread takes no request from the queue. quitThread() resumes it.
+    void setPaused(bool paused)
+    {
+        QMutexLocker k(&_requestQueueMutex);
+
+        _paused = paused;
+        if (!paused) {
+            _requestsQueueNotEmptyCond.wakeOne();
+        }
+    }
+
+    /// The latest node hash queued for the holder, or nodeHash if no request of the holder is queued or being processed
+    U64 latestNodeHash(const std::string & holderID,
+                       U64 nodeHash) const
+    {
+        QMutexLocker k(&_requestQueueMutex);
+        const std::map<std::string, PendingHash>::const_iterator it = _pendingHashes.find(holderID);
+
+        return it == _pendingHashes.end() ? nodeHash : it->second.latest;
+    }
+
 private:
 
     virtual void run() OVERRIDE FINAL
@@ -325,15 +376,29 @@ private:
 
                         return;
                     }
-                    while ( _requestsQueues.empty() ) {
+                    while ( _requestsQueues.empty() || _paused ) {
                         _requestsQueueNotEmptyCond.wait(k.mutex());
                     }
 
                     assert( !_requestsQueues.empty() );
                     front = _requestsQueues.front();
                     _requestsQueues.pop_front();
+                    if (!front.removeAll) {
+                        const std::map<std::string, PendingHash>::iterator it = _pendingHashes.find(front.holderID);
+                        if ( it != _pendingHashes.end() ) {
+                            it->second.queued = false;
+                        }
+                    }
                 }
                 cache->removeAllEntriesWithDifferentNodeHashForHolderPrivate(front.holderID, front.nodeHash, front.removeAll);
+                if (!front.removeAll) {
+                    QMutexLocker k(&_requestQueueMutex);
+                    const std::map<std::string, PendingHash>::iterator it = _pendingHashes.find(front.holderID);
+                    // unless a request of the holder was queued while this one was processed
+                    if ( (it != _pendingHashes.end()) && !it->second.queued ) {
+                        _pendingHashes.erase(it);
+                    }
+                }
             }
         }
     }
@@ -416,9 +481,9 @@ public:
     typedef std::list<SerializedEntry> CacheTOC;
 
 public:
-    typedef BoostLRUHashTable<hash_type, EntryTypePtr> CacheContainer;
-    typedef typename CacheContainer::container_type::left_iterator CacheIterator;
-    typedef typename CacheContainer::container_type::left_const_iterator ConstCacheIterator;
+    typedef LRUHashTable<hash_type, EntryTypePtr> CacheContainer;
+    typedef typename CacheContainer::iterator CacheIterator;
+    typedef typename CacheContainer::const_iterator ConstCacheIterator;
     static std::list<EntryTypePtr> &  getValueFromIterator(CacheIterator it)
     {
         return it->second;
@@ -433,13 +498,14 @@ private:
 
     std::size_t _maximumInMemorySize;     // the maximum size of the in-memory portion of the cache.(in % of the maximum cache size)
     std::size_t _maximumCacheSize;     // maximum size allowed for the cache
+    std::size_t _memoryPressureCap;     // the maximum in-memory size while the system is short of memory, set by trimInMemoryPortion() (none: SIZE_MAX)
 
     /*mutable because we need to change modify it in the sealEntryInternal function which
          is called by an external object that have a const ref to the cache.
      */
     mutable std::size_t _memoryCacheSize;     // current size of the cache in bytes
     mutable std::size_t _diskCacheSize;
-    mutable QMutex _sizeLock; // protects _memoryCacheSize & _diskCacheSize & _maximumInMemorySize & _maximumCacheSize
+    mutable QMutex _sizeLock; // protects _memoryCacheSize & _diskCacheSize & _maximumInMemorySize & _maximumCacheSize & _memoryPressureCap
     mutable QMutex _lock; //protects _memoryCache & _diskCache
     mutable QMutex _getLock;  //prevents get() and getOrCreate() to be called simultaneously
 
@@ -492,6 +558,7 @@ public:
         : CacheAPI()
         , _maximumInMemorySize(maximumCacheSize * maximumInMemoryPercentage)
         , _maximumCacheSize(maximumCacheSize)
+        , _memoryPressureCap( std::numeric_limits<std::size_t>::max() )
         , _memoryCacheSize(0)
         , _diskCacheSize(0)
         , _sizeLock()
@@ -584,6 +651,12 @@ public:
         // which would start again if it was quit first.
         _cleanerThread.quitThread();
         _deleterThread.quitThread();
+    }
+
+    /// For the tests: while paused, the cleaner thread processes no request (waitForDeleterThread() resumes it)
+    void setCleanerThreadPaused(bool paused)
+    {
+        _cleanerThread.setPaused(paused);
     }
 
     /**
@@ -889,10 +962,6 @@ private:
     {
         //_lock must not be taken here
 
-        ///Before allocating the memory check that there's enough space to fit in memory
-        appPTR->checkCacheFreeMemoryIsGoodEnough();
-
-
         ///Just in case, we don't allow more than X files to be removed at once.
         int safeCounter = 0;
         ///If too many files are opened, fall-back on RAM storage.
@@ -910,14 +979,14 @@ private:
         {
             QMutexLocker k(&_sizeLock);
             memoryCacheSize = _memoryCacheSize;
-            maximumInMemorySize = std::max( (std::size_t)1, _maximumInMemorySize );
+            maximumInMemorySize = getEffectiveMaximumInMemorySize();
         }
         {
             QMutexLocker locker(&_lock);
             std::list<EntryTypePtr> entriesToBeDeleted;
             double occupationPercentage = (double)memoryCacheSize / maximumInMemorySize;
             ///While the current cache size can't fit the new entry, erase the last recently used entries.
-            ///Also if the total free RAM is under the limit of the system free RAM to keep free, erase LRU entries.
+            ///(The memory pressure cap, set by trimInMemoryPortion(), lowers the maximum while the system is short of memory.)
             while (occupationPercentage > NATRON_CACHE_LIMIT_PERCENT) {
                 std::list<EntryTypePtr> deleted;
                 if ( !tryEvictInMemoryEntry(deleted) ) {
@@ -1257,7 +1326,7 @@ public:
             {
                 QMutexLocker k(&_sizeLock);
                 memoryCacheSize = _memoryCacheSize;
-                maximumInMemorySize = std::max( (std::size_t)1, _maximumInMemorySize );
+                maximumInMemorySize = getEffectiveMaximumInMemorySize();
             }
             double occupationPercentage = (double)memoryCacheSize / maximumInMemorySize;
             while (occupationPercentage >= NATRON_CACHE_LIMIT_PERCENT) {
@@ -1367,7 +1436,7 @@ public:
         qint64 diff = (qint64)newSize - (qint64)oldSize;
 
         if (diff < 0) {
-            _memoryCacheSize = diff > (qint64)_memoryCacheSize ? 0 : _memoryCacheSize + diff;
+            _memoryCacheSize = -diff > (qint64)_memoryCacheSize ? 0 : _memoryCacheSize - (std::size_t)(-diff);
         } else {
             _memoryCacheSize += diff;
         }
@@ -1554,6 +1623,54 @@ public:
         QMutexLocker k(&_sizeLock);
 
         return _maximumInMemorySize;
+    }
+
+    /**
+     * @brief Trims the in-memory portion to keepFraction of its size, the least recently used entries first, and caps it
+     * there until allowGrowth() (the system is short of memory: see MemoryPressureMonitor). Entries in use are never
+     * evicted (the cap is then what is left, above the target). An evicted entry with a backing file goes to the disk
+     * portion, as in clearExceedingEntries(). A trim of an empty in-memory portion sets no cap: a cap at 0 would stop it
+     * caching.
+     **/
+    void trimInMemoryPortion(double keepFraction)
+    {
+        ///Make sure the shared_ptrs live in this list and are destroyed not while under the lock
+        std::list<EntryTypePtr> entriesToBeDeleted;
+        {
+            QMutexLocker locker(&_lock);
+            U64 memoryCacheSize;
+            {
+                QMutexLocker k(&_sizeLock);
+                memoryCacheSize = _memoryCacheSize;
+            }
+            const bool empty = (memoryCacheSize == 0);
+            const U64 target = (U64)(memoryCacheSize * keepFraction);
+            while (memoryCacheSize > target) {
+                std::list<EntryTypePtr> deleted;
+                if ( !tryEvictInMemoryEntry(deleted) ) {
+                    break;
+                }
+                for (typename std::list<EntryTypePtr>::iterator it = deleted.begin(); it != deleted.end(); ++it) {
+                    if ( !(*it)->isStoredOnDisk() ) {
+                        memoryCacheSize = (*it)->size() > memoryCacheSize ? 0 : memoryCacheSize - (*it)->size();
+                    }
+                    entriesToBeDeleted.push_back(*it);
+                }
+            }
+            if (!empty) {
+                // what is left if entries in use stopped the trim above the target
+                QMutexLocker k(&_sizeLock);
+                _memoryPressureCap = std::min( _memoryPressureCap, (std::size_t)std::max(target, memoryCacheSize) );
+            }
+        }
+    }
+
+    // Removes the cap of trimInMemoryPortion(): the system has memory again
+    void allowGrowth()
+    {
+        QMutexLocker k(&_sizeLock);
+
+        _memoryPressureCap = std::numeric_limits<std::size_t>::max();
     }
 
     std::size_t getMemoryCacheSize() const
@@ -1752,6 +1869,13 @@ private:
         {
             QMutexLocker locker(&_lock);
 
+            // The hash of a request of the cleaner thread may be outdated: the node may have rendered with a newer
+            // one, queued since (see CacheCleanerThread::PendingHash). It is read with _lock locked: a node's new hash
+            // is queued right after it changes, on the main thread, before a render started after the change can add
+            // its images, which it does with _lock locked.
+            if (!removeAll) {
+                nodeHash = _cleanerThread.latestNodeHash(holderID, nodeHash);
+            }
             // Erase the entries in place: rebuilding the containers by iterating them would lose their LRU order,
             // since begin() iterates in hash order (#1130). This is called on every change of a node hash.
             removeEntriesOfHolder(_memoryCache, holderID, nodeHash, removeAll, &toDelete);
@@ -1818,8 +1942,8 @@ private:
     }
 
     /// The size of the entries of the holder in the container (see removeEntriesIf() for why each entry). _lock must be
-    /// locked. The container is not const: BoostLRUHashTable has no const begin().
-    static std::size_t occupiedBy(CacheContainer& container,
+    /// locked.
+    static std::size_t occupiedBy(const CacheContainer& container,
                                   const std::string & holderID)
     {
         std::size_t occupied = 0;
@@ -1841,6 +1965,11 @@ private:
         ///Private should be locked
         assert( !_lock.tryLock() );
 
+        // There may be several entries with the key, e.g. the mipmap levels of an image (the key has no level), some
+        // of them in the memory portion and others in the disk portion: return them all, so that the caller can pick
+        // the one it needs.
+        bool found = false;
+
         ///find a matching value in the internal memory container
         CacheIterator memoryCached = _memoryCache( key.getHash() );
 
@@ -1851,6 +1980,7 @@ private:
             for (typename std::list<EntryTypePtr>::const_iterator it = ret.begin(); it != ret.end(); ++it) {
                 if ( (*it)->getKey() == key ) {
                     returnValue->push_back(*it);
+                    found = true;
 
                     ///Q_EMIT the added signal otherwise when first reading something that's already cached
                     ///the timeline wouldn't update
@@ -1859,100 +1989,89 @@ private:
                     }
                 }
             }
+        }
 
-            return returnValue->size() > 0;
-        } else {
-            ///fallback on the disk cache internal container
-            CacheIterator diskCached = _diskCache( key.getHash() );
+        ///then in the disk cache internal container
+        CacheIterator diskCached = _diskCache( key.getHash() );
+        if ( diskCached == _diskCache.end() ) {
+            return found;
+        }
 
-            if ( diskCached == _diskCache.end() ) {
-                /*the entry was neither in memory or disk, just allocate a new one*/
-                return false;
-            } else {
-                /*we found something with a matching hash key. There may be several entries linked to
-                   this key, we need to find one with matching values(operator ==)*/
-                std::list<EntryTypePtr> & ret = getValueFromIterator(diskCached);
-
-                for (typename std::list<EntryTypePtr>::iterator it = ret.begin();
-                     it != ret.end(); ++it) {
-                    if ( (*it)->getKey() == key ) {
-
-
-                        /*If we found 1 entry in the list that has exactly the same key params,
-                         we re-open the mapping to the RAM put the entry
-                         back into the memoryCache.*/
-                        if (!_isTiled) {
-                            try {
-                                (*it)->reOpenFileMapping();
-                            } catch (const std::exception & e) {
-                                qDebug() << "Error while reopening cache file: " << e.what();
-                                ret.erase(it);
-                                if ( ret.empty() ) {
-                                    _diskCache.erase(diskCached);
-                                }
-
-                                return false;
-                            } catch (...) {
-                                qDebug() << "Error while reopening cache file";
-                                ret.erase(it);
-                                if ( ret.empty() ) {
-                                    _diskCache.erase(diskCached);
-                                }
-
-                                return false;
-                            }
-
-                            //put it back into the RAM
-                            _memoryCache.insert( (*it)->getHashKey(), *it );
-
-
-                            U64 memoryCacheSize, maximumInMemorySize;
-                            {
-                                QMutexLocker k(&_sizeLock);
-                                memoryCacheSize = _memoryCacheSize;
-                                maximumInMemorySize = _maximumInMemorySize;
-                            }
-                            std::list<EntryTypePtr> entriesToBeDeleted;
-
-                            //now clear extra entries from the disk cache so it doesn't exceed the RAM limit.
-                            while (memoryCacheSize > maximumInMemorySize) {
-                                if ( !tryEvictInMemoryEntry(entriesToBeDeleted) ) {
-                                    break;
-                                }
-
-                                {
-                                    QMutexLocker k(&_sizeLock);
-                                    memoryCacheSize = _memoryCacheSize;
-                                    maximumInMemorySize = _maximumInMemorySize;
-                                }
-                            }
-                        }
-                        
-                        returnValue->push_back(*it);
-                        ///Q_EMIT the added signal otherwise when first reading something that's already cached
-                        ///the timeline wouldn't update
-                        if (_signalEmitter) {
-                            _signalEmitter->emitAddedEntry( key.getTime() );
-                        }
-
-                        if (!_isTiled) {
-                            // Remove it from the disk cache. Only remove the list of the hash if it is empty:
-                            // it may contain other entries with the same hash (e.g. other mipmap levels, #1128).
-                            ret.erase(it);
-                            if ( ret.empty() ) {
-                                _diskCache.erase(diskCached);
-                            }
-                        }
-
-                        return true;
+        // The entries of the disk portion with the key. Unless the cache is tiled, they leave the disk portion first,
+        // and are put back into the memory portion after: the eviction below changes the disk portion.
+        std::list<EntryTypePtr> onDisk;
+        {
+            std::list<EntryTypePtr> & ret = getValueFromIterator(diskCached);
+            for (typename std::list<EntryTypePtr>::iterator it = ret.begin(); it != ret.end(); ) {
+                if ( (*it)->getKey() == key ) {
+                    onDisk.push_back(*it);
+                    if (!_isTiled) {
+                        // Only remove the list of the hash if it is empty: it may contain other entries with the same
+                        // hash (#1128).
+                        it = ret.erase(it);
+                        continue;
                     }
                 }
-
-                /*if we reache here it means no entries linked to the hash key matches the params,then
-                   we allocate a new one*/
-                return false;
+                ++it;
+            }
+            if ( !_isTiled && ret.empty() ) {
+                _diskCache.erase(diskCached);
             }
         }
+
+        bool reOpened = false;
+        for (typename std::list<EntryTypePtr>::iterator it = onDisk.begin(); it != onDisk.end(); ++it) {
+            /*re-open the mapping to the RAM and put the entry back into the memoryCache.*/
+            if (!_isTiled) {
+                try {
+                    (*it)->reOpenFileMapping();
+                } catch (const std::exception & e) {
+                    qDebug() << "Error while reopening cache file: " << e.what();
+                    continue; // it has left the cache
+                } catch (...) {
+                    qDebug() << "Error while reopening cache file";
+                    continue; // it has left the cache
+                }
+
+                //put it back into the RAM
+                _memoryCache.insert( (*it)->getHashKey(), *it );
+                reOpened = true;
+            }
+
+            returnValue->push_back(*it);
+            found = true;
+            ///Q_EMIT the added signal otherwise when first reading something that's already cached
+            ///the timeline wouldn't update
+            if (_signalEmitter) {
+                _signalEmitter->emitAddedEntry( key.getTime() );
+            }
+        }
+
+        if (reOpened) {
+            U64 memoryCacheSize, maximumInMemorySize;
+            {
+                QMutexLocker k(&_sizeLock);
+                memoryCacheSize = _memoryCacheSize;
+                maximumInMemorySize = _maximumInMemorySize;
+            }
+            std::list<EntryTypePtr> entriesToBeDeleted;
+
+            // now move extra entries of the memory portion back to disk, so that it doesn't exceed the RAM limit.
+            // The entries returned are not evicted: returnValue holds them.
+            while (memoryCacheSize > maximumInMemorySize) {
+                if ( !tryEvictInMemoryEntry(entriesToBeDeleted) ) {
+                    break;
+                }
+
+                {
+                    QMutexLocker k(&_sizeLock);
+                    memoryCacheSize = _memoryCacheSize;
+                    maximumInMemorySize = _maximumInMemorySize;
+                }
+            }
+        }
+
+        return found;
     } // getInternal
 
     /** @brief Inserts into the cache an entry that was previously allocated by the createInternal()
@@ -1982,6 +2101,12 @@ private:
                 getValueFromIterator(existingEntry).push_back(entry);
             }
         }
+    }
+
+    // the maximum size of the in-memory portion, lowered by the memory pressure cap; _sizeLock must be taken
+    std::size_t getEffectiveMaximumInMemorySize() const
+    {
+        return std::max( (std::size_t)1, std::min(_maximumInMemorySize, _memoryPressureCap) );
     }
 
     bool tryEvictInMemoryEntry(std::list<EntryTypePtr> & entriesToBeDeleted) const

@@ -183,6 +183,12 @@ public:
     bool isLoadingProject() const;
 
     /**
+     * @brief Returns true while the script of a project saved in Python format runs (Project::loadPythonProjectInternal()):
+     * that load doesn't set isLoadingProject().
+     **/
+    bool isRunningPythonProjectScript() const;
+
+    /**
      * @brief Whether a project saved by Natron 2.5 or earlier (or by an unknown version) is loading: the items and
      * nodes made during that load keep the render of Natron 2.5 (#2393, #2394, #2398, #2416, #2418).
      **/
@@ -191,8 +197,9 @@ public:
     /**
      * @brief The color channels of an alpha-only image that a node gets, or renders, as RGB or RGBA
      * (Image::convertToFormat()): black, or the alpha as in Natron 2.5 and earlier, in a project saved by them (the
-     * "Natron 2.5 Alpha to Color" project setting). The live value: render code reads it from its render args
-     * (EffectInstance::getAlphaToColorOfRender()).
+     * "Natron 2.5 Alpha to Color" project setting). A one-channel plane that isn't alpha-only (depth.Z) has its value
+     * in every channel with both (ImagePlaneDesc::isAlphaOnly()). The live value: render code reads it from its render
+     * args (EffectInstance::getAlphaToColorOfRender()).
      **/
     AlphaToColorEnum getAlphaToColor() const;
 
@@ -464,6 +471,11 @@ public:
     QString getLockAbsoluteFilePath() const;
     void createLockFile();
     void removeLockFile();
+    /**
+     * @brief Removes the lock file of the project if this process wrote it: when the project is closed, and when
+     * the application that loaded it fails (an error exit of NatronRenderer, which closes no project).
+     **/
+    void removeOwnLockFile();
     bool getLockFileInfos(const QString& projectPath, const QString& projectName, QString* authorName, QString* lastSaveDate, QString* host, qint64* appPID) const;
 
     virtual bool isProject() const OVERRIDE

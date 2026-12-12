@@ -25,6 +25,7 @@
 
 #include "OfxClipInstance.h"
 
+#include <atomic>
 #include <cfloat>
 #include <limits>
 #include <bitset>
@@ -40,7 +41,9 @@
 
 #include "Global/MathUtils.h"
 #include "Engine/CacheEntry.h"
+#include "Engine/DebuggerBacktrace.h"
 #include "Engine/GPUContextPool.h"
+#include "Engine/GPURender.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/OfxImageEffectInstance.h"
 #include "Engine/Settings.h"
@@ -166,6 +169,9 @@ OfxClipInstance::getIsMask() const
     return _imp->mask;
 }
 
+// "kOfxBitDepthNone (implying a clip is unconnected, not valid for an image)" (kOfxImageClipPropUnmappedPixelDepth,
+// ofxImageEffect.h) for an input clip, also an optional one, as for the components (#2473); it was the deepest depth
+// that the plug-in supports
 const std::string &
 OfxClipInstance::getUnmappedBitDepth() const
 {
@@ -174,6 +180,10 @@ OfxClipInstance::getUnmappedBitDepth() const
     static const std::string halfStr(kOfxBitDepthHalf);
     static const std::string floatStr(kOfxBitDepthFloat);
     static const std::string noneStr(kOfxBitDepthNone);
+
+    if ( !_isOutput && !getConnected() ) {
+        return noneStr;
+    }
     EffectInstancePtr inputNode = getAssociatedNode();
 
     if (inputNode) {
@@ -217,6 +227,20 @@ OfxClipInstance::getUnmappedBitDepth() const
 
     return noneStr;
 } // OfxClipInstance::getUnmappedBitDepth
+
+// "kOfxBitDepthNone (implying a clip is unconnected, not valid for an image)" (kOfxImageEffectPropPixelDepth,
+// ofxImageEffect.h), whatever the clip preferences gave the input (#2473)
+const std::string &
+OfxClipInstance::getPixelDepth() const
+{
+    if ( !_isOutput && !getConnected() ) {
+        static const std::string none(kOfxBitDepthNone);
+
+        return none;
+    }
+
+    return OFX::Host::ImageEffect::ClipInstance::getPixelDepth();
+}
 
 // "kOfxImageComponentNone (implying a clip is unconnected)" (kOfxImageClipPropUnmappedComponents, ofxImageEffect.h)
 // for an input clip, also an optional one (#2302); it was given the components of another input
@@ -818,6 +842,24 @@ OfxClipInstance::getImagePlaneInternal(OfxTime time,
         return false;
     }
 
+    // During a render with a buffer API (OpenCL, Metal, CUDA) of this clip's instance, on this thread: the plug-in
+    // gets the API's images (GPURenderSession), made from the host's CPU images
+    GPURenderSession* const gpuSession = _effectInstance ? GPURenderSessionThread::find(*_effectInstance) : nullptr;
+    if (gpuSession) {
+        OFX::Host::ImageEffect::Image* cpuImage = nullptr;
+        bool ok = false;
+        {
+            const GPURenderSessionThread::CPUImages cpuImages(*_effectInstance);
+            ok = getImagePlaneInternal(time, view, optionalBounds, ofxPlane, &cpuImage);
+        }
+        if (!ok || !cpuImage) {
+            return false;
+        }
+        *image = gpuSession->getImage(*this, cpuImage);
+        cpuImage->releaseReference();
+
+        return *image != nullptr;
+    }
     if ( isOutput() ) {
         return getOutputImageInternal(ofxPlane, image);
     }
@@ -885,6 +927,19 @@ OfxClipInstance::getInputImageInternal(const OfxTime time,
                 } else {
                     comp = found->second.front();
                     foundCompsInTLS = true;
+                    if ( (found->second.size() > 1) && !effect->isMultiPlanar() ) {
+                        // An effect that is not multi-planar and is asked for several planes at once (all the
+                        // layers, or a paired plane: motion vectors, disparity) renders them one after the
+                        // other: the plane to fetch is the one being rendered, not the first of those asked.
+                        ImagePlaneDesc planeBeingRendered;
+                        if ( effect->getThreadLocalPlaneBeingRendered(&planeBeingRendered) &&
+                             (planeBeingRendered.getNumComponents() > 0) ) {
+                            std::list<ImagePlaneDesc>::const_iterator same = ImagePlaneDesc::findEquivalentLayer( planeBeingRendered, found->second.begin(), found->second.end() );
+                            if ( same != found->second.end() ) {
+                                comp = *same;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1302,6 +1357,10 @@ OfxClipInstance::natronsFieldingToOfxFielding(ImageFieldingOrderEnum fielding)
     return noFielding;
 }
 
+namespace {
+std::atomic<int> gLiveOfxImages(0);
+}
+
 struct OfxImageCommonPrivate
 {
     OFX::Host::ImageEffect::ImageBase* ofxImageBase;
@@ -1321,8 +1380,24 @@ struct OfxImageCommonPrivate
         , components()
         , localBuffer()
     {
+        ++gLiveOfxImages;
     }
+
+    ~OfxImageCommonPrivate()
+    {
+        --gLiveOfxImages;
+    }
+
+    OfxImageCommonPrivate(const OfxImageCommonPrivate&) = delete;
+    OfxImageCommonPrivate& operator=(const OfxImageCommonPrivate&) = delete;
 };
+
+// static
+int
+OfxImageCommon::liveCount()
+{
+    return gLiveOfxImages;
+}
 
 ImagePtr
 OfxImageCommon::getInternalImage() const
@@ -1575,6 +1650,18 @@ OfxClipInstance::setClipTLS(ViewIdx view,
     assert(tls);
     RenderActionDataPtr d( new RenderActionData() );
     d->clipComponents = components;
+    const unsigned long long nativeThread = DebuggerBacktrace::nativeThreadId();
+    if ( tls->view.empty() ) {
+        tls->setByNativeThread = nativeThread;
+    } else if (tls->setByNativeThread != nativeThread) {
+        // an action of another thread is running on this storage of this thread: two threads share a QThread (#2124)
+        OfxEffectInstancePtr effect = _imp->nodeInstance.lock();
+        NodePtr node = effect ? effect->getNode() : NodePtr();
+        std::cerr << "OfxClipInstance::setClipTLS(): the clip thread storage of " << getName() << " of "
+                  << ( node ? node->getScriptName_mt_safe() : std::string("?") ) << " on " << currentThreadDescription()
+                  << " is in use by an action of native thread " << tls->setByNativeThread << std::endl;
+        DebuggerBacktrace::print("OfxClipInstance::setClipTLS(): a clip thread storage in use by another thread");
+    }
     // all three or none: invalidateClipTLS() pops the three
     tls->view.push_back(view);
     try {
@@ -1605,17 +1692,22 @@ OfxClipInstance::invalidateClipTLS(const ClipDataTLSPtr& tls)
     --clipTLSDepth;
     // The storage that setClipTLS() pushed on must still be the storage of this clip on this thread: if it was
     // removed meanwhile (#2124), the action read none after that. Say which thread and effect (the render soak test
-    // fails on this line).
+    // fails on this line). A second lookup tells a removal (it finds the same) from a lookup that failed while the
+    // storage was there (it finds it).
     const ClipDataTLSPtr current = _imp->tlsData->getTLSData();
     if (current != tls) {
-        QThread* curThread = QThread::currentThread();
+        const ClipDataTLSPtr again = _imp->tlsData->getTLSData();
         OfxEffectInstancePtr effect = _imp->nodeInstance.lock();
         NodePtr node = effect ? effect->getNode() : NodePtr();
+        const char* secondLookup = (again == tls) ? "a second lookup finds it: the first lookup failed, nothing was removed" :
+                                   (again == current) ? "a second lookup finds the same" : "a second lookup finds yet another one";
         std::cerr << "OfxClipInstance::invalidateClipTLS(): the clip thread storage of " << getName() << " of "
-                  << ( node ? node->getScriptName_mt_safe() : std::string("?") ) << " on thread " << (const void*)curThread
-                  << " \"" << ( curThread ? curThread->objectName().toStdString() : std::string() )
-                  << "\" was removed during the action: the thread now has "
-                  << ( current ? "another one" : "none" ) << " (" << clipTLSDepth << " others still set on this thread)" << std::endl;
+                  << ( node ? node->getScriptName_mt_safe() : std::string("?") ) << " on " << currentThreadDescription()
+                  << " is not the one that the action started with (set by native thread " << tls->setByNativeThread
+                  << "): the thread now has " << ( current ? "another one" : "none" ) << " (" << clipTLSDepth
+                  << " others still set on this thread); " << secondLookup << std::endl;
+        // where the action is (the tests' NATRON_BACKTRACE_COMMAND)
+        DebuggerBacktrace::print("OfxClipInstance::invalidateClipTLS(): not the clip thread storage that the action started with");
     }
     // pop what setClipTLS() pushed, from the storage it pushed it on
     assert( !tls->view.empty() );

@@ -1115,3 +1115,42 @@ TEST_F(RotoPaintOverlayTest, RemovingAShapeFromPythonDeselectsItsPoints)
         << "the box of the removed shape's points is still there";
     penUp( center.x(), center.y() );
 }
+
+// RotoContext::isNearbyBezier() gives the control point index, the parameter and whether the point is on the
+// feather of the curve it returns. It used to give the feather flag of the last curve it tested, and to leave the flag
+// unset when no curve was near, which onOverlayPenMotion() then read (uninitialised memory under valgrind):
+// https://github.com/NatronGitHub/Natron/issues/2661
+TEST_F(RotoPaintOverlayTest, NearbyBezierGivesTheFeatherFlagOfTheCurveItReturns)
+{
+    BezierPtr a = makeSquare(100., 100., 300., 300.);
+    // b's curve is 50 below a's; its feather is moved up by 50, onto a's curve
+    BezierPtr b = makeSquare(100., 50., 300., 250.);
+    ASSERT_TRUE(a && b);
+    for (int i = 0; i < 4; ++i) {
+        b->moveFeatherByIndex(i, kTime, 0., 50.);
+    }
+    _context->clearSelection(RotoItem::eSelectionReasonOther);
+
+    int index = -2;
+    double t = -2.;
+    bool feather = true;
+    // nothing near
+    EXPECT_FALSE( bool( _context->isNearbyBezier(1000., 1000., kBezierSelectionTolerance, &index, &t, &feather) ) );
+    EXPECT_EQ(-1, index);
+    EXPECT_FALSE(feather);
+
+    // on the bottom side of a's curve and of b's feather: whichever curve comes first, the flag is its own
+    BezierPtr nearby = _context->isNearbyBezier(200., 100., kBezierSelectionTolerance, &index, &t, &feather);
+    ASSERT_TRUE( (nearby == a) || (nearby == b) );
+    EXPECT_EQ(nearby == b, feather);
+
+    // a selected curve comes first
+    for (const BezierPtr& selected : { a, b }) {
+        SCOPED_TRACE( selected == a ? "a selected" : "b selected" );
+        _context->clearSelection(RotoItem::eSelectionReasonOther);
+        _context->select(selected, RotoItem::eSelectionReasonOther);
+        feather = (selected == a);
+        EXPECT_EQ( selected, _context->isNearbyBezier(200., 100., kBezierSelectionTolerance, &index, &t, &feather) );
+        EXPECT_EQ(selected == b, feather);
+    }
+}

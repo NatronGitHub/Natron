@@ -16,7 +16,7 @@
  * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
  * ***** END LICENSE BLOCK ***** */
 
-// The default clip preferences of the clips (Tests/OfxClipComponents_Test.cpp). They render nothing.
+// The default clip preferences of the clips (Tests/OfxClipComponents_Test.cpp). They write a black output image.
 // - net.natron.test.ComponentsRGBA, net.natron.test.ComponentsRGB, net.natron.test.ComponentsAlpha: generators (the
 //   General context, without inputs, where the plug-in may set the output components) whose output has these
 //   components;
@@ -29,16 +29,21 @@
 // - net.natron.test.ComponentsGeneralMaskFirst: the same, with Mask defined before Source;
 // - net.natron.test.ComponentsFromExtra: as ComponentsGeneral, but its clip preferences give Output the unmapped
 //   components of "Extra", as some plug-ins give it those of an input that may be unconnected.
-// Every clip but Brush supports RGBA, RGB and Alpha. In the clip preferences action of the last five,
+// - net.natron.test.ComponentsGenerator: the Generator context, no input.
+// Every clip but Brush supports RGBA, RGB and Alpha. In their clip preferences action,
 // they write what they read on each input clip in counters: "<plugin>.<clip>.components" and
 // "<plugin>.<clip>.unmapped" (kOfxImageEffectPropComponents, kOfxImageClipPropUnmappedComponents) and
 // "<plugin>.<clip>.connected" (kOfxImageClipPropConnected), with the components coded as their number (0 for
-// kOfxImageComponentNone, -1 for any other value).
-// ComponentsFilter, ComponentsTransition and ComponentsPaint support 8-bit and float images, multiple clip depths and
-// multiple clip PARs. While the counter "<plugin>.request" is not 0, their clip preferences request Alpha on Output
-// and on every input but Brush, and 8 bits and a pixel aspect ratio of 2 on every clip.
+// kOfxImageComponentNone, -1 for any other value), and "<plugin>.<clip>.depth" and "<plugin>.<clip>.unmappedDepth"
+// (kOfxImageEffectPropPixelDepth, kOfxImageClipPropUnmappedPixelDepth), coded as their number of bits (0 for
+// kOfxBitDepthNone, -1 for any other value).
+// ComponentsFilter, ComponentsGenerator, ComponentsTransition and ComponentsPaint support 8-bit and float images,
+// multiple clip depths and multiple clip PARs. While the counter "<plugin>.request" is not 0, their clip preferences
+// request Alpha on Output and on every input but Brush, and 8 bits and a pixel aspect ratio on every clip: 2 if the
+// counter is 1, else 0 (2), -1 (3), infinity (4) or NaN (5).
 
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -77,6 +82,7 @@ const ComponentsPlugin gGeneralMaskFirst = { "ComponentsGeneralMaskFirst", kOfxI
                                              { "Mask", kOfxImageEffectSimpleSourceClipName }, "Mask", 0, false };
 const ComponentsPlugin gFromExtra = { "ComponentsFromExtra", kOfxImageEffectContextGeneral, 0,
                                       { kOfxImageEffectSimpleSourceClipName, "Extra" }, "Extra", "Extra", false };
+const ComponentsPlugin gGenerator = { "ComponentsGenerator", kOfxImageEffectContextGenerator, 0, {}, 0, 0, true };
 const ComponentsPlugin gPaint = { "ComponentsPaint", kOfxImageEffectContextPaint, 0,
                                   { kOfxImageEffectSimpleSourceClipName, "Brush", "Extra" }, "Extra", 0, true };
 const ComponentsPlugin gTransition = { "ComponentsTransition", kOfxImageEffectContextTransition, 0,
@@ -100,6 +106,28 @@ componentsCode(const char* components)
     }
     if (std::strcmp(components, kOfxImageComponentRGBA) == 0) {
         return 4;
+    }
+
+    return -1;
+}
+
+int
+depthCode(const char* depth)
+{
+    if (!depth) {
+        return -1;
+    }
+    if (std::strcmp(depth, kOfxBitDepthNone) == 0) {
+        return 0;
+    }
+    if (std::strcmp(depth, kOfxBitDepthByte) == 0) {
+        return 8;
+    }
+    if (std::strcmp(depth, kOfxBitDepthShort) == 0) {
+        return 16;
+    }
+    if (std::strcmp(depth, kOfxBitDepthFloat) == 0) {
+        return 32;
     }
 
     return -1;
@@ -163,6 +191,16 @@ recordInputs(const ComponentsPlugin& plugin,
             connected = -1;
         }
         natronTestSetCounter(prefix + "connected", connected);
+        const char* depth = 0;
+        if (gPropSuite->propGetString(props, kOfxImageEffectPropPixelDepth, 0, &depth) != kOfxStatOK) {
+            depth = 0;
+        }
+        natronTestSetCounter( prefix + "depth", depthCode(depth) );
+        const char* unmappedDepth = 0;
+        if (gPropSuite->propGetString(props, kOfxImageClipPropUnmappedPixelDepth, 0, &unmappedDepth) != kOfxStatOK) {
+            unmappedDepth = 0;
+        }
+        natronTestSetCounter( prefix + "unmappedDepth", depthCode(unmappedDepth) );
     }
 }
 
@@ -170,7 +208,7 @@ OfxStatus
 componentsPluginMain(const ComponentsPlugin& plugin,
                      const char* action,
                      const void* handle,
-                     OfxPropertySetHandle /*inArgs*/,
+                     OfxPropertySetHandle inArgs,
                      OfxPropertySetHandle outArgs)
 {
     OfxImageEffectHandle effect = (OfxImageEffectHandle)handle;
@@ -215,7 +253,12 @@ componentsPluginMain(const ComponentsPlugin& plugin,
     }
     if (std::strcmp(action, kOfxImageEffectActionGetClipPreferences) == 0) {
         recordInputs(plugin, effect);
-        if ( plugin.multiple && natronTestGetCounter(std::string(plugin.name) + ".request") ) {
+        const int request = plugin.multiple ? natronTestGetCounter(std::string(plugin.name) + ".request") : 0;
+        if (request) {
+            const double pars[] = {
+                2., 0., -1., std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()
+            };
+            const double par = (request >= 1 && request <= 5) ? pars[request - 1] : 2.;
             std::vector<const char*> clips = plugin.inputs;
             clips.push_back(kOfxImageEffectOutputClipName);
             for (const char* name : clips) {
@@ -224,7 +267,7 @@ componentsPluginMain(const ComponentsPlugin& plugin,
                     gPropSuite->propSetString(outArgs, ("OfxImageClipPropComponents_" + clip).c_str(), 0, kOfxImageComponentAlpha);
                 }
                 gPropSuite->propSetString(outArgs, ("OfxImageClipPropDepth_" + clip).c_str(), 0, kOfxBitDepthByte);
-                gPropSuite->propSetDouble(outArgs, ("OfxImageClipPropPAR_" + clip).c_str(), 0, 2.);
+                gPropSuite->propSetDouble(outArgs, ("OfxImageClipPropPAR_" + clip).c_str(), 0, par);
             }
 
             return kOfxStatOK;
@@ -247,7 +290,7 @@ componentsPluginMain(const ComponentsPlugin& plugin,
         return kOfxStatOK;
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
-        return kOfxStatOK;
+        return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
 
     return kOfxStatReplyDefault;
@@ -273,6 +316,7 @@ COMPONENTS_PLUGIN_MAIN(paintMain, gPaint)
 COMPONENTS_PLUGIN_MAIN(fromExtraMain, gFromExtra)
 COMPONENTS_PLUGIN_MAIN(generalMaskMain, gGeneralMask)
 COMPONENTS_PLUGIN_MAIN(generalMaskFirstMain, gGeneralMaskFirst)
+COMPONENTS_PLUGIN_MAIN(generatorMain, gGenerator)
 
 void
 setHost(OfxHost* host)
@@ -291,11 +335,12 @@ OfxPlugin gPlugins[] = {
     { kOfxImageEffectPluginApi, 1, "net.natron.test.ComponentsPaint", 1, 0, setHost, paintMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.ComponentsGeneralMask", 1, 0, setHost, generalMaskMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.ComponentsGeneralMaskFirst", 1, 0, setHost, generalMaskFirstMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.ComponentsGenerator", 1, 0, setHost, generatorMain },
 };
 NatronTestPluginRegistrar gRegistrars[] = {
     NatronTestPluginRegistrar(&gPlugins[0]), NatronTestPluginRegistrar(&gPlugins[1]), NatronTestPluginRegistrar(&gPlugins[2]),
     NatronTestPluginRegistrar(&gPlugins[3]), NatronTestPluginRegistrar(&gPlugins[4]), NatronTestPluginRegistrar(&gPlugins[5]),
     NatronTestPluginRegistrar(&gPlugins[6]), NatronTestPluginRegistrar(&gPlugins[7]), NatronTestPluginRegistrar(&gPlugins[8]),
-    NatronTestPluginRegistrar(&gPlugins[9]),
+    NatronTestPluginRegistrar(&gPlugins[9]), NatronTestPluginRegistrar(&gPlugins[10]),
 };
 } // anonymous namespace

@@ -15,8 +15,8 @@ if build_step && { force_build || { [ ! -s $SDK_HOME/lib/pkgconfig/eigen3.pc ]; 
     mkdir build
     cd build
     env CFLAGS="$BF" CXXFLAGS="$BF" cmake .. -DCMAKE_INSTALL_PREFIX=$SDK_HOME -DCMAKE_BUILD_TYPE="$CMAKE_BUILD_TYPE"
-    make -j${MKJOBS}
-    make install
+    cmake --build . -j"${MKJOBS}"
+    cmake --install .
     mv $SDK_HOME/share/pkgconfig/* $SDK_HOME/lib/pkgconfig
     popd
     rm -rf eigen-*

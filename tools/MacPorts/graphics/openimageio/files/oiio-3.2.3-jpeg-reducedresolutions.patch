@@ -1,0 +1,267 @@
+diff --git src/jpeg.imageio/jpeg_pvt.h src/jpeg.imageio/jpeg_pvt.h
+index 889e1f1..215a4a9 100644
+--- src/jpeg.imageio/jpeg_pvt.h
++++ src/jpeg.imageio/jpeg_pvt.h
+@@ -65,7 +65,7 @@ public:
+     int supports(string_view feature) const override
+     {
+         return (feature == "exif" || feature == "iptc" || feature == "ioproxy"
+-                || feature == "thumbnail");
++                || feature == "thumbnail" || feature == "mipmap");
+     }
+     bool valid_file(Filesystem::IOProxy* ioproxy) const override;
+ 
+@@ -80,6 +80,8 @@ public:
+                                span<std::byte> data) override;
+     bool get_thumbnail(ImageBuf& thumb, int subimage) override;
+     bool close() override;
++    int current_miplevel(void) const override { return m_miplevel; }
++    bool seek_subimage(int subimage, int miplevel) override;
+ 
+     const std::string& filename() const { return m_filename; }
+     void* coeffs() const { return m_coeffs; }
+@@ -111,6 +113,19 @@ private:
+     uhdr_codec_private_t* m_uhdr_dec;
+ #endif
+ 
++    // With the "oiio:ReducedResolutions" open hint, each scale that libjpeg
++    // decodes natively, 1/1, 1/2, 1/4 and 1/8, is a MIP level; without it,
++    // there is one level, the full resolution. Seeking only changes m_spec;
++    // the decompressor is restarted at the scale of the level when it is
++    // first read.
++    bool m_reduced_resolutions;  // Expose the reduced resolutions
++    int m_miplevel;              // Current MIP level (log2 of scale_denom)
++    int m_nmiplevels;            // Number of MIP levels (up to 4, or 1)
++    int m_decomp_miplevel;       // MIP level the decompressor was started at
++    int m_level_width[4];        // Size of each MIP level, as libjpeg
++    int m_level_height[4];       //   computes it: ceil(size / scale_denom)
++    ImageSpec m_topspec;         // The spec of MIP level 0
++
+     // This will point to an embedded JPEG thumbnail if exists.
+     // This span is only valid until jpeg_destroy_decompress(&m_cinfo) is called.
+     cspan<uint8_t> m_thumbnail_data;
+@@ -130,7 +145,11 @@ private:
+ #if defined(USE_UHDR)
+         m_uhdr_dec = NULL;
+ #endif
+-        m_thumbnail_data = cspan<uint8_t>();
++        m_thumbnail_data      = cspan<uint8_t>();
++        m_reduced_resolutions = false;
++        m_miplevel            = 0;
++        m_nmiplevels          = 1;
++        m_decomp_miplevel     = 0;
+     }
+ 
+     // Rummage through the JPEG "APP1" marker pointed to by buf, decoding
+@@ -155,6 +174,10 @@ private:
+ 
+     void close_file() { init(); }
+ 
++    // Close and reopen the file, with the same configuration, to start the
++    // decompressor over at the scale of MIP level `miplevel`.
++    bool reopen(int miplevel);
++
+     bool scan_for_thumbnail(cspan<uint8_t> exif);
+ 
+     friend class JpgOutput;
+diff --git src/jpeg.imageio/jpeginput.cpp src/jpeg.imageio/jpeginput.cpp
+index 7fffdd5..1172a11 100644
+--- src/jpeg.imageio/jpeginput.cpp
++++ src/jpeg.imageio/jpeginput.cpp
+@@ -193,6 +193,9 @@ JpgInput::open(const std::string& name, ImageSpec& newspec,
+ {
+     auto p = config.find_attribute("_jpeg:raw", TypeInt);
+     m_raw  = p && *(int*)p->data();
++    // Read the reduced resolutions that libjpeg decodes as MIP levels
++    m_reduced_resolutions
++        = config.get_int_attribute("oiio:ReducedResolutions", 0) != 0;
+     ioproxy_retrieve_from_config(config);
+     m_config.reset(new ImageSpec(config));  // save config spec
+     return open(name, newspec);
+@@ -305,6 +308,31 @@ JpgInput::open(const std::string& name, ImageSpec& newspec)
+         return false;
+     }
+ 
++    // Each scale_denom from 1 to 8 halves the size, rounding up: that many
++    // MIP levels, down to 1x1. Start the decompressor at the scale of
++    // m_miplevel, which is not 0 when reopen() restarts it.
++    if (m_reduced_resolutions && !m_raw) {
++        m_nmiplevels = 0;
++        for (int level = 0; level < 4; ++level) {
++            m_cinfo.scale_num   = 1;
++            m_cinfo.scale_denom = 1 << level;
++            jpeg_calc_output_dimensions(&m_cinfo);
++            if (level > 0 && m_level_width[level - 1] == 1
++                && m_level_height[level - 1] == 1)
++                break;
++            m_level_width[level]  = int(m_cinfo.output_width);
++            m_level_height[level] = int(m_cinfo.output_height);
++            m_nmiplevels          = level + 1;
++        }
++        if (m_miplevel >= m_nmiplevels) {
++            errorfmt("JPEG has no MIP level {}", m_miplevel);
++            close();
++            return false;
++        }
++        m_cinfo.scale_num   = 1;
++        m_cinfo.scale_denom = 1 << m_miplevel;
++    }
++
+     if (m_raw)
+         m_coeffs = jpeg_read_coefficients(&m_cinfo);
+     else
+@@ -472,12 +500,83 @@ JpgInput::open(const std::string& name, ImageSpec& newspec)
+     if (m_spec.find_attribute("hdrgm:Version") || iso_gainmap_signal)
+         m_is_uhdr = read_uhdr(m_io);
+ 
++    // An Ultra HDR image is decoded at full resolution only.
++    if (m_is_uhdr)
++        m_nmiplevels = 1;
++    if (m_nmiplevels > 1) {
++        m_spec.attribute("oiio:miplevels", m_nmiplevels);
++        m_spec.attribute("oiio:ReducedResolutions", 1);
++    }
++    // All the levels have the metadata of the file, including the Exif
++    // orientation and the thumbnail.
++    m_topspec = m_spec;
++    if (m_miplevel > 0) {
++        // reopen() started the decompressor at a reduced resolution
++        m_topspec.width = m_topspec.full_width = m_level_width[0];
++        m_topspec.height = m_topspec.full_height = m_level_height[0];
++        int miplevel                             = m_miplevel;
++        m_miplevel                               = 0;
++        seek_subimage(0, miplevel);
++    }
++    m_decomp_miplevel = m_miplevel;
++
+     newspec = m_spec;
+     return true;
+ }
+ 
+ 
+ 
++bool
++JpgInput::seek_subimage(int subimage, int miplevel)
++{
++    if (subimage != 0 || miplevel < 0 || miplevel >= m_nmiplevels)
++        return false;
++    if (miplevel == m_miplevel)
++        return true;
++    m_spec = m_topspec;
++    if (miplevel > 0) {
++        // "oiio:miplevels" and "oiio:ReducedResolutions" are only in the
++        // spec of MIP level 0
++        m_spec.erase_attribute("oiio:miplevels");
++        m_spec.erase_attribute("oiio:ReducedResolutions");
++        m_spec.width = m_spec.full_width = m_level_width[miplevel];
++        m_spec.height = m_spec.full_height = m_level_height[miplevel];
++    }
++    m_miplevel = miplevel;
++    return true;
++}
++
++
++
++bool
++JpgInput::reopen(int miplevel)
++{
++    // Don't forget to save and restore any configuration settings.
++    ImageSpec configsave;
++    if (m_config)
++        configsave = *m_config;
++    ImageSpec dummyspec;
++    int subimage                   = current_subimage();
++    Filesystem::IOProxy* caller_io = m_caller_io;
++    if (!close())
++        return false;
++    // Read the caller's proxy again, from its start: libjpeg reads a file
++    // proxy from its current position.
++    if (caller_io) {
++        caller_io->seek(0);
++        set_ioproxy(caller_io);
++    }
++    m_miplevel = miplevel;  // open() starts the decompressor at this level
++    if (!open(m_filename, dummyspec, configsave)
++        || !seek_subimage(subimage, miplevel))
++        return false;  // Somehow, the re-open failed
++    OIIO_DASSERT(m_next_scanline == 0 && current_subimage() == subimage
++                 && m_decomp_miplevel == miplevel);
++    return true;
++}
++
++
++
+ bool
+ JpgInput::bad_icc_profile(string_view msg)
+ {
+@@ -699,6 +798,9 @@ JpgInput::read_native_scanlines(int subimage, int miplevel, int ybegin,
+         return false;
+     if (m_raw)
+         return false;
++    // Restart the decompressor at the scale of the current MIP level
++    if (m_decomp_miplevel != m_miplevel && !reopen(m_miplevel))
++        return false;
+     if (ybegin < 0 || yend > (int)m_cinfo.output_height || ybegin >= yend) {
+         // out of range scanlines
+         errorfmt(
+@@ -715,25 +817,8 @@ JpgInput::read_native_scanlines(int subimage, int miplevel, int ybegin,
+     if (m_next_scanline > ybegin) {
+         // User is trying to read an earlier scanline than the one we're
+         // up to.  Easy fix: close the file and re-open.
+-        // Don't forget to save and restore any configuration settings.
+-        ImageSpec configsave;
+-        if (m_config)
+-            configsave = *m_config;
+-        ImageSpec dummyspec;
+-        int subimage                   = current_subimage();
+-        Filesystem::IOProxy* caller_io = m_caller_io;
+-        if (!close())
++        if (!reopen(m_miplevel))
+             return false;
+-        // Read the caller's proxy again, from its start: libjpeg reads a
+-        // file proxy from its current position.
+-        if (caller_io) {
+-            caller_io->seek(0);
+-            set_ioproxy(caller_io);
+-        }
+-        if (!open(m_filename, dummyspec, configsave)
+-            || !seek_subimage(subimage, 0))
+-            return false;  // Somehow, the re-open failed
+-        OIIO_DASSERT(m_next_scanline == 0 && current_subimage() == subimage);
+     }
+ 
+ #if defined(USE_UHDR)
+diff --git src/doc/builtinplugins.md src/doc/builtinplugins.md
+index 50f7d8e..a42c326 100644
+--- src/doc/builtinplugins.md
++++ src/doc/builtinplugins.md
+@@ -1104,12 +1104,29 @@ attributes are supported:
+    * - Input Configuration Attribute
+      - Type
+      - Meaning
++   * - ``oiio:ReducedResolutions``
++     - int
++     - If nonzero, the reduced resolutions that libjpeg decodes are read as
++       MIP levels (see below), and when there is more than one, the spec of
++       MIP level 0 has ``oiio:miplevels`` (their number) and
++       ``oiio:ReducedResolutions`` set to 1 (the levels are decoded, not
++       stored). The default, 0, reads only the full resolution, and sets
++       neither attribute.
+    * - ``oiio:ioproxy``
+      - ptr
+      - Pointer to a ``Filesystem::IOProxy`` that will handle the I/O, for
+        example by reading from memory rather than the file system.
+ ```
+ 
++With the ``oiio:ReducedResolutions`` configuration hint, the scales 1/2,
++1/4 and 1/8, which libjpeg decodes directly from the DCT coefficients, are
++read as MIP levels 1 to 3. MIP level *m* is the image at 1/2^m of the full
++resolution, with its size divided by 2^m and rounded up, as libjpeg does
++(the same pixels as ``djpeg -scale 1/2^m``); the levels stop at 1x1. All
++the levels have the metadata of the file, including its orientation.
++Seeking to a MIP level does not decode it: the decompressor is restarted at
++the scale of the level when its pixels are first read.
++
+ **Configuration settings for JPEG output**
+ 
+ When opening a JPEG ImageOutput, the following special metadata tokens

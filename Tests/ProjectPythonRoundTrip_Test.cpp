@@ -30,8 +30,11 @@
 #include "Global/Macros.h"
 
 #include <iterator>
+#include <list>
+#include <map>
 #include <string>
 
+#include <QtCore/QRegularExpression>
 #include <QtCore/QTemporaryDir>
 
 #include <gtest/gtest.h>
@@ -48,6 +51,7 @@
 #include "Engine/EffectInstance.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
+#include "Engine/NodeSerialization.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/PyNode.h"
@@ -269,8 +273,8 @@ TEST(ProjectPythonRoundTrip, WriteShowsTheParametersOfItsFile)
 }
 
 // The state of the project parameters comes from Natron, not from a plug-in: GPU Rendering is disabled when the
-// OpenGL rendering preference is off, which the .ntp saves by mistake (#2005). A Python project must not write it,
-// or a project saved where OpenGL rendering is off would disable GPU Rendering where it is on (#2006).
+// rendering preference of every GPU API is off, which the .ntp saves by mistake (#2005). A Python project must not
+// write it, or a project saved where GPU rendering is off would disable GPU Rendering where it is on (#2006).
 TEST(ProjectPythonRoundTrip, ProjectParametersGetNoState)
 {
     QTemporaryDir tmpDir;
@@ -282,7 +286,7 @@ TEST(ProjectPythonRoundTrip, ProjectParametersGetNoState)
     KnobIPtr gpuRendering = project->getKnobByName("gpuRendering");
     ASSERT_TRUE(gpuRendering);
     const bool wasEnabled = gpuRendering->isEnabled(0);
-    gpuRendering->setEnabled(0, false); // as without OpenGL rendering
+    gpuRendering->setEnabled(0, false); // as without GPU rendering
 
     QString savedPath;
     const bool saved = project->saveProject( dir, QString::fromUtf8("GPU.py"), &savedPath, eProjectFileFormatPython );
@@ -465,6 +469,215 @@ TEST(ProjectPythonRoundTrip, RotoControlPointsKeepTheirTangents)
         shape.reset();
         roto.reset();
     }
+}
+
+// A point whose tangents are broken keeps them as they were set, also when they are read (and rendered), after a
+// save and a load: the .ntp lost the broken state (BezierCP::clone(), which Bezier::save() and load() use, did not copy
+// it), and a Python project did not write it, so the tangents were realigned with the point (#2414).
+TEST(ProjectPythonRoundTrip, RotoBrokenTangentsAreKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    // left, right: not aligned with the point (50, 20)
+    const double tangents[2][2] = { { 30., 35. }, { 75., 20. } };
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        appPTR->getTopLevelInstance()->getProject()->resetProject();
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE(roto);
+        RotoContextPtr context = roto->getRotoContext();
+        ASSERT_TRUE(context);
+        BezierPtr shape = context->makeBezier(10., 10., "Bezier", 0., false);
+        ASSERT_TRUE(shape);
+        shape->addControlPoint(50., 20., 0.);
+        shape->addControlPoint(50., 50., 0.);
+        shape->setCurveFinished(true);
+        shape->setPointAtIndex(false, 1, 0., 50., 20., tangents[0][0], tangents[0][1], tangents[1][0], tangents[1][1]);
+        shape->setPointBroken(false, 1, true);
+        shape->setPointBroken(true, 1, true);
+        {
+            // a copy of the shape (Bezier::clone(), e.g. the undo of a shape's change) keeps the state too
+            BezierPtr copy = context->makeBezier(0., 0., "Copy", 0., false);
+            ASSERT_TRUE(copy);
+            copy->clone( shape.get() );
+            ASSERT_EQ( 3, copy->getControlPointsCount() );
+            EXPECT_TRUE( copy->isPointBroken(false, 1) );
+            EXPECT_TRUE( copy->isPointBroken(true, 1) );
+            EXPECT_FALSE( copy->isPointBroken(false, 0) );
+            context->removeItem(copy);
+        }
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        shape.reset();
+        context.reset();
+        const std::string name = roto->getScriptName();
+        roto.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        roto = appPTR->getTopLevelInstance()->getProject()->getNodeByName(name);
+        ASSERT_TRUE( roto && roto->getRotoContext() );
+        const std::list<RotoDrawableItemPtr> items = roto->getRotoContext()->getCurvesByRenderOrder();
+        ASSERT_EQ( 1u, items.size() );
+        shape = std::dynamic_pointer_cast<Bezier>( items.front() );
+        ASSERT_TRUE(shape);
+        ASSERT_EQ( 3u, shape->getControlPoints().size() );
+        EXPECT_TRUE( shape->isPointBroken(false, 1) );
+        EXPECT_TRUE( shape->isPointBroken(true, 1) );
+        EXPECT_FALSE( shape->isPointBroken(false, 0) );
+        EXPECT_FALSE( shape->isPointBroken(true, 2) );
+        const BezierCPPtr point = shape->getControlPointAtIndex(1);
+        ASSERT_TRUE(point);
+        double lx, ly, rx, ry;
+        // read as they are rendered: not realigned
+        point->getLeftBezierPointAtTime(false, 0., ViewIdx(0), &lx, &ly, true);
+        point->getRightBezierPointAtTime(false, 0., ViewIdx(0), &rx, &ry, true);
+        EXPECT_EQ(tangents[0][0], lx);
+        EXPECT_EQ(tangents[0][1], ly);
+        EXPECT_EQ(tangents[1][0], rx);
+        EXPECT_EQ(tangents[1][1], ry);
+        shape.reset();
+        roto.reset();
+    }
+}
+
+// A control point saved before the broken state was (BezierCP version 4, Natron 2.3.x and earlier) loads with its
+// tangents not broken, as before: the state was not kept by the load, so the inference from its static values (which
+// are 0 for an animated point, and marked a point on the line between its tangents broken) never applied (#2414).
+TEST(ProjectPythonRoundTrip, RotoPointsWithoutBrokenStateLoadUnbroken)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE(roto);
+    RotoContextPtr context = roto->getRotoContext();
+    ASSERT_TRUE(context);
+    BezierPtr shape = context->makeBezier(10., 10., "Bezier", 0., false);
+    ASSERT_TRUE(shape);
+    shape->addControlPoint(50., 20., 0.);
+    shape->addControlPoint(50., 50., 0.);
+    shape->setCurveFinished(true);
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    shape.reset();
+    context.reset();
+    const std::string name = roto->getScriptName();
+    roto.reset();
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("Old.ntp"), &savedPath, eProjectFileFormatText ) );
+
+    // the file of an older version: the points have no Broken element, and the static values of the first point
+    // (unused: the point is animated) are on the line between its tangents, which the inference marked broken
+    QString text = QString::fromUtf8( NatronTest::readFile( dir + QString::fromUtf8("Old.ntp") ) );
+    const QString cpTag = QString::fromUtf8("<CP class_id=");
+    const int cp = text.indexOf(cpTag);
+    ASSERT_GE(cp, 0);
+    const int tagEnd = text.indexOf(QLatin1Char('>'), cp);
+    QString tag = text.mid(cp, tagEnd - cp);
+    ASSERT_TRUE( tag.contains( QString::fromUtf8("version=\"5\"") ) ) << tag.toStdString();
+    tag.replace( QString::fromUtf8("version=\"5\""), QString::fromUtf8("version=\"4\"") );
+    text.replace(cp, tagEnd - cp, tag);
+    const QString zero = QString::fromUtf8("0.00000000000000000e+00");
+    for (const char * element : { "X", "Right_X" }) {
+        const QString value = QString::fromUtf8("<%1>%2</%1>").arg( QString::fromUtf8(element), zero );
+        const int at = text.indexOf(value, cp);
+        ASSERT_GE(at, 0) << element;
+        text.replace( at, value.size(), QString::fromUtf8("<%1>%2</%1>").arg( QString::fromUtf8(element), QString::fromUtf8( (element[0] == 'X') ? "1" : "2" ) ) );
+    }
+    const int brokenCount = text.count( QString::fromUtf8("<Broken>") );
+    ASSERT_GT(brokenCount, 0);
+    text.remove( QRegularExpression( QString::fromUtf8("[ \t]*<Broken>[01]</Broken>\r?\n") ) );
+    ASSERT_EQ( 0, text.count( QString::fromUtf8("<Broken>") ) );
+    ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromUtf8("Old.ntp"), text.toUtf8() ) );
+
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("Old.ntp") ) );
+    roto = project->getNodeByName(name);
+    ASSERT_TRUE( roto && roto->getRotoContext() );
+    const std::list<RotoDrawableItemPtr> items = roto->getRotoContext()->getCurvesByRenderOrder();
+    ASSERT_EQ( 1u, items.size() );
+    shape = std::dynamic_pointer_cast<Bezier>( items.front() );
+    ASSERT_TRUE(shape);
+    ASSERT_EQ( 3, shape->getControlPointsCount() );
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_FALSE( shape->isPointBroken(false, i) ) << i;
+        EXPECT_FALSE( shape->isPointBroken(true, i) ) << i;
+    }
+    shape.reset();
+    roto.reset();
+}
+
+// BezierCurve.setPointBroken() and setFeatherPointBroken() break the tangents of a point from Python, which
+// setPointAtIndex() can't do: the tangents it sets are realigned with the point unless they are broken (#2414). The
+// functions that take the index of a point raise IndexError for an index out of range: they threw a C++ exception
+// through the interpreter, or (getControlPointPosition(), addControlPointOnSegment() after the last point of an open
+// shape) read a missing point; addControlPointOnSegment(-1) on an open shape added a point on a missing segment.
+TEST(PyBezierCurve, SetPointBroken)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    appPTR->getTopLevelInstance()->getProject()->resetProject();
+    NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE(roto);
+    const std::string script =
+        "b = " + appPTR->getTopLevelInstance()->getAppIDString() + "." + roto->getScriptName() + ".getRotoContext().createBezier(10, 10, 0)\n"
+        "b.addControlPoint(50, 20)\n"
+        "b.addControlPoint(50, 50)\n"
+        "b.setCurveFinished(True)\n"
+        "b.setPointAtIndex(1, 0, 50, 20, 30, 35, 75, 20)\n"
+        "assert not b.isPointBroken(1)\n"
+        "assert not b.isFeatherPointBroken(1)\n"
+        "p = b.getControlPointPosition(1, 0)\n"
+        "assert p[2:4] != (30.0, 35.0), p\n" // realigned
+        "b.setPointBroken(1, True)\n"
+        "assert b.isPointBroken(1)\n"
+        "assert not b.isFeatherPointBroken(1)\n"
+        "p = b.getControlPointPosition(1, 0)\n"
+        "assert p == (50.0, 20.0, 30.0, 35.0, 75.0, 20.0), p\n"
+        "b.setFeatherPointBroken(1, True)\n"
+        "assert b.isFeatherPointBroken(1)\n"
+        "b.setPointBroken(1, False)\n"
+        "assert not b.isPointBroken(1)\n"
+        "bad = [lambda: b.setPointBroken(3, True), lambda: b.isPointBroken(-1), lambda: b.setFeatherPointBroken(3, True),\n"
+        "       lambda: b.isFeatherPointBroken(3), lambda: b.getControlPointPosition(3, 0), lambda: b.getFeatherPointPosition(-1, 0),\n"
+        "       lambda: b.setPointAtIndex(3, 0, 0, 0, 0, 0, 0, 0), lambda: b.setFeatherPointAtIndex(-1, 0, 0, 0, 0, 0, 0, 0),\n"
+        "       lambda: b.movePointByIndex(3, 0, 1, 1), lambda: b.moveFeatherByIndex(3, 0, 1, 1),\n"
+        "       lambda: b.moveLeftBezierPoint(3, 0, 1, 1), lambda: b.moveRightBezierPoint(-1, 0, 1, 1),\n"
+        "       lambda: b.addControlPointOnSegment(-2, 0.5), lambda: b.addControlPointOnSegment(3, 0.5)]\n"
+        "for i, f in enumerate(bad):\n"
+        "    try:\n"
+        "        f()\n"
+        "    except IndexError:\n"
+        "        continue\n"
+        "    raise AssertionError('no IndexError for call %d' % i)\n"
+        "assert b.getNumControlPoints() == 3\n"
+        // a shape that is not finished has no segment from its last point to the first (its last point, or -1)
+        "o = " + appPTR->getTopLevelInstance()->getAppIDString() + "." + roto->getScriptName() + ".getRotoContext().createBezier(0, 0, 0)\n"
+        "o.addControlPoint(10, 0)\n"
+        "for i in (1, -1):\n"
+        "    try:\n"
+        "        o.addControlPointOnSegment(i, 0.5)\n"
+        "    except IndexError:\n"
+        "        continue\n"
+        "    raise AssertionError('no IndexError for segment %d of an open shape' % i)\n"
+        "assert o.getNumControlPoints() == 2\n"
+        "o.addControlPointOnSegment(0, 0.5)\n"
+        "assert o.getNumControlPoints() == 3\n"
+        "del b, o\n";
+    std::string err, output;
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, &output) ) << err << output;
+    roto.reset();
 }
 
 // Shapes saved while they are selected keep their own values: those that differed when they were selected together,
@@ -926,6 +1139,60 @@ TEST(ProjectPythonRoundTrip, MaskSetToNoneStaysDisabled)
     }
 }
 
+// A layer menu that nobody set stays at its default when the plug-in sets its options: Shuffle's output layer, whose
+// options are "none" and the other planes while its inputs are not connected, then the Color plane first. The
+// options of the new node kept "none" as the active entry, a missing option once the inputs were connected, which the
+// .ntp and the .py saved as a chosen option, unlike the .ntp of a node created with its inputs, as an .ntp loads it:
+// the .ntp → .py → .ntp round trip of the Spaceship projects and of the DropShadow PyPlug, which creates its nodes
+// first, had an outputLayer (#2729). The same when the menu is read before the inputs are connected, as the GUI shows
+// it when the panel of a new node opens: KnobChoice::getActiveEntry() made "none" the active entry.
+TEST(ProjectPythonRoundTrip, LayerMenuAtItsDefaultIsNotSaved)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_SHUFFLE, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const std::string color = ImagePlaneDesc::getRGBAComponents().getPlaneOption().id;
+
+    for (const bool readFirst : { false, true }) {
+        for (const auto& f : kFormats) {
+            SCOPED_TRACE(f.fileName);
+            SCOPED_TRACE(readFirst ? "read before its inputs are connected" : "not read");
+            appPTR->getTopLevelInstance()->getProject()->resetProject();
+            NodePtr shuffle = NatronTest::createNode(PLUGINID_OFX_SHUFFLE);
+            NodePtr constant = NatronTest::createNode(PLUGINID_OFX_CONSTANT);
+            ASSERT_TRUE(shuffle && constant);
+            KnobChoicePtr layer = std::dynamic_pointer_cast<KnobChoice>( shuffle->getKnobByName("outputLayer") );
+            ASSERT_TRUE(layer);
+            ASSERT_NE( color, layer->getEntryID_mt_safe(0) ); // the options without the inputs
+            if (readFirst) {
+                EXPECT_EQ( layer->getEntryID_mt_safe(0), layer->getActiveEntry().id );
+            }
+            for (int i = 0; i < shuffle->getNInputs(); ++i) {
+                ASSERT_TRUE( shuffle->connectInput(constant, i) );
+            }
+            ASSERT_EQ( color, layer->getEntryID_mt_safe(0) );
+            EXPECT_EQ( std::string(), layer->getPendingOptionID() );
+            EXPECT_TRUE( layer->isActiveEntryPresentInEntries() ); // (read before the save without getActiveEntry())
+            layer.reset();
+            const std::string name = shuffle->getScriptName();
+            shuffle.reset();
+            constant.reset();
+
+            ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+            layer = std::dynamic_pointer_cast<KnobChoice>( knobOf(name, "outputLayer") );
+            ASSERT_TRUE(layer);
+            EXPECT_EQ( std::string(), layer->getPendingOptionID() );
+            EXPECT_FALSE( layer->hasModificationsForSerialization() );
+            EXPECT_EQ( color, layer->getActiveEntry().id );
+            layer.reset();
+        }
+    }
+}
+
 // The characters outside the Basic Multilingual Plane (two UTF-16 units), in a label and in the value of a String
 // parameter: a printable one (an emoji) is written as it is, a non-printable one as its code point (\U escape), and
 // both come back. Each unit of the pair was written as a \u escape, a lone surrogate in Python, which lost the
@@ -972,4 +1239,129 @@ TEST(ProjectPythonRoundTrip, CharactersOutsideTheBMPAreKept)
         text.reset();
         dot.reset();
     }
+}
+
+namespace {
+// A project in the format of Natron 1.0 (as Natron-Tests' Spaceship_Natron.ntp): Dot1, and Viewer1 with the inputs
+// that Natron 1 saved by index, Dot1 on its second input
+const char kNatron10ViewerProject[] =
+    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\" ?>\n"
+    "<!DOCTYPE boost_serialization>\n"
+    "<boost_serialization signature=\"serialization::archive\" version=\"10\">\n"
+    "<Background_project>1</Background_project>\n"
+    "<Project class_id=\"0\" tracking_level=\"0\" version=\"2\">\n"
+    "<NatronVersion>Natron v1.0.0 from git branch workshop commit 9120b0b3da8e92e6b548c2bb17f417f10666d480  for   Windows 64bit</NatronVersion>\n"
+    "<NodesCount>2</NodesCount>\n"
+    "<item class_id=\"1\" tracking_level=\"0\" version=\"3\">\n"
+    "<Plugin_label>Dot1</Plugin_label><Plugin_id>fr.inria.built-in.Dot</Plugin_id>\n"
+    "<Plugin_major_version>1</Plugin_major_version><Plugin_minor_version>0</Plugin_minor_version><KnobsCount>0</KnobsCount>\n"
+    "<Inputs_map class_id=\"2\" tracking_level=\"0\" version=\"0\"><count>1</count><item_version>0</item_version><item></item></Inputs_map>\n"
+    "<KnobsAge>1</KnobsAge><MasterNode></MasterNode><HasRotoContext>0</HasRotoContext><MultiInstanceParent></MultiInstanceParent>\n"
+    "</item>\n"
+    "<item>\n"
+    "<Plugin_label>Viewer1</Plugin_label><Plugin_id>fr.inria.built-in.Viewer</Plugin_id>\n"
+    "<Plugin_major_version>1</Plugin_major_version><Plugin_minor_version>0</Plugin_minor_version><KnobsCount>0</KnobsCount>\n"
+    "<Inputs_map><count>3</count><item_version>0</item_version><item></item><item>Dot1</item><item></item></Inputs_map>\n"
+    "<KnobsAge>1</KnobsAge><MasterNode></MasterNode><HasRotoContext>0</HasRotoContext><MultiInstanceParent></MultiInstanceParent>\n"
+    "</item>\n"
+    "<ProjectKnobsCount>0</ProjectKnobsCount>\n"
+    "<AdditionalFormats class_id=\"3\" tracking_level=\"0\" version=\"0\"><count>0</count><item_version>0</item_version></AdditionalFormats>\n"
+    "<Timeline_current_time>1</Timeline_current_time><Timeline_left_bound>1</Timeline_left_bound><Timeline_right_bound>100</Timeline_right_bound>\n"
+    "<NodeCounters class_id=\"4\" tracking_level=\"0\" version=\"0\"><count>0</count><item_version>0</item_version></NodeCounters>\n"
+    "<CreationDate>1407000000000</CreationDate>\n"
+    "</Project>\n"
+    "</boost_serialization>\n";
+
+// The inputs of the Viewer named name that the project keeps without creating it, by label; "missing" if it keeps no
+// such Viewer, "old inputs" if it keeps inputs by index
+std::map<std::string, std::string>
+keptViewerInputs(const std::string& name)
+{
+    const std::list<NodeSerializationPtr> viewers = appPTR->getTopLevelInstance()->getProject()->getViewersWithoutGui();
+    for (std::list<NodeSerializationPtr>::const_iterator it = viewers.begin(); it != viewers.end(); ++it) {
+        if ( (*it)->getNodeScriptName() == name ) {
+            if ( !(*it)->getOldInputs().empty() ) {
+                return { { "old inputs", "" } };
+            }
+
+            return (*it)->getInputs();
+        }
+    }
+
+    return { { "missing", "" } };
+}
+} // anonymous namespace
+
+// NatronRenderer keeps the Viewers of a project without creating them, and writes them back when it saves the
+// project: with their connected inputs only, by label, as a Viewer node saves them, so that the .ntp and the .py
+// have the same inputs (#2560). A Viewer of Natron 1, whose inputs are saved by index, lost them in the .ntp; one of
+// an older 2.x file kept its inputs without a node, and an input whose node the project doesn't have, which the .py
+// doesn't write. Group.setViewerWithoutGui() keeps the connected inputs only too.
+TEST(ProjectPythonRoundTrip, KeptViewersSaveTheirConnectedInputs)
+{
+    ASSERT_TRUE( appPTR->isBackground() );
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+
+    // files of 2.x: the Viewer of Tests/data/ProjectGuiData.ntp with an input 2 without a node, as Natron-Tests'
+    // TestTimeBlur/timeblur.ntp has nine, or with a node that the project doesn't have (with LF line endings: a
+    // Windows checkout gives the file CRLF ones, since .gitattributes has "* text=auto")
+    const QByteArray gui =
+        NatronTest::readFile( QString::fromUtf8(NATRON_TESTS_DATA_DIR "/ProjectGuiData.ntp") ).replace("\r\n", "\n");
+    const QByteArray connected = "<count>1</count>\n\t\t\t\t<item_version>0</item_version>\n"
+                                 "\t\t\t\t<item class_id=\"4\" tracking_level=\"0\" version=\"0\">\n"
+                                 "\t\t\t\t\t<first>1</first>\n\t\t\t\t\t<second>Dot2</second>\n\t\t\t\t</item>\n";
+    ASSERT_EQ( 1, gui.count(connected) ) << "the Viewer1 inputs of ProjectGuiData.ntp changed";
+    const auto withInput2 = [&gui, &connected](const char* nodeName) {
+        return QByteArray(gui).replace( connected, QByteArray(connected).replace("<count>1</count>", "<count>2</count>") +
+                                        "\t\t\t\t<item>\n\t\t\t\t\t<first>2</first>\n\t\t\t\t\t<second>" + QByteArray(nodeName) +
+                                        "</second>\n\t\t\t\t</item>\n" );
+    };
+
+    const struct
+    {
+        const char* fileName;
+        QByteArray contents;
+        std::map<std::string, std::string> inputs; // of Viewer1, by label
+        const char* pythonLine; // that the .py has for Viewer1
+    } projects[] = {
+        {   "Natron10.ntp", QByteArray(kNatron10ViewerProject), { { "2", "Dot1" } },
+            "group.setViewerWithoutGui(\"Viewer1\", {1: \"Dot1\"}"
+        },
+        {   "EmptyInput.ntp", withInput2(""), { { "1", "Dot2" } },
+            "group.setViewerWithoutGui(\"Viewer1\", {0: \"Dot2\"}"
+        },
+        {   "MissingInput.ntp", withInput2("Missing"), { { "1", "Dot2" } },
+            "group.setViewerWithoutGui(\"Viewer1\", {0: \"Dot2\"}"
+        },
+    };
+    for (const auto& p : projects) {
+        SCOPED_TRACE(p.fileName);
+        const QString fileName = QString::fromUtf8(p.fileName);
+        ASSERT_TRUE( NatronTest::writeFile(dir + fileName, p.contents) );
+        ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+        ASSERT_TRUE( project->loadProject(dir, fileName) );
+        EXPECT_EQ( p.inputs, keptViewerInputs("Viewer1") );
+
+        // the .py saved from the file has them, and keeps them when it is loaded
+        ASSERT_TRUE( saveAndLoad(dir, "Saved.py", eProjectFileFormatPython) );
+        const QByteArray script = NatronTest::readFile( dir + QString::fromUtf8("Saved.py") );
+        EXPECT_TRUE( script.contains(p.pythonLine) ) << script.constData();
+        EXPECT_EQ( p.inputs, keptViewerInputs("Viewer1") );
+
+        // the .ntp saved again from the file has them
+        ASSERT_TRUE( project->loadProject(dir, fileName) );
+        ASSERT_TRUE( saveAndLoad(dir, "Saved.ntp", eProjectFileFormatText) );
+        EXPECT_EQ( p.inputs, keptViewerInputs("Viewer1") );
+    }
+
+    // Group.setViewerWithoutGui() with an input without a node
+    std::string err, output;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                     "if not " + appPTR->getTopLevelInstance()->getAppIDString() +
+                     ".setViewerWithoutGui('Viewer1', {0: 'Dot2', 1: ''}):\n    raise RuntimeError('no Viewer1')\n", &err, &output) ) << err;
+    const std::map<std::string, std::string> dot2 = { { "1", "Dot2" } };
+    EXPECT_EQ( dot2, keptViewerInputs("Viewer1") );
 }

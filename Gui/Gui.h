@@ -152,6 +152,12 @@ public:
 
     void sortAllPluginsToolButtons();
 
+    /// the tool buttons of the plug-in menus, from AppManager's tree (GuiApplicationManager::getTopLevelPluginsToolButtons())
+    void createPluginsToolButtons();
+    /// deletes the tool buttons and the tool bar's buttons, and makes them again from the tree: the plug-ins offered
+    /// changed (GuiApplicationManager::onOfferedPluginsChanged())
+    void rebuildPluginsToolButtons();
+
     const std::vector<ToolButton*> & getToolButtons() const;
 
     void registerNewUndoStack(QUndoStack* stack);

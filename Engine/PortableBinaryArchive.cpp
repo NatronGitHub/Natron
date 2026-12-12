@@ -49,7 +49,7 @@ GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_ON
 
 static_assert(std::numeric_limits<float>::is_iec559 && sizeof(float) == 4, "float must be IEEE 754 single precision");
 static_assert(std::numeric_limits<double>::is_iec559 && sizeof(double) == 8, "double must be IEEE 754 double precision");
-static_assert(sizeof(boost::intmax_t) == 8, "intmax_t must be 64-bit");
+static_assert(sizeof(std::intmax_t) == 8, "intmax_t must be 64-bit");
 
 // The only encoding written: little-endian (the endian_little flag of the Boost example).
 #define kPortableBinaryFlagLittleEndian 0x80
@@ -60,7 +60,7 @@ NATRON_NAMESPACE_ENTER
 // PortableBinaryIArchive
 
 void
-PortableBinaryIArchive::loadInteger(boost::intmax_t & l,
+PortableBinaryIArchive::loadInteger(std::intmax_t & l,
                                     int maxsize)
 {
     signed char size;
@@ -72,21 +72,21 @@ PortableBinaryIArchive::loadInteger(boost::intmax_t & l,
     }
     const bool negative = (size < 0);
     const int n = negative ? -int(size) : int(size);
-    if ( (n > maxsize) || ( n > (int)sizeof(boost::intmax_t) ) ) {
+    if ( (n > maxsize) || ( n > (int)sizeof(std::intmax_t) ) ) {
         boost::serialization::throw_exception( PortableBinaryArchiveException(PortableBinaryArchiveException::eExceptionCodeIntegerTooLarge) );
     }
-    unsigned char bytes[sizeof(boost::intmax_t)];
+    unsigned char bytes[sizeof(std::intmax_t)];
     this->primitive_base_t::load_binary(bytes, n);
-    boost::uintmax_t magnitude = 0;
+    std::uintmax_t magnitude = 0;
     for (int i = 0; i < n; ++i) {
-        magnitude |= boost::uintmax_t(bytes[i]) << (CHAR_BIT * i);
+        magnitude |= std::uintmax_t(bytes[i]) << (CHAR_BIT * i);
     }
     // modular conversion: a 64-bit unsigned value larger than INTMAX_MAX was written as negative
-    l = static_cast<boost::intmax_t>(negative ? (0 - magnitude) : magnitude);
+    l = static_cast<std::intmax_t>(negative ? (0 - magnitude) : magnitude);
 }
 
 void
-PortableBinaryIArchive::loadIEEE754(boost::uint64_t* bits,
+PortableBinaryIArchive::loadIEEE754(std::uint64_t* bits,
                                     int nbytes)
 {
     unsigned char bytes[8];
@@ -94,7 +94,7 @@ PortableBinaryIArchive::loadIEEE754(boost::uint64_t* bits,
     this->primitive_base_t::load_binary(bytes, nbytes);
     *bits = 0;
     for (int i = 0; i < nbytes; ++i) {
-        *bits |= boost::uint64_t(bytes[i]) << (CHAR_BIT * i);
+        *bits |= std::uint64_t(bytes[i]) << (CHAR_BIT * i);
     }
 }
 
@@ -102,7 +102,7 @@ PortableBinaryIArchive::loadIEEE754(boost::uint64_t* bits,
 #define kPortableBinaryUncheckedSize 65536
 
 void
-PortableBinaryIArchive::checkSize(boost::uintmax_t size)
+PortableBinaryIArchive::checkSize(std::uintmax_t size)
 {
     if (size <= kPortableBinaryUncheckedSize) {
         return;
@@ -115,7 +115,7 @@ PortableBinaryIArchive::checkSize(boost::uintmax_t size)
         return;
     }
     sb.pubseekpos(cur, std::ios_base::in);
-    if ( size > boost::uintmax_t(end - cur) ) {
+    if ( size > std::uintmax_t(end - cur) ) {
         boost::serialization::throw_exception( PortableBinaryArchiveException(PortableBinaryArchiveException::eExceptionCodeSizeTooLarge) );
     }
 }
@@ -148,17 +148,17 @@ PortableBinaryIArchive::load(boost::serialization::collection_size_type & t)
 void
 PortableBinaryIArchive::load(float & t)
 {
-    boost::uint64_t bits;
+    std::uint64_t bits;
 
     loadIEEE754(&bits, 4);
-    boost::uint32_t bits32 = static_cast<boost::uint32_t>(bits);
+    std::uint32_t bits32 = static_cast<std::uint32_t>(bits);
     std::memcpy( &t, &bits32, sizeof(t) );
 }
 
 void
 PortableBinaryIArchive::load(double & t)
 {
-    boost::uint64_t bits;
+    std::uint64_t bits;
 
     loadIEEE754(&bits, 8);
     std::memcpy( &t, &bits, sizeof(t) );
@@ -208,7 +208,7 @@ PortableBinaryIArchive::init(unsigned int flags)
 // PortableBinaryOArchive
 
 void
-PortableBinaryOArchive::saveInteger(boost::intmax_t l)
+PortableBinaryOArchive::saveInteger(std::intmax_t l)
 {
     if (l == 0) {
         this->primitive_base_t::save( static_cast<signed char>(0) );
@@ -216,11 +216,11 @@ PortableBinaryOArchive::saveInteger(boost::intmax_t l)
         return;
     }
     const bool negative = (l < 0);
-    boost::uintmax_t magnitude = static_cast<boost::uintmax_t>(l);
+    std::uintmax_t magnitude = static_cast<std::uintmax_t>(l);
     if (negative) {
         magnitude = 0 - magnitude;
     }
-    unsigned char bytes[sizeof(boost::intmax_t)];
+    unsigned char bytes[sizeof(std::intmax_t)];
     signed char size = 0;
     do {
         bytes[(int)size] = static_cast<unsigned char>(magnitude & 0xff);
@@ -232,7 +232,7 @@ PortableBinaryOArchive::saveInteger(boost::intmax_t l)
 }
 
 void
-PortableBinaryOArchive::saveIEEE754(boost::uint64_t bits,
+PortableBinaryOArchive::saveIEEE754(std::uint64_t bits,
                                     int nbytes)
 {
     unsigned char bytes[8];
@@ -246,7 +246,7 @@ PortableBinaryOArchive::saveIEEE754(boost::uint64_t bits,
 void
 PortableBinaryOArchive::save(const float & t)
 {
-    boost::uint32_t bits32;
+    std::uint32_t bits32;
 
     std::memcpy( &bits32, &t, sizeof(t) );
     saveIEEE754(bits32, 4);
@@ -255,7 +255,7 @@ PortableBinaryOArchive::save(const float & t)
 void
 PortableBinaryOArchive::save(const double & t)
 {
-    boost::uint64_t bits;
+    std::uint64_t bits;
 
     std::memcpy( &bits, &t, sizeof(t) );
     saveIEEE754(bits, 8);

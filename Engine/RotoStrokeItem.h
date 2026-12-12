@@ -163,6 +163,8 @@ public:
 
 private:
 
+    void endPaintStrokeCreation();
+
     RectD computeBoundingBox(double time) const;
 
     RectD computeBoundingBoxInternal(double time) const;

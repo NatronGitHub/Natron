@@ -66,6 +66,29 @@ def natron_env(out_dir, **variables):
     return env
 
 
+# False for a Natron that has no --cache-dir option (the packages and commits before 2026-12-04, which the render soak
+# test may run: see has_cache_dir_option()): with_cache_dir() then leaves the commands unchanged. Such a Natron still
+# keeps its cache version in the user's preferences (#2276): harmless on the CI runners. Set once, by the driver.
+CACHE_DIR_OPTION = True
+
+
+def has_cache_dir_option(program, timeout=120):
+    """Whether "program -h" lists the --cache-dir option.
+
+    program is the command list of Natron or NatronRenderer, wrapper included (natron-lldb.sh passes its output
+    through).
+
+    The drivers that run a Natron package rather than the build tree's Natron (run_render_soak_test.py) call it
+    and set CACHE_DIR_OPTION: an older Natron rejects the option, and every run would fail at once.
+    """
+    try:
+        result = subprocess.run(program + ["-h"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, timeout=timeout, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return True  # the run itself will tell what is wrong
+    return b"--cache-dir" in result.stdout
+
+
 def with_cache_dir(cmd, env):
     """cmd with "--cache-dir <NATRON_DISK_CACHE_PATH of env>" after the Natron program (#2276).
 
@@ -74,10 +97,11 @@ def with_cache_dir(cmd, env):
     make an installed Natron of another cache version clear its disk caches. The program is the first element
     whose name starts with "Natron" (Natron, NatronRenderer), after the wrapper if there is one. A command that
     already has --cache-dir, has no such program, or an environment without NATRON_DISK_CACHE_PATH (e.g. a test
-    of the "Disk cache path" preference) is returned unchanged.
+    of the "Disk cache path" preference) is returned unchanged, and so is every command when CACHE_DIR_OPTION is
+    False (NATRON_DISK_CACHE_PATH alone then gives the private folder).
     """
     folder = env.get("NATRON_DISK_CACHE_PATH")
-    if not folder or "--cache-dir" in cmd:
+    if not CACHE_DIR_OPTION or not folder or "--cache-dir" in cmd:
         return cmd
     for i, arg in enumerate(cmd):
         if os.path.basename(arg).startswith("Natron"):

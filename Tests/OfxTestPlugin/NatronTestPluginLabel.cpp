@@ -42,7 +42,8 @@ OfxStatus
 labelPluginMain(const char* labelProperty,
                 const char* label,
                 const char* action,
-                OfxImageEffectHandle effect)
+                OfxImageEffectHandle effect,
+                OfxPropertySetHandle inArgs)
 {
     if (std::strcmp(action, kOfxActionLoad) == 0) {
         if (!gHost) {
@@ -80,7 +81,7 @@ labelPluginMain(const char* labelProperty,
         return kOfxStatOK;
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
-        return kOfxStatOK;
+        return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
 
     return kOfxStatReplyDefault;
@@ -96,28 +97,28 @@ effectHandle(const void* handle)
 OfxStatus
 shortOnlyMain(const char* action,
               const void* handle,
-              OfxPropertySetHandle /*inArgs*/,
+              OfxPropertySetHandle inArgs,
               OfxPropertySetHandle /*outArgs*/)
 {
-    return labelPluginMain(kOfxPropShortLabel, "ShortOnly", action, effectHandle(handle));
+    return labelPluginMain(kOfxPropShortLabel, "ShortOnly", action, effectHandle(handle), inArgs);
 }
 
 OfxStatus
 longOnlyMain(const char* action,
              const void* handle,
-             OfxPropertySetHandle /*inArgs*/,
+             OfxPropertySetHandle inArgs,
              OfxPropertySetHandle /*outArgs*/)
 {
-    return labelPluginMain(kOfxPropLongLabel, "LongOnly", action, effectHandle(handle));
+    return labelPluginMain(kOfxPropLongLabel, "LongOnly", action, effectHandle(handle), inArgs);
 }
 
 OfxStatus
 noLabelMain(const char* action,
             const void* handle,
-            OfxPropertySetHandle /*inArgs*/,
+            OfxPropertySetHandle inArgs,
             OfxPropertySetHandle /*outArgs*/)
 {
-    return labelPluginMain(nullptr, nullptr, action, effectHandle(handle));
+    return labelPluginMain(nullptr, nullptr, action, effectHandle(handle), inArgs);
 }
 
 void

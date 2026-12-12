@@ -11,5 +11,6 @@ Getting started
    getstarted-installation
    Transition-fromNuke_01
    getstarted-environment
+   getstarted-faq-common
    getstarted-troubleshooting
    

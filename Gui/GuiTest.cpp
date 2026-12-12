@@ -1329,11 +1329,10 @@ py_penEvent(PyObject* /*self*/,
     Py_RETURN_NONE;
 }
 
-// Delivers a key as Qt does: a ShortcutOverride event, then a matching shortcut, else the key events.
-void
-sendKeyCombination(QWidget* w,
-                   Qt::Key key,
-                   Qt::KeyboardModifiers mods)
+// The text of a key event: the character of a printable key without Ctrl, Alt or Meta.
+QString
+keyText(Qt::Key key,
+        Qt::KeyboardModifiers mods)
 {
     QString text;
 
@@ -1343,6 +1342,17 @@ sendKeyCombination(QWidget* w,
             text = text.toLower();
         }
     }
+
+    return text;
+}
+
+// Delivers a key as Qt does: a ShortcutOverride event, then a matching shortcut, else the key events.
+void
+sendKeyCombination(QWidget* w,
+                   Qt::Key key,
+                   Qt::KeyboardModifiers mods)
+{
+    const QString text = keyText(key, mods);
     QKeyEvent override(QEvent::ShortcutOverride, key, mods, text);
     override.setAccepted(false);
     QCoreApplication::sendEvent(w, &override);
@@ -1422,6 +1432,86 @@ py_sendKey(PyObject* /*self*/,
         sendKeyCombination( w, Qt::Key(c & ~Qt::KeyboardModifierMask), Qt::KeyboardModifiers(c & Qt::KeyboardModifierMask) );
 #endif
     }
+
+    Py_RETURN_NONE;
+}
+
+// A single key press or release, without the shortcut handling of sendKey(): e.g. a modifier key held during pen
+// events, which the Roto overlay counts from its key events (the ellipse and rectangle tools).
+PyObject*
+py_keyEvent(PyObject* /*self*/,
+            PyObject* args)
+{
+    const char* targetName = 0;
+    const char* typeName = 0;
+    const char* keyName = 0;
+    const char* modsName = "";
+
+    if ( !PyArg_ParseTuple(args, "sss|s", &targetName, &typeName, &keyName, &modsName) ) {
+        return 0;
+    }
+    QEvent::Type evType;
+    const QString type = QString::fromUtf8(typeName);
+    if ( type == QString::fromUtf8("press") ) {
+        evType = QEvent::KeyPress;
+    } else if ( type == QString::fromUtf8("release") ) {
+        evType = QEvent::KeyRelease;
+    } else {
+        PyErr_Format(PyExc_ValueError, "unknown key event type %s", typeName);
+
+        return 0;
+    }
+    Qt::KeyboardModifiers mods;
+    if ( !parseModifiers(modsName, &mods) ) {
+        return 0;
+    }
+    // a modifier key by its modifier name (QKeySequence has no text for them); its press has its modifier, its
+    // release no longer has it, as the window system reports them
+    Qt::Key key = Qt::Key_unknown;
+    Qt::KeyboardModifier keyMod = Qt::NoModifier;
+    const QString name = QString::fromUtf8(keyName).trimmed().toLower();
+    if ( name == QString::fromUtf8("shift") ) {
+        key = Qt::Key_Shift;
+        keyMod = Qt::ShiftModifier;
+    } else if ( ( name == QString::fromUtf8("ctrl") ) || ( name == QString::fromUtf8("control") ) ) {
+        key = Qt::Key_Control;
+        keyMod = Qt::ControlModifier;
+    } else if ( name == QString::fromUtf8("alt") ) {
+        key = Qt::Key_Alt;
+        keyMod = Qt::AltModifier;
+    } else if ( name == QString::fromUtf8("meta") ) {
+        key = Qt::Key_Meta;
+        keyMod = Qt::MetaModifier;
+    } else {
+        const QKeySequence seq = QKeySequence::fromString(QString::fromUtf8(keyName), QKeySequence::PortableText);
+        if (seq.count() != 1) {
+            PyErr_Format(PyExc_ValueError, "keyEvent() takes a single key, not %s", keyName);
+
+            return 0;
+        }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        key = seq[0].key();
+        mods |= seq[0].keyboardModifiers();
+#else
+        key = Qt::Key(seq[0] & ~Qt::KeyboardModifierMask);
+        mods |= Qt::KeyboardModifiers(seq[0] & Qt::KeyboardModifierMask);
+#endif
+    }
+    if (keyMod != Qt::NoModifier) {
+        if (evType == QEvent::KeyPress) {
+            mods |= keyMod;
+        } else {
+            mods &= ~Qt::KeyboardModifiers(keyMod);
+        }
+    }
+    QWidget* w = findTarget(targetName);
+    if (!w) {
+        return 0;
+    }
+    updateFocused(w);
+    QKeyEvent e( evType, key, mods, keyText(key, mods) );
+    QCoreApplication::sendEvent(w, &e);
+    QCoreApplication::processEvents();
 
     Py_RETURN_NONE;
 }
@@ -1789,6 +1879,11 @@ PyMethodDef guiTestMethods[] = {
       "sendKey(target, keys)\n"
       "Send keys (e.g. 'F', 'Ctrl+Z', 'Backspace', in QKeySequence portable text) to target (as for "
       "penEvent()). A key that the target does not override triggers the matching shortcut." },
+    { "keyEvent", py_keyEvent, METH_VARARGS,
+      "keyEvent(target, type, key, modifiers='')\n"
+      "Send one key press (type 'press') or release ('release') of key (a key in QKeySequence portable text, or "
+      "'Shift', 'Ctrl', 'Alt' or 'Meta' for a modifier key) to target (as for sendKey()), without shortcuts: e.g. "
+      "a modifier key held during pen events." },
     { "getDisplayedPixel", py_getDisplayedPixel, METH_VARARGS,
       "getDisplayedPixel(viewer, x, y) -> (r, g, b, a)\n"
       "The 8-bit colour displayed by the viewer at the canvas coordinates (x, y), after the display LUT." },

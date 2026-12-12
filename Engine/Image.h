@@ -31,6 +31,7 @@
 #include <list>
 #include <map>
 #include <algorithm> // min, max
+#include <atomic>
 #include <bitset>
 
 #include "Global/GlobalDefines.h"
@@ -210,6 +211,19 @@ public:
 
     bool usesBitMap() const { return _useBitmap; }
 
+    /**
+     * @brief Whether every pixel of the image is rendered (always if it uses no bitmap)
+     **/
+    virtual bool isComplete() const OVERRIDE FINAL
+    {
+        std::list<RectI> rest;
+        // the bounds and the bitmap under one lock (it is recursive), so that the image doesn't grow between the two
+        QReadLocker k(&_entryLock);
+        getRestToRender(_bounds, rest);
+
+        return rest.empty();
+    }
+
     StorageModeEnum getStorageMode() const
     {
         return _params->getStorageInfo().mode;
@@ -300,15 +314,7 @@ public:
     };
     virtual size_t size() const OVERRIDE FINAL
     {
-        std::size_t dt = dataSize();
-        bool got = _entryLock.tryLockForRead();
-
-        dt += _bitmap.getBounds().area();
-        if (got) {
-            _entryLock.unlock();
-        }
-
-        return dt;
+        return dataSize() + _bitmapSize.load();
     }
 
     ///Overridden from BufferableObject
@@ -760,10 +766,29 @@ public:
     void pasteFrom( const Image & src, const RectI & srcRoi, bool copyBitmap = true );
 
     /**
-     * @brief Downscales a portion of this image into output.
-     * This function will adjust roi to the largest enclosed rectangle for the
-     * given mipmap level,
-     * and then computes the mipmap of the given level of that rectangle.
+     * @brief Copies into this image, over roi, the pixels of src that src has rendered and this image has not:
+     * the pixels of this image that are rendered, or being rendered by another render (PIXEL_UNAVAILABLE), are
+     * left as they are. The pixels copied are marked rendered. Both images have the same components and depth.
+     **/
+    void fillUnrenderedFrom(const Image & src, const RectI & roi);
+
+    /**
+     * @brief Downscales a portion of this image into output, by halving it level by level (a box filter).
+     * Only the largest enclosed rectangle of roi at the given mipmap level is computed, and marked rendered if
+     * copyBitMap is true, except on the sides where roi reaches the RoD (rod, in canonical coordinates): there the
+     * pixels that straddle the edge of the RoD are computed too, as the average of their source pixels inside the
+     * RoD. The image is not defined outside its RoD, so these pixels are neither darkened by black nor made
+     * transparent (an opaque image stays opaque, and a RoD that is the project format behaves as if the image
+     * extended beyond it). Where roi stops inside the RoD, the pixels across that side are not marked rendered (they
+     * would need source pixels that this image does not have): they are not computed, or, across the short side of a
+     * single row, column or pixel, computed from the source pixels that this image has.
+     * This is not exactly the image rendered at the coarser level, even inside the RoD. Two differences are known at
+     * its edges:
+     * - each level averages the pixels of the level before, so from an odd size, at two or more levels below, the
+     *   source pixels of a pixel along the edge do not have equal weights (e.g. 3 source pixels weighted 1/4, 1/4
+     *   and 1/2 instead of 1/3 each);
+     * - a premultiplied shape whose hard edge is exactly on the RoD edge gets the full coverage of its pixels inside
+     *   the RoD, where a render at the coarser level may give a partial coverage.
      **/
     void downscaleMipmap(const RectD& rod,
                          const RectI & roi,
@@ -789,6 +814,9 @@ public:
      * 4) RGB to alpha
      * 5) alpha to RGB or RGBA: an alpha-only image has no color channel, so R, G and B are 0 (RGBA gets the alpha), or
      *    the alpha with eAlphaToColorCopyAlpha, as in Natron 2.5 and earlier (see Project::getAlphaToColor())
+     * 6) a one-channel plane that isn't alpha-only (depth.Z, ImagePlaneDesc::isAlphaOnly()) to RGB or RGBA: its value
+     *    in every channel, R, G and B converted like those of an RGB image (colour spaces, dithering), as in Natron 2.5
+     *    and the reference host; with eAlphaToColorCopyAlpha, copied as in case 5)
      *
      * Also this function converts to the output bit depth.
      *
@@ -809,7 +837,7 @@ public:
      * @param requiresUnpremult If true, if a component conversion from RGBA to RGB happens
      * the RGB channels will be divided by the alpha channel when copied to the output image.
      *
-     * @param alphaToColor The R, G and B of case 5).
+     * @param alphaToColor The R, G and B of case 5), and the conversion of case 6).
      *
      * Note that this function is mainly used for the following conversion:
      * RGBA --> Alpha
@@ -997,39 +1025,47 @@ private:
 
     /**
      * @brief Given the output buffer,the region of interest and the mip map level, this
-     * function computes the mip map of this image in the given roi.
+     * function computes the mip map of this image in the given roi, level levels below fromLevel, the mipmap level
+     * of the pixels of this image (which decides which of them are inside the RoD, dstRoD).
      * If roi is NOT a power of 2, then it will be rounded to the closest power of 2.
      **/
-    void buildMipmapLevel(const RectD& dstRoD, const RectI & roiCanonical, unsigned int level, bool copyBitMap,
-                          Image* output) const;
+    void buildMipmapLevel(const RectD& dstRoD, const RectI & roiCanonical, unsigned int fromLevel, unsigned int level,
+                          bool copyBitMap, Image* output) const;
 
 
     /**
-     * @brief Halve the given roi of this image into output.
-     * If the RoI bounds are odd, the largest enclosing RoI with even bounds will be considered.
+     * @brief Halve the given roi of this image into output: each pixel of output is the average of the pixels of
+     * roi that it covers, inside rodPixels (the RoD at the mipmap level of this image).
+     * Only the largest enclosed rectangle of the halved roi is computed, except that on a side where roi reaches
+     * the RoD, the pixels that straddle its edge are computed too (see downscaleMipmap()). With an empty rodPixels,
+     * only the largest enclosed rectangle is computed.
      **/
-    void halveRoI(const RectI & roi, bool copyBitMap,
+    void halveRoI(const RectI & roi, const RectI & rodPixels, bool copyBitMap,
                   Image* output) const;
 
 
     template <typename PIX, int maxValue>
     void halveRoIForDepth(const RectI & roi,
+                          const RectI & rodPixels,
                           bool copyBitMap,
                           Image* output) const;
 
     /**
      * @brief Same as halveRoI but for 1D only (either width == 1 or height == 1)
      **/
-    void halve1DImage(const RectI & roi, Image* output) const;
+    void halve1DImage(const RectI & roi, const RectI & rodPixels, bool copyBitMap, Image* output) const;
 
     template <typename PIX, int maxValue>
-    void halve1DImageForDepth(const RectI & roi, Image* output) const;
+    void halve1DImageForDepth(const RectI & roi, const RectI & rodPixels, bool copyBitMap, Image* output) const;
 
     template <typename PIX, int maxValue>
     void upscaleMipmapForDepth(const RectI & roi, unsigned int fromLevel, unsigned int toLevel, Image* output) const;
 
     template<typename PIX>
     void pasteFromForDepth(const Image & src, const RectI & srcRoi, bool copyBitmap = true, bool takeSrcLock = true);
+
+    template<typename PIX>
+    void fillUnrenderedFromForDepth(const Image & src, const RectI & roi);
 
     template <typename PIX, int maxValue>
     void fillForDepth(const RectI & roi, float r, float g, float b, float a);
@@ -1046,6 +1082,9 @@ private:
     ImageBitDepthEnum _bitDepth;
     int _depthBytesSize;
     Bitmap _bitmap;
+    // the size of _bitmap (the area of its bounds), set under the write lock wherever _bitmap changes, so that size()
+    // reads it without a lock (see CacheEntryHelper::_dataSize)
+    std::atomic<std::size_t> _bitmapSize{0};
     RectD _rod;     // rod in canonical coordinates (not the same as the OFX::Image RoD, which is in pixel coordinates)
     RectI _bounds;
     double _par;

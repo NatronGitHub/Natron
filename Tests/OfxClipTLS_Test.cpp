@@ -20,7 +20,8 @@
 // pops what its start pushed, from the storage it pushed it on. If the storage of the thread is cleaned up during the
 // action (AppTLS::cleanupTLSForThread()), the end of the action found no storage: an assertion failed
 // (https://github.com/NatronGitHub/Natron/issues/2124), and the release builds went on without popping. Both ends now
-// say which thread and which clip, and the render soak test fails on these lines.
+// say which thread (with the id that the debuggers show) and which clip, the end of the action whether the storage was
+// removed or a lookup failed, and the render soak test fails on these lines.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -36,6 +37,7 @@
 #include <gtest/gtest.h>
 
 #include "Engine/AppManager.h"
+#include "Engine/DebuggerBacktrace.h"
 #include "Engine/OfxClipInstance.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/OfxImageEffectInstance.h"
@@ -63,7 +65,9 @@ TEST(OfxClipTLS, CleanupDuringAnActionIsReported)
     int depthAfter = -1;
     bool popped = false;
     std::string output;
+    unsigned long long nativeId = 0;
     std::thread thread([&]() {
+        nativeId = DebuggerBacktrace::nativeThreadId();
         OfxClipInstance::ClipDataTLSPtr tls = clip->setClipTLS( ViewIdx(0), 0, ImagePlaneDesc::getNoneComponents() );
         depthInAction = OfxClipInstance::clipTLSDepthOnThisThread();
         testing::internal::CaptureStderr();
@@ -82,6 +86,14 @@ TEST(OfxClipTLS, CleanupDuringAnActionIsReported)
     EXPECT_NE( std::string::npos, output.find("AppTLS::cleanupTLSForThread():") ) << output;
     EXPECT_NE( std::string::npos, output.find("OfxClipInstance::invalidateClipTLS():") ) << output;
     EXPECT_NE( std::string::npos, output.find("the thread now has none") ) << output; // removed, not replaced
+    EXPECT_NE( std::string::npos, output.find("a second lookup finds the same") ) << output; // removed, not missed
+    // both lines name the thread as the debuggers do
+    const std::string native = "(native thread " + std::to_string(nativeId) + ")";
+    const std::size_t first = output.find(native);
+    EXPECT_NE(std::string::npos, first) << output;
+    EXPECT_NE( std::string::npos, output.find(native, first + 1) ) << output;
+    // and the thread that set the storage
+    EXPECT_NE( std::string::npos, output.find("(set by native thread " + std::to_string(nativeId) + ")") ) << output;
 
     node->destroyNode(true, false);
 }

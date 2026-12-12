@@ -13,6 +13,9 @@ AOM_COMMIT=b141d9c45db236335351c8a4b2a14b3ade27c937
 # if download_step; then
 #     download "$AOM_SITE" "$AOM_TAR"
 # fi
+if download_step; then
+    sources_list_git "$AOM_GIT" "$AOM_COMMIT"
+fi
 if build_step && { force_build  || { [ ! -s "$SDK_HOME/lib/pkgconfig/aom.pc" ] || [ "$(pkg-config --modversion aom)" != "$AOM_VERSION" ]; }; }; then
     start_build
     # untar "$SRC_PATH/$AOM_TAR"
@@ -28,8 +31,8 @@ if build_step && { force_build  || { [ ! -s "$SDK_HOME/lib/pkgconfig/aom.pc" ] |
     cmake .. -DCMAKE_INSTALL_PREFIX="$SDK_HOME" -DCMAKE_C_FLAGS="$BF" -DCMAKE_CXX_FLAGS="$BF"  \
      -DCMAKE_BUILD_TYPE="$CMAKE_BUILD_TYPE" -DENABLE_DOCS=off -DENABLE_EXAMPLES=off \
      -DENABLE_TESTDATA=off -DENABLE_TESTS=off -DENABLE_TOOLS=off -DBUILD_SHARED_LIBS=on
-    make -j${MKJOBS}
-    make install
+    cmake --build . -j"${MKJOBS}"
+    cmake --install .
     popd
     popd
     # rm -rf "aom-${AOM_VERSION}"

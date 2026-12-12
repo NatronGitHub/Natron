@@ -26,7 +26,16 @@
 #include "Global/Macros.h"
 
 #include <cstdlib>
+#include <cstring>
+#include <initializer_list>
+
 #include <gtest/gtest.h>
+
+#if !defined(Q_MOC_RUN) && !defined(SBK_RUN)
+#include <boost/crc.hpp>
+#endif
+
+#include <QString>
 
 #include "Engine/Hash64.h"
 #include "Engine/ImagePlaneDesc.h"
@@ -107,6 +116,57 @@ TEST(Hash64,
     EXPECT_EQ( U64(0x3F800000ULL), Hash64::toU64(1.f) );
     EXPECT_EQ( U64(0x3FF0000000000000ULL), Hash64::toU64(1.) );
     EXPECT_EQ( U64(0x0123456789ABCDEFULL), Hash64::toU64( U64(0x0123456789ABCDEFULL) ) );
+}
+
+// The node hashes, and so the disk cache keys, must not change: computeHash() is the CRC-64 (polynomial 0x42F0E1EBA9EA3693,
+// not reflected, init 0, no final xor) of the bytes of the appended values, as the U64s of a little-endian machine.
+TEST(Hash64,
+     FixedValues)
+{
+    // the CRC-64/ECMA-182 check value, with the parameters of computeHash()
+    {
+        const char check[] = "123456789";
+        boost::crc_optimal<64, 0x42F0E1EBA9EA3693ULL, 0, 0, false, false> crc64;
+        crc64.process_bytes( check, std::strlen(check) );
+        EXPECT_EQ( U64(0x6C40DF5F0B497347ULL), crc64.checksum() );
+    }
+
+    const auto hashOf = [](std::initializer_list<U64> values) {
+        Hash64 hash;
+        for (U64 v : values) {
+            hash.append<U64>(v);
+        }
+        hash.computeHash();
+
+        return hash.value();
+    };
+
+    EXPECT_EQ( U64(0xB2D742EB5FA23398ULL), hashOf({3}) );
+    EXPECT_EQ( U64(0x59A8D98C8674C555ULL), hashOf({1, 2, 3}) );
+    EXPECT_EQ( U64(0x80140022C0094B49ULL), hashOf({0x0123456789ABCDEFULL}) );
+    EXPECT_EQ( U64(0xFCACBEBD5931A992ULL), hashOf({0xFFFFFFFFFFFFFFFFULL}) );
+    EXPECT_EQ( U64(0), hashOf({0}) ) << "a CRC with init 0 of zero bytes is 0";
+
+    {
+        Hash64 hash;
+        hash.append<int>(3); // the 4 bytes of the int, then 4 zero bytes, as the U64 3
+        hash.computeHash();
+        EXPECT_EQ( U64(0xB2D742EB5FA23398ULL), hash.value() );
+    }
+    {
+        Hash64 hash;
+        Hash64_appendQString( &hash, QString::fromUtf8("Natron") );
+        hash.computeHash();
+        EXPECT_EQ( U64(0x87805D5BFE7FA9FEULL), hash.value() );
+    }
+    {
+        Hash64 hash;
+        for (U64 i = 0; i < 1000; ++i) {
+            hash.append<U64>(i * 0x9E3779B97F4A7C15ULL);
+        }
+        hash.computeHash();
+        EXPECT_EQ( U64(0xAE2E2DB483055D2FULL), hash.value() );
+    }
 }
 
 // Python ImageLayer.getHash() returned 0, because the hash was read before being computed (#1275).

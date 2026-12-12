@@ -172,6 +172,8 @@ set(NATRON_BUILD_CONFIG "" CACHE STRING
 set_property(CACHE NATRON_BUILD_CONFIG PROPERTY STRINGS "" SNAPSHOT ALPHA BETA RC STABLE CUSTOM)
 set(NATRON_BUILD_NUMBER "0" CACHE STRING
     "build number of an ALPHA, BETA or RC release (e.g. 2 for RC2)")
+set(NATRON_BUILD_DATE "" CACHE STRING
+    "UTC date of a SNAPSHOT build, YYYYMMDD, that the update check compares with the weekly builds' (empty: unknown)")
 set(NATRON_CUSTOM_BUILD_USER_NAME "" CACHE STRING
     "for a CUSTOM build, the name shown instead of the version (\"Natron for <name>\")")
 
@@ -194,8 +196,8 @@ if(WIN32)
     # Debug builds need minimal optimizations to avoid excessive link times and link errors related to Eigen.
     add_compile_options($<$<CONFIG:Debug>:-O>)
 endif()
-# Only for the Windows settings below, which need it at configure time: Natron is built on Windows
-# with MSYS2 (Makefiles or Ninja), single-configuration generators that set CMAKE_BUILD_TYPE.
+# Only for the Windows setting below, which needs it at configure time: Natron is built on Windows
+# with MSYS2 and Ninja, a single-configuration generator that sets CMAKE_BUILD_TYPE.
 set(IS_DEBUG_BUILD OFF)
 if(CMAKE_BUILD_TYPE MATCHES "^(debug|Debug|DEBUG)$")
     set(IS_DEBUG_BUILD ON)
@@ -325,9 +327,12 @@ if(SHIBOKEN_QT_FRAMEWORK_ARGS)
     list(REMOVE_DUPLICATES SHIBOKEN_QT_FRAMEWORK_ARGS)
 endif()
 
-if(IS_DEBUG_BUILD AND WIN32)
-    # Remove NDEBUG from Shiboken INTERFACE_COMPILE_DEFINITIONS so it is not inherited in debug builds.
-    get_property(SHIBOKEN_DEFS TARGET ${SHIBOKEN_LIB} PROPERTY INTERFACE_COMPILE_DEFINITIONS)
+# A Release Shiboken (the Natron SDKs, MSYS2) puts NDEBUG in the INTERFACE_COMPILE_DEFINITIONS of its library
+# target, so everything that links it would inherit it, and a Debug build would have no assertions. Remove it on
+# every platform and in every configuration: the build type (CMAKE_CXX_FLAGS_<CONFIG>) and NATRON_NO_ASSERTIONS
+# decide whether NDEBUG is defined. The PySide targets define no NDEBUG.
+get_property(SHIBOKEN_DEFS TARGET ${SHIBOKEN_LIB} PROPERTY INTERFACE_COMPILE_DEFINITIONS)
+if(SHIBOKEN_DEFS)
     list(REMOVE_ITEM SHIBOKEN_DEFS NDEBUG)
     set_property(TARGET ${SHIBOKEN_LIB} PROPERTY INTERFACE_COMPILE_DEFINITIONS ${SHIBOKEN_DEFS})
 endif()
@@ -498,6 +503,21 @@ set(OFX_SUPPORTS_PARAMETRIC ON)
 # OpenGL contexts (CGL, WGL, EGL, GLX), textures and renders (#1984). EGL, libGL and libX11 are
 # loaded at run time.
 set(OFX_HOSTSUPPORT_OPENGL ON)
+# openfx::HostSupportOpenCL (target OfxHostOpenCL): OpenCL devices, queues and renders. The OpenCL ICD loader (the
+# OpenCL framework on macOS) is loaded at run time: no build dependency.
+set(OFX_HOSTSUPPORT_OPENCL ON)
+# openfx::HostSupportMetal (target OfxHostMetal): Metal devices, command queues and renders (Metal buffers and
+# textures), macOS only. Objective-C++ with ARC inside the library; its headers are plain C++, so Natron's own sources
+# stay C++. The Metal and Foundation frameworks are in every macOS SDK.
+if(APPLE)
+    set(OFX_HOSTSUPPORT_METAL ON)
+endif()
+# openfx::HostSupportCUDA (target OfxHostCUDA, libs/OpenFX/HostSupport/src/cuda): CUDA devices, streams and renders
+# (#1987), on Linux and Windows; macOS has no CUDA, and nothing CUDA is built there. The CUDA driver (libcuda.so.1,
+# nvcuda.dll) is loaded at run time: no CUDA toolkit is needed.
+if(NOT APPLE)
+    set(OFX_HOSTSUPPORT_CUDA ON)
+endif()
 # openfx's HostSupport Python bindings (HostSupport/python, which needs nanobind): not used by Natron
 set(OFX_PYTHON_BINDINGS OFF)
 add_subdirectory(libs/OpenFX EXCLUDE_FROM_ALL)
@@ -505,6 +525,13 @@ target_sources(OfxHost PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/libs/OpenFX_extension
 target_include_directories(OfxHost PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/libs/OpenFX_extensions>)
 add_library(HostSupport ALIAS OfxHost)
 add_library(HostSupportOpenGL ALIAS OfxHostOpenGL)
+add_library(HostSupportOpenCL ALIAS OfxHostOpenCL)
+if(APPLE)
+    add_library(HostSupportMetal ALIAS OfxHostMetal)
+endif()
+if(OFX_HOSTSUPPORT_CUDA)
+    add_library(HostSupportCUDA ALIAS OfxHostCUDA)
+endif()
 
 # Release flavour, read by Global/Macros.h. Set after the bundled libs and
 # HostSupport so that changing the build number does not rebuild them.
@@ -537,6 +564,10 @@ if(NOT _natron_build_config STREQUAL "")
     message(STATUS "Natron release flavour: ${_natron_build_config}, build number ${NATRON_BUILD_NUMBER}")
 endif()
 add_compile_definitions(NATRON_BUILD_NUMBER=${NATRON_BUILD_NUMBER})
+# only Engine/AppInstance.cpp reads it (Engine/CMakeLists.txt): a new date rebuilds that file only
+if(NOT NATRON_BUILD_DATE STREQUAL "" AND NOT NATRON_BUILD_DATE MATCHES "^[1-9][0-9][0-9][0-9][01][0-9][0-3][0-9]$")
+    message(FATAL_ERROR "NATRON_BUILD_DATE must be empty or a date, YYYYMMDD, not '${NATRON_BUILD_DATE}'")
+endif()
 if(_natron_build_config STREQUAL "CUSTOM")
     # Only for a CUSTOM build: Global/Macros.h stringizes the
     # token, so it must be the bare name. Quotes, or an empty token, would end up in the

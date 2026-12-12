@@ -405,6 +405,8 @@ DSTransformKeysCommand::undo()
         it->first->getInternalKnob()->cloneCurve(ViewSpec::all(), it->first->getDimension(), *it->second.oldCurve);
         setKeys(it->second.keys, it->second.oldKeys);
     }
+    // the keyframes get back the missing options that they kept (cloneCurve() keeps only those of the same keyframes)
+    _oldOptions.restore();
     for (std::list<KnobHolder*>::iterator it = differentKnobs.begin(); it != differentKnobs.end(); ++it) {
         (*it)->endChanges();
     }
@@ -441,6 +443,7 @@ DSTransformKeysCommand::redo()
         for (TransformKeys::iterator it = _keys.begin(); it != _keys.end(); ++it) {
             it->second.oldCurve.reset( new Curve( *it->first->getInternalKnob()->getCurve( ViewIdx(0), it->first->getDimension() ) ) );
             it->second.oldKeys = getKeys(it->second.keys);
+            _oldOptions.record( it->first->getInternalKnob() );
         }
         for (TransformKeys::iterator it = _keys.begin(); it != _keys.end(); ++it) {
             for (DopeSheetKeyPtrList::iterator it2 = it->second.keys.begin(); it2 != it->second.keys.end(); ++it2) {
@@ -451,6 +454,7 @@ DSTransformKeysCommand::redo()
         for (TransformKeys::iterator it = _keys.begin(); it != _keys.end(); ++it) {
             it->second.newCurve.reset( new Curve( *it->first->getInternalKnob()->getCurve( ViewIdx(0), it->first->getDimension() ) ) );
             it->second.newKeys = getKeys(it->second.keys);
+            _newOptions.record( it->first->getInternalKnob() );
         }
         _firstRedoCalled = true;
     } else {
@@ -458,6 +462,7 @@ DSTransformKeysCommand::redo()
             it->first->getInternalKnob()->cloneCurve(ViewIdx(0), it->first->getDimension(), *it->second.newCurve);
             setKeys(it->second.keys, it->second.newKeys);
         }
+        _newOptions.restore();
     }
 
     for (std::list<KnobHolder*>::iterator it = differentKnobs.begin(); it != differentKnobs.end(); ++it) {
@@ -841,11 +846,19 @@ void
 DSRemoveKeysCommand::undo()
 {
     addOrRemoveKeyframe(true);
+    // the keyframes get back the missing options that they kept
+    _options.restore();
 }
 
 void
 DSRemoveKeysCommand::redo()
 {
+    for (std::vector<DopeSheetKey>::const_iterator it = _keys.begin(); it != _keys.end(); ++it) {
+        const DSKnobPtr knobContext = it->context.lock();
+        if (knobContext) {
+            _options.record( knobContext->getInternalKnob() );
+        }
+    }
     addOrRemoveKeyframe(false);
 }
 
@@ -982,6 +995,8 @@ DSPasteKeysCommand::addOrRemoveKeyframe(bool add)
         if (!knobContext) {
             continue;
         }
+        // the options that the keyframes pasted to a choice param get, by dimension and time
+        std::map<int, KnobChoice::KeyframeOptions> options;
         for (std::size_t i = 0; i < _keys.size(); ++i) {
 
             int dim = knobContext->getDimension();
@@ -1012,6 +1027,9 @@ DSPasteKeysCommand::addOrRemoveKeyframe(bool add)
                             k.setTime(setTime);
 
                             knob->setKeyFrame(k, ViewSpec::all(), j, eValueChangedReasonNatronGuiEdited);
+                            if ( !_keys[i].option.id.empty() ) {
+                                options[j][setTime] = _keys[i].option;
+                            }
                         }
                     }
                 }
@@ -1024,6 +1042,11 @@ DSPasteKeysCommand::addOrRemoveKeyframe(bool add)
             }
             
             knob->endChanges();
+        }
+        // the pasted keyframes get the options of the copied ones: the param changes once more, with the final options
+        KnobChoice* isChoice = dynamic_cast<KnobChoice*>( knobContext->getInternalKnob().get() );
+        for (std::map<int, KnobChoice::KeyframeOptions>::const_iterator it2 = options.begin(); isChoice && it2 != options.end(); ++it2) {
+            isChoice->pasteKeyframeOptions(it2->second, it2->first);
         }
     }
 

@@ -17,7 +17,7 @@ Features
   Other OpenFX plug-ins can be installed: add their folder to "OpenFX plug-ins search path" in Edit → Preferences → Plug-ins.
 
 * **Commercial OpenFX plug-ins**, for example from `RE:Vision Effects <https://revisionfx.com/>`_, `Boris FX <https://borisfx.com/>`_ (Sapphire) or `Neat Video <https://www.neatvideo.com/>`_. See the FAQ about :doc:`commercial plug-ins <getstarted-about-faq>`, and :ref:`openfx-software` for other OpenFX plug-ins and hosts.
-* **OpenFX support:** Natron implements the OpenFX 1.5 host API, with the Natron and Nuke extensions. It supports the OpenFX 1.5 Draw suite (overlays), Bytes parameters and string choice parameters, but not yet OpenFX color management, or CUDA, Metal and OpenCL rendering (Natron renders on the CPU, or with OpenGL).
+* **OpenFX support:** Natron implements the OpenFX 1.5 host API, with the Natron and Nuke extensions. It supports the OpenFX 1.5 Draw suite (overlays), Bytes parameters and string choice parameters, and GPU rendering with OpenGL, OpenCL, Metal (macOS) and CUDA (Linux and Windows), but not yet OpenFX color management.
 * **Familiar user interface:** the interface follows the conventions of other node-based compositors. Its panes can be rearranged and spread over several screens, and layouts can be saved and reused.
 * **Fast feedback:** the multi-threaded rendering pipeline and proxy rendering (computing at a lower resolution) keep the viewer responsive.
 * **Multi-tasking:** Natron can render several graphs at the same time, and use all the cores of the CPU.
@@ -33,7 +33,7 @@ Features
 
 New in Natron 2.6:
 
-* **Project file formats:** projects are saved in a binary format by default, smaller and faster to load and save. To share a project with Natron 2.5 users, save it as *Text (Natron 2.5 compatible)*. A project can also be saved as a Python script. See :ref:`the project file formats <project-file-formats>`.
+* **Project file formats:** projects are saved in a binary format by default, smaller and faster to load and save. A project can also be saved as human-readable text (XML), or as a Python script. Natron 2.5 and earlier cannot open the projects saved by Natron 2.6. See :ref:`the project file formats <project-file-formats>`.
 * **Arm processors:** native builds for Linux on aarch64 and, as a preview, for Windows 11 on Arm, in addition to macOS on Apple Silicon.
 * **JPEG XL** images can be read and written by the Natron builds for macOS, Linux and Windows.
 * **Projects render as they were saved:** Read and Write nodes keep the version of the decoder or encoder that the project was saved with (see :ref:`decoder-version`).

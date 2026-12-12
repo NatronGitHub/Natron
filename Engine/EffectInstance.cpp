@@ -65,6 +65,7 @@
 #include "Engine/OfxOverlayInteract.h"
 #include "Engine/OfxImageEffectInstance.h"
 #include "Engine/GPUContextPool.h"
+#include "Engine/GPURender.h"
 #include "Engine/GraphDepthGuard.h"
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/PluginMemory.h"
@@ -129,6 +130,12 @@ EffectInstance::lock(const ImagePtr & entry)
     NodePtr n = _node.lock();
 
     n->lock(entry);
+}
+
+GPUSupport
+EffectInstance::supportsGPURender(GPUApi /*api*/) const
+{
+    return GPUSupport::None;
 }
 
 bool
@@ -369,7 +376,10 @@ EffectInstance::invalidateParallelRenderArgsTLS()
     assert( !tls->frameArgs.empty() );
     const ParallelRenderArgsPtr& back = tls->frameArgs.back();
     for (NodesList::iterator it = back->rotoPaintNodes.begin(); it != back->rotoPaintNodes.end(); ++it) {
-        (*it)->getEffectInstance()->invalidateParallelRenderArgsTLS();
+        // a RotoPaint tree node destroyed during the render keeps these arguments on its effect, which is going away
+        if (EffectInstancePtr rotoPaintEffect = (*it)->getEffectInstance()) {
+            rotoPaintEffect->invalidateParallelRenderArgsTLS();
+        }
     }
     tls->frameArgs.pop_back();
 }
@@ -1615,12 +1625,16 @@ EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
             bool convertible = (imgComps.isColorPlane() && components.isColorPlane()) || (imgComps == components);
             if ( (imgMMlevel == mipmapLevel) && convertible &&
                  ( getSizeOfForBitDepth(imgDepth) >= getSizeOfForBitDepth(bitdepth) ) /* && imgComps == components && imgDepth == bitdepth*/ ) {
-                ///We found  a matching image
-
-                *image = *it;
-                break;
+                ///We found  a matching image (the first one): the finer images are still looked at, for the pixels
+                ///that it lacks
+                if (!*image) {
+                    *image = *it;
+                }
             } else {
-                if ( (*it)->getStorageMode() != eStorageModeRAM || (imgMMlevel >= mipmapLevel) || !convertible ||
+                // A finer image in RAM (the node cache) or on disk (the cache of the DiskCache node) is downscaled.
+                // (OpenGL renders are not cached: they are read back into RAM images that are not cached.)
+                const StorageModeEnum imgStorage = (*it)->getStorageMode();
+                if ( ( (imgStorage != eStorageModeRAM) && (imgStorage != eStorageModeDisk) ) || (imgMMlevel >= mipmapLevel) || !convertible ||
                      ( getSizeOfForBitDepth(imgDepth) < getSizeOfForBitDepth(bitdepth) ) ) {
                     ///Either smaller resolution or not enough components or bit-depth is not as deep, don't use the image
                     continue;
@@ -1639,6 +1653,57 @@ EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
             }
         } //end for
 
+        // Downscales into dst (at mipmapLevel) the part of the finer image src that covers dst
+        auto downscaleFiner = [&](const ImagePtr & src, const ImagePtr & dst, const RectD & rod) {
+            /*
+               Since the RoDs of the 2 mipmaplevels are different, their bounds do not match exactly as po2
+               To determine which portion we downscale, we downscale the initial image bounds to the mipmap level
+               of the downscale image, clip it against the bounds of the downscale image, re-upscale it to the
+               original mipmap level and ensure that it lies into the original image bounds
+             */
+            const RectI srcBounds = src->getBounds();
+            const int downscaleLevels = dst->getMipmapLevel() - src->getMipmapLevel();
+            RectI dstRoi = srcBounds.downscalePowerOfTwoSmallestEnclosing(downscaleLevels);
+            dstRoi.clipIfOverlaps( dst->getBounds() );
+            dstRoi = dstRoi.upscalePowerOfTwo(downscaleLevels);
+            dstRoi.clipIfOverlaps(srcBounds);
+
+            if (srcBounds.area() > 1) {
+                src->downscaleMipmap( rod, dstRoi, src->getMipmapLevel(), dst->getMipmapLevel(), src->usesBitMap(), dst.get() );
+            } else {
+                dst->pasteFrom(*src, srcBounds);
+            }
+        };
+
+        if ( *image && imageToConvert && ( imageToConvert->getComponents() == (*image)->getComponents() ) &&
+             ( imageToConvert->getBitDepth() == (*image)->getBitDepth() ) && !(*image)->isComplete() ) {
+            // The image at the requested level lacks pixels that a finer image may have: when another render of the
+            // same frame is still downscaling it (e.g. after a zoom, the render of the zoom and a refresh), when its
+            // render was aborted, or when it was rendered over another region. The part of the finer image above the
+            // pixels it lacks is downscaled into a temporary image, and only the pixels that the temporary image has
+            // and that this image lacks (neither rendered nor being rendered) are copied into it and marked rendered.
+            std::list<RectI> rest;
+            (*image)->getRestToRender( (*image)->getBounds(), rest );
+            RectI missing;
+            for (std::list<RectI>::const_iterator r = rest.begin(); r != rest.end(); ++r) {
+                missing.merge(*r);
+            }
+            // only the part that the finer image covers (none: the node renders the missing pixels)
+            missing = missing.intersect( imageToConvert->getBounds().downscalePowerOfTwoSmallestEnclosing(
+                                             mipmapLevel - imageToConvert->getMipmapLevel() ) );
+            if ( !missing.isNull() ) {
+                imageToConvert->allocateMemory();
+                (*image)->allocateMemory();
+                const RectD rod = rodParam ? *rodParam : imageToConvert->getRoD();
+                ImagePtr tmp = std::make_shared<Image>( (*image)->getComponents(), rod, missing, mipmapLevel,
+                                                        (*image)->getPixelAspectRatio(), (*image)->getBitDepth(),
+                                                        (*image)->getPremultiplication(), (*image)->getFieldingOrder(),
+                                                        true ); // useBitmap
+                downscaleFiner(imageToConvert, tmp, rod);
+                (*image)->fillUnrenderedFrom(*tmp, missing);
+            }
+        }
+
         if (imageToConvert && !*image) {
             ///Ensure the image is allocated
             (imageToConvert)->allocateMemory();
@@ -1648,9 +1713,6 @@ EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
                 ImageParamsPtr oldParams = imageToConvert->getParams();
 
                 assert(imageToConvert->getMipmapLevel() < mipmapLevel);
-
-                //This is the bounds of the upscaled image
-                RectI imgToConvertBounds = imageToConvert->getBounds();
 
                 //The rodParam might be different of oldParams->getRoD() simply because the RoD is dependent on the mipmap level
                 const RectD & rod = rodParam ? *rodParam : oldParams->getRoD();
@@ -1670,7 +1732,9 @@ EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
                                                                                oldParams->getBitDepth(),
                                                                                oldParams->getPremultiplication(),
                                                                                oldParams->getFieldingOrder(),
-                                                                               eStorageModeRAM);
+                                                                               // in the same cache as the finer image, where the
+                                                                               // next lookup of this node finds it
+                                                                               imageToConvert->getStorageMode() );
 
 
 
@@ -1681,27 +1745,7 @@ EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
                 }
 
 
-                /*
-                   Since the RoDs of the 2 mipmaplevels are different, their bounds do not match exactly as po2
-                   To determine which portion we downscale, we downscale the initial image bounds to the mipmap level
-                   of the downscale image, clip it against the bounds of the downscale image, re-upscale it to the
-                   original mipmap level and ensure that it lies into the original image bounds
-                 */
-                int downscaleLevels = img->getMipmapLevel() - imageToConvert->getMipmapLevel();
-                RectI dstRoi = imgToConvertBounds.downscalePowerOfTwoSmallestEnclosing(downscaleLevels);
-                dstRoi.clipIfOverlaps(downscaledBounds);
-                dstRoi = dstRoi.upscalePowerOfTwo(downscaleLevels);
-                dstRoi.clipIfOverlaps(imgToConvertBounds);
-
-                if (imgToConvertBounds.area() > 1) {
-                    imageToConvert->downscaleMipmap( rod,
-                                                     dstRoi,
-                                                     imageToConvert->getMipmapLevel(), img->getMipmapLevel(),
-                                                     imageToConvert->usesBitMap(),
-                                                     img.get() );
-                } else {
-                    img->pasteFrom(*imageToConvert, imgToConvertBounds);
-                }
+                downscaleFiner(imageToConvert, img, rod);
 
                 imageToConvert = img;
             }
@@ -2527,10 +2571,17 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
 
                 return eRenderingFunctorRetOK;
             } else {
-                assert( identityPlanes.size() == planes.planes.size() );
-
-                std::map<ImagePlaneDesc, ImagePtr>::iterator idIt = identityPlanes.begin();
-                for (std::map<ImagePlaneDesc, EffectInstance::PlaneToRender>::iterator it = planes.planes.begin(); it != planes.planes.end(); ++it, ++idIt) {
+                for (std::map<ImagePlaneDesc, EffectInstance::PlaneToRender>::iterator it = planes.planes.begin(); it != planes.planes.end(); ++it) {
+                    // the image of the same plane (the identity input may lack some of the planes asked; both maps
+                    // are keyed by plane, and a colour plane is a colour plane whatever its components)
+                    std::map<ImagePlaneDesc, ImagePtr>::iterator idIt = identityPlanes.find(it->first);
+                    if ( idIt == identityPlanes.end() ) {
+                        it->second.renderMappedImage->fillZero(renderMappedRectToRender);
+                        if ( frameArgs->stats && frameArgs->stats->isInDepthProfilingEnabled() ) {
+                            frameArgs->stats->addRenderInfosForNode( _publicInterface->getNode(),  tls->currentRenderArgs.identityInput->getNode(), it->first.getChannelsLabel(), renderMappedRectToRender, timeRecorder->getTimeSinceCreation() );
+                        }
+                        continue;
+                    }
                     if ( renderFullScaleThenDownscale && ( idIt->second->getMipmapLevel() > it->second.fullscaleImage->getMipmapLevel() ) ) {
                         if ( !idIt->second->getBounds().contains(renderMappedRectToRender) ) {
                             ///Fill the RoI with 0's as the identity input image might have bounds contained into the RoI
@@ -2681,8 +2732,8 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                     // An image the plug-in fetched could not be rendered because the graph is too
                     // deep: the result is wrong, don't mark it as rendered in the cache.
                     st = eStatusFailed;
-                } else if ( planes.useOpenGL && tls->currentRenderArgs.openGLInputTextureFailed ) {
-                    // An input could not be loaded into a texture (#1945). The plug-in should have returned
+                } else if ( planes.useGPU && tls->currentRenderArgs.openGLInputTextureFailed ) {
+                    // An input could not be given to the GPU API (OpenGL: a texture, #1945; the buffer APIs: GPURenderSession::failed()). The plug-in should have returned
                     // kOfxStatErrMemory ("The plug-in should abort the GL render and return kOfxStatErrMemory,
                     // after which the host can decide to retry the operation with CPU based processing",
                     // ofxGPURender.h, clipLoadTexture), but it may have rendered without that input (e.g. a
@@ -2823,10 +2874,11 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                     /*
                      * BitDepth/Components conversion required as well as downscaling, do conversion to a tmp buffer
                      */
+                    // full-scale pixels (renderMappedRectToRender), so mipmap level 0: downscaleMipmap() uses it
                     ImagePtr tmp = std::make_shared<Image>(it->second.fullscaleImage->getComponents(),
                                                              it->second.tmpImage->getRoD(),
                                                              renderMappedRectToRender,
-                                                             mipmapLevel,
+                                                             0,
                                                              it->second.tmpImage->getPixelAspectRatio(),
                                                              it->second.fullscaleImage->getBitDepth(),
                                                              it->second.fullscaleImage->getPremultiplication(),
@@ -3994,7 +4046,9 @@ EffectInstance::getRegionOfDefinition_public(U64 hash,
 
         if ( getNode()->isNodeDisabled() ) {
             NodePtr preferredInput = getNode()->getPreferredInputNode();
-            if (!preferredInput) {
+            // no input, or one destroyed during the render (Node::destroyNode() on the main thread)
+            EffectInstancePtr preferredEffect = preferredInput ? preferredInput->getEffectInstance() : EffectInstancePtr();
+            if (!preferredEffect) {
                 // the output is black (see isIdentity_public()): an empty RoD, not a failure (#1602)
                 rod->clear();
                 if (isProjectFormat) {
@@ -4004,7 +4058,7 @@ EffectInstance::getRegionOfDefinition_public(U64 hash,
                 return eStatusOK;
             }
 
-            return preferredInput->getEffectInstance()->getRegionOfDefinition_public(preferredInput->getEffectInstance()->getRenderHash(), time, scale, view, rod, isProjectFormat);
+            return preferredEffect->getRegionOfDefinition_public(preferredEffect->getRenderHash(), time, scale, view, rod, isProjectFormat);
         }
 
         StatusEnum ret;
@@ -4131,7 +4185,10 @@ EffectInstance::getFrameRange_public(U64 hash,
         }
         NON_RECURSIVE_ACTION();
         getFrameRange(first, last);
-        _imp->actionsCache->setTimeDomainResult(hash, *first, *last);
+        // before the plug-in instance is set up, getFrameRange() gives the default frame range, not the effect's (#2439)
+        if ( isEffectCreated() ) {
+            _imp->actionsCache->setTimeDomainResult(hash, *first, *last);
+        }
     }
 }
 
@@ -4879,6 +4936,20 @@ EffectInstance::getThreadLocalRenderedPlanes(std::map<ImagePlaneDesc, EffectInst
 }
 
 bool
+EffectInstance::getThreadLocalPlaneBeingRendered(ImagePlaneDesc* planeBeingRendered) const
+{
+    EffectTLSDataPtr tls = _imp->getTLSData();
+
+    if (tls && tls->currentRenderArgs.validArgs) {
+        *planeBeingRendered = tls->currentRenderArgs.outputPlaneBeingRendered;
+
+        return true;
+    }
+
+    return false;
+}
+
+bool
 EffectInstance::getThreadLocalNeededComponents(ComponentsNeededMapPtr* neededComps) const
 {
     EffectTLSDataPtr tls = _imp->getTLSData();
@@ -4896,11 +4967,20 @@ EffectInstance::getThreadLocalNeededComponents(ComponentsNeededMapPtr* neededCom
 void
 EffectInstance::updateThreadLocalRenderTime(double time)
 {
-    if ( QThread::currentThread() != qApp->thread() ) {
-        EffectTLSDataPtr tls = _imp->getTLSData();
-        if (tls && tls->currentRenderArgs.validArgs) {
-            tls->currentRenderArgs.time = time;
-        }
+    EffectTLSDataPtr tls = _imp->getTLSData();
+
+    // Only the render args of an instance changed action of this node: those that onKnobValueChanged_public() sets,
+    // an analysis whose tree root is this node (outside a render, whose args are currentRenderArgs). The values
+    // without a time (getValue()) are read at their time (getCurrentTime()): they follow the timeline, as after the
+    // action. Only this node's move: the nodes upstream, whose render args are set when the action first reads an
+    // input (eTreeSetupWhenUsed), get the action's time, which doesn't matter since the action passes a time to read
+    // them. Other render args (a render, a viewer's) keep their time.
+    if ( !tls || tls->currentRenderArgs.validArgs || tls->frameArgs.empty() ) {
+        return;
+    }
+    const ParallelRenderArgsPtr& args = tls->frameArgs.back();
+    if ( args->isAnalysis && (args->treeRoot == getNode()) ) {
+        args->time = time;
     }
 }
 
@@ -5212,6 +5292,10 @@ EffectInstancePtr
 EffectInstance::getNearestNonDisabled() const
 {
     EffectInstancePtr effect = getNode()->getEffectInstance();
+    if (!effect) {
+        // the node was destroyed during the render (Node::destroyNode() on the main thread)
+        return EffectInstancePtr();
+    }
     std::set<const EffectInstance*> visited; // against a broken graph with a cycle
 
     while ( effect->getNode()->isNodeDisabled() && visited.insert( effect.get() ).second ) {
@@ -6125,6 +6209,12 @@ EffectInstance::Implementation::checkMetadata(NodeMetadata &md)
 
         ++nbConnectedInputs;
 
+        // the metadata PARs of the inputs are all the output's (getDefaultMetadata()): the PAR of the connected
+        // node tells whether the image is relabelled (a Reformat resamples it, see PixelAspectReformat)
+        if ( !supportsMultipleClipPARs && (inputs[i]->getAspectRatio(-1) != outputPAR) ) {
+            mustWarnPAR = true;
+        }
+
         const double fps = inputs[i]->getFrameRate();
 
 
@@ -6178,7 +6268,9 @@ EffectInstance::Implementation::checkMetadata(NodeMetadata &md)
         warnings[Node::eStreamWarningFrameRate] = QString();
     }
 
-    if (mustWarnPAR && nbConnectedInputs > 1) {
+    // the OpenFX effects only, as the check of their connections (PixelAspectReformat::getMismatch()): a Group or a
+    // RotoPaint gives its inputs to nodes inside it, which handle their PARs
+    if ( mustWarnPAR && (nbConnectedInputs > 1) && _publicInterface->isOpenFX() ) {
         QString parWarnings = tr("One or multiple input have a pixel aspect ratio different of the output. It is not "
                                  "handled correctly by this node and may yield unwanted results. Please adjust the "
                                  "pixel aspect ratios of the inputs so that they match by using a Reformat node.");

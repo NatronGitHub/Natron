@@ -24,6 +24,10 @@
 #1937 /ProjectGui/NodesGui/*{Viewer*}/[rgb]
 #1937 /ProjectGui/NodesGui/*{Viewer*}/Width
 #1937 /ProjectGui/NodesGui/*{Viewer*}/Height
+# The parameters of a Viewer that NatronRenderer keeps without creating it: the .py doesn't write them
+# (Group.setViewerWithoutGui() sets its inputs and its position only). Natron 1 saved every parameter of a node:
+# the Viewer of Spaceship_Natron.ntp has four, at their defaults
+#1937 /Project/NodesCollection/{Viewer2}/{*} Spaceship/Spaceship_Natron.ntp
 
 # Kept by design (#2009 is fixed): an older project keeps the derivatives that it saved, which 2.6 no longer
 # computes (they depended on the order the keyframes were set in), so that it renders as before; the Python
@@ -36,6 +40,10 @@
 # option at the saved default index, a layer that the menu doesn't have yet when the .py loads
 #2538 /Project/NodesCollection/{HSVTool1}/{channels}/#0/Default BayMax/Natron2_BayMaxProject_2[12]_fixed.ntp
 #2538 /Project/NodesCollection/{ZRemap_Normalize_Z}/{Invert1}/{channels}/#0/Default BayMax/Natron2_BayMaxProject_2[12]_fixed.ntp
+# The same for the input layer menu of two Premult nodes of the Spaceship projects 21, 22 and test: its default is 1
+# in the .ntp and 0 after the round trip, which the test reports as a value only in the .ntp
+#2538 /Project/NodesCollection/{Premult1[45]}/{inputPlane}/#0/Value Spaceship/Spaceship_Natron_2[12]_fixed.ntp
+#2538 /Project/NodesCollection/{Premult1[45]}/{inputPlane}/#0/Value Spaceship/test.ntp
 
 # Kept by design (#2014 is closed, the Developers Guide says so: python-projects.rst): PyPlug instances
 # get the installed PyPlug's parameter definitions. (The defaults of plug-in parameters that the .ntp saved
@@ -56,3 +64,10 @@
 # Python has no parameter for a Double of 9 dimensions (the Extra Matrix of a Roto node and of its shapes):
 # getParam() returns None, so the exported lines do nothing
 #2456 */{extraMatrix}*
+
+# The ICC profile menus of ReadPSD (openfx-arena): a profile that the machine doesn't have shows as an extra option,
+# "<name> (not installed)", that the plug-in adds and selects when its instance is created with the saved name (an
+# .ntp). A .py creates the decoder first, and the plug-in is not told about the name that the script sets, so the
+# menu stays at its default (the name, which the render uses, is kept)
+#2536 /Project/NodesCollection/{ReadPSD1}/{iccRGB}/#0/Value Test*/test.ntp
+#2536 /Project/NodesCollection/{ReadPSD1}/{iccOut}/#0/Value Test*/test.ntp

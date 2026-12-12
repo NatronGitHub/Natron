@@ -96,13 +96,6 @@ RotoLayer::RotoLayer(const RotoContextPtr& context,
 {
 }
 
-RotoLayer::RotoLayer(const RotoLayer & other)
-    : RotoItem( other.getContext(), other.getScriptName(), other.getParentLayer() )
-    , _imp( new RotoLayerPrivate() )
-{
-    clone(&other);
-}
-
 RotoLayer::~RotoLayer()
 {
 }
@@ -119,36 +112,21 @@ RotoLayer::clone(const RotoItem* other)
     RotoLayerPtr this_shared = std::dynamic_pointer_cast<RotoLayer>( shared_from_this() );
     assert(this_shared);
 
-    QMutexLocker l(&itemMutex);
-
-    _imp->items.clear();
-    for (std::list<RotoItemPtr>::const_iterator it = isOtherLayer->_imp->items.begin();
-         it != isOtherLayer->_imp->items.end(); ++it) {
-        RotoLayerPtr isLayer = std::dynamic_pointer_cast<RotoLayer>(*it);
-        BezierPtr isBezier = std::dynamic_pointer_cast<Bezier>(*it);
-        RotoStrokeItemPtr isStroke = std::dynamic_pointer_cast<RotoStrokeItem>(*it);
-        if (isBezier) {
-            BezierPtr copy( new Bezier(*isBezier, this_shared) );
-            copy->createNodes();
-            _imp->items.push_back(copy);
-        } else if (isStroke) {
-            RotoStrokeItemPtr copy( new RotoStrokeItem( isStroke->getBrushType(),
-                                                                        isStroke->getContext(),
-                                                                        isStroke->getScriptName() + "copy",
-                                                                        RotoLayerPtr() ) );
-            copy->createNodes();
-            _imp->items.push_back(copy);
-            copy->setParentLayer(this_shared);
-        } else {
-            assert(isLayer);
-            if (isLayer) {
-                RotoLayerPtr copy( new RotoLayer(*isLayer) );
-                copy->setParentLayer(this_shared);
-                _imp->items.push_back(copy);
-                getContext()->addLayer(copy);
-            }
+    // the copies of the items, their nodes made before they get the values (makeItemCopy(), #2493)
+    std::list<RotoItemPtr> items;
+    const std::list<RotoItemPtr> otherItems = isOtherLayer->getItems_mt_safe();
+    for (std::list<RotoItemPtr>::const_iterator it = otherItems.begin(); it != otherItems.end(); ++it) {
+        const RotoItemPtr copy = RotoContext::makeItemCopy( *it, (*it)->getScriptName(), this_shared );
+        if (!copy) {
+            continue;
+        }
+        items.push_back(copy);
+        if ( const RotoLayerPtr isLayer = std::dynamic_pointer_cast<RotoLayer>(copy) ) {
+            getContext()->addLayer(isLayer);
         }
     }
+    QMutexLocker l(&itemMutex);
+    _imp->items = items;
 }
 
 void

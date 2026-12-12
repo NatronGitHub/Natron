@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs INSIDE a macOS tart VM (cirruslabs image, user "admin" with passwordless sudo).
-# Installs the Natron MacPorts SDK (same procedure as INSTALL_MACOS.md) and builds Natron.
+# Installs the Natron MacPorts SDK (same procedure as INSTALL_MACOS.md); its build step runs
+# build-dmg.sh, which builds Natron.
 # Driven from the host by natron-sdk.sh (image) and natron-build.sh (builds).
 #
 # Expects (synced from the host by tart-common.sh):
@@ -42,7 +43,7 @@ BUNDLE_ONLY_REBUILD=${BUNDLE_ONLY_REBUILD:-0}
 # tools/jenkins/macos-release.sh. The SDK image runs that macOS itself, with the Command Line
 # Tools and their macOS 14 SDK, so MacPorts' binary archives (built for the macOS they were made
 # on) can be used. Every port (their dylibs are bundled), OSMesa/LLVM and Natron itself are built
-# for it (step_build sets NATRON_MACOS_MIN, see tools/jenkins/common.sh).
+# for it (step_build passes it to build-dmg.sh as NATRON_MACOS_MIN, see tools/jenkins/common.sh).
 # shellcheck source=../jenkins/macos-release.sh
 . "$NATRON/tools/jenkins/macos-release.sh"
 macos_target=$NATRON_MACOS_RELEASE_MIN
@@ -531,11 +532,10 @@ step_python_qt() {
     sudo port select --set sphinx py$pyv-sphinx
     pip_install_wheel QtPy 1.11.2 83c502973e9fdd7b648d8267a421229ea3d9a0651c22e4c65a4d9228479c39b6
     local py=/opt/local/Library/Frameworks/Python.framework/Versions/$pyver
-    [ -e $py/lib/python$pyver/site-packages/shiboken2_generator/shiboken2-$pyver ] ||
-        sudo ln -s shiboken2 $py/lib/python$pyver/site-packages/shiboken2_generator/shiboken2-$pyver
     sudo ln -sf shiboken2-$pyver /opt/local/bin/shiboken2
     [ -e /opt/local/Library/lib ] || sudo ln -s Frameworks /opt/local/Library/lib
-    [ -f $py/lib/python$pyver/site-packages/shiboken2_generator/shiboken2-$pyver ]
+    # the generator that Natron's CMake build uses (cmake/PySide2FromPython.cmake)
+    [ -x $py/lib/python$pyver/site-packages/shiboken2_generator/shiboken2 ]
 }
 
 # Idempotent fixes of installed files that a port upgrade may undo, and the port selections
@@ -548,9 +548,6 @@ step_fixups() {
     sudo port select --set python python$pyv
     sudo port select --set python3 python$pyv
     sudo port select --set sphinx py$pyv-sphinx
-    local py=/opt/local/Library/Frameworks/Python.framework/Versions/$pyver
-    [ -e $py/lib/python$pyver/site-packages/shiboken2_generator/shiboken2-$pyver ] ||
-        sudo ln -s shiboken2 $py/lib/python$pyver/site-packages/shiboken2_generator/shiboken2-$pyver
     sudo ln -sf shiboken2-$pyver /opt/local/bin/shiboken2
     [ -e /opt/local/Library/lib ] || sudo ln -s Frameworks /opt/local/Library/lib
     if [ -x /opt/local/bin/dmgbuild-$pyver ]; then sudo ln -sf dmgbuild-$pyver /opt/local/bin/dmgbuild; fi
@@ -631,7 +628,7 @@ step_pins() {
 step_python_migrate() {
     local site=/opt/local/Library/Frameworks/Python.framework/Versions/$pyver/lib/python$pyver/site-packages
     if ! port -q installed py$pyv-pyside2 2>/dev/null | grep -q '(active)' ||
-        ! [ -f $site/shiboken2_generator/shiboken2-$pyver ] ||
+        ! [ -x $site/shiboken2_generator/shiboken2 ] ||
         ! python$pyver -c 'import qtpy, PySide2.QtCore' 2>/dev/null; then
         echo "===== installing the Python $pyver ports"
         step_python_qt
@@ -907,28 +904,12 @@ step_cleanup() {
     df -h /
 }
 
+# Natron, the plug-ins and the DMG (build-dmg.sh, which is not part of the SDK key), through the
+# proxy of this VM
 step_build() {
     start_http_proxy
-    if [ "${NATRON_LICENSE:-GPL}" = "COMMERCIAL" ]; then
-        # step_libs and step_update install them: fail now rather than after building Natron
-        for p in ffmpeg-lgpl libraw-lgpl libheif-lgpl; do
-            if ! port -q installed "$p" 2>/dev/null | grep -q '(active)'; then
-                echo "Error: $p is not installed in this image, update it with: tools/tart/natron-sdk.sh update"
-                return 1
-            fi
-        done
-    fi
-    mkdir -p "$WORKSPACE"
-    cd "$NATRON/tools/jenkins"
-    env NOUPDATE=1 WORKSPACE="$WORKSPACE" NATRON_MACOS_MIN="$macos_target" NATRON_LICENSE="${NATRON_LICENSE:-GPL}" \
-        GIT_URL=https://github.com/NatronGitHub/Natron.git GIT_BRANCH="${GIT_BRANCH:-RB-2.6}" \
-        UNIT_TESTS="${UNIT_TESTS:-false}" BUILD_NAME=natron_github_RB2 BUILD_NUMBER=1 \
-        COMPILE_TYPE=release MKJOBS="$JOBS" \
-        NATRON_BUILD_SYSTEM="${NATRON_BUILD_SYSTEM:-cmake}" NATRON_EXTRA_CMAKE_FLAGS="${NATRON_EXTRA_CMAKE_FLAGS:-}" \
-        ./launchBuildMain.sh
-    # launchBuildMain.sh can exit 0 after a failed sub-step: require the DMG
-    ls -l "$WORKSPACE/builds_archive/natron_github_RB2/1/"
-    ls "$WORKSPACE"/builds_archive/natron_github_RB2/1/*.dmg
+    env NATRON="$NATRON" WORKSPACE="$WORKSPACE" MKJOBS="$JOBS" NATRON_MACOS_MIN="$macos_target" \
+        bash "$NATRON/tools/tart/build-dmg.sh"
 }
 
 SDK_STEPS="disk nobrew clt macports macports_conf overlay sync pins osmesa compiler tools libs python_qt dmgtools rebuild_target fixups"

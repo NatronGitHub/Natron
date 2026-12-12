@@ -19,7 +19,10 @@
 // Tests of the in-memory image cache (the cache used for the images of the nodes):
 // - #1129: Cache::removeEntry(entry) removes that entry, not another one with an equal key;
 // - #1130: removing the entries of a node keeps the LRU order of the other entries;
-// - #2292: removing the entries of a node keeps those of an identical node, which share their hash lists.
+// - #2292: removing the entries of a node keeps those of an identical node, which share their hash lists;
+// - #2595: the trims under memory pressure (least recently used first, never the images in use, a cap until the
+//   pressure is gone, none after a trim that evicted nothing), and the chain from the monitor to the node cache. The
+//   eviction order stays plain LRU (#2606 discusses changing it).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -30,9 +33,12 @@
 #include "Global/Macros.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <list>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -45,6 +51,8 @@
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/Image.h"
 #include "Engine/ImageKey.h"
+#include "Engine/ImagePlaneDesc.h"
+#include "Engine/MemoryPressure.h"
 #include "Engine/Node.h"
 #include "Engine/Project.h"
 #include "Engine/ViewIdx.h"
@@ -225,6 +233,30 @@ TEST_F(ImageCacheTest, RemovingTheEntriesOfADestroyedNodeKeepsThoseOfAnIdentical
     EXPECT_EQ( imageBFirst->size() + imageBSecond->size(), ramOccupiedBy(_holderB) );
 }
 
+// #2222: a node's hash changes twice in a row (its input is connected, then a parameter is set), and the node renders
+// with the second hash before the cleaner thread has processed the request queued for the first one. That request must
+// keep the images of the node's latest hash: it removed the image just rendered, even while a render used it.
+TEST_F(ImageCacheTest, AnOutdatedHashChangeKeepsTheImagesOfTheLatestHash)
+{
+    const U64 oldHash = 0x1111111111111111ULL;
+    const U64 firstHash = 0x8888888888888888ULL;
+    const U64 latestHash = 0x9999999999999999ULL;
+    ImagePtr oldImage = createImage(makeKey(_holderA, oldHash), 0);
+    ImagePtr latestImage = createImage(makeKey(_holderA, latestHash), 0);
+    ASSERT_TRUE(oldImage && latestImage);
+
+    // the cleaner thread processes the request of the first hash after the second hash is queued
+    _cache->setCleanerThreadPaused(true);
+    _cache->removeAllEntriesWithDifferentNodeHashForHolderPublic(_holderA.get(), firstHash);
+    _cache->removeAllEntriesWithDifferentNodeHashForHolderPublic(_holderA.get(), latestHash);
+    _cache->setCleanerThreadPaused(false);
+    _cache->waitForDeleterThread(); // also waits for the cleaner thread
+
+    EXPECT_TRUE( isInCache(latestImage) ) << "the request of an earlier hash of the node removed the image of its latest hash";
+    EXPECT_FALSE( isInCache(oldImage) );
+    EXPECT_EQ( (std::size_t)1, hashesInCache().size() );
+}
+
 // #1350: the deleter and cleaner threads of the cache must be finished before the cache, which owns
 // their QThread, is destroyed, else Qt aborts the process with "QThread: Destroyed while thread is
 // still running". This happened at exit, in ~AppManager: waitForDeleterThread() returned before
@@ -248,4 +280,244 @@ TEST_F(ImageCacheTest, DestroyCacheWhileItsThreadsRun)
         }
         _cache.reset();
     }
+}
+
+// When the system is short of memory, the node cache is trimmed (MemoryPressureMonitor): the least recently used images
+// go first
+TEST_F(ImageCacheTest, TrimEvictsTheLeastRecentlyUsedFirst)
+{
+    const int n = 8;
+    std::vector<U64> hashes;
+    for (int i = 0; i < n; ++i) {
+        ImagePtr image = createImage(makeKey(_holderB, 0x5000 + i), 0, 32.);
+        ASSERT_TRUE( bool(image) );
+        image->allocateMemory();
+        hashes.push_back( image->getHashKey() );
+    }
+    const std::size_t full = _cache->getMemoryCacheSize();
+    ASSERT_LT( (std::size_t)0, full );
+
+    _cache->trimInMemoryPortion(0.5);
+
+    const std::list<U64> left = hashesInCache();
+    for (int i = 0; i < n; ++i) {
+        const bool kept = std::find(left.begin(), left.end(), hashes[i]) != left.end();
+        EXPECT_EQ(i >= n / 2, kept) << "image " << i << " of " << n << ", the first one the least recently used";
+    }
+    EXPECT_EQ( full / 2, _cache->getMemoryCacheSize() );
+}
+
+// A trim never evicts an image in use
+TEST_F(ImageCacheTest, TrimKeepsTheImagesInUse)
+{
+    ImagePtr held = createImage(makeKey(_holderB, 0x7000), 0, 32.);
+    ASSERT_TRUE( bool(held) );
+    held->allocateMemory();
+    for (int i = 1; i < 4; ++i) {
+        ImagePtr image = createImage(makeKey(_holderB, 0x7000 + i), 0, 32.);
+        ASSERT_TRUE( bool(image) );
+        image->allocateMemory();
+    }
+
+    _cache->trimInMemoryPortion(0.);
+
+    const std::list<U64> left = hashesInCache();
+    ASSERT_EQ( (std::size_t)1, left.size() );
+    EXPECT_EQ( held->getHashKey(), left.front() );
+}
+
+// A trim of an empty cache (a memory pressure signal just after a project load, #2595) sets no cap: a cap at that size
+// would stop the cache caching until the pressure is gone
+TEST_F(ImageCacheTest, TrimOfAnEmptyCacheSetsNoCap)
+{
+    _cache->trimInMemoryPortion(0.75);
+    const int n = 8;
+    std::size_t imageSize = 0;
+    for (int i = 0; i < n; ++i) {
+        ImagePtr image = createImage(makeKey(_holderB, 0xE000 + i), 0, 32.);
+        ASSERT_TRUE( bool(image) );
+        image->allocateMemory();
+        imageSize = image->size();
+    }
+    _cache->waitForDeleterThread();
+    EXPECT_EQ( (std::size_t)n, hashesInCache().size() );
+    EXPECT_EQ(n * imageSize, _cache->getMemoryCacheSize() );
+}
+
+// A trim that evicts nothing because all the images are in use (a heavy render under pressure) caps the cache at its
+// size: once they are released, the cache doesn't grow until allowGrowth()
+TEST_F(ImageCacheTest, TrimOfImagesAllInUseCapsTheCacheAtTheirSize)
+{
+    const int n = 4;
+    std::vector<ImagePtr> held;
+    for (int i = 0; i < n; ++i) {
+        held.push_back( createImage(makeKey(_holderB, 0xD000 + i), 0, 32.) );
+        ASSERT_TRUE( bool(held.back()) );
+        held.back()->allocateMemory();
+    }
+    const std::size_t imageSize = held.back()->size();
+    _cache->trimInMemoryPortion(0.5);
+    ASSERT_EQ( (std::size_t)n, hashesInCache().size() ) << "an image in use was evicted";
+    held.clear();
+
+    for (int i = 0; i < 2 * n; ++i) {
+        ImagePtr image = createImage(makeKey(_holderB, 0xD100 + i), 0, 32.);
+        ASSERT_TRUE( bool(image) );
+        image->allocateMemory();
+    }
+    _cache->waitForDeleterThread();
+    EXPECT_LE( _cache->getMemoryCacheSize(), (n + 1) * imageSize ) << "the cache grew while capped";
+}
+
+// After a trim, the cache keeps its trimmed size (it evicts the least recently used images to make room for new ones)
+// until allowGrowth(): the system has memory again
+TEST_F(ImageCacheTest, TrimCapsTheCacheUntilAllowGrowth)
+{
+    const int n = 8;
+    std::size_t imageSize = 0;
+    for (int i = 0; i < n; ++i) {
+        ImagePtr image = createImage(makeKey(_holderB, 0x8000 + i), 0, 32.);
+        ASSERT_TRUE( bool(image) );
+        image->allocateMemory();
+        imageSize = image->size();
+    }
+    _cache->trimInMemoryPortion(0.5);
+    const std::size_t cap = _cache->getMemoryCacheSize();
+    ASSERT_EQ(n / 2 * imageSize, cap);
+
+    for (int i = 0; i < n; ++i) {
+        ImagePtr image = createImage(makeKey(_holderB, 0x9000 + i), 0, 32.);
+        ASSERT_TRUE( bool(image) );
+        image->allocateMemory();
+    }
+    _cache->waitForDeleterThread();
+    EXPECT_LE( _cache->getMemoryCacheSize(), cap + imageSize ) << "the cache grew while capped";
+
+    _cache->allowGrowth();
+    for (int i = 0; i < n; ++i) {
+        ImagePtr image = createImage(makeKey(_holderB, 0xA000 + i), 0, 32.);
+        ASSERT_TRUE( bool(image) );
+        image->allocateMemory();
+    }
+    _cache->waitForDeleterThread();
+    EXPECT_LT( cap + imageSize, _cache->getMemoryCacheSize() ) << "the cache did not grow again";
+}
+
+// #2743: a cached image that grows (Image::ensureBounds(), with a bitmap) is counted in the cache's memory with its new
+// buffer and its new bitmap, so that the cache's memory comes back to where it was when the image leaves it
+TEST_F(ImageCacheTest, GrownImageIsCountedWithItsBitmap)
+{
+    _cache->waitForDeleterThread();
+    const std::size_t baseline = _cache->getMemoryCacheSize();
+    ImagePtr image = createImage(makeKey(_holderA, 0x3000), 0);
+    ASSERT_TRUE( bool(image) );
+    image->allocateMemory();
+    ASSERT_TRUE( image->usesBitMap() );
+    EXPECT_EQ( baseline + image->size(), _cache->getMemoryCacheSize() );
+
+    ASSERT_TRUE( image->ensureBounds( RectI(0, 0, 64, 48) ) );
+    EXPECT_EQ( baseline + image->size(), _cache->getMemoryCacheSize() ) << "the cache did not count the grown bitmap";
+
+    image.reset();
+    _cache->removeAllEntriesForHolderPublic(_holderA.get(), true);
+    _cache->waitForDeleterThread();
+    EXPECT_EQ( baseline, _cache->getMemoryCacheSize() );
+}
+
+// A shrink reported to the cache larger than its memory count leaves the count at 0, as the destruction of an entry
+// does, instead of wrapping it around
+TEST_F(ImageCacheTest, ShrinkBelowZeroStopsAtZero)
+{
+    _cache->waitForDeleterThread();
+    const std::size_t count = _cache->getMemoryCacheSize();
+    _cache->notifyEntrySizeChanged(count + 100, 0);
+    EXPECT_EQ( (std::size_t)0, _cache->getMemoryCacheSize() );
+}
+
+// #2595: the chain from the memory pressure monitor to Natron's node cache: a warning trims the node cache to 75 % (on
+// the monitor's thread, within a poll period), and the cache grows again once the level is normal. The test empties the
+// node cache first and measures all of it
+TEST_F(ImageCacheTest, NodeCacheIsTrimmedWhenTheSystemIsShortOfMemory)
+{
+    NatronTest::ScopedMemoryPressure noPressure(eMemoryPressureLevelNormal);
+    if ( !noPressure.isValid() ) {
+        NatronTest::skip("the node cache has no memory pressure monitor");
+
+        return;
+    }
+    std::size_t imageSize = 0;
+    const auto fill = [this, &imageSize](U64 firstHash) {
+        for (int i = 0; i < 8; ++i) {
+            ImageParamsPtr params = Image::makeParams(RectD(0., 0., 64., 64.), 1., 0, false, ImagePlaneDesc::getRGBAComponents(),
+                                                      eImageBitDepthByte, eImagePremultiplicationPremultiplied,
+                                                      eImageFieldingOrderNone, eStorageModeRAM);
+            ImagePtr image;
+            appPTR->getImageOrCreate(makeKey(_holderA, firstHash + i), params, &image);
+            ASSERT_TRUE( bool(image) );
+            image->allocateMemory();
+            imageSize = image->size();
+        }
+    };
+    // the images of earlier tests would be evicted first, and a large one would take the trim far below 75 %
+    appPTR->clearNodeCache();
+    appPTR->waitForCacheThreads();
+    fill(0xF000);
+    appPTR->waitForCacheThreads();
+    const U64 full = appPTR->getCachesTotalMemorySize();
+    ASSERT_LT( (U64)0, full );
+
+    const U64 target = (U64)(full * MemoryPressureMonitor::kWarnKeep);
+    U64 trimmed = full;
+    {
+        NatronTest::ScopedMemoryPressure warn(eMemoryPressureLevelWarn);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while ( (trimmed > target) && (std::chrono::steady_clock::now() < deadline) ) {
+            std::this_thread::sleep_for( std::chrono::milliseconds(50) );
+            appPTR->waitForCacheThreads();
+            trimmed = appPTR->getCachesTotalMemorySize();
+        }
+    }
+    EXPECT_LE(trimmed, target) << "the warning did not trim the node cache to " << MemoryPressureMonitor::kWarnKeep << " of its size";
+    EXPECT_LT( (U64)(full * MemoryPressureMonitor::kCriticalKeep), trimmed ) << "the warning trimmed like a critical level";
+
+    // back to normal: leaving the scope restores the previous source, which lifts the cap at once (setSource()), and new
+    // images add up again
+    appPTR->waitForCacheThreads();
+    const U64 before = appPTR->getCachesTotalMemorySize();
+    fill(0xF100);
+    appPTR->waitForCacheThreads();
+    EXPECT_LE(before + 8 * imageSize, appPTR->getCachesTotalMemorySize() ) << "the node cache did not grow again";
+}
+
+// The size of an image (Image::size(), which the cache reads to account for its entries) read while another thread
+// grows the image (Image::ensureBounds(), which swaps its buffer and bitmap): it reads no buffer or bitmap that the
+// other thread is changing (ThreadSanitizer reported such reads), and it only grows. In a normal build this checks only
+// that the size grows; the race itself is found by the ThreadSanitizer job, which runs this test.
+TEST(CacheEntrySize, SizeReadWhileAnotherThreadGrowsTheImage)
+{
+    // with a bitmap, as the images in the cache have
+    ImagePtr img = std::make_shared<Image>( ImagePlaneDesc::getRGBAComponents(), RectD(0., 0., 16., 16.), RectI(0, 0, 16, 16), 0, 1.,
+                                            eImageBitDepthFloat, eImagePremultiplicationPremultiplied, eImageFieldingOrderNone, true );
+    const int nSteps = 100;
+    std::atomic<bool> grown{false};
+    std::thread grower([img, &grown]() {
+        for (int i = 1; i <= nSteps; ++i) {
+            img->ensureBounds( RectI(0, 0, 16 + 4 * i, 16) );
+        }
+        grown = true;
+    });
+    std::size_t previous = 0;
+    bool shrank = false;
+    while (!grown) {
+        const std::size_t current = img->size();
+        if (current < previous) {
+            shrank = true;
+        }
+        previous = current;
+    }
+    grower.join();
+    EXPECT_FALSE(shrank) << "the size of the image got smaller while it grew";
+    const std::size_t width = 16 + 4 * nSteps;
+    // the RGBA float pixels, and one byte of bitmap per pixel
+    EXPECT_EQ( width * 16 * 4 * sizeof(float) + width * 16, img->size() );
 }

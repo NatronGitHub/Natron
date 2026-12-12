@@ -3,9 +3,13 @@ name: Build pacman repo
 # The package repository is a release artifact: built on demand, or for (pre-)release tags.
 # Run it by hand (workflow_dispatch) after changing tools/MINGW-packages. Its zip is published on
 # the windows-mingw-package-repo release by a maintainer, by hand (tools/MINGW-packages/README.md,
-# "Rebuilding and publishing it"). A run on RB-2.6 also applies the retention rule of the SDK
-# releases to that release (the prune job, #2156): the zips older than 30 days are deleted, except
-# the two newest of each environment and the versions that RB-2.6 and RB-2.7 pin.
+# "Rebuilding and publishing it"), with the directions to its source next to it (#2662, GPL-3.0
+# section 6(d)): the artifact natron_package_repo[-<msystem>]-<version>-sources has the zip's
+# <name>.SOURCES.txt and <name>.sources.tar.xz (the manifest of every source,
+# tools/license/source-archive.sh collect -S), and the zip has the SOURCES.txt too. A run on
+# RB-2.6 also applies the retention rule of the SDK releases to that release (the prune job,
+# #2156): the zips older than 30 days are deleted, except the two newest of each environment and
+# the versions that RB-2.6 and RB-2.7 pin.
 on:
   workflow_dispatch:
     inputs:
@@ -78,6 +82,19 @@ jobs:
 
           REPO_VERSION=`cat ${GITHUB_WORKSPACE}/tools/MINGW-packages/windows_pacman_repo_version.txt`
           echo "REPO_VERSION=${REPO_VERSION}" >> "$GITHUB_OUTPUT"
+      - name: List the sources of the repository
+        id: sources
+        if: steps.build-package-repo.outcome == 'success'
+        env:
+          NAME: natron_package_repo${{ matrix.repo_suffix }}-${{ steps.build-package-repo.outputs.REPO_VERSION }}
+        run: |
+          rm -rf sources
+          # (CARCH: the PKGBUILDs' sources of this environment)
+          CARCH=$MSYSTEM_CARCH tools/license/source-archive.sh collect -S -p windows -a "$MSYSTEM_CARCH" -n . \
+              -o "sources/$NAME.sources" -s "sources/$NAME.SOURCES.txt"
+          tar -C "sources/$NAME.sources" -cJf "sources/$NAME.sources.tar.xz" .
+          rm -rf "sources/$NAME.sources"
+          cp "sources/$NAME.SOURCES.txt" natron_repo/SOURCES.txt
       - name: Save natron repo directory to cache
         id: save-natron-repo-cache
         uses: actions/cache/save@v6
@@ -93,6 +110,12 @@ jobs:
           # zip names of install_natron_pacman_repo.sh
           name: natron_package_repo${{ matrix.repo_suffix }}-${{ steps.build-package-repo.outputs.REPO_VERSION }}
           path: natron_repo
+      - name: Upload the directions to its source
+        if: steps.sources.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: natron_package_repo${{ matrix.repo_suffix }}-${{ steps.build-package-repo.outputs.REPO_VERSION }}-sources
+          path: sources/
       - name: Check on failures
         if: steps.build-package-repo.outcome != 'success'
         run: exit 1

@@ -30,3 +30,4 @@ See also
 - :ref:`compositing-projects-readers-video`: reading and writing video files
   in Natron.
 - :doc:`thenodes-image-write`: the parameters of the Write node.
+- :doc:`tutorials-delivery`: choosing the format of a delivery.

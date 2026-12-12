@@ -416,7 +416,8 @@ NodeGraph::keyPressEvent(QKeyEvent* e)
             const PluginsMap & allPlugins = appPTR->getPluginsList();
             for (PluginsMap::const_iterator it = allPlugins.begin(); it != allPlugins.end(); ++it) {
                 assert( !it->second.empty() );
-                Plugin* plugin = *it->second.rbegin();
+                // the version that createNode() picks without a version: the highest offered one
+                Plugin* plugin = appPTR->getPluginBinary(QString::fromUtf8( it->first.c_str() ), -1, -1, false);
 
                 if ( plugin->getHasShortcut() ) {
                     QString group = QString::fromUtf8(kShortcutGroupNodes);

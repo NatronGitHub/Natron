@@ -22,7 +22,9 @@ set(Tests_SOURCES
     AppTLS_Test.cpp
     CLArgs_Test.cpp
     CacheHolderID_Test.cpp
+    CUDARender_Test.cpp
     Curve_Test.cpp
+    DebuggerBacktrace_Test.cpp
     DeepGraphRender_Test.cpp
     DiskCache_Test.cpp
     DocumentationServer_Test.cpp
@@ -33,11 +35,14 @@ set(Tests_SOURCES
     FailedRoDRender_Test.cpp
     FileSystemModel_Test.cpp
     GenericSchedulerThread_Test.cpp
+    GPURender_Test.cpp
     Hash64_Test.cpp
     ImageCache_Test.cpp
     Image_Test.cpp
     InOrderRender_Test.cpp
+    KnobCopy_Test.cpp
     KnobDimensionRange_Test.cpp
+    KnobDimensionsChange_Test.cpp
     KnobDuplicate_Test.cpp
     KnobExpressionCache_Test.cpp
     KnobInvalidExpression_Test.cpp
@@ -50,17 +55,21 @@ set(Tests_SOURCES
     KnobStringAnimation_Test.cpp
     LibTess_Test.cpp
     LoadPythonScript_Test.cpp
+    LRUHashTable_Test.cpp
     Lut_Test.cpp
     Markdown_Test.cpp
     MaskChannel_Test.cpp
     MemoryInfo_Test.cpp
+    MemoryPressure_Test.cpp
     MissingPlugins_Test.cpp
     MultiInputLinks_Test.cpp
     NaNGuards_FastMath.cpp
     NaNGuards_Test.cpp
     NatronPath_Test.cpp
     NodeCreatedCallback_Test.cpp
+    NodeDestroyed_Test.cpp
     NodeGroup_Test.cpp
+    NodeInfo_Test.cpp
     NodeInputs_Test.cpp
     NodePresets_Test.cpp
     NodePreview_Test.cpp
@@ -81,6 +90,8 @@ set(Tests_SOURCES
     OfxClipTLS_Test.cpp
     OfxCustomParamInterp_Test.cpp
     OfxDrawSuite_Test.cpp
+    OfxFrameRange_Test.cpp
+    OfxGotoTime_Test.cpp
     OfxHostOverlayHandle_Test.cpp
     OfxHostProperties_Test.cpp
     OfxImageMemory_Test.cpp
@@ -88,6 +99,7 @@ set(Tests_SOURCES
     OfxInstanceChangedGIL_Test.cpp
     OfxInstanceChangedLock_Test.cpp
     OfxInstanceEdit_Test.cpp
+    OfxLogHook_Test.cpp
     OfxMultiThreadSuite_Test.cpp
     OfxMultiplePAR_Test.cpp
     OfxParamKeys_Test.cpp
@@ -116,11 +128,15 @@ set(Tests_SOURCES
     OfxTestPlugin_Test.cpp
     OfxTransformEdges_Test.cpp
     OfxViewParams_Test.cpp
+    MetalRender_Test.cpp
+    OpenCLRender_Test.cpp
     OpenGLRender_Test.cpp
     OpenGLRenderFailed_Test.cpp
     OpenGLRenderers_Test.cpp
     OperationCost_Test.cpp
     ParamRandom_Test.cpp
+    PixelAspectReformat_Test.cpp
+    PlaneToColor_Test.cpp
     PluginGrouping_Test.cpp
     PrecompLoad_Test.cpp
     ProcessHandler_Test.cpp
@@ -164,6 +180,7 @@ set(Tests_SOURCES
     TransformDownscaleFiltering_Test.cpp
     UpdateCheck_Test.cpp
     ViewerCache_Test.cpp
+    ViewerDownscale_Test.cpp
     ViewerTexture_Test.cpp
     WriteNodeReadBack_Test.cpp
     WriteNodeViews_Test.cpp
@@ -231,19 +248,32 @@ set_tests_properties(Tests PROPERTIES FIXTURES_SETUP OfxPluginCache TIMEOUT 1800
     ENVIRONMENT "NATRON_TESTS_CACHE_DIR=${NATRON_TESTS_CACHE_DIR}")
 set_tests_properties(TestsOfxCache PROPERTIES FIXTURES_REQUIRED OfxPluginCache TIMEOUT 600
     ENVIRONMENT "NATRON_TESTS_KEEP_OFX_CACHE=1;NATRON_TESTS_CACHE_DIR=${NATRON_TESTS_CACHE_DIR}")
+# A skipped test, or a skipped part of a test (NatronTest::skipPart(), Tests/TestUtils.h), fails the entries that exist to
+# run them (a CMake list: any match fails)
+set(NATRON_TESTS_SKIP_REGEX "\\[  SKIPPED \\];\\[  PARTIAL  \\]")
 # The tests of OpenGL renders (the render locks, #1998; the CPU retry, #1945; the contexts, #1984) on Linux, also with
 # a software renderer (Mesa's llvmpipe on CI, through EGL), which Natron doesn't use for OpenGL rendering otherwise
 # (NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER, #2083): in the Tests test they are skipped there.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME TestsOpenGLSoftware COMMAND Tests
-        "--gtest_filter=OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OpenGLRenderers.*")
+        "--gtest_filter=OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled*:OpenGLRenderers.*:OfxCPURenderSupport.*")
     # A skipped test fails it: it exists to run them. Its own caches: with a software renderer accepted, the plug-ins
     # are described with OpenGL, in another OFX plug-in cache file (OfxHost.cpp, getCacheFilePath()) than the one of
     # Tests, which TestsOfxCacheCorrupt expects alone (it scans the plug-ins itself). It still runs after Tests
     # (FIXTURES_REQUIRED), not at the same time.
     set_tests_properties(TestsOpenGLSoftware PROPERTIES FIXTURES_REQUIRED OfxPluginCache TIMEOUT 600
-        FAIL_REGULAR_EXPRESSION "\\[  SKIPPED \\]"
+        FAIL_REGULAR_EXPRESSION "${NATRON_TESTS_SKIP_REGEX}"
         ENVIRONMENT "NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-opengl-software")
+endif()
+# The OpenCL render tests on a CPU OpenCL device (PoCL on the Linux CI), which Natron doesn't use for rendering otherwise
+# (NATRON_OPENCL_ALLOW_CPU_DEVICE): in the Tests test they are skipped without an OpenCL GPU. As TestsOpenGLSoftware: a
+# skipped test fails it, and it has its own caches (the plug-ins are described with OpenCL there).
+option(NATRON_TESTS_OPENCL_CPU "register TestsOpenCLCPU, the OpenCL tests on a CPU OpenCL device such as PoCL (fails if they are skipped)" OFF)
+if(NATRON_TESTS_OPENCL_CPU)
+    add_test(NAME TestsOpenCLCPU COMMAND Tests "--gtest_filter=OpenCLRender.*:GPURender.*")
+    set_tests_properties(TestsOpenCLCPU PROPERTIES FIXTURES_REQUIRED OfxPluginCache TIMEOUT 600
+        FAIL_REGULAR_EXPRESSION "${NATRON_TESTS_SKIP_REGEX}"
+        ENVIRONMENT "NATRON_OPENCL_ALLOW_CPU_DEVICE=1;NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-opencl-cpu")
 endif()
 # The effects deferred to the main thread are destroyed before the plug-ins are unloaded at Python exit (#2133): the
 # test unloads the plug-ins, so it runs alone (in Tests, it only prints a note).
@@ -360,7 +390,15 @@ else()
 endif()
 # every source file of OfxTestPlugin/ is part of the bundle (see OfxTestPlugin/NatronTestPluginRegistry.h)
 file(GLOB NatronTestPlugin_SOURCES CONFIGURE_DEPENDS OfxTestPlugin/*.cpp OfxTestPlugin/*.h)
+if(APPLE)
+    # the Metal render of the GPU APIs plug-ins (Objective-C++ with ARC, compiled by the C++ compiler)
+    list(APPEND NatronTestPlugin_SOURCES OfxTestPlugin/NatronTestPluginGPUApisMetal.mm)
+    set_source_files_properties(OfxTestPlugin/NatronTestPluginGPUApisMetal.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+endif()
 add_library(NatronTestPlugin MODULE ${NatronTestPlugin_SOURCES})
+if(APPLE)
+    target_link_libraries(NatronTestPlugin PRIVATE "-framework Metal" "-framework Foundation")
+endif()
 # openfx::Api: the OpenFX headers and the OFX_EXTENSIONS_*/OFX_SUPPORTS_* definitions that Natron is
 # built with (e.g. the reader and writer contexts of OfxTestPlugin/NatronTestPluginVersions.cpp, only
 # defined with OFX_EXTENSIONS_TUTTLE)
@@ -399,6 +437,38 @@ add_custom_command(TARGET NatronTestPlugin POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy ${_natron_test_bundle_pyplugs} "${_natron_test_bundle}/Contents/Resources/PyPlugs/"
     VERBATIM)
 add_dependencies(Tests NatronTestPlugin)
+# The fake CUDA driver (FakeCUDA/NatronFakeCUDA.h), not on macOS: a library that the Tests binary and the CUDA render of
+# the test plug-in (OfxTestPlugin/NatronTestPluginGPUApisCUDA.cpp) load by its path, NATRON_TESTS_FAKE_CUDA_LIBRARY
+if(TARGET HostSupportCUDA)
+    add_library(NatronFakeCUDA MODULE FakeCUDA/NatronFakeCUDA.cpp FakeCUDA/NatronFakeCUDA.h)
+    set_target_properties(NatronFakeCUDA PROPERTIES
+        AUTOMOC OFF
+        CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN ON)
+    add_dependencies(Tests NatronFakeCUDA)
+    target_compile_definitions(Tests PRIVATE NATRON_TESTS_FAKE_CUDA_LIBRARY="$<TARGET_FILE:NatronFakeCUDA>")
+    target_include_directories(Tests PRIVATE FakeCUDA)
+    # the plug-in's CUDA render loads the CUDA driver, or the fake one, at run time
+    target_compile_definitions(NatronTestPlugin PRIVATE NATRON_TEST_PLUGIN_CUDA)
+    target_link_libraries(NatronTestPlugin PRIVATE ${CMAKE_DL_LIBS})
+    # The CUDA tests on the fake driver, which run on any machine. The driver is installed before the plug-in scan
+    # (NATRON_TESTS_FAKE_CUDA_AT_STARTUP, Tests/wmain.cpp), so that the scan offers the test plug-ins that can only
+    # render with a GPU API (kOfxImageEffectPropCPURenderSupported "false"), which Tests offers only on a machine with
+    # one, and the tests that use them run; OfxCPURenderSupport checks what the scan offers. A skipped test or part
+    # fails it. On Linux, Mesa's llvmpipe gives the OpenGL node of the mixed tree a renderer; elsewhere that test, which
+    # needs OpenGL, is left out (Tests runs it). Its own caches: the plug-ins are described with CUDA there.
+    set(_natron_tests_cuda_fake_filter "CUDARender.*:GPURender.NodeKeepsTheCheckboxOfAnApiNotBuilt:OfxCPURenderSupport.*")
+    set(_natron_tests_cuda_fake_env "NATRON_TESTS_FAKE_CUDA_AT_STARTUP=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-cuda-fake")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        list(APPEND _natron_tests_cuda_fake_env "NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1")
+    else()
+        string(APPEND _natron_tests_cuda_fake_filter "-CUDARender.MixedTreeWithOpenGLAndCPU")
+    endif()
+    add_test(NAME TestsCUDAFake COMMAND Tests "--gtest_filter=${_natron_tests_cuda_fake_filter}")
+    set_tests_properties(TestsCUDAFake PROPERTIES FIXTURES_REQUIRED OfxPluginCache TIMEOUT 600
+        FAIL_REGULAR_EXPRESSION "${NATRON_TESTS_SKIP_REGEX}"
+        ENVIRONMENT "${_natron_tests_cuda_fake_env}")
+endif()
 # The same tests with NATRON_PLUGIN_PATH set to a directory with a PyPlug of the same ID and version as the bundle's:
 # that one is loaded instead (OfxBundlePyPlugs_Test.cpp)
 add_test(NAME TestsOfxBundlePyPlugOverride COMMAND Tests "--gtest_filter=OfxBundlePyPlugs.*")
@@ -432,11 +502,12 @@ if(Python3_Interpreter_FOUND)
                 $<TARGET_FILE:NatronRenderer> "${NATRON_TESTS_OFX_PLUGIN_DIR}")
     set_tests_properties(RendererExitUnloadTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 660)
     # a node deleted during an app.render() of NatronRenderer, whose effect is released on a render thread, is destroyed
-    # before the plug-ins are unloaded, and NatronRenderer exits normally (#2240)
+    # before the plug-ins are unloaded, and NatronRenderer exits normally (#2240); a deleted Write node's render is
+    # aborted, without running its callbacks (#2524). Three runs of at most 130 s.
     add_test(NAME RendererDeleteDuringRenderTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_delete_during_render_test.py
                 $<TARGET_FILE:NatronRenderer> "${NATRON_TESTS_OFX_PLUGIN_DIR}")
-    set_tests_properties(RendererDeleteDuringRenderTest PROPERTIES TIMEOUT 300)
+    set_tests_properties(RendererDeleteDuringRenderTest PROPERTIES TIMEOUT 420)
     # --cache-dir: the cache version of the folder is in the folder (written, compared, the caches restored or
     # cleared), never in the preferences (#2276)
     add_test(NAME RendererCacheDirTest
@@ -450,6 +521,11 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME RendererMissingReadTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_missing_read_test.py $<TARGET_FILE:NatronRenderer>)
     set_tests_properties(RendererMissingReadTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 660)
+    # NatronRenderer removes the lock file of the project it loaded, also when its script raises or it has nothing to render (#2557),
+    # and never writes the project, also when the load uses a newer version of a PyPlug of the project (#2566)
+    add_test(NAME RendererLockFileTest
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_lock_file_test.py $<TARGET_FILE:NatronRenderer>)
+    set_tests_properties(RendererLockFileTest PROPERTIES TIMEOUT 660)
     # NatronRenderer project.ntp -i Read <sequence> -w Write <file> <range>, on a project whose Read and Write have no file, renders the right frames (#864)
     add_test(NAME RendererCLReadWriteTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_cl_read_write_test.py $<TARGET_FILE:NatronRenderer>)
@@ -467,6 +543,11 @@ if(Python3_Interpreter_FOUND)
                 --frames 60 --stall-timeout 120 --configs default,1thread,parallel2,lowram
                 --ofx-path "${NATRON_TESTS_OFX_PLUGIN_DIR}")
     set_tests_properties(RenderSoakTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
+    # the soak script itself, without NatronRenderer: the backtraces that NatronRenderer prints on an abort (#2189)
+    # are shown whole, and its watchdog doesn't take them for a stall
+    add_test(NAME RenderSoakScriptTest
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/check_render_soak_script.py)
+    set_tests_properties(RenderSoakScriptTest PROPERTIES TIMEOUT 120)
     # the same with multithreading off (noRenderThreads=-1, in which NatronRenderer crashed after a blocking render:
     # #2019, #2056), in a separate test so that a failure names it: the Python driver (renders from Python, an
     # abort and a restart) on both graphs. Not in --configs above: run N takes configuration N, and there are four
@@ -591,10 +672,17 @@ foreach(_natron_gui_test ${NatronGuiTests_SCRIPTS})
             "OFX_PLUGIN_PATH=${_natron_gui_test_ofx_path}")
     endif()
 endforeach()
-# the PyPlug that test_pyplug_export_version.py exports (#1527)
+# the PyPlug that test_pyplug_export_version.py exports (#1527), and the one that test_graph_par_reformat.py
+# creates with the Tab dialog
 if(TEST gui.pyplug_export_version)
-    set_property(TEST gui.pyplug_export_version APPEND PROPERTY ENVIRONMENT
+    set_property(TEST gui.pyplug_export_version gui.graph_par_reformat APPEND PROPERTY ENVIRONMENT
         "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
+endif()
+# splitting a pane with an OpenGL view in it gives no OpenGL error: an incomplete framebuffer (Qt's warning),
+# and in a Debug build glCheckError() and the glad debug callback (#2591)
+if(TEST gui.panes_split_close)
+    set_property(TEST gui.panes_split_close PROPERTY FAIL_REGULAR_EXPRESSION
+        "Framebuffer incomplete" "GL_ERROR" "ERROR [0-9]+(\\([^)]*\\))? in gl")
 endif()
 
 # Headless tests (Tests/gui/headless_*.py, see gui/natronheadless.py): "NatronRenderer -t script.py" runs each
@@ -636,6 +724,7 @@ set_tests_properties(headless.node_naming headless.layer_passthrough headless.wr
 set_tests_properties(headless.node_creation_linear PROPERTIES RUN_SERIAL TRUE LABELS "headless;perf")
 # the PyPlugs of the tests
 set_property(TEST headless.pyplug_rebound_app headless.unsaved_project_path headless.roto_pyplug_2_5 headless.pyplug_inner_values
+    headless.connect_par_reformat
     APPEND PROPERTY ENVIRONMENT
     "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
 # an init.py that adds a directory of PyPlugs with natron.appendToNatronPath() (#1271)

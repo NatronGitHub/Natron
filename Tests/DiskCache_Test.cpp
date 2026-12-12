@@ -26,6 +26,8 @@
 // - #1594: the table of contents is replaced atomically, so a reader never sees a partial one.
 // - #1815: the table of contents is read back as it was written.
 // - #1812: the frame range of a DiskCache node follows the project range.
+// - #2595: an image rendered only in part is not restored as rendered.
+// - #2595: a lookup returns every mipmap level of the key, from the memory and disk portions.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -47,6 +49,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 #ifndef _WIN32
 #include <sys/file.h> // flock
@@ -160,10 +163,12 @@ protected:
         return ImageKey(_holder.get(), nodeHash, false, 0., ViewIdx(0), 1., false, false);
     }
 
-    // Creates an image stored on disk in the cache, and moves it to the disk portion of the cache
+    // Creates an image stored on disk in the cache, rendered (in whole, or only renderedPart of it), and moves it to
+    // the disk portion of the cache
     void createImageOnDisk(const ImageCachePtr& cache,
                            const ImageKey& key,
-                           unsigned int mipmapLevel) const
+                           unsigned int mipmapLevel,
+                           const RectI& renderedPart = RectI()) const
     {
         // The rod is 16x16 pixels at the given mipmap level
         const double s = 16. * (1 << mipmapLevel);
@@ -175,6 +180,7 @@ protected:
         ASSERT_TRUE( bool(image) );
         image->allocateMemory();
         ASSERT_TRUE( image->isStoredOnDisk() );
+        image->markForRendered( renderedPart.isNull() ? image->getBounds() : renderedPart );
         image.reset();
         // Unmaps the file and moves the entry to the disk portion
         cache->clearInMemoryPortion(false);
@@ -250,6 +256,33 @@ TEST_F(DiskCacheTest, RestoredEntriesCountInDiskSize)
     EXPECT_EQ(2 * kImageBytes, _cache->getDiskCacheSize());
 }
 
+// The bitmap of an image (which of its pixels are rendered) is not saved, and a restored image is marked
+// rendered everywhere: an image rendered only in part (an aborted render, a render of part of the RoD) is not saved,
+// so that its pixels never rendered are not shown as rendered in the next session (#2595). A complete image is
+// restored.
+TEST_F(DiskCacheTest, ImageRenderedInPartIsNotRestored)
+{
+    const ImageKey completeKey = makeKey(0x1111111111111111ULL);
+    const ImageKey partKey = makeKey(0x2222222222222222ULL);
+    createImageOnDisk(_cache, completeKey, 0);
+    createImageOnDisk( _cache, partKey, 0, RectI(0, 0, 16, 8) );
+    ASSERT_EQ( 2U, allEntries(_cache).size() );
+
+    ImageCache::CacheTOC toc;
+    _cache->save(&toc);
+    ASSERT_EQ( 1U, toc.size() );
+    EXPECT_EQ( completeKey.getTreeVersion(), toc.front().key.getTreeVersion() );
+    _cache.reset();
+
+    _cache = makeCache();
+    _cache->restore(toc);
+    const std::list<ImagePtr> entries = allEntries(_cache);
+    ASSERT_EQ( 1U, entries.size() );
+    EXPECT_TRUE( entries.front()->isComplete() );
+    std::list<ImagePtr> images;
+    EXPECT_FALSE( _cache->get(partKey, &images) );
+}
+
 // #1128: removing the backing file of an entry subtracts its size once, even if it is called again when the entry
 // is destroyed (entries evicted to make room are deleted by the deleter thread, which removes the file again).
 TEST_F(DiskCacheTest, RemovingBackingFileSubtractsSizeOnce)
@@ -313,6 +346,60 @@ TEST_F(DiskCacheTest, DiskHitKeepsEntriesWithTheSameHash)
     for (std::list<std::string>::iterator it = files.begin(); it != files.end(); ++it) {
         EXPECT_FALSE( QFile::exists( QString::fromUtf8( it->c_str() ) ) ) << *it;
     }
+}
+
+// ImageKey has no mipmap level, so the images of a frame at several mipmap levels have the same key. A lookup returns
+// all of them, those of the memory portion and those of the disk portion (where a restored session has them all), so
+// that a DiskCache node finds the level it needs, or a finer one to downscale, and does not create a level that the
+// cache has (#2595).
+TEST_F(DiskCacheTest, LookupReturnsEveryLevelOfTheKey)
+{
+    const ImageKey key = makeKey(0x5555555555555555ULL);
+    createImageOnDisk(_cache, key, 0);
+    createImageOnDisk(_cache, key, 1);
+    ASSERT_EQ(0U, _cache->getMemoryCacheSize());
+    {
+        // both in the disk portion
+        std::list<ImagePtr> found;
+        ASSERT_TRUE( _cache->get(key, &found) );
+        std::set<unsigned int> levels;
+        for (const ImagePtr& image : found) {
+            levels.insert( image->getMipmapLevel() );
+        }
+        EXPECT_EQ( (std::set<unsigned int> { 0, 1 }), levels );
+        EXPECT_EQ(0U, _cache->getDiskCacheSize());
+        EXPECT_EQ(2 * kImageBytes, _cache->getMemoryCacheSize());
+    }
+    _cache->clearInMemoryPortion(false);
+    ASSERT_EQ(2 * kImageBytes, _cache->getDiskCacheSize());
+
+    // level 2 in the memory portion, levels 0 and 1 in the disk portion: the former lookup returned the match in
+    // memory only, so it missed level 1 on disk and created it again
+    const ImageParamsPtr level1Params = Image::makeParams(RectD(0., 0., 32., 32.), 1., 1, false,
+                                                          ImagePlaneDesc::getRGBAComponents(), eImageBitDepthByte,
+                                                          eImagePremultiplicationPremultiplied, eImageFieldingOrderNone,
+                                                          eStorageModeDisk);
+    const ImageParamsPtr level2Params = Image::makeParams(RectD(0., 0., 64., 64.), 1., 2, false,
+                                                          ImagePlaneDesc::getRGBAComponents(), eImageBitDepthByte,
+                                                          eImagePremultiplicationPremultiplied, eImageFieldingOrderNone,
+                                                          eStorageModeDisk);
+    ImagePtr level2;
+    ASSERT_FALSE( _cache->getOrCreate(key, level2Params, NULL, &level2) );
+    ASSERT_TRUE( bool(level2) );
+    level2->allocateMemory();
+    // the lookup for level 2 (not cached) moved levels 0 and 1 into the memory portion: back to disk, level 2 (held
+    // here) stays in memory
+    _cache->clearInMemoryPortion(false);
+    ASSERT_EQ(2 * kImageBytes, _cache->getDiskCacheSize());
+    ASSERT_EQ(kImageBytes, _cache->getMemoryCacheSize());
+    // the level-1 image is the one of the disk portion, not a new one
+    ImagePtr level1;
+    EXPECT_TRUE( _cache->getOrCreate(key, level1Params, NULL, &level1) );
+    ASSERT_TRUE( bool(level1) );
+    EXPECT_EQ( 1U, level1->getMipmapLevel() );
+    level1.reset();
+    level2.reset();
+    EXPECT_EQ( 3U, allEntries(_cache).size() );
 }
 
 // #1265, #2276: the --cache-dir option takes precedence over NATRON_DISK_CACHE_PATH, which takes precedence over the
@@ -601,6 +688,13 @@ TEST_F(DiskCacheTest, RestoreFileRoundTrip)
     for (U64 hash : hashes) {
         createImageOnDisk( _cache, makeKey(hash), 0 );
     }
+    // A lookup makes the first entry the most recently used one: the LRU order is now hashes[1], hashes[2], hashes[0]
+    {
+        std::list<ImagePtr> found;
+        ASSERT_TRUE( _cache->get(makeKey(hashes[0]), &found) );
+    }
+    _cache->clearInMemoryPortion(false);
+    const std::vector<U64> lruOrder = { hashes[1], hashes[2], hashes[0] };
     ASSERT_TRUE( _cache->writeRestoreFile() );
     QFile file( QString::fromUtf8( _cache->getRestoreFilePath().c_str() ) );
     ASSERT_TRUE( file.open(QIODevice::ReadOnly) );
@@ -611,17 +705,27 @@ TEST_F(DiskCacheTest, RestoreFileRoundTrip)
 
     ImageCache::CacheTOC toc;
     ASSERT_EQ( eRestoreFileStatusRead, _cache->readRestoreFile(&toc) );
-    std::set<U64> readHashes;
+    std::vector<U64> readHashes;
     for (ImageCache::CacheTOC::const_iterator it = toc.begin(); it != toc.end(); ++it) {
-        readHashes.insert( it->key.getTreeVersion() );
+        readHashes.push_back( it->key.getTreeVersion() );
     }
-    EXPECT_EQ( std::set<U64>( hashes, hashes + sizeof(hashes) / sizeof(hashes[0]) ), readHashes );
+    EXPECT_EQ(lruOrder, readHashes) << "the table of contents goes from the least to the most recently used entry";
 
-    // The entries are restored from it
+    // The entries are restored from it, and keep their LRU order
     _cache.reset();
     _cache = makeCache();
     _cache->restore(toc);
     EXPECT_EQ( toc.size(), allEntries(_cache).size() );
+    {
+        ASSERT_TRUE( _cache->writeRestoreFile() );
+        ImageCache::CacheTOC restoredToc;
+        ASSERT_EQ( eRestoreFileStatusRead, _cache->readRestoreFile(&restoredToc) );
+        std::vector<U64> restoredHashes;
+        for (ImageCache::CacheTOC::const_iterator it = restoredToc.begin(); it != restoredToc.end(); ++it) {
+            restoredHashes.push_back( it->key.getTreeVersion() );
+        }
+        EXPECT_EQ(lruOrder, restoredHashes) << "a restored cache keeps the LRU order";
+    }
 
     // A cache of another version doesn't read it
     {

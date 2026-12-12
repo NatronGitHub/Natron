@@ -176,6 +176,9 @@ public:
         // Set to false if you don't want the node to render using the GPU at all
         bool allowGPURendering;
 
+        // the GPU APIs whose render of this node failed (GPURender.h): the next one, or the CPU (the CPU retry)
+        unsigned int excludedGPUApis;
+
         // the time that was passed to the original renderRoI call of the caller node
         double callerRenderTime;
 
@@ -198,6 +201,7 @@ public:
             , calledFromGetImage(false)
             , returnStorage(eStorageModeRAM)
             , allowGPURendering(true)
+            , excludedGPUApis(0)
             , callerRenderTime(0.)
             , renderAgainCount(0)
         {
@@ -231,6 +235,7 @@ public:
             , calledFromGetImage(calledFromGetImage)
             , returnStorage(returnStorage)
             , allowGPURendering(true)
+            , excludedGPUApis(0)
             , callerRenderTime(callerRenderTime)
             , renderAgainCount(0)
         {
@@ -921,7 +926,7 @@ public:
 
     bool getThreadLocalRegionsOfInterests(RoIMap & roiMap) const;
 
-    /// the OpenGL context of the frame render on this thread (ParallelRenderArgs::openGLLease), nullptr if none
+    /// the OpenGL slot of the frame render on this thread (ParallelRenderArgs::openGLLease), nullptr if none
     const OpenGLFrameLease* getThreadLocalOpenGLFrameLease() const;
 
     /**
@@ -939,7 +944,7 @@ public:
     static bool isUpstreamOfRefusedGPUWait();
 
     /// The calling thread holds a render lock (the lock of a node or of an Unsafe plug-in, see RenderLock in
-    /// EffectInstanceRenderRoI.cpp): it must not wait for a GPU context (OpenGLFrameLease)
+    /// EffectInstanceRenderRoI.cpp)
     static bool isRenderLockHeldByThisThread();
 
     void getThreadLocalInputImages(InputImagesMap* images) const;
@@ -1395,6 +1400,16 @@ public:
         return ePluginOpenGLRenderSupportNone;
     }
 
+    /// The instance's support of a buffer GPU API (OpenCL, Metal, CUDA: GPURender.h); OpenGL's is supportsOpenGLRender()
+    virtual GPUSupport supportsGPURender(GPUApi api) const;
+
+    /// The instance can render on the CPU: kOfxImageEffectPropCPURenderSupported isn't "false", and it needs no OpenGL
+    /// unless it set kOfxImageEffectPropCPURenderSupported to "true" itself (OfxEffectInstance::canRenderOnCPU())
+    virtual bool canRenderOnCPU() const
+    {
+        return true;
+    }
+
     /**
      * @brief If this effect is a writer then the file path corresponding to the output images path will be fed
      * with the content of pattern.
@@ -1463,9 +1478,9 @@ public:
     }
 
     /**
-     * @brief If the plug-in calls timelineGoTo and we're during a render/instance changed action,
-     * then all the knobs will retrieve the current time as being the one in the last render args thread-storage.
-     * This function is here to update the last render args thread storage.
+     * @brief If the plug-in calls gotoTime (OfxTimeLineSuiteV1) in an instance changed action, the knobs read their
+     * values without a time (getValue()) at the time of the render args of that action (getCurrentTime()): this sets
+     * that time, so that they read them at the new time of the timeline. Other render args keep their time.
      **/
     void updateThreadLocalRenderTime(double time);
 
@@ -1527,6 +1542,9 @@ public:
         std::map<int, ImagePremultiplicationEnum> inputPremult;
         ImagePremultiplicationEnum outputPremult;
         bool useOpenGL;
+        /// rendered with a GPU API, OpenGL or another one (GPURender.h): the render window in one action, on the frame's
+        /// thread, not cached
+        bool useGPU;
         void* glContextData; ///< see RenderActionArgs::glContextData
 
         ImagePlanesToRender()
@@ -1535,6 +1553,7 @@ public:
             , inputPremult()
             , outputPremult(eImagePremultiplicationPremultiplied)
             , useOpenGL(false)
+            , useGPU(false)
             , glContextData(nullptr)
         {
         }
@@ -1553,6 +1572,13 @@ public:
     bool getThreadLocalRenderedPlanes(std::map<ImagePlaneDesc, EffectInstance::PlaneToRender >*  planes,
                                       ImagePlaneDesc* planeBeingRendered,
                                       RectI* renderWindow) const;
+
+    /**
+     * @brief If the caller thread is currently rendering an image, returns the plane being rendered (set only
+     * for an effect that is not multi-planar, else empty), without copying the planes.
+     * To be called exclusively on a render thread.
+     **/
+    bool getThreadLocalPlaneBeingRendered(ImagePlaneDesc* planeBeingRendered) const;
 
     bool getThreadLocalNeededComponents(ComponentsNeededMapPtr* neededComps) const;
 

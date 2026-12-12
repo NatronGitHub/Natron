@@ -92,9 +92,9 @@ depth; this skill is the quick map.
 
 Build (CMake, the only build system; supports Qt6):
 ```bash
-cmake -S . -B build -DNATRON_QT6=OFF          # Qt5+PySide2 (default)
-cmake -S . -B build -DNATRON_QT6=ON           # Qt6.3+PySide6+OpenGLWidgets
-cmake --build build -j
+cmake -S . -B build -G Ninja -DNATRON_QT6=OFF # Qt5+PySide2 (default); always Ninja
+cmake -S . -B build -G Ninja -DNATRON_QT6=ON  # Qt6.3+PySide6+OpenGLWidgets
+cmake --build build -j4
 ctest --test-dir build                        # unit tests (or -DNATRON_BUILD_TESTS=OFF)
 ```
 Natron, its CI and the release scripts in ``tools/jenkins`` build with CMake (see ``INSTALL_*.md``).

@@ -289,6 +289,8 @@ jobs:
           sparse-checkout: |
             .github/workflows/attach_to_prerelease.sh
             .github/workflows/publish_weekly.sh
+            .github/workflows/version_feed.sh
+            Global/Macros.h
             .github/workflows/sdk_release.sh
             tools/jenkins/macos-release.sh
           sparse-checkout-cone-mode: false

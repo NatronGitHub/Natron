@@ -28,9 +28,13 @@
 
 #include "Global/Macros.h"
 
+#include <atomic>
 #include <vector>
 #include <set>
 #include <map>
+#include <mutex>
+#include <string>
+#include <array>
 #include <list>
 #include <QString>
 #include <QStringList>
@@ -187,6 +191,17 @@ class Plugin
     //Is not visible by the user, just for internal use
     bool _isInternalOnly;
 
+    // The last kOfxActionCreateInstance of this OFX plug-in returned kOfxStatUnlicensed: the missing-plug-ins reason
+    // says so (PlaceholderNode::getMissingPluginReason(), #2290). Atomic: a node may be created on a Python thread.
+    std::atomic<bool> _unlicensed;
+
+    // The host offers the OFX plug-in for new nodes (AppManager::refreshOfferedPlugins()): false when it can't render
+    // on this host, which "SHOULD NOT offer" it (OFX::Host::ImageEffect::canRenderOnHost()). Its nodes that exist stay.
+    // Both under one mutex, so that they agree: a node may be created on a Python thread.
+    mutable std::mutex _offeredMutex;
+    bool _offered = true;
+    std::string _notOfferedReason;
+
     //When the plug-in is a PyPlug, if this is set to true, the script will not be embedded into a group
     bool _toolSetScript;
     mutable bool _activated;
@@ -197,9 +212,16 @@ class Plugin
     std::list<PluginActionShortcut> _shortcuts;
     bool _renderScaleEnabled;
     bool _multiThreadingEnabled;
-    bool _openglActivated;
+    /// the Preferences > Plug-ins switch of each GPU API (GPURender.h), by GPUApi
+    std::array<bool, 4> _gpuApiEnabled;
 
     Natron::PluginOpenGLRenderSupport _openglRenderSupport;
+    /// the descriptor's support of the buffer APIs (OpenCL, Metal, CUDA), by GPUApi (GPUSupport values)
+    std::array<int, 4> _gpuSupport;
+    /// the buffer APIs that the descriptor declares, whether this build has them or not (a GPUApiSet)
+    unsigned int _declaredGPUApis = 0;
+    /// kOfxImageEffectPropCPURenderSupported isn't "false"
+    bool _cpuRenderSupported;
 
 public:
 
@@ -224,8 +246,11 @@ public:
         , _isWriter(false)
         , _isDeprecated(false)
         , _isInternalOnly(false)
+        , _unlicensed(false)
         , _toolSetScript(false)
         , _openglRenderSupport(ePluginOpenGLRenderSupportNone)
+        , _gpuSupport{ {0, 0, 0, 0} }
+        , _cpuRenderSupported(true)
     {
         restoreDefaultFlags();
     }
@@ -264,8 +289,11 @@ public:
         , _isWriter(isWriter)
         , _isDeprecated(isDeprecated)
         , _isInternalOnly(false)
+        , _unlicensed(false)
         , _toolSetScript(false)
         , _openglRenderSupport(ePluginOpenGLRenderSupportNone)
+        , _gpuSupport{ {0, 0, 0, 0} }
+        , _cpuRenderSupported(true)
     {
         restoreDefaultFlags();
         if ( _resourcesPath.isEmpty() ) {
@@ -295,6 +323,16 @@ public:
     bool getIsForInternalUseOnly() const { return _isInternalOnly; }
 
     void setForInternalUseOnly(bool b) { _isInternalOnly = b; }
+
+    bool isUnlicensed() const { return _unlicensed.load(); }
+
+    void setUnlicensed(bool unlicensed) { _unlicensed.store(unlicensed); }
+
+    /// whether the host offers the plug-in for new nodes (getIsUserCreatable() is false if not); if not, *reason
+    /// (if not null) says why, in English, for the messages
+    bool isOffered(std::string* reason = nullptr) const;
+    /// false if offered didn't change
+    bool setOffered(bool offered, const std::string& reason);
 
     bool getIsDeprecated() const { return _isDeprecated; }
 
@@ -380,12 +418,30 @@ public:
     bool isOpenGLEnabled() const;
     void setOpenGLEnabled(bool b);
 
+    /// the Preferences > Plug-ins switch of a GPU API (OpenGL's is isOpenGLEnabled())
+    bool isGPUApiEnabled(GPUApi api) const;
+    void setGPUApiEnabled(GPUApi api, bool b);
+
     // Resets the user-settable flags above (activated, render scale, multi-threading, OpenGL)
     // to their defaults: everything enabled, except that deprecated plug-ins are deactivated (#171).
     void restoreDefaultFlags();
 
     void setOpenGLRenderSupport(Natron::PluginOpenGLRenderSupport support);
     Natron::PluginOpenGLRenderSupport getPluginOpenGLRenderSupport() const;
+
+    /// the descriptor's support of a GPU API (OpenGL's from getPluginOpenGLRenderSupport())
+    void setGPUSupport(GPUApi api, GPUSupport support);
+    GPUSupport getGPUSupport(GPUApi api) const;
+    /// the plug-in supports at least one GPU API
+    bool supportsAnyGPUApi() const;
+    /// The buffer APIs (OpenCL, Metal, CUDA) that the descriptor declares (bufferApiSupport()), also those that this
+    /// build doesn't have (getGPUSupport() is None for them): the node has their checkboxes on every OS, so that a
+    /// project keeps them. declaresGPUApi(OpenGL) is getGPUSupport(OpenGL) != None.
+    void setDeclaredGPUApis(unsigned int apis) { _declaredGPUApis = apis; } ///< a GPUApiSet
+    bool declaresGPUApi(GPUApi api) const;
+    /// kOfxImageEffectPropCPURenderSupported of the descriptor isn't "false"
+    void setCPURenderSupported(bool b) { _cpuRenderSupported = b; }
+    bool isCPURenderSupported() const { return _cpuRenderSupported; }
 };
 
 struct Plugin_compare_version

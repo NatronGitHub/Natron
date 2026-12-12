@@ -33,7 +33,8 @@ command line) or with -t. The environment gives the parameters:
 - SOAK_RENDER: if set, render from Python (app.render) instead of from the command line:
   "first-last", and SOAK_WRITERS (comma-separated, default all), SOAK_ABORT_FRAME (natron.quit(3) from the
   afterFrameRender callback of the last Write at that frame, 0 for no abort), SOAK_HANG_FRAME (the first Write
-  hangs at that frame: checks the watchdog).
+  hangs at that frame: checks the watchdog), SOAK_CRASH_FRAME (NatronRenderer aborts, as on a failed assert, when the
+  first Write renders that frame: checks the backtraces of NATRON_BACKTRACE_COMMAND).
 
 It prints "SOAK writer <name> <file pattern>" for each Write node it created, and "SOAK SKIP: <reason>" (exit
 status 77) when a plug-in it needs is missing.
@@ -205,12 +206,17 @@ def render_from_python(app, writers, first, last, abort_frame):
             return 0
         chunked = writers[0]
     hang_frame = int(os.environ.get("SOAK_HANG_FRAME", "0"))
-    if hang_frame:
-        # a render that hangs at that frame, to check the watchdog of run_render_soak_test.py
+    crash_frame = int(os.environ.get("SOAK_CRASH_FRAME", "0"))
+    if hang_frame or crash_frame:
+        # a render that hangs or aborts at that frame, to check the watchdog and the backtraces of
+        # run_render_soak_test.py
         def hang(frame, thisNode, app):  # pylint: disable=invalid-name,unused-argument
-            if frame == hang_frame:
+            if hang_frame and frame == hang_frame:
                 say("hanging at frame %d (SOAK_HANG_FRAME)" % frame)
                 threading.Event().wait()
+            if crash_frame and frame == crash_frame:
+                say("aborting the process at frame %d (SOAK_CRASH_FRAME)" % frame)
+                os.abort()
         import __main__  # pylint: disable=import-outside-toplevel
         __main__.soakHang = hang
         chunked.getParam("afterFrameRender").set("soakHang")

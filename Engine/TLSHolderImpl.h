@@ -30,7 +30,10 @@
 
 #include "TLSHolder.h"
 
+#include <iostream>
+
 #include "Engine/AppManager.h"
+#include "Engine/DebuggerBacktrace.h"
 #include "Engine/EffectInstance.h"
 
 NATRON_NAMESPACE_ENTER
@@ -118,19 +121,41 @@ TLSHolder<T>::getOrCreateTLSData() const
         }
     }
 
+    return createTLSDataAfterMiss();
+}
+
+template <typename T>
+std::shared_ptr<T>
+TLSHolder<T>::createTLSDataAfterMiss() const
+{
+    QThread* curThread  = QThread::currentThread();
+
     //getOrCreateTLSData() has never been called on the thread: insert its data, then register this holder, so that
     //the thread cleans the data up. In this order: the cleanup of another thread removes from AppTLS the holders that
     //have no data, which this one would be between a registration before the insert and the insert (#2236).
     ThreadData data;
     data.value = std::make_shared<T>();
+    std::shared_ptr<T> ret;
+    bool inserted;
     {
         std::unique_lock<std::shared_mutex> k(perThreadDataMutex);
-        perThreadData.insert( std::make_pair(curThread, data) );
+        // the data in the map: a new one, or the one that the lookup missed
+        const auto found = perThreadData.insert( std::make_pair(curThread, data) );
+        ret = found.first->second.value;
+        inserted = found.second;
+    }
+    if (!inserted) {
+        // The lookup under the shared lock missed the data of this thread, which the insert finds (#2124): a failed
+        // lookup, or another thread with the same QThread that created it meanwhile. The data that the insert didn't
+        // insert would have been in no map: its pushes lost, its pops on nothing.
+        std::cerr << "TLSHolder::getOrCreateTLSData(): the lookup missed the storage of " << currentThreadDescription()
+                  << ", which is there" << std::endl;
+        DebuggerBacktrace::print("TLSHolder::getOrCreateTLSData(): a lookup missed the thread storage");
     }
     appPTR->getAppTLS()->registerTLSHolder( shared_from_this() );
-    assert(data.value);
+    assert(ret);
 
-    return data.value;
+    return ret;
 }
 
 NATRON_NAMESPACE_EXIT

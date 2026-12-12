@@ -557,8 +557,8 @@ KnobChoice::typeName() const
 
 void
 KnobChoice::cloneExtraData(KnobI* other,
-                           int /*dimension*/,
-                           int /*otherDimension*/)
+                           int dimension,
+                           int otherDimension)
 {
     KnobChoice* isChoice = dynamic_cast<KnobChoice*>(other);
 
@@ -566,16 +566,15 @@ KnobChoice::cloneExtraData(KnobI* other,
         return;
     }
 
-    // other may be slaved to this knob: its active entry is then this one's, so it is read before the lock
-    ChoiceOption otherEntry = isChoice->getActiveEntry();
-    QMutexLocker k(&_entriesMutex);
-    _currentEntry = otherEntry;
+    // the keyframes are other's (cloneCurves()), with the options they keep
+    cloneMissingKeyframeOptions(other, 0., NULL, dimension, otherDimension);
+    ignore_result( cloneActiveEntry(isChoice, dimension, otherDimension) );
 }
 
 bool
 KnobChoice::cloneExtraDataAndCheckIfChanged(KnobI* other,
-                                            int /*dimension*/,
-                                            int /*otherDimension*/)
+                                            int dimension,
+                                            int otherDimension)
 {
     KnobChoice* isChoice = dynamic_cast<KnobChoice*>(other);
 
@@ -583,35 +582,183 @@ KnobChoice::cloneExtraDataAndCheckIfChanged(KnobI* other,
         return false;
     }
 
-    ChoiceOption otherEntry = isChoice->getActiveEntry();
-    QMutexLocker k(&_entriesMutex);
-    if (_currentEntry.id != otherEntry.id) {
-        _currentEntry = otherEntry;
+    const bool keyframeOptionsChanged = cloneMissingKeyframeOptions(other, 0., NULL, dimension, otherDimension);
+    const bool entryChanged = cloneActiveEntry(isChoice, dimension, otherDimension);
 
-        return true;
-    }
-
-    return false;
+    return keyframeOptionsChanged || entryChanged;
 }
 
 void
 KnobChoice::cloneExtraData(KnobI* other,
-                           double /*offset*/,
-                           const RangeD* /*range*/,
-                           int /*dimension*/,
-                           int /*otherDimension*/)
+                           double offset,
+                           const RangeD* range,
+                           int dimension,
+                           int otherDimension)
 {
-    // TODO: Isn't this redundant, as it's implementation is identical to the other cloneExtraData?
     KnobChoice* isChoice = dynamic_cast<KnobChoice*>(other);
 
     if (!isChoice) {
         return;
     }
 
-    // other may be slaved to this knob: its active entry is then this one's, so it is read before the lock
-    ChoiceOption otherEntry = isChoice->getActiveEntry();
+    // the keyframes are other's, shifted by offset (cloneCurves()), with the options they keep
+    cloneMissingKeyframeOptions(other, offset, range, dimension, otherDimension);
+    ignore_result( cloneActiveEntry(isChoice, dimension, otherDimension) );
+}
+
+bool
+KnobChoice::cloneActiveEntry(const KnobChoice* other,
+                             int dimension,
+                             int otherDimension)
+{
+    // The active entry is dimension 0's (onInternalValueChanged()). A copy into another dimension leaves it. A copy of
+    // another dimension of other into dimension 0 gives it a value that has no active entry: the menu is never set
+    // and shows the option at that value. Otherwise the copy gets other's active entry as it is, empty if other was
+    // never set. other may be slaved to this knob: its active entry is then this one's, so it is read before the lock.
+    if (dimension > 0) {
+        return false;
+    }
+    const ChoiceOption otherEntry = (otherDimension > 0) ? ChoiceOption() : other->getActiveEntryIfSet();
     QMutexLocker k(&_entriesMutex);
+    const bool changed = (_currentEntry.id != otherEntry.id);
     _currentEntry = otherEntry;
+
+    return changed;
+}
+
+bool
+KnobChoice::cloneMissingKeyframeOptions(KnobI* other,
+                                        double offset,
+                                        const RangeD* range,
+                                        int dimension,
+                                        int otherDimension)
+{
+    KnobChoice* isChoice = dynamic_cast<KnobChoice*>(other);
+
+    if ( !isChoice || (isChoice == this) ) {
+        return false;
+    }
+    // as cloneCurves(): every dimension, or dimension from otherDimension (dimension if -1)
+    const int nDims = getDimension();
+    const int firstDim = (dimension == -1) ? 0 : dimension;
+    const int lastDim = (dimension == -1) ? nDims - 1 : dimension;
+    std::vector<std::map<double, MissingKeyframeOption> > otherOptions;
+    {
+        // other's lock only, then this one's (as Curve::clone()): locking both could deadlock
+        QMutexLocker k(&isChoice->_entriesMutex);
+        otherOptions = isChoice->_missingKeyframeOptions;
+    }
+    bool changed = false;
+    QMutexLocker k(&_entriesMutex);
+    for (int dim = firstDim; dim <= lastDim && dim < nDims; ++dim) {
+        const int otherDim = (dimension == -1) ? dim : ( (otherDimension == -1) ? dimension : otherDimension );
+        std::map<double, MissingKeyframeOption> options;
+        if ( otherDim < (int)otherOptions.size() ) {
+            const std::map<double, MissingKeyframeOption>& from = otherOptions[otherDim];
+            for (std::map<double, MissingKeyframeOption>::const_iterator it = from.begin(); it != from.end(); ++it) {
+                // the range is in other's times (Curve::clone())
+                if ( range && ( (it->first < range->min) || (it->first > range->max) ) ) {
+                    continue;
+                }
+                // (the load of other keeps it, not this knob's: MissingKeyframeOption::provisional)
+                if (it->second.provisional) {
+                    continue;
+                }
+                options[it->first + offset] = it->second;
+            }
+        }
+        if ( dim < (int)_missingKeyframeOptions.size() ) {
+            changed |= (_missingKeyframeOptions[dim] != options);
+            _missingKeyframeOptions[dim].swap(options);
+        } else if ( !options.empty() ) {
+            _missingKeyframeOptions.resize(dim + 1);
+            _missingKeyframeOptions[dim].swap(options);
+            changed = true;
+        }
+    }
+
+    return changed;
+}
+
+void
+KnobChoice::keyframeSet_virtual(int dimension,
+                                double time)
+{
+    // a keyframe that the user, Python or the plug-in sets has that value, even the default; a restoration (the load,
+    // remapKeyframeOptions(), setKeyframeOfMissingOption()) keeps the option of the keyframe
+    if (_restoringValue) {
+        return;
+    }
+    QMutexLocker k(&_entriesMutex);
+    eraseMissingKeyframeOption_locked(dimension, time);
+}
+
+void
+KnobChoice::keyframeRemoved_virtual(int dimension,
+                                    double time)
+{
+    QMutexLocker k(&_entriesMutex);
+    eraseMissingKeyframeOption_locked(dimension, time);
+}
+
+void
+KnobChoice::animationRemoved_virtual(int dimension)
+{
+    QMutexLocker k(&_entriesMutex);
+    if ( dimension < (int)_missingKeyframeOptions.size() ) {
+        _missingKeyframeOptions[dimension].clear();
+    }
+}
+
+void
+KnobChoice::keyframeMoved_virtual(int dimension,
+                                  double oldTime,
+                                  const KeyFrame& newKey)
+{
+    QMutexLocker k(&_entriesMutex);
+    if ( dimension >= (int)_missingKeyframeOptions.size() ) {
+        return;
+    }
+    std::map<double, MissingKeyframeOption>& missing = _missingKeyframeOptions[dimension];
+    const std::map<double, MissingKeyframeOption>::iterator found = missing.find(oldTime);
+    if ( found == missing.end() ) {
+        // no keyframe was at the new time (the curve doesn't move a keyframe onto another one)
+        missing.erase( newKey.getTime() );
+
+        return;
+    }
+    MissingKeyframeOption option = found->second;
+    missing.erase(found);
+    if ( option.index == (int)newKey.getValue() ) {
+        // moved, or transformed without changing its value: it keeps its option
+        missing[newKey.getTime()] = option;
+    } else {
+        missing.erase( newKey.getTime() );
+    }
+}
+
+void
+KnobChoice::keyframesCloned_virtual(int dimension,
+                                    const Curve& curve)
+{
+    // a keyframe that the new curve has at the same time, with the same index, keeps its option (e.g. the keyframes
+    // that an undo did not change); the others lose it, as when they are set (setKeyframeOptionIDs() gives an undo
+    // the options of its keyframes back)
+    const KeyFrameSet keys = curve.getKeyFrames_mt_safe();
+    QMutexLocker k(&_entriesMutex);
+
+    if ( dimension >= (int)_missingKeyframeOptions.size() ) {
+        return;
+    }
+    std::map<double, MissingKeyframeOption>& missing = _missingKeyframeOptions[dimension];
+    for (std::map<double, MissingKeyframeOption>::iterator it = missing.begin(); it != missing.end(); ) {
+        const KeyFrameSet::const_iterator key = keys.find( KeyFrame(it->first, 0.) );
+        if ( ( key != keys.end() ) && ( (int)key->getValue() == it->second.index ) ) {
+            ++it;
+        } else {
+            missing.erase(it++);
+        }
+    }
 }
 
 
@@ -672,6 +819,9 @@ KnobChoice::findAndSetOldChoice()
     int found = -1;
     // read the default before locking _entriesMutex (it locks the values)
     const int defaultIndex = (_optionRestoration == eOptionRestorationExactIDOrDefault) ? getDefaultValue(0) : -1;
+    // an animated value is its keyframes, which stay as they are: setValue() would set one at the current frame; only
+    // the active entry follows the new options
+    const bool animated = isAnimated(0);
     // the missing option that stays the active entry, if the value becomes the default
     ChoiceOption missing;
 
@@ -693,7 +843,7 @@ KnobChoice::findAndSetOldChoice()
             }
         }
     }
-    if (found != -1) {
+    if ( (found != -1) && !animated ) {
         // Make sure we don't call knobChanged if we found the value
         RestoringValueScope restoring(this);
         blockValueChanges();
@@ -702,10 +852,197 @@ KnobChoice::findAndSetOldChoice()
         unblockValueChanges();
         endChanges();
     }
-    if ( !missing.id.empty() ) {
+    if (animated) {
+        // the menu shows the option at the current frame, which the render gets (remapKeyframeOptions() ran first): a
+        // keyframe whose option is missing shows the option that it has meanwhile, as after a frame change or a load
+        const int index = getValue();
+        QMutexLocker k(&_entriesMutex);
+        if ( (index >= 0) && ( index < (int)_entries.size() ) ) {
+            _currentEntry = _entries[index];
+        }
+    } else if ( !missing.id.empty() ) {
         // setValue() made the default the active entry (onInternalValueChanged())
         QMutexLocker k(&_entriesMutex);
         _currentEntry = missing;
+    }
+}
+
+bool
+KnobChoice::keyframesFollowOptionIDs() const
+{
+    return (_optionRestoration == eOptionRestorationExactIDOrDefault) || (_optionRestoration == eOptionRestorationMatch);
+}
+
+CurvePtr
+KnobChoice::keyframeCurve(int dim) const
+{
+    KnobHolder* holder = getHolder();
+    if ( holder && !holder->isSetValueCurrentlyPossible() ) {
+        // the sets are queued (a render): the GUI curve has their keyframes (addQueuedKeyFrameToGuiCurve())
+        const CurvePtr guiCurve = guiCurveForQueuedKeys(ViewIdx(0), dim);
+        if (guiCurve) {
+            return guiCurve->isAnimated() ? guiCurve : CurvePtr();
+        }
+    }
+
+    return isAnimated(dim) ? getCurve(ViewIdx(0), dim, true) : CurvePtr();
+}
+
+void
+KnobChoice::remapKeyframeOptions(const std::vector<ChoiceOption>& oldEntries,
+                                 bool isEdit)
+{
+    // read the default before locking _entriesMutex (it locks the values)
+    const int defaultIndex = getDefaultValue(0);
+    // The active entry as it is (empty if the menu was never set), restored below. Not getActiveEntry(): restored, the
+    // option at the value's index, among the new options, would become the active entry, a missing option that the
+    // project files save (e.g. Shuffle's layer menu, "none" before its inputs are connected).
+    ChoiceOption active;
+    {
+        QMutexLocker k(&_entriesMutex);
+        active = _currentEntry;
+    }
+    // a keyframe whose option is missing gets the default (as the value of a StrChoice param), or keeps its index
+    const bool useDefault = (_optionRestoration == eOptionRestorationExactIDOrDefault);
+    std::vector<int> changedDims;
+
+    for (int dim = 0; dim < getDimension(); ++dim) {
+        const CurvePtr curve = keyframeCurve(dim);
+        if (!curve) {
+            continue;
+        }
+        // This is a restoration, not an edit: the curves get the new indices at once, even during a render, where a
+        // set would be queued and the next change of the options (a plug-in may rebuild them one at a time) would read
+        // the old indices. During a render, the main thread's curve is the GUI curve, which the internal curve gets
+        // when the render ends (dequeueValuesSet()); the keyframes that the internal curve has get them now too.
+        const CurvePtr internalCurve = getCurve(ViewIdx(0), dim, true);
+        const bool onGuiCurve = (curve != internalCurve);
+        bool dimChanged = false;
+        const KeyFrameSet keys = curve->getKeyFrames_mt_safe();
+        for (KeyFrameSet::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+            const double time = it->getTime();
+            const int old = (int)it->getValue();
+            int index = old;
+            {
+                QMutexLocker k(&_entriesMutex);
+                // the option of the keyframe: the option that it keeps, or its option in oldEntries
+                const std::string optionID = keyframeOptionID_locked(dim, time, old, oldEntries);
+                if ( optionID.empty() ) {
+                    // an index that was not an option keeps it
+                    continue;
+                }
+                index = matchOption_locked(optionID, NULL);
+                if (index >= 0) {
+                    eraseMissingKeyframeOption_locked(dim, time);
+                } else {
+                    // missing: the default, as the value (findAndSetOldChoice()), or the first option, or the same
+                    // index while there are no options (or in a menu that keeps it); the keyframe keeps its option,
+                    // which it gets again if the plug-in adds it (a plug-in may rebuild its options one at a time)
+                    if ( !useDefault || _entries.empty() ) {
+                        index = old;
+                    } else {
+                        index = ( (defaultIndex >= 0) && ( defaultIndex < (int)_entries.size() ) ) ? defaultIndex : 0;
+                    }
+                    // (a keyframe that the load keeps until it has finished stays so: the options may come later)
+                    const bool atLoadEnd = (index == old) && defaultAtLoadEnd_locked(dim, time);
+                    setMissingKeyframeOption_locked(dim, time, optionID, index, atLoadEnd, atLoadEnd);
+                }
+            }
+            if (index != old) {
+                KeyFrame key(*it);
+                key.setValue(index);
+                curve->addKeyFrame(key);
+                KeyFrame internalKey;
+                if ( onGuiCurve && internalCurve->getKeyFrameWithTime(time, &internalKey) ) {
+                    internalCurve->addKeyFrame(key);
+                }
+                dimChanged = true;
+            }
+        }
+        if (dimChanged) {
+            if (onGuiCurve) {
+                // the internal curve gets the GUI curve when the render ends, with the queued keyframes
+                setGuiCurveHasChanged(ViewIdx(0), dim, true);
+                if (_signalSlotHandler) {
+                    _signalSlotHandler->s_redrawGuiCurve(eCurveChangeReasonInternal, ViewIdx(0), dim);
+                }
+            } else {
+                guiCurveCloneInternalCurve(eCurveChangeReasonInternal, ViewIdx(0), dim, eValueChangedReasonNatronInternalEdited);
+            }
+            changedDims.push_back(dim);
+        }
+    }
+    if ( changedDims.empty() ) {
+        return;
+    }
+    const double now = getCurrentTime();
+    if (isEdit) {
+        // an undo or a paste: one change, as a set, which also makes the option at the current time the active entry
+        beginChanges();
+        for (std::size_t i = 0; i < changedDims.size(); ++i) {
+            evaluateValueChange(changedDims[i], now, ViewIdx(0), eValueChangedReasonNatronInternalEdited);
+        }
+        endChanges();
+
+        return;
+    }
+    {
+        // the plug-in set the options: it gets no instance-changed action for the values that follow them
+        RestoringValueScope restoring(this);
+        blockValueChanges();
+        beginChanges();
+        for (std::size_t i = 0; i < changedDims.size(); ++i) {
+            evaluateValueChange(changedDims[i], now, ViewIdx(0), eValueChangedReasonNatronInternalEdited);
+        }
+        unblockValueChanges();
+        endChanges();
+    }
+    // evaluateValueChange() made the option at the current time the active entry (findAndSetOldChoice() sets it next)
+    QMutexLocker k(&_entriesMutex);
+    _currentEntry = active;
+}
+
+std::string
+KnobChoice::keyframeOptionID_locked(int dim,
+                                    double time,
+                                    int index,
+                                    const std::vector<ChoiceOption>& entries) const
+{
+    if ( dim < (int)_missingKeyframeOptions.size() ) {
+        const std::map<double, MissingKeyframeOption>& missing = _missingKeyframeOptions[dim];
+        const std::map<double, MissingKeyframeOption>::const_iterator found = missing.find(time);
+        if ( ( found != missing.end() ) && (found->second.index == index) ) {
+            return found->second.id;
+        }
+    }
+
+    return ( (index >= 0) && ( index < (int)entries.size() ) ) ? entries[index].id : std::string();
+}
+
+void
+KnobChoice::setMissingKeyframeOption_locked(int dim,
+                                            double time,
+                                            const std::string& optionID,
+                                            int index,
+                                            bool provisional,
+                                            bool defaultAtLoadEnd)
+{
+    if ( (int)_missingKeyframeOptions.size() <= dim ) {
+        _missingKeyframeOptions.resize(dim + 1);
+    }
+    MissingKeyframeOption& missing = _missingKeyframeOptions[dim][time];
+    missing.id = optionID;
+    missing.index = index;
+    missing.provisional = provisional;
+    missing.defaultAtLoadEnd = defaultAtLoadEnd;
+}
+
+void
+KnobChoice::eraseMissingKeyframeOption_locked(int dim,
+                                              double time)
+{
+    if ( dim < (int)_missingKeyframeOptions.size() ) {
+        _missingKeyframeOptions[dim].erase(time);
     }
 }
 
@@ -740,8 +1077,10 @@ KnobChoice::populateChoices(const std::vector<ChoiceOption> &entries,
                             const std::vector<int>& displayOrder)
 {
     bool hasChanged = false;
+    std::vector<ChoiceOption> oldEntries;
     {
         QMutexLocker l(&_entriesMutex);
+        oldEntries.swap(_entries);
         _entries = entries;
         _displayOrder = validDisplayOrder( displayOrder, entries.size() );
         for (std::size_t i = 0; i < _entries.size(); ++i) {
@@ -762,8 +1101,11 @@ KnobChoice::populateChoices(const std::vector<ChoiceOption> &entries,
        Try to restore the last choice.
      */
     if (hasChanged) {
+        // the keyframes first: the active entry of an animated param is the option at the current frame
+        if ( keyframesFollowOptionIDs() ) {
+            remapKeyframeOptions(oldEntries);
+        }
         findAndSetOldChoice();
-
 
         if (_signalSlotHandler) {
             _signalSlotHandler->s_helpChanged();
@@ -777,10 +1119,15 @@ KnobChoice::populateChoices(const std::vector<ChoiceOption> &entries,
 void
 KnobChoice::resetChoices()
 {
+    std::vector<ChoiceOption> oldEntries;
     {
         QMutexLocker l(&_entriesMutex);
-        _entries.clear();
+        oldEntries.swap(_entries);
         _displayOrder.clear();
+    }
+    if ( keyframesFollowOptionIDs() ) {
+        // the keyframes keep their options, for the options that the plug-in adds next
+        remapKeyframeOptions(oldEntries);
     }
     findAndSetOldChoice();
     if (_signalSlotHandler) {
@@ -792,8 +1139,10 @@ KnobChoice::resetChoices()
 void
 KnobChoice::appendChoice(const ChoiceOption& entry)
 {
+    std::vector<ChoiceOption> oldEntries;
     {
         QMutexLocker l(&_entriesMutex);
+        oldEntries = _entries;
         _entries.push_back(entry);
         if ( !_displayOrder.empty() ) {
             _displayOrder.push_back( (int)_entries.size() - 1 );
@@ -806,6 +1155,10 @@ KnobChoice::appendChoice(const ChoiceOption& entry)
         }
     }
 
+    if ( keyframesFollowOptionIDs() ) {
+        // a keyframe that keeps the option gets it
+        remapKeyframeOptions(oldEntries);
+    }
     findAndSetOldChoice();
     if (_signalSlotHandler) {
         _signalSlotHandler->s_helpChanged();
@@ -920,6 +1273,22 @@ KnobChoice::setActiveEntry(const ChoiceOption& opt)
 
 
 ChoiceOption
+KnobChoice::getActiveEntryIfSet() const
+{
+    const std::pair<int, KnobIPtr> master = getMaster(0);
+
+    if (master.second) {
+        const KnobChoice* isChoice = dynamic_cast<const KnobChoice*>( master.second.get() );
+        if (isChoice) {
+            return isChoice->getActiveEntryIfSet();
+        }
+    }
+    QMutexLocker l(&_entriesMutex);
+
+    return _currentEntry;
+}
+
+ChoiceOption
 KnobChoice::getActiveEntry()
 {
     std::pair<int, KnobIPtr> master = getMaster(0);
@@ -930,14 +1299,16 @@ KnobChoice::getActiveEntry()
             return isChoice->getActiveEntry();
         }
     }
+    // read the value before locking _entriesMutex (it locks the values)
+    const int activeIndex = getValue();
     QMutexLocker l(&_entriesMutex);
 
     if ( !_currentEntry.id.empty() ) {
         return _currentEntry;
     }
-    int activeIndex = getValue();
+    // a menu that was never set: the option at its index, which doesn't become the active entry, so that the menu stays
+    // at its index when the plug-in sets other options, whoever read it (findAndSetOldChoice())
     if ( (activeIndex >= 0) && ( activeIndex < (int)_entries.size() ) ) {
-        _currentEntry = _entries[activeIndex];
         return _entries[activeIndex];
     }
 
@@ -1295,9 +1666,77 @@ KnobChoice::restoreSavedOption()
 void
 KnobChoice::forgetSavedOption()
 {
-    QMutexLocker k(&_entriesMutex);
+    // read the default before locking _entriesMutex (it locks the values)
+    const int defaultIndex = getDefaultValue(0);
+    // the keyframes whose saved option is still missing: they get the default, as at the load of a removed option
+    // (restoreKeyframeOptions())
+    struct Replaced
+    {
+        int dim = 0;
+        double time = 0.;
+        std::string optionID;
+        int saved = -1;
+        int index = 0;
+        MissingOptionEnum what = eMissingOptionUsingDefault;
+        ChoiceOption used;
+    };
+    std::vector<Replaced> replaced;
+    {
+        QMutexLocker k(&_entriesMutex);
 
-    _savedOptionID.clear();
+        _savedOptionID.clear();
+        for (std::size_t dim = 0; dim < _missingKeyframeOptions.size(); ++dim) {
+            std::map<double, MissingKeyframeOption>& missing = _missingKeyframeOptions[dim];
+            for (std::map<double, MissingKeyframeOption>::iterator it = missing.begin(); it != missing.end(); ) {
+                MissingKeyframeOption& option = it->second;
+                if (!option.provisional) {
+                    ++it;
+                } else if (option.defaultAtLoadEnd) {
+                    // the keyframe keeps its option, which it gets if the plug-in adds it; with no options, its index
+                    option.provisional = option.defaultAtLoadEnd = false;
+                    if ( !_entries.empty() ) {
+                        const bool isDefault = (defaultIndex >= 0) && ( defaultIndex < (int)_entries.size() );
+                        Replaced r;
+                        r.dim = (int)dim;
+                        r.time = it->first;
+                        r.optionID = option.id;
+                        r.saved = option.index;
+                        r.index = isDefault ? defaultIndex : 0;
+                        r.what = isDefault ? eMissingOptionUsingDefault : eMissingOptionUsingFirst;
+                        r.used = _entries[r.index];
+                        option.index = r.index;
+                        replaced.push_back(r);
+                    }
+                    ++it;
+                } else {
+                    missing.erase(it++);
+                }
+            }
+        }
+    }
+    for (std::size_t i = 0; i < replaced.size(); ++i) {
+        {
+            // a restoration: the keyframe keeps its option (keyframeSet_virtual()), and the plug-in gets no
+            // instance-changed action for it (as remapKeyframeOptions())
+            RestoringValueScope restoring(this);
+            blockValueChanges();
+            setValueAtTime(replaced[i].time, replaced[i].index, ViewSpec::all(), replaced[i].dim);
+            unblockValueChanges();
+        }
+        warnMissingKeyframeOption(replaced[i].time, replaced[i].optionID, replaced[i].saved, replaced[i].what, replaced[i].used);
+    }
+}
+
+bool
+KnobChoice::defaultAtLoadEnd_locked(int dim,
+                                    double time) const
+{
+    if ( dim >= (int)_missingKeyframeOptions.size() ) {
+        return false;
+    }
+    const std::map<double, MissingKeyframeOption>::const_iterator found = _missingKeyframeOptions[dim].find(time);
+
+    return ( found != _missingKeyframeOptions[dim].end() ) && found->second.defaultAtLoadEnd;
 }
 
 bool
@@ -1320,8 +1759,6 @@ KnobChoice::warnMissingOption(const std::string& optionID,
                               MissingOptionEnum what,
                               const ChoiceOption& used) const
 {
-    const NamedKnobHolder* holder = dynamic_cast<const NamedKnobHolder*>( getHolder() );
-    const QString node = holder ? QString::fromUtf8( holder->getFullyQualifiedName().c_str() ) : QString();
     QString format;
     switch (what) {
     case eMissingOptionUsingDefault:
@@ -1338,14 +1775,391 @@ KnobChoice::warnMissingOption(const std::string& optionID,
         break;
     }
     // one pass: a label or an option that contains "%3" is not substituted again
-    const QString message = format.arg( QString::fromUtf8( getLabel().c_str() ),
-                                        QString::fromUtf8( getName().c_str() ),
-                                        QString::fromUtf8( optionID.c_str() ),
-                                        optionLabel(used) );
+    reportWarning( format.arg( QString::fromUtf8( getLabel().c_str() ),
+                               QString::fromUtf8( getName().c_str() ),
+                               QString::fromUtf8( optionID.c_str() ),
+                               optionLabel(used) ) );
+}
+
+void
+KnobChoice::warnMissingKeyframeOption(double time,
+                                      const std::string& optionID,
+                                      int savedIndex,
+                                      MissingOptionEnum what,
+                                      const ChoiceOption& used) const
+{
+    assert(what == eMissingOptionUsingDefault || what == eMissingOptionUsingFirst);
+    const bool first = (what == eMissingOptionUsingFirst);
+    QString format;
+    if ( optionID.empty() ) {
+        format = first ? tr("Warning: parameter \"%1\" (%2): the keyframe at frame %3 has the option index %4, which is not an option, and the default is not one either: using the first option \"%5\".")
+                 : tr("Warning: parameter \"%1\" (%2): the keyframe at frame %3 has the option index %4, which is not an option, using the default \"%5\".");
+    } else {
+        format = first ? tr("Warning: parameter \"%1\" (%2): the option \"%4\" of the keyframe at frame %3 does not exist, and neither does the default: using the first option \"%5\".")
+                 : tr("Warning: parameter \"%1\" (%2): the option \"%4\" of the keyframe at frame %3 does not exist, using the default \"%5\".");
+    }
+    // one pass: a label or an option that contains "%4" is not substituted again
+    reportWarning( format.arg( QString::fromUtf8( getLabel().c_str() ),
+                               QString::fromUtf8( getName().c_str() ),
+                               QString::number(time),
+                               optionID.empty() ? QString::number(savedIndex) : QString::fromUtf8( optionID.c_str() ),
+                               optionLabel(used) ) );
+}
+
+void
+KnobChoice::reportWarning(const QString& message) const
+{
+    const NamedKnobHolder* holder = dynamic_cast<const NamedKnobHolder*>( getHolder() );
+    const QString node = holder ? QString::fromUtf8( holder->getFullyQualifiedName().c_str() ) : QString();
 
     // printed, e.g. by NatronRenderer, and in the log, as reportKnobSerializationWarning() does
     std::cerr << node.toStdString() << ": " << message.toStdString() << std::endl;
     appPTR->writeToErrorLog_mt_safe( node, QDateTime::currentDateTime(), message );
+}
+
+KnobChoice::KeyframeOptionIDs
+KnobChoice::getKeyframeOptionIDs() const
+{
+    KeyframeOptionIDs ids;
+    if (_optionRestoration == eOptionRestorationIndex) {
+        // the keyframes of a view param are view indices, which a load restores as such (choiceRestoration())
+        return ids;
+    }
+    const int nDims = getDimension();
+
+    for (int i = 0; i < nDims; ++i) {
+        // the curve that the project saves (ValueSerialization::save())
+        const CurvePtr curve = isAnimated(i) ? getCurve(ViewIdx(0), i, true) : CurvePtr();
+        if (!curve) {
+            continue;
+        }
+        ids.resize(nDims);
+        const KeyFrameSet keys = curve->getKeyFrames_mt_safe();
+        QMutexLocker k(&_entriesMutex);
+        for (KeyFrameSet::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+            // a keyframe whose option is missing saves it
+            ids[i][it->getTime()] = keyframeOptionID_locked(i, it->getTime(), (int)it->getValue(), _entries);
+        }
+    }
+
+    return ids;
+}
+
+void
+KnobChoice::setKeyframeOptionIDs(const KeyframeOptionIDs& ids)
+{
+    if ( !keyframesFollowOptionIDs() ) {
+        return;
+    }
+    const int nDims = std::min( getDimension(), (int)ids.size() );
+    for (int dim = 0; dim < nDims; ++dim) {
+        const CurvePtr curve = keyframeCurve(dim);
+        if ( !curve || ids[dim].empty() ) {
+            continue;
+        }
+        const KeyFrameSet keys = curve->getKeyFrames_mt_safe();
+        QMutexLocker k(&_entriesMutex);
+        for (KeyFrameSet::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+            const std::map<double, std::string>::const_iterator found = ids[dim].find( it->getTime() );
+            if ( found == ids[dim].end() ) {
+                continue;
+            }
+            const int index = (int)it->getValue();
+            const bool isOption = (index >= 0) && ( index < (int)_entries.size() );
+            if ( found->second.empty() || ( isOption && (found->second == _entries[index].id) ) ) {
+                eraseMissingKeyframeOption_locked( dim, it->getTime() );
+            } else {
+                setMissingKeyframeOption_locked( dim, it->getTime(), found->second, index );
+            }
+        }
+    }
+    // a keyframe whose option is in the menu now gets it (an edit: the param changes)
+    remapKeyframeOptions(getEntries_mt_safe(), true);
+}
+
+KnobChoice::KeyframeOptions
+KnobChoice::copyKeyframeOptions(int dimension) const
+{
+    KeyframeOptions options;
+    // the keyframes that a project saves (getKeyframeOptionIDs())
+    const CurvePtr curve = ( (dimension >= 0) && ( dimension < getDimension() ) && isAnimated(dimension) &&
+                             (_optionRestoration != eOptionRestorationIndex) ) ? getCurve(ViewIdx(0), dimension, true) : CurvePtr();
+    if (!curve) {
+        return options;
+    }
+    const KeyFrameSet keys = curve->getKeyFrames_mt_safe();
+    QMutexLocker k(&_entriesMutex);
+    for (KeyFrameSet::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+        const double time = it->getTime();
+        const int index = (int)it->getValue();
+        KeyframeOption& option = options[time];
+        option.id = keyframeOptionID_locked(dimension, time, index, _entries);
+        if ( dimension < (int)_missingKeyframeOptions.size() ) {
+            const std::map<double, MissingKeyframeOption>::const_iterator found = _missingKeyframeOptions[dimension].find(time);
+            option.missing = ( found != _missingKeyframeOptions[dimension].end() ) && (found->second.index == index);
+        }
+    }
+
+    return options;
+}
+
+void
+KnobChoice::pasteKeyframeOptions(const KeyframeOptions& options,
+                                 int dimension)
+{
+    if ( options.empty() || (dimension < 0) || ( dimension >= getDimension() ) ) {
+        return;
+    }
+    KeyframeOptionIDs ids(dimension + 1);
+    for (KeyframeOptions::const_iterator it = options.begin(); it != options.end(); ++it) {
+        const KeyframeOption& option = it->second;
+        // "": the keyframe keeps its index (setKeyframeOptionIDs())
+        const bool kept = !option.id.empty() && ( option.missing || hasOption_mt_safe(option.id) );
+        ids[dimension][it->first] = kept ? option.id : std::string();
+    }
+    setKeyframeOptionIDs(ids);
+}
+
+void
+ChoiceKeyframeOptionStates::record(const KnobIPtr& knob)
+{
+    const KnobChoicePtr choice = std::dynamic_pointer_cast<KnobChoice>(knob);
+
+    if (!choice) {
+        return;
+    }
+    for (std::size_t i = 0; i < _records.size(); ++i) {
+        if (_records[i].knob.lock() == knob) {
+            return;
+        }
+    }
+    Record r;
+    r.knob = knob;
+    r.ids = choice->getKeyframeOptionIDs();
+    _records.push_back(r);
+}
+
+void
+ChoiceActiveEntryState::record(const KnobIPtr& knob)
+{
+    const KnobChoicePtr choice = std::dynamic_pointer_cast<KnobChoice>(knob);
+
+    if (!choice || _recorded) {
+        return;
+    }
+    _knob = knob;
+    _entry = choice->getActiveEntryIfSet();
+    _recorded = true;
+}
+
+void
+ChoiceActiveEntryState::restore() const
+{
+    const KnobChoicePtr choice = std::dynamic_pointer_cast<KnobChoice>( _knob.lock() );
+
+    // (the active entry of an animated menu is the option at the current frame)
+    if ( choice && !choice->isAnimated(0) ) {
+        choice->restoreActiveEntry(_entry);
+    }
+}
+
+void
+KnobChoice::onDefaultValueRestored(int dimension)
+{
+    // (the active entry is the one of the first dimension; only the menus that keep a missing option, as
+    // getPendingOptionID(), and an animated one's active entry is the option at the current frame)
+    if ( (dimension > 0) || _fixedOptions || (_optionRestoration == eOptionRestorationIndex) ||
+         (_optionRestoration == eOptionRestorationExactIDOrDefault) || isAnimated(0) ) {
+        return;
+    }
+    // A new menu is set to its default option by the default value set at its creation (setDefaultValue(), which
+    // resets to it: the value changes from 0, onInternalValueChanged()), and a default of 0 leaves it never set. A reset
+    // gives it that state again, also when its value was already the default (a set to the same value sets nothing), and
+    // a menu created by setDefaultValue() keeps it, as in Natron 2.5.
+    const int def = getDefaultValue(0);
+    ChoiceOption entry;
+    {
+        QMutexLocker k(&_entriesMutex);
+        if ( (def > 0) && ( def < (int)_entries.size() ) ) {
+            entry = _entries[def];
+        }
+    }
+    restoreActiveEntry(entry);
+}
+
+void
+KnobChoice::restoreActiveEntry(const ChoiceOption& opt)
+{
+    // Main thread only, as dequeueValuesSet() and onQueuedValuesDequeued(): no value is queued or dequeued between the
+    // count and the update below
+    assert( QThread::currentThread() == qApp->thread() );
+    const std::size_t queued = getQueuedValuesCount();
+    QMutexLocker k(&_entriesMutex);
+
+    _currentEntry = opt;
+    _entryAfterQueuedValues = opt;
+    _queuedValuesAtRestore = queued;
+}
+
+void
+KnobChoice::onQueuedValuesDequeued(std::size_t queuedCount)
+{
+    QMutexLocker k(&_entriesMutex);
+
+    // the queued values were set (and their options made the active entry): give back the entry that
+    // restoreActiveEntry() gave during the render, if no value was queued after it
+    if ( (_queuedValuesAtRestore > 0) && (queuedCount == _queuedValuesAtRestore) ) {
+        _currentEntry = _entryAfterQueuedValues;
+    }
+    _queuedValuesAtRestore = 0;
+}
+
+void
+ChoiceKeyframeOptionStates::restore() const
+{
+    for (std::size_t i = 0; i < _records.size(); ++i) {
+        const KnobChoicePtr choice = std::dynamic_pointer_cast<KnobChoice>( _records[i].knob.lock() );
+        if (choice) {
+            choice->setKeyframeOptionIDs(_records[i].ids);
+        }
+    }
+}
+
+void
+KnobChoice::setKeyframeOfMissingOption(double time,
+                                       int dimension,
+                                       const std::string& optionID)
+{
+    // read the default before locking _entriesMutex (it locks the values)
+    const int defaultIndex = getDefaultValue(0);
+    int index = (defaultIndex >= 0) ? defaultIndex : 0;
+    MissingOptionEnum what = eMissingOptionUsingDefault;
+    ChoiceOption used;
+    {
+        QMutexLocker k(&_entriesMutex);
+        if ( !_entries.empty() ) {
+            // as restoreKeyframeOptions(): the default, or the first option if the default is not one of the options
+            if ( defaultIndex >= (int)_entries.size() ) {
+                index = 0;
+                what = eMissingOptionUsingFirst;
+            }
+            used = _entries[index];
+        }
+        setMissingKeyframeOption_locked(dimension, time, optionID, index);
+    }
+    {
+        // a restoration: the keyframe keeps its option (keyframeSet_virtual())
+        RestoringValueScope restoring(this);
+        setValueAtTime(time, index, ViewSpec::all(), dimension);
+    }
+    warnMissingKeyframeOption(time, optionID, -1, what, used);
+}
+
+void
+KnobChoice::restoreKeyframeOptions(const KeyframeOptionIDs& keyframeOptionIDs)
+{
+    // the options are there when the project loads: a saved option that is not one of them was removed
+    const bool knownOptions = (_optionRestoration == eOptionRestorationExactIDOrDefault) || _fixedOptions;
+    // read the default before locking _entriesMutex (it locks the values)
+    const int defaultIndex = getDefaultValue(0);
+    const int nDims = getDimension();
+    bool changed = false;
+    {
+        QMutexLocker k(&_entriesMutex);
+        _missingKeyframeOptions.clear();
+    }
+
+    for (int dim = 0; dim < nDims; ++dim) {
+        const CurvePtr curve = isAnimated(dim) ? getCurve(ViewIdx(0), dim, true) : CurvePtr();
+        if (!curve) {
+            continue;
+        }
+        const std::map<double, std::string>* savedIDs = ( dim < (int)keyframeOptionIDs.size() ) ? &keyframeOptionIDs[dim] : NULL;
+        const KeyFrameSet keys = curve->getKeyFrames_mt_safe();
+        for (KeyFrameSet::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+            const int saved = (int)it->getValue();
+            std::string optionID;
+            if (savedIDs) {
+                std::map<double, std::string>::const_iterator found = savedIDs->find( it->getTime() );
+                if ( found != savedIDs->end() ) {
+                    optionID = found->second;
+                }
+            }
+            int index = saved;
+            bool replaced = false; // the default, or the first option, replaces a removed option
+            MissingOptionEnum what = eMissingOptionUsingDefault;
+            ChoiceOption used;
+            {
+                QMutexLocker k(&_entriesMutex);
+                const bool savedIsOption = (saved >= 0) && ( saved < (int)_entries.size() );
+                if ( !optionID.empty() ) {
+                    // as choiceRestorationId(): the saved index of a menu without option IDs, whatever its text now
+                    if ( (_optionRestoration != eOptionRestorationSavedIndex) || !savedIsOption ) {
+                        const int matched = restorationIndex_locked(saved, optionID, NULL);
+                        if (matched >= 0) {
+                            index = matched;
+                        } else if (_optionRestoration == eOptionRestorationSavedIndex) {
+                            // the saved index is not an option of the describe: the options that the plug-in may
+                            // set while the node loads may have it, as for the static value (restoreSavedOption());
+                            // the default if it is still missing when the load has finished (forgetSavedOption())
+                            setMissingKeyframeOption_locked(dim, it->getTime(), optionID, saved, true, true);
+                        } else {
+                            replaced = knownOptions;
+                            if ( !replaced || _entries.empty() ) {
+                                // the options may come later (e.g. from the inputs): the keyframe keeps its index
+                                // and its option, which it gets then (remapKeyframeOptions())
+                                setMissingKeyframeOption_locked(dim, it->getTime(), optionID, saved);
+                            }
+                        }
+                    } else {
+                        // the saved index; the options that the plug-in may set while the node loads find the saved
+                        // option, as for the static value (restoreSavedOption())
+                        setMissingKeyframeOption_locked(dim, it->getTime(), optionID, saved, true);
+                    }
+                } else if (_optionRestoration != eOptionRestorationExactIDOrDefault) {
+                    // An older file: the index is into the options that the menu had when it was saved, which the
+                    // plug-in may set again while the node loads (e.g. from the inputs, or a menu that it rebuilds
+                    // from a file): the keyframe keeps it, not the option at that index now.
+                    setMissingKeyframeOption_locked(dim, it->getTime(), std::string(), saved, true);
+                } else {
+                    // an older file: an index into the options of the plug-in, the option IDs of a StrChoice param
+                    replaced = !savedIsOption;
+                }
+                if ( replaced && !_entries.empty() ) {
+                    // "it is recommended that the host use the default value" (OFX StrChoice params), or the first
+                    // option if the default is not one of the options
+                    if ( (defaultIndex >= 0) && ( defaultIndex < (int)_entries.size() ) ) {
+                        index = defaultIndex;
+                    } else {
+                        index = 0;
+                        what = eMissingOptionUsingFirst;
+                    }
+                    used = _entries[index];
+                    if ( !optionID.empty() ) {
+                        // the keyframe keeps its option, which it gets if the plug-in adds it (remapKeyframeOptions())
+                        setMissingKeyframeOption_locked(dim, it->getTime(), optionID, index);
+                    }
+                } else {
+                    replaced = false;
+                }
+            }
+            if (index != saved) {
+                setValueAtTime(it->getTime(), index, ViewSpec::all(), dim);
+                changed = true;
+            }
+            if (replaced) {
+                warnMissingKeyframeOption(it->getTime(), optionID, saved, what, used);
+            }
+        }
+    }
+    if (changed) {
+        // the active entry is the option at the current time (setValueAtTime() made it the one of the keyframe)
+        const int index = getValue(0);
+        QMutexLocker k(&_entriesMutex);
+        if ( (index >= 0) && ( index < (int)_entries.size() ) ) {
+            _currentEntry = _entries[index];
+        }
+    }
 }
 
 void
@@ -1390,7 +2204,8 @@ void
 KnobChoice::choiceRestoration(KnobChoice* knob,
                               const std::string &optionID,
                               int id,
-                              const std::vector<std::string>& dimensionOptionIDs)
+                              const std::vector<std::string>& dimensionOptionIDs,
+                              const KeyframeOptionIDs& keyframeOptionIDs)
 {
     assert(knob);
     // the values that the load sets keep the saved option of eOptionRestorationSavedIndex (onInternalValueChanged())
@@ -1441,6 +2256,8 @@ KnobChoice::choiceRestoration(KnobChoice* knob,
     if (replaced) {
         warnMissingOption(optionID, what, used);
     }
+
+    restoreKeyframeOptions(keyframeOptionIDs);
 }
 
 void

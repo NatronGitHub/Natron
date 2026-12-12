@@ -123,9 +123,13 @@ according to the settings in the Preferences of Natron.
 If however you need a specific decoder/encoder to decode/encode the file format, you can use
 the :func:`getSettings()<NatronEngine.App.createNode>` function with the exact plug-in ID.
 
-In Natron you can call the  following function to get a sequence with all plug-in IDs currently available::
+In Natron you can call the  following function to get a sequence with all plug-in IDs currently loaded::
 
     natron.getPluginIDs()
+
+It includes the plug-ins that this host doesn't offer for new nodes, e.g. a plug-in that can only render with a GPU
+API for which no device was found: :func:`createNode()<NatronEngine.App.createNode>` refuses those, prints the reason
+and returns None.
 
 You can also get a sub-set of those plug-ins with the :func:`getPluginIDs(filter)<NatronEngine.PyCoreApplication.getPluginIDs>`
 which returns only plug-in IDs containing the given filter (compared without case sensitivity).
@@ -203,9 +207,13 @@ It must be called from the main thread, as :func:`createReader()<NatronEngine.Ap
 .. versionchanged:: 2.6
    Raises :class:`RuntimeError` off the main thread. Before, it created the node on the calling thread.
 
-In Natron you can call the  following function to get a sequence with all plug-in IDs currently available::
+In Natron you can call the  following function to get a sequence with all plug-in IDs currently loaded::
 
     natron.getPluginIDs()
+
+It includes the plug-ins that this host doesn't offer for new nodes, e.g. a plug-in that can only render with a GPU
+API for which no device was found: :func:`createNode()<NatronEngine.App.createNode>` refuses those, prints the reason
+and returns None.
 
 The optional parameter *properties* is a dictionary containing properties that may modify
 the creation of the node, such as hiding the node GUI, disabling auto-connection in the

@@ -60,6 +60,9 @@ public:
 
     bool contains(const QPointF &point) const OVERRIDE WARN_UNUSED_RETURN;
 
+    // the squared distance from point (in item coordinates) to the line of the arrow
+    double distance2To(const QPointF &point) const WARN_UNUSED_RETURN;
+
     void setSource(const NodeGuiPtr & src);
 
     void setSourceAndDestination(const NodeGuiPtr & src, const NodeGuiPtr & dst);

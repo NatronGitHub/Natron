@@ -24,8 +24,8 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/libjasper.so" ]; }; };
     mkdir tmp_build # jasper >= 4.1 rejects build dirs under the source dir, except tmp*
     pushd tmp_build
     cmake .. -DCMAKE_INSTALL_PREFIX="$SDK_HOME" -DCMAKE_C_FLAGS="$BF" -DCMAKE_CXX_FLAGS="$BF"  -DCMAKE_BUILD_TYPE="$CMAKE_BUILD_TYPE" -DJAS_ENABLE_DOC=NO -DCMAKE_INSTALL_LIBDIR=lib -DJAS_ENABLE_PROGRAMS=OFF
-    make -j${MKJOBS}
-    make install
+    cmake --build . -j"${MKJOBS}"
+    cmake --install .
     popd
     popd
     rm -rf "jasper-${JASPER_VERSION}"

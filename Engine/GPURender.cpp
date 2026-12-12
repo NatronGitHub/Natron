@@ -1,0 +1,671 @@
+/* ***** BEGIN LICENSE BLOCK *****
+ * This file is part of Natron <https://natrongithub.github.io/>,
+ * (C) 2018-2027 The Natron developers
+ *
+ * Natron is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * Natron is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
+ * ***** END LICENSE BLOCK ***** */
+
+// ***** BEGIN PYTHON BLOCK *****
+// from <https://docs.python.org/3/c-api/intro.html#include-files>:
+// "Since Python may define some pre-processor definitions which affect the standard headers on some systems, you must include Python.h before any standard headers are included."
+#include <Python.h>
+// ***** END PYTHON BLOCK *****
+
+#include "GPURender.h"
+
+#include <algorithm>
+#include <cassert>
+#include <cstdlib>
+#include <iostream>
+#include <map>
+#include <set>
+
+#include <ofxGPURender.h>
+
+#include <QtCore/QDateTime>
+#include <QtCore/QDebug>
+#include <QtCore/QString>
+
+#include "Engine/AppManager.h"
+#include "Engine/GPURenderCUDA.h"
+#include "Engine/GPURenderMetal.h"
+#include "Engine/GPURenderOpenCL.h"
+
+NATRON_NAMESPACE_ENTER
+
+const char*
+gpuApiName(GPUApi api)
+{
+    switch (api) {
+    case GPUApi::Metal:
+        return "Metal";
+    case GPUApi::CUDA:
+        return "CUDA";
+    case GPUApi::OpenCL:
+        return "OpenCL";
+    case GPUApi::OpenGL:
+        return "OpenGL";
+    }
+
+    return "";
+}
+
+const std::array<GPUApi, kGPUApiCount>&
+gpuApis()
+{
+    static const std::array<GPUApi, kGPUApiCount> apis = { { GPUApi::Metal, GPUApi::CUDA, GPUApi::OpenCL, GPUApi::OpenGL } };
+
+    return apis;
+}
+
+GPUSupport
+bufferApiSupport(GPUApi api,
+                 const OFX::Host::Property::Set& props)
+{
+    // the buffer property: "false" or "true" (OFX 1.5.1's Valid Values). "needed" is a value of
+    // kOfxImageEffectPropOpenGLRenderSupported only: "A host treats a plug-in's "needed" as "true"" (ofxGPURender.h),
+    // and HostSupport warns once per plug-in (GPU::warnStrayNeeded()). The other mode is "false" or "true".
+    // HostSupport declares all of them on every descriptor and instance, "false" by default.
+    const char* buffers = nullptr;
+    const char* other = nullptr;
+    switch (api) {
+    case GPUApi::OpenCL:
+        buffers = kOfxImageEffectPropOpenCLRenderSupported;
+        other = kOfxImageEffectPropOpenCLSupported; // Images
+        break;
+    case GPUApi::Metal:
+        buffers = kOfxImageEffectPropMetalRenderSupported;
+        other = kOfxImageEffectPropMetalTextureSupported;
+        break;
+    case GPUApi::CUDA:
+        buffers = kOfxImageEffectPropCudaRenderSupported;
+        break;
+    case GPUApi::OpenGL:
+        return GPUSupport::None;
+    }
+    const std::string b = props.getStringProperty(buffers);
+    if ( (b == "true") || (b == "needed") || ( other && (props.getStringProperty(other) == "true") ) ) {
+        return GPUSupport::Yes;
+    }
+
+    return GPUSupport::None;
+}
+
+GPUApiChoice
+chooseGPUApi(const std::array<GPUApiLevels, kGPUApiCount>& levels,
+             GPUApiSet excluded,
+             bool canRenderOnCPU)
+{
+    GPUApiChoice ret;
+    std::optional<GPUApi> firstSupported;
+    for (GPUApi api : gpuApis()) {
+        const GPUApiLevels& l = levels[static_cast<int>(api)];
+        if (l.plugin == GPUSupport::None) {
+            continue;
+        }
+        if (!firstSupported) {
+            firstSupported = api;
+        }
+        if ( (excluded & gpuApiBit(api)) == 0 && l.preferences && l.pluginSetting && l.project && l.node && l.device ) {
+            ret.api = api;
+
+            return ret;
+        }
+        if ( (l.plugin == GPUSupport::Needed) && !ret.refused ) {
+            ret.refused = api;
+        }
+    }
+    if (canRenderOnCPU) {
+        ret.cpu = true;
+        ret.refused.reset();
+    } else if (!ret.refused) {
+        // no OpenGL "needed", but no CPU render either (kOfxImageEffectPropCPURenderSupported "false"): the first API
+        // the plug-in supports is the one it was refused
+        ret.refused = firstSupported;
+    }
+
+    return ret;
+}
+
+namespace GPUDevices {
+std::vector<int>
+enabled(const std::vector<GPUDeviceInfo>& devices,
+        const std::vector<std::string>& stored,
+        const FallbackMatch& fallback,
+        std::vector<std::string>* missing,
+        const std::function<bool (const GPUDeviceInfo&)>& usable)
+{
+    std::vector<int> ret;
+    const auto isUsable = [&](int i) {
+        return !usable || usable(devices[i]);
+    };
+    const auto taken = [&ret](int i) {
+        return std::find(ret.begin(), ret.end(), i) != ret.end();
+    };
+    std::vector<std::string> unmatched;
+    for (const std::string& key : stored) {
+        int found = -1;
+        for (int i = 0; i < (int)devices.size() && found < 0; ++i) {
+            if ( (devices[i].key == key) && isUsable(i) ) {
+                found = i;
+            }
+        }
+        if (found >= 0) {
+            if ( !taken(found) ) {
+                ret.push_back(found);
+            }
+        } else {
+            unmatched.push_back(key);
+        }
+    }
+    // the fallbacks, once the exact keys took their devices
+    for (const std::string& key : unmatched) {
+        int found = -1;
+        if (fallback) {
+            for (int i = 0; i < (int)devices.size() && found < 0; ++i) {
+                if ( !taken(i) && isUsable(i) && fallback(devices[i], key) ) {
+                    found = i;
+                }
+            }
+        }
+        if (found >= 0) {
+            ret.push_back(found);
+        } else if (missing) {
+            missing->push_back(key);
+        }
+    }
+    if ( ret.empty() ) {
+        for (int i = 0; i < (int)devices.size(); ++i) {
+            if ( isUsable(i) ) {
+                ret.push_back(i);
+                break;
+            }
+        }
+    }
+
+    return ret;
+}
+
+void
+makeKeysUnique(std::vector<GPUDeviceInfo>* devices)
+{
+    std::map<std::string, int> count;
+    for (GPUDeviceInfo& d : *devices) {
+        const int n = ++count[d.key];
+        if (n > 1) {
+            d.key += '#' + std::to_string(n);
+        }
+    }
+}
+} // namespace GPUDevices
+
+GPUApiBackend::GPUApiBackend(GPUApi api)
+    : _api(api)
+{
+}
+
+GPUApiBackend::~GPUApiBackend()
+{
+}
+
+std::vector<GPUDeviceInfo>
+GPUApiBackend::devices() const
+{
+    std::lock_guard<std::mutex> l(_mutex);
+
+    return _devices;
+}
+
+bool
+GPUApiBackend::usable(int device) const
+{
+    std::lock_guard<std::mutex> l(_mutex);
+    if ( (device < 0) || ( device >= (int)_devices.size() ) ) {
+        return false;
+    }
+
+    return !_devices[device].software || softwareAllowed();
+}
+
+bool
+GPUApiBackend::hasUsableDevice() const
+{
+    const int n = (int)devices().size();
+    for (int i = 0; i < n; ++i) {
+        if ( usable(i) ) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool
+GPUApiBackend::matchesByFallback(const GPUDeviceInfo& /*device*/,
+                                 const std::string& /*key*/) const
+{
+    return false;
+}
+
+void
+GPUApiBackend::setDevices(std::vector<GPUDeviceInfo> devices)
+{
+    std::lock_guard<std::mutex> l(_mutex);
+    _devices = std::move(devices);
+    _enabled.clear();
+    _disabled.assign(_devices.size(), false);
+    _queueFailures.assign(_devices.size(), 0);
+    _next = 0;
+}
+
+void
+GPUApiBackend::setEnabledDevices(const std::vector<int>& enabled)
+{
+    std::lock_guard<std::mutex> l(_mutex);
+    _enabled.clear();
+    for (int d : enabled) {
+        if ( (d >= 0) && ( d < (int)_devices.size() ) && (!_devices[d].software || softwareAllowed()) ) {
+            _enabled.push_back(d);
+        }
+    }
+}
+
+std::vector<int>
+GPUApiBackend::enabledDevices() const
+{
+    std::lock_guard<std::mutex> l(_mutex);
+
+    return _enabled;
+}
+
+int
+GPUApiBackend::nextFrameDevice()
+{
+    std::lock_guard<std::mutex> l(_mutex);
+    const std::size_t n = _enabled.size();
+    for (std::size_t i = 0; i < n; ++i) {
+        const int d = _enabled[(_next + i) % n];
+        if ( !_disabled[d] ) {
+            _next = (unsigned int)( (_next + i + 1) % n );
+
+            return d;
+        }
+    }
+
+    return -1;
+}
+
+void
+GPUApiBackend::disableDevice(int device,
+                             const std::string& why)
+{
+    std::string label;
+    {
+        std::lock_guard<std::mutex> l(_mutex);
+        if ( (device < 0) || ( device >= (int)_disabled.size() ) || _disabled[device] ) {
+            return;
+        }
+        _disabled[device] = true;
+        label = _devices[device].label;
+    }
+    log(OFX::Host::LogLevel::Warning, label + ": disabled for this session (" + why + ")");
+}
+
+void
+GPUApiBackend::queueFailed(int device,
+                           const std::string& why,
+                           bool deviceLost)
+{
+    int failures = 0;
+    std::string label;
+    {
+        std::lock_guard<std::mutex> l(_mutex);
+        if ( (device < 0) || ( device >= (int)_queueFailures.size() ) ) {
+            return;
+        }
+        failures = ++_queueFailures[device];
+        label = _devices[device].label;
+    }
+    if ( deviceLost || (failures >= kMaxQueueFailures) ) {
+        disableDevice(device, why);
+    } else {
+        log(OFX::Host::LogLevel::Warning, label + ": no queue for a render, which renders without " + gpuApiName(_api) + " (" + why + ")");
+    }
+}
+
+void
+GPUApiBackend::queueCreated(int device)
+{
+    std::lock_guard<std::mutex> l(_mutex);
+    if ( (device >= 0) && ( device < (int)_queueFailures.size() ) ) {
+        _queueFailures[device] = 0;
+    }
+}
+
+bool
+GPUApiBackend::isDisabled(int device) const
+{
+    std::lock_guard<std::mutex> l(_mutex);
+
+    return (device >= 0) && ( device < (int)_disabled.size() ) && _disabled[device];
+}
+
+void
+GPUApiBackend::log(OFX::Host::LogLevel level,
+                   const std::string& message) const
+{
+    logGPUMessage(_api, level, message);
+}
+
+GPUQueueLease::~GPUQueueLease()
+{
+}
+
+GPUThreadScope::~GPUThreadScope()
+{
+}
+
+GPURenderSession::GPURenderSession(GPUApi api)
+    : _api(api)
+{
+}
+
+GPURenderSession::~GPURenderSession()
+{
+    // (a derived class releases it after its HostSupport session: this is a backstop)
+    releaseOutput();
+}
+
+void
+GPURenderSession::keepOutput(OFX::Host::ImageEffect::Image* image,
+                             bool ok)
+{
+    OFX::Host::ImageEffect::Image* previous = _output;
+    _output = image;
+    _hasOutput = ok;
+    if (previous) {
+        previous->releaseReference();
+    }
+}
+
+void
+GPURenderSession::releaseOutput()
+{
+    _hasOutput = false;
+    if (_output) {
+        OFX::Host::ImageEffect::Image* image = _output;
+        _output = nullptr;
+        image->releaseReference();
+    }
+}
+
+GPUFrameResources::~GPUFrameResources()
+{
+#ifndef NDEBUG
+    for (const Slot& s : _slots) {
+        assert(s.busy == 0);
+    }
+#endif
+}
+
+int
+GPUFrameResources::device(GPUApi api)
+{
+    std::lock_guard<std::mutex> l(_mutex);
+    Slot& s = _slots[static_cast<int>(api)];
+    if (s.device == -2) {
+        GPUApiBackend* backend = appPTR ? appPTR->getGPUBackend(api) : nullptr;
+        s.device = backend ? backend->nextFrameDevice() : -1;
+    }
+
+    return s.device;
+}
+
+GPUQueueLease*
+GPUFrameResources::acquire(GPUApi api)
+{
+    const int dev = device(api);
+    if (dev < 0) {
+        return nullptr;
+    }
+    std::lock_guard<std::mutex> l(_mutex);
+    Slot& s = _slots[static_cast<int>(api)];
+    for (Lease& lease : s.leases) {
+        if (!lease.busy) {
+            lease.busy = true;
+            ++s.busy;
+
+            return lease.queue.get();
+        }
+    }
+    GPUBufferBackend* backend = appPTR ? dynamic_cast<GPUBufferBackend*>( appPTR->getGPUBackend(api) ) : nullptr;
+    if (!backend) {
+        return nullptr;
+    }
+    // an unbounded pool: never waits. A second queue only for an action nested in an open one of the same API.
+    std::unique_ptr<GPUQueueLease> queue = backend->takeQueue(dev);
+    if ( !queue || !queue->ok() ) {
+        // this render without the API (the next one, or the CPU), and so are the frame's next actions: the failures
+        // are counted per frame. The device is disabled only if it is lost, or after several frames in a row failed.
+        const std::string why = queue ? queue->error() : std::string("no queue");
+        backend->queueFailed(dev, why, !queue || queue->deviceLost() );
+        s.device = -1;
+
+        return nullptr;
+    }
+    backend->queueCreated(dev);
+    s.leases.push_back( Lease{std::move(queue), true} );
+    ++s.busy;
+
+    return s.leases.back().queue.get();
+}
+
+void
+GPUFrameResources::release(GPUApi api,
+                           GPUQueueLease* queue)
+{
+    std::vector<Lease> released;
+    {
+        std::lock_guard<std::mutex> l(_mutex);
+        Slot& s = _slots[static_cast<int>(api)];
+        for (Lease& lease : s.leases) {
+            if ( (lease.queue.get() == queue) && lease.busy ) {
+                lease.busy = false;
+                --s.busy;
+                break;
+            }
+        }
+        assert(s.busy >= 0);
+        if (s.busy == 0) {
+            // the outermost GPU render action of the frame that used them ended: give them back (each waits for its
+            // commands)
+            released = std::move(s.leases);
+            s.leases.clear();
+        }
+    }
+    if ( released.empty() ) {
+        return;
+    }
+    GPUBufferBackend* backend = appPTR ? dynamic_cast<GPUBufferBackend*>( appPTR->getGPUBackend(api) ) : nullptr;
+    for (Lease& lease : released) {
+        std::string why;
+        if ( backend && backend->deviceFailed(*lease.queue, &why) ) {
+            backend->disableDevice(lease.queue->device(), why);
+        }
+    }
+}
+
+int
+GPUFrameResources::queueCount(GPUApi api)
+{
+    std::lock_guard<std::mutex> l(_mutex);
+
+    return (int)_slots[static_cast<int>(api)].leases.size();
+}
+
+thread_local GPURenderSessionThread* GPURenderSessionThread::tCurrent = nullptr;
+thread_local GPURenderSessionThread::CPUImages* GPURenderSessionThread::tBypass = nullptr;
+
+GPURenderSessionThread::GPURenderSessionThread(GPURenderSession* session,
+                                               bool spawned)
+    : _session(session)
+    , _previous(tCurrent)
+{
+    if (!session) {
+        return;
+    }
+    if (spawned) {
+        // the thread scope of the API first (destroyed last), then HostSupport's scope: what the plug-in does on this
+        // thread sees the render's queue (OpenCL's program suite, ofxhImageEffect.h)
+        GPUBufferBackend* backend = appPTR ? dynamic_cast<GPUBufferBackend*>( appPTR->getGPUBackend( session->api() ) ) : nullptr;
+        if (backend) {
+            _threadScope = backend->threadScope( session->device() );
+        }
+        _scope.emplace( session->effect(), session->scopeApi(), session->nativeQueue() );
+    }
+    tCurrent = this;
+}
+
+GPURenderSessionThread::~GPURenderSessionThread()
+{
+    if (!_session) {
+        return;
+    }
+    assert(tCurrent == this);
+    tCurrent = _previous;
+}
+
+GPURenderSession*
+GPURenderSessionThread::find(const OFX::Host::ImageEffect::Instance& effect)
+{
+    for (const CPUImages* b = tBypass; b; b = b->_previous) {
+        if (b->_effect == &effect) {
+            return nullptr;
+        }
+    }
+    for (GPURenderSessionThread* t = tCurrent; t; t = t->_previous) {
+        if ( &t->_session->effect() == &effect ) {
+            return t->_session;
+        }
+    }
+
+    return nullptr;
+}
+
+GPURenderSession*
+GPURenderSessionThread::current()
+{
+    return tCurrent ? tCurrent->_session : nullptr;
+}
+
+std::unique_ptr<GPUBufferBackend>
+createGPUBufferBackend(GPUApi api)
+{
+    switch (api) {
+    case GPUApi::OpenCL:
+#ifdef NATRON_HAVE_OPENCL
+        return createOpenCLBackend();
+#else
+        break;
+#endif
+    case GPUApi::Metal:
+#ifdef NATRON_HAVE_METAL
+        return createMetalBackend();
+#else
+        break;
+#endif
+    case GPUApi::CUDA:
+#ifdef NATRON_HAVE_CUDA
+        return createCUDABackend();
+#else
+        break;
+#endif
+    case GPUApi::OpenGL:
+        break;
+    }
+
+    return nullptr;
+}
+
+namespace {
+std::atomic<bool> gStartupLogging(false);
+}
+
+void
+setGPUStartupLogging(bool startup)
+{
+    gStartupLogging = startup;
+}
+
+void
+logGPUMessage(GPUApi api,
+              OFX::Host::LogLevel level,
+              const std::string& message)
+{
+    // HostSupport's messages start with "<API>: ", Natron's don't: one prefix for both
+    const std::string prefix = std::string( gpuApiName(api) ) + ": ";
+    const std::string text = (message.compare(0, prefix.size(), prefix) == 0) ? message.substr( prefix.size() ) : message;
+
+    switch (level) {
+    case OFX::Host::LogLevel::Error:
+    case OFX::Host::LogLevel::Warning:
+        if (appPTR) {
+            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( gpuApiName(api) ), QDateTime::currentDateTime(), QString::fromUtf8( text.c_str() ) );
+        }
+        std::cerr << prefix << text << std::endl;
+        break;
+    case OFX::Host::LogLevel::Info:
+        if (gStartupLogging) {
+            // once, at startup: the devices found
+            std::cerr << prefix << text << std::endl;
+        } else {
+            qDebug() << gpuApiName(api) << ":" << text.c_str();
+        }
+        break;
+    case OFX::Host::LogLevel::Debug:
+        qDebug() << gpuApiName(api) << ":" << text.c_str();
+        break;
+    }
+}
+
+bool
+gpuRenderLogEnabled(GPUApi api)
+{
+    static const bool all = [] {
+        const char* v = std::getenv("NATRON_GPU_RENDER_LOG");
+
+        return v && (std::string(v) == "1");
+    }();
+    static const bool gl = [] {
+        const char* v = std::getenv("NATRON_OPENGL_RENDER_LOG");
+
+        return v && (std::string(v) == "1");
+    }();
+
+    return all || ( (api == GPUApi::OpenGL) && gl );
+}
+
+void
+logGPURender(GPUApi api,
+             const std::string& node,
+             double time,
+             const std::string& device)
+{
+    if ( !gpuRenderLogEnabled(api) ) {
+        return;
+    }
+    std::cerr << gpuApiName(api) << " render: " << node << " frame " << time << " (" << device << ")" << std::endl;
+}
+
+NATRON_NAMESPACE_EXIT
