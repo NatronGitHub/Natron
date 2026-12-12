@@ -82,3 +82,9 @@ knobs age, request pass…) that these chapters use.
     todo
     planned-features
     issue-triage
+
+.. toctree::
+    :maxdepth: 2
+    :caption: Potential evolutions
+
+    evolutions
