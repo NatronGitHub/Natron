@@ -283,16 +283,22 @@ CI and packages
 
 The workflows are described in :doc:`github-builds`; the rules are:
 
-- **Two tiers of pull requests.** A pull request in the **local tier** is
-  tested locally, plus a Linux build and test on the shared EC2 hosts (see
-  `Shared build machine`_), and skips the pull-request CI: it carries the
-  ``ci:skip`` label. The local tier is documentation, tests, scripts, and
-  small fixes to a single plug-in. The **CI tier** runs the full
+- **CI runs only for code that CI compiles or runs.** A pull request whose
+  files CI neither builds nor runs (documentation, an SDK, a packaging
+  repository, and the like) gets no pull-request CI: it is tested locally
+  (for documentation, the docs build), carries the ``ci:skip`` label, and is
+  never marked ready only to get CI. Documentation and SDK pull requests
+  don't wait for CI to merge either (see `Pull requests`_).
+- **Two tiers for the other pull requests.** A pull request in the **local
+  tier** is tested locally, plus a Linux build and test on the shared EC2
+  hosts (see `Shared build machine`_), and skips the pull-request CI: it
+  carries the ``ci:skip`` label. The local tier is tests, scripts, and small
+  fixes to a single plug-in. The **CI tier** runs the full
   pull-request CI below. It is everything else, and every change on this
   list, even when it is also a test, a script or a small fix:
 
-  - build, CMake, workflow, SDK or packaging files (a test that only adds
-    its file to an existing CMake list stays in the local tier);
+  - build, CMake, workflow or packaging files (a test that only adds its
+    file to an existing CMake list stays in the local tier);
   - shared code: the openfx public API and HostSupport, SupportExt,
     openfx-io's IOSupport, and submodule bumps;
   - Natron's Engine and Python API;
@@ -630,10 +636,11 @@ The process, for every pull request, code or documentation:
    more.
    *Why: a "ready" run started seconds after a push is cancelled by the
    push's skipped draft run.* If CI fails, the pull request goes back to
-   draft (step 5). A local-tier pull request (see `CI and packages`_) gets
-   the ``ci:skip`` label before it is marked ready; its local tests and its
-   Linux run on the EC2 hosts take the place of CI, except for the Windows
-   jobs of a C or C++ change. Without a C or C++ change, no real run is
+   draft (step 5). A local-tier pull request, or one without CI (see `CI
+   and packages`_), gets the ``ci:skip`` label before it is marked ready.
+   Its local tests (and, in the local tier, its Linux run on the EC2 hosts)
+   take the place of CI, except for the Windows jobs of a C or C++
+   change. Without a C or C++ change, no real run is
    expected, and the check above doesn't apply.
    Never rebase the RB-2.6 to RB-2.7 forward merge.
 4. **CI passes** (for a local-tier pull request, its local and EC2 results; see
@@ -644,10 +651,14 @@ The process, for every pull request, code or documentation:
    passes") is fine, for the pull requests it names. It is merged only when the
    reviewers say "merge" on the final head, every finding they raised is fixed
    or answered, CI passes on that head, and it is rebased on the latest base
-   branch. A rebase that touches none of its files needs no new CI run: none of
-   the base's new commits changes a file of the pull request (``git diff
-   --name-only <old base> <new base>`` shares no file with it), so every commit
-   is "=" in ``git range-diff``. The push of that rebase may start a run, but
+   branch. Documentation and SDK pull requests don't wait for CI: they merge
+   once the reviewers say "merge" and the maintainer's approval names them,
+   and the run on the base branch after the merge catches a breakage, which
+   is repaired at once. A rebase that touches none of its files needs no new
+   CI run: none of the base's new commits changes a file of the pull
+   request (``git diff --name-only <old base> <new base>`` shares no file
+   with it), so every commit is "=" in ``git range-diff``. The push of that
+   rebase may start a run, but
    the reviewers judge green from the run before the rebase (or, for the local
    tier, from the local and EC2 results before it), and the final reconciled
    review says so. The merge doesn't wait for that new run, but if it fails
@@ -1435,4 +1446,10 @@ and the rule each one replaced, so that the rules themselves need no dates:
        KaTeX, and diagrams and graphs in Mermaid. Every push to an external contributor's pull request comes
        with a warm comment that thanks them, explains what was removed or
        rewritten and why, says what stays as they wrote it, and what would be
-       welcome next.
+       welcome next. CI runs only for pull requests that change code that CI
+       compiles or runs: documentation, SDK and packaging-repository pull
+       requests get no pull-request CI (it replaced documentation in the
+       local tier and SDK files in the CI tier). Documentation and SDK pull
+       requests merge without waiting for CI, once the reviewers say "merge"
+       and the maintainer's approval names them; the run on the base branch
+       after the merge catches a breakage (it replaced waiting for green CI).
