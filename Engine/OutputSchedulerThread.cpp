@@ -272,8 +272,9 @@ struct OutputSchedulerThreadPrivate
     ///Protected by framesToRenderMutex
     int lastFramePushedIndex;
     int expectFrameToRender;
-    // Scheduler thread only: the frame that the playback last moved the timeline to, and its direction then
-    // (startRender() of a playback restart)
+    // Scheduler thread only: the frame that the playback last displayed and moved the timeline to, and its direction
+    // then (startRender() of a playback restart). INT_MIN from a start that doesn't go on after a displayed frame
+    // until the playback displays one.
     int playbackTimelineFrame;
     RenderDirectionEnum playbackDirection;
     OutputEffectInstanceWPtr outputEffect; //< The effect used as output device
@@ -924,6 +925,10 @@ OutputSchedulerThread::startRender()
             args->processTimelineDirection = newDirection;
             args->pushTimelineDirection = newDirection;
         }
+    } else {
+        // A fresh start, or a restart after a seek: no frame of this run is displayed yet, so a restart before the
+        // first one is displayed (a change right after the start or the seek) starts from the same frame (#2837)
+        _imp->playbackTimelineFrame = std::numeric_limits<int>::min();
     }
     forward = args->pushTimelineDirection == eRenderDirectionForward;
 
@@ -1120,7 +1125,6 @@ OutputSchedulerThread::threadLoopOnce(const GenericThreadStartArgsPtr &inArgs)
     // the frame that this loop last moved the timeline to: if the timeline is elsewhere, another thread moved the
     // playhead, and the loop leaves it there until the playback reaches it
     int timelineFrame = timelineGetTime();
-    _imp->playbackTimelineFrame = timelineFrame;
     _imp->playbackDirection = args->processTimelineDirection;
 
     for (;; ) {
