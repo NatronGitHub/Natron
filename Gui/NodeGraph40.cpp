@@ -304,11 +304,14 @@ NodeGraph::cloneSelectedNodes(const QPointF& scenePos)
     std::list<NodeSerializationPtr> serializations;
     std::list<NodeGuiPtr> newNodesList;
     std::map<std::string, std::string> oldNewScriptNamesMapping;
+    std::list<std::string> failedLabels;
 
     // As when pasting: no preview while the clones are created and connected (see #814). The previews of
     // the clones are computed when this function returns. refreshPreviews is declared before createNodeTree.
+    // InputsConnectedInNodeTree_RAII: if every clone fails, discard the queued "inputs connected" notifies (#2702).
     RefreshPreviewsOfCreatedNodes_RAII refreshPreviews( getGui()->getApp(), _imp->group.lock() );
     {
+        InputsConnectedInNodeTree_RAII inputsConnected( getGui()->getApp().get() );
         CreatingNodeTreeFlag_RAII createNodeTree( getGui()->getApp() );
         for (NodesGuiList::iterator it = nodesToCopy.begin(); it != nodesToCopy.end(); ++it) {
             NodeSerializationPtr  internalSerialization( new NodeSerialization( (*it)->getNode() ) );
@@ -317,6 +320,12 @@ NodeGraph::cloneSelectedNodes(const QPointF& scenePos)
             NodeGuiPtr clone = _imp->pasteNode(internalSerialization, guiSerialization, offset,
                                                _imp->group.lock(), std::string(), true, &oldNewScriptNamesMapping);
 
+            // pasteNode returns null when createNode fails (e.g. a second instance of a single-instance OFX plug-in)
+            if (!clone) {
+                failedLabels.push_back( (*it)->getNode()->getLabel() );
+                continue;
+            }
+
             newNodes.push_back( std::make_pair(internalSerialization->getNodeScriptName(), clone) );
             newNodesList.push_back(clone);
             serializations.push_back(internalSerialization);
@@ -324,6 +333,21 @@ NodeGraph::cloneSelectedNodes(const QPointF& scenePos)
             oldNewScriptNamesMapping[internalSerialization->getNodeScriptName()] = clone->getNode()->getScriptName();
         }
 
+        if ( !failedLabels.empty() ) {
+            std::ostringstream message;
+            message << tr("The following node(s) could not be cloned:").toStdString() << std::endl << std::endl << "<ul>";
+            for (std::list<std::string>::const_iterator it = failedLabels.begin(); it != failedLabels.end(); ++it) {
+                message << "<li>" << *it << "</li>";
+            }
+            message << "</ul>";
+            Dialogs::errorDialog( tr("Clone").toStdString(), message.str(), true );
+        }
+
+        if ( newNodesList.empty() ) {
+            return;
+        }
+
+        inputsConnected.keep();
 
         assert( serializations.size() == newNodes.size() );
         ///restore connections
