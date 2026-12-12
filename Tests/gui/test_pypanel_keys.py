@@ -1,5 +1,6 @@
 # Python panels: a key that a Python panel's parameters don't take (Right, the next frame) reaches the main window, from
-# a docked panel and from a floating one, as from the other panels, and so does the release of a modifier.
+# a docked panel and from a floating one, as from the other panels, and so does the release of a modifier; Escape in a
+# Python panel's parameter doesn't hide the panel's parameters (it closes a node's settings panel, not a Python panel).
 import NatronGui
 import NatronGuiTest
 from natrontest import *
@@ -71,3 +72,29 @@ wait_idle()
 main_windows[0].removeEventFilter(releases)
 check(QtCore.Qt.Key_Shift in releases.keys,
       "the release of Shift in the floating Python panel did not reach the main window: %r" % releases.keys)
+
+# Escape in the panel's parameter: the parameters stay shown (it closes a node's settings panel, not a Python panel)
+fields = [w for w in all_widgets() if w.inherits("Natron::SpinBox") and w.isVisible() and pw.isAncestorOf(w)]
+check(len(fields) == 1, "the fields of the Python panel: %r" % fields)
+fields[0].setObjectName("keysPyField")
+click("keysPyField", fields[0].width() / 2.0, fields[0].height() / 2.0)
+NatronGuiTest.sendKey("keysPyField", "Escape")
+wait_idle()
+check(alive(fields[0]) and fields[0].isVisible(), "Escape in the Python panel's parameter hid its parameters")
+click("keysPyField", fields[0].width() / 2.0, fields[0].height() / 2.0)
+NatronGuiTest.sendKey("keysPyField", "Ctrl+A,4,Return")
+wait_idle()
+check_close(param.get(), 4.0, 1e-9, "the Python panel's parameter after Escape")
+# Escape in a parameter of a node's settings panel still closes that panel
+group = app.createNode("fr.inria.built-in.Group")
+group.createDoubleParam("keysNodeValue", "Value")
+group.refreshUserParamsGUI()
+open_settings_panel(group)
+click_page(group, "User")
+node_fields = param_widgets("keysNodeValue", "SpinBox")
+check(len(node_fields) == 1, "the field of the node's parameter: %r" % node_fields)
+node_fields[0].setObjectName("keysNodeField")
+click("keysNodeField", node_fields[0].width() / 2.0, node_fields[0].height() / 2.0)
+NatronGuiTest.sendKey("keysNodeField", "Escape")
+wait_idle()
+check(not (alive(node_fields[0]) and node_fields[0].isVisible()), "Escape in a node's settings panel left it open")

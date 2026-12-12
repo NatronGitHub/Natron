@@ -525,7 +525,7 @@ Gui::keyPressEvent(QKeyEvent* e)
         if (panel) {
             const DockablePanel* dock = panel->getPanel();
             if (dock) {
-                const_cast<DockablePanel*>(dock)->closePanel();
+                const_cast<DockablePanel*>(dock)->closePanelOnEscape();
             }
         }
     } else if ( (key == Qt::Key_V) && modCASIsControl(e) ) {
