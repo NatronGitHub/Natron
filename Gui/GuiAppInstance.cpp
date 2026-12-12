@@ -38,6 +38,7 @@
 #include <QMutex>
 #include <QCoreApplication>
 #include <QPointer>
+#include <QThread>
 #include <QUndoStack>
 
 #include "Engine/CLArgs.h"
@@ -175,6 +176,48 @@ struct GuiAppInstancePrivate
     }
 
 };
+
+namespace {
+// A dialog shown by the app: isShowingDialog() is true while it is open. When the last one is gone, the viewers that
+// lost the focus while it showed give their overlays the LoseFocus they waited for (ViewerTab::notifyOverlaysFocusLost()
+// and giveFocusToNewOverlaysNow()).
+class ShowingDialogScope
+{
+public:
+    explicit ShowingDialogScope(GuiAppInstancePrivate& imp)
+        : _imp(imp)
+    {
+        QMutexLocker l(&_imp._showingDialogMutex);
+        ++_imp._showingDialog;
+    }
+
+    ~ShowingDialogScope()
+    {
+        bool last;
+        {
+            QMutexLocker l(&_imp._showingDialogMutex);
+            last = (--_imp._showingDialog == 0);
+        }
+        Gui* gui = _imp._gui; // (a QPointer: read once)
+        if ( !last || !gui ) {
+            return;
+        }
+        if ( QThread::currentThread() == qApp->thread() ) {
+            gui->giveFocusToNewOverlaysLater();
+        } else {
+            // a dialog from another thread (a plug-in's message during a render): queued to the main thread, and
+            // dropped if the Gui is gone first
+            QMetaObject::invokeMethod(gui, [gui]() { gui->giveFocusToNewOverlaysLater(); }, Qt::QueuedConnection);
+        }
+    }
+
+    ShowingDialogScope(const ShowingDialogScope&) = delete;
+    ShowingDialogScope& operator=(const ShowingDialogScope&) = delete;
+
+private:
+    GuiAppInstancePrivate& _imp;
+};
+} // anonymous namespace
 
 GuiAppInstance::GuiAppInstance(int appID)
     : AppInstance(appID)
@@ -605,15 +648,8 @@ GuiAppInstance::createNodeGui(const NodePtr &node,
 std::string
 GuiAppInstance::openImageFileDialog()
 {
-    {
-        QMutexLocker l(&_imp->_showingDialogMutex);
-        ++_imp->_showingDialog;
-    }
+    ShowingDialogScope showingDialog(*_imp);
     std::string ret = _imp->_gui->openImageSequenceDialog();
-    {
-        QMutexLocker l(&_imp->_showingDialogMutex);
-        --_imp->_showingDialog;
-    }
 
     return ret;
 }
@@ -621,15 +657,8 @@ GuiAppInstance::openImageFileDialog()
 std::string
 GuiAppInstance::saveImageFileDialog()
 {
-    {
-        QMutexLocker l(&_imp->_showingDialogMutex);
-        ++_imp->_showingDialog;
-    }
+    ShowingDialogScope showingDialog(*_imp);
     std::string ret =  _imp->_gui->saveImageSequenceDialog();
-    {
-        QMutexLocker l(&_imp->_showingDialogMutex);
-        --_imp->_showingDialog;
-    }
 
     return ret;
 }
@@ -676,18 +705,11 @@ GuiAppInstance::errorDialog(const std::string & title,
                             bool useHtml) const
 {
     appPTR->hideSplashScreen();
-    {
-        QMutexLocker l(&_imp->_showingDialogMutex);
-        ++_imp->_showingDialog;
-    }
+    ShowingDialogScope showingDialog(*_imp);
     if (!_imp->_gui) {
         return;
     }
     _imp->_gui->errorDialog(title, message, useHtml);
-    {
-        QMutexLocker l(&_imp->_showingDialogMutex);
-        --_imp->_showingDialog;
-    }
 }
 
 void
@@ -697,18 +719,11 @@ GuiAppInstance::errorDialog(const std::string & title,
                             bool useHtml) const
 {
     appPTR->hideSplashScreen();
-    {
-        QMutexLocker l(&_imp->_showingDialogMutex);
-        ++_imp->_showingDialog;
-    }
+    ShowingDialogScope showingDialog(*_imp);
     if (!_imp->_gui) {
         return;
     }
     _imp->_gui->errorDialog(title, message, stopAsking, useHtml);
-    {
-        QMutexLocker l(&_imp->_showingDialogMutex);
-        --_imp->_showingDialog;
-    }
 }
 
 void
@@ -717,18 +732,11 @@ GuiAppInstance::warningDialog(const std::string & title,
                               bool useHtml) const
 {
     appPTR->hideSplashScreen();
-    {
-        QMutexLocker l(&_imp->_showingDialogMutex);
-        ++_imp->_showingDialog;
-    }
+    ShowingDialogScope showingDialog(*_imp);
     if (!_imp->_gui) {
         return;
     }
     _imp->_gui->warningDialog(title, message, useHtml);
-    {
-        QMutexLocker l(&_imp->_showingDialogMutex);
-        --_imp->_showingDialog;
-    }
 }
 
 void
@@ -738,18 +746,11 @@ GuiAppInstance::warningDialog(const std::string & title,
                               bool useHtml) const
 {
     appPTR->hideSplashScreen();
-    {
-        QMutexLocker l(&_imp->_showingDialogMutex);
-        ++_imp->_showingDialog;
-    }
+    ShowingDialogScope showingDialog(*_imp);
     if (!_imp->_gui) {
         return;
     }
     _imp->_gui->warningDialog(title, message, stopAsking, useHtml);
-    {
-        QMutexLocker l(&_imp->_showingDialogMutex);
-        --_imp->_showingDialog;
-    }
 }
 
 void
@@ -758,18 +759,11 @@ GuiAppInstance::informationDialog(const std::string & title,
                                   bool useHtml) const
 {
     appPTR->hideSplashScreen();
-    {
-        QMutexLocker l(&_imp->_showingDialogMutex);
-        ++_imp->_showingDialog;
-    }
+    ShowingDialogScope showingDialog(*_imp);
     if (!_imp->_gui) {
         return;
     }
     _imp->_gui->informationDialog(title, message, useHtml);
-    {
-        QMutexLocker l(&_imp->_showingDialogMutex);
-        --_imp->_showingDialog;
-    }
 }
 
 void
@@ -779,18 +773,11 @@ GuiAppInstance::informationDialog(const std::string & title,
                                   bool useHtml) const
 {
     appPTR->hideSplashScreen();
-    {
-        QMutexLocker l(&_imp->_showingDialogMutex);
-        ++_imp->_showingDialog;
-    }
+    ShowingDialogScope showingDialog(*_imp);
     if (!_imp->_gui) {
         return;
     }
     _imp->_gui->informationDialog(title, message, stopAsking, useHtml);
-    {
-        QMutexLocker l(&_imp->_showingDialogMutex);
-        --_imp->_showingDialog;
-    }
 }
 
 StandardButtonEnum
@@ -801,18 +788,11 @@ GuiAppInstance::questionDialog(const std::string & title,
                                StandardButtonEnum defaultButton) const
 {
     appPTR->hideSplashScreen();
-    {
-        QMutexLocker l(&_imp->_showingDialogMutex);
-        ++_imp->_showingDialog;
-    }
+    ShowingDialogScope showingDialog(*_imp);
     if (!_imp->_gui) {
         return eStandardButtonIgnore;
     }
     StandardButtonEnum ret =  _imp->_gui->questionDialog(title, message, useHtml, buttons, defaultButton);
-    {
-        QMutexLocker l(&_imp->_showingDialogMutex);
-        --_imp->_showingDialog;
-    }
 
     return ret;
 }
@@ -826,18 +806,11 @@ GuiAppInstance::questionDialog(const std::string & title,
                                bool* stopAsking)
 {
     appPTR->hideSplashScreen();
-    {
-        QMutexLocker l(&_imp->_showingDialogMutex);
-        ++_imp->_showingDialog;
-    }
+    ShowingDialogScope showingDialog(*_imp);
     if (!_imp->_gui) {
         return eStandardButtonIgnore;
     }
     StandardButtonEnum ret =  _imp->_gui->questionDialog(title, message, useHtml, buttons, defaultButton, stopAsking);
-    {
-        QMutexLocker l(&_imp->_showingDialogMutex);
-        --_imp->_showingDialog;
-    }
 
     return ret;
 }
@@ -1373,15 +1346,8 @@ GuiAppInstance::chooseMissingPluginsAction(const QString& projectFile,
     box.button(QMessageBox::No)->setText( tr("Delete Nodes") );
     box.setDefaultButton(QMessageBox::Yes);
     box.setEscapeButton(QMessageBox::Cancel);
-    {
-        QMutexLocker l(&_imp->_showingDialogMutex);
-        ++_imp->_showingDialog;
-    }
+    ShowingDialogScope showingDialog(*_imp);
     const int ret = box.exec();
-    {
-        QMutexLocker l(&_imp->_showingDialogMutex);
-        --_imp->_showingDialog;
-    }
     switch (ret) {
     case QMessageBox::Yes:
         return eMissingPluginsActionPlaceholder;

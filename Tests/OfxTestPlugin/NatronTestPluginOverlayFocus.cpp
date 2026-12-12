@@ -18,16 +18,18 @@
 
 // net.natron.test.OverlayFocus (Tests/gui/test_overlay_focus.py): an identity filter whose overlay interact checks
 // the order of its focus actions: "An interact instance should be issued a gain focus action before any key or pen
-// actions are issued, and a lose focus action when it goes" (ofxInteracts.rst). A pen motion with the pen up (a
-// hover) needs no focus. Each overlay instance counts its GainFocus ("OverlayFocus.gain") and LoseFocus
-// ("OverlayFocus.lose") actions, and the ones out of order:
-// - "OverlayFocus.error.actionWithoutFocus": a pen down, a pen up, a key action, or a pen motion during a drag, while
-//   it does not have the focus;
+// actions are issued, and a lose focus action when it goes" (ofxInteracts.rst). Each overlay instance counts its
+// GainFocus ("OverlayFocus.gain") and LoseFocus ("OverlayFocus.lose") actions, and the ones out of order:
+// - "OverlayFocus.error.actionWithoutFocus": a pen motion, a pen down, a pen up or a key action while it does not
+//   have the focus;
 // - "OverlayFocus.error.gainWithFocus", "OverlayFocus.error.loseWithoutFocus": a second GainFocus, a LoseFocus
 //   without a GainFocus before it;
 // - "OverlayFocus.error.loseDuringDrag": a LoseFocus between a pen down and its pen up.
-// "OverlayFocus.focused" is the number of its instances that have the focus. Each pen down starts a drag, which it
-// captures (kOfxStatOK), until the pen up.
+// "OverlayFocus.focused" is the number of its instances that have the focus, "OverlayFocus.key" the number of key
+// actions they got, "OverlayFocus.motion" the number of pen motions. A pen down that comes right after a GainFocus
+// counts in "OverlayFocus.downAfterGain" if a pen motion came between them (the click that gives the viewer the
+// focus: GainFocus, a pen motion at the click, the pen down), in "OverlayFocus.error.downRightAfterGain" if not.
+// Each pen down starts a drag, which it captures (kOfxStatOK), until the pen up.
 
 #include <cstring>
 #include <map>
@@ -44,10 +46,18 @@ OfxHost* gHost = 0;
 const OfxPropertySuiteV1* gPropSuite = 0;
 const OfxImageEffectSuiteV1* gEffectSuite = 0;
 
+enum LastAction
+{
+    eLastOther,
+    eLastGain, // GainFocus
+    eLastGainMotion, // GainFocus, then a pen motion
+};
+
 struct FocusState
 {
     bool focused = false;
     bool dragging = false;
+    LastAction last = eLastOther;
 };
 
 // by overlay instance (the main thread runs the overlays)
@@ -82,6 +92,7 @@ overlayMain(const char* action,
             natronTestIncrementCounter("OverlayFocus.focused");
         }
         state.focused = true;
+        state.last = eLastGain;
 
         return kOfxStatReplyDefault;
     }
@@ -96,6 +107,7 @@ overlayMain(const char* action,
             natronTestIncrementCounter("OverlayFocus.error.loseDuringDrag");
         }
         state.focused = false;
+        state.last = eLastOther;
 
         return kOfxStatReplyDefault;
     }
@@ -105,8 +117,25 @@ overlayMain(const char* action,
     const bool key = (std::strcmp(action, kOfxInteractActionKeyDown) == 0) ||
                      (std::strcmp(action, kOfxInteractActionKeyUp) == 0) ||
                      (std::strcmp(action, kOfxInteractActionKeyRepeat) == 0);
-    if ( (penDown || penUp || key || (penMotion && state.dragging)) && !state.focused ) {
+    if ( (penDown || penUp || key || penMotion) && !state.focused ) {
         natronTestIncrementCounter("OverlayFocus.error.actionWithoutFocus");
+    }
+    if (key) {
+        natronTestIncrementCounter("OverlayFocus.key");
+    }
+    if (penMotion) {
+        natronTestIncrementCounter("OverlayFocus.motion");
+    }
+    if (penDown) {
+        if (state.last == eLastGainMotion) {
+            natronTestIncrementCounter("OverlayFocus.downAfterGain");
+        } else if (state.last == eLastGain) {
+            natronTestIncrementCounter("OverlayFocus.error.downRightAfterGain");
+        }
+    }
+    if (penDown || penUp || key || penMotion) {
+        // (not a draw action)
+        state.last = (penMotion && (state.last == eLastGain)) ? eLastGainMotion : eLastOther;
     }
     if (penDown) {
         state.dragging = true;

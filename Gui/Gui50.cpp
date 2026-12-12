@@ -648,13 +648,15 @@ Gui::keyPressEvent(QKeyEvent* e)
             const std::list<ViewerTab*>& viewers = getViewersList();
             bool viewerTabHasFocus = false;
             for (std::list<ViewerTab*>::const_iterator it = viewers.begin(); it != viewers.end(); ++it) {
-                if ( (*it)->hasFocus() || (_imp->currentPanelFocus == *it) ) {
+                // the focus in the viewer's tree (its OpenGL view, its tab): the viewer got the key itself; the viewer
+                // with the click focus got it too, or gets it below: a second KeyDown would reach its overlays
+                if ( (*it)->hasFocusInTree() || (_imp->currentPanelFocus == *it) ) {
                     viewerTabHasFocus = true;
                     break;
                 }
             }
             //Plug-ins did not yet receive a keyDown event for this modifier, send it
-            if ((!viewers.empty() && (!viewerTabHasFocus || !_imp->keyPressEventHasVisitedFocusWidget))) {
+            if ( !viewers.empty() && !viewerTabHasFocus ) {
                 //Increment a recursion counter because the handler of the focus widget might toss it back to us
                 ++_imp->currentPanelFocusEventRecursion;
                 //If a panel as the click focus, try to send the event to it
@@ -698,7 +700,9 @@ Gui::keyReleaseEvent(QKeyEvent* e)
         const std::list<ViewerTab*>& viewers = getViewersList();
         bool viewerTabHasFocus = false;
         for (std::list<ViewerTab*>::const_iterator it = viewers.begin(); it != viewers.end(); ++it) {
-            if ( (*it)->hasFocus() || ( (_imp->currentPanelFocus == *it) && !_imp->keyUpEventHasVisitedFocusWidget ) ) {
+            // the focus in the viewer's tree (its OpenGL view, its tab): the viewer got the key itself; the viewer
+            // with the click focus got it too, or gets it below: a second KeyUp would reach its overlays
+            if ( (*it)->hasFocusInTree() || (_imp->currentPanelFocus == *it) ) {
                 viewerTabHasFocus = true;
                 break;
             }
@@ -1097,7 +1101,8 @@ bool
 Gui::isFocusStealingPossible()
 {
     assert( qApp && qApp->thread() == QThread::currentThread() );
-    QWidget* currentFocus = qApp->focusWidget();
+    // (in the GUI tests, the widget of the synthetic focus: QApplication::focusWidget() otherwise)
+    QWidget* currentFocus = GuiTest::focusWidget();
     bool focusStealingNotPossible = ( dynamic_cast<QLineEdit*>(currentFocus) ||
                                       dynamic_cast<QTextEdit*>(currentFocus) );
 

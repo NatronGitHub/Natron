@@ -25,6 +25,7 @@
 
 #include "ViewerTabPrivate.h"
 
+#include <algorithm>
 #include <cassert>
 #include <stdexcept>
 
@@ -153,9 +154,11 @@ ViewerTabPrivate::ViewerTabPrivate(ViewerTab* publicInterface,
     , fps(24.)
     , hasPenDown(false)
     , hasCaughtPenMotionWhileDragging(false)
+    , draftRenderByDrag(false)
     , overlaysFocused(false)
     , focusedOverlays()
     , loseFocusOnPenUp(false)
+    , penMotionDue(false)
     , focusTracker(NULL)
 {
     infoWidget[0] = infoWidget[1] = NULL;
@@ -485,6 +488,28 @@ ViewerTabPrivate::hasInactiveNodeViewerContext(const NodePtr& node)
     }
 
     return n->getNode() != node;
+}
+
+bool
+ViewerTabPrivate::overlayMayGetEvents(const NodePtr& node,
+                                      bool keyAction) const
+{
+    // "An interact instance should be issued a gain focus action before any key or pen actions are issued"
+    // (ofxInteracts.rst)
+    EffectInstancePtr effect = node->getEffectInstance();
+    if ( !effect || !effect->isOpenFX() || !effect->hasOverlay() ) {
+        return true;
+    }
+    if ( !overlaysFocused && (keyAction || !loseFocusOnPenUp) ) {
+        // the viewer lost the focus while a dialog showed, and the LoseFocus waits until it is gone
+        // (ViewerTab::giveFocusToNewOverlaysNow()): no action until then. A drag during which the focus went keeps
+        // its pen motions and its pen up, before its LoseFocus, but not the keys, which Natron passes to the viewer
+        // from elsewhere (Gui::keyPressEvent()).
+        return false;
+    }
+
+    return std::find_if( focusedOverlays.begin(), focusedOverlays.end(),
+                         [&node](const NodeWPtr& w) { return w.lock() == node; } ) != focusedOverlays.end();
 }
 
 NATRON_NAMESPACE_EXIT

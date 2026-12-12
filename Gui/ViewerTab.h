@@ -157,17 +157,25 @@ public:
     /**
      * @brief Overlays may have appeared (a settings panel opened, a node activated or enabled): if the viewer has
      * the keyboard focus and its window is the active one, they get kOfxInteractActionGainFocus now
-     * (Gui::giveFocusToNewOverlaysLater()).
+     * (Gui::giveFocusToNewOverlaysLater()). If the viewer lost the focus while a dialog showed, or during a drag
+     * whose pen up came while a dialog showed, its overlays get kOfxInteractActionLoseFocus now instead. A drag
+     * whose pen up a dialog took, or that the focus left while a dialog showed, ends now (endDragWithoutPenUp()).
      **/
     void giveFocusToNewOverlaysNow();
 
-private:
-
-    /// Whether the keyboard focus is in the viewer's widget tree
+    /// Whether the keyboard focus is in the viewer's widget tree (its OpenGL view, its tab)
     bool hasFocusInTree() const;
+
+private:
 
     /// Whether a drag started in this viewer is still going on (a mouse button is down)
     bool isDraggingOverlays() const;
+
+    /**
+     * @brief Ends a drag whose pen up never reaches the overlays (a dialog took it, the viewer goes, the focus went
+     * without it): its overlay undo gesture, and the draft render of its pen motions.
+     **/
+    void endDragWithoutPenUp();
 
     /// Whether another viewer gave the overlay of node the keyboard focus (one interact is shared by all viewers)
     bool isOverlayFocusedByOtherViewer(const NodePtr& node) const;

@@ -117,6 +117,11 @@ def set_test_plugin_counter(name, value):
     lib.NatronTestPluginSetCounter(name.encode("utf-8"), value)
 
 
+def synthetic_focus():
+    """True with the harness's synthetic keyboard focus, False with the real one (NATRON_TEST_NO_FOCUS=0)."""
+    return NatronGuiTest.syntheticFocus()
+
+
 def wait_idle(timeout=30.0):
     """Wait until no render runs and the events are processed; fail on timeout."""
     check(NatronGuiTest.waitIdle(timeout), "the GUI was not idle after %g s" % timeout)

@@ -45,6 +45,13 @@ NATRON_NAMESPACE_ENTER
  **/
 namespace GuiTest {
 /**
+ * @brief The mouse gave w the keyboard focus (PanelWidget::enterEventBase(), which called w->setFocus()): in test
+ * mode without the focus (NATRON_TEST_NO_FOCUS), the synthetic focus follows, as the real one does in an active
+ * window. Nothing otherwise.
+ **/
+void focusGivenByMouse(QWidget* w);
+
+/**
  * @brief The global position of the mouse cursor, for the code that places or zooms things at the cursor:
  * QCursor::pos(), or in test mode (Natron --test) the position of the last synthetic pen event
  * (NatronGuiTest.penEvent()), since the real cursor is the user's and the tests must not depend on it.
