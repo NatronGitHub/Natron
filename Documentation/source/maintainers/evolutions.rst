@@ -22,9 +22,8 @@ from 2.x in June 2016 and was never released. It still builds with qmake,
 Qt 4, Python 2 and ``boost::shared_ptr``, and its engine differs from
 RB-2.6's by hundreds of thousands of lines, so every port is a rewrite on
 the RB-2.6 code, for Qt 5 with C++17 and Qt 6 with C++20. A survey of the
-3.0 features, and of which of them are worth bringing to 2.x, is in
-`the Natron 3.0 survey <https://github.com/NatronGitHub/Natron/issues/2803>`_.
-The documents of this section study four of them in depth.
+3.0 features weighed which of them are worth bringing to 2.x; the documents of
+this section study four of those features in depth.
 
 The render engine is the largest. 3.0 replaced the recursive ``renderRoI``
 of 2.x with a render object per request, a dependency graph of tasks run
