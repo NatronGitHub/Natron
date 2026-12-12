@@ -31,7 +31,9 @@
 #include "Global/Macros.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <list>
 #include <map>
 #include <memory>
@@ -920,11 +922,16 @@ TEST(ViewerPlayback, ProgressIsThePartOfTheRangeShown)
     const SequenceTime previousTime = app->getTimeLine()->currentFrame();
     app->getTimeLine()->seekFrame(1, false, NULL, eTimelineChangeReasonOtherSeek);
 
-    // frameRendered is emitted by the scheduler thread of the playback
+    // The signals of the engine are emitted by the scheduler thread of the playback
     struct Progress
     {
         std::mutex mutex;
+        std::condition_variable cond;
         std::map<int, double> byFrame;
+        int starts = 0; // runs of the playback started: the first one, then its restart
+        bool restarted = false; // the main thread restarted the first run
+        bool heldUntilRestarted = false; // the first run waited for that restart, without timing out
+        bool ended = false; // a run ended, not aborted
     };
     std::shared_ptr<Progress> progress = std::make_shared<Progress>();
     {
@@ -932,18 +939,53 @@ TEST(ViewerPlayback, ProgressIsThePartOfTheRangeShown)
             std::lock_guard<std::mutex> l(progress->mutex);
             progress->byFrame[time] = fraction;
         } ) );
+        // A restart of the playback before it displays a frame (a change right after the start, here the refresh
+        // below; in the weekly, the queued refresh of the input connection of the viewer did it in a race, #2837)
+        // still shows frame 1: the first run waits, before it renders any frame, until the main thread has
+        // restarted it
+        NatronTest::ConnectionGuard s( QObject::connect( engine.get(), &RenderEngine::renderStarted, [progress](bool) {
+            std::unique_lock<std::mutex> l(progress->mutex);
+            if (++progress->starts == 1) {
+                progress->cond.notify_all();
+                progress->heldUntilRestarted = progress->cond.wait_for( l, std::chrono::seconds(10), [&progress] { return progress->restarted; } );
+            }
+        } ) );
+        NatronTest::ConnectionGuard f( QObject::connect( engine.get(), &RenderEngine::renderFinished, [progress](int retCode) {
+            std::lock_guard<std::mutex> l(progress->mutex);
+            progress->ended = progress->ended || (retCode == 0);
+        } ) );
         engine->renderFromCurrentFrame( false, std::vector<ViewIdx>( 1, ViewIdx(0) ), eRenderDirectionForward );
+        {
+            std::unique_lock<std::mutex> l(progress->mutex);
+            EXPECT_TRUE( progress->cond.wait_for( l, std::chrono::seconds(10), [&progress] { return progress->starts > 0; } ) )
+                    << "the playback did not start";
+        }
+        engine->renderCurrentFrame(false, true);
+        engine->onCurrentFrameRenderRequestPosted(); // now, while the first run waits
+        {
+            std::lock_guard<std::mutex> l(progress->mutex);
+            progress->restarted = true;
+        }
+        progress->cond.notify_all();
+        // Not isDoingSequentialRender(), which is false between the aborted run and its restart
+        const auto ended = [progress] {
+            std::lock_guard<std::mutex> l(progress->mutex);
+            return progress->ended;
+        };
         QElapsedTimer timer;
         timer.start();
-        while ( !engine->isDoingSequentialRender() && (timer.elapsed() < 5000) ) {
-            QCoreApplication::processEvents();
-        }
-        while ( engine->isDoingSequentialRender() && (timer.elapsed() < 30000) ) {
+        while ( !ended() && (timer.elapsed() < 30000) ) {
             QCoreApplication::processEvents();
             QThread::msleep(1);
         }
-        EXPECT_FALSE( engine->isDoingSequentialRender() ) << "the playback did not end";
+        EXPECT_TRUE( ended() ) << "the playback did not end";
         engine->stopPlayback();
+    }
+    {
+        std::lock_guard<std::mutex> l(progress->mutex);
+        // else the restart came after the first frame, or never, and the test checks nothing more than a playback
+        EXPECT_TRUE(progress->heldUntilRestarted) << "the first run was not restarted while it waited";
+        EXPECT_GE(progress->starts, 2) << "the playback was not restarted";
     }
     engine->setPlaybackMode(previousMode);
     app->getTimeLine()->seekFrame(previousTime, false, NULL, eTimelineChangeReasonOtherSeek);
