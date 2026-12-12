@@ -525,9 +525,8 @@ The 2.6 render engine
 ---------------------
 
 To compare the two engines, the 2.6 one has to be described as precisely.
-The chapters of this guide that describe it were checked against
-``4ff1d0c1fc`` for this document. What follows is a summary of them, with
-the corrections found.
+The chapters of this guide that describe it, which match the code at
+``4ff1d0c1fc``, are summarized here.
 
 ``EffectInstance::renderRoI`` (`EffectInstanceRenderRoI.cpp
 <r-renderroi_>`_) is still the centre. ``RenderRoIArgs`` gives the frame,
@@ -581,15 +580,12 @@ The caches are described in :ref:`maint-cache` and match the code: three
 Viewer textures, ``FrameEntry``, which is the only tiled one), keys that
 combine the node hash with the frame when the node varies with time, and a
 node hash built from the *knobs age*, a counter that every significant knob
-change increments (`Node.cpp <r-nodehash_>`_). An image covers its region of
-definition; its **bitmap** records, per pixel, which pixels are rendered or
-being rendered by another thread (`Image.h <r-bitmap_>`_).
-
-One statement of :ref:`maint-engine` is wrong: it calls ``Image`` "the tiled
-floating-point image buffer". A 2.6 ``Image`` is one contiguous buffer over
-its bounds, of any bit depth (byte, short, half or float), with a per-pixel
-bitmap; only the Viewer cache is made of tiles. The 3.0 images are not tiled
-either; it is the 3.0 cache that is.
+change increments (`Node.cpp <r-nodehash_>`_). An image covers its bounds,
+which can grow during a render, and its **bitmap** records, per pixel, which
+pixels are rendered or being rendered by another thread
+(`Image.h <r-bitmap_>`_). The image itself is not tiled
+(:ref:`maint-engine` describes it); only the Viewer cache is. The 3.0 images
+are not tiled either; it is the 3.0 cache that is.
 
 The threads are listed in :ref:`maint-threads`. Playback and renders on
 disk run on ``OutputSchedulerThread`` subclasses (``DefaultScheduler`` for
