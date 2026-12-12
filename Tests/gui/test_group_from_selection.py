@@ -1,12 +1,15 @@
 # Regression test for #1462: "Group from selection" (Ctrl+G) keeps the links between the selected nodes when a
 # selected node feeds several selected nodes; only the inputs coming from outside the selection get Input nodes.
 # When a selected node can't be copied into the group, Ctrl+G changes nothing (#2794), and when a node of a group
-# can't be pasted out of it, expanding the group (Ctrl+Alt+G) changes nothing (#2799).
+# can't be pasted out of it, expanding the group (Ctrl+Alt+G) changes nothing (#2799). Expanding a group connects
+# the links as they are drawn: a new group (its Output connected to its Input), a group fed by a group, and a group
+# inside a group, fed by that group's Input (#2816).
 import NatronGuiTest
 from natrontest import *
 
 GROUP = "fr.inria.built-in.Group"
 INPUT = "fr.inria.built-in.Input"
+OUTPUT = "fr.inria.built-in.Output"
 ACTION_STATUS = "net.natron.test.ActionStatus"  # its actions return the status a test chose (Tests/OfxTestPlugin)
 kOfxStatFailed = 1
 
@@ -163,3 +166,105 @@ check(sorted(n.getScriptName() for n in ok_grp.getChildren()) == ok_inner and
       sorted(n.getScriptName() for n in grp.getChildren()) == inner, "Ctrl+Alt+G of two groups with a failed paste changed a group")
 check(app.getUndoHistory()[:app.getUndoIndex()] == done and app.getUndoIndex() == len(done),
       "Ctrl+Alt+G of two groups with a failed paste added an undo step: %r" % app.getUndoHistory()[:app.getUndoIndex()])
+
+# #2816: expanding a group whose Output is connected to its Input, as in a new group, connects the group's outputs
+# to the node connected to the group's input (an assertion failed in Debug builds; in Release the group was not
+# expanded, and an undo step that does nothing was added)
+pass_src = dot("pass_src", 800, 0)
+pass_grp = app.createNode(GROUP)
+check(pass_grp is not None, "createNode(Group) failed")
+pass_grp.setPosition(800, 100)
+pass_out = dot("pass_out", 800, 200)
+pass_grp.connectInput(0, pass_src)
+pass_out.connectInput(0, pass_grp)
+wait_idle()
+pass_name = pass_grp.getScriptName()
+pass_outputs = nodes_of(pass_grp, OUTPUT)
+check(len(pass_outputs) == 1 and input_name(pass_outputs[0], 0) in [n.getScriptName() for n in nodes_of(pass_grp, INPUT)],
+      "a new group's Output is not connected to its Input: %r" % [n.getScriptName() for n in pass_grp.getChildren()])
+done = app.getUndoHistory()[:app.getUndoIndex()]
+app.setSelection([pass_grp])
+NatronGuiTest.sendKey("NodeGraph", "Ctrl+Alt+G")
+wait_idle()
+check(pass_name not in [g.getScriptName() for g in nodes_of(app, GROUP)], "Ctrl+Alt+G did not expand the group without nodes")
+check(input_name(pass_out, 0) == "pass_src", "the expanded group without nodes: pass_out's input %r" % input_name(pass_out, 0))
+check(app.getUndoIndex() == len(done) + 1, "Ctrl+Alt+G of the group without nodes: the undo steps %r" % app.getUndoHistory())
+undo()
+check(pass_name in [g.getScriptName() for g in nodes_of(app, GROUP)], "undo did not restore the group without nodes")
+check(input_name(pass_out, 0) == pass_name and input_name(pass_grp, 0) == "pass_src",
+      "undo of the expansion of the group without nodes: the inputs %r, %r" % (input_name(pass_out, 0), input_name(pass_grp, 0)))
+redo()
+check(pass_name not in [g.getScriptName() for g in nodes_of(app, GROUP)], "redo did not expand the group without nodes")
+check(input_name(pass_out, 0) == "pass_src", "redo of the expansion of the group without nodes: pass_out's input %r" % input_name(pass_out, 0))
+
+
+def inner_dot(group, name):
+    """A Dot named name in group, between its Input and its Output."""
+    d = app.createNode(DOT, -1, group)
+    check(d is not None, "createNode(Dot) in %s failed" % group.getScriptName())
+    d.setScriptName(name)
+    output = nodes_of(group, OUTPUT)[0]
+    output.disconnectInput(0)  # a new group's Output is connected to its Input
+    check(d.connectInput(0, nodes_of(group, INPUT)[0]) and output.connectInput(0, d),
+          "%s: the Dot is not between the Input and the Output" % group.getScriptName())
+    return d
+
+
+def group_graph_target(group):
+    """A target name for NatronGuiTest events to the node graph of group (a group of the project).
+
+    The graph and the settings panel of group are both named after it: the graph gets a name of its own.
+    """
+    graphs = [w for w in all_widgets()
+              if w.objectName() == group.getScriptName() and w.metaObject().className().endswith("NodeGraph")]
+    check(len(graphs) == 1, "the node graphs of %s: %r" % (group.getScriptName(), graphs))
+    name = group.getScriptName() + "_graph_for_test"
+    graphs[0].setObjectName(name)
+    return name
+
+
+# #2816: expanding a group fed by another group connects the expanded nodes to that group, not to the node inside it
+feed = app.createNode(GROUP)
+check(feed is not None, "createNode(Group) failed")
+feed.setPosition(1000, 0)
+inner_dot(feed, "feed_dot")
+fed = app.createNode(GROUP)
+check(fed is not None, "createNode(Group) failed")
+fed.setPosition(1000, 150)
+inner_dot(fed, "fed_dot")
+fed_out = dot("fed_out", 1000, 300)
+fed.connectInput(0, feed)
+fed_out.connectInput(0, fed)
+wait_idle()
+app.setSelection([fed])
+NatronGuiTest.sendKey("NodeGraph", "Ctrl+Alt+G")
+wait_idle()
+fed_dot = app.getNode("fed_dot")
+check(fed_dot is not None, "Ctrl+Alt+G of the group fed by a group: no fed_dot in the project: %r"
+      % [n.getScriptName() for n in app.getChildren()])
+check(input_name(fed_dot, 0) == feed.getScriptName(),
+      "Ctrl+Alt+G of the group fed by a group: fed_dot's input %r" % input_name(fed_dot, 0))
+check(input_name(fed_out, 0) == "fed_dot", "Ctrl+Alt+G of the group fed by a group: fed_out's input %r" % input_name(fed_out, 0))
+
+# #2816: expanding a new group inside a group, fed by that group's Input, connects the enclosing group's Output to
+# its Input (the link went to the node connected to the enclosing group, in the project's graph, or was lost)
+outer_src = dot("outer_src", 1200, 0)
+outer = app.createNode(GROUP)
+check(outer is not None, "createNode(Group) failed")
+# a name of its own: the graph of a group expanded above, kept for undo, may have outer's default name
+check(outer.setScriptName("outer_grp"), "outer.setScriptName failed")
+outer.setPosition(1200, 150)
+outer.connectInput(0, outer_src)
+outer_in, outer_out = nodes_of(outer, INPUT)[0], nodes_of(outer, OUTPUT)[0]
+nested = app.createNode(GROUP, -1, outer)
+check(nested is not None and len(nodes_of(nested, INPUT)) == 1, "createNode(Group) in a group failed")
+outer_out.disconnectInput(0)  # a new group's Output is connected to its Input
+check(nested.connectInput(0, outer_in) and outer_out.connectInput(0, nested), "the group in a group is not connected")
+wait_idle()
+nested_name = nested.getScriptName()
+app.setSelection([nested])
+NatronGuiTest.sendKey(group_graph_target(outer), "Ctrl+Alt+G")
+wait_idle()
+check(nested_name not in [g.getScriptName() for g in nodes_of(outer, GROUP)], "Ctrl+Alt+G did not expand the group in a group")
+check(input_name(outer_out, 0) == outer_in.getScriptName(),
+      "Ctrl+Alt+G of the group in a group: the Output's input %r" % input_name(outer_out, 0))

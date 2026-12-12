@@ -2024,8 +2024,10 @@ InlineGroupCommand::inlineGroups()
         double inputY = std::numeric_limits<int>::min();
         int maxInputs = group->getNode()->getNInputs();
         assert( maxInputs == (int)groupInputs.size() );
+        // The links as they are drawn: getInput() would go through a Group feeding the group to the node inside it,
+        // and through a GroupInput of an enclosing group to that group's input, in other graphs (#2816).
         for (int i = 0; i < maxInputs; ++i) {
-            NodePtr input = group->getNode()->getInput(i);
+            NodePtr input = group->getNode()->getRealInput(i);
             if (input) {
                 NodeToConnect ntc;
 
@@ -2045,6 +2047,11 @@ InlineGroupCommand::inlineGroups()
                 }
 
                 for (std::list<std::pair<NodePtr, int> >::iterator it2 = outputConnected.begin(); it2 != outputConnected.end(); ++it2) {
+                    GroupOutput* isOutput = dynamic_cast<GroupOutput*>( it2->first->getEffectInstance().get() );
+                    if (isOutput) {
+                        // the Output is connected to this Input: its link is made below, with the Output's
+                        continue;
+                    }
                     NodeGuiPtr outputGui;
                     ///Find the new node that was inlined, based on the script name of the old node in the group
                     for (std::list<std::pair<std::string, NodeGuiPtr> >::iterator it3 = newNodes.begin(); it3 != newNodes.end(); ++it3) {
@@ -2062,12 +2069,11 @@ InlineGroupCommand::inlineGroups()
         }
 
         std::list<NodeGuiPtr> outputsConnectedToGroup;
-        QPointF firstInputPos;
 
         // This is the y coord of the top most output
         double outputY = std::numeric_limits<int>::max();
         if (groupOutput) {
-            NodePtr groupOutputInput = groupOutput->getInput(0);
+            NodePtr groupOutputInput = groupOutput->getRealInput(0);
             if (groupOutputInput) {
                 NodeToConnect outputConnection;
                 NodeGuiPtr inputGui;
@@ -2080,30 +2086,43 @@ InlineGroupCommand::inlineGroups()
                 }
 
                 if (!inputGui) {
-                    continue;
-                }
-                firstInputPos = inputGui->mapToScene( inputGui->mapFromParent( inputGui->getPos_mt_safe() ) );
-                outputConnection.input = inputGui;
-
-                std::list<std::pair<NodePtr, int> > outputConnected;
-                group->getNode()->getOutputsConnectedToThisNode(&outputConnected);
-                for (std::list<std::pair<NodePtr, int> >::iterator it2 = outputConnected.begin(); it2 != outputConnected.end(); ++it2) {
-                    NodeGuiIPtr outputGui_i = it2->first->getNodeGui();
-                    assert(outputGui_i);
-                    NodeGuiPtr outputGui = std::dynamic_pointer_cast<NodeGui>(outputGui_i);
-                    assert(outputGui);
-                    // an output node connected to the group through several inputs is listed once per input
-                    if ( std::find(outputsConnectedToGroup.begin(), outputsConnectedToGroup.end(), outputGui) == outputsConnectedToGroup.end() ) {
-                        outputsConnectedToGroup.push_back(outputGui);
+                    // The Output is connected to an Input of the group (as in a new group): the outputs of the group
+                    // are connected to the node connected to that input of the group, if any. Skipping the group
+                    // here left it unexpanded, with an undo step (#2816).
+                    for (int i = 0; i < maxInputs; ++i) {
+                        if (groupInputs[i] == groupOutputInput) {
+                            NodePtr input = group->getNode()->getRealInput(i);
+                            if (input) {
+                                inputGui = std::dynamic_pointer_cast<NodeGui>( input->getNodeGui() );
+                                assert(inputGui);
+                            }
+                            break;
+                        }
                     }
-
-                    QPointF p = outputGui->mapToScene( outputGui->mapFromParent( outputGui->getPos_mt_safe() ) );
-                    if (p.y() < outputY) {
-                        outputY = p.y();
-                    }
-                    outputConnection.outputs.push_back( std::make_pair(outputGui, it2->second) );
                 }
-                expandedGroup.connections[-1] = outputConnection;
+                if (inputGui) {
+                    outputConnection.input = inputGui;
+
+                    std::list<std::pair<NodePtr, int> > outputConnected;
+                    group->getNode()->getOutputsConnectedToThisNode(&outputConnected);
+                    for (std::list<std::pair<NodePtr, int> >::iterator it2 = outputConnected.begin(); it2 != outputConnected.end(); ++it2) {
+                        NodeGuiIPtr outputGui_i = it2->first->getNodeGui();
+                        assert(outputGui_i);
+                        NodeGuiPtr outputGui = std::dynamic_pointer_cast<NodeGui>(outputGui_i);
+                        assert(outputGui);
+                        // an output node connected to the group through several inputs is listed once per input
+                        if ( std::find(outputsConnectedToGroup.begin(), outputsConnectedToGroup.end(), outputGui) == outputsConnectedToGroup.end() ) {
+                            outputsConnectedToGroup.push_back(outputGui);
+                        }
+
+                        QPointF p = outputGui->mapToScene( outputGui->mapFromParent( outputGui->getPos_mt_safe() ) );
+                        if (p.y() < outputY) {
+                            outputY = p.y();
+                        }
+                        outputConnection.outputs.push_back( std::make_pair(outputGui, it2->second) );
+                    }
+                    expandedGroup.connections[-1] = outputConnection;
+                }
             }
         }
 
@@ -2115,11 +2134,14 @@ InlineGroupCommand::inlineGroups()
         const double ySpaceAvailable = outputY  - inputY;
         const double ySpaceNeeded = bbox.y2 - bbox.y1 + TO_DPIX(100);
 
-        //  Move recursively the outputs of the group nodes so that it does not overlap the inlining of the group
-        QRectF rectToClear(bbox.x1, bbox.y1, bbox.x2 - bbox.x1, ySpaceNeeded - ySpaceAvailable);
-        for (std::list<NodeGuiPtr> ::iterator it2 = outputsConnectedToGroup.begin();
-             it2 != outputsConnectedToGroup.end(); ++it2) {
-            (*it2)->moveBelowPositionRecursively(rectToClear);
+        //  Move recursively the outputs of the group nodes so that it does not overlap the inlining of the group. A group
+        //  without nodes (its Output connected to its Input) has an empty bbox: nothing moves.
+        if ( !newNodes.empty() ) {
+            QRectF rectToClear(bbox.x1, bbox.y1, bbox.x2 - bbox.x1, ySpaceNeeded - ySpaceAvailable);
+            for (std::list<NodeGuiPtr> ::iterator it2 = outputsConnectedToGroup.begin();
+                 it2 != outputsConnectedToGroup.end(); ++it2) {
+                (*it2)->moveBelowPositionRecursively(rectToClear);
+            }
         }
 
 
