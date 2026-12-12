@@ -91,9 +91,11 @@ jobs:
       - name: Run Natron-Tests
         run: |
           echo "Natron-Tests: $(git -C Natron-Tests log -1 --format='%h %cs %s')" | tee -a "$GITHUB_STEP_SUMMARY"
+          # before the download, which creates integration/
+          [ -f Natron-Tests/integration/runTests.sh ] || { echo "::error::Natron-Tests has no integration/runTests.sh: use a Natron-Tests with the integration/ and parity/ layout"; exit 1; }
           # runTests.sh downloads these from SourceForge, which is sometimes slow or flaky: fetch
           # them first, and stop at once if that fails (#2068)
-          tools/utils/fetch_natron_examples.sh Natron-Tests Natron_2.3.12_Spaceship.zip Natron_2.3.12_BayMax.zip
+          tools/utils/fetch_natron_examples.sh Natron-Tests/integration Natron_2.3.12_Spaceship.zip Natron_2.3.12_BayMax.zip
           # a bare macOS, as far as possible: no Homebrew (/usr/local; /opt/homebrew on arm64), no SDK,
           # no MacPorts, and no Python.framework in /Library/Frameworks (which dyld searches by
           # default, so it could hide a framework missing from Natron.app)

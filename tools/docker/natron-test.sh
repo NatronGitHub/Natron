@@ -11,12 +11,13 @@
 #
 #   natron-test.sh [options] Natron-...-Linux-<arch>-no-installer.tar.xz
 #     -o DIR      where to write the results (default: the archive's directory)
-#     -n DIR      Natron-Tests checkout (default: $NATRON_TESTS_SRC, cloned if missing)
+#     -n DIR      Natron-Tests checkout (default: $NATRON_TESTS_SRC, cloned if missing); the suite
+#                 is its integration/ directory
 #     -H          run on this machine, without a container
 #
 # DOCKER (default: docker) can be set to podman. TEST=TestFoo or TESTCUSTOM=TestBar run a single
 # test (see runTests.sh); the results are then named <name>-partial-<test>-*.
-# runTests.sh reports the tests listed in Natron-Tests' known_failures/common.txt and linux.txt as
+# runTests.sh reports the tests listed in Natron-Tests' integration/known_failures/common.txt and linux.txt as
 # "KNOWN FAIL", and those of them that passed as "UNEXPECTED PASS" (also arm64.txt or x86_64.txt).
 # Exit status: 0 if every test passed or is a known failure, 1 otherwise: a test failed that isn't
 # a known failure, a known failure passed (UNEXPECTED PASS), or the suite did not run.
@@ -39,11 +40,11 @@ while getopts "o:n:Hh" opt; do
         o) OUT=$OPTARG ;;
         n) NATRON_TESTS_SRC=$OPTARG ;;
         H) HOST=true ;;
-        *) sed -n 2,27p "$0"; exit 1 ;;
+        *) sed -n 2,28p "$0"; exit 1 ;;
     esac
 done
 shift $((OPTIND - 1))
-[ $# = 1 ] && [ -f "$1" ] || { sed -n 2,27p "$0"; exit 1; }
+[ $# = 1 ] && [ -f "$1" ] || { sed -n 2,28p "$0"; exit 1; }
 ARCHIVE=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 NAME=$(basename "$ARCHIVE" .tar.xz)
 NAME=${NAME%-no-installer}
@@ -61,13 +62,13 @@ if [ ! -d "$NATRON_TESTS_SRC/.git" ]; then
 fi
 NATRON_TESTS_SRC=$(cd "$NATRON_TESTS_SRC" && pwd)
 echo "*** Natron-Tests: $(git -C "$NATRON_TESTS_SRC" log -1 --format='%h %cs %s')"
-[ -f "$NATRON_TESTS_SRC/known_failures/linux.txt" ] ||
-    { echo "Error: $NATRON_TESTS_SRC has no known_failures/linux.txt (NatronGitHub/Natron-Tests#3)"; exit 1; }
+[ -f "$NATRON_TESTS_SRC/integration/known_failures/linux.txt" ] ||
+    { echo "Error: $NATRON_TESTS_SRC has no integration/known_failures/linux.txt: use a Natron-Tests with the integration/ and parity/ layout"; exit 1; }
 
 # runTests.sh downloads two example projects from SourceForge, which is sometimes slow or flaky:
-# fetch them once, next to the tests (runTests.sh uses them when they are valid zips), and stop at
+# fetch them once, next to the tests in integration/ (runTests.sh uses them when they are valid zips), and stop at
 # once if that fails (#2068)
-"$(dirname "$0")/../utils/fetch_natron_examples.sh" "$NATRON_TESTS_SRC" Natron_2.3.12_Spaceship.zip Natron_2.3.12_BayMax.zip
+"$(dirname "$0")/../utils/fetch_natron_examples.sh" "$NATRON_TESTS_SRC/integration" Natron_2.3.12_Spaceship.zip Natron_2.3.12_BayMax.zip
 
 # Container only, as root: installs the runtime packages and creates the user that runs RUN.
 # shellcheck disable=SC2016
@@ -92,7 +93,7 @@ tar -xJf "$IN/archive.tar.xz"
 mv ./*-no-installer natron
 mkdir Natron-Tests
 cp -a "$IN/Natron-Tests/." Natron-Tests/
-rm -rf Natron-Tests/.git Natron-Tests/result.txt Natron-Tests/summary.txt Natron-Tests/failed
+rm -rf Natron-Tests/.git Natron-Tests/integration/result.txt Natron-Tests/integration/summary.txt Natron-Tests/integration/failed
 [ -z "$RUNAS" ] || chown -R "$RUNAS": natron Natron-Tests
 P=$H/natron
 # a missing library would make every test fail: list them first
@@ -103,7 +104,7 @@ status=0
 [ -z "$missing" ] || { echo "Error: missing system libraries:"; echo "$missing"; status=1; }
 # cmd is parsed again by su or bash: quote the paths (TMPDIR may contain spaces in host mode)
 qH=$(printf %q "$H"); qU=$(printf %q "$U"); qP=$(printf %q "$P")
-cmd="cd Natron-Tests && env -i HOME=$qH USER=$qU LOGNAME=$qU SHELL=/bin/bash \
+cmd="cd Natron-Tests/integration && env -i HOME=$qH USER=$qU LOGNAME=$qU SHELL=/bin/bash \
     LANG=C.UTF-8 PATH=/usr/bin:/bin:/usr/sbin:/sbin \
     ${TEST:+TEST=\"$TEST\"} ${TESTCUSTOM:+TESTCUSTOM=\"$TESTCUSTOM\"} \
     NATRON_DISK_CACHE_PATH=$qH/NatronTmpCacheDir \
@@ -117,7 +118,7 @@ else
 fi > "$OUTD/runTests.log" 2>&1 || status=$?
 [ -z "$missing" ] || { echo "Error: missing system libraries:"; echo "$missing"; } >> "$OUTD/runTests.log"
 echo "runTests.sh exited, status $status (also 1 if a system library is missing)"
-cd Natron-Tests
+cd Natron-Tests/integration
 # runTests.sh only copies the images of the failed render tests to failed/: also copy those of
 # the failed custom tests (TestCMD, TestWriteFFmpeg/<format>, ...), as in tools/tart/natron-test.sh
 if [ -f result.txt ]; then
@@ -181,7 +182,7 @@ if [ -f "$OUT/$NAME-tests.txt" ] && [ -f "$OUT/$NAME-tests-summary.txt" ]; then
     [ "$status" = 0 ] || echo "Error: status $status (a test failed that isn't a known failure, a known failure passed, a system library is missing, or the run failed)"
     # also with a Natron-Tests whose runTests.sh doesn't fail on unexpected passes yet
     if grep -q '^UNEXPECTED PASS: [1-9]' "$OUT/$NAME-tests-summary.txt"; then
-        echo "Error: known failures passed (UNEXPECTED PASS): remove them from Natron-Tests' known_failures/"
+        echo "Error: known failures passed (UNEXPECTED PASS): remove them from Natron-Tests' integration/known_failures/"
         status=1
     fi
 elif [ -f "$OUT/$NAME-tests.txt" ]; then

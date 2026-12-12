@@ -1948,9 +1948,10 @@ TEST(ProjectSave, KeepsPermissions)
 
 // Sizes and times of a large project in both formats, and the same text -> binary -> text check
 // with a real project, which may be saved by an old version and use OpenFX plug-ins. Runs only if
-// NATRON_TEST_LARGE_PROJECT is the path of a text project, e.g. Natron-Tests/Spaceship/Spaceship_Natron_23.ntp,
-// whose plug-ins are installed (openfx-io and openfx-misc for Spaceship): CI sets it in the weekly and
-// manual runs of ci.yml on Linux and Windows, not on pull requests, branch pushes or tags.
+// NATRON_TEST_LARGE_PROJECT is the path of a text project, e.g.
+// Natron-Tests/integration/Spaceship/Spaceship_Natron_23.ntp, whose plug-ins are installed
+// (openfx-io and openfx-misc for Spaceship): CI sets it in the weekly and manual runs of ci.yml on
+// Linux and Windows, not on pull requests, branch pushes or tags.
 // Its reset puts the timeline back at the first frame: the project's frame (51 in Spaceship) made
 // MissingPlugins.PlaceholderKeepsParametersLinksAndExpressions fail when it ran later in the same process (ctest
 // TestsLargeProjectIsolation runs MissingPlugins after it, whatever the link order).

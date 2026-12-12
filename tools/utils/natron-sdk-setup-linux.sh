@@ -52,10 +52,10 @@ echo ' OFX_PLUGIN_PATH="$HOME/OFX/Plugins" \'
 echo ' NATRON_PLUGIN_PATH="$NATRON/Gui/Resources/PyPlugs" \'
 echo ' build/App/Natron'
 echo "# Run unit tests from https://github.com/NatronGitHub/Natron-Tests with:"
-echo "cd \"$TOP_SOURCES/Natron-Tests\""
+echo "cd \"$TOP_SOURCES/Natron-Tests/integration\""
 echo 'env FONTCONFIG_FILE="$NATRON/Gui/Resources/etc/fonts/fonts.conf" \'
 echo ' OCIO="$NATRON/OpenColorIO-Configs/blender/config.ocio" \'
 echo ' OFX_PLUGIN_PATH="$HOME/OFX/Plugins" \'
 echo ' NATRON_PLUGIN_PATH="$NATRON/Gui/Resources/PyPlugs" \'
 echo ' FFMPEG="$SDK/ffmpeg" \'
-echo ' ./runTestsOne.sh "$NATRON/build/Renderer/NatronRenderer"'
+echo ' ./runTests.sh "$NATRON/build/Renderer/NatronRenderer"'

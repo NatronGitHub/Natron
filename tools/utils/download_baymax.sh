@@ -18,19 +18,20 @@
 # ***** END LICENSE BLOCK *****
 
 # Usage: download_baymax.sh <Natron-Tests checkout>
-# Puts the Robot image sequence of the BayMax example in <Natron-Tests>/BayMax/Robot, as Natron-Tests' runTests.sh
+# Puts the Robot image sequence of the BayMax example in <Natron-Tests>/integration/BayMax/Robot, as runTests.sh
 # does before it renders BayMax (the render soak test, Tests/gui/run_render_soak_test.py --graphs baymax, needs it
 # without running runTests.sh). The zip comes from SourceForge (fetch_natron_examples.sh).
 set -euo pipefail
 
 tests="${1:?usage: $0 <Natron-Tests checkout>}"
-[ -d "$tests/BayMax" ] || { echo "Error: $tests/BayMax not found"; exit 1; }
-[ -d "$tests/BayMax/Robot" ] && exit 0
+bm="$tests/integration/BayMax"
+[ -d "$bm" ] || { echo "Error: $bm not found"; exit 1; }
+[ -d "$bm/Robot" ] && exit 0
 
 zip="Natron_2.3.12_BayMax.zip"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 bash "$(dirname "$0")/fetch_natron_examples.sh" "$work" "$zip"
 (cd "$work" && unzip -qq "$zip")
-mv "$work/Natron_2.3.12_BayMax/Robot" "$tests/BayMax/"
-echo "BayMax/Robot: $(ls "$tests/BayMax/Robot" | wc -l) files"
+mv "$work/Natron_2.3.12_BayMax/Robot" "$bm/"
+echo "integration/BayMax/Robot: $(ls "$bm/Robot" | wc -l) files"
