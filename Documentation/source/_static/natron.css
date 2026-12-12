@@ -136,6 +136,12 @@ div.sphinxsidebar input {
   border-color: var(--natron-border);
 }
 
+/* The target of a link, and the search terms. */
+dt:target,
+span.highlighted {
+  background-color: rgba(255, 88, 111, 0.3); /* --natron-pink, in both modes */
+}
+
 /* The code colours are those of a light background: keep one in dark mode. */
 div.body div.highlight pre {
   color: #1d1b26;

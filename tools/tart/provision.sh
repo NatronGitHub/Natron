@@ -524,7 +524,7 @@ print(u["url"], u["digests"]["sha256"])' < "$d/release.json")
 step_python_qt() {
     $PORT install py$pyv-pip
     $PORT install py$pyv-numpy -gfortran
-    $PORT install py$pyv-sphinx py$pyv-sphinx_rtd_theme
+    $PORT install py$pyv-sphinx
     $PORT install qt5 qt5-qtwebengine
     $PORT install py$pyv-pyside2
     sudo port select --set python python$pyv

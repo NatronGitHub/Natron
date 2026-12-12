@@ -358,7 +358,7 @@ Python 3.10 is end-of-life and is no longer used (Python version policy, 2026-11
 ```Shell
 sudo port -v -N install python311 py311-pip
 sudo port -v -N install py311-numpy -gfortran
-sudo port -v -N install py311-sphinx py311-sphinx_rtd_theme
+sudo port -v -N install py311-sphinx
 sudo port -v -N install qt5 qt5-qtwebengine
 sudo port -v -N install py311-pyside2   # its shiboken2 builds against the clang/llvm it depends on
 
@@ -513,7 +513,7 @@ Until 2026-11-17 the SDK used Python 3.10, which is end-of-life. On a machine in
 ```Shell
 sudo port -v -N install python311 py311-pip
 sudo port -v -N install py311-numpy -gfortran
-sudo port -v -N install py311-sphinx py311-sphinx_rtd_theme
+sudo port -v -N install py311-sphinx
 sudo port -v -N install py311-pyside2       # builds from source if there is no binary archive: allow an hour or more
 sudo port -v -N install py311-dmgbuild      # only to build the .dmg
 # -n: only openimageio is rebuilt (without it, --enforce-variants would apply the variants to its dependencies)
