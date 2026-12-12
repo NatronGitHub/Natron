@@ -1967,6 +1967,17 @@ ChoiceParam::set(const QString& label,
         filterKnobChoiceOptionCompat(std::string(), -1, -1, -1, -1, -1, knob->getName(), &choiceID);
     }
     recordForUndoGroup(knob);
+    if ( app && app->isCreatingPythonGroup() && (knob->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) &&
+         !choiceID.empty() && !knob->hasOption_mt_safe(choiceID) ) {
+        // A PyPlug or a Python project of Natron 2.2 or older set the label of the option, not its enum: the only
+        // option with that label, as the .ntp loader does (Node::loadKnob(), KnobChoice::uniqueLabelIndex_mt_safe())
+        const int index = knob->uniqueLabelIndex_mt_safe(choiceID);
+        if (index >= 0) {
+            knob->setValue(index, ViewSpec::current(), dimension);
+
+            return;
+        }
+    }
     KnobHelper::ValueChangedReturnCodeEnum s = knob->setValueFromID(choiceID, dimension);
 
     Q_UNUSED(s);
