@@ -371,6 +371,7 @@ The functional tests of the main panels:
   ``test_param_drag_link.py`` (*Ctrl+drag* and *Ctrl+Shift+drag* links), ``test_properties_bin.py``
   (several panels and the buttons of their header);
 - Script Editor: ``test_script_editor.py``;
+- Python panels: ``test_pypanel_keys.py`` (the keys that a docked or floating Python panel doesn't take, Escape);
 - Project: ``test_project_file.py`` (new, open, save, save as, recent files), ``test_preferences_dialog.py``;
 - Viewer, Roto/RotoPaint and Tracker: the tests listed in `Coverage: Viewer, Roto/RotoPaint and Tracker`_ below.
   They use the helpers of ``natrontest.py`` for the named controls of the viewer: ``find_widget()``,
