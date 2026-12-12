@@ -523,8 +523,8 @@ public:
     bool hasOpenGLContextAttachFailed() const;
 
     /**
-     * @brief If the plug-in needs OpenGL rendering and this process can't render with OpenGL, the
-     * reason, for the user. Empty otherwise.
+     * @brief If the plug-in, or its instance (CPU "false" with OpenGL "true"), needs OpenGL rendering and this
+     * process can't render with OpenGL, the reason, for the user. Empty otherwise.
      **/
     QString getOpenGLRenderUnavailableMessage() const;
 

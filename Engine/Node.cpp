@@ -458,8 +458,16 @@ Node::hasOpenGLContextAttachFailed() const
 QString
 Node::getOpenGLRenderUnavailableMessage() const
 {
-    if ( !_imp->plugin || (_imp->plugin->getPluginOpenGLRenderSupport() != ePluginOpenGLRenderSupportNeeded) ) {
+    if (!_imp->plugin) {
         return QString();
+    }
+    if (_imp->plugin->getPluginOpenGLRenderSupport() != ePluginOpenGLRenderSupportNeeded) {
+        // An instance needs OpenGL although its descriptor doesn't when it sets kOfxImageEffectPropCPURenderSupported
+        // to "false" with OpenGL "true" (OfxHost::applyCPURenderSupport(), cached by refreshDynamicProperties())
+        QMutexLocker k(&_imp->pluginsPropMutex);
+        if (_imp->currentSupportOpenGLRender != ePluginOpenGLRenderSupportNeeded) {
+            return QString();
+        }
     }
     QString missingOpenGLError;
     if ( !appPTR->hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering, &missingOpenGLError) ) {
@@ -472,8 +480,8 @@ Node::getOpenGLRenderUnavailableMessage() const
                .arg( QString::fromUtf8( getLabel_mt_safe().c_str() ) ).arg( QString::fromUtf8(NATRON_APPLICATION_NAME) );
     }
     if ( !_imp->plugin->isOpenGLEnabled() ) {
-        return tr("%1 needs OpenGL rendering, which is disabled in the Preferences for this plug-in: please enable it and restart %2.")
-               .arg( QString::fromUtf8( getLabel_mt_safe().c_str() ) ).arg( QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        return tr("%1 needs OpenGL rendering, which is disabled in the Preferences for this plug-in: please enable it.")
+               .arg( QString::fromUtf8( getLabel_mt_safe().c_str() ) );
     }
 
     return QString();

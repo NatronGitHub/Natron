@@ -429,7 +429,9 @@ Plugin::restoreDefaultFlags()
     _activated = !_isDeprecated;
     _renderScaleEnabled = true;
     _multiThreadingEnabled = true;
-    _gpuApiEnabled.fill(true);
+    for (std::atomic<bool>& enabled : _gpuApiEnabled) {
+        enabled = true;
+    }
 }
 
 void

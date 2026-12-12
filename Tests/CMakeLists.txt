@@ -456,14 +456,19 @@ if(TARGET HostSupportCUDA)
     # (NATRON_TESTS_FAKE_CUDA_AT_STARTUP, Tests/wmain.cpp), so that the scan offers the test plug-ins that can only
     # render with a GPU API (kOfxImageEffectPropCPURenderSupported "false"), which Tests offers only on a machine with
     # one, and the tests that use them run; OfxCPURenderSupport checks what the scan offers. A skipped test or part
-    # fails it. On Linux, Mesa's llvmpipe gives the OpenGL node of the mixed tree a renderer; elsewhere that test, which
-    # needs OpenGL, is left out (Tests runs it). Its own caches: the plug-ins are described with CUDA there.
+    # fails it. On Linux, Mesa's llvmpipe gives the OpenGL node of the mixed tree a renderer; elsewhere that test, and
+    # the OfxCPURenderSupport tests that need an OpenGL renderer, are left out (Tests runs them). Its own caches: the
+    # plug-ins are described with CUDA there.
     set(_natron_tests_cuda_fake_filter "CUDARender.*:GPURender.NodeKeepsTheCheckboxOfAnApiNotBuilt:OfxCPURenderSupport.*")
     set(_natron_tests_cuda_fake_env "NATRON_TESTS_FAKE_CUDA_AT_STARTUP=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-cuda-fake")
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         list(APPEND _natron_tests_cuda_fake_env "NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1")
     else()
-        string(APPEND _natron_tests_cuda_fake_filter "-CUDARender.MixedTreeWithOpenGLAndCPU")
+        string(APPEND _natron_tests_cuda_fake_filter "-CUDARender.MixedTreeWithOpenGLAndCPU"
+            ":OfxCPURenderSupport.NoCPUOnInstanceOpenGLDisabledDoesNotRender"
+            ":OfxCPURenderSupport.NoCPUOnInstanceProjectOpenGLDisabledDoesNotRender"
+            ":OfxCPURenderSupport.NoCPUOnInstancePluginOpenGLDisabledDoesNotRender"
+            ":OfxCPURenderSupport.NoCPUOnInstanceOpenGLAttachFailedDoesNotRender")
     endif()
     add_test(NAME TestsCUDAFake COMMAND Tests "--gtest_filter=${_natron_tests_cuda_fake_filter}")
     set_tests_properties(TestsCUDAFake PROPERTIES FIXTURES_REQUIRED OfxPluginCache TIMEOUT 600
