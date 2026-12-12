@@ -59,6 +59,9 @@ if "$GENDOCS"; then
     # source. The math is drawn by KaTeX if sphinxcontrib-katex is installed,
     # otherwise by MathJax (see Documentation/source/_ext/natron_katex.py).
     export NATRON_DOCS_OPENFX=0
+    # The bundled documentation uses Sphinx's alabaster theme, which every SDK
+    # has, with the palette of _static/natron.css (see source/conf.py).
+    export NATRON_DOCS_BUNDLED=1
     $SPHINX_BIN -b html source html
     cp -R html "$RES_DIR/docs/"
 fi
