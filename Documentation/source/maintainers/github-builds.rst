@@ -119,9 +119,15 @@ through its pull request. In addition:
 - **macOS is informative.** Its job starts only after Linux and Windows have
   passed (``needs:``), because macOS runners are scarce, and it is never a
   required check (see :doc:`guidelines` for what counts as green CI).
-- Changes under ``Documentation/`` run nothing (``paths-ignore``): Read the
-  Docs builds the documentation (``.readthedocs.yaml``, see
-  :ref:`maint-building-manual`).
+- Changes that no job builds or runs start no run (the ``paths`` filter of
+  ``push`` and ``pull_request``): ``Documentation/``, which Read the Docs
+  builds (``.readthedocs.yaml``, see :ref:`maint-building-manual`), the
+  Markdown files at the root except ``CHANGELOG.md`` (the About window shows
+  it), ``skills/``, the issue and pull-request templates, and ``tools/tart/``
+  except ``provision.sh`` (the licence test reads its Mesa version). A path
+  that a job reads, such as ``tools/MacPorts/`` (the macOS job) or
+  ``tools/docker/`` (the licence and package script tests), stays in. Tags
+  always run.
 - A new push to a pull request cancels its previous run (``concurrency``);
   runs for pushes to a branch or a tag are never cancelled once they run.
   The group also holds the event type: a group keeps only its newest
