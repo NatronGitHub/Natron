@@ -655,7 +655,7 @@ NodeGraph::onGroupScriptNameChanged(const QString& /*name*/)
     }
 }
 
-void
+bool
 NodeGraph::copyNodesAndCreateInGroup(const NodesGuiList& nodes,
                                      const NodeCollectionPtr& group,
                                      std::list<std::pair<std::string, NodeGuiPtr> >& createdNodes)
@@ -675,15 +675,12 @@ NodeGraph::copyNodesAndCreateInGroup(const NodesGuiList& nodes,
         for (std::list<NodeGuiSerializationPtr>::const_iterator it = clipboard.nodesUI.begin();
              it != clipboard.nodesUI.end(); ++it, ++itOther) {
             NodeGuiPtr node = _imp->pasteNode( *itOther, *it, QPointF(0, 0), group, std::string(), false, &oldNewScriptNamesMapping);
-            assert(node);
-            if (node) {
-                oldNewScriptNamesMapping[(*itOther)->getNodeScriptName()] = node->getNode()->getScriptName();
-                createdNodes.push_back( std::make_pair( (*itOther)->getNodeScriptName(), node ) );
+            if (!node) {
+                // e.g. its create-instance action failed (#2794)
+                return false;
             }
-        }
-        assert( clipboard.nodes.size() == createdNodes.size() );
-        if ( clipboard.nodes.size() != createdNodes.size() ) {
-            return;
+            oldNewScriptNamesMapping[(*itOther)->getNodeScriptName()] = node->getNode()->getScriptName();
+            createdNodes.push_back( std::make_pair( (*itOther)->getNodeScriptName(), node ) );
         }
         inputsConnected.keep(); // told by the refresh below
 
@@ -703,6 +700,8 @@ NodeGraph::copyNodesAndCreateInGroup(const NodesGuiList& nodes,
     }
 
     getGui()->getApp()->getProject()->forceComputeInputDependentDataOnAllTrees();
+
+    return true;
 }
 
 QPointF
