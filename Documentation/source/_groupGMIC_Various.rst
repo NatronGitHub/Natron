@@ -8,11 +8,14 @@ The following sections contain documentation about every node in the G'MIC / Var
 .. toctree::
     :maxdepth: 1
 
+    plugins/eu.gmic.CustomCodeFull.rst
     plugins/eu.gmic.CustomCodeGlobal.rst
     plugins/eu.gmic.CustomCodeLocal.rst
+    plugins/eu.gmic.ExportRGB565File.rst
     plugins/eu.gmic.GamesDemos.rst
     plugins/eu.gmic.HistogramAnalysis.rst
     plugins/eu.gmic.ImportData.rst
+    plugins/eu.gmic.ImportRGB565File.rst
     plugins/eu.gmic.Intarsia.rst
     plugins/eu.gmic.SampleImage.rst
     plugins/eu.gmic.SolveMaze.rst

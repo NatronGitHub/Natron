@@ -9,7 +9,7 @@ OCIOLogConvert node
 
 |pluginIcon| 
 
-*This documentation is for version 1.0 of OCIOLogConvert (fr.inria.openfx.OCIOLogConvert).*
+*This documentation is for version 2.0 of OCIOLogConvert (fr.inria.openfx.OCIOLogConvert).*
 
 Description
 -----------
@@ -45,7 +45,7 @@ Controls
 |                                       |         |            | | **Log to Lin (log2lin)**                                                                                                                                                         |
 |                                       |         |            | | **Lin to Log (lin2log)**                                                                                                                                                         |
 +---------------------------------------+---------+------------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
-| Enable GPU Render / ``enableGPU``     | Boolean | Off        | | Enable GPU-based OpenGL render (only available when “(Un)premult” is not checked).                                                                                               |
+| Enable GPU Render / ``enableGPU``     | Boolean | Off        | | Enable GPU-based OpenGL render (not available when “(Un)premult” is checked; the CPU renders while Mix is not 1 or a Mask is applied).                                           |
 |                                       |         |            | | If the checkbox is checked but is not enabled (i.e. it cannot be unchecked), GPU render can not be enabled or disabled from the plugin and is probably part of the host options. |
 |                                       |         |            | | If the checkbox is not checked and is not enabled (i.e. it cannot be checked), GPU render is not available on this host.                                                         |
 +---------------------------------------+---------+------------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+

@@ -9,7 +9,7 @@ ChromaKeyer node
 
 |pluginIcon| 
 
-*This documentation is for version 1.1 of ChromaKeyer (net.sf.openfx.ChromaKeyerPlugin).*
+*This documentation is for version 1.2 of ChromaKeyer (net.sf.openfx.ChromaKeyerPlugin).*
 
 Description
 -----------
@@ -23,6 +23,8 @@ Keith Jack, “Video Demystified”, Independent Pub Group (Computer), 1996, pp.
 A simplified version is described in:
 
 [2] High Quality Chroma Key, Michael Ashikhmin, http://www.cs.utah.edu/~michael/chroma/
+
+This is an angle keyer in the YCbCr chroma plane (Acceptance and Suppression Angle), not the ChromaKeyer node of other compositing applications, which has different controls. For a colour-difference keyer with despill, see PIK.
 
 Inputs
 ------

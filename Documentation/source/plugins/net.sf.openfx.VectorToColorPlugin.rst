@@ -9,7 +9,7 @@ VectorToColor node
 
 |pluginIcon| 
 
-*This documentation is for version 1.0 of VectorToColor (net.sf.openfx.VectorToColorPlugin).*
+*This documentation is for version 1.1 of VectorToColor (net.sf.openfx.VectorToColorPlugin).*
 
 Description
 -----------

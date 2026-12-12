@@ -9,38 +9,65 @@ The following sections contain documentation about every node in the G'MIC / Pat
     :maxdepth: 1
 
     plugins/eu.gmic.BayerFilter.rst
+    plugins/eu.gmic.BinaryAlternatingQuaddroTextureMultiChannel.rst
     plugins/eu.gmic.BoxFitting.rst
     plugins/eu.gmic.Camouflage.rst
     plugins/eu.gmic.Canvas.rst
     plugins/eu.gmic.CanvasTexture.rst
+    plugins/eu.gmic.Clouds.rst
+    plugins/eu.gmic.CrackedMud.rst
     plugins/eu.gmic.Cracks.rst
     plugins/eu.gmic.Crystal.rst
     plugins/eu.gmic.CrystalBackground.rst
+    plugins/eu.gmic.DenimTexture.rst
+    plugins/eu.gmic.Fibers.rst
+    plugins/eu.gmic.FreqyPattern.rst
     plugins/eu.gmic.Halftone.rst
+    plugins/eu.gmic.HalftoneGeneric.rst
+    plugins/eu.gmic.HatMonotile.rst
     plugins/eu.gmic.Hearts.rst
+    plugins/eu.gmic.Hedcut.rst
+    plugins/eu.gmic.Hitomezashi.rst
+    plugins/eu.gmic.InterferenceWaves.rst
     plugins/eu.gmic.Lava.rst
+    plugins/eu.gmic.LiquidMarble.rst
     plugins/eu.gmic.Marble.rst
     plugins/eu.gmic.Maze.rst
     plugins/eu.gmic.MineralMosaic.rst
     plugins/eu.gmic.Mosaic.rst
     plugins/eu.gmic.OpArt.rst
+    plugins/eu.gmic.OrganicFibers.rst
+    plugins/eu.gmic.PackEllipses.rst
     plugins/eu.gmic.PackSprites.rst
-    plugins/eu.gmic.PaperTexture.rst
+    plugins/eu.gmic.PenroseTiling.rst
+    plugins/eu.gmic.PeriodicDots.rst
+    plugins/eu.gmic.Pills.rst
     plugins/eu.gmic.Plaid.rst
     plugins/eu.gmic.PolkaDots.rst
-    plugins/eu.gmic.RandomColorEllipses.rst
-    plugins/eu.gmic.ResynthetizeTextureFFT.rst
-    plugins/eu.gmic.ResynthetizeTexturePatchBased.rst
+    plugins/eu.gmic.RandomPattern.rst
+    plugins/eu.gmic.RandomRectangles.rst
+    plugins/eu.gmic.Rays.rst
+    plugins/eu.gmic.ReactionDiffusion.rst
+    plugins/eu.gmic.ResynthesizeTextureFFT.rst
+    plugins/eu.gmic.ResynthesizeTexturePatchBased.rst
     plugins/eu.gmic.Rorschach.rst
     plugins/eu.gmic.Satin.rst
     plugins/eu.gmic.SeamlessTurbulence.rst
     plugins/eu.gmic.ShockWaves.rst
+    plugins/eu.gmic.SoftRandomShades.rst
     plugins/eu.gmic.Sponge.rst
     plugins/eu.gmic.StainedGlass.rst
     plugins/eu.gmic.Stars.rst
     plugins/eu.gmic.Stencil.rst
-    plugins/eu.gmic.Tetris.rst
+    plugins/eu.gmic.Strip.rst
+    plugins/eu.gmic.Stripes.rst
+    plugins/eu.gmic.SymmetryMaster.rst
+    plugins/eu.gmic.TriangularPattern.rst
     plugins/eu.gmic.Truchet.rst
+    plugins/eu.gmic.TurbulentHalftone.rst
+    plugins/eu.gmic.Turing.rst
+    plugins/eu.gmic.Voronoi.rst
     plugins/eu.gmic.Weave.rst
+    plugins/eu.gmic.WhirlDrawing.rst
     plugins/eu.gmic.Whirls.rst
 

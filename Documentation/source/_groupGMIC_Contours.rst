@@ -13,6 +13,7 @@ The following sections contain documentation about every node in the G'MIC / Con
     plugins/eu.gmic.DifferenceofGaussians.rst
     plugins/eu.gmic.DistanceTransform.rst
     plugins/eu.gmic.Edges.rst
+    plugins/eu.gmic.EdgesCanny.rst
     plugins/eu.gmic.EdgesOffsets.rst
     plugins/eu.gmic.GradientNorm.rst
     plugins/eu.gmic.GradientRGB.rst
@@ -23,5 +24,5 @@ The following sections contain documentation about every node in the G'MIC / Con
     plugins/eu.gmic.Segmentation.rst
     plugins/eu.gmic.Skeleton.rst
     plugins/eu.gmic.SuperPixels.rst
-    plugins/eu.gmic.ThinEdges.rst
+    plugins/eu.gmic.WhirlingLines.rst
 

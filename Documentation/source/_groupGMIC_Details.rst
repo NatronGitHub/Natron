@@ -8,25 +8,45 @@ The following sections contain documentation about every node in the G'MIC / Det
 .. toctree::
     :maxdepth: 1
 
+    plugins/eu.gmic.DCPDehaze.rst
     plugins/eu.gmic.DetailsEqualizer.rst
+    plugins/eu.gmic.DynamicRangeIncrease.rst
+    plugins/eu.gmic.EasySkinRetouch.rst
+    plugins/eu.gmic.EmbossRelief.rst
     plugins/eu.gmic.EqualizeLocalHistograms.rst
     plugins/eu.gmic.FreakyDetails.rst
+    plugins/eu.gmic.HighPass.rst
+    plugins/eu.gmic.LocalContrastEnhancement.rst
     plugins/eu.gmic.LocalNormalization.rst
     plugins/eu.gmic.LocalProcessing.rst
+    plugins/eu.gmic.LocalVarianceNormalization.rst
     plugins/eu.gmic.MagicDetails.rst
+    plugins/eu.gmic.MaskCreator.rst
     plugins/eu.gmic.MightyDetails.rst
+    plugins/eu.gmic.PortraitRetouching.rst
+    plugins/eu.gmic.QuickTonemap.rst
+    plugins/eu.gmic.SharpenAlpha.rst
     plugins/eu.gmic.SharpenDeblur.rst
     plugins/eu.gmic.SharpenGoldMeinel.rst
+    plugins/eu.gmic.SharpenGradient.rst
+    plugins/eu.gmic.SharpenHessian.rst
     plugins/eu.gmic.SharpenInverseDiffusion.rst
     plugins/eu.gmic.SharpenMultiscale.rst
     plugins/eu.gmic.SharpenOctaveSharpening.rst
     plugins/eu.gmic.SharpenRichardsonLucy.rst
     plugins/eu.gmic.SharpenShockFilters.rst
     plugins/eu.gmic.SharpenTexture.rst
+    plugins/eu.gmic.SharpenTones.rst
     plugins/eu.gmic.SharpenUnsharpMask.rst
+    plugins/eu.gmic.SharpenWhiten.rst
+    plugins/eu.gmic.SimpleDehaze.rst
+    plugins/eu.gmic.SimpleLocalContrast.rst
     plugins/eu.gmic.SplitDetailsAlpha.rst
     plugins/eu.gmic.SplitDetailsGaussian.rst
     plugins/eu.gmic.SplitDetailsWavelets.rst
+    plugins/eu.gmic.Spotify.rst
+    plugins/eu.gmic.TextureEnhance.rst
+    plugins/eu.gmic.ToneEnhance.rst
     plugins/eu.gmic.ToneMapping.rst
     plugins/eu.gmic.ToneMappingFast.rst
 

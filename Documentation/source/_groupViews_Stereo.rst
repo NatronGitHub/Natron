@@ -10,5 +10,6 @@ The following sections contain documentation about every node in the Views / Ste
 
     plugins/net.sf.openfx.anaglyphPlugin.rst
     plugins/net.sf.openfx.mixViewsPlugin.rst
+    plugins/net.sf.openfx.reConvergePlugin.rst
     plugins/net.sf.openfx.sideBySidePlugin.rst
 

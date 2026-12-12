@@ -10,15 +10,20 @@ The following sections contain documentation about every node in the G'MIC / Col
 
     plugins/eu.gmic.Abstraction.rst
     plugins/eu.gmic.ApplyExternalCLUT.rst
+    plugins/eu.gmic.ApplyFromCLUTSet.rst
+    plugins/eu.gmic.AutoBalance.rst
     plugins/eu.gmic.BasicAdjustments.rst
     plugins/eu.gmic.BoostChromaticity.rst
     plugins/eu.gmic.BoostFade.rst
     plugins/eu.gmic.CLUTfromAfterBeforeLayers.rst
+    plugins/eu.gmic.CMYKTone.rst
     plugins/eu.gmic.ChannelProcessing.rst
     plugins/eu.gmic.ChannelstoLayers.rst
     plugins/eu.gmic.ColorBalance.rst
     plugins/eu.gmic.ColorBlindness.rst
+    plugins/eu.gmic.ColorGrading.rst
     plugins/eu.gmic.ColorPresets.rst
+    plugins/eu.gmic.ColorTemperature.rst
     plugins/eu.gmic.ColorfulBlobs.rst
     plugins/eu.gmic.Colormap.rst
     plugins/eu.gmic.CustomizeCLUT.rst
@@ -26,20 +31,38 @@ The following sections contain documentation about every node in the G'MIC / Col
     plugins/eu.gmic.DetectSkin.rst
     plugins/eu.gmic.EqualizeHSIHSLHSV.rst
     plugins/eu.gmic.EqualizeHSV.rst
+    plugins/eu.gmic.HSLAdjustment.rst
+    plugins/eu.gmic.HSVSelect.rst
+    plugins/eu.gmic.LMSAdjustment.rst
+    plugins/eu.gmic.LocalColorCorrection.rst
+    plugins/eu.gmic.MetallicLook.rst
     plugins/eu.gmic.MixerCMYK.rst
+    plugins/eu.gmic.MixerGeneric.rst
     plugins/eu.gmic.MixerHSV.rst
     plugins/eu.gmic.MixerLab.rst
     plugins/eu.gmic.MixerPCA.rst
     plugins/eu.gmic.MixerRGB.rst
     plugins/eu.gmic.MixerYCbCr.rst
+    plugins/eu.gmic.MultiThresholds.rst
+    plugins/eu.gmic.NormalizeBrightness.rst
+    plugins/eu.gmic.RGBTone.rst
+    plugins/eu.gmic.RandomColorTransformation.rst
     plugins/eu.gmic.Retinex.rst
     plugins/eu.gmic.RetroFade.rst
+    plugins/eu.gmic.SaturationEQ.rst
     plugins/eu.gmic.SelectReplaceColor.rst
     plugins/eu.gmic.SelectiveDesaturation.rst
     plugins/eu.gmic.Sepia.rst
     plugins/eu.gmic.SimulateFilm.rst
-    plugins/eu.gmic.TransferColorsHistogram.rst
-    plugins/eu.gmic.TransferColorsPCA.rst
-    plugins/eu.gmic.TransferColorsVariational.rst
+    plugins/eu.gmic.SpecificSaturation.rst
+    plugins/eu.gmic.TemperatureBalance.rst
+    plugins/eu.gmic.TonePresets.rst
+    plugins/eu.gmic.TransferColorsMulti.rst
+    plugins/eu.gmic.TransferColorsPatchBased.rst
+    plugins/eu.gmic.TuneHSVColors.rst
     plugins/eu.gmic.UserDefined.rst
+    plugins/eu.gmic.Vibrance.rst
+    plugins/eu.gmic.VibranceYCH.rst
+    plugins/eu.gmic.VintageStyle.rst
+    plugins/eu.gmic.ZoneSystem.rst
 

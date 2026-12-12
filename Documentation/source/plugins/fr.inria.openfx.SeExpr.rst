@@ -9,7 +9,7 @@ SeExpr node
 
 |pluginIcon| 
 
-*This documentation is for version 2.0 of SeExpr (fr.inria.openfx.SeExpr).*
+*This documentation is for version 3.0 of SeExpr (fr.inria.openfx.SeExpr).*
 
 Description
 -----------
@@ -68,14 +68,14 @@ The first input has index i=1.
 -  0: impulse - (nearest neighbor / box) Use original values
 -  1: bilinear - (tent / triangle) Bilinear interpolation between original values
 -  2: cubic - (cubic spline) Some smoothing
--  3: Keys - (Catmull-Rom / Hermite spline) Some smoothing, plus minor sharpening (*)
--  4: Simon - Some smoothing, plus medium sharpening (*)
--  5: Rifman - Some smoothing, plus significant sharpening (*)
--  6: Mitchell - Some smoothing, plus blurring to hide pixelation (*)(+)
+-  3: Keys - (Catmull-Rom / Hermite spline) Some smoothing, plus minor sharpening (\*)
+-  4: Simon - Some smoothing, plus medium sharpening (\*)
+-  5: Rifman - Some smoothing, plus significant sharpening (\*)
+-  6: Mitchell - Some smoothing, plus blurring to hide pixelation (\*)(+)
 -  7: Parzen - (cubic B-spline) Greatest smoothing of all filters (+)
 -  8: notch - Flat smoothing (which tends to hide moire’ patterns) (+)
 
-Some filters may produce values outside of the initial range (*) or modify the values even at integer positions (+).
+Some filters may produce values outside of the initial range (\*) or modify the values even at integer positions (+).
 
 Sample scripts
 ~~~~~~~~~~~~~~
@@ -186,14 +186,16 @@ If an expression spans multiple instructions (usually written one per line), eac
 Accessing pixel values from other frames
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The input frame range used to render a given output frame is computed automatically if the following conditions hold:
+The frames fetched by cpixel/apixel to render a given output frame are computed automatically, for every call, even in a branch that is not taken:
 
--  The ``frame`` parameter to cpixel/apixel must not depend on the color or alpha of a pixel, nor on the result of another call to cpixel/apixel
--  A call to cpixel/apixel must not depend on the color or alpha of a pixel, as in the following:
+-  The frames of a call are computed if its ``frame`` argument (and its input index) is made only of ``frame``, numbers, operators, ``?:`` and the usual math functions (e.g. floor, round, abs, min, max, clamp, sqrt, pow, sin…).
+-  Local variables computed the same way are followed, also through if blocks (``f = frame - 1; cpixel(1, f, x, y)``).
+-  For the input of a call, the frames of the Input Frame Range parameter are asked, in addition to the frames computed for it, if the ``frame`` argument of that call:
 
-   if (As > 0.1) { src = cpixel(1,frame,x,y); } else { src = [0,0,0]; }
-
-If one of these conditions does not hold, all frames from the specified input frame range are asked for.
+   -  depends on anything else (another variable, the color or alpha of a pixel, the result of another call to cpixel/apixel);
+   -  computes a value out of the domain of a function or operator (e.g. ``sqrt(frame - 20)`` at frame 10, a division by 0), or larger than 1e100;
+   -  uses angle, up, hsi or midhsi;
+   -  uses a curve or ccurve whose control points are not constants at distinct integer positions.
 
 Inputs
 ------
@@ -248,7 +250,7 @@ Controls
 |                                               |         |                  | | **PAL 720x576 1.09 (PAL)**                                                                                                                                                                                                                   |
 |                                               |         |                  | | **NTSC_16:9 720x486 1.21 (NTSC_16:9)**                                                                                                                                                                                                       |
 |                                               |         |                  | | **PAL_16:9 720x576 1.46 (PAL_16:9)**                                                                                                                                                                                                         |
-|                                               |         |                  | | **HD_720 1280x1720 (HD_720)**                                                                                                                                                                                                                |
+|                                               |         |                  | | **HD_720 1280x720 (HD_720)**                                                                                                                                                                                                                 |
 |                                               |         |                  | | **HD 1920x1080 (HD)**                                                                                                                                                                                                                        |
 |                                               |         |                  | | **UHD_4K 3840x2160 (UHD_4K)**                                                                                                                                                                                                                |
 |                                               |         |                  | | **1K_Super35(full-ap) 1024x778 (1K_Super35(full-ap))**                                                                                                                                                                                       |
