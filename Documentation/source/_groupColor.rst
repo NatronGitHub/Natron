@@ -21,6 +21,7 @@ The following sections contain documentation about every node in the Color group
     plugins/net.sf.openfx.HSVToolPlugin.rst
     plugins/net.sf.cimg.CImgHistEQ.rst
     plugins/net.sf.openfx.HueCorrect.rst
+    plugins/net.sf.openfx.HueShift.rst
     plugins/net.sf.openfx.Invert.rst
     plugins/net.sf.openfx.Log2Lin.rst
     plugins/net.sf.openfx.PLogLin.rst
