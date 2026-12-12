@@ -1081,7 +1081,7 @@ These rules apply to the unit and script tests of every repository (Natron's
 Natron-Tests: integration and parity
 ------------------------------------
 
-- **Two suites.** ``integration/`` has Natron's render tests
+- **Three suites.** ``integration/`` has Natron's render tests
   (``runTests.sh``, run from that directory) and their known-failure lists
   (``integration/known_failures/``, see `Natron-Tests known failures`_);
   CI runs it on every package. ``parity/`` has the comparisons with
@@ -1089,7 +1089,35 @@ Natron-Tests: integration and parity
   ``parity/nuke/`` and ``parity/resolve/``, and ``parity/natron/``, the
   tools that read Natron projects or run Natron. The parity checks against
   stored reference-host renders (the Roto ones) stay in ``integration/``,
-  where CI runs them.
+  where CI runs them. ``plugins/<repository>/`` has the other tests of an
+  OpenFX plug-in repository's plug-ins that run through Natron, each
+  directory with its own ``run_tests.sh``.
+- **A plug-in repository's Natron tests live in Natron-Tests, and Natron's
+  CI runs them.** Every test of an openfx* repository that runs
+  NatronRenderer or Natron, uses Natron's Python API or reads a ``.ntp``
+  project goes in Natron-Tests: ``plugins/<repository>/``, or ``parity/``
+  for a parity test. The plug-in repositories' CI doesn't run them, and
+  doesn't download Natron for them. Natron's package workflows run every
+  ``plugins/*/run_tests.sh`` after the integration suite, on each package's
+  Natron and the plug-ins bundled with it, on every weekly run, release and
+  manual dispatch; a skipped test or a plug-in missing from the package
+  fails the package, except on Windows ARM64, whose packages have no
+  software OpenGL yet: there the GUI tests skip, and skips are allowed. The
+  weekly runs are the safety net: a failure there gets an issue where its
+  cause is. *Why: the tests check the plug-ins that
+  users get, in the Natron they get them with, and a plug-in's CI needs no
+  Natron build.*
+- **A plug-in fix that needs a Natron test is tested locally before the
+  push:** run its Natron-Tests suite, ``plugins/<repository>/``, against
+  the pull request's build of the plug-in, with and without the fix, and
+  give both results in the final reconciled review (see `Reviews`_). The
+  Natron-Tests test lands in a Natron-Tests pull request of its own, linked
+  from that review, merged after the plug-in fix (before it, the next weekly
+  run fails). A plug-in change that changes what an existing Natron test
+  checks updates that test in a Natron-Tests pull request merged together
+  with it. *Why: no CI runs the test before the next weekly run, so the
+  local run is the only check that the test fails without the fix and
+  passes with it.*
 - **A parity test that runs through Natron belongs in Natron-Tests,** a
   plug-in's included: a test that renders with NatronRenderer or reads a
   ``.ntp`` project goes in Natron-Tests' ``parity/``, under the directory of
@@ -1494,3 +1522,14 @@ and the rule each one replaced, so that the rules themselves need no dates:
        Natron-Tests use through their ``SupportExt`` submodule; the Natron
        layer stays in Natron-Tests' ``parity/natron/``. Natron-Tests depends
        on SupportExt, never the reverse.
+   * - 2026-12-12
+     - The openfx* repositories' tests that run through Natron
+       (NatronRenderer or Natron, Natron's Python API, ``.ntp`` projects) move
+       to Natron-Tests' ``plugins/<repository>/`` (``parity/`` for the
+       parity tests), and Natron's package and weekly workflows run them on
+       each package's bundled plug-ins; the plug-in repositories' CI no longer
+       runs them (it replaced the plug-in repositories' Natron jobs, which
+       ran them on the plug-in they had just built, with a Natron built from
+       RB-2.6 or downloaded from ``natron_testing``). A plug-in fix that
+       needs such a test is tested locally, with and without the fix, and its
+       Natron-Tests test lands in a pull request of its own.

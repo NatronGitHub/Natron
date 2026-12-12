@@ -162,10 +162,14 @@ every platform.
 Testing plug-ins with a Natron build
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The CI of a plug-in repository can run its own headless tests (``NatronRenderer -t``) and GUI tests
-(``Natron --test``, under ``xvfb-run``) with a recent Natron build: the public pre-release
+The tests of an OpenFX plug-in that run through Natron, headless (``NatronRenderer -t``) or with the
+user interface (``Natron --test``; under ``xvfb-run`` on Linux), are in
+`Natron-Tests <https://github.com/NatronGitHub/Natron-Tests>`_, in ``plugins/<repository>/``, each
+directory with its own ``run_tests.sh``. The plug-in repositories' CI doesn't run them: Natron's
+package workflows run them on each package, with the plug-ins bundled with it. To run them on a
+plug-in under development, with a recent Natron build, use the public pre-release
 `natron_testing <https://github.com/NatronGitHub/Natron/releases/tag/natron_testing>`_ of Natron,
-which needs no token, has these assets:
+which needs no token and has these assets:
 
 - ``https://github.com/NatronGitHub/Natron/releases/download/natron_testing/Natron-RB-2.6-Linux-x86_64.tar.xz``
 - ``https://github.com/NatronGitHub/Natron/releases/download/natron_testing/Natron-RB-2.6-Linux-aarch64.tar.xz``
@@ -185,8 +189,7 @@ the macOS and Windows packages with their results (see "The natron_testing pre-r
 
 They are the Linux portable archives of the RB-2.6 branch, built in the Rocky Linux 9 SDK: they need
 the system libraries listed in "Runtime requirements of the Linux binaries" in ``INSTALL_LINUX.md``,
-and bundle the official plug-ins in ``Plugins/OFX/Natron`` (remove the bundled copy of the plug-in
-under test, so that Natron loads the one on ``OFX_PLUGIN_PATH``). Each archive has one top-level
+and bundle the official plug-ins in ``Plugins/OFX/Natron``. Each archive has one top-level
 directory (``Natron-RB-2.6-<date>-<commit>-Linux-<arch>-no-installer``), with the ``Natron`` and
 ``NatronRenderer`` launchers.
 
@@ -200,25 +203,31 @@ deletes each asset before uploading its replacement, so during an update (a few 
 download may fail or get files from two builds, and an asset may stay missing until the next run if
 the upload fails: retry the download, and compare ``natron_testing-commit.txt`` before and after.
 
-The test helpers, ``natronheadless.py`` and ``natrontest.py``, are not in the archives: fetch them
-from ``Tests/gui`` at the published commit, so that they match the build::
+Each suite's ``run_tests.sh`` fetches the test helpers, ``natronheadless.py`` and ``natrontest.py``
+(which are not in the archives), from ``Tests/gui`` at ``NATRON_COMMIT``: give it the published
+commit, so that they match the build. Natron loads only the plug-ins of ``OFX_PLUGIN_PATH``, not its
+bundled ones: give it the plug-in under test, and a copy of the bundled plug-ins without it (the
+tests need openfx-misc's Constant, for example). With openfx-gmic::
 
     base=https://github.com/NatronGitHub/Natron/releases/download/natron_testing
     curl -fsSL -o natron.tar.xz "$base/Natron-RB-2.6-Linux-x86_64.tar.xz"
     commit=$(curl -fsSL "$base/natron_testing-commit.txt")
     mkdir natron && tar -xJf natron.tar.xz -C natron --strip-components=1
-    for f in natronheadless.py natrontest.py; do
-        curl -fsSL -o "tests/$f" "https://raw.githubusercontent.com/NatronGitHub/Natron/$commit/Tests/gui/$f"
-    done
-    # the bundled copy would be loaded instead of the one under test ("Prefer bundled plug-ins")
-    rm -rf natron/Plugins/OFX/Natron/MyPlugin.ofx.bundle
-    export OFX_PLUGIN_PATH=$PWD/build/plugins
-    natron/NatronRenderer -t tests/headless_myplugin.py
-    # in CI (CI set, as on GitHub Actions), Natron --test skips unless NATRON_GUI_TESTS=1
-    NATRON_GUI_TESTS=1 xvfb-run -a natron/Natron --test tests/test_myplugin.py
+    cp -R natron/Plugins/OFX/Natron bundled && rm -rf bundled/GMIC*.ofx.bundle
+    # the branch with the new test (that of its Natron-Tests pull request), or master
+    git clone --depth 1 -b master https://github.com/NatronGitHub/Natron-Tests.git
+    NATRON_BIN_DIR=$PWD/natron OFX_PLUGIN_PATH=$PWD/build/plugins:$PWD/bundled NATRON_COMMIT=$commit \
+        NATRON_TESTS_NO_SKIP=1 xvfb-run -a -s "-screen 0 1920x1200x24" \
+        Natron-Tests/plugins/openfx-gmic/run_tests.sh
 
-Both commands exit with status 0 if the test passed, 77 if it was skipped (e.g. a plug-in it needs
-is missing, or no OpenGL context), and another status if it failed (see `Test mode`_).
+Run it on the plug-in built with the fix and on the one built without it: the new test should
+fail without the fix and pass with it (``NATRON_TESTS_NO_SKIP=1``: a test that skips fails, so
+it can't look green). ``run_tests.sh`` prints one ``PASS``, ``FAIL`` or ``SKIP`` line per test,
+and exits with status 1 if a test failed (or, with ``NATRON_TESTS_NO_SKIP=1``, skipped) or the
+plug-in under test is missing, 77 if Natron is missing or no test passed, and 0 otherwise. Each
+test's ``NatronRenderer -t`` or ``Natron --test`` exits with status 0 if it passed, 77 if it was
+skipped (e.g. a plug-in it needs is missing, or no OpenGL context), and another status if it failed
+(see `Test mode`_).
 
 Test mode
 ~~~~~~~~~
