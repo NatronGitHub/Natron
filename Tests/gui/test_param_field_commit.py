@@ -4,7 +4,8 @@
 # was not edited, and shows the value again; an edit of that text sets the expression (#2793), and an invalid one
 # leaves it; while the field has the focus, it shows the parameter's current expression (also after Ctrl+Z), and the
 # arrow keys and the wheel don't set a value under it. Fields of plain, animated, two-dimensional, folded and linked
-# parameters, and of a parameter with a Python expression that sets ret.
+# parameters, and of a parameter with a Python expression that sets ret. A formula typed in one dimension's field
+# doesn't change another dimension's expression.
 import NatronGuiTest
 from natrontest import *
 
@@ -20,6 +21,7 @@ expr = node.createDoubleParam("tExpr", "Expression")
 ret_expr = node.createDoubleParam("tRet", "Ret expression")
 anim = node.createDoubleParam("tAnim", "Animated")
 two = node.createDouble2DParam("tTwo", "Two")
+pair = node.createDouble2DParam("tPair", "Pair")
 linked = node.createDoubleParam("tLinked", "Linked")
 color = node.createColorParam("tColor", "Color", False)
 for i in range(3):  # a display range makes its slider visible, and with it the button that folds the channels
@@ -426,6 +428,24 @@ check_close(two.get()[1], src.get() * 10, 1e-9, "y after x typed")
 click_in("tOther")
 check(two.getExpression(1)[0] == EXPR and undo_action_text() == "Undo Set value of %s.Two" % panel,
       "y: %r, Edit > Undo %r" % (two.getExpression(1)[0], undo_action_text()))
+
+# A formula typed in y's field, which has no expression, leaves x's expression alone: x goes on following its source
+check(pair.setExpression(EXPR, False, 0), "setExpression on x of tPair")
+wait_idle()
+for typed, y_expression, y_value in (("1+2", "", 3.0), ("=4+5", "4+5", 9.0)):
+    click_in("tPair", 1)
+    keys("tPair", "Ctrl+A", 1)
+    type_text(field("tPair", 1), typed)
+    keys("tPair", "Return", 1)
+    click_in("tOther")
+    src.setValue(src.get() + 1.0)
+    wait_idle()
+    check(pair.getExpression(0)[0] == EXPR and pair.getExpression(1)[0] == y_expression,
+          "%r typed in y: the expressions of x %r and y %r" % (typed, pair.getExpression(0)[0], pair.getExpression(1)[0]))
+    check_close(pair.get()[0], src.get() * 10, 1e-9, "%r typed in y: x" % typed)
+    check_close(pair.get()[1], y_value, 1e-9, "%r typed in y: y" % typed)
+src.setValue(2.0)
+wait_idle()
 
 # Linked: a click in a linked field and elsewhere keeps the link and adds no undo step
 check(linked.slaveTo(src, 0, 0), "slaveTo")
