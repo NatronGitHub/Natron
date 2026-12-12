@@ -912,7 +912,7 @@ ViewerTab::keyReleaseEvent(QKeyEvent* e)
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
     if ( !getGui() ) {
-        return QWidget::keyPressEvent(e);
+        return QWidget::keyReleaseEvent(e);
     }
     const unsigned int mipmapLevel = _imp->viewer->getCurrentMipmapLevel();
     // X11 and Wayland send a held key as auto-repeat release and press pairs: the overlays get one key up,
