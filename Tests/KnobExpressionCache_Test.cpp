@@ -34,6 +34,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -264,5 +265,76 @@ TEST_F(KnobExpressionCacheTest, ResultIsClearedOnTheThreadThatSetTheValue)
     KnobHolder::handleChangesPostedToMainThread();
     EXPECT_EQ( 10., to->getValueAtTime(1.) );
 
+    to->clearExpression(0, true);
+}
+
+// The dimension that a getValue(), getValueAtTime(), getDerivativeAtTime() or getIntegrateFromTimeToTime() call reads
+// is one of its arguments (getValue(): the first, getValueAtTime() and getDerivativeAtTime(): the second,
+// getIntegrateFromTimeToTime(): the third). The arguments are split at the commas that are not inside parentheses,
+// brackets, braces or a string literal. They used to be split at the whitespace too, and a parenthesis that follows an
+// opening one was not counted, so that a time written as an operation, e.g. getValueAtTime(((frame - 1) * 2), 0) or
+// getValueAtTime(frame - 1, 0), gave an operator as the dimension: the expression was refused (#2647). Each case
+// must be accepted, give its value at frame 5 and register the parameters and dimensions it reads.
+TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall)
+{
+    if ( skipped() ) {
+        return;
+    }
+    KnobDoublePtr from = knob("doubleFrom");
+    KnobDoublePtr from2D = knob("double2DFrom");
+    KnobDoublePtr to = knob("doubleTo");
+    KnobIPtr intFrom = _node->getKnobByName("intFrom");
+    ASSERT_TRUE(from && from2D && to && intFrom);
+    // doubleFrom is 10 x the frame, from frame 0 to frame 20; the dimension 1 of double2DFrom is 7; intFrom is 0
+    from->setValueAtTime(0., 0., ViewSpec::all(), 0);
+    from->setValueAtTime(20., 200., ViewSpec::all(), 0);
+    from2D->setValue(7., ViewSpec::all(), 1);
+
+    struct Read
+    {
+        KnobIPtr knob;
+        int dimension; // get() reads them all: -1
+    };
+    struct Case
+    {
+        const char* id;
+        std::string expression;
+        std::vector<Read> reads;
+        double valueAt5;
+    };
+    const Case cases[] = {
+        { "time that starts with two parentheses", "thisNode.doubleFrom.getValueAtTime(((frame - 1) * 2), 0)", { {from, 0} }, 80. },
+        { "time that reads another parameter, in nested parentheses", "((thisNode.doubleFrom.getValueAtTime((((frame - 1)) * thisNode.intFrom.get()) + 1, 0)) * 2) + 1", { {from, 0}, {intFrom, -1} }, 21. },
+        { "time with spaces and no parentheses", "thisNode.doubleFrom.getValueAtTime(frame - 1, 0)", { {from, 0} }, 40. },
+        { "spaces around the arguments", "thisNode.doubleFrom.getValueAtTime( frame * 2 , 0 )", { {from, 0} }, 100. },
+        { "a comma and a parenthesis in a string, a comma in a call", "thisNode.doubleFrom.getValueAtTime(len(\"a,b)\") + max(frame, 2), 0)", { {from, 0} }, 90. },
+        { "dimension written as a call", "thisNode.double2DFrom.getValueAtTime(max(frame, 2), min(1, 3))", { {from2D, 1} }, 7. },
+        { "getValue() with spaces around its dimension", "thisNode.double2DFrom.getValue( 1 )", { {from2D, 1} }, 7. },
+        { "getDerivativeAtTime(): the dimension is the second argument", "thisNode.doubleFrom.getDerivativeAtTime(frame - 1, 0)", { {from, 0} }, 10. },
+        { "getIntegrateFromTimeToTime(): the dimension is the third argument", "thisNode.doubleFrom.getIntegrateFromTimeToTime(frame - 1, frame, 0)", { {from, 0} }, 45. },
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.id);
+        to->clearExpression(0, true);
+        try {
+            to->setExpression(0, c.expression, false /*hasRetVariable*/, true /*failIfInvalid*/);
+        } catch (const std::exception& e) {
+            ADD_FAILURE() << c.expression << " was refused: " << e.what();
+            continue;
+        }
+        std::string error;
+        EXPECT_TRUE( to->isExpressionValid(0, &error) ) << c.expression << ": " << error;
+        EXPECT_NEAR( c.valueAt5, to->getValueAtTime(5.), 1e-9 ) << c.expression;
+        std::list<std::pair<KnobIWPtr, int> > deps;
+        EXPECT_TRUE( to->getExpressionDependencies(0, deps) ) << c.expression << ": no dependency";
+        EXPECT_EQ( c.reads.size(), deps.size() ) << c.expression;
+        for (const Read& r : c.reads) {
+            bool found = false;
+            for (std::list<std::pair<KnobIWPtr, int> >::const_iterator it = deps.begin(); it != deps.end(); ++it) {
+                found = found || ( (it->first.lock() == r.knob) && (it->second == r.dimension) );
+            }
+            EXPECT_TRUE(found) << c.expression << ": " << r.knob->getName() << " dimension " << r.dimension << " is not a dependency";
+        }
+    }
     to->clearExpression(0, true);
 }
