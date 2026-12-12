@@ -16,6 +16,16 @@ if [ -z "$NATRON_BIN" ] || [ -z "$TMP_FOLDER" ] || [ -z "$DOC_FOLDER" ]; then
     echo "Usage: script NATRON_RENDERER TMP_FOLDER DOC_FOLDER"
     exit 1
 fi
+# NATRON_BIN, a command name (found on PATH) or a relative path, is made absolute here: the plug-in
+# path step below runs in TMP_FOLDER and needs the directory of NATRON_BIN
+case "$NATRON_BIN" in
+    */*) ;;
+    *) NATRON_BIN="$(command -v "$NATRON_BIN")" || { echo "Error: $1 not found"; exit 1; } ;;
+esac
+case "$NATRON_BIN" in
+    /*) ;;
+    *) NATRON_BIN="$(cd "$(dirname "$NATRON_BIN")" && pwd)/$(basename "$NATRON_BIN")" ;;
+esac
 
 # The Markdown that NatronRenderer exports is converted to reStructuredText by md2rst.py (next to this
 # script), with Python 3 (PYTHON, default python3). It writes the same reStructuredText as pandoc 2.3.1,
@@ -64,6 +74,7 @@ touch "$TMP_FOLDER/dummy.ntp"
 "$NATRON_BIN" ${OPTS[@]+"${OPTS[@]}"} --export-docs "$TMP_FOLDER" "$TMP_FOLDER/dummy.ntp"
 rm "$TMP_FOLDER/dummy.ntp"
 
+START_DIR="$PWD"
 pushd "$TMP_FOLDER"
 
 for i in *.md; do
@@ -79,8 +90,9 @@ fi
 # build's plug-ins: write the path of the macOS application instead, as the committed pages do.
 # This is done on the Markdown, before the tables are laid out. The plug-in directories are
 # Natron's bundled one (next to NATRON_BIN, ../Plugins) and the OFX_PLUGIN_PATH ones, each matched
-# literally (with Natron's Markdown escapes), up to the .ofx.bundle that follows it.
-NATRON_BIN="$NATRON_BIN" "$PYTHON" - plugins/*.md <<'EOF_PATHS'
+# literally (with Natron's Markdown escapes), up to the .ofx.bundle that follows it. A relative
+# OFX_PLUGIN_PATH entry is taken from the directory the script was started in, as the export did.
+NATRON_BIN="$NATRON_BIN" START_DIR="$START_DIR" "$PYTHON" - plugins/*.md <<'EOF_PATHS'
 import os
 import re
 import sys
@@ -93,10 +105,12 @@ def escaped(path):
     return ''.join((r'\\?' if not c.isalnum() and c != '/' else '') + re.escape(c) for c in path)
 
 
-bundled = os.path.join(os.path.dirname(os.path.abspath(os.environ['NATRON_BIN'])), os.pardir, 'Plugins')
+start = os.environ['START_DIR']
+bundled = os.path.join(os.path.dirname(os.environ['NATRON_BIN']), os.pardir, 'Plugins')
 dirs = {os.path.normpath(bundled), os.path.realpath(bundled)}
 for d in os.environ.get('OFX_PLUGIN_PATH', '').split(os.pathsep):
-    dirs.update((d, os.path.realpath(d)) if d else ())
+    d = os.path.join(start, d) if d else d
+    dirs.update((os.path.normpath(d), os.path.realpath(d)) if d else ())
 dirs = sorted(d.rstrip('/') for d in dirs if d.strip('/'))
 # the directory starts the path: not preceded by a path character (/private/tmp/x is not /tmp/x)
 pattern = re.compile(r'(?<![\w./\\-])(?:%s)/(?:[^\s/]+/)*?([^\s/]+\\?\.ofx\\?\.bundle)'
