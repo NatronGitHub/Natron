@@ -2812,8 +2812,9 @@ Project::onKnobValueChanged(KnobI* knob,
         Q_EMIT projectViewsChanged();
         shouldAutoSave = true;
     } else if  ( knob == _imp->defaultLayersList.get() ) {
-        if (reason == eValueChangedReasonUserEdited) {
-            ///default layers change, notify all nodes so they rebuild their layers menus
+        // the nodes rebuild their layer menus, also after a change that is not a user edit: Restore Defaults,
+        // app.addProjectLayer() (#2787)
+        if ( !isLoadingProject() ) {
             forceComputeInputDependentDataOnAllTrees();
         }
         shouldAutoSave = true;
