@@ -2,8 +2,8 @@
 # rubber band, Ctrl+A, upstream/downstream with the arrow keys), moving them with the mouse, renaming (N, then Return
 # or a click elsewhere, which rename, or Escape, which cancels, also where the dialog's hide deactivates it: #2789,
 # https://github.com/NatronGitHub/Natron/issues/2789),
-# disabling (D), deleting (Backspace) and rearranging (L) them, with the undo and redo of each edit. A name erased
-# renames nothing and adds no undo step.
+# disabling (D), deleting (Backspace) and rearranging (L) them, with the undo and redo of each edit. A name erased, or
+# refused (the script name of another node), renames nothing and adds no undo step.
 import os
 
 import NatronGuiTest
@@ -229,6 +229,22 @@ for close, typed in (("click", None), ("Return", None), ("click", "  ")):
     check(undo_index("NodeGraph") == index, "%s: the undo index went from %d to %d"
           % (what, index, undo_index("NodeGraph")))
     check(NatronGuiTest.getDialogLog() == [], "%s showed %r" % (what, NatronGuiTest.getDialogLog()))
+# a name refused by Natron (the script name of another node) shows why, renames nothing and adds no undo step that
+# renames nothing
+field = rename_dialog(d, label, True)
+type_text(field, b.getScriptName())
+index = undo_index("NodeGraph")
+NatronGuiTest.clearDialogLog()
+NatronGuiTest.setDialogAnswers(["ok"])
+press_key(field, "Return")
+wait_idle()
+check_closed_once("Return with the name of B")
+log = NatronGuiTest.getDialogLog()
+check(len(log) == 1 and log[0]["type"] == "dialog", "the name of B: the dialogs shown %r" % (log,))
+check(d.getLabel() == label and d.getScriptName() == label, "the name of B renamed D: label %r, script name %r"
+      % (d.getLabel(), d.getScriptName()))
+check(undo_index("NodeGraph") == index, "the name of B, refused: the undo index went from %d to %d"
+      % (index, undo_index("NodeGraph")))
 
 # D disables the selected nodes; undo enables them again (Dots have no "disable" parameter)
 g1 = app.createNode(GENERATOR)
