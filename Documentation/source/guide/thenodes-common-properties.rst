@@ -119,10 +119,6 @@ these parameters:
   scales it down, so that the details too small for the output blur instead
   of aliasing:
 
-  .. TODO(openfx-misc bump): the Supersampling label, None, and the version 2
-     of Transform, TransformMasked and Card3D and the version 3 of Reformat
-     come with the openfx-misc bump.
-
   - **Supersampling** averages a grid of bilinear samples, as Natron 2.5 and
     earlier did: choose it to get the look of an older project back.
   - **Exact** widens the filter by the inverse of the scale in each
