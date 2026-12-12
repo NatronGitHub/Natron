@@ -92,7 +92,7 @@
 #define kTransformParamSkewOrder "skewOrder"
 #define kTransformParamCenter "center"
 #define kTransformParamFilter "filter"
-#define kTransformParamDownscaleFiltering "downscaleFiltering" // a Choice: Off, Exact, Feline, Rows
+#define kTransformParamDownscaleFiltering "downscaleFiltering" // a Choice: Supersampling, Exact, Feline, Rows, None
 #define kTransformParamPrefilter "prefilter" // the Boolean that older versions of Transform 1.1 have instead (on: Exact)
 #define kTransformParamResetCenter "resetCenter"
 #define kTransformParamBlackOutside "black_outside"
@@ -242,7 +242,7 @@ setRotoPluginNoClip(Node& rotoNode)
 }
 
 // Copies the Downscale Filtering of a Clone or Reveal stroke to its Transform node: to its Downscale Filtering, or to
-// the Prefilter Downscaling Boolean of the older versions, which is on unless Off (Transform 1.0 has neither)
+// the Prefilter Downscaling Boolean of the older versions, which is on unless Supersampling (Transform 1.0 has neither)
 static void
 copyCloneDownscaleFiltering(KnobChoice& cloneDownscaleFiltering,
                             Node& transformNode)

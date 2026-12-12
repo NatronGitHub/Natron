@@ -680,7 +680,7 @@ TEST_F(TrackerHeadlessTest, FilteringParametersShownInCornerPinMode)
 }
 
 // Export creates a Transform or CornerPin node with the filtering parameters of the Tracker: it rendered with the
-// plug-in defaults (e.g. Downscale Filtering Exact while the Tracker had it Off)
+// plug-in defaults (e.g. Downscale Filtering Exact while the Tracker had it Supersampling)
 TEST_F(TrackerHeadlessTest, ExportCopiesTheFilteringParameters)
 {
     if ( skipped() ) {

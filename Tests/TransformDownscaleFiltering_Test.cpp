@@ -20,15 +20,15 @@
 // RotoPaint, and of the CornerPin node inside the Tracker. Natron recreates these nodes at the latest plug-in version,
 // whose default may change, and their parameters are not saved: the Tracker and the strokes have their own Downscale
 // Filtering, which controls them.
-// - the Tracker duplicates the parameter of the plug-ins: the Downscale Filtering choice (Off, Exact, Feline, and Rows
-//   since openfx-supportext#349), or the
+// - the Tracker duplicates the parameter of the plug-ins: the Downscale Filtering choice (Supersampling, Exact, Feline, Rows
+//   since openfx-supportext#349, and None since openfx-supportext#383), or the
 //   Prefilter Downscaling Boolean of older openfx-misc versions; the strokes have the choice, which they copy to
-//   either (a Boolean is on unless Off);
+//   either (a Boolean is on unless Supersampling);
 // - a Tracker has the default of the plug-ins, and a stroke has Exact, also when they were saved before the parameter
 //   existed (Natron 2.5), as the Transform nodes of such a project do;
 // - a saved value is kept, and controls the internal nodes;
 // - Prefilter Downscaling, as saved by 2.6 development versions (Tracker, strokes, Transform nodes), loads as Exact when
-//   it is on and as Off when it is off, from .ntp and Python projects, with its animation and its expression.
+//   it is on and as Supersampling when it is off, from .ntp and Python projects, with its animation and its expression.
 // The tests need openfx-misc with either parameter (Transform 1.1, CornerPin 2.1): they are skipped without it.
 
 // ***** BEGIN PYTHON BLOCK *****
@@ -85,12 +85,13 @@
 const int kTransformTypeTransform = 0; // eTrackerTransformNodeTransform
 const int kTransformTypeCornerPin = 1; // eTrackerTransformNodeCornerPin
 // The options of Downscale Filtering (FilterDownscaleEnum in ofxsFilter.h)
-const int kDownscaleOff = 0;
+const int kDownscaleSupersampling = 0;
 const int kDownscaleExact = 1;
 const int kDownscaleFeline = 2;
 const int kDownscaleRows = 3;
+const int kDownscaleNone = 4;
 // Their ids, in this order: the strokes have them all, and their Transform node gets the index
-const char* const kDownscaleIds[] = { "off", "exact", "feline", "rows" };
+const char* const kDownscaleIds[] = { "supersampling", "exact", "feline", "rows", "none" };
 
 NATRON_NAMESPACE_USING
 
@@ -106,7 +107,7 @@ downscaleValue(const KnobIPtr& knob)
     }
     KnobBoolPtr boolean = std::dynamic_pointer_cast<KnobBool>(knob);
 
-    return (boolean && boolean->getValue()) ? kDownscaleExact : kDownscaleOff;
+    return (boolean && boolean->getValue()) ? kDownscaleExact : kDownscaleSupersampling;
 }
 
 void
@@ -120,11 +121,11 @@ setDownscaleValue(const KnobIPtr& knob,
     if (choice) {
         choice->setValue(value);
     } else {
-        boolean->setValue(value != kDownscaleOff);
+        boolean->setValue(value != kDownscaleSupersampling);
     }
 }
 
-// What knob shows when it gets value from a Downscale Filtering choice: a Boolean is on (Exact) unless Off
+// What knob shows when it gets value from a Downscale Filtering choice: a Boolean is on (Exact) unless Supersampling
 int
 asShownBy(const KnobIPtr& knob,
           int value)
@@ -133,12 +134,12 @@ asShownBy(const KnobIPtr& knob,
         return value;
     }
 
-    return (value == kDownscaleOff) ? kDownscaleOff : kDownscaleExact;
+    return (value == kDownscaleSupersampling) ? kDownscaleSupersampling : kDownscaleExact;
 }
 
 // xml as saved by a version where the Choice named choiceName was the Boolean booleanName: a Boolean has no
 // KeyframeStrings and no ChoiceLabel. value is the value the Boolean gets (0 or 1), or -1 to keep the Choice's
-// (an animated or linked Choice keyed or computed as Off and Exact). The Choice must be saved (not at its default).
+// (an animated or linked Choice keyed or computed as Supersampling and Exact). The Choice must be saved (not at its default).
 // With several Choices of that name (a project), the first one.
 bool
 asSavedWithTheBoolean(std::string* xml,
@@ -181,7 +182,7 @@ asSavedWithTheBoolean(std::string* xml,
 
 // A Python project or PyPlug as written by a version where the Choice named choiceName was the Boolean booleanName:
 // each block that sets it (from "getParam(\"choiceName\")" to the next "param = ") gets the Boolean's name and sets
-// False or True instead of the options Off and Exact, whose indices they are. Returns the number of blocks.
+// False or True instead of the options Supersampling and Exact, whose indices they are. Returns the number of blocks.
 int
 pythonAsSavedWithTheBoolean(std::string* script,
                             const std::string& choiceName,
@@ -189,7 +190,7 @@ pythonAsSavedWithTheBoolean(std::string* script,
 {
     const std::string getParam = "getParam(\"" + choiceName + "\")";
     const std::pair<std::string, std::string> replacements[] = {
-        { "param.set(\"off\")", "param.setValue(False)" },
+        { "param.set(\"supersampling\")", "param.setValue(False)" },
         { "param.set(\"exact\")", "param.setValue(True)" },
         { "param.setValue(0", "param.setValue(False" },
         { "param.setValue(1", "param.setValue(True" },
@@ -267,7 +268,7 @@ protected:
                     _pluginParam = name;
                     _pluginHasChoice = true;
                     _pluginDefault = choice->getDefaultValue(0);
-                    _pluginValues.clear(); // Off, Exact, Feline, and Rows if it has it
+                    _pluginValues.clear(); // Supersampling, Exact, Feline, and Rows and None if it has them
                     for (int i = 0; i < choice->getNumEntries(); ++i) {
                         _pluginValues.push_back(i);
                     }
@@ -275,8 +276,8 @@ protected:
                     break;
                 } else if (boolean) {
                     _pluginParam = name;
-                    _pluginDefault = boolean->getDefaultValue(0) ? kDownscaleExact : kDownscaleOff;
-                    _pluginValues = { kDownscaleOff, kDownscaleExact };
+                    _pluginDefault = boolean->getDefaultValue(0) ? kDownscaleExact : kDownscaleSupersampling;
+                    _pluginValues = { kDownscaleSupersampling, kDownscaleExact };
                     break;
                 }
             }
@@ -356,7 +357,7 @@ protected:
     NatronTest::NodeScope _nodes;
     std::string _pluginParam; // the parameter of the Transform plug-in: kParamDownscaleFiltering or kParamPrefilter
     bool _pluginHasChoice = false; // _pluginParam is the Downscale Filtering choice
-    int _pluginDefault = kDownscaleOff; // its default (Exact in Transform 1.1)
+    int _pluginDefault = kDownscaleSupersampling; // its default (Exact in Transform 1.1)
     std::vector<int> _pluginValues; // the values it can take
     std::vector<ChoiceOption> _pluginEntries; // the options of the choice
 };
@@ -504,7 +505,7 @@ TEST_F(TransformDownscaleFilteringTest, TrackerKeepsItsValueInSavedProjects)
 }
 
 // A Tracker or a Transform node saved with Prefilter Downscaling (by a 2.6 development version) gets Downscale
-// Filtering Exact if it was on, Off if it was off
+// Filtering Exact if it was on, Supersampling if it was off
 TEST_F(TransformDownscaleFilteringTest, PrefilterDownscalingLoadsAsTheChoice)
 {
     if ( skippedWithoutDownscaleFiltering({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }) ) {
@@ -521,7 +522,7 @@ TEST_F(TransformDownscaleFilteringTest, PrefilterDownscalingLoadsAsTheChoice)
             NodePtr node = _nodes.create(pluginID);
             ASSERT_TRUE( bool( downscaleKnob(node) ) );
             // a value other than the default, so that it is saved
-            setDownscaleValue(downscaleKnob(node), on ? kDownscaleFeline : kDownscaleOff);
+            setDownscaleValue(downscaleKnob(node), on ? kDownscaleFeline : kDownscaleSupersampling);
             NodeSerializationPtr saved = saveAndLoadNode(NodeSerialization(node), [on](std::string* xml) {
                 return asSavedWithTheBoolean(xml, kParamDownscaleFiltering, kParamPrefilter, on ? 1 : 0);
             });
@@ -529,7 +530,7 @@ TEST_F(TransformDownscaleFilteringTest, PrefilterDownscalingLoadsAsTheChoice)
             ASSERT_TRUE( saved->hasKnob(kParamPrefilter) );
             NodePtr loaded = loadNode(pluginID, saved, on ? "SavedOn" : "SavedOff");
             ASSERT_TRUE( bool(loaded) );
-            const int expected = on ? kDownscaleExact : kDownscaleOff;
+            const int expected = on ? kDownscaleExact : kDownscaleSupersampling;
             if (pluginID == std::string(PLUGINID_NATRON_TRACKER)) {
                 expectTrackerDownscale(loaded, expected, "loaded");
             } else {
@@ -538,7 +539,7 @@ TEST_F(TransformDownscaleFilteringTest, PrefilterDownscalingLoadsAsTheChoice)
             // The option is the active one: a Python project saves the choices by option ID
             KnobChoicePtr loadedChoice = std::dynamic_pointer_cast<KnobChoice>( downscaleKnob(loaded) );
             ASSERT_TRUE( bool(loadedChoice) );
-            EXPECT_EQ( on ? "exact" : "off", loadedChoice->getActiveEntry().id );
+            EXPECT_EQ( on ? "exact" : "supersampling", loadedChoice->getActiveEntry().id );
         }
 
         // Animated: on at frame 1, off at frame 10 (the keys of the Choice are the Boolean's 0 and 1)
@@ -547,7 +548,7 @@ TEST_F(TransformDownscaleFilteringTest, PrefilterDownscalingLoadsAsTheChoice)
         KnobChoicePtr choice = std::dynamic_pointer_cast<KnobChoice>( downscaleKnob(node) );
         ASSERT_TRUE( bool(choice) );
         choice->setValueAtTime(1, kDownscaleExact, ViewSpec::all(), 0);
-        choice->setValueAtTime(10, kDownscaleOff, ViewSpec::all(), 0);
+        choice->setValueAtTime(10, kDownscaleSupersampling, ViewSpec::all(), 0);
         NodeSerializationPtr saved = saveAndLoadNode(NodeSerialization(node), [](std::string* xml) {
             return asSavedWithTheBoolean(xml, kParamDownscaleFiltering, kParamPrefilter);
         });
@@ -563,7 +564,7 @@ TEST_F(TransformDownscaleFilteringTest, PrefilterDownscalingLoadsAsTheChoice)
             KnobChoicePtr c = std::dynamic_pointer_cast<KnobChoice>(k);
             ASSERT_TRUE( bool(c) );
             EXPECT_EQ( kDownscaleExact, c->getValueAtTime(1) ) << "frame 1";
-            EXPECT_EQ( kDownscaleOff, c->getValueAtTime(10) ) << "frame 10";
+            EXPECT_EQ( kDownscaleSupersampling, c->getValueAtTime(10) ) << "frame 10";
         }
     }
 }
@@ -608,16 +609,16 @@ TEST_F(TransformDownscaleFilteringTest, PrefilterDownscalingInSavedProjects)
             KnobChoicePtr offChoice = std::dynamic_pointer_cast<KnobChoice>( downscaleKnob(off) );
             ASSERT_TRUE(trackerChoice && linkedChoice && offChoice);
             trackerChoice->setValueAtTime(1, kDownscaleExact, ViewSpec::all(), 0);
-            trackerChoice->setValueAtTime(10, kDownscaleOff, ViewSpec::all(), 0);
+            trackerChoice->setValueAtTime(10, kDownscaleSupersampling, ViewSpec::all(), 0);
             linkedChoice->setExpression(0, expression, false, false);
-            offChoice->setValue(kDownscaleOff);
+            offChoice->setValue(kDownscaleSupersampling);
             RotoStrokeItemPtr stroke = rotoPaint->getRotoContext()->makeStroke(eRotoStrokeTypeClone, "PrefilterStroke", false);
             ASSERT_TRUE( bool(stroke) );
             strokeName = stroke->getScriptName();
             stroke->addStroke( { RotoPoint(10, 10, 1, 0), RotoPoint(20, 20, 1, 0.1), RotoPoint(30, 10, 1, 0.2) } );
             KnobChoicePtr strokeChoice = std::dynamic_pointer_cast<KnobChoice>( strokeKnob(stroke, kRotoBrushDownscaleFilteringParam) );
             ASSERT_TRUE( bool(strokeChoice) );
-            strokeChoice->setValue(kDownscaleOff);
+            strokeChoice->setValue(kDownscaleSupersampling);
         }
         QString savedPath;
         ASSERT_TRUE( project->saveProject(dir, fileName, &savedPath, format) );
@@ -663,34 +664,34 @@ TEST_F(TransformDownscaleFilteringTest, PrefilterDownscalingInSavedProjects)
             KnobChoicePtr c = std::dynamic_pointer_cast<KnobChoice>(k);
             ASSERT_TRUE( bool(c) );
             EXPECT_EQ( kDownscaleExact, c->getValueAtTime(1) ) << "the Tracker, frame 1";
-            EXPECT_EQ( kDownscaleOff, c->getValueAtTime(10) ) << "the Tracker, frame 10";
+            EXPECT_EQ( kDownscaleSupersampling, c->getValueAtTime(10) ) << "the Tracker, frame 10";
         }
         NodePtr linked = project->getNodeByName("PrefilterExpression");
         ASSERT_TRUE( bool(linked) );
         KnobChoicePtr linkedChoice = std::dynamic_pointer_cast<KnobChoice>( downscaleKnob(linked) );
         ASSERT_TRUE( bool(linkedChoice) );
         EXPECT_EQ( expression, linkedChoice->getExpression(0) ) << "the expression";
-        EXPECT_EQ( kDownscaleOff, linkedChoice->getValueAtTime(1) ) << "the expression, frame 1";
+        EXPECT_EQ( kDownscaleSupersampling, linkedChoice->getValueAtTime(1) ) << "the expression, frame 1";
         EXPECT_EQ( kDownscaleExact, linkedChoice->getValueAtTime(10) ) << "the expression, frame 10";
         NodePtr off = project->getNodeByName("PrefilterOff");
         ASSERT_TRUE( bool(off) );
-        EXPECT_EQ( kDownscaleOff, downscaleValue( downscaleKnob(off) ) ) << "off";
+        EXPECT_EQ( kDownscaleSupersampling, downscaleValue( downscaleKnob(off) ) ) << "off";
         KnobChoicePtr offChoice = std::dynamic_pointer_cast<KnobChoice>( downscaleKnob(off) );
         ASSERT_TRUE( bool(offChoice) );
-        EXPECT_EQ( "off", offChoice->getActiveEntry().id );
+        EXPECT_EQ( "supersampling", offChoice->getActiveEntry().id );
         NodePtr rotoPaint = project->getNodeByName("PrefilterRotoPaint");
         ASSERT_TRUE( rotoPaint && rotoPaint->getRotoContext() );
         RotoStrokeItemPtr stroke = std::dynamic_pointer_cast<RotoStrokeItem>( rotoPaint->getRotoContext()->getItemByName(strokeName) );
         ASSERT_TRUE( bool(stroke) ) << "no stroke " << strokeName;
-        EXPECT_EQ( kDownscaleOff, downscaleValue( strokeKnob(stroke, kRotoBrushDownscaleFilteringParam) ) ) << "the stroke";
-        EXPECT_EQ( kDownscaleOff, downscaleValue( downscaleKnob( stroke->getEffectNode() ) ) ) << "the stroke's Transform";
+        EXPECT_EQ( kDownscaleSupersampling, downscaleValue( strokeKnob(stroke, kRotoBrushDownscaleFilteringParam) ) ) << "the stroke";
+        EXPECT_EQ( kDownscaleSupersampling, downscaleValue( downscaleKnob( stroke->getEffectNode() ) ) ) << "the stroke's Transform";
     }
 }
 
 // A new Clone or Reveal stroke has Downscale Filtering Exact, as the Transform plug-in, and copies it to its
-// Transform node (as a Boolean, on unless Off, with older plug-ins); it is saved. A stroke saved without it (by Natron
+// Transform node (as a Boolean, on unless Supersampling, with older plug-ins); it is saved. A stroke saved without it (by Natron
 // 2.5) gets Exact too, and one saved with Prefilter Downscaling (by a 2.6 development version) gets Exact if it was on,
-// Off if it was off.
+// Supersampling if it was off.
 TEST_F(TransformDownscaleFilteringTest, CloneAndRevealStrokes)
 {
     if ( skippedWithoutDownscaleFiltering({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_TIMEOFFSET, PLUGINID_OFX_FRAMEHOLD, PLUGINID_OFX_MERGE }) ) {
@@ -709,7 +710,7 @@ TEST_F(TransformDownscaleFilteringTest, CloneAndRevealStrokes)
         EXPECT_EQ( kDownscaleExact, strokeDownscale->getValue() ) << "new stroke";
         EXPECT_EQ( kDownscaleExact, downscaleValue(transformDownscale) ) << "new stroke: its Transform";
 
-        for (int value : { kDownscaleOff, kDownscaleFeline, kDownscaleRows, kDownscaleExact }) {
+        for (int value : { kDownscaleSupersampling, kDownscaleFeline, kDownscaleRows, kDownscaleNone, kDownscaleExact }) {
             strokeDownscale->setValue(value);
             EXPECT_EQ( asShownBy(transformDownscale, value), downscaleValue(transformDownscale) ) << "set to " << value << ": its Transform";
         }
@@ -717,17 +718,17 @@ TEST_F(TransformDownscaleFilteringTest, CloneAndRevealStrokes)
         // The choice of the RotoPaint panel drives the selected stroke, which drives its Transform
         KnobChoicePtr panelDownscale = std::dynamic_pointer_cast<KnobChoice>( rotoPaint->getKnobByName(kRotoBrushDownscaleFilteringParam) );
         ASSERT_TRUE( bool(panelDownscale) ) << "no " kRotoBrushDownscaleFilteringParam " on the RotoPaint node";
-        strokeDownscale->setValue(kDownscaleOff);
+        strokeDownscale->setValue(kDownscaleSupersampling);
         context->select(stroke, RotoItem::eSelectionReasonOther);
-        EXPECT_EQ( kDownscaleOff, panelDownscale->getValue() ) << "the panel shows the selected stroke";
-        for (int value : { kDownscaleFeline, kDownscaleRows, kDownscaleExact, kDownscaleOff }) {
+        EXPECT_EQ( kDownscaleSupersampling, panelDownscale->getValue() ) << "the panel shows the selected stroke";
+        for (int value : { kDownscaleFeline, kDownscaleRows, kDownscaleNone, kDownscaleExact, kDownscaleSupersampling }) {
             panelDownscale->setValue(value);
             EXPECT_EQ( value, strokeDownscale->getValue() ) << "panel set to " << value << ": the stroke";
             EXPECT_EQ( asShownBy(transformDownscale, value), downscaleValue(transformDownscale) ) << "panel set to " << value << ": its Transform";
         }
         context->clearSelection(RotoItem::eSelectionReasonOther);
 
-        for (int value : { kDownscaleOff, kDownscaleExact, kDownscaleFeline, kDownscaleRows }) {
+        for (int value : { kDownscaleSupersampling, kDownscaleExact, kDownscaleFeline, kDownscaleRows, kDownscaleNone }) {
             strokeDownscale->setValue(value);
             RotoStrokeItemPtr loaded = saveAndLoadStroke(stroke);
             ASSERT_TRUE( bool(loaded) );
@@ -736,8 +737,8 @@ TEST_F(TransformDownscaleFilteringTest, CloneAndRevealStrokes)
         }
 
         // As saved by Natron 2.5: no cloneDownscaleFiltering (the loader ignores the parameters it doesn't know). The
-        // stroke has it Off, so the loaded stroke shows the default, not the saved value.
-        strokeDownscale->setValue(kDownscaleOff);
+        // stroke has it Supersampling, so the loaded stroke shows the default, not the saved value.
+        strokeDownscale->setValue(kDownscaleSupersampling);
         RotoStrokeItemPtr old = saveAndLoadStroke(stroke, [](std::string* xml) {
             const std::string name = "<Name>" kRotoBrushDownscaleFilteringParam "</Name>";
             const std::string::size_type pos = xml->find(name);
@@ -755,21 +756,22 @@ TEST_F(TransformDownscaleFilteringTest, CloneAndRevealStrokes)
         // As saved by a 2.6 development version: the Prefilter Downscaling Boolean
         for (bool on : { false, true }) {
             // a value other than the default, so that it is saved
-            strokeDownscale->setValue(on ? kDownscaleFeline : kDownscaleOff);
+            strokeDownscale->setValue(on ? kDownscaleFeline : kDownscaleSupersampling);
             RotoStrokeItemPtr dev = saveAndLoadStroke(stroke, [on](std::string* xml) {
                 return asSavedWithTheBoolean(xml, kRotoBrushDownscaleFilteringParam, kRotoBrushPrefilterParam, on ? 1 : 0);
             });
             ASSERT_TRUE( bool(dev) ) << "no " kRotoBrushDownscaleFilteringParam " in the saved stroke";
-            const int expected = on ? kDownscaleExact : kDownscaleOff;
+            const int expected = on ? kDownscaleExact : kDownscaleSupersampling;
             EXPECT_EQ( expected, downscaleValue( strokeKnob(dev, kRotoBrushDownscaleFilteringParam) ) ) << "saved with Prefilter Downscaling " << on;
             EXPECT_EQ( expected, downscaleValue( downscaleKnob( dev->getEffectNode() ) ) ) << "saved with Prefilter Downscaling " << on << ": its Transform";
         }
     }
 }
 
-// The Downscale Filtering of the strokes and of the RotoPaint panel has all the options of the Transform plug-in (Off,
-// Exact, Feline, Rows), in its order: a stroke's Transform node gets the index, so each index must be the same option
-// in both. A Transform plug-in without Rows (before openfx-supportext#349) has the first three.
+// The Downscale Filtering of the strokes and of the RotoPaint panel has all the options of the Transform plug-in
+// (Supersampling, Exact, Feline, Rows, None), in its order: a stroke's Transform node gets the index, so each index must
+// be the same option in both. It needs openfx-misc with openfx-supportext#383 (openfx-misc 5acc0d81d or later), and
+// fails, on purpose, with an older plug-in that has the choice: its option 0 is Off ("off"), and it has no None.
 TEST_F(TransformDownscaleFilteringTest, StrokesHaveThePluginOptions)
 {
     if ( skippedWithoutDownscaleFiltering({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_TIMEOFFSET, PLUGINID_OFX_FRAMEHOLD, PLUGINID_OFX_MERGE }) ) {
