@@ -212,10 +212,10 @@ createKnobCopy(const KnobIPtr & originalKnob)
 {
     const std::string & typeName = originalKnob->typeName();
 
-    // only the knobs that hold values (KnobLayers was never copied either)
+    // only the knobs that hold values: KnobLayers (the project's Default Layers, a table of strings) holds one, and
+    // Restore Defaults in the Project Settings panel copies it to undo the reset (#2787)
     if ( (typeName == KnobButton::typeNameStatic()) || (typeName == KnobSeparator::typeNameStatic()) ||
-         (typeName == KnobGroup::typeNameStatic()) || (typeName == KnobPage::typeNameStatic()) ||
-         (typeName == KnobLayers::typeNameStatic()) ) {
+         (typeName == KnobGroup::typeNameStatic()) || (typeName == KnobPage::typeNameStatic()) ) {
         return KnobIPtr();
     }
     KnobIPtr copy = KnobSerialization::createKnob( typeName, originalKnob->getDimension() );

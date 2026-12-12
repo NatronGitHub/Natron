@@ -38,6 +38,7 @@
 #include "Engine/Node.h"
 #include "Engine/Project.h"
 
+#include "OfxTestPlugin.h"
 #include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
@@ -54,6 +55,21 @@ hasLayer(const std::list<ImagePlaneDesc>& layers,
     }
 
     return false;
+}
+
+// whether the Output Layer menu of node has the layer of ID planeID
+bool
+outputMenuHasLayer(const NodePtr& node,
+                   const std::string& planeID)
+{
+    KnobChoicePtr menu = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName(kOutputChannelsKnobName) );
+    if (!menu) {
+        ADD_FAILURE() << "no " << kOutputChannelsKnobName << " menu";
+
+        return false;
+    }
+
+    return menu->hasOption_mt_safe(planeID);
 }
 
 // Gives the "Default Layers" parameter of the project its value back when the test ends, also when an ASSERT
@@ -138,6 +154,35 @@ TEST(ProjectDefaultLayers, FollowTheParameter)
     // back to the value of before (the guard also does it if an ASSERT fails)
     knob->setValue( restore.value() );
     EXPECT_TRUE(project->getProjectDefaultLayers() == before);
+}
+
+// The layer menus of the nodes follow the "Default Layers" after a change that is not a user edit too: a layer added
+// by app.addProjectLayer() (Project::addProjectDefaultLayer()), and Restore Defaults in the Project Settings panel
+// (RestoreDefaultsCommand::redo()). They were rebuilt after a user edit only (#2787).
+TEST(ProjectDefaultLayers, LayerMenusFollowChangesThatAreNotUserEdits)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginParams) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginParams);
+
+        return;
+    }
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    KnobLayersPtr knob = std::dynamic_pointer_cast<KnobLayers>( project->getKnobByName("defaultLayers") );
+    ASSERT_TRUE( bool(knob) );
+    const DefaultLayersRestore restore(knob);
+    NatronTest::NodeScope nodes;
+    const NodePtr node = nodes.create(kNatronTestPluginParams);
+    ASSERT_TRUE( bool(node) );
+    ASSERT_FALSE( outputMenuHasLayer(node, "NatronTestLayer") );
+
+    std::vector<std::string> channels;
+    channels.push_back("U");
+    channels.push_back("V");
+    project->addProjectDefaultLayer( ImagePlaneDesc("NatronTestLayer", "NatronTestLayer", "", channels) );
+    EXPECT_TRUE( outputMenuHasLayer(node, "NatronTestLayer") ) << "the layer menu after app.addProjectLayer()";
+
+    project->resetKnobsToDefaultValues(std::list<KnobIPtr>(1, knob), -1, 0.);
+    EXPECT_FALSE( outputMenuHasLayer(node, "NatronTestLayer") ) << "the layer menu after Restore Defaults";
 }
 
 // The layers are decoded once per value of the "Default Layers" parameter, not at each call: decoding at each call
