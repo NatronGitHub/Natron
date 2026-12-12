@@ -5173,9 +5173,8 @@ EffectInstance::onKnobValueChanged_public(KnobI* k,
         node->onFileNameParameterChanged(k);
     }
 
-    if ( kh && ( QThread::currentThread() == qApp->thread() ) &&
-         originatedFromMainThread && ( reason != eValueChangedReasonTimeChanged) ) {
-        ///Run the following only in the main-thread
+    // On the main thread, also for a value set on another thread, whose change is handled here (KnobHolder::endChanges())
+    if ( kh && ( QThread::currentThread() == qApp->thread() ) && ( reason != eValueChangedReasonTimeChanged) ) {
         if ( hasOverlay() && node->shouldDrawOverlay() && !node->hasHostOverlayForParam(k) ) {
             // Some plugins (e.g. by digital film tools) forget to set kOfxInteractPropSlaveToParam.
             // Most hosts trigger a redraw if the plugin has an active overlay.

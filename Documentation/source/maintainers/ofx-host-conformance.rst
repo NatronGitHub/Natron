@@ -40,8 +40,8 @@ newer OFX API version. Natron advertises OFX API 1.5
         - NEXT
       * - :ref:`Core <ofx-host-conformance-core>`
         - 99
-        - 83
-        - 10
+        - 82
+        - 11
         - 1
         - 0
         - 5
@@ -72,8 +72,8 @@ newer OFX API version. Natron advertises OFX API 1.5
         - 0
       * - **Total**
         - 387
-        - 319
-        - 45
+        - 318
+        - 46
         - 5
         - 1
         - 14
@@ -178,6 +178,11 @@ details.
      - When a project loads, the nodes inside a PyPlug get the values saved
        in the project after CreateInstance, with no InstanceChanged
        (PARTIAL).
+   * - Core T10
+     - The tracker's pattern-matching mode calls the kOfxActionInstanceChanged
+       of its TrackerPM plug-in from the tracking threads, while the main thread
+       may run it for the values that the previous step set (PARTIAL,
+       deliberate).
    * - Core H1, C7
      - The host properties are read-only, but the deliberate
        ``ePluginReadOnlyWarn`` policy still lets plug-ins write them, with a

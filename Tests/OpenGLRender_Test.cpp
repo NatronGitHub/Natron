@@ -1017,8 +1017,8 @@ TEST_F(OpenGLRender, LastReferenceDroppedOnAnotherContextsThread)
         gradient->destroyNode(true, false);
         gradient.reset();
         EXPECT_EQ( 1, counter("GLDraw.detach") - detach );
-        // a call queued to the effect before its last reference drops (as a parameter set by another thread queues
-        // doEvaluateOnMainThread()): it must not run once the effect is waiting for its destruction, its node gone
+        // a call queued to the effect before its last reference drops (as a parameter set by another thread posts its
+        // changes, KnobHolder::endChanges()): it must not run once the effect is waiting for its destruction, its node gone
         bool queuedCallRan = false;
         QMetaObject::invokeMethod( effect.get(), [&queuedCallRan]() {
             queuedCallRan = true;

@@ -118,13 +118,9 @@ An Engine change reaching a widget
   (``onKnobValueChanged_public``, see :ref:`maint-ofx-params` for an OpenFX
   node), then emits ``KnobSignalSlotHandler::s_valueChanged`` (unless the GUI
   is frozen during playback), and finally asks the Viewers to render again
-  (``EffectInstance::evaluate``). For a change made on another thread, a node
-  that can't handle changes there moves the whole of ``endChanges`` to the
-  main thread (``doEndChangesOnMainThread``), where the action of a change that
-  came from another thread is queued again (``doValueChangeOnMainThread``). A
-  node that can (``canHandleEvaluateOnChangeInOtherThread``) runs the action
-  on that thread, but its render request is always queued to the main thread
-  (``doEvaluateOnMainThread``; see :ref:`maint-main-thread-handoff`).
+  (``EffectInstance::evaluate``). For a change made on another thread,
+  ``endChanges`` closes the bracket there and posts the changes to the main
+  thread, which handles them (see :ref:`maint-main-thread-handoff`).
 - ``KnobGui::initialize`` connects the knob's ``KnobSignalSlotHandler``
   signals to the ``KnobGui`` slots: ``valueChanged`` to
   ``onInternalValueChanged``, which updates the widget (``updateGuiInternal``)

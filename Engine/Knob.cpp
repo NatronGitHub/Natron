@@ -35,8 +35,10 @@
 #include <set>
 #include <cstring> // memcpy
 #include <iostream>
+#include <memory>
 
 #include <QDataStream>
+#include <QEvent>
 #include <QDateTime>
 #include <QByteArray>
 #include <QCoreApplication>
@@ -4545,6 +4547,38 @@ KnobHelper::refreshListenersAfterValueChange(ViewSpec view,
 } // KnobHelper::refreshListenersAfterValueChange
 
 void
+KnobHelper::clearListenersExpressionsResults(int dimension)
+{
+    ListenerDimsMap listeners;
+
+    getListeners(listeners);
+    for (ListenerDimsMap::iterator it = listeners.begin(); it != listeners.end(); ++it) {
+        // this runs on another thread than the main one, which may delete the listener meanwhile: keep it alive
+        KnobIPtr slave = it->first.lock();
+        KnobHelper* slaveKnob = dynamic_cast<KnobHelper*>( slave.get() );
+        if (!slaveKnob) {
+            continue;
+        }
+        // the dimensions of the listener that refreshListenersAfterValueChange() would refresh
+        std::set<int> dimensionsToEvaluate;
+        for (std::size_t i = 0; i < it->second.size(); ++i) {
+            if ( it->second[i].isListening && ( (it->second[i].targetDim == dimension) || (it->second[i].targetDim == -1) || (dimension == -1) ) ) {
+                dimensionsToEvaluate.insert(i);
+            }
+        }
+        if ( dimensionsToEvaluate.empty() ) {
+            continue;
+        }
+        for (int i = 0; i < slaveKnob->getDimension(); ++i) {
+            slaveKnob->clearExpressionsResults(i);
+        }
+        if ( !slaveKnob->isListenersNotificationBlocked() ) {
+            slaveKnob->clearListenersExpressionsResults( (dimensionsToEvaluate.size() > 1) ? -1 : *dimensionsToEvaluate.begin() );
+        }
+    }
+}
+
+void
 KnobHelper::cloneExpressions(KnobI* other,
                              int dimension,
                              int otherDimension)
@@ -5661,22 +5695,12 @@ KnobHolder::KnobHolder(const AppInstancePtr& appInstance)
     : QObject()
     , _imp( new KnobHolderPrivate(appInstance) )
 {
-    QObject::connect( this, SIGNAL(doEndChangesOnMainThread()), this, SLOT(onDoEndChangesOnMainThreadTriggered()) );
-    QObject::connect( this, SIGNAL(doEvaluateOnMainThread(bool,bool)), this,
-                      SLOT(onDoEvaluateOnMainThread(bool,bool)) );
-    QObject::connect( this, SIGNAL(doValueChangeOnMainThread(KnobI*,int,double,ViewSpec,bool)), this,
-                      SLOT(onDoValueChangeOnMainThread(KnobI*,int,double,ViewSpec,bool)) );
 }
 
 KnobHolder::KnobHolder(const KnobHolder& other)
 : QObject()
 , _imp (new KnobHolderPrivate(*other._imp))
 {
-    QObject::connect( this, SIGNAL(doEndChangesOnMainThread()), this, SLOT(onDoEndChangesOnMainThreadTriggered()) );
-    QObject::connect( this, SIGNAL(doEvaluateOnMainThread(bool,bool)), this,
-                     SLOT(onDoEvaluateOnMainThread(bool,bool)) );
-    QObject::connect( this, SIGNAL(doValueChangeOnMainThread(KnobI*,int,double,ViewSpec,bool)), this,
-                     SLOT(onDoValueChangeOnMainThread(KnobI*,int,double,ViewSpec,bool)) );
 }
 
 KnobHolder::~KnobHolder()
@@ -6221,14 +6245,6 @@ KnobHolder::createParametricKnob(const std::string& name,
 }
 
 void
-KnobHolder::onDoEvaluateOnMainThread(bool significant,
-                                     bool refreshMetadata)
-{
-    assert( QThread::currentThread() == qApp->thread() );
-    evaluate(significant, refreshMetadata);
-}
-
-void
 KnobHolder::incrHashAndEvaluate(bool isSignificant,
                                 bool refreshMetadata)
 {
@@ -6236,20 +6252,107 @@ KnobHolder::incrHashAndEvaluate(bool isSignificant,
     evaluate(isSignificant, refreshMetadata);
 }
 
+namespace {
+// What KnobHolder::endChanges() posts to the holder on another thread than the main one: the changes that the outermost
+// bracket collected, and what it counted (KnobHolderPrivate::nbChangesDuringEvaluationBlock and
+// the others), so that the main thread handles them and makes the render request
+class EndChangesEvent
+    : public QEvent
+{
+public:
+    static QEvent::Type eventType()
+    {
+        static const QEvent::Type type = static_cast<QEvent::Type>( QEvent::registerEventType() );
+
+        return type;
+    }
+
+    explicit EndChangesEvent(bool discardRendering_)
+        : QEvent( eventType() )
+        , discardRendering(discardRendering_)
+    {
+    }
+
+    KnobChanges changes;
+    int nbSignificantChanges = 0;
+    int nbChanges = 0;
+    int nbChangesRequiringMetadataRefresh = 0;
+    const bool discardRendering;
+};
+} // anonymous namespace
+
 void
-KnobHolder::onDoEndChangesOnMainThreadTriggered()
+KnobHolder::handleChangesPostedToMainThread()
 {
     assert( QThread::currentThread() == qApp->thread() );
-    endChanges();
+    QCoreApplication::sendPostedEvents( nullptr, EndChangesEvent::eventType() );
+}
+
+bool
+KnobHolder::event(QEvent* e)
+{
+    if ( e->type() != EndChangesEvent::eventType() ) {
+        return QObject::event(e);
+    }
+    assert( QThread::currentThread() == qApp->thread() );
+    EndChangesEvent* changes = static_cast<EndChangesEvent*>(e);
+    // A bracket of this thread, as for a change made on it (beginChanges() reads canSetValue() now): the values that
+    // the handlers set are evaluated with these changes, once.
+    beginChanges();
+    {
+        QMutexLocker l(&_imp->evaluationBlockedMutex);
+        _imp->knobChanged.splice(_imp->knobChanged.end(), changes->changes);
+        _imp->nbSignificantChangesDuringEvaluationBlock += changes->nbSignificantChanges;
+        _imp->nbChangesDuringEvaluationBlock += changes->nbChanges;
+        _imp->nbChangesRequiringMetadataRefresh += changes->nbChangesRequiringMetadataRefresh;
+    }
+    endChanges(changes->discardRendering);
+
+    return true;
+}
+
+// The knob changed handlers run on the main thread, for every holder: an OpenFX effect's are its
+// kOfxActionInstanceChanged, which OFX doesn't list among the actions that "can be called on a render thread"
+// (ofxThreadSafety.rst), and Python callbacks. A value set on another thread, e.g. by a Python render callback or an
+// expression on a node that is not rendering (a node that renders queues it: Node::dequeueActions()), is set at once;
+// its change is handled by an EndChangesEvent (#2698).
+// The bracket closes here, on the thread that opened it: else isSetValueCurrentlyPossible() would answer from the
+// canCurrentlySetValue of its beginChanges() until the main thread runs, and the holder's evaluation would stay
+// blocked. An inner bracket leaves its changes to the outermost one, which posts them all, with what the brackets
+// counted (the main thread's endChanges() counts them as it handles them), and decides whether they request a render
+// (discardRendering), as on one thread. The outermost bracket is that of the holder, whichever thread opened it.
+void
+KnobHolder::endChangesOnAnotherThread(bool discardRendering)
+{
+    std::unique_ptr<EndChangesEvent> posted( new EndChangesEvent(discardRendering) );
+    {
+        QMutexLocker l(&_imp->evaluationBlockedMutex);
+        if (_imp->evaluationBlocked > 0) {
+            --_imp->evaluationBlocked;
+        }
+        if (_imp->evaluationBlocked == 0) {
+            posted->changes.swap(_imp->knobChanged);
+            posted->nbSignificantChanges = _imp->nbSignificantChangesDuringEvaluationBlock;
+            posted->nbChanges = _imp->nbChangesDuringEvaluationBlock;
+            posted->nbChangesRequiringMetadataRefresh = _imp->nbChangesRequiringMetadataRefresh;
+            _imp->nbSignificantChangesDuringEvaluationBlock = 0;
+            _imp->nbChangesDuringEvaluationBlock = 0;
+            _imp->nbChangesRequiringMetadataRefresh = 0;
+        }
+    }
+    if ( posted->changes.empty() && (posted->nbChanges == 0) ) {
+        return;
+    }
+    // The event is handled on the thread of the holder, which must be the main one
+    assert( thread() == qApp->thread() );
+    QCoreApplication::postEvent( this, posted.release() );
 }
 
 bool
 KnobHolder::endChanges(bool discardRendering)
 {
-    bool isMT = QThread::currentThread() == qApp->thread();
-
-    if ( !isMT && !canHandleEvaluateOnChangeInOtherThread() ) {
-        Q_EMIT doEndChangesOnMainThread();
+    if ( QThread::currentThread() != qApp->thread() ) {
+        endChangesOnAnotherThread(discardRendering);
 
         return true;
     }
@@ -6300,7 +6403,7 @@ KnobHolder::endChanges(bool discardRendering)
     bool duringInputChangeAction = false;
     if (isEffect) {
         NodePtr node = isEffect->getNode();
-        if ( isMT && node->duringInputChangedAction() ) {
+        if ( node->duringInputChangedAction() ) {
             duringInputChangeAction = true;
         }
     }
@@ -6314,7 +6417,7 @@ KnobHolder::endChanges(bool discardRendering)
     bool guiFrozen = firstKnobChanged ? getApp() && firstKnobChanged->getKnobGuiPointer() && firstKnobChanged->getKnobGuiPointer()->isGuiFrozenForPlayback() : false;
 
     // Call instanceChanged on each knob.
-    // On the main thread, the consecutive changes with the same reason are a group of value changes
+    // The consecutive changes with the same reason are a group of value changes
     // (beginKnobsValuesChanged()/endKnobsValuesChanged()), e.g. the changes queued by appendValueChange() while the
     // evaluation of the holder is blocked: an OpenFX effect brackets their kOfxActionInstanceChanged actions with a
     // single pair of kOfxActionBeginInstanceChanged and kOfxActionEndInstanceChanged.
@@ -6322,14 +6425,8 @@ KnobHolder::endChanges(bool discardRendering)
     KnobsValuesChangedGroup_RAII group(this);
     for (KnobChanges::iterator it = knobChanged.begin(); it != knobChanged.end(); ++it) {
         if (it->knob && !it->valueChangeBlocked && !isLoadingProject) {
-            if ( !it->originatedFromMainThread && !canHandleEvaluateOnChangeInOtherThread() ) {
-                Q_EMIT doValueChangeOnMainThread(it->knob.get(), it->originalReason, it->time, it->view, it->originatedFromMainThread);
-            } else {
-                if (isMT) {
-                    group.setReason(it->originalReason);
-                }
-                ret |= onKnobValueChanged_public(it->knob.get(), it->originalReason, it->time, it->view, it->originatedFromMainThread);
-            }
+            group.setReason(it->originalReason);
+            ret |= onKnobValueChanged_public(it->knob.get(), it->originalReason, it->time, it->view, it->originatedFromMainThread);
         }
 
         it->knob->computeHasModifications();
@@ -6356,6 +6453,11 @@ KnobHolder::endChanges(bool discardRendering)
     bool hasHadSignificantChange = false;
     bool hasHadAnyChange = false;
     bool mustRefreshMetadata = false;
+    // the changes that another thread made in a bracket that it closed while this one was open, after this one took
+    // its changes (endChangesOnAnotherThread() left them to this bracket): handled by an EndChangesEvent, with the
+    // discardRendering of this bracket, the outermost one, which decides for the brackets nested in it, as it does on
+    // one thread
+    std::unique_ptr<EndChangesEvent> leftOver;
 
     {
         QMutexLocker l(&_imp->evaluationBlockedMutex);
@@ -6376,32 +6478,24 @@ KnobHolder::endChanges(bool discardRendering)
             _imp->nbSignificantChangesDuringEvaluationBlock = 0;
             _imp->nbChangesDuringEvaluationBlock = 0;
             _imp->nbChangesRequiringMetadataRefresh = 0;
+            if ( !_imp->knobChanged.empty() ) {
+                leftOver.reset( new EndChangesEvent(discardRendering) );
+                leftOver->changes.swap(_imp->knobChanged);
+            }
         }
+    }
+    if (leftOver) {
+        QCoreApplication::postEvent( this, leftOver.release() );
     }
 
 
     // Call getClipPreferences & render
     if ( hasHadAnyChange && !discardRendering && !isLoadingProject && !duringInputChangeAction && !isChangeDueToTimeChange && (evaluationBlocked == 0) ) {
-        if (!isMT) {
-            Q_EMIT doEvaluateOnMainThread(hasHadSignificantChange, mustRefreshMetadata);
-        } else {
-            evaluate(hasHadSignificantChange, mustRefreshMetadata);
-        }
+        evaluate(hasHadSignificantChange, mustRefreshMetadata);
     }
 
     return ret;
 } // KnobHolder::endChanges
-
-void
-KnobHolder::onDoValueChangeOnMainThread(KnobI* knob,
-                                        int reason,
-                                        double time,
-                                        ViewSpec view,
-                                        bool originatedFromMT)
-{
-    assert( QThread::currentThread() == qApp->thread() );
-    onKnobValueChanged_public(knob, (ValueChangedReasonEnum)reason, time, view, originatedFromMT);
-}
 
 // see KnobHolder::ValueChangesRecorder
 static thread_local KnobHolder::ValueChanges* gValueChangesRecorded = 0;
@@ -6473,6 +6567,13 @@ KnobHolder::appendValueChange(const KnobIPtr& knob,
         /*if (reason == eValueChangedReasonTimeChanged) {
             return;
            }*/
+    }
+    // On another thread than the main one, the listeners are refreshed later, on the main thread (endChanges(),
+    // refreshListenersAfterValueChange()), but an expression that this thread reads next must not return its result
+    // from before the change (#2698).
+    if ( ( QThread::currentThread() != qApp->thread() ) && !knob->isValueChangesBlocked() && !knob->isListenersNotificationBlocked() &&
+         (reason != eValueChangedReasonTimeChanged) ) {
+        knob->clearListenersExpressionsResults(dimension);
     }
 } // KnobHolder::appendValueChange
 

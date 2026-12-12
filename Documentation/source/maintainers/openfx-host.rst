@@ -406,13 +406,9 @@ the right class for the parameter type, and the instance creates its knob.
   consecutive changes of a group of value changes share one bracket.
   ``endChanges`` then asks the Viewers downstream to render again
   (``EffectInstance::evaluate``). For a change made on another thread (a
-  render or Python thread), a node that can't handle changes there moves the
-  whole of ``endChanges`` to the main thread (``doEndChangesOnMainThread``),
-  where the action of a change that came from another thread is queued again
-  (``doValueChangeOnMainThread``). A node that can
-  (``canHandleEvaluateOnChangeInOtherThread``) runs the action on that thread,
-  but its render request is always queued to the main thread
-  (``doEvaluateOnMainThread``; see :ref:`maint-main-thread-handoff`). The
+  render or Python thread), ``endChanges`` posts the changes to the main
+  thread (see :ref:`maint-main-thread-handoff`), so
+  that the plug-in gets ``kOfxActionInstanceChanged`` there. The
   knob's own property changes made on Natron's side (label, enabled, secret,
   ranges, hint, e.g. from Python) are copied back into the OFX properties
   (``connectDynamicProperties``).

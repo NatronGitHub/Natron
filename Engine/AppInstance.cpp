@@ -42,6 +42,7 @@
 #include <QAbstractEventDispatcher>
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QFuture>
 #include <QDateTime>
 #include <QDir>
 #include <QTextStream>
@@ -50,9 +51,12 @@
 #include <QFileInfo>
 #include <QEventLoop>
 #include <QSettings>
+#include <QMutex>
 #include <QSysInfo>
 #include <QThread>
+#include <QThreadPool>
 #include <QTimer>
+#include <QWaitCondition>
 #include <QNetworkReply>
 
 // ofxhPropertySuite.h:565:37: warning: 'this' pointer cannot be null in well-defined C++ code; comparison may be assumed to always evaluate to true [-Wtautological-undefined-compare]
@@ -282,6 +286,8 @@ public:
     void getSequenceNameFromWriter(const OutputEffectInstance* writer, QString* sequenceName);
 
     void startRenderingFullSequence(bool blocking, const RenderQueueItem& writerWork);
+
+    void renderBlockingOnMainThread(std::list<RenderQueueItem>& items);
 };
 
 AppInstance::AppInstance(int appID)
@@ -2812,9 +2818,13 @@ AppInstance::startWritersRendering(bool doBlockingRender,
         // Python state: the callbacks take the GIL with PythonGILLocker.
         PythonGILUnlocker gilUnlocker; // if this thread holds the GIL
         //blocking call, we don't want this function to return pre-maturely, in which case it would kill the app
-        QtConcurrent::blockingMap( itemsToQueue, [&](RenderQueueItem item) {
-            _imp->startRenderingFullSequence(true, item);
-        });
+        if ( QThread::currentThread() == qApp->thread() ) {
+            _imp->renderBlockingOnMainThread(itemsToQueue);
+        } else {
+            QtConcurrent::blockingMap( itemsToQueue, [&](RenderQueueItem item) {
+                _imp->startRenderingFullSequence(true, item);
+            });
+        }
     } else {
         bool isQueuingEnabled = appPTR->getCurrentSettings()->isRenderQueuingEnabled();
         if (isQueuingEnabled) {
@@ -2923,6 +2933,75 @@ AppInstancePrivate::hasNoInput(const OutputEffectInstance* writer)
     return writer->isWriter() && (node->getNInputs() > 0) && !node->getInput(0);
 }
 
+// The blocking renders of items, started on other threads, while the main thread handles the changes of the values set
+// on other threads during the renders (KnobHolder::endChanges()), e.g. by a beforeFrameRender callback: their knob changed
+// handlers (an OpenFX plug-in's kOfxActionInstanceChanged, the Python callbacks) run while the renders go on, as the
+// event loop runs them in an interactive render, and all of them have run when this returns. A command-line render
+// runs no event loop (#2698).
+void
+AppInstancePrivate::renderBlockingOnMainThread(std::list<RenderQueueItem>& items)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    QMutex finishedMutex;
+    QWaitCondition finishedCond;
+    std::size_t nFinished = 0;
+    // counts a render as finished when it returns, also by an exception
+    struct FinishedCounter
+    {
+        QMutex& mutex;
+        QWaitCondition& cond;
+        std::size_t& n;
+        ~FinishedCounter()
+        {
+            QMutexLocker l(&mutex);
+            ++n;
+            cond.wakeOne();
+        }
+    };
+    // The pool thread that runs an item only waits for the render threads (BlockingBackgroundRender::blockingRender()):
+    // it gives its place in the pool back while it waits (QThreadPool::releaseThread()), so that the render, which
+    // counts the active threads of the global pool (OutputSchedulerThread::adjustNumberOfThreads(), the multi-thread
+    // suite, the tiles), gets as many threads as when the main thread waited for it. With several items, more than
+    // maxThreadCount() + 1 of them (the most that blockingMap() on the main thread started) can then run at once, up to
+    // all of them; with a pool of one thread, they run one after the other.
+    struct PoolThreadReleaser
+    {
+        PoolThreadReleaser() { QThreadPool::globalInstance()->releaseThread(); }
+        ~PoolThreadReleaser() { QThreadPool::globalInstance()->reserveThread(); }
+        PoolThreadReleaser(const PoolThreadReleaser&) = delete;
+        PoolThreadReleaser& operator=(const PoolThreadReleaser&) = delete;
+    };
+    QFuture<void> renders = QtConcurrent::map( items, [&](const RenderQueueItem & item) {
+        FinishedCounter counter{finishedMutex, finishedCond, nFinished};
+        PoolThreadReleaser releaser;
+        startRenderingFullSequence(true, item);
+    });
+    {
+        QMutexLocker l(&finishedMutex);
+        while ( nFinished < items.size() ) {
+            l.unlock();
+            KnobHolder::handleChangesPostedToMainThread();
+            l.relock();
+            // a change posted meanwhile waits at most this long
+            if ( nFinished < items.size() ) {
+                finishedCond.wait(&finishedMutex, 20 /*ms*/);
+            }
+        }
+    }
+    renders.waitForFinished();
+    // the changes posted by the end of the renders
+    KnobHolder::handleChangesPostedToMainThread();
+
+    // The effects released by the render threads during the render (a node deleted meanwhile) are destroyed on the
+    // main thread when its event loop runs (GPUContextPool::EffectDeleter, #2240), which a command-line render may not
+    // run again before exit: destroy them now, so that a plug-in instance (an open file) is not kept until then
+    GPUContextPool* pool = appPTR->getGPUContextPool();
+    if (pool) {
+        while ( pool->destroyDetached() ) {
+        }
+    }
+}
+
 void
 AppInstancePrivate::startRenderingFullSequence(bool blocking,
                                                const RenderQueueItem& w)
@@ -2930,15 +3009,6 @@ AppInstancePrivate::startRenderingFullSequence(bool blocking,
     if (blocking) {
         BlockingBackgroundRender backgroundRender(w.work.writer);
         backgroundRender.blockingRender(w.work.useRenderStats, w.work.firstFrame, w.work.lastFrame, w.work.frameStep); //< doesn't return before rendering is finished
-        // The effects released by the render threads during the render (a node deleted meanwhile) are destroyed on
-        // the main thread when its event loop runs (GPUContextPool::EffectDeleter, #2240), which a command-line render
-        // may not run again before exit: destroy them now, so that a plug-in instance (an open file) is not kept until
-        // then
-        GPUContextPool* pool = appPTR->getGPUContextPool();
-        if ( pool && ( QThread::currentThread() == qApp->thread() ) ) {
-            while ( pool->destroyDetached() ) {
-            }
-        }
 
         return;
     }
