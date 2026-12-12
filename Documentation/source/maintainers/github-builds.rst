@@ -122,20 +122,35 @@ through its pull request. In addition:
   C, C++ or Objective-C++ source or header, a Windows resource (``.rc``,
   ``.manifest``), a ``CMakeLists.txt`` or ``.cmake`` file, a submodule
   pointer, or a file under ``.github``. The jobs read the label from the
-  event that started the run. Only on a ``ci:skip`` pull request does a first
-  job, ``C/C++ changes``, diff the merge commit against the base branch, so
-  the other pull requests don't wait for a runner for it. When in doubt (no
-  merge commit, a failed step), the Windows job runs. A label change starts
-  no run, and a re-run keeps the labels of its event: label the pull request
-  before marking it ready, or the label takes effect at the next push or
-  ready event (``gh pr ready --undo``, then ``gh pr ready``). Pushes, tags,
-  the weekly and manual runs skip that job and run their build jobs as
-  before.
+  event that started the run. A label change starts no run, and a re-run
+  keeps the labels of its event: label the pull request before marking it
+  ready, or the label takes effect at the next push or ready event
+  (``gh pr ready --undo``, then ``gh pr ready``).
+- **The** ``Changed files`` **job** runs first on every pull request that is
+  not a draft and on every merge group. It diffs the merge commit against the
+  base branch (a merge group: its head against its base), and skips every build
+  job when only files that no job reads changed (see below), and the Windows
+  job of a ``ci:skip`` pull request that changes no C or C++ code. When in
+  doubt (no merge commit, a commit it can't fetch, a failed step), every job
+  runs. Pushes, tags, the weekly and manual runs skip it and run their build
+  jobs as before.
+- **Merge groups** (the base branch's merge queue) run every Linux and
+  Windows job, unless only files that no job reads changed; the ``ci:skip``
+  label is not read there, and macOS never runs there.
+- **Two jobs always report, for the branch's required checks:**
+  ``Test ubuntu (required)`` and ``Test windows (required)``, on every pull
+  request that is not a draft and on every merge group. Each passes when its
+  OS's build job passed or was skipped on purpose (the cases above), and
+  fails otherwise, a cancelled run included. The build jobs themselves can't
+  be required checks: a skipped matrix job reports its check under its
+  unexpanded name, which never matches.
 - **macOS is informative.** Its job starts only after Linux and Windows have
   passed (``needs:``), because macOS runners are scarce, and it is never a
   required check (see :doc:`guidelines` for what counts as green CI).
-- Changes that no job builds or runs start no run (the ``paths`` filter of
-  ``push`` and ``pull_request``): ``Documentation/``, which Read the Docs
+- Changes that no job builds or runs start no run on a push (the ``paths``
+  filter of ``push``), and skip the build jobs of a pull request or merge
+  group (the ``Changed files`` job, whose list ``changed_files_test.sh``
+  checks against that filter): ``Documentation/``, which Read the Docs
   builds (``.readthedocs.yaml``, see :ref:`maint-building-manual`), the
   Markdown files at the root except ``CHANGELOG.md`` (the About window shows
   it), ``skills/``, the issue and pull-request templates, and ``tools/tart/``
@@ -144,7 +159,11 @@ through its pull request. In addition:
   ``tools/docker/`` (the licence and package script tests), stays in. Tags
   always run.
 - A new push to a pull request cancels its previous run (``concurrency``);
-  runs for pushes to a branch or a tag are never cancelled once they run.
+  runs for pushes to a branch or a tag, and merge groups, are never
+  cancelled once they run. A draft's runs have their own group, so a push
+  to a draft can't cancel the run that marking it ready starts; after
+  ``gh pr ready --undo``, cancel that run by hand (``gh run cancel``) if it
+  is still running.
   The group also holds the event type: a group keeps only its newest
   waiting run, so a push to a branch would otherwise replace the weekly or
   a manual run that waits for the previous push run to finish.
@@ -155,13 +174,13 @@ Build configurations
 
 ``matrix.config`` (``CI_CONFIG`` in the steps) is one of:
 
-- **Fast**, for pull requests and branch pushes: CMake Debug (assertions,
+- **Fast**, for pull requests, merge groups and branch pushes: CMake Debug (assertions,
   ``Q_ASSERT`` and ``DEBUG`` on) compiled with ``-O1`` and without ``-g``, which
   compiles and links much faster than ``-O0 -g`` or ``-O2 -g``. Linux and
   Windows use ccache: every run restores the cache, and only pushes to
-  ``master`` and ``RB-*`` save it. A pull request restores its base branch's
-  cache, and a manual run its own branch's, else the default branch's; neither
-  saves one, so neither evicts the caches of the branches.
+  ``master`` and ``RB-*`` save it. A pull request or a merge group restores its
+  base branch's cache, and a manual run its own branch's, else the default
+  branch's; none of them saves one, so none evicts the caches of the branches.
 - **Debug** (``-O0 -g``) and **Release** (``-O3 -DNDEBUG``), both, for the
   weekly run, tags and manual runs (unless ``build=fast`` is chosen), without
   a compiler cache.
