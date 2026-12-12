@@ -954,7 +954,11 @@ Other workflows
   (for the runner's memory). The job fails if an excluded pattern no longer
   matches a test, if fewer tests ran than ``Tests`` lists (without its
   disabled tests), or if a test (or a part of one) of a run of its own
-  skipped. The summary gives the peak memory of each run. Qt 5 is not built
+  skipped. A run's status is that of ``Tests`` itself: when ``xvfb-run``
+  fails after ``Tests`` passed (it exits with 1, and no message, when its X
+  server is already gone at the end), the job gives a warning with the X
+  server's messages instead. The summary, also printed at the end of the
+  log, gives the status and the peak memory of each run. Qt 5 is not built
   with ThreadSanitizer, so ThreadSanitizer can't see Qt's mutexes, wait
   conditions, read-write locks, semaphores, thread ends, thread pool, futures,
   queued signals and invoked functions: ``Global/QtThreadSanitizer.cpp``,
