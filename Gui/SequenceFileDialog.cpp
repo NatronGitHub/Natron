@@ -1522,8 +1522,8 @@ SequenceFileDialog::keyPressEvent(QKeyEvent* e)
 
         return;
     } else if ( (e->key() == Qt::Key_Up) || (e->key() == Qt::Key_Down) ) {
-        QKeyEvent* ev = new QKeyEvent( QEvent::KeyPress, e->key(), e->modifiers() );
-        qApp->notify(_view, ev);
+        QKeyEvent ev( QEvent::KeyPress, e->key(), e->modifiers() ); // notify() doesn't take it
+        qApp->notify(_view, &ev);
         e->accept();
 
         return;

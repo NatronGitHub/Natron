@@ -657,8 +657,8 @@ Gui::keyPressEvent(QKeyEvent* e)
                 //Increment a recursion counter because the handler of the focus widget might toss it back to us
                 ++_imp->currentPanelFocusEventRecursion;
                 //If a panel as the click focus, try to send the event to it
-                QKeyEvent* ev = new QKeyEvent(QEvent::KeyPress, key, modifiers);
-                qApp->notify(viewers.front(), ev);
+                QKeyEvent ev(QEvent::KeyPress, key, modifiers); // notify() doesn't take it
+                qApp->notify(viewers.front(), &ev);
                 --_imp->currentPanelFocusEventRecursion;
             }
         }
@@ -669,8 +669,8 @@ Gui::keyPressEvent(QKeyEvent* e)
             //If a panel as the click focus, try to send the event to it
             QWidget* curFocusWidget = _imp->currentPanelFocus->getWidget();
             assert(curFocusWidget);
-            QKeyEvent* ev = new QKeyEvent(QEvent::KeyPress, key, modifiers);
-            qApp->notify(curFocusWidget, ev);
+            QKeyEvent ev(QEvent::KeyPress, key, modifiers); // notify() doesn't take it
+            qApp->notify(curFocusWidget, &ev);
             --_imp->currentPanelFocusEventRecursion;
         } else {
             QMainWindow::keyPressEvent(e);
@@ -707,8 +707,8 @@ Gui::keyReleaseEvent(QKeyEvent* e)
             //Increment a recursion counter because the handler of the focus widget might toss it back to us
             ++_imp->currentPanelFocusEventRecursion;
             //If a panel as the click focus, try to send the event to it
-            QKeyEvent* ev = new QKeyEvent(QEvent::KeyRelease, key, modifiers);
-            qApp->notify(viewers.front(), ev);
+            QKeyEvent ev(QEvent::KeyRelease, key, modifiers); // notify() doesn't take it
+            qApp->notify(viewers.front(), &ev);
             --_imp->currentPanelFocusEventRecursion;
         }
     }
@@ -719,11 +719,11 @@ Gui::keyReleaseEvent(QKeyEvent* e)
         //If a panel as the click focus, try to send the event to it
         QWidget* curFocusWidget = _imp->currentPanelFocus->getWidget();
         assert(curFocusWidget);
-        QKeyEvent* ev = new QKeyEvent(QEvent::KeyRelease, key, modifiers);
-        qApp->notify(curFocusWidget, ev);
+        QKeyEvent ev(QEvent::KeyRelease, key, modifiers); // notify() doesn't take it
+        qApp->notify(curFocusWidget, &ev);
         --_imp->currentPanelFocusEventRecursion;
     } else {
-        QMainWindow::keyPressEvent(e);
+        QMainWindow::keyReleaseEvent(e);
     }
 }
 
