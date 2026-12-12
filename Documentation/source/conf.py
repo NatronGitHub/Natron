@@ -31,6 +31,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '_ex
 extensions = [
     # mermaid diagrams: sphinxcontrib.mermaid if installed, else the source
     'natron_mermaid',
+    # math: KaTeX (sphinxcontrib.katex) in the HTML if installed, else MathJax
+    'natron_katex',
     # the OpenFX documentation (see below)
     'natron_openfx',
 ]

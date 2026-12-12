@@ -756,6 +756,103 @@ Descriptions and the CHANGELOG
   edited CHANGELOG.md conflicted with all the others.* The format and the
   procedure are in :ref:`maint-changelog`.
 
+.. _maint-writing-documents:
+
+Writing documents
+-----------------
+
+An article is longer than a description, and it is read in a different way:
+someone opens it weeks later to learn how a part of Natron works, or to decide
+what to do next, without anyone at hand to explain it. This section is about
+those texts, called *articles* here: a new page of the guides under
+``Documentation/`` (the User Guide, the Developers Guide and this Maintainer
+Guide), or a whole new section of a guide made of several pages, a design
+document, or the long-form body of an issue, such as a survey or a design
+proposal. The rule applies to new articles only: the existing pages of the
+guides keep their shape, and are not converted, not even when they are
+rewritten. Pull request descriptions, short issues and review comments keep
+the rule of the previous section.
+
+**An article is written for a human reader, and opens in three steps.** First
+comes a TL;DR: one to three sentences that give the answer, the decision or
+the state of things. A larger summary follows, a few paragraphs that give the
+main points, the conclusions and what the reader may have to decide, so that a
+reader who stops there knows enough. Then an introduction presents the
+organization of the article: which sections come, in what order, and what
+each one is for. Only then do the sections themselves begin. In a page of a
+guide whose title already says everything, the TL;DR and the summary can be
+a single short paragraph, but the introduction still says how the page is
+organized.
+
+**The text flows, and needs no outside context.** Each sentence follows from
+the one before it, each paragraph from the previous paragraph, and each
+section opens by saying how it follows from the last one, so that the
+article reads as an argument rather than as a list of notes. Write full
+sentences, and keep bullet lists for items that really are parallel (steps,
+options, files). A reader who has only the article understands it: every
+term is defined or linked where it first appears, every source is a link, and
+nothing refers to a conversation, a meeting or a private note ("as
+discussed", "the usual fix").
+
+**Math is KaTeX, diagrams are Mermaid.** In the documentation, write math in
+LaTeX with the ``:math:`` role inline and the ``.. math::`` directive for a
+display, and draw diagrams and graphs with the ``mermaid`` directive, never
+as image files; :ref:`maint-math` and :ref:`maint-diagrams` show how to
+write them, and how they are rendered. In an issue body, GitHub renders
+``$…$`` and fenced ``math`` blocks for math, and fenced ``mermaid`` blocks for
+diagrams.
+
+An article therefore has this shape (here in reStructuredText; an issue body
+uses the same headings in Markdown)::
+
+    Merging two images
+    ==================
+
+    **TL;DR:** the Merge node puts image A over image B; with
+    premultiplied colors, the "over" operation is a single
+    weighted sum.
+
+    The summary, a few paragraphs: what "over" computes, why the
+    inputs must be premultiplied, and what goes wrong when they
+    are not.
+
+    This page first shows how the inputs reach the node, then
+    derives the formula, and last lists the common mistakes.
+
+    The inputs
+    ----------
+
+    The first section, which the next one builds on: two inputs,
+    and an output.
+
+    .. mermaid::
+       :alt: Images A and B go into the Merge node, which outputs A over B.
+
+       flowchart LR
+           A["image A"] --> Merge
+           B["image B"] --> Merge
+           Merge --> Out["A over B"]
+
+    The formula
+    -----------
+
+    Each output pixel combines the two inputs above in one sum,
+    where :math:`\alpha_A` is the opacity of A:
+
+    .. math::
+
+       c_{\mathrm{out}} = c_A + (1 - \alpha_A)\, c_B
+
+    Common mistakes
+    ---------------
+
+    The last section, which follows from the formula: what happens
+    when an input is not premultiplied.
+
+*Why: these articles are read cold, long after they are written, by people
+who were not there; a reader who gets the conclusion first, then the map of
+the article, finds what they need and follows the rest.*
+
 Reviews
 -------
 
@@ -1318,3 +1415,12 @@ and the rule each one replaced, so that the rules themselves need no dates:
        Natron-Tests has two suites, ``integration/`` and ``parity/`` (they
        replaced the tests at the repository root and its
        ``reference-host/`` tools).
+   * - 2026-12-12
+     - Articles (a new page or a new multi-page section of the guides under
+       ``Documentation/``, a design document, a long-form issue body such as
+       a survey or a design proposal) are written for a human reader: a
+       TL;DR, then a larger summary, then an introduction that presents the
+       organization of the article; the text flows and needs no outside
+       context. The rule applies to new articles only: existing pages are not
+       converted, not even when they are rewritten. Math is written for
+       KaTeX, and diagrams and graphs in Mermaid.
