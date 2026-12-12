@@ -94,6 +94,7 @@ set(Tests_SOURCES
     OfxDrawSuite_Test.cpp
     OfxFrameRange_Test.cpp
     OfxGotoTime_Test.cpp
+    OfxHostCanAddPlanes_Test.cpp
     OfxHostOverlayHandle_Test.cpp
     OfxHostProperties_Test.cpp
     OfxImageMemory_Test.cpp

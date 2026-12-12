@@ -8204,23 +8204,43 @@ Node::refreshChannelSelectors()
     return hasChanged;
 } // Node::refreshChannelSelectors()
 
+// The menu that shows a plane created on the node: layerMenu if it is a menu of the node to which the host can add
+// options (kNatronOfxParamPropChoiceHostCanAddOptions), as the menu where the user picked "New"; else the output plane
+// menu (kNatronOfxParamOutputChannels, or Natron's output channel selector). A node that has neither, but has a menu to
+// which the host can add options, gets the plane with no menu set: the plug-in lists it (kNatronOfxExtraCreatedPlanes)
+// in the menus that it chooses.
 bool
-Node::addUserComponents(const ImagePlaneDesc& comps)
+Node::addUserComponents(const ImagePlaneDesc& comps,
+                        const KnobChoicePtr& layerMenu)
 {
-    ///The node has node channel selector, don't allow adding a custom plane.
-    KnobIPtr outputLayerKnob = getKnobByName(kNatronOfxParamOutputChannels);
-
-    if (_imp->channelsSelectors.empty() && !outputLayerKnob) {
-        return false;
-    }
-
-    if (!outputLayerKnob) {
-        //The effect does not have kNatronOfxParamOutputChannels but maybe the selector provided by Natron
-        std::map<int, ChannelSelector>::iterator found = _imp->channelsSelectors.find(-1);
-        if ( found == _imp->channelsSelectors.end() ) {
-            return false;
+    KnobChoicePtr targetMenu;
+    if ( layerMenu && layerMenu->getHostCanAddOptions() && (layerMenu->getHolder() == _imp->effect.get()) ) {
+        targetMenu = layerMenu;
+    } else {
+        KnobIPtr outputLayerKnob = getKnobByName(kNatronOfxParamOutputChannels);
+        if (!outputLayerKnob) {
+            // the effect does not have kNatronOfxParamOutputChannels, but maybe the selector provided by Natron
+            std::map<int, ChannelSelector>::iterator found = _imp->channelsSelectors.find(-1);
+            if ( found != _imp->channelsSelectors.end() ) {
+                outputLayerKnob = found->second.layer.lock();
+            }
         }
-        outputLayerKnob = found->second.layer.lock();
+        targetMenu = std::dynamic_pointer_cast<KnobChoice>(outputLayerKnob);
+        if (!targetMenu) {
+            // no output plane menu: a node can only have the plane if one of its menus may show it
+            bool hasHostCanAddMenu = false;
+            const KnobsVec& knobs = getKnobs();
+            for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+                const KnobChoice* choice = dynamic_cast<const KnobChoice*>( it->get() );
+                if ( choice && choice->getHostCanAddOptions() ) {
+                    hasHostCanAddMenu = true;
+                    break;
+                }
+            }
+            if (!hasHostCanAddMenu) {
+                return false;
+            }
+        }
     }
 
     {
@@ -8234,19 +8254,34 @@ Node::addUserComponents(const ImagePlaneDesc& comps)
         _imp->createdComponents.push_back(comps);
     }
     if (!_imp->isRefreshingInputRelatedData) {
-        ///Clip preferences have changed
+        ///Clip preferences have changed: the plug-in sets the options of its menus again
         getEffectInstance()->refreshMetadata_public(true);
     }
-    {
-        ///Set the selector to the new channel
-        KnobChoice* layerChoice = dynamic_cast<KnobChoice*>( outputLayerKnob.get() );
-        if (layerChoice) {
-            layerChoice->setValueFromID(comps.getPlaneID(), 0);
+    if (targetMenu) {
+        // select the new plane in the menu: its plane option, or the option of its first channel in a menu of
+        // channels (the IDs of ImagePlaneDesc::getPlaneOption() and getChannelOption(), which the Support library's
+        // plane menus use, without the clip name that they prefix in a menu of several clips). The IDs are compared
+        // exactly: setValueFromID() alone would also match an option by its label or by the ID in another case.
+        const std::string planeID = comps.getPlaneID();
+        const std::string channelID = (comps.getNumComponents() > 0) ? comps.getChannelOption(0).id : std::string();
+        std::string optionID;
+        const std::vector<ChoiceOption> options = targetMenu->getEntries_mt_safe();
+        for (std::size_t i = 0; i < options.size(); ++i) {
+            if (options[i].id == planeID) {
+                optionID = planeID;
+                break;
+            }
+            if ( optionID.empty() && !channelID.empty() && (options[i].id == channelID) ) {
+                optionID = channelID;
+            }
+        }
+        if ( !optionID.empty() ) {
+            targetMenu->setValueFromID(optionID, 0);
         }
     }
 
     return true;
-}
+} // Node::addUserComponents
 
 void
 Node::getUserCreatedComponents(std::list<ImagePlaneDesc>* comps)

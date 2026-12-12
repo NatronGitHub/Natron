@@ -210,8 +210,10 @@ Member functions description
     :param channels: :class:`sequence`
     :rtype: :class:`bool`
 
-    Adds a new plane to the Channels selector of the node in its settings panel. When selected,
-    the end-user can choose to output the result of the node to this new custom plane.
+    Adds a new plane to the node and selects it in the output layer menu of the node (its Channels
+    selector), so that the node writes its result to this new custom plane. A node without an output
+    layer menu, whose plug-in has layer menus with a *New* entry, also gets the plane: no menu is
+    changed, and the plug-in may list the plane in those menus.
     The *planeName* will identify the plane uniquely and must not contain spaces or non
     python compliant characters.
     The *channels* are a sequence of channel names, e.g.:
@@ -222,7 +224,9 @@ Member functions description
 
         A plane cannot contain more than 4 channels and must at least have 1 channel.
 
-    This function returns *True* if the layer was added successfully, *False* otherwise.
+    This function returns *True* if the layer was added successfully, *False* otherwise: the
+    *planeName* is empty, the number of channels is not between 1 and 4, the node has no menu that
+    can show a new layer, or it already has a layer named *planeName*.
 
 .. method:: Effect.beginChanges()
 
