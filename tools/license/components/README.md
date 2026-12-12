@@ -28,8 +28,8 @@ Natron binaries include components from the following libraries:
 
 ## openfx-misc
 
-* Mesa (MIT; a few files under the BSD 2-Clause and 3-Clause licenses, the Boost Software License 1.0 and the Apache License 2.0) https://www.mesa3d.org (OSMesa and its GLU, linked statically into Shadertoy; GLU is under the SGI Free Software License B, see libtess)
-* LLVM (Apache 2.0 with LLVM Exceptions) https://llvm.org (linked statically into Shadertoy, used by Mesa's llvmpipe driver)
+* Mesa (MIT; a few files under the BSD 2-Clause and 3-Clause licenses, the Boost Software License 1.0 and the Apache License 2.0) https://www.mesa3d.org (OSMesa and its GLU, linked statically into Shadertoy; GLU is under the SGI Free Software License B, see libtess; Natron's Windows packages, not openfx-misc, also ship Mesa's software OpenGL renderer in bin\mesa: opengl32.dll, and on ARM64 libgallium_wgl.dll)
+* LLVM (Apache 2.0 with LLVM Exceptions) https://llvm.org (linked statically into Shadertoy and into the Windows software OpenGL renderer, used by Mesa's llvmpipe driver)
 * TinyThread++ (libpng/zlib License) http://tinythreadpp.bitsnbites.eu/
 * CImg (CeCILL-C, LGPL-like) http://cimg.eu/
 

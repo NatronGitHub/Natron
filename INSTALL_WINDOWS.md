@@ -101,6 +101,8 @@ Native ARM64 Natron is built the same way in an MSYS2 **CLANGARM64** shell (`C:\
 
 MSYS2's `qt5-base` 5.15.19 has a QMutex lost wake-up, which can hang a render thread on ARM64: install the `qt5-base` of Natron's package repository instead (`tools/MINGW-packages/mingw-w64-qt5-base`, built for CLANGARM64 only), which has the fix (the same patch as the MacPorts overlay's `qt5-qtbase`), or build it with `makepkg-mingw -sCLf --nocheck` in that directory and `pacman -U` it. The `windows_arm64.yml` workflow (run by hand, on GitHub's `windows-11-arm` runner) does all this and runs the unit tests.
 
+The ARM64 packages bundle a software OpenGL in `bin/mesa` (the installer's "OpenGL Software Renderer" component), as the x86_64 ones do (there `opengl32.dll` alone). On ARM64 it is `opengl32.dll` and `libgallium_wgl.dll`, osmesa-install's unmangled Mesa WGL build, which `tools/jenkins/build-Windows-installer.sh` downloads from an osmesa-install release (`MESA_WGL_URL`, checked against `MESA_WGL_SHA256`). MSYS2's `mesa` package is not used: its `libgallium_wgl.dll` needs LLVM's DLL. You don't need it to build Natron.
+
 # Installing with Visual Studio
 
 Building Natron with Visual Studio (MSVC) is not supported or tested: use MSYS2 as described above. The old Visual Studio instructions were removed, since they used Qt 4, Python 3.4 and the copy of expat that `libs/OpenFX/HostSupport` had (it now always uses the system expat). Natron's CI and release builds use MSYS2 only.

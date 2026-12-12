@@ -97,10 +97,9 @@ Name: "cimg"; Description: "OpenFX CImg"; Types: full
 Name: "stoy"; Description: "OpenFX Shadertoy"; Types: full
 Name: "arena"; Description: "OpenFX Arena"; Types: full
 Name: "gmic"; Description: "OpenFX G'MIC"; Types: full
-#if NatronArch == "x64"
-; Mesa's opengl32.dll: build-Windows-installer.sh only bundles one for x64 so far (#1494)
+; Mesa's software OpenGL, which build-Windows-installer.sh puts in bin\mesa: opengl32.dll on x64,
+; opengl32.dll and libgallium_wgl.dll on arm64
 Name: "sgl"; Description: "OpenGL Software Renderer (FOR LEGACY HARDWARE ONLY)"
-#endif
 
 ; Installing over an older Natron: remove the files whose names change between versions, so
 ; that no stale DLL, Qt plug-in or Python extension module stays behind: the DLLs of bin\ (not its
@@ -207,8 +206,11 @@ Source: "{#Src}\Resources\pixmaps\*"; DestDir: "{app}\Resources\pixmaps\"; Compo
 Source: "{#Src}\Resources\poppler\*"; DestDir: "{app}\Resources\poppler\"; Components: arena; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "{#Src}\Resources\stylesheets\*"; DestDir: "{app}\Resources\stylesheets\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs
 
-#if NatronArch == "x64"
-Source: "{#Src}\bin\mesa\opengl32.dll"; DestDir: "{app}\bin\"; Components: sgl; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#Src}\bin\mesa\opengl32.dll"; DestDir: "{app}\bin\"; Components: sgl; Flags: ignoreversion
+; (skipifsourcedoesntexist: build_installer.yml's Setup.exe checks read the Source: lines without the
+; #if; build-Windows-installer.sh always provides it on arm64)
+#if NatronArch == "arm64"
+Source: "{#Src}\bin\mesa\libgallium_wgl.dll"; DestDir: "{app}\bin\"; Components: sgl; Flags: ignoreversion skipifsourcedoesntexist
 #endif
 
 [Registry]
