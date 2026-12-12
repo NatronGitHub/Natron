@@ -37,6 +37,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include <QDragLeaveEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
+#include <QKeyEvent>
 #include <QKeySequence>
 #include <QUrl>
 #include <QMimeData>
@@ -46,6 +47,8 @@ CLANG_DIAG_ON(uninitialized)
 
 #include "Global/QtCompat.h"
 
+#include "Gui/FloatingWidget.h"
+#include "Gui/Gui.h"
 #include "Gui/GuiApplicationManager.h"
 #include "Gui/GuiDefines.h"
 
@@ -56,9 +59,13 @@ LineEdit::LineEdit(QWidget* parent)
     , animation(0)
     , dirty(false)
     , altered(false)
+    , uncommittedEdit(false)
 {
     setAttribute(Qt::WA_MacShowFocusRect, 0);
     setFixedHeight( TO_DPIY(NATRON_MEDIUM_BUTTON_SIZE) );
+    QObject::connect( this, &QLineEdit::textEdited, this, [this]() { uncommittedEdit = true; } );
+    QObject::connect( this, &QLineEdit::editingFinished, this, [this]() { uncommittedEdit = false; } );
+    QObject::connect( this, &QLineEdit::editingFinished, this, &LineEdit::clearTextUndoHistory );
 }
 
 LineEdit::~LineEdit()
@@ -166,6 +173,60 @@ LineEdit::setReadOnly(bool ro)
     // makes the application UI redraw all its widgets for any change.
     assert(false);
     QLineEdit::setReadOnly(ro);
+}
+
+bool
+LineEdit::event(QEvent* e)
+{
+    if (e->type() == QEvent::ShortcutOverride) {
+        // Undo and Redo go to the field while text typed in it is not committed yet (by Return or the focus out):
+        // they undo and redo that text. Otherwise they go to Edit > Undo and Redo (for a panel's field, the panel's
+        // history), where QLineEdit would take them and undo the text of a committed edit, or nothing. In every field
+        // of the main window and of the floating windows (the panels', the viewers' and the editors' fields): a
+        // dialog's fields keep their own text undo. A multi-line text field is a QTextEdit, with its own text undo.
+        QKeyEvent* ke = static_cast<QKeyEvent*>(e);
+        const bool typing = uncommittedEdit && !isReadOnly();
+        if ( isInPanelWindow() &&
+             ( ( ke->matches(QKeySequence::Undo) && ( !typing || !isUndoAvailable() ) ) ||
+               ( ke->matches(QKeySequence::Redo) && ( !typing || !isRedoAvailable() ) ) ) ) {
+            e->ignore();
+
+            return true;
+        }
+    }
+
+    return QLineEdit::event(e);
+}
+
+bool
+LineEdit::isInPanelWindow() const
+{
+    QWidget* w = window();
+
+    return qobject_cast<Gui*>(w) || qobject_cast<FloatingWidget*>(w);
+}
+
+void
+LineEdit::clearTextUndoHistory()
+{
+    if ( ( !isUndoAvailable() && !isRedoAvailable() ) || !isInPanelWindow() ) {
+        return;
+    }
+    // QLineEdit::setText() clears the history; the text, the cursor, the selection and the modified flag (which the
+    // slots of editingFinished() connected after this one may read) stay
+    const bool modified = isModified();
+    const int cursor = cursorPosition();
+    const int selStart = selectionStart();
+    const int selLength = selectedText().length();
+    QLineEdit::setText( text() );
+    setModified(modified);
+    if (selStart < 0) {
+        setCursorPosition(cursor);
+    } else if (cursor == selStart) {
+        setSelection(selStart + selLength, -selLength);
+    } else {
+        setSelection(selStart, selLength);
+    }
 }
 
 void

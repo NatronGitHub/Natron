@@ -86,6 +86,7 @@ Q_SIGNALS:
 protected:
 
 
+    virtual bool event(QEvent* e) OVERRIDE;
     virtual void paintEvent(QPaintEvent* e) OVERRIDE;
     virtual void keyPressEvent(QKeyEvent* e) OVERRIDE;
     virtual void dropEvent(QDropEvent* e) OVERRIDE;
@@ -95,10 +96,21 @@ protected:
 
 private:
 
+    // A field of the main window or of a floating window (the panels', the viewers' and the editors' fields), as
+    // opposed to a dialog's field
+    bool isInPanelWindow() const;
+
+    // After a commit, a field of the main window or of a floating window forgets the text undo history of the
+    // committed text: Undo and Redo then go to Edit > Undo and Redo (event()), never to the text of an edit that is
+    // already committed
+    void clearTextUndoHistory();
+
+
 
     int animation;
     bool dirty;
     bool altered;
+    bool uncommittedEdit; // text typed since the last Return or focus out (editingFinished())
 };
 
 NATRON_NAMESPACE_EXIT
