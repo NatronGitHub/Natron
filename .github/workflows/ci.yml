@@ -4,8 +4,8 @@ name: Tests
 # - Fast: pull requests and pushes to master and RB-*. One build per OS, CMake
 #   Debug (assertions, Q_ASSERT and DEBUG on) but compiled with -O1 and no -g,
 #   which compiles and links much faster than -O0 -g or -O2 -g. Linux and
-#   Windows use ccache; its cache is saved only by pushes to master and RB-*
-#   (and by workflow_dispatch runs), so that pull requests restore the base
+#   Windows use ccache; every run restores it, and only pushes to master and
+#   RB-* save it, so that pull requests and manual runs restore the base
 #   branch's cache but never evict it with their own.
 # - Debug (-O0 -g) and Release
 #   (-O3 -DNDEBUG): weekly, on tags, and on workflow_dispatch unless
@@ -32,15 +32,47 @@ on:
     - 'RB-*'
     tags:
     - 'v*'
-    paths-ignore:
-      - 'Documentation/**'
+    # Only the changes that a job builds or runs start a run (tags always do: GitHub applies no path
+    # filter to tag pushes). Left out: the documentation (Read the Docs builds it, no job reads it), the
+    # root Markdown files (not CHANGELOG.md, which Gui/GuiResources.qrc compiles in), the agent skills,
+    # the issue and pull-request templates, and tools/tart (macOS VM builds) except provision.sh, whose
+    # Mesa version tools/license/check-bundled-licenses_test.sh checks. Never leave out a path that a
+    # step reads (tools/MacPorts: the macOS job; tools/docker, tools/jenkins, tools/MINGW-packages: the
+    # licence and package script tests). A later pattern overrides an earlier one; pull_request has
+    # the same list.
+    paths:
+      - '**'
+      - '!Documentation/**'
+      - '!README.md'
+      - '!INSTALL_*.md'
+      - '!BUGS.md'
+      - '!CONTRIBUTING.md'
+      - '!CODE_OF_CONDUCT.md'
+      - '!OpenColorIO-Configs-README.md'
+      - '!skills/**'
+      - '!.github/ISSUE_TEMPLATE/**'
+      - '!.github/PULL_REQUEST_TEMPLATE.md'
+      - '!tools/tart/**'
+      - 'tools/tart/provision.sh'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches:
     - master
     - 'RB-*'
-    paths-ignore:
-      - 'Documentation/**'
+    paths:
+      - '**'
+      - '!Documentation/**'
+      - '!README.md'
+      - '!INSTALL_*.md'
+      - '!BUGS.md'
+      - '!CONTRIBUTING.md'
+      - '!CODE_OF_CONDUCT.md'
+      - '!OpenColorIO-Configs-README.md'
+      - '!skills/**'
+      - '!.github/ISSUE_TEMPLATE/**'
+      - '!.github/PULL_REQUEST_TEMPLATE.md'
+      - '!tools/tart/**'
+      - 'tools/tart/provision.sh'
 
 permissions:
   contents: read
@@ -60,11 +92,74 @@ env:
   LARGE_PROJECT_SHA256: cee07bb8dc8f29d530ad798f228b4b822c1a30d7a6a2e17646b7d3dbf88d3c70
 
 jobs:
+  # The ci:skip label (local-tier pull requests, see "CI and packages" in the Maintainer Guide's Project
+  # Guidelines): no Linux and macOS jobs, and the Windows job only if the pull request changes C or C++ code (the
+  # MSVC and MinGW headers define macros, such as near, that break code which builds elsewhere), as this job
+  # finds. The jobs read the label from the event, so that a pull request without it starts its build jobs at
+  # once, without waiting for a runner for this job first. A label change starts no run (no "labeled" type), and
+  # a re-run keeps the labels of its event: label the pull request before "gh pr ready", or the label takes
+  # effect at the next push or ready_for_review (gh pr ready --undo, then gh pr ready). Pushes, tags, the weekly
+  # and manual runs skip this job, and their build jobs run as before. (As NatronGitHub/openfx-io's ci.yml.)
+  # Draft pull requests run no CI (maintainer, 2026-11-25): a draft is rebased on the latest base before it is
+  # marked ready, so its earlier runs would have to be redone anyway. Marking it ready (ready_for_review) runs
+  # CI.
+  #
+  # The C or C++ code: a C, C++ or Objective-C++ source or header, a Windows resource (.rc, .manifest), a
+  # CMakeLists.txt or .cmake file (they choose the sources, flags and defines that MinGW compiles), a submodule
+  # pointer (libs/OpenFX, libs/SequenceParsing), or a file under .github (a mislabelled workflow pull request
+  # still runs a CI job). The diff is that of the merge commit that the build jobs build (refs/pull/N/merge)
+  # against its first parent, the base branch's head. cxx is false only when the diff was made and matches
+  # nothing; on any doubt (no merge commit, a failed step or job) the Windows job runs. continue-on-error: a
+  # failure here leaves cxx empty, so Windows runs, and doesn't make the run red.
+  changes:
+    if: >-
+      github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+      contains(github.event.pull_request.labels.*.name, 'ci:skip')
+    name: C/C++ changes (ci:skip pull requests)
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      cxx: ${{ steps.diff.outputs.cxx }}
+    steps:
+      - name: Checkout the merge commit and its parents
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: List the changed files
+        id: diff
+        run: |
+          files="$RUNNER_TEMP/changed-files"
+          raw="$RUNNER_TEMP/changed-raw"
+          cxx=true
+          if git rev-parse -q --verify 'HEAD^2^{commit}' > /dev/null; then
+            git diff --name-only --no-renames -z 'HEAD^1' HEAD > "$files"
+            git diff --raw --no-renames 'HEAD^1' HEAD > "$raw"
+            { echo '### Files changed by this pull request'; echo '```'; tr '\0' '\n' < "$files"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            # files first (grep -q on a file, not a pipe, which pipefail would fail on SIGPIPE); a gitlink
+            # (mode 160000) on either side is a submodule pointer change
+            if grep -qziE '(\.(c|cc|cpp|cxx|c\+\+|h|hh|hpp|hxx|h\+\+|inc|inl|ipp|tcc|tpp|m|mm|rc|manifest)|(^|/)CMakeLists\.txt|\.cmake)$' "$files"; then
+              echo "C or C++ change: the Windows job runs"
+            elif grep -qzE '(^|/)\.github/' "$files"; then
+              echo "CI file change: the Windows job runs"
+            elif grep -qE '^:(160000 [0-7]{6}|[0-7]{6} 160000) ' "$raw"; then
+              echo "Submodule pointer change: the Windows job runs"
+            else
+              echo "No C or C++ change: the Windows job is skipped"
+              cxx=false
+            fi
+          else
+            echo "::warning::HEAD is not a merge commit, so the pull request's changes are unknown: the Windows job runs"
+          fi
+          echo "cxx=$cxx" >> "$GITHUB_OUTPUT"
+
   unix_test:
     timeout-minutes: 180
-    # Draft pull requests run no CI (maintainer, 2026-11-25): a draft is rebased on the latest base before it is
-    # marked ready, so its earlier runs would have to be redone anyway. Marking it ready (ready_for_review) runs CI.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    # no CI on draft pull requests, nor on those labelled ci:skip (see the changes job)
+    if: >-
+      github.event_name != 'pull_request' || (!github.event.pull_request.draft &&
+      !contains(github.event.pull_request.labels.*.name, 'ci:skip'))
     name: Test ${{ matrix.os }} Python ${{ matrix.python-version }} ${{ matrix.config }}
     runs-on: ${{ matrix.os }}
     defaults:
@@ -254,8 +349,8 @@ jobs:
         run: ccache -s
 
       - name: Save ccache
-        # only from pushes to master and RB-* (and workflow_dispatch), never from pull requests
-        if: matrix.config == 'Fast' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        # only from pushes to master and RB-*, never from pull requests or manual runs
+        if: matrix.config == 'Fast' && github.event_name == 'push'
         uses: actions/cache/save@v6
         with:
           path: ${{ env.CCACHE_DIR }}
@@ -296,8 +391,14 @@ jobs:
 
   win-test:
     timeout-minutes: 240
-    # no CI on draft pull requests (see unix_test)
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    # no CI on draft pull requests, nor on those labelled ci:skip that change no C or C++ code (the changes job:
+    # its cxx is false only then, and empty when it is skipped, on every other event and pull request, or when it
+    # fails). It needs changes, so its if starts with !cancelled(): without it, the skipped changes job would skip
+    # this job on every other event too.
+    needs: changes
+    if: >-
+      !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft &&
+      needs.changes.outputs.cxx != 'false'))
     name: Test ${{ matrix.os }} UCRT64 Python ${{ matrix.python-version }} ${{ matrix.config }}
     runs-on: ${{ matrix.os }}
     defaults:
@@ -419,8 +520,8 @@ jobs:
         run: ccache -s
 
       - name: Save ccache
-        # only from pushes to master and RB-* (and workflow_dispatch), never from pull requests
-        if: matrix.config == 'Fast' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        # only from pushes to master and RB-*, never from pull requests or manual runs
+        if: matrix.config == 'Fast' && github.event_name == 'push'
         uses: actions/cache/save@v6
         with:
           path: ${{ env.CCACHE_DIR }}
@@ -454,7 +555,9 @@ jobs:
           # so lib-dynload/binascii.pyd (needed by zipfile, imported by shiboken2)
           # cannot find zlib1.dll (#1147). PYTHONLEGACYWINDOWSDLLLOADING=1
           # (an MSYS2 Python extension) restores the PATH search.
-          PYTHONLEGACYWINDOWSDLLLOADING=1 PYTHONHOME=${MINGW_PREFIX} OFX_PLUGIN_PATH=$PWD/ofx-plugins OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio ctest -V --no-tests=error
+          # In parallel, as on Linux (each test has its own cache directories; RESOURCE_LOCK and RUN_SERIAL in
+          # Tests/CMakeLists.txt keep the tests with shared state apart, and the GUI tests are skipped here)
+          PYTHONLEGACYWINDOWSDLLLOADING=1 PYTHONHOME=${MINGW_PREFIX} OFX_PLUGIN_PATH=$PWD/ofx-plugins OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio ctest -V --no-tests=error -j"$(nproc)"
 
       - name: Upload ${{ matrix.os }} ${{ matrix.config }} Test Log artifacts
         if: always()
@@ -661,8 +764,9 @@ jobs:
           # There are no prebuilt openfx-io and openfx-misc bundles for macOS
           # (the Linux and Windows jobs download them), so the tests that need
           # them (BaseTest.*, and those that skip without openfx-misc) don't run.
+          # In parallel, as on Linux and Windows (the GUI tests are skipped here).
           cd build
-          GTEST_FILTER='-BaseTest.*' OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio ctest -V --no-tests=error
+          GTEST_FILTER='-BaseTest.*' OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio ctest -V --no-tests=error -j"$(sysctl -n hw.ncpu)"
 
       - name: Upload macOS Test Log artifacts
         if: always()

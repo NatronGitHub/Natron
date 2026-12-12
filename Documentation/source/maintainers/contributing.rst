@@ -183,8 +183,10 @@ version: two test runs at the same time would rewrite each other's.
 
 - ``Tests`` keeps ``NATRON_DISK_CACHE_PATH`` if it is set. Otherwise, it uses
   ``NATRON_TESTS_CACHE_DIR``, which ``ctest`` sets to ``<build>/Tests/tests-cache`` for
-  both *Tests* and *TestsOfxCache*. Without either variable (``Tests`` run by hand), it uses
-  a temporary directory, removed at exit.
+  both *Tests* and *TestsOfxCache* (*TestsOfxCacheCorrupt* copies it, never at the same time
+  as *TestsOfxCache*), and to a directory of its own for every other entry that runs
+  ``Tests``. Without either variable (``Tests`` run by hand), it uses a temporary directory,
+  removed at exit.
 - *TestsOfxCache* runs ``Tests`` with ``NATRON_TESTS_KEEP_OFX_CACHE=1``: it reads the OFX
   plug-in cache that the previous *Tests* run wrote, instead of scanning the plug-ins. By
   hand, set ``NATRON_DISK_CACHE_PATH`` or ``NATRON_TESTS_CACHE_DIR`` to the same directory
@@ -201,7 +203,7 @@ version: two test runs at the same time would rewrite each other's.
   another cache version clear its disk caches.
 
 So ``ctest -j`` can run them in parallel, next to other test runs or a running Natron: the
-Linux CI job does. Only two ``ctest`` runs in the same build tree at the same time
+CI jobs do, on every OS. Only two ``ctest`` runs in the same build tree at the same time
 share ``<build>/Tests/tests-cache``.
 
 OSMesa renders

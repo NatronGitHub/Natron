@@ -116,12 +116,33 @@ through its pull request. In addition:
   anyway; marking it ready (``ready_for_review``) starts the run. A change
   that only a weekly or package workflow builds is tested by running that
   workflow by hand on its branch (see `How to`_).
+- **The** ``ci:skip`` **label** (the local tier, see :doc:`guidelines`): the
+  Linux and macOS jobs don't run, and the Windows job runs only if the pull
+  request changes C or C++ code. That is a
+  C, C++ or Objective-C++ source or header, a Windows resource (``.rc``,
+  ``.manifest``), a ``CMakeLists.txt`` or ``.cmake`` file, a submodule
+  pointer, or a file under ``.github``. The jobs read the label from the
+  event that started the run. Only on a ``ci:skip`` pull request does a first
+  job, ``C/C++ changes``, diff the merge commit against the base branch, so
+  the other pull requests don't wait for a runner for it. When in doubt (no
+  merge commit, a failed step), the Windows job runs. A label change starts
+  no run, and a re-run keeps the labels of its event: label the pull request
+  before marking it ready, or the label takes effect at the next push or
+  ready event (``gh pr ready --undo``, then ``gh pr ready``). Pushes, tags,
+  the weekly and manual runs skip that job and run their build jobs as
+  before.
 - **macOS is informative.** Its job starts only after Linux and Windows have
   passed (``needs:``), because macOS runners are scarce, and it is never a
   required check (see :doc:`guidelines` for what counts as green CI).
-- Changes under ``Documentation/`` run nothing (``paths-ignore``): Read the
-  Docs builds the documentation (``.readthedocs.yaml``, see
-  :ref:`maint-building-manual`).
+- Changes that no job builds or runs start no run (the ``paths`` filter of
+  ``push`` and ``pull_request``): ``Documentation/``, which Read the Docs
+  builds (``.readthedocs.yaml``, see :ref:`maint-building-manual`), the
+  Markdown files at the root except ``CHANGELOG.md`` (the About window shows
+  it), ``skills/``, the issue and pull-request templates, and ``tools/tart/``
+  except ``provision.sh`` (the licence test reads its Mesa version). A path
+  that a job reads, such as ``tools/MacPorts/`` (the macOS job) or
+  ``tools/docker/`` (the licence and package script tests), stays in. Tags
+  always run.
 - A new push to a pull request cancels its previous run (``concurrency``);
   runs for pushes to a branch or a tag are never cancelled once they run.
   The group also holds the event type: a group keeps only its newest
@@ -137,9 +158,10 @@ Build configurations
 - **Fast**, for pull requests and branch pushes: CMake Debug (assertions,
   ``Q_ASSERT`` and ``DEBUG`` on) compiled with ``-O1`` and without ``-g``, which
   compiles and links much faster than ``-O0 -g`` or ``-O2 -g``. Linux and
-  Windows use ccache; the cache is saved only by pushes to ``master`` and
-  ``RB-*`` and by manual runs, so a pull request restores its base branch's
-  cache but never evicts it.
+  Windows use ccache: every run restores the cache, and only pushes to
+  ``master`` and ``RB-*`` save it. A pull request restores its base branch's
+  cache, and a manual run its own branch's, else the default branch's; neither
+  saves one, so neither evicts the caches of the branches.
 - **Debug** (``-O0 -g``) and **Release** (``-O3 -DNDEBUG``), both, for the
   weekly run, tags and manual runs (unless ``build=fast`` is chosen), without
   a compiler cache.
@@ -163,10 +185,11 @@ are reparented, decorated and placed as on users' desktops), and sets
 interactive ones included, as they can't take a user's keyboard and mouse.
 A step prints the GLX context first; without one, the GUI tests are skipped
 (exit status 77), not failed. They run in the Fast and Release builds,
-not a second time in the weekly Debug build (``ctest -LE gui``). The Linux
-tests run in parallel (``ctest -j``; each test has its own cache
-directories), the GUI tests one at a time (``RESOURCE_LOCK
-NatronGui``).
+not a second time in the weekly Debug build (``ctest -LE gui``). The tests
+run in parallel on Linux, Windows and macOS (``ctest -j`` with the core count;
+each test has its own cache directories), the GUI tests one at a time
+(``RESOURCE_LOCK NatronGui``), and the timed ones (label ``perf``) alone
+(``RUN_SERIAL``).
 
 The Windows and macOS jobs don't set ``NATRON_GUI_TESTS``, so their GUI tests
 are skipped. ``NATRON_BUILD_GUI_TESTS`` (on by default) is the CMake option
