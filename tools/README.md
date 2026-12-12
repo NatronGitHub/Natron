@@ -10,7 +10,7 @@ This directory contains various tools to help building and maintaining Natron.
 
   This is the script used to generate the HTML documentation which is shippend with Natron binaries. This script is executed by the jenkins scripts, but it can also be used to preview the result while writing documentation.
   
-  The script requires [pandoc](https://pandoc.org/) and [Sphinx](http://sphinx-doc.org/).
+  The script requires Python 3.6 or later (set `PYTHON` to choose the interpreter) and GNU sed (`gsed` on macOS); it converts the exported Markdown with `md2rst.py`, next to it. Building the HTML requires [Sphinx](https://www.sphinx-doc.org/). The script regenerates the plug-in pages, the node group pages and `_nodes.rst`, and writes the plug-ins' install path as the macOS application's. It leaves `_prefs.rst` as it is, because the export writes the values of the machine that runs it (thread count, RAM, cache location, GPU devices). Run it on macOS or Linux: it doesn't recognize Windows plug-in paths.
   
   For example, on macOS, if a Natron snapshot or release is installed as `/Applications/Natron.app`, The static docs can be generated in the `html` subdirectory with the following commands:
   ```

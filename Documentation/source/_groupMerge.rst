@@ -9,6 +9,7 @@ The following sections contain documentation about every node in the Merge group
     :maxdepth: 1
 
     Merges nodes <_groupMerge_Merges.rst>
+    plugins/net.sf.openfx.AddMix.rst
     plugins/net.sf.openfx.ContactSheetOFX.rst
     plugins/net.sf.openfx.CopyRectanglePlugin.rst
     plugins/net.sf.openfx.DissolvePlugin.rst

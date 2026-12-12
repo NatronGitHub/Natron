@@ -730,6 +730,20 @@ ProjectPrivate::runOnProjectCloseCallback()
     }
 } // ProjectPrivate::runOnProjectCloseCallback
 
+// "Natron 2.5 Alpha to Color", on in a project that comes from Natron 2.5 (turned on by the load, or saved on by
+// 2.6), shows in the Project Settings panel, so that the user can turn it off to compare the renders. Called before the
+// afterProjectLoad callback (Project::finishLoad()), whose getIsVisible() then tells it, and after a load that failed
+// part-way but keeps the project open (Project::loadProjectImpl()). It stays shown until the project is closed or reset
+// (Project::doResetEnd()), also when its value is reset (Knob<T>::resetToDefaultValue()). Still secret by default: a
+// new project hides it, Restore Defaults keeps it, and a project saves it only while it is on (#2792).
+void
+ProjectPrivate::showNatron25AlphaToColorIfOn()
+{
+    if ( natron25AlphaToColor->getValue() ) {
+        natron25AlphaToColor->setSecret(false);
+    }
+}
+
 void
 ProjectPrivate::runOnProjectLoadCallback()
 {

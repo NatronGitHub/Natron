@@ -109,9 +109,11 @@ jobs:
         uses: actions/checkout@v7
         with:
           submodules: recursive
-      - name: Unit tests of the Python tools (tools/utils)
+      - name: Unit tests of the Python tools (tools/utils, tools/md2rst.py)
         shell: bash
-        run: python3 -m unittest discover -s tools/utils -p 'test_*.py' -v
+        run: |
+          python3 -m unittest discover -s tools/utils -p 'test_*.py' -v
+          python3 -m unittest discover -s tools -p 'test_md2rst.py' -v
       - name: Check that the SIGNAL()/SLOT() strings are normalized
         # tools/normalize/README.md: normalize.py, the Qt 5 rules (the normalize_tool test checks
         # it against Qt's own); it needs no build, so it runs first (a few seconds), and it

@@ -14,13 +14,12 @@ printStatusMessage "Building documentation..."
 NATRON_DOC_PATH="${TMP_PATH}/Natron/Documentation"
 pushd "$NATRON_DOC_PATH"
 
-# generating the docs requires a recent pandoc, else a spurious "{ width=10% }" will appear after each plugin logo
-# pandoc 1.19.1 runs OK, but MacPorts has an outdated version (1.12.4.2), and Ubuntu 16LTS has 1.16.0.2
-# For now, we regenerate the docs from a CI or SNAPSHOT build on Fred's mac, using:
-# cd Development/Natron/Documentation
-# env FONTCONFIG_FILE=/Applications/Natron.app/Contents/Resources/etc/fonts/fonts.conf OCIO=/Applications/Natron.app/Contents/Resources/OpenColorIO-Configs/nuke-default/config.ocio OFX_PLUGIN_PATH=/Applications/Natron.app/Contents/Plugins bash ../tools/genStaticDocs.sh /Applications/Natron.app/Contents/MacOS/NatronRenderer  $TMPDIR/natrondocs .
+# The plug-in reference (Documentation/source/plugins, _group*.rst, _nodes.rst) is committed:
+# it is regenerated from a build with all the plug-ins (see tools/README.md), not here.
+# Set GENPLUGINDOCS=true to regenerate it with tools/genStaticDocs.sh (Python 3 and GNU sed) before
+# building the HTML.
 GENDOCS=true
-RUNPANDOC=false
+GENPLUGINDOCS=false
 GENPDF=false
 
 if [ "$PKGOS" = "OSX" ]; then
@@ -35,7 +34,7 @@ if "$GENDOCS"; then
     NATRON_RENDERER_BIN="NatronRenderer"
 
     # generate the plugins doc first
-    if "$RUNPANDOC" && command -v pandoc >/dev/null 2>&1 && [ $(pandoc --version |head -1 |awk '{print $2}') == "2.3.1" ]; then
+    if "$GENPLUGINDOCS"; then
         if [ "$PKGOS" = "Linux" ]; then
             env LD_LIBRARY_PATH="${SDK_HOME}/lib" "$NATRON_DOC_PATH"/../tools/genStaticDocs.sh "$TMP_PORTABLE_DIR/bin/$NATRON_RENDERER_BIN" "$TMPDIR/natrondocs$$" .
         elif [ "$PKGOS" = "Windows" ]; then
@@ -57,8 +56,12 @@ if "$GENDOCS"; then
     # 10 MB: leave them out of the bundled documentation (they are online).
     # The diagrams are drawn only if sphinxcontrib-mermaid is installed and
     # Documentation/node_modules exists (npm ci); otherwise they are shown as
-    # source.
+    # source. The math is drawn by KaTeX if sphinxcontrib-katex is installed,
+    # otherwise by MathJax (see Documentation/source/_ext/natron_katex.py).
     export NATRON_DOCS_OPENFX=0
+    # The bundled documentation uses Sphinx's alabaster theme, which every SDK
+    # has, with the palette of _static/natron.css (see source/conf.py).
+    export NATRON_DOCS_BUNDLED=1
     $SPHINX_BIN -b html source html
     cp -R html "$RES_DIR/docs/"
 fi

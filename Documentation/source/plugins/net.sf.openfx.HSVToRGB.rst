@@ -9,12 +9,18 @@ HSVToRGB node
 
 |pluginIcon| 
 
-*This documentation is for version 1.0 of HSVToRGB (net.sf.openfx.HSVToRGB).*
+*This documentation is for version 1.1 of HSVToRGB (net.sf.openfx.HSVToRGB).*
 
 Description
 -----------
 
-Convert from HSV color model (hue, saturation, value, as defined by A. R. Smith in 1978) to linear RGB. H is in degrees, S and V are in the same units as RGB. No gamma correction is applied to RGB after conversion.
+Convert from the HSV color model (hue, saturation, value, as defined by A. R. Smith in 1978) to RGB: the inverse of RGBToHSV for RGB in [0,1]. H is wrapped into the hue circle.
+
+For RGB in [0,1], H is in [0,1] (a fraction of the hue circle, not degrees; it can round to 1): red is 0, yellow 1/6, green 1/3, cyan 1/2, blue 2/3 and magenta 5/6. V is in the units of RGB, S in [0,1].
+
+The output RGB values are given as computed: no transfer function (gamma) is applied, so they are in the colour encoding of the input of the forward conversion.
+
+This is Transfer Function None, the default. With Transfer Function sRGB, the result is decoded to linear RGB with the inverse of the sRGB transfer function (continued below 0 and above 1): the inverse of the forward conversion with Transfer Function sRGB.
 
 Inputs
 ------
@@ -24,6 +30,8 @@ Inputs
 +========+=============+==========+
 | Source |             | No       |
 +--------+-------------+----------+
+| Mask   |             | Yes      |
++--------+-------------+----------+
 
 Controls
 --------
@@ -32,11 +40,21 @@ Controls
 
 .. cssclass:: longtable
 
-+-------------------------+---------+---------+---------------------------------------------------------------------------------------------------+
-| Parameter / script name | Type    | Default | Function                                                                                          |
-+=========================+=========+=========+===================================================================================================+
-| Premult / ``premult``   | Boolean | Off     | Multiply the image by the alpha channel after processing. Use to get premultiplied output images. |
-+-------------------------+---------+---------+---------------------------------------------------------------------------------------------------+
++------------------------------------------+---------+---------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Parameter / script name                  | Type    | Default | Function                                                                                                                                                                                                                                                                                                                                                                       |
++==========================================+=========+=========+================================================================================================================================================================================================================================================================================================================================================================================+
+| Transfer Function / ``transferFunction`` | Choice  | None    | | The conventions of the conversion. The default keeps the ones in the description; sRGB gives the conventions for linear RGB with the sRGB transfer function without clamping: for HSV and HSL, negated colours where max + min is negative and an unclamped HSL saturation; for the 709 conversions, the exact BT.709 matrix and Cb/Cr centred on 0.5 (see the description). |
+|                                          |         |         | | **None (none)**: RGB is converted as given (the conventions in the description).                                                                                                                                                                                                                                                                                             |
+|                                          |         |         | | **sRGB (srgb)**: Linear RGB and R’G’B’ are related by the sRGB transfer function, without clamping, with the conventions in the description for this option.                                                                                                                                                                                                                 |
++------------------------------------------+---------+---------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Premult / ``premult``                    | Boolean | Off     | Multiply the image by the alpha channel after processing. Use to get premultiplied output images.                                                                                                                                                                                                                                                                              |
++------------------------------------------+---------+---------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Invert Mask / ``maskInvert``             | Boolean | Off     | When checked, the effect is fully applied where the mask is 0.                                                                                                                                                                                                                                                                                                                 |
++------------------------------------------+---------+---------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Fringe / ``maskFringe``                  | Boolean | Off     | When checked, the effect is only applied at the soft edge of the mask: fully where the mask is 0.5, less and less towards 0 and 1, and not where the mask is 0 or 1 (the weight is 4m(1-m), with the mask value m clamped to 0..1). With Invert Mask, the opposite: the effect is applied fully outside and inside the mask, where it is 0 or 1, and not where it is 0.5.      |
++------------------------------------------+---------+---------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Mix / ``mix``                            | Double  | 1       | Mix factor between the original and the transformed image.                                                                                                                                                                                                                                                                                                                     |
++------------------------------------------+---------+---------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 
 .. |pluginIcon| image:: net.sf.openfx.HSVToRGB.png
    :width: 10.0%

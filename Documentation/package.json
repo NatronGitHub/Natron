@@ -1,9 +1,10 @@
 {
   "name": "natron-documentation-tools",
   "private": true,
-  "description": "Node.js packages used to build the Natron documentation (npm ci): mermaid.js draws the mermaid diagrams in the HTML, mermaid-cli renders them to pictures for the PDF (LaTeX) and ePub builds.",
+  "description": "Node.js packages used to build the Natron documentation (npm ci): mermaid.js draws the mermaid diagrams in the HTML, mermaid-cli renders them to pictures for the PDF (LaTeX) and ePub builds, and katex provides the KaTeX style sheet and fonts of the HTML math (the version of sphinxcontrib-katex in source/requirements.txt).",
   "dependencies": {
     "@mermaid-js/mermaid-cli": "12.2.0",
+    "katex": "0.16.22",
     "mermaid": "12.4.1",
     "puppeteer": "25.19.0"
   }

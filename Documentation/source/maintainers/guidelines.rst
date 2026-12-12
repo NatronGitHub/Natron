@@ -172,12 +172,16 @@ never its bugs.
   standard tolerance, or both, set just above the largest deviation
   measured on the CI platforms (it differs between platforms and
   compilers); or the twin is a case on a region that leaves out the
-  deviation. *Why: the strict test notices when the deviation goes away,
+  deviation. A twin that leaves out the pixels past the standard tolerance
+  also bounds those pixels (``outliers`` with ``outlier_tolerance``); a NaN
+  always fails. *Why: the strict test notices when the deviation goes away,
   the twin notices when it grows, and a known difference doesn't hide a
   regression in the rest of the output.*
 - **Only a case whose compared pixels all fail is a strict expected failure
-  alone,** and its note says that every pixel fails. A case that Natron
-  can't set up, because it lacks the feature, has no twin either.
+  alone,** and its note says that every pixel fails, except that such a
+  difference still gets a twin with a value bound when that bound is tight
+  (well below the signal range, about 10 %). A case that Natron can't set
+  up, because it lacks the feature, has no twin either.
 - **Parity tests cover only the latest major version of each plug-in,** not
   the obsolete ones.
 
@@ -283,16 +287,22 @@ CI and packages
 
 The workflows are described in :doc:`github-builds`; the rules are:
 
-- **Two tiers of pull requests.** A pull request in the **local tier** is
-  tested locally, plus a Linux build and test on the shared EC2 hosts (see
-  `Shared build machine`_), and skips the pull-request CI: it carries the
-  ``ci:skip`` label. The local tier is documentation, tests, scripts, and
-  small fixes to a single plug-in. The **CI tier** runs the full
+- **CI runs only for code that CI compiles or runs.** A pull request whose
+  files CI neither builds nor runs (documentation, an SDK, a packaging
+  repository, and the like) gets no pull-request CI: it is tested locally
+  (for documentation, the docs build), carries the ``ci:skip`` label, and is
+  never marked ready only to get CI. Documentation and SDK pull requests
+  don't wait for CI to merge either (see `Pull requests`_).
+- **Two tiers for the other pull requests.** A pull request in the **local
+  tier** is tested locally, plus a Linux build and test on the shared EC2
+  hosts (see `Shared build machine`_), and skips the pull-request CI: it
+  carries the ``ci:skip`` label. The local tier is tests, scripts, and small
+  fixes to a single plug-in. The **CI tier** runs the full
   pull-request CI below. It is everything else, and every change on this
   list, even when it is also a test, a script or a small fix:
 
-  - build, CMake, workflow, SDK or packaging files (a test that only adds
-    its file to an existing CMake list stays in the local tier);
+  - build, CMake, workflow or packaging files (a test that only adds its
+    file to an existing CMake list stays in the local tier);
   - shared code: the openfx public API and HostSupport, SupportExt,
     openfx-io's IOSupport, and submodule bumps;
   - Natron's Engine and Python API;
@@ -630,10 +640,11 @@ The process, for every pull request, code or documentation:
    more.
    *Why: a "ready" run started seconds after a push is cancelled by the
    push's skipped draft run.* If CI fails, the pull request goes back to
-   draft (step 5). A local-tier pull request (see `CI and packages`_) gets
-   the ``ci:skip`` label before it is marked ready; its local tests and its
-   Linux run on the EC2 hosts take the place of CI, except for the Windows
-   jobs of a C or C++ change. Without a C or C++ change, no real run is
+   draft (step 5). A local-tier pull request, or one without CI (see `CI
+   and packages`_), gets the ``ci:skip`` label before it is marked ready.
+   Its local tests (and, in the local tier, its Linux run on the EC2 hosts)
+   take the place of CI, except for the Windows jobs of a C or C++
+   change. Without a C or C++ change, no real run is
    expected, and the check above doesn't apply.
    Never rebase the RB-2.6 to RB-2.7 forward merge.
 4. **CI passes** (for a local-tier pull request, its local and EC2 results; see
@@ -644,10 +655,14 @@ The process, for every pull request, code or documentation:
    passes") is fine, for the pull requests it names. It is merged only when the
    reviewers say "merge" on the final head, every finding they raised is fixed
    or answered, CI passes on that head, and it is rebased on the latest base
-   branch. A rebase that touches none of its files needs no new CI run: none of
-   the base's new commits changes a file of the pull request (``git diff
-   --name-only <old base> <new base>`` shares no file with it), so every commit
-   is "=" in ``git range-diff``. The push of that rebase may start a run, but
+   branch. Documentation and SDK pull requests don't wait for CI: they merge
+   once the reviewers say "merge" and the maintainer's approval names them,
+   and the run on the base branch after the merge catches a breakage, which
+   is repaired at once. A rebase that touches none of its files needs no new
+   CI run: none of the base's new commits changes a file of the pull
+   request (``git diff --name-only <old base> <new base>`` shares no file
+   with it), so every commit is "=" in ``git range-diff``. The push of that
+   rebase may start a run, but
    the reviewers judge green from the run before the rebase (or, for the local
    tier, from the local and EC2 results before it), and the final reconciled
    review says so. The merge doesn't wait for that new run, but if it fails
@@ -756,6 +771,103 @@ Descriptions and the CHANGELOG
   edited CHANGELOG.md conflicted with all the others.* The format and the
   procedure are in :ref:`maint-changelog`.
 
+.. _maint-writing-documents:
+
+Writing documents
+-----------------
+
+An article is longer than a description, and it is read in a different way:
+someone opens it weeks later to learn how a part of Natron works, or to decide
+what to do next, without anyone at hand to explain it. This section is about
+those texts, called *articles* here: a new page of the guides under
+``Documentation/`` (the User Guide, the Developers Guide and this Maintainer
+Guide), or a whole new section of a guide made of several pages, a design
+document, or the long-form body of an issue, such as a survey or a design
+proposal. The rule applies to new articles only: the existing pages of the
+guides keep their shape, and are not converted, not even when they are
+rewritten. Pull request descriptions, short issues and review comments keep
+the rule of the previous section.
+
+**An article is written for a human reader, and opens in three steps.** First
+comes a TL;DR: one to three sentences that give the answer, the decision or
+the state of things. A larger summary follows, a few paragraphs that give the
+main points, the conclusions and what the reader may have to decide, so that a
+reader who stops there knows enough. Then an introduction presents the
+organization of the article: which sections come, in what order, and what
+each one is for. Only then do the sections themselves begin. In a page of a
+guide whose title already says everything, the TL;DR and the summary can be
+a single short paragraph, but the introduction still says how the page is
+organized.
+
+**The text flows, and needs no outside context.** Each sentence follows from
+the one before it, each paragraph from the previous paragraph, and each
+section opens by saying how it follows from the last one, so that the
+article reads as an argument rather than as a list of notes. Write full
+sentences, and keep bullet lists for items that really are parallel (steps,
+options, files). A reader who has only the article understands it: every
+term is defined or linked where it first appears, every source is a link, and
+nothing refers to a conversation, a meeting or a private note ("as
+discussed", "the usual fix").
+
+**Math is KaTeX, diagrams are Mermaid.** In the documentation, write math in
+LaTeX with the ``:math:`` role inline and the ``.. math::`` directive for a
+display, and draw diagrams and graphs with the ``mermaid`` directive, never
+as image files; :ref:`maint-math` and :ref:`maint-diagrams` show how to
+write them, and how they are rendered. In an issue body, GitHub renders
+``$…$`` and fenced ``math`` blocks for math, and fenced ``mermaid`` blocks for
+diagrams.
+
+An article therefore has this shape (here in reStructuredText; an issue body
+uses the same headings in Markdown)::
+
+    Merging two images
+    ==================
+
+    **TL;DR:** the Merge node puts image A over image B; with
+    premultiplied colors, the "over" operation is a single
+    weighted sum.
+
+    The summary, a few paragraphs: what "over" computes, why the
+    inputs must be premultiplied, and what goes wrong when they
+    are not.
+
+    This page first shows how the inputs reach the node, then
+    derives the formula, and last lists the common mistakes.
+
+    The inputs
+    ----------
+
+    The first section, which the next one builds on: two inputs,
+    and an output.
+
+    .. mermaid::
+       :alt: Images A and B go into the Merge node, which outputs A over B.
+
+       flowchart LR
+           A["image A"] --> Merge
+           B["image B"] --> Merge
+           Merge --> Out["A over B"]
+
+    The formula
+    -----------
+
+    Each output pixel combines the two inputs above in one sum,
+    where :math:`\alpha_A` is the opacity of A:
+
+    .. math::
+
+       c_{\mathrm{out}} = c_A + (1 - \alpha_A)\, c_B
+
+    Common mistakes
+    ---------------
+
+    The last section, which follows from the formula: what happens
+    when an input is not premultiplied.
+
+*Why: these articles are read cold, long after they are written, by people
+who were not there; a reader who gets the conclusion first, then the map of
+the article, finds what they need and follows the rest.*
+
 Reviews
 -------
 
@@ -851,6 +963,15 @@ Reviews
   (for a pull request, the final reconciled review), posted once the
   maintainer approves it;
   a pull request that needs changes goes back to draft until it is updated.
+- **A push to an external pull request thanks its contributor.**
+  Every push to a pull request from an external contributor comes with a
+  warm comment for them. It thanks them for what they contributed. It then
+  says what was removed or rewritten and why, grouped by reason (a project
+  rule, a bug, the OpenFX specification, a reference-host defect that is not
+  copied, restructured tests or documentation), what stays as they wrote it,
+  and what would be welcome from them next. It opens the cycle's final
+  reconciled review or goes just before it, and is posted once the
+  maintainer approves its text.
 
 Issues
 ------
@@ -956,6 +1077,46 @@ These rules apply to the unit and script tests of every repository (Natron's
   stay covered.
 - **CI:** a failure shows whether it is functional or regression (two
   ``ctest`` steps in Natron, no extra job); both must pass to merge.
+
+Natron-Tests: integration and parity
+------------------------------------
+
+- **Two suites.** ``integration/`` has Natron's render tests
+  (``runTests.sh``, run from that directory) and their known-failure lists
+  (``integration/known_failures/``, see `Natron-Tests known failures`_);
+  CI runs it on every package. ``parity/`` has the comparisons with
+  reference hosts that run through Natron, which run locally:
+  ``parity/nuke/`` and ``parity/resolve/``, and ``parity/natron/``, the
+  tools that read Natron projects or run Natron. The parity checks against
+  stored reference-host renders (the Roto ones) stay in ``integration/``,
+  where CI runs them.
+- **A parity test that runs through Natron belongs in Natron-Tests,** a
+  plug-in's included: a test that renders with NatronRenderer or reads a
+  ``.ntp`` project goes in Natron-Tests' ``parity/``, under the directory of
+  its reference host.
+- **A plug-in repository keeps only the parity tests that run without
+  Natron,** on the reference host itself or on the small OpenFX hosts
+  (hostDemo, the Python host): openfx-misc and openfx-io in
+  ``tests/nuke/``. *Why: a plug-in change and the update of its expected
+  failures and twins land in one pull request, and plug-in code never
+  depends on Natron or Natron-Tests.*
+- **Only Natron-independent parity tools go in SupportExt** (``parity/``:
+  tiles for images too large for the reference host, its copy of an OCIO
+  configuration, SeNoise's histogram): no Natron binary, no Natron Python
+  API, no ``.ntp`` format, no Natron paths or environment variables. The
+  plug-in repositories call them through their ``SupportExt`` submodule
+  (``SupportExt/parity/``). The Natron layer (reading Natron projects,
+  converting them into reference-host scripts, rendering with
+  NatronRenderer) stays in Natron-Tests' ``parity/natron/``, which imports
+  the SupportExt tools through Natron-Tests' own ``SupportExt`` submodule,
+  pinned to the commit that its reference-host scripts were made with.
+  Natron-Tests depends on SupportExt, never the reverse. A tool change that
+  changes a generated script or a measured difference bumps the submodule
+  together with the regenerated files.
+- **Parity cases** use the node that the menu creates, and each documented
+  difference has a self-contained note. Known differences follow
+  :ref:`maint-reference-host-parity`. Details: Natron-Tests'
+  ``parity/README.md``.
 
 Natron-Tests known failures
 ---------------------------
@@ -1299,3 +1460,37 @@ and the rule each one replaced, so that the rules themselves need no dates:
        compared pixels all fail is a strict expected failure alone, and a case
        that Natron can't set up has no twin. Parity tests cover only the
        latest major version of each plug-in.
+       Natron-Tests has two suites, ``integration/`` and ``parity/`` (they
+       replaced the tests at the repository root and its
+       ``reference-host/`` tools).
+   * - 2026-12-12
+     - Articles (a new page or a new multi-page section of the guides under
+       ``Documentation/``, a design document, a long-form issue body such as
+       a survey or a design proposal) are written for a human reader: a
+       TL;DR, then a larger summary, then an introduction that presents the
+       organization of the article; the text flows and needs no outside
+       context. The rule applies to new articles only: existing pages are not
+       converted, not even when they are rewritten. Math is written for
+       KaTeX, and diagrams and graphs in Mermaid. Every push to an external contributor's pull request comes
+       with a warm comment that thanks them, explains what was removed or
+       rewritten and why, says what stays as they wrote it, and what would be
+       welcome next. CI runs only for pull requests that change code that CI
+       compiles or runs: documentation, SDK and packaging-repository pull
+       requests get no pull-request CI (it replaced documentation in the
+       local tier and SDK files in the CI tier). Documentation and SDK pull
+       requests merge without waiting for CI, once the reviewers say "merge"
+       and the maintainer's approval names them; the run on the base branch
+       after the merge catches a breakage (it replaced waiting for green CI). A twin that leaves out the pixels past the standard tolerance also bounds them (``outliers`` with ``outlier_tolerance``; a NaN always fails), and a difference whose compared pixels all fail still gets a twin with a value bound when that bound is tight (about 10 % of the signal range).
+   * - 2026-12-12
+     - Natron-Tests keeps the parity tests that run through Natron
+       (NatronRenderer, ``.ntp`` projects), a plug-in's included, in
+       ``parity/nuke/`` and ``parity/resolve/``; each plug-in repository
+       keeps the parity tests that run on the reference host or on the
+       small OpenFX hosts (hostDemo, the Python host) in its own repository
+       (it replaced one directory per repository under Natron-Tests'
+       ``parity/nuke/`` and ``parity/resolve/``). The Natron-independent
+       parity tools moved from Natron-Tests' ``parity/common/`` to
+       SupportExt's ``parity/``, which the plug-in repositories and
+       Natron-Tests use through their ``SupportExt`` submodule; the Natron
+       layer stays in Natron-Tests' ``parity/natron/``. Natron-Tests depends
+       on SupportExt, never the reverse.

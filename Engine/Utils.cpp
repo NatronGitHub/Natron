@@ -121,7 +121,7 @@ convertUrlsToHtmlLinks(const QString &html)
     return linked;
 }
 
-// use genHTML=true when generating markdown for md4c. false for pandoc
+// use genHTML=true when generating markdown for md4c, false for the reST pages (tools/genStaticDocs.sh)
 QString
 convertFromPlainTextToMarkdown(const QString &plain_, bool genHTML, bool isTableElement)
 {
@@ -144,14 +144,15 @@ convertFromPlainTextToMarkdown(const QString &plain_, bool genHTML, bool isTable
 
     // We must also escape angle brackets < and > , so that they don't become HTML tags
 
-    // With genHTML, the Markdown extensions enabled in Markdown::convert2html() also
-    // make these characters special, so they are backslash-escaped too:
+    // The Markdown extensions of both readers (Markdown::convert2html() for genHTML, the reST
+    // converter of genStaticDocs.sh otherwise) make these characters special, so they are
+    // backslash-escaped too:
     // ^    superscript (^text^)
     // ~    subscript (~text~) and strikethrough (~~text~~)
     // $    LaTeX math ($...$ and $$...$$)
-    // =    highlight (==text==), and setext headers (a line of =)
+    // =    highlight (==text==, md4c only), and setext headers (a line of =, both)
 
-    // we do a hack for multiline elements, because the markdown->rst conversion by pandoc doesn't use the line block syntax.
+    // we do a hack for multiline elements, because the markdown->rst conversion (tools/md2rst.py) doesn't use the line block syntax.
     // what we do here is put a supplementary dot at the beginning of each line, which is then converted to a pipe '|' in the
     // genStaticDocs.sh script by a simple sed command after converting to RsT
     bool isMultilineElement = isTableElement && plain.contains(QLatin1Char('\n'));
@@ -175,10 +176,10 @@ convertFromPlainTextToMarkdown(const QString &plain_, bool genHTML, bool isTable
             plain[i] == QLatin1Char('-') ||
             plain[i] == QLatin1Char('.') ||
             plain[i] == QLatin1Char('!') ||
-            ( genHTML && ( plain[i] == QLatin1Char('^') ||
-                           plain[i] == QLatin1Char('~') ||
-                           plain[i] == QLatin1Char('$') ||
-                           plain[i] == QLatin1Char('=') ) ) ) {
+            plain[i] == QLatin1Char('^') ||
+            plain[i] == QLatin1Char('~') ||
+            plain[i] == QLatin1Char('$') ||
+            plain[i] == QLatin1Char('=') ) {
             escaped += QLatin1Char('\\');
         } else if ( plain[i] == QLatin1Char('<') ) {
             escaped += QString::fromUtf8("&lt;");
@@ -195,13 +196,13 @@ convertFromPlainTextToMarkdown(const QString &plain_, bool genHTML, bool isTable
                 if (genHTML) {
                     // we are generating markdown for md4c
 
-                    // "<br />" should work, but actually it doesn't work well and is ignored by pandoc in many cases
+                    // "<br />": a line break inside the table cell
                     escaped += QString::fromUtf8("<br />");
                     outputChar = false;
                 } else {
-                    // we are generating markdown for pandoc
+                    // we are generating markdown for the reST pages (tools/md2rst.py, which reads pandoc's Markdown)
 
-                    // see http://rmarkdown.rstudio.com/authoring_pandoc_markdown.html
+                    // see https://pandoc.org/MANUAL.html#extension-escaped_line_breaks
                     // A backslash followed by a newline is also a hard line break.
                     // Note: in multiline and grid table cells, this is the only way
                     // to create a hard line break, since trailing spaces in the cells are ignored.

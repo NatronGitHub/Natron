@@ -9,7 +9,7 @@ Switch node
 
 |pluginIcon| 
 
-*This documentation is for version 1.0 of Switch (net.sf.openfx.switchPlugin).*
+*This documentation is for version 1.1 of Switch (net.sf.openfx.switchPlugin).*
 
 Description
 -----------
@@ -23,8 +23,6 @@ Automatic selection works by selecting, at any given time, the first input which
 A typical use case is a graph where an edited movie is used as input, then split into shots using one FrameRange plugin per shot (with “before” and “after” set to “Black”), followed by a different processing for each shot (e.g. stabilization, color correction, cropping), and all outputs are gathered into an edited movie using a single “Switch” plug-in in automatic mode. In this graph, no plug-in shifts time, and thus there is no risk of desynchronization, whereas using “AppendClip” instead of “Switch” may shift time if there is an error in one of the FrameRange ranges (a typical error is to use the same frame number as the last frame of shot n and the first frame of shot n+1).
 
 This plugin concatenates transforms.
-
-See also: https://web.archive.org/web/20220120145727/http://opticalenquiry.com/nuke/index.php?title=Switch
 
 Inputs
 ------

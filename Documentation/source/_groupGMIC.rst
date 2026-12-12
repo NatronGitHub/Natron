@@ -8,9 +8,10 @@ The following sections contain documentation about every node in the G'MIC group
 .. toctree::
     :maxdepth: 1
 
-    Arrays & Tiles nodes <_groupGMIC_ArraysTiles.rst>
+    About nodes <_groupGMIC_About.rst>
+    Arrays and Tiles nodes <_groupGMIC_ArraysandTiles.rst>
     Artistic nodes <_groupGMIC_Artistic.rst>
-    Black & White nodes <_groupGMIC_BlackWhite.rst>
+    Black and White nodes <_groupGMIC_BlackandWhite.rst>
     Colors nodes <_groupGMIC_Colors.rst>
     Contours nodes <_groupGMIC_Contours.rst>
     Deformations nodes <_groupGMIC_Deformations.rst>
@@ -19,13 +20,14 @@ The following sections contain documentation about every node in the G'MIC group
     Frames nodes <_groupGMIC_Frames.rst>
     Frequencies nodes <_groupGMIC_Frequencies.rst>
     Layers nodes <_groupGMIC_Layers.rst>
-    Lights & Shadows nodes <_groupGMIC_LightsShadows.rst>
-    Misc nodes <_groupGMIC_Misc.rst>
-    Nature nodes <_groupGMIC_Nature.rst>
-    Others nodes <_groupGMIC_Others.rst>
+    Lights and Shadows nodes <_groupGMIC_LightsandShadows.rst>
+    Map Projection nodes <_groupGMIC_MapProjection.rst>
     Patterns nodes <_groupGMIC_Patterns.rst>
     Rendering nodes <_groupGMIC_Rendering.rst>
     Repair nodes <_groupGMIC_Repair.rst>
+    Sequences nodes <_groupGMIC_Sequences.rst>
+    Silhouettes nodes <_groupGMIC_Silhouettes.rst>
+    Stereoscopic 3D nodes <_groupGMIC_Stereoscopic3D.rst>
+    Testing nodes <_groupGMIC_Testing.rst>
     Various nodes <_groupGMIC_Various.rst>
-    plugins/eu.gmic.AboutGMIC.rst
 

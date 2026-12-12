@@ -16,14 +16,18 @@ The following sections contain documentation about every node in the Color group
     plugins/net.sf.openfx.ColorLookupPlugin.rst
     plugins/net.sf.openfx.ColorSuppress.rst
     plugins/net.sf.cimg.CImgEqualize.rst
+    plugins/net.sf.openfx.ExposurePlugin.rst
     plugins/net.sf.openfx.GradePlugin.rst
     plugins/net.sf.openfx.HSVToolPlugin.rst
     plugins/net.sf.cimg.CImgHistEQ.rst
     plugins/net.sf.openfx.HueCorrect.rst
+    plugins/net.sf.openfx.HueShift.rst
     plugins/net.sf.openfx.Invert.rst
     plugins/net.sf.openfx.Log2Lin.rst
     plugins/net.sf.openfx.PLogLin.rst
     plugins/net.sf.openfx.Quantize.rst
     plugins/net.sf.openfx.SaturationPlugin.rst
+    plugins/net.sf.openfx.Threshold.rst
     plugins/net.sf.openfx.VectorToColorPlugin.rst
+    plugins/net.sf.openfx.WhiteBalance.rst
 

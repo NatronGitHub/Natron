@@ -71,6 +71,26 @@ Detecting Natron
     Natron reports another host's name to some plug-ins known to accept only
     that host.
 
+Change reasons
+    Natron reports every change that the plug-in doesn't make itself with
+    ``kOfxChangeUserEdited`` in ``kOfxActionInstanceChanged``: edits in the
+    GUI, undo and redo, **Restore Defaults**, the values that Python sets
+    (``setValue()``, ``resetToDefault()``) and those that a PyPlug or an
+    exported group sets when it is created, the refresh of a linked
+    parameter, and the keyframes that Natron deletes. OpenFX counts
+    "undo/redos, resets and loading values from files or presets" as user
+    edits. A script sets its values one at a time, in the order in which the
+    plug-in defined its parameters, each as a user edit. A plug-in that
+    changes other parameters when the user edits one (a gang, for example)
+    then changes them on a reset or a reload too, and an exported group or a
+    PyPlug can come back with other values than those it saved: keep such a
+    coupling off by default, as openfx-misc's Exposure does with its **Gang**
+    option. The values of a saved project are set before
+    ``kOfxActionCreateInstance`` and get no InstanceChanged, except for the
+    nodes inside a PyPlug, which get them after ``kOfxActionCreateInstance``
+    (still with no InstanceChanged): don't derive state from the parameter
+    values in CreateInstance only.
+
 Natron extensions
     ``ofxNatron.h`` defines Natron's extensions to OpenFX: multi-plane images
     and channel selectors, transform and distortion concatenation, host

@@ -94,12 +94,22 @@ Images and color
 ----------------
 
 - ``Image`` (``Image.cpp``, ``ImageConvert.cpp``, ``ImageCopyChannels.cpp``,
-  ``ImageMaskMix.cpp``): the tiled floating-point image buffer, the fundamental
-  data the pipeline moves around. ``ImageParams``, ``ImageKey`` and
+  ``ImageMaskMix.cpp``): the image buffer, the fundamental data the pipeline
+  moves around. An image is one contiguous buffer over its bounds, which
+  can be smaller than its region of definition and grow when a later render
+  needs more (``Image::ensureBounds``). Its bit depth is byte, short or
+  float: ``ImageBitDepthEnum`` also lists half, but 2.6 does not implement
+  it, and the OpenFX host does not offer it to plug-ins. An image has an
+  optional per-pixel bitmap of the pixels already rendered; it is not
+  tiled. Only the viewer texture
+  cache (``FrameEntry``) is made of tiles. ``ImageParams``, ``ImageKey`` and
   ``ImagePlaneDesc`` describe an image and its layer/channel layout.
 - ``RectI`` / ``RectD``: integer and double rectangles (regions).
 - Color management: ``Lut.cpp`` (color-space lookup tables) and the
-  ``Color::Lut`` API, feeding into OpenColorIO integration.
+  ``Color::Lut`` API. Natron does not link OpenColorIO: it puts the
+  configuration chosen in the preferences in the ``OCIO`` environment
+  variable, which the OCIO plug-ins of openfx-io read
+  (``Settings::tryLoadOpenColorIOConfig``).
 - ``Texture`` / ``TextureRect``: GL textures for the viewer.
 
 Roto and paint

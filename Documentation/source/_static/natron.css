@@ -1,0 +1,248 @@
+/* The look of the Natron website (https://natrongithub.github.io/) for the
+   Natron documentation: the palette, in light and dark mode, for the three
+   kinds of pages that use it.
+   - Read the Docs: the Furo theme (conf.py); its colour variables are mapped
+     to the palette below.
+   - The documentation bundled with Natron: Sphinx's alabaster theme; its
+     colour options (conf.py) are the palette variables, and the rules of the
+     "alabaster" section below add what it has no option for.
+   - The pages that Natron writes at run time (Engine/NodeDocumentation.cpp,
+     Engine/Settings.cpp): a plain page, body class "natron-plain".
+   Furo has a light/dark toggle (body[data-theme]); the other pages follow the
+   system setting. */
+
+/* -- Palette ---------------------------------------------------------------- */
+
+:root {
+  --natron-purple: #7748ff;
+  --natron-pink: #ff586f;
+  --natron-brand: #5a2fe0;
+  --natron-link: #5a2fe0;
+  --natron-visited: #7a3fb8;
+  --natron-text: #1d1b26;
+  --natron-text-muted: #5b5870;
+  --natron-bg: #ffffff;
+  --natron-sidebar: #f5f2fd;
+  --natron-border: #e3ddf7;
+  --natron-code-bg: #f3f1f8;
+  --natron-admonition-bg: #f5f2fd;
+  --natron-warn-bg: #fdecef;
+  --natron-logo-filter: none;
+  --natron-font: "Inter var", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+body[data-theme="dark"] {
+  --natron-brand: #a990ff;
+  --natron-link: #4295f3;
+  --natron-visited: #c58cf0;
+  --natron-text: #eceff4;
+  --natron-text-muted: #a3a7b5;
+  --natron-bg: #0e0f12;
+  --natron-sidebar: #1b1232;
+  --natron-border: #2c2148;
+  --natron-code-bg: #1a1b22;
+  --natron-admonition-bg: #1b1232;
+  --natron-warn-bg: #3a1620;
+  --natron-logo-filter: invert(1);
+}
+
+@media (prefers-color-scheme: dark) {
+  body:not([data-theme="light"]) {
+    --natron-brand: #a990ff;
+    --natron-link: #4295f3;
+    --natron-visited: #c58cf0;
+    --natron-text: #eceff4;
+    --natron-text-muted: #a3a7b5;
+    --natron-bg: #0e0f12;
+    --natron-sidebar: #1b1232;
+    --natron-border: #2c2148;
+    --natron-code-bg: #1a1b22;
+    --natron-admonition-bg: #1b1232;
+    --natron-warn-bg: #3a1620;
+    --natron-logo-filter: invert(1);
+  }
+}
+
+/* The website's purple-to-pink gradient, as a thin bar at the top. */
+body::before {
+  content: "";
+  display: block;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 100;
+  background: linear-gradient(to right, var(--natron-purple), var(--natron-pink));
+}
+
+/* -- Furo -------------------------------------------------------------------- */
+
+/* The :not(#natron) raises the specificity above Furo's own light, dark and
+   auto rules. */
+body:not(#natron) {
+  --font-stack: var(--natron-font);
+  --color-brand-primary: var(--natron-brand);
+  --color-brand-content: var(--natron-link);
+  --color-brand-visited: var(--natron-visited);
+  --color-foreground-primary: var(--natron-text);
+  --color-background-primary: var(--natron-bg);
+  --color-background-secondary: var(--natron-sidebar);
+  --color-sidebar-background: var(--natron-sidebar);
+  --color-sidebar-background-border: var(--natron-border);
+}
+
+.sidebar-logo {
+  max-width: 3rem;
+}
+
+/* The lettermark is black: white in dark mode (sphinxcontrib-mermaid draws
+   the diagrams with the dark mermaid theme by itself). */
+.sidebar-logo,
+div.sphinxsidebarwrapper img.logo,
+.natron-plain .natron-logo {
+  filter: var(--natron-logo-filter);
+}
+
+/* -- alabaster --------------------------------------------------------------- */
+
+div.sphinxsidebar {
+  background-color: var(--natron-sidebar);
+  border-radius: 0.5rem;
+  padding: 0.5rem 0;
+}
+
+div.sphinxsidebarwrapper img.logo {
+  max-width: 4rem;
+}
+
+div.body a:visited {
+  color: var(--natron-visited);
+}
+
+div.body h1, div.body h2, div.body h3, div.body h4, div.body h5, div.body h6,
+div.sphinxsidebar h3, div.sphinxsidebar h4,
+div.sphinxsidebar h3 a, div.sphinxsidebar h1.logo a {
+  color: var(--natron-text);
+}
+
+div.body table.docutils td, div.body table.docutils th {
+  border-color: var(--natron-border);
+}
+
+div.sphinxsidebar input {
+  background-color: var(--natron-bg);
+  color: var(--natron-text);
+  border-color: var(--natron-border);
+}
+
+/* The code colours are those of a light background: keep one in dark mode. */
+div.body div.highlight pre {
+  color: #1d1b26;
+}
+
+/* -- The pages that Natron writes at run time ---------------------------------- */
+
+body.natron-plain {
+  margin: 0;
+  background-color: var(--natron-bg);
+  color: var(--natron-text);
+  font-family: var(--natron-font);
+  line-height: 1.5;
+}
+
+.natron-plain a {
+  color: var(--natron-link);
+}
+
+.natron-plain a:visited {
+  color: var(--natron-visited);
+}
+
+.natron-plain .natron-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.5rem;
+  padding: 0.75rem 1.5rem;
+  background-color: var(--natron-sidebar);
+  border-bottom: 1px solid var(--natron-border);
+}
+
+.natron-plain .natron-home {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 600;
+  font-size: 1.2rem;
+  color: var(--natron-text);
+  text-decoration: none;
+}
+
+.natron-plain .natron-logo {
+  height: 2rem;
+}
+
+.natron-plain .natron-guides {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+}
+
+.natron-plain .natron-guides a {
+  text-decoration: none;
+}
+
+.natron-plain .natron-search {
+  margin-left: auto;
+}
+
+.natron-plain .natron-search input[type="search"] {
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--natron-border);
+  border-radius: 0.3rem;
+  background-color: var(--natron-bg);
+  color: var(--natron-text);
+}
+
+.natron-plain .natron-breadcrumbs,
+.natron-plain .natron-body,
+.natron-plain .natron-footer {
+  max-width: 50rem;
+  margin: 0 auto;
+  padding: 0 1.5rem;
+}
+
+.natron-plain .natron-breadcrumbs {
+  padding-top: 1rem;
+  color: var(--natron-text-muted);
+  font-size: 0.9rem;
+}
+
+.natron-plain .natron-footer {
+  margin-top: 2rem;
+  padding-top: 1rem;
+  padding-bottom: 1rem;
+  border-top: 1px solid var(--natron-border);
+  color: var(--natron-text-muted);
+  font-size: 0.85rem;
+}
+
+.natron-plain table {
+  border-collapse: collapse;
+}
+
+.natron-plain th,
+.natron-plain td {
+  border: 1px solid var(--natron-border);
+  padding: 0.3rem 0.6rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.natron-plain code,
+.natron-plain pre {
+  background-color: var(--natron-code-bg);
+  border-radius: 0.2rem;
+  padding: 0.1rem 0.3rem;
+}

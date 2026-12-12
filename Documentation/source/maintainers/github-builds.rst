@@ -54,6 +54,10 @@ Overview
    * - *Project Python round trip* (``project_python_roundtrip.yml``)
      - Sunday 13:37 UTC; by hand
      - the Python project format against the ``.ntp``, on the packages
+   * - *ThreadSanitizer* (``tsan.yml``)
+     - Sunday 07:17 UTC; by hand
+     - ``Tests`` built with ThreadSanitizer on Linux, for data races
+       (`Other workflows`_)
    * - *Release version feed* (``release_feed.yml``)
      - a stable pre-release is turned into a release; by hand
      - ``LATEST_VERSION.txt``, an asset of that release (`The update feeds`_)
@@ -205,6 +209,10 @@ RB-2.6, one after the other (after the plug-in repositories' Saturday runs):
      - ``build_installer.yml``
      - x86_64 (UCRT64) and ARM64 (CLANGARM64), GPL only, ``natron_testing``,
        ``natron-weekly``
+   * - 07:17
+     - ``tsan.yml``
+     - ``Tests`` built with ThreadSanitizer on Linux (see
+       `Other workflows`_)
    * - 13:37
      - ``project_python_roundtrip.yml``
      - uses the packages of the runs above
@@ -851,13 +859,28 @@ what uses them: the Linux SDK (automatic, through its hash), the macOS SDK
 Natron-Tests
 ------------
 
-`Natron-Tests <https://github.com/NatronGitHub/Natron-Tests>`_ is the render
-regression suite: ``runTests.sh`` renders each test project with
-``NatronRenderer`` and compares the result with its reference images. The
-package workflows run it on the packaged Natron, with its bundled plug-ins,
-from Natron-Tests' ``master``: ``linux_packages.yml`` (``test`` and
-``test_latest``), ``macos_dmg_tests.yml`` (called by ``macos_dmg.yml`` for
-``macos_x86_64.yml`` and ``macos_arm64.yml``), and ``build_installer.yml``
+`Natron-Tests <https://github.com/NatronGitHub/Natron-Tests>`_ has two
+suites. ``integration/`` is the render regression suite: ``runTests.sh``,
+run from that directory, renders each test project with ``NatronRenderer``
+and compares the result with its reference images. ``parity/`` has the
+comparisons with reference hosts that run through Natron (``parity/nuke/``
+and ``parity/resolve/``),
+which need a reference host and run locally, not in CI (the checks against
+stored reference-host renders stay in ``integration/``); its ``README.md``
+gives their rules. The plug-in repositories keep the parity tests that run
+without Natron (on the reference host, hostDemo or the Python host) in their
+own repositories. Natron's parity tools are in ``parity/natron/``; the
+Natron-independent ones are in SupportExt's ``parity/``, which Natron-Tests
+has as its ``SupportExt`` submodule. The package workflows run the
+integration suite, which doesn't use the submodule, so they check Natron-Tests
+out without it. They run it on the packaged Natron, with its bundled
+plug-ins, from Natron-Tests' ``master`` (``natron_tests_ref`` selects another
+branch, tag or commit; a branch whose workflows still run the suite from the
+repository root uses the ``pre-reorg`` tag, the last commit with the old
+layout):
+``linux_packages.yml`` (``test`` and ``test_latest``), ``macos_dmg_tests.yml``
+(called by ``macos_dmg.yml`` for ``macos_x86_64.yml`` and
+``macos_arm64.yml``), and ``build_installer.yml``
 (``natron-tests``). ``tools/tart/natron-test.sh`` runs it by hand on a DMG in
 a clean macOS 14 tart VM, an optional check on the oldest supported macOS. Each
 uploads ``<package>-tests.txt``, ``-tests-summary.txt`` and
@@ -870,21 +893,21 @@ fails at once if it can't. The Windows ``natron-tests`` job leaves the
 download to ``runTests.sh``.
 
 **Known failures.** Natron-Tests lists the tests that are expected to fail in
-``known_failures/``: ``common.txt`` (every platform, where most of them should
-be), ``linux.txt``, ``macos.txt``, ``windows.txt``, and ``arm64.txt``,
-``x86_64.txt``. ``runTests.sh`` reports them as ``KNOWN FAIL``; a listed test
-that passes is an ``UNEXPECTED PASS`` and fails the run, like a failure that
-isn't listed, because the lists no longer describe the build. **Every entry
-cites an open Natron issue**: never add a test to a list without one, and when
-the issue is closed, remove the entry or give it another open issue. A test
-goes into a platform or architecture list only when a run shows that it
-passes elsewhere.
+``integration/known_failures/``: ``common.txt`` (every platform, where most of
+them should be), ``linux.txt``, ``macos.txt``, ``windows.txt``, and
+``arm64.txt``, ``x86_64.txt``. ``runTests.sh`` reports them as ``KNOWN FAIL``;
+a listed test that passes is an ``UNEXPECTED PASS`` and fails the run, like a
+failure that isn't listed, because the lists no longer describe the build.
+**Every entry cites an open Natron issue**: never add a test to a list without
+one, and when the issue is closed, remove the entry or give it another open
+issue. A test goes into a platform or architecture list only when a run shows
+that it passes elsewhere.
 
 **References.** To add a test or regenerate references, follow Natron-Tests'
-``README.md`` (e.g. its "FFmpeg reader tests" section: the ``TestRead*``
-references are the Linux x86_64 outputs of a ``linux_packages.yml`` run,
-checked against the aarch64 outputs). Run the workflows on a branch to check
-a change of Natron-Tests before merging it.
+``integration/README.md`` (e.g. its "FFmpeg reader tests" section: the
+``TestRead*`` references are the Linux x86_64 outputs of a
+``linux_packages.yml`` run, checked against the aarch64 outputs). Run the
+workflows on a branch to check a change of Natron-Tests before merging it.
 
 Other workflows
 ---------------
@@ -918,6 +941,38 @@ Other workflows
   issue that tracks it; remove the entry when the issue is fixed. The
   ``NtpPythonRoundTripTest`` ctest runs the same check on the built-in
   projects only.
+- **ThreadSanitizer** (``tsan.yml``, weekly and by hand): on Ubuntu 24.04,
+  Natron's ``Tests`` built with gcc, ``RelWithDebInfo`` and
+  ``NATRON_SANITIZE=thread``, and run whole under Xvfb, except for the tests
+  listed in ``TSAN_EXCLUDED``, each with its reason (those too slow under
+  ThreadSanitizer, the very deep graphs, and a test that compares render
+  times), and with the large project of the weekly ``Tests`` run; the GPU
+  suites run on their own, on Mesa's software OpenGL, PoCL's CPU OpenCL and
+  the tests' fake CUDA driver, as in the ``Tests`` workflow; the overlay
+  drawing suites run on their own under Xvfb with Mesa's software OpenGL, and
+  so do, without a display, the search path suite and the deep graph suite
+  (for the runner's memory). The job fails if an excluded pattern no longer
+  matches a test, if fewer tests ran than ``Tests`` lists (without its
+  disabled tests), or if a test (or a part of one) of a run of its own
+  skipped. The summary gives the peak memory of each run. Qt 5 is not built
+  with ThreadSanitizer, so ThreadSanitizer can't see Qt's mutexes, wait
+  conditions, read-write locks, semaphores, thread ends, thread pool, futures,
+  queued signals and invoked functions: ``Global/QtThreadSanitizer.cpp``,
+  compiled into each executable of such a build, tells it about them, as the
+  ordering of a lock and an unlock only: the job finds data races, not
+  lock-order inversions of Qt's mutexes. The tests run with
+  ``ignore_noninstrumented_modules=1`` (the reports inside Qt, glibc and the
+  other libraries that aren't instrumented are ignored),
+  ``allocator_may_return_null=1`` (tests of failed allocations) and under
+  ``setarch -R`` (ThreadSanitizer refuses the randomized memory layout of the
+  runner's kernel). Any ThreadSanitizer report that ``Tests/tsan.supp``
+  doesn't suppress fails the job, as does a test failure. That file has only
+  exact suppressions of false positives, each with its reason; a real race is
+  never suppressed: the weekly run that finds it gets an issue where its cause
+  lives, then a fix. Each process writes its reports to a file of the ``tsan
+  reports`` artifact, and the job summary counts them. It never skips (apt
+  packages and the ``natron_testing`` plug-ins, none pinned) and publishes
+  nothing.
 - **Forward merge** (``forward_merge.yml``): on every push to RB-2.6, keeps
   one "Merge RB-2.6 into RB-2.7" pull request open (its head branch is RB-2.6
   itself), and opens an issue if the branches conflict; a push to RB-2.7

@@ -2664,7 +2664,13 @@ void
 Knob<T>::resetToDefaultValue(int dimension)
 {
     resetToDefaultValueWithoutSecretNessAndEnabledNess(dimension);
-    setSecret( getDefaultIsSecret() );
+    // the visible state of a project parameter is Natron's (KnobHelper::hasModificationsForSerialization()): the reset
+    // of its value (Reset to default in its right-click menu, Restore Defaults) keeps it, e.g. "Natron 2.5 Alpha to
+    // Color" shown in a project that comes from Natron 2.5; a new project gives the default one back
+    // (Project::doResetEnd()) (#2792)
+    if ( !getHolder() || !getHolder()->isProject() ) {
+        setSecret( getDefaultIsSecret() );
+    }
     setEnabled( dimension, isDefaultEnabled(dimension) );
 }
 
@@ -2725,7 +2731,9 @@ KnobDoubleBase::resetToDefaultValue(int dimension)
     if (_signalSlotHandler) {
         _signalSlotHandler->s_valueChanged(ViewSpec::all(), dimension, eValueChangedReasonRestoreDefault);
     }
-    setSecret( getDefaultIsSecret() );
+    if ( !getHolder() || !getHolder()->isProject() ) { // as Knob<T>::resetToDefaultValue()
+        setSecret( getDefaultIsSecret() );
+    }
     setEnabled( dimension, isDefaultEnabled(dimension) );
 }
 

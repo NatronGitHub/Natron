@@ -703,7 +703,11 @@ private:
         std::string typeName = isBytes ? KnobString::typeNameStatic() : _typeName;
         ar & ::boost::serialization::make_nvp("Type", typeName);
         ar & ::boost::serialization::make_nvp("Dimension", _dimension);
-        bool secret = _knob->getIsSecret();
+        // the default visible state for a project parameter, whose state is Natron's (see
+        // KnobHelper::hasModificationsForSerialization()), e.g. "Natron 2.5 Alpha to Color" shown in a project that
+        // comes from Natron 2.5 (#2792)
+        const KnobHolder* holder = _knob->getHolder();
+        bool secret = (holder && holder->isProject()) ? _knob->getDefaultIsSecret() : _knob->getIsSecret();
         ar & ::boost::serialization::make_nvp("Secret", secret);
         ar & ::boost::serialization::make_nvp("MasterIsAlias", _masterIsAlias);
 

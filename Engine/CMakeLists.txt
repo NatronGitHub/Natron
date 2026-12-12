@@ -63,6 +63,18 @@ list(APPEND NatronEngine_SOURCES
     ../libs/SequenceParsing/SequenceParsing.cpp
 )
 add_library(NatronEngine STATIC ${NatronEngine_HEADERS} ${NatronEngine_SOURCES})
+# ThreadSanitizer builds with Qt 5 on Linux: ThreadSanitizer is told about the locks of Qt's mutexes,
+# which it can't see (see Global/QtThreadSanitizer.cpp), in each executable that links the Engine
+# (an INTERFACE source of the executables only: each of them compiles it, and its definitions come
+# before libQt5Core's; it includes and calls QtConcurrent)
+if(NATRON_SANITIZE MATCHES "(^|,)thread(,|$)" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    if(NATRON_QT6)
+        message(FATAL_ERROR "TODO(Qt6): port Global/QtThreadSanitizer.cpp to Qt 6 (its QWaitCondition, QReadWriteLock and QSemaphore; Qt 6 annotates QMutex itself)")
+    endif()
+    target_sources(NatronEngine INTERFACE
+        "$<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:${CMAKE_CURRENT_SOURCE_DIR}/../Global/QtThreadSanitizer.cpp>")
+    target_link_libraries(NatronEngine INTERFACE Qt::Concurrent)
+endif()
 # the date of a snapshot build, for the update check (see the top-level CMakeLists.txt)
 if(NOT NATRON_BUILD_DATE STREQUAL "")
     set_property(SOURCE AppInstance.cpp APPEND PROPERTY COMPILE_DEFINITIONS NATRON_BUILD_DATE=${NATRON_BUILD_DATE})

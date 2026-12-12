@@ -9,7 +9,7 @@ ZRemap node
 
 |pluginIcon| 
 
-*This documentation is for version 1.0 of ZRemap (fr.inria.ZRemap).*
+*This documentation is for version 2.0 of ZRemap (fr.inria.ZRemap).*
 
 Description
 -----------

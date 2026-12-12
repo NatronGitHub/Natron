@@ -549,7 +549,7 @@ Two independent test layers:
 To run the full suite by hand against a built app::
 
     git clone https://github.com/NatronGitHub/Natron-Tests.git
-    cd Natron-Tests
+    cd Natron-Tests/integration
     APP=.../Natron.app
     env SRCDIR="$PWD" \
         OCIO="$APP/Contents/Resources/OpenColorIO-Configs/blender/config.ocio" \
@@ -577,10 +577,10 @@ through ``macos_dmg_tests.yml``) on a fresh macOS 26 runner, with Homebrew
 moved away and no MacPorts, and attach these files and the DMG to the
 release on pre-release tags.
 The known failures are listed in Natron-Tests, shared by the three platforms:
-``known_failures/common.txt``, ``macos.txt``, ``linux.txt``, ``windows.txt``,
-``arm64.txt`` and ``x86_64.txt`` (one test per line, with its issue).
-``runTests.sh`` reports them as ``KNOWN FAIL``, and a listed test that passes as
-``UNEXPECTED PASS``, which fails the run: update the lists then. See
+``integration/known_failures/common.txt``, ``macos.txt``, ``linux.txt``,
+``windows.txt``, ``arm64.txt`` and ``x86_64.txt`` (one test per line, with its
+issue). ``runTests.sh`` reports them as ``KNOWN FAIL``, and a listed test that
+passes as ``UNEXPECTED PASS``, which fails the run: update the lists then. See
 ``tools/tart/README.md``.
 
 Gotchas:
@@ -588,8 +588,8 @@ Gotchas:
 - ``runTests.sh`` runs ``set -e`` and downloads two example assets
   (``Natron_2.3.12_Spaceship.zip``, ``Natron_2.3.12_BayMax.zip``) from
   SourceForge at startup. A transient network/SSL error there aborts the whole
-  suite before any test runs. Pre-download both zips into the ``SRCDIR`` (or the
-  Natron-Tests dir) to skip the flaky fetch.
+  suite before any test runs. Pre-download both zips into the ``SRCDIR`` (or
+  Natron-Tests' ``integration/`` directory) to skip the flaky fetch.
 - ``idiff`` thresholds are strict. After a toolchain bump (ffmpeg, OpenImageIO,
   ImageMagick) many "failures" are **stale reference images**: the output is
   visually identical but not bit-identical (lossy-codec precision, anti-aliased

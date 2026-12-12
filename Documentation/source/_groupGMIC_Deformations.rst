@@ -8,34 +8,58 @@ The following sections contain documentation about every node in the G'MIC / Def
 .. toctree::
     :maxdepth: 1
 
+    plugins/eu.gmic.AspectAdjustment.rst
+    plugins/eu.gmic.Breaks.rst
     plugins/eu.gmic.CartesianTransform.rst
     plugins/eu.gmic.CircleTransform.rst
     plugins/eu.gmic.ConformalMaps.rst
+    plugins/eu.gmic.ContinuousDroste.rst
     plugins/eu.gmic.Crease.rst
     plugins/eu.gmic.DistortLens.rst
+    plugins/eu.gmic.DistortRBF.rst
     plugins/eu.gmic.DropWater.rst
     plugins/eu.gmic.EquirectangulartoNadirZenith.rst
     plugins/eu.gmic.EuclideanPolar.rst
     plugins/eu.gmic.FishEye.rst
     plugins/eu.gmic.Flower.rst
+    plugins/eu.gmic.GlassDoor.rst
+    plugins/eu.gmic.HeightfieldWarp.rst
+    plugins/eu.gmic.InverseBezierWarp.rst
     plugins/eu.gmic.KaleidoscopeBlended.rst
+    plugins/eu.gmic.KaleidoscopeLayerCake.rst
     plugins/eu.gmic.KaleidoscopePolar.rst
+    plugins/eu.gmic.KaleidoscopeReptorianPolar.rst
     plugins/eu.gmic.KaleidoscopeSymmetry.rst
+    plugins/eu.gmic.LayerCake2.rst
+    plugins/eu.gmic.LogarithmicDistortion.rst
+    plugins/eu.gmic.Moon2panorama.rst
+    plugins/eu.gmic.PageCurl.rst
     plugins/eu.gmic.Perspective.rst
+    plugins/eu.gmic.PixelPush.rst
+    plugins/eu.gmic.PoincarDisk.rst
+    plugins/eu.gmic.PointWarp.rst
     plugins/eu.gmic.PolarTransform.rst
+    plugins/eu.gmic.PowerTwirl.rst
     plugins/eu.gmic.Quadrangle.rst
     plugins/eu.gmic.Raindrops.rst
     plugins/eu.gmic.Random.rst
     plugins/eu.gmic.Reflection.rst
     plugins/eu.gmic.Ripple.rst
+    plugins/eu.gmic.RotatebyTorusMap.rst
     plugins/eu.gmic.Seamcarve.rst
+    plugins/eu.gmic.Shifter.rst
     plugins/eu.gmic.Sphere.rst
     plugins/eu.gmic.Spherize.rst
+    plugins/eu.gmic.SpiralDistortion.rst
     plugins/eu.gmic.SquaretoCircle.rst
+    plugins/eu.gmic.SquaretoCirclealt.rst
+    plugins/eu.gmic.SquarerootLogarithmicDistortion.rst
     plugins/eu.gmic.StereographicProjection.rst
+    plugins/eu.gmic.StitchDistort.rst
     plugins/eu.gmic.Symmetrize.rst
     plugins/eu.gmic.TexturedGlass.rst
     plugins/eu.gmic.Twirl.rst
+    plugins/eu.gmic.WarpRBF.rst
     plugins/eu.gmic.Water.rst
     plugins/eu.gmic.Wave.rst
     plugins/eu.gmic.Wind.rst

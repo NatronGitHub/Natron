@@ -8,5 +8,7 @@ The following sections contain documentation about every node in the Channel gro
 .. toctree::
     :maxdepth: 1
 
+    plugins/net.sf.openfx.CopyPlugin.rst
+    plugins/net.sf.openfx.LayerRename.rst
     plugins/net.sf.openfx.ShufflePlugin.rst
 
