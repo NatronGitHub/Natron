@@ -165,16 +165,19 @@ never its bugs.
   ``-ffast-math``: the handling of NaNs and infinities relies on its absence.
 - **Reference-host parity tests allow for rounding:** they compare with a
   tolerance for rounding differences, never pixel for pixel.
-- **Every deviation from the reference host that we accept is a pair of
-  tests:** a strict test at the standard tolerance, which stays an expected
-  failure, and a twin that passes. The twin's threshold is looser, or it
-  allows a count of pixels past the standard tolerance, or both, set just
-  above the largest deviation measured on the CI platforms (it differs
-  between platforms and compilers). *Why: the strict test notices when the
-  deviation goes away, the twin notices when it grows.*
-- **A difference that is a defect of the reference host, or a difference by
-  design over the whole image, is a strict expected failure alone,** with no
-  twin: there is no deviation of ours to bound.
+- **Every known difference from the reference host is a pair of tests,** a
+  defect of the reference host included: a strict test at the standard
+  tolerance, which stays an expected failure, and a twin that passes. The
+  twin's threshold is looser, or it allows a count of pixels past the
+  standard tolerance, or both, set just above the largest deviation
+  measured on the CI platforms (it differs between platforms and
+  compilers); or the twin is a case on a region that leaves out the
+  deviation. *Why: the strict test notices when the deviation goes away,
+  the twin notices when it grows, and a known difference doesn't hide a
+  regression in the rest of the output.*
+- **Only a case whose compared pixels all fail is a strict expected failure
+  alone,** and its note says that every pixel fails. A case that Natron
+  can't set up, because it lacks the feature, has no twin either.
 - **Parity tests cover only the latest major version of each plug-in,** not
   the obsolete ones.
 
@@ -919,8 +922,8 @@ These rules apply to the unit and script tests of every repository (Natron's
   same behaviour (name it, by id or file:line, and its assertion). "It never
   failed" is not a reason; when unsure, keep the test.
 - **Never weaken a test:** no looser assertions, new skips or expected
-  failures, or longer timeouts; tracked expected failures stay strict (an
-  accepted reference-host deviation also gets its passing twin:
+  failures, or longer timeouts; tracked expected failures stay strict (a
+  known reference-host difference also gets its passing twin:
   `Reference host: its features, not its bugs`_). A pull
   request that removes, fuses or moves tests lists each one with its reason and
   the test that covers it now, with the test counts and run time before and
@@ -1286,10 +1289,13 @@ and the rule each one replaced, so that the rules themselves need no dates:
        a week whose pinned build skips, on the latest published build that
        matched the key, as the Linux packages' tests do (it replaced
        skipping them along with the package).
-       Every deviation from the reference host that we accept is a strict
-       expected failure paired with a passing twin, whose threshold, allowed
-       pixel count, or both, are set just above the largest deviation
-       measured on the CI platforms (it replaced the strict expected failure
-       alone); a defect of the reference host, or a difference by design
-       over the whole image, stays a strict expected failure alone. Parity
-       tests cover only the latest major version of each plug-in.
+       Every known difference from the reference host, a defect of the
+       reference host included, is a strict expected failure paired with a
+       passing twin: a threshold, an allowed pixel count, or both, set just
+       above the largest deviation measured on the CI platforms, or a case on
+       a region that leaves out the deviation (it replaced the strict expected
+       failure alone, kept until then for a defect of the reference host and
+       for a difference by design over the whole image). Only a case whose
+       compared pixels all fail is a strict expected failure alone, and a case
+       that Natron can't set up has no twin. Parity tests cover only the
+       latest major version of each plug-in.
