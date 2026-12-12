@@ -140,11 +140,12 @@ jobs:
           # still leaves the reports and the summary), in the log $3, through the command that follows (if
           # any); fails if fewer tests ran than it lists. The summary has the peak memory of Tests (its maximum
           # resident set size, from /usr/bin/time), against the runner's memory.
-          # The status is that of Tests itself, from /usr/bin/time, not that of the command before it: xvfb-run
-          # exits with 1, and no message, when its X server is gone by the time it cleans up (its EXIT trap,
-          # under set -e, fails to kill it), even though Tests passed. That gives a warning with the X server's
-          # messages (xvfb-run -e "$log.xvfb"), not a failure. A Tests killed by a signal, or past the deadline,
-          # keeps the status of the pipeline.
+          # The status is that of the pipeline, except when the command before Tests (xvfb-run) fails after
+          # Tests passed, as /usr/bin/time tells: xvfb-run exits with 1, and no message, when its X server is
+          # gone by the time it cleans up (its EXIT trap, under set -e, fails to kill it). That run doesn't
+          # fail: it gives a warning with the X server's messages (xvfb-run -e "$log.xvfb"). A Tests that
+          # exited with another status, was killed by a signal or went past the deadline keeps the status of
+          # the pipeline. The summary line has both statuses.
           run() {
             local filter=$1 minutes=$2 log=$3 expected ran rss tests_status wrapper=$4 note='' status=0
             shift 3
@@ -153,8 +154,11 @@ jobs:
               setarch -R build/Tests/Tests --gtest_filter="$filter" 2>&1 | tee "$log" || status=$?
             ran=$(sed -n 's/^\[==========\] \([0-9]*\) tests\{0,1\} from .* ran\..*/\1/p' "$log")
             # "<peak memory in kB> <exit status>"; GNU time adds a "Command ..." line before it when Tests
-            # exited with another status or was killed by a signal (its %x is then 0)
+            # exited with another status or was killed by a signal (then %x is 0, hence the check of that line)
             read -r rss tests_status < <(tail -n 1 "$log.time" 2>/dev/null) || true
+            if grep -q '^Command terminated by signal' "$log.time" 2>/dev/null; then
+              tests_status="killed by a signal"
+            fi
             if [ -n "$wrapper" ] && [ "$status" != 0 ] && [ "$status" != 124 ] && [ "$tests_status" = 0 ] && ! grep -q '^Command ' "$log.time"; then
               note=" ($wrapper exited with status $status after Tests passed)"
               echo "::warning::$log: Tests passed, but $wrapper exited with status $status; its X server's messages:"
@@ -162,7 +166,7 @@ jobs:
               status=0
             fi
             if [[ "$rss" =~ ^[0-9]+$ ]]; then rss="$((rss / 1024)) MB"; else rss=unknown; fi
-            echo "$log: exit status $status$([ "$status" = 124 ] && echo ' (past the deadline)')$note, ${ran:-no} test(s) run of $expected, peak memory $rss" >> summary.txt
+            echo "$log: exit status $status$([ "$status" = 124 ] && echo ' (past the deadline)')$note, Tests' status ${tests_status:-unknown}, ${ran:-no} test(s) run of $expected, peak memory $rss" >> summary.txt
             if [ "$status" = 0 ] && [ "${ran:-0}" != "$expected" ]; then
               echo "::error::$log: ${ran:-no} test(s) run, $expected expected"
               status=1
