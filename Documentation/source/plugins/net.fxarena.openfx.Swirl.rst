@@ -9,7 +9,7 @@ Swirl node
 
 |pluginIcon| 
 
-*This documentation is for version 2.9 of Swirl (net.fxarena.openfx.Swirl).*
+*This documentation is for version 3.0 of Swirl (net.fxarena.openfx.Swirl).*
 
 Description
 -----------
@@ -34,33 +34,31 @@ Controls
 
 .. cssclass:: longtable
 
-+----------------------------+---------+-------------+-------------------------------------------------------------------------------------------------------+
-| Parameter / script name    | Type    | Default     | Function                                                                                              |
-+============================+=========+=============+=======================================================================================================+
-| OpenMP / ``openmp``        | Boolean | Off         | Enable/Disable OpenMP support. This will enable the plugin to use as many threads as allowed by host. |
-+----------------------------+---------+-------------+-------------------------------------------------------------------------------------------------------+
-| Matte / ``matte``          | Boolean | Off         | Merge Alpha before applying effect.                                                                   |
-+----------------------------+---------+-------------+-------------------------------------------------------------------------------------------------------+
-| Virtual Pixel / ``vpixel`` | Choice  | Transparent | | Virtual Pixel Method.                                                                               |
-|                            |         |             | | **Undefined**                                                                                       |
-|                            |         |             | | **Background**                                                                                      |
-|                            |         |             | | **Black**                                                                                           |
-|                            |         |             | | **CheckerTile**                                                                                     |
-|                            |         |             | | **Dither**                                                                                          |
-|                            |         |             | | **Edge**                                                                                            |
-|                            |         |             | | **Gray**                                                                                            |
-|                            |         |             | | **HorizontalTile**                                                                                  |
-|                            |         |             | | **HorizontalTileEdge**                                                                              |
-|                            |         |             | | **Mirror**                                                                                          |
-|                            |         |             | | **Random**                                                                                          |
-|                            |         |             | | **Tile**                                                                                            |
-|                            |         |             | | **Transparent**                                                                                     |
-|                            |         |             | | **VerticalTile**                                                                                    |
-|                            |         |             | | **VerticalTileEdge**                                                                                |
-|                            |         |             | | **White**                                                                                           |
-+----------------------------+---------+-------------+-------------------------------------------------------------------------------------------------------+
-| Amount / ``amount``        | Double  | 60          | Swirl amount.                                                                                         |
-+----------------------------+---------+-------------+-------------------------------------------------------------------------------------------------------+
++----------------------------+---------+-------------+-------------------------------------+
+| Parameter / script name    | Type    | Default     | Function                            |
++============================+=========+=============+=====================================+
+| Matte / ``matte``          | Boolean | Off         | Merge Alpha before applying effect. |
++----------------------------+---------+-------------+-------------------------------------+
+| Virtual Pixel / ``vpixel`` | Choice  | Transparent | | Virtual Pixel Method.             |
+|                            |         |             | | **Undefined**                     |
+|                            |         |             | | **Background**                    |
+|                            |         |             | | **Black**                         |
+|                            |         |             | | **CheckerTile**                   |
+|                            |         |             | | **Dither**                        |
+|                            |         |             | | **Edge**                          |
+|                            |         |             | | **Gray**                          |
+|                            |         |             | | **HorizontalTile**                |
+|                            |         |             | | **HorizontalTileEdge**            |
+|                            |         |             | | **Mirror**                        |
+|                            |         |             | | **Random**                        |
+|                            |         |             | | **Tile**                          |
+|                            |         |             | | **Transparent**                   |
+|                            |         |             | | **VerticalTile**                  |
+|                            |         |             | | **VerticalTileEdge**              |
+|                            |         |             | | **White**                         |
++----------------------------+---------+-------------+-------------------------------------+
+| Amount / ``amount``        | Double  | 60          | Swirl amount.                       |
++----------------------------+---------+-------------+-------------------------------------+
 
 .. |pluginIcon| image:: net.fxarena.openfx.Swirl.png
    :width: 10.0%

@@ -9,16 +9,16 @@ ColorBars node
 
 |pluginIcon| 
 
-*This documentation is for version 1.0 of ColorBars (net.sf.openfx.ColorBars).*
+*This documentation is for version 2.0 of ColorBars (net.sf.openfx.ColorBars).*
 
 Description
 -----------
 
-Generate an image with SMPTE RP 219:2002 color bars.
+Generate an image with SMPTE color bars, in linear RGB (no alpha: 0 if the output is RGBA).
 
-The output of this plugin is broadcast-safe of “Output IRE” is unchecked. Be careful that colorbars are defined in a nonlinear colorspace. In order to get linear RGB, this plug-in should be combined with a transformation from the video space to linear.
+The top two thirds have seven bars at Bar Intensity (0 to 1 on the slider, 0.5 by default): gray, yellow, cyan, green, magenta, red and blue. Below them, a strip of blue, magenta, cyan and gray patches, alternating with black. The bottom quarter has the -I, white, +Q and black patches and the black-level steps (PLUGE); in 8-bit output, the below-black step clips to black.
 
-See also: https://web.archive.org/web/20220807183203/http://www.opticalenquiry.com/nuke/index.php?title=Constant,_CheckerBoard,_ColorBars,_ColorWheel
+PAL removes the NTSC-specific patches: the seven bars fill the image.
 
 Inputs
 ------
@@ -36,59 +36,59 @@ Controls
 
 .. cssclass:: longtable
 
-+------------------------------------------+---------+---------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------+
-| Parameter / script name                  | Type    | Default       | Function                                                                                                                                                      |
-+==========================================+=========+===============+===============================================================================================================================================================+
-| Extent / ``extent``                      | Choice  | Default       | | Extent (size and offset) of the output.                                                                                                                     |
-|                                          |         |               | | **Format (format)**: Use a pre-defined image format.                                                                                                        |
-|                                          |         |               | | **Size (size)**: Use a specific extent (size and offset).                                                                                                   |
-|                                          |         |               | | **Project (project)**: Use the project extent (size and offset).                                                                                            |
-|                                          |         |               | | **Default (default)**: Use the default extent (e.g. the source clip extent, if connected).                                                                  |
-+------------------------------------------+---------+---------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------+
-| Center / ``recenter``                    | Button  |               | Centers the region of definition to the input region of definition. If there is no input, then the region of definition is centered to the project window.    |
-+------------------------------------------+---------+---------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------+
-| Reformat / ``reformat``                  | Boolean | Off           | Set the output format to the given extent, except if the Bottom Left or Size parameters is animated.                                                          |
-+------------------------------------------+---------+---------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------+
-| Format / ``NatronParamFormatChoice``     | Choice  | HD 1920x1080  | | The output format                                                                                                                                           |
-|                                          |         |               | | **PC_Video 640x480 (PC_Video)**                                                                                                                             |
-|                                          |         |               | | **NTSC 720x486 0.91 (NTSC)**                                                                                                                                |
-|                                          |         |               | | **PAL 720x576 1.09 (PAL)**                                                                                                                                  |
-|                                          |         |               | | **NTSC_16:9 720x486 1.21 (NTSC_16:9)**                                                                                                                      |
-|                                          |         |               | | **PAL_16:9 720x576 1.46 (PAL_16:9)**                                                                                                                        |
-|                                          |         |               | | **HD_720 1280x720 (HD_720)**                                                                                                                                |
-|                                          |         |               | | **HD 1920x1080 (HD)**                                                                                                                                       |
-|                                          |         |               | | **UHD_4K 3840x2160 (UHD_4K)**                                                                                                                               |
-|                                          |         |               | | **1K_Super_35(full-ap) 1024x778 (1K_Super_35(full-ap))**                                                                                                    |
-|                                          |         |               | | **1K_Cinemascope 914x778 2.00 (1K_Cinemascope)**                                                                                                            |
-|                                          |         |               | | **2K_Super_35(full-ap) 2048x1556 (2K_Super_35(full-ap))**                                                                                                   |
-|                                          |         |               | | **2K_Cinemascope 1828x1556 2.00 (2K_Cinemascope)**                                                                                                          |
-|                                          |         |               | | **2K_DCP 2048x1080 (2K_DCP)**                                                                                                                               |
-|                                          |         |               | | **4K_Super_35(full-ap) 4096x3112 (4K_Super_35(full-ap))**                                                                                                   |
-|                                          |         |               | | **4K_Cinemascope 3656x3112 2.00 (4K_Cinemascope)**                                                                                                          |
-|                                          |         |               | | **4K_DCP 4096x2160 (4K_DCP)**                                                                                                                               |
-|                                          |         |               | | **square_256 256x256 (square_256)**                                                                                                                         |
-|                                          |         |               | | **square_512 512x512 (square_512)**                                                                                                                         |
-|                                          |         |               | | **square_1K 1024x1024 (square_1K)**                                                                                                                         |
-|                                          |         |               | | **square_2K 2048x2048 (square_2K)**                                                                                                                         |
-+------------------------------------------+---------+---------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------+
-| Bottom Left / ``bottomLeft``             | Double  | x: 0 y: 0     | Coordinates of the bottom left corner of the size rectangle.                                                                                                  |
-+------------------------------------------+---------+---------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------+
-| Size / ``size``                          | Double  | w: 1 h: 1     | Width and height of the size rectangle.                                                                                                                       |
-+------------------------------------------+---------+---------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------+
-| Interactive Update / ``interactive``     | Boolean | Off           | If checked, update the parameter values during interaction with the image viewer, else update the values when pen is released.                                |
-+------------------------------------------+---------+---------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------+
-| HiDPI / ``hidpi``                        | Boolean | Off           | Should be checked when the display area is High-DPI (a.k.a Retina). Draws OpenGL overlays twice larger.                                                       |
-+------------------------------------------+---------+---------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------+
-| Frame Range / ``frameRange``             | Integer | min: 1 max: 1 | Time domain.                                                                                                                                                  |
-+------------------------------------------+---------+---------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------+
-| Output Components / ``outputComponents`` | Choice  | RGBA          | | Components in the output                                                                                                                                    |
-|                                          |         |               | | **RGBA**                                                                                                                                                    |
-|                                          |         |               | | **RGB**                                                                                                                                                     |
-+------------------------------------------+---------+---------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------+
-| Bar Intensity / ``barIntensity``         | Double  | 75            | Bar Intensity, in IRE unit.                                                                                                                                   |
-+------------------------------------------+---------+---------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------+
-| Output IRE / ``outputIRE``               | Boolean | Off           | When checked, the output is scaled so that 0 is black, the max value is white, and the superblack (under the middle of the magenta bar) has a negative value. |
-+------------------------------------------+---------+---------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------+
++------------------------------------------+---------+---------------+------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Parameter / script name                  | Type    | Default       | Function                                                                                                                                                   |
++==========================================+=========+===============+============================================================================================================================================================+
+| Extent / ``extent``                      | Choice  | Default       | | Extent (size and offset) of the output.                                                                                                                  |
+|                                          |         |               | | **Format (format)**: Use a pre-defined image format.                                                                                                     |
+|                                          |         |               | | **Size (size)**: Use a specific extent (size and offset).                                                                                                |
+|                                          |         |               | | **Project (project)**: Use the project extent (size and offset).                                                                                         |
+|                                          |         |               | | **Default (default)**: Use the default extent (e.g. the source clip extent, if connected).                                                               |
++------------------------------------------+---------+---------------+------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Center / ``recenter``                    | Button  |               | Centers the region of definition to the input region of definition. If there is no input, then the region of definition is centered to the project window. |
++------------------------------------------+---------+---------------+------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Reformat / ``reformat``                  | Boolean | Off           | Set the output format to the given extent, except if the Bottom Left or Size parameters is animated.                                                       |
++------------------------------------------+---------+---------------+------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Format / ``NatronParamFormatChoice``     | Choice  | HD 1920x1080  | | The output format                                                                                                                                        |
+|                                          |         |               | | **PC_Video 640x480 (PC_Video)**                                                                                                                          |
+|                                          |         |               | | **NTSC 720x486 0.91 (NTSC)**                                                                                                                             |
+|                                          |         |               | | **PAL 720x576 1.09 (PAL)**                                                                                                                               |
+|                                          |         |               | | **NTSC_16:9 720x486 1.21 (NTSC_16:9)**                                                                                                                   |
+|                                          |         |               | | **PAL_16:9 720x576 1.46 (PAL_16:9)**                                                                                                                     |
+|                                          |         |               | | **HD_720 1280x720 (HD_720)**                                                                                                                             |
+|                                          |         |               | | **HD 1920x1080 (HD)**                                                                                                                                    |
+|                                          |         |               | | **UHD_4K 3840x2160 (UHD_4K)**                                                                                                                            |
+|                                          |         |               | | **1K_Super_35(full-ap) 1024x778 (1K_Super_35(full-ap))**                                                                                                 |
+|                                          |         |               | | **1K_Cinemascope 914x778 2.00 (1K_Cinemascope)**                                                                                                         |
+|                                          |         |               | | **2K_Super_35(full-ap) 2048x1556 (2K_Super_35(full-ap))**                                                                                                |
+|                                          |         |               | | **2K_Cinemascope 1828x1556 2.00 (2K_Cinemascope)**                                                                                                       |
+|                                          |         |               | | **2K_DCP 2048x1080 (2K_DCP)**                                                                                                                            |
+|                                          |         |               | | **4K_Super_35(full-ap) 4096x3112 (4K_Super_35(full-ap))**                                                                                                |
+|                                          |         |               | | **4K_Cinemascope 3656x3112 2.00 (4K_Cinemascope)**                                                                                                       |
+|                                          |         |               | | **4K_DCP 4096x2160 (4K_DCP)**                                                                                                                            |
+|                                          |         |               | | **square_256 256x256 (square_256)**                                                                                                                      |
+|                                          |         |               | | **square_512 512x512 (square_512)**                                                                                                                      |
+|                                          |         |               | | **square_1K 1024x1024 (square_1K)**                                                                                                                      |
+|                                          |         |               | | **square_2K 2048x2048 (square_2K)**                                                                                                                      |
++------------------------------------------+---------+---------------+------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Bottom Left / ``bottomLeft``             | Double  | x: 0 y: 0     | Coordinates of the bottom left corner of the size rectangle.                                                                                               |
++------------------------------------------+---------+---------------+------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Size / ``size``                          | Double  | w: 1 h: 1     | Width and height of the size rectangle.                                                                                                                    |
++------------------------------------------+---------+---------------+------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Interactive Update / ``interactive``     | Boolean | Off           | If checked, update the parameter values during interaction with the image viewer, else update the values when pen is released.                             |
++------------------------------------------+---------+---------------+------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| HiDPI / ``hidpi``                        | Boolean | Off           | Should be checked when the display area is High-DPI (a.k.a Retina). Draws OpenGL overlays twice larger.                                                    |
++------------------------------------------+---------+---------------+------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Frame Range / ``frameRange``             | Integer | min: 1 max: 1 | Time domain.                                                                                                                                               |
++------------------------------------------+---------+---------------+------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Output Components / ``outputComponents`` | Choice  | RGB           | | Components in the output                                                                                                                                 |
+|                                          |         |               | | **RGBA**                                                                                                                                                 |
+|                                          |         |               | | **RGB**                                                                                                                                                  |
++------------------------------------------+---------+---------------+------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Bar Intensity / ``barIntensity``         | Double  | 0.5           | Intensity of the bars and of the strip below them (linear, 0 to 1 on the slider). The bottom patches do not change.                                        |
++------------------------------------------+---------+---------------+------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| PAL / ``PAL``                            | Boolean | Off           | When checked, the NTSC-specific patches are removed: the seven bars fill the image.                                                                        |
++------------------------------------------+---------+---------------+------------------------------------------------------------------------------------------------------------------------------------------------------------+
 
 .. |pluginIcon| image:: net.sf.openfx.ColorBars.png
    :width: 10.0%

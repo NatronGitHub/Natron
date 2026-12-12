@@ -8,20 +8,37 @@ The following sections contain documentation about every node in the G'MIC / Rep
 .. toctree::
     :maxdepth: 1
 
+    plugins/eu.gmic.AntiAlias.rst
+    plugins/eu.gmic.BandingDenoise.rst
     plugins/eu.gmic.BayerReconstruction.rst
+    plugins/eu.gmic.CleanText.rst
+    plugins/eu.gmic.CompressionBlur.rst
     plugins/eu.gmic.Deinterlace.rst
+    plugins/eu.gmic.Deinterlace2x.rst
+    plugins/eu.gmic.DenoiseCNN.rst
+    plugins/eu.gmic.Descreen.rst
+    plugins/eu.gmic.Despeckle.rst
+    plugins/eu.gmic.IainNoiseReduction2019.rst
+    plugins/eu.gmic.IainsFastDenoise.rst
     plugins/eu.gmic.InpaintHoles.rst
     plugins/eu.gmic.InpaintMorphological.rst
     plugins/eu.gmic.InpaintMultiScale.rst
     plugins/eu.gmic.InpaintPatchBased.rst
     plugins/eu.gmic.InpaintTransportDiffusion.rst
+    plugins/eu.gmic.JPEGSmooth.rst
+    plugins/eu.gmic.MoireRemoval.rst
     plugins/eu.gmic.RedEyeAttenuation.rst
     plugins/eu.gmic.RemoveHotPixels.rst
+    plugins/eu.gmic.RemoveScratches.rst
+    plugins/eu.gmic.RepairScannedDocument.rst
     plugins/eu.gmic.SmoothAnisotropic.rst
     plugins/eu.gmic.SmoothAntialias.rst
     plugins/eu.gmic.SmoothBilateral.rst
+    plugins/eu.gmic.SmoothBlockPCA.rst
     plugins/eu.gmic.SmoothDiffusion.rst
+    plugins/eu.gmic.SmoothGeometricMedian.rst
     plugins/eu.gmic.SmoothGuided.rst
+    plugins/eu.gmic.SmoothIUWT.rst
     plugins/eu.gmic.SmoothMeanCurvature.rst
     plugins/eu.gmic.SmoothMedian.rst
     plugins/eu.gmic.SmoothNLMeans.rst
@@ -33,8 +50,17 @@ The following sections contain documentation about every node in the G'MIC / Rep
     plugins/eu.gmic.SmoothThinBrush.rst
     plugins/eu.gmic.SmoothTotalVariation.rst
     plugins/eu.gmic.SmoothWavelets.rst
+    plugins/eu.gmic.SmoothWiener.rst
     plugins/eu.gmic.Solidify.rst
+    plugins/eu.gmic.Unpurple.rst
+    plugins/eu.gmic.UnquantizeJPEGSmooth.rst
+    plugins/eu.gmic.Unstrip.rst
+    plugins/eu.gmic.UpscaleCNN2x.rst
     plugins/eu.gmic.UpscaleDCCI2x.rst
     plugins/eu.gmic.UpscaleDiffusion.rst
+    plugins/eu.gmic.UpscaleEdge.rst
+    plugins/eu.gmic.UpscaleNoise.rst
+    plugins/eu.gmic.UpscaleRecursive2x.rst
     plugins/eu.gmic.UpscaleScale2x.rst
+    plugins/eu.gmic.UpscaleSolver2x.rst
 

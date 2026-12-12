@@ -9,12 +9,18 @@ RGBToHSV node
 
 |pluginIcon| 
 
-*This documentation is for version 1.0 of RGBToHSV (net.sf.openfx.RGBToHSV).*
+*This documentation is for version 1.1 of RGBToHSV (net.sf.openfx.RGBToHSV).*
 
 Description
 -----------
 
-Convert from linear RGB to HSV color model (hue, saturation, value, as defined by A. R. Smith in 1978). H is in degrees, S and V are in the same units as RGB. No gamma correction is applied to RGB before conversion.
+Convert from RGB to the HSV color model (hue, saturation, value, as defined by A. R. Smith in 1978).
+
+For RGB in [0,1], H is in [0,1] (a fraction of the hue circle, not degrees; it can round to 1): red is 0, yellow 1/6, green 1/3, cyan 1/2, blue 2/3 and magenta 5/6. V = max(R,G,B), in the units of RGB. S = (max(R,G,B) - min(R,G,B)) / max(R,G,B), in [0,1] for non-negative RGB (0 if V is 0).
+
+The conversion uses the RGB values as they are given: no transfer function (gamma) is applied. HSV and HSL are usually computed on display-referred values, e.g. sRGB-encoded ones: on linear (scene-referred) values, the result has other hues and saturations. To get the display-referred values, convert the input to the display colour space first (and back after the inverse conversion).
+
+This is Transfer Function None, the default. With Transfer Function sRGB, linear RGB is encoded with the sRGB transfer function (IEC 61966-2-1) without clamping: it is continued below 0 by its linear segment and above 1 by its power curve; the colours whose largest and smallest components add up to less than 0 are converted negated, with a negative V or L, and the HSL saturation is (max - min) / (max + min) where L is at most 0.5, (max - min) / (2 - max - min) elsewhere, not clamped (the formula is chosen by the signed L; S is 1, and H 0, where they are not finite or 1/0).
 
 Inputs
 ------
@@ -24,6 +30,8 @@ Inputs
 +========+=============+==========+
 | Source |             | No       |
 +--------+-------------+----------+
+| Mask   |             | Yes      |
++--------+-------------+----------+
 
 Controls
 --------
@@ -32,11 +40,21 @@ Controls
 
 .. cssclass:: longtable
 
-+-------------------------+---------+---------+-----------------------------------------------------------------------------------------------------+
-| Parameter / script name | Type    | Default | Function                                                                                            |
-+=========================+=========+=========+=====================================================================================================+
-| Unpremult / ``premult`` | Boolean | Off     | Divide the image by the alpha channel before processing. Use if the input images are premultiplied. |
-+-------------------------+---------+---------+-----------------------------------------------------------------------------------------------------+
++------------------------------------------+---------+---------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Parameter / script name                  | Type    | Default | Function                                                                                                                                                                                                                                                                                                                                                                       |
++==========================================+=========+=========+================================================================================================================================================================================================================================================================================================================================================================================+
+| Transfer Function / ``transferFunction`` | Choice  | None    | | The conventions of the conversion. The default keeps the ones in the description; sRGB gives the conventions for linear RGB with the sRGB transfer function without clamping: for HSV and HSL, negated colours where max + min is negative and an unclamped HSL saturation; for the 709 conversions, the exact BT.709 matrix and Cb/Cr centred on 0.5 (see the description). |
+|                                          |         |         | | **None (none)**: RGB is converted as given (the conventions in the description).                                                                                                                                                                                                                                                                                             |
+|                                          |         |         | | **sRGB (srgb)**: Linear RGB and R’G’B’ are related by the sRGB transfer function, without clamping, with the conventions in the description for this option.                                                                                                                                                                                                                 |
++------------------------------------------+---------+---------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Unpremult / ``premult``                  | Boolean | Off     | Divide the image by the alpha channel before processing. Use if the input images are premultiplied.                                                                                                                                                                                                                                                                            |
++------------------------------------------+---------+---------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Invert Mask / ``maskInvert``             | Boolean | Off     | When checked, the effect is fully applied where the mask is 0.                                                                                                                                                                                                                                                                                                                 |
++------------------------------------------+---------+---------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Fringe / ``maskFringe``                  | Boolean | Off     | When checked, the effect is only applied at the edge of the mask, by 4m(1-m) for a mask value m: fully where the mask is 0.5, and not where it is 0 or 1. With Invert Mask, by 1-4m(1-m) below 1, and 0 from 1 on: fully where the mask is 0, not where it is 0.5, nearly fully just below 1, and not inside the mask, where it is 1.                                          |
++------------------------------------------+---------+---------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Mix / ``mix``                            | Double  | 1       | Mix factor between the original and the transformed image.                                                                                                                                                                                                                                                                                                                     |
++------------------------------------------+---------+---------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 
 .. |pluginIcon| image:: net.sf.openfx.RGBToHSV.png
    :width: 10.0%

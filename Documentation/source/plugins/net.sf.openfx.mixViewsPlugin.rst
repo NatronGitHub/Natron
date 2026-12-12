@@ -9,12 +9,12 @@ MixViews node
 
 |pluginIcon| 
 
-*This documentation is for version 1.0 of MixViews (net.sf.openfx.mixViewsPlugin).*
+*This documentation is for version 1.1 of MixViews (net.sf.openfx.mixViewsPlugin).*
 
 Description
 -----------
 
-Mix two views together.
+Mix two views together: by default the first two views.
 
 Inputs
 ------
@@ -32,11 +32,15 @@ Controls
 
 .. cssclass:: longtable
 
-+-------------------------+--------+---------+-------------------------------+
-| Parameter / script name | Type   | Default | Function                      |
-+=========================+========+=========+===============================+
-| Mix / ``mix``           | Double | 0       | Mix factor for the right view |
-+-------------------------+--------+---------+-------------------------------+
++-------------------------+--------+--------------+----------------------------------------------------------------------------------------------------------------------------+
+| Parameter / script name | Type   | Default      | Function                                                                                                                   |
++=========================+========+==============+============================================================================================================================+
+| Views / ``views``       | Choice | x: Main y:   | | The left view (given by Mix 0) and the right view (given by Mix 1). As view indices, the first view of the project is 0. |
+|                         |        |              | | **Main**                                                                                                                 |
+|                         |        |              | | **Main**                                                                                                                 |
++-------------------------+--------+--------------+----------------------------------------------------------------------------------------------------------------------------+
+| Mix / ``mix``           | Double | 0            | Mix factor for the right view: 0 gives the left view, 1 the right view.                                                    |
++-------------------------+--------+--------------+----------------------------------------------------------------------------------------------------------------------------+
 
 .. |pluginIcon| image:: net.sf.openfx.mixViewsPlugin.png
    :width: 10.0%

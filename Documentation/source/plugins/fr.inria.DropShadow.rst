@@ -9,7 +9,7 @@ DropShadow node
 
 |pluginIcon| 
 
-*This documentation is for version 1.0 of DropShadow (fr.inria.DropShadow).*
+*This documentation is for version 2.0 of DropShadow (fr.inria.DropShadow).*
 
 Description
 -----------
