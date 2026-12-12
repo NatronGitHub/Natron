@@ -369,6 +369,7 @@ The functional tests of the main panels:
 - Properties panel: ``test_param_edit.py`` (each parameter type, folding groups, pages),
   ``test_param_animate_link_expr.py`` (keys, links, expressions, reset from the right-click menu),
   ``test_param_field_commit.py`` (what leaving a numeric field commits, also when it shows an expression),
+  ``test_param_field_undo.py`` (*Ctrl+Z* and the redo keys while typing in a field and after *Return*),
   ``test_param_drag_link.py`` (*Ctrl+drag* and *Ctrl+Shift+drag* links), ``test_properties_bin.py``
   (several panels and the buttons of their header);
 - Script Editor: ``test_script_editor.py``;
