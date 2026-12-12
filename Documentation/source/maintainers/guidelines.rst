@@ -172,12 +172,16 @@ never its bugs.
   standard tolerance, or both, set just above the largest deviation
   measured on the CI platforms (it differs between platforms and
   compilers); or the twin is a case on a region that leaves out the
-  deviation. *Why: the strict test notices when the deviation goes away,
+  deviation. A twin that leaves out the pixels past the standard tolerance
+  also bounds those pixels (``outliers`` with ``outlier_tolerance``); a NaN
+  always fails. *Why: the strict test notices when the deviation goes away,
   the twin notices when it grows, and a known difference doesn't hide a
   regression in the rest of the output.*
 - **Only a case whose compared pixels all fail is a strict expected failure
-  alone,** and its note says that every pixel fails. A case that Natron
-  can't set up, because it lacks the feature, has no twin either.
+  alone,** and its note says that every pixel fails, except that such a
+  difference still gets a twin with a value bound when that bound is tight
+  (well below the signal range, about 10 %). A case that Natron can't set
+  up, because it lacks the feature, has no twin either.
 - **Parity tests cover only the latest major version of each plug-in,** not
   the obsolete ones.
 
@@ -1452,4 +1456,4 @@ and the rule each one replaced, so that the rules themselves need no dates:
        local tier and SDK files in the CI tier). Documentation and SDK pull
        requests merge without waiting for CI, once the reviewers say "merge"
        and the maintainer's approval names them; the run on the base branch
-       after the merge catches a breakage (it replaced waiting for green CI).
+       after the merge catches a breakage (it replaced waiting for green CI). A twin that leaves out the pixels past the standard tolerance also bounds them (``outliers`` with ``outlier_tolerance``; a NaN always fails), and a difference whose compared pixels all fail still gets a twin with a value bound when that bound is tight (about 10 % of the signal range).
