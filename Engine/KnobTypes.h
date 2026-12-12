@@ -676,6 +676,13 @@ public:
     void setKeyframeOfMissingOption(double time, int dimension, const std::string& optionID);
 
     int choiceRestorationId(KnobChoice* knob, const std::string& optionID);
+    /**
+     * @brief The index of the only option whose label is exactly label; -1 if no option or several options have that
+     * label. Natron 2.2 and older saved the label of a Choice option, not its enum (kOfxParamPropChoiceEnum): a
+     * StrChoice param finds such a saved value by it (kNatronOfxParamHostPropRestoresChoiceAsStrChoice in ofxNatron.h:
+     * "the option whose label equals it exactly, if exactly one option has that label").
+     **/
+    int uniqueLabelIndex_mt_safe(const std::string& label) const;
     // dimensionOptionIDs: the saved option ID of every dimension, for eOptionRestorationIndex (restoreIndices());
     // keyframeOptionIDs: the saved option IDs of the keyframes (restoreKeyframeOptions())
     void choiceRestoration( KnobChoice* knob, const std::string& optionID, int id,

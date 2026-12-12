@@ -872,6 +872,31 @@ rebuildOptions(OfxParamHandle param,
 
     return ::testing::AssertionSuccess();
 }
+
+// xml, a node saved by this version, as Natron 2.2 saved it: knob serialization 13
+// (KNOB_SERIALIZATION_REMOVE_DEFAULT_VALUES; Natron 2.3 saves 14), without the keyframe IDs of version 16
+std::string
+asNatron22(std::string xml)
+{
+    const std::string version = "<item class_id=\"1\" tracking_level=\"0\" version=\"";
+    const std::string current = version + std::to_string(KNOB_SERIALIZATION_VERSION) + "\">";
+    if (xml.find(current) == std::string::npos) {
+        ADD_FAILURE() << "no knob of serialization version " << KNOB_SERIALIZATION_VERSION;
+    }
+    xml = replaceAll( xml, current, version + "13\">" );
+    const std::string start("<KeyframeStrings>"), end("</KeyframeStrings>");
+    for (std::size_t pos = xml.find(start); pos != std::string::npos; pos = xml.find(start, pos)) {
+        const std::size_t e = xml.find(end, pos);
+        if (e == std::string::npos) {
+            ADD_FAILURE() << "unterminated " << start;
+
+            return xml;
+        }
+        xml.erase( pos, e + end.size() - pos );
+    }
+
+    return xml;
+}
 } // anonymous namespace
 
 // The plug-in resets its options and appends them one at a time, without the enum of a keyframe, then with it: the
@@ -1024,6 +1049,47 @@ TEST_F(OfxStrChoiceParamTest, PythonProjectKeepsKeyframeEnums)
     EXPECT_EQ( 1, logCount( std::string(), "\"z\" of the keyframe at frame 9 does not exist" ) );
 }
 
+// A PyPlug or a project saved as Python by Natron 2.2 or older sets a choice by its option text
+// (param.set(<label>)), also where the Choice had an enum: a StrChoice param gets the only option of that text
+// (#2849; ofxNatron.h, kNatronOfxParamHostPropRestoresChoiceAsStrChoice), and keeps its value if two options have it,
+// with a warning, as for any option that it doesn't have.
+TEST_F(OfxStrChoiceParamTest, PythonProjectOfNatron22SetsOptionText)
+{
+    SKIP_IF_NO_PLUGIN();
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const OfxParameterSuiteV1* suite = NatronTestPlugin::parameterSuite();
+    ASSERT_EQ( kOfxStatOK, suite->paramSetValue(_str, "green") );
+    ASSERT_EQ( kOfxStatOK, suite->paramSetValue(paramHandle(_node, "strSameLabels"), "one") );
+    const std::string nodeName = _node->getScriptName();
+    _knob.reset();
+
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const QString name = QString::fromUtf8("StrChoiceOptionText.py");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatPython ) );
+    destroy(_node);
+    QByteArray script = NatronTest::readFile(dir + name);
+    // the option texts, as Natron 2.2 wrote them
+    const QByteArray green("param.set(\"green\")"), one("param.set(\"one\")");
+    ASSERT_EQ( 1, script.count(green) ) << script.constData();
+    ASSERT_EQ( 1, script.count(one) ) << script.constData();
+    script.replace( green, QByteArray("param.set(\"Green\")") );
+    script.replace( one, QByteArray("param.set(\"Same\")") );
+    ASSERT_TRUE( NatronTest::writeFile(dir + name, script) );
+
+    appPTR->clearErrorLog_mt_safe();
+    ASSERT_TRUE( project->loadProject(dir, name) );
+    NodePtr loaded = project->getNodeByName(nodeName);
+    ASSERT_TRUE( bool(loaded) );
+    EXPECT_EQ( std::string("green"), enumOf( paramHandle(loaded, "str") ) );
+    EXPECT_EQ( std::string("other"), enumOf( paramHandle(loaded, "strSameLabels") ) );
+    EXPECT_EQ( 0, logCount( std::string(), "(str): the option" ) );
+    EXPECT_EQ( 1, logCount( std::string(), "(strSameLabels): the option \"Same\" does not exist" ) );
+}
+
 // paramCopy copies the keyframes by enum, offset by dstOffset, and the value by its enum: the params of two instances,
 // of which one has its options in another order. The plug-in gets one change. A keyframe that keeps an enum that is
 // missing in the other param gets it. A param that doesn't have one of the enums is not changed. ofxParameter.rst,
@@ -1082,30 +1148,61 @@ TEST_F(OfxStrChoiceParamTest, CopyKeyframes)
 // options of a Choice are only appended to: kNatronOfxParamHostPropRestoresChoiceAsStrChoice). An index that is not
 // an option gives the default, with a warning in the load log, as an ID that is not an option does (ofxParameter.rst,
 // String-Valued Choice Parameters: "it is recommended that the host use the default value in that case").
+// Natron 2.2 and older (knob serialization 13) saved the option text even where the Choice had an enum: in such a
+// file, an ID that is no enum gets the only option of that text (#2849; ofxNatron.h,
+// kNatronOfxParamHostPropRestoresChoiceAsStrChoice), or the default if two options have it (strSameLabels); in a
+// newer one, it gets the default.
 TEST_F(OfxStrChoiceParamTest, ChoiceRestoresAsStrChoice)
 {
     SKIP_IF_NO_PLUGIN();
     ASSERT_TRUE( setKeyframes( paramHandle(_node, "strAnimates") ) );
     ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(_str, "green") );
+    // (a project saves only the params that are not at their default)
+    const OfxParamHandle sameLabels = paramHandle(_node, "strSameLabels");
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(sameLabels, "one") );
     const std::string label = std::dynamic_pointer_cast<KnobChoice>( _node->getKnobByName("strAnimates") )->getLabel();
+    const std::string strLabel = _knob->getLabel();
+    const std::string sameLabelsLabel = std::dynamic_pointer_cast<KnobChoice>( _node->getKnobByName("strSameLabels") )->getLabel();
     const std::string xml = saveNode(_node);
     const std::string old = NatronTest::withoutKeyframeIDs(xml);
+    // the value of str saved as its option text, "Green", as Natron 2.2 saved it
+    const std::string savedText = replaceAll(old, "<ChoiceLabel>green</ChoiceLabel>", "<ChoiceLabel>Green</ChoiceLabel>");
+    ASSERT_NE(old, savedText);
+    const std::string savedText22 = asNatron22(savedText);
+    ASSERT_NE(savedText, savedText22);
+    // strSameLabels saved as "Same", the text of two of its options
+    const std::string sameText22 = asNatron22( replaceAll(old, "<ChoiceLabel>one</ChoiceLabel>", "<ChoiceLabel>Same</ChoiceLabel>") );
 
     struct Case
     {
         const char* name;
         std::string xml;
         int atFrame5; // the saved index of the keyframe at the frame 5
+        const char* str; // the value of str
         const char* enums;
-        const char* warning;
+        const char* warning; // of strAnimates
+        const char* valueParam; // the param whose static value gets the default, with valueWarning
+        const char* valueWarning;
     };
     const Case cases[] = {
-        { "2.5 project", old, -1, "a a a c c", nullptr },
-        {   "2.5 project, index out of range", old, 7, "a a a b b",
-            "the keyframe at frame 5 has the option index 7, which is not an option, using the default \"Option B\"."
+        { "2.5 project", old, -1, "green", "a a a c c", nullptr, nullptr, nullptr },
+        {   "2.5 project, index out of range", old, 7, "green", "a a a b b",
+            "the keyframe at frame 5 has the option index 7, which is not an option, using the default \"Option B\".",
+            nullptr, nullptr
         },
-        {   "unknown ID", replaceAll(xml, "<second>c</second>", "<second>removedInV2</second>"), -1, "a a a b b",
-            "the option \"removedInV2\" of the keyframe at frame 5 does not exist, using the default \"Option B\"."
+        {   "unknown ID", replaceAll(xml, "<second>c</second>", "<second>removedInV2</second>"), -1, "green", "a a a b b",
+            "the option \"removedInV2\" of the keyframe at frame 5 does not exist, using the default \"Option B\".",
+            nullptr, nullptr
+        },
+        // the saved text is the option text of str: Natron 2.2 saved it
+        { "2.2 project", savedText22, -1, "green", "a a a c c", nullptr, nullptr, nullptr },
+        // two options have the saved text: neither is selected, strSameLabels gets its default
+        {   "2.2 project, text of two options", sameText22, -1, "green", "a a a c c", nullptr, "strSameLabels",
+            "the option \"Same\" does not exist, using the default \"Other\"."
+        },
+        // a newer project saved the enum: the text of an option is an unknown ID
+        {   "2.5 project, option text", savedText, -1, "blue", "a a a c c", nullptr, "str",
+            "the option \"Green\" does not exist, using the default \"Blue\"."
         },
     };
     for (const Case& c : cases) {
@@ -1120,7 +1217,9 @@ TEST_F(OfxStrChoiceParamTest, ChoiceRestoresAsStrChoice)
         appPTR->clearErrorLog_mt_safe();
         NodePtr restored = createStrChoiceNode(loaded);
         ASSERT_TRUE( bool(restored) );
-        EXPECT_EQ( std::string("green"), enumOf( paramHandle(restored, "str") ) );
+        EXPECT_EQ( std::string(c.str), enumOf( paramHandle(restored, "str") ) );
+        const bool sameGetsDefault = c.valueParam && (std::string(c.valueParam) == "strSameLabels");
+        EXPECT_EQ( std::string(sameGetsDefault ? "other" : "one"), enumOf( paramHandle(restored, "strSameLabels") ) );
         EXPECT_EQ( std::string(c.enums), enumsAtFrames( paramHandle(restored, "strAnimates") ) );
         KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( restored->getKnobByName("strAnimates") );
         ASSERT_TRUE( bool(knob) );
@@ -1130,6 +1229,18 @@ TEST_F(OfxStrChoiceParamTest, ChoiceRestoresAsStrChoice)
                                     "Warning: parameter \"" + label + "\" (strAnimates): " + c.warning ) );
         }
         EXPECT_EQ( c.warning ? 1 : 0, logCount(std::string(), "keyframe at frame") );
+        if (c.valueWarning) {
+            const std::string param(c.valueParam);
+            EXPECT_EQ( 1, logCount( restored->getFullyQualifiedName(),
+                                    "Warning: parameter \"" + (param == "str" ? strLabel : sameLabelsLabel) + "\" (" + param + "): " +
+                                    c.valueWarning ) );
+        }
+        const char* const valueParams[] = { "str", "strSameLabels" };
+        for (int i = 0; i < 2; ++i) {
+            const std::string param(valueParams[i]);
+            const bool warned = c.valueParam && (param == c.valueParam);
+            EXPECT_EQ( warned ? 1 : 0, logCount(std::string(), " (" + param + "): the option") ) << param;
+        }
         destroy(restored);
     }
 }

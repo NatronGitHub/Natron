@@ -54,7 +54,8 @@
 //   (kNatronOfxParamPropChoiceCascading), with the tooltips (kOfxParamPropChoiceLabelOption) A dark red, A light red
 //   and none;
 // - strLong: enums an.enum.longer.than.the.short.string.buffer.one and ...two, options Long one, Long two (longer than
-//   the short-string buffer of std::string, so a replaced string gets another buffer).
+//   the short-string buffer of std::string, so a replaced string gets another buffer);
+// - strSameLabels: enums one, two, other, options Same, Same, Other, default other (two options with one label).
 // Counters ("StrChoice.*"): defined / defineFailed (paramDefine of the StrChoice params), instanceChanged
 // (of "str") and value.<enum> (the value of "str" that instanceChanged read), getFailed, instanceChanged.strAnimates,
 // restoresChoiceAsStrChoice.<value> / .missing (kNatronOfxParamHostPropRestoresChoiceAsStrChoice, read at the describe),
@@ -265,6 +266,12 @@ describeInContextStrChoice(OfxImageEffectHandle effect)
     const bool cascadingSet = props && (gPropSuite->propSetInt(props, kNatronOfxParamPropChoiceCascading, 0, 1) == kOfxStatOK) &&
                               (gPropSuite->propSetStringN(props, kOfxParamPropChoiceLabelOption, 3, tooltips) == kOfxStatOK);
     natronTestIncrementCounter(cascadingSet ? "StrChoice.cascadingSet" : "StrChoice.cascadingFailed");
+    const char* const sameLabelsEnums[] = { "one", "two", "other" };
+    const char* const sameLabelsOptions[] = { "Same", "Same", "Other" };
+    props = defineStrChoice(paramSet, "strSameLabels", sameLabelsEnums, sameLabelsOptions, 3);
+    if (props) {
+        gPropSuite->propSetString(props, kOfxParamPropDefault, 0, "other");
+    }
     const char* const animatesEnums[] = { "a", "b", "c" };
     const char* const animatesOptions[] = { "Option A", "Option B", "Option C" };
     props = defineStrChoice(paramSet, "strAnimates", animatesEnums, animatesOptions, 3);

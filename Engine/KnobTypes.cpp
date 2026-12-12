@@ -1653,6 +1653,25 @@ KnobChoice::choiceRestorationId(KnobChoice* knob,
     return restorationIndex_locked(serializedIndex, optionID, &_currentEntry);
 }
 
+int
+KnobChoice::uniqueLabelIndex_mt_safe(const std::string& label) const
+{
+    QMutexLocker k(&_entriesMutex);
+    int found = -1;
+
+    for (std::size_t i = 0; i < _entries.size(); ++i) {
+        if (_entries[i].label == label) {
+            if (found >= 0) {
+                // two options have this label: neither is the saved one for sure
+                return -1;
+            }
+            found = (int)i;
+        }
+    }
+
+    return found;
+}
+
 void
 KnobChoice::restoreSavedOption()
 {
