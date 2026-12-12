@@ -1277,8 +1277,9 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         // Enable GPU render if the plug-in cannot render another way or if all conditions are met
 
         if (openGLSupport == ePluginOpenGLRenderSupportNeeded && !getNode()->getPlugin()->isOpenGLEnabled()) {
-            QString message = tr("OpenGL render is required for  %1 but was disabled in the Preferences for this plug-in, please enable it and restart %2").arg(QString::fromUtf8(getNode()->getLabel().c_str())).arg(QString::fromUtf8(NATRON_APPLICATION_NAME));
-            setPersistentMessage(eMessageTypeError, message.toStdString());
+            // "<node> needs OpenGL rendering, which is disabled in the Preferences for this plug-in: please enable it."
+            // (read at each render: no restart)
+            setPersistentMessage( eMessageTypeError, getNode()->getOpenGLRenderUnavailableMessage().toStdString() );
             return eRenderRoIRetCodeFailed;
         }
         if ( (openGLSupport == ePluginOpenGLRenderSupportNeeded) && getNode()->hasOpenGLContextAttachFailed() ) {
@@ -1373,14 +1374,22 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     } else if ( !canRenderOnCPU() ) {
         // A plug-in that can't render on the CPU, and none of whose GPU APIs this build has (e.g. CUDA on macOS): the
         // GPU choice above didn't run (Plugin::supportsAnyGPUApi()). Such a plug-in isn't offered for new nodes, but a
-        // project keeps its nodes (Plugin::isOffered()). "a host SHOULD render a plug-in that sets this property to
-        // "false" only with a GPU API that the plug-in supports, never with images in CPU memory" (ofxGPURender.h)
+        // project keeps its nodes (Plugin::isOffered()). Or one that sets kOfxImageEffectPropCPURenderSupported to
+        // "false" on its instance only, and whose OpenGL is disabled for it (the Preferences, the plug-in's switch,
+        // the project, the node: Node::getCurrentOpenGLRenderSupport()). "a host SHOULD render a plug-in that sets
+        // this property to "false" only with a GPU API that the plug-in supports, never with images in CPU memory"
+        // (ofxGPURender.h)
         if ( aborted() ) {
             return eRenderRoIRetCodeAborted;
         }
         if ( !getNode()->hasPersistentMessage() ) {
-            setPersistentMessage( eMessageTypeError, tr("%1 cannot render on the CPU, and none of the GPU APIs it supports can render in this build.")
-                                  .arg( QString::fromUtf8( getNode()->getLabel_mt_safe().c_str() ) ).toStdString() );
+            const QString label = QString::fromUtf8( getNode()->getLabel_mt_safe().c_str() );
+            const Plugin* plugin = getNode()->getPlugin();
+            const QString message = ( plugin && (plugin->getPluginOpenGLRenderSupport() != ePluginOpenGLRenderSupportNone) ) ?
+                                    tr("%1 cannot render on the CPU, and OpenGL rendering is disabled or not available for it: "
+                                       "see Preferences > GPU Rendering, and the project's and the node's GPU Rendering settings.").arg(label) :
+                                    tr("%1 cannot render on the CPU, and none of the GPU APIs it supports can render in this build.").arg(label);
+            setPersistentMessage( eMessageTypeError, message.toStdString() );
         }
 
         return eRenderRoIRetCodeFailed;

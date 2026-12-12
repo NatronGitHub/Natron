@@ -472,8 +472,8 @@ Node::getOpenGLRenderUnavailableMessage() const
                .arg( QString::fromUtf8( getLabel_mt_safe().c_str() ) ).arg( QString::fromUtf8(NATRON_APPLICATION_NAME) );
     }
     if ( !_imp->plugin->isOpenGLEnabled() ) {
-        return tr("%1 needs OpenGL rendering, which is disabled in the Preferences for this plug-in: please enable it and restart %2.")
-               .arg( QString::fromUtf8( getLabel_mt_safe().c_str() ) ).arg( QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        return tr("%1 needs OpenGL rendering, which is disabled in the Preferences for this plug-in: please enable it.")
+               .arg( QString::fromUtf8( getLabel_mt_safe().c_str() ) );
     }
 
     return QString();
