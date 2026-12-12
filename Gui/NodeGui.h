@@ -490,7 +490,9 @@ public Q_SLOTS:
     /// qualified node name, after a rename of the node or of a parent group
     void refreshObjectNames();
 
-    void setName(const QString & _nameItem);
+    /// renames the node (its label, and its script name made script-friendly); false, after an error dialog, if the
+    /// script name is refused (empty, used by another node, a Python keyword...)
+    bool setName(const QString & _nameItem);
 
     void onInternalNameChanged(const QString &);
 

@@ -1273,7 +1273,10 @@ RenameNodeUndoRedoCommand::redo()
 {
     NodeGuiPtr node = _node.lock();
 
-    node->setName(_newName);
+    if ( !node->setName(_newName) ) {
+        // refused (NodeGui::setName() said why): no undo step that renames nothing
+        setObsolete(true);
+    }
 }
 
 // Adds node and the nodes of nodes upstream of it to tree, in the order of the former recursion
