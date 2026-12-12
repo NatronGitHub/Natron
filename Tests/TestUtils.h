@@ -288,6 +288,124 @@ public:
     const NATRON_NAMESPACE::ProjectPtr project;
 };
 
+// The environment of a test's PyPlugs, which are in pyPlugDir, restored when the scope ends, also when an ASSERT fails:
+// the preference "loadFromPyFile", NATRON_PLUGIN_PATH (pyPlugDir meanwhile), pyPlugDir on the Python path, and the
+// modules of the PyPlugs (moduleName and those of registerPyPlug()), which are unloaded. The plug-ins that
+// registerPyPlug() registered are deactivated: there is no way to unregister a plug-in. Their nodes must be gone first
+// (e.g. a ProjectResetScope declared after this scope).
+class ScopedPyPlugTestEnv
+{
+public:
+    explicit ScopedPyPlugTestEnv(const QString& pyPlugDir,
+                                 const QString& moduleName = QString())
+        : _pyPlugDir( pyPlugDir.toStdString() )
+        , _loadFromPyFile( std::dynamic_pointer_cast<NATRON_NAMESPACE::KnobBool>( NATRON_NAMESPACE::appPTR->getCurrentSettings()->getKnobByName("loadFromPyFile") ) )
+        , _oldLoadFromPyFile( _loadFromPyFile ? _loadFromPyFile->getValue() : true )
+        , _oldPluginPath( qgetenv(NATRON_PLUGIN_PATH_ENV_VAR) )
+        , _hadPluginPath( qEnvironmentVariableIsSet(NATRON_PLUGIN_PATH_ENV_VAR) )
+    {
+        if ( !moduleName.isEmpty() ) {
+            _moduleNames.push_back( moduleName.toStdString() );
+        }
+        std::string err, output;
+        _sysPathSet = NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import sys\nsys.path.insert(0, r'" + _pyPlugDir + "')\n", &err, &output);
+        qputenv( NATRON_PLUGIN_PATH_ENV_VAR, pyPlugDir.toUtf8() );
+    }
+
+    ScopedPyPlugTestEnv(const ScopedPyPlugTestEnv&) = delete;
+    ScopedPyPlugTestEnv& operator=(const ScopedPyPlugTestEnv&) = delete;
+
+    // a destructor must not throw (C.36, C.37): a failure, whatever its type, is reported as a test failure
+    ~ScopedPyPlugTestEnv()
+    {
+        try {
+            for (NATRON_NAMESPACE::Plugin * plugin : _plugins) {
+                plugin->setActivated(false);
+            }
+            if (_hadPluginPath) {
+                qputenv(NATRON_PLUGIN_PATH_ENV_VAR, _oldPluginPath);
+            } else {
+                qunsetenv(NATRON_PLUGIN_PATH_ENV_VAR);
+            }
+            if (_loadFromPyFile) {
+                _loadFromPyFile->setValue(_oldLoadFromPyFile);
+            }
+            std::string script = "import sys\n";
+            if (_sysPathSet) {
+                script += "if r'" + _pyPlugDir + "' in sys.path:\n    sys.path.remove(r'" + _pyPlugDir + "')\n";
+            }
+            for (const std::string& moduleName : _moduleNames) {
+                script += "sys.modules.pop('" + moduleName + "', None)\n";
+            }
+            std::string err, output;
+            if ( !NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, &output) ) {
+                ADD_FAILURE() << "restoring the Python path and modules: " << err;
+            }
+        } catch (const std::exception& e) {
+            ADD_FAILURE() << "restoring the PyPlug environment: " << e.what();
+        } catch (...) {
+            ADD_FAILURE() << "restoring the PyPlug environment: unknown exception";
+        }
+    }
+
+    bool isValid() const
+    {
+        return _sysPathSet && bool(_loadFromPyFile);
+    }
+
+    void setLoadFromPyFile(bool value)
+    {
+        _loadFromPyFile->setValue(value);
+    }
+
+    // Registers the PyPlug <pyPlugDir>/<moduleName>.py as the plug-in pluginID, a toolset if toolset (then imported, as
+    // the PyPlug scan imports the toolsets at startup; a PyPlug is imported when its node is created). Null on failure.
+    NATRON_NAMESPACE::Plugin* registerPyPlug(const std::string& pluginID,
+                                             const std::string& moduleName,
+                                             bool toolset = false)
+    {
+        // The import system caches the directory listing, which a file written in the same clock tick as the previous
+        // import from this directory may not be in (#2431)
+        std::string err;
+        if ( !NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import importlib\nimportlib.invalidate_caches()\n", &err, 0) ) {
+            ADD_FAILURE() << "importlib.invalidate_caches(): " << err;
+
+            return nullptr;
+        }
+        const QString dir = QString::fromUtf8( _pyPlugDir.c_str() ) + QLatin1Char('/');
+        const QString module = QString::fromUtf8( moduleName.c_str() );
+        NATRON_NAMESPACE::Plugin* plugin = NATRON_NAMESPACE::appPTR->registerPlugin( dir, QStringList() << QString::fromUtf8("Other") << QString::fromUtf8("Test"),
+                                                                                     QString::fromUtf8( pluginID.c_str() ), module, QString(), QStringList(),
+                                                                                     false, false, 0, false, 1, 0, false );
+        if (!plugin) {
+            ADD_FAILURE() << "could not register " << pluginID;
+
+            return nullptr;
+        }
+        plugin->setPythonModule(dir + module);
+        plugin->setToolsetScript(toolset);
+        _plugins.push_back(plugin);
+        _moduleNames.push_back(moduleName);
+        if ( toolset && !NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import " + moduleName + "\n", &err, 0) ) {
+            ADD_FAILURE() << "import " << moduleName << ": " << err;
+
+            return nullptr;
+        }
+
+        return plugin;
+    }
+
+private:
+    const std::string _pyPlugDir;
+    const NATRON_NAMESPACE::KnobBoolPtr _loadFromPyFile;
+    const bool _oldLoadFromPyFile;
+    const QByteArray _oldPluginPath;
+    const bool _hadPluginPath;
+    bool _sysPathSet = false;
+    std::vector<std::string> _moduleNames;
+    std::vector<NATRON_NAMESPACE::Plugin*> _plugins;
+};
+
 // The contents of the file, or a null QByteArray if it can't be read
 inline QByteArray
 readFile(const QString& path)

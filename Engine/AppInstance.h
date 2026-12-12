@@ -492,6 +492,16 @@ public:
 
     bool isCreatingPythonGroup() const;
 
+    /// The plug-ins are being told of the knobs that the scripts of PyPlugs or toolsets set
+    /// (addKnobSetByPythonGroupScript()), maybe within a script that still runs (a Python project's): their changes are
+    /// handled, as outside a script (#2423)
+    bool isNotifyingKnobsSetByScript() const;
+
+    /// While a PyPlug's or a toolset's script runs (createNodeFromPythonModule()): a knob of a Read (Write) node or of
+    /// its decoder (encoder) that it set, whose plug-in is not told then (EffectInstance::onKnobValueChanged_public()),
+    /// but once the outermost script has ended. Ignored in the other scripts (a Python project) (#2423)
+    void addKnobSetByPythonGroupScript(const KnobIPtr& knob);
+
     /// the createInstance() of a PyPlug (not a toolset's, nor a script's) is running
     bool isCreatingPyPlug() const;
 

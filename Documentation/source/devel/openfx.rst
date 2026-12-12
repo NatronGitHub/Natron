@@ -75,8 +75,8 @@ Change reasons
     Natron reports every change that the plug-in doesn't make itself with
     ``kOfxChangeUserEdited`` in ``kOfxActionInstanceChanged``: edits in the
     GUI, undo and redo, **Restore Defaults**, the values that Python sets
-    (``setValue()``, ``resetToDefault()``) and those that a PyPlug or an
-    exported group sets when it is created, the refresh of a linked
+    (``setValue()``, ``resetToDefault()``) outside the creation of a PyPlug,
+    an exported group or a toolset (below), the refresh of a linked
     parameter, and the keyframes that Natron deletes. OpenFX counts
     "undo/redos, resets and loading values from files or presets" as user
     edits. A script sets its values one at a time, in the order in which the
@@ -86,10 +86,34 @@ Change reasons
     PyPlug can come back with other values than those it saved: keep such a
     coupling off by default, as openfx-misc's Exposure does with its **Gang**
     option. The values of a saved project are set before
-    ``kOfxActionCreateInstance`` and get no InstanceChanged, except for the
-    nodes inside a PyPlug, which get them after ``kOfxActionCreateInstance``
-    (still with no InstanceChanged): don't derive state from the parameter
-    values in CreateInstance only.
+    ``kOfxActionCreateInstance`` and get no InstanceChanged. The nodes that
+    the script of a PyPlug or a toolset creates get the script's values
+    after their ``kOfxActionCreateInstance``, and when a project loads, the
+    nodes inside a PyPlug get the values saved in the project after it too.
+    For most plug-ins, neither comes with an InstanceChanged: don't derive
+    state from the parameter values in CreateInstance only. The decoder of a
+    Read node and the encoder of a Write node are told of these values, as
+    they are when a node preset is loaded, or undone or redone, once the
+    script of the outermost PyPlug or toolset has finished, also within a
+    Python project's script or a script that Natron runs (or once the node's
+    saved values are loaded). A new file name, then a new decoder choice,
+    come first, each as the user's edit of it: the decoder is never
+    recreated while the file and the decoder choice stay the same, and a
+    change of them may replace it, as a hand edit of the file does. The
+    values that the plug-in resets for the new file are then given back (but
+    not the hidden and disabled states that it sets for the file), and the
+    decoder gets one ``kOfxActionBeginInstanceChanged`` and
+    ``kOfxActionEndInstanceChanged`` bracket, with a
+    ``kOfxActionInstanceChanged`` of reason ``kOfxChangeUserEdited`` for
+    each other parameter whose value changed (for a script, in the order in
+    which it set them, not those that the plug-in set itself; for a preset
+    or a project, in the order of the parameters). Handle the values there
+    as you handle a user's edit. A preset whose decoder choice is the
+    default one tells the decoder of its file on each load, as before, and a
+    preset with another file tells it once more, before the bracket. The
+    Python ``onParamChanged`` callback of the Read or Write node runs for
+    these values too, with ``userEdited`` set to ``True``, also when the
+    script set them.
 
 Natron extensions
     ``ofxNatron.h`` defines Natron's extensions to OpenFX: multi-plane images

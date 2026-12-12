@@ -295,4 +295,42 @@ makeDetachedNodeSerialization(const NodePtr& node,
     return detached;
 }
 
+KnobSerializationPtr
+makeDetachedKnobSerialization(const KnobIPtr& knob)
+{
+    if (!knob) {
+        return KnobSerializationPtr();
+    }
+    std::stringstream ss;
+    KnobSerializationPtr detached = std::make_shared<KnobSerialization>();
+    try {
+        {
+            const KnobSerialization live(knob);
+            boost::archive::xml_oarchive oArchive(ss);
+            oArchive << boost::serialization::make_nvp("Knob", live);
+        }
+        boost::archive::xml_iarchive iArchive(ss);
+        iArchive >> boost::serialization::make_nvp("Knob", *detached);
+    } catch (...) {
+        return KnobSerializationPtr();
+    }
+
+    return detached;
+}
+
+std::string
+knobStateString(const KnobIPtr& knob)
+{
+    std::stringstream ss;
+    try {
+        const KnobSerialization state(knob);
+        boost::archive::xml_oarchive oArchive(ss);
+        oArchive << boost::serialization::make_nvp("Knob", state);
+    } catch (...) {
+        return std::string();
+    }
+
+    return ss.str();
+}
+
 NATRON_NAMESPACE_EXIT

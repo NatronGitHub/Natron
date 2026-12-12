@@ -29,9 +29,11 @@
 #include <algorithm> // std::max
 #include <fstream>
 #include <iostream>
+#include <atomic>
 #include <limits>
 #include <list>
 #include <map>
+#include <unordered_set>
 #include <memory> // owner_less
 #include <set>
 #include <cassert>
@@ -211,6 +213,17 @@ public:
     // The nodes created by a node tree creation outside a project load (a paste, a PyPlug): their load ends when the
     // tree is created and connected (see notifyInputsConnectedInNodeTree()). Protected by creatingGroupMutex.
     std::vector<NodeWPtr> nodesCreatedInTree;
+    // The knobs that the scripts of the PyPlugs or toolsets being created set (addKnobSetByPythonGroupScript()), and
+    // the number of createNodeFromPythonModule() calls running (NotifyKnobsSetByScript_RAII): the knobs are recorded
+    // only in them, not in the other scripts that raise _creatingGroup (a Python project, loadPythonScript()).
+    // Protected by creatingGroupMutex.
+    std::vector<KnobIWPtr> knobsSetByPythonGroupScript;
+    int creatingPythonModule = 0;
+    // While the plug-ins are told of the knobs that the scripts set (NotifyKnobsSetByScript_RAII), main thread: also
+    // within a script that is still running (a PyPlug that a Python project's script creates), whose
+    // isCreatingPythonGroup() would keep them from being told (EffectInstance::onKnobValueChanged_public(), which may
+    // read it on another thread)
+    std::atomic<int> notifyingKnobsSetByScript{0};
     // While a Python project's script runs (runPythonProjectScript(), main thread): the knobs that the script set,
     // with what it set in each (KnobSetByScriptEnum bits)
     KnobsSetByScript* knobsSetByProjectScript;
@@ -1651,6 +1664,88 @@ public:
     }
 };
 
+namespace {
+// Once the outermost script of a PyPlug or a toolset has ended: tells the decoders (encoders) of the Read (Write) nodes
+// of the values that the scripts set, as a user edit (Node::notifyKnobChanges()), each knob once. The plug-ins got
+// them after their create instance action, which ran when the scripts created the nodes (#2423).
+void
+notifyKnobsSetByPythonGroupScript(const std::vector<KnobIWPtr>& knobs)
+{
+    std::vector<NodePtr> nodes;
+    std::map<NodePtr, std::vector<KnobIPtr> > knobsOfNode;
+    std::unordered_set<const KnobI*> seen;
+    for (const KnobIWPtr& weak : knobs) {
+        const KnobIPtr knob = weak.lock();
+        const EffectInstance* effect = knob ? dynamic_cast<const EffectInstance*>( knob->getHolder() ) : NULL;
+        if ( !effect || !seen.insert( knob.get() ).second ) {
+            continue;
+        }
+        const NodePtr node = effect->getNode();
+        if ( !node || !node->isActivated() ) {
+            continue;
+        }
+        if ( !knobsOfNode.count(node) ) {
+            nodes.push_back(node);
+        }
+        knobsOfNode[node].push_back(knob);
+    }
+    for (const NodePtr& node : nodes) {
+        node->notifyKnobChanges(knobsOfNode[node]);
+    }
+}
+
+// The scope of a createNodeFromPythonModule() call, in which the knobs that the script sets are recorded
+// (AppInstance::addKnobSetByPythonGroupScript()). When the outermost one ends: notifyKnobsSetByPythonGroupScript()
+// for them. Declared before the FlagIncrementer of the script, it ends after it, also on an early return (a script that
+// failed halfway, whose nodes may stay, E.19).
+class NotifyKnobsSetByScript_RAII
+{
+    std::vector<KnobIWPtr>* _knobs; // protected by _mutex
+    int* _count; // protected by _mutex
+    QMutex* _mutex;
+    std::atomic<int>* _notifying;
+
+public:
+    NotifyKnobsSetByScript_RAII(std::vector<KnobIWPtr>* knobs,
+                                int* count,
+                                QMutex* mutex,
+                                std::atomic<int>* notifying)
+        : _knobs(knobs)
+        , _count(count)
+        , _mutex(mutex)
+        , _notifying(notifying)
+    {
+        QMutexLocker k(_mutex);
+        ++*_count;
+    }
+
+    NotifyKnobsSetByScript_RAII(const NotifyKnobsSetByScript_RAII&) = delete;
+    NotifyKnobsSetByScript_RAII& operator=(const NotifyKnobsSetByScript_RAII&) = delete;
+
+    ~NotifyKnobsSetByScript_RAII()
+    {
+        std::vector<KnobIWPtr> knobs;
+        {
+            QMutexLocker k(_mutex);
+            if (--*_count > 0) {
+                return;
+            }
+            knobs.swap(*_knobs);
+        }
+        ++*_notifying;
+        // a destructor doesn't throw (C.36, C.37)
+        try {
+            notifyKnobsSetByPythonGroupScript(knobs);
+        } catch (const std::exception& e) {
+            qDebug() << "notifyKnobsSetByPythonGroupScript():" << e.what();
+        } catch (...) {
+            qDebug() << "notifyKnobsSetByPythonGroupScript(): unknown exception";
+        }
+        --*_notifying;
+    }
+};
+} // anonymous namespace
+
 NodePtr
 AppInstance::createNodeFromPythonModule(Plugin* plugin,
                                         const CreateNodeArgs& args)
@@ -1666,6 +1761,10 @@ AppInstance::createNodeFromPythonModule(Plugin* plugin,
     // nodes created by a toolset) when this function returns, after createNodeTree is destroyed.
     RefreshPreviewsOfCreatedNodes_RAII refreshPreviews(shared_from_this(), group);
     {
+        // the values that the scripts set on the decoders (encoders) of their Read (Write) nodes: the plug-ins are told
+        // of them, as of a user edit, once the outermost script has ended (#2423)
+        const NotifyKnobsSetByScript_RAII notifyKnobsSetByScript(&_imp->knobsSetByPythonGroupScript, &_imp->creatingPythonModule,
+                                                                 &_imp->creatingGroupMutex, &_imp->notifyingKnobsSetByScript);
         FlagIncrementer fs(&_imp->_creatingGroup, &_imp->creatingGroupMutex);
         // the PyPlug's own nodes, not those of a toolset (createNodeInternal())
         std::optional<FlagIncrementer> pyPlugFlag;
@@ -3561,11 +3660,29 @@ AppInstance::wasProjectCreatedWithLowerCaseIDs() const
 }
 
 bool
+AppInstance::isNotifyingKnobsSetByScript() const
+{
+    return _imp->notifyingKnobsSetByScript > 0;
+}
+
+bool
 AppInstance::isCreatingPythonGroup() const
 {
     QMutexLocker k(&_imp->creatingGroupMutex);
 
     return _imp->_creatingGroup;
+}
+
+void
+AppInstance::addKnobSetByPythonGroupScript(const KnobIPtr& knob)
+{
+    QMutexLocker k(&_imp->creatingGroupMutex);
+
+    // not in a Python project's script or in loadPythonScript() outside a PyPlug or a toolset: their values are set
+    // without telling the plug-ins, and nothing would tell them later
+    if (_imp->creatingPythonModule > 0) {
+        _imp->knobsSetByPythonGroupScript.push_back(knob);
+    }
 }
 
 bool

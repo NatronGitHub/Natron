@@ -178,9 +178,12 @@ in :ref:`ofx-host-conformance-ambiguities`.
      - Parameter instances report kOfxTypeParameter instead of
        kOfxTypeParameterInstance (PARTIAL).
    * - Core A1
-     - When a project loads, the nodes inside a PyPlug get the values saved
-       in the project after CreateInstance, with no InstanceChanged
-       (PARTIAL).
+     - The script of a PyPlug or a toolset sets its nodes' values after their
+       CreateInstance, and when a project loads, the nodes inside a PyPlug
+       get the values saved in the project after CreateInstance too
+       (PARTIAL). Most plug-ins get no InstanceChanged for these values; the
+       decoders of Read nodes and the encoders of Write nodes are told of
+       them by an InstanceChanged with kOfxChangeUserEdited.
    * - Core T10
      - The tracker's pattern-matching mode calls the kOfxActionInstanceChanged
        of its TrackerPM plug-in from the tracking threads, while the main thread

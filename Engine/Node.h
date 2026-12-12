@@ -142,7 +142,8 @@ public:
 
     // The Engine part of loading a preset onto this node, and of its Redo (LoadNodePresetsCommand::redo()): loads the
     // preset's values (loadKnobs()), rebuilds the user knobs, calls afterLoad (the command's multi-instance children),
-    // restores the preset's expressions and links (restoreSerializationLinks()).
+    // restores the preset's expressions and links (restoreSerializationLinks()). The decoder (encoder) of a Read (Write)
+    // node is then told of the values that changed (notifyKnobChangesSince(), #2423).
     void loadPreset(const NodeSerialization & preset, const std::function<void()>& afterLoad = std::function<void()>());
 
     // The Engine part of the Undo of a preset (LoadNodePresetsCommand::undo()): loads before, the state of the node
@@ -161,6 +162,25 @@ public:
     // can't be restored is skipped, as for a paste (#1612).
     void restoreSerializationLinks(const NodeSerialization & serialization);
 
+    // The state of each knob of a Read (Write) node, those of its decoder (encoder) included (knobStateString()), before
+    // values are loaded onto the node; empty for another node (#2423)
+    typedef std::vector<std::pair<KnobIWPtr, std::string> > KnobStates;
+    KnobStates getKnobStates() const;
+
+    // Once values are loaded onto this Read (Write) node, which exists already (a preset, its Undo and Redo, the values
+    // that a project saved for a node that a PyPlug's script made): notifyKnobChanges() for each knob whose state
+    // changed since states; loaded: the serialization that was loaded (#2423)
+    void notifyKnobChangesSince(const KnobStates& states, const NodeSerialization* loaded = NULL);
+
+    // Tells this Read (Write) node and its decoder (encoder) that knobs got new values, as a user edit. The file name,
+    // then the decoder choice, are told first, as the user's changes of them are: a change of them may replace the
+    // decoder (ReadNode::knobChanged()) and reset the choice and some of the decoder's values, so the loaded values
+    // (those of loaded, else those of knobs) are loaded again after them, the choice before it is told. The decoder is
+    // then told of its knobs, those that the reload set back included: kOfxActionInstanceChanged with
+    // kOfxChangeUserEdited for each, between one kOfxActionBeginInstanceChanged and kOfxActionEndInstanceChanged; then
+    // the node of its other knobs. A knob that is no longer one of the node is skipped. Nothing for another node
+    // (#2423).
+    void notifyKnobChanges(const std::vector<KnobIPtr>& knobs, const NodeSerialization* loaded = NULL);
 
 
     // returns whether the serialization has a value for the knob

@@ -539,6 +539,13 @@ private:
 // e.g. a value that doesn't read back).
 NodeSerializationPtr makeDetachedNodeSerialization(const NodePtr& node, bool serializeInputs = true, bool withDefaultKnobs = false);
 
+// The values of the knob now (a KnobSerialization of a knob reads them when it is saved), or null if the copy fails
+KnobSerializationPtr makeDetachedKnobSerialization(const KnobIPtr& knob);
+
+// The state of a knob (its values, animation, expressions and links) as a project saves it: equal before and after a
+// load when the load left the knob as it was (Node::notifyKnobChangesSince()). Empty if the archive fails.
+std::string knobStateString(const KnobIPtr& knob);
+
 NATRON_NAMESPACE_EXIT
 
 BOOST_CLASS_VERSION(NATRON_NAMESPACE::NodeSerialization, NODE_SERIALIZATION_CURRENT_VERSION)
