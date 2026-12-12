@@ -14,9 +14,11 @@ Cubic, for smooth results, pick Keys, Lanczos4 or Lanczos6 for sharper
 details with a slight halo, and Impulse for ID passes, whose values must not
 be mixed. **Downscale Filtering** sets how a shrunk image is averaged: keep
 the default, Exact, and pick Feline for perspectives and strong skews. Turn
-**Black outside** on to get a transparent, antialiased border, and turn
-**Clamp** on to remove the halos of the sharp filters from mattes and from
-images that must not go negative.
+**Black outside** on to get a transparent, antialiased border. To remove the
+halos of the sharp filters, turn **Deringing** on in the new major versions
+of Transform and TransformMasked, and **Clamp** in the other nodes and
+versions; in those new versions, Clamp sets the negative values to 0, for
+mattes and images that must not go negative.
 
 Summary
 #######
@@ -48,9 +50,12 @@ output grows to contain the fade. Without it, the edge pixels repeat beyond
 the edges, which stay hard; Extend Edges then also fills the area of the
 source with these repeated pixels.
 
-**Clamp.** Clamp limits the result of the sharp filters to the range of the
-source pixels they read, so that a halo can't go beyond the values on either
-side of an edge.
+**Clamp and Deringing.** In most nodes, Clamp limits the result of the
+sharp filters to the range of the source pixels they read, so that a halo
+can't go beyond the values on either side of an edge. The new major versions
+of Transform and TransformMasked split this in two: Clamp sets the negative
+output values to 0, and Deringing limits the halos of the sharp filters to
+the range of the nearby source values.
 
 Introduction
 ############
@@ -75,9 +80,9 @@ is good for, and a plot. `Downscale Filtering`_ says which option to choose,
 then describes each one in plain words ("What it does"), as a picture of the
 source pixels it reads, and in maths ("The maths"); the plain-word paragraphs
 can be read on their own. `Edges`_ covers Black outside, the edges of a shrunk
-image and Extend Edges, and `Clamp`_ the limit on overshoot. Beyond this page,
-:doc:`compositing-transform` shows how to use the transform nodes, and
-:doc:`compositing-reformat` how to change the size of an image.
+image and Extend Edges, and `Clamp and Deringing`_ the limits on overshoot.
+Beyond this page, :doc:`compositing-transform` shows how to use the transform
+nodes, and :doc:`compositing-reformat` how to change the size of an image.
 
 Notation
 ########
@@ -627,11 +632,20 @@ source was. Pixels whose source point is behind the camera of a perspective
 stay transparent. Where the transform shrinks the image, a pixel outside the
 source is not widened across the edge.
 
-Clamp
-#####
+Clamp and Deringing
+###################
 
-The sharp filters (those marked (*)) overshoot near hard edges: they give
-values below 0 and above 1, and halos around the edges.
+The sharp filters (those marked (*): Keys, Simon, Rifman, Mitchell, Lanczos4,
+Lanczos6 and Sinc4) overshoot near hard edges: they give values below 0 and
+above 1, and halos around the edges. What limits this depends on the version
+of the node. Version 2 of Transform and TransformMasked, the version a new
+node uses, has two checkboxes, **Clamp** and **Deringing**, which do
+different things. Version 1 of Transform and TransformMasked, which the
+projects made with Natron 2.5 keep, and the other nodes of this page have
+only Clamp, which limits the overshoot.
+
+Clamp in version 1 and in the other nodes
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 **Clamp** clamps the result of each stage of a filter marked (*) to the range
 of the source pixels near the sample: with the plain filter, the 2 × 2
@@ -640,6 +654,43 @@ the kernel reads; with Feline, the 2 × 2 nearest values of each probe's
 blurred source. A halo can then not go beyond the values on either side of
 the edge. Use it on mattes and on images that must not become negative. It
 is off by default.
+
+Clamp in the new major versions
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+In version 2 of Transform and TransformMasked, **Clamp** sets the negative
+output values to 0, with every filter, before the mask and Mix. Values above 0
+are kept, the overshoot above 1 of the sharp filters included. With Downscale
+Filtering Rows, Clamp also sets to 0 the negative results of the first
+filtering pass, across the output row, before the pass along it; the other
+options set only the output to 0, so where that first pass goes below 0, Rows
+gives a different result. Where the transform is the identity (without motion
+blur, and with the same pixel aspect ratio in and out), the source passes
+through, whatever the filter and Deringing, and Clamp only sets its negative
+values to 0; the older Clamp filters there. Use it on mattes and on images
+that must not become negative. It is off by default.
+
+Deringing
+~~~~~~~~~
+
+**Deringing**, next to Clamp in version 2 of Transform and TransformMasked,
+limits the ringing of the filters marked (*) to the range of the nearby source
+values, one filtering pass at a time. With the plain filter, the interpolation
+along the source row is limited to the 2 values nearest the sample in that
+row, then the interpolation along the column to the 2 row results nearest it,
+so the result stays within the 2 × 2 nearest pixels. With Exact, where the
+image is shrunk, each pass is limited to all the values it read: the sum along
+each source row to the pixels it read in that row, then the sum of these row
+results to their range. Rows filters across the output row, then along it,
+each pass limited to all the values it read. With Feline, each probe is
+limited as with the plain filter, on the blurred source, and with
+Supersampling, its centre sample. As each pass is limited on its own,
+Deringing lets less ringing through than the older Clamp with Exact and Rows;
+elsewhere, it limits the ringing as the older Clamp does. The other filters
+can't overshoot, and Deringing doesn't change them. Source values outside 0 to
+1 are kept: a negative source stays negative unless Clamp is on too. With both
+on, each pass is limited first, then Clamp sets the negative values to zero.
+Deringing is off by default.
 
 See also
 ########
