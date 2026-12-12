@@ -558,7 +558,10 @@ KnobGuiString::onLineChanged()
     std::string newText = _lineEdit->text().toStdString();
 
     if (oldText != newText) {
-        pushUndoCommand( new KnobUndoCommand<std::string>( shared_from_this(), oldText, newText) );
+        // typed text committed by Return or the focus out: its own undo step
+        KnobUndoCommand<std::string>* command = new KnobUndoCommand<std::string>( shared_from_this(), oldText, newText);
+        command->setMergeable(false);
+        pushUndoCommand(command);
     }
 }
 

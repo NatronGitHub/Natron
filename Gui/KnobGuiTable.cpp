@@ -378,7 +378,10 @@ KnobGuiTable::onAddButtonClicked()
 
     _imp->createItem(knob, rowCount, row);
     std::string newTable = _imp->encodeTable(knob);
-    pushUndoCommand( new KnobUndoCommand<std::string>( shared_from_this(), oldTable, newTable) );
+    // a row added, edited or removed: its own undo step
+    KnobUndoCommand<std::string>* command = new KnobUndoCommand<std::string>( shared_from_this(), oldTable, newTable);
+    command->setMergeable(false);
+    pushUndoCommand(command);
 }
 
 void
@@ -409,7 +412,10 @@ KnobGuiTable::onEditButtonClicked()
         }
 
         std::string newTable = _imp->encodeTable(knob);
-        pushUndoCommand( new KnobUndoCommand<std::string>( shared_from_this(), oldTable, newTable) );
+        // a row added, edited or removed: its own undo step
+        KnobUndoCommand<std::string>* command = new KnobUndoCommand<std::string>( shared_from_this(), oldTable, newTable);
+        command->setMergeable(false);
+        pushUndoCommand(command);
     }
 }
 
@@ -444,7 +450,10 @@ KnobGuiTable::onRemoveButtonClicked()
 
     std::string oldTable = knob->getValue();
     std::string newTable = _imp->encodeTable(knob);
-    pushUndoCommand( new KnobUndoCommand<std::string>( shared_from_this(), oldTable, newTable) );
+    // a row added, edited or removed: its own undo step
+    KnobUndoCommand<std::string>* command = new KnobUndoCommand<std::string>( shared_from_this(), oldTable, newTable);
+    command->setMergeable(false);
+    pushUndoCommand(command);
 }
 
 void
@@ -585,7 +594,10 @@ KnobGuiTable::onItemDoubleClicked(TableItem* item)
 
     std::string oldTable = knob->getValue();
     std::string newTable = _imp->encodeTable(knob);
-    pushUndoCommand( new KnobUndoCommand<std::string>( shared_from_this(), oldTable, newTable) );
+    // a row added, edited or removed: its own undo step
+    KnobUndoCommand<std::string>* command = new KnobUndoCommand<std::string>( shared_from_this(), oldTable, newTable);
+    command->setMergeable(false);
+    pushUndoCommand(command);
 } // KnobGuiTable::onItemDoubleClicked
 
 void
@@ -618,7 +630,10 @@ KnobGuiTable::onItemDataChanged(TableItem* item)
         std::string newValue = _imp->encodeTable(knob);
         if (oldValue != newValue) {
             tableChanged(row, col, &newValue);
-            pushUndoCommand( new KnobUndoCommand<std::string>( shared_from_this(), oldValue, newValue) );
+            // a cell typed and committed: its own undo step, as a value typed in a field
+            KnobUndoCommand<std::string>* command = new KnobUndoCommand<std::string>( shared_from_this(), oldValue, newValue);
+            command->setMergeable(false);
+            pushUndoCommand(command);
         }
     }
 }

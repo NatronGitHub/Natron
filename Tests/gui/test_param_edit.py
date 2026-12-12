@@ -24,6 +24,11 @@ for i in range(3):  # a display range makes its slider visible, and with it the 
     p_color.setDisplayMinimum(0.0, i)
     p_color.setDisplayMaximum(1.0, i)
 p_file = node.createFileParam("tFile", "File")
+p_output = node.createOutputFileParam("tOutput", "Output file")
+p_path = node.createPathParam("tPath", "Path")
+p_paths = node.createPathParam("tPaths", "Paths")
+p_paths.setAsMultiPathTable()
+p_paths.setValue("".join("<Name>%s</Name><Value>/tmp/%s0</Value>" % (n, n.lower()) for n in "ABC"))
 p_button = node.createButtonParam("tButton", "Button")
 p_group = node.createGroupParam("tGroup", "Group")
 p_in_group = node.createDoubleParam("tInGroup", "In the group")
@@ -58,7 +63,13 @@ check_undo_redo(p_double.get, 0.0, 2.5, "Double")
 # an expression typed in the field is evaluated (Python)
 set_field(box, "1+2*3")
 check_close(p_double.get(), 7.0, 1e-9, "typed Double formula")
+# each value typed and committed is its own undo step, also in the same field: Ctrl+Z undoes only the last one
+set_field(box, "4")
+check_close(p_double.get(), 4.0, 1e-9, "4 typed after the formula")
 undo(panel)
+check_close(p_double.get(), 7.0, 1e-9, "undo of 4 typed after the formula: only the last value typed is undone")
+undo(panel)
+check_close(p_double.get(), 2.5, 1e-9, "undo of the formula")
 
 # Int: type a value; the Up arrow increments the digit at the cursor
 box = only(param_widgets("tInt", "SpinBox"), "tInt spin box")
@@ -68,8 +79,16 @@ box.end(False)  # Up increments the digit before the cursor (the units)
 press_key(box, "Up")
 wait_idle()
 check(p_int.get() == 13, "Up in the Int field: %r" % p_int.get())
-# consecutive edits of a parameter are merged in one undo step (as the steps of a slider drag)
-check_undo_redo(p_int.get, 0, 13, "Int typed then Up")
+# the typed value and the Up arrow are two undo steps (the steps of the arrow keys, the wheel and a slider drag merge
+# with each other, a typed value with none)
+check_undo_redo(p_int.get, 12, 13, "Up after 12 typed")
+undo(panel)
+check(p_int.get() == 12, "undo of Up after 12 typed: %r" % p_int.get())
+undo(panel)
+check(p_int.get() == 0, "undo of 12 typed: %r" % p_int.get())
+redo(panel)
+redo(panel)
+check(p_int.get() == 13, "redo of 12 typed and Up: %r" % p_int.get())
 
 # Bool: a click toggles the checkbox
 check_box = only(param_widgets("tBool", "AnimatedCheckBox"), "tBool checkbox")
@@ -93,6 +112,12 @@ line = only(param_widgets("tString", "LineEdit"), "tString line edit")
 set_field(line, "hello")
 check(p_string.get() == "hello", "typed String: %r" % p_string.get())
 check_undo_redo(p_string.get, "", "hello", "String")
+# a second string typed and committed in the same field is its own undo step
+set_field(line, "world")
+check(p_string.get() == "world", "second typed String: %r" % p_string.get())
+check_undo_redo(p_string.get, "hello", "world", "second String")
+undo(panel)
+check(p_string.get() == "hello", "undo of the second String: %r" % p_string.get())
 
 # Double 2D: each dimension has its field
 boxes = param_widgets("tDouble2D", "SpinBox")
@@ -175,6 +200,59 @@ set_field(line, "/tmp/some/file.png")
 check(p_file.get() == "/tmp/some/file.png", "typed File: %r" % p_file.get())
 undo(panel)
 check(p_file.get() == "", "undo of the File: %r" % p_file.get())
+# File, Output file and Path: two paths typed in a row, each with Return, are two undo steps
+for param, kind in ((p_file, "File"), (p_output, "Output file"), (p_path, "Path")):
+    line = only(param_widgets(param.getScriptName(), "LineEdit"), "%s line edit" % param.getScriptName())
+    set_field(line, "/tmp/first")
+    set_field(line, "/tmp/second")
+    check(param.get() == "/tmp/second", "%s: two typed paths: %r" % (kind, param.get()))
+    undo(panel)
+    check(param.get() == "/tmp/first", "%s: undo of the second typed path: %r" % (kind, param.get()))
+    undo(panel)
+    check(param.get() == "", "%s: undo of the first typed path: %r" % (kind, param.get()))
+
+# A multi-path table: two paths typed in a row in the same cell, each with Return, are two undo steps
+view = only(param_widgets("tPaths", "TableView"), "tPaths table")
+
+
+def edit_cell(text):
+    """Edit the path of the first row as the user does (the editor of the cell, the text, Return)."""
+    index = view.model().index(0, 1)
+    view.setCurrentIndex(index)
+    view.edit(index)
+    wait_idle()
+    editors = [w for w in view.findChildren(QtWidgets.QLineEdit) if w.isVisible()]
+    check(len(editors) == 1, "the editor of the tPaths cell: %d line edits" % len(editors))
+    editors[0].selectAll()
+    type_text(editors[0], text)
+    press_key(editors[0], "Return")
+    wait_idle()
+
+
+edit_cell("/tmp/first")
+edit_cell("/tmp/second")
+check("/tmp/second" in p_paths.get(), "Paths: two typed paths: %r" % p_paths.get())
+undo(panel)
+check("/tmp/first" in p_paths.get(), "Paths: undo of the second typed path: %r" % p_paths.get())
+undo(panel)
+check("/tmp/a0" in p_paths.get(), "Paths: undo of the first typed path: %r" % p_paths.get())
+# two rows removed in a row with the Remove button are two undo steps too
+container = view.parentWidget()  # the table and its Add, Remove and Edit buttons
+remove = [b for b in container.findChildren(QtWidgets.QPushButton) if b.text() == "Remove"]
+check(len(remove) == 1,
+      "the Remove button of tPaths: %r" % [b.text() for b in container.findChildren(QtWidgets.QPushButton)])
+for removed in ("/tmp/b0", "/tmp/c0"):
+    view.selectionModel().select(view.model().index(1, 0), QtCore.QItemSelectionModel.ClearAndSelect |
+                                 QtCore.QItemSelectionModel.Rows)  # the second row
+    wait_idle()
+    mouse_click(remove[0])
+    wait_idle()
+    check(removed not in p_paths.get(), "Paths: %s removed: %r" % (removed, p_paths.get()))
+undo(panel)
+check("/tmp/c0" in p_paths.get() and "/tmp/b0" not in p_paths.get(),
+      "Paths: undo of the second removed row: %r" % p_paths.get())
+undo(panel)
+check("/tmp/b0" in p_paths.get(), "Paths: undo of the first removed row: %r" % p_paths.get())
 
 # Button: a click runs the node's "After param changed" callback, for the button, as a user edit
 calls = []

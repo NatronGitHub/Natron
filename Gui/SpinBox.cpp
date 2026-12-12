@@ -88,6 +88,7 @@ struct SpinBoxPrivate
     QColor lineColor;
     SpinBoxValidator* customValidator;
     QPoint lastMousePos;
+    bool committingTypedValue; // see SpinBox::isCommittingTypedValue()
 
 
     SpinBoxPrivate(SpinBox::SpinBoxTypeEnum type)
@@ -107,6 +108,8 @@ struct SpinBoxPrivate
         , useLineColor(false)
         , lineColor(Qt::black)
         , customValidator(0)
+        , lastMousePos()
+        , committingTypedValue(false)
     {
     }
 
@@ -253,6 +256,12 @@ SpinBox::setText(const QString &str,
     _imp->valueAfterLastValidation = value();
 }
 
+bool
+SpinBox::isCommittingTypedValue() const
+{
+    return _imp->committingTypedValue;
+}
+
 double
 SpinBox::getLastValidValueBeforeValidation() const
 {
@@ -276,7 +285,9 @@ SpinBox::interpretReturn()
 {
     if ( validateText() ) {
         //setValue_internal(text().toDouble(), true, true); // force a reformat
+        _imp->committingTypedValue = true;
         Q_EMIT valueChanged( value() );
+        _imp->committingTypedValue = false;
     }
 }
 
@@ -691,7 +702,9 @@ SpinBox::focusOutEvent(QFocusEvent* e)
                 assert(ok);
             }
             QLineEdit::setText(newValueStr);
+            _imp->committingTypedValue = true;
             Q_EMIT valueChanged(newValue);
+            _imp->committingTypedValue = false;
         }
     } else {
         bool ok;

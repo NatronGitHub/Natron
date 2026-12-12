@@ -122,6 +122,13 @@ public:
     {
     }
 
+    // A value typed in a field and committed (Return, the focus out) is its own undo step: it merges neither with
+    // the step before it nor with the one after it. The steps of the arrow keys, the wheel and a slider drag merge.
+    void setMergeable(bool merge)
+    {
+        _merge = merge;
+    }
+
 private:
     virtual void undo() OVERRIDE FINAL
     {
