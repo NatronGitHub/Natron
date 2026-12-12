@@ -11,8 +11,10 @@ name: Linux packages
 #    the plug-ins, the bundled unit tests, the portable archive, whose system libraries and
 #    symbol versions build-Linux-installer.sh checks against Rocky Linux 9.0, checkBundle);
 # 3. Natron-Tests (master, or the natron_tests_ref input) on the archive, in a clean rockylinux/rockylinux:9 container
-#    (tools/docker/natron-test.sh): <name>-tests.txt, <name>-unit_tests_failures.zip;
-# 4. Natron-Tests on the archive again, directly on the latest Ubuntu runner of each arch, with
+#    (tools/docker/natron-test.sh): <name>-tests.txt, <name>-unit_tests_failures.zip; then its
+#    plug-in suites (plugins/*/run_tests.sh, natron-test.sh -p) on the archive's bundled plug-ins,
+#    under Xvfb: <name>-plugins-<repository>.*. The plug-in repositories' CI doesn't run them;
+# 4. Natron-Tests and its plug-in suites on the archive again, directly on the latest Ubuntu runner of each arch, with
 #    the runtime libraries that a desktop has installed (natron-test.sh -H; #1964, #1965): newer
 #    glibc, libstdc++ and X11/GL libraries than Rocky Linux 9's. The runner image has much more
 #    than a desktop, so only the Rocky Linux 9 job (and checkBundle) catches a library missing
@@ -22,7 +24,7 @@ name: Linux packages
 # archives and the test results; never on pull requests. The archives and the test results are
 # kept 14 days as workflow artifacts. On RB-2.6, the weekly and on-demand runs whose packages and
 # Natron-Tests all passed also replace the archives and their test results on the rolling
-# natron_testing pre-release, for the plug-ins' CI and the testers (#1925, see the natron_testing
+# natron_testing pre-release, for the testers and local runs of the plug-in tests (#1925, see the natron_testing
 # job), and add them, dated, to the natron-weekly pre-release (30 days, #2156), with their build
 # key. The plug-ins are built from their moving branches (Global/plugin-branches.sh): a weekly run
 # builds nothing only if its build key (build_key: the commits of Natron, the plug-ins,
@@ -537,7 +539,7 @@ jobs:
     - name: Run Natron-Tests in a clean Rocky Linux 9 container
       run: |
         echo "Natron-Tests: $(git -C Natron-Tests log -1 --format='%h %cs %s')" | tee -a "$GITHUB_STEP_SUMMARY"
-        tools/docker/natron-test.sh -n Natron-Tests -o results dist/*.tar.xz
+        NATRON_COMMIT=$GITHUB_SHA tools/docker/natron-test.sh -p -n Natron-Tests -o results dist/*.tar.xz
     - uses: actions/upload-artifact@v7
       if: always()
       with:
@@ -583,22 +585,25 @@ jobs:
       run: |
         # Ubuntu's names for the system libraries that the archive never bundles (INSTALL_LINUX.md,
         # "Runtime requirements of the Linux binaries"; the dnf list of natron-test.sh): libgomp,
-        # GLVND's libGL/libEGL/libOpenGL (with Ubuntu's Mesa, which they depend on; no Xvfb:
-        # NatronRenderer needs no display), the X11 client libraries and the core libxcb (not the
-        # xcb extension, xcb-util and xkbcommon libraries, which the archive bundles, #2024) and
-        # ALSA, which Qt's libraries link to, and fontconfig with a font. Most of them are already
-        # on the runner image. Plus the tools that runTests.sh uses (zip, unzip, xz).
+        # GLVND's libGL/libEGL/libOpenGL (with Ubuntu's Mesa, which they depend on), the X11
+        # client libraries and the core libxcb (not the xcb extension, xcb-util and xkbcommon
+        # libraries, which the archive bundles, #2024) and ALSA, which Qt's libraries link to, and
+        # fontconfig with a font. Most of them are already on the runner image. Plus the tools
+        # that runTests.sh uses (zip, unzip, xz), and for the GUI tests of the plug-in suites
+        # (natron-test.sh -p) an X server (Xvfb, xauth for xvfb-run), Mesa's GL drivers, curl and
+        # pytest (which drives openfx-misc's suite, with the system python3).
         sudo apt-get update -q
         sudo apt-get install -y -q --no-install-recommends libgomp1 libgl1 libegl1 libopengl0 \
             libx11-6 libx11-xcb1 libxext6 libxrender1 libxi6 libxfixes3 libxrandr2 libxcursor1 \
             libxinerama1 libxcomposite1 libxdamage1 libxtst6 libsm6 libice6 libxcb1 \
-            libasound2t64 fontconfig fonts-dejavu-core zip unzip xz-utils
+            libasound2t64 fontconfig fonts-dejavu-core zip unzip xz-utils \
+            xvfb xauth libgl1-mesa-dri curl python3-pytest
         . /etc/os-release
         echo "$PRETTY_NAME, $(ldd --version | head -1), $(uname -m)"
     - name: Run Natron-Tests on the latest Ubuntu
       run: |
         echo "Natron-Tests: $(git -C Natron-Tests log -1 --format='%h %cs %s')" | tee -a "$GITHUB_STEP_SUMMARY"
-        tools/docker/natron-test.sh -H -n Natron-Tests -o results dist/*.tar.xz
+        NATRON_COMMIT=$GITHUB_SHA tools/docker/natron-test.sh -H -p -n Natron-Tests -o results dist/*.tar.xz
     - name: JPEG XL round trip with the archive's NatronRenderer (#980)
       # the archive's OpenImageIO has libjxl and its openfx-io includes openfx-io#483: the test must run, not skip
       if: ${{ !cancelled() }}
@@ -647,8 +652,8 @@ jobs:
         .github/workflows/attach_to_prerelease.sh "$GITHUB_REF_NAME" dist/*.tar.xz dist/*-tests.txt dist/*-tests-summary.txt dist/*-unit_tests_failures.zip
 
   # RB-2.6, weekly and on demand only (never pull requests, tags or other branches): replace the
-  # Linux assets of the rolling public pre-release natron_testing, which the plug-in repositories'
-  # CI downloads without a token (#1925; Documentation/source/devel/guitesting.rst), under stable
+  # Linux assets of the rolling public pre-release natron_testing, which testers and local runs of
+  # the plug-in tests download without a token (#1925; Documentation/source/devel/guitesting.rst), under stable
   # names (attach_to_prerelease.sh -r), per arch: Natron-<branch>-Linux-<arch>.tar.xz (the
   # portable archive) with its .sha256 and -commit.txt, -commits.txt (the commits of Natron and of
   # the bundled plug-ins: the plug-ins are built from moving branches), and the Natron-Tests
@@ -665,7 +670,7 @@ jobs:
     # all or nothing, so that both archives match natron_testing-commit.txt: the result of a matrix
     # job is success only if every arch succeeded (package: built and checked, test and
     # test_latest: Natron-Tests passed on Rocky Linux 9 and on the latest Ubuntu, known failures
-    # excepted, and so did the JPEG XL round trip; the plug-ins' CI runs on recent Ubuntu runners),
+    # excepted, and so did the plug-in suites and the JPEG XL round trip),
     # with Natron-Tests master (not a natron_tests_ref under test). A package is published only if
     # its tests passed, and always with its test results, so that the results on the release are
     # those of the package there.

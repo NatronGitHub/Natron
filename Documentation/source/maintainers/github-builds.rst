@@ -461,7 +461,7 @@ The natron_testing pre-release
 `natron_testing <https://github.com/NatronGitHub/Natron/releases/tag/natron_testing>`_
 is a rolling public pre-release with the latest weekly packages of RB-2.6
 and their Natron-Tests results, under stable names (the branch name, no
-date or commit), for testers and for the plug-ins' CI. Every week, and on
+date or commit), for testers and for local runs of the plug-in tests. Every week, and on
 each manual run, each package workflow replaces its own assets
 (``.github/workflows/attach_to_prerelease.sh -r``):
 
@@ -513,9 +513,9 @@ natron_testing.
 
 The workflows create the release (and its tag) only if it is missing, and
 never change its title or description, which are maintained by hand. The
-plug-in repositories' CI downloads the Linux archives without a token (see
-:doc:`../devel/guitesting`), and so do ``render_soak.yml`` and
-``project_python_roundtrip.yml``.
+Linux archives download without a token: ``render_soak.yml`` and
+``project_python_roundtrip.yml`` use them, and so can a local run of a
+plug-in's tests (see :doc:`../devel/guitesting`).
 
 The natron-weekly pre-release
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -859,7 +859,7 @@ what uses them: the Linux SDK (automatic, through its hash), the macOS SDK
 Natron-Tests
 ------------
 
-`Natron-Tests <https://github.com/NatronGitHub/Natron-Tests>`_ has two
+`Natron-Tests <https://github.com/NatronGitHub/Natron-Tests>`_ has three
 suites. ``integration/`` is the render regression suite: ``runTests.sh``,
 run from that directory, renders each test project with ``NatronRenderer``
 and compares the result with its reference images. ``parity/`` has the
@@ -871,7 +871,10 @@ gives their rules. The plug-in repositories keep the parity tests that run
 without Natron (on the reference host, hostDemo or the Python host) in their
 own repositories. Natron's parity tools are in ``parity/natron/``; the
 Natron-independent ones are in SupportExt's ``parity/``, which Natron-Tests
-has as its ``SupportExt`` submodule. The package workflows run the
+has as its ``SupportExt`` submodule. ``plugins/<repository>/`` has the
+tests of an OpenFX plug-in repository's plug-ins in Natron (viewer interacts,
+undo, dynamic choices: what a minimal OpenFX host can't test), each with its
+own ``run_tests.sh``. The package workflows run the
 integration suite, which doesn't use the submodule, so they check Natron-Tests
 out without it. They run it on the packaged Natron, with its bundled
 plug-ins, from Natron-Tests' ``master`` (``natron_tests_ref`` selects another
@@ -885,7 +888,24 @@ layout):
 a clean macOS 14 tart VM, an optional check on the oldest supported macOS. Each
 uploads ``<package>-tests.txt``, ``-tests-summary.txt`` and
 ``-unit_tests_failures.zip`` (the outputs and references of the failed
-tests). The example projects that some tests render (BayMax, Spaceship) come
+tests). After the integration suite, the same jobs run every plug-in suite,
+``plugins/*/run_tests.sh``, on the package's Natron and its bundled plug-ins
+(``Plugins/OFX/Natron``), through ``tools/utils/run_plugin_suites.sh``
+(``natron-test.sh -p`` on Linux, under ``xvfb-run``;
+``run-natron-tests.sh`` with ``PLUGIN_SUITES=1`` on macOS; a step of
+``natron-tests`` on Windows), with ``NATRON_TESTS_NO_SKIP=1``: a skipped test
+or a plug-in missing from the package fails the job, and nothing is
+published. A suite that pytest drives (openfx-misc's) runs it with the system
+Python: in the Linux container, a pytest that pip installs; on the Ubuntu
+runner, Ubuntu's ``python3-pytest``; on macOS and Windows, a virtual
+environment of the runner's Python (on Windows, set up by
+``actions/setup-python``), named by ``PYTEST``. The plug-in repositories' CI
+doesn't run these suites: Natron's package workflows do, on every weekly run,
+release and manual dispatch.
+Their results, ``<package>-plugins-<repository>.log``, ``.txt`` (the
+summary) and a directory with each test's log and screenshots, are in the
+same artifact as the integration results; they are not attached to the
+releases. The example projects that some tests render (BayMax, Spaceship) come
 from SourceForge: in the Linux and macOS jobs (and the round-trip and soak
 workflows), ``tools/utils/fetch_natron_examples.sh`` downloads them first,
 trying several mirrors and giving up on a slow one, and the Natron-Tests job
