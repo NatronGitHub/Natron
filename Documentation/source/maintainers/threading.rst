@@ -6,9 +6,18 @@ Threads and locks
 
 Deadlocks, lost wake-ups and changes made on the wrong thread are a recurring
 class of bugs in Natron. This chapter is the one place where the threading
-rules are stated: the threads, what each one may touch, how work moves to the
-main thread, the lock order, the Python GIL, aborts, and how to debug a stall.
-Check every change to render, scheduler, knob, cache or GPU code against it.
+rules are stated. Check every change to render, scheduler, knob, cache, GPU or
+Python code against it.
+
+The chapter goes from the threads to the rules that tie them together. It
+first lists the threads and what each one may touch, the main thread first.
+It then describes what the render threads share: the global thread pool and
+the thread-local storage, and how Natron meets the threading rules of the
+OpenFX standard. The next two sections are about the main thread: how the
+other threads hand work to it, and its event loop and timers, which differ
+between the GUI and the background mode. Then come the lock order, the Python GIL,
+which has its place in that order, and aborts. The chapter ends with the
+common mistakes, a checklist for a change, and the tools to debug a stall.
 
 How a frame is rendered is in :ref:`maint-rendering`; this chapter only says
 which thread does what, and which locks it holds while it does it.
@@ -29,10 +38,12 @@ The threads
    * - Thread
      - What it runs
      - Where
-   * - **The main thread** (the Qt event loop; in ``NatronRenderer`` too)
+   * - **The main thread**
      - The project, the nodes and their knobs, the GUI and the viewers' OpenGL,
        the OFX main-thread actions, Python scripts and callbacks, the
-       destruction of effects
+       destruction of effects. In GUI mode it runs the Qt event loop; in
+       background mode (``NatronRenderer``, ``Natron -b``) it runs none (see
+       :ref:`maint-event-loop`)
      - ``qApp->thread()``
    * - **Output schedulers**: ``DefaultScheduler`` (writers),
        ``ViewerDisplayScheduler`` (Viewer playback)
@@ -79,7 +90,8 @@ The threads
        node renders; the main thread first syncs the OFX private data
        (``Project::syncOpenFXPrivateData()``)
      - ``Project.cpp``
-   * - **Other schedulers**: ``TrackScheduler`` (tracking),
+   * - **Other schedulers**: ``TrackScheduler`` (tracking: the tracks of
+       each step run on the global pool),
        ``PreviewThread`` (node previews), ``HistogramCPU``,
        ``FileGathererThread``, ``ProcessInputChannel`` (the pipe of a
        background render process), ``GenericSchedulerThreadWatcher``
@@ -159,6 +171,27 @@ attaches the instance to its context (``OpenGLRenderScope``), and the OpenGL
 context detached action, when a render thread detaches the deferred render
 clones (``GPUContextPool::detachDeferred()``).
 
+**Engine never includes Gui.** The rule that lets ``NatronRenderer`` link the
+Engine without Gui (see :ref:`maint-overview`) is also a threading rule. The
+widgets, the node graph and the viewers' OpenGL contexts are Qt GUI objects,
+which only the main thread may use. The Engine reaches them only through the
+interfaces that Gui implements (``NodeGuiI``, ``KnobGuiI``,
+``OpenGLViewerI``, …, see :ref:`maint-design-interfaces`) and the virtual
+functions of ``AppInstance`` that ``GuiAppInstance`` overrides. A function
+called through them runs on the caller's thread. Most are called on the main
+thread only: from another thread, the Engine emits a signal instead, which Qt
+queues to the main thread (the knob widgets follow ``KnobSignalSlotHandler``
+this way), or hands the work over as described in
+:ref:`maint-main-thread-handoff`. The few that the Engine calls on render
+threads are MT-safe in Gui: the ``OpenGLViewerI`` getters that a Viewer render
+reads (``getZoomFactor()``, ``getBitDepth()``,
+``getExactImageRectangleDisplayed()``, ``getCompositingOperator()``, …, called
+from ``ViewerInstance::getRenderViewerArgsAndCheckCache()``) read a copy under
+a mutex of ``ViewerGL`` or ``ViewerTab`` ("MT-SAFE"), and touch no widget and
+no OpenGL context. A new interface function called off the main thread follows
+the same rule. In background mode these interfaces have no GUI behind them,
+and the main thread runs no event loop (see :ref:`maint-event-loop`).
+
 **Render threads read a snapshot.** Everything a render needs that may change
 during the render is captured when the render starts, in the thread-local
 :term:`ParallelRenderArgs` of each node of the tree
@@ -224,6 +257,247 @@ a group.
   function, told that it is the only one (``nThreads`` 1): thread functions
   that wait for each other would never return if they ran in turn
   (``OfxHost::multiThread()``).
+
+.. _maint-thread-pool:
+
+The thread pool and thread-local storage
+----------------------------------------
+
+The render threads share two pieces of machinery: a thread pool, which runs
+the short jobs of a render, and the thread-local storage, which carries the
+state of a render from one function to the next on the same thread.
+
+The global thread pool
+~~~~~~~~~~~~~~~~~~~~~~
+
+Natron runs its short jobs on Qt's global pool
+(``QThreadPool::globalInstance()``): the tiles of a host-frame-threaded effect,
+the OFX thread functions that find a free thread, the Viewer's current-frame
+renders and the Viewer's tile conversion and auto-contrast, the tracking of
+each track at each step (``TrackScheduler``) and the tracker's solver, the
+autosave, the tracker overlay's image fetches and the items of a blocking
+render, among others. When Qt is built with ``QT_CUSTOM_THREADPOOL``,
+``AppManager`` makes its own ``ThreadPool`` (``ThreadPool.h``) the global pool,
+so that the pool's threads are ``AbortableThread``\ s. The pool's threads
+never expire (``setExpiryTimeout(-1)``, in ``AppManager::loadFromArgs()``), so
+that none exits with thread-local storage still attached, and they get the
+stack size of the render threads (``getRenderThreadStackSize()``: 8 MB, or the
+system's default if it is larger; 4 MB on Windows).
+
+The frame renders of a writer or of playback don't run on the pool: each
+``RenderThreadTask`` is a thread of its own, and counts itself in
+``AppManager::getNRunningThreads()`` while it renders
+(``RenderThreadTask::notifyIsRunning()``), as do the ``OfxThread``\ s of the
+multi-thread suite. The schedulers and the multi-thread suite add that count
+to the pool's active threads to decide how many threads they may still start.
+
+Four preferences, on the *Threading* page
+(``Settings::initializeKnobsThreading()``), set the sizes:
+
+.. list-table:: The threading preferences
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Preference
+     - What it sets
+   * - *Number of render threads* (``noRenderThreads``)
+     - The pool's maximum thread count, in ``Settings::onKnobValueChanged()``.
+       -1 turns multi-threading off: the pool gets one thread, the renders in
+       flight are aborted (``AppManager::abortAnyProcessing()``), tiles and
+       thread functions run on the calling thread, and the Viewer renders its
+       current frame on the main thread. 0, the default, gives
+       :math:`\min\left(n_\text{cores}, \max\left(1, \lfloor \text{RAM} / 3.5\,\text{GiB} \rfloor\right)\right)`,
+       where :math:`n_\text{cores}` is the hardware thread count
+       (``QThread::idealThreadCount()``), and any other value is the count
+       itself. **Known not to work**: the pool is resized only when the
+       preference changes, and at launch it doesn't change when its value is
+       the default 0 (a first launch, ``--no-settings``, or 0 saved). The pool
+       then keeps Qt's default size, ``QThread::idealThreadCount()``, and the
+       memory bound of 0 applies only after the preference is changed in the
+       session, to another value and then back to 0.
+   * - *Number of parallel renders* (``nParallelRenders``)
+     - How many frames a scheduler renders at once
+       (``OutputSchedulerThread::adjustNumberOfThreads()``): 0 means as many
+       as the hardware threads (``AppManager::getHardwareIdealThreadCount()``).
+       The scheduler starts a render thread while both the threads running in
+       the application and its own render threads are fewer than that number
+       (and always one when it has none), and stops one when both are more.
+       A render that must follow frame order renders with one thread (see
+       :ref:`maint-ofx-threading`).
+   * - *Effects use the thread-pool* (``useThreadPool``)
+     - Whether the thread functions of the multi-thread suite run on the pool
+       (when a thread is free) or each on a new ``OfxThread``
+       (``OfxHost::multiThread()``). Creating a Furnace node offers to turn it
+       off and to render one frame at a time
+       (``AppInstance::createNodeInternal()``).
+   * - *Max threads usable per effect* (``nThreadsPerEffect``)
+     - The most thread functions that one ``multiThread()`` call runs; 0 means
+       the pool's maximum thread count (``OfxHost::multiThreadNumCPUS()``).
+
+``multiThreadNumCPUs`` gives the free threads of the pool, plus one for the
+calling thread, which waits for the others anyway, within the per-effect limit:
+:math:`\max\left(1, \min\left(n_\text{max} - n_\text{active} + 1, n_\text{per effect}\right)\right)`,
+where :math:`n_\text{active}` counts the pool's active threads and
+``getNRunningThreads()``. It gives 1 when multi-threading is off, and when a
+plug-in upstream can't render on the CPU (see
+:ref:`spawned threads <maint-spawned-threads>`).
+
+A thread of the pool that waits for other jobs of the pool keeps its place in
+it. Where that would starve the jobs it waits for, the waiting thread gives
+its place back while it waits (``QThreadPool::releaseThread()``, as the items
+of a blocking render do, see :ref:`maint-main-thread-handoff`), or the jobs
+start on threads of their own when the pool is full (the multi-thread suite's
+``tryStart()``, the Viewer's ``ViewerCurrentFrameRequestRendererBackup``).
+
+Thread-local storage
+~~~~~~~~~~~~~~~~~~~~
+
+A render passes its state from one function to the next through the
+:term:`thread-local storage <TLS>`, not through arguments: the
+:term:`ParallelRenderArgs` of each node, the arguments of the current action,
+the input images of a render action. Natron's storage is not ``thread_local``
+nor ``QThreadStorage``: each object that keeps per-thread data owns a
+``TLSHolder<T>`` (``TLSHolder.h``, ``TLSHolderImpl.h``), a map from the
+``QThread*`` to its data, under a shared mutex. The holders are
+``EffectInstance`` (``EffectTLSData``: the stack of render args, the current
+render arguments, the action recursion level), ``OfxHost`` (the stack of the
+effects calling the plug-in and the thread indexes of the multi-thread suite),
+``OfxClipInstance`` (the view and mip-map level of the current action, and the
+output images of a render action), ``OfxParamToKnob`` (the strings that the
+string, string-choice, custom and bytes parameters return to the plug-in),
+``KnobHelper`` (the expression recursion level) and ``Project`` (the view
+names).
+
+``AppTLS`` (``AppManager::getAppTLS()``) keeps the set of the holders that a
+thread used, so that it can clean up or copy all of them:
+
+- **Cleanup.** A ``QThread*`` keeps its data until
+  ``AppTLS::cleanupTLSForThread()`` removes it. Each thread that renders calls
+  it when its work ends: a render thread after each frame
+  (``RenderThreadTask::run()``), the current-frame render, the previews
+  (``Node::makePreviewImage()``) and the trackers (``TrackerContext.cpp``,
+  ``TrackMarker.cpp``). Without the cleanup, the next job of a pool thread
+  finds the render args of the last one. The cleanup takes the data out under
+  ``AppTLS``'s mutex and destroys it after: the data may hold the last
+  references to effects, whose destruction runs plug-in actions that use the
+  thread-local storage again.
+- **Copy.** A spawned thread (a tile, an OFX thread function) starts with a
+  copy of the storage of the thread that started it, and cleans it up at the
+  end of its job (``CopiedTLS_RAII``, which also cleans up a copy that failed
+  half-way). ``OfxHost::multiThread()`` first sets up the pending render args
+  of the tree (``ParallelRenderArgsSetter::setUpPendingTree()``), so that the
+  copy has all of them. On the thread-pool path, the calling thread runs the
+  last thread function itself, and only once the other threads have copied
+  its storage, which that function may change.
+- **Nesting.** The render args of a node are a stack: an action that renders
+  (an analysis in ``knobChanged``, a ``timelineGoTo`` that renders the
+  Viewer) pushes its own on top of those of the render that called it, and
+  the ``ParallelRenderArgsSetter`` destructor pops them.
+
+.. _maint-ofx-threading:
+
+OpenFX threading
+----------------
+
+The OpenFX standard says which actions may run on which thread, how many
+renders a plug-in accepts at once, and gives the plug-in two suites to make
+threads and locks of its own. This section maps each of these to Natron's
+code; the host side of OpenFX is in :ref:`maint-openfx`.
+
+**Actions.** OFX lists the actions that can be called on a render thread, and
+every other action is a main-thread action (see
+:ref:`maint-thread-ownership`, which also lists the two OpenGL actions that
+Natron calls on render threads). A parameter value set on another thread gets
+its ``kOfxActionInstanceChanged`` on the main thread, through the changes that
+``KnobHolder::endChanges()`` posts there (see
+:ref:`maint-main-thread-handoff`); the tracker's pattern-matching mode is the
+one deliberate exception.
+
+**Render thread safety.** A plug-in tells how many renders it accepts at once
+with ``kOfxImageEffectPluginRenderThreadSafety``: "only a single 'render' call
+can be made at any time among all instances" (unsafe), "any instance can have a
+single 'render' call at any one time" (instance safe), or "any instance of a
+plugin can have multiple renders running simultaneously" (fully safe).
+``kOfxImageEffectPluginPropHostFrameThreading`` 1 means that "the host can call
+an instance's render function simultaneously at the same frame, but with
+different windows to render" (``ofxImageEffect.h``).
+``OfxEffectInstance::renderThreadSafety()`` maps them to ``RenderSafetyEnum``,
+and ``renderRoI`` applies it (step 10 of :ref:`maint-renderroi-example`):
+
+.. list-table:: The render thread safety of an OFX plug-in in Natron
+   :header-rows: 1
+   :widths: 30 25 45
+
+   * - The plug-in's properties
+     - ``RenderSafetyEnum``
+     - What ``renderRoI`` does
+   * - Unsafe
+     - ``eRenderSafetyUnsafe``
+     - Renders on the main instance, under the node's render lock and the
+       plug-in's lock (see :ref:`maint-render-locks`)
+   * - Instance safe
+     - ``eRenderSafetyInstanceSafe``
+     - Renders on a render clone, under the node's render lock, which all
+       the clones share
+   * - Fully safe, without host frame threading
+     - ``eRenderSafetyFullySafe``
+     - No render lock; two threads that need the same pixels wait for each
+       other on the image ("being rendered elsewhere")
+   * - Fully safe, with host frame threading
+     - ``eRenderSafetyFullySafeFrame``
+     - The same, and the rectangles left to render are rendered in parallel,
+       on the pool (``QtConcurrent::mapped``), on the CPU only
+
+Natron never cuts a single rectangle into pieces for host frame threading:
+only the rectangles that are left to render (the parts of the image that are
+not in the cache, or the identity split of ``optimizeRectsToRender()``) are
+rendered in parallel. The parallel tiles also need tiles support, more than
+one thread in the preferences and a free thread in the pool, else the effect
+renders as ``eRenderSafetyFullySafe``.
+
+Two things lower the safety a node renders with
+(``Node::getCurrentRenderThreadSafety()``): the plug-in's *M-T* (multi-threading)
+checkbox in the *Plug-ins* preferences, which turns the fully safe levels into
+``eRenderSafetyInstanceSafe`` (``Node::applyMultiThreadingPreference()``), and
+a paint stroke being drawn, during which the nodes of the RotoPaint tree
+render as ``eRenderSafetyInstanceSafe``
+(``RotoDrawableItem::setNodesThreadSafetyForRotopainting()``, undone by
+``Node::revertToPluginThreadSafety()``). The safety of a frame's nodes is
+read once, when its render args are set up, into
+``ParallelRenderArgs::currentThreadSafety``.
+
+**Sequential renders.** A node that must render its frames in order
+(``kOfxImageEffectInstancePropSequentialRender`` 1, read by
+``OfxEffectInstance::getSequentialPreference()``) upstream of a Write node
+makes the render to disk render one frame at a time, in frame order. Before
+the render threads start, the scheduler finds the nodes that are sequential
+or downstream of one (``DefaultScheduler::createFrameOrderRender()``), and
+``OutputSchedulerThread::adjustNumberOfThreads()`` then runs a single render
+thread. The frames of those nodes rendered before, out of order, are not taken
+from the cache (``FrameOrderRender``, ``ParallelRenderArgs.h``). The Viewer
+and the other renders keep their usual threads. The writer itself is not
+concerned: a writer that is sequential, or prefers it (WriteFFmpeg), gets its
+begin and end sequence render actions from the scheduler thread
+(``OutputSchedulerThread::startRender()`` and ``stopRender()``), around the
+whole range, and puts the frames in order itself. How this meets the
+standard is in items 5.15 and 5.16 of :doc:`ofx-host-conformance-imageeffect`.
+
+**The multi-thread suite.** ``OfxHost::multiThread()`` runs the plug-in's
+thread functions all at the same time, each with a copy of the caller's
+thread-local storage, on the CPU only, or a single one on the calling thread
+(see :ref:`spawned threads <maint-spawned-threads>` and
+:ref:`maint-thread-pool` for how many). A thread function may not call
+``multiThread()`` again (``kOfxStatErrExists``,
+``multiThreadIsSpawnedThread()``), but an action that it calls, such as the
+render of an upstream effect through ``clipGetImage``, may. Natron waits
+for all the functions with the GIL released.
+
+**The mutex suite.** ``OfxHost::mutexCreate()`` and the other mutex
+functions wrap a ``QRecursiveMutex``; ``mutexLock()`` releases the GIL while it
+waits for a mutex that is not free. These are the plug-in's own mutexes in
+the lock order (see :ref:`maint-lock-order`); Natron can't see when a plug-in
+holds one across ``clipGetImage``, which is how two known deadlocks arise
+(see :ref:`maint-render-locks` and :ref:`maint-gpu-locks`).
 
 .. _maint-main-thread-handoff:
 
@@ -322,6 +596,89 @@ Moving work to the main thread
   without the user input (``QCoreApplication::processEvents()`` with
   ``QEventLoop::ExcludeUserInputEvents``, in ``Project::saveProject_imp()``),
   and without the GIL.
+
+.. _maint-event-loop:
+
+The event loop and timers
+-------------------------
+
+Every hand-off of the previous section, except the blocking waits, ends in
+the main thread's event loop: a queued signal, a posted event, a
+``QMetaObject::invokeMethod(…, Qt::QueuedConnection)``, a ``deleteLater()`` and
+a ``QTimer`` all run when the main thread next processes its events. Who runs
+that loop differs between the GUI and the background mode.
+
+**In GUI mode**, Natron runs the main event loop, ``qApp->exec()`` in
+``AppManager::exec()``, called at the end of
+``GuiApplicationManager::initGui()``. The project is loaded and the command
+line processed from that loop's start. Natron also runs nested loops, and they
+process the same events: the ``exec()`` of a modal dialog or of a menu, and
+Natron's own loops, each counted by an ``AppManager::NestedEventLoopRAII``
+(the update check's ``QEventLoop``, the ``processEvents()`` at the end of a
+project load, ``app.waitForRenders()``, the waits of the GUI tests). Code
+that destroys windows or quits must not run inside one:
+``AppManager::mustDeferQuit()``
+checks the loop level (``QThread::loopLevel()``) and the nested-loop count,
+and a quit asked for meanwhile is retried every 50 ms with a
+``QTimer::singleShot`` (``AppManager::quitOnShutDownSignal()``,
+``queueAfterQuitProcessingCallback()``).
+
+**In background mode** (``NatronRenderer``, and ``Natron -b``, which makes a
+plain ``AppManager`` instead of a ``GuiApplicationManager``,
+``App/NatronApp_main.cpp``), there is no main event loop.
+``AppManager::initGui()`` calls ``loadInternalAfterInitGui()`` directly; the
+project, the script and its renders run inside it, and ``main()`` returns when
+it does. What is posted to the main thread is run only where the main thread
+processes the events itself:
+
+- a blocking render handles the changes that other threads posted
+  (``KnobHolder::handleChangesPostedToMainThread()``, see
+  :ref:`maint-main-thread-handoff`) and, when it ends, destroys the effects
+  that the render threads released
+  (``GPUContextPool::destroyDetached()``, in
+  ``AppInstancePrivate::renderBlockingOnMainThread()``);
+- the end of a project load processes all the pending events
+  (``Project::finishLoad()``);
+- a save serves the events, without the user input, while it waits for
+  another save to end (``Project::saveProject_imp()``);
+- a script that calls ``app.waitForRenders()``
+  (``AppInstance::waitForRenders()``) processes all the events but the user
+  input, with the GIL released, until the renders end: the ``*Later()``
+  Python edits run there;
+- at exit, the effects left to destroy on the main thread are destroyed
+  without an event loop (``GPUContextPool::destroyDetached()`` in
+  ``~AppManager``).
+
+So a change that relies on the event loop, a queued signal or a timer, does
+nothing in background mode until one of these runs.
+
+**Timers.** A ``QTimer`` belongs to the thread that created it, and is
+started and stopped there; its slot runs in that thread's event loop. The
+timers of the Engine live on the main thread, except the abort timers, which
+live on the thread that created their abort info. Among them:
+
+- the autosave timer (``ProjectPrivate::autoSaveTimer``, single-shot),
+  started by ``Project::triggerAutoSave()`` on the main thread, and never in
+  background mode. When it fires, ``Project::onAutoSaveTimerTriggered()``
+  syncs the OFX private data and runs ``Project::autoSave()`` on the pool, or
+  tries again in 2 s while a node renders or a dialog is shown;
+- the abort timer of each ``AbortableRenderInfo``, created with it. Since an
+  abort may come from any thread, ``setAborted()`` starts it in its owner
+  thread through a queued signal (``startTimerInOriginalThread()``), and the
+  destructor deletes it there (``deleteLater()``). On a thread that runs no
+  event loop, the timer never fires (see :ref:`maint-aborts`);
+- the retries that wait for the main thread to be free:
+  ``QTimer::singleShot()`` with a main-thread object as context (``qApp``,
+  the ``Project``, the ``AppManager``), for the queued Python
+  graph edits whose render callback has not returned yet
+  (``scheduleQueuedEditsLater()``, ``PyNode.cpp``), the suspension of a
+  single-instance plug-in (``OfxEffectInstance::suspendSingleInstance()``),
+  the automatic project format (``Project::scheduleAutoSetProjectFormatRetry()``)
+  and the deferred quit above.
+
+Playback is not paced by a ``QTimer``: the Viewer's scheduler thread sleeps in
+``Timer::waitUntilNextFrameIsDue()`` (``Timer.h``) until the next frame is
+due, then hands the frame to the main thread.
 
 .. _maint-lock-order:
 
@@ -566,7 +923,9 @@ Threads and the GIL
 Python runs on several threads: scripts and callbacks on the main thread,
 Python expressions and render callbacks on the render threads. Each one holds
 the Python GIL while it runs Python, through ``PythonGILLocker``
-(``Engine/AppManager.h``).
+(``Engine/AppManager.h``). The main thread initializes Python, then releases
+the GIL at once (``initializePython3()`` in ``Global/PythonUtils.cpp``), so the
+main thread too takes it with a ``PythonGILLocker`` before it calls Python.
 
 - **Lock order: a lock held while running Python comes before the GIL.** Some
   locks are held across code that may take the GIL: a render action, which may
@@ -636,9 +995,76 @@ Because feedback must be immediate, any render in flight can be **aborted**.
   (``AbortableRenderInfo::registerThreadForRender()``) still runs 5 s after
   the abort (``NATRON_ABORT_TIMEOUT_MS``), ``onAbortTimerTimeout()`` reports
   the node and the action it is stuck in: in the log in background mode, in a
-  dialog otherwise (not for readers and writers). When you write a
-  long-running loop in render code, check ``aborted()`` periodically: a render
-  that ignores aborts makes the whole UI feel stuck.
+  dialog otherwise (not for readers and writers). The timer belongs to the
+  thread that created the abort info, and runs in its event loop (see
+  :ref:`maint-event-loop`). **Known not to work**: only the abort infos
+  created on a thread that runs an event loop get the report, in practice the
+  Viewer's current-frame requests in GUI mode, made on the main thread. The
+  abort infos that the render, scheduler and pool threads create (the frames
+  of a render to disk and of playback, the previews, the current-frame
+  renders of a paint stroke) and, in background mode, those of the main thread
+  outside ``app.waitForRenders()`` never fire their timer, so a render that
+  ignores the abort there is not reported. When you
+  write a long-running loop in render code, check ``aborted()`` periodically:
+  a render that ignores aborts makes the whole UI feel stuck.
+
+.. _maint-threading-mistakes:
+
+Common mistakes
+---------------
+
+These are the threading mistakes that recur in Natron's history, each with
+the rule of this chapter that it breaks.
+
+- **Reading the live state in render code.** A render that reads a node's
+  inputs, hash or parameters from the node instead of its
+  :term:`ParallelRenderArgs` sees a change made while it renders, and mixes
+  two states in one frame (see :ref:`maint-thread-ownership`).
+- **Editing the graph off the main thread.** Creating, connecting or deleting
+  a node from a render thread or a render callback races with the renders
+  that use it. Python raises for it (``raiseIfNotMainThread()``); C++ code
+  must assert it, and queue the edit as the ``*Later()`` functions do.
+- **Blocking the main thread on a thread that needs it.** A scheduler thread
+  waits in ``requestExecutionOnMainThread()``, a render thread may wait for a
+  dequeue, a save may wait for a dialog: the main thread waits for them only
+  through a ``GenericSchedulerThreadWatcher``, or while serving its events
+  (see :ref:`maint-main-thread-handoff`).
+- **Waiting with the GIL.** A thread that holds the GIL and waits for a lock
+  of the order or for another thread deadlocks with any thread that needs the
+  GIL to get there, e.g. a render that evaluates a Python expression.
+  Release it first (``PythonGILUnlocker``, see :ref:`maint-gil`).
+- **Holding a short mutex across user code.** A data mutex held while calling
+  an OFX action, Python, a callback, or while emitting a signal (a direct
+  connection runs the slot on the spot, under the mutex) puts that code inside
+  the lock: copy the data, unlock, then call.
+- **Waiting with an OpenGL context held** for a render lock, pixels or work
+  of another thread (see :ref:`maint-gpu-locks`).
+- **A new thread that skips the thread-local storage rules.** A thread that
+  renders and never calls ``AppTLS::cleanupTLSForThread()`` leaves its render
+  args for its next job; a thread spawned for a render that doesn't copy the
+  storage of its parent (``CopiedTLS_RAII``) finds no render args at all (see
+  :ref:`maint-thread-pool`). A new thread that renders derives from
+  ``AbortableThread``, as the schedulers, the render threads and the
+  ``OfxThread``\ s do: it gets the render stack size and carries the abort
+  info.
+- **Relying on the event loop in background mode.** A queued signal, a
+  ``deleteLater()`` or a timer posted to the main thread doesn't run during a
+  command-line render, unless the script calls ``app.waitForRenders()`` (see
+  :ref:`maint-event-loop`).
+- **A ``QTimer`` or a ``QObject`` used from the wrong thread.** A timer is
+  started and stopped in its own thread; an object created on a render thread
+  has that thread's affinity, and its queued slots and timers never run: the
+  render threads run no event loop. Create such objects on the main thread,
+  or post to it.
+- **A long loop that ignores aborts.** Render code that loops without
+  checking ``aborted()`` keeps the renders that the user cancelled alive
+  (see :ref:`maint-aborts`).
+- **An effect destroyed on a render thread.** The last reference to an
+  effect may drop on any thread, for example in a tile that ends after its
+  node was deleted. A new effect is owned with ``GPUContextPool::EffectDeleter``
+  (as ``NodeMain.cpp``, ``OfxHost.cpp`` and the render clones do), which
+  leaves its destruction to the main thread
+  (``GPUContextPool::destroyDetached()``).
 
 .. _maint-threading-checklist:
 
