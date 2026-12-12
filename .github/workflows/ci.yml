@@ -486,7 +486,9 @@ jobs:
           # so lib-dynload/binascii.pyd (needed by zipfile, imported by shiboken2)
           # cannot find zlib1.dll (#1147). PYTHONLEGACYWINDOWSDLLLOADING=1
           # (an MSYS2 Python extension) restores the PATH search.
-          PYTHONLEGACYWINDOWSDLLLOADING=1 PYTHONHOME=${MINGW_PREFIX} OFX_PLUGIN_PATH=$PWD/ofx-plugins OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio ctest -V --no-tests=error
+          # In parallel, as on Linux (each test has its own cache directories; RESOURCE_LOCK and RUN_SERIAL in
+          # Tests/CMakeLists.txt keep the tests with shared state apart, and the GUI tests are skipped here)
+          PYTHONLEGACYWINDOWSDLLLOADING=1 PYTHONHOME=${MINGW_PREFIX} OFX_PLUGIN_PATH=$PWD/ofx-plugins OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio ctest -V --no-tests=error -j"$(nproc)"
 
       - name: Upload ${{ matrix.os }} ${{ matrix.config }} Test Log artifacts
         if: always()
@@ -693,8 +695,9 @@ jobs:
           # There are no prebuilt openfx-io and openfx-misc bundles for macOS
           # (the Linux and Windows jobs download them), so the tests that need
           # them (BaseTest.*, and those that skip without openfx-misc) don't run.
+          # In parallel, as on Linux and Windows (the GUI tests are skipped here).
           cd build
-          GTEST_FILTER='-BaseTest.*' OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio ctest -V --no-tests=error
+          GTEST_FILTER='-BaseTest.*' OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio ctest -V --no-tests=error -j"$(sysctl -n hw.ncpu)"
 
       - name: Upload macOS Test Log artifacts
         if: always()

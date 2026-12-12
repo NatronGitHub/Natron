@@ -276,12 +276,13 @@ if(NATRON_TESTS_OPENCL_CPU)
         ENVIRONMENT "NATRON_OPENCL_ALLOW_CPU_DEVICE=1;NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-opencl-cpu")
 endif()
 # The effects deferred to the main thread are destroyed before the plug-ins are unloaded at Python exit (#2133): the
-# test unloads the plug-ins, so it runs alone (in Tests, it only prints a note).
+# test unloads the plug-ins, so it runs alone (in Tests, it only prints a note). Its own caches: it clears the OFX plug-in
+# cache when it starts (no NATRON_TESTS_KEEP_OFX_CACHE), which would remove the one that TestsOfxCache reads and
+# TestsOfxCacheCorrupt copies (or TestsOpenGLSoftware's on Linux) while they run next to it (ctest -j).
 add_test(NAME TestsOpenGLAtExit COMMAND Tests "--gtest_filter=OpenGLRenderAtExit.*")
+set(_natron_tests_at_exit_env "NATRON_TESTS_UNLOAD_PLUGINS=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-opengl-at-exit")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    set(_natron_tests_at_exit_env "NATRON_TESTS_UNLOAD_PLUGINS=1;NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-opengl-software")
-else()
-    set(_natron_tests_at_exit_env "NATRON_TESTS_UNLOAD_PLUGINS=1;NATRON_TESTS_CACHE_DIR=${NATRON_TESTS_CACHE_DIR}")
+    list(APPEND _natron_tests_at_exit_env "NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1")
 endif()
 set_tests_properties(TestsOpenGLAtExit PROPERTIES FIXTURES_REQUIRED OfxPluginCache TIMEOUT 300
     ENVIRONMENT "${_natron_tests_at_exit_env}")
