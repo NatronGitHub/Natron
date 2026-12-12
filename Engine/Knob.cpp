@@ -2525,13 +2525,21 @@ getMatchingParenthesisPosition(std::size_t openingParenthesisPos,
     int i = openingParenthesisPos + 1;
 
     while ( i < (int)str.size() ) {
-        if (str.at(i) == closingChar) {
+        const char c = str[i];
+        if ( (c == '"') || (c == '\'') ) {
+            // a string literal is skipped whole: a parenthesis inside it does not count
+            for (++i; i < (int)str.size() && str[i] != c; ++i) {
+                if (str[i] == '\\') {
+                    ++i;
+                }
+            }
+        } else if (c == closingChar) {
             if (noOpeningParenthesisFound == 0) {
                 break;
             } else {
                 --noOpeningParenthesisFound;
             }
-        } else if (str.at(i) == openingChar) {
+        } else if (c == openingChar) {
             ++noOpeningParenthesisFound;
         }
         ++i;
@@ -2543,72 +2551,64 @@ getMatchingParenthesisPosition(std::size_t openingParenthesisPos,
     return i;
 }
 
-// Extract a list of parameters between two parentheses.
-// This code looks very fragile.
-// Whitespace handling was added, but it seems like anything that looks like a more
-// complicated expression with operators would break (see https://github.com/NatronGitHub/Natron/issues/448).
+// Extract the list of arguments between two parentheses: the text between startParenthesis and endParenthesis is
+// split at the commas that are not inside parentheses, brackets, braces or a string literal, and each argument
+// loses the whitespace around it. An empty argument is skipped.
+// The arguments used to be split at the whitespace too, and the parenthesis that follows an opening one was not
+// counted: the time of getValueAtTime(((frame - 1) * 2), 0) ended at the first space after "(frame - 1)", so that
+// the dimension read was "*" and the expression was refused. frame - 1 without parentheses gave "-" (see also
+// https://github.com/NatronGitHub/Natron/issues/448).
 static void
 extractParameters(std::size_t startParenthesis,
                   std::size_t endParenthesis,
                   const std::string& str,
                   std::vector<std::string>* params)
 {
-    std::size_t i = startParenthesis + 1;
-    int insideParenthesis = 0;
+    const std::size_t end = std::min( endParenthesis, str.size() );
+    std::string curParam;
+    int depth = 0;
+    const auto pushParam = [&curParam, params]() {
+        std::size_t first = 0;
+        std::size_t last = curParam.size();
 
-    while ( i < str.size() && (i < endParenthesis || insideParenthesis < 0) ) {
-        std::string curParam;
-        std::size_t prev_i = i;
-        while ( i < str.size() && std::isspace( str.at(i) ) ) {
-            ++i;
+        while ( (first < last) && std::isspace( (unsigned char)curParam[first] ) ) {
+            ++first;
         }
-        if ( i >= str.size() ) {
-            break;
+        while ( (last > first) && std::isspace( (unsigned char)curParam[last - 1] ) ) {
+            --last;
         }
-        if (str.at(i) == '(') {
-            ++insideParenthesis;
-            ++i;
-        } else if (str.at(i) == ')') {
-            --insideParenthesis;
-            ++i;
+        if (last > first) {
+            params->push_back( curParam.substr(first, last - first) );
         }
-        while ( i < str.size() && std::isspace( str.at(i) ) ) {
-            ++i;
-        }
-        if ( i >= str.size() ) {
-            break;
-        }
-        while ( i < str.size() && ((!std::isspace( str.at(i) ) && str.at(i) != ',') || insideParenthesis > 0) ) {
-            curParam.push_back( str.at(i) );
-            ++i;
-            if (str.at(i) == '(') {
-                ++insideParenthesis;
-            } else if (str.at(i) == ')') {
-                if (insideParenthesis > 0) {
-                    --insideParenthesis;
-                } else {
+        curParam.clear();
+    };
+
+    for (std::size_t i = startParenthesis + 1; i < end; ++i) {
+        const char c = str[i];
+        if ( (c == '"') || (c == '\'') ) {
+            // a string literal is copied whole: its commas and parentheses do not count
+            curParam.push_back(c);
+            for (++i; i < end; ++i) {
+                curParam.push_back(str[i]);
+                if ( (str[i] == '\\') && (i + 1 < end) ) {
+                    curParam.push_back(str[++i]);
+                } else if (str[i] == c) {
                     break;
                 }
             }
+            continue;
         }
-        while ( i < str.size() && std::isspace( str.at(i) ) ) {
-            ++i;
+        if ( (c == '(') || (c == '[') || (c == '{') ) {
+            ++depth;
+        } else if ( (c == ')') || (c == ']') || (c == '}') ) {
+            --depth;
+        } else if ( (c == ',') && (depth == 0) ) {
+            pushParam();
+            continue;
         }
-        if ( i >= str.size() ) {
-            break;
-        }
-        if (str.at(i) == ',') {
-            ++i;
-        }
-        if (i == prev_i) {
-            assert(false && "this should not happen");
-            // We didn't move, this is probably a bug.
-            break;
-        }
-        if ( !curParam.empty() ) {
-            params->push_back(curParam);
-        }
+        curParam.push_back(c);
     }
+    pushParam();
 }
 
 static bool
