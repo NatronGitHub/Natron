@@ -2731,14 +2731,38 @@ parseTokenFrom(int fromDim,
         throw std::invalid_argument("Invalid expr");
     }
 
-    std::stringstream ss;
+    // the dimension may be given by its keyword, as in getValueAtTime(frame, dimension=1)
+    std::string dimension = params[dimensionParamPos];
+    {
+        const std::string keyword = "dimension";
+        if (dimension.compare(0, keyword.size(), keyword) == 0) {
+            std::size_t k = keyword.size();
+            while ( (k < dimension.size()) && std::isspace( (unsigned char)dimension[k] ) ) {
+                ++k;
+            }
+            if ( (k < dimension.size()) && (dimension[k] == '=') && ( (k + 1 >= dimension.size()) || (dimension[k + 1] != '=') ) ) {
+                dimension = dimension.substr(k + 1);
+            }
+        }
+    }
+
     /*
        When replacing the getValue() (or similar function) call by addAsDepdendencyOf
-       the parameter prefixing the addAsDepdendencyOf will register itself its dimension params[dimensionParamPos] as a dependency of the expression
-       at the "fromDim" dimension of thisParam
+       the parameter prefixing the addAsDepdendencyOf will register itself its dimension as a dependency of the expression
+       at the "fromDim" dimension of thisParam.
+       The script runs at the top level, after the expression: a dimension that it can't evaluate there, such as the
+       variable of a generator or a comprehension (sum(p.getValue(i) for i in range(2))), registers all the dimensions
+       (-1) instead of making the script fail, which would refuse the expression. (The variable of a for statement does
+       exist there, with its last value: only that dimension is registered.)
      */
-    ss << ".addAsDependencyOf(" << fromDim << ",thisParam," <<  params[dimensionParamPos] << ")\n";
-    std::string toInsert = ss.str();
+    std::stringstream ss;
+    ss << ".addAsDependencyOf(" << fromDim << ",thisParam," << dimension << ")\n"
+       << "except Exception:\n"
+       << "    ";
+    const std::string toInsertTry = ss.str();
+    std::stringstream ssAll;
+    ssAll << ".addAsDependencyOf(" << fromDim << ",thisParam,-1)\n";
+    const std::string toInsertAll = ssAll.str();
 
     // tokenSize = endingParenthesis - tokenStart + 1;
     if ( (*tokenStart < 2) || (str[*tokenStart - 1] != '.') ) {
@@ -2788,7 +2812,7 @@ parseTokenFrom(int fromDim,
     }
     ++i;
     std::string varName = str.substr(i, *tokenStart - 1 - i);
-    output->append(varName + toInsert);
+    output->append("try:\n    " + varName + toInsertTry + varName + toInsertAll);
 
     //assert(*tokenSize > 0);
     return true;
