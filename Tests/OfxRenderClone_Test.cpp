@@ -164,6 +164,8 @@ TEST(OfxRenderClone, NewUserPlaneInExtraPlanes)
     ASSERT_TRUE( bool(outputLayer) );
     const int colourPlane = outputLayer->getValue();
     ASSERT_TRUE( node->addUserComponents( ImagePlaneDesc("RenderCloneUserPlane", "RenderCloneUserPlane", "UV", channels) ) );
+    // without a menu (Effect.addUserPlane()), the plane is selected in the output layer menu, as before #2617
+    EXPECT_EQ( "RenderCloneUserPlane", outputLayer->getActiveEntry().id );
     outputLayer->setValue(colourPlane);
     ASSERT_TRUE( bool( NatronTestPlugin::renderFrame(node, 2.) ) );
     EXPECT_EQ( planesBefore + 1, NatronTestPlugin::counter("RenderClone.lastExtraPlanes") );

@@ -1520,7 +1520,15 @@ public:
 
     bool getSelectedLayer(int inputNb, const std::list<ImagePlaneDesc>& availableLayers, std::bitset<4> *processChannels, bool* isAll, ImagePlaneDesc *layer) const;
 
-    bool addUserComponents(const ImagePlaneDesc& comps);
+    /**
+     * @brief Creates the plane comps on the node, which the plug-in sees in kNatronOfxExtraCreatedPlanes, and selects it
+     * in layerMenu, if it is a menu of the node to which the host can add options (kNatronOfxParamPropChoiceHostCanAddOptions:
+     * the menu where the user picked "New"), else in the output plane menu (kNatronOfxParamOutputChannels or the output
+     * channel selector), if any: the option whose ID is the plane ID, else the one of its first channel
+     * (<planeID>.<channel>); a menu that has neither stays as it is. False if the node has neither such a menu nor an
+     * output plane menu, or already has a plane with the same ID.
+     **/
+    bool addUserComponents(const ImagePlaneDesc& comps, const KnobChoicePtr& layerMenu = KnobChoicePtr());
 
     void getUserCreatedComponents(std::list<ImagePlaneDesc>* comps);
 
