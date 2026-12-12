@@ -157,9 +157,9 @@ with (*), and the ones that change the image even without movement with (+).
      - ½ (1 pixel)
      - yes
      - 0
-     - Mattes, ID passes and masks, whose values must not be mixed. Blocky
-       when enlarging, aliased when shrinking. Draft renders (made while a
-       slider is dragged) use it.
+     - ID passes, whose values must not be mixed. Blocky when enlarging,
+       aliased when shrinking. Draft renders (made while a slider is dragged)
+       use it.
    * - Box
      - the footprint
      - —
@@ -283,19 +283,10 @@ how the source is averaged over the footprint, so that the details too small
 for the output blur instead. It changes nothing where the image is not scaled
 down, except Rows, and None with Box.
 
-.. TODO(openfx-misc bump): the Supersampling label (Off before), None and the
-   antialiased edges (Rows' included), and Exact's widths up to 64, come with
-   the openfx-misc bump to openfx-supportext 183a814 or later. Check the menu
-   and the defaults below once it lands.
-
 The options, in the order of the menu, are **Supersampling**, **Exact**,
 **Feline**, **Rows** and **None**. Draft renders use Supersampling with the
 Impulse filter: the nearest source pixel, the same image as None with
 Impulse.
-
-.. TODO(openfx-misc bump): the version 2 of Transform, TransformMasked and
-   Card3D and the version 3 of Reformat, and their obsolete version 1 (2 for
-   Reformat) defaulting to Supersampling, come with the openfx-misc bump.
 
 **Defaults, and projects made with Natron 2.5.** Natron 2.5 had no Downscale
 Filtering: it always rendered with what is now Supersampling. A new node
@@ -593,10 +584,6 @@ With **Black outside** unchecked, the filters repeat the source's edge pixels
 beyond its edges, so the edges stay hard. The output's region of definition is
 the transformed source's, and everything outside it is transparent.
 
-.. TODO(openfx-misc bump): the antialiased edges of Supersampling, Exact,
-   Feline and Rows come with the openfx-misc bump to openfx-supportext 183a814
-   or later.
-
 Edges of a shrunk image
 ~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -627,8 +614,8 @@ its own).
 Extend Edges
 ~~~~~~~~~~~~
 
-Transform, TransformMasked and version 2 of CornerPin and CornerPinMasked
-have an **Extend Edges** checkbox, off by default. It works only with Black
+Version 2 of Transform, TransformMasked, CornerPin and CornerPinMasked has an
+**Extend Edges** checkbox, off by default. It works only with Black
 outside unchecked, and only when the transform is not the identity. The output
 then also covers the region of the source image (its region of definition is
 the bounding box of the transformed source and of the source), and that area
@@ -653,11 +640,6 @@ the kernel reads; with Feline, the 2 × 2 nearest values of each probe's
 blurred source. A halo can then not go beyond the values on either side of
 the edge. Use it on mattes and on images that must not become negative. It
 is off by default.
-
-.. TODO(openfx-misc bump): no node of openfx-misc has a Deringing checkbox
-   yet. When one does, document Deringing here, and Clamp setting negative
-   values to 0 in the versions that have it (see openfx-supportext's
-   doc/filtering.md).
 
 See also
 ########
