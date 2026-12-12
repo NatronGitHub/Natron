@@ -4,8 +4,8 @@ name: Tests
 # - Fast: pull requests and pushes to master and RB-*. One build per OS, CMake
 #   Debug (assertions, Q_ASSERT and DEBUG on) but compiled with -O1 and no -g,
 #   which compiles and links much faster than -O0 -g or -O2 -g. Linux and
-#   Windows use ccache; its cache is saved only by pushes to master and RB-*
-#   (and by workflow_dispatch runs), so that pull requests restore the base
+#   Windows use ccache; every run restores it, and only pushes to master and
+#   RB-* save it, so that pull requests and manual runs restore the base
 #   branch's cache but never evict it with their own.
 # - Debug (-O0 -g) and Release
 #   (-O3 -DNDEBUG): weekly, on tags, and on workflow_dispatch unless
@@ -349,8 +349,8 @@ jobs:
         run: ccache -s
 
       - name: Save ccache
-        # only from pushes to master and RB-* (and workflow_dispatch), never from pull requests
-        if: matrix.config == 'Fast' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        # only from pushes to master and RB-*, never from pull requests or manual runs
+        if: matrix.config == 'Fast' && github.event_name == 'push'
         uses: actions/cache/save@v6
         with:
           path: ${{ env.CCACHE_DIR }}
@@ -520,8 +520,8 @@ jobs:
         run: ccache -s
 
       - name: Save ccache
-        # only from pushes to master and RB-* (and workflow_dispatch), never from pull requests
-        if: matrix.config == 'Fast' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        # only from pushes to master and RB-*, never from pull requests or manual runs
+        if: matrix.config == 'Fast' && github.event_name == 'push'
         uses: actions/cache/save@v6
         with:
           path: ${{ env.CCACHE_DIR }}

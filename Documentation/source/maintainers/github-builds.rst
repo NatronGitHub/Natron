@@ -158,9 +158,10 @@ Build configurations
 - **Fast**, for pull requests and branch pushes: CMake Debug (assertions,
   ``Q_ASSERT`` and ``DEBUG`` on) compiled with ``-O1`` and without ``-g``, which
   compiles and links much faster than ``-O0 -g`` or ``-O2 -g``. Linux and
-  Windows use ccache; the cache is saved only by pushes to ``master`` and
-  ``RB-*`` and by manual runs, so a pull request restores its base branch's
-  cache but never evicts it.
+  Windows use ccache: every run restores the cache, and only pushes to
+  ``master`` and ``RB-*`` save it. A pull request restores its base branch's
+  cache, and a manual run its own branch's, else the default branch's; neither
+  saves one, so neither evicts the caches of the branches.
 - **Debug** (``-O0 -g``) and **Release** (``-O3 -DNDEBUG``), both, for the
   weekly run, tags and manual runs (unless ``build=fast`` is chosen), without
   a compiler cache.
