@@ -45,6 +45,7 @@ GCC_ONLY_DIAG_ON(class-memaccess)
 #include "Engine/AppInstance.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/DocumentationGroups.h"
+#include "Engine/DocumentationPage.h"
 #include "Engine/DocumentationServer.h"
 #include "Engine/Node.h"
 #include "Engine/NodeSerialization.h"
@@ -362,7 +363,7 @@ DocumentationManager::handler(QHttpRequest *req,
                             }
                             if (node) {
                                 QString html = node->makeDocumentation(true);
-                                html = parser(html, docDir);
+                                html = parser(html);
                                 body = html.toUtf8();
                             }
                         }
@@ -371,66 +372,24 @@ DocumentationManager::handler(QHttpRequest *req,
             }
         }
         if ( body.isEmpty() ) {
-            QString notFoundHtml = QString::fromUtf8("<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01 Transitional//EN\" \"http://www.w3.org/TR/html4/loose.dtd\">"
-                                                 "<html>"
-                                                 "<head>"
-                                                 "<title>Plugin not found</title>"
-                                                 "<link rel=\"stylesheet\" href=\"/_static/default.css\" type=\"text/css\" />"
-                                                 "<link rel=\"stylesheet\" href=\"/_static/pygments.css\" type=\"text/css\" />"
-                                                 "<link rel=\"stylesheet\" href=\"/_static/style.css\" type=\"text/css\" />"
-                                                 "<script type=\"text/javascript\" src=\"/_static/jquery.js\"></script>"
-                                                 "<script type=\"text/javascript\" src=\"/_static/dropdown.js\"></script>"
-                                                 "</head>"
-                                                 "<body>"
-                                                 "<div class=\"document\">"
-                                                 "<div class=\"documentwrapper\">"
-                                                 "<div class=\"body\">"
-                                                 "<h1>Plugin not found</h1>"
-                                                 "</div>"
-                                                 "</div>"
-                                                 "</div>"
-                                                 "</body>"
-                                                 "</html>");
-            body = parser(notFoundHtml, docDir).toUtf8();
+            QString title = tr("Plugin not found").toHtmlEscaped();
+            QString notFoundHtml = DocumentationPage::header(QString::fromUtf8("/"), title, title) +
+                                   QString::fromUtf8("<h1>%1</h1>\n").arg(title) +
+                                   DocumentationPage::footer();
+            body = parser(notFoundHtml).toUtf8();
         }
     } else if ( page == QString::fromUtf8("_prefsLive.html") ) {
         SettingsPtr settings = appPTR->getCurrentSettings();
         QString html = settings->makeHTMLDocumentation(true);
-        html = parser(html, docDir);
+        html = parser(html);
         body = html.toUtf8();
     } else if ( ( page == QString::fromUtf8("_group.html") ) || ( page == QString::fromUtf8("_nodes.html") ) ) {
 //#pragma message WARN("TODO: produce HTML from file templates")
         // TODO: we should really read and parse _group.html or _groupChannel.html and just replace the relevant sections
         // IMPORTANT: this code is *very* similar to AppInstance::exportDocs
-        QString groupHeader = QString::fromUtf8("<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01 Transitional//EN\" \"http://www.w3.org/TR/html4/loose.dtd\">"
-                                                "<html>"
-                                                "<head>"
-                                                "<title>__REPLACE_TITLE__ - %1</title>"
-                                                "<link rel=\"stylesheet\" href=\"_static/default.css\" type=\"text/css\" />"
-                                                "<link rel=\"stylesheet\" href=\"_static/pygments.css\" type=\"text/css\" />"
-                                                "<link rel=\"stylesheet\" href=\"_static/style.css\" type=\"text/css\" />"
-                                                "</head>"
-                                                "<body>")
-                              .arg( tr("%1 %2 documentation")
-                                    .arg( QString::fromUtf8(NATRON_APPLICATION_NAME) )
-                                    .arg( QString::fromUtf8(NATRON_VERSION_STRING) ) );
-        QString groupBodyEnd = QString::fromUtf8("</ul>"
-                                                 "</div>"
-                                                 "</div>"
-                                                 "</div>"
-                                                 "</div>");
-        QString groupFooter = QString::fromUtf8("</body>"
-                                                "</html>");
-        QString navHeader = QString::fromUtf8("<div class=\"related\">"
-                                              "<h3>%1</h3>"
-                                              "<ul>"
-                                              "<li><a href=\"/index.html\">NATRON_DOCUMENTATION</a> &raquo;</li>")
-                            .arg( tr("Navigation") );
-        QString navFooter = QString::fromUtf8("</ul>"
-                                              "</div>");
-        QString navItem = QString::fromUtf8("<li><a href=\"%1\">%2</a> &raquo;</li>");
         QString listItem = QString::fromUtf8("<li class=\"toctree-l1\"><a href=\"%1\">%2</a></li>");
-        QString groupsHelp = tr("Node groups are available by clicking on buttons in the left toolbar, or by right-clicking the mouse in the Node Graph area.") + QLatin1Char(' ') + tr("Please note that documentation is also generated automatically for third-party OpenFX plugins.");
+        // the labels and texts are plain text: escape them (the HTML elements are added here)
+        QString groupsHelp = ( tr("Node groups are available by clicking on buttons in the left toolbar, or by right-clicking the mouse in the Node Graph area.") + QLatin1Char(' ') + tr("Please note that documentation is also generated automatically for third-party OpenFX plugins.") ).toHtmlEscaped();
 
         QString groupId;
         for (int i = 0; i < options.size(); ++i) {
@@ -450,13 +409,13 @@ DocumentationManager::handler(QHttpRequest *req,
         QString items;
         if ( page == QString::fromUtf8("_nodes.html") ) {
             // the Nodes page: one item per top-level node group
-            title = tr("Nodes");
-            intro = tr("The following sections contain documentation about every node in %1, with one section for each node group.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) + QLatin1Char(' ') + groupsHelp;
-            nav = navItem.arg( QString::fromUtf8("/_group.html") ).arg( tr("Reference Guide") );
+            title = tr("Nodes").toHtmlEscaped();
+            intro = tr("The following sections contain documentation about every node in %1, with one section for each node group.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ).toHtmlEscaped() + QLatin1Char(' ') + groupsHelp;
+            nav = DocumentationPage::breadcrumb( QString::fromUtf8("/_group.html"), tr("Reference Guide").toHtmlEscaped() );
             Q_FOREACH(const QString &id, docGroups.getTopLevelGroupIds()) {
                 const DocumentationGroups::Group* group = docGroups.getGroup(id);
                 assert(group);
-                items.append( listItem.arg( QString::fromUtf8("/_group.html?id=") + id ).arg( DocumentationGroups::makeGroupTitle(group->path).toHtmlEscaped() ) );
+                items.append( listItem.arg( QString::fromUtf8("/_group.html?id=") + id, DocumentationGroups::makeGroupTitle(group->path).toHtmlEscaped() ) );
             }
         } else if ( !groupId.isEmpty() ) {
             // a node group page: its sub-groups, then its nodes
@@ -468,24 +427,24 @@ DocumentationManager::handler(QHttpRequest *req,
                 QString groupLabel = DocumentationGroups::makeGroupLabel(group->path).toHtmlEscaped();
                 title = DocumentationGroups::makeGroupTitle(group->path).toHtmlEscaped();
                 if ( group->subGroupIds.isEmpty() ) {
-                    intro = tr("The following sections contain documentation about every node in the %1 group.").arg(groupLabel);
+                    intro = tr("The following sections contain documentation about every node in the %1 group.").toHtmlEscaped().arg(groupLabel);
                 } else {
-                    intro = tr("The following sections contain documentation about every node in the %1 group, starting with its sub-groups.").arg(groupLabel);
+                    intro = tr("The following sections contain documentation about every node in the %1 group, starting with its sub-groups.").toHtmlEscaped().arg(groupLabel);
                 }
                 intro += QLatin1Char(' ') + groupsHelp;
-                nav = navItem.arg( QString::fromUtf8("/_group.html") ).arg( tr("Reference Guide") );
-                nav += navItem.arg( QString::fromUtf8("/_nodes.html") ).arg( tr("Nodes") );
+                nav = DocumentationPage::breadcrumb( QString::fromUtf8("/_group.html"), tr("Reference Guide").toHtmlEscaped() );
+                nav += DocumentationPage::breadcrumb( QString::fromUtf8("/_nodes.html"), tr("Nodes").toHtmlEscaped() );
                 QStringList parentIds = docGroups.getGroupIdsForGrouping(group->path);
                 parentIds.removeLast(); // this group
                 Q_FOREACH(const QString &parentId, parentIds) {
                     const DocumentationGroups::Group* parent = docGroups.getGroup(parentId);
                     assert(parent);
-                    nav += navItem.arg( QString::fromUtf8("/_group.html?id=") + parentId ).arg( DocumentationGroups::makeGroupTitle(parent->path).toHtmlEscaped() );
+                    nav += DocumentationPage::breadcrumb( QString::fromUtf8("/_group.html?id=") + parentId, DocumentationGroups::makeGroupTitle(parent->path).toHtmlEscaped() );
                 }
                 Q_FOREACH(const QString &subGroupId, group->subGroupIds) {
                     const DocumentationGroups::Group* subGroup = docGroups.getGroup(subGroupId);
                     assert(subGroup);
-                    items.append( listItem.arg( QString::fromUtf8("/_group.html?id=") + subGroupId ).arg( DocumentationGroups::makeSubGroupTitle(subGroup->path).toHtmlEscaped() ) );
+                    items.append( listItem.arg( QString::fromUtf8("/_group.html?id=") + subGroupId, DocumentationGroups::makeSubGroupTitle(subGroup->path).toHtmlEscaped() ) );
                 }
                 for (QMap<QString, QString>::const_iterator i = group->pluginsByLabel.constBegin();
                      i != group->pluginsByLabel.constEnd();
@@ -493,40 +452,30 @@ DocumentationManager::handler(QHttpRequest *req,
                     const QString& plugID = i.value();
                     const QString& plugName = i.key();
                     if ( !plugID.isEmpty() && !plugName.isEmpty() ) {
-                        items.append( listItem.arg( QString::fromUtf8("/_plugin.html?id=") + QString::fromUtf8( QUrl::toPercentEncoding(plugID) ) ).arg( plugName.toHtmlEscaped() ) );
+                        items.append( listItem.arg( QString::fromUtf8("/_plugin.html?id=") + QString::fromUtf8( QUrl::toPercentEncoding(plugID) ), plugName.toHtmlEscaped() ) );
                     }
                 }
             }
         } else {
             // the Reference Guide page
-            title = tr("Reference Guide");
+            title = tr("Reference Guide").toHtmlEscaped();
             intro = tr("The first section in this manual describes the various options available from the %1 preference settings. The next section gives the documentation for the various environment variables that may be used to control %1's behavior. The last section documents every node in %1, organized by node group.")
-                    .arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) + QLatin1Char(' ') + groupsHelp;
-            items.append( listItem.arg( QString::fromUtf8("/_prefs.html") ).arg( tr("%1 preferences").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) ) );
-            items.append( listItem.arg( QString::fromUtf8("/_environment.html") ).arg( tr("Environment Variables") ) );
-            items.append( listItem.arg( QString::fromUtf8("/_nodes.html") ).arg( tr("Nodes") ) );
+                    .arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ).toHtmlEscaped() + QLatin1Char(' ') + groupsHelp;
+            items.append( listItem.arg( QString::fromUtf8("/_prefs.html"), tr("%1 preferences").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ).toHtmlEscaped() ) );
+            items.append( listItem.arg( QString::fromUtf8("/_environment.html"), tr("Environment Variables").toHtmlEscaped() ) );
+            items.append( listItem.arg( QString::fromUtf8("/_nodes.html"), tr("Nodes").toHtmlEscaped() ) );
         }
         if ( !title.isEmpty() ) {
-            QString groupBodyStart = QString::fromUtf8("<div class=\"document\">"
-                                                       "<div class=\"documentwrapper\">"
-                                                       "<div class=\"body\">"
-                                                       "<h1>%1</h1>"
-                                                       "<p>%2</p>"
-                                                       "<div class=\"toctree-wrapper compound\">"
-                                                       "<ul>")
-                                     .arg(title)
-                                     .arg(intro);
-            QString html;
-            html.append(groupHeader);
-            html.replace(QString::fromUtf8("__REPLACE_TITLE__"), title);
-            html.append(navHeader);
-            html.append(nav);
-            html.append(navFooter);
-            html.append(groupBodyStart);
-            html.append(items);
-            html.append(groupBodyEnd);
-            html.append(groupFooter);
-            html = parser(html, docDir);
+            QString html = DocumentationPage::header(QString::fromUtf8("/"), title, nav + title);
+            html += QString::fromUtf8("<h1>%1</h1>\n"
+                                      "<p>%2</p>\n"
+                                      "<div class=\"toctree-wrapper compound\">\n"
+                                      "<ul>\n"
+                                      "%3"
+                                      "</ul>\n"
+                                      "</div>\n").arg(title, intro, items);
+            html += DocumentationPage::footer();
+            html = parser(html);
             body = html.toUtf8();
         }
     }
@@ -562,7 +511,7 @@ DocumentationManager::handler(QHttpRequest *req,
             if ( staticFile.open(QIODevice::ReadOnly) ) {
                 if ( page.endsWith( QString::fromUtf8(".html") ) || page.endsWith( QString::fromUtf8(".htm") ) ) {
                     QString input = QString::fromUtf8( staticFile.readAll() );
-                    body = parser(input, docDir).toUtf8();
+                    body = parser(input).toUtf8();
                 } else {
                     body = staticFile.readAll();
                 }
@@ -571,25 +520,11 @@ DocumentationManager::handler(QHttpRequest *req,
         }
     }
     if ( body.isEmpty() ) {
-        QString notFoundHtml = QString::fromUtf8("<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01 Transitional//EN\" \"http://www.w3.org/TR/html4/loose.dtd\">"
-                                             "<html>"
-                                             "<head>"
-                                             "<title>%1</title>"
-                                             "<link rel=\"stylesheet\" href=\"/_static/default.css\" type=\"text/css\" />"
-                                             "<link rel=\"stylesheet\" href=\"/_static/pygments.css\" type=\"text/css\" />"
-                                             "<link rel=\"stylesheet\" href=\"/_static/style.css\" type=\"text/css\" />"
-                                             "<script type=\"text/javascript\" src=\"/_static/jquery.js\"></script>"
-                                             "<script type=\"text/javascript\" src=\"/_static/dropdown.js\"></script>"
-                                             "</head><body><div class=\"document\">"
-                                             "<div class=\"documentwrapper\">"
-                                             "<div class=\"body\">"
-                                             "<h1>%1</h1>"
-                                             "</div>"
-                                             "</div>"
-                                             "</div>"
-                                             "</body>"
-                                             "</html>").arg( tr("Page not found") );
-        body = parser(notFoundHtml, docDir).toUtf8();
+        QString title = tr("Page not found").toHtmlEscaped();
+        QString notFoundHtml = DocumentationPage::header(QString::fromUtf8("/"), title, title) +
+                               QString::fromUtf8("<h1>%1</h1>\n").arg(title) +
+                               DocumentationPage::footer();
+        body = parser(notFoundHtml).toUtf8();
         status = 404;
     }
 
@@ -630,87 +565,10 @@ DocumentationManager::handler(QHttpRequest *req,
 }                                             // DocumentationManager::handler
 
 QString
-DocumentationManager::parser(QString html,
-                             QString path) const
+DocumentationManager::parser(const QString& html) const
 {
-    QString result = html;
-
-
-    // sphinx compat
-    bool plainBody = false;
-
-    if ( result.contains( QString::fromUtf8("<body>") ) ) {             // 1.3 and lower
-        plainBody = true;
-    } else if ( result.contains( QString::fromUtf8("<body role=\"document\">") ) ) {             // 1.4+
-        plainBody = false;
-    }
-
-    // get static menu from index.html and make a header+menu
-    QFile indexFile( path + QString::fromUtf8("/index.html") );
-    QString menuHTML;
-
-    // fix sphinx compat
-    if (plainBody) {
-        menuHTML.append( QString::fromUtf8("<body>") );
-    } else {
-        menuHTML.append( QString::fromUtf8("<body role=\"document\">") );
-    }
-    menuHTML.append( QString::fromUtf8("<div id=\"header\">"
-                                       "<a href=\"/\"><div id=\"logo\"></div></a>") );
-    menuHTML.append( QString::fromUtf8("<div id=\"search\">"
-                                       "<form id=\"rtd-search-form\" class=\"wy-form\" action=\"/search.html\" method=\"get\">"
-                                       "<input type=\"text\" name=\"q\" placeholder=\"%1\" />"
-                                       "<input type=\"hidden\" name=\"check_keywords\" value=\"yes\" />"
-                                       "<input type=\"hidden\" name=\"area\" value=\"default\" />"
-                                       "</form>"
-                                       "</div>")
-                     .arg( tr("Search docs") ) );
-    menuHTML.append( QString::fromUtf8("<div id=\"mainMenu\">") );
-    if ( indexFile.exists() ) {
-        if ( indexFile.open(QIODevice::ReadOnly | QIODevice::Text) ) {
-            QStringList menuResult;
-            bool getMenu = false;
-            while ( !indexFile.atEnd() ) {
-                QString line = QString::fromUtf8( indexFile.readLine() );
-                if ( line == QString::fromUtf8("<div class=\"toctree-wrapper compound\">\n"
-                                               "<ul>\n") ) {
-                    getMenu = true;
-                }
-                if (getMenu) {
-                    menuResult << line;
-                }
-                if ( line == QString::fromUtf8("</ul>\n"
-                                               "</div>\n") ) {
-                    getMenu = false;
-                }
-            }
-            if ( !menuResult.isEmpty() ) {
-                int menuEnd = menuResult.size() - 2;
-                for (int i = 0; i < menuEnd; ++i) {
-                    QString tmp = menuResult.at(i);
-                    tmp.replace( QString::fromUtf8("href=\""), QString::fromUtf8("href=\"/") );
-                    menuHTML.append(tmp);
-                }
-            }
-            indexFile.close();
-            menuHTML.append( QString::fromUtf8("</div>"
-                                               "</div>"
-                                               "</div>") );
-        }
-    } else {
-        menuHTML.append( QString::fromUtf8("</div>"
-                                           "</div>") );
-    }
-
-
-    // fix sphinx compat
-    if (plainBody) {
-        result.replace(QString::fromUtf8("<body>"), menuHTML);
-    } else {
-        result.replace(QString::fromUtf8("<body role=\"document\">"), menuHTML);
-    }
-
     // replace "NATRON_DOCUMENTATION" with current version
+    QString result = html;
     result.replace( QString::fromUtf8("NATRON_DOCUMENTATION"), tr("%1 %2 documentation").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ).arg( QString::fromUtf8(NATRON_VERSION_STRING) ) );
 
     return result;
