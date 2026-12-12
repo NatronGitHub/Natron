@@ -9,7 +9,10 @@ name: macOS SDK stage
 # resumes. The stage that finishes lists the SDK's sources (macos_sdk.sh sources) and saves the SDK
 # as natron-sdk-macos-<arch>-<key>, which later runs reuse (same key) or update (macos_sdk.sh
 # find), as do the SDKs that macos_dmg.yml publishes on the macos-sdk release
-# (natron-sdk-macos-<arch>-<key>.tar.zst), which find looks at first.
+# (natron-sdk-macos-<arch>-<key>.tar.zst), which find looks at first. Two bounds make a run that
+# would rebuild for days fail early, with the recovery in its error: an update fails after
+# UPDATE_MAX_STAGES stages, and provision.sh fails on ports with broken links that it can't
+# rebuild (MacPorts' rev-upgrade only reports them: step_macports_conf, step_rebuild_target).
 on:
   workflow_call:
     inputs:
@@ -102,6 +105,10 @@ jobs:
     timeout-minutes: 358
     env:
       BUDGET_MINUTES: 290
+      # An update (find: update) that isn't finished after this many stages fails: it has then
+      # taken as long as a rebuild from scratch (two stages on Intel, one on arm64), which is the
+      # way out (sdk=scratch). Raise it if a rebuild from scratch on Intel needs more stages.
+      UPDATE_MAX_STAGES: 2
       SDK_TOOL: ${{ github.workspace }}/.github/workflows/macos_sdk.sh
     outputs:
       sdk: ${{ steps.result.outputs.sdk }}
@@ -152,22 +159,46 @@ jobs:
 
       - name: Provision (stage ${{ inputs.stage }})
         id: provision
+        env:
+          WHAT: ${{ needs.find.outputs.what }}
+          STAGE: ${{ inputs.stage }}
         run: |
           . tools/MacPorts/macports-env.sh
           steps=$("$SDK_TOOL" steps)
           # an SDK of an earlier run: update it, then run the steps that are not done (new ones)
-          [ "${{ needs.find.outputs.what }}" != update ] || steps="update $steps"
+          [ "$WHAT" != update ] || steps="update $steps"
+          # how this run's SDK started (update or scratch), for the later stages: in the state
+          # that they restore (none in the states of the runs made before it: no update bound)
+          origin=~/provision-logs/sdk-origin
+          if [ "$STAGE" = 1 ]; then mkdir -p ~/provision-logs; echo "$WHAT" > "$origin"; fi
+          origin=$(cat "$origin" 2> /dev/null || true)
           rc=0
           # shellcheck disable=SC2086 # one word per step
           "$SDK_TOOL" run $(( JOB_START + BUDGET_MINUTES * 60 )) $steps || rc=$?
+          # the recovery, and the logs of this stage
+          doc="see https://natron.readthedocs.io/en/rb-2.6/maintainers/github-builds.html#recovering-the-macos-sdk"
+          logs="the sdk-logs-${{ inputs.arch }}-stage-$STAGE artifact"
           case $rc in
             0) echo "finished=true" >> "$GITHUB_OUTPUT"
                # ports still built for a newer macOS after a rebuild: files of the DMG that
                # check-minos can't see (e.g. librsvg's Rust std objects, tools/tart/README.md)
                skip=~/provision-logs/rebuild_target.skip
                [ ! -s "$skip" ] || echo "::warning::ports still built for a macOS newer than the target (rebuild_target.skip): $(tr '\n' ' ' < "$skip")" ;;
-            3) echo "finished=false" >> "$GITHUB_OUTPUT" ;;
-            *) echo "::error::provision.sh failed (see the log above; ~/provision-logs is uploaded)"; exit "$rc" ;;
+            3) if [ "$origin" = update ] && [ "$STAGE" -ge "$UPDATE_MAX_STAGES" ]; then
+                 echo "::error::the update of the SDK is not finished after $UPDATE_MAX_STAGES stages, as long as a rebuild from scratch takes: it is rebuilding ports from source (update.log and rebuild_target.log in $logs). Run this workflow again with sdk=scratch ($doc)"
+                 exit 1
+               fi
+               echo "finished=false" >> "$GITHUB_OUTPUT" ;;
+            *) broken=~/provision-logs/broken-ports.txt
+               if [ -s "$broken" ]; then
+                 case $origin in
+                   update) fix="Run this workflow again with sdk=scratch" ;;
+                   scratch) fix="A rebuild from scratch has them too: fix the cause (the ports tree, the overlay, or a port that the SDK no longer needs)" ;;
+                   *) fix="After an update, run this workflow again with sdk=scratch; after a rebuild from scratch, fix the cause" ;;
+                 esac
+                 echo "::error::ports with broken links that rebuild_target can't fix (MacPorts' rev-upgrade would rebuild them from source): $(tr '\n' ' ' < "$broken")(rebuild_target.log in $logs lists their files). $fix ($doc)"
+               fi
+               echo "::error::provision.sh failed (see the log above; ~/provision-logs is uploaded)"; exit "$rc" ;;
           esac
 
       - name: List the sources of the SDK
