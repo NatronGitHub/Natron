@@ -1,7 +1,7 @@
 Natron Documentation
 ====================
 
-Documentation included in Natron and available on Read the Docs. Requires Sphinx to build. Read the Docs uses the [Furo](https://pradyunsg.me/furo/) theme (`pip install -r source/requirements.txt`); the documentation bundled with Natron uses Sphinx's alabaster theme (`NATRON_DOCS_BUNDLED=1`, set by `tools/jenkins/gen-natron-doc.sh`), which is also used when Furo is not installed. Both take the colours of the Natron website from `source/_static/natron.css`, which also styles the plug-in and Preferences pages that Natron writes at run time.
+Documentation included in Natron and available on Read the Docs. Requires Sphinx to build. Read the Docs uses the [Furo](https://pradyunsg.me/furo/) theme (`pip install -r source/requirements.txt`); the documentation bundled with Natron uses Sphinx's alabaster theme (`NATRON_DOCS_BUNDLED=1`, set by `tools/jenkins/gen-natron-doc.sh`), which is also used when Furo is not installed. Both take the colours of the Natron website from `source/_static/natron.css`.
 
 **Note**: Don't edit index.rst or files prefixed with _ , or anything in the plugins folder.
 

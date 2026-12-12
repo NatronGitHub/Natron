@@ -166,12 +166,14 @@ if html_theme == 'furo':
     # replaces a private function of Furo: check it when Furo is upgraded.
     import furo.navigation
     if not hasattr(furo, '_compute_navigation_tree'):
-        raise RuntimeError('conf.py: furo._compute_navigation_tree is gone: update the navigation code for this Furo version')
+        raise RuntimeError('conf.py: furo._compute_navigation_tree is gone: '
+                           'update the navigation code for this Furo version')
 
     def _collapsed_navigation_tree(context):
         toctree_html = ''
         if 'toctree' in context:
-            toctree_html = context['toctree'](collapse=True, titles_only=True, maxdepth=-1, includehidden=True)
+            toctree_html = context['toctree'](collapse=True, titles_only=True,
+                                              maxdepth=-1, includehidden=True)
         return furo.navigation.get_navigation_tree(toctree_html)
 
     furo._compute_navigation_tree = _collapsed_navigation_tree
@@ -179,11 +181,14 @@ else:
     # alabaster 0.7.13 or later (the Linux SDK has 0.7.16): its colour options
     # are copied into its style sheet, so they can be the palette variables of
     # _static/natron.css. The code blocks keep a light background in dark
-    # mode, for the colours of the code. The sidebar expands only the branch of
-    # the current page (sidebar_collapse).
+    # mode, for the colours of the code. The sidebar (Sphinx's globaltoc.html)
+    # expands the branch of the current page, down to the node pages, and only
+    # that branch.
     html_theme_options = {
         'fixed_sidebar': True,
-        'sidebar_collapse': True,
+        'globaltoc_collapse': True,
+        'globaltoc_includehidden': True,
+        'globaltoc_maxdepth': -1,
         'show_powered_by': False,
         'page_width': '1100px',
         'sidebar_width': '260px',
@@ -235,7 +240,7 @@ else:
         'narrow_sidebar_fg': 'var(--natron-text)',
         'narrow_sidebar_link': 'var(--natron-link)',
     }
-    html_sidebars = {'**': ['about.html', 'searchbox.html', 'navigation.html', 'relations.html']}
+    html_sidebars = {'**': ['about.html', 'searchbox.html', 'globaltoc.html', 'relations.html']}
 html_css_files = ['natron.css']
 
 # Add any paths that contain custom themes here, relative to this directory.
