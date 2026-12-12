@@ -665,6 +665,8 @@ Project::loadProjectImpl(const QString & path,
     } catch (const std::exception & e) {
         forgetLoadedAutoSave();
         setFileLoadedWithErrors();
+        // the project loaded so far stays open, as after a load that succeeds (finishLoad())
+        _imp->showNatron25AlphaToColorIfOn();
         // the nodes loaded so far stay: without the keyframes that the PyPlugs of the load set on other nodes, as
         // after a load that succeeds (loadProjectInternal())
         dropKeyFramesOfNonAnimatingKnobs();
@@ -681,6 +683,7 @@ Project::loadProjectImpl(const QString & path,
         forgetLoadedAutoSave();
         setFileLoadedWithErrors();
         dropKeyFramesOfNonAnimatingKnobs(); // as above
+        _imp->showNatron25AlphaToColorIfOn(); // as above
         Dialogs::errorDialog( tr("Project loader").toStdString(), tr("Unknown error while loading project.").toStdString() );
         if ( !getApp()->isBackground() ) {
             CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
@@ -929,6 +932,7 @@ Project::finishLoad(bool isAutoSave)
         createLockFile();
     }
 
+    _imp->showNatron25AlphaToColorIfOn(); // which the callback may read
     _imp->runOnProjectLoadCallback();
 
     ///Process all events before flagging that we're no longer loading the project
@@ -1995,6 +1999,9 @@ Project::initializeKnobs()
     _imp->natron25AlphaToColor->setDefaultValue(false);
     _imp->natron25AlphaToColor->setAnimationEnabled(false);
     _imp->natron25AlphaToColor->setEvaluateOnChange(false);
+    // shown in a project that comes from Natron 2.5, where the user turns it off and on to compare: its edits are undone
+    // (a knob that doesn't evaluate on change is not undoable by default, KnobHelper::getCanUndo()) (#2792)
+    _imp->natron25AlphaToColor->setCanUndo(true);
     _imp->natron25AlphaToColor->setHintToolTip( tr("Converts alpha-only images to color as Natron 2.5 and earlier did: "
                                                     "an alpha-only image (a matte) that a node gets or renders where it "
                                                     "needs color (RGB or RGBA) has its alpha in red, green and blue, "
@@ -2003,8 +2010,9 @@ Project::initializeKnobs()
                                                     "Natron turns it on when it opens a project saved by Natron 2.5 or "
                                                     "earlier, and the project saves it while it is on; it is off in new "
                                                     "projects.") );
-    // hidden from the panel (a compatibility setting, set by the project load; Python sets it by its name); secret by
-    // default, so that its state isn't a change that a new project saves (KnobHelper::hasModificationsForSerialization())
+    // hidden from the panel (a compatibility setting, set by the project load; Python sets it by its name), except in a
+    // project that comes from Natron 2.5 (ProjectPrivate::showNatron25AlphaToColorIfOn()); secret by default: hidden in
+    // a new project, and Restore Defaults keeps it (DockablePanel::onRestoreDefaultsButtonClicked())
     _imp->natron25AlphaToColor->setSecretByDefault(true);
     page->addKnob(_imp->natron25AlphaToColor);
 
@@ -3568,6 +3576,9 @@ Project::doResetEnd(bool aboutToQuit)
             for (int j = 0; j < knobs[i]->getDimension(); ++j) {
                 knobs[i]->resetToDefaultValue(j);
             }
+            // which the reset of a project parameter keeps (Knob<T>::resetToDefaultValue()): "Natron 2.5 Alpha to
+            // Color", shown in a project that came from Natron 2.5, is hidden in the new project (#2792)
+            knobs[i]->setSecret( knobs[i]->getDefaultIsSecret() );
         }
 
 

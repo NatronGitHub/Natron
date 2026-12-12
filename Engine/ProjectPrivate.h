@@ -204,6 +204,11 @@ public:
 
     void runOnProjectLoadCallback();
 
+    /**
+     * @brief Shows "Natron 2.5 Alpha to Color" in the Project Settings panel if it is on, at the end of a load (#2792).
+     **/
+    void showNatron25AlphaToColorIfOn();
+
     void setProjectFilename(const std::string& filename);
     std::string getProjectFilename() const;
 

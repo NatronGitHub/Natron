@@ -4994,8 +4994,15 @@ KnobHelper::hasModificationsForSerialization() const
         }
     }
 
-    return hasModifications() ||
-           getIsSecret() != getDefaultIsSecret() || enabledChanged || defValueChanged;
+    // The visible state of a project parameter is Natron's, not project data: not a change to save, and
+    // KnobSerialization saves the default one (a menu's load restores the saved state, KnobChoice::choiceRestoration(),
+    // which is then the default; the other parameters' loads copy the values only, Knob<T>::clone()). E.g. "Natron 2.5
+    // Alpha to Color", shown in a project that comes from Natron 2.5 (ProjectPrivate::showNatron25AlphaToColorIfOn()), is
+    // saved only while it is on (#2792).
+    const KnobHolder* holder = getHolder();
+    const bool secretChanged = ( getIsSecret() != getDefaultIsSecret() ) && !( holder && holder->isProject() );
+
+    return hasModifications() || secretChanged || enabledChanged || defValueChanged;
 }
 
 bool
