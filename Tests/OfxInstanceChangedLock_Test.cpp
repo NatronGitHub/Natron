@@ -99,11 +99,16 @@ TEST(OfxInstanceChangedLock, ClipPreferencesAreRefreshedAfterTheAction)
                 effect->onKnobValueChanged_public(trigger.get(), eValueChangedReasonPluginEdited, time, ViewIdx(0), true);
             }
         },
-        // the change of a value set on another thread, handled on the main thread
+        // a value set on another thread: its change is handled on the main thread (KnobHolder::endChanges())
         {
-            "onDoValueChangeOnMainThread()", [&]()
+            "a value set on another thread", [&]()
             {
-                effect->onDoValueChangeOnMainThread(trigger.get(), eValueChangedReasonUserEdited, time, ViewIdx(0), false);
+                {
+                    NatronTest::JoiningThread thread([&trigger]() {
+                        trigger->setValue(trigger->getValue() + 1, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL);
+                    });
+                }
+                KnobHolder::handleChangesPostedToMainThread();
             }
         },
         {

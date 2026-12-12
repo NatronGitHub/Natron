@@ -40,6 +40,7 @@ set(Tests_SOURCES
     ImageCache_Test.cpp
     Image_Test.cpp
     InOrderRender_Test.cpp
+    KnobChangeOnAnotherThread_Test.cpp
     KnobCopy_Test.cpp
     KnobDimensionRange_Test.cpp
     KnobDimensionsChange_Test.cpp
