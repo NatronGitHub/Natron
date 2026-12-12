@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '_ex
 
 # Add any Sphinx extension module names here, as strings. They can be extensions
 # coming with Sphinx (named 'sphinx.ext.*') or your custom ones.
-# The installers build the documentation with only sphinx and sphinx-rtd-theme
+# The installers build the documentation with only sphinx
 # (tools/jenkins/gen-natron-doc.sh): every extension below works without the
 # optional packages of requirements.txt, and says so in the log.
 extensions = [
@@ -134,22 +134,107 @@ pygments_style = 'sphinx'
 
 # -- Options for HTML output ---------------------------------------------------
 
-# The theme to use for HTML and HTML Help pages.  See the documentation for
-# a list of builtin themes.
-html_theme = 'sphinx_rtd_theme'
+# The theme. Read the Docs: Furo (https://pradyunsg.me/furo/). The
+# documentation bundled with Natron (tools/jenkins/gen-natron-doc.sh sets
+# NATRON_DOCS_BUNDLED=1), or a build without Furo: Sphinx's own alabaster
+# theme, which every SDK has. Both use the colours, logo and fonts of the
+# Natron website (https://natrongithub.github.io/), in light and dark mode,
+# from _static/natron.css, the style sheet of the pages that Natron writes at
+# run time too.
+html_theme = 'alabaster'
+if os.environ.get('NATRON_DOCS_BUNDLED', '0') == '0':
+    try:
+        import furo
+        html_theme = 'furo'
+    except ImportError:
+        pass
 
 # Theme options are theme-specific and customize the look and feel of a theme
 # further.  For a list of options available for each theme, see the
 # documentation.
-# Sidebar navigation: show only the top sections, and expand only the branch of
-# the current page (Reference Guide > Nodes > node group > sub-group > node).
-# navigation_depth must cover the deepest node pages: the nodes of a sub-group
-# (e.g. Reference Guide > Nodes > G'MIC > Colors > node) are at depth 5.
-html_theme_options = {
-    'collapse_navigation': True,
-    'navigation_depth': 6,
-    'titles_only': False,
-}
+if html_theme == 'furo':
+    # The colours are in _static/natron.css.
+    html_theme_options = {
+        'navigation_with_keys': True,
+    }
+
+    # Furo puts the whole navigation tree, expanded, in every page: with the
+    # two thousand plug-in pages, that doubles the build time and the size of
+    # the HTML. Expand only the branch of the current page instead. This
+    # replaces a private function of Furo: check it when Furo is upgraded.
+    import furo.navigation
+    if not hasattr(furo, '_compute_navigation_tree'):
+        raise RuntimeError('conf.py: furo._compute_navigation_tree is gone: update the navigation code for this Furo version')
+
+    def _collapsed_navigation_tree(context):
+        toctree_html = ''
+        if 'toctree' in context:
+            toctree_html = context['toctree'](collapse=True, titles_only=True, maxdepth=-1, includehidden=True)
+        return furo.navigation.get_navigation_tree(toctree_html)
+
+    furo._compute_navigation_tree = _collapsed_navigation_tree
+else:
+    # alabaster 0.7.13 or later (the Linux SDK has 0.7.16): its colour options
+    # are copied into its style sheet, so they can be the palette variables of
+    # _static/natron.css. The code blocks keep a light background in dark
+    # mode, for the colours of the code. The sidebar expands only the branch of
+    # the current page (sidebar_collapse).
+    html_theme_options = {
+        'fixed_sidebar': True,
+        'sidebar_collapse': True,
+        'show_powered_by': False,
+        'page_width': '1100px',
+        'sidebar_width': '260px',
+        'font_family': 'var(--natron-font)',
+        'head_font_family': 'var(--natron-font)',
+        'font_size': '16px',
+        'base_bg': 'var(--natron-bg)',
+        'base_text': 'var(--natron-text)',
+        'body_bg': 'var(--natron-bg)',
+        'body_text': 'var(--natron-text)',
+        'footer_text': 'var(--natron-text-muted)',
+        'link': 'var(--natron-link)',
+        'link_hover': 'var(--natron-brand)',
+        'sidebar_header': 'var(--natron-text)',
+        'sidebar_text': 'var(--natron-text-muted)',
+        'sidebar_link': 'var(--natron-link)',
+        'sidebar_list': 'var(--natron-text)',
+        'sidebar_hr': 'var(--natron-border)',
+        'hr_border': 'var(--natron-border)',
+        'anchor': 'var(--natron-border)',
+        'anchor_hover_bg': 'var(--natron-sidebar)',
+        'table_border': 'var(--natron-border)',
+        'admonition_bg': 'var(--natron-admonition-bg)',
+        'admonition_border': 'var(--natron-border)',
+        'note_bg': 'var(--natron-admonition-bg)',
+        'note_border': 'var(--natron-border)',
+        'seealso_bg': 'var(--natron-admonition-bg)',
+        'seealso_border': 'var(--natron-border)',
+        'tip_bg': 'var(--natron-admonition-bg)',
+        'tip_border': 'var(--natron-border)',
+        'hint_bg': 'var(--natron-admonition-bg)',
+        'hint_border': 'var(--natron-border)',
+        'important_bg': 'var(--natron-admonition-bg)',
+        'important_border': 'var(--natron-border)',
+        'warn_bg': 'var(--natron-warn-bg)',
+        'warn_border': 'var(--natron-border)',
+        'topic_bg': 'var(--natron-admonition-bg)',
+        'footnote_bg': 'var(--natron-bg)',
+        'xref_bg': 'transparent',
+        'xref_border': 'transparent',
+        'admonition_xref_bg': 'transparent',
+        'admonition_xref_border': 'transparent',
+        'code_bg': 'var(--natron-code-bg)',
+        'code_text': 'var(--natron-text)',
+        'code_hover': 'var(--natron-code-bg)',
+        'pre_bg': '#f3f1f8',
+        'gray_2': 'var(--natron-admonition-bg)',
+        'narrow_sidebar_bg': 'var(--natron-sidebar)',
+        'narrow_sidebar_fg': 'var(--natron-text)',
+        'narrow_sidebar_link': 'var(--natron-link)',
+    }
+    html_sidebars = {'**': ['about.html', 'searchbox.html', 'navigation.html', 'relations.html']}
+html_css_files = ['natron.css']
 
 # Add any paths that contain custom themes here, relative to this directory.
 #html_theme_path = []
@@ -162,20 +247,18 @@ html_theme_options = {
 #html_short_title = None
 
 # The name of an image file (relative to this directory) to place at the top
-# of the sidebar.
-html_logo = "_static/logo.png"
+# of the sidebar: the lettermark of the website.
+html_logo = "_static/natron-lettermark.svg"
 
 # The name of an image file (within the static path) to use as favicon of the
 # docs.  This file should be a Windows icon file (.ico) being 16x16 or 32x32
 # pixels large.
-#html_favicon = None
+html_favicon = "_static/natron-lettermark.svg"
 
 # Add any paths that contain custom static files (such as style sheets) here,
 # relative to this directory. They are copied after the builtin static files,
 # so a file named "default.css" will overwrite the builtin "default.css".
 html_static_path = ['_static']
-
-html_css_files = ['theme_overrides.css']
 
 # If not '', a 'Last updated on:' timestamp is inserted at every page bottom,
 # using the given strftime format.
