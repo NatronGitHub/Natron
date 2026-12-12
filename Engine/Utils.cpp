@@ -121,7 +121,7 @@ convertUrlsToHtmlLinks(const QString &html)
     return linked;
 }
 
-// use genHTML=true when generating markdown for md4c. false for pandoc
+// use genHTML=true when generating markdown for md4c, false for the reST pages (tools/genStaticDocs.sh)
 QString
 convertFromPlainTextToMarkdown(const QString &plain_, bool genHTML, bool isTableElement)
 {
@@ -144,11 +144,13 @@ convertFromPlainTextToMarkdown(const QString &plain_, bool genHTML, bool isTable
 
     // We must also escape angle brackets < and > , so that they don't become HTML tags
 
-    // With genHTML, the Markdown extensions enabled in Markdown::convert2html() also
-    // make these characters special, so they are backslash-escaped too:
+    // The Markdown extensions of both readers (Markdown::convert2html() for genHTML, the reST
+    // converter of genStaticDocs.sh otherwise) make these characters special, so they are
+    // backslash-escaped too:
     // ^    superscript (^text^)
     // ~    subscript (~text~) and strikethrough (~~text~~)
     // $    LaTeX math ($...$ and $$...$$)
+    // With genHTML only (highlight is an md4c extension, which the reST converter doesn't have):
     // =    highlight (==text==), and setext headers (a line of =)
 
     // we do a hack for multiline elements, because the markdown->rst conversion by pandoc doesn't use the line block syntax.
@@ -175,10 +177,10 @@ convertFromPlainTextToMarkdown(const QString &plain_, bool genHTML, bool isTable
             plain[i] == QLatin1Char('-') ||
             plain[i] == QLatin1Char('.') ||
             plain[i] == QLatin1Char('!') ||
-            ( genHTML && ( plain[i] == QLatin1Char('^') ||
-                           plain[i] == QLatin1Char('~') ||
-                           plain[i] == QLatin1Char('$') ||
-                           plain[i] == QLatin1Char('=') ) ) ) {
+            plain[i] == QLatin1Char('^') ||
+            plain[i] == QLatin1Char('~') ||
+            plain[i] == QLatin1Char('$') ||
+            ( genHTML && plain[i] == QLatin1Char('=') ) ) {
             escaped += QLatin1Char('\\');
         } else if ( plain[i] == QLatin1Char('<') ) {
             escaped += QString::fromUtf8("&lt;");
