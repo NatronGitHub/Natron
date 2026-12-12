@@ -394,6 +394,8 @@ public:
 
     NodeGuiPtr getNode() const;
 
+    virtual void done(int r) OVERRIDE FINAL;
+
 private:
 
     virtual void changeEvent(QEvent* e) OVERRIDE FINAL;

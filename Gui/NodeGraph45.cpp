@@ -482,10 +482,12 @@ struct EditNodeNameDialogPrivate
 {
     LineEdit* field;
     NodeGuiPtr node;
+    bool done; // accepted or rejected: its hide deactivates it, which must not reject it
 
     EditNodeNameDialogPrivate(const NodeGuiPtr& node)
         : field(0)
         , node(node)
+        , done(false)
     {
     }
 };
@@ -509,10 +511,19 @@ EditNodeNameDialog::~EditNodeNameDialog()
 }
 
 void
+EditNodeNameDialog::done(int r)
+{
+    _imp->done = true;
+    QDialog::done(r);
+}
+
+void
 EditNodeNameDialog::changeEvent(QEvent* e)
 {
     if (e->type() == QEvent::ActivationChange) {
-        if ( !isActiveWindow() ) {
+        // a click elsewhere cancels the rename, but not the deactivation by the hide of an accepted dialog, which
+        // would reject it before its accepted() (the rename was lost)
+        if ( !_imp->done && !isActiveWindow() ) {
             reject();
 
             return;
