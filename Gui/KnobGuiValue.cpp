@@ -1042,6 +1042,13 @@ KnobGuiValue::onSpinBoxValueChanged()
         spinBoxDim = -1;
     }
 
+    if ( changedBox && changedBox->isCommittingTypedValue() &&
+         !_imp->getKnob()->getExpression(spinBoxDim == -1 ? 0 : spinBoxDim).empty() ) {
+        // '=' and an expression typed in a field without one: the validator (NumericKnobValidator) set the
+        // expression, with its undo step; the expression's value is not also set under it, as a second step
+        return;
+    }
+
     // a typed value (Return, the focus out) is its own undo step; the arrow keys and the wheel merge their steps
     const bool mergeable = !changedBox || !changedBox->isCommittingTypedValue();
     if (spinBoxDim != -1) {
