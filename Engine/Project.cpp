@@ -3590,6 +3590,8 @@ Project::doResetEnd(bool aboutToQuit)
         // (#2355). A project being loaded then goes to the frame saved with it (restoreFromSerialization(), the
         // app.timelineSetTime() line of a Python project).
         _imp->timeline->seekFrame(_imp->frameRange->getValue(0), false, nullptr, eTimelineChangeReasonOtherSeek);
+
+        Q_EMIT projectReset();
     }
 
     {

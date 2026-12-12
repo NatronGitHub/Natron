@@ -104,6 +104,8 @@ public Q_SLOTS:
 
     void initializeKnobsGui();
 
+    void onProjectReset();
+
 private:
 
 

@@ -7,7 +7,7 @@
 # #2792: a project that opens with the setting on (saved by Natron 2.5) shows it in the panel, so that the user can
 # uncheck it and compare the renders; it stays shown when unchecked (the click is undone and redone with the panel's
 # buttons), after Reset to default in its right-click menu and after Restore Defaults, which keeps its value, and is
-# hidden again in a new project.
+# hidden again in a new project. #2812: there the panel's Undo no longer gives the closed project's values back.
 import os
 import shutil
 import tempfile
@@ -161,5 +161,10 @@ try:
     wait_idle()
     check(not alpha_to_color.getValue(), "natron25AlphaToColor is on in a new project")
     check(not setting_shown(), "the Project Settings panel shows natron25AlphaToColor in a new project")
+    # the panel's Undo would set the closed project's values in the new one, where the setting is hidden (#2812)
+    check(not panel_button("Undo the last change").isEnabled(),
+          "the Undo button of the Project Settings panel is enabled in a new project")
+    check(not panel_button("Redo the last change").isEnabled(),
+          "the Redo button of the Project Settings panel is enabled in a new project")
 finally:
     shutil.rmtree(tmpdir, ignore_errors=True)
