@@ -116,6 +116,21 @@ through its pull request. In addition:
   anyway; marking it ready (``ready_for_review``) starts the run. A change
   that only a weekly or package workflow builds is tested by running that
   workflow by hand on its branch (see `How to`_).
+- **The** ``ci:skip`` **label** (the local tier, see :doc:`guidelines`): the
+  Linux and macOS jobs don't run, and the Windows job runs only if the pull
+  request changes C or C++ code. That is a
+  C, C++ or Objective-C++ source or header, a Windows resource (``.rc``,
+  ``.manifest``), a ``CMakeLists.txt`` or ``.cmake`` file, a submodule
+  pointer, or a file under ``.github``. The jobs read the label from the
+  event that started the run. Only on a ``ci:skip`` pull request does a first
+  job, ``C/C++ changes``, diff the merge commit against the base branch, so
+  the other pull requests don't wait for a runner for it. When in doubt (no
+  merge commit, a failed step), the Windows job runs. A label change starts
+  no run, and a re-run keeps the labels of its event: label the pull request
+  before marking it ready, or the label takes effect at the next push or
+  ready event (``gh pr ready --undo``, then ``gh pr ready``). Pushes, tags,
+  the weekly and manual runs skip that job and run their build jobs as
+  before.
 - **macOS is informative.** Its job starts only after Linux and Windows have
   passed (``needs:``), because macOS runners are scarce, and it is never a
   required check (see :doc:`guidelines` for what counts as green CI).
