@@ -2,7 +2,8 @@
 # (Ctrl+X), duplicate (Alt+C), clone (Alt+K) and declone (Alt+Shift+K) with the keyboard, and the undo and redo
 # of each: a copy keeps the values and the links between the copied nodes, but not the links to other nodes; a
 # clone follows the values of its original until it is decloned. A node that can't be created (a second instance
-# of a single-instance plug-in) is left out of a clone or a paste, also inside a group, without a crash (#2702).
+# of a single-instance plug-in) is left out of a clone or a paste, also inside a group, without a crash (#2702), and
+# only the reason that createNode() gives is shown (#2795).
 import NatronGuiTest
 from natrontest import *
 
@@ -173,6 +174,27 @@ check_close(clones[0].getParam("par").getValue(), 0.625, 1e-9, "the clone does n
 check(app.getUndoHistory()[-1] == "Add node(s)", "the undo step of the clone: %r" % app.getUndoHistory()[-1:])
 undo()
 check(app.getNode(clones[0].getScriptName()) is None, "undo did not remove the clone")
+
+# Ctrl+V of a single-instance node: only createNode()'s refusal is shown, not "plugins are missing" (#2795); with
+# another node, that one is pasted, in one undo step
+for selection in ([single], [single, gen]):
+    app.setSelection(selection)
+    NatronGuiTest.sendKey("NodeGraph", "Ctrl+C")
+    known = app.getChildren()
+    history = app.getUndoHistory()
+    answer_refusals(1)
+    NatronGuiTest.sendKey("NodeGraph", "Ctrl+V")
+    wait_idle()
+    what = "Ctrl+V of %r" % [n.getScriptName() for n in selection]
+    check_refusals(1, what)
+    pasted = new_nodes(known)
+    check([n.getPluginID() for n in pasted] == [GENERATOR] * (len(selection) - 1), "%s: %r" % (what, [n.getScriptName() for n in pasted]))
+    if pasted:
+        check(app.getUndoHistory()[-1] == "Add node(s)", "%s: the undo step: %r" % (what, app.getUndoHistory()[-1:]))
+        undo()
+        check(app.getNode(pasted[0].getScriptName()) is None, "%s: undo did not remove the pasted node" % what)
+    else:
+        check(app.getUndoHistory() == history, "%s: an undo step: %r" % (what, app.getUndoHistory()[-1:]))
 
 # The single-instance node inside a group, connected to its output: a paste or a clone of the group has the
 # group's other nodes, connected as in the original (#2702: an assertion failed). Its input is left unconnected, so
