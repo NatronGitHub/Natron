@@ -274,10 +274,12 @@ TEST_F(KnobExpressionCacheTest, ResultIsClearedOnTheThreadThatSetTheValue)
 // brackets, braces or a string literal. They used to be split at the whitespace too, and a parenthesis that follows an
 // opening one was not counted, so that a time written as an operation, e.g. getValueAtTime(((frame - 1) * 2), 0) or
 // getValueAtTime(frame - 1, 0), gave an operator as the dimension: the expression was refused (#2647). A call without
-// its dimension, getValueAtTime(frame - 1), made the parser give up, so that no parameter of the expression was
+// its dimension, getValueAtTime(frame), made the parser give up, so that no parameter of the expression was
 // registered: it reads the dimension 0, the default in Python. A comment inside a call, outside a string, is left out
-// of its arguments. Each case must be accepted, give its value at frame 5 and register the parameters and dimensions
-// it reads.
+// of its arguments, and a triple-quoted string is read whole. A dimension given by its keyword is read; one that can't
+// be evaluated outside the expression, such as the variable of a generator or a comprehension, registers all the
+// dimensions. Each case must be accepted, give its value at frame 5 and register the parameters and dimensions it
+// reads.
 TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall)
 {
     if ( skipped() ) {
@@ -288,9 +290,10 @@ TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall
     KnobDoublePtr to = knob("doubleTo");
     KnobIPtr intFrom = _node->getKnobByName("intFrom");
     ASSERT_TRUE(from && from2D && to && intFrom);
-    // doubleFrom is 10 x the frame, from frame 0 to frame 20; the dimension 1 of double2DFrom is 7; intFrom is 0
+    // doubleFrom is 10 x the frame, from frame 0 to frame 20; double2DFrom is (3, 7); intFrom is 0
     from->setValueAtTime(0., 0., ViewSpec::all(), 0);
     from->setValueAtTime(20., 200., ViewSpec::all(), 0);
+    from2D->setValue(3., ViewSpec::all(), 0);
     from2D->setValue(7., ViewSpec::all(), 1);
 
     struct Read
@@ -328,6 +331,12 @@ TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall
         { "a comment with an apostrophe and parentheses", "ret = thisNode.doubleFrom.getValueAtTime(frame - 1,  # don't read frame (the current one), 1\n    0)", { {from, 0} }, 40., true },
         { "a triple-quoted string that holds a quote", "thisNode.doubleFrom.getValueAtTime(len('''it's''') + frame, 0)", { {from, 0} }, 90. },
         { "a # in a string is not a comment", "thisNode.doubleFrom.getValueAtTime(len(\"#,)\") + frame, 0)", { {from, 0} }, 80. },
+        // a dimension by its keyword; a dimension that the script that registers the dependencies can't evaluate (the
+        // variable of a generator or a comprehension) registers them all: it made the script fail, and the expression
+        // was refused
+        { "dimension by its keyword", "thisNode.double2DFrom.getValueAtTime(frame, dimension=1)", { {from2D, 1} }, 7. },
+        { "loop variable as the dimension of getValue()", "sum(thisNode.double2DFrom.getValue(i) for i in range(2))", { {from2D, -1} }, 10. },
+        { "loop variable as the index of get()", "sum([thisNode.double2DFrom.get()[i] for i in range(2)])", { {from2D, -1} }, 10. },
     };
     for (const Case& c : cases) {
         SCOPED_TRACE(c.id);
