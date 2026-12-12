@@ -17,21 +17,14 @@ if [ -z "$NATRON_BIN" ] || [ -z "$TMP_FOLDER" ] || [ -z "$DOC_FOLDER" ]; then
     exit 1
 fi
 
-#PANDOC="$HOME/.cabal/bin/pandoc"
-PANDOC=pandoc
-# Note than in pandoc >= 2.4 there is no way to force grid tables in rst output.
-# See https://github.com/jgm/pandoc/issues/5393
-pandocversion=$($PANDOC --version |head -1 | awk '{print $2}')
-# see https://stackoverflow.com/a/24067243
-function version_gt() { test "$(printf '%s\n' "$@" | sort -V | head -n 1)" != "$1"; }
-
-if version_gt "$pandocversion" "2.3.1"; then
-    echo "Error: pandoc >= 2.4 cannot be forced to produce grid tables in rst output"
-    echo "Maybe it was fixed in your version (pandoc $pandocversion)? Please check https://github.com/jgm/pandoc/issues/5393"
-    echo "Fix $0 if you think your version works to produce grid tables,"
-    echo "or modify the 'multiline table element hack' in convertFromPlainTextToMarkdown() and Node::makeDocumentation()"
-    echo "In the meantime, pandoc 2.3.1 binaries can be downloaded from https://github.com/jgm/pandoc/releases/2.3.1"
-    exit
+# The Markdown that NatronRenderer exports is converted to reStructuredText by md2rst.py (next to this
+# script), with Python 3 (PYTHON, default python3). It writes the same reStructuredText as pandoc 2.3.1,
+# which the script used before, including the grid tables that the multi-line table cells need.
+PYTHON="${PYTHON:-python3}"
+MD2RST="$(cd "$(dirname "$0")" && pwd)/md2rst.py"
+if ! "$PYTHON" -c 'import sys; sys.exit(sys.version_info < (3, 6))'; then
+    echo "Error: $PYTHON is not Python 3.6 or later (set PYTHON to a Python 3 interpreter)"
+    exit 1
 fi
 
 SED=sed
@@ -72,17 +65,10 @@ rm "$TMP_FOLDER/dummy.ntp"
 pushd "$TMP_FOLDER"
 
 for i in *.md; do
-    $PANDOC -f markdown -t rst-simple_tables-multiline_tables+grid_tables "$i" --columns=9000 -o "$(echo "$i"|$SED 's/\.md$/.rst/')"
-#    $PANDOC "$i" --columns=1000 -o "$(echo "$i"|$SED 's/\.md$/.rst/')"
-done
-echo "Applying pandoc asterisk fix"
-for i in plugins/fr.inria.openfx.ReadOIIO.md plugins/fr.inria.openfx.WriteOIIO.md; do
-    # Hack: pandoc 2.3.1 does not escape the asterisk in "\(\*",
-    # let's replace this string with "\(\\*".
-    $SED -i.bak "s/\\\(\\\\\*/\\\(\\\\\\\*/" "$i"
+    "$PYTHON" "$MD2RST" "$i" "$(echo "$i"|$SED 's/\.md$/.rst/')"
 done
 for i in plugins/*.md; do
-    $PANDOC -f markdown -t rst-simple_tables-multiline_tables+grid_tables "$i" --columns=9000 -o "$(echo "$i"|$SED 's/\.md$/.rst/')"
+    "$PYTHON" "$MD2RST" "$i" "$(echo "$i"|$SED 's/\.md$/.rst/')"
     PLUG="$(echo "$i"|$SED 's/.md//;s#plugins/##')"
     $SED -i "1i.. _${PLUG}:\n" plugins/"${PLUG}".rst
     # multiline table element hack: in tables (lines beginning
@@ -105,7 +91,7 @@ for z in "$TMP_FOLDER"/plugins/*.rst; do
     # removes html::* and convert rst::* to a proper RST link, example: :ref:`linux<Linux>`
     $SED -i 's/<|html::.*||/|/g;s/|rst::\(.*\)|>.*__/:ref:\`\1\`/g' "${z}"
 
-    # We insert rst-style refs in markdown as :ref:`label`, and pandoc
+    # We insert rst-style refs in markdown as :ref:`label`, and md2rst.py
     # transforms these to :ref:``label`` - let's remove those double quotes
     # see sources/plugins/net.sf.openfx.MergeIn.rst for an example
     $SED -i 's/:ref:``\([^`]*\)``/:ref:`\1`/g' "${z}"
