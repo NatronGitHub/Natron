@@ -273,8 +273,10 @@ TEST_F(KnobExpressionCacheTest, ResultIsClearedOnTheThreadThatSetTheValue)
 // getIntegrateFromTimeToTime(): the third). The arguments are split at the commas that are not inside parentheses,
 // brackets, braces or a string literal. They used to be split at the whitespace too, and a parenthesis that follows an
 // opening one was not counted, so that a time written as an operation, e.g. getValueAtTime(((frame - 1) * 2), 0) or
-// getValueAtTime(frame - 1, 0), gave an operator as the dimension: the expression was refused (#2647). Each case
-// must be accepted, give its value at frame 5 and register the parameters and dimensions it reads.
+// getValueAtTime(frame - 1, 0), gave an operator as the dimension: the expression was refused (#2647). A call without
+// its dimension, getValueAtTime(frame - 1), made the parser give up, so that no parameter of the expression was
+// registered: it reads the dimension 0, the default in Python. Each case must be accepted, give its value at frame 5
+// and register the parameters and dimensions it reads.
 TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall)
 {
     if ( skipped() ) {
@@ -312,6 +314,12 @@ TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall
         { "getValue() with spaces around its dimension", "thisNode.double2DFrom.getValue( 1 )", { {from2D, 1} }, 7. },
         { "getDerivativeAtTime(): the dimension is the second argument", "thisNode.doubleFrom.getDerivativeAtTime(frame - 1, 0)", { {from, 0} }, 10. },
         { "getIntegrateFromTimeToTime(): the dimension is the third argument", "thisNode.doubleFrom.getIntegrateFromTimeToTime(frame - 1, frame, 0)", { {from, 0} }, 45. },
+        // without its dimension, a call reads the dimension 0, the default in Python; it dropped every dependency
+        { "getValueAtTime(frame) without its dimension", "thisNode.doubleFrom.getValueAtTime(frame)", { {from, 0} }, 50. },
+        { "getValueAtTime() without its dimension", "thisNode.doubleFrom.getValueAtTime(frame - 1)", { {from, 0} }, 40. },
+        { "getValueAtTime() without its dimension, after another parameter", "thisNode.intFrom.get() + thisNode.doubleFrom.getValueAtTime(frame - 1)", { {intFrom, -1}, {from, 0} }, 40. },
+        { "getDerivativeAtTime() without its dimension", "thisNode.doubleFrom.getDerivativeAtTime(frame - 1)", { {from, 0} }, 10. },
+        { "getIntegrateFromTimeToTime() without its dimension", "thisNode.doubleFrom.getIntegrateFromTimeToTime(frame - 1, frame)", { {from, 0} }, 45. },
     };
     for (const Case& c : cases) {
         SCOPED_TRACE(c.id);
