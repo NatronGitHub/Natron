@@ -1658,9 +1658,19 @@ GroupFromSelectionCommand::redo()
         // Copy all the selected nodes and paste them in the newly created Group. The originals are
         // deleted below, so the copies of a single-instance plug-in are not refused.
         std::list<std::pair<std::string, NodeGuiPtr> > newNodes;
+        bool copied;
         {
             OfxEffectInstance::AllowExtraSingleInstances allowMovingSingleInstances;
-            _graph->copyNodesAndCreateInGroup(originalNodes, isGrp, newNodes);
+            copied = _graph->copyNodesAndCreateInGroup(originalNodes, isGrp, newNodes);
+        }
+        if (!copied) {
+            // createNode() said why a copy failed: remove the group with the copies, leave the originals as they are,
+            // and QUndoStack::push() deletes this obsolete command, which adds no undo step (#2794)
+            containerNode->destroyNode(false, false);
+            _group.reset();
+            setObsolete(true);
+
+            return;
         }
 
         for (std::list<std::pair<std::string, NodeGuiPtr> >::iterator it = newNodes.begin(); it != newNodes.end(); ++it) {
@@ -1903,27 +1913,37 @@ InlineGroupCommand::InlineGroupCommand(NodeGraph* graph,
                                        const std::list<NodeGuiPtr> & groupNodes)
     : QUndoCommand()
     , _graph(graph)
+    , _groupsToInline( groupNodes.begin(), groupNodes.end() )
     , _groupNodes()
     , _firstRedoCalled(false)
 {
+    // the nodes are pasted out of the groups in the first redo(), which can then fail (#2799)
     setText( tr("Inline group(s)") );
+}
 
-    for (std::list<NodeGuiPtr> ::const_iterator it = groupNodes.begin(); it != groupNodes.end(); ++it) {
-        NodeGroup* group = (*it)->getNode()->isEffectGroup();
+// The nodes of each group are pasted next to it, and placed in the space made for them. If a node can't be pasted,
+// the nodes pasted for every group are deleted and the graph is left unchanged: returns false (#2799).
+bool
+InlineGroupCommand::inlineGroups()
+{
+    // First paste the nodes of all the groups, then lay them out: a failed paste then leaves the other nodes where
+    // they were.
+    typedef std::list<std::pair<std::string, NodeGuiPtr> > PastedNodes; // (name in the group, pasted node)
+    typedef std::list<std::pair<NodeGuiPtr, PastedNodes> > PastedGroups;
+    PastedGroups pastedGroups;
+    for (std::list<NodeGuiWPtr>::const_iterator it = _groupsToInline.begin(); it != _groupsToInline.end(); ++it) {
+        NodeGuiPtr groupGui = it->lock();
+        NodeGroup* group = groupGui ? groupGui->getNode()->isEffectGroup() : 0;
         assert(group);
         if (!group) {
             continue;
         }
-        InlinedGroup expandedGroup;
 
         /*
          * First-off copy all the nodes within the group, except the Inputs and Output nodes
          */
         NodeClipBoard cb;
         NodesList nodes = group->getNodes();
-        std::vector<NodePtr> groupInputs;
-        NodePtr groupOutput = group->getOutputNode(true);
-        group->getInputs(&groupInputs, true);
 
         std::list<NodeGuiPtr> nodesToCopy;
         for (NodesList::iterator it2 = nodes.begin(); it2 != nodes.end(); ++it2) {
@@ -1949,18 +1969,35 @@ InlineGroupCommand::InlineGroupCommand(NodeGraph* graph,
                 }
             }
         }
-        std::list<std::pair<std::string, NodeGuiPtr> > newNodes;
+        PastedNodes newNodes;
         {
             // The group is deactivated in redo(), right after its nodes are copied out of it: the
             // copies of a single-instance OFX plug-in are not refused (as in GroupFromSelectionCommand).
             OfxEffectInstance::AllowExtraSingleInstances allowMovingSingleInstances;
             _graph->pasteCliboard(cb, &newNodes);
         }
+        pastedGroups.push_back( std::make_pair(groupGui, newNodes) );
+        if ( newNodes.size() != cb.nodes.size() ) {
+            // createNode() said why a node was not pasted (e.g. its create-instance action failed)
+            for (PastedGroups::const_iterator itG = pastedGroups.begin(); itG != pastedGroups.end(); ++itG) {
+                for (PastedNodes::const_iterator itN = itG->second.begin(); itN != itG->second.end(); ++itN) {
+                    itN->second->getNode()->destroyNode(false, false);
+                }
+            }
 
-        NodeGuiIPtr groupGui_i = group->getNode()->getNodeGui();
-        assert(groupGui_i);
-        NodeGuiPtr groupGui = std::dynamic_pointer_cast<NodeGui>(groupGui_i);
-        assert(groupGui);
+            return false;
+        }
+    }
+
+    for (PastedGroups::iterator itG = pastedGroups.begin(); itG != pastedGroups.end(); ++itG) {
+        const NodeGuiPtr& groupGui = itG->first;
+        NodeGroup* group = groupGui->getNode()->isEffectGroup();
+        PastedNodes& newNodes = itG->second;
+        InlinedGroup expandedGroup;
+        std::vector<NodePtr> groupInputs;
+        NodePtr groupOutput = group->getOutputNode(true);
+        group->getInputs(&groupInputs, true);
+
         expandedGroup.group = groupGui;
 
         QPointF groupNodePos = groupGui->mapToScene( groupGui->mapFromParent( groupGui->getPos_mt_safe() ) );
@@ -1987,8 +2024,10 @@ InlineGroupCommand::InlineGroupCommand(NodeGraph* graph,
         double inputY = std::numeric_limits<int>::min();
         int maxInputs = group->getNode()->getNInputs();
         assert( maxInputs == (int)groupInputs.size() );
+        // The links as they are drawn: getInput() would go through a Group feeding the group to the node inside it,
+        // and through a GroupInput of an enclosing group to that group's input, in other graphs (#2816).
         for (int i = 0; i < maxInputs; ++i) {
-            NodePtr input = group->getNode()->getInput(i);
+            NodePtr input = group->getNode()->getRealInput(i);
             if (input) {
                 NodeToConnect ntc;
 
@@ -2008,6 +2047,11 @@ InlineGroupCommand::InlineGroupCommand(NodeGraph* graph,
                 }
 
                 for (std::list<std::pair<NodePtr, int> >::iterator it2 = outputConnected.begin(); it2 != outputConnected.end(); ++it2) {
+                    GroupOutput* isOutput = dynamic_cast<GroupOutput*>( it2->first->getEffectInstance().get() );
+                    if (isOutput) {
+                        // the Output is connected to this Input: its link is made below, with the Output's
+                        continue;
+                    }
                     NodeGuiPtr outputGui;
                     ///Find the new node that was inlined, based on the script name of the old node in the group
                     for (std::list<std::pair<std::string, NodeGuiPtr> >::iterator it3 = newNodes.begin(); it3 != newNodes.end(); ++it3) {
@@ -2025,12 +2069,11 @@ InlineGroupCommand::InlineGroupCommand(NodeGraph* graph,
         }
 
         std::list<NodeGuiPtr> outputsConnectedToGroup;
-        QPointF firstInputPos;
 
         // This is the y coord of the top most output
         double outputY = std::numeric_limits<int>::max();
         if (groupOutput) {
-            NodePtr groupOutputInput = groupOutput->getInput(0);
+            NodePtr groupOutputInput = groupOutput->getRealInput(0);
             if (groupOutputInput) {
                 NodeToConnect outputConnection;
                 NodeGuiPtr inputGui;
@@ -2043,30 +2086,43 @@ InlineGroupCommand::InlineGroupCommand(NodeGraph* graph,
                 }
 
                 if (!inputGui) {
-                    continue;
-                }
-                firstInputPos = inputGui->mapToScene( inputGui->mapFromParent( inputGui->getPos_mt_safe() ) );
-                outputConnection.input = inputGui;
-
-                std::list<std::pair<NodePtr, int> > outputConnected;
-                group->getNode()->getOutputsConnectedToThisNode(&outputConnected);
-                for (std::list<std::pair<NodePtr, int> >::iterator it2 = outputConnected.begin(); it2 != outputConnected.end(); ++it2) {
-                    NodeGuiIPtr outputGui_i = it2->first->getNodeGui();
-                    assert(outputGui_i);
-                    NodeGuiPtr outputGui = std::dynamic_pointer_cast<NodeGui>(outputGui_i);
-                    assert(outputGui);
-                    // an output node connected to the group through several inputs is listed once per input
-                    if ( std::find(outputsConnectedToGroup.begin(), outputsConnectedToGroup.end(), outputGui) == outputsConnectedToGroup.end() ) {
-                        outputsConnectedToGroup.push_back(outputGui);
+                    // The Output is connected to an Input of the group (as in a new group): the outputs of the group
+                    // are connected to the node connected to that input of the group, if any. Skipping the group
+                    // here left it unexpanded, with an undo step (#2816).
+                    for (int i = 0; i < maxInputs; ++i) {
+                        if (groupInputs[i] == groupOutputInput) {
+                            NodePtr input = group->getNode()->getRealInput(i);
+                            if (input) {
+                                inputGui = std::dynamic_pointer_cast<NodeGui>( input->getNodeGui() );
+                                assert(inputGui);
+                            }
+                            break;
+                        }
                     }
-
-                    QPointF p = outputGui->mapToScene( outputGui->mapFromParent( outputGui->getPos_mt_safe() ) );
-                    if (p.y() < outputY) {
-                        outputY = p.y();
-                    }
-                    outputConnection.outputs.push_back( std::make_pair(outputGui, it2->second) );
                 }
-                expandedGroup.connections[-1] = outputConnection;
+                if (inputGui) {
+                    outputConnection.input = inputGui;
+
+                    std::list<std::pair<NodePtr, int> > outputConnected;
+                    group->getNode()->getOutputsConnectedToThisNode(&outputConnected);
+                    for (std::list<std::pair<NodePtr, int> >::iterator it2 = outputConnected.begin(); it2 != outputConnected.end(); ++it2) {
+                        NodeGuiIPtr outputGui_i = it2->first->getNodeGui();
+                        assert(outputGui_i);
+                        NodeGuiPtr outputGui = std::dynamic_pointer_cast<NodeGui>(outputGui_i);
+                        assert(outputGui);
+                        // an output node connected to the group through several inputs is listed once per input
+                        if ( std::find(outputsConnectedToGroup.begin(), outputsConnectedToGroup.end(), outputGui) == outputsConnectedToGroup.end() ) {
+                            outputsConnectedToGroup.push_back(outputGui);
+                        }
+
+                        QPointF p = outputGui->mapToScene( outputGui->mapFromParent( outputGui->getPos_mt_safe() ) );
+                        if (p.y() < outputY) {
+                            outputY = p.y();
+                        }
+                        outputConnection.outputs.push_back( std::make_pair(outputGui, it2->second) );
+                    }
+                    expandedGroup.connections[-1] = outputConnection;
+                }
             }
         }
 
@@ -2078,11 +2134,14 @@ InlineGroupCommand::InlineGroupCommand(NodeGraph* graph,
         const double ySpaceAvailable = outputY  - inputY;
         const double ySpaceNeeded = bbox.y2 - bbox.y1 + TO_DPIX(100);
 
-        //  Move recursively the outputs of the group nodes so that it does not overlap the inlining of the group
-        QRectF rectToClear(bbox.x1, bbox.y1, bbox.x2 - bbox.x1, ySpaceNeeded - ySpaceAvailable);
-        for (std::list<NodeGuiPtr> ::iterator it2 = outputsConnectedToGroup.begin();
-             it2 != outputsConnectedToGroup.end(); ++it2) {
-            (*it2)->moveBelowPositionRecursively(rectToClear);
+        //  Move recursively the outputs of the group nodes so that it does not overlap the inlining of the group. A group
+        //  without nodes (its Output connected to its Input) has an empty bbox: nothing moves.
+        if ( !newNodes.empty() ) {
+            QRectF rectToClear(bbox.x1, bbox.y1, bbox.x2 - bbox.x1, ySpaceNeeded - ySpaceAvailable);
+            for (std::list<NodeGuiPtr> ::iterator it2 = outputsConnectedToGroup.begin();
+                 it2 != outputsConnectedToGroup.end(); ++it2) {
+                (*it2)->moveBelowPositionRecursively(rectToClear);
+            }
         }
 
 
@@ -2098,7 +2157,9 @@ InlineGroupCommand::InlineGroupCommand(NodeGraph* graph,
 
 
         _groupNodes.push_back(expandedGroup);
-    } // for (std::list<NodeGuiPtr> ::const_iterator it = groupNodes.begin(); it != groupNodes.end(); ++it) {
+    } // for all pasted groups
+
+    return true;
 }
 
 InlineGroupCommand::~InlineGroupCommand()
@@ -2147,6 +2208,12 @@ InlineGroupCommand::redo()
 {
     // connects and disconnects nodes that are deleted (kept for undo) at that time
     const Node::DeletedNodeChangesAllowed_RAII restoring;
+    if ( !_firstRedoCalled && !inlineGroups() ) {
+        // QUndoStack::push() deletes this obsolete command, which adds no undo step (#2799)
+        setObsolete(true);
+
+        return;
+    }
     std::set<ViewerInstance*> viewers;
     std::list<NodeGuiPtr> nodesToSelect;
 

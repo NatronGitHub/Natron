@@ -97,6 +97,8 @@ NodeGraphPrivate::pasteNodesInternal(const NodeClipBoard & clipboard,
         RefreshPreviewsOfCreatedNodes_RAII refreshPreviews( _publicInterface->getGui()->getApp(), group.lock() );
 
         std::set<std::string> missingNodePlugins;
+        // the serializations of the pasted nodes, in the order of newNodes
+        std::list<NodeSerializationPtr> createdSerializations;
 
         ///The script-name of the copy node is different than the one of the original one
         ///We store the mapping so we can restore node links correctly
@@ -114,28 +116,32 @@ NodeGraphPrivate::pasteNodesInternal(const NodeClipBoard & clipboard,
                 NodeGuiPtr node = pasteNode( *itOther, *it, offset, group.lock(), std::string(), false, &oldNewScriptNamesMapping);
 
                 if (!node) {
-                    missingNodePlugins.insert((*itOther)->getPluginID());
+                    // createNode() said why. The plug-in may exist and refuse the node (a second instance of a
+                    // single-instance OpenFX plug-in): only a plug-in that is not found is missing (#2795).
+                    if ( !appPTR->getPluginsList().count( (*itOther)->getPluginID() ) ) {
+                        missingNodePlugins.insert( (*itOther)->getPluginID() );
+                    }
                     continue;
                 }
                 newNodes->push_back( std::make_pair(oldScriptName, node) );
                 newNodesList.push_back(node);
                 newNodesMap.push_back( std::make_pair( *itOther, node->getNode() ) );
+                createdSerializations.push_back(*itOther);
 
                 const std::string& newScriptName = node->getNode()->getScriptName();
                 oldNewScriptNamesMapping[oldScriptName] = newScriptName;
             }
-            if (internalNodesClipBoard.size() != newNodes->size()) {
+            if ( !missingNodePlugins.empty() ) {
                 std::ostringstream message;
-                if (!missingNodePlugins.empty()) {
-                    message << QObject::tr("Following plugins are missing:").toStdString() << std::endl << std::endl << "<ul>";
-                    for (std::set<std::string>::const_iterator it = missingNodePlugins.begin(); it != missingNodePlugins.end(); ++it) {
-                        message << "<li>" << *it << "</li>";
-                    }
-                    message << "</ul>";
-                } else {
-                    message << QObject::tr("Unknown error").toStdString() << std::endl;
+                message << QObject::tr("Following plugins are missing:").toStdString() << std::endl << std::endl << "<ul>";
+                for (std::set<std::string>::const_iterator it = missingNodePlugins.begin(); it != missingNodePlugins.end(); ++it) {
+                    message << "<li>" << *it << "</li>";
                 }
+                message << "</ul>";
                 _publicInterface->getGui()->informationDialog(QObject::tr("Paste error").toStdString(), message.str(), true);
+            }
+            // as a clone, the paste keeps the nodes that were created, connected, in an undo step
+            if ( newNodesList.empty() ) {
                 return;
             }
 
@@ -143,7 +149,7 @@ NodeGraphPrivate::pasteNodesInternal(const NodeClipBoard & clipboard,
             inputsConnected.keep();
 
             ///Now that all nodes have been duplicated, try to restore nodes connections
-            restoreConnections(internalNodesClipBoard, *newNodes, oldNewScriptNamesMapping);
+            restoreConnections(createdSerializations, *newNodes, oldNewScriptNamesMapping);
 
             NodesList allNodes;
             _publicInterface->getGui()->getApp()->getProject()->getActiveNodesExpandGroups(&allNodes);
@@ -307,12 +313,16 @@ NodeGraphPrivate::pasteNode(const NodeSerializationPtr & internalSerialization,
         }
         std::list<std::pair<NodeSerializationPtr, NodePtr> > newNodesMap;
         std::list<std::pair<std::string, NodeGuiPtr> > newNodes;
+        // the serializations of newNodes, in the same order: a child that createNode() refused (a single-instance
+        // OpenFX plug-in) has no node (#2702)
+        std::list<NodeSerializationPtr> newNodesSerializations;
         std::list<NodeGuiSerializationPtr>::const_iterator itUi = nodesUi.begin();
         for (std::list<NodeSerializationPtr>::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
             NodeGuiSerializationPtr guiS = nodesUi.empty() ?  NodeGuiSerializationPtr() : *itUi;
             NodeGuiPtr newChild = pasteNode(*it, guiS, QPointF(0, 0), collection, parentName, clone, oldNewScriptNamesMapping);
             if (newChild) {
                 newNodes.push_back( std::make_pair( (*it)->getNodeScriptName(), newChild ) );
+                newNodesSerializations.push_back(*it);
                 if ( (*it)->getNodeScriptName() != newChild->getNode()->getScriptName() ) {
                     (*oldNewScriptNamesMapping)[(*it)->getNodeScriptName()] = newChild->getNode()->getScriptName();
                 }
@@ -323,7 +333,7 @@ NodeGraphPrivate::pasteNode(const NodeSerializationPtr & internalSerialization,
                 ++itUi;
             }
         }
-        restoreConnections(nodes, newNodes, *oldNewScriptNamesMapping);
+        restoreConnections(newNodesSerializations, newNodes, *oldNewScriptNamesMapping);
 
         //Restore links once all children are created for alias knobs/expressions
         for (std::list<std::pair<NodeSerializationPtr, NodePtr> > ::iterator it = newNodesMap.begin(); it != newNodesMap.end(); ++it) {
