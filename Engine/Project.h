@@ -658,6 +658,10 @@ Q_SIGNALS:
 
     void projectViewsChanged();
 
+    // the project was reset to a new one (doResetEnd(): New Project, Close Project, or before a load), with the default
+    // settings: the edits of the previous project's settings can't be undone any more (#2812)
+    void projectReset();
+
 private:
 
     /*Returns the index of the format*/
