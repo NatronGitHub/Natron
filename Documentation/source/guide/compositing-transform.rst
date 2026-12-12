@@ -44,7 +44,7 @@ See also
 ########
 
 - :doc:`compositing-transform-filtering`: the filters, Downscale Filtering,
-  Black outside, Extend Edges and Clamp, explained.
+  Black outside, Extend Edges, Clamp and Deringing, explained.
 - :doc:`compositing-tracking`: computing a Transform or a CornerPin from
   tracks.
 - :ref:`tracksToCornerPin`: driving a CornerPin or a Transform node from
