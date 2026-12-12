@@ -275,8 +275,9 @@ TEST_F(KnobExpressionCacheTest, ResultIsClearedOnTheThreadThatSetTheValue)
 // opening one was not counted, so that a time written as an operation, e.g. getValueAtTime(((frame - 1) * 2), 0) or
 // getValueAtTime(frame - 1, 0), gave an operator as the dimension: the expression was refused (#2647). A call without
 // its dimension, getValueAtTime(frame - 1), made the parser give up, so that no parameter of the expression was
-// registered: it reads the dimension 0, the default in Python. Each case must be accepted, give its value at frame 5
-// and register the parameters and dimensions it reads.
+// registered: it reads the dimension 0, the default in Python. A comment inside a call, outside a string, is left out
+// of its arguments. Each case must be accepted, give its value at frame 5 and register the parameters and dimensions
+// it reads.
 TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall)
 {
     if ( skipped() ) {
@@ -303,6 +304,7 @@ TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall
         std::string expression;
         std::vector<Read> reads;
         double valueAt5;
+        bool hasRetVariable = false; // a multi-line expression, that sets ret
     };
     const Case cases[] = {
         { "time that starts with two parentheses", "thisNode.doubleFrom.getValueAtTime(((frame - 1) * 2), 0)", { {from, 0} }, 80. },
@@ -320,12 +322,18 @@ TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall
         { "getValueAtTime() without its dimension, after another parameter", "thisNode.intFrom.get() + thisNode.doubleFrom.getValueAtTime(frame - 1)", { {intFrom, -1}, {from, 0} }, 40. },
         { "getDerivativeAtTime() without its dimension", "thisNode.doubleFrom.getDerivativeAtTime(frame - 1)", { {from, 0} }, 10. },
         { "getIntegrateFromTimeToTime() without its dimension", "thisNode.doubleFrom.getIntegrateFromTimeToTime(frame - 1, frame)", { {from, 0} }, 45. },
+        // a comment inside a multi-line call is left out of its arguments: it hid the closing parenthesis, or its
+        // apostrophe was taken for a string
+        { "a comment before the closing parenthesis", "ret = thisNode.doubleFrom.getValueAtTime(frame,\n    0  # the dimension\n    )", { {from, 0} }, 50., true },
+        { "a comment with an apostrophe and parentheses", "ret = thisNode.doubleFrom.getValueAtTime(frame - 1,  # don't read frame (the current one), 1\n    0)", { {from, 0} }, 40., true },
+        { "a triple-quoted string that holds a quote", "thisNode.doubleFrom.getValueAtTime(len('''it's''') + frame, 0)", { {from, 0} }, 90. },
+        { "a # in a string is not a comment", "thisNode.doubleFrom.getValueAtTime(len(\"#,)\") + frame, 0)", { {from, 0} }, 80. },
     };
     for (const Case& c : cases) {
         SCOPED_TRACE(c.id);
         to->clearExpression(0, true);
         try {
-            to->setExpression(0, c.expression, false /*hasRetVariable*/, true /*failIfInvalid*/);
+            to->setExpression(0, c.expression, c.hasRetVariable, true /*failIfInvalid*/);
         } catch (const std::exception& e) {
             ADD_FAILURE() << c.expression << " was refused: " << e.what();
             continue;

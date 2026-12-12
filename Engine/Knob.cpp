@@ -2515,6 +2515,45 @@ KnobHelper::hasAnimation() const
     return false;
 }
 
+// The end of the string literal or of the comment that starts at pos: the position after the closing quote of the
+// string (the closing three quotes of a triple-quoted string), or the position of the newline that ends the comment,
+// or end if it does not end before end; pos if neither starts there. In a string literal, a backslash escapes the next
+// character, as Python reads it, in a raw string too (r"a\"" is not closed by its second quote): the same rule as the
+// backward scan of parseTokenFrom().
+static std::size_t
+skipStringOrComment(const std::string& str,
+                    std::size_t pos,
+                    std::size_t end)
+{
+    assert( (pos < end) && ( end <= str.size() ) );
+    const char c = str[pos];
+
+    if (c == '#') {
+        std::size_t i = pos + 1;
+        while ( (i < end) && (str[i] != '\n') ) {
+            ++i;
+        }
+
+        return i;
+    }
+    if ( (c != '"') && (c != '\'') ) {
+        return pos;
+    }
+    const std::string triple(3, c);
+    const std::string quote = ( (pos + 3 <= end) && (str.compare(pos, 3, triple) == 0) ) ? triple : std::string(1, c);
+    for (std::size_t i = pos + quote.size(); i < end; ++i) {
+        if (str[i] == '\\') {
+            ++i;
+        } else if ( (i + quote.size() <= end) && (str.compare(i, quote.size(), quote) == 0) ) {
+            return i + quote.size();
+        }
+    }
+
+    return end;
+}
+
+// The position of the closingChar that matches the openingChar at openingParenthesisPos, outside string literals
+// and comments, or npos
 static std::size_t
 getMatchingParenthesisPosition(std::size_t openingParenthesisPos,
                                char openingChar,
@@ -2523,43 +2562,34 @@ getMatchingParenthesisPosition(std::size_t openingParenthesisPos,
 {
     assert(openingParenthesisPos < str.size() && str.at(openingParenthesisPos) == openingChar);
 
-    int noOpeningParenthesisFound = 0;
-    int i = openingParenthesisPos + 1;
+    const std::size_t size = str.size();
+    int depth = 0;
+    std::size_t i = openingParenthesisPos + 1;
 
-    while ( i < (int)str.size() ) {
+    while (i < size) {
+        const std::size_t next = skipStringOrComment(str, i, size);
+        if (next != i) {
+            i = next;
+            continue;
+        }
         const char c = str[i];
-        if ( (c == '"') || (c == '\'') ) {
-            // a string literal is skipped whole: a parenthesis inside it does not count
-            for (++i; i < (int)str.size() && str[i] != c; ++i) {
-                if (str[i] == '\\') {
-                    ++i;
-                }
+        if (c == closingChar) {
+            if (depth == 0) {
+                return i;
             }
-        } else if (c == closingChar) {
-            if (noOpeningParenthesisFound == 0) {
-                break;
-            } else {
-                --noOpeningParenthesisFound;
-            }
+            --depth;
         } else if (c == openingChar) {
-            ++noOpeningParenthesisFound;
+            ++depth;
         }
         ++i;
     }
-    if ( i >= (int)str.size() ) {
-        return std::string::npos;
-    }
 
-    return i;
+    return std::string::npos;
 }
 
 // Extract the list of arguments between two parentheses: the text between startParenthesis and endParenthesis is
-// split at the commas that are not inside parentheses, brackets, braces or a string literal, and each argument
-// loses the whitespace around it. An empty argument is skipped.
-// The arguments used to be split at the whitespace too, and the parenthesis that follows an opening one was not
-// counted: the time of getValueAtTime(((frame - 1) * 2), 0) ended at the first space after "(frame - 1)", so that
-// the dimension read was "*" and the expression was refused. frame - 1 without parentheses gave "-" (see also
-// https://github.com/NatronGitHub/Natron/issues/448).
+// split at the commas that are not inside parentheses, brackets, braces, a string literal or a comment, and each
+// argument loses its comments and the whitespace around it. An empty argument is skipped.
 static void
 extractParameters(std::size_t startParenthesis,
                   std::size_t endParenthesis,
@@ -2584,20 +2614,17 @@ extractParameters(std::size_t startParenthesis,
         }
         curParam.clear();
     };
+    std::size_t i = startParenthesis + 1;
 
-    for (std::size_t i = startParenthesis + 1; i < end; ++i) {
+    while (i < end) {
         const char c = str[i];
-        if ( (c == '"') || (c == '\'') ) {
-            // a string literal is copied whole: its commas and parentheses do not count
-            curParam.push_back(c);
-            for (++i; i < end; ++i) {
-                curParam.push_back(str[i]);
-                if ( (str[i] == '\\') && (i + 1 < end) ) {
-                    curParam.push_back(str[++i]);
-                } else if (str[i] == c) {
-                    break;
-                }
+        const std::size_t next = skipStringOrComment(str, i, end);
+        if (next != i) {
+            // a string literal is copied whole (its commas and parentheses do not count); a comment is left out
+            if (c != '#') {
+                curParam.append(str, i, next - i);
             }
+            i = next;
             continue;
         }
         if ( (c == '(') || (c == '[') || (c == '{') ) {
@@ -2606,9 +2633,11 @@ extractParameters(std::size_t startParenthesis,
             --depth;
         } else if ( (c == ',') && (depth == 0) ) {
             pushParam();
+            ++i;
             continue;
         }
         curParam.push_back(c);
+        ++i;
     }
     pushParam();
 }
