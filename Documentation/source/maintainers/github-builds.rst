@@ -973,9 +973,8 @@ Other workflows
   (for the runner's memory). The job fails if an excluded pattern no longer
   matches a test, if fewer tests ran than ``Tests`` lists (without its
   disabled tests), or if a test (or a part of one) of a run of its own
-  skipped. When ``xvfb-run`` fails after ``Tests`` passed (it exits with 1,
-  and no message, when its X server is already gone at the end), the run
-  doesn't fail: the job gives a warning with the X server's messages instead.
+  skipped. When ``xvfb-run`` fails after ``Tests`` passed, the run doesn't
+  fail: the job gives a warning with the X server's messages instead.
   The summary, also printed at the end of the log, gives the status of each
   run and that of ``Tests`` in it, the number of tests run and the peak
   memory. Qt 5 is not built
