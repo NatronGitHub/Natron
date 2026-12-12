@@ -372,7 +372,8 @@ The functional tests of the main panels:
   ``test_param_field_undo.py`` (*Ctrl+Z* and the redo keys while typing in a field and after *Return*),
   ``test_param_field_text.py`` (what leaving a multi-line text field commits),
   ``test_param_drag_link.py`` (*Ctrl+drag* and *Ctrl+Shift+drag* links), ``test_properties_bin.py``
-  (several panels and the buttons of their header);
+  (several panels and the buttons of their header), ``test_hover_focus_committed_field.py`` (a field keeps the
+  keyboard focus until Return, then the viewer under the mouse gets it, unless a modal dialog shows);
 - Script Editor: ``test_script_editor.py``;
 - Python panels: ``test_pypanel_keys.py`` (the keys that a docked or floating Python panel doesn't take, Escape);
 - Project: ``test_project_file.py`` (new, open, save, save as, recent files), ``test_preferences_dialog.py``;

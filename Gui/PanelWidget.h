@@ -91,14 +91,16 @@ public:
     /// the undo stack of the panel, or NULL
     virtual QUndoStack* getUndoStack() const { return 0; }
 
+    /**
+     * @brief To be called in the enterEvent handler of all derived classes; also when a field commits its text with
+     * Return while the mouse is already over this panel (LineEdit). The panel takes the keyboard focus if no text
+     * field keeps it (Gui::isFocusStealingPossible()): returns whether it did.
+     **/
+    bool enterEventBase();
+
 protected:
 
     virtual void notifyGuiClosing() {}
-
-    /**
-     * @brief To be called in the enterEvent handler of all derived classes.
-     **/
-    bool enterEventBase();
 
     /**
      * @brief To be called in the leaveEvent handler of all derived classes.

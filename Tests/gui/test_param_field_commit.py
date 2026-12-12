@@ -134,6 +134,11 @@ for param, text, has_ret, value in ((expr, EXPR, False, lambda: src.get() * 10),
 # focus is given as Qt does, when the window is active (with a real window manager).
 w = field("tExpr")
 if w.window().isActiveWindow():
+    # the field must not have the focus first: once the text of a field is committed with Return, the mouse over a
+    # field gives it the focus, and with the real focus (NATRON_TEST_NO_FOCUS=0) the harness's clicks don't take it
+    # back (as in the steps above)
+    w.clearFocus()
+    wait_idle()
     w.setFocus(QtCore.Qt.MouseFocusReason)
     wait_idle()
     check(not w.hasFocus(), "the field kept the focus of a wheel")

@@ -88,6 +88,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include "Gui/GuiTest.h"
 #include "Gui/KnobWidgetDnD.h"
 #include "Gui/GuiMacros.h"
+#include "Gui/LineEdit.h"
 #include "Gui/LogWindow.h"
 #include "Gui/NodeGraph.h"
 #include "Gui/NodeGui.h"
@@ -1103,6 +1104,14 @@ Gui::isFocusStealingPossible()
     assert( qApp && qApp->thread() == QThread::currentThread() );
     // (in the GUI tests, the widget of the synthetic focus: QApplication::focusWidget() otherwise)
     QWidget* currentFocus = GuiTest::focusWidget();
+    // a Natron text field (a LineEdit: a parameter's field, a filter field, a node's name in its settings panel...)
+    // keeps the focus from the click that gave it until its text is committed with Return, and as soon as text is
+    // typed again: after Return, the mouse gives the focus to the panel or the viewer under it, as when no field has
+    // it (LineEdit::keepsHoverFocus()); a plain QLineEdit and the multi-line text fields (the Script Editor, a
+    // multi-line parameter, where Return commits nothing) always keep it
+    if ( LineEdit* field = qobject_cast<LineEdit*>(currentFocus) ) {
+        return !field->keepsHoverFocus();
+    }
     bool focusStealingNotPossible = ( dynamic_cast<QLineEdit*>(currentFocus) ||
                                       dynamic_cast<QTextEdit*>(currentFocus) );
 
