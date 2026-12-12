@@ -92,11 +92,74 @@ env:
   LARGE_PROJECT_SHA256: cee07bb8dc8f29d530ad798f228b4b822c1a30d7a6a2e17646b7d3dbf88d3c70
 
 jobs:
+  # The ci:skip label (local-tier pull requests, see "CI and packages" in the Maintainer Guide's Project
+  # Guidelines): no Linux and macOS jobs, and the Windows job only if the pull request changes C or C++ code (the
+  # MSVC and MinGW headers define macros, such as near, that break code which builds elsewhere), as this job
+  # finds. The jobs read the label from the event, so that a pull request without it starts its build jobs at
+  # once, without waiting for a runner for this job first. A label change starts no run (no "labeled" type), and
+  # a re-run keeps the labels of its event: label the pull request before "gh pr ready", or the label takes
+  # effect at the next push or ready_for_review (gh pr ready --undo, then gh pr ready). Pushes, tags, the weekly
+  # and manual runs skip this job, and their build jobs run as before. (As NatronGitHub/openfx-io's ci.yml.)
+  # Draft pull requests run no CI (maintainer, 2026-11-25): a draft is rebased on the latest base before it is
+  # marked ready, so its earlier runs would have to be redone anyway. Marking it ready (ready_for_review) runs
+  # CI.
+  #
+  # The C or C++ code: a C, C++ or Objective-C++ source or header, a Windows resource (.rc, .manifest), a
+  # CMakeLists.txt or .cmake file (they choose the sources, flags and defines that MinGW compiles), a submodule
+  # pointer (libs/OpenFX, libs/SequenceParsing), or a file under .github (a mislabelled workflow pull request
+  # still runs a CI job). The diff is that of the merge commit that the build jobs build (refs/pull/N/merge)
+  # against its first parent, the base branch's head. cxx is false only when the diff was made and matches
+  # nothing; on any doubt (no merge commit, a failed step or job) the Windows job runs. continue-on-error: a
+  # failure here leaves cxx empty, so Windows runs, and doesn't make the run red.
+  changes:
+    if: >-
+      github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+      contains(github.event.pull_request.labels.*.name, 'ci:skip')
+    name: C/C++ changes (ci:skip pull requests)
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      cxx: ${{ steps.diff.outputs.cxx }}
+    steps:
+      - name: Checkout the merge commit and its parents
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: List the changed files
+        id: diff
+        run: |
+          files="$RUNNER_TEMP/changed-files"
+          raw="$RUNNER_TEMP/changed-raw"
+          cxx=true
+          if git rev-parse -q --verify 'HEAD^2^{commit}' > /dev/null; then
+            git diff --name-only --no-renames -z 'HEAD^1' HEAD > "$files"
+            git diff --raw --no-renames 'HEAD^1' HEAD > "$raw"
+            { echo '### Files changed by this pull request'; echo '```'; tr '\0' '\n' < "$files"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            # files first (grep -q on a file, not a pipe, which pipefail would fail on SIGPIPE); a gitlink
+            # (mode 160000) on either side is a submodule pointer change
+            if grep -qziE '(\.(c|cc|cpp|cxx|c\+\+|h|hh|hpp|hxx|h\+\+|inc|inl|ipp|tcc|tpp|m|mm|rc|manifest)|(^|/)CMakeLists\.txt|\.cmake)$' "$files"; then
+              echo "C or C++ change: the Windows job runs"
+            elif grep -qzE '(^|/)\.github/' "$files"; then
+              echo "CI file change: the Windows job runs"
+            elif grep -qE '^:(160000 [0-7]{6}|[0-7]{6} 160000) ' "$raw"; then
+              echo "Submodule pointer change: the Windows job runs"
+            else
+              echo "No C or C++ change: the Windows job is skipped"
+              cxx=false
+            fi
+          else
+            echo "::warning::HEAD is not a merge commit, so the pull request's changes are unknown: the Windows job runs"
+          fi
+          echo "cxx=$cxx" >> "$GITHUB_OUTPUT"
+
   unix_test:
     timeout-minutes: 180
-    # Draft pull requests run no CI (maintainer, 2026-11-25): a draft is rebased on the latest base before it is
-    # marked ready, so its earlier runs would have to be redone anyway. Marking it ready (ready_for_review) runs CI.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    # no CI on draft pull requests, nor on those labelled ci:skip (see the changes job)
+    if: >-
+      github.event_name != 'pull_request' || (!github.event.pull_request.draft &&
+      !contains(github.event.pull_request.labels.*.name, 'ci:skip'))
     name: Test ${{ matrix.os }} Python ${{ matrix.python-version }} ${{ matrix.config }}
     runs-on: ${{ matrix.os }}
     defaults:
@@ -328,8 +391,14 @@ jobs:
 
   win-test:
     timeout-minutes: 240
-    # no CI on draft pull requests (see unix_test)
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    # no CI on draft pull requests, nor on those labelled ci:skip that change no C or C++ code (the changes job:
+    # its cxx is false only then, and empty when it is skipped, on every other event and pull request, or when it
+    # fails). It needs changes, so its if starts with !cancelled(): without it, the skipped changes job would skip
+    # this job on every other event too.
+    needs: changes
+    if: >-
+      !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft &&
+      needs.changes.outputs.cxx != 'false'))
     name: Test ${{ matrix.os }} UCRT64 Python ${{ matrix.python-version }} ${{ matrix.config }}
     runs-on: ${{ matrix.os }}
     defaults:
