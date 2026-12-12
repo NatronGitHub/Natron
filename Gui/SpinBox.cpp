@@ -289,6 +289,8 @@ SpinBox::interpretReturn()
         Q_EMIT valueChanged( value() );
         _imp->committingTypedValue = false;
     }
+    // the text shown now is committed (or was put back): the focus out has nothing more to commit
+    _imp->valueWhenEnteringFocus = text();
 }
 
 QString
@@ -739,7 +741,6 @@ SpinBox::keyPressEvent(QKeyEvent* e)
             }
             increment(delta, shift);
         } else {
-            _imp->valueWhenEnteringFocus = text();
             _imp->hasChangedSinceLastValidation = true;
             QLineEdit::keyPressEvent(e);
             if ( (e->key() == Qt::Key_Return) || (e->key() == Qt::Key_Enter) ) {
