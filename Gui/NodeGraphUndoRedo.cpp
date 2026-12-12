@@ -1913,27 +1913,37 @@ InlineGroupCommand::InlineGroupCommand(NodeGraph* graph,
                                        const std::list<NodeGuiPtr> & groupNodes)
     : QUndoCommand()
     , _graph(graph)
+    , _groupsToInline( groupNodes.begin(), groupNodes.end() )
     , _groupNodes()
     , _firstRedoCalled(false)
 {
+    // the nodes are pasted out of the groups in the first redo(), which can then fail (#2799)
     setText( tr("Inline group(s)") );
+}
 
-    for (std::list<NodeGuiPtr> ::const_iterator it = groupNodes.begin(); it != groupNodes.end(); ++it) {
-        NodeGroup* group = (*it)->getNode()->isEffectGroup();
+// The nodes of each group are pasted next to it, and placed in the space made for them. If a node can't be pasted,
+// the nodes pasted for every group are deleted and the graph is left unchanged: returns false (#2799).
+bool
+InlineGroupCommand::inlineGroups()
+{
+    // First paste the nodes of all the groups, then lay them out: a failed paste then leaves the other nodes where
+    // they were.
+    typedef std::list<std::pair<std::string, NodeGuiPtr> > PastedNodes; // (name in the group, pasted node)
+    typedef std::list<std::pair<NodeGuiPtr, PastedNodes> > PastedGroups;
+    PastedGroups pastedGroups;
+    for (std::list<NodeGuiWPtr>::const_iterator it = _groupsToInline.begin(); it != _groupsToInline.end(); ++it) {
+        NodeGuiPtr groupGui = it->lock();
+        NodeGroup* group = groupGui ? groupGui->getNode()->isEffectGroup() : 0;
         assert(group);
         if (!group) {
             continue;
         }
-        InlinedGroup expandedGroup;
 
         /*
          * First-off copy all the nodes within the group, except the Inputs and Output nodes
          */
         NodeClipBoard cb;
         NodesList nodes = group->getNodes();
-        std::vector<NodePtr> groupInputs;
-        NodePtr groupOutput = group->getOutputNode(true);
-        group->getInputs(&groupInputs, true);
 
         std::list<NodeGuiPtr> nodesToCopy;
         for (NodesList::iterator it2 = nodes.begin(); it2 != nodes.end(); ++it2) {
@@ -1959,18 +1969,35 @@ InlineGroupCommand::InlineGroupCommand(NodeGraph* graph,
                 }
             }
         }
-        std::list<std::pair<std::string, NodeGuiPtr> > newNodes;
+        PastedNodes newNodes;
         {
             // The group is deactivated in redo(), right after its nodes are copied out of it: the
             // copies of a single-instance OFX plug-in are not refused (as in GroupFromSelectionCommand).
             OfxEffectInstance::AllowExtraSingleInstances allowMovingSingleInstances;
             _graph->pasteCliboard(cb, &newNodes);
         }
+        pastedGroups.push_back( std::make_pair(groupGui, newNodes) );
+        if ( newNodes.size() != cb.nodes.size() ) {
+            // createNode() said why a node was not pasted (e.g. its create-instance action failed)
+            for (PastedGroups::const_iterator itG = pastedGroups.begin(); itG != pastedGroups.end(); ++itG) {
+                for (PastedNodes::const_iterator itN = itG->second.begin(); itN != itG->second.end(); ++itN) {
+                    itN->second->getNode()->destroyNode(false, false);
+                }
+            }
 
-        NodeGuiIPtr groupGui_i = group->getNode()->getNodeGui();
-        assert(groupGui_i);
-        NodeGuiPtr groupGui = std::dynamic_pointer_cast<NodeGui>(groupGui_i);
-        assert(groupGui);
+            return false;
+        }
+    }
+
+    for (PastedGroups::iterator itG = pastedGroups.begin(); itG != pastedGroups.end(); ++itG) {
+        const NodeGuiPtr& groupGui = itG->first;
+        NodeGroup* group = groupGui->getNode()->isEffectGroup();
+        PastedNodes& newNodes = itG->second;
+        InlinedGroup expandedGroup;
+        std::vector<NodePtr> groupInputs;
+        NodePtr groupOutput = group->getOutputNode(true);
+        group->getInputs(&groupInputs, true);
+
         expandedGroup.group = groupGui;
 
         QPointF groupNodePos = groupGui->mapToScene( groupGui->mapFromParent( groupGui->getPos_mt_safe() ) );
@@ -2108,7 +2135,9 @@ InlineGroupCommand::InlineGroupCommand(NodeGraph* graph,
 
 
         _groupNodes.push_back(expandedGroup);
-    } // for (std::list<NodeGuiPtr> ::const_iterator it = groupNodes.begin(); it != groupNodes.end(); ++it) {
+    } // for all pasted groups
+
+    return true;
 }
 
 InlineGroupCommand::~InlineGroupCommand()
@@ -2157,6 +2186,12 @@ InlineGroupCommand::redo()
 {
     // connects and disconnects nodes that are deleted (kept for undo) at that time
     const Node::DeletedNodeChangesAllowed_RAII restoring;
+    if ( !_firstRedoCalled && !inlineGroups() ) {
+        // QUndoStack::push() deletes this obsolete command, which adds no undo step (#2799)
+        setObsolete(true);
+
+        return;
+    }
     std::set<ViewerInstance*> viewers;
     std::list<NodeGuiPtr> nodesToSelect;
 
