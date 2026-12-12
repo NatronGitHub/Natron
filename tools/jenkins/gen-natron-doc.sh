@@ -56,7 +56,8 @@ if "$GENDOCS"; then
     # 10 MB: leave them out of the bundled documentation (they are online).
     # The diagrams are drawn only if sphinxcontrib-mermaid is installed and
     # Documentation/node_modules exists (npm ci); otherwise they are shown as
-    # source.
+    # source. The math is drawn by KaTeX if sphinxcontrib-katex is installed,
+    # otherwise by MathJax (see Documentation/source/_ext/natron_katex.py).
     export NATRON_DOCS_OPENFX=0
     $SPHINX_BIN -b html source html
     cp -R html "$RES_DIR/docs/"

@@ -11,7 +11,8 @@ build:
   tools:
     python: "3.12"
     # npm ci in Documentation/: mermaid.js for the HTML, mermaid-cli for the
-    # PDF and ePub (see Documentation/source/_ext/natron_mermaid.py).
+    # PDF and ePub (see Documentation/source/_ext/natron_mermaid.py), and the
+    # KaTeX style sheet and fonts (see Documentation/source/_ext/natron_katex.py).
     # Puppeteer 25 needs Node >= 22.12 and mermaid-cli 12 needs >= 22.13:
     # "22" is the latest 22.x release that Read the Docs provides.
     nodejs: "22"
@@ -41,9 +42,11 @@ build:
     - unzip
   jobs:
     post_install:
-      # mermaid.js (HTML) and mermaid-cli (PDF, ePub), from package-lock.json.
+      # mermaid.js (HTML), mermaid-cli (PDF, ePub) and KaTeX's style sheet
+      # and fonts (HTML), from package-lock.json.
       # Only chrome-headless-shell is used: skip the full Chrome download.
-      # If this fails, the diagrams are shown as source.
+      # If this fails, the diagrams are shown as source, and the KaTeX style
+      # sheet comes from a CDN.
       - cd Documentation && PUPPETEER_CHROME_SKIP_DOWNLOAD=true npm ci --no-audit --no-fund || true
 
 # The OpenFX Programming Guide and Reference come from this submodule.
