@@ -1085,10 +1085,34 @@ Natron-Tests: integration and parity
   (``runTests.sh``, run from that directory) and their known-failure lists
   (``integration/known_failures/``, see `Natron-Tests known failures`_);
   CI runs it on every package. ``parity/`` has the comparisons with
-  reference hosts, which run locally: ``parity/common/``, the shared tools;
-  ``parity/nuke/<repository>/`` and ``parity/resolve/<repository>/``, each
-  repository's tests. The parity checks against stored reference-host
-  renders (the Roto ones) stay in ``integration/``, where CI runs them.
+  reference hosts that run through Natron, which run locally:
+  ``parity/nuke/`` and ``parity/resolve/``, and ``parity/natron/``, the
+  tools that read Natron projects or run Natron. The parity checks against
+  stored reference-host renders (the Roto ones) stay in ``integration/``,
+  where CI runs them.
+- **A parity test that runs through Natron belongs in Natron-Tests,** a
+  plug-in's included: a test that renders with NatronRenderer or reads a
+  ``.ntp`` project goes in Natron-Tests' ``parity/``, under the directory of
+  its reference host.
+- **A plug-in repository keeps only the parity tests that run without
+  Natron,** on the reference host itself or on the small OpenFX hosts
+  (hostDemo, the Python host): openfx-misc and openfx-io in
+  ``tests/nuke/``. *Why: a plug-in change and the update of its expected
+  failures and twins land in one pull request, and plug-in code never
+  depends on Natron or Natron-Tests.*
+- **Only Natron-independent parity tools go in SupportExt** (``parity/``:
+  tiles for images too large for the reference host, its copy of an OCIO
+  configuration, SeNoise's histogram): no Natron binary, no Natron Python
+  API, no ``.ntp`` format, no Natron paths or environment variables. The
+  plug-in repositories call them through their ``SupportExt`` submodule
+  (``SupportExt/parity/``). The Natron layer (reading Natron projects,
+  converting them into reference-host scripts, rendering with
+  NatronRenderer) stays in Natron-Tests' ``parity/natron/``, which imports
+  the SupportExt tools through Natron-Tests' own ``SupportExt`` submodule,
+  pinned to the commit that its reference-host scripts were made with.
+  Natron-Tests depends on SupportExt, never the reverse. A tool change that
+  changes a generated script or a measured difference bumps the submodule
+  together with the regenerated files.
 - **Parity cases** use the node that the menu creates, and each documented
   difference has a self-contained note. Known differences follow
   :ref:`maint-reference-host-parity`. Details: Natron-Tests'
@@ -1457,3 +1481,16 @@ and the rule each one replaced, so that the rules themselves need no dates:
        requests merge without waiting for CI, once the reviewers say "merge"
        and the maintainer's approval names them; the run on the base branch
        after the merge catches a breakage (it replaced waiting for green CI). A twin that leaves out the pixels past the standard tolerance also bounds them (``outliers`` with ``outlier_tolerance``; a NaN always fails), and a difference whose compared pixels all fail still gets a twin with a value bound when that bound is tight (about 10 % of the signal range).
+   * - 2026-12-12
+     - Natron-Tests keeps the parity tests that run through Natron
+       (NatronRenderer, ``.ntp`` projects), a plug-in's included, in
+       ``parity/nuke/`` and ``parity/resolve/``; each plug-in repository
+       keeps the parity tests that run on the reference host or on the
+       small OpenFX hosts (hostDemo, the Python host) in its own repository
+       (it replaced one directory per repository under Natron-Tests'
+       ``parity/nuke/`` and ``parity/resolve/``). The Natron-independent
+       parity tools moved from Natron-Tests' ``parity/common/`` to
+       SupportExt's ``parity/``, which the plug-in repositories and
+       Natron-Tests use through their ``SupportExt`` submodule; the Natron
+       layer stays in Natron-Tests' ``parity/natron/``. Natron-Tests depends
+       on SupportExt, never the reverse.
