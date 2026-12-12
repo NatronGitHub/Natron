@@ -665,7 +665,8 @@ TEST(ProjectFileFormat, AutoSaveNames)
     }
 }
 
-// The text auto-save of a project, written by Natron 2.5, is restored as a text project.
+// The text auto-save of a project, written by Natron 2.5, is restored as a text project, which shows "Natron 2.5 Alpha
+// to Color" in the Project Settings panel as the project would (#2792).
 TEST(ProjectFileFormat, RestoreNatron25AutoSave)
 {
     if ( dataDir().isEmpty() ) {
@@ -683,6 +684,7 @@ TEST(ProjectFileFormat, RestoreNatron25AutoSave)
     EXPECT_EQ( eProjectFileFormatText, project->getFileFormat() );
     EXPECT_EQ( QString::fromUtf8("p.ntp"), project->getProjectFilename() );
     EXPECT_TRUE( bool( project->getNodeByName("Group1") ) );
+    EXPECT_FALSE( project->getKnobByName("natron25AlphaToColor")->getIsSecret() );
     ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("p.ntp"), 0 ) );
     EXPECT_EQ( eProjectFileFormatText, Project::detectFileFormat( dir + QString::fromUtf8("p.ntp") ) );
     EXPECT_FALSE( QFile::exists( dir + QString::fromUtf8("p.ntp.autosave") ) ) << "the save removes the restored auto-save";

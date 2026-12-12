@@ -1511,9 +1511,12 @@ TEST_F(RotoRenderTest, AnimatedFromBecomesMinusInA25Project)
 // The setting is saved with the project when it is checked (.ntp or Python), so that the 2.5 project saved again by 2.6
 // keeps it; a new project doesn't have it. A node pasted from one project into the other converts as the project it is
 // pasted into, and changing the setting in an open project renders again (no cached image of the other conversion).
-// The setting is hidden from the Project Settings panel (secret by default), which neither the load nor the save
-// changes; a Python save, which sets it with app.getProjectParam("natron25AlphaToColor"), loads it on and hidden, and so
-// does a project saved while it was visible.
+// The setting is secret by default (#2777): hidden from the Project Settings panel in a new project and in a project
+// that opens with it off, also after it was turned on by a script or the user. A project that opens with it on (saved
+// by 2.5, or by 2.6 with it on, as .ntp or Python, also while it was visible, also when the load fails part-way) shows
+// it, so that the user can turn it off and compare the renders, and it stays shown when turned off or reset to its
+// default value, until another project opens or the project is reset (#2792). Its visible state is not saved: a
+// project saves it only while it is on, with its default state (Secret 1).
 TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
 {
     QTemporaryDir tmpDir;
@@ -1662,7 +1665,14 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
         EXPECT_TRUE( setting->getIsSecret() ) << what;
         EXPECT_TRUE( setting->getDefaultIsSecret() ) << what;
     };
+    // shown in the panel, still secret by default (Restore Defaults keeps it, a new project hides it)
+    const auto expectShown = [&](const char* what) {
+        EXPECT_FALSE( setting->getIsSecret() ) << what;
+        EXPECT_TRUE( setting->getDefaultIsSecret() ) << what;
+    };
     expectHidden("saved by 2.6");
+    // its edits in the panel, where a project that comes from Natron 2.5 shows it, are undone
+    EXPECT_TRUE( setting->getCanUndo() );
     setting->setValue(true, ViewSpec::all(), 0, eValueChangedReasonUserEdited, nullptr);
     checkProject("saved by 2.6, setting checked", eAlphaToColorCopyAlpha);
     ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("alpha-checked.ntp"), false, false, 0, 0, eProjectFileFormatText) );
@@ -1672,15 +1682,59 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
         EXPECT_TRUE( saved.readAll().contains("natron25AlphaToColor") );
     }
     EXPECT_TRUE( project->exportToPython().contains( QString::fromUtf8("natron25AlphaToColor") ) );
+    expectHidden("saved by 2.6, setting checked"); // only a load shows it
     setting->setValue(false, ViewSpec::all(), 0, eValueChangedReasonUserEdited, nullptr);
     checkProject("saved by 2.6, setting unchecked again", eAlphaToColorBlack);
+
+    // saved by 2.6 with the setting checked: shown
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("alpha-checked.ntp") ) );
+    checkProject("saved by 2.6 with the setting checked", eAlphaToColorCopyAlpha);
+    expectShown("saved by 2.6 with the setting checked");
 
     // saved by 2.5: the alpha in R, G and B; nodes pasted from the 2.6 project too
     ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("alpha-2.5.ntp") ) );
     checkProject("saved by 2.5", eAlphaToColorCopyAlpha);
-    expectHidden("saved by 2.5");
+    expectShown("saved by 2.5");
     const std::list<NodeSerializationPtr> copiesOf25 = copyNodes();
     pasteAndCheck(copiesOf26, eAlphaToColorCopyAlpha);
+
+    // unchecked by the user, or reset to its default value (as Reset to default in its right-click menu and Restore
+    // Defaults do; Python's restoreDefaultValue() keeps the visible state of any parameter): still shown, and not saved
+    // (.ntp or Python), as in a new project
+    setting->setValue(false, ViewSpec::all(), 0, eValueChangedReasonUserEdited, nullptr);
+    expectShown("saved by 2.5, setting unchecked");
+    setting->setValue(true, ViewSpec::all(), 0, eValueChangedReasonUserEdited, nullptr);
+    setting->resetToDefaultValue(0);
+    EXPECT_FALSE( setting->getValue() );
+    expectShown("saved by 2.5, setting reset to its default value");
+    ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("alpha-2.5-unchecked.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    {
+        QFile saved( dir + QString::fromUtf8("alpha-2.5-unchecked.ntp") );
+        ASSERT_TRUE( saved.open(QIODevice::ReadOnly) );
+        EXPECT_FALSE( saved.readAll().contains("natron25AlphaToColor") ) << "saved while shown and unchecked";
+    }
+    EXPECT_FALSE( project->exportToPython().contains( QString::fromUtf8("natron25AlphaToColor") ) ) << "saved while shown and unchecked";
+    setting->setValue(true, ViewSpec::all(), 0, eValueChangedReasonUserEdited, nullptr);
+    expectShown("saved by 2.5, setting checked again");
+
+    // the afterProjectLoad callback of the loads below already sees it shown
+    std::string err, output;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("def natronTestRecordShown25(app):\n"
+                                                                                  "    global natronTestShown25\n"
+                                                                                  "    natronTestShown25 = app.getProjectParam('natron25AlphaToColor').getIsVisible()\n",
+                                                                                  &err, &output) ) << err;
+    {
+        KnobStringPtr callback = std::dynamic_pointer_cast<KnobString>( project->getKnobByName("afterProjectLoad") );
+        ASSERT_TRUE( bool(callback) );
+        callback->setValue("natronTestRecordShown25");
+    }
+    // (the output of a script is not captured outside of the GUI: the script checks it)
+    const auto expectShownInCallback = [&](const char* what) {
+        EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("natronTestWasShown25, natronTestShown25 = natronTestShown25, None\n"
+                                                                                      "assert natronTestWasShown25 is True, repr(natronTestWasShown25)\n",
+                                                                                      &err, &output) ) << what << ": " << err;
+    };
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("natronTestShown25 = None\n", &err, &output) ) << err;
 
     // the 2.5 project saved by 2.6, as .ntp or Python, with the setting: loaded again, still the alpha in R, G and B
     ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("alpha-2.5-saved.ntp"), false, false, 0, 0, eProjectFileFormatText) );
@@ -1696,12 +1750,29 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
     ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("alpha-2.5-saved.py"), nullptr, eProjectFileFormatPython ) );
     ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("alpha-2.5-saved.ntp") ) );
     checkProject("saved by 2.5, then by 2.6", eAlphaToColorCopyAlpha);
-    expectHidden("saved by 2.5, then by 2.6");
+    expectShown("saved by 2.5, then by 2.6");
+    expectShownInCallback("saved by 2.5, then by 2.6");
     ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("alpha-2.5-saved.py") ) );
     checkProject("saved by 2.5, then by 2.6 as Python", eAlphaToColorCopyAlpha);
-    expectHidden("saved by 2.5, then by 2.6 as Python");
+    expectShown("saved by 2.5, then by 2.6 as Python");
+    expectShownInCallback("saved by 2.5, then by 2.6 as Python");
 
-    // saved by a 2.6 version that showed the setting in the panel (its Secret 0): loaded hidden, still on
+    // the same Python project, whose script fails after it set the setting: the project loaded so far stays open, with
+    // the setting on and shown, as after a load that succeeds
+    {
+        QFile py( dir + QString::fromUtf8("alpha-2.5-saved.py") );
+        ASSERT_TRUE( py.open(QIODevice::ReadOnly) );
+        const QByteArray script = py.readAll() + QByteArray("\nraise RuntimeError(\"a damaged project\")\n");
+        QFile failing( dir + QString::fromUtf8("alpha-2.5-failing.py") );
+        ASSERT_TRUE( failing.open(QIODevice::WriteOnly) );
+        ASSERT_EQ( script.size(), failing.write(script) );
+    }
+    EXPECT_FALSE( project->loadProject( dir, QString::fromUtf8("alpha-2.5-failing.py") ) );
+    EXPECT_EQ( eAlphaToColorCopyAlpha, project->getAlphaToColor() );
+    expectShown("a Python project that fails after it set the setting");
+
+    // saved by a 2.6 version that showed the setting in the panel (its Secret 0), whereas the save above, while it was
+    // shown, has its default state (Secret 1): loaded on, and shown as any project that opens with it on
     {
         const QByteArray name("<Name>natron25AlphaToColor</Name>");
         const QByteArray secret("<Secret>1</Secret>");
@@ -1717,18 +1788,21 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
     }
     ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("alpha-visible.ntp") ) );
     checkProject("saved while the setting was visible", eAlphaToColorCopyAlpha);
-    expectHidden("saved while the setting was visible");
+    expectShown("saved while the setting was visible");
+    expectShownInCallback("saved while the setting was visible");
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("del natronTestRecordShown25, natronTestShown25, natronTestWasShown25\n", &err, &output) ) << err;
 
     // the 2.6 project again: black, and nodes pasted from the 2.5 project too
     ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("alpha.ntp") ) );
     checkProject("saved by 2.6, after the 2.5 project", eAlphaToColorBlack);
+    expectHidden("saved by 2.6, after the 2.5 project");
     pasteAndCheck(copiesOf25, eAlphaToColorBlack);
 
     // the genuine Natron 2.5.0 save of Tests/data
     ASSERT_TRUE( copyFeatherProject(dir, QString::fromUtf8("feather-2.5.ntp"), 5) );
     ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("feather-2.5.ntp") ) );
     EXPECT_EQ( eAlphaToColorCopyAlpha, project->getAlphaToColor() );
-    expectHidden("the genuine 2.5.0 save");
+    expectShown("the genuine 2.5.0 save");
 
     // a new project
     project->resetProject();

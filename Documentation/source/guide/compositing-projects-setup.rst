@@ -115,16 +115,24 @@ depth pass, goes to red, green, blue and alpha in every project (see
 
 The **Natron 2.5 Alpha to Color** project setting gives the conversion of
 Natron 2.5, which copies any one-channel image or layer into red, green, blue
-and alpha. It is a hidden setting, which is not in the Project Settings
-panel: it is turned on automatically when a project saved by Natron 2.5 or
-earlier opens, so that the project keeps its look, and it is saved with it.
-It is off in new projects. It applies to every node of the project, including
-the nodes pasted into it from another project. With it on, a Roto that draws
-only the alpha, without a color input, outputs RGBA, as in Natron 2.5,
-instead of an alpha-only image. The **Restore Defaults** button of the
-Project Settings panel leaves it as it is.
+and alpha. It is turned on automatically when a project saved by Natron 2.5
+or earlier opens, so that the project keeps its look, and the project saves
+it while it is on. It is off in new projects. It applies to every node of the
+project, including the nodes pasted into it from another project. With it on,
+a Roto that draws only the alpha, without a color input, outputs RGBA, as in
+Natron 2.5, instead of an alpha-only image.
 
-To turn it on or off in the open project, use its script name,
+The Project Settings panel shows it only in a project that opens with it on:
+a project saved by Natron 2.5 or earlier, or saved by Natron 2.6 while it was
+on. Uncheck it there to compare the renders with those of Natron 2.6, and
+check it again to go back; it stays in the panel until the project is closed
+or a new project starts. A project saved while it is off doesn't keep it, and
+opens without it in the panel. It is not in the panel of a new project, even
+when a script turns it on. The **Restore Defaults** button of the Project
+Settings panel leaves it as it is.
+
+To turn it on or off from a script, or in a project whose panel doesn't show
+it, use its script name,
 ``natron25AlphaToColor``, in the **Script Editor**:
 
 .. code-block:: python
