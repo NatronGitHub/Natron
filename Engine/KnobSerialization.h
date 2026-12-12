@@ -328,7 +328,7 @@ bool filterKnobObsoleteCompat(const std::string& pluginID,
  * @brief The name of the Boolean parameter that the Choice parameter choiceName replaced, or NULL. A saved value of the
  * Boolean loads into the Choice with loadChoiceFromReplacedBoolean(): off as the option 0, on as the option 1.
  * The Prefilter Downscaling of the Transform and CornerPin plug-ins, the Tracker and the RotoPaint strokes, saved by
- * 2.6 development versions, became Downscale Filtering: on is Exact, off is Off.
+ * 2.6 development versions, became Downscale Filtering: on is Exact, off is Supersampling.
  */
 const char* filterKnobChoiceReplacedBooleanCompat(const std::string& choiceName);
 

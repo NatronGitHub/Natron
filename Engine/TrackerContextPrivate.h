@@ -286,7 +286,7 @@ GCC_DIAG_ON(maybe-uninitialized)
 #define kTransformParamFilter "filter"
 #define kTransformParamClamp "clamp"
 #define kTransformParamBlackOutside "black_outside"
-#define kTransformParamDownscaleFiltering "downscaleFiltering" // a Choice: Off, Exact, Feline, Rows
+#define kTransformParamDownscaleFiltering "downscaleFiltering" // a Choice: Supersampling, Exact, Feline, Rows, None
 #define kTransformParamPrefilter "prefilter" // the Boolean that older versions have instead (on: Exact)
 #define kTransformParamMotionBlur "motionBlur"
 #define kTransformParamShutter "shutter"

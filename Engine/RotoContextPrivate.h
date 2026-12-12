@@ -258,15 +258,22 @@ CLANG_DIAG_ON(uninitialized)
 
 #define kRotoBrushDownscaleFilteringParam "cloneDownscaleFiltering"
 #define kRotoBrushDownscaleFilteringParamLabel "Downscale Filtering"
-#define kRotoBrushDownscaleFilteringParamHint "How the image is filtered where the clone transform scales it down, so that the details too small " \
-    "for the output blur instead of aliasing. Box is not affected, nor is Impulse, except with Rows, where it takes " \
-    "the nearest pixel along the row, then the nearest one in its column. Off in draft renders."
+#define kRotoBrushDownscaleFilteringParamHint "How the image is filtered where the clone transform scales it down: the details too " \
+    "small for the output are averaged (blurred) instead of aliasing, or, with None, skipped (aliased). Where the image " \
+    "is not scaled down, Supersampling, Exact, Feline and None give the same image, except None with Box. Box averages " \
+    "the source under each output pixel, except with None, where it takes the nearest pixel, as Impulse does. Impulse " \
+    "takes the nearest pixel with every option; with Rows, the nearest pixel along the row, then the nearest one in its " \
+    "column. Draft renders use Supersampling with Impulse: the nearest pixel."
 
 // The options of Downscale Filtering, those of the Transform plug-in (kParamFilterDownscale in SupportExt's ofxsFilter.h)
-#define kDownscaleFilteringOff "Off"
-#define kDownscaleFilteringOffHint "Supersample with the bilinear filter."
+#define kDownscaleFilteringSupersampling "Supersampling"
+#define kDownscaleFilteringSupersamplingHint "Average a regular grid of samples over the area of the source that each output " \
+    "pixel covers. Along each axis of the output, the grid has 1 sample where the output pixel spans up to 1.73 source " \
+    "pixels (a scale of 0.577 or more: as with None, except with Box), 3 up to 5.2, 9 up to 15.6, 27 up to 46.8, and 81 " \
+    "beyond. The centre sample uses the chosen filter, the others the bilinear filter. The cost grows with the downscale, " \
+    "up to 81 x 81 samples per pixel. This is the filtering of the plug-in versions that came before this parameter."
 #define kDownscaleFilteringExact "Exact"
-#define kDownscaleFilteringExactHint "Widen the filter by the inverse of the scale (up to 1/16) in each direction of the source image. " \
+#define kDownscaleFilteringExactHint "Widen the filter by the inverse of the scale (up to 1/64) in each direction of the source image. " \
     "Slow when the scale is small, and with motion blur, whose cost is multiplied by the number of samples."
 #define kDownscaleFilteringFeline "Feline"
 #define kDownscaleFilteringFelineHint "Filter the footprint of each output pixel in the source, an ellipse, with an elliptical Gaussian " \
@@ -276,6 +283,11 @@ CLANG_DIAG_ON(uninitialized)
 #define kDownscaleFilteringRows "Rows"
 #define kDownscaleFilteringRowsHint "Filter along the rows of the output: a rotated or skewed image stays sharper than with Exact " \
     "or Feline. Unlike them, this option changes the image even where it is not scaled down."
+#define kDownscaleFilteringNone "None"
+#define kDownscaleFilteringNoneHint "One sample per output pixel, at its centre, with the chosen filter, whatever the scale: " \
+    "the fastest option. Where the image is scaled down, the details smaller than an output pixel are skipped instead of " \
+    "averaged: expect aliasing (jagged edges, moire on fine patterns, flickering in motion). Use it where the source has " \
+    "no such details, or for speed. With Box, it takes the nearest pixel, as Impulse does."
 
 #define kFilterImpulse "Impulse"
 #define kFilterImpulseHint "(nearest neighbor / box) Use original values."
@@ -823,16 +835,17 @@ public:
 
     // The options of the Clone Downscale Filtering of a stroke, which its Transform node gets by index: those of the
     // Transform plug-in's Downscale Filtering (a Transform that has the Prefilter Downscaling Boolean instead gets
-    // on unless Off). The RotoPaint node's Downscale Filtering, which is linked to the selected strokes' by index, has
+    // on unless Supersampling). The RotoPaint node's Downscale Filtering, which is linked to the selected strokes' by index, has
     // the same ones.
     static std::vector<ChoiceOption> cloneDownscaleFilteringOptions()
     {
         std::vector<ChoiceOption> choices;
 
-        choices.push_back(ChoiceOption("off", kDownscaleFilteringOff, tr(kDownscaleFilteringOffHint).toStdString()));
+        choices.push_back(ChoiceOption("supersampling", kDownscaleFilteringSupersampling, tr(kDownscaleFilteringSupersamplingHint).toStdString()));
         choices.push_back(ChoiceOption("exact", kDownscaleFilteringExact, tr(kDownscaleFilteringExactHint).toStdString()));
         choices.push_back(ChoiceOption("feline", kDownscaleFilteringFeline, tr(kDownscaleFilteringFelineHint).toStdString()));
         choices.push_back(ChoiceOption("rows", kDownscaleFilteringRows, tr(kDownscaleFilteringRowsHint).toStdString()));
+        choices.push_back(ChoiceOption("none", kDownscaleFilteringNone, tr(kDownscaleFilteringNoneHint).toStdString()));
 
         return choices;
     }
