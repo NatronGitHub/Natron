@@ -230,9 +230,16 @@ Member functions description
     :func:`setValue<NatronEngine.IntParam.setValue>` on any parameter of the Effect would start, until
     :func:`endChanges()<NatronEngine.Effect.endChanges>` ends the outermost bracket.
 
-    The bracket does not delay the callbacks: each change of a parameter calls the onParamChanged callback (and,
-    for an OpenFX plug-in, its instance changed action) at once, during the setValue() call, so that a script that
-    reads a parameter after setting another one sees what the callbacks did. A call that sets several dimensions
+    The bracket does not delay the callbacks: on the main thread, each change of a parameter calls the
+    onParamChanged callback (and, for an OpenFX plug-in, its instance changed action) at once, during the
+    setValue() call, so that a script that reads a parameter after setting another one sees what the callbacks did.
+    On another thread, such as a render callback (beforeRender, beforeFrameRender, afterFrameRender) or a Python
+    thread, the value is set at once, and the expressions that read it see the new value, but the callbacks run
+    later, on the main thread, after the outermost bracket on that Effect has ended, whichever thread opened it: the
+    parameters that they set are not updated yet when setValue() returns. During a render that the main thread waits
+    for (NatronRenderer, :func:`app.render()<NatronEngine.App.render>`), the callbacks run while the render goes on,
+    and all of them have run when the render returns, unless the script that started the render has a bracket open
+    on that Effect: then they run when that script ends its bracket. A call that sets several dimensions
     of one parameter, such as :func:`Double2DParam.set(x, y)<NatronEngine.Double2DParam.set>` or
     :func:`ColorParam.set(r, g, b, a)<NatronEngine.ColorParam.set>`, is one change: the callback is called once,
     with all the new values.

@@ -20,7 +20,8 @@
 // actions" (OFX 1.5.1 ofxCore.h, kOfxActionInstanceChanged), with the reason of the change, and "For
 // BeginInstanceChanged, InstanceChanged will be called at least once". The test plug-in net.natron.test.Params
 // (Tests/OfxTestPlugin) counts these actions, and the errors: an instance change outside a bracket or with another
-// reason than its bracket, an end without a begin or with another reason.
+// reason than its bracket, an end without a begin or with another reason, and these actions on another thread than
+// the main one (they are not among the actions that "can be called on a render thread", ofxThreadSafety.rst).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -30,11 +31,16 @@
 
 #include "Global/Macros.h"
 
+#include <functional>
 #include <list>
 #include <map>
 #include <string>
 
 #include <gtest/gtest.h>
+
+#include <QDir>
+#include <QTemporaryDir>
+
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
@@ -52,9 +58,10 @@ namespace {
 const char* const kCounters[] = {
     "Params.begin", "Params.end", "Params.instanceChanged", "Params.openBrackets",
     "Params.begin." kOfxChangeUserEdited, "Params.begin." kOfxChangePluginEdited,
-    "Params.instanceChanged.chainSource", "Params.instanceChanged.chainTarget",
+    "Params.instanceChanged.chainSource", "Params.instanceChanged.chainTarget", "Params.instanceChanged.intFrom",
     "Params.error.instanceChangedOutsideBracket", "Params.error.instanceChangedReasonMismatch",
     "Params.error.unmatchedEnd", "Params.error.endReasonMismatch", "Params.error.noReason",
+    "Params.error.offMainThread",
 };
 
 class OfxInstanceChangedTest
@@ -100,6 +107,7 @@ protected:
         EXPECT_EQ( 0, delta("Params.error.unmatchedEnd") );
         EXPECT_EQ( 0, delta("Params.error.endReasonMismatch") );
         EXPECT_EQ( 0, delta("Params.error.noReason") );
+        EXPECT_EQ( 0, delta("Params.error.offMainThread") );
         EXPECT_EQ( 0, delta("Params.openBrackets") );
         EXPECT_EQ( delta("Params.begin"), delta("Params.end") );
     }
@@ -384,5 +392,121 @@ TEST_F(OfxInstanceChangedTest, MultiDimensionWriteIsOneChange)
                          &error, 0) ) << c.id << ": " << error;
         expectNoError();
     }
+    callback->setValue( std::string() );
+}
+
+// A value set on another thread than the main one, on a node that is not rendering, e.g. by a Python render callback on
+// a node outside the tree it renders, or by a Python thread (#2698): the plug-in's kOfxActionInstanceChanged and its
+// bracket run later on the main thread, not on that thread, and so does the Python "After param changed" callback, and
+// the node's hash changes then. The value is set at once.
+TEST_F(OfxInstanceChangedTest, ValueSetOnAnotherThread)
+{
+    if ( skipped() ) {
+        return;
+    }
+    std::string error;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                     "import threading\n"
+                     "natronTestCallbackThreads = []\n"
+                     "def natronTestRecordThread(thisParam, thisNode, thisGroup, app, userEdited):\n"
+                     "    natronTestCallbackThreads.append(threading.current_thread() is threading.main_thread())\n",
+                     &error, 0) ) << error;
+    KnobStringPtr callback = std::dynamic_pointer_cast<KnobString>( _node->getKnobByName("onParamChanged") );
+    ASSERT_TRUE( bool(callback) );
+    callback->setValue( std::string("natronTestRecordThread") );
+    KnobIntPtr k = intKnob("intFrom");
+    ASSERT_TRUE( bool(k) );
+
+    const std::string node = _node->getApp()->getAppIDString() + '.' + _node->getFullyQualifiedName();
+    const std::function<void()> setFromCpp = [&k]() {
+        k->setValue(5, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL);
+    };
+    const std::function<void()> setFromPython = [&node]() {
+        std::string pythonError;
+        EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(node + ".intFrom.set(6)\n", &pythonError, 0) ) << pythonError;
+    };
+    // each case: its id, the value it sets, and what sets it on the other thread
+    struct Case
+    {
+        const char* id;
+        int value;
+        std::function<void()> set;
+    };
+    const Case cases[] = {
+        { "C++ setValue", 5, setFromCpp },
+        { "Python set", 6, setFromPython },
+    };
+    for (const Case& c : cases) {
+        ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("del natronTestCallbackThreads[:]\n", &error, 0) ) << error;
+        resetCounters();
+        const U64 knobsAge = _node->getKnobsAge();
+        {
+            NatronTest::JoiningThread thread(c.set);
+        }
+        EXPECT_EQ( c.value, k->getValue() ) << c.id;
+        EXPECT_EQ( 0, delta("Params.instanceChanged") ) << c.id << ": the action ran on the thread that set the value";
+        EXPECT_EQ( knobsAge, _node->getKnobsAge() ) << c.id << ": the hash changed on the thread that set the value";
+        KnobHolder::handleChangesPostedToMainThread();
+        EXPECT_NE( knobsAge, _node->getKnobsAge() ) << c.id;
+        EXPECT_EQ( 1, delta("Params.instanceChanged") ) << c.id;
+        EXPECT_EQ( 1, delta("Params.begin." kOfxChangeUserEdited) ) << c.id;
+        EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                         "assert natronTestCallbackThreads == [True], natronTestCallbackThreads\n", &error, 0) ) << c.id << ": " << error;
+        expectNoError();
+    }
+    callback->setValue( std::string() );
+}
+
+// A value set by a Python render callback (the beforeFrameRender of a Write node, on a render thread) on a node outside
+// the tree it renders, in a render that blocks the main thread without its event loop, as NatronRenderer's and
+// app.render() are: the main thread handles the change while it waits for the render (AppInstance::startWritersRendering()),
+// and has handled it when the render returns: the plug-in's kOfxActionInstanceChanged and the Python callback ran, on
+// the main thread (#2698).
+TEST_F(OfxInstanceChangedTest, ValueSetByARenderCallbackInABlockingRender)
+{
+    if ( skipped() || !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    QTemporaryDir dir;
+    ASSERT_TRUE( dir.isValid() );
+    const std::string app = _node->getApp()->getAppIDString();
+    const std::string node = app + '.' + _node->getFullyQualifiedName();
+    std::string error;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                     "import os, threading, __main__\n"
+                     "__main__.natronTestCallbackThreads = []\n"
+                     "def natronTestRecordThread(thisParam, thisNode, thisGroup, app, userEdited):\n"
+                     "    __main__.natronTestCallbackThreads.append(threading.current_thread() is threading.main_thread())\n"
+                     "__main__.natronTestRecordThread = natronTestRecordThread\n"
+                     "def natronTestBeforeFrame(frame, thisNode, app):\n"
+                     "    " + node + ".intFrom.set(int(frame) + 10)\n"
+                     "__main__.natronTestBeforeFrame = natronTestBeforeFrame\n",
+                     &error, 0) ) << error;
+    KnobStringPtr callback = std::dynamic_pointer_cast<KnobString>( _node->getKnobByName("onParamChanged") );
+    ASSERT_TRUE( bool(callback) );
+    callback->setValue( std::string("natronTestRecordThread") );
+    KnobIntPtr k = intKnob("intFrom");
+    ASSERT_TRUE( bool(k) );
+    resetCounters();
+
+    // the test writer (Tests/OfxTestPlugin/NatronTestPluginVersions.cpp), which writes nothing
+    const std::string path = QDir( dir.path() ).filePath( QString::fromUtf8("frame_####.natrontestversion") ).toStdString();
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                     "natronTestGenerator = " + app + ".createNode('" kNatronTestPluginGenerator "')\n"
+                     "natronTestWriter = " + app + ".createWriter(" + "r'" + path + "')\n"
+                     "natronTestWriter.connectInput(0, natronTestGenerator)\n"
+                     "natronTestWriter.getParam('beforeFrameRender').set('natronTestBeforeFrame')\n"
+                     "try:\n"
+                     "    " + app + ".render(natronTestWriter, 1, 2)\n"
+                     "    natronTestThreadsAtReturn = list(__main__.natronTestCallbackThreads)\n"
+                     "finally:\n"
+                     "    natronTestWriter.destroy()\n"
+                     "    natronTestGenerator.destroy()\n"
+                     "assert natronTestThreadsAtReturn and all(natronTestThreadsAtReturn), natronTestThreadsAtReturn\n",
+                     &error, 0) ) << error;
+    EXPECT_EQ( 12, k->getValue() );
+    EXPECT_LE( 1, delta("Params.instanceChanged") ) << "the change was not handled when the render returned";
+    EXPECT_EQ( delta("Params.instanceChanged"), delta("Params.instanceChanged.intFrom") );
+    expectNoError();
     callback->setValue( std::string() );
 }

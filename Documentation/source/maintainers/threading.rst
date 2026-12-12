@@ -232,23 +232,56 @@ Moving work to the main thread
 
 - **Queued signals.** A signal emitted on another thread reaches a slot of a
   ``QObject`` of the main thread through the main thread's event loop
-  (``Qt::AutoConnection``). The knob changes go this way:
-  ``KnobHolder::endChanges()`` emits ``doEndChangesOnMainThread`` (the whole
-  of ``endChanges``) for a holder that can't handle changes on another thread
-  (``canHandleEvaluateOnChangeInOtherThread()`` false, the default of
-  ``KnobHolder``), ``doValueChangeOnMainThread`` for the action of a change
-  that came from another thread, and ``doEvaluateOnMainThread`` for the render
-  request. The widgets follow the ``KnobSignalSlotHandler`` signals the same way
-  (see :ref:`maint-gui`), and ``Node::mustDequeueActions`` runs
-  ``Node::dequeueActions()``.
-- **Effects handle changes on other threads.** ``EffectInstance`` returns true
-  from ``canHandleEvaluateOnChangeInOtherThread()``, so only the render
-  request of a change made on another thread is queued
-  (``doEvaluateOnMainThread``). **Known not to work**: a value set on another
-  thread on an effect that is not rendering (for example by a Python render
-  callback, on a node outside the tree it renders) runs the effect's
-  ``knobChanged``, and so an OFX plug-in's ``kOfxActionInstanceChanged``, on
-  that thread, although OFX lists it as a main-thread action.
+  (``Qt::AutoConnection``). The widgets follow the ``KnobSignalSlotHandler``
+  signals this way (see :ref:`maint-gui`), and ``Node::mustDequeueActions``
+  runs ``Node::dequeueActions()``.
+- **Knob changes.** On another thread, ``KnobHolder::endChanges()`` closes the
+  bracket there. The bracket counter belongs to the holder and is shared by
+  all threads, so the outermost bracket is the outermost one on the holder,
+  whichever thread opened it. When it ends on another thread, it posts the
+  changes it collected to the holder, which lives on the main thread, as an
+  event (``EndChangesEvent``). When it ends on the main thread, it handles
+  them, and posts those that another thread made after it took its list. The
+  outermost bracket also decides whether they request a render
+  (``endChanges(true)`` discards it), as on one thread.
+  The main thread handles them, for every holder: the knob changed handlers
+  (an OFX plug-in's ``kOfxActionInstanceChanged``, which OFX doesn't list among
+  the actions that can be called on a render thread, and the Python
+  ``onParamChanged`` callback), the knobs that depend on the changed ones, the
+  node hash and the render request (none for ``endChanges(true)``). The value
+  itself is set at once, and the cached results of the expressions that read
+  it are cleared at once, so that the thread that set it reads the new values.
+  The parameters that the handlers derive from it change only when the main
+  thread has run them. So a value set on another thread on a node that is not
+  rendering (for example by a Python render callback, on a node outside the
+  tree it renders) gets its action on the main thread. A main thread that
+  waits without running its event loop handles these events with
+  ``KnobHolder::handleChangesPostedToMainThread()``: a blocking render
+  (NatronRenderer, ``app.render()``, the render buttons in a script) does, at
+  least every 20 ms while it waits and once more when the render ends
+  (``AppInstancePrivate::renderBlockingOnMainThread()``), so the changes made
+  by the render callbacks are handled during the render, and all of them
+  before the render returns, unless the script that started the render has a
+  bracket open on that holder (``beginChanges()`` before ``app.render()``):
+  then they are handled when it ends that bracket, as the bracket asks. While
+  it waits, the pool thread that runs each render gives its place in the
+  global thread pool back (``QThreadPool::releaseThread()``), so the render
+  gets as many threads as when the main thread waited for it. Several Write
+  nodes can then render at once, up to all of them, beyond the pool's maximum
+  thread count, which uses more memory; with a pool of one thread they render
+  one after the other. The renders are the same.
+- **Deliberate deviation, won't fix**: the tracker's pattern-matching mode (the
+  hidden, internal ``TrackerPM`` plug-in of each track) calls the plug-in's
+  ``kOfxActionInstanceChanged`` for its track buttons from the tracking
+  threads (``TrackMarkerPM::trackMarker()``), and uses its result there. The
+  values that a track step sets (the reference frame, and the center and
+  correlation keys that the plug-in sets) are handled on the main thread, so
+  the main thread may run the plug-in's ``kOfxActionInstanceChanged`` for them
+  while a tracking thread runs it for the next step: one instance then gets
+  instance-changed actions on two threads at once. It is kept: the node is
+  internal and the plug-in is Natron's own, and removing the deviation would
+  mean tracking on the main thread, which blocks the GUI, or moving the
+  tracking out of ``kOfxActionInstanceChanged`` in the plug-in.
 - **A scheduler thread that needs the main thread** calls
   ``GenericSchedulerThread::requestExecutionOnMainThread()``, which emits a
   queued signal and waits until ``executeOnMainThread()`` has run on the main
@@ -644,7 +677,12 @@ Debugging
   (the render locks, and with OpenGL), ``OpenGLRenderers.*``,
   ``OfxMultiThreadSuite.*``, ``OfxInstanceChangedGIL.*``,
   ``OfxInstanceChangedLock.*``, ``PythonGILUnlocker.*``, ``KnobLockOrder.*``,
-  ``KnobQueuedValue.*``, ``GenericSchedulerThread.*`` and the cache tests
+  ``KnobQueuedValue.*``, the main-thread handoff of a value set on another
+  thread (``KnobChangeOnAnotherThread.*``,
+  ``OfxInstanceChangedTest.ValueSetOnAnotherThread``,
+  ``OfxInstanceChangedTest.ValueSetByARenderCallbackInABlockingRender`` and
+  ``KnobExpressionCacheTest.ResultIsClearedOnTheThreadThatSetTheValue``),
+  ``GenericSchedulerThread.*`` and the cache tests
   (``ImageCacheTest.*``, ``DiskCacheTest.*``, ``ViewerCache.*``).
 - **ThreadSanitizer.** Configure a Debug or RelWithDebInfo build with
   ``-DNATRON_SANITIZE=thread`` (see :ref:`maint-building`) and run the tests

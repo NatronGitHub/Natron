@@ -38,7 +38,9 @@
 //   - the custom parameters have an interpolation callback (kOfxParamPropCustomInterpCallbackV1), which
 //     checks that its first argument is the parameter set of an instance;
 //   - it checks that each kOfxActionInstanceChanged is bracketed by kOfxActionBeginInstanceChanged and
-//     kOfxActionEndInstanceChanged with the same reason, and counts the errors ("Params.error.*");
+//     kOfxActionEndInstanceChanged with the same reason, and counts the errors ("Params.error.*"), among which
+//     these actions on another thread than the one that ran kOfxActionCreateInstance, which are main-thread
+//     actions ("Params.error.offMainThread");
 //   - writing "chainSource" makes the plug-in write "chainTarget" in kOfxActionInstanceChanged;
 //   - "preset" (kOfxParamPropCanUndo=0) is the "preset" example of the parameter suite documentation:
 //     choosing a preset sets "presetA", "presetB" and "presetC" in a paramEditBegin/paramEditEnd block,
@@ -180,6 +182,20 @@ std::map<OfxInteractHandle, OfxImageEffectHandle> gInteractEffects;
 // kOfxActionBeginInstanceChanged actions that have not been ended yet, by instance
 std::set<OfxParamSetHandle> gParamsParamSets;
 std::map<OfxImageEffectHandle, std::vector<std::string> > gParamsBrackets;
+// net.natron.test.Params: the main thread of each live instance, the one that ran its kOfxActionCreateInstance (not
+// one of the actions that "can be called on a render thread", ofxThreadSafety.rst)
+std::map<OfxImageEffectHandle, std::thread::id> gParamsMainThreads;
+
+// count an instance-changed action (or its bracket) of effect that runs on another thread than its main one;
+// gMutex is locked
+void
+checkParamsMainThread(OfxImageEffectHandle effect)
+{
+    std::map<OfxImageEffectHandle, std::thread::id>::const_iterator found = gParamsMainThreads.find(effect);
+    if ( ( found != gParamsMainThreads.end() ) && ( found->second != std::this_thread::get_id() ) ) {
+        ++gCounters["Params.error.offMainThread"];
+    }
+}
 
 void
 incrementCounter(const std::string& name,
@@ -796,6 +812,7 @@ paramsBracket(OfxImageEffectHandle effect,
         return;
     }
     std::lock_guard<std::mutex> l(gMutex);
+    checkParamsMainThread(effect);
     std::vector<std::string>& brackets = gParamsBrackets[effect];
     if (begin) {
         brackets.push_back(reason);
@@ -863,6 +880,7 @@ paramsInstanceChanged(OfxImageEffectHandle effect,
     }
     {
         std::lock_guard<std::mutex> l(gMutex);
+        checkParamsMainThread(effect);
         ++gCounters["Params.instanceChanged"];
         ++gCounters[std::string("Params.instanceChanged.") + name];
         const std::vector<std::string>& brackets = gParamsBrackets[effect];
@@ -931,6 +949,7 @@ paramsPluginMain(const char* action,
         OfxParamSetHandle paramSet = getParamSet(effect);
         std::lock_guard<std::mutex> l(gMutex);
         gParamsParamSets.insert(paramSet);
+        gParamsMainThreads[effect] = std::this_thread::get_id();
     } else if (std::strcmp(action, kOfxActionDestroyInstance) == 0) {
         OfxParamSetHandle paramSet = getParamSet(effect);
         std::lock_guard<std::mutex> l(gMutex);
@@ -940,6 +959,7 @@ paramsPluginMain(const char* action,
             gCounters["Params.openBrackets"] -= (int)gParamsBrackets[effect].size();
         }
         gParamsBrackets.erase(effect);
+        gParamsMainThreads.erase(effect);
     } else if (std::strcmp(action, kOfxActionBeginInstanceChanged) == 0) {
         paramsBracket(effect, inArgs, true);
 

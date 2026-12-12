@@ -727,6 +727,11 @@ protected:
 
     virtual void refreshListenersAfterValueChange(ViewSpec view, Natron::ValueChangedReasonEnum reason, int dimension) = 0;
 
+    // Clears the cached expression results of the knobs that listen to this one, and of their listeners: what
+    // refreshListenersAfterValueChange() clears, without refreshing them. KnobHolder::endChanges() calls it on another
+    // thread than the main one, which refreshes the listeners later (#2698).
+    virtual void clearListenersExpressionsResults(int dimension) = 0;
+
 public:
 
     /**
@@ -1572,6 +1577,7 @@ protected:
     static T pyObjectToType(PyObject* o);
 
     virtual void refreshListenersAfterValueChange(ViewSpec view, Natron::ValueChangedReasonEnum reason, int dimension) OVERRIDE FINAL;
+    virtual void clearListenersExpressionsResults(int dimension) OVERRIDE FINAL;
 
 public:
 
@@ -2823,11 +2829,6 @@ public:
     std::shared_ptr<KnobPage> createPageKnob(const std::string& name, const std::string& label, bool userKnob = true);
     std::shared_ptr<KnobGroup> createGroupKnob(const std::string& name, const std::string& label, bool userKnob = true);
     std::shared_ptr<KnobParametric> createParametricKnob(const std::string& name, const std::string& label, int nbCurves, bool userKnob = true);
-    /**
-     * @brief Returns whether the onKnobValueChanged can be called by a separate thread
-     **/
-    virtual bool canHandleEvaluateOnChangeInOtherThread() const { return false; }
-
     virtual bool isDoingInteractAction() const { return false; }
 
     bool isEvaluationBlocked() const;
@@ -2943,8 +2944,17 @@ public:
      **/
     void beginChanges();
 
-    // Returns true if at least 1 knob changed handler was called
-    bool endChanges(bool discardEverything = false);
+    // Returns true if at least 1 knob changed handler was called. On another thread than the main one, it closes the
+    // bracket there and posts the changes it collected to the main thread, where the knob changed handlers (an OpenFX
+    // effect's kOfxActionInstanceChanged, a main-thread action) and the evaluate() must run, and returns true (#2698).
+    bool endChanges(bool discardRendering = false);
+
+    /**
+     * @brief Handles now, on the main thread, the changes that endChanges() posted to it from other threads. The event
+     * loop handles them; a main thread that waits for something without running its event loop, such as a blocking
+     * render (AppInstance::startWritersRendering()), calls this while it waits.
+     **/
+    static void handleChangesPostedToMainThread();
 
 
     /**
@@ -3105,23 +3115,14 @@ public:
     {
     }
 
-public Q_SLOTS:
+protected:
 
-    void onDoEndChangesOnMainThreadTriggered();
-
-    void onDoEvaluateOnMainThread(bool significant, bool refreshMetadata);
-
-    void onDoValueChangeOnMainThread(KnobI* knob, int reason, double time, ViewSpec view, bool originatedFromMT);
-
-Q_SIGNALS:
-
-    void doEndChangesOnMainThread();
-
-    void doEvaluateOnMainThread(bool significant, bool refreshMetadata);
-
-    void doValueChangeOnMainThread(KnobI* knob, int reason, double time, ViewSpec view, bool originatedFromMT);
+    // handles the changes that endChanges() posted from another thread
+    virtual bool event(QEvent* e) OVERRIDE;
 
 private:
+
+    void endChangesOnAnotherThread(bool discardRendering);
 
 
     /**

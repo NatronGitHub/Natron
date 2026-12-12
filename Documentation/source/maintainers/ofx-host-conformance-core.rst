@@ -214,7 +214,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - A12
      - ofxThreadSafety.rst "Recursive Actions": the host may issue InstanceChanged recursively for a param set inside InstanceChanged
      - MAY
-     - Yes: main thread, recursion level tracked (Engine/OfxEffectInstance.cpp:3390-3402). InstanceChanged runs only on the main thread (Engine/Knob.cpp:6237-6238).
+     - Yes: main thread, recursion level tracked (Engine/OfxEffectInstance.cpp:3390-3402). InstanceChanged runs on the main thread: a value set on another thread is handled there (``KnobHolder::endChanges``, which posts the change to the main thread, Engine/Knob.cpp; a blocking render handles it while it waits; tests ``OfxInstanceChangedTest.ValueSetOnAnotherThread`` and ``ValueSetByARenderCallbackInABlockingRender``), except in the tracker's pattern-matching mode (see T10).
      - OK
    * - A13
      - `ofxCore.h:262-273 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L262-L273>`__ PurgeCaches: "may be passed… in low memory situations… should be called after EndSequenceRender"
@@ -455,8 +455,8 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - T10
      - ofxThreadSafety.rst list of render-thread actions; "a main thread should generally issue an abort to any linked render thread when a parameter… changed"
      - MUST / SHOULD
-     - InstanceChanged and the edit actions run only on the main thread. Render-thread use of the other image-effect actions belongs to the image-effect area.
-     - OK (core part)
+     - InstanceChanged and the edit actions run on the main thread; a value set on another thread is handled there (``KnobHolder::endChanges``). One exception: the tracker's pattern-matching mode calls the InstanceChanged of its TrackerPM plug-in for the track buttons from the tracking threads (``TrackMarkerPM::trackMarker``, Engine/TrackMarker.cpp), and the values that a track step sets (reference frame, center and correlation keys) are handled on the main thread, which may run the same instance's InstanceChanged for them while a tracking thread runs it for the next step: two threads at once for one instance ("there can be only one main thread"). This deviation is deliberate, won't fix: the node is internal and the plug-in is Natron's own. Render-thread use of the other image-effect actions belongs to the image-effect area.
+     - PARTIAL (deliberate, won't fix; core part: the TrackerPM exception)
 
 7. ofxMessage.h: OfxMessageSuiteV1/V2
 -------------------------------------
@@ -696,21 +696,23 @@ Wrong results or behaviour visible to plug-ins
 
 4. **H1: plug-ins can write the six host-descriptor properties.** kOfxPropAPIVersion, Type, Name, Label, Version and VersionLabel are declared read-only (HS/ofxhHost.cpp:99-108), and no plug-in can write or reset the private host pointer. But Natron's ``ePluginReadOnlyWarn`` policy (deliberate, see R2) lets a plug-in write the six, with a one-time warning, so one plug-in can rename the host for the others (see H1).
 
+5. **T10:** the tracker's pattern-matching mode calls the kOfxActionInstanceChanged of its internal TrackerPM plug-in from the tracking threads (``TrackMarkerPM::trackMarker``, Engine/TrackMarker.cpp), while the main thread may run it for the values that the previous track step set. The node is internal and the plug-in is Natron's own. **Deliberate, won't fix.**
+
 Spec-only
 ~~~~~~~~~
 
-5. **R2:** read-only properties are writable with a warning (``ePluginReadOnlyWarn``, Engine/OfxHost.cpp:235). This is deliberate, for old third-party plug-ins. **Deliberate, won't fix.**
+6. **R2:** read-only properties are writable with a warning (``ePluginReadOnlyWarn``, Engine/OfxHost.cpp:235). This is deliberate, for old third-party plug-ins. **Deliberate, won't fix.**
 
-6. **S3:** progress is not modal: ``processEvents()`` lets the user keep editing while a plug-in analyses in instanceChanged (``ProgressPanel::updateTask``, Gui/ProgressPanel.cpp:545-584).
+7. **S3:** progress is not modal: ``processEvents()`` lets the user keep editing while a plug-in analyses in instanceChanged (``ProgressPanel::updateTask``, Gui/ProgressPanel.cpp:545-584).
 
-7. **S2/L4:** the progress and timeline suites reject NULL and descriptor handles, but can't tell another non-NULL pointer from an instance, because ``ImageEffect::Base`` has no magic number (``effectHandleToInstance()``, HS/ofxhImageEffect.cpp:4817-4824): such a pointer is undefined behaviour (see S2).
+8. **S2/L4:** the progress and timeline suites reject NULL and descriptor handles, but can't tell another non-NULL pointer from an instance, because ``ImageEffect::Base`` has no magic number (``effectHandleToInstance()``, HS/ofxhImageEffect.cpp:4817-4824): such a pointer is undefined behaviour (see S2).
 
-8. **P5:** the host kOfxPropName is user-set and proxied per plug-in. **Deliberate, won't fix.**
+9. **P5:** the host kOfxPropName is user-set and proxied per plug-in. **Deliberate, won't fix.**
 
-9. **G5/G7:** host-level Error and Warning messages go only to the log (deliberate, because of Sapphire), and Natron clears the plug-ins' persistent messages itself (Engine/Node.cpp:2940, 3511). Host-level messages going to the log is deliberate, won't fix. Clearing the plug-ins' persistent messages is kept, deliberately, until the plug-ins clear their own (see G7).
+10. **G5/G7:** host-level Error and Warning messages go only to the log (deliberate, because of Sapphire), and Natron clears the plug-ins' persistent messages itself (Engine/Node.cpp:2940, 3511). Host-level messages going to the log is deliberate, won't fix. Clearing the plug-ins' persistent messages is kept, deliberately, until the plug-ins clear their own (see G7).
 
-10. **A14:** asserts on legal PurgeCaches and SyncPrivateData return codes (Engine/OfxEffectInstance.cpp:3484, 3500). This affects debug builds only.
+11. **A14:** asserts on legal PurgeCaches and SyncPrivateData return codes (Engine/OfxEffectInstance.cpp:3484, 3500). This affects debug builds only.
 
-11. **D1:** the standard OfxDialogSuiteV1 is not provided; a fork-only V2 is served under the standard name. This is allowed (optional suite): no issue.
+12. **D1:** the standard OfxDialogSuiteV1 is not provided; a fork-only V2 is served under the standard name. This is allowed (optional suite): no issue.
 
 NEXT items met: InstanceChanged after project load, and after a paste, a clone, a PyPlug, a toolset or a Python project, with kOfxTypeClip, for each input clip with an input node, with kOfxChangePluginEdited, as the kOfxActionInstanceChanged doc of openfx main says (its kOfxActionCreateInstance doc still says kOfxChangeUserEdited; see A9).

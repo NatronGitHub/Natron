@@ -237,3 +237,32 @@ TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughParenthesesAndOperato
         to->clearExpression(0, true);
     }
 }
+
+// A value set on another thread than the main one, e.g. by a Python render callback: its listeners are refreshed later
+// on the main thread (KnobHolder::endChanges(), #2698), but an expression that reads it on that thread right after the
+// set does not return its result from before the set
+TEST_F(KnobExpressionCacheTest, ResultIsClearedOnTheThreadThatSetTheValue)
+{
+    if ( skipped() ) {
+        return;
+    }
+    KnobDoublePtr from = knob("doubleFrom");
+    KnobDoublePtr to = knob("doubleTo");
+    ASSERT_TRUE(from && to);
+    from->setValue(3.);
+    to->setExpression(0, "thisNode.doubleFrom.get() * 2", false /*hasRetVariable*/, false /*failIfInvalid*/);
+    ASSERT_FALSE( to->getExpression(0).empty() );
+    EXPECT_EQ( 6., to->getValueAtTime(1.) ); // cached
+
+    double readOnTheThread = 0.;
+    std::thread setter([&] {
+        from->setValue(5.);
+        readOnTheThread = to->getValueAtTime(1.);
+    });
+    setter.join();
+    EXPECT_EQ(10., readOnTheThread) << "the expression returned its result from before the set";
+    KnobHolder::handleChangesPostedToMainThread();
+    EXPECT_EQ( 10., to->getValueAtTime(1.) );
+
+    to->clearExpression(0, true);
+}
