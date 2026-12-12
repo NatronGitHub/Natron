@@ -19,6 +19,9 @@
 
 // A plug-in that supports OpenGL render but sets kOfxImageEffectPropCPURenderSupported (OFX 1.5.1) to
 // "false" can only render with OpenGL: Natron must treat it like an OpenGL render support of "needed".
+// One that sets it to "false" on its instance only (its descriptor can render on the CPU) never renders on the CPU
+// either: "A host SHOULD render a plug-in that sets this property to "false" only with a GPU API that the plug-in sets
+// to "true" or "needed" [...], never with images in CPU memory" (ofxGPURender.h).
 // The plug-ins that Natron doesn't offer for new nodes (Plugin::isOffered()): which ones, their project nodes, the
 // documentation, and the versions, readers and writers that the lookups pick.
 
@@ -54,9 +57,16 @@
 #include "Engine/PlaceholderNode.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
+#include "Engine/KnobTypes.h"
+#include "Engine/Settings.h"
 
 #include "OfxTestPlugin.h"
 #include "TestUtils.h"
+
+// Tests/OfxTestPlugin/NatronTestPluginCPURenderSupport.cpp
+#define kNatronTestPluginCPUFalseOnInstance "net.natron.test.CPUFalseOnInstance"
+#define kNatronTestPluginCPUFalseOnInstanceGL "net.natron.test.CPUFalseOnInstanceGL"
+#define kNatronTestPluginCPUFalseOnInstanceGLAttachFails "net.natron.test.CPUFalseOnInstanceGLAttachFails"
 
 NATRON_NAMESPACE_USING
 
@@ -550,4 +560,187 @@ TEST(OfxCPURenderSupport, PyPlugKeepsItsNodesButScriptsAndToolsetsAreRefused)
                                                                                       "sys.modules.pop('NatronTestNotOfferedScript', None)\n", &err, &out) ) << err;
     }
     project->resetProject();
+}
+
+namespace {
+// The premise of the tests below: the descriptor of node's plug-in can render on the CPU, its instance can't.
+void
+checkCPUFalseOnInstanceOnly(const NodePtr& node)
+{
+    EXPECT_TRUE( node->getPlugin()->isCPURenderSupported() ) << "the descriptor says CPU \"true\"";
+    EXPECT_FALSE( node->getEffectInstance()->canRenderOnCPU() ) << "the instance says CPU \"false\"";
+}
+
+// Render a frame of node (of a plug-in of NatronTestPluginCPURenderSupport.cpp named name), and check that the
+// render failed without calling the plug-in, and printed a message that contains expectedMessage and the node's
+// label (in background mode, the persistent message goes to stdout). Destroys the node.
+void
+checkDoesNotRender(const NodePtr& node,
+                   const std::string& name,
+                   const std::string& expectedMessage)
+{
+    const int renders = NatronTestPlugin::counter(name + ".renders");
+    testing::internal::CaptureStdout();
+    const ImagePtr image = NatronTestPlugin::renderFrame(node, 1.);
+    const std::string output = testing::internal::GetCapturedStdout();
+    EXPECT_FALSE( bool(image) ) << "the plug-in was rendered on the CPU";
+    EXPECT_EQ( renders, NatronTestPlugin::counter(name + ".renders") );
+    EXPECT_NE( std::string::npos, output.find(expectedMessage) ) << output;
+    EXPECT_NE( std::string::npos, output.find( node->getLabel() ) ) << output;
+
+    node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+}
+
+// Create a node of CPUFalseOnInstanceGL, which needs OpenGL (its instance's CPU "false" with OpenGL "true") while
+// every switch allows OpenGL (OpenGL rendering is enabled in the Preferences).
+NodePtr
+createCPUFalseOnInstanceGLNode(const char* pluginID = kNatronTestPluginCPUFalseOnInstanceGL)
+{
+    NodePtr node = NatronTest::createNode(pluginID);
+    if (node) {
+        checkCPUFalseOnInstanceOnly(node);
+        EXPECT_EQ( ePluginOpenGLRenderSupportNeeded, node->getCurrentOpenGLRenderSupport() );
+    }
+
+    return node;
+}
+
+const char kNoGPUApiMessage[] = "cannot render on the CPU, and none of the GPU APIs it supports can render in this build.";
+const char kOpenGLDisabledMessage[] = "cannot render on the CPU, and OpenGL rendering is disabled or not available for it";
+} // anonymous namespace
+
+// kOfxImageEffectPropCPURenderSupported "false" set by the instance only, with OpenGL "false": the plug-in's descriptor
+// can render on the CPU, so the render must check the instance (EffectInstance::canRenderOnCPU()).
+TEST(OfxCPURenderSupport, NoCPUOnInstanceDoesNotRender)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginCPUFalseOnInstance }) ) {
+        return;
+    }
+    NodePtr node = NatronTest::createNode(kNatronTestPluginCPUFalseOnInstance);
+    ASSERT_TRUE( bool(node) );
+    checkCPUFalseOnInstanceOnly(node);
+    EXPECT_EQ( ePluginOpenGLRenderSupportNone, node->getCurrentOpenGLRenderSupport() );
+    checkDoesNotRender(node, "CPUFalseOnInstance", kNoGPUApiMessage);
+}
+
+// The same, with OpenGL "true" and OpenGL rendering disabled in Preferences > GPU Rendering, NatronRenderer's default
+// (or not available): its node says so. No OpenGL renderer needed. With another GPU API enabled, where one is
+// available (the fake CUDA driver of TestsCUDAFake, Metal, OpenCL), the project allows GPU rendering
+// (Project::isGPURenderingEnabledInProject()) and the instance "needs" OpenGL (OfxHost::applyCPURenderSupport()): its
+// render failed without a message, as if all the OpenGL contexts were taken.
+TEST(OfxCPURenderSupport, NoCPUOnInstancePreferencesOpenGLDisabledDoesNotRender)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginCPUFalseOnInstanceGL }) ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering disabler(Settings::eEnableOpenGLDisabled);
+    ASSERT_FALSE( appPTR->getCurrentSettings()->isOpenGLRenderingEnabled() );
+    std::unique_ptr<NatronTest::ScopedGPURendering> otherApi;
+    for ( const char * knobName : { "enableCUDARendering", "enableMetalRendering", "enableOpenCLRendering" } ) {
+        const KnobIPtr knob = appPTR->getCurrentSettings()->getKnobByName(knobName);
+        if ( knob && !knob->getIsSecret() ) {
+            otherApi.reset( new NatronTest::ScopedGPURendering(Settings::eEnableOpenGLEnabled, knobName) );
+            break;
+        }
+    }
+    NodePtr node = NatronTest::createNode(kNatronTestPluginCPUFalseOnInstanceGL);
+    ASSERT_TRUE( bool(node) );
+    checkCPUFalseOnInstanceOnly(node);
+    EXPECT_EQ( otherApi ? ePluginOpenGLRenderSupportNeeded : ePluginOpenGLRenderSupportNone, node->getCurrentOpenGLRenderSupport() );
+    // Node::getOpenGLRenderUnavailableMessage(): "not available" comes first
+    const char* expected = appPTR->hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering) ?
+                           "needs OpenGL rendering, which is disabled: see Preferences > GPU Rendering" :
+                           "needs OpenGL rendering, which is not available: ";
+    checkDoesNotRender(node, "CPUFalseOnInstanceGL", expected);
+}
+
+// The same, with OpenGL disabled on the node (its "GPU Rendering" parameter): it doesn't render on the CPU instead.
+// (With OpenGL rendering enabled in the Preferences, so that the node's parameter is the only reason.)
+TEST(OfxCPURenderSupport, NoCPUOnInstanceOpenGLDisabledDoesNotRender)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginCPUFalseOnInstanceGL }) || !NatronTest::requireOpenGLRendering() ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler(Settings::eEnableOpenGLEnabled);
+    NodePtr node = createCPUFalseOnInstanceGLNode();
+    ASSERT_TRUE( bool(node) );
+    KnobChoicePtr gpuRendering = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("enableGPURendering") );
+    ASSERT_TRUE( bool(gpuRendering) );
+    gpuRendering->setValue(1); // Disabled
+    EXPECT_EQ( ePluginOpenGLRenderSupportNone, node->getCurrentOpenGLRenderSupport() );
+    checkDoesNotRender(node, "CPUFalseOnInstanceGL", kOpenGLDisabledMessage);
+}
+
+// The same, with OpenGL disabled for the project (Project Settings > GPU Rendering) instead of the node.
+TEST(OfxCPURenderSupport, NoCPUOnInstanceProjectOpenGLDisabledDoesNotRender)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginCPUFalseOnInstanceGL }) || !NatronTest::requireOpenGLRendering() ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler(Settings::eEnableOpenGLEnabled);
+    NodePtr node = createCPUFalseOnInstanceGLNode();
+    ASSERT_TRUE( bool(node) );
+    KnobChoicePtr gpuRendering = std::dynamic_pointer_cast<KnobChoice>( node->getApp()->getProject()->getKnobByName("gpuRendering") );
+    ASSERT_TRUE( bool(gpuRendering) );
+    struct ProjectGPURenderingRestorer
+    {
+        KnobChoicePtr knob;
+        int value;
+        ~ProjectGPURenderingRestorer() { knob->setValue(value); }
+    } restorer = { gpuRendering, gpuRendering->getValue() };
+    gpuRendering->setValue(1); // Disabled
+    EXPECT_EQ( ePluginOpenGLRenderSupportNone, node->getCurrentOpenGLRenderSupport() );
+    checkDoesNotRender(node, "CPUFalseOnInstanceGL", kOpenGLDisabledMessage);
+}
+
+// The same, with the plug-in's OpenGL switch turned off in Preferences > Plug-ins (Plugin::isOpenGLEnabled()) after
+// the node was created: the render reads it each time, no restart.
+TEST(OfxCPURenderSupport, NoCPUOnInstancePluginOpenGLDisabledDoesNotRender)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginCPUFalseOnInstanceGL }) || !NatronTest::requireOpenGLRendering() ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler(Settings::eEnableOpenGLEnabled);
+    Plugin* plugin = appPTR->getPluginBinary(QString::fromUtf8(kNatronTestPluginCPUFalseOnInstanceGL), -1, -1, false);
+    ASSERT_TRUE(plugin != NULL);
+    ASSERT_TRUE( plugin->isOpenGLEnabled() );
+    NodePtr node = createCPUFalseOnInstanceGLNode();
+    ASSERT_TRUE( bool(node) );
+    struct OpenGLRestorer
+    {
+        Plugin* plugin;
+        bool wasEnabled;
+        ~OpenGLRestorer() { plugin->setOpenGLEnabled(wasEnabled); }
+    } restorer = { plugin, plugin->isOpenGLEnabled() };
+    plugin->setOpenGLEnabled(false);
+    EXPECT_EQ( ePluginOpenGLRenderSupportNone, node->getCurrentOpenGLRenderSupport() );
+    // (Node::getOpenGLRenderUnavailableMessage())
+    checkDoesNotRender(node, "CPUFalseOnInstanceGL", "needs OpenGL rendering, which is disabled in the Preferences for this plug-in: please enable it.");
+}
+
+// The same, whose OpenGL context fails to attach: the render fails without calling the plug-in, says so, and says so
+// again in the next render, after its message was cleared (the node no longer tries OpenGL then, and can't render on
+// the CPU either).
+TEST(OfxCPURenderSupport, NoCPUOnInstanceOpenGLAttachFailedDoesNotRender)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginCPUFalseOnInstanceGLAttachFails }) || !NatronTest::requireOpenGLRendering() ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler(Settings::eEnableOpenGLEnabled);
+    NodePtr node = createCPUFalseOnInstanceGLNode(kNatronTestPluginCPUFalseOnInstanceGLAttachFails);
+    ASSERT_TRUE( bool(node) );
+    const char kAttachFailedMessage[] = "needs OpenGL rendering, but it failed to attach the OpenGL context.";
+    const int attach = NatronTestPlugin::counter("CPUFalseOnInstanceGLAttachFails.attach");
+    const int renders = NatronTestPlugin::counter("CPUFalseOnInstanceGLAttachFails.renders");
+    testing::internal::CaptureStdout();
+    EXPECT_FALSE( bool( NatronTestPlugin::renderFrame(node, 1.) ) );
+    const std::string output = testing::internal::GetCapturedStdout();
+    EXPECT_EQ( attach + 1, NatronTestPlugin::counter("CPUFalseOnInstanceGLAttachFails.attach") );
+    EXPECT_EQ( renders, NatronTestPlugin::counter("CPUFalseOnInstanceGLAttachFails.renders") );
+    EXPECT_NE( std::string::npos, output.find(kAttachFailedMessage) ) << output;
+    EXPECT_EQ( ePluginOpenGLRenderSupportNone, node->getCurrentOpenGLRenderSupport() );
+
+    node->clearPersistentMessage(false /*recurse*/);
+    checkDoesNotRender(node, "CPUFalseOnInstanceGLAttachFails", kAttachFailedMessage);
+    EXPECT_EQ( attach + 1, NatronTestPlugin::counter("CPUFalseOnInstanceGLAttachFails.attach") ) << "OpenGL is not tried again";
 }

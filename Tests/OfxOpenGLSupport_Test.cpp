@@ -288,6 +288,34 @@ TEST(OfxOpenGLSupport, NeededButDisabled)
     node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
 }
 
+// A plug-in that needs OpenGL, with its OpenGL switch off in Preferences > Plug-ins: the render fails without calling
+// it, and its node says to turn the switch on, which the render reads each time (no restart).
+TEST(OfxOpenGLSupport, NeededButDisabledForThePluginSaysSo)
+{
+    if ( !canRunTest(kNatronTestPluginGLAttachFailedNeeded, true) ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler(Settings::eEnableOpenGLEnabled);
+    NodePtr node = createNode(kNatronTestPluginGLAttachFailedNeeded);
+    ASSERT_TRUE( bool(node) );
+    PluginOpenGLOff off(kNatronTestPluginGLAttachFailedNeeded);
+    ASSERT_TRUE( off.plugin() );
+
+    const int attach = NatronTestPlugin::counter("GLAttachFailedNeeded.attach");
+    const int cpuRenders = NatronTestPlugin::counter("GLAttachFailedNeeded.cpuRenders");
+    // (in background mode, the persistent message goes to stdout)
+    testing::internal::CaptureStdout();
+    EXPECT_FALSE( bool( renderFrame(node, 1.) ) );
+    const std::string output = testing::internal::GetCapturedStdout();
+    EXPECT_EQ( attach, NatronTestPlugin::counter("GLAttachFailedNeeded.attach") );
+    EXPECT_EQ( cpuRenders, NatronTestPlugin::counter("GLAttachFailedNeeded.cpuRenders") );
+    EXPECT_NE( std::string::npos, output.find("needs OpenGL rendering, which is disabled in the Preferences for this plug-in: please enable it.") )
+            << output;
+    EXPECT_EQ( std::string::npos, output.find("restart") ) << output;
+
+    node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+}
+
 // A plug-in that needs OpenGL but set kOfxImageEffectPropCPURenderSupported to "true" itself may render on the CPU
 // (openfx HostSupport's ImageEffect::canRenderOnCPU()): when attaching the context fails, the frame is rendered again
 // on the CPU (OpenGL::cpuRetryAllowed()), and OpenGL is not tried again. With the default "true", it fails

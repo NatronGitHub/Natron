@@ -652,7 +652,11 @@ PreferencesPanel::createPluginsView(QGridLayout* pluginsFrameLayout)
     _imp->pluginsView = new QTreeWidget(this);
     _imp->pluginsView->setAttribute(Qt::WA_MacShowFocusRect, 0);
 
-    Label* restartWarningLabel = new Label(tr("<i>Changing any plug-in property requires a restart of %1</i>").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ), this);
+    // Enabled builds the menus at launch; render scale is read when a node is created (EffectInstance); multi-threading
+    // and the GPU switches are read at each render (Node::getCurrentRenderThreadSafety(), Node::getGPUApiLevels())
+    Label* restartWarningLabel = new Label(tr("<i>Enabling or disabling a plug-in requires a restart of %1. Render scale "
+                                              "support applies to the nodes created after the change, and the other "
+                                              "switches apply from the next render.</i>").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ), this);
     pluginsFrameLayout->addWidget(restartWarningLabel, pluginsFrameLayout->rowCount(), 0, 1, 2);
 
     _imp->pluginFilterLabel = new Label(tr("Plugin Filter"), this);
