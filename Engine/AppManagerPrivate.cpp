@@ -813,8 +813,8 @@ AppManagerPrivate::addOpenGLRequirementsString(QString& str, OpenGLRequirementsT
             str += QString::fromUtf8("GL_ARB_vertex_buffer_object,GL_ARB_pixel_buffer_object");
             str += QLatin1Char('\n');
 #ifdef __NATRON_WIN32__
-            str += tr("To fix this: Re-start the installer, select \"Package manager\" and then install the \"Software OpenGL\" component.\n");
-            str += tr("If you don't have the installer you can manually copy opengl32.dll located in the \"bin\\mesa\" directory of your %1 installation to the \"bin\" directory.").arg(QLatin1String(NATRON_APPLICATION_NAME));
+            str += tr("To fix this, use the software OpenGL renderer that comes with %1 (much slower): if you installed %1, run its Setup.exe again and select the \"OpenGL Software Renderer (FOR LEGACY HARDWARE ONLY)\" component.\n").arg(QLatin1String(NATRON_APPLICATION_NAME));
+            str += tr("With the portable zip, copy the DLLs of the \"bin\\mesa\" folder of %1 to its \"bin\" folder.").arg(QLatin1String(NATRON_APPLICATION_NAME));
 #endif
             break;
         }
