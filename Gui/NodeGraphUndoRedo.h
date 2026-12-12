@@ -474,7 +474,12 @@ private:
         std::map<int, NodeToConnect> connections;
     };
 
+    // Pastes the nodes of _groupsToInline next to their groups and fills _groupNodes; when a node can't be pasted,
+    // deletes the nodes it pasted and returns false.
+    bool inlineGroups();
+
     NodeGraph* _graph;
+    std::list<NodeGuiWPtr> _groupsToInline; // the groups to expand, in the first redo()
     std::list<InlinedGroup> _groupNodes;
     bool _firstRedoCalled;
 };

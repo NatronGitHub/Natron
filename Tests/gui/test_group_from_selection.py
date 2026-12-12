@@ -1,6 +1,7 @@
 # Regression test for #1462: "Group from selection" (Ctrl+G) keeps the links between the selected nodes when a
 # selected node feeds several selected nodes; only the inputs coming from outside the selection get Input nodes.
-# When a selected node can't be copied into the group, Ctrl+G changes nothing (#2794).
+# When a selected node can't be copied into the group, Ctrl+G changes nothing (#2794), and when a node of a group
+# can't be pasted out of it, expanding the group (Ctrl+Alt+G) changes nothing (#2799).
 import NatronGuiTest
 from natrontest import *
 
@@ -101,3 +102,64 @@ check(input_name(failing, 0) == "fail_src" and input_name(fail_out, 0) == failin
       "Ctrl+G with a failed copy: the connections %r, %r" % (input_name(failing, 0), input_name(fail_out, 0)))
 check(app.getUndoHistory()[:app.getUndoIndex()] == done and app.getUndoIndex() == len(done),
       "Ctrl+G with a failed copy added an undo step: %r" % app.getUndoHistory()[:app.getUndoIndex()])
+
+# #2799: expanding a group (Ctrl+Alt+G) whose node can't be pasted out of it (its create-instance action fails)
+# leaves the group and the graph as they are, and adds no undo step
+groups_before = set(g.getScriptName() for g in nodes_of(app, GROUP))
+app.setSelection([failing, fail_out])
+NatronGuiTest.sendKey("NodeGraph", "Ctrl+G")
+wait_idle()
+new_groups = [g for g in nodes_of(app, GROUP) if g.getScriptName() not in groups_before]
+check(len(new_groups) == 1, "Ctrl+G did not make a group of the ActionStatus node: %r" % [g.getScriptName() for g in new_groups])
+grp = new_groups[0]
+inner = sorted(n.getScriptName() for n in grp.getChildren())
+names_before = sorted(n.getScriptName() for n in app.getChildren())
+done = app.getUndoHistory()[:app.getUndoIndex()]
+app.setSelection([grp])
+set_test_plugin_counter("ActionStatus.status.createInstance", kOfxStatFailed)
+NatronGuiTest.clearDialogLog()
+NatronGuiTest.setDialogAnswers(["ok"])
+try:
+    NatronGuiTest.sendKey("NodeGraph", "Ctrl+Alt+G")
+    wait_idle()
+finally:
+    set_test_plugin_counter("ActionStatus.status.createInstance", 0)
+    NatronGuiTest.setDialogAnswers([])
+log = NatronGuiTest.getDialogLog()
+check(len(log) == 1 and log[0]["type"] == "dialog", "Ctrl+Alt+G with a failed paste: the dialogs %r" % log)
+names = sorted(n.getScriptName() for n in app.getChildren())
+check(names == names_before, "Ctrl+Alt+G with a failed paste: the nodes %r, before %r" % (names, names_before))
+check(sorted(n.getScriptName() for n in grp.getChildren()) == inner, "Ctrl+Alt+G with a failed paste changed the group")
+check(input_name(grp, 0) == "fail_src", "Ctrl+Alt+G with a failed paste: the group's input %r" % input_name(grp, 0))
+check(app.getUndoHistory()[:app.getUndoIndex()] == done and app.getUndoIndex() == len(done),
+      "Ctrl+Alt+G with a failed paste added an undo step: %r" % app.getUndoHistory()[:app.getUndoIndex()])
+
+# #2799 with two groups, the one that can be expanded selected first: the nodes pasted out of it are removed too
+ok_grp = app.createNode(GROUP)
+check(ok_grp is not None, "createNode(Group) failed")
+ok_grp.setPosition(600, 100)
+ok_dot = app.createNode(DOT, -1, ok_grp)
+check(ok_dot is not None, "createNode(Dot) in the group failed")
+ok_dot.setScriptName("ok_dot")
+wait_idle()
+ok_inner = sorted(n.getScriptName() for n in ok_grp.getChildren())
+names_before = sorted(n.getScriptName() for n in app.getChildren())
+done = app.getUndoHistory()[:app.getUndoIndex()]
+app.setSelection([ok_grp, grp])
+set_test_plugin_counter("ActionStatus.status.createInstance", kOfxStatFailed)
+NatronGuiTest.clearDialogLog()
+NatronGuiTest.setDialogAnswers(["ok"])
+try:
+    NatronGuiTest.sendKey("NodeGraph", "Ctrl+Alt+G")
+    wait_idle()
+finally:
+    set_test_plugin_counter("ActionStatus.status.createInstance", 0)
+    NatronGuiTest.setDialogAnswers([])
+log = NatronGuiTest.getDialogLog()
+check(len(log) == 1 and log[0]["type"] == "dialog", "Ctrl+Alt+G of two groups with a failed paste: the dialogs %r" % log)
+names = sorted(n.getScriptName() for n in app.getChildren())
+check(names == names_before, "Ctrl+Alt+G of two groups with a failed paste: the nodes %r, before %r" % (names, names_before))
+check(sorted(n.getScriptName() for n in ok_grp.getChildren()) == ok_inner and
+      sorted(n.getScriptName() for n in grp.getChildren()) == inner, "Ctrl+Alt+G of two groups with a failed paste changed a group")
+check(app.getUndoHistory()[:app.getUndoIndex()] == done and app.getUndoIndex() == len(done),
+      "Ctrl+Alt+G of two groups with a failed paste added an undo step: %r" % app.getUndoHistory()[:app.getUndoIndex()])
