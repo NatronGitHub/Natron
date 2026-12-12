@@ -1658,9 +1658,19 @@ GroupFromSelectionCommand::redo()
         // Copy all the selected nodes and paste them in the newly created Group. The originals are
         // deleted below, so the copies of a single-instance plug-in are not refused.
         std::list<std::pair<std::string, NodeGuiPtr> > newNodes;
+        bool copied;
         {
             OfxEffectInstance::AllowExtraSingleInstances allowMovingSingleInstances;
-            _graph->copyNodesAndCreateInGroup(originalNodes, isGrp, newNodes);
+            copied = _graph->copyNodesAndCreateInGroup(originalNodes, isGrp, newNodes);
+        }
+        if (!copied) {
+            // createNode() said why a copy failed: remove the group with the copies, leave the originals as they are,
+            // and QUndoStack::push() deletes this obsolete command, which adds no undo step (#2794)
+            containerNode->destroyNode(false, false);
+            _group.reset();
+            setObsolete(true);
+
+            return;
         }
 
         for (std::list<std::pair<std::string, NodeGuiPtr> >::iterator it = newNodes.begin(); it != newNodes.end(); ++it) {

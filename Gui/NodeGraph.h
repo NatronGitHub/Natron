@@ -137,7 +137,9 @@ public:
 
     bool areOptionalInputsAutoHidden() const;
 
-    void copyNodesAndCreateInGroup(const NodesGuiList& nodes,
+    // Creates copies of nodes in group, connected as the originals. Returns false, and leaves the copies unconnected,
+    // if a copy could not be created (createNode() said why).
+    bool copyNodesAndCreateInGroup(const NodesGuiList& nodes,
                                    const NodeCollectionPtr& group,
                                    std::list<std::pair<std::string, NodeGuiPtr> >& createdNodes);
 
