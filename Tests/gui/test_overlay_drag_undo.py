@@ -183,8 +183,9 @@ def type_value(name, value):
 
 
 # Animated, typed in the panel three times at a frame without a key during a render: the first change adds a
-# key and the others modify it, as outside a render, so that the timeline has one mark for it. The undo of the
-# others sets the key back to the first value, and the undo of the first removes it, with its mark. Each change
+# key and the others modify it, as outside a render, so that the timeline has one mark for it. Each typed value is its
+# own undo step: the undo of the third and the second sets the key back to the first value, and the undo of the first
+# removes it, with its mark. Each change
 # used to add a key as the internal curve saw it, and a mark (at frame 0), of which the undo removed one; the undo
 # of a modified key removed it, and the undo of an added key set a key at frame 0.
 app.timelineSetTime(frame + 20)
@@ -199,21 +200,24 @@ during_marks = sorted(NatronGuiTest.getTimelineKeyframes())
 check(during_marks == sorted(marks + [frame + 20]),
       "the timeline keyframe marks during the render are %r instead of %r and one at %d" % (during_marks, marks, frame + 20))
 wait_idle()
-undo("Viewer1")  # the second and third changes (one undo step)
+undo("Viewer1")  # the third change
+check(x.getValueAtTime(frame + 20) == 200.0, "after the undo of the third panel edit, x is %r instead of 200"
+      % (x.getValueAtTime(frame + 20),))
+undo("Viewer1")  # the second change
 step_marks = sorted(NatronGuiTest.getTimelineKeyframes())
-print("panel edits: after one undo, x has %d keys, x = %r, the timeline marks are %r"
+print("panel edits: after two undos, x has %d keys, x = %r, the timeline marks are %r"
       % (x.getNumKeys(), x.getValueAtTime(frame + 20), step_marks))
-check(x.getNumKeys() == 3, "after one undo of the panel edits, x has %d keys instead of 3" % x.getNumKeys())
-check(x.getValueAtTime(frame + 20) == 100.0, "after one undo of the panel edits, x is %r instead of 100" % (x.getValueAtTime(frame + 20),))
+check(x.getNumKeys() == 3, "after two undos of the panel edits, x has %d keys instead of 3" % x.getNumKeys())
+check(x.getValueAtTime(frame + 20) == 100.0, "after two undos of the panel edits, x is %r instead of 100" % (x.getValueAtTime(frame + 20),))
 check(step_marks == sorted(marks + [frame + 20]),
-      "after one undo of the panel edits, the timeline keyframe marks are %r instead of %r and one at %d" % (step_marks, marks, frame + 20))
+      "after two undos of the panel edits, the timeline keyframe marks are %r instead of %r and one at %d" % (step_marks, marks, frame + 20))
 undo("Viewer1")  # the first change
 after_marks = sorted(NatronGuiTest.getTimelineKeyframes())
-print("panel edits: after two undos, x has %d keys, the timeline marks are %r" % (x.getNumKeys(), after_marks))
-check(x.getNumKeys() == 2, "after two undos of the panel edits, x has %d keys instead of 2" % x.getNumKeys())
-check(x.getKeyIndex(0) == -1, "after two undos of the panel edits, x has a key at frame 0")
-check(x.getValueAtTime(frame + 20) == 0.0, "after two undos of the panel edits, x is %r instead of 0" % (x.getValueAtTime(frame + 20),))
-check(after_marks == marks, "after two undos of the panel edits, the timeline keyframe marks are %r instead of %r" % (after_marks, marks))
+print("panel edits: after three undos, x has %d keys, the timeline marks are %r" % (x.getNumKeys(), after_marks))
+check(x.getNumKeys() == 2, "after three undos of the panel edits, x has %d keys instead of 2" % x.getNumKeys())
+check(x.getKeyIndex(0) == -1, "after three undos of the panel edits, x has a key at frame 0")
+check(x.getValueAtTime(frame + 20) == 0.0, "after three undos of the panel edits, x is %r instead of 0" % (x.getValueAtTime(frame + 20),))
+check(after_marks == marks, "after three undos of the panel edits, the timeline keyframe marks are %r instead of %r" % (after_marks, marks))
 
 # Static, during a render: a key set, then a typed value, modifies that key; the removal of the only key, then a
 # typed value, leaves the parameter static with that value. The queued value was keyed (or not) as the internal

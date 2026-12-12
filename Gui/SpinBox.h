@@ -105,6 +105,10 @@ public:
 
     double getLastValidValueBeforeValidation() const;
 
+    // True while valueChanged() is emitted for a typed value committed by Return or the focus out (false for the arrow
+    // keys and the wheel)
+    bool isCommittingTypedValue() const;
+
 protected:
 
     void increment(int delta, int shift);
