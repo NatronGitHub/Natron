@@ -14,7 +14,7 @@ printStatusMessage "Building documentation..."
 NATRON_DOC_PATH="${TMP_PATH}/Natron/Documentation"
 pushd "$NATRON_DOC_PATH"
 
-# The plug-in reference (Documentation/source/plugins, _group*.rst, _nodes.rst, _prefs.rst) is committed:
+# The plug-in reference (Documentation/source/plugins, _group*.rst, _nodes.rst) is committed:
 # it is regenerated from a build with all the plug-ins (see tools/README.md), not here.
 # Set GENPLUGINDOCS=true to regenerate it with tools/genStaticDocs.sh (Python 3 and GNU sed) before
 # building the HTML.

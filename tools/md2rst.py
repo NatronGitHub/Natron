@@ -17,9 +17,10 @@ escaped, and *_|` are also escaped inside a word next to a non-alphanumeric char
 escape_string); block-level HTML is written as a raw HTML block (pandoc made a <div> a container).
 
 Not supported, their characters kept as they are: footnotes, citations, raw TeX, definition lists,
-block quotes, implicit figures (an image alone in a paragraph stays an inline image), and the
-simple, multiline and grid tables of the Markdown input (pipe tables are supported). Brackets or
-emphasis nested hundreds deep exceed Python's recursion limit.
+block quotes, reference-style links ([text][ref] with a [ref]: url line), implicit figures (an
+image alone in a paragraph stays an inline image), and the simple, multiline and grid tables of
+the Markdown input (pipe tables are supported). Brackets or emphasis nested hundreds deep exceed
+Python's recursion limit.
 
 Usage: md2rst.py input.md output.rst
 """
@@ -163,6 +164,7 @@ class InlineParser:
         return out, pos
 
     def inline(self, pos):
+        """One inline at pos (pandoc's inline): (inlines, next position), or None."""
         if pos >= self.n:
             return None
         for p in (self.p_whitespace, self.p_str, self.p_endline, self.p_code, self.p_strong_or_emph,
@@ -179,6 +181,7 @@ class InlineParser:
 
     # -- parsers
     def p_whitespace(self, pos):
+        """Spaces (pandoc's whitespace): a Space, or a LineBreak before a newline after two spaces."""
         if self.at(pos) not in (' ', '\t'):
             return None
         p = pos + 1
@@ -196,6 +199,10 @@ class InlineParser:
         return [('Space',)], p
 
     def p_str(self, pos):
+        """A word (pandoc's str): letters, digits and inner dots.
+
+        An abbreviation ("e.g.") followed by a space and a word gets a no-break space.
+        """
         p = pos
         while p < self.n:
             c = self.s[p]
@@ -223,6 +230,7 @@ class InlineParser:
         return [('Str', result)], p
 
     def p_endline(self, pos):
+        """A newline inside a paragraph (pandoc's endline): a SoftBreak, unless a blank line or a fence follows."""
         if self.at(pos) != '\n':
             return None
         p = pos + 1
@@ -243,6 +251,7 @@ class InlineParser:
         return self.s.startswith('```', q) or self.s.startswith('~~~', q)
 
     def p_code(self, pos):
+        """A code span (pandoc's code): backticks, up to the same number of backticks."""
         if self.at(pos) != '`':
             return None
         p = pos
@@ -296,6 +305,7 @@ class InlineParser:
         return pos + k
 
     def many_until_ender(self, c, k, pos):
+        """Inlines up to the closing delimiter of c repeated k times (pandoc's many1Till inline (ender c k))."""
         out = []
         while pos < self.n:
             if self.ender(c, k, pos) is not None:
@@ -309,6 +319,7 @@ class InlineParser:
         return out, pos
 
     def p_strong_or_emph(self, pos):
+        """Emphasis or strong emphasis with * or _ (pandoc's strongOrEmph)."""
         c = self.at(pos)
         if c not in ('*', '_'):
             return None
@@ -332,6 +343,7 @@ class InlineParser:
         return [('Str', cs)], p
 
     def three(self, c, pos):
+        """After three delimiters (pandoc's three): strong, emphasis or both, in the order they close."""
         contents, pos = self.many_until_ender(c, 1, pos)
         e = self.ender(c, 3, pos)
         if e is not None:
@@ -348,6 +360,7 @@ class InlineParser:
         return concat([('Str', c * 3)], contents), pos
 
     def two(self, c, prefix, pos):
+        """After two delimiters (pandoc's two): strong emphasis."""
         contents = []
         while pos < self.n:
             if self.ender(c, 2, pos) is not None:
@@ -367,6 +380,7 @@ class InlineParser:
         return concat([('Str', c * 2)], prefix, contents), pos
 
     def one(self, c, prefix, pos):
+        """After one delimiter (pandoc's one): emphasis, which may contain strong emphasis."""
         contents = []
         while pos < self.n:
             if self.ender(c, 1, pos) is None:
@@ -511,6 +525,7 @@ class InlineParser:
         return attrs, q + 1
 
     def link_like(self, pos, is_image):
+        """A link or an image (pandoc's link and image): a bracketed label, then a source or a reference."""
         b = self.balanced_brackets(pos)
         if b is None:
             return None
@@ -539,6 +554,7 @@ class InlineParser:
         return self.link_like(pos + 1, True)
 
     def p_math(self, pos):
+        """TeX math (pandoc's math): $...$ inline, $$...$$ display, with pandoc's rules for the dollar signs."""
         if self.at(pos) != '$':
             return None
         if self.s.startswith('$$', pos):
@@ -603,6 +619,7 @@ class InlineParser:
             pos = r[1]
 
     def p_strikeout(self, pos):
+        """Strikeout (pandoc's strikeout): ~~text~~."""
         if not self.s.startswith('~~', pos) or self.at(pos + 2) in ('', ' ', '\t', '\n', '~'):
             return None
 
@@ -624,6 +641,7 @@ class InlineParser:
         return [('Strikeout', trim_inlines(r[0]))], r[1]
 
     def p_sub_or_sup(self, pos, c, kind):
+        """A subscript (~x~) or a superscript (^x^): no unescaped space inside (pandoc's subscript, superscript)."""
         if self.at(pos) != c:
             return None
 
@@ -693,6 +711,7 @@ class InlineParser:
         return None
 
     def p_double_quoted(self, pos):
+        """A smart double-quoted span (pandoc's doubleQuoted)."""
         if self.quote_ctx == 'D':
             return None
         p = self.quote_char(pos, '"“\u0093', ('quot', '#8220', '#147', '#34', 'ldquo'))
@@ -718,6 +737,7 @@ class InlineParser:
             p = r[1]
 
     def p_single_quoted(self, pos):
+        """A smart single-quoted span (pandoc's singleQuoted): not after a word, not closed before a letter."""
         if self.quote_ctx == 'S' or self.last_str_pos == pos:
             return None
         p = self.quote_char(pos, "'‘\u0091", ('#8216', '#145', '#39', 'lsquo'))
@@ -810,6 +830,7 @@ def expand_tabs(line):
 
 
 def list_marker(line):
+    """Return (kind, delimiter, width, start) if line starts a list item (pandoc's listStart), else None."""
     m = LIST_BULLET_RE.match(line)
     if m:
         # a horizontal rule is not a list
@@ -879,6 +900,7 @@ def header_ident(inlines):
 
 
 def stringify(inlines):
+    """The plain text of inlines (pandoc's stringify), for header identifiers."""
     out = []
     for x in inlines:
         t = x[0]
@@ -903,10 +925,13 @@ def stringify(inlines):
 
 
 class BlockParser:
+    """Markdown blocks, as pandoc 2.3.1's Markdown reader parses them (Text.Pandoc.Readers.Markdown)."""
     def __init__(self, used_ids=None):
         self.used_ids = used_ids if used_ids is not None else {}
 
     def parse(self, lines, in_list=False):
+        """Parse lines into blocks (pandoc's parseBlocks). in_list: the lines of a list item, where a list marker ends a
+        paragraph and a paragraph not followed by a blank line or a fence is a Plain."""
         blocks = []
         i = 0
         n = len(lines)
@@ -1022,6 +1047,7 @@ class BlockParser:
         return bool(cells) and all(PIPE_SEP_CELL_RE.match(c) for c in cells) and ('|' in line)
 
     def pipe_table(self, lines, i):
+        """A pipe table at lines[i] (pandoc's pipeTable): return (next line, Table), or (i, None)."""
         n = len(lines)
 
         def read_row(j):
@@ -1059,6 +1085,7 @@ class BlockParser:
         return j, ('Table', [to_cell(c) for c in pad(heads)], [[to_cell(c) for c in r] for r in rows])
 
     def header(self, level, text):
+        """A Header block with pandoc's auto identifier, made unique with a -1, -2... suffix."""
         inlines = parse_inlines(text)
         base = header_ident(inlines)
         ident = base
@@ -1076,6 +1103,7 @@ class BlockParser:
         return ('Header', level, ident, inlines)
 
     def parse_list(self, lines, i, lm):
+        """A bullet or ordered list at lines[i] (pandoc's bulletList, orderedList, listItem and compactify)."""
         kind, delim, _, start = lm
         n = len(lines)
         items = []
@@ -1141,8 +1169,8 @@ def escape_string(s):
     out = []
     n = len(s)
     for i, c in enumerate(s):
-        if c == '\\' or (c in '`*_|' and (i == 0 or i == n - 1
-                                        or not (s[i - 1].isalnum() and s[i + 1].isalnum()))):
+        at_edge = i == 0 or i == n - 1
+        if c == '\\' or (c in '`*_|' and (at_edge or not (s[i - 1].isalnum() and s[i + 1].isalnum()))):
             out.append('\\')
         out.append(c)
     return ''.join(out)
@@ -1192,6 +1220,7 @@ def children(x):
 
 
 def set_children(x, ch):
+    """A copy of the inline x with the children ch."""
     t = x[0]
     if t in STYLES:
         return (t, ch)
@@ -1306,6 +1335,7 @@ def walk_transform(lst):
 
 
 class Writer:
+    """reST output, as pandoc 2.3.1's reST writer (Text.Pandoc.Writers.RST) writes it, with --columns=9000."""
     def __init__(self):
         self.images = []   # (label inlines, url, attrs, link target or None)
 
@@ -1327,6 +1357,7 @@ class Writer:
         return ''.join(out)
 
     def inline(self, x):
+        """The reST of one inline (pandoc's inlineToRST)."""
         t = x[0]
         if t == 'Str':
             return escape_string(x[1])
@@ -1396,6 +1427,7 @@ class Writer:
         return out
 
     def block(self, b):
+        """The lines of a block (pandoc's blockToRST), None for a blank line."""
         t = b[0]
         if t == 'Plain':
             return [line.rstrip(' ') for line in self.inlines(b[1]).split('\n')]
@@ -1449,6 +1481,7 @@ class Writer:
         raise ValueError(t)
 
     def list_item(self, marker, ind, item):
+        """The lines of a list item: the marker, then its blocks indented by ind (pandoc's hang)."""
         lines = self.blocks(item)
         lines = collapse(lines)
         out = []
@@ -1467,6 +1500,7 @@ class Writer:
         return [('' if line is None else line) for line in lines]
 
     def grid_table(self, headers, rows):
+        """A grid table (pandoc's gridTable): columns as wide as their widest line, one line per line break."""
         raw_headers = [self.cell_lines(c) for c in headers]
         raw_rows = [[chomp_lines(self.cell_lines(c)) for c in r] for r in rows]
         ncols = max([len(raw_headers)] + [len(r) for r in raw_rows])
@@ -1507,6 +1541,7 @@ class Writer:
         return out
 
     def document(self, blocks):
+        """The whole page (pandoc's writeRST): the blocks, then the image substitutions."""
         body = collapse(self.blocks(blocks))
         pics = []
         for lab, src, attrs, target in self.images:
@@ -1532,6 +1567,7 @@ class Writer:
 
 
 def show_dim(v):
+    """An image dimension as pandoc's showInPixel/showFl writes it (10% gives 10.0%)."""
     m = re.match(r'^([0-9.]+)(%|px|cm|mm|in|inch|em)?$', v)
     if not m:
         return v

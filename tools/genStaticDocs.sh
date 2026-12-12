@@ -69,12 +69,18 @@ pushd "$TMP_FOLDER"
 for i in *.md; do
     "$PYTHON" "$MD2RST" "$i" "$(echo "$i"|$SED 's/\.md$/.rst/')"
 done
+# CImgBlur's description ends with the compiler that built it ("This plugin was compiled ... using
+# Clang version ..."), which changes with the machine that regenerates the pages: leave that line
+# out (https://github.com/NatronGitHub/openfx-misc/issues/625).
+if [ -f plugins/net.sf.cimg.CImgBlur.md ]; then
+    $SED -i '/^This plugin was compiled .* using /d' plugins/net.sf.cimg.CImgBlur.md
+fi
 # A plug-in that names its own bundle (Shadertoy's presets directory) writes the path of this
 # build's plug-ins: write the path of the macOS application instead, as the committed pages do.
-# This is done on the Markdown, before the tables are laid out. Each OFX_PLUGIN_PATH directory is
-# matched literally (with Natron's Markdown escapes), up to the .ofx.bundle that follows it.
-if [ -n "${OFX_PLUGIN_PATH:-}" ]; then
-    "$PYTHON" - plugins/*.md <<'EOF_PATHS'
+# This is done on the Markdown, before the tables are laid out. The plug-in directories are
+# Natron's bundled one (next to NATRON_BIN, ../Plugins) and the OFX_PLUGIN_PATH ones, each matched
+# literally (with Natron's Markdown escapes), up to the .ofx.bundle that follows it.
+NATRON_BIN="$NATRON_BIN" "$PYTHON" - plugins/*.md <<'EOF_PATHS'
 import os
 import re
 import sys
@@ -87,8 +93,13 @@ def escaped(path):
     return ''.join((r'\\?' if not c.isalnum() and c != '/' else '') + re.escape(c) for c in path)
 
 
-dirs = [d.rstrip('/') for d in os.environ['OFX_PLUGIN_PATH'].split(os.pathsep) if d.strip('/')]
-pattern = re.compile(r'(?:%s)/(?:[^\s/]+/)*?([^\s/]+\\?\.ofx\\?\.bundle)'
+bundled = os.path.join(os.path.dirname(os.path.abspath(os.environ['NATRON_BIN'])), os.pardir, 'Plugins')
+dirs = {os.path.normpath(bundled), os.path.realpath(bundled)}
+for d in os.environ.get('OFX_PLUGIN_PATH', '').split(os.pathsep):
+    dirs.update((d, os.path.realpath(d)) if d else ())
+dirs = sorted(d.rstrip('/') for d in dirs if d.strip('/'))
+# the directory starts the path: not preceded by a path character (/private/tmp/x is not /tmp/x)
+pattern = re.compile(r'(?<![\w./\\-])(?:%s)/(?:[^\s/]+/)*?([^\s/]+\\?\.ofx\\?\.bundle)'
                      % '|'.join(escaped(d) for d in dirs))
 for name in sys.argv[1:]:
     with open(name, encoding='utf-8') as f:
@@ -98,7 +109,6 @@ for name in sys.argv[1:]:
         with open(name, 'w', encoding='utf-8', newline='\n') as f:
             f.write(new)
 EOF_PATHS
-fi
 for i in plugins/*.md; do
     "$PYTHON" "$MD2RST" "$i" "$(echo "$i"|$SED 's/\.md$/.rst/')"
     PLUG="$(echo "$i"|$SED 's/.md//;s#plugins/##')"
