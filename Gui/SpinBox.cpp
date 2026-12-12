@@ -51,6 +51,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include "Gui/GuiApplicationManager.h"
 #include "Gui/GuiMacros.h"
 #include "Gui/KnobGui.h"
+#include "Gui/KnobUndoCommand.h"
 #include "Gui/KnobWidgetDnD.h"
 #include "Gui/SpinBoxValidator.h"
 
@@ -686,10 +687,15 @@ SpinBox::focusInEvent(QFocusEvent* e)
 }
 
 void
-SpinBox::setUneditedText(const QString& text)
+SpinBox::setUneditedValue(double d)
 {
-    QLineEdit::setText(text);
-    _imp->valueWhenEnteringFocus = text;
+    setValue_internal(d, true);
+}
+
+bool
+SpinBox::isTextEdited() const
+{
+    return text() != _imp->valueWhenEnteringFocus;
 }
 
 void
@@ -1020,7 +1026,15 @@ KnobSpinBox::KnobSpinBox(QWidget* parent,
     , knob(knob)
     , dimension(dimension)
     , _dnd( KnobWidgetDnD::create(knob, dimension, this) )
+    , shownExpression()
+    , expressionEdited(false)
+    , editFocused(false)
 {
+    QObject::connect( this, &QLineEdit::textEdited, this, [this]() {
+        if ( !shownExpression.isEmpty() ) {
+            expressionEdited = true;
+        }
+    } );
 }
 
 KnobSpinBox::~KnobSpinBox()
@@ -1044,6 +1058,10 @@ KnobSpinBox::leaveEvent(QEvent* e)
 void
 KnobSpinBox::wheelEvent(QWheelEvent* e)
 {
+    if ( !shownExpression.isEmpty() ) {
+        // the field shows the expression: the wheel doesn't set a value hidden under it
+        return;
+    }
     bool mustIgnore = false;
 
     if ( !_dnd->mouseWheel(e) ) {
@@ -1060,7 +1078,37 @@ void
 KnobSpinBox::keyPressEvent(QKeyEvent* e)
 {
     _dnd->keyPress(e);
+    if ( !shownExpression.isEmpty() && isEnabled() && !isReadOnly() &&
+         ( (e->key() == Qt::Key_Up) || (e->key() == Qt::Key_Down) ) ) {
+        // the field shows the expression: the arrow keys don't set a value hidden under it
+        e->accept();
+
+        return;
+    }
+    if ( !shownExpression.isEmpty() && isEnabled() && !isReadOnly() &&
+         ( (e->key() == Qt::Key_Return) || (e->key() == Qt::Key_Enter) ) ) {
+        // the field shows the expression: Return sets the edited expression (SpinBox would set its result as a
+        // value), or does nothing if it wasn't edited
+        if (expressionEdited) {
+            commitShownExpression();
+        }
+        selectAll();
+        Q_EMIT editingFinished(); // committed: Undo and Redo go to the panel's history again (LineEdit)
+        e->accept();
+
+        return;
+    }
     SpinBox::keyPressEvent(e);
+    if ( editFocused && ( (e->key() == Qt::Key_Return) || (e->key() == Qt::Key_Enter) ) ) {
+        // '=' and an expression typed in a field without one: the validator set it, and the field, which keeps the
+        // focus, shows it, as at a focus in (SpinBox showed its result after the validator, also when the refresh
+        // of the new expression had shown it)
+        const QString expr = currentExpression();
+        if ( !expr.isEmpty() ) {
+            showExpression(expr);
+            selectAll();
+        }
+    }
 }
 
 void
@@ -1121,28 +1169,152 @@ void
 KnobSpinBox::focusInEvent(QFocusEvent* e)
 {
     _dnd->focusIn();
+    shownExpression.clear();
+    expressionEdited = false;
+    editFocused = true;
     SpinBox::focusInEvent(e);
-
+    if (!editFocused) {
+        // a wheel over the field: SpinBox refused the focus, and its clearFocus() sent the FocusOut
+        return;
+    }
 
     //Set the expression so the user can edit it easily
-    shownExpression.clear();
-    valueText.clear();
-    KnobGuiPtr k = knob.lock();
-    if (!k) {
+    const QString expr = currentExpression();
+    if ( !expr.isEmpty() ) {
+        showExpression(expr);
+    }
+}
+
+QString
+KnobSpinBox::currentExpression() const
+{
+    KnobGuiPtr knobUI = knob.lock();
+    KnobIPtr internalKnob = knobUI ? knobUI->getKnob() : KnobIPtr();
+
+    return internalKnob ? QString::fromUtf8( internalKnob->getExpression(dimension).c_str() ) : QString();
+}
+
+void
+KnobSpinBox::showExpression(const QString& expr)
+{
+    shownExpression = expr;
+    QLineEdit::setText(shownExpression);
+    end(false);
+}
+
+void
+KnobSpinBox::setValue(double d)
+{
+    if (!editFocused) {
+        SpinBox::setValue(d);
+
         return;
     }
-    KnobIPtr knob = k->getKnob();
-    if (!knob) {
-        return;
+    if (expressionEdited) {
+        if ( text() != shownExpression ) {
+            // an edit of the shown expression is pending: the text stays
+            return;
+        }
+        // the edit was undone in the field (its own text undo): nothing is pending
+        expressionEdited = false;
     }
-    std::string expr = knob->getExpression(dimension);
-    if ( expr.empty() ) {
-        return;
+    const QString expr = currentExpression();
+    if ( expr.isEmpty() ) {
+        if ( !shownExpression.isEmpty() ) {
+            // the expression is gone (undo, the right-click menu, Python): the field shows the value
+            shownExpression.clear();
+            setUneditedValue(d);
+        } else {
+            SpinBox::setValue(d);
+        }
+    } else if ( !shownExpression.isEmpty() || !isTextEdited() ) {
+        // the field shows the parameter's expression, which may have changed (undo, redo, Python), not its value
+        if (expr != shownExpression) {
+            showExpression(expr);
+        }
     } else {
-        shownExpression = QString::fromUtf8( expr.c_str() );
-        valueText = text();
-        QLineEdit::setText(shownExpression);
-        setCursorPosition(expr.size() - 1);
+        // text typed in the field and not committed yet, e.g. '=' and an expression, which the validator is setting
+        // at Return (keyPressEvent() then shows that expression)
+        SpinBox::setValue(d);
+    }
+}
+
+void
+KnobSpinBox::commitShownExpression()
+{
+    expressionEdited = false;
+    KnobGuiPtr knobUI = knob.lock();
+    KnobIPtr internalKnob = knobUI ? knobUI->getKnob() : KnobIPtr();
+    if (!internalKnob) {
+        return;
+    }
+    QString typed = text().trimmed();
+    if ( typed.startsWith( QLatin1Char('=') ) ) {
+        typed = typed.mid(1).trimmed();
+    }
+    // the parameter's expression, not the one shown at the focus in: an undo or Python may have changed it since
+    const QString current = currentExpression();
+    if ( typed == current.trimmed() ) {
+        return;
+    }
+    // a folded field edits every dimension, as a value typed in it does
+    const int exprDimension = knobUI->getAllDimensionsVisible() ? dimension : -1;
+    const std::string expr = typed.toStdString();
+    bool hasRetVariable = internalKnob->isExpressionUsingRetVariable(dimension);
+    if ( !expr.empty() ) {
+        const int validatedDimension = std::max(exprDimension, 0);
+        const auto isValid = [&](const std::string& expression, bool withRet) {
+            try {
+                std::string result;
+                internalKnob->validateExpression(expression, validatedDimension, withRet, &result);
+            } catch (...) {
+                return false;
+            }
+
+            return true;
+        };
+        if ( !isValid(expr, hasRetVariable) ) {
+            // over an expression that sets ret, a one-line text that doesn't (a number, a formula) is its value
+            if ( !hasRetVariable || typed.contains( QLatin1Char('\n') ) || !isValid(expr, false) ) {
+                // an invalid expression: the expression stays, and the field shows it again. validateExpression()
+                // defines the Python function of the text it validates before it evaluates it, and that function
+                // replaced the one of the expression: define the expression's function again.
+                const std::string kept = internalKnob->getExpression(validatedDimension);
+                if ( !kept.empty() ) {
+                    isValid( kept, internalKnob->isExpressionUsingRetVariable(validatedDimension) );
+                }
+                if ( current.isEmpty() ) {
+                    shownExpression.clear();
+                    showCurrentValue();
+                } else {
+                    showExpression(current);
+                }
+
+                return;
+            }
+            hasRetVariable = false;
+        }
+    }
+    // an empty text clears the expression
+    knobUI->pushUndoCommand( new SetExpressionCommand(internalKnob, hasRetVariable, exprDimension, expr) );
+    const QString newExpression = currentExpression();
+    if ( newExpression.isEmpty() ) {
+        shownExpression.clear();
+        showCurrentValue();
+    } else {
+        showExpression(newExpression);
+    }
+}
+
+void
+KnobSpinBox::showCurrentValue()
+{
+    KnobGuiPtr knobUI = knob.lock();
+    KnobIPtr internalKnob = knobUI ? knobUI->getKnob() : KnobIPtr();
+    if ( KnobDoubleBasePtr isDouble = std::dynamic_pointer_cast<KnobDoubleBase>(internalKnob) ) {
+        setUneditedValue( isDouble->getValue(dimension) );
+    } else if ( KnobIntBasePtr isInt = std::dynamic_pointer_cast<KnobIntBase>(internalKnob) ) {
+        setUneditedValue( isInt->getValue(dimension) );
     }
 }
 
@@ -1150,13 +1322,18 @@ void
 KnobSpinBox::focusOutEvent(QFocusEvent* e)
 {
     _dnd->focusOut();
-    if ( !shownExpression.isEmpty() && (text() == shownExpression) ) {
-        // the expression shown on focus in, not edited: nothing to commit, show the value again (also when the
-        // expression was cleared meanwhile, from the right-click menu)
-        setUneditedText(valueText);
+    editFocused = false;
+    if ( !shownExpression.isEmpty() ) {
+        // the expression shown while the field had the focus: an edit sets the expression; then, or if it wasn't
+        // edited, the field shows the value again and commits nothing (also when the expression was cleared
+        // meanwhile, from the right-click menu)
+        if (expressionEdited) {
+            commitShownExpression();
+        }
+        showCurrentValue();
     }
     shownExpression.clear();
-    valueText.clear();
+    expressionEdited = false;
     SpinBox::focusOutEvent(e);
 }
 
