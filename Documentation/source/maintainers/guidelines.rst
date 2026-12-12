@@ -333,18 +333,20 @@ The workflows are described in :doc:`github-builds`; the rules are:
   after Linux and Windows pass, and it is never a required check. Don't re-run
   a macOS job that was cancelled or got no runner (the package runs'
   exception: `Runner shortages`_ below).
-- **Green CI means Linux and Windows passed**, judged by the latest run of each
-  job, or by the run before a rebase that touches none of the pull request's
-  files (see `Pull requests`_). For a local-tier pull request, green means its
-  local and EC2 Linux results, recorded in the final reconciled review (the
-  commands, their results and the sha they ran on), and its Windows jobs for a
-  C or C++ change; these results, too, still count after a rebase that touches
-  none of its files. A Windows job that didn't run for lack of a runner counts
-  as green if Linux passed (for the local tier, its EC2 Linux run): still
-  queued after 3 hours, or cancelled or timed out before its first build step
-  (within 2 minutes of starting). A job cancelled because a newer run
-  superseded it (``concurrency``) doesn't count: judge the newer run. A job
-  that ran and failed is red.
+- **Green CI means Linux and Windows passed**, judged by the latest run of
+  each job on the pull request's head. When none of the base's commits since
+  the pull request's merge base touches a file of the pull request, that run
+  still counts: the pull request merges without a rebase, or after a rebase
+  that touches none of its files, with no new CI run (see `Pull requests`_).
+  For a local-tier pull request, green means its local and EC2 Linux results,
+  recorded in the final reconciled review (the commands, their results and the
+  sha they ran on), and its Windows jobs for a C or C++ change; these results,
+  too, still count in that case. A Windows job that didn't run for lack of a
+  runner counts as green if Linux passed (for the local tier, its EC2 Linux
+  run): still queued after 3 hours, or cancelled or timed out before its first
+  build step (within 2 minutes of starting). A job cancelled because a newer
+  run superseded it (``concurrency``) doesn't count: judge the newer run. A
+  job that ran and failed is red.
 - **In the package workflows (weekly, on demand, pre-release tags), the macOS
   DMGs are also tested on macOS 15,** besides the latest runner: that test
   blocks publishing when it runs and fails (known failures excepted), but not
@@ -647,33 +649,40 @@ The process, for every pull request, code or documentation:
    change. Without a C or C++ change, no real run is
    expected, and the check above doesn't apply.
    Never rebase the RB-2.6 to RB-2.7 forward merge.
-4. **CI passes** (for a local-tier pull request, its local and EC2 results; see
-   `CI and packages`_): the maintainer reviews it. **Only after the
+4. **CI passes** (for a local-tier pull request, its local and EC2 results;
+   see `CI and packages`_): the maintainer reviews it. **Only after the
    maintainer's approval** is it merged: an approval that names the pull
    request (or a listed set of them), given by the maintainer directly; an
    approval relayed by someone else doesn't count. A condition ("merge when CI
-   passes") is fine, for the pull requests it names. It is merged only when the
-   reviewers say "merge" on the final head, every finding they raised is fixed
-   or answered, CI passes on that head, and it is rebased on the latest base
-   branch. Documentation and SDK pull requests don't wait for CI: they merge
-   once the reviewers say "merge" and the maintainer's approval names them,
-   and the run on the base branch after the merge catches a breakage, which
-   is repaired at once. A rebase that touches none of its files needs no new
-   CI run: none of the base's new commits changes a file of the pull
-   request (``git diff --name-only <old base> <new base>`` shares no file
-   with it), so every commit is "=" in ``git range-diff``. The push of that
-   rebase may start a run, but
-   the reviewers judge green from the run before the rebase (or, for the local
-   tier, from the local and EC2 results before it), and the final reconciled
-   review says so. The merge doesn't wait for that new run, but if it fails
-   before the merge, it counts (step 5). Approved, green pull requests that
-   share no file are merged one after another in the same way, each rebased on
-   the merge before it without a CI re-run; each still needs the maintainer's
-   approval. A pull request that changes after the approval needs the
-   reviewers' re-check, not a new approval. Only the person coordinating the
-   reviews merges. Never enable auto-merge; the administrator override is used
-   only for the approving review that the maintainer's own account can't give
-   (GitHub doesn't let an author approve their own pull request).
+   passes") is fine, for the pull requests it names. It is merged only when
+   the reviewers say "merge" on the final head, every finding they raised is
+   fixed or answered, CI passes on that head, and it is rebased on the latest
+   base branch or needs no rebase. **It needs no rebase** when GitHub reports
+   it mergeable and none of the base's commits since its merge base touches a
+   file of the pull request (``git diff --name-only --no-renames $(git
+   merge-base origin/<base> HEAD) origin/<base>`` shares no file with it): it
+   then merges as it is, without a new CI run, and the base branch's run after
+   the merge catches a combined breakage, which is repaired at once.
+   Documentation and SDK pull requests don't wait for CI: they merge once the
+   reviewers say "merge" and the maintainer's approval names them, and the run
+   on the base branch after the merge catches a breakage, which is repaired at
+   once. A rebase that touches none of its files, the special case of the same
+   rule for a pull request that is rebased anyway, needs no new CI run either:
+   none of the base's new commits changes a file of the pull request (``git
+   diff --name-only --no-renames <old base> <new base>`` shares no file with
+   it), so every commit is "=" in ``git range-diff``. The push of that rebase
+   may start a run, but the reviewers judge green from the run before the
+   rebase (or, for the local tier, from the local and EC2 results before it),
+   and the final reconciled review says so. The merge doesn't wait for that
+   new run, but if it fails before the merge, it counts (step 5). Approved,
+   green pull requests that share no file are merged one after another in the
+   same way, each as it is (or rebased on the merge before it) without a CI
+   re-run; each still needs the maintainer's approval. A pull request that
+   changes after the approval needs the reviewers' re-check, not a new
+   approval. Only the person coordinating the reviews merges. Never enable
+   auto-merge; the administrator override is used only for the approving
+   review that the maintainer's own account can't give (GitHub doesn't let an
+   author approve their own pull request).
 5. **CI fails** (or, in the local tier, a local or EC2 test): put it back to
    draft, fix it, and go back to step 2.
 
@@ -1522,6 +1531,14 @@ and the rule each one replaced, so that the rules themselves need no dates:
        Natron-Tests use through their ``SupportExt`` submodule; the Natron
        layer stays in Natron-Tests' ``parity/natron/``. Natron-Tests depends
        on SupportExt, never the reverse.
+   * - 2026-12-12
+     - A pull request merges without a rebase when GitHub reports it
+       mergeable and none of the base's commits since its merge base touches
+       a file of the pull request: it merges as it is, without a new CI run,
+       and the base branch's run after the merge catches a combined breakage,
+       which is repaired at once (it replaced a rebase on the latest base
+       before every merge). A rebase that touches none of its files without a
+       new CI run is now the special case of that rule.
    * - 2026-12-12
      - The openfx* repositories' tests that run through Natron
        (NatronRenderer or Natron, Natron's Python API, ``.ntp`` projects) move
