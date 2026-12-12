@@ -1511,6 +1511,9 @@ TEST_F(RotoRenderTest, AnimatedFromBecomesMinusInA25Project)
 // The setting is saved with the project when it is checked (.ntp or Python), so that the 2.5 project saved again by 2.6
 // keeps it; a new project doesn't have it. A node pasted from one project into the other converts as the project it is
 // pasted into, and changing the setting in an open project renders again (no cached image of the other conversion).
+// The setting is hidden from the Project Settings panel (secret by default), which neither the load nor the save
+// changes; a Python save, which sets it with app.getProjectParam("natron25AlphaToColor"), loads it on and hidden, and so
+// does a project saved while it was visible.
 TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
 {
     QTemporaryDir tmpDir;
@@ -1654,6 +1657,12 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
     // the setting checked in the open project: the alpha in R, G and B, not the cached black renders; it is saved
     KnobBoolPtr setting = std::dynamic_pointer_cast<KnobBool>( project->getKnobByName("natron25AlphaToColor") );
     ASSERT_TRUE( bool(setting) );
+    // hidden from the panel, and its state is not a change that a project saves
+    const auto expectHidden = [&](const char* what) {
+        EXPECT_TRUE( setting->getIsSecret() ) << what;
+        EXPECT_TRUE( setting->getDefaultIsSecret() ) << what;
+    };
+    expectHidden("saved by 2.6");
     setting->setValue(true, ViewSpec::all(), 0, eValueChangedReasonUserEdited, nullptr);
     checkProject("saved by 2.6, setting checked", eAlphaToColorCopyAlpha);
     ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("alpha-checked.ntp"), false, false, 0, 0, eProjectFileFormatText) );
@@ -1669,21 +1678,46 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
     // saved by 2.5: the alpha in R, G and B; nodes pasted from the 2.6 project too
     ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("alpha-2.5.ntp") ) );
     checkProject("saved by 2.5", eAlphaToColorCopyAlpha);
+    expectHidden("saved by 2.5");
     const std::list<NodeSerializationPtr> copiesOf25 = copyNodes();
     pasteAndCheck(copiesOf26, eAlphaToColorCopyAlpha);
 
     // the 2.5 project saved by 2.6, as .ntp or Python, with the setting: loaded again, still the alpha in R, G and B
     ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("alpha-2.5-saved.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    QByteArray savedText;
     {
         QFile saved( dir + QString::fromUtf8("alpha-2.5-saved.ntp") );
         ASSERT_TRUE( saved.open(QIODevice::ReadOnly) );
-        const QByteArray savedText = saved.readAll();
+        savedText = saved.readAll();
         EXPECT_TRUE( savedText.contains(minor) );
         EXPECT_TRUE( savedText.contains("natron25AlphaToColor") );
     }
     EXPECT_TRUE( project->exportToPython().contains( QString::fromUtf8("natron25AlphaToColor") ) );
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("alpha-2.5-saved.py"), nullptr, eProjectFileFormatPython ) );
     ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("alpha-2.5-saved.ntp") ) );
     checkProject("saved by 2.5, then by 2.6", eAlphaToColorCopyAlpha);
+    expectHidden("saved by 2.5, then by 2.6");
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("alpha-2.5-saved.py") ) );
+    checkProject("saved by 2.5, then by 2.6 as Python", eAlphaToColorCopyAlpha);
+    expectHidden("saved by 2.5, then by 2.6 as Python");
+
+    // saved by a 2.6 version that showed the setting in the panel (its Secret 0): loaded hidden, still on
+    {
+        const QByteArray name("<Name>natron25AlphaToColor</Name>");
+        const QByteArray secret("<Secret>1</Secret>");
+        const auto at = savedText.indexOf(name);
+        ASSERT_GE(at, 0);
+        const auto secretAt = savedText.indexOf(secret, at);
+        ASSERT_GT(secretAt, at);
+        ASSERT_LT( secretAt, savedText.indexOf(QByteArray("</item>"), at) ) << "the Secret of the setting";
+        savedText.replace( secretAt, secret.size(), QByteArray("<Secret>0</Secret>") );
+        QFile visible( dir + QString::fromUtf8("alpha-visible.ntp") );
+        ASSERT_TRUE( visible.open(QIODevice::WriteOnly) );
+        ASSERT_EQ( savedText.size(), visible.write(savedText) );
+    }
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("alpha-visible.ntp") ) );
+    checkProject("saved while the setting was visible", eAlphaToColorCopyAlpha);
+    expectHidden("saved while the setting was visible");
 
     // the 2.6 project again: black, and nodes pasted from the 2.5 project too
     ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("alpha.ntp") ) );
@@ -1694,10 +1728,12 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
     ASSERT_TRUE( copyFeatherProject(dir, QString::fromUtf8("feather-2.5.ntp"), 5) );
     ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("feather-2.5.ntp") ) );
     EXPECT_EQ( eAlphaToColorCopyAlpha, project->getAlphaToColor() );
+    expectHidden("the genuine 2.5.0 save");
 
     // a new project
     project->resetProject();
     EXPECT_EQ( eAlphaToColorBlack, project->getAlphaToColor() );
+    expectHidden("a new project");
 }
 
 // #2406: two shapes over the same operator share one Merge node; the operator of the second one is animated, over at

@@ -113,13 +113,24 @@ where it is opaque. A one-channel layer that is not an alpha, such as a
 depth pass, goes to red, green, blue and alpha in every project (see
 :ref:`channels-layer-conversion`).
 
-**Natron 2.5 Alpha to Color** gives the conversion of Natron 2.5, which
-copies any one-channel image or layer into red, green, blue and alpha. It is
-checked when a project saved by Natron 2.5 or earlier opens, so that it keeps
-its look, and it is saved with it. It is unchecked in new projects. It
-applies to every node of the project, including the nodes pasted into it from
-another project. With it checked, a Roto that draws only the alpha, without a
-color input, outputs RGBA, as in Natron 2.5, instead of an alpha-only image.
+The **Natron 2.5 Alpha to Color** project setting gives the conversion of
+Natron 2.5, which copies any one-channel image or layer into red, green, blue
+and alpha. It is a hidden setting, which is not in the Project Settings
+panel: it is turned on automatically when a project saved by Natron 2.5 or
+earlier opens, so that the project keeps its look, and it is saved with it.
+It is off in new projects. It applies to every node of the project, including
+the nodes pasted into it from another project. With it on, a Roto that draws
+only the alpha, without a color input, outputs RGBA, as in Natron 2.5,
+instead of an alpha-only image. The **Restore Defaults** button of the
+Project Settings panel leaves it as it is.
+
+To turn it on or off in the open project, use its script name,
+``natron25AlphaToColor``, in the **Script Editor**:
+
+.. code-block:: python
+
+    app1.getProjectParam("natron25AlphaToColor").set(True)   # False to turn it off
+    print(app1.getProjectParam("natron25AlphaToColor").get())
 
 LUT
 ~~~
