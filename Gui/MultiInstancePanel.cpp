@@ -2334,8 +2334,11 @@ TrackerPanelPrivateV1::createCornerPinFromSelection(const std::list<Node*> & sel
     }
     GuiAppInstancePtr app = publicInterface->getGui()->getApp();
     CreateNodeArgs args(PLUGINID_OFX_CORNERPIN, publicInterface->getMainInstance()->getGroup() );
-    // the major whose From and To points are set below, as the Tracker's export (TrackerContext::exportTrackDataFromExportOptions())
-    args.setProperty<int>(kCreateNodeArgsPropPluginVersion, kTrackerCornerPinMajorVersion, 0);
+    // the major whose From and To points are set below: a Natron 1 tracker (a multi-instance TrackerPM node) exports as
+    // a Tracker 1, the Tracker of Natron 2.5, does (TrackerContext::exportTrackDataFromExportOptions()), to an
+    // obsolete major
+    args.setProperty<int>(kCreateNodeArgsPropPluginVersion, trackerCornerPinMajorVersion(kTrackerNodeMajorVersion1), 0);
+    args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
     args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
     args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
     NodePtr cornerPin = app->createNode(args);

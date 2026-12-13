@@ -134,6 +134,8 @@ TrackerContextPrivate::TrackerContextPrivate(TrackerContext* publicInterface,
     QObject::connect( &scheduler, SIGNAL(trackingFinished()), _publicInterface, SLOT(onSchedulerTrackingFinished()) );
     QObject::connect( &scheduler, SIGNAL(trackingProgress(double)), _publicInterface, SLOT(onSchedulerTrackingProgress(double)) );
     TrackerNodePtr isTrackerNode = std::dynamic_pointer_cast<TrackerNode>(effect);
+    // the internal nodes and the filtering parameters depend on the major of the Tracker (kTrackerNodeMajorVersion1)
+    const int trackerMajorVersion = isTrackerNode ? isTrackerNode->getMajorVersion() : kTrackerNodeMajorVersion;
     QString fixedNamePrefix = QString::fromUtf8( node->getScriptName_mt_safe().c_str() );
 
     fixedNamePrefix.append( QLatin1Char('_') );
@@ -171,7 +173,7 @@ TrackerContextPrivate::TrackerContextPrivate(TrackerContext* publicInterface,
         {
             QString cornerPinName = fixedNamePrefix + QLatin1String("CornerPin");
             CreateNodeArgs args(PLUGINID_OFX_CORNERPIN, isTrackerNode);
-            args.setProperty<int>(kCreateNodeArgsPropPluginVersion, kTrackerCornerPinMajorVersion, 0);
+            args.setProperty<int>(kCreateNodeArgsPropPluginVersion, trackerCornerPinMajorVersion(trackerMajorVersion), 0);
             // also when that major is obsolete or deactivated in the Preferences (#2930)
             args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
             args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
@@ -188,7 +190,7 @@ TrackerContextPrivate::TrackerContextPrivate(TrackerContext* publicInterface,
         {
             QString transformName = fixedNamePrefix + QLatin1String("Transform");
             CreateNodeArgs args(PLUGINID_OFX_TRANSFORM, isTrackerNode);
-            args.setProperty<int>(kCreateNodeArgsPropPluginVersion, kTrackerTransformMajorVersion, 0);
+            args.setProperty<int>(kCreateNodeArgsPropPluginVersion, trackerTransformMajorVersion(trackerMajorVersion), 0);
             args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
             args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
             args.setProperty<bool>(kCreateNodeArgsPropNoNodeGUI, true);
@@ -675,11 +677,14 @@ TrackerContextPrivate::TrackerContextPrivate(TrackerContext* publicInterface,
         clampKnob->setSecret(true);
         clampKnob->setAddNewLine(false);
         clamp = clampKnob;
+        // A Tracker 1 has the filtering parameters of Natron 2.5 only: no Deringing, Downscale Filtering or Extend
+        // Edges (its Transform 1 and CornerPin 1 keep their defaults, Supersampling, as Natron 2.5 filtered)
+        const bool hasTransform2Parameters = (trackerMajorVersion >= kTrackerNodeMajorVersion);
         // Deringing, which the internal CornerPin lacks before CornerPin 2.2 (an older openfx-misc, whose CornerPin Clamp
         // is still the range clamp): it then drives the Transform only, and is hidden with Transform Type CornerPin
         // (refreshVisibilityFromTransformType())
         const bool cornerPinHasDeringing = nodeHasKnob(cNode, kTransformParamDeringing);
-        KnobBoolPtr deringingKnob = createDuplicateKnob<KnobBool>(kTransformParamDeringing, tNode, effect, transformPage, KnobGroupPtr(), cornerPinHasDeringing ? cNode : NodePtr());
+        KnobBoolPtr deringingKnob = hasTransform2Parameters ? createDuplicateKnob<KnobBool>(kTransformParamDeringing, tNode, effect, transformPage, KnobGroupPtr(), cornerPinHasDeringing ? cNode : NodePtr()) : KnobBoolPtr();
         if (deringingKnob) {
             deringingKnob->setSecret(true);
             deringingKnob->setAddNewLine(false);
@@ -694,7 +699,7 @@ TrackerContextPrivate::TrackerContextPrivate(TrackerContext* publicInterface,
         for (const char* name : { kTransformParamDownscaleFiltering, kTransformParamPrefilter }) {
             KnobIPtr transformKnob = tNode->getKnobByName(name);
             KnobIPtr cornerPinKnob = cNode ? cNode->getKnobByName(name) : KnobIPtr();
-            if ( transformKnob && cornerPinKnob && (transformKnob->typeName() == cornerPinKnob->typeName()) ) {
+            if ( hasTransform2Parameters && transformKnob && cornerPinKnob && (transformKnob->typeName() == cornerPinKnob->typeName()) ) {
                 KnobIPtr downscaleKnob = createDuplicateKnob<KnobI>(name, tNode, effect, transformPage, KnobGroupPtr(), cNode);
                 downscaleKnob->setSecret(true);
                 downscaleFiltering = downscaleKnob;
@@ -706,7 +711,7 @@ TrackerContextPrivate::TrackerContextPrivate(TrackerContext* publicInterface,
         // Transform Type CornerPin otherwise. As in the plug-ins, it is disabled while Black Outside is checked
         // (refreshVisibilityFromTransformType(), refreshExtendEdgesEnabled())
         const bool cornerPinHasExtendEdges = nodeHasKnob(cNode, kTransformParamExtendEdges);
-        KnobBoolPtr extendEdgesKnob = createDuplicateKnob<KnobBool>(kTransformParamExtendEdges, tNode, effect, transformPage, KnobGroupPtr(), cornerPinHasExtendEdges ? cNode : NodePtr());
+        KnobBoolPtr extendEdgesKnob = hasTransform2Parameters ? createDuplicateKnob<KnobBool>(kTransformParamExtendEdges, tNode, effect, transformPage, KnobGroupPtr(), cornerPinHasExtendEdges ? cNode : NodePtr()) : KnobBoolPtr();
         if (extendEdgesKnob) {
             extendEdgesKnob->setSecret(true);
             extendEdges = extendEdgesKnob;

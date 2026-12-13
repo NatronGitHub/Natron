@@ -200,7 +200,8 @@ TEST(TrackerInternalNodes, CreatedWithDeactivatedPlugins)
         }
     } deactivated;
     const std::pair<const char*, int> internalPlugins[] = {
-        { PLUGINID_OFX_CORNERPIN, kTrackerCornerPinMajorVersion }, { PLUGINID_OFX_TRANSFORM, kTrackerTransformMajorVersion },
+        { PLUGINID_OFX_CORNERPIN, trackerCornerPinMajorVersion(kTrackerNodeMajorVersion) },
+        { PLUGINID_OFX_TRANSFORM, trackerTransformMajorVersion(kTrackerNodeMajorVersion) },
     };
     for (const std::pair<const char*, int>& id : internalPlugins) {
         Plugin* plugin = appPTR->getPluginBinary(QString::fromUtf8(id.first), id.second, -1, false);

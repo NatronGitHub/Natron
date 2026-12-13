@@ -418,6 +418,7 @@ public:
     KnobBoolWPtr invertTransform;
     KnobChoiceWPtr filter;
     KnobBoolWPtr clamp;
+    // Deringing, Downscale Filtering and Extend Edges: NULL on a Tracker 1 (kTrackerNodeMajorVersion1)
     // Deringing: the parameter of the internal Transform, which drives the internal CornerPin's if it has one
     KnobBoolWPtr deringing;
     KnobBoolWPtr blackOutside;

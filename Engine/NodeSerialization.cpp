@@ -254,25 +254,6 @@ NodeSerialization::hasKnob(const std::string& knobName) const
     } );
 }
 
-void
-NodeSerialization::renameTrackerClampSavedBeforeTransform2()
-{
-    // the names of the parameters of the Tracker, which are those of the Transform plug-in (TrackerContextPrivate.h)
-    const char* const clampName = "clamp";
-    const char* const deringingName = "deringing";
-
-    // the Deringing of a Tracker that had a Transform 1 inside meant nothing
-    _knobsValues.remove_if([deringingName](const KnobSerializationPtr& knob) {
-        return knob->getName() == deringingName;
-    });
-    _nbKnobs = (int)_knobsValues.size();
-    for (const KnobSerializationPtr& knob : _knobsValues) {
-        if ( (knob->getName() == clampName) && knob->getKnob() ) {
-            knob->getKnob()->setName(deringingName);
-        }
-    }
-}
-
 // declared in NodeSerialization.h
 NodeSerializationPtr
 makeDetachedNodeSerialization(const NodePtr& node,

@@ -841,24 +841,28 @@ TrackerContext::exportTrackDataFromExportOptions()
     }
 
     bool linked = _imp->exportLink.lock()->getValue();
+    NodePtr thisNode = getNode();
     // the plug-in and the major version of the internal node, so that the parameters mean the same
+    const int trackerMajorVersion = thisNode->getEffectInstance()->getMajorVersion();
     QString pluginID;
     int pluginMajorVersion = -1;
     switch (transformType) {
     case eTrackerTransformNodeCornerPin:
         pluginID = QString::fromUtf8(PLUGINID_OFX_CORNERPIN);
-        pluginMajorVersion = kTrackerCornerPinMajorVersion;
+        pluginMajorVersion = trackerCornerPinMajorVersion(trackerMajorVersion);
         break;
     case eTrackerTransformNodeTransform:
         pluginID = QString::fromUtf8(PLUGINID_OFX_TRANSFORM);
-        pluginMajorVersion = kTrackerTransformMajorVersion;
+        pluginMajorVersion = trackerTransformMajorVersion(trackerMajorVersion);
         break;
     }
 
-    NodePtr thisNode = getNode();
     AppInstancePtr app = thisNode->getApp();
     CreateNodeArgs args( pluginID.toStdString(), thisNode->getGroup() );
     args.setProperty<int>(kCreateNodeArgsPropPluginVersion, pluginMajorVersion, 0);
+    // also an obsolete major (the version 1 of a Tracker 1), or a major deactivated in the Preferences, as the
+    // internal nodes are (TrackerContextPrivate::TrackerContextPrivate())
+    args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
     args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
     args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
 

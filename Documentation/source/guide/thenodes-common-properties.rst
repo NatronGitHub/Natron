@@ -148,8 +148,8 @@ these parameters:
   nearest pixel with every option (with Rows, the nearest pixel along the
   output row, then in its column); Box averages the source under each output
   pixel, except with None, where it takes the nearest pixel. The Tracker (for
-  the transform it applies or exports) and the Clone and Reveal strokes of
-  RotoPaint have it too.
+  the transform it applies or exports, except in its version 1, the Tracker of
+  Natron 2.5) and the Clone and Reveal strokes of RotoPaint have it too.
 - **Motion Blur** and **Shutter**: the motion blur quality and the shutter
   duration, when the transform is animated.
 

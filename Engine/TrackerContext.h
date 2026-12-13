@@ -45,14 +45,16 @@
 #include "Engine/Transform.h"
 #include "Engine/ViewIdx.h"
 
-// The major versions of the Transform and CornerPin plug-ins that the Tracker creates, inside it and on export (and
-// the export of the Tracker panel of Natron 1 projects, TrackerPanelV1): their latest. In Transform 2.0 and
-// CornerPin 2.2, Clamp sets the negative values to 0, and Deringing limits the ringing of the sharp filters to the
-// nearby source values, one filtering pass at a time, as Clamp did in version 1 (and in CornerPin 2.0 and 2.1) over
-// the 2D range under the filter (NodeSerialization::renameTrackerClampSavedBeforeTransform2()). A later major is a
-// change of these numbers, with the conversion of the Trackers saved before it if it changes a meaning.
-#define kTrackerTransformMajorVersion 2
-#define kTrackerCornerPinMajorVersion 2
+// The major versions of the Tracker (TrackerNode::getMajorVersion(), #2916). Version 1 is the Tracker of Natron 2.5,
+// which the projects and the PyPlugs of Natron 2.5 create (they save the major): it has a Transform 1 and a CornerPin 1
+// inside, whose Clamp limits the ringing of the sharp filters to the range of the nearby source values, and renders as
+// in Natron 2.5. It is obsolete: kept out of the menus, but created by the projects and scripts that ask for it.
+// Version 2, which new Trackers are, has a Transform 2 and a CornerPin 2 inside: their Clamp sets the negative values
+// to 0, Deringing limits the ringing as Clamp did in version 1 (one filtering pass at a time), and the Tracker has
+// their Deringing, Downscale Filtering and Extend Edges too.
+#define kTrackerNodeMajorVersion1 1
+#define kTrackerNodeMajorVersion 2
+
 // The major version of the TrackerPM plug-in of the pattern-matching track markers (TrackMarkerPM::initializeKnobs()),
 // whose parameters Natron reads and sets (#2930)
 #define kTrackerPMMajorVersion 1
@@ -63,6 +65,27 @@ class AutoTrack;
 
 
 NATRON_NAMESPACE_ENTER
+
+// The major versions of the Transform and CornerPin plug-ins that a Tracker of the major trackerMajorVersion creates,
+// inside it and on export (and the export of the Tracker panel of Natron 1 projects, TrackerPanelV1, as a Tracker 1),
+// so that their parameters mean the same as the Tracker's. A later major of either plug-in is a new major of the
+// Tracker if it changes a meaning.
+// Transform 2.0 and CornerPin 2.2 are the first with the new Clamp and Deringing; version 1 has the Clamp of 2.5.
+constexpr int kTrackerTransformNatron25MajorVersion = 1;
+constexpr int kTrackerTransformLatestMajorVersion = 2;
+
+inline int
+trackerTransformMajorVersion(int trackerMajorVersion)
+{
+    return (trackerMajorVersion >= kTrackerNodeMajorVersion) ? kTrackerTransformLatestMajorVersion : kTrackerTransformNatron25MajorVersion;
+}
+
+// The same majors as Transform's (CornerPin 1 is the CornerPin of Natron 2.5)
+inline int
+trackerCornerPinMajorVersion(int trackerMajorVersion)
+{
+    return trackerTransformMajorVersion(trackerMajorVersion);
+}
 
 class TrackerParamsProvider
 {
