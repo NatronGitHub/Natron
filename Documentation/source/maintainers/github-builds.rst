@@ -955,7 +955,7 @@ what uses them: the Linux SDK (automatic, through its hash), the macOS SDK
 Natron-Tests
 ------------
 
-`Natron-Tests <https://github.com/NatronGitHub/Natron-Tests>`_ has two
+`Natron-Tests <https://github.com/NatronGitHub/Natron-Tests>`_ has three
 suites. ``integration/`` is the render regression suite: ``runTests.sh``,
 run from that directory, renders each test project with ``NatronRenderer``
 and compares the result with its reference images. ``parity/`` has the
@@ -963,7 +963,10 @@ comparisons with reference hosts that run through Natron (``parity/nuke/``
 and ``parity/resolve/``),
 which need a reference host and run locally, not in CI (the checks against
 stored reference-host renders stay in ``integration/``); its ``README.md``
-gives their rules. The plug-in repositories keep the parity tests that run
+gives their rules. ``plugins/<repository>/`` has the other tests of a
+plug-in repository's plug-ins that run through Natron, each directory with
+its own ``run_tests.sh`` (see :ref:`maint-guidelines-natron-tests`). The plug-in
+repositories keep the parity tests that run
 without Natron (on the reference host, hostDemo or the Python host) in their
 own repositories. Natron's parity tools are in ``parity/natron/``; the
 Natron-independent ones are in SupportExt's ``parity/``, which Natron-Tests
@@ -975,8 +978,10 @@ branch, tag or commit; a branch whose workflows still run the suite from the
 repository root uses the ``pre-reorg`` tag, the last commit with the old
 layout):
 ``linux_packages.yml`` (``test`` and ``test_latest``), ``macos_dmg_tests.yml``
-(called by ``macos_dmg.yml`` for ``macos_x86_64.yml`` and
-``macos_arm64.yml``), and ``build_installer.yml``
+(called by ``macos_dmg.yml`` for the DMG it builds, on the latest runner;
+by ``macos_x86_64.yml`` and ``macos_arm64.yml`` for that DMG on macOS 15;
+and by ``macos_arm64.yml``'s ``test-dmg`` job for a DMG given as input), and
+``build_installer.yml``
 (``natron-tests``). ``tools/tart/natron-test.sh`` runs it by hand on a DMG in
 a clean macOS 14 tart VM, an optional check on the oldest supported macOS. Each
 uploads ``<package>-tests.txt``, ``-tests-summary.txt`` and
