@@ -28,6 +28,8 @@
 
 #include "Global/Macros.h"
 
+#include <cstring>
+
 #include <QtCore/QByteArray>
 #include <QtCore/QPointF>
 #include <QtCore/QString>
@@ -40,6 +42,8 @@ CLANG_DIAG_OFF(tautological-undefined-compare) // appeared in clang 3.5
 CLANG_DIAG_ON(tautological-undefined-compare)
 CLANG_DIAG_ON(unknown-pragmas)
 // clang-format on
+#include <ofxCore.h>
+#include <ofxInteract.h>
 #include <ofxNatron.h>
 
 #include "Global/KeySymbols.h"
@@ -66,6 +70,8 @@ int ofxKeyModifiersFromNatron(const KeyboardModifiers& modifiers);
  **/
 KeyboardModifiers keyModifiersAfterKeyEvent(Key key, KeyboardModifiers modifiers, bool down);
 
+class OfxImageEffectInstance;
+
 class NatronOverlayInteractSupport
 {
 
@@ -80,6 +86,37 @@ protected:
 
     // the OFX 1.5 DrawSuite of this interact, drawn in _viewport (set at the start of each draw)
     OfxDrawSuiteGL _drawSuite;
+
+    // true once kOfxInteractActionDraw has returned kOfxStatFailed, see callEntryUnlessIgnored()
+    bool _ignored;
+
+    // tells the user, in the error log, that the interact of effect is no longer drawn
+    static void logIgnored(OfxImageEffectInstance* effect);
+
+    /**
+     * @brief Call entry(), the callEntry() of the HostSupport interact, unless the interact is ignored: "kOfxStatFailed
+     * something went wrong, the host should ignore this interact in future" (OFX 1.5.1, ofxInteract.h,
+     * kOfxInteractActionDraw). After a failed draw, every action but kOfxActionDestroyInstance fails without calling
+     * the plug-in: the interact is no longer drawn, and gets no pen, key or focus action.
+     **/
+    template <typename Entry>
+    OfxStatus callEntryUnlessIgnored(OfxImageEffectInstance* effect,
+                                     const char* action,
+                                     Entry entry)
+    {
+        const bool isDestroy = (std::strcmp(action, kOfxActionDestroyInstance) == 0);
+
+        if (_ignored && !isDestroy) {
+            return kOfxStatFailed;
+        }
+        const OfxStatus stat = entry();
+        if ( (stat == kOfxStatFailed) && (std::strcmp(action, kOfxInteractActionDraw) == 0) ) {
+            _ignored = true;
+            logIgnored(effect);
+        }
+
+        return stat;
+    }
 
 
 public:
@@ -171,7 +208,6 @@ private:
     };
 };
 
-class OfxImageEffectInstance;
 class OfxOverlayInteract
     :  public OFX::Host::ImageEffect::OverlayInteract, public NatronOverlayInteractSupport
 {
