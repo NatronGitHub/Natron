@@ -689,6 +689,12 @@ if(TEST gui.pyplug_export_version)
     set_property(TEST gui.pyplug_export_version gui.graph_par_reformat APPEND PROPERTY ENVIRONMENT
         "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
 endif()
+# The wheel-focus case of test_param_field_commit.py needs the real focus (an active main window), which the default
+# synthetic focus of the GUI tests never gives (NATRON_TEST_NO_FOCUS=1, so that a test doesn't take a user's keyboard,
+# #1464): in CI (CI set at configure time), whose GUI tests run under Xvfb, the test runs with the real focus.
+if(TEST gui.param_field_commit AND DEFINED ENV{CI})
+    set_property(TEST gui.param_field_commit APPEND PROPERTY ENVIRONMENT "NATRON_TEST_NO_FOCUS=0")
+endif()
 # splitting a pane with an OpenGL view in it gives no OpenGL error: an incomplete framebuffer (Qt's warning),
 # and in a Debug build glCheckError() and the glad debug callback (#2591)
 if(TEST gui.panes_split_close)
