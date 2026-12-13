@@ -14,7 +14,7 @@
 #   env:       REDO="step..." re-runs steps already marked done; PROXY=socks5h://... for internet access
 #              BUNDLE_ONLY_REBUILD=1: on a macOS newer than the target (GitHub's macos-15 runners),
 #              install from MacPorts' binary archives, and rebuild from source only the ports whose
-#              files go into the DMG (bundled_ports), not the build tools; "update" upgrades only
+#              files go into the DMG (bundled_ports, and their namesakes), not the build tools; "update" upgrades only
 #              those, and a broken build tool is rebuilt once from source (step_rebuild_target)
 #   others:    sync (re-publish the overlay), update (refresh an existing SDK), cleanup (shrink the image), build (build Natron)
 # Logs:  ~/provision-logs/<step>.log ; done markers in ~/provision-logs/<step>.done
@@ -669,7 +669,7 @@ macho_files() { # NUL-separated paths on stdin: print the Mach-O files
 }
 bundled_ports() {
     { set +x; } 2> /dev/null   # one trace line per file (100k) otherwise; this runs in a subshell
-    local p roots seen todo deps others
+    local p roots seen todo deps others linked names="" namesakes
     roots=$(for p in $(bundle_roots); do port -q installed "$p" 2> /dev/null | grep -q '(active)' && echo "$p"; done | sort -u)
     # shellcheck disable=SC2086
     # symlinks are resolved: e.g. boost's libboost_*.dylib point into boost176's libexec/boost/1.76
@@ -679,18 +679,26 @@ bundled_ports() {
            done | macho_files | sort -u)
     todo=$seen
     while [ -n "$todo" ]; do
-        deps=$(echo "$todo" | while IFS= read -r f; do otool -L "$f" 2> /dev/null | awk 'NR > 1 && $1 ~ "^/opt/local/" {print $1}'; done |
-                   while IFS= read -r f; do realpath "$f" 2> /dev/null || true; done | sort -u)
+        linked=$(echo "$todo" | while IFS= read -r f; do otool -L "$f" 2> /dev/null | awk 'NR > 1 && $1 ~ "^/opt/local/" {print $1}'; done | sort -u)
+        names=$(printf '%s\n%s\n' "$names" "$linked" | sed '/^$/d' | sort -u)
+        deps=$(echo "$linked" | while IFS= read -r f; do [ -z "$f" ] || realpath "$f" 2> /dev/null || true; done | sort -u)
         todo=$(comm -13 <(echo "$seen") <(echo "$deps"))
         seen=$(printf '%s\n%s\n' "$seen" "$todo" | sed '/^$/d' | sort -u)
     done
+    # the files of the same name as those (or as the paths they are linked with, which the DMG
+    # keeps): the package's licence step (source-archive.sh collect) maps a bundled file to every
+    # file of its name under the prefix (index_prefix), e.g. liblzma.5.dylib to xz's and to
+    # xz-bootstrap's, and needs all their ports at their Portfile's version
+    names=$(printf '%s\n%s\n' "$seen" "$names" | awk -F/ 'NF {print $NF}' | sort -u)
+    namesakes=$(for d in /opt/local/lib /opt/local/libexec /opt/local/bin /opt/local/Library/Frameworks /opt/local/share; do
+                    if [ -d "$d" ]; then find "$d" \( -type f -o -type l \) 2> /dev/null; fi
+                done | awk -F/ 'NR == FNR { n[$0] = 1; next } $NF in n' <(echo "$names") - | sort -u)
     # the files outside the root ports: their owners
     # shellcheck disable=SC2086
-    others=$(comm -13 <(port -q contents $roots | sed 's/^[[:space:]]*//' | sort -u) <(echo "$seen"))
+    others=$(comm -13 <(port -q contents $roots | sed 's/^[[:space:]]*//' | sort -u) <(printf '%s\n%s\n' "$seen" "$namesakes" | sed '/^$/d' | sort -u))
     {
         echo "$roots"
-        # shellcheck disable=SC2086
-        [ -z "$others" ] || port provides $others | sed -n 's/.* is provided by: //p'
+        [ -z "$others" ] || echo "$others" | tr '\n' '\0' | xargs -0 port provides | sed -n 's/.* is provided by: //p'
     } | sed '/^$/d' | sort -u
 }
 

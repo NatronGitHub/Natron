@@ -839,8 +839,10 @@ the new SDKs in its job summary.
   SDK's full archive (``<id>-full``, with MacPorts' port archives), or from
   ``from_<arch>``, an asset of the ``macos-sdk`` release (for example an SDK
   made before the pins): ``port sync``, the pinned ports, ``upgrade`` of the
-  outdated ports whose files go into the DMG (with the dependencies that
-  ``port upgrade`` upgrades with them; the other build tools keep their
+  outdated ports whose files go into the DMG, and of those that own a file of
+  the same name (the licence step of the DMG lists their sources too: for
+  example xz-bootstrap's ``liblzma.5.dylib``), with the dependencies that
+  ``port upgrade`` upgrades with them (the other build tools keep their
   installed version: the sources of the SDK, ``collect -S -P``, take the
   Portfile, patches and distfiles of such a port from the sources of the
   SDK that the update started from, when the ports tree has another
