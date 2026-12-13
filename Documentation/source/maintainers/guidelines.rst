@@ -415,7 +415,8 @@ The workflows are described in :doc:`github-builds`; the rules are:
   tier. Every C or C++ change (sources or headers) keeps at least the
   Windows jobs, in either tier: on a local-tier pull request, the
   ``ci:skip`` label skips the Linux and macOS jobs, and the Windows jobs
-  still run when it changes a C or C++ file. *Why: the MSVC and MinGW
+  still run when it changes what the repository's CI counts as C or C++
+  code (Natron's list is in :doc:`github-builds`). *Why: the MSVC and MinGW
   headers define macros, such as* ``near``, *that break code which builds
   everywhere else.* Each repository adds the ``ci:skip`` check to its
   workflows in its next workflow pull request; until then, its local-tier

@@ -140,11 +140,11 @@ through its pull request. In addition:
   get no CI, such as documentation: see :doc:`guidelines`): the
   Linux and macOS jobs don't run, and the Windows job runs only if the pull
   request changes C or C++ code. That is a
-  C, C++, Objective-C or Objective-C++ source or header (included sources
-  such as ``.inc`` and ``.tcc`` too), a Windows resource (``.rc``,
-  ``.manifest``), a ``CMakeLists.txt`` or ``.cmake`` file, a submodule
-  pointer, or a file under ``.github``. The jobs read the label from the
-  event that started the run. A label change starts no run, and a re-run
+  C, C++, Objective-C or Objective-C++ source or header (the included
+  sources ``.inc``, ``.inl``, ``.ipp``, ``.tcc`` and ``.tpp`` too), a Windows
+  resource (``.rc``, ``.manifest``), a ``CMakeLists.txt`` or ``.cmake``
+  file, a submodule pointer, or a file under ``.github``. The jobs read the
+  label from the event that started the run. A label change starts no run, and a re-run
   keeps the labels of its event: label the pull request before marking it
   ready, or the label takes effect at the next push or ready event
   (``gh pr ready --undo``, then ``gh pr ready``).
