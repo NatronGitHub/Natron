@@ -614,12 +614,19 @@ these steps, in several repositories, in this order:
    documents the plug-ins it releases.
 3. **Tag Natron** ``vX.Y.Z``.
 4. **Commit the new baseline** of openfx-misc, openfx-io and openfx-arena, in
-   one small pull request per repository, with the release tag fetched::
+   one small pull request per repository, with the release tag fetched.
+   openfx-misc and openfx-arena run the shared script of their SupportExt
+   submodule, which reads the repository's configuration::
+
+       SupportExt/tools/released_versions.py tests/released-versions.json > tests/released-versions.txt
+
+   openfx-io, until it moves to the shared script, runs its own copy::
 
        .github/tools/released-versions.py > tests/released-versions.txt
 
-   The generator reads the majors from the sources at the ``Natron-X.Y.Z``
-   tag, without building them.
+   Both read the majors from the sources at the ``Natron-X.Y.Z`` tag, without
+   building them, and the file starts with a line ``# release Natron-X.Y.Z
+   <date>`` that names it.
 
 **The plug-in major check.** A saved project records each node's major, and
 a major that no release has shipped can still change in place, so a plug-in
