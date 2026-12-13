@@ -1230,8 +1230,8 @@ Natron-Tests: integration and parity
   ``plugins/*/run_tests.sh`` after the integration suite, on each package's
   Natron and the plug-ins bundled with it, on every weekly run, release and
   manual dispatch; a skipped test or a plug-in missing from the package
-  fails the package, except on Windows ARM64, whose packages have no
-  software OpenGL yet: there the GUI tests skip, and skips are allowed. The
+  fails the package, except on Windows, whose runners have no OpenGL that
+  Natron's viewer can use: there the GUI tests skip, and skips are allowed. The
   weekly runs are the safety net: a failure there gets an issue where its
   cause is. *Why: the tests check the plug-ins that
   users get, in the Natron they get them with, and a plug-in's CI needs no

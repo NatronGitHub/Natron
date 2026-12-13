@@ -483,7 +483,9 @@ jobs:
     # new folder, and runTests.sh runs against its NatronRenderer.exe. runTests.sh needs a POSIX shell:
     # the runner's Git Bash, with only its /usr/bin (POSIX tools and msys-*.dll, no native DLL) and
     # the Windows directories on PATH. A DLL or module missing from bin\ fails the job (the
-    # unzipped NatronRenderer -v); one missing from a plug-in bundle fails its tests.
+    # unzipped NatronRenderer -v); one missing from a plug-in bundle fails its tests. Then
+    # Natron-Tests' plug-in suites (plugins/*/run_tests.sh) run on the zip's bundled plug-ins: the
+    # plug-in repositories' CI doesn't run them, Natron's package workflows do.
     # The runner: the newest Windows Server image for x86-64, windows-11-arm for CLANGARM64 (#1961).
     name: Natron-Tests (${{ matrix.msystem }}, portable zip)
     needs: [key, win-installer]
@@ -595,7 +597,8 @@ jobs:
           if [ ! -f "${OUT}/${NAME}-tests.txt" ]; then tail -n 50 "${OUT}/${NAME}-tests.log"; fi
 
       - name: Check out Natron's headless tests
-        # and check_natron_tests.sh, for "Check the Natron-Tests results"
+        # and check_natron_tests.sh, for "Check the Natron-Tests results", and
+        # run_plugin_suites.sh, for the plug-in suites
         if: ${{ !cancelled() && steps.natron_tests.outcome == 'success' }}
         uses: actions/checkout@v7
         with:
@@ -603,8 +606,58 @@ jobs:
           sparse-checkout: |
             Tests/gui
             .github/workflows/check_natron_tests.sh
+            tools/utils/run_plugin_suites.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false
+
+      - name: Set up the Python that runs pytest
+        # for openfx-misc's suite, in the next step (not Natron's Python): the same Python on every
+        # runner, the ARM64 one included
+        if: ${{ !cancelled() && steps.natron_tests.outcome == 'success' }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Run the plug-in suites of Natron-Tests
+        # plugins/*/run_tests.sh, on the unzipped Natron and its bundled plug-ins
+        # (Plugins/OFX/Natron, as a POSIX path: the suites split OFX_PLUGIN_PATH at colons), with
+        # Natron's Tests/gui helpers of this commit; a skipped test or a missing plug-in fails
+        # (NATRON_TESTS_NO_SKIP=1, set by run_plugin_suites.sh), except here: the runners have no
+        # OpenGL that Natron's viewer can use, so the GUI tests skip, and any test may skip
+        # (PLUGIN_SUITES_ALLOW_SKIP=1); failures still fail the job, and openfx-misc's suite
+        # fails any skip. On x86_64, the zip's software OpenGL (bin/mesa/opengl32.dll) is still
+        # copied to bin/, as getstarted-installation-windows.rst tells users (after the
+        # integration suite, which tests the zip as users get it). So far it gives no viewer
+        # context (#2890): Qt's OpenGL log (QT_LOGGING_RULES=qt.qpa.gl=true; on stderr, not the
+        # debugger stream of a program without a console window, with QT_FORCE_STDERR_LOGGING=1)
+        # in each test's log is there to tell why; once it works, the GUI tests can gate x86_64
+        # again. The uploads and the result check after this step still run (their if: has
+        # !cancelled()).
+        if: ${{ !cancelled() && steps.natron_tests.outcome == 'success' }}
+        timeout-minutes: 60
+        run: |
+          APP=/c/nt/${NAME}
+          SYS=$(cygpath -u -S)
+          if [ -f "${APP}/bin/mesa/opengl32.dll" ]; then
+            cp "${APP}/bin/mesa/opengl32.dll" "${APP}/bin/"
+          elif [ "${{ matrix.arch }}" != arm64 ]; then
+            echo "::error::the zip has no bin/mesa/opengl32.dll"; exit 1
+          fi
+          echo "::warning::no OpenGL for Natron's viewer on the Windows runners (#2890): the GUI tests of the plug-in suites may skip"
+          # pytest, which drives openfx-misc's suite, in a virtual environment of the Python of the
+          # step above (not Natron's)
+          python -m venv "${RUNNER_TEMP}/pytest"
+          PY=$(cygpath -u "${RUNNER_TEMP}")/pytest/Scripts/python.exe
+          "${PY}" -m pip install -q --disable-pip-version-check pytest
+          status=0
+          # (KNOWN_FAILURES_ARCH: as for the integration suite above)
+          env PATH="/usr/bin:${SYS}:$(cygpath -u -W)" NATRON_COMMIT="${GITHUB_SHA}" PLUGIN_SUITES_ALLOW_SKIP=1 \
+            KNOWN_FAILURES_ARCH=${{ matrix.arch }} QT_LOGGING_RULES=qt.qpa.gl=true QT_FORCE_STDERR_LOGGING=1 \
+            PYTEST="${PY} -m pytest" OCIO="$(cygpath -m "${APP}/Resources/OpenColorIO-Configs/blender/config.ocio")" \
+            bash natron-src/tools/utils/run_plugin_suites.sh Natron-Tests "${APP}/bin" "${APP}/Plugins/OFX/Natron" results "${NAME}" || status=$?
+          taskkill -f -im Natron.exe -t > /dev/null 2>&1 || true
+          taskkill -f -im NatronRenderer.exe -t > /dev/null 2>&1 || true
+          exit ${status}
 
       - name: JPEG XL round trip with the unzipped NatronRenderer (#980)
         # natron_openimageio has libjxl and the bundled openfx-io includes openfx-io#483: the test must run, not skip
@@ -626,6 +679,7 @@ jobs:
             results/${{ env.NAME }}-tests.txt
             results/${{ env.NAME }}-tests-summary.txt
             results/${{ env.NAME }}-tests.log
+            results/${{ env.NAME }}-plugins-*
           retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
 
       - name: Upload test failures
