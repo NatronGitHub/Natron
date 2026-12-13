@@ -5758,7 +5758,11 @@ EffectInstance::getDefaultMetadata(NodeMetadata &metadata)
     // set some stuff up
     metadata.setOutputFrameRate(frameRate);
     metadata.setOutputFielding(eImageFieldingOrderNone);
-    metadata.setIsFrameVarying( node->hasAnimatedKnob() );
+    // "kOfxImageEffectFrameVarying ... default is 0" (OFX 1.5.1, ofxImageEffect.h, the outArgs of
+    // kOfxImageEffectActionGetClipPreferences): an effect is frame varying if it "will generate a different image
+    // from frame to frame, even if no parameters or input image changes". Animated parameters are not frame
+    // varying: isFrameVaryingOrAnimated_Recursive() looks at the animation itself.
+    metadata.setIsFrameVarying(false);
     metadata.setIsContinuous(false);
 
     // now find the best depth that the plugin supports

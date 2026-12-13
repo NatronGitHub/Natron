@@ -413,7 +413,13 @@ OfxHost::setProperties()
     // Framerate"). This stays 1: the openfx-io readers set their file's frame rate whatever this says,
     // and Deinterlace and NoOp only offer their frame-rate options when it is 1 (#1107).
     _properties.setIntProperty(kOfxImageEffectPropSetableFrameRate, 1);
-    _properties.setIntProperty(kOfxImageEffectPropSetableFielding, 0);
+    // "1 - which means a plugin is able to change the output clip's fielding in the
+    // kOfxImageEffectActionGetClipPreferences action" (ofxImageEffect.h): Natron keeps the fielding that the
+    // plug-in sets, gives it to the output clip and to the input clips that it feeds
+    // (OfxClipInstance::getFieldOrder()), where a writer reads it (WriteFFmpeg encodes interlaced material).
+    // openfx-misc's Deinterlace sets "none" whatever this says, and NoOp offers its field order options only when
+    // it is 1. Natron renders full frames (kOfxImageEffectPropFieldToRender is always kOfxImageFieldNone).
+    _properties.setIntProperty(kOfxImageEffectPropSetableFielding, 1);
     _properties.setIntProperty(kOfxParamHostPropSupportsCustomInteract, 1 );
     _properties.setIntProperty( kOfxParamHostPropSupportsStringAnimation, KnobString::canAnimateStatic() );
     _properties.setIntProperty( kOfxParamHostPropSupportsChoiceAnimation, KnobChoice::canAnimateStatic() );

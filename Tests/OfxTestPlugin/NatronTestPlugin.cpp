@@ -62,7 +62,12 @@
 //   It counts its renders ("Generator.render") and the pixels of their render windows ("Generator.renderedPixels").
 //   It counts its kOfxImageEffectActionGetRegionOfDefinition actions ("Generator.regionOfDefinition"), and that
 //   action also fails while the counter "Generator.failRoD" is set: a file that goes missing and comes back,
-//   without a parameter change (so the hashes stay the same).
+//   without a parameter change (so the hashes stay the same). If its "fielded" parameter (a slave parameter)
+//   is true, it sets the output fielding to kOfxImageFieldUpper (kOfxImageEffectPropSetableFielding); if its
+//   "fieldBoth" parameter (another slave parameter) is true, it sets kOfxImageFieldBoth, which is not a valid
+//   kOfxImageClipPropFieldOrder (openfx-misc's NoOp offers it). In
+//   getClipPreferences, it records the default kOfxImageEffectFrameVarying of the outArgs, before it sets
+//   anything, in the counter "Generator.frameVaryingDefault" (1 for true, 0 for false).
 // - net.natron.test.MultiPAR: two inputs, Source and B, and kOfxImageEffectPropSupportsMultipleClipPARs.
 //   It records the pixel aspect ratio of each input clip and image, times 1000, in render.
 // - net.natron.test.ClipGetImage: asks for a small region of Source in getRegionsOfInterest; in render,
@@ -1084,6 +1089,8 @@ generatorPluginMain(const char* action,
         gPropSuite->propSetString(props, kOfxImageEffectPropClipPreferencesSlaveParam, 0, "par");
         gPropSuite->propSetString(props, kOfxImageEffectPropClipPreferencesSlaveParam, 1, "fps");
         gPropSuite->propSetString(props, kOfxImageEffectPropClipPreferencesSlaveParam, 2, "opaque");
+        gPropSuite->propSetString(props, kOfxImageEffectPropClipPreferencesSlaveParam, 3, "fielded");
+        gPropSuite->propSetString(props, kOfxImageEffectPropClipPreferencesSlaveParam, 4, "fieldBoth");
 
         return kOfxStatOK;
     }
@@ -1110,6 +1117,12 @@ generatorPluginMain(const char* action,
             return kOfxStatFailed;
         }
         if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "opaque", &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "fielded", &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "fieldBoth", &props) != kOfxStatOK) {
             return kOfxStatFailed;
         }
 
@@ -1151,6 +1164,9 @@ generatorPluginMain(const char* action,
         }
     }
     if (std::strcmp(action, kOfxImageEffectActionGetClipPreferences) == 0) {
+        int frameVarying = -1;
+        gPropSuite->propGetInt(outArgs, kOfxImageEffectFrameVarying, 0, &frameVarying);
+        setCounter("Generator.frameVaryingDefault", frameVarying);
         double par = 1.;
         OfxParamHandle param = getParam(effect, "par");
         if (param) {
@@ -1172,6 +1188,22 @@ generatorPluginMain(const char* action,
         }
         if (fps > 0.) {
             gPropSuite->propSetDouble(outArgs, kOfxImageEffectPropFrameRate, 0, fps);
+        }
+        int fielded = 0;
+        param = getParam(effect, "fielded");
+        if (param) {
+            gParamSuite->paramGetValue(param, &fielded);
+        }
+        if (fielded) {
+            gPropSuite->propSetString(outArgs, kOfxImageClipPropFieldOrder, 0, kOfxImageFieldUpper);
+        }
+        int fieldBoth = 0;
+        param = getParam(effect, "fieldBoth");
+        if (param) {
+            gParamSuite->paramGetValue(param, &fieldBoth);
+        }
+        if (fieldBoth) {
+            gPropSuite->propSetString(outArgs, kOfxImageClipPropFieldOrder, 0, kOfxImageFieldBoth);
         }
 
         return kOfxStatOK;

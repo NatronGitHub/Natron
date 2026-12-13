@@ -1891,7 +1891,12 @@ OfxImageEffectInstance::getClipPreferences_safe(NodeMetadata& defaultPrefs,
                     ignored += " " + parParamName + " " + value.str() + ";";
                 }
             }
-            if ( !ignored.empty() || !ignoredComponents.empty() || !invalidPARs.empty() ) {
+            // kOfxImageClipPropFieldOrder "must be one of" kOfxImageFieldNone, kOfxImageFieldLower or
+            // kOfxImageFieldUpper (ofxImageEffect.h): another value (kOfxImageFieldBoth) keeps the default fielding
+            const std::string fieldOrder = outArgs.getStringProperty(kOfxImageClipPropFieldOrder);
+            const bool validFieldOrder = (fieldOrder == kOfxImageFieldNone) || (fieldOrder == kOfxImageFieldLower) ||
+                                         (fieldOrder == kOfxImageFieldUpper);
+            if ( !ignored.empty() || !ignoredComponents.empty() || !invalidPARs.empty() || !validFieldOrder ) {
                 // once per action call, naming each clip and property, as HostSupport's getClipPreferences()
                 std::string message = "OFX: warning: " + getDescriptor().getPlugin()->getIdentifier() + ": " kOfxImageEffectActionGetClipPreferences " in " +
                                       getContext() + ":";
@@ -1904,6 +1909,9 @@ OfxImageEffectInstance::getClipPreferences_safe(NodeMetadata& defaultPrefs,
                 if ( !invalidPARs.empty() ) {
                     message += " the pixel aspect ratio \"must be set to a positive non zero double value\" (ofxImageEffect.h), ignored:" + invalidPARs;
                 }
+                if (!validFieldOrder) {
+                    message += " the field order \"must be one of\" " kOfxImageFieldNone ", " kOfxImageFieldLower " or " kOfxImageFieldUpper " (ofxImageEffect.h), ignored: " kOfxImageClipPropFieldOrder " " + fieldOrder + ";";
+                }
                 LogEntry::LogEntryColor c;
                 if ( effect && effect->getNode()->getColor(&c.r, &c.g, &c.b) ) {
                     c.colorSet = true;
@@ -1914,7 +1922,9 @@ OfxImageEffectInstance::getClipPreferences_safe(NodeMetadata& defaultPrefs,
 
 
             defaultPrefs.setOutputFrameRate( outArgs.getDoubleProperty(kOfxImageEffectPropFrameRate) );
-            defaultPrefs.setOutputFielding( OfxClipInstance::ofxFieldingToNatronFielding( outArgs.getStringProperty(kOfxImageClipPropFieldOrder) ) );
+            if (validFieldOrder) {
+                defaultPrefs.setOutputFielding( OfxClipInstance::ofxFieldingToNatronFielding(fieldOrder) );
+            }
             defaultPrefs.setOutputPremult( OfxClipInstance::ofxPremultToNatronPremult( outArgs.getStringProperty(kOfxImageEffectPropPreMultiplication) ) );
             defaultPrefs.setIsContinuous(outArgs.getIntProperty(kOfxImageClipPropContinuousSamples) != 0);
             defaultPrefs.setIsFrameVarying(outArgs.getIntProperty(kOfxImageEffectFrameVarying) != 0);

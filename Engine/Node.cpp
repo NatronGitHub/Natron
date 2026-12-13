@@ -6517,29 +6517,6 @@ Node::areKeyframesVisibleOnTimeline() const
     return _imp->keyframesDisplayedOnTimeline;
 }
 
-bool
-Node::hasAnimatedKnob() const
-{
-    const KnobsVec & knobs = getKnobs();
-    bool hasAnimation = false;
-
-    for (U32 i = 0; i < knobs.size(); ++i) {
-        if ( knobs[i]->canAnimate() ) {
-            for (int j = 0; j < knobs[i]->getDimension(); ++j) {
-                if ( knobs[i]->isAnimated(j) ) {
-                    hasAnimation = true;
-                    break;
-                }
-            }
-        }
-        if (hasAnimation) {
-            break;
-        }
-    }
-
-    return hasAnimation;
-}
-
 void
 Node::getAllKnobsKeyframes(std::list<SequenceTime>* keyframes)
 {
