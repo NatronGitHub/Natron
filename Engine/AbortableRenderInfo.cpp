@@ -62,6 +62,10 @@ struct AbortableRenderInfoPrivate
     ThreadSet threadsForThisRender;
     mutable QMutex timerMutex;
     bool timerStarted;
+    // Created by onStartTimerInOriginalThreadTriggered(), in the owner thread, when the render is aborted: most
+    // infos are never aborted, and many are made on threads without an event loop (#2887). Written under timerMutex
+    // on the owner thread (onAbortTimerTimeout() clears it there too); the destructor, which runs once no other
+    // thread holds the info, reads it without the lock
     QTimer* abortTimeoutTimer;
     QThread* ownerThread;
 
@@ -76,13 +80,11 @@ struct AbortableRenderInfoPrivate
         , threadsForThisRender()
         , timerMutex()
         , timerStarted(false)
-        , abortTimeoutTimer(new QTimer)
+        , abortTimeoutTimer(nullptr)
         , ownerThread( QThread::currentThread() )
     {
         aborted.fetchAndStoreAcquire(0);
 
-        abortTimeoutTimer->setSingleShot(true);
-        QObject::connect( abortTimeoutTimer, SIGNAL(timeout()), p, SLOT(onAbortTimerTimeout()) );
         QObject::connect( p, SIGNAL(startTimerInOriginalThread()), p, SLOT(onStartTimerInOriginalThreadTriggered()) );
     }
 };
@@ -100,9 +102,14 @@ AbortableRenderInfo::AbortableRenderInfo(bool canAbort,
 
 AbortableRenderInfo::~AbortableRenderInfo()
 {
-    // post an event to delete the timer in the thread that created it
     if (_imp->abortTimeoutTimer) {
-        _imp->abortTimeoutTimer->deleteLater();
+        if (QThread::currentThread() == _imp->ownerThread) {
+            // on the thread of the timer, which may run no event loop to process a deleteLater() (#2887)
+            delete _imp->abortTimeoutTimer;
+        } else {
+            // a timer is stopped and deleted in its own thread: post an event to delete it there
+            _imp->abortTimeoutTimer->deleteLater();
+        }
     }
 }
 
@@ -177,12 +184,9 @@ AbortableRenderInfo::unregisterThreadForRender(AbortableThread* thread)
     }
 
     if (threadsEmpty) {
-        {
-            QMutexLocker k(&_imp->timerMutex);
-            if (_imp->abortTimeoutTimer) {
-                _imp->timerStarted = false;
-            }
-        }
+        // also before the owner thread makes the timer, after an abort from another thread
+        QMutexLocker k(&_imp->timerMutex);
+        _imp->timerStarted = false;
     }
 
     return ret;
@@ -192,6 +196,12 @@ void
 AbortableRenderInfo::onStartTimerInOriginalThreadTriggered()
 {
     assert(QThread::currentThread() == _imp->ownerThread);
+    QMutexLocker k(&_imp->timerMutex);
+    if (!_imp->abortTimeoutTimer) {
+        _imp->abortTimeoutTimer = new QTimer;
+        _imp->abortTimeoutTimer->setSingleShot(true);
+        QObject::connect( _imp->abortTimeoutTimer, SIGNAL(timeout()), this, SLOT(onAbortTimerTimeout()) );
+    }
     _imp->abortTimeoutTimer->start(NATRON_ABORT_TIMEOUT_MS);
 }
 

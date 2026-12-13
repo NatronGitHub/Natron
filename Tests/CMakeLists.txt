@@ -19,6 +19,7 @@
 set(Tests_HEADERS BaseTest.h NaNGuards_FastMath.h OfxTestPlugin.h TestUtils.h)
 set(Tests_SOURCES
     BaseTest.cpp
+    AbortableRenderInfo_Test.cpp
     AppTLS_Test.cpp
     CLArgs_Test.cpp
     CacheHolderID_Test.cpp

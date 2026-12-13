@@ -660,11 +660,18 @@ live on the thread that created their abort info. Among them:
   background mode. When it fires, ``Project::onAutoSaveTimerTriggered()``
   syncs the OFX private data and runs ``Project::autoSave()`` on the pool, or
   tries again in 2 s while a node renders or a dialog is shown;
-- the abort timer of each ``AbortableRenderInfo``, created with it. Since an
-  abort may come from any thread, ``setAborted()`` starts it in its owner
-  thread through a queued signal (``startTimerInOriginalThread()``), and the
-  destructor deletes it there (``deleteLater()``). On a thread that runs no
-  event loop, the timer never fires (see :ref:`maint-aborts`);
+- the abort timer of each ``AbortableRenderInfo``, created when the render is
+  aborted, in the thread that created the info (its owner thread): most infos
+  are never aborted. Since an abort may come from any thread, ``setAborted()``
+  creates and starts the timer in the owner thread through a queued signal
+  (``startTimerInOriginalThread()``). The destructor deletes the timer at once
+  on the owner thread, which may run no event loop, and with ``deleteLater()``
+  from another thread, which a thread without an event loop processes only
+  when it exits: the timer of an info aborted on its own pool thread and
+  released on another thread is deleted only when that pool thread exits
+  (the pool shrinks, or Natron quits). On a thread that runs no event loop, the
+  timer never fires (see :ref:`maint-aborts`), and an abort from another
+  thread never creates it;
 - the retries that wait for the main thread to be free:
   ``QTimer::singleShot()`` with a main-thread object as context (``qApp``,
   the ``Project``, the ``AppManager``), for the queued Python
