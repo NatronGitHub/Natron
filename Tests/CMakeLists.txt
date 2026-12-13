@@ -180,6 +180,7 @@ set(Tests_SOURCES
     RobustSampling_Test.cpp
     Tracker_Test.cpp
     TrackerHeadless_Test.cpp
+    TrackerTransformClamp_Test.cpp
     TransformDownscaleFiltering_Test.cpp
     UpdateCheck_Test.cpp
     ViewerCache_Test.cpp

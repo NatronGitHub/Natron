@@ -841,19 +841,24 @@ TrackerContext::exportTrackDataFromExportOptions()
     }
 
     bool linked = _imp->exportLink.lock()->getValue();
+    // the plug-in and the major version of the internal node, so that the parameters mean the same
     QString pluginID;
+    int pluginMajorVersion = -1;
     switch (transformType) {
     case eTrackerTransformNodeCornerPin:
         pluginID = QString::fromUtf8(PLUGINID_OFX_CORNERPIN);
+        pluginMajorVersion = kTrackerCornerPinMajorVersion;
         break;
     case eTrackerTransformNodeTransform:
         pluginID = QString::fromUtf8(PLUGINID_OFX_TRANSFORM);
+        pluginMajorVersion = kTrackerTransformMajorVersion;
         break;
     }
 
     NodePtr thisNode = getNode();
     AppInstancePtr app = thisNode->getApp();
     CreateNodeArgs args( pluginID.toStdString(), thisNode->getGroup() );
+    args.setProperty<int>(kCreateNodeArgsPropPluginVersion, pluginMajorVersion, 0);
     args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
     args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
 
@@ -972,12 +977,13 @@ TrackerContext::exportTrackDataFromExportOptions()
         }
     }
 
-    // The filtering parameters, which drive the internal Transform and CornerPin (Downscale Filtering: if the
-    // Tracker has it, under the name the plug-ins have)
+    // The filtering parameters, which drive the internal Transform and CornerPin (Deringing and Downscale Filtering:
+    // if the Tracker has them, under the names the plug-ins have; an exported node without them keeps its default)
     {
         const KnobIPtr filtering[] = {
             _imp->filter.lock(),
             _imp->clamp.lock(),
+            _imp->deringing.lock(),
             _imp->blackOutside.lock(),
             _imp->downscaleFiltering.lock(),
         };

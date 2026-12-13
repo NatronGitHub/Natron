@@ -162,6 +162,7 @@ TrackerContextPrivate::TrackerContextPrivate(TrackerContext* publicInterface,
         {
             QString cornerPinName = fixedNamePrefix + QLatin1String("CornerPin");
             CreateNodeArgs args(PLUGINID_OFX_CORNERPIN, isTrackerNode);
+            args.setProperty<int>(kCreateNodeArgsPropPluginVersion, kTrackerCornerPinMajorVersion, 0);
             args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
             args.setProperty<bool>(kCreateNodeArgsPropNoNodeGUI, true);
             args.setProperty<std::string>(kCreateNodeArgsPropNodeInitialName, cornerPinName.toStdString());
@@ -176,6 +177,7 @@ TrackerContextPrivate::TrackerContextPrivate(TrackerContext* publicInterface,
         {
             QString transformName = fixedNamePrefix + QLatin1String("Transform");
             CreateNodeArgs args(PLUGINID_OFX_TRANSFORM, isTrackerNode);
+            args.setProperty<int>(kCreateNodeArgsPropPluginVersion, kTrackerTransformMajorVersion, 0);
             args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
             args.setProperty<bool>(kCreateNodeArgsPropNoNodeGUI, true);
             args.setProperty<std::string>(kCreateNodeArgsPropNodeInitialName, transformName.toStdString());
@@ -661,6 +663,16 @@ TrackerContextPrivate::TrackerContextPrivate(TrackerContext* publicInterface,
         clampKnob->setSecret(true);
         clampKnob->setAddNewLine(false);
         clamp = clampKnob;
+        // Deringing, which the internal CornerPin lacks before CornerPin 2.2 (an older openfx-misc, whose CornerPin Clamp
+        // is still the range clamp): it then drives the Transform only, and is hidden with Transform Type CornerPin
+        // (refreshVisibilityFromTransformType())
+        const bool cornerPinHasDeringing = cNode && cNode->getKnobByName(kTransformParamDeringing);
+        KnobBoolPtr deringingKnob = createDuplicateKnob<KnobBool>(kTransformParamDeringing, tNode, effect, transformPage, KnobGroupPtr(), cornerPinHasDeringing ? cNode : NodePtr());
+        if (deringingKnob) {
+            deringingKnob->setSecret(true);
+            deringingKnob->setAddNewLine(false);
+            deringing = deringingKnob;
+        }
         KnobBoolPtr blackOutsideKnob = createDuplicateKnob<KnobBool>(kTransformParamBlackOutside, tNode, effect, transformPage, KnobGroupPtr(), cNode);
         blackOutsideKnob->setSecret(true);
         blackOutside = blackOutsideKnob;
@@ -1473,6 +1485,12 @@ TrackerContextPrivate::refreshVisibilityFromTransformTypeInternal(TrackerTransfo
     // The filtering parameters drive both the internal Transform and CornerPin: shown in both modes
     filter.lock()->setSecret(motionType == eTrackerMotionTypeNone);
     clamp.lock()->setSecret(motionType == eTrackerMotionTypeNone);
+    KnobBoolPtr deringingKnob = deringing.lock();
+    if (deringingKnob) {
+        NodePtr cNode = cornerPinNode.lock();
+        const bool cornerPinHasDeringing = cNode && cNode->getKnobByName(kTransformParamDeringing);
+        deringingKnob->setSecret( motionType == eTrackerMotionTypeNone || (transformType == eTrackerTransformNodeCornerPin && !cornerPinHasDeringing) );
+    }
     blackOutside.lock()->setSecret(motionType == eTrackerMotionTypeNone);
     KnobIPtr downscaleKnob = downscaleFiltering.lock();
     if (downscaleKnob) {

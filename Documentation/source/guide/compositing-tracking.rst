@@ -242,10 +242,34 @@ The transform is computed again at the end of every tracking run. With
 whenever a parameter that affects it changes; when it is off, press
 **Compute** after such changes.
 
-**Filter**, **Clamp**, **Black Outside** and **Downscale Filtering** (see
-:doc:`thenodes-common-properties`) set how the transform filters the image.
-They are shown in the Transform tab when **Motion Type** is not None, and are
-copied to the exported node.
+**Filter**, **Clamp**, **Deringing**, **Black Outside** and **Downscale
+Filtering** (see :doc:`thenodes-common-properties`) set how the transform
+filters the image, with both Transform Types. **Clamp** sets the negative
+output values to 0, and keeps the values above 0. **Deringing** limits the
+ringing of the sharp filters (the halos that filters such as Lanczos add at
+edges) to the range of the nearby source values. They are shown in the
+Transform tab when **Motion Type** is not None, and are copied to the exported
+node, which is the same version of Transform or CornerPin as the one the
+Tracker uses, so that they mean the same there.
+
+In a project saved by Natron 2.5 or earlier, a Tracker with **Clamp** checked
+opens with **Deringing** checked and **Clamp** unchecked: its Clamp limited
+the ringing to the nearby source values, which is what Deringing does now.
+With **Downscale Filtering** set to Supersampling, which is how Natron 2.5
+filtered where the image is scaled down, it renders as before, except where
+the transform is exactly the identity (at the **Reference Frame**): there,
+the Mitchell, Parzen and Notch filters no longer blur the image, which passes
+through unchanged.
+
+Every Tracker from Natron 2.5 opens with Downscale Filtering Exact, the
+default of new nodes, which filters differently from Natron 2.5 where the
+image is scaled down (Deringing then also limits each filtering pass to the
+values it read, and Rows differs where the image is not scaled down too):
+choose Supersampling to get the look of Natron 2.5 back.
+
+A Python script (a Python project or a PyPlug) written for Natron 2.5 that
+turns on the Clamp of a Tracker (``getParam("clamp").setValue(True)``) is not
+converted: change it to turn on Deringing instead.
 
 The Tracker can apply the transform to its own input, which is how you
 stabilize the tracked image. You can also export the transform to another

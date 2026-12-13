@@ -112,9 +112,9 @@ these parameters:
 - **Filter**: the interpolation filter used to compute the new pixels.
 - **Clamp**: clamps the result of the filters that can overshoot (such as
   Keys or Lanczos) to the range of the nearby input values. In version 2 of
-  Transform and TransformMasked, which new nodes use, it sets the negative
-  output values to 0 instead, and **Deringing**, next to it, limits the
-  overshoot to the nearby input values.
+  Transform, TransformMasked, CornerPin and CornerPinMasked, which new nodes
+  use, it sets the negative output values to 0 instead, and **Deringing**,
+  next to it, limits the overshoot to the nearby input values.
 - **Black outside**: fades the edges of the image to transparent black,
   instead of repeating the edge pixels. It is on by default in Transform,
   CornerPin and Card3D, and off in Reformat.
