@@ -14,8 +14,9 @@
 #   env:       REDO="step..." re-runs steps already marked done; PROXY=socks5h://... for internet access
 #              BUNDLE_ONLY_REBUILD=1: on a macOS newer than the target (GitHub's macos-15 runners),
 #              install from MacPorts' binary archives, and rebuild from source only the ports whose
-#              files go into the DMG (bundled_ports, and their namesakes), not the build tools; "update" upgrades only
-#              those, and a broken build tool is rebuilt once from source (step_rebuild_target)
+#              files go into the DMG (bundled_ports), not the build tools; "update" upgrades only
+#              those (and their namesakes, bundled_ports -n), and a broken build tool is rebuilt
+#              once from source (step_rebuild_target)
 #   others:    sync (re-publish the overlay), update (refresh an existing SDK), cleanup (shrink the image), build (build Natron)
 # Logs:  ~/provision-logs/<step>.log ; done markers in ~/provision-logs/<step>.done
 set -euo pipefail
@@ -658,6 +659,10 @@ step_python_migrate() {
 # step_libs and step_python_qt install, libomp, every qt5 subport, and the ports owning the
 # libraries that their Mach-O files link (otool -L), recursively. When this list misses a port,
 # the minos check of the DMG fails and lists its files: add the port to bundle_roots.
+# bundled_ports -n (for step_update) adds the ports owning a file of the same name as one of their
+# libraries or executables (Mach-O or not), whose sources the licence step of the DMG
+# (source-archive.sh collect) lists too, and which must then be at their Portfile's version; not
+# for step_rebuild_target, which would rebuild them from source (other Pythons, clangs...).
 bundle_roots() {
     echo dbus glib2 libjpeg-turbo libpng tiff expat libmng boost cairo x264 x265 libvpx libraw \
         openexr minizip-ng pystring opencolorio opencolorio1 seexpr211 librsvg poppler librevenge \
@@ -669,7 +674,7 @@ macho_files() { # NUL-separated paths on stdin: print the Mach-O files
 }
 bundled_ports() {
     { set +x; } 2> /dev/null   # one trace line per file (100k) otherwise; this runs in a subshell
-    local p roots seen todo deps others linked names="" namesakes
+    local p roots seen todo deps others linked names namesakes=""
     roots=$(for p in $(bundle_roots); do port -q installed "$p" 2> /dev/null | grep -q '(active)' && echo "$p"; done | sort -u)
     # shellcheck disable=SC2086
     # symlinks are resolved: e.g. boost's libboost_*.dylib point into boost176's libexec/boost/1.76
@@ -677,6 +682,14 @@ bundled_ports() {
                [ ! -L "$f" ] || f=$(realpath "$f" 2> /dev/null) || continue
                [ -f "$f" ] && printf '%s\0' "$f"
            done | macho_files | sort -u)
+    # the names of their libraries and executables, Mach-O or not (source-archive.sh's
+    # bundled_binaries: e.g. Python's config-3.11-darwin/install-sh, also automake's)
+    # shellcheck disable=SC2086
+    names=$(port -q contents $roots | sed 's/^[[:space:]]*//' | while IFS= read -r f; do
+                [ -f "$f" ] || continue
+                case "${f##*/}" in (*.py|*.sh|*.txt) continue ;; (*.dylib|*.so|*.so.*) ;; (*) [ -x "$f" ] || continue ;; esac
+                echo "${f##*/}"
+            done | sort -u)
     todo=$seen
     while [ -n "$todo" ]; do
         linked=$(echo "$todo" | while IFS= read -r f; do otool -L "$f" 2> /dev/null | awk 'NR > 1 && $1 ~ "^/opt/local/" {print $1}'; done | sort -u)
@@ -685,14 +698,17 @@ bundled_ports() {
         todo=$(comm -13 <(echo "$seen") <(echo "$deps"))
         seen=$(printf '%s\n%s\n' "$seen" "$todo" | sed '/^$/d' | sort -u)
     done
-    # the files of the same name as those (or as the paths they are linked with, which the DMG
-    # keeps): the package's licence step (source-archive.sh collect) maps a bundled file to every
-    # file of its name under the prefix (index_prefix), e.g. liblzma.5.dylib to xz's and to
-    # xz-bootstrap's, and needs all their ports at their Portfile's version
-    names=$(printf '%s\n%s\n' "$seen" "$names" | awk -F/ 'NF {print $NF}' | sort -u)
-    namesakes=$(for d in /opt/local/lib /opt/local/libexec /opt/local/bin /opt/local/Library/Frameworks /opt/local/share; do
-                    if [ -d "$d" ]; then find "$d" \( -type f -o -type l \) 2> /dev/null; fi
-                done | awk -F/ 'NR == FNR { n[$0] = 1; next } $NF in n' <(echo "$names") - | sort -u)
+    # the files of the same name as those, as the paths they are linked with (which the DMG keeps)
+    # or as the libraries and executables of the root ports: the package's licence step
+    # (source-archive.sh collect) maps a bundled file to every file of its name under the prefix
+    # (index_prefix), e.g. liblzma.5.dylib to xz's and to xz-bootstrap's, and needs all their ports
+    # at their Portfile's version (the directories of index_prefix: keep them the same)
+    if [ "${1:-}" = -n ]; then
+        names=$(printf '%s\n%s\n' "$seen" "$names" | awk -F/ 'NF {print $NF}' | sort -u)
+        namesakes=$(for d in /opt/local/lib /opt/local/libexec /opt/local/bin /opt/local/Library/Frameworks /opt/local/share; do
+                        if [ -d "$d" ]; then find "$d" \( -type f -o -type l \) 2> /dev/null; fi
+                    done | awk -F/ 'NR == FNR { n[$0] = 1; next } $NF in n' <(echo "$names") - | sort -u)
+    fi
     # the files outside the root ports: their owners
     # shellcheck disable=SC2086
     others=$(comm -13 <(port -q contents $roots | sed 's/^[[:space:]]*//' | sort -u) <(printf '%s\n%s\n' "$seen" "$namesakes" | sed '/^$/d' | sort -u))
@@ -914,7 +930,7 @@ step_update() {
     # version are often missing, and upgrading them all built about ten from source. One that a
     # changed dependency breaks is rebuilt once from source by step_rebuild_target.
     if [ "$BUNDLE_ONLY_REBUILD" = 1 ] && [ -n "$outdated" ]; then
-        bundled=$(bundled_ports)
+        bundled=$(bundled_ports -n)
         echo "===== outdated build tools left at their installed version: $(LC_ALL=C comm -23 <(echo "$outdated" | LC_ALL=C sort -u) <(echo "$bundled" | LC_ALL=C sort -u) | tr '\n' ' ')"
         outdated=$(LC_ALL=C comm -12 <(echo "$outdated" | LC_ALL=C sort -u) <(echo "$bundled" | LC_ALL=C sort -u))
     fi
