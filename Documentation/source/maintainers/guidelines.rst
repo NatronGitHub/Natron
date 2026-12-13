@@ -292,7 +292,13 @@ The workflows are described in :doc:`github-builds`; the rules are:
   repository, and the like) gets no pull-request CI: it is tested locally
   (for documentation, the docs build), carries the ``ci:skip`` label, and is
   never marked ready only to get CI. Documentation and SDK pull requests
-  don't wait for CI to merge either (see `Pull requests`_).
+  don't wait for CI to merge either (see `Pull requests`_). On a base branch
+  with a merge queue (see `Merge queue`_), they still go through the queue.
+  When no job reads their files (documentation), their run and their merge
+  group skip every build job and their required checks pass within minutes;
+  an SDK pull request whose files a job reads (Natron's ``tools/docker/``,
+  ``tools/MINGW-packages/``, ``tools/MacPorts/``) runs the Linux and Windows
+  jobs in its merge group.
 - **Two tiers for the other pull requests.** A pull request in the **local
   tier** is tested locally, plus a Linux build and test on the shared EC2
   hosts (see `Shared build machine`_), and skips the pull-request CI: it
@@ -322,7 +328,10 @@ The workflows are described in :doc:`github-builds`; the rules are:
   headers define macros, such as* ``near``, *that break code which builds
   everywhere else.* Each repository adds the ``ci:skip`` check to its
   workflows in its next workflow pull request; until then, its local-tier
-  pull requests run the full CI, which must then be green too.
+  pull requests run the full CI, which must then be green too. On a base
+  branch with a merge queue, a local-tier pull request still runs every Linux
+  and Windows job once, in its merge group: ``ci:skip`` saves only the pull
+  request's own run, and its EC2 Linux run is a check before the queue.
 - **The weekly runs are the safety net** for the local tier: a weekly failure
   traced to a local-tier pull request becomes an issue, and that kind of
   change moves to the CI tier.
@@ -334,19 +343,28 @@ The workflows are described in :doc:`github-builds`; the rules are:
   a macOS job that was cancelled or got no runner (the package runs'
   exception: `Runner shortages`_ below).
 - **Green CI means Linux and Windows passed**, judged by the latest run of
-  each job on the pull request's head. When none of the base's commits since
-  the pull request's merge base touches a file of the pull request, that run
-  still counts: the pull request merges without a rebase, or after a rebase
-  that touches none of its files, with no new CI run (see `Pull requests`_).
+  each job on the pull request's head. On a base branch with a merge queue,
+  green is the branch's required checks (one Linux and one Windows check, see
+  `Merge queue`_): on the pull request's head to queue it, and on its merge
+  group to merge it. The queue tests every pull request again on top of the
+  base and of the pull requests ahead of it, so it needs no rebase and no CI
+  re-run there. Where there is no queue, and none of the base's commits
+  since the pull request's merge base touches a file of the pull request,
+  the run on its head still counts: the pull request merges without a
+  rebase, or after a rebase that touches none of its files, with no new CI
+  run (see `Pull requests`_).
   For a local-tier pull request, green means its local and EC2 Linux results,
   recorded in the final reconciled review (the commands, their results and the
   sha they ran on), and its Windows jobs for a C or C++ change; these results,
   too, still count in that case. A Windows job that didn't run for lack of a
   runner counts as green if Linux passed (for the local tier, its EC2 Linux
   run): still queued after 3 hours, or cancelled or timed out before its first
-  build step (within 2 minutes of starting). A job cancelled because a newer
-  run superseded it (``concurrency``) doesn't count: judge the newer run. A
-  job that ran and failed is red.
+  build step (within 2 minutes of starting). A required check can't count
+  that way: when its job gets no runner, it fails or never reports, and the
+  queue doesn't take the pull request or drops its group (see `Merge queue`_
+  for what to do then). A job cancelled because a newer run superseded it
+  (``concurrency``) doesn't count: judge the newer run. A job that ran and
+  failed is red.
 - **In the package workflows (weekly, on demand, pre-release tags), the macOS
   DMGs are also tested on macOS 15,** besides the latest runner: that test
   blocks publishing when it runs and fails (known failures excepted), but not
@@ -372,11 +390,21 @@ The workflows are described in :doc:`github-builds`; the rules are:
   file; never with a short sleep loop, and never on ``pgrep -f`` with a
   pattern that also matches the waiting shell itself. Polls are at least 5
   minutes apart.
-- **Workflow hygiene:** ``paths-ignore`` for documentation, ``concurrency``
-  with ``cancel-in-progress`` for pull requests, read-only ``permissions``, one
-  dependency cache per OS. Workflow artifacts (not published on a release)
-  are kept at least 14 days; published weekly assets follow the retention
-  below.
+- **Workflow hygiene:** a path filter (``paths`` or ``paths-ignore``) for
+  documentation on ``push`` only, never on pull requests or merge groups in a
+  workflow with required checks: a workflow that a filter skips reports no
+  check, and a required check that is never reported blocks the pull request
+  and the merge queue. A first job skips the build jobs instead, and the
+  required checks are jobs that always report, not matrix jobs (a skipped
+  matrix job reports its check under its unexpanded name, which never
+  matches). A required check must never be skipped by accident: a skipped
+  job reports success, so it would count as passed. Natron's gate jobs run
+  with ``always()`` and fail on a cancelled or unexpectedly skipped build.
+  ``concurrency`` with ``cancel-in-progress`` for pull requests, never for
+  merge groups;
+  read-only ``permissions``; one dependency cache per OS. Workflow artifacts
+  (not published on a release) are kept at least 14 days; published weekly
+  assets follow the retention below.
 - **Pre-release packages** (macOS DMG, Linux portable archive, Windows
   installer and portable zip) are built weekly, on demand and on pre-release tags, never on
   pull requests. Only Natron attaches them to a pre-release tag; the plug-in
@@ -426,7 +454,8 @@ page stayed "operational" during a shortage of macOS arm64 runners.
   local build and waiting.
 - This is the only exception to "never re-run a macOS job". Pull-request runs
   are not retried: there, a job that got no runner counts as green when
-  Linux passed (see "Green CI" above).
+  Linux passed (see "Green CI" above); a required check on a branch with a
+  merge queue doesn't (see `Merge queue`_).
 
 .. _maint-weekly-runs:
 
@@ -560,10 +589,10 @@ and records it (read-only, the ``weekly-key`` artifact; a repository that
 publishes nothing passes no ``pattern``, and its key is never "unchanged"),
 ``weekly_release.yml`` publishes the ``pkg-*`` artifacts and prunes (the only
 job that needs ``contents: write``; its caller's ``needs`` lists the test
-jobs). They pin a commit of RB-2.6, never one of a pull request (a rebase
-merge rewrites the commit ids), and bump the pin when the script changes, as
-they bump a submodule. They never copy it (see `Build
-system: CMake replaces qmake`_).
+jobs). They pin a commit of RB-2.6, never one of a pull request (a pull
+request's commits can still be rebased or folded before it merges), and bump
+the pin when the script changes, as they bump a submodule. They never copy it
+(see `Build system: CMake replaces qmake`_).
 
 .. _maint-guidelines-releases:
 
@@ -627,9 +656,11 @@ The process, for every pull request, code or documentation:
 2. **Two independent reviewers** review the branch locally, and a third
    reconciles. The author fixes the findings locally and the reviewers review
    again, until all say "merge" on the same head (see `Reviews`_).
-3. **Rebase, test and push once.** Rebase it on the latest base branch
-   (RB-2.6 for Natron, ``master`` for the openfx repositories), run the
-   affected tests locally on the rebased head (see `CI and packages`_), and
+3. **Rebase if needed, test and push once.** Rebase it on the latest base
+   branch (RB-2.6 for Natron, ``master`` for the openfx repositories) if it
+   conflicts with it; a branch with a merge queue needs no other rebase, and
+   where there is no queue, step 4 says when the merge needs one. Run the
+   affected tests locally on the head to push (see `CI and packages`_), and
    push all the changes of the review cycle in one push (force-push with
    lease, on the pull request's branch only). If the rebase resolved a
    conflict, the reviewers review the rebased head again; a rebase without
@@ -637,17 +668,23 @@ The process, for every pull request, code or documentation:
    the final reconciled review, which names the pushed sha (see `Reviews`_).
    If the push started a workflow run on the draft (skipped), wait until it
    has finished, then mark the pull request ready, which runs CI on the
-   rebased head; don't start a CI run by hand before that. Check that a real
+   pushed head; don't start a CI run by hand before that. Check that a real
    (not skipped) CI run started; if not, undo "ready" and mark it ready once
    more.
-   *Why: a "ready" run started seconds after a push is cancelled by the
-   push's skipped draft run.* If CI fails, the pull request goes back to
-   draft (step 5). A local-tier pull request, or one without CI (see `CI
-   and packages`_), gets the ``ci:skip`` label before it is marked ready.
+   *Why: where the draft runs share the pull request's concurrency group, a
+   "ready" run started seconds after a push is cancelled by the push's
+   skipped draft run. Natron's and openfx-misc's workflows give the draft
+   runs a group of their own, and the check stays there because a lost run
+   still leaves the draft run's skipped checks, which look green.* If CI
+   fails, the pull request goes back to draft (step 5). A local-tier pull
+   request, or one without CI (see `CI and packages`_), gets the
+   ``ci:skip`` label before it is marked ready.
    Its local tests (and, in the local tier, its Linux run on the EC2 hosts)
    take the place of CI, except for the Windows jobs of a C or C++
    change. Without a C or C++ change, no real run is
-   expected, and the check above doesn't apply.
+   expected, and the check above doesn't apply, except on a base branch with
+   a merge queue: there, every pull request needs a run whose ``Changed
+   files`` job ran, to report its required checks (see `Merge queue`_).
    Never rebase the RB-2.6 to RB-2.7 forward merge.
 4. **CI passes** (for a local-tier pull request, its local and EC2 results;
    see `CI and packages`_): the maintainer reviews it. **Only after the
@@ -656,18 +693,24 @@ The process, for every pull request, code or documentation:
    approval relayed by someone else doesn't count. A condition ("merge when CI
    passes") is fine, for the pull requests it names. It is merged only when
    the reviewers say "merge" on the final head, every finding they raised is
-   fixed or answered, CI passes on that head, and it is rebased on the latest
-   base branch or needs no rebase. **It needs no rebase** when GitHub reports
+   fixed or answered, and CI passes on that head. Where there is no merge
+   queue, documentation and SDK pull requests don't wait for CI: they merge
+   once the reviewers say "merge" and the maintainer's approval names them,
+   and the run on the base branch after the merge catches a breakage, which is
+   repaired at once. **On a base branch with a merge queue,** merging is
+   adding the pull request to the queue, which tests it again and merges it,
+   documentation and SDK pull requests included (see `Merge queue`_); nothing
+   below about rebases, or about merging one pull request after another,
+   applies there.
+   **Where there is no queue,** it must also be rebased on the latest base
+   branch or need no rebase. **It needs no rebase** when GitHub reports
    it mergeable and none of the base's commits since its merge base touches a
    file of the pull request (``git diff --name-only --no-renames $(git
    merge-base origin/<base> HEAD) origin/<base>`` shares no file with it): it
    then merges as it is, without a new CI run, and the base branch's run after
-   the merge catches a combined breakage, which is repaired at once.
-   Documentation and SDK pull requests don't wait for CI: they merge once the
-   reviewers say "merge" and the maintainer's approval names them, and the run
-   on the base branch after the merge catches a breakage, which is repaired at
-   once. A rebase that touches none of its files, the special case of the same
-   rule for a pull request that is rebased anyway, needs no new CI run either:
+   the merge catches a combined breakage, which is repaired at once. A
+   rebase that touches none of its files, the special case of the same rule
+   for a pull request that is rebased anyway, needs no new CI run either:
    none of the base's new commits changes a file of the pull request (``git
    diff --name-only --no-renames <old base> <new base>`` shares no file with
    it), so every commit is "=" in ``git range-diff``. The push of that rebase
@@ -679,20 +722,23 @@ The process, for every pull request, code or documentation:
    same way, each as it is (or rebased on the merge before it) without a CI
    re-run; each still needs the maintainer's approval. A pull request that
    changes after the approval needs the reviewers' re-check, not a new
-   approval. Only the person coordinating the reviews merges. Never enable
-   auto-merge; the administrator override is used only for the approving
-   review that the maintainer's own account can't give (GitHub doesn't let an
-   author approve their own pull request).
-5. **CI fails** (or, in the local tier, a local or EC2 test): put it back to
-   draft, fix it, and go back to step 2.
+   approval. Only the person coordinating the reviews merges or adds to the
+   queue; other reviewers and authors report the pull request ready to merge.
+   Never enable auto-merge; the administrator override is used only for the
+   approving review that the maintainer's own account can't give (GitHub
+   doesn't let an author approve their own pull request), only where there is
+   no merge queue, and never to bypass a queue.
+5. **CI fails** (or, in the local tier, a local or EC2 test, or the merge
+   queue removes the pull request, except when a Windows job got no runner:
+   see `Merge queue`_): put it back to draft, fix it, and go back to step 2.
 
-Merge methods (Natron): squash a pull request that fixes one issue; rebase (one
-commit per issue) a pull request that fixes several; a merge commit for the
-forward merge; rebase or a merge commit (never squash) for the CHANGELOG
-collection, whose commit message the next collection reads (see :ref:`maint-changelog`).
-These are the only cases: other Natron pull requests never get a merge commit.
-The other repositories' merge methods are in `Differences between the
-repositories`_.
+Merge methods (Natron): RB-2.6 merges through its merge queue, with a merge
+commit, so a pull request's commits land as they are: one commit per issue,
+with the review fixes folded in before the push. The CHANGELOG collection
+merges the same way, which keeps the commit message that the next collection
+reads (see :ref:`maint-changelog`). The forward merge into RB-2.7, which has
+no queue, is also a merge commit. The other repositories' merge methods are
+in `Differences between the repositories`_.
 
 **Stacked pull requests:** before a merged branch is deleted, retarget the
 pull requests stacked on it to the base branch. GitHub closes them otherwise,
@@ -707,7 +753,9 @@ submodule is then bumped.
 area, same files, or the same kind of change) into one pull request, one
 commit per issue, each with its test. Open a separate pull request only for
 unrelated areas, for a fix that must merge on its own, or for an Engine change.
-*Why: each pull request costs a review, a rebase and a CI run.*
+*Why: each pull request costs a review and CI runs (its own and, on a branch
+with a merge queue, its merge group's), and, where there is no queue, a
+rebase.*
 
 **Engine changes get their own issue and pull request.** A pull request for a
 script or a tool contains only the tool, its installation, documentation and
@@ -721,6 +769,78 @@ highest priority and the hardest difficulty). A pull request without an issue
 gets its own ``prio:``, ``difficulty:``, ``type:`` and ``func:`` labels (for
 openfx-arena, see `Differences between the repositories`_). When the labels
 of its issues change, relabel the pull request.
+
+Merge queue
+-----------
+
+Natron's RB-2.6 and openfx-misc's ``master`` merge only through a GitHub
+merge queue; the other base branches, RB-2.7 included, merge as step 4 of
+`Pull requests`_ describes. The queue takes the place of the last rebase and
+of the merge button: it builds each queued pull request on top of the base
+branch and of the pull requests ahead of it (a *merge group*, on a temporary
+``gh-readonly-queue/<base>/...`` branch), runs CI on that, and merges it with a
+merge commit once the required checks pass. *Why: a pull request is tested on
+the code it merges into, without a rebase and a CI re-run by hand for every
+change of the base.*
+
+- **The required checks** are one Linux and one Windows check: on Natron,
+  ``Test ubuntu (required)`` and ``Test windows (required)``, two jobs of the
+  Tests workflow that report the result of the Linux and Windows build jobs
+  (see :doc:`github-builds`); on openfx-misc, the build jobs ``Build Ubuntu
+  24.04`` and ``Build Windows (MSYS2 UCRT64)``. A merge group runs every Linux
+  and Windows job, unless only files that no job reads changed, whatever the
+  ``ci:skip`` labels of its pull requests; macOS never runs there. On
+  Natron, the two required checks cover every job of a merge group; on
+  openfx-misc, the Rocky Linux 9 and MSVC jobs also run there but don't hold
+  the queue. The jobs that don't hold the queue (and macOS) run again on the
+  base branch's push run after the merge, and a red one there is repaired at
+  once.
+- **When a pull request is queued:** with the maintainer's approval that names
+  it (step 4 of `Pull requests`_), the reviewers' "merge" on its head, and its
+  required checks green on that head, from a run whose ``Changed files`` job
+  ran. *Why: a draft run's skipped jobs report success under the required
+  names, so a pull request whose "ready" run was lost looks green.* A
+  pull request whose files no job reads (documentation) is queued too: its
+  builds are skipped and its required checks pass within minutes, but it
+  merges in queue order, after the pull requests ahead of it. An SDK pull
+  request whose files a job reads runs the Linux and Windows jobs in its
+  merge group, like any other.
+- **How:** only the person coordinating the reviews queues, with GitHub's
+  ``enqueuePullRequest`` GraphQL mutation, giving the reviewed head so that
+  no other head is queued::
+
+     gh api graphql -f id=<pull request node id> -f head=<reviewed sha> -f query='
+       mutation($id: ID!, $head: GitObjectID!) {
+         enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head}) {
+           mergeQueueEntry { position }
+         }
+       }'
+
+  Never ``gh pr merge``: on such a branch it turns on auto-merge while a
+  required check is pending, and with ``--admin`` it merges directly,
+  bypassing the queue (with ``--squash`` or ``--rebase``, in another
+  method). Never auto-merge.
+- **The queue's settings** (repository rules): at most 2 merge groups built
+  at a time (each queued pull request gets its own, with the pull requests
+  ahead of it), up to 5 pull requests merged at once, no wait for a group to
+  fill (the rules' 5-minute wait applies only below the minimum group size,
+  which is one pull request), and a check timeout of 240 minutes
+  on Natron (120 on openfx-misc), after which the group is dropped. A pull
+  request merges only when its own group passes. Force pushes to the branch
+  and its deletion are blocked. The repository administrators can bypass the
+  rules; only the maintainer decides to, in an emergency, and nobody else
+  ever bypasses the queue.
+- **A pull request that the queue removes** (a red required check, a timeout,
+  a conflict with the pull requests ahead) goes back to draft and is fixed
+  like a red CI (step 5 of `Pull requests`_; a conflict is fixed by a
+  rebase); it is queued again on a new approval, and only once its head has
+  changed. The exception is a group dropped because a required Windows job
+  got no runner: its pull requests are queued again once, with no change and
+  no new approval; if that happens a second time, tell the maintainer. A
+  pull request whose own required Windows check failed for lack of a runner
+  can't be queued: tell the maintainer. When the queue removes a pull
+  request, cancel the merge-group runs still going whose
+  ``gh-readonly-queue/`` branch no longer exists.
 
 Commits
 -------
@@ -1289,11 +1409,11 @@ Differences between the repositories
    * - Windows and weekly runs
      - See `CI and packages`_.
    * - Merge method
-     - Natron: squash for one issue, rebase for several (see `Pull
-       requests`_). openfx-io: one commit per pull request (review fixes
-       squashed). openfx-arena: squash. openfx-gmic: squash for one issue,
-       rebase for several. openfx: upstream OpenFX is merged in regularly,
-       with a real merge commit.
+     - Natron's RB-2.6 and openfx-misc's ``master``: a merge commit, through
+       their merge queues (see `Merge queue`_). openfx-io: one commit per
+       pull request (review fixes squashed). openfx-arena: squash.
+       openfx-gmic: squash for one issue, rebase for several. openfx:
+       upstream OpenFX is merged in regularly, with a real merge commit.
    * - CHANGELOG
      - Every pull request has a ``### CHANGELOG`` section. Natron's collection
        also reads those of the plug-in repositories (see
@@ -1550,3 +1670,13 @@ and the rule each one replaced, so that the rules themselves need no dates:
        RB-2.6 or downloaded from ``natron_testing``). A plug-in fix that
        needs such a test is tested locally, with and without the fix, and its
        Natron-Tests test lands in a pull request of its own.
+   * - 2026-12-13
+     - Natron's RB-2.6 (and openfx-misc's ``master``, since 2026-12-12) merge
+       only through a GitHub merge queue, with merge commits, once the
+       maintainer's approval names the pull request; the required checks are
+       one Linux and one Windows check, and no approving review is required
+       (it replaced merging by hand, after a rebase or as it is, the
+       administrator override that gave the missing review, and Natron's
+       squash and rebase merges). Workflows with required checks have no
+       path filter on pull requests and merge groups (it replaced
+       ``paths-ignore`` for documentation).

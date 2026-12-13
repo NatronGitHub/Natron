@@ -111,9 +111,10 @@ The jobs run on pull requests against ``master`` and ``RB-*``, and on pushes
 to ``master``, ``RB-*`` and ``v*`` tags only: a topic branch is built once,
 through its pull request. In addition:
 
-- **Draft pull requests run no CI.** A draft is rebased on the latest base
-  branch before it is marked ready, so its earlier runs would be redone
-  anyway; marking it ready (``ready_for_review``) starts the run. A change
+- **Draft pull requests run no CI.** A draft's head usually changes before
+  it is marked ready (review fixes, a rebase when it conflicts), so its
+  earlier runs would be redone anyway; marking it ready
+  (``ready_for_review``) starts the run. A change
   that only a weekly or package workflow builds is tested by running that
   workflow by hand on its branch (see `How to`_).
 - **The** ``ci:skip`` **label** (the local tier, see :doc:`guidelines`): the
@@ -134,9 +135,10 @@ through its pull request. In addition:
   doubt (no merge commit, a commit it can't fetch, a failed step), every job
   runs. Pushes, tags, the weekly and manual runs skip it and run their build
   jobs as before.
-- **Merge groups** (the base branch's merge queue) run every Linux and
-  Windows job, unless only files that no job reads changed; the ``ci:skip``
-  label is not read there, and macOS never runs there.
+- **Merge groups** (RB-2.6's merge queue; how a pull request is queued is in
+  :doc:`guidelines`) run every Linux and Windows job, unless only files that
+  no job reads changed; the ``ci:skip`` label is not read there, and macOS
+  never runs there.
 - **Two jobs always report, for the branch's required checks:**
   ``Test ubuntu (required)`` and ``Test windows (required)``, on every pull
   request that is not a draft and on every merge group. Each passes when its

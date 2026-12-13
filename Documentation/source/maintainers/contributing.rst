@@ -351,8 +351,8 @@ The procedure, from an up-to-date RB-2.6 checkout with ``gh`` authenticated:
    and one ``Merged-until:`` trailer per repository); it fetches and pushes
    nothing.
 6. Push the branch and open a pull request whose ``### CHANGELOG`` section
-   says ``none``. Merge it with *Rebase and merge* (or a merge commit), not
-   *Squash and merge*, so that the commit keeps its message: the next run
+   says ``none``. It merges through RB-2.6's merge queue, with a merge
+   commit, never squashed, so that the commit keeps its message: the next run
    starts after the merge times in its ``Merged-until:`` trailers, and stops
    with an error if it finds none for Natron (``--since`` overrides them).
 
