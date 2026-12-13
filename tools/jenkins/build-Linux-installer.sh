@@ -684,7 +684,7 @@ function installPlugin() {
 
     # Copy plug-in bundle
     cp -a "${TMP_BINARIES_PATH}/OFX/Plugins/${OFX_BINARY}.ofx.bundle" "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron/"
-    # without the caches of its PyPlugs, written by build-natron.sh's Tests run (#1923)
+    # without the caches of its PyPlugs (#1923)
     find "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron/${OFX_BINARY}.ofx.bundle" -type d -name __pycache__ -prune -exec rm -rf {} +
 
 }
@@ -741,10 +741,12 @@ else
     echo "Warning: $OFX_CHECK_BUNDLE not found (libs/OpenFX predates openfx#159): the rpaths of the OFX plug-in bundles are not checked"
 fi
 
-# At this point we can run Natron unit tests to check that the deployment is ok.
+# At this point we can run Natron unit tests to check that the deployment is ok. This is their only
+# run in the build (build-natron.sh doesn't run them).
 rm -rf "$HOME/.cache/INRIA/Natron"* &> /dev/null || true
 # The tests need no display: use Qt's offscreen platform with or without valgrind.
-# Not on aarch64, where valgrind is too slow (see build-natron.sh).
+# Not on aarch64, where valgrind is about 10 times slower than on x86_64: the suite doesn't fit in
+# the time limit.
 # No Python caches (PYTHONDONTWRITEBYTECODE): Tests loads the PyPlugs, and their __pycache__ would
 # be put in the archive with the tree (#1923). run_with_backtrace (common.sh): a hung test prints the
 # backtraces of all threads (#2137).
