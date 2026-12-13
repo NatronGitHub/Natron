@@ -1,12 +1,13 @@
-# The keyframes of a Roto shape (#2316): a new shape has a keyframe at its frame; with auto-keying (on by default),
-# a point dragged at another frame adds a keyframe there, as do a transform of the points, Add Points and Smooth
-# Points, and the shape is interpolated between its keyframes; the timeline shows the keyframes of the selected
-# shape; the Add Keyframe and Remove Keyframe buttons of the viewer toolbar add and remove the keyframe at the
-# current frame, as do the Remove keyframe and Clear animation buttons of the Roto panel and a deletion in the Curve
-# Editor, where a paste of the keyframes onto themselves keeps them. Add Keyframe at a keyframe and Remove Keyframe
-# where there is none (viewer and panel) are no undo steps. Each edit is undone (Ctrl+Z) and redone, and the
-# rendered alpha follows the shape of the frame; an undo gives the shape back its points and its keyframes (the
-# undo of an edit removes the keyframe it added, from all the points).
+# The keyframes of a Roto shape (#2316): a new shape has a keyframe at its frame; with auto-keying (on by
+# default), a point dragged at another frame adds a keyframe there, as do a transform of the points, Add Points
+# and Smooth Points, and the shape is interpolated between its keyframes; the timeline shows the keyframes of the
+# selected shape; the Add Keyframe and Remove Keyframe buttons of the viewer toolbar add and remove the keyframe
+# at the current frame, as do the Remove keyframe and Clear animation buttons of the Roto panel and a deletion in
+# the Curve Editor, where a paste of the keyframes onto themselves keeps them. Add Keyframe at a keyframe and
+# Remove Keyframe where there is none (viewer and panel), and Clear animation of a shape without keyframes, are no
+# undo steps. Each edit is undone (Ctrl+Z) and redone, and the rendered alpha follows the shape of the frame; an
+# undo gives the shape back its points and its keyframes (the undo of an edit removes the keyframe it added, from
+# all the points).
 import NatronGuiTest
 from natrontest import *
 
@@ -281,3 +282,11 @@ check(alpha_at(*PROBE) == outside, "the shape of frame 1 is not rendered after t
 redo(panel)
 check(keys(shape) == [], "redo of Clear animation: the keyframes are %r" % keys(shape))
 check_close(corner_x(shape, 1), x1 + 120, TOL, "the corner at frame 1 after the redo of Clear animation")
+
+# Clear animation where the selected shape has no keyframe changes nothing: no undo step (it added one, which the user
+# had to undo too, as Remove keyframe and Add keyframe above)
+steps = undo_index(panel)
+mouse_click(panel_button("Remove all animation"), 3, 3)
+wait_idle()
+check(keys(shape) == [], "Clear animation without keyframes: the keyframes are %r" % keys(shape))
+check(undo_index(panel) == steps, "Clear animation without keyframes made an undo step")
