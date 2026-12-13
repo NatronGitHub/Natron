@@ -35,6 +35,9 @@
 //   matrix to kTransform (a scale by 2), and otherwise sets neither.
 // - "createInstance" and "beginSequenceRender": kOfxActionCreateInstance and kOfxImageEffectActionBeginSequenceRender
 //   (kOfxStatReplyDefault when the counter is 0, as the plug-in does nothing in them).
+// - "purgeCaches" and "syncPrivateData": kOfxActionPurgeCaches and kOfxActionSyncPrivateData. They count their
+//   calls ("ActionStatus.purgeCaches", "ActionStatus.syncPrivateData"), and return kOfxStatReplyDefault when the
+//   counter is 0.
 
 #include <chrono>
 #include <cstring>
@@ -193,6 +196,13 @@ actionStatusMain(const char* action,
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
         return render(effect, inArgs);
+    }
+    if ( (std::strcmp(action, kOfxActionPurgeCaches) == 0) || (std::strcmp(action, kOfxActionSyncPrivateData) == 0) ) {
+        const char* name = (std::strcmp(action, kOfxActionPurgeCaches) == 0) ? "purgeCaches" : "syncPrivateData";
+        natronTestIncrementCounter( std::string("ActionStatus.") + name );
+        const OfxStatus stat = chosenStatus(name);
+
+        return (stat == kOfxStatOK) ? kOfxStatReplyDefault : stat;
     }
     if ( (std::strcmp(action, kOfxActionCreateInstance) == 0) ||
          (std::strcmp(action, kOfxImageEffectActionBeginSequenceRender) == 0) ) {

@@ -3479,9 +3479,9 @@ OfxEffectInstance::purgeCaches()
         ///Take the preferences lock so that it cannot be modified throughout the action.
         QReadLocker preferencesLocker(&_imp->preferencesLock);
         assert(_imp->effect);
+        // "kOfxStatOK, kOfxStatReplyDefault, kOfxStatErrFatal, kOfxStatFailed" (ofxCore.h, kOfxActionPurgeCaches):
+        // all four are legal, and there is nothing to undo after a failure ("the plugin should post a message").
         stat =  _imp->effect->purgeCachesAction();
-
-        assert(stat == kOfxStatOK || stat == kOfxStatReplyDefault);
     }
     // The kOfxActionSyncPrivateData action is called when a plugin should synchronise any private data structures to its parameter set. This generally occurs when an effect is about to be saved or copied, but it could occur in other situations as well. http://openfx.sourceforge.net/Documentation/1.3/ofxProgrammingReference.html#kOfxActionSyncPrivateData
 
@@ -3496,8 +3496,8 @@ OfxEffectInstance::purgeCaches()
         ///getClipPreferences() so we don't take the clips preferences lock for read here otherwise we would
         ///create a deadlock. This code then assumes that the instance changed action of the plug-in doesn't require
         ///the clip preferences to stay the same throughout the action.
+        // the same four statuses are legal for kOfxActionSyncPrivateData (ofxCore.h)
         stat =  _imp->effect->syncPrivateDataAction();
-        assert(stat == kOfxStatOK || stat == kOfxStatReplyDefault);
     }
 
     Q_UNUSED(stat);

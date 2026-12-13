@@ -692,6 +692,30 @@ TEST(OfxActionStatus, RenderFailureMessage)
     }
 }
 
+// kOfxActionPurgeCaches and kOfxActionSyncPrivateData may return "kOfxStatOK, kOfxStatReplyDefault,
+// kOfxStatErrFatal, kOfxStatFailed" (OFX 1.5.1, ofxCore.h). Natron sends both when it purges the caches of an
+// effect (OfxEffectInstance::purgeCaches(), on "Clear all caches"): each failure is accepted, and the second
+// action is still sent after a failed first one. A build with assertions used to abort on the failures (#1385).
+TEST(OfxActionStatus, PurgeCachesAndSyncPrivateDataFailures)
+{
+    if ( !canRunActionStatusTest() ) {
+        return;
+    }
+    const OfxStatus statuses[] = { kOfxStatOK, kOfxStatFailed, kOfxStatErrFatal };
+    for (OfxStatus status : statuses) {
+        NatronTest::NodeScope nodes;
+        NodePtr node = createActionStatusNode(nodes);
+        ASSERT_TRUE( bool(node) ) << status;
+        CounterScope purgeStatus("ActionStatus.status.purgeCaches", status);
+        CounterScope syncStatus("ActionStatus.status.syncPrivateData", status);
+        const int purges = NatronTestPlugin::counter("ActionStatus.purgeCaches");
+        const int syncs = NatronTestPlugin::counter("ActionStatus.syncPrivateData");
+        node->getEffectInstance()->purgeCaches();
+        EXPECT_EQ( 1, NatronTestPlugin::counter("ActionStatus.purgeCaches") - purges ) << status;
+        EXPECT_EQ( 1, NatronTestPlugin::counter("ActionStatus.syncPrivateData") - syncs ) << status;
+    }
+}
+
 // Regression test for #1142 (https://github.com/NatronGitHub/Natron/issues/1142): kOfxStatUnlicensed (OFX after
 // 1.5.1, openfx main, ofxCore.h: "the plug-in is unlicensed") from kOfxImageEffectActionBeginSequenceRender, which
 // may return it (ofxImageEffect.h), or kOfxActionCreateInstance, fails with a message that says so, not a generic
