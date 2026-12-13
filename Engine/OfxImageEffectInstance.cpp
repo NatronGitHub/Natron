@@ -774,9 +774,12 @@ OfxImageEffectInstance::newParam(const std::string &paramName,
 
            Custom parameters are mandatory, as they are simply ASCII C strings. However, animation of custom parameters an support for an in editor interact is optional.
          */
-        //throw std::runtime_error(std::string("Parameter ") + paramName + " has unsupported OFX type " + paramType);
-        secretByDefault = true;
-        enabledByDefault = false;
+        // A custom parameter with an interact shows its interact (CustomParamInteract), with the plug-in's secret and
+        // enabled states; the others have no interface (they may hold very long strings).
+        if ( !OfxCustomInstance::hasInteract(descriptor) ) {
+            secretByDefault = true;
+            enabledByDefault = false;
+        }
         OfxCustomInstance *ret = new OfxCustomInstance(getOfxEffectInstance(), descriptor);
         knob = ret->getKnob();
         instance = ret;

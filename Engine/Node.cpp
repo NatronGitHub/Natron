@@ -1767,7 +1767,13 @@ Node::loadKnob(const KnobIPtr & knob,
             } else {
                 knob->cloneAndUpdateGui( serializedKnob.get() );
             }
-            knob->restoreSecretAndEnabled(*serializedKnob);
+            // The interface of an OpenFX custom parameter is the plug-in's: hidden without an interact, the
+            // plug-in's kOfxParamPropSecret and kOfxParamPropEnabled with one. Projects saved before custom
+            // parameters with an interact were shown saved them all secret and disabled.
+            const KnobString* isString = dynamic_cast<const KnobString*>( knob.get() );
+            if ( !isString || !isString->isCustomKnob() ) {
+                knob->restoreSecretAndEnabled(*serializedKnob);
+            }
         }
         // after choiceRestoration() too, which also clones the curves
         knob->dropKeyFramesIfNotAnimating();

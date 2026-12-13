@@ -5562,8 +5562,11 @@ OfxCustomInstance::getKnob() const
 void
 OfxCustomInstance::setEnabled()
 {
-    //DYNAMIC_PROPERTY_CHECK();
-    //_imp->knob.lock()->setAllDimensionsEnabled( getEnabled() );
+    // a custom parameter without an interact has no interface: it stays disabled (see setSecret())
+    if ( hasInteract(*this) ) {
+        DYNAMIC_PROPERTY_CHECK();
+        _imp->knob.lock()->setAllDimensionsEnabled( getEnabled() );
+    }
 }
 
 void
@@ -5585,10 +5588,20 @@ OfxCustomInstance::setDefault()
 void
 OfxCustomInstance::setSecret()
 {
-    //Always make custom parameters secret as it is done on others OFX hosts. They can contain very long
-    //string which may take time to the UI to draw.
-    //DYNAMIC_PROPERTY_CHECK();
-    //_imp->knob.lock()->setSecret( getSecret() );
+    // "Custom parameters have no interface by default. However, ... if the custom param sets its
+    // kOfxParamPropInteractV1 property, this should be used by the host in any normal (ie: paged or hierarchical)
+    // interface for the parameter" (OFX 1.5.1, ofxParameter.rst). A custom parameter without an interact stays
+    // secret, as in other OFX hosts: it may hold a very long string, which would take time to draw.
+    if ( hasInteract(*this) ) {
+        DYNAMIC_PROPERTY_CHECK();
+        _imp->knob.lock()->setSecret( getSecret() );
+    }
+}
+
+bool
+OfxCustomInstance::hasInteract(const OFX::Host::Param::Base& param)
+{
+    return param.getProperties().getPointerProperty(kOfxParamPropInteractV1) != NULL;
 }
 
 
@@ -5870,8 +5883,13 @@ OfxParametricInstance::OfxParametricInstance(const OfxEffectInstancePtr& node,
 
     setLabel(); //set label on all curves
 
-    std::vector<double> color(3 * parametricDimension);
-    properties.getDoublePropertyN(kOfxParamPropParametricUIColour, &color[0], 3 * parametricDimension);
+    // "If not set, the host should generally draw these in white" (ofxParametricParam.h): the curves whose colour
+    // the plug-in did not set are white (they were black).
+    std::vector<double> color(3 * parametricDimension, 1.);
+    const int colorCount = (std::min)( properties.getDimension(kOfxParamPropParametricUIColour), 3 * parametricDimension );
+    if (colorCount > 0) {
+        properties.getDoublePropertyN(kOfxParamPropParametricUIColour, &color[0], colorCount);
+    }
 
     
     for (int i = 0; i < parametricDimension; ++i) {
