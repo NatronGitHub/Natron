@@ -322,6 +322,14 @@ ViewerTab::notifyOverlaysPenDown(const RenderScale & renderScale,
     }
 
 
+    const int buttons = static_cast<int>( GuiTest::mouseButtons() );
+    if ( _imp->hasPenDown && ( (buttons & (buttons - 1)) == 0 ) ) {
+        // the pen up of the previous drag never reached the overlays (a dialog took it, and no FocusIn or
+        // giveFocusToNewOverlaysNow() came since): it comes first. Not when this press is a second button pressed
+        // during the drag (more than one button down): the drag goes on.
+        sendPenUpPutOff(renderScale, _imp->focusLostDuringDialog || !_imp->overlaysFocused, false);
+    }
+
     NodesList nodes;
     getGui()->getNodesEntitledForOverlays(nodes);
     giveFocusToNewOverlays(nodes, renderScale);
@@ -334,6 +342,7 @@ ViewerTab::notifyOverlaysPenDown(const RenderScale & renderScale,
     }
 
     _imp->hasPenDown = true;
+    _imp->recordLastPen(viewportPos, pos, timestamp, modifiers);
     _imp->hasCaughtPenMotionWhileDragging = false;
     _imp->beginOverlayEvent();
 
@@ -550,10 +559,20 @@ ViewerTab::notifyOverlaysPenMotion(const RenderScale & renderScale,
         return false;
     }
 
+    if ( _imp->hasPenDown && (pressure <= 0.) ) {
+        // a hover (ViewerGL passes the pressure 0 exactly when no button is down, for the mouse and the tablet) after
+        // a drag whose pen up a dialog took, before giveFocusToNewOverlaysNow() or a FocusIn: that pen up first, at
+        // the drag's last pen position
+        didSomething = sendActionsPutOffByDialog(renderScale);
+    }
+
     NodesList nodes;
     getGui()->getNodesEntitledForOverlays(nodes);
     giveFocusToNewOverlays(nodes, renderScale);
     _imp->penMotionDue = false;
+    if (_imp->hasPenDown) {
+        _imp->recordLastPen(viewportPos, pos, timestamp, modifiers);
+    }
     _imp->beginOverlayEvent();
 
     for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
@@ -679,19 +698,12 @@ ViewerTab::notifyOverlaysPenUp(const RenderScale & renderScale,
                                double timestamp,
                                KeyboardModifiers modifiers)
 {
-    bool didSomething = false;
-    // the overlay drag ends with this function, once the pen up actions (which may edit too) are done
-    struct EndOverlayGesture
-    {
-        ~EndOverlayGesture() { MultipleKnobEditsUndoCommand::endOverlayGesture(); }
-    } endOverlayGesture;
-
     if ( !getGui()->getApp() || getGui()->getApp()->isClosing() ) {
+        _imp->hasPenDown = false;
+        MultipleKnobEditsUndoCommand::endOverlayGesture();
+
         return false;
     }
-
-    // the drag is over, even if the overlays don't get its pen up
-    _imp->hasPenDown = false;
 
     if ( getGui()->getApp()->isShowingDialog() ) {
         /*
@@ -699,10 +711,52 @@ ViewerTab::notifyOverlaysPenUp(const RenderScale & renderScale,
            and would block the main thread until the user would click OK but Qt would request a paintGL() on the viewer
            because of focus changes. This would end-up in the interact draw action being called whilst the message() function
            did not yet return and may in some plug-ins cause deadlocks (happens in all Genarts Sapphire plug-ins).
+           The overlays get this pen up, at its position, once the dialog is gone (sendActionsPutOffByDialog()), and
+           the overlay undo gesture of the drag ends then.
          */
+        if (_imp->hasPenDown) {
+            _imp->recordLastPen(viewportPos, pos, timestamp, modifiers);
+        }
+
         return false;
     }
 
+    // the overlay drag ends with this function, once the pen up actions (which may edit too) are done
+    struct EndOverlayGesture
+    {
+        ~EndOverlayGesture() { MultipleKnobEditsUndoCommand::endOverlayGesture(); }
+    } endOverlayGesture;
+
+    return sendOverlaysPenUp(renderScale, viewportPos, pos, pressure, timestamp, modifiers, false);
+}
+
+bool
+ViewerTab::sendOverlaysPenUp(const RenderScale & renderScale,
+                             const QPointF & viewportPos,
+                             const QPointF & pos,
+                             double pressure,
+                             double timestamp,
+                             KeyboardModifiers modifiers,
+                             bool viewerRemoved)
+{
+    bool didSomething = false;
+    // the actions below may give the focus, and take it from another viewer (takeFocusFromOtherViewers())
+    struct SendingPenUp
+    {
+        explicit SendingPenUp(bool& flag) : _flag(flag), _previous(flag) { _flag = true; }
+
+        ~SendingPenUp() { _flag = _previous; }
+
+        SendingPenUp(const SendingPenUp&) = delete;
+        SendingPenUp& operator=(const SendingPenUp&) = delete;
+
+    private:
+        bool& _flag;
+        const bool _previous;
+    } sendingPenUp(_imp->sendingPenUp);
+
+    // the drag is over
+    _imp->hasPenDown = false;
 
     ///Reset draft
     bool mustTriggerRender = false;
@@ -714,9 +768,23 @@ ViewerTab::notifyOverlaysPenUp(const RenderScale & renderScale,
 
     _imp->hasCaughtPenMotionWhileDragging = false;
 
+    // the viewer is removed: its node may be gone already (ViewerGL::removeGUI() clears it before
+    // Gui::removeViewerTab()), and the overlays are no longer on its path
+    viewerRemoved = viewerRemoved || !getInternalNode();
     NodesList nodes;
-    getGui()->getNodesEntitledForOverlays(nodes);
-    didSomething |= giveFocusToNewOverlays(nodes, renderScale);
+    if (!viewerRemoved) {
+        getGui()->getNodesEntitledForOverlays(nodes);
+        didSomething |= giveFocusToNewOverlays(nodes, renderScale);
+    } else {
+        // the overlays that have the focus from this viewer get the pen up of its drag, at the untransformed position
+        const std::list<NodeWPtr>& focused = _imp->focusedOverlays;
+        for (std::list<NodeWPtr>::const_iterator it = focused.begin(); it != focused.end(); ++it) {
+            NodePtr node = it->lock();
+            if (node) {
+                nodes.push_back(node);
+            }
+        }
+    }
     _imp->beginOverlayEvent();
 
     double time = getGui()->getApp()->getTimeLine()->currentFrame();
@@ -727,41 +795,45 @@ ViewerTab::notifyOverlaysPenUp(const RenderScale & renderScale,
 #ifndef NATRON_TRANSFORM_AFFECTS_OVERLAYS
         transformPos = pos;
 #else
-        double transformedTime;
-        bool ok = _imp->getTimeTransform(time, view, *it, getInternalNode(), &transformedTime);
-        if (!ok && appPTR->getCurrentSettings()->viewerOverlaysPath()) {
-            // overlay is not visible in current viewer, even though its parameter panel is open.
-            continue;
-        }
-        /*
-         * Do not allow interaction with retimed interacts otherwise the user may end up modifying keyframes at unexpected
-         * (or invalid for floating point) frames, which may be confusing. Rather we indicate with the overlay color hint
-         * that interact is not editable when it is retimed. The other overlays still get the event (#2299).
-         */
-        if (time != transformedTime) {
-            continue;
-        }
-
-        Transform::Matrix3x3 mat(1, 0, 0, 0, 1, 0, 0, 0, 1);
-        ok = _imp->getOverlayTransform(time, view, *it, getInternalNode(), &mat);
-        if (!ok) {
+        if (viewerRemoved) {
             transformPos = pos;
         } else {
-            mat = Transform::matInverse(mat);
-            {
-                Transform::Point3D p;
-                p.x = pos.x();
-                p.y = pos.y();
-                p.z = 1;
-                p = Transform::matApply(mat, p);
-                if (p.z < 0) {
-                    // the transformed position has a negative z, send it (because a penup may be necessary for a good execution of the plugin) but reverse z
-                    p.z = - p.z;
-                }
-                transformPos.rx() = p.x / p.z;
-                transformPos.ry() = p.y / p.z;
+            double transformedTime;
+            bool ok = _imp->getTimeTransform(time, view, *it, getInternalNode(), &transformedTime);
+            if ( !ok && appPTR->getCurrentSettings()->viewerOverlaysPath() ) {
+                // overlay is not visible in current viewer, even though its parameter panel is open.
+                continue;
             }
-        }
+            /*
+             * Do not allow interaction with retimed interacts otherwise the user may end up modifying keyframes at unexpected
+             * (or invalid for floating point) frames, which may be confusing. Rather we indicate with the overlay color hint
+             * that interact is not editable when it is retimed. The other overlays still get the event (#2299).
+             */
+            if (time != transformedTime) {
+                continue;
+            }
+
+            Transform::Matrix3x3 mat(1, 0, 0, 0, 1, 0, 0, 0, 1);
+            ok = _imp->getOverlayTransform(time, view, *it, getInternalNode(), &mat);
+            if (!ok) {
+                transformPos = pos;
+            } else {
+                mat = Transform::matInverse(mat);
+                {
+                    Transform::Point3D p;
+                    p.x = pos.x();
+                    p.y = pos.y();
+                    p.z = 1;
+                    p = Transform::matApply(mat, p);
+                    if (p.z < 0) {
+                        // the transformed position has a negative z, send it (because a penup may be necessary for a good execution of the plugin) but reverse z
+                        p.z = - p.z;
+                    }
+                    transformPos.rx() = p.x / p.z;
+                    transformPos.ry() = p.y / p.z;
+                }
+            }
+        } // if (viewerRemoved) else
 #endif
 
         bool isInActiveViewerUI = _imp->hasInactiveNodeViewerContext(*it) ||
@@ -794,7 +866,7 @@ ViewerTab::notifyOverlaysPenUp(const RenderScale & renderScale,
 
 
     return didSomething;
-} // ViewerTab::notifyOverlaysPenUp
+} // ViewerTab::sendOverlaysPenUp
 
 bool
 ViewerTab::checkNodeViewerContextShortcuts(const NodePtr& node,
@@ -1200,6 +1272,7 @@ ViewerTab::takeFocusFromOverlays(const RenderScale & renderScale)
 
     overlays.swap(_imp->focusedOverlays);
     _imp->loseFocusOnPenUp = false;
+    _imp->focusLostDuringDialog = false;
 
     double time = getGui()->getApp()->getTimeLine()->currentFrame();
     bool ret = false;
@@ -1267,14 +1340,75 @@ ViewerTab::takeFocusFromOtherViewers()
             // a drag there: its pen up sends LoseFocus
             continue;
         }
-        // its LoseFocus was left pending (a dialog showed, or a pen down whose pen up never came). No
-        // MultipleKnobEditsUndoCommand::endOverlayGesture() here: the gesture is global, and it may be this viewer's.
-        other->_imp->hasPenDown = false;
-        ret |= other->takeFocusFromOverlays( RenderScale::fromMipmapLevel( other->_imp->viewer->getCurrentMipmapLevel() ) );
+        // its LoseFocus was left pending (a dialog showed, or a pen down whose pen up never came)
+        const RenderScale otherScale = RenderScale::fromMipmapLevel( other->_imp->viewer->getCurrentMipmapLevel() );
+        if (other->_imp->hasPenDown) {
+            // the pen up that a dialog took comes first (sendActionsPutOffByDialog()), then the LoseFocus. No mouse
+            // button is down (other->isDraggingOverlays() is false), so this viewer is not dragging; the overlay undo
+            // gesture is global: it ends with that pen up unless this viewer has a pen down of its own, or is sending
+            // the pen up of its own drag (whose actions may still edit)
+            other->_imp->loseFocusOnPenUp = true;
+            ret |= other->sendOverlaysPenUp(otherScale, other->_imp->lastPenViewportPos, other->_imp->lastPenPos, 0.,
+                                            other->_imp->lastPenTimestamp, other->_imp->lastPenModifiers, false);
+            if (!_imp->hasPenDown && !_imp->sendingPenUp) {
+                MultipleKnobEditsUndoCommand::endOverlayGesture();
+            }
+        }
+        ret |= other->takeFocusFromOverlays(otherScale);
     }
 
     return ret;
 }
+
+bool
+ViewerTab::sendPenUpPutOff(const RenderScale & renderScale,
+                           bool focusLost,
+                           bool viewerRemoved)
+{
+    // The pen up of the drag never reached the overlays: a dialog took it, or it came while the dialog showed
+    // (notifyOverlaysPenUp()). They get it now, at the last pen position, with the pen up ("If a pen has only two
+    // states (eg: a mouse button), these should map to 0.0 and 1.0", ofxInteract.h), while they still have the focus
+    // (the pen up is issued to an interact that "has had kOfxInteractActionGainFocus called on it", ofxInteract.h),
+    // so that they end their drag as on a release; then their LoseFocus if the focus went.
+    if (focusLost) {
+        _imp->loseFocusOnPenUp = true;
+    }
+    bool ret = sendOverlaysPenUp(renderScale, _imp->lastPenViewportPos, _imp->lastPenPos, 0., _imp->lastPenTimestamp,
+                                 _imp->lastPenModifiers, viewerRemoved);
+    MultipleKnobEditsUndoCommand::endOverlayGesture();
+
+    return ret;
+}
+
+bool
+ViewerTab::sendActionsPutOffByDialog(const RenderScale & renderScale)
+{
+    // the focus went while a dialog showed, even if it came back since, or it is not in the viewer now
+    const bool focusLost = _imp->focusLostDuringDialog || !_imp->overlaysFocused;
+
+    if ( isDraggingOverlays() ) {
+        // the drag goes on (the dialog closed with the button still down): its LoseFocus comes after its pen up
+        // (sendOverlaysPenUp()), never in its middle; focusLostDuringDialog stays set until then, in case a FocusIn
+        // resets loseFocusOnPenUp first
+        if (focusLost) {
+            _imp->loseFocusOnPenUp = true;
+        }
+
+        return false;
+    }
+    bool ret = false;
+    if (_imp->hasPenDown) {
+        ret = sendPenUpPutOff(renderScale, focusLost, false);
+    } else if (_imp->draftRenderByDrag) {
+        endDragWithoutPenUp();
+    }
+    if (focusLost) {
+        // (none left after the pen up's LoseFocus)
+        ret |= takeFocusFromOverlays(renderScale);
+    }
+
+    return ret;
+} // ViewerTab::sendActionsPutOffByDialog
 
 void
 ViewerTab::endDragWithoutPenUp()
@@ -1300,7 +1434,8 @@ ViewerTab::notifyOverlaysFocusGained(const RenderScale & renderScale)
     }
 
     _imp->overlaysFocused = true;
-    // the focus is back before the pen up of the drag during which it went: the overlays never lost it
+    // the focus is back before the pen up of the drag during which it went: the overlays never lost it, unless a
+    // dialog took it (focusLostDuringDialog: its LoseFocus comes after the pen up, sendActionsPutOffByDialog())
     _imp->loseFocusOnPenUp = false;
 
     if ( getGui()->getApp()->isShowingDialog() ) {
@@ -1314,14 +1449,12 @@ ViewerTab::notifyOverlaysFocusGained(const RenderScale & renderScale)
         return false;
     }
 
-    if ( ( _imp->hasPenDown || _imp->draftRenderByDrag ) && !isDraggingOverlays() ) {
-        // the focus is back after a dialog that took the drag's pen up, or showed when it came: the drag is over
-        endDragWithoutPenUp();
-    }
+    // the focus is back after a dialog: the pen up that it took, and the LoseFocus of the focus that it took, first
+    bool ret = sendActionsPutOffByDialog(renderScale);
 
     NodesList nodes;
     getGui()->getNodesEntitledForOverlays(nodes);
-    bool ret = giveFocusToNewOverlays(nodes, renderScale);
+    ret |= giveFocusToNewOverlays(nodes, renderScale);
 
     if ( !ret && (getGui()->getApp()->getOverlayRedrawRequestsCount() > 0) ) {
         getGui()->getApp()->redrawAllViewers();
@@ -1342,22 +1475,15 @@ ViewerTab::notifyOverlaysFocusLost(const RenderScale & renderScale)
     }
 
     _imp->overlaysFocused = false;
+    if ( getGui()->getApp()->isShowingDialog() ) {
+        // the dialog took the focus: its LoseFocus comes once the dialog is gone, even if the focus comes back first
+        _imp->focusLostDuringDialog = true;
+    }
     if ( isDraggingOverlays() ) {
         // never in the middle of a drag: after its pen up (notifyOverlaysPenUp()), which also ends its undo gesture
         _imp->loseFocusOnPenUp = true;
 
         return false;
-    }
-    if (_imp->hasPenDown) {
-        // a pen down whose pen up never came (#839)
-        if ( getGui()->getApp()->isShowingDialog() ) {
-            // no render while a dialog shows: the draft render ends once the dialog is gone
-            // (giveFocusToNewOverlaysNow())
-            _imp->hasPenDown = false;
-            MultipleKnobEditsUndoCommand::endOverlayGesture();
-        } else {
-            endDragWithoutPenUp();
-        }
     }
 
     if ( getGui()->getApp()->isShowingDialog() ) {
@@ -1368,12 +1494,14 @@ ViewerTab::notifyOverlaysFocusLost(const RenderScale & renderScale)
            did not yet return and may in some plug-ins cause deadlocks (happens in all Genarts Sapphire plug-ins).
            The overlays get no pen or key action until they get LoseFocus, once the dialog is gone
            (GuiAppInstance calls Gui::giveFocusToNewOverlaysLater(), then giveFocusToNewOverlaysNow()), unless the
-           focus comes back to the viewer first.
+           focus comes back to the viewer first. A drag whose pen up the dialog took ends then too, with a pen up
+           before the LoseFocus (sendActionsPutOffByDialog()).
          */
         return false;
     }
 
-    bool ret = takeFocusFromOverlays(renderScale);
+    // a drag whose pen up never came ends with one, before the LoseFocus
+    bool ret = sendActionsPutOffByDialog(renderScale);
 
     if ( !ret && (getGui()->getApp()->getOverlayRedrawRequestsCount() > 0) ) {
         getGui()->getApp()->redrawAllViewers();
@@ -1412,21 +1540,14 @@ ViewerTab::giveFocusToNewOverlaysNow()
         // a dialog: the overlays get GainFocus before their next pen or key action
         return;
     }
-    if ( ( _imp->hasPenDown || _imp->draftRenderByDrag ) && !isDraggingOverlays() ) {
-        // a drag whose pen up came while a dialog showed (notifyOverlaysPenUp() then sends no action and leaves the
-        // draft render on), or never came (#839), or whose focus went while a dialog showed (notifyOverlaysFocusLost()
-        // leaves the draft render on): it is over, whether the focus came back or not
-        endDragWithoutPenUp();
+    // a drag whose pen up the dialog took, or that came while it showed (notifyOverlaysPenUp() then sends no
+    // action), ends with a pen up at the last pen position; then the LoseFocus of a focus that went while the dialog
+    // showed (notifyOverlaysFocusLost()), whether it came back or not
+    const RenderScale renderScale = RenderScale::fromMipmapLevel( _imp->viewer->getCurrentMipmapLevel() );
+    if ( sendActionsPutOffByDialog(renderScale) ) {
+        _imp->viewer->update();
     }
     if (!_imp->overlaysFocused) {
-        if ( ( !_imp->loseFocusOnPenUp || !isDraggingOverlays() ) && !_imp->focusedOverlays.empty() ) {
-            // the focus went while a dialog showed (notifyOverlaysFocusLost()), or went during a drag whose pen up
-            // came while a dialog showed or never came: their LoseFocus, now that the dialog is gone
-            if ( takeFocusFromOverlays( RenderScale::fromMipmapLevel( _imp->viewer->getCurrentMipmapLevel() ) ) ) {
-                _imp->viewer->update();
-            }
-        }
-
         return;
     }
     if ( !GuiTest::isActiveWindow(this) ) {
@@ -1483,8 +1604,13 @@ ViewerTab::notifyOverlaysViewerRemoved()
 
         return;
     }
-    if (_imp->hasPenDown) {
-        // a drag in this viewer ends with it: its pen up never comes
+    if ( _imp->hasPenDown && !app->isShowingDialog() ) {
+        // a drag in this viewer ends with it: its pen up never comes, so the overlays get one at the last pen
+        // position, before their LoseFocus (the interact is shared by all the viewers, and would still be dragging)
+        const RenderScale renderScale = RenderScale::fromMipmapLevel( _imp->viewer->getCurrentMipmapLevel() );
+        ignore_result( sendPenUpPutOff(renderScale, true, true) );
+    } else if (_imp->hasPenDown) {
+        // no action while a dialog shows
         endDragWithoutPenUp();
     }
     ignore_result( takeFocusFromOverlays( RenderScale::fromMipmapLevel( _imp->viewer->getCurrentMipmapLevel() ) ) );

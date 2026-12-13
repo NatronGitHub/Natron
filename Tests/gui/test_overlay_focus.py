@@ -14,8 +14,9 @@
 # - an overlay that appears while the viewer has the focus (its node enabled) gets GainFocus then;
 # - a key in the viewer tab (not its OpenGL widget) comes after GainFocus;
 # - a focus change in the middle of a drag sends LoseFocus after the pen up of the drag, not before: the window
-#   deactivated during the drag (with the synthetic focus only), and a dialog shown during the drag, whose pen up the
-#   viewer never gets (LoseFocus once the dialog is gone);
+#   deactivated during the drag (with the synthetic focus only), and a dialog shown during the drag, which takes its
+#   pen up: once the dialog is gone, the overlays get a pen up at the last pen position, then LoseFocus, and GainFocus
+#   when the viewer has the focus again, even if it got it back before the dialog closed (#2874);
 # - with two viewers, the one interact of each overlay gets the LoseFocus of one viewer before the GainFocus of the
 #   other, also when a programmatic setFocus() gives the other one the focus during a drag, and no key typed there
 #   then (with the synthetic focus only: the second viewer's tab is hidden);
@@ -33,7 +34,7 @@ require_plugin(GENERATOR)
 require_plugin(FOCUS)
 
 ERRORS = ("actionWithoutFocus", "gainWithFocus", "loseWithoutFocus", "loseDuringDrag", "downRightAfterGain")
-COUNTERS = ("gain", "lose", "focused", "key", "motion", "downAfterGain") + tuple("error." + e for e in ERRORS)
+COUNTERS = ("gain", "lose", "focused", "key", "motion", "downAfterGain", "dragUp") + tuple("error." + e for e in ERRORS)
 
 
 def focus_node(source):
@@ -201,9 +202,23 @@ else:
     print("window deactivated during a drag: not checked with the real focus")
 
 
+def check_drag_pen_up(what, ups, x, y):
+    """Checks the pen ups that ended a drag: ups of them, the last one at (x, y).
+
+    Only the overlay that caught the pen down (the first one: the others get no pen down then) counts the pen up of
+    its drag (OverlayFocus.dragUp); (x, y) is checked give or take the rounding of the pen position to the viewer's
+    pixels.
+    """
+    up_x, up_y = counter("upX"), counter("upY")
+    print("%s: %d pen ups of a drag, the last one at (%d, %d)" % (what, counter("dragUp"), up_x, up_y))
+    check(counter("dragUp") == ups, "%s: %d pen ups of a drag, not %d" % (what, counter("dragUp"), ups))
+    check(abs(up_x - x) <= 10 and abs(up_y - y) <= 10,
+          "%s: the pen up at (%d, %d), not at the last pen position (%g, %g)" % (what, up_x, up_y, x, y))
+
+
 def dialog_during_drag(title, text, class_name):
     """The dialog takes the focus, the button is released over it (the viewer never gets the pen up), and the text
-    field has the focus when the dialog closes."""
+    field has the focus when the dialog closes. The overlays get no action while the dialog shows."""
     dialogs = find_widgets(lambda w: w.isWindow() and w.isVisible() and w.windowTitle() == title)
     check(len(dialogs) == 1, "%d dialogs titled %s" % (len(dialogs), title))
     dialogs[0].setObjectName("OverlayFocusDialog")
@@ -211,22 +226,26 @@ def dialog_during_drag(title, text, class_name):
     check_focus("dialog shown during a drag", gained, lost, 2)
     NatronGuiTest.penEvent("OverlayFocusDialog", "release", 5, 5)
     NatronGuiTest.setFocus("OverlayFocusField")
+    check_focus("pen released over the dialog of a drag", gained, lost, 2)
+    check(counter("dragUp") == ups, "pen released over the dialog of a drag: %d pen ups" % (counter("dragUp") - ups))
     return "ok"
 
 
 # a dialog during a drag (a plug-in's message() from a pen action, or a dialog from a Python callback that the drag
-# runs): the LoseFocus comes once the dialog is gone, and the overlays get no pen motion while the field has the focus
+# runs): once the dialog is gone, the overlays get a pen up at the last pen position, while they still have the
+# focus, then the LoseFocus (check_focus(): no OverlayFocus.error.loseDuringDrag or actionWithoutFocus), and no pen
+# motion while the field has the focus
+ups = counter("dragUp")
 pen("Viewer1", "press", cx, cy)
 pen("Viewer1", "move", cx + 30, cy)
 NatronGuiTest.setDialogAnswers([dialog_during_drag])
 natron.informationDialog("Overlay focus during a drag", "Closed by the test, once the pen is released over it.")
 NatronGuiTest.setDialogAnswers([])
 wait_idle()
-# the viewer never got the drag's pen up, so the LoseFocus comes without one, as when a viewer is removed during a drag
-check(counter("error.loseDuringDrag") >= 1, "dialog of a drag closed: no LoseFocus, the drag's pen up having never come")
-set_test_plugin_counter("OverlayFocus.error.loseDuringDrag", 0)
 lost += 2
+ups += 1
 check_focus("dialog of a drag closed, the focus in a text field", gained, lost, 0)
+check_drag_pen_up("dialog of a drag closed, the focus in a text field", ups, cx + 30, cy)
 if synthetic_focus():
     motions = counter("motion")
     pen("Viewer1", "move", cx + 10, cy)
@@ -236,10 +255,10 @@ if synthetic_focus():
 else:
     # the focus that the dialog's handler gives the field comes only once the dialog is gone
     print("mouse over the viewer after the dialog of a drag: not checked with the real focus")
-# the overlays' drag never got its pen up: a click in the viewer ends it (GainFocus, pen down and up), so that the
-# next LoseFocus comes after a pen up; then a click in the text field (LoseFocus), which keeps the focus when the mouse
-# goes back over the viewer
+# a click in the viewer (GainFocus, then a drag of its own, ended by its pen up), then a click in the text field
+# (LoseFocus), which keeps the focus when the mouse goes back over the viewer
 click("Viewer1", cx, cy)
+ups += 1
 click("OverlayFocusField", fields[0].width() / 2.0, fields[0].height() / 2.0)
 pen("Viewer1", "move", cx + 10, cy)
 if synthetic_focus():
@@ -248,6 +267,7 @@ if synthetic_focus():
 else:
     gained = lost = counter("gain")  # see the dialog above
 check_focus("click in the viewer after the dialog of a drag, then in the text field", gained, lost, 0)
+check_drag_pen_up("click in the viewer after the dialog of a drag", ups, cx, cy)
 
 
 def dialog_during_drag_focus_back(title, text, class_name):
@@ -259,31 +279,43 @@ def dialog_during_drag_focus_back(title, text, class_name):
     NatronGuiTest.setFocus("OverlayFocusDialog")
     NatronGuiTest.penEvent("OverlayFocusDialog", "release", 5, 5)
     NatronGuiTest.setFocus("Viewer1")
+    if synthetic_focus():
+        check_focus("focus back in the viewer before the dialog of a drag closed", gained, lost, 2)
+    check(counter("dragUp") == ups, "focus back in the viewer before the dialog of a drag closed: %d pen ups"
+          % (counter("dragUp") - ups))
     return "ok"
 
 
-# the same, with the focus back in the viewer when the dialog closes: the overlays keep the focus, and the drag is over
-# (the hover after it renders no draft)
+# the same, with the focus back in the viewer when the dialog closes: once the dialog is gone, the pen up at the last
+# pen position, the LoseFocus of the focus that the dialog took, then GainFocus; the drag is over (the hover after it
+# renders no draft)
 click("Viewer1", cx, cy)  # the focus from the text field
+ups += 1
 pen("Viewer1", "press", cx, cy)
-pen("Viewer1", "move", cx + 30, cy)
+pen("Viewer1", "move", cx + 40, cy)
+if synthetic_focus():
+    gained += 2
 NatronGuiTest.setDialogAnswers([dialog_during_drag_focus_back])
 natron.informationDialog("Overlay focus during a drag", "Closed by the test, once the pen is released over it.")
 NatronGuiTest.setDialogAnswers([])
 wait_idle()
+ups += 1
+check_drag_pen_up("dialog of a drag closed, the focus back in the viewer", ups, cx + 40, cy)
 pen("Viewer1", "move", cx + 10, cy)
 if synthetic_focus():
     gained += 2
+    lost += 2
     check_focus("dialog of a drag closed, the focus back in the viewer", gained, lost, 2)
 else:
     # the focus that the handler gives the blocked main window comes only when it is activated again, after the
-    # LoseFocus of the closed dialog (#2851): that LoseFocus comes without the drag's pen up, as in the step above
-    set_test_plugin_counter("OverlayFocus.error.loseDuringDrag", 0)
+    # LoseFocus of the closed dialog (#2851)
     gained, lost = counter("gain"), counter("lose")
     check_focus("dialog of a drag closed, the focus back in the viewer", gained, lost, counter("focused"))
 check(not NatronGuiTest.draftRender(), "the mouse over the viewer after the dialog of a drag rendered in draft mode")
-# the overlays' drag still got no pen up: a click ends it, then the text field takes the focus again
+# a click (a drag of its own, ended by its pen up), then the text field takes the focus again
 click("Viewer1", cx, cy)
+ups += 1
+check_drag_pen_up("click in the viewer after the second dialog of a drag", ups, cx, cy)
 click("OverlayFocusField", fields[0].width() / 2.0, fields[0].height() / 2.0)
 pen("Viewer1", "move", cx + 10, cy)
 if synthetic_focus():
@@ -291,6 +323,45 @@ if synthetic_focus():
 else:
     gained = lost = counter("gain")
 check_focus("click in the viewer after the second dialog of a drag, then in the text field", gained, lost, 0)
+
+
+def dialog_closed_button_held(title, text, class_name):
+    """The dialog takes the focus and gives it back to the viewer, and closes with the button still held."""
+    dialogs = find_widgets(lambda w: w.isWindow() and w.isVisible() and w.windowTitle() == title)
+    check(len(dialogs) == 1, "%d dialogs titled %s" % (len(dialogs), title))
+    dialogs[0].setObjectName("OverlayFocusDialog")
+    NatronGuiTest.setFocus("OverlayFocusDialog")
+    NatronGuiTest.setFocus("Viewer1")
+    return "ok"
+
+
+# a dialog closed with the keyboard while the button is held, then the button released outside the viewer: the drag
+# goes on after the dialog (no pen up, no LoseFocus in its middle), and the first hover over the viewer after the
+# release ends it with a pen up at the drag's last pen position, then the LoseFocus of the focus that the dialog took
+# (synthetic focus only: the real one stays in the dialog's window until it is activated again)
+if synthetic_focus():
+    click("Viewer1", cx, cy)
+    ups += 1
+    gained += 2
+    pen("Viewer1", "press", cx, cy)
+    pen("Viewer1", "move", cx + 50, cy)
+    NatronGuiTest.setDialogAnswers([dialog_closed_button_held])
+    natron.informationDialog("Overlay focus during a drag", "Closed by the test, with the button still held.")
+    NatronGuiTest.setDialogAnswers([])
+    wait_idle()
+    check_focus("dialog closed with the button held", gained, lost, 2)
+    check(counter("dragUp") == ups, "dialog closed with the button held: %d pen ups" % (counter("dragUp") - ups))
+    NatronGuiTest.penEvent("NodeGraph", "release", 0, 0)
+    pen("Viewer1", "move", cx + 10, cy)
+    ups += 1
+    gained += 2
+    lost += 2
+    check_drag_pen_up("hover after a drag whose dialog closed with the button held", ups, cx + 50, cy)
+    check_focus("hover after a drag whose dialog closed with the button held", gained, lost, 2)
+    click("OverlayFocusField", fields[0].width() / 2.0, fields[0].height() / 2.0)
+    pen("Viewer1", "move", cx + 10, cy)
+    gained = lost = counter("gain")
+    check_focus("text field after the dialog closed with the button held", gained, lost, 0)
 
 # a key in the viewer tab, not its OpenGL widget
 tab = viewer_tab("Viewer1")
@@ -403,7 +474,8 @@ else:
     # the click while the dialog shows gives the field no focus then: it gets it only once the dialog is gone
     print("mouse over the viewer after the dialog: not checked with the real focus")
 
-# the viewer deleted while it has the focus
+# the viewer deleted during a drag, while it has the focus: the overlays get the drag's pen up at the last pen position,
+# then LoseFocus (their interact, shared by all the viewers, would still be dragging otherwise)
 click("Viewer1", cx, cy)
 if synthetic_focus():
     gained += focused
@@ -412,6 +484,12 @@ else:
     # for): one more GainFocus and LoseFocus
     gained = counter("gain")
 check_focus("click in the viewer after the dialog", gained, gained - focused, focused)
+ups = counter("dragUp")
+pen("Viewer1", "press", cx, cy)
+pen("Viewer1", "move", cx + 20, cy)
 viewer.destroy()
 wait_idle()
-check_focus("viewer deleted", gained, gained, 0)
+check_focus("viewer deleted during a drag", gained, gained, 0)
+check_drag_pen_up("viewer deleted during a drag", ups + 1, cx + 20, cy)
+pen("NodeGraph", "release", 0, 0)  # the button held since the press
+check_focus("pen released after the viewer was deleted", gained, gained, 0)

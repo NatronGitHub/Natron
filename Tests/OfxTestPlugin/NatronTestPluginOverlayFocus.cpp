@@ -29,8 +29,11 @@
 // actions they got, "OverlayFocus.motion" the number of pen motions. A pen down that comes right after a GainFocus
 // counts in "OverlayFocus.downAfterGain" if a pen motion came between them (the click that gives the viewer the
 // focus: GainFocus, a pen motion at the click, the pen down), in "OverlayFocus.error.downRightAfterGain" if not.
-// Each pen down starts a drag, which it captures (kOfxStatOK), until the pen up.
+// Each pen down starts a drag, which it captures (kOfxStatOK), until the pen up. A pen up that ends a drag counts in
+// "OverlayFocus.dragUp", and sets "OverlayFocus.upX" and "OverlayFocus.upY" to its pen position (canonical
+// coordinates, rounded to the nearest integer).
 
+#include <cmath>
 #include <cstring>
 #include <map>
 
@@ -66,7 +69,7 @@ std::map<const void*, FocusState> gStates;
 OfxStatus
 overlayMain(const char* action,
             const void* handle,
-            OfxPropertySetHandle /*inArgs*/,
+            OfxPropertySetHandle inArgs,
             OfxPropertySetHandle /*outArgs*/)
 {
     if ( (std::strcmp(action, kOfxActionDescribe) == 0) || (std::strcmp(action, kOfxActionCreateInstance) == 0) ) {
@@ -145,6 +148,13 @@ overlayMain(const char* action,
     if (penUp) {
         const bool wasDragging = state.dragging;
         state.dragging = false;
+        if (wasDragging) {
+            natronTestIncrementCounter("OverlayFocus.dragUp");
+            double penPos[2] = { 0., 0. };
+            gPropSuite->propGetDoubleN(inArgs, kOfxInteractPropPenPosition, 2, penPos);
+            natronTestSetCounter( "OverlayFocus.upX", static_cast<int>( std::lround(penPos[0]) ) );
+            natronTestSetCounter( "OverlayFocus.upY", static_cast<int>( std::lround(penPos[1]) ) );
+        }
 
         return wasDragging ? kOfxStatOK : kOfxStatReplyDefault;
     }
