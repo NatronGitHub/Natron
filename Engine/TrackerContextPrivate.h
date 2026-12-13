@@ -274,6 +274,15 @@ GCC_DIAG_ON(maybe-uninitialized)
 
 #define kTrackerParamCornerPinFromPointsSetOnce "fromPointsSet"
 
+// The major versions of the Transform and CornerPin plug-ins that the Tracker creates, inside it and on export: their
+// latest. In Transform 2.0 and CornerPin 2.2, Clamp sets the negative values to 0, and Deringing limits the ringing
+// of the sharp filters to the nearby source values, one filtering pass at a time, as Clamp did in version 1 (and in
+// CornerPin 2.0 and 2.1) over the 2D range under the filter
+// (NodeSerialization::renameTrackerClampSavedBeforeTransform2()). A later major is a change of these numbers, with
+// the conversion of the Trackers saved before it if it changes a meaning.
+#define kTrackerTransformMajorVersion 2
+#define kTrackerCornerPinMajorVersion 2
+
 #define kTransformParamTranslate "translate"
 #define kTransformParamRotate "rotate"
 #define kTransformParamScale "scale"
@@ -285,6 +294,7 @@ GCC_DIAG_ON(maybe-uninitialized)
 #define kTransformParamInvert "invert"
 #define kTransformParamFilter "filter"
 #define kTransformParamClamp "clamp"
+#define kTransformParamDeringing "deringing" // Transform 2.0, CornerPin 2.2: the range clamp, per filtering pass
 #define kTransformParamBlackOutside "black_outside"
 #define kTransformParamDownscaleFiltering "downscaleFiltering" // a Choice: Supersampling, Exact, Feline, Rows, None
 #define kTransformParamPrefilter "prefilter" // the Boolean that older versions have instead (on: Exact)
@@ -416,6 +426,8 @@ public:
     KnobBoolWPtr invertTransform;
     KnobChoiceWPtr filter;
     KnobBoolWPtr clamp;
+    // Deringing: the parameter of the internal Transform, which drives the internal CornerPin's if it has one
+    KnobBoolWPtr deringing;
     KnobBoolWPtr blackOutside;
     // Downscale Filtering, or Prefilter Downscaling: the parameter that the Transform and CornerPin plug-ins have
     // (NULL if they have neither)

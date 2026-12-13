@@ -71,7 +71,10 @@ GCC_DIAG_ON(unused-parameter)
 #define NODE_SERIALIZATION_SERIALIZE_PAGE_INDEX 14
 #define NODE_SERIALIZATION_INTRODUCES_TRACKER_CONTEXT 15
 #define NODE_SERIALIZATION_INTRODUCES_CONVERTED_PYPLUG 16 // the PyPlug ID, version, label... of a PyPlug converted to a Group (#1754)
-#define NODE_SERIALIZATION_CURRENT_VERSION NODE_SERIALIZATION_INTRODUCES_CONVERTED_PYPLUG
+// The Tracker's internal Transform is Transform 2 (#2865): its Clamp sets the negative values to 0, and its Deringing is
+// what Clamp was before (renameTrackerClampSavedBeforeTransform2())
+#define NODE_SERIALIZATION_TRACKER_TRANSFORM_2 17
+#define NODE_SERIALIZATION_CURRENT_VERSION NODE_SERIALIZATION_TRACKER_TRANSFORM_2
 
 NATRON_NAMESPACE_ENTER
 
@@ -419,6 +422,14 @@ private:
         }
     } // load
 
+    // A Tracker saved before NODE_SERIALIZATION_TRACKER_TRANSFORM_2 had a Transform 1 inside (Natron 2.5; also the 2.6
+    // development builds, whose last ones, unreleased, already had Transform 2: they are converted too): its Clamp
+    // limited the output of the filters to the range of the nearby source values, which Transform 2's Deringing does.
+    // The saved Clamp is renamed Deringing, with what it saved (its value, animation, and its own expression and link),
+    // and Clamp keeps its default, off. The expressions and links of other parameters to the Tracker's Clamp are not
+    // changed, nor the Python scripts (projects, PyPlugs), which have no serialization version.
+    void renameTrackerClampSavedBeforeTransform2();
+
     template<class Archive>
     void loadAfterScriptName(Archive & ar,
                              const unsigned int version)
@@ -443,6 +454,9 @@ private:
             KnobSerializationPtr ks = std::make_shared<KnobSerialization>();
             ar & ::boost::serialization::make_nvp("item", *ks);
             _knobsValues.push_back(ks);
+        }
+        if ( (version < NODE_SERIALIZATION_TRACKER_TRANSFORM_2) && (_pluginID == PLUGINID_NATRON_TRACKER) ) {
+            renameTrackerClampSavedBeforeTransform2();
         }
 
         if (version < NODE_SERIALIZATION_CHANGE_INPUTS_SERIALIZATION) {
