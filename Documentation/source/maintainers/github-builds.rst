@@ -136,7 +136,8 @@ through its pull request. In addition:
   (``ready_for_review``) starts the run. A change
   that only a weekly or package workflow builds is tested by running that
   workflow by hand on its branch (see `How to`_).
-- **The** ``ci:skip`` **label** (the local tier, see :doc:`guidelines`): the
+- **The** ``ci:skip`` **label** (the local tier, and the pull requests that
+  get no CI, such as documentation: see :doc:`guidelines`): the
   Linux and macOS jobs don't run, and the Windows job runs only if the pull
   request changes C or C++ code. That is a
   C, C++, Objective-C or Objective-C++ source or header (included sources
@@ -1466,12 +1467,8 @@ stored as 16-bit PNGs, so CI needs no reference host; the scripts that make
 them again (one reference-host process per case) are in Natron-Tests'
 ``parity/nuke/roto/`` and run locally. When Natron is wrong, the pull
 request that adds the case fixes it. A difference that needs more work is a
-known failure at the standard tolerance, with a twin, ``<case>_bound``, that
-must pass: its tolerance is set just above the largest difference measured on
-the CI platforms (:ref:`maint-reference-host-parity`), a defect of the
-reference host included. A case that Natron can't build (a feature it
-lacks) is a known failure alone, with no twin, and so is one whose compared
-pixels all fail, unless a tight bound on the difference can still be set.
+known failure, paired with a passing twin named ``<case>_bound``, as
+:ref:`maint-reference-host-parity` describes.
 
 Other workflows
 ---------------
