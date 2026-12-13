@@ -706,7 +706,10 @@ jobs:
           sudo port -N clean --work --dist installed || true
 
       - name: Save MacPorts to cache
-        if: steps.macports-cache.outputs.cache-hit != 'true'
+        # only from pushes to master and RB-* and the weekly run (on the default branch), whose caches the
+        # pull requests can restore, as the ccache saves: never from pull requests (a 2.7 GB cache that only
+        # that pull request could use), tags or manual runs, in a repository whose caches are limited to 10 GB
+        if: steps.macports-cache.outputs.cache-hit != 'true' && ((github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')) || github.event_name == 'schedule')
         run: |
           mkdir -p ~/macports-cache
           sudo tar -cpf ~/macports-cache/opt-local.tar -C / \
@@ -715,7 +718,7 @@ jobs:
           ls -lh ~/macports-cache
 
       - name: Upload MacPorts cache
-        if: steps.macports-cache.outputs.cache-hit != 'true'
+        if: steps.macports-cache.outputs.cache-hit != 'true' && ((github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')) || github.event_name == 'schedule')
         uses: actions/cache/save@v6
         with:
           path: ~/macports-cache

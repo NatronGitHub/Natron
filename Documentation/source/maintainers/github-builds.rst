@@ -102,10 +102,11 @@ runs ``ctest`` (the ``Tests`` google-test binary, the Python-driven
   MacPorts' CMake and Ninja and MacPorts libraries (Python 3.11, PySide2), never Homebrew, which the job
   takes off the ``PATH``. ``/opt/local`` is restored from a cache keyed on the
   MacPorts version, the overlay (``tools/MacPorts``), the port list and
-  ``MACPORTS_CACHE_VERSION`` (bump it to drop the cache). There are no prebuilt
-  macOS plug-ins, so ``BaseTest.*`` is filtered out, and the tests that need
-  openfx-io or openfx-misc skip (the ``Renderer*`` tests, ``RenderSoak*``
-  and several ``headless.*`` ones).
+  ``MACPORTS_CACHE_VERSION`` (bump it to drop the cache); only pushes to
+  ``master`` and ``RB-*`` and the weekly run save it, never pull requests.
+  There are no prebuilt macOS plug-ins, so ``BaseTest.*`` is filtered out,
+  and the tests that need openfx-io or openfx-misc skip (the ``Renderer*``
+  tests, ``RenderSoak*`` and several ``headless.*`` ones).
 
 The jobs run on pull requests against ``master`` and ``RB-*``, on their merge groups, and on pushes
 to ``master``, ``RB-*`` and ``v*`` tags only: a topic branch is built once,
