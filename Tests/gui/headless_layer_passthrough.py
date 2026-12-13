@@ -59,10 +59,6 @@ def render_pixel(app, write, node, path):
     return natronheadless.read_pfm_pixels(path)[0]  # the pixel in the middle
 
 
-def near(pixel, expected):
-    return len(pixel) == len(expected) and all(abs(a - b) < 1e-4 for a, b in zip(pixel, expected))
-
-
 def main(app):
     natronheadless.require_plugins(*NEEDED)
     with tempfile.TemporaryDirectory(prefix="natron_layer_passthrough_", ignore_cleanup_errors=True) as tmp:
@@ -86,7 +82,8 @@ def main(app):
         natronheadless.check(write is not None, "no Write node")
 
         pixel = render_pixel(app, write, to_layer, out + "/color.pfm")
-        natronheadless.check(near(pixel, (0.2, 0.4, 0.6)), "color after the Shuffle that writes a layer: %s" % (pixel,))
+        natronheadless.check(natronheadless.near(pixel, (0.2, 0.4, 0.6)),
+                             "color after the Shuffle that writes a layer: %s" % (pixel,))
 
         # the layer in the red channel, green and blue from the color plane
         from_layer = app.createNode("net.sf.openfx.ShufflePlugin")
@@ -97,7 +94,8 @@ def main(app):
             auto.set(False)
         natronheadless.set_option(from_layer, "outputR", "B.testLayer.matte")
         pixel = render_pixel(app, write, from_layer, out + "/layer.pfm")
-        natronheadless.check(near(pixel, (0.4, 0.4, 0.6)), "layer in red, color in green and blue: %s" % (pixel,))
+        natronheadless.check(natronheadless.near(pixel, (0.4, 0.4, 0.6)),
+                             "layer in red, color in green and blue: %s" % (pixel,))
 
 
 natronheadless.run(main)

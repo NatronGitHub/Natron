@@ -95,11 +95,6 @@ def write_layers(app, node, path):
     write.destroy()
 
 
-def near(pixel, expected):
-    """Whether pixel has the channels of expected, each within 1e-4."""
-    return len(pixel) == len(expected) and all(abs(a - b) < 1e-4 for a, b in zip(pixel, expected))
-
-
 def main(app):
     natronheadless.require_plugins(*NEEDED)
     with tempfile.TemporaryDirectory(prefix="natron_layers_asked_together_", ignore_cleanup_errors=True) as tmp:
@@ -161,7 +156,8 @@ def main(app):
             back.getParam("ocioOutputSpace").set(back.getParam("ocioInputSpace").get())
             if not source_layer:
                 pixel = render_pixel(app, back, "%s/%s_color.pfm" % (out, name))
-                natronheadless.check(near(pixel, (0.2, 0.4, 0.6)), "color written through %s: %s" % (name, pixel))
+                natronheadless.check(natronheadless.near(pixel, (0.2, 0.4, 0.6)),
+                                     "color written through %s: %s" % (name, pixel))
 
             # the layer in the red channel; green and blue from the color plane, or its alpha
             from_layer = app.createNode("net.sf.openfx.ShufflePlugin")
@@ -175,11 +171,12 @@ def main(app):
             pixel = render_pixel(app, from_layer, "%s/%s_layer.pfm" % (out, name))
             if source_layer:
                 # the layer passes through; the color is the layer, in its alpha (see the docstring)
-                natronheadless.check(near(pixel[:2], (0.4, 0.4)),
+                natronheadless.check(natronheadless.near(pixel[:2], (0.4, 0.4)),
                                      "layer written through %s, in red, alpha of the color in green: %s" % (name, pixel))
                 print("%s: the layer passes through and the color is the layer" % name)
             else:
-                natronheadless.check(near(pixel, (0.4, 0.4, 0.6)), "layer written through %s, in red: %s" % (name, pixel))
+                natronheadless.check(natronheadless.near(pixel, (0.4, 0.4, 0.6)),
+                                     "layer written through %s, in red: %s" % (name, pixel))
                 print("%s: the color and the layer are written as they are" % name)
             for node in (from_layer, back, between):
                 node.destroy()

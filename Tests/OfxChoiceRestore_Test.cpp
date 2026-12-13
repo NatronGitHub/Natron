@@ -92,20 +92,6 @@ createNode(const NodeSerializationPtr& serialization = NodeSerializationPtr())
     return app->createNode(args);
 }
 
-// the node saved as in a project (XML)
-std::string
-saveNode(const NodePtr& node)
-{
-    std::stringstream ss;
-    {
-        NodeSerialization s(node);
-        boost::archive::xml_oarchive oArchive(ss);
-        oArchive << boost::serialization::make_nvp("Node", s);
-    }
-
-    return ss.str();
-}
-
 // xml, where the param name has the saved option text savedText (as an older version of the plug-in saved it)
 std::string
 withSavedText(std::string xml,
@@ -123,19 +109,6 @@ withSavedText(std::string xml,
     }
 
     return xml.replace( label + start.size(), labelEnd - label - start.size(), savedText );
-}
-
-NodeSerializationPtr
-loadNode(const std::string& xml)
-{
-    std::stringstream ss(xml);
-    NodeSerializationPtr loaded = std::make_shared<NodeSerialization>();
-    {
-        boost::archive::xml_iarchive iArchive(ss);
-        iArchive >> boost::serialization::make_nvp("Node", *loaded);
-    }
-
-    return loaded;
 }
 
 // the saved knob name of a loaded node
@@ -174,7 +147,7 @@ restoredIndex(const std::string& name,
         return -2;
     }
     original->setValue( (savedIndex == 0) ? 2 : savedIndex );
-    NodeSerializationPtr loaded = loadNode( withSavedText(saveNode(node), name, savedText) );
+    NodeSerializationPtr loaded = NatronTest::loadNode( withSavedText(NatronTest::saveNode(node), name, savedText) );
     KnobChoicePtr saved = savedChoice(loaded, name);
     if (!saved) {
         ADD_FAILURE() << "no saved " << name;
@@ -317,7 +290,7 @@ TEST(OfxChoiceRestore, StaleOptionRoundTripsThroughPython)
             ASSERT_TRUE( bool(knob) ) << name;
             knob->setValue(2);
         }
-        loaded = loadNode( withSavedText(withSavedText(saveNode(node), "withIDs", "16-bit"), "dynamic", "16-bit") );
+        loaded = NatronTest::loadNode( withSavedText(withSavedText(NatronTest::saveNode(node), "withIDs", "16-bit"), "dynamic", "16-bit") );
         node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
     }
     for (const char* name : { "withIDs", "dynamic" }) {
@@ -379,22 +352,6 @@ KnobChoicePtr
 fromInputOf(const NodePtr& node)
 {
     return node ? std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("fromInput") ) : KnobChoicePtr();
-}
-
-// the number of log entries whose message contains message
-int
-logCount(const std::string& message)
-{
-    std::list<LogEntry> entries;
-    appPTR->getErrorLog_mt_safe(&entries);
-    int n = 0;
-    for (const LogEntry& e : entries) {
-        if ( e.message.contains( QString::fromUtf8( message.c_str() ) ) ) {
-            ++n;
-        }
-    }
-
-    return n;
 }
 
 // replace the first occurrence of from by to, which must be there
@@ -565,9 +522,9 @@ TEST(OfxChoiceRestore, KeyframesOfMenuRebuiltFromItsInputDuringTheLoad)
         const std::map<double, std::string> ids = { { 0., "Y" }, { 10., "X" }, { 20., c.atFrame20 } };
         ASSERT_EQ( 1u, knob->getKeyframeOptionIDs().size() );
         EXPECT_EQ( ids, knob->getKeyframeOptionIDs()[0] );
-        EXPECT_EQ( c.warnings, logCount("of the keyframe at frame") );
+        EXPECT_EQ( c.warnings, NatronTest::errorLogCount("of the keyframe at frame") );
         if (c.warnings) {
-            EXPECT_EQ( 1, logCount("the option \"W\" of the keyframe at frame 20 does not exist") );
+            EXPECT_EQ( 1, NatronTest::errorLogCount("the option \"W\" of the keyframe at frame 20 does not exist") );
         }
     }
 }
@@ -621,7 +578,7 @@ TEST(OfxChoiceRestore, KeyframesRoundTrip)
     NatronTest::NodeScope nodes;
     NodePtr node = nodes.create(kNatronTestPluginChoiceRestore);
     ASSERT_TRUE( bool( keyframed(node, "withIDs") ) );
-    const std::string xml = saveNode(node);
+    const std::string xml = NatronTest::saveNode(node);
     EXPECT_NE( std::string::npos, xml.find("<KeyframeStrings>") );
     const std::string start("<KeyframeStrings");
     for (std::size_t pos = xml.find(start); pos != std::string::npos; pos = xml.find(start, pos + 1)) {
@@ -631,7 +588,7 @@ TEST(OfxChoiceRestore, KeyframesRoundTrip)
         EXPECT_EQ( std::string::npos, element.find("class_id") ) << element;
         EXPECT_EQ( std::string::npos, element.find("version=") ) << element;
     }
-    NodeSerializationPtr loaded = loadNode(xml);
+    NodeSerializationPtr loaded = NatronTest::loadNode(xml);
     const KnobChoice::KeyframeOptionIDs ids = savedKeyframeIDs(loaded, "withIDs");
     ASSERT_EQ( 1u, ids.size() );
     const std::map<double, std::string> expected = { { 1., "c" }, { 5., "a" } };
@@ -666,7 +623,7 @@ TEST(OfxChoiceRestore, KeyframesFollowTheirOptionIDs)
     ASSERT_TRUE( bool(original) && bool( keyframed(node, "noIDs") ) );
     const std::string label = original->getLabel();
     original.reset();
-    const std::string xml = saveNode(node);
+    const std::string xml = NatronTest::saveNode(node);
 
     struct Case
     {
@@ -685,7 +642,7 @@ TEST(OfxChoiceRestore, KeyframesFollowTheirOptionIDs)
     };
     for (const Case& c : cases) {
         SCOPED_TRACE(c.name);
-        NodeSerializationPtr loaded = loadNode(c.xml);
+        NodeSerializationPtr loaded = NatronTest::loadNode(c.xml);
         // the indices of the options C, A, B, and of a menu without IDs whose texts changed
         for (const char * name : { "withIDs", "noIDs" }) {
             KnobChoicePtr saved = savedChoice(loaded, name);
@@ -706,9 +663,9 @@ TEST(OfxChoiceRestore, KeyframesFollowTheirOptionIDs)
         EXPECT_EQ( 0, noIDs->getValueAtTime(1.) );
         EXPECT_EQ( 1, noIDs->getValueAtTime(5.) );
         if (c.warning) {
-            EXPECT_EQ( 1, logCount("Warning: parameter \"" + label + "\" (withIDs): " + c.warning) );
+            EXPECT_EQ( 1, NatronTest::errorLogCount("Warning: parameter \"" + label + "\" (withIDs): " + c.warning) );
         }
-        EXPECT_EQ( c.warning ? 1 : 0, logCount("of the keyframe at frame") );
+        EXPECT_EQ( c.warning ? 1 : 0, NatronTest::errorLogCount("of the keyframe at frame") );
     }
 }
 
@@ -791,7 +748,7 @@ TEST(OfxChoiceRestore, KeyframesRoundTripThroughPython)
         ASSERT_EQ( 1u, ids.size() );
         const std::map<double, std::string> expected = { { 1., c.idAtFrame1 }, { 5., c.idAtFrame5 } };
         EXPECT_EQ(expected, ids[0]);
-        EXPECT_EQ( c.warnings, logCount("Warning: parameter \"" + label + "\" (withIDs): the option \"removedInV2\" of the keyframe at frame 1 does not exist, using the default \"A\"") );
+        EXPECT_EQ( c.warnings, NatronTest::errorLogCount("Warning: parameter \"" + label + "\" (withIDs): the option \"removedInV2\" of the keyframe at frame 1 does not exist, using the default \"A\"") );
         KnobChoicePtr noIDs = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("noIDs") );
         ASSERT_TRUE( bool(noIDs) );
         EXPECT_EQ( 2, noIDs->getValueAtTime(1.) );
@@ -954,7 +911,7 @@ TEST(OfxChoiceRestore, PastedKeyframesOfAnotherMenu)
     EXPECT_EQ( 2, loaded->getKeyFramesCount(ViewIdx(0), 0) );
     EXPECT_EQ( 0, loaded->getValueAtTime(0.) );
     EXPECT_EQ( 1, loaded->getValueAtTime(10.) );
-    EXPECT_EQ( 0, logCount("of the keyframe at frame") );
+    EXPECT_EQ( 0, NatronTest::errorLogCount("of the keyframe at frame") );
 }
 
 // The keyframes pasted onto a menu that has their options in another order get their options after the curve

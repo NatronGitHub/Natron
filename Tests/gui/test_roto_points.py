@@ -25,17 +25,6 @@ cx, cy = rod_center(gen)
 TOL = max(2.0, 1.5 / app.getViewer("Viewer1").getZoom())
 
 
-def click_at(px, py):
-    NatronGuiTest.penEvent("Viewer1", "move", px, py, "none")
-    NatronGuiTest.penEvent("Viewer1", "press", px, py, "left")
-    NatronGuiTest.penEvent("Viewer1", "release", px, py, "left")
-    wait_idle()
-
-
-def points(curve):
-    return [tuple(curve.getControlPointPosition(i, 1)[:2]) for i in range(curve.getNumControlPoints())]
-
-
 # the first point: a press, then a drag, gives it tangents along the drag
 NatronGuiTest.drag("Viewer1", cx - 100, cy - 100, cx - 40, cy - 100, steps=6)
 wait_idle()
@@ -51,16 +40,16 @@ check((rx - x) * (lx - x) < 0, "the tangents are not on both sides of the point:
 # the other points, then the close
 SQUARE = [(cx - 100, cy - 100), (cx + 100, cy - 100), (cx + 100, cy + 100), (cx - 100, cy + 100)]
 for p in SQUARE[1:]:
-    click_at(*p)
-click_at(*SQUARE[0])
+    click("Viewer1", *p)
+click("Viewer1", *SQUARE[0])
 check(curve.isCurveFinished(), "the shape is not closed")
 check(curve.getNumControlPoints() == 4, "the closed shape has %d points" % curve.getNumControlPoints())
 
 # D: Add Points; a click in the middle of the segment between the points 1 and 2 adds a point there
 NatronGuiTest.sendKey("Viewer1", "D")
 wait_idle()
-click_at(cx + 100, cy)
-got = points(curve)
+click("Viewer1", cx + 100, cy)
+got = control_points(curve)
 print("after Add Points: %r" % (got,))
 check(len(got) == 5, "a click on a segment with Add Points: %d points" % len(got))
 # on the segment, between its ends (the curve parameter of the click is found by sampling the segment)
@@ -75,15 +64,15 @@ undo("Viewer1")
 # D again: Remove Points; a click on the point 2 removes it
 NatronGuiTest.sendKey("Viewer1", "D")
 wait_idle()
-before = points(curve)
-click_at(*SQUARE[2])
-got = points(curve)
+before = control_points(curve)
+click("Viewer1", *SQUARE[2])
+got = control_points(curve)
 print("after Remove Points: %r" % (got,))
 check(len(got) == 3, "a click on a point with Remove Points: %d points" % len(got))
 check(all(abs(p[0] - SQUARE[2][0]) > TOL or abs(p[1] - SQUARE[2][1]) > TOL for p in got),
       "the clicked point is still there: %r" % (got,))
 undo("Viewer1")
-check(points(curve) == before, "undo of Remove Points: %r, expected %r" % (points(curve), before))
+check(control_points(curve) == before, "undo of Remove Points: %r, expected %r" % (control_points(curve), before))
 redo("Viewer1")
 check(curve.getNumControlPoints() == 3, "redo of Remove Points: %d points" % curve.getNumControlPoints())
 
@@ -114,7 +103,7 @@ def check_lengths(got, expected, what):
 NatronGuiTest.sendKey("Viewer1", "D")
 wait_idle()
 before = tangent_lengths(curve, 0)
-click_at(*SQUARE[0])
+click("Viewer1", *SQUARE[0])
 cusped = tangent_lengths(curve, 0)
 print("Cusp Points: tangent lengths %r -> %r" % (before, cusped))
 check(all(c <= 0.9 * b + 1e-6 for c, b in zip(cusped, before)), "a click with Cusp Points: tangent lengths %r -> %r"
@@ -129,7 +118,7 @@ check_lengths(tangent_lengths(curve, 0), cusped, "redo of Cusp Points")
 NatronGuiTest.sendKey("Viewer1", "D")
 wait_idle()
 check_lengths(tangent_lengths(curve, 1), (0, 0), "the point made by a click")
-click_at(*SQUARE[1])
+click("Viewer1", *SQUARE[1])
 got = tangent_lengths(curve, 1)
 print("Smooth Points: tangent lengths %r" % (got,))
 check(min(got) > 1, "a click with Smooth Points did not give the point tangents: %r" % (got,))
@@ -151,7 +140,7 @@ for _ in range(6):
     wait_idle()
 check(point_tool() == "Cusp Points Tool", "D does not select Cusp Points: %r" % point_tool())
 before = tangent_lengths(curve, 1)
-click_at(*SQUARE[1])
+click("Viewer1", *SQUARE[1])
 cusped = tangent_lengths(curve, 1)
 print("Cusp Points without auto-keying: tangent lengths %r -> %r" % (before, cusped))
 check(all(c <= 0.9 * b + 1e-6 for c, b in zip(cusped, before)),

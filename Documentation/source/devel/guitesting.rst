@@ -350,14 +350,19 @@ the rows change (e.g. ``visualRect(index)`` to click a row), and don't keep the 
 are not a ``QObject`` longer than needed.
 
 The helpers of ``natrontest.py`` drive the widgets that have no unique name: ``find_widgets()`` finds
-widgets by a predicate (and keeps their PySide wrappers: with PySide, deleting the wrapper of a widget can
-invalidate the wrappers of its children, which then raise "Internal C++ object already deleted"),
-``param_widgets()`` the fields of a parameter in the open settings panels, ``set_field()`` types in a field
-and presses *Return*, ``context_menu()`` chooses an item of the right-click menu of a widget,
+widgets by a predicate (and keeps their PySide wrappers: with PySide, deleting the wrapper of a widget
+can invalidate the wrappers of its children, which then raise "Internal C++ object already deleted"),
+``param_widgets()`` the fields of a parameter in the open settings panels, ``param_field()`` one of them
+by its class and dimension (with ``count``, it also checks how many such fields the parameter has), which
+``click_param_field()`` clicks and ``field_keys()`` types keys in, ``set_field()`` types in a field and
+presses *Return*, ``context_menu()`` chooses an item of the right-click menu of a widget,
 ``click_page()`` shows a page of a settings panel, and ``undo()`` and ``redo()`` press the shortcuts of
 *Edit > Undo* and *Edit > Redo* in a panel or in the node graph. ``dot()`` creates a named Dot,
-``input_name()`` gives the node connected to an input, ``roto_items()`` the items of a Roto context, and
-``displayed_red()`` the red value that a viewer displays at a point.
+``input_name()`` gives the node connected to an input, ``input_index()`` the input that has a label,
+``edge_point()`` a point of an arrow of the node graph, ``set_option()`` sets a menu parameter by its
+option, ``rename_dialogs()`` lists the rename dialogs shown, ``roto_items()`` gives the items of a Roto
+context, ``control_points()`` the positions of a shape's points, and ``displayed_red()`` the red value
+that a viewer displays at a point (the alpha, when it shows the alpha channel).
 
 The functional tests of the main panels:
 

@@ -166,33 +166,6 @@ setBytes(OfxParamHandle param,
     return NatronTestPlugin::parameterSuite()->paramSetValue(param, &b);
 }
 
-// save the node as in a project (XML)
-std::string
-saveNode(const NodePtr& node)
-{
-    std::stringstream ss;
-    {
-        NodeSerialization s(node);
-        boost::archive::xml_oarchive oArchive(ss);
-        oArchive << boost::serialization::make_nvp("Node", s);
-    }
-
-    return ss.str();
-}
-
-NodeSerializationPtr
-loadNode(const std::string& xml)
-{
-    std::stringstream ss(xml);
-    NodeSerializationPtr loaded = std::make_shared<NodeSerialization>();
-    {
-        boost::archive::xml_iarchive iArchive(ss);
-        iArchive >> boost::serialization::make_nvp("Node", *loaded);
-    }
-
-    return loaded;
-}
-
 class OfxBytesParamTest
     : public testing::Test
 {
@@ -482,13 +455,13 @@ TEST_F(OfxBytesParamTest, SaveAndLoadNode)
     ASSERT_EQ( kOfxStatOK, setBytes(_bytes, data) );
     ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(paramHandle(_node, "bytesNoDefault"), (const OfxBytes*)0) );
 
-    const std::string xml = saveNode(_node);
+    const std::string xml = NatronTest::saveNode(_node);
     // the XML holds the data as base64 text, whatever the bytes
     EXPECT_EQ( std::string::npos, xml.find('\0') );
     // saved as a String knob, which Natron 2.5 can read (see Natron25ReadsItAsAString)
     EXPECT_EQ( std::string::npos, xml.find("<Type>Bytes</Type>") );
     EXPECT_NE( std::string::npos, xml.find( KnobBytes::encodeForSerialization( toString(data) ) ) );
-    NodeSerializationPtr loaded = loadNode(xml);
+    NodeSerializationPtr loaded = NatronTest::loadNode(xml);
     destroy(_node);
 
     // the loaded knob is a KnobBytes again
@@ -519,12 +492,12 @@ TEST_F(OfxBytesParamTest, LoadInvalidBase64)
     SKIP_IF_NO_PLUGIN();
     const Bytes data = allBytes();
     ASSERT_EQ( kOfxStatOK, setBytes(_bytes, data) );
-    std::string xml = saveNode(_node);
+    std::string xml = NatronTest::saveNode(_node);
     const std::string encoded = KnobBytes::encodeForSerialization( toString(data) );
     const std::size_t pos = xml.find(encoded);
     ASSERT_NE(std::string::npos, pos);
     xml.replace( pos, encoded.size(), KnobBytes::encodeForSerialization( std::string() ) + "not*base64!" );
-    NodeSerializationPtr loaded = loadNode(xml);
+    NodeSerializationPtr loaded = NatronTest::loadNode(xml);
     destroy(_node);
 
     NodePtr node = createBytesNode(loaded);

@@ -23,20 +23,10 @@ cx, cy = rod_center(gen)
 TOL = max(2.0, 2.5 / app.getViewer("Viewer1").getZoom())
 
 
-def points(curve):
-    return [tuple(curve.getControlPointPosition(i, 1)[:2]) for i in range(curve.getNumControlPoints())]
-
-
 def bbox(curve):
-    xs = [p[0] for p in points(curve)]
-    ys = [p[1] for p in points(curve)]
+    xs = [p[0] for p in control_points(curve)]
+    ys = [p[1] for p in control_points(curve)]
     return min(xs), min(ys), max(xs), max(ys)
-
-
-def alpha_at(px, py):
-    app.getViewer("Viewer1").redraw()
-    wait_idle()
-    return NatronGuiTest.getDisplayedPixel("Viewer1", px, py)[0]
 
 
 def drag_with(keys, x0, y0, x1, y1):
@@ -62,7 +52,7 @@ def delete_all():
 
 NatronGuiTest.sendKey("Viewer1", "A")
 wait_idle()
-outside = alpha_at(cx, cy)
+outside = displayed_red(cx, cy)
 
 # a drag from (cx, cy) to (cx + 120, cy + 60), and where each modifier puts the shape:
 # none: from the start to the end; Ctrl: centred on the start; Shift: as wide as high (60), from the start;
@@ -91,14 +81,14 @@ for tool in ("Ellipse", "Rectangle"):
             check_close(g, e, TOL, "%s: the %s" % (what, side))
         # the centre of the shape is inside it
         mx, my = (expected[0] + expected[2]) / 2., (expected[1] + expected[3]) / 2.
-        check(alpha_at(mx, my) == 255, "%s: the inside of the shape is not opaque" % what)
+        check(displayed_red(mx, my) == 255, "%s: the inside of the shape is not opaque" % what)
         undo("Viewer1")
         check(roto_items(context) == [], "%s: undo left %d items" % (what, len(roto_items(context))))
-        check(alpha_at(mx, my) == outside, "%s: the shape is still rendered after its undo" % what)
+        check(displayed_red(mx, my) == outside, "%s: the shape is still rendered after its undo" % what)
         redo("Viewer1")
         check(len(roto_items(context)) == 1, "%s: redo made %d items" % (what, len(roto_items(context))))
         redone = bbox(roto_items(context)[0])
         for g, e, side in zip(redone, expected, ("left", "bottom", "right", "top")):
             check_close(g, e, TOL, "%s: the %s after redo" % (what, side))
-        check(alpha_at(mx, my) == 255, "%s: the shape is not rendered after its redo" % what)
+        check(displayed_red(mx, my) == 255, "%s: the shape is not rendered after its redo" % what)
         delete_all()

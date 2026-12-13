@@ -28,6 +28,7 @@
 
 #include "Global/Macros.h"
 
+#include <cstddef>
 #include <list>
 #include <vector>
 #include <map>
@@ -102,7 +103,7 @@ public:
     virtual void redo();
 
     // a node created after the command was done (e.g. a Reformat inserted by an automatic connection), which it
-    // removes and restores with the others
+    // removes and restores with the others; a redo doesn't select it
     void addNode(const NodeGuiPtr& node)
     {
         _nodes.push_back(node);
@@ -110,7 +111,8 @@ public:
 
 private:
 
-    std::list<NodeGuiWPtr> _nodes;
+    std::list<NodeGuiWPtr> _nodes; // the nodes of the command, then those of addNode()
+    std::size_t _selectedCount; // the nodes of the command, which a redo selects: the first ones of _nodes
     NodeGraph* _graph;
     bool _firstRedoCalled;
     bool _isUndone;

@@ -3,7 +3,6 @@
 # out after it adds no second one. Plain and rich text fields, the rich one also with a value set from Python
 # without the font tags that the field adds.
 import NatronEngine
-import NatronGuiTest
 from natrontest import *
 
 QtCore, QtGui, QtWidgets = qt_modules()
@@ -25,48 +24,30 @@ open_settings_panel(node)
 click_page(node, "User")
 
 
-def field(param_name, class_name):
-    widgets = param_widgets(param_name, class_name)
-    check(len(widgets) == 1, "%s: %d %s" % (param_name, len(widgets), class_name))
-    widgets[0].setObjectName("f_" + param_name)
-    return widgets[0]
-
-
-def click_in(param_name, class_name="AnimatingTextEdit"):
-    w = field(param_name, class_name)
-    click(w.objectName(), w.width() / 2.0, w.height() / 2.0)
-    return w
-
-
-def keys(w, sequence):
-    NatronGuiTest.sendKey(w.objectName(), sequence)
-    wait_idle()
-
-
 for param in (plain, rich, rich_py):
     name = param.getScriptName()
     value = param.get()
     index = undo_index(panel)
     for sequence in ("", "Left", "Right,Up,Down", "Ctrl+A,Ctrl+C", "End,Home"):
-        w = click_in(name)
+        w = click_param_field(name, "AnimatingTextEdit", count=1)
         if sequence:
-            keys(w, sequence)
-        click_in("tOther", "SpinBox")
+            field_keys(w, sequence)
+        click_param_field("tOther", count=1)
         check(undo_index(panel) == index and param.get() == value,
               "%s: %r in the text field, then a click elsewhere: the undo index %d (was %d), the value %r (was %r)"
               % (name, sequence, undo_index(panel), index, param.get(), value))
 
 # Ctrl+Return commits the typed text, with one undo step; the focus out after it adds none
 index = undo_index(panel)
-w = click_in("tText")
-keys(w, "Ctrl+End")
+w = click_param_field("tText", "AnimatingTextEdit", count=1)
+field_keys(w, "Ctrl+End")
 type_text(w, " more")
-keys(w, "Ctrl+Return")
+field_keys(w, "Ctrl+Return")
 committed = plain.get()
 check(committed == "first line more" and w.toPlainText() == committed,
       "Ctrl+Return committed %r, the field shows %r" % (committed, w.toPlainText()))
 check(undo_index(panel) == index + 1, "Ctrl+Return: the undo index %d (was %d)" % (undo_index(panel), index))
-click_in("tOther", "SpinBox")
+click_param_field("tOther", count=1)
 check(undo_index(panel) == index + 1 and plain.get() == committed,
       "the click elsewhere after Ctrl+Return: the undo index %d (was %d), the value %r"
       % (undo_index(panel), index + 1, plain.get()))
@@ -76,9 +57,9 @@ redo(panel)
 check(plain.get() == committed, "redo: %r" % plain.get())
 # typed text, then a click elsewhere: one undo step
 index = undo_index(panel)
-w = click_in("tText")
-keys(w, "Ctrl+End")
+w = click_param_field("tText", "AnimatingTextEdit", count=1)
+field_keys(w, "Ctrl+End")
 type_text(w, "!")
-click_in("tOther", "SpinBox")
+click_param_field("tOther", count=1)
 check(plain.get() == committed + "!" and undo_index(panel) == index + 1,
       "! typed, then a click elsewhere: the value %r, the undo index %d (was %d)" % (plain.get(), undo_index(panel), index))

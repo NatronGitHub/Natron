@@ -135,8 +135,9 @@ protected:
     {
         // Every stroke is rendered by OpenFX nodes (see RotoDrawableItem::createNodes()), clones through Transform,
         // TimeOffset and FrameHold. Without them, the test is skipped: its body does not run.
-        _hasPlugins = NatronTest::requirePlugins({ PLUGINID_OFX_MERGE, PLUGINID_OFX_ROTO, PLUGINID_OFX_CONSTANT, kRectanglePluginID,
-                                                   PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_TIMEOFFSET, PLUGINID_OFX_FRAMEHOLD }, "openfx-misc");
+        (void)NatronTest::requirePlugins({
+            PLUGINID_OFX_MERGE, PLUGINID_OFX_ROTO, PLUGINID_OFX_CONSTANT, kRectanglePluginID,
+            PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_TIMEOFFSET, PLUGINID_OFX_FRAMEHOLD }, "openfx-misc");
     }
 
     // A dark Constant with a bright Rectangle, at the given positions over time (a single one does not animate). A
@@ -349,7 +350,6 @@ protected:
     NatronTest::NodeScope _nodes;
     bool _nodesInProjectFile = false;
     NodePtr _rotoPaint;
-    bool _hasPlugins = false;
 };
 
 // The points of a line from (x1, y1) to (x2, y2), every 2 px
@@ -379,9 +379,6 @@ line(double x1,
 // the dark colour at x = 50 to the bright one at about x = 68 (0.5 at x = 60 in the reference renders).
 TEST_F(RotoPaintStrokeRenderTest, SmearDragsTheColoursAlongTheStroke)
 {
-    if (!_hasPlugins) {
-        return;
-    }
     NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. } });
     ASSERT_TRUE( bool(background) );
     ASSERT_TRUE( bool( makeStroke(background, eRotoStrokeTypeSmear, 12., line(30., 50., 70., 50.)) ) );
@@ -406,9 +403,6 @@ TEST_F(RotoPaintStrokeRenderTest, SmearDragsTheColoursAlongTheStroke)
 // two passes) gave a dot at the same point again. The render finishes, and the stroke smears.
 TEST_F(RotoPaintStrokeRenderTest, LargeSmearOverManyPassesFinishes)
 {
-    if (!_hasPlugins) {
-        return;
-    }
     NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. } });
     ASSERT_TRUE( bool(background) );
     std::vector<Point> points;
@@ -432,9 +426,6 @@ TEST_F(RotoPaintStrokeRenderTest, LargeSmearOverManyPassesFinishes)
 // was ignored with it.
 TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffset)
 {
-    if (!_hasPlugins) {
-        return;
-    }
     NodePtr background = makeBackground({ { 0., 50., 40., 80., 70. }, { 1., 10., 40., 40., 70. }, { 2., 50., 40., 80., 70. } });
     ASSERT_TRUE( bool(background) );
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeClone, 16., line(50., 20., 50., 80.));
@@ -473,9 +464,6 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffset)
 // the Clone stroke is made, and clones the frame of its Absolute offset.
 TEST_F(RotoPaintStrokeRenderTest, CloneStrokeWithDeactivatedInternalPlugins)
 {
-    if (!_hasPlugins) {
-        return;
-    }
     NodePtr background = makeBackground({ { 0., 50., 40., 80., 70. }, { 1., 10., 40., 40., 70. }, { 2., 50., 40., 80., 70. } });
     ASSERT_TRUE( bool(background) );
     // deactivates the plug-ins, and restores them at the end, as the other tests expect them
@@ -519,9 +507,6 @@ TEST_F(RotoPaintStrokeRenderTest, CloneStrokeWithDeactivatedInternalPlugins)
 // a 2.5 project keeps its keyframes, negated (#2438).
 TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
 {
-    if (!_hasPlugins) {
-        return;
-    }
     QTemporaryDir tmpDir;
     ASSERT_TRUE( tmpDir.isValid() );
     const QString dir = tmpDir.path() + QLatin1Char('/');
@@ -620,9 +605,6 @@ overDark(double a)
 // the centre, where the reference host has 0.52). The Natron 2.5 brush keeps it.
 TEST_F(RotoPaintStrokeRenderTest, SoftDabMatchesReferenceHost)
 {
-    if (!_hasPlugins) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
-    }
     NodePtr background = makeBackground(kDarkBackground);
     ASSERT_TRUE( bool(background) );
     Point center = { 50.5, 50.5 };
@@ -645,9 +627,6 @@ TEST_F(RotoPaintStrokeRenderTest, SoftDabMatchesReferenceHost)
 // apart build up across the stroke as in the reference host's render (column x = 50, rows 44 to 55).
 TEST_F(RotoPaintStrokeRenderTest, SoftStrokeMatchesReferenceHost)
 {
-    if (!_hasPlugins) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
-    }
     NodePtr background = makeBackground(kDarkBackground);
     ASSERT_TRUE( bool(background) );
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 12., line(20., 50., 80., 50.));
@@ -665,9 +644,6 @@ TEST_F(RotoPaintStrokeRenderTest, SoftStrokeMatchesReferenceHost)
 // instead of 92 (the dab between pixels 91 and 92 half covers pixel 91, as in the reference host).
 TEST_F(RotoPaintStrokeRenderTest, LastDabOnTheEndOfTheStroke)
 {
-    if (!_hasPlugins) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
-    }
     NodePtr background = makeBackground(kDarkBackground);
     ASSERT_TRUE( bool(background) );
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 24., line(20., 50., 80., 50.));
@@ -696,9 +672,6 @@ expectDabsTwoSizesApart(const ImagePtr& image,
 
 TEST_F(RotoPaintStrokeRenderTest, SpacingAboveOneLeavesGaps)
 {
-    if (!_hasPlugins) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
-    }
     NodePtr background = makeBackground(kDarkBackground);
     ASSERT_TRUE( bool(background) );
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 12., line(20., 50., 80., 50.));
@@ -728,9 +701,6 @@ TEST_F(RotoPaintStrokeRenderTest, SpacingAboveOneLeavesGaps)
 // opaque line (red 0.89 at x = 20); they are spaced by the size of the brush, as in the reference host.
 TEST_F(RotoPaintStrokeRenderTest, PressureOnSizeKeepsTheSpacing)
 {
-    if (!_hasPlugins) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
-    }
     NodePtr background = makeBackground(kDarkBackground);
     ASSERT_TRUE( bool(background) );
     const std::vector<Point> points = line(20., 50., 80., 50.);
@@ -757,9 +727,6 @@ TEST_F(RotoPaintStrokeRenderTest, PressureOnSizeKeepsTheSpacing)
 // visible: from the dab at x = 34.4 (pixel 28 covered at 0.1) to the one at x = 64.4 (pixel 69 at 0.9).
 TEST_F(RotoPaintStrokeRenderTest, VisiblePortionAlongTheLength)
 {
-    if (!_hasPlugins) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
-    }
     NodePtr background = makeBackground(kDarkBackground);
     ASSERT_TRUE( bool(background) );
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 12., line(20., 50., 80., 50.));
@@ -787,8 +754,8 @@ TEST_F(RotoPaintStrokeRenderTest, VisiblePortionAlongTheLength)
 // blurred edge (0.5 at x = 50).
 TEST_F(RotoPaintStrokeRenderTest, StrongBlurNearTheEdgeOfTheImage)
 {
-    if ( !_hasPlugins || !NatronTest::requirePlugins({ PLUGINID_OFX_BLURCIMG }, "openfx-misc") ) {
-        GTEST_SKIP() << "the openfx-misc plug-ins (CImg included) are not loaded";
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_BLURCIMG }, "openfx-misc") ) {
+        return;
     }
     NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. } });
     ASSERT_TRUE( bool(background) );
@@ -814,9 +781,6 @@ TEST_F(RotoPaintStrokeRenderTest, StrongBlurNearTheEdgeOfTheImage)
 // new stroke has the brush of the reference host, and a 2.6 project saved with the Natron 2.5 brush checked keeps it.
 TEST_F(RotoPaintStrokeRenderTest, StrokeOfNatron25ProjectKeepsItsBrush)
 {
-    if (!_hasPlugins) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
-    }
     QTemporaryDir tmpDir;
     ASSERT_TRUE( tmpDir.isValid() );
     const QString dir = tmpDir.path() + QLatin1Char('/');
@@ -870,9 +834,6 @@ TEST_F(RotoPaintStrokeRenderTest, StrokeOfNatron25ProjectKeepsItsBrush)
 // saved by Natron 2.6 (opacity 0.25) and as saved by 2.5 (opaque).
 TEST_F(RotoPaintStrokeRenderTest, HardStrokeOfNatron25ProjectKeepsItsOpacity)
 {
-    if (!_hasPlugins) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
-    }
     QTemporaryDir tmpDir;
     ASSERT_TRUE( tmpDir.isValid() );
     const QString dir = tmpDir.path() + QLatin1Char('/');
@@ -917,9 +878,6 @@ TEST_F(RotoPaintStrokeRenderTest, HardStrokeOfNatron25ProjectKeepsItsOpacity)
 // version of 2.6 did).
 TEST_F(RotoPaintStrokeRenderTest, Natron25BrushIsHidden)
 {
-    if (!_hasPlugins) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
-    }
     QTemporaryDir tmpDir;
     ASSERT_TRUE( tmpDir.isValid() );
     const QString dir = tmpDir.path() + QLatin1Char('/');
@@ -961,9 +919,6 @@ TEST_F(RotoPaintStrokeRenderTest, Natron25BrushIsHidden)
 // stays painted after the second.
 TEST_F(RotoPaintStrokeRenderTest, InteractiveStrokeOnAnRGBImageKeepsWhatIsPainted)
 {
-    if (!_hasPlugins) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
-    }
     NodePtr background = makeBackground(kDarkBackground);
     ASSERT_TRUE( bool(background) );
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 12., line(20., 50., 40., 50.));
@@ -998,8 +953,8 @@ TEST_F(RotoPaintStrokeRenderTest, InteractiveStrokeOnAnRGBImageKeepsWhatIsPainte
 // (the projects of Natron 2.5 and earlier) keep the former loading.
 TEST_F(RotoPaintStrokeRenderTest, BlurStrokeLoadedFromAProject)
 {
-    if ( !_hasPlugins || !NatronTest::requirePlugins({ PLUGINID_OFX_BLURCIMG }, "openfx-misc") ) {
-        GTEST_SKIP() << "the openfx-misc plug-ins (CImg included) are not loaded";
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_BLURCIMG }, "openfx-misc") ) {
+        return;
     }
     QTemporaryDir tmpDir;
     ASSERT_TRUE( tmpDir.isValid() );
@@ -1049,9 +1004,6 @@ TEST_F(RotoPaintStrokeRenderTest, BlurStrokeLoadedFromAProject)
 // 1. The Natron 2.5 brush keeps the hole.
 TEST_F(RotoPaintStrokeRenderTest, CloneWithATransformedSourceExtendsItsEdges)
 {
-    if (!_hasPlugins) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
-    }
     // a 100x100 source, as in the reference host's render (a larger one would cover the ends of the stroke)
     appPTR->getTopLevelInstance()->getProject()->setOrAddProjectFormat( Format(0, 0, 100, 100, "RotoParity", 1.) );
     NodePtr background = makeBackground({ { 1., 40., 40., 70., 70. } });
@@ -1104,9 +1056,6 @@ TEST_F(RotoPaintStrokeRenderTest, CloneWithATransformedSourceExtendsItsEdges)
 // Transform plug-in without Rows (openfx-misc before openfx-supportext#349).
 TEST_F(RotoPaintStrokeRenderTest, CloneStrokeWithRowsRenders)
 {
-    if (!_hasPlugins) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
-    }
     NodePtr background = makeBackground({ { 1., 40., 40., 70., 70. } });
     ASSERT_TRUE( bool(background) );
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeClone, 16., line(50., 20., 50., 80.));
@@ -1146,9 +1095,6 @@ TEST_F(RotoPaintStrokeRenderTest, CloneStrokeWithRowsRenders)
 // x = 30 cloning the bright region 30 px away, and its pasted copy, the original deactivated: the copy clones the same.
 TEST_F(RotoPaintStrokeRenderTest, PastedCloneStrokeKeepsItsTransform)
 {
-    if (!_hasPlugins) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
-    }
     NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. } });
     ASSERT_TRUE( bool(background) );
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeClone, 16., line(30., 20., 30., 80.));
@@ -1189,9 +1135,6 @@ TEST_F(RotoPaintStrokeRenderTest, PastedCloneStrokeKeepsItsTransform)
 // edge.
 TEST_F(RotoPaintStrokeRenderTest, NewCloneStrokeRotatesAboutTheFormatCentre)
 {
-    if (!_hasPlugins) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
-    }
     appPTR->getTopLevelInstance()->getProject()->setOrAddProjectFormat( Format(0, 0, 200, 200, "RotoParity200", 1.) );
     NodePtr background = makeBackground({ { 1., 0., 50., 100., 100. } });
     ASSERT_TRUE( bool(background) );
@@ -1234,9 +1177,6 @@ TEST_F(RotoPaintStrokeRenderTest, NewCloneStrokeRotatesAboutTheFormatCentre)
 // would clone a column on the right, dark.
 TEST_F(RotoPaintStrokeRenderTest, PastedCloneStrokeKeepsItsCenter)
 {
-    if (!_hasPlugins) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
-    }
     appPTR->getTopLevelInstance()->getProject()->setOrAddProjectFormat( Format(0, 0, 100, 100, "RotoParity", 1.) );
     NodePtr background = makeBackground({ { 1., 0., 50., 50., 100. } });
     ASSERT_TRUE( bool(background) );
@@ -1285,9 +1225,6 @@ TEST_F(RotoPaintStrokeRenderTest, PastedCloneStrokeKeepsItsCenter)
 // format centre.
 TEST_F(RotoPaintStrokeRenderTest, LoadedCloneStrokeKeepsItsCenter)
 {
-    if (!_hasPlugins) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
-    }
     QTemporaryDir tmpDir;
     ASSERT_TRUE( tmpDir.isValid() );
     const QString dir = tmpDir.path() + QLatin1Char('/');
@@ -1366,9 +1303,6 @@ TEST_F(RotoPaintStrokeRenderTest, LoadedCloneStrokeKeepsItsCenter)
 // even with a 100x100 input in a 200x200 project.
 TEST_F(RotoPaintStrokeRenderTest, CloneStrokeOfAnOlderPythonProjectGetsTheProjectCentre)
 {
-    if (!_hasPlugins) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
-    }
     QTemporaryDir tmpDir;
     ASSERT_TRUE( tmpDir.isValid() );
     const QString dir = tmpDir.path() + QLatin1Char('/');
@@ -1422,9 +1356,6 @@ TEST_F(RotoPaintStrokeRenderTest, CloneStrokeOfAnOlderPythonProjectGetsTheProjec
 // over the background; with Activated off (a Custom lifetime), it paints nothing.
 TEST_F(RotoPaintStrokeRenderTest, PastedStrokeKeepsItsActivatedAndOpacity)
 {
-    if (!_hasPlugins) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
-    }
     NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. } });
     ASSERT_TRUE( bool(background) );
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 10., line(10., 50., 40., 50.));
@@ -1461,9 +1392,6 @@ TEST_F(RotoPaintStrokeRenderTest, PastedStrokeKeepsItsActivatedAndOpacity)
 // copied shape's attribute, and the target's.
 TEST_F(RotoPaintStrokeRenderTest, PastedShapeLeavesThePythonAttributeOfTheOriginal)
 {
-    if (!_hasPlugins) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
-    }
     _rotoPaint = create(PLUGINID_NATRON_ROTOPAINT);
     ASSERT_TRUE( _rotoPaint && _rotoPaint->getRotoContext() );
     const RotoContextPtr context = _rotoPaint->getRotoContext();
@@ -1513,9 +1441,6 @@ TEST_F(RotoPaintStrokeRenderTest, PastedShapeLeavesThePythonAttributeOfTheOrigin
 // layer, name and label (RotoItem::cloneKeepingPlace()), and its Python attribute.
 TEST_F(RotoPaintStrokeRenderTest, PasteOntoAShapeOfAnotherLayerKeepsItsLayerAndLabel)
 {
-    if (!_hasPlugins) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
-    }
     _rotoPaint = create(PLUGINID_NATRON_ROTOPAINT);
     ASSERT_TRUE( _rotoPaint && _rotoPaint->getRotoContext() );
     const RotoContextPtr context = _rotoPaint->getRotoContext();
@@ -1553,9 +1478,6 @@ TEST_F(RotoPaintStrokeRenderTest, PasteOntoAShapeOfAnotherLayerKeepsItsLayerAndL
 // (RotoContext::getItemCopyName()).
 TEST_F(RotoPaintStrokeRenderTest, CopiesPastedTogetherGetNamesOfTheirOwn)
 {
-    if (!_hasPlugins) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
-    }
     _rotoPaint = create(PLUGINID_NATRON_ROTOPAINT);
     ASSERT_TRUE( _rotoPaint && _rotoPaint->getRotoContext() );
     const RotoContextPtr context = _rotoPaint->getRotoContext();
@@ -1594,9 +1516,6 @@ TEST_F(RotoPaintStrokeRenderTest, CopiesPastedTogetherGetNamesOfTheirOwn)
 // panel names them), the originals and the copies their Python attributes, and no Python error is printed.
 TEST_F(RotoPaintStrokeRenderTest, CopiedLayerKeepsTheValuesOfItsItems)
 {
-    if (!_hasPlugins) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
-    }
     NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. } });
     ASSERT_TRUE( bool(background) );
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 10., line(10., 50., 40., 50.));
@@ -1695,9 +1614,6 @@ TEST_F(RotoPaintStrokeRenderTest, CopiedLayerKeepsTheValuesOfItsItems)
 // frame 2 shows frame 1 (dark).
 TEST_F(RotoPaintStrokeRenderTest, AnimatedRelativeCloneTimeOffset)
 {
-    if (!_hasPlugins) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
-    }
     NodePtr background = makeBackground({ { 0., 50., 40., 80., 70. }, { 1., 10., 40., 40., 70. }, { 2., 50., 40., 80., 70. } });
     ASSERT_TRUE( bool(background) );
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeClone, 16., line(50., 20., 50., 80.));
@@ -1717,9 +1633,6 @@ TEST_F(RotoPaintStrokeRenderTest, AnimatedRelativeCloneTimeOffset)
 // even frames, dark on the odd ones (frames 1 to 5).
 TEST_F(RotoPaintStrokeRenderTest, AnimatedRelativeCloneTimeOffsetBetweenAndPastItsKeys)
 {
-    if (!_hasPlugins) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
-    }
     NodePtr background = makeBackground({ { 1., 10., 40., 40., 70. }, { 2., 50., 40., 80., 70. }, { 3., 10., 40., 40., 70. },
         { 4., 50., 40., 80., 70. }, { 5., 10., 40., 40., 70. } });
     ASSERT_TRUE( bool(background) );
@@ -1754,9 +1667,6 @@ TEST_F(RotoPaintStrokeRenderTest, AnimatedRelativeCloneTimeOffsetBetweenAndPastI
 // column checks at 0.02 are those that the Natron 2.5 dab fails (0.80 at y = 46, 0.68 at y = 52).
 TEST_F(RotoPaintStrokeRenderTest, SoftSmearMatchesReferenceHost)
 {
-    if (!_hasPlugins) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
-    }
     NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. } });
     ASSERT_TRUE( bool(background) );
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSmear, 20., line(30., 50., 70., 50.));
@@ -1780,9 +1690,6 @@ TEST_F(RotoPaintStrokeRenderTest, SoftSmearMatchesReferenceHost)
 // its dab: the scene of SoftSmearMatchesReferenceHost renders as in Natron 2.5.
 TEST_F(RotoPaintStrokeRenderTest, SmearOfNatron25ProjectKeepsItsDot)
 {
-    if (!_hasPlugins) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
-    }
     NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. } });
     ASSERT_TRUE( bool(background) );
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSmear, 20., line(30., 50., 70., 50.));
