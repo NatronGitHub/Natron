@@ -65,6 +65,46 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #ifdef Q_OS_WIN
 #include <QSettings> // for console settings
 
+#include <windows.h>
+#include <cwchar> // wcsrchr, _wcsicmp
+
+// Natron.exe imports opengl32.dll, so the process gets bin\opengl32.dll when there is one (Mesa's software renderer,
+// copied there from bin\mesa, see getstarted-installation-windows.rst), and the system's otherwise. Qt's dynamic
+// OpenGL loads the desktop opengl32.dll from the system directory only: with a bin\opengl32.dll, the process would
+// have two of them, Qt's test of the system's fails, and the viewer gets no OpenGL context (#2890). Tell Qt to use
+// the opengl32.dll that the process has, so that the viewer, the plug-ins' overlays (which call opengl32.dll
+// directly) and the OpenGL renders all use the same one. Unless the user chose otherwise (QT_OPENGL, QT_OPENGL_DLL).
+// (Programs that Natron starts inherit both variables; NatronRenderer doesn't use Qt's OpenGL.)
+namespace {
+void
+useLoadedOpenGL()
+{
+    HMODULE gl = GetModuleHandleW(L"opengl32.dll");
+    if (!gl) {
+        return;
+    }
+    wchar_t glPath[MAX_PATH];
+    wchar_t systemDir[MAX_PATH];
+    const DWORD n = GetModuleFileNameW(gl, glPath, MAX_PATH);
+    const UINT m = GetSystemDirectoryW(systemDir, MAX_PATH);
+    if ( (n == 0) || (n >= MAX_PATH) || (m == 0) || (m >= MAX_PATH) ) {
+        return;
+    }
+    wchar_t* slash = std::wcsrchr(glPath, L'\\');
+    if (!slash) {
+        return;
+    }
+    *slash = L'\0';
+    if (_wcsicmp(glPath, systemDir) == 0) {
+        return; // the system's opengl32.dll: Qt chooses as usual
+    }
+    if ( !qEnvironmentVariableIsSet("QT_OPENGL") && !qEnvironmentVariableIsSet("QT_OPENGL_DLL") ) {
+        qputenv("QT_OPENGL", "desktop"); // no test of the system's OpenGL
+        qputenv("QT_OPENGL_DLL", "opengl32"); // LoadLibrary: the module already loaded, not the system's
+    }
+}
+} // anonymous namespace
+
 // g++ knows nothing about wmain
 // https://sourceforge.net/p/mingw-w64/wiki2/Unicode%20apps/
 // If it fails to compile it means either UNICODE or _UNICODE is not defined (CMakeLists.txt defines them) and
@@ -179,6 +219,9 @@ int main(int argc, char *argv[])
             return manager.exitStatus();
         }
     } else {
+#ifdef Q_OS_WIN
+        useLoadedOpenGL();
+#endif
         GuiApplicationManager manager;
 
         // coverity[tainted_data]
