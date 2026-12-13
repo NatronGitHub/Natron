@@ -522,6 +522,11 @@ Two rules from ``Documentation/README-Natron-documentation.md`` are important:
   that differs from an existing one only by case gets a ``-2`` suffix. See
   ``Engine/DocumentationGroups.h``; the in-app documentation server
   (``Gui/DocumentationManager.cpp``) builds the same pages on the fly.
+  ``_prefs.rst`` (the Preferences page) is the exception: the export writes
+  the values of the machine it runs on (thread count, RAM, cache location,
+  GPU devices) into it, so ``genStaticDocs.sh`` keeps it as it is, and a
+  change to a preference's label, tooltip or default is copied into it by
+  hand, word for word from ``Engine/Settings.cpp``.
 - Everything else — the User Guide (``guide/``), the Developers Guide
   (``devel/``) and this Maintainer Guide (``maintainers/``) — is written by
   hand.

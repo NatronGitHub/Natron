@@ -116,10 +116,12 @@ through its pull request. In addition:
   anyway; marking it ready (``ready_for_review``) starts the run. A change
   that only a weekly or package workflow builds is tested by running that
   workflow by hand on its branch (see `How to`_).
-- **The** ``ci:skip`` **label** (the local tier, see :doc:`guidelines`): the
+- **The** ``ci:skip`` **label** (the local tier, and the pull requests that
+  get no CI, such as documentation: see :doc:`guidelines`): the
   Linux and macOS jobs don't run, and the Windows job runs only if the pull
   request changes C or C++ code. That is a
-  C, C++ or Objective-C++ source or header, a Windows resource (``.rc``,
+  C, C++, Objective-C or Objective-C++ source or header (``.inc``,
+  ``.inl``, ``.ipp``, ``.tcc`` and ``.tpp`` included), a Windows resource (``.rc``,
   ``.manifest``), a ``CMakeLists.txt`` or ``.cmake`` file, a submodule
   pointer, or a file under ``.github``. The jobs read the label from the
   event that started the run. A label change starts no run, and a re-run
@@ -954,7 +956,7 @@ what uses them: the Linux SDK (automatic, through its hash), the macOS SDK
 Natron-Tests
 ------------
 
-`Natron-Tests <https://github.com/NatronGitHub/Natron-Tests>`_ has two
+`Natron-Tests <https://github.com/NatronGitHub/Natron-Tests>`_ has three
 suites. ``integration/`` is the render regression suite: ``runTests.sh``,
 run from that directory, renders each test project with ``NatronRenderer``
 and compares the result with its reference images. ``parity/`` has the
@@ -962,7 +964,11 @@ comparisons with reference hosts that run through Natron (``parity/nuke/``
 and ``parity/resolve/``),
 which need a reference host and run locally, not in CI (the checks against
 stored reference-host renders stay in ``integration/``); its ``README.md``
-gives their rules. The plug-in repositories keep the parity tests that run
+gives their rules. ``plugins/<repository>/`` has the other tests of a
+plug-in repository's plug-ins that run through Natron, each directory with
+its own ``run_tests.sh`` (see :ref:`maint-guidelines-natron-tests`); no
+workflow runs them yet. The plug-in
+repositories keep the parity tests that run
 without Natron (on the reference host, hostDemo or the Python host) in their
 own repositories. Natron's parity tools are in ``parity/natron/``; the
 Natron-independent ones are in SupportExt's ``parity/``, which Natron-Tests
@@ -974,8 +980,10 @@ branch, tag or commit; a branch whose workflows still run the suite from the
 repository root uses the ``pre-reorg`` tag, the last commit with the old
 layout):
 ``linux_packages.yml`` (``test`` and ``test_latest``), ``macos_dmg_tests.yml``
-(called by ``macos_dmg.yml`` for ``macos_x86_64.yml`` and
-``macos_arm64.yml``), and ``build_installer.yml``
+(called by ``macos_dmg.yml`` for the DMG it builds, on the latest runner;
+by ``macos_x86_64.yml`` and ``macos_arm64.yml`` for that DMG on macOS 15;
+and by ``macos_arm64.yml``'s ``test-dmg`` job for a DMG given as input), and
+``build_installer.yml``
 (``natron-tests``). ``tools/tart/natron-test.sh`` runs it by hand on a DMG in
 a clean macOS 14 tart VM, an optional check on the oldest supported macOS. Each
 uploads ``<package>-tests.txt``, ``-tests-summary.txt`` and
@@ -1016,12 +1024,8 @@ stored as 16-bit PNGs, so CI needs no reference host; the scripts that make
 them again (one reference-host process per case) are in Natron-Tests'
 ``parity/nuke/roto/`` and run locally. When Natron is wrong, the pull
 request that adds the case fixes it. A difference that needs more work is a
-known failure at the standard tolerance, with a twin, ``<case>_bound``, that
-must pass: its tolerance is set just above the largest difference measured on
-the CI platforms (:ref:`maint-reference-host-parity`), a defect of the
-reference host included. A case that Natron can't build (a feature it
-lacks) is a known failure alone, with no twin, and so is one whose compared
-pixels all fail, unless a tight bound on the difference can still be set.
+known failure, paired with a passing twin named ``<case>_bound``, as
+:ref:`maint-reference-host-parity` describes.
 
 Other workflows
 ---------------

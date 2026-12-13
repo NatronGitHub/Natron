@@ -133,7 +133,8 @@ Code (Natron)
   moved or copied from them; a new file gets only the Natron developers line
   (templates in ``tools/license/``). The documentation footers carry their
   own notice, and third-party files keep theirs.
-- **Docs:** don't hand-edit the generated ``_*.rst`` files, ``plugins/``, or
+- **Docs:** don't hand-edit the generated ``_*.rst`` files (except
+  ``_prefs.rst``, see :doc:`contributing`), ``plugins/``, or
   ``index.rst`` (except to add a guide to its table of contents), and don't
   cite issues or pull requests, here or in the user-facing files at each
   repository's root (see `Descriptions and the CHANGELOG`_).
@@ -318,7 +319,8 @@ The workflows are described in :doc:`github-builds`; the rules are:
   tier. Every C or C++ change (sources or headers) keeps at least the
   Windows jobs, in either tier: on a local-tier pull request, the
   ``ci:skip`` label skips the Linux and macOS jobs, and the Windows jobs
-  still run when it changes a C or C++ file. *Why: the MSVC and MinGW
+  still run when it changes what the repository's CI counts as C or C++
+  code (Natron's list is in :doc:`github-builds`). *Why: the MSVC and MinGW
   headers define macros, such as* ``near``, *that break code which builds
   everywhere else.* Each repository adds the ``ci:skip`` check to its
   workflows in its next workflow pull request; until then, its local-tier
@@ -545,8 +547,10 @@ publish weekly packages or SDKs.
   SDK archive.
 - The plug-in repositories with external dynamic dependencies (openfx-io,
   openfx-arena) build against Natron's macOS, Linux and Windows SDKs (on
-  Linux, the SDK archive or the matching GHCR image). openfx, openfx-misc and
-  openfx-gmic need no SDK, and build Windows with MSVC. A plug-in repository
+  Linux, the SDK archive or the matching GHCR image). openfx-gmic's macOS
+  packages build against Natron's macOS SDK and target macOS 14.0. openfx and
+  openfx-misc need no SDK; openfx, openfx-misc and openfx-gmic build Windows
+  with MSVC. A plug-in repository
   publishes its own SDK only for libraries that Natron's SDK doesn't have, as
   an archive of just those prefixes.
 - osmesa-install's archives are pinned releases: they follow osmesa-install's
@@ -941,10 +945,17 @@ Reviews
   golden and benchmark changes, each traced to its commit. It looks for
   duplication, documentation, clarity, over-engineering and organization,
   and for the bugs found on the way. The result is week-review draft pull
-  requests, reviewed by Reviewers A, B and C; an issue for each weekly
+  requests, reviewed by Reviewers A, B and C and a fourth independent
+  reviewer, Reviewer D (see below); an issue for each weekly
   failure, in the repository where its cause is; and a comment on the
   ``week-review`` issue with the range, the weekly runs, the pull requests
   and the last reviewed commit. It doesn't disturb the weekly runs.
+- **Every week-review pull request gets a Reviewer D,** in every
+  repository, besides Reviewers A, B and C. Reviewer D reviews independently
+  first, then reads the other reviewers' files and adds its reconcile notes,
+  like the others; the pull request is marked ready only after Reviewer D
+  says "merge" on its head. *Why: a week-review pull request cleans up a
+  whole week of code, so one more independent reading is worth its cost.*
 - **On week-review pull requests, Reviewer C also reviews correctness.** A
   week-review pull request is a cleanup from reviewing a past period's code
   (duplication, over-engineering, clarity, readability), with the bugs found
@@ -1087,6 +1098,8 @@ These rules apply to the unit and script tests of every repository (Natron's
 - **CI:** a failure shows whether it is functional or regression (two
   ``ctest`` steps in Natron, no extra job); both must pass to merge.
 
+.. _maint-guidelines-natron-tests:
+
 Natron-Tests: integration and parity
 ------------------------------------
 
@@ -1102,18 +1115,20 @@ Natron-Tests: integration and parity
   OpenFX plug-in repository's plug-ins that run through Natron, each
   directory with its own ``run_tests.sh``.
 - **A plug-in repository's Natron tests live in Natron-Tests, and Natron's
-  CI runs them.** Every test of an openfx* repository that runs
+  CI is to run them.** Every test of an openfx* repository that runs
   NatronRenderer or Natron, uses Natron's Python API or reads a ``.ntp``
   project goes in Natron-Tests: ``plugins/<repository>/``, or ``parity/``
   for a parity test. The plug-in repositories' CI doesn't run them, and
-  doesn't download Natron for them. Natron's package workflows run every
-  ``plugins/*/run_tests.sh`` after the integration suite, on each package's
-  Natron and the plug-ins bundled with it, on every weekly run, release and
-  manual dispatch; a skipped test or a plug-in missing from the package
-  fails the package, except on Windows ARM64, whose packages have no
-  software OpenGL yet: there the GUI tests skip, and skips are allowed. The
-  weekly runs are the safety net: a failure there gets an issue where its
-  cause is. *Why: the tests check the plug-ins that
+  doesn't download Natron for them. Natron's package workflows are to run
+  every ``plugins/*/run_tests.sh`` after the integration suite, on each
+  package's Natron and the plug-ins bundled with it, on every weekly run,
+  release and manual dispatch; a skipped test or a plug-in missing from the
+  package is to fail the package, except on Windows ARM64, whose packages
+  have no software OpenGL yet: there the GUI tests skip, and skips are
+  allowed. The weekly runs are then the safety net: a failure there gets an
+  issue where its cause is. The package workflows don't run them yet: until
+  they do, the local run before the push (below) is their only check.
+  *Why: the tests check the plug-ins that
   users get, in the Natron they get them with, and a plug-in's CI needs no
   Natron build.*
 - **A plug-in fix that needs a Natron test is tested locally before the
@@ -1121,12 +1136,13 @@ Natron-Tests: integration and parity
   the pull request's build of the plug-in, with and without the fix, and
   give both results in the final reconciled review (see `Reviews`_). The
   Natron-Tests test lands in a Natron-Tests pull request of its own, linked
-  from that review, merged after the plug-in fix (before it, the next weekly
-  run fails). A plug-in change that changes what an existing Natron test
+  from that review, merged after the plug-in fix (once the package
+  workflows run the suite, a test merged before its fix fails the next
+  weekly run). A plug-in change that changes what an existing Natron test
   checks updates that test in a Natron-Tests pull request merged together
-  with it. *Why: no CI runs the test before the next weekly run, so the
-  local run is the only check that the test fails without the fix and
-  passes with it.*
+  with it. *Why: no CI runs the test before it is merged, so the local run
+  is the only check that the test fails without the fix and passes with
+  it.*
 - **A parity test that runs through Natron belongs in Natron-Tests,** a
   plug-in's included: a test that renders with NatronRenderer or reads a
   ``.ntp`` project goes in Natron-Tests' ``parity/``, under the directory of
@@ -1137,13 +1153,18 @@ Natron-Tests: integration and parity
   ``tests/nuke/``. *Why: a plug-in change and the update of its expected
   failures and twins land in one pull request, and plug-in code never
   depends on Natron or Natron-Tests.*
-- **Only Natron-independent parity tools go in SupportExt** (``parity/``:
-  tiles for images too large for the reference host, its copy of an OCIO
-  configuration, SeNoise's histogram): no Natron binary, no Natron Python
-  API, no ``.ntp`` format, no Natron paths or environment variables. The
-  plug-in repositories call them through their ``SupportExt`` submodule
-  (``SupportExt/parity/``). The Natron layer (reading Natron projects,
-  converting them into reference-host scripts, rendering with
+- **Only Natron-independent parity tools go in SupportExt.** Its
+  ``parity/`` has ``nk.py`` (the writer of reference-host scripts, with its
+  converters of the OFX plug-ins), ``refhost_diff.py`` (the reference-host
+  side of a node-by-node comparison), the tiles for images too large for
+  the reference host, its copy of an OCIO configuration, and SeNoise's
+  histogram. They use no Natron binary, no Natron Python API, no ``.ntp``
+  format, no Natron node names, paths or environment variables. Natron's
+  built-in nodes register their converters through the context that
+  ``nk.py`` is given. The plug-in
+  repositories call these tools through their ``SupportExt`` submodule
+  (``SupportExt/parity/``). The Natron layer (reading Natron projects
+  and their ``.ntp`` dumps, ``make_nk.py``, ``node_diff.py``, rendering with
   NatronRenderer) stays in Natron-Tests' ``parity/natron/``, which imports
   the SupportExt tools through Natron-Tests' own ``SupportExt`` submodule,
   pinned to the commit that its reference-host scripts were made with.
@@ -1456,6 +1477,16 @@ and the rule each one replaced, so that the rules themselves need no dates:
        user-facing files at each repository's root (README, ``INSTALL*``,
        CONTRIBUTING, BUGS); not the changelog, the code of conduct or the
        maintainer notes under ``tools/``.
+   * - 2026-12-06
+     - openfx-gmic's macOS packages build against Natron's macOS SDK and
+       target macOS 14.0 (it replaced "openfx-gmic needs no SDK"). Every
+       week-review pull request, in every repository, gets a fourth
+       independent reviewer, Reviewer D, besides Reviewers A, B and C.
+   * - 2026-12-07
+     - Licence headers say ``(C) 2018-2027 The Natron developers``, and the
+       INRIA line stays only in the files with content from 2013 to 2018. On
+       the shared build machine, each session may run one heavy job without a
+       build slot, besides the two slots and the container SDK image build.
    * - 2026-12-10
      - The plug-in major check: no plug-in's major more than 1 above the
        previous release, a plug-in that the previous release didn't ship at
@@ -1494,59 +1525,61 @@ and the rule each one replaced, so that the rules themselves need no dates:
        a region that leaves out the deviation (it replaced the strict expected
        failure alone, kept until then for a defect of the reference host and
        for a difference by design over the whole image). Only a case whose
-       compared pixels all fail is a strict expected failure alone, and a case
-       that Natron can't set up has no twin. Parity tests cover only the
-       latest major version of each plug-in.
+       compared pixels all fail is a strict expected failure alone. Parity
+       tests cover only the latest major version of each plug-in.
        Natron-Tests has two suites, ``integration/`` and ``parity/`` (they
        replaced the tests at the repository root and its
        ``reference-host/`` tools).
    * - 2026-12-12
-     - Articles (a new page or a new multi-page section of the guides under
-       ``Documentation/``, a design document, a long-form issue body such as
-       a survey or a design proposal) are written for a human reader: a
-       TL;DR, then a larger summary, then an introduction that presents the
-       organization of the article; the text flows and needs no outside
-       context. The rule applies to new articles only: existing pages are not
-       converted, not even when they are rewritten. Math is written for
-       KaTeX, and diagrams and graphs in Mermaid. Every push to an external contributor's pull request comes
-       with a warm comment that thanks them, explains what was removed or
-       rewritten and why, says what stays as they wrote it, and what would be
-       welcome next. CI runs only for pull requests that change code that CI
-       compiles or runs: documentation, SDK and packaging-repository pull
-       requests get no pull-request CI (it replaced documentation in the
-       local tier and SDK files in the CI tier). Documentation and SDK pull
-       requests merge without waiting for CI, once the reviewers say "merge"
-       and the maintainer's approval names them; the run on the base branch
-       after the merge catches a breakage (it replaced waiting for green CI). A twin that leaves out the pixels past the standard tolerance also bounds them (``outliers`` with ``outlier_tolerance``; a NaN always fails), and a difference whose compared pixels all fail still gets a twin with a value bound when that bound is tight (about 10 % of the signal range).
-   * - 2026-12-12
-     - Natron-Tests keeps the parity tests that run through Natron
-       (NatronRenderer, ``.ntp`` projects), a plug-in's included, in
-       ``parity/nuke/`` and ``parity/resolve/``; each plug-in repository
-       keeps the parity tests that run on the reference host or on the
-       small OpenFX hosts (hostDemo, the Python host) in its own repository
-       (it replaced one directory per repository under Natron-Tests'
-       ``parity/nuke/`` and ``parity/resolve/``). The Natron-independent
-       parity tools moved from Natron-Tests' ``parity/common/`` to
-       SupportExt's ``parity/``, which the plug-in repositories and
-       Natron-Tests use through their ``SupportExt`` submodule; the Natron
-       layer stays in Natron-Tests' ``parity/natron/``. Natron-Tests depends
-       on SupportExt, never the reverse.
-   * - 2026-12-12
-     - A pull request merges without a rebase when GitHub reports it
-       mergeable and none of the base's commits since its merge base touches
-       a file of the pull request: it merges as it is, without a new CI run,
-       and the base branch's run after the merge catches a combined breakage,
-       which is repaired at once (it replaced a rebase on the latest base
-       before every merge). A rebase that touches none of its files without a
-       new CI run is now the special case of that rule.
-   * - 2026-12-12
-     - The openfx* repositories' tests that run through Natron
-       (NatronRenderer or Natron, Natron's Python API, ``.ntp`` projects) move
-       to Natron-Tests' ``plugins/<repository>/`` (``parity/`` for the
-       parity tests), and Natron's package and weekly workflows run them on
-       each package's bundled plug-ins; the plug-in repositories' CI no longer
-       runs them (it replaced the plug-in repositories' Natron jobs, which
-       ran them on the plug-in they had just built, with a Natron built from
-       RB-2.6 or downloaded from ``natron_testing``). A plug-in fix that
-       needs such a test is tested locally, with and without the fix, and its
-       Natron-Tests test lands in a pull request of its own.
+     - * Articles (a new page or a new multi-page section of the guides under
+         ``Documentation/``, a design document, a long-form issue body such as a
+         survey or a design proposal) are written for a human reader: a TL;DR,
+         then a larger summary, then an introduction that presents the
+         organization of the article; the text flows and needs no outside
+         context. The rule applies to new articles only: existing pages are not
+         converted, not even when they are rewritten. Math is written for KaTeX,
+         and diagrams and graphs in Mermaid.
+       * Every push to an external contributor's pull request comes with a warm
+         comment that thanks them, explains what was removed or rewritten and
+         why, says what stays as they wrote it, and what would be welcome next.
+       * CI runs only for pull requests that change code that CI compiles or
+         runs: documentation, SDK and packaging-repository pull requests get no
+         pull-request CI (it replaced documentation in the local tier and SDK
+         files in the CI tier). Documentation and SDK pull requests merge without
+         waiting for CI, once the reviewers say "merge" and the maintainer's
+         approval names them; the run on the base branch after the merge catches
+         a breakage (it replaced waiting for green CI).
+       * A twin that leaves out the pixels past the standard tolerance also
+         bounds them (``outliers`` with ``outlier_tolerance``; a NaN always
+         fails), and a difference whose compared pixels all fail still gets a
+         twin with a value bound when that bound is tight (about 10 % of the
+         signal range). A case that Natron can't set up, because it lacks the
+         feature, has no twin.
+       * Natron-Tests keeps the parity tests that run through Natron
+         (NatronRenderer, ``.ntp`` projects), a plug-in's included, in
+         ``parity/nuke/`` and ``parity/resolve/``; each plug-in repository keeps
+         the parity tests that run on the reference host or on the small OpenFX
+         hosts (hostDemo, the Python host) in its own repository (it replaced one
+         directory per repository under Natron-Tests' ``parity/nuke/`` and
+         ``parity/resolve/``). The Natron-independent parity tools moved from
+         Natron-Tests' ``parity/common/`` to SupportExt's ``parity/``, which the
+         plug-in repositories and Natron-Tests use through their ``SupportExt``
+         submodule; the Natron layer stays in Natron-Tests' ``parity/natron/``.
+         Natron-Tests depends on SupportExt, never the reverse.
+       * A pull request merges without a rebase when GitHub reports it mergeable
+         and none of the base's commits since its merge base touches a file of
+         the pull request: it merges as it is, without a new CI run, and the base
+         branch's run after the merge catches a combined breakage, which is
+         repaired at once (it replaced a rebase on the latest base before every
+         merge). A rebase that touches none of its files without a new CI run is
+         now the special case of that rule.
+       * The openfx* repositories' tests that run through Natron (NatronRenderer
+         or Natron, Natron's Python API, ``.ntp`` projects) move to Natron-Tests'
+         ``plugins/<repository>/`` (``parity/`` for the parity tests), and
+         Natron's package and weekly workflows run them on each package's bundled
+         plug-ins; the plug-in repositories' CI no longer runs them (it replaced
+         the plug-in repositories' Natron jobs, which ran them on the plug-in they
+         had just built, with a Natron built from RB-2.6 or downloaded from
+         ``natron_testing``). A plug-in fix that needs such a test is tested
+         locally, with and without the fix, and its Natron-Tests test lands in a
+         pull request of its own.
