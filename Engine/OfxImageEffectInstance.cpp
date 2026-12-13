@@ -1647,18 +1647,6 @@ ofxComponentsOfMetadata(const NodeMetadata& metadata,
     return ImagePlaneDesc::mapPlaneToOFXComponentsTypeString(natronPlane);
 }
 
-// "In all contexts, except for the general context, mandated input clips cannot have their component types remapped,
-// nor can the output" (ofxClipPreferences.rst): in the Filter and Generator contexts, the components of Output and of
-// the mandated inputs are the host's. (The Paint, Retimer and Transition contexts fix all the pixel preferences of these
-// clips: pluginMayNotSetPixelPreferences(). The Reader, Writer and Tracker contexts are not OFX contexts: Natron treats
-// them as General.)
-bool
-pluginMayNotSetComponents(const std::string& context,
-                          const OFX::Host::ImageEffect::ClipInstance& clip)
-{
-    return (context == kOfxImageEffectContextFilter || context == kOfxImageEffectContextGenerator) &&
-           ( clip.isOutput() || !clip.isOptional() );
-}
 } // anonymous namespace
 
 void
@@ -1852,8 +1840,12 @@ OfxImageEffectInstance::getClipPreferences_safe(NodeMetadata& defaultPrefs,
                 bool keepDefaultComponents = (ofxComponentsType == kOfxImageComponentNone) &&
                                              ( clip->isOutput() || clip->getConnected() );
                 if (!keepDefaultComponents) {
-                    const bool fixedComponents = pluginMayNotSetComponents(getContext(), *clip);
-                    if (fixedPixelPreferences || fixedComponents) {
+                    // HostSupport's rule: the clips of pluginMayNotSetPixelPreferences(), and the output and the
+                    // mandated inputs in the Filter and Generator contexts ("In all contexts, except for the general
+                    // context, mandated input clips cannot have their component types remapped, nor can the output",
+                    // ofxClipPreferences.rst). The Reader, Writer and Tracker contexts are not OFX contexts: Natron
+                    // treats them as General.
+                    if ( pluginMayNotSetComponents(*clip) ) {
                         keepDefaultComponents = true;
                         if ( ofxComponentsType != ofxComponentsOfMetadata(defaultPrefs, inputNb) ) {
                             std::string& list = fixedPixelPreferences ? ignored : ignoredComponents;
@@ -1900,7 +1892,8 @@ OfxImageEffectInstance::getClipPreferences_safe(NodeMetadata& defaultPrefs,
             const bool validFieldOrder = (fieldOrder == kOfxImageFieldNone) || (fieldOrder == kOfxImageFieldLower) ||
                                          (fieldOrder == kOfxImageFieldUpper);
             if ( !ignored.empty() || !ignoredComponents.empty() || !invalidPARs.empty() || !validFieldOrder ) {
-                // once per action call, naming each clip and property, as HostSupport's getClipPreferences()
+                // once per action call, naming each clip and property (HostSupport's getClipPreferences(), which
+                // Natron doesn't call, warns once per plug-in, context and set of ignored requests)
                 std::string message = "OFX: warning: " + getDescriptor().getPlugin()->getIdentifier() + ": " kOfxImageEffectActionGetClipPreferences " in " +
                                       getContext() + ":";
                 if ( !ignored.empty() ) {
