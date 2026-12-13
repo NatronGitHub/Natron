@@ -1034,7 +1034,8 @@ and runners:
    (``<dmg>-gui-plugins-<repository>.*``); both jobs must pass.
    ``test-macos15`` (in ``macos_arm64.yml`` and ``macos_x86_64.yml``) then runs
    the same tests on macOS 15, with results named ``<dmg>-macos15-tests.txt``
-   etc. The ``macos15`` job (``wait_for_job.sh``, on a Linux runner) is its
+   etc., once the DMG is built, even when the tests on the latest macOS
+   failed. The ``macos15`` job (``wait_for_job.sh``, on a Linux runner) is its
    verdict: it fails if the tests ran on a runner and failed, and passes if
    they passed or if the job got no runner (none assigned after 3 hours on
    arm64, 2.5 hours on x86_64, which leaves the tests time to run within the

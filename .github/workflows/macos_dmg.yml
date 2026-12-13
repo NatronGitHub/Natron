@@ -75,6 +75,9 @@ on:
       sdk:
         description: 'The SDK that built the DMG (natron-sdk-macos-<arch>-<key>-<YYYYMMDD>-<run>), for the build key'
         value: ${{ jobs.dmg.outputs.sdk }}
+      dmg:
+        description: 'The id of the DMG artifact (Natron-macOS-<arch>-dmg), empty if no DMG was built, whatever the tests gave'
+        value: ${{ jobs.dmg.outputs.dmg }}
 
 permissions:
   contents: read
@@ -120,6 +123,7 @@ jobs:
     timeout-minutes: 300
     outputs:
       sdk: ${{ needs.resolve.outputs.sdk }}
+      dmg: ${{ steps.dmg-artifact.outputs.artifact-id }}
     permissions:
       contents: read
       actions: read
@@ -293,6 +297,7 @@ jobs:
           tools/tart/check-system-libs.sh "$DMG_DIR/$DMG_NAME.dmg"
 
       - name: Upload the DMG
+        id: dmg-artifact
         uses: actions/upload-artifact@v7
         with:
           overwrite: true
