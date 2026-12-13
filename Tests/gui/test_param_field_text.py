@@ -1,7 +1,8 @@
 # Properties panel: a multi-line text field commits only a changed text. Keys that change nothing (the arrows, Ctrl+C)
 # and then a click elsewhere add no undo step; Ctrl+Return commits the typed text with one undo step, and the focus
 # out after it adds no second one. Plain and rich text fields, the rich one also with a value set from Python
-# without the font tags that the field adds.
+# without the font tags that the field adds. The key that moves the cursor to the end of the text is that of this
+# platform (standard_key()): Ctrl+End on Linux and Windows, Cmd+Down on macOS.
 import NatronEngine
 import NatronGuiTest
 from natrontest import *
@@ -23,6 +24,7 @@ rich_py.setValue("hello")
 node.refreshUserParamsGUI()
 open_settings_panel(node)
 click_page(node, "User")
+TEXT_END = standard_key("MoveToEndOfDocument")
 
 
 def field(param_name, class_name):
@@ -59,7 +61,7 @@ for param in (plain, rich, rich_py):
 # Ctrl+Return commits the typed text, with one undo step; the focus out after it adds none
 index = undo_index(panel)
 w = click_in("tText")
-keys(w, "Ctrl+End")
+keys(w, TEXT_END)
 type_text(w, " more")
 keys(w, "Ctrl+Return")
 committed = plain.get()
@@ -77,7 +79,7 @@ check(plain.get() == committed, "redo: %r" % plain.get())
 # typed text, then a click elsewhere: one undo step
 index = undo_index(panel)
 w = click_in("tText")
-keys(w, "Ctrl+End")
+keys(w, TEXT_END)
 type_text(w, "!")
 click_in("tOther", "SpinBox")
 check(plain.get() == committed + "!" and undo_index(panel) == index + 1,

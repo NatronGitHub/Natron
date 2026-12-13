@@ -2,7 +2,8 @@
 # committed by Return or the focus out), they undo and redo the typed text, in the field; once it is committed, they
 # are Edit > Undo and Edit > Redo, on the panel's history, also in the field that keeps the focus after Return. A
 # dialog's field (the rename dialog of the node graph) keeps its own text undo, and a multi-line text field (a
-# QTextEdit) its own. On macOS, the Ctrl of these key sequences is Cmd.
+# QTextEdit) its own. On macOS, the Ctrl of these key sequences is Cmd, and the cursor moves to the start and the end
+# of a field with Control+Left and Control+Right (standard_key()), not Home and End.
 import NatronEngine
 import NatronGuiTest
 from natrontest import *
@@ -23,6 +24,8 @@ click_page(node, "User")
 REDO_KEYS = [k for k in ("Ctrl+Shift+Z", "Ctrl+Y")
              if QtGui.QKeySequence(k) in QtGui.QKeySequence.keyBindings(QtGui.QKeySequence.Redo)]
 check(REDO_KEYS, "no redo key sequence of this platform among Ctrl+Shift+Z and Ctrl+Y")
+LINE_START = standard_key("MoveToStartOfLine")
+LINE_END = standard_key("MoveToEndOfLine")
 
 
 def field(param_name, class_name="SpinBox"):
@@ -69,7 +72,7 @@ for redo_keys in REDO_KEYS:
 
 # Several edits typed: Ctrl+Z undoes them one by one, never the committed value
 w = field("tPlain")
-keys(w, "End,5,Home,1")
+keys(w, "%s,5,%s,1" % (LINE_END, LINE_START))
 typed = w.text()
 keys(w, "Ctrl+Z")
 keys(w, "Ctrl+Z")
@@ -172,7 +175,7 @@ keys(dialog_field, "Ctrl+Z")
 check(dialog_field.text() == "Renamed" and dot_node.getLabel() == "Renamed" and undo_action_text() == step,
       "Ctrl+Z with nothing typed in the rename dialog: the field %r, the label %r, Edit > Undo %r (was %r)"
       % (dialog_field.text(), dot_node.getLabel(), undo_action_text(), step))
-keys(dialog_field, "End,X")
+keys(dialog_field, LINE_END + ",X")
 keys(dialog_field, "Ctrl+Z")
 check(dialog_field.text() == "Renamed" and undo_action_text() == step,
       "Ctrl+Z after X typed in the rename dialog: the field %r, Edit > Undo %r" % (dialog_field.text(), undo_action_text()))
