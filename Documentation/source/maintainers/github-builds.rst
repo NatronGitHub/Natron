@@ -39,14 +39,21 @@ Overview
      - Sunday 04:47 UTC; by hand; pre-release tags
      - the Rocky Linux 9 SDK image, the Linux portable archives (x86_64 and
        aarch64), Natron-Tests on them, the ``natron_testing`` pre-release
-   * - *macOS x86_64 DMG* (``macos_x86_64.yml``, ``macos_dmg.yml``, ``macos_sdk.yml``)
+   * - *macOS x86_64 DMG* (``macos_x86_64.yml``, ``macos_dmg.yml``)
      - Sunday 05:17 UTC; by hand; pre-release tags
-     - the MacPorts SDK, the x86_64 DMG, Natron-Tests on it, the
+     - the x86_64 DMG with the pinned SDK, Natron-Tests on it, the
        ``natron_testing`` pre-release
-   * - *macOS arm64 DMG* (``macos_arm64.yml``, ``macos_dmg.yml``, ``macos_sdk.yml``)
+   * - *macOS arm64 DMG* (``macos_arm64.yml``, ``macos_dmg.yml``)
      - Sunday 05:47 UTC; by hand; pre-release tags
-     - the MacPorts SDK, the arm64 DMG, Natron-Tests on it, the
+     - the arm64 DMG with the pinned SDK, Natron-Tests on it, the
        ``natron_testing`` pre-release
+   * - *macOS SDK* (``macos_sdk_build.yml``, ``macos_sdk_stages.yml``,
+       ``macos_sdk.yml``, ``macos_dmg.yml``)
+     - the first Wednesday of the month, 02:17 UTC (RB-2.6); by hand; pushes
+       to RB-2.6 that change ``tools/sdk-pins.txt``
+     - the macOS SDKs, a DMG and Natron-Tests with each, the pin lines and
+       (monthly) the pin-bump pull request; on a pin change, the
+       ``macos-sdk`` release (`The macOS SDK`_)
    * - *Build Installer* (``build_installer.yml``)
      - Sunday 06:17 UTC; by hand; ``v*`` tags
      - the Windows installer (``Setup.exe``) and portable zip, Natron-Tests
@@ -244,7 +251,7 @@ RB-2.6, one after the other (after the plug-in repositories' Saturday runs):
        ``natron_testing``, ``natron-weekly``
    * - 05:17
      - ``macos_x86_64.yml``
-     - SDK (reused, updated or rebuilt; ``macos-sdk``), DMG, Natron-Tests,
+     - DMG with the pinned SDK (``tools/sdk-pins.txt``), Natron-Tests,
        ``natron_testing``, ``natron-weekly``
    * - 05:47
      - ``macos_arm64.yml``
@@ -289,7 +296,9 @@ is how Natron's workflows apply them:
   ``rebuild_sdk`` run keeps the key (same hash) and replaces the
   ``linux-sdk`` archive of that hash.
 - **macos_x86_64.yml, macos_arm64.yml and build_installer.yml** never skip
-  (the runners' Xcode and image, MacPorts binary archives, MSYS2). Their
+  yet (``build_installer.yml`` installs MSYS2 at run time; the macOS builds
+  use the pinned SDK, with the runners' Xcode and image, but don't compare
+  their key with the last one yet). Their
   first job (``natron_key.yml``) resolves the same common inputs, the build
   and the tests use those commits, and the publishing job records the key,
   adding ``sdk.macos-<arch>`` (the SDK) or ``windows_repo`` (the package
@@ -316,7 +325,8 @@ full SDK is two
 downloads: the osmesa-install OSMesa/LLVM archive of the platform and
 architecture (release ``osmesa-mesa-<Mesa>-llvm-<LLVM>`` of
 `osmesa-install <https://github.com/devernay/osmesa-install/releases>`__,
-with ``SHA256SUMS``), then the newest Natron SDK archive:
+with ``SHA256SUMS``), then the Natron SDK archive (on macOS, the one that
+``tools/sdk-pins.txt`` pins; elsewhere, the newest):
 
 .. list-table::
    :header-rows: 1
@@ -326,15 +336,17 @@ with ``SHA256SUMS``), then the newest Natron SDK archive:
      - Natron SDK archive (release)
      - Published by
    * - macOS
-     - ``natron-sdk-macos-<arch>-<key>.tar.zst`` (``macos-sdk``):
-       ``/opt/local`` with the MacPorts registry and port archives (``port``
-       works on it, but keeping it up to date is for macOS 15, where it is
-       built: on another macOS, ``port upgrade outdated`` rebuilds every
-       port), the overlay, OSMesa and LLVM; without MacPorts' build
-       directories, distfiles and logs
-     - ``macos_dmg.yml`` (``sdk_release`` job), on RB-2.6, for an SDK that
-       the run built or updated, and that built a DMG (a reused SDK isn't
-       published again: that would restart its 30-day reuse window)
+     - ``<id>.tar.zst`` (``macos-sdk``), ``<id>`` being
+       ``natron-sdk-macos-<arch>-<key>-<YYYYMMDD>-<run>``: ``/opt/local`` with the MacPorts
+       registry (``port installed`` and ``port select`` work on it), the
+       overlay, OSMesa and LLVM, for the builds; without MacPorts' port
+       archives, build directories, distfiles and logs. Next to it,
+       ``<id>-full.tar.zst`` also has the port archives, which ``port``
+       needs to update it (on macOS 15, where it is built: on another macOS,
+       ``port upgrade outdated`` rebuilds every port)
+     - ``macos_sdk_build.yml`` (``publish`` job), on a push to RB-2.6 or
+       RB-2.7 that changes ``tools/sdk-pins.txt``: it copies the pinned SDKs from the
+       artifacts of the run that built them (`The macOS SDK`_)
    * - Linux
      - ``natron-sdk-linux-<arch>-<hash>.tar.zst`` (``linux-sdk``): ``SDK_HOME``
        (``/opt/Natron-sdk``) of the SDK image of that hash, OSMesa and LLVM
@@ -364,14 +376,10 @@ The macOS and Linux SDKs still build their own OSMesa and LLVM
 osmesa-install archive is only needed for builds outside these SDKs. CI
 reads the SDKs this way:
 
-- macOS: ``macos_sdk.sh find`` looks at ``macos-sdk`` first, then at the
-  SDK artifacts of the workflow's 40 newest runs (90 days). With no SDK of
-  the same key, it updates the newest one of the branch or of the default
-  branch, or else of RB-2.6, RB-2.7 (``FALLBACK_BRANCHES`` in
-  ``macos_sdk.sh``) or the branch of an open or merged pull request into the
-  default branch, rather than building from scratch; never one of another
-  feature branch, because an update neither downgrades nor removes ports. A
-  run with ``sdk: scratch`` resets the SDK.
+- macOS: the DMG workflows and ``ci.yml``'s macOS job use the SDK that
+  ``tools/sdk-pins.txt`` pins (``macos_sdk.sh pin``), from ``macos-sdk``, or
+  else from the artifact of the run that built it (``macos_sdk.sh where``),
+  and check it against the pin's SHA-256 (`The macOS SDK`_).
 - Linux: CI keeps using the GHCR image
   (``ghcr.io/natrongithub/natron-sdk-rockylinux9:<hash>``), which also has
   the Rocky Linux 9 toolchain (``gcc-toolset-14`` and the ``-devel``
@@ -722,77 +730,29 @@ and runners:
 
 - *Runners.* The build runner is pinned (``macos-15``, never ``macos-latest``)
   and is at most one macOS release above the deployment target, with Xcode
-  16.4 and its macOS 15.5 SDK (``XCODE_APP`` in ``macos_sdk.sh``): building
+  16.4 and its macOS 15.5 SDK (``XCODE_APP`` in ``macos_sdk_definition.sh``): building
   for the previous macOS release is the well-supported case. When the
   deployment target moves, move the build runners and ``XCODE_APP`` with it,
-  then run both workflows with ``sdk=scratch``. The tests run on the latest
+  then rebuild the SDKs (``macos_sdk_build.yml``, mode ``scratch``) and pin
+  them. The tests run on the latest
   runners (``macos-26``, ``macos-26-intel``) and on macOS 15 (``macos-15``,
   ``macos-15-intel``).
 
-1. **SDK** (``macos_sdk.yml``, called up to four times as ``sdk-1`` …
-   ``sdk-4``): the MacPorts SDK of ``tools/tart/provision.sh``
-   (``/opt/local``, ``/opt/osmesa``, ``/opt/llvm``, the overlay), for macOS 14.0.
-   The MacPorts binary archives on macOS 15 are built for macOS 15, so
-   ``provision.sh`` runs with ``BUNDLE_ONLY_REBUILD=1``: the archives are used
-   for the build tools, and the ports whose files go into the DMG (and the
-   overlay ports) are built from source. From scratch, that is about 8.5
-   hours of runner time on Intel (two stages), and 3.6 hours on arm64 (one
-   stage). OSMesa and LLVM are built with ``MACOSX_DEPLOYMENT_TARGET=14.0``.
-   The stage that finishes warns (in the run summary) about the ports still
-   built for a newer macOS after a rebuild (``rebuild_target.skip``, e.g.
-   librsvg's Rust std objects).
+1. **resolve**: the SDK that ``tools/sdk-pins.txt`` pins for the
+   architecture (``macos_sdk.sh pin``), or, when ``macos_sdk_build.yml``
+   calls it, the SDK that this run has just built. It fails, with the way
+   out, when there is none or when it is stale: when its definition key (in
+   its id) is not the one of this commit (`The macOS SDK`_). It finds the SDK
+   on the ``macos-sdk`` release, or else as the artifact of the run that
+   built it (``macos_sdk.sh where``).
 
-   - *Key, reuse and update.* The SDK artifact,
-     ``natron-sdk-macos-<arch>-<key>`` (kept 90 days), is keyed by a hash of
-     what defines it, and only that (``tools/MacPorts`` without its
-     ``skills``, ``provision.sh``, ``check-minos.sh``,
-     ``tools/jenkins/macos-release.sh``, ``tools/jenkins/omp-probe.cpp``,
-     ``macos_sdk.sh``): the Natron build (``provision.sh``'s ``build`` step
-     runs ``tools/tart/build-dmg.sh``) is not part of it. On RB-2.6, the SDK that built a DMG is also
-     published on the ``macos-sdk`` release (`The SDK releases`_). The
-     ``find`` job (``macos_sdk.sh find``, on a Linux runner) looks at that
-     release, then among the earlier runs of the same workflow: it reuses an
-     SDK of the same key if it is less than 30 days old; otherwise it updates
-     the newest SDK of the branch or of the default branch (port sync,
-     ``upgrade outdated``, rebuild: under an hour with a few upgrades, about
-     3.5 hours on Intel with many); it builds from scratch
-     only if there is none. The ``sdk`` input of a manual run forces
-     ``update`` or ``scratch``. An update keeps the OSMesa it restores, and
-     the ports built with the old Xcode: after changing the OSMesa pin or
-     ``XCODE_APP``, run with ``sdk=scratch``.
-   - *Deadlines, save and resume.* A GitHub job may run 360 minutes. Each
-     stage runs ``provision.sh`` until it is done or until its budget
-     (``BUDGET_MINUTES``, 290 minutes after the job started), then stops it
-     (``macos_sdk.sh run``, exit status 3), saves the whole state
-     (``macos_sdk.sh save``: ``/opt/local`` with MacPorts' build
-     directories, OSMesa and LLVM, the done markers of ``provision.sh``) as an
-     ``sdk-state-<arch>-<N>`` artifact (3 days), and the next stage restores
-     it and resumes: the step that was interrupted is run again, and MacPorts
-     resumes its build. The last stage fails if the SDK still isn't finished:
-     add stages to ``macos_dmg.yml``.
-   - *Bounds.* An update that isn't finished after ``UPDATE_MAX_STAGES``
-     stages (2, in ``macos_sdk.yml``) fails: it has then taken as long as a
-     rebuild from scratch on Intel. Raise it if a rebuild from scratch needs
-     more stages. MacPorts' ``rev-upgrade``, which finds the ports whose
-     files link a missing library, never runs by itself and only reports
-     (``revupgrade_autorun no`` and ``revupgrade_mode report``, set by
-     ``provision.sh``'s ``macports_conf`` step): left to itself, it runs after
-     every install and upgrade and rebuilds such ports from source, after each
-     port that the ``rebuild_target`` step rebuilds, so that a stage can get
-     through only one port. ``rebuild_target`` runs it before its rebuilds:
-     the broken ports that it may rebuild (with ``BUNDLE_ONLY_REBUILD=1``,
-     the ports whose files go into the DMG) are rebuilt from source, once,
-     with the others, and any other broken port (a build tool) fails the
-     step at once. It runs it again after its rebuilds, where any broken port
-     fails the step. Either failure names the ports in the run's error, and
-     the step's log (``rebuild_target.log`` in the
-     ``sdk-logs-<arch>-stage-<N>`` artifact) lists their broken files and
-     the libraries they miss. `Recovering the macOS SDK`_ gives the way out.
-
-2. **dmg**: on a fresh runner, the SDK is restored, Xcode 16.4 selected, and
+2. **dmg**: on a fresh runner, the SDK is downloaded, checked against the
+   pin's SHA-256 (one pass), restored, Xcode 16.4 selected, and
    Homebrew moved out of ``/usr/local`` and ``/opt/homebrew``; OSMesa and LLVM
    (static libraries) are checked for minos 14.0 (``sdk-osmesa-llvm-minos.txt``),
-   then ``provision.sh sync fixups build`` runs ``launchBuildMain.sh`` (CMake,
+   then ``provision.sh fixups build`` (``fixups`` installs nothing: it sets
+   the port selections and a few symbolic links; the SDK's overlay is this
+   commit's, its definition key being the same) runs ``launchBuildMain.sh`` (CMake,
    ``NATRON_MACOS_MIN``), makes the DMG with ``build-OSX-installer.sh`` and
    runs ``check-minos.sh``; the job also checks the architecture of
    ``Natron``. The ``-minos.txt`` list is uploaded even when the check fails:
@@ -829,28 +789,123 @@ and runners:
    ``<name>-macos15-tests-summary.txt``, ``-tests.txt`` and
    ``-tests-failures.zip``; a run without them deletes the earlier ones from
    natron_testing.
-6. **sdk_release** (in ``macos_dmg.yml``): on RB-2.6, weekly and by hand, the
-   SDK that built the DMG goes to the ``macos-sdk`` release, unless it came
-   from there, on a Linux runner (the jobs that build never get the write
-   token).
+
+The macOS SDK
+~~~~~~~~~~~~~
+
+``macos_sdk_build.yml`` is the only workflow that builds or updates the
+macOS SDKs; Natron's macOS builds (the DMGs, ``ci.yml``) use the SDK that
+``tools/sdk-pins.txt`` pins, and never install or upgrade a port. The
+plug-in repositories download an SDK of the ``macos-sdk`` release (the
+newest one, or one that they name), not yet Natron's pin. For each
+architecture it builds the SDK
+(``macos_sdk_stages.yml``, which chains up to four stages of
+``macos_sdk.yml``), then a DMG with it and Natron-Tests on that DMG
+(``macos_dmg.yml``), and prints the lines of ``tools/sdk-pins.txt`` that pin
+the new SDKs in its job summary.
+
+- *What it is.* The MacPorts SDK of ``tools/tart/provision.sh``
+  (``/opt/local``, ``/opt/osmesa``, ``/opt/llvm``, the overlay), for macOS
+  14.0. The MacPorts binary archives on macOS 15 are built for macOS 15, so
+  ``provision.sh`` runs with ``BUNDLE_ONLY_REBUILD=1``: the archives are used
+  for the build tools, and the ports whose files go into the DMG (and the
+  overlay ports) are built from source. From scratch, that is about 8.5
+  hours of runner time on Intel (two stages), and 3.6 hours on arm64 (one
+  stage). OSMesa and LLVM are built with ``MACOSX_DEPLOYMENT_TARGET=14.0``.
+  The stage that finishes warns (in the run summary) about the ports still
+  built for a newer macOS after a rebuild (``rebuild_target.skip``, e.g.
+  librsvg's Rust std objects).
+- *Its id, its pin and when it is stale.* An SDK's id is
+  ``natron-sdk-macos-<arch>-<key>-<YYYYMMDD>-<run>``: its definition key, the
+  UTC date and the run that built it, so that an id is never built twice.
+  The key (``macos_sdk.sh key``) hashes the git tree entries of what defines
+  the SDK, and only that: the ports of ``tools/MacPorts`` (not its
+  ``skills``, its other top-level files except ``sync.sh`` and
+  ``macports-env.sh``, nor the ``Portfile.orig`` and ``Portfile.patch`` that
+  only track upstream), ``provision.sh``, ``check-minos.sh``,
+  ``tools/jenkins/macos-release.sh``, ``tools/jenkins/omp-probe.cpp`` and
+  ``.github/workflows/macos_sdk_definition.sh`` (the Xcode and the
+  ``provision.sh`` steps); not ``tools/sdk-pins.txt``, ``macos_sdk.sh``, nor
+  the Natron build (``build-dmg.sh``, the rest of ``tools/jenkins``). A pin
+  line is ``macos-<arch> <id> <sha256>``, the SHA-256 of ``<id>.tar.zst``.
+  A build whose commit's key is not the one in the pinned id fails, and so
+  does the Linux job of ``ci.yml``, which checks both pins: run
+  ``macos_sdk_build.yml`` on that branch and commit the lines it prints, in
+  the same pull request as the change of the definition. This holds for the
+  forward merge of RB-2.6 into RB-2.7 too: when the merge gives RB-2.7 an
+  SDK definition that no pin was built from, the merge's pull request
+  re-pins RB-2.7's SDKs.
+- *Update or scratch.* Mode ``update`` (the default) starts from the pinned
+  SDK's full archive (``<id>-full``, with MacPorts' port archives), or from
+  ``from_<arch>``, an asset of the ``macos-sdk`` release (for example an SDK
+  made before the pins): ``port sync``, the pinned ports, ``upgrade`` of the
+  outdated ports whose files go into the DMG (with the dependencies that
+  ``port upgrade`` upgrades with them; the other build tools keep their
+  installed version), then ``rebuild_target``: under an hour with a few
+  upgrades. Mode ``scratch`` rebuilds it. An update keeps the OSMesa it
+  restores, and the ports built with the old Xcode: after changing the OSMesa
+  pin or ``XCODE_APP``, use ``scratch``.
+- *The monthly refresh.* On the first Wednesday of the month,
+  ``macos_sdk_build.yml`` updates both pinned SDKs against the current ports
+  tree on RB-2.6; when both DMGs and their Natron-Tests pass, it opens a
+  draft pull request that bumps the pins. That run is its evidence: a pull
+  request that a workflow opens starts no workflow run; marking it ready
+  runs the pull-request CI with the new pins.
+- *Publishing and retention.* An SDK is the artifacts ``<id>`` (the archive
+  of the builds, its SHA-256 and the directions to its source) and
+  ``<id>-full`` (with its own SHA-256) of the run that built it, kept 90
+  days. On a push to RB-2.6 or RB-2.7 that changes ``tools/sdk-pins.txt``,
+  the ``publish`` job copies the pinned SDKs that are still artifacts to the
+  ``macos-sdk`` release, the full archive first (`The SDK
+  releases`_), with ``<id>.SOURCES.txt`` and ``<id>.sources.tar.xz``, then
+  prunes it: the SDKs older than 30 days go, except the two newest of each
+  architecture and every SDK that RB-2.6 or RB-2.7 pins.
+- *Deadlines, save and resume.* A GitHub job may run 360 minutes. Each
+  stage runs ``provision.sh`` until it is done or until its budget
+  (``BUDGET_MINUTES``, 290 minutes after the job started), then stops it
+  (``macos_sdk.sh run``, exit status 3), saves the whole state
+  (``macos_sdk.sh save``: ``/opt/local`` with MacPorts' build
+  directories, OSMesa and LLVM, the done markers of ``provision.sh``) as an
+  ``sdk-state-<arch>-<N>`` artifact (3 days), and the next stage restores
+  it and resumes: the step that was interrupted is run again, and MacPorts
+  resumes its build. The last stage fails if the SDK still isn't finished:
+  add stages to ``macos_sdk_stages.yml``.
+- *Bounds.* An update that isn't finished after ``UPDATE_MAX_STAGES``
+  stages (2, in ``macos_sdk.yml``) fails: it has then taken as long as a
+  rebuild from scratch on Intel. Raise it if a rebuild from scratch needs
+  more stages. MacPorts' ``rev-upgrade``, which finds the ports whose
+  files link a missing library, never runs by itself and only reports
+  (``revupgrade_autorun no`` and ``revupgrade_mode report``, set by
+  ``provision.sh``'s ``macports_conf`` step): left to itself, it runs after
+  every install and upgrade and rebuilds such ports from source, after each
+  port that the ``rebuild_target`` step rebuilds, so that a stage can get
+  through only one port. ``rebuild_target`` runs it before its rebuilds:
+  every broken port is rebuilt from source, once, with the others: those
+  whose files go into the DMG, and the build tools (for example one that
+  the update left at its installed version, and whose dependency changed).
+  It runs it again after its rebuilds, where any broken port fails the
+  step. The failure names the ports in the run's error, and the step's log
+  (``rebuild_target.log`` in the ``sdk-logs-<arch>-stage-<N>`` artifact)
+  lists their broken files and the libraries they miss. `Recovering the
+  macOS SDK`_ gives the way out.
 
 Recovering the macOS SDK
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-When the SDK stages of ``macos_arm64.yml`` or ``macos_x86_64.yml`` fail, the
-error of the failed stage says which case it is:
+When the SDK stages of ``macos_sdk_build.yml`` fail, the error of the failed
+stage says which case it is (the DMG workflows only use the pinned SDK, and
+fail before building when it is missing or stale, with the way out in their
+error):
 
 - *The update is not finished after two stages*, or *ports with broken links*
-  after an update: rebuild the SDK from scratch. Run the workflow by hand on
-  the same branch with ``sdk=scratch`` (*Actions*, the workflow, *Run
-  workflow*; or ``gh workflow run macos_x86_64.yml --ref RB-2.6 -f
-  sdk=scratch``). That takes about 8.5 hours on Intel (two stages) and 3.6
-  hours on arm64 (one stage), then builds the DMG and runs its tests as any
-  run does. On RB-2.6, once the DMG is built, the new SDK goes to the
-  ``macos-sdk`` release, where the next runs find it. The update that failed
-  left nothing behind: a stage that fails saves no SDK. Until a rebuild from
-  scratch succeeds, every run, the weekly one included, updates the same SDK
-  and fails the same way, after up to two stages.
+  after an update, even after their rebuild from source: rebuild the SDK
+  from scratch. Run ``macos_sdk_build.yml`` by hand on the same branch with
+  mode ``scratch`` (*Actions*, the workflow, *Run workflow*; or
+  ``gh workflow run macos_sdk_build.yml --ref <branch> -f mode=scratch``).
+  That takes about 8.5 hours on Intel (two stages) and 3.6 hours on arm64
+  (one stage), then builds the DMGs and runs their tests. Commit the pin
+  lines it prints. The update that failed left nothing behind: a stage that
+  fails saves no SDK, and the builds keep the SDK they pin.
 - *Ports with broken links* after a rebuild from scratch: the broken links
   come from the MacPorts ports tree or from the overlay, and another rebuild
   won't help. The error names the ports, and the stage's
@@ -859,11 +914,11 @@ error of the failed stage says which case it is:
   name, a port of the tree whose binary archive is out of date with its
   dependencies (rebuild it from source in ``provision.sh``, or wait for
   MacPorts to bump it), or a port that the SDK no longer needs (uninstall it
-  in ``provision.sh``'s ``update`` step), then run with ``sdk=scratch`` once
-  more.
+  in ``provision.sh``'s ``update`` step), then run with mode ``scratch``
+  once more.
 - *The SDK is not finished after the last stage* of a rebuild from scratch:
   the SDK grew (more ports, or ports built from source), and
-  ``macos_dmg.yml`` needs another ``sdk-N`` stage.
+  ``macos_sdk_stages.yml`` needs another ``sdk-N`` stage.
 
 Re-running the failed stage resumes the same state: it helps only when the
 stage failed for another reason (a network error, a runner lost).
@@ -950,7 +1005,7 @@ variables in every place above (``pkg/osmesa.sh``, ``provision.sh`` and
 ``macos-release.sh``, the ``mingw-w64-osmesa`` PKGBUILD: its release tag and
 archive sha256 of each environment, from the release's ``SHA256SUMS``), then rebuild
 what uses them: the Linux SDK (automatic, through its hash), the macOS SDK
-(``sdk=scratch``), the Windows package repository (bump
+(``macos_sdk_build.yml``, mode ``scratch``, and its pins), the Windows package repository (bump
 ``windows_pacman_repo_version.txt`` and republish), and the tart SDK image.
 
 Natron-Tests
@@ -1216,13 +1271,14 @@ How to
 ------
 
 **Run a workflow by hand.** Every workflow above can be run on any branch
-(``workflow_dispatch``; ``linux_sdk_stage.yml``, ``macos_dmg.yml`` and ``macos_sdk.yml``
-are only called by the package workflows): in the
+(``workflow_dispatch``; ``linux_sdk_stage.yml``, ``macos_dmg.yml``, ``macos_sdk_stages.yml`` and ``macos_sdk.yml``
+are only called by other workflows): in the
 *Actions* tab, choose the workflow and *Run workflow*, or with ``gh``::
 
     gh workflow run ci.yml -R NatronGitHub/Natron --ref <branch> -f build=fast
     gh workflow run linux_packages.yml -R NatronGitHub/Natron --ref <branch>
-    gh workflow run macos_x86_64.yml -R NatronGitHub/Natron --ref <branch> -f sdk=reuse
+    gh workflow run macos_x86_64.yml -R NatronGitHub/Natron --ref <branch>
+    gh workflow run macos_sdk_build.yml -R NatronGitHub/Natron --ref <branch> -f mode=update
     gh workflow run build_installer.yml -R NatronGitHub/Natron --ref <branch>
     gh run list -R NatronGitHub/Natron --branch <branch>
 

@@ -8,43 +8,30 @@ name: macOS DMG
 # (NATRON_MACOS_RELEASE_MIN, 14.0: macOS 15, with Xcode 16.4 and its macOS 15.5 SDK, see
 # macos_sdk.sh): building for the previous macOS release is the well-supported case, while SDKs,
 # toolchains and MacPorts binary archives two releases ahead are not. The build runners (and
-# XCODE_APP in macos_sdk.sh) must move when the target moves. The tests may run on a newer macOS
+# XCODE_APP in macos_sdk_definition.sh) must move when the target moves. The tests may run on a newer macOS
 # (macos-26, macos-26-intel; the callers also run them on macOS 15). GitHub has no macOS 14 image any more: the GitHub-built arm64 DMG
 # was checked once in a clean macOS 14 tart VM (tools/tart/natron-test.sh, #2047), which is not
 # part of the release path; repeat that after a change of the SDK or of the deployment target.
 #
-# 1. SDK (macos_sdk.yml, up to 4 chained stages of less than 6 hours): the MacPorts SDK of
-#    tools/tart/provision.sh, for macOS 14.0 (every Mach-O file has minos <= 14.0). On macOS 15 the
-#    MacPorts binary archives are built for macOS 15, so provision.sh runs with BUNDLE_ONLY_REBUILD=1:
-#    the archives are used for the build tools, and the ports whose files go into the DMG are rebuilt
-#    from source, as are the overlay ports (which have no archives). From scratch this takes about
-#    8.5 hours of runner time in 2 stages on Intel; the result is kept as an artifact (90 days)
-#    keyed by the architecture and a hash of what defines the SDK (tools/MacPorts, provision.sh,
-#    ...). On RB-2.6, an SDK that the run built or updated, and that built the DMG, is also
-#    published on the macos-sdk release (the sdk_release job, #2156), as
-#    natron-sdk-macos-<arch>-<key>.tar.zst, kept 30 days (the two newest of each architecture are
-#    always kept). A run reuses the SDK of the same key if it is less than 30 days old, from that
-#    release first, then from the artifacts, else it updates the newest one of the branch or the
-#    default branch, or else of RB-2.6, RB-2.7 or the branch of an open or merged pull request into
-#    the default branch, never of another feature branch (port sync, upgrade outdated, rebuild:
-#    under an hour with a few upgrades, about 3.5 hours on Intel with many), and only builds from
-#    scratch if there is none. The "sdk" input forces update or scratch; scratch also resets an
-#    SDK that updates can't clean (an update neither downgrades nor removes ports). An update that
-#    isn't finished after 2 stages fails, as does a stage that finds ports with broken links that
-#    it can't rebuild, before or after its rebuilds (macos_sdk.yml); the error gives the way out
-#    (after an update: sdk=scratch).
+# 1. SDK: the MacPorts SDK that tools/sdk-pins.txt pins for this architecture (or, from
+#    macos_sdk_build.yml, the SDK that it has just built), for macOS 14.0 (every Mach-O file has
+#    minos <= 14.0), made only by macos_sdk_build.yml (macos_sdk.yml describes it). The resolve
+#    job fails, with the way out, if the pin is missing or stale (made from another SDK
+#    definition: tools/MacPorts, provision.sh, ...; macos_sdk.sh pin), and finds it on the
+#    macos-sdk release or as the artifact of the run that built it. The dmg job downloads it,
+#    checks it against the pin's SHA-256 (once), and never updates it: no port sync, install or
+#    upgrade.
 # 2. dmg: OSMesa and LLVM (static, from the SDK) checked for minos 14.0, then Natron and the
 #    plug-ins built from source with tools/jenkins/launchBuildMain.sh (CMake,
 #    the compiler of compiler-common.sh), the DMG (build-OSX-installer.sh, as in the tart VM), and
 #    its minos check (tools/tart/check-minos.sh -t 14.0), and the system libraries it loads
-#    (tools/tart/check-system-libs.sh: only those of tools/tart/macos14-system-libs.txt). Never skipped: MacPorts and the runner
-#    image are rolling.
+#    (tools/tart/check-system-libs.sh: only those of tools/tart/macos14-system-libs.txt). The SDK
+#    and Xcode (XCODE_APP) are pinned, and the runner image is not an input (see the callers).
 # 3. test: Natron-Tests on a fresh runner, against the DMG's Natron.app, with Homebrew moved away
 #    and no SDK (macos_dmg_tests.yml, which runs tools/tart/run-natron-tests.sh, as
 #    tools/tart/natron-test.sh does).
 # The DMG (Natron-macOS-<arch>-dmg), its minos list, the build logs and the test results
 # (Natron-macOS-<arch>-tests) are kept as artifacts for 14 days.
-# The caller grants contents: write, for the sdk_release job only (the other jobs read).
 on:
   workflow_call:
     inputs:
@@ -61,9 +48,13 @@ on:
         type: string
         required: true
       sdk:
-        description: 'reuse, update or scratch (macos_sdk.sh find)'
+        description: 'The SDK id to build with, with sdk_sha256 (macos_sdk_build.yml: the SDK it built); empty: the one that tools/sdk-pins.txt pins'
         type: string
-        default: reuse
+        default: ''
+      sdk_sha256:
+        description: 'The SHA-256 of the archive of sdk'
+        type: string
+        default: ''
       natron_tests_ref:
         description: 'The Natron-Tests branch, tag or full commit SHA (actions/checkout takes no short SHA) to test with'
         type: string
@@ -74,75 +65,61 @@ on:
         default: ''
     outputs:
       sdk:
-        description: 'The SDK that built the DMG (natron-sdk-macos-<arch>-<key>), for the build key'
+        description: 'The SDK that built the DMG (natron-sdk-macos-<arch>-<key>-<YYYYMMDD>-<run>), for the build key'
         value: ${{ jobs.dmg.outputs.sdk }}
 
 permissions:
   contents: read
 
 jobs:
-  sdk-1:
-    uses: ./.github/workflows/macos_sdk.yml
-    permissions:
-      contents: read
-      actions: read
-    with:
-      arch: ${{ inputs.arch }}
-      runner: ${{ inputs.build_runner }}
-      stage: 1
-      mode: ${{ inputs.sdk }}
-  sdk-2:
-    needs: sdk-1
-    if: needs.sdk-1.outputs.state != ''
-    uses: ./.github/workflows/macos_sdk.yml
-    permissions:
-      contents: read
-      actions: read
-    with:
-      arch: ${{ inputs.arch }}
-      runner: ${{ inputs.build_runner }}
-      stage: 2
-      state: ${{ needs.sdk-1.outputs.state }}
-  sdk-3:
-    needs: sdk-2
-    if: needs.sdk-2.outputs.state != ''
-    uses: ./.github/workflows/macos_sdk.yml
-    permissions:
-      contents: read
-      actions: read
-    with:
-      arch: ${{ inputs.arch }}
-      runner: ${{ inputs.build_runner }}
-      stage: 3
-      state: ${{ needs.sdk-2.outputs.state }}
-  sdk-4:
-    needs: sdk-3
-    if: needs.sdk-3.outputs.state != ''
-    uses: ./.github/workflows/macos_sdk.yml
-    permissions:
-      contents: read
-      actions: read
-    with:
-      arch: ${{ inputs.arch }}
-      runner: ${{ inputs.build_runner }}
-      stage: 4
-      state: ${{ needs.sdk-3.outputs.state }}
+  # the pinned SDK (or the given one), checked against this commit's SDK definition, and where it is
+  resolve:
+    name: Find the ${{ inputs.arch }} SDK
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      sdk: ${{ steps.pin.outputs.sdk }}
+      sha256: ${{ steps.pin.outputs.sha256 }}
+      run: ${{ steps.pin.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCH: ${{ inputs.arch }}
+          SDK: ${{ inputs.sdk }}
+          SDK_SHA256: ${{ inputs.sdk_sha256 }}
+        run: |
+          tool=.github/workflows/macos_sdk.sh
+          if [ -n "$SDK" ]; then
+            "$tool" check "$ARCH" "$SDK"
+            [[ $SDK_SHA256 =~ ^[0-9a-f]{64}$ ]] || { echo "::error::sdk_sha256 is not a SHA-256: $SDK_SHA256"; exit 1; }
+            sdk=$SDK sum=$SDK_SHA256
+          else
+            line=$("$tool" pin "$ARCH")
+            read -r sdk sum <<< "$line"
+          fi
+          run=$("$tool" where "$sdk")
+          echo "$ARCH SDK $sdk ($run), SHA-256 $sum"
+          { echo "sdk=$sdk"; echo "sha256=$sum"; echo "run=$run"; } >> "$GITHUB_OUTPUT"
 
   dmg:
     name: Build the ${{ inputs.arch }} DMG
-    needs: [sdk-1, sdk-2, sdk-3, sdk-4]
-    if: ${{ !cancelled() && (needs.sdk-1.outputs.sdk || needs.sdk-2.outputs.sdk || needs.sdk-3.outputs.sdk || needs.sdk-4.outputs.sdk) != '' }}
+    needs: resolve
     runs-on: ${{ inputs.build_runner }}
     timeout-minutes: 300
     outputs:
-      sdk: ${{ needs.sdk-1.outputs.sdk || needs.sdk-2.outputs.sdk || needs.sdk-3.outputs.sdk || needs.sdk-4.outputs.sdk }}
+      sdk: ${{ needs.resolve.outputs.sdk }}
     permissions:
       contents: read
       actions: read
     env:
       ARCH: ${{ inputs.arch }}
-      SDK: ${{ needs.sdk-1.outputs.sdk || needs.sdk-2.outputs.sdk || needs.sdk-3.outputs.sdk || needs.sdk-4.outputs.sdk }}
-      SDK_RUN_ID: ${{ needs.sdk-1.outputs.sdk_run_id || needs.sdk-2.outputs.sdk_run_id || needs.sdk-3.outputs.sdk_run_id || needs.sdk-4.outputs.sdk_run_id }}
+      SDK: ${{ needs.resolve.outputs.sdk }}
+      SDK_RUN_ID: ${{ needs.resolve.outputs.run }}
+      SDK_SHA256: ${{ needs.resolve.outputs.sha256 }}
       SDK_TOOL: ${{ github.workspace }}/.github/workflows/macos_sdk.sh
     steps:
       - uses: actions/checkout@v7
@@ -150,7 +127,7 @@ jobs:
       - name: Download the SDK
         env:
           GH_TOKEN: ${{ github.token }}
-        run: '"$SDK_TOOL" download "$SDK" "$SDK_RUN_ID" "$RUNNER_TEMP/sdk"'
+        run: '"$SDK_TOOL" download "$SDK" "$SDK_RUN_ID" "$RUNNER_TEMP/sdk" "$SDK_SHA256"'
 
       - name: Restore the SDK
         run: |
@@ -181,13 +158,14 @@ jobs:
           . tools/MacPorts/macports-env.sh
           # provision.sh's build step, as tools/tart/natron-build.sh: launchBuildMain.sh checks out
           # this commit and the plug-ins, builds them with CMake for macOS 14.0 (NATRON_MACOS_MIN),
-          # makes the DMG and checks its minos (check-minos.sh). sync: the overlay of this commit.
+          # makes the DMG and checks its minos (check-minos.sh). fixups: offline and idempotent (port
+          # select, a few links); no sync: the SDK's overlay is this commit's (same definition key).
           # PLUGIN_COMMITS: the plug-in commits of the build key, which provision.sh passes on to
           # launchBuildMain.sh (it keeps the environment)
           [[ $PLUGIN_COMMITS =~ ^([A-Z]+_COMMIT=[0-9a-f]{40}( |$))*$ ]] || { echo "::error::bad plugin_commits: $PLUGIN_COMMITS"; exit 1; }
           # shellcheck disable=SC2086 # one NAME=VALUE per word
           env $PLUGIN_COMMITS GIT_BRANCH="$GITHUB_REF_NAME" GIT_COMMIT="$GITHUB_SHA" UNIT_TESTS=false NATRON_LICENSE=GPL \
-            tools/tart/provision.sh sync fixups build
+            tools/tart/provision.sh fixups build
           cd ~/Development/workspace/builds_archive/natron_github_RB2/1
           ls -l
           dmg=$(ls Natron-*.dmg)
@@ -236,63 +214,8 @@ jobs:
           path: ~/provision-logs
           retention-days: 14
 
-  # RB-2.6, weekly and on-demand runs only (never other branches or tags): the SDK that this run
-  # built or updated, and that built the DMG, goes to the macos-sdk release, on a Linux runner
-  # (the write token is never given to the jobs that build). A reused SDK isn't published again:
-  # its upload date would restart find's 30-day reuse window. The retention rule of sdk_release.sh is applied
-  # to that architecture.
-  sdk_release:
-    name: Publish the ${{ inputs.arch }} SDK
-    needs: [sdk-1, sdk-2, sdk-3, sdk-4, dmg]
-    if: ${{ !cancelled() && needs.dmg.result == 'success' && github.ref == 'refs/heads/RB-2.6' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (needs.sdk-1.outputs.sdk_run_id || needs.sdk-2.outputs.sdk_run_id || needs.sdk-3.outputs.sdk_run_id || needs.sdk-4.outputs.sdk_run_id) == format('{0}', github.run_id) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    permissions:
-      contents: write
-      actions: read
-    concurrency:
-      group: macos-sdk-${{ inputs.arch }}
-      cancel-in-progress: false
-    env:
-      ARCH: ${{ inputs.arch }}
-      SDK: ${{ needs.sdk-1.outputs.sdk || needs.sdk-2.outputs.sdk || needs.sdk-3.outputs.sdk || needs.sdk-4.outputs.sdk }}
-      SDK_RUN_ID: ${{ needs.sdk-1.outputs.sdk_run_id || needs.sdk-2.outputs.sdk_run_id || needs.sdk-3.outputs.sdk_run_id || needs.sdk-4.outputs.sdk_run_id }}
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            .github/workflows/macos_sdk.sh
-            .github/workflows/sdk_release.sh
-          sparse-checkout-cone-mode: false
-      - name: Download the SDK
-        run: |
-          df -h "$RUNNER_TEMP"
-          .github/workflows/macos_sdk.sh download "$SDK" "$SDK_RUN_ID" "$RUNNER_TEMP/sdk"
-      - name: Publish it on the macos-sdk release
-        run: |
-          d=$RUNNER_TEMP/sdk
-          mv "$d/natron-sdk.tar.zst" "$d/$SDK.tar.zst"
-          # the directions to its source, next to it (#2663, GPL-3.0 section 6(d)): <name>.SOURCES.txt
-          # and <name>.sources.tar.xz, written where it was provisioned (macos_sdk.sh sources)
-          if [ ! -s "$d/sdk-sources/SOURCES.txt" ] || [ ! -s "$d/sdk-sources/sources.tar.xz" ]; then
-            echo "::error::the artifact $SDK has no sdk-sources (macos_sdk.sh sources): the SDK is not published without them"
-            exit 1
-          fi
-          mv "$d/sdk-sources/SOURCES.txt" "$d/$SDK.SOURCES.txt"
-          mv "$d/sdk-sources/sources.tar.xz" "$d/$SDK.sources.tar.xz"
-          .github/workflows/sdk_release.sh upload -t "Natron macOS SDKs" \
-            -N "The MacPorts SDKs of the macOS DMGs of RB-2.6 (/opt/local, OSMesa and LLVM), one per architecture and SDK key, kept 30 days (the two newest of each architecture are always kept). Not releases. See \"The SDK releases\" in Documentation/source/maintainers/github-builds.rst." \
-            macos-sdk "$d/$SDK.tar.zst" "$d/$SDK.SOURCES.txt" "$d/$SDK.sources.tar.xz"
-          rm -f "$d/$SDK.tar.zst"
-          .github/workflows/sdk_release.sh prune macos-sdk "natron-sdk-macos-$ARCH-"
-
   test:
     needs: dmg
-    # the SDK stages after the one that finished are skipped: without a status function, a job
-    # whose (indirect) dependencies were skipped is skipped too
     if: ${{ !cancelled() && needs.dmg.result == 'success' }}
     uses: ./.github/workflows/macos_dmg_tests.yml
     with:

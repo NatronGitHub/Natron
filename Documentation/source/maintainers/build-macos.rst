@@ -222,8 +222,8 @@ built on GitHub** (2026-11-28): GitHub has no macOS 14 runners, so the
 arm64 and x86_64 DMGs are built on its pinned ``macos-15`` and
 ``macos-15-intel`` runners with Xcode 16.4 (a build runner is at most one
 macOS release above the deployment target, and moves with it), with a
-MacPorts and OSMesa SDK built for macOS 14.0 (``macos_arm64.yml``,
-``macos_x86_64.yml``, see :doc:`github-builds`). ``tools/tart`` is not part of
+MacPorts and OSMesa SDK built for macOS 14.0 and pinned in
+``tools/sdk-pins.txt`` (``macos_sdk_build.yml``, see :doc:`github-builds`). ``tools/tart`` is not part of
 the release path: its macOS 14 VMs validated the GitHub-built arm64 DMG once,
 on a clean macOS 14, before the switch, and stay a maintainer tool (the SDK
 image ``natron-sdk-sonoma``, made from the stock
@@ -250,10 +250,10 @@ Every Mach-O file in the ``.dmg`` must have a minimum macOS (``minos`` in
   ``qt5-qtwebengine`` then needs a full Xcode to build. ``macosx_sdk_version``
   keeps its default (the build OS's SDK). ``rev-upgrade`` only reports
   (``revupgrade_autorun no``, ``revupgrade_mode report``): ``provision.sh``'s
-  ``rebuild_target`` step runs it, rebuilds the broken ports that it may
-  rebuild, once, and fails on the others. The arm64 and x86_64 DMGs are built
-  on GitHub's macOS 15 runners (``.github/workflows/macos_arm64.yml`` and
-  ``macos_x86_64.yml``, through ``macos_dmg.yml``), where
+  ``rebuild_target`` step runs it, rebuilds every broken port from source,
+  once, and fails if one is still broken. The arm64 and x86_64 DMGs are built
+  on GitHub's macOS 15 runners with the pinned SDKs, which
+  ``.github/workflows/macos_sdk_build.yml`` builds on the same runners, where
   ``provision.sh`` runs with ``BUNDLE_ONLY_REBUILD=1``: the binary archives are
   used, and only the ports whose files go into the ``.dmg`` are rebuilt from
   source (see ``tools/tart/README.md``).

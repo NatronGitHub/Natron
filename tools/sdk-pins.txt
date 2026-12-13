@@ -1,0 +1,10 @@
+# The SDKs that the packages and the CI of this commit build against, one line per platform and
+# architecture: "<platform>-<arch> <SDK id> <SHA-256 of its archive>". The builds download exactly
+# that SDK, check it against that SHA-256, and install or upgrade nothing; they fail if it is
+# missing, or stale (its definition key, in its id, is not the one of this commit). Only the SDK
+# workflows build an SDK, and print the line to put here: a change of what defines an SDK and the
+# pin of the SDK built from it go in the same pull request (see "CI and packages" in
+# Documentation/source/maintainers/guidelines.rst). Not part of any SDK key.
+#
+# macOS: macos_sdk_build.yml (macos_sdk.sh pin ARCH), the asset <id>.tar.zst of the macos-sdk
+# release, or the artifact <id> of the run that built it (the last field of <id>).
