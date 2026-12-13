@@ -889,7 +889,8 @@ The process, for every pull request, code or documentation:
    CI on its own goes into a separate draft marked "[do not merge]", which is
    never marked ready.
 2. **Two independent reviewers** review the branch locally, and a third
-   reconciles. The author fixes the findings locally and the reviewers review
+   reconciles (a week-review pull request also gets a fourth, Reviewer D).
+   The author fixes the findings locally and the reviewers review
    again, until all say "merge" on the same head (see `Reviews`_).
 3. **Rebase if needed, test and push once.** Rebase it on the latest base
    branch (RB-2.6 for Natron, ``master`` for the openfx repositories) if it
@@ -1321,10 +1322,17 @@ Reviews
   golden and benchmark changes, each traced to its commit. It looks for
   duplication, documentation, clarity, over-engineering and organization,
   and for the bugs found on the way. The result is week-review draft pull
-  requests, reviewed by Reviewers A, B and C; an issue for each weekly
+  requests, reviewed by Reviewers A, B and C and a fourth independent
+  reviewer, Reviewer D (see below); an issue for each weekly
   failure, in the repository where its cause is; and a comment on the
   ``week-review`` issue with the range, the weekly runs, the pull requests
   and the last reviewed commit. It doesn't disturb the weekly runs.
+- **Every week-review pull request gets a Reviewer D,** in every
+  repository, besides Reviewers A, B and C. Reviewer D reviews independently
+  first, then reads the other reviewers' files and adds its reconcile notes,
+  like the others; the pull request is marked ready only after Reviewer D
+  says "merge" on its head. *Why: a week-review pull request cleans up a
+  whole week of code, so one more independent reading is worth its cost.*
 - **On week-review pull requests, Reviewer C also reviews correctness.** A
   week-review pull request is a cleanup from reviewing a past period's code
   (duplication, over-engineering, clarity, readability), with the bugs found
@@ -1847,7 +1855,9 @@ and the rule each one replaced, so that the rules themselves need no dates:
        maintainer notes under ``tools/``.
    * - 2026-12-06
      - openfx-gmic's macOS packages build against Natron's macOS SDK and
-       target macOS 14.0 (it replaced "openfx-gmic needs no SDK").
+       target macOS 14.0 (it replaced "openfx-gmic needs no SDK"). Every
+       week-review pull request, in every repository, gets a fourth
+       independent reviewer, Reviewer D, besides Reviewers A, B and C.
    * - 2026-12-07
      - Licence headers say ``(C) 2018-2027 The Natron developers``, and the
        INRIA line stays only in the files with content from 2013 to 2018. On
