@@ -848,9 +848,9 @@ the new SDKs in its job summary.
   ``collect -S -P``, take the Portfile, patches and distfiles of such a port
   from the sources of the SDK that the update started from, when the ports
   tree has another version. Then ``rebuild_target`` runs; with a few
-  upgrades, an update takes under an hour. Mode ``scratch`` rebuilds it. An update keeps the OSMesa it
-  restores, and the ports built with the old Xcode: after changing the OSMesa
-  pin or ``XCODE_APP``, use ``scratch``.
+  upgrades, an update takes under an hour. Mode ``scratch`` rebuilds it. An
+  update keeps the OSMesa it restores, and the ports built with the old
+  Xcode: after changing the OSMesa pin or ``XCODE_APP``, use ``scratch``.
 - *The monthly refresh.* On the first Wednesday of the month,
   ``macos_sdk_build.yml`` updates both pinned SDKs against the current ports
   tree on RB-2.6; when both DMGs and their Natron-Tests pass, it opens a

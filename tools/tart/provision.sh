@@ -662,7 +662,7 @@ step_python_migrate() {
 # bundled_ports -n (for step_update) adds the ports owning a file of the same name as one of their
 # libraries or executables (Mach-O or not), whose sources the licence step of the DMG
 # (source-archive.sh collect) lists too, and which must then be at their Portfile's version; not
-# for step_rebuild_target, which would rebuild them from source (other Pythons, clangs...).
+# for step_rebuild_target, which would rebuild them from source (other Pythons, Boosts...).
 bundle_roots() {
     echo dbus glib2 libjpeg-turbo libpng tiff expat libmng boost cairo x264 x265 libvpx libraw \
         openexr minizip-ng pystring opencolorio opencolorio1 seexpr211 librsvg poppler librevenge \
@@ -685,9 +685,14 @@ bundled_ports() {
     # the names of their libraries and executables, Mach-O or not (source-archive.sh's
     # bundled_binaries: e.g. Python's config-3.11-darwin/install-sh, also automake's)
     # shellcheck disable=SC2086
+    # (not the symlinks, which it leaves out too)
     names=$(port -q contents $roots | sed 's/^[[:space:]]*//' | while IFS= read -r f; do
-                [ -f "$f" ] || continue
-                case "${f##*/}" in (*.py|*.sh|*.txt) continue ;; (*.dylib|*.so|*.so.*) ;; (*) [ -x "$f" ] || continue ;; esac
+                [ -f "$f" ] && [ ! -L "$f" ] || continue
+                case "${f##*/}" in
+                (*.py|*.sh|*.txt) continue ;;
+                (*.dylib|*.so|*.so.*) ;;
+                (*) [ -x "$f" ] || continue ;;
+                esac
                 echo "${f##*/}"
             done | sort -u)
     todo=$seen
