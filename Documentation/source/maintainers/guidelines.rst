@@ -133,7 +133,8 @@ Code (Natron)
   moved or copied from them; a new file gets only the Natron developers line
   (templates in ``tools/license/``). The documentation footers carry their
   own notice, and third-party files keep theirs.
-- **Docs:** don't hand-edit the generated ``_*.rst`` files, ``plugins/``, or
+- **Docs:** don't hand-edit the generated ``_*.rst`` files (except
+  ``_prefs.rst``, see :doc:`contributing`), ``plugins/``, or
   ``index.rst`` (except to add a guide to its table of contents), and don't
   cite issues or pull requests, here or in the user-facing files at each
   repository's root (see `Descriptions and the CHANGELOG`_).

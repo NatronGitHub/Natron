@@ -3,7 +3,7 @@ Natron Documentation
 
 Documentation included in Natron and available on Read the Docs. Requires Sphinx to build. Read the Docs uses the [Furo](https://pradyunsg.me/furo/) theme (`pip install -r source/requirements.txt`); the documentation bundled with Natron uses Sphinx's alabaster theme (`NATRON_DOCS_BUNDLED=1`, set by `tools/jenkins/gen-natron-doc.sh`), which is also used when Furo is not installed. Both take the colours of the Natron website from `source/_static/natron.css`.
 
-**Note**: Don't edit index.rst or files prefixed with _ , or anything in the plugins folder.
+**Note**: Don't edit index.rst or files prefixed with _ , or anything in the plugins folder. The exception is `_prefs.rst`, which `tools/genStaticDocs.sh` keeps (the export writes the values of the machine it runs on into it): copy a preference's label, tooltip or default into it by hand, word for word from `Engine/Settings.cpp`.
 
 The documentation never cites GitHub issues or pull requests (no `#NNNN`, no issue or pull-request links): describe what is true now, and what is known not to work. Issue numbers go in commits and pull request descriptions.
 
