@@ -24,8 +24,9 @@
 // and between OpenCL and OpenGL nodes, through host memory; an OpenCL node rendered during the action of another one
 // (nested) and a fetch on a thread of the multi-thread suite see their own OpenCL images; a node that can't render on
 // the CPU, under a node that renders in tiles or fetches it from a thread function, renders with OpenCL on the frame's
-// thread; an OpenCL action waits, with its queue, for an upstream render in progress on another thread, and an
-// Unsafe plug-in's OpenCL action releases its plug-in lock for the renders upstream, as on the CPU; and projects
+// thread; an OpenCL action waits, with its queue, for an upstream render in progress on another thread, and compiles
+// its kernel on the device of its queue after the caches were cleared during the action; an Unsafe plug-in's OpenCL
+// action releases its plug-in lock for the renders upstream, as on the CPU; and projects
 // saved before the per-API node checkboxes load with the same node settings. Each test checks that no OfxImage of
 // its renders is left alive. They run on any OpenCL device (Apple's on macOS, PoCL
 // on the Linux CI with NATRON_OPENCL_ALLOW_CPU_DEVICE=1), and are skipped without one.
@@ -528,6 +529,56 @@ TEST_F(OpenCLRender, ActionWaitsUpstreamWithItsQueue)
     EXPECT_EQ( 0, counter("RenderLock.InstanceSafe.waitTimeout") );
     EXPECT_EQ( 1, counter("GPUApis.OpenCL") - cl );
     EXPECT_EQ( 0, counter("GPUApis.fetchFailed") - fetchFailed ) << "the fetch refused to wait";
+    EXPECT_EQ( 0, counter("GPUApis.CPU") - cpu ) << "rendered again on the CPU";
+}
+
+// The caches are cleared (Clear All Caches, which aborts only the viewers' renders) during an OpenCL action, before it
+// compiles its kernel with OfxOpenCLProgramSuiteV1 (its Source, rendered in the action, waits for the test): the kernel
+// is built on the device of the action's queue. It failed, as the program suite looked for a device that clearCaches()
+// had just reset: compileProgram returned kOfxStatFailed to the plug-in, and the frame failed.
+TEST_F(OpenCLRender, CachesClearedDuringAnActionKeepItsDevice)
+{
+    if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ kRenderLockInstanceSafe, kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    GPUApiBackend* backend = appPTR->getGPUBackend(GPUApi::OpenCL);
+    ASSERT_TRUE(backend);
+    OpenCLOnly prefs;
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr x = nodes.create(kRenderLockInstanceSafe);
+    NodePtr down = nodes.create(kGPUApis);
+    ASSERT_TRUE( connect(generator, x) );
+    ASSERT_TRUE( connect(x, down) );
+    ASSERT_TRUE( setBool(down, "lateFetch", true) ); // X renders in the OpenCL action of down, before its kernel
+    KnobDoublePtr fetchTime = std::dynamic_pointer_cast<KnobDouble>( x->getKnobByName("fetchTime") );
+    KnobStringPtr waitFor = std::dynamic_pointer_cast<KnobString>( x->getKnobByName("waitFor") );
+    ASSERT_TRUE(fetchTime && waitFor);
+    // X's action at frame 1 waits until the test sets "RenderLock.Test.inRender" (10 s at most)
+    fetchTime->setValue(1.);
+    waitFor->setValue("Test");
+    for (const char * c : { "RenderLock.InstanceSafe.inRender", "RenderLock.Test.inRender", "RenderLock.InstanceSafe.waitTimeout" }) {
+        NatronTestPlugin::setCounter(c, 0);
+    }
+    const int cl = counter("GPUApis.OpenCL");
+    const int cpu = counter("GPUApis.CPU");
+    NatronTest::Watchdog watchdog("OpenCLRender.CachesClearedDuringAnActionKeepItsDevice");
+    std::atomic<bool> renderedDown(false);
+    {
+        NatronTest::JoiningThread renderDown([&]() {
+            renderedDown = bool( NatronTestPlugin::renderFrame(down, 1.) );
+        });
+        const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while ( (counter("RenderLock.InstanceSafe.inRender") == 0) && (std::chrono::steady_clock::now() < deadline) ) {
+            std::this_thread::sleep_for( std::chrono::milliseconds(1) );
+        }
+        EXPECT_EQ( 1, counter("RenderLock.InstanceSafe.inRender") ) << "X's action didn't start";
+        backend->clearCaches();
+        NatronTestPlugin::setCounter("RenderLock.Test.inRender", 1);
+    }
+    EXPECT_TRUE(renderedDown);
+    EXPECT_EQ( 0, counter("RenderLock.InstanceSafe.waitTimeout") );
+    EXPECT_EQ( 1, counter("GPUApis.OpenCL") - cl ) << "the OpenCL action";
     EXPECT_EQ( 0, counter("GPUApis.CPU") - cpu ) << "rendered again on the CPU";
 }
 

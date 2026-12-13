@@ -234,7 +234,8 @@ public:
     /// the plug-in descriptor's support (before an instance exists, e.g. to create the node's knobs)
     virtual GPUSupport descriptorSupport(const OFX::Host::Property::Set& descriptor) const = 0;
 
-    /// Clear all caches: the API's caches (e.g. OpenCL's program cache), when no render runs
+    /// Clear all caches: the API's caches (e.g. OpenCL's program cache). Renders may run (only the viewers' are
+    /// aborted first, AppManager::clearAllCaches()): a queue leased before keeps its device until it is released.
     virtual void clearCaches() {}
 
 protected:
