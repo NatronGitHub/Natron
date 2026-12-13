@@ -678,8 +678,9 @@ TEST_F(TrackerHeadlessTest, TracksAKnownMotionBackwards)
     _context->abortTracking_blocking();
 }
 
-// Filter, Clamp, Black Outside and Downscale Filtering drive the internal Transform and CornerPin: they are shown
-// with a motion type in both modes. They were hidden in CornerPin mode, where the user could not change them.
+// Filter, Clamp, Black Outside, Downscale Filtering and Extend Edges drive the internal Transform and CornerPin: they
+// are shown with a motion type in both modes (Extend Edges in CornerPin mode only if the CornerPin has it, #2917). They
+// were hidden in CornerPin mode, where the user could not change them.
 TEST_F(TrackerHeadlessTest, FilteringParametersShownInCornerPinMode)
 {
     if ( skipped() ) {
@@ -703,21 +704,37 @@ TEST_F(TrackerHeadlessTest, FilteringParametersShownInCornerPinMode)
     } else {
         NatronTest::skipPart("the Transform and CornerPin plug-ins have neither Downscale Filtering nor Prefilter Downscaling");
     }
+    // Extend Edges: in every Transform 2, and in a CornerPin 2 from openfx-misc 2026-12-06 on
+    KnobBoolPtr extendEdges = knob<KnobBool>("extendEdges");
+    EXPECT_TRUE( bool(extendEdges) ) << "no extendEdges on the Tracker";
     motionType->setValue(kMotionTypeMatchMove);
     for (int type : { kTransformTypeTransform, kTransformTypeCornerPin }) {
         transformType->setValue(type);
+        const char* const mode = (type == kTransformTypeTransform ? "Transform" : "CornerPin");
+        NodePtr internal = _context->getCurrentlySelectedTransformNode();
+        const bool internalHasExtendEdges = internal && internal->getKnobByName("extendEdges");
+        if (!internalHasExtendEdges) {
+            NatronTest::skipPart(std::string("the internal ") + mode + " has no Extend Edges (needs a later openfx-misc)");
+        }
         for (const KnobIPtr& k : filtering) {
-            EXPECT_FALSE( k->getIsSecret() ) << k->getName() << " hidden in " << (type == kTransformTypeTransform ? "Transform" : "CornerPin") << " mode";
+            EXPECT_FALSE( k->getIsSecret() ) << k->getName() << " hidden in " << mode << " mode";
+        }
+        if (extendEdges) {
+            EXPECT_EQ( !internalHasExtendEdges, extendEdges->getIsSecret() ) << "extendEdges in " << mode << " mode";
         }
     }
     motionType->setValue(kMotionTypeNone);
     for (const KnobIPtr& k : filtering) {
         EXPECT_TRUE( k->getIsSecret() ) << k->getName() << " shown without a motion type";
     }
+    if (extendEdges) {
+        EXPECT_TRUE( extendEdges->getIsSecret() ) << "extendEdges shown without a motion type";
+    }
 }
 
 // Export creates a Transform or CornerPin node with the filtering parameters of the Tracker: it rendered with the
-// plug-in defaults (e.g. Downscale Filtering Exact while the Tracker had it Supersampling)
+// plug-in defaults (e.g. Downscale Filtering Exact while the Tracker had it Supersampling). The exported node's Extend
+// Edges (#2917) is enabled, as the plug-in sets it when Black Outside is unchecked.
 TEST_F(TrackerHeadlessTest, ExportCopiesTheFilteringParameters)
 {
     if ( skipped() ) {
@@ -735,10 +752,13 @@ TEST_F(TrackerHeadlessTest, ExportCopiesTheFilteringParameters)
     }
     KnobChoicePtr downscaleChoice = std::dynamic_pointer_cast<KnobChoice>(downscale);
     KnobBoolPtr downscaleBool = std::dynamic_pointer_cast<KnobBool>(downscale);
-    ASSERT_TRUE(filter && clamp && blackOutside);
+    KnobBoolPtr extendEdges = knob<KnobBool>("extendEdges");
+    ASSERT_TRUE(filter && clamp && blackOutside && extendEdges);
+    ASSERT_TRUE( blackOutside->getValue() ) << "Black Outside is not on by default";
     filter->setValue(0); // Impulse
     clamp->setValue( !clamp->getValue() );
-    blackOutside->setValue( !blackOutside->getValue() );
+    blackOutside->setValue(false);
+    extendEdges->setValue(true);
     if (downscaleChoice) {
         downscaleChoice->setValue(2); // Feline
     } else if (downscaleBool) {
@@ -765,6 +785,14 @@ TEST_F(TrackerHeadlessTest, ExportCopiesTheFilteringParameters)
         EXPECT_EQ( filter->getValue(), exportedFilter->getValue() ) << "filter";
         EXPECT_EQ( clamp->getValue(), exportedClamp->getValue() ) << "clamp";
         EXPECT_EQ( blackOutside->getValue(), exportedBlackOutside->getValue() ) << "black_outside";
+        KnobBoolPtr exportedExtendEdges = std::dynamic_pointer_cast<KnobBool>( exported->getKnobByName("extendEdges") );
+        if ( (type == kTransformTypeCornerPin) && !exportedExtendEdges ) {
+            NatronTest::skipPart("CornerPin 2 has no Extend Edges (needs a later openfx-misc)");
+        } else {
+            ASSERT_TRUE( bool(exportedExtendEdges) ) << "the exported node has no extendEdges";
+            EXPECT_TRUE( exportedExtendEdges->getValue() ) << "extendEdges";
+            EXPECT_TRUE( exportedExtendEdges->isEnabled(0) ) << "extendEdges disabled with Black Outside unchecked";
+        }
         if (downscaleChoice) {
             KnobChoicePtr exportedDownscale = std::dynamic_pointer_cast<KnobChoice>( exported->getKnobByName( downscale->getName() ) );
             ASSERT_TRUE( bool(exportedDownscale) );

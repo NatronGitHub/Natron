@@ -394,6 +394,10 @@ public Q_SLOTS:
 
     void onSchedulerTrackingProgress(double progress);
 
+    // Black Outside changed: Extend Edges is enabled only while it is unchecked
+    // (TrackerContextPrivate::refreshExtendEdgesEnabled())
+    void onBlackOutsideChanged();
+
 Q_SIGNALS:
 
     void keyframeSetOnTrack(TrackMarkerPtr marker, int);

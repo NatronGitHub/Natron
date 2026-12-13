@@ -977,8 +977,9 @@ TrackerContext::exportTrackDataFromExportOptions()
         }
     }
 
-    // The filtering parameters, which drive the internal Transform and CornerPin (Deringing and Downscale Filtering:
-    // if the Tracker has them, under the names the plug-ins have; an exported node without them keeps its default)
+    // The filtering parameters, which drive the internal Transform and CornerPin (Deringing, Downscale Filtering and
+    // Extend Edges: if the Tracker has them, under the names the plug-ins have; an exported node without them keeps its
+    // default)
     {
         const KnobIPtr filtering[] = {
             _imp->filter.lock(),
@@ -986,11 +987,17 @@ TrackerContext::exportTrackDataFromExportOptions()
             _imp->deringing.lock(),
             _imp->blackOutside.lock(),
             _imp->downscaleFiltering.lock(),
+            _imp->extendEdges.lock(),
         };
+        // The plug-in is told of each copied value, as of a value the user set (a clone does not call its
+        // instanceChanged action): e.g. it enables Extend Edges when Black Outside is unchecked
+        EffectInstancePtr createdEffect = createdNode->getEffectInstance();
+        const double time = app->getTimeLine()->currentFrame();
         for (const KnobIPtr& trackerKnob : filtering) {
             KnobIPtr knob = trackerKnob ? createdNode->getKnobByName( trackerKnob->getName() ) : KnobIPtr();
             if ( knob && (knob->typeName() == trackerKnob->typeName()) ) {
                 knob->cloneAndUpdateGui( trackerKnob.get() );
+                createdEffect->onKnobValueChanged_public(knob.get(), eValueChangedReasonUserEdited, time, ViewSpec(0), true);
             }
         }
     }
@@ -1042,6 +1049,12 @@ TrackerContext::onMarkerEnabledChanged(int reason)
     }
 
     Q_EMIT enabledChanged(m->shared_from_this(), reason);
+}
+
+void
+TrackerContext::onBlackOutsideChanged()
+{
+    _imp->refreshExtendEdgesEnabled();
 }
 
 void
