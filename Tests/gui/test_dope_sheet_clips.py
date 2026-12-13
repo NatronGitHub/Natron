@@ -152,11 +152,6 @@ try:
     # deactivates the dialog, renames the node, with one undo step on the Dope Sheet's undo stack
     QtCore, QtGui, QtWidgets = qt_modules()
 
-    def rename_dialogs():
-        """The rename dialogs shown (a closed one is deleted later)."""
-        return [w for w in top_level_widgets()
-                if w.metaObject().className() == "Natron::EditNodeNameDialog" and w.isVisible()]
-
     label = frame_range.getLabel()
     click(DS, 13, range_y)
     NatronGuiTest.sendKey(DS, "N")

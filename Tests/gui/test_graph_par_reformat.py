@@ -23,29 +23,6 @@ for p in (RECTANGLE, MERGE, REFORMAT, NOOP, PYPLUG):
 QtCore, QtGui, QtWidgets = qt_modules()
 
 
-def edge_point(node, input_nb, t):
-    """A point of the arrow of input input_nb of node (-1: its output arrow), at t from its end at the node (0) to
-    its other end (1)."""
-    line = NatronGuiTest.getEdgeLine(node.getScriptName(), input_nb)
-    check(line is not None, "the input %d arrow of %s is hidden" % (input_nb, node.getScriptName()))
-    (x1, y1), (x2, y2) = line
-    return (x1 + (x2 - x1) * t, y1 + (y2 - y1) * t)
-
-
-def input_index(node, label):
-    for i in range(node.getMaxInputCount()):
-        if node.getInputLabel(i) == label:
-            return i
-    raise AssertionError("%s has no input %s" % (node.getScriptName(), label))
-
-
-def set_option(node, name, option):
-    param = node.getParam(name)
-    options = list(param.getOptions())
-    check(option in options, "%s: no option %s in %r" % (name, option, options))
-    param.set(options.index(option))
-
-
 def anamorphic_reformat(x, y, source):
     """A Reformat of source to PAR 2 (the box keeps its displayed size), at (x, y); source may be None."""
     node = app.createNode(REFORMAT)

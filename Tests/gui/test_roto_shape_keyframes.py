@@ -54,13 +54,6 @@ def corner_x(curve, frame):
     return curve.getControlPointPosition(index, frame)[0]
 
 
-def click_at(px, py):
-    NatronGuiTest.penEvent("Viewer1", "move", px, py, "none")
-    NatronGuiTest.penEvent("Viewer1", "press", px, py, "left")
-    NatronGuiTest.penEvent("Viewer1", "release", px, py, "left")
-    wait_idle()
-
-
 def tangent_lengths(curve, i, frame):
     x, y, lx, ly, rx, ry = curve.getControlPointPosition(i, frame)
     return (abs(lx - x) + abs(ly - y), abs(rx - x) + abs(ry - y))
@@ -86,7 +79,7 @@ wait_idle()
 check(len(roto_items(context)) == 1, "the Rectangle drag made %d items" % len(roto_items(context)))
 shape = roto_items(context)[0]
 check(keys(shape) == [1.0], "the keyframes of the new shape: %r" % keys(shape))
-corners = [shape.getControlPointPosition(i, 1)[:2] for i in range(shape.getNumControlPoints())]
+corners = control_points(shape)
 # the bottom right corner
 index = min(range(len(corners)), key=lambda i: (corners[i][0] - (cx + 100)) ** 2 + (corners[i][1] - (cy - 100)) ** 2)
 x1, y1 = corners[index]
@@ -127,7 +120,7 @@ seek(11)
 seek(16)
 NatronGuiTest.sendKey("Viewer1", "Ctrl+A")
 wait_idle()
-pts = [shape.getControlPointPosition(i, 16)[:2] for i in range(shape.getNumControlPoints())]
+pts = control_points(shape, 16)
 margin = 10. / v.getZoom()  # the box is kSelectedCpsBboxMargin = 10 screen pixels larger than the points
 hx, hy = max(p[0] for p in pts) + margin, max(p[1] for p in pts) + margin
 NatronGuiTest.drag("Viewer1", hx, hy, hx + 40, hy + 40, steps=6)
@@ -146,7 +139,7 @@ undo("Viewer1")
 seek(26)
 select_roto_tool("D", "Add Points Tool")
 count = shape.getNumControlPoints()
-click_at(cx, cy + 100)  # the middle of the top side
+click("Viewer1", cx, cy + 100)  # the middle of the top side
 check(shape.getNumControlPoints() == count + 1, "a click with Add Points: %d points" % shape.getNumControlPoints())
 check(keys(shape) == [1.0, 11.0, 26.0], "the keyframes after Add Points at frame 26: %r" % keys(shape))
 undo("Viewer1")
@@ -161,7 +154,7 @@ undo("Viewer1")
 select_roto_tool("D", "Smooth Points Tool")
 corner = min(range(len(corners)), key=lambda i: (corners[i][0] - (cx - 100)) ** 2 + (corners[i][1] - (cy - 100)) ** 2)
 check(tangent_lengths(shape, corner, 26) == (0, 0), "the corner of the rectangle has tangents")
-click_at(*corners[corner])
+click("Viewer1", *corners[corner])
 check(min(tangent_lengths(shape, corner, 26)) > 1, "Smooth Points did not give the corner tangents")
 check(keys(shape) == [1.0, 11.0, 26.0], "the keyframes after Smooth Points at frame 26: %r" % keys(shape))
 undo("Viewer1")

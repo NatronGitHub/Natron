@@ -28,41 +28,30 @@ context = roto.getRotoContext()
 cx, cy = rod_center(gen)
 
 
-def click_at(px, py):
-    NatronGuiTest.penEvent("Viewer1", "move", px, py, "none")
-    NatronGuiTest.penEvent("Viewer1", "press", px, py, "left")
-    NatronGuiTest.penEvent("Viewer1", "release", px, py, "left")
-    wait_idle()
-
-
-def points(curve):
-    return [tuple(curve.getControlPointPosition(i, 1)[:2]) for i in range(curve.getNumControlPoints())]
-
-
 # a closed square with the Bezier tool, then Ctrl+A selects it
 SQUARE = [(cx - 100, cy - 100), (cx + 100, cy - 100), (cx + 100, cy + 100), (cx - 100, cy + 100)]
 for p in SQUARE + SQUARE[:1]:
-    click_at(*p)
+    click("Viewer1", *p)
 check(len(roto_items(context)) == 1, "the clicks made %d items" % len(roto_items(context)))
 curve = roto_items(context)[0]
 check(curve.isCurveFinished(), "the shape is not closed")
 NatronGuiTest.sendKey("Viewer1", "Ctrl+A")
 wait_idle()
-before = points(curve)
+before = control_points(curve)
 
 # the number key 4 does not nudge
 NatronGuiTest.sendKey("Viewer1", "4")
 wait_idle()
-check(points(curve) == before, "the number key 4 moved the shape: %r -> %r" % (before, points(curve)))
+check(control_points(curve) == before, "the number key 4 moved the shape: %r -> %r" % (before, control_points(curve)))
 # Keypad 4 nudges left, keypad 8 up
 NatronGuiTest.sendKey("Viewer1", "Num+4")
 wait_idle()
-left = points(curve)
+left = control_points(curve)
 check(all(a[0] < b[0] and a[1] == b[1] for a, b in zip(left, before)),
       "Keypad 4 did not nudge left: %r -> %r" % (before, left))
 NatronGuiTest.sendKey("Viewer1", "Num+8")
 wait_idle()
-up = points(curve)
+up = control_points(curve)
 check(all(a[1] > b[1] and a[0] == b[0] for a, b in zip(up, left)), "Keypad 8 did not nudge up: %r -> %r" % (left, up))
 
 # The Preferences: the shortcut editor records a keypad key as such, and Validate binds it (the recorded text goes
@@ -138,10 +127,10 @@ wait_idle()
 
 # Num+1 and Num+7 nudge left now, and Num+4 no longer does
 for key, moves in (("Num+1", True), ("Num+7", True), ("Num+4", False)):
-    start = points(curve)
+    start = control_points(curve)
     NatronGuiTest.sendKey("Viewer1", key)
     wait_idle()
-    end = points(curve)
+    end = control_points(curve)
     if moves:
         check(all(a[0] < b[0] and a[1] == b[1] for a, b in zip(end, start)),
               "%s did not nudge left: %r -> %r" % (key, start, end))

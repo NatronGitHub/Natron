@@ -96,12 +96,6 @@ class HideDeactivates(QtCore.QObject):
         return False
 
 
-def rename_dialogs():
-    """The rename dialogs shown (a closed one is deleted later)."""
-    return [w for w in top_level_widgets()
-            if w.metaObject().className() == "Natron::EditNodeNameDialog" and w.isVisible()]
-
-
 def rename_dialog(node, label, hide_deactivates):
     """N with node selected (the node graph has the focus): the field of the rename dialog, showing label; the dialog
     deactivates itself when it is hidden if hide_deactivates (HideDeactivates)."""
