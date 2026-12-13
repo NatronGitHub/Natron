@@ -674,7 +674,7 @@ macho_files() { # NUL-separated paths on stdin: print the Mach-O files
 }
 bundled_ports() {
     { set +x; } 2> /dev/null   # one trace line per file (100k) otherwise; this runs in a subshell
-    local p roots seen todo deps others linked names namesakes=""
+    local p roots seen todo deps others linked linked_all="" names namesakes=""
     roots=$(for p in $(bundle_roots); do port -q installed "$p" 2> /dev/null | grep -q '(active)' && echo "$p"; done | sort -u)
     # shellcheck disable=SC2086
     # symlinks are resolved: e.g. boost's libboost_*.dylib point into boost176's libexec/boost/1.76
@@ -682,23 +682,10 @@ bundled_ports() {
                [ ! -L "$f" ] || f=$(realpath "$f" 2> /dev/null) || continue
                [ -f "$f" ] && printf '%s\0' "$f"
            done | macho_files | sort -u)
-    # the names of their libraries and executables, Mach-O or not (source-archive.sh's
-    # bundled_binaries: e.g. Python's config-3.11-darwin/install-sh, also automake's)
-    # shellcheck disable=SC2086
-    # (not the symlinks, which it leaves out too)
-    names=$(port -q contents $roots | sed 's/^[[:space:]]*//' | while IFS= read -r f; do
-                [ -f "$f" ] && [ ! -L "$f" ] || continue
-                case "${f##*/}" in
-                (*.py|*.sh|*.txt) continue ;;
-                (*.dylib|*.so|*.so.*) ;;
-                (*) [ -x "$f" ] || continue ;;
-                esac
-                echo "${f##*/}"
-            done | sort -u)
     todo=$seen
     while [ -n "$todo" ]; do
         linked=$(echo "$todo" | while IFS= read -r f; do otool -L "$f" 2> /dev/null | awk 'NR > 1 && $1 ~ "^/opt/local/" {print $1}'; done | sort -u)
-        names=$(printf '%s\n%s\n' "$names" "$linked" | sed '/^$/d' | sort -u)
+        linked_all=$(printf '%s\n%s\n' "$linked_all" "$linked" | sed '/^$/d' | sort -u)
         deps=$(echo "$linked" | while IFS= read -r f; do [ -z "$f" ] || realpath "$f" 2> /dev/null || true; done | sort -u)
         todo=$(comm -13 <(echo "$seen") <(echo "$deps"))
         seen=$(printf '%s\n%s\n' "$seen" "$todo" | sed '/^$/d' | sort -u)
@@ -709,7 +696,20 @@ bundled_ports() {
     # (index_prefix), e.g. liblzma.5.dylib to xz's and to xz-bootstrap's, and needs all their ports
     # at their Portfile's version (the directories of index_prefix: keep them the same)
     if [ "${1:-}" = -n ]; then
-        names=$(printf '%s\n%s\n' "$seen" "$names" | awk -F/ 'NF {print $NF}' | sort -u)
+        # the names of the root ports' libraries and executables, Mach-O or not, but not their
+        # symlinks (source-archive.sh's bundled_binaries: e.g. Python's
+        # config-3.11-darwin/install-sh, also automake's)
+        # shellcheck disable=SC2086
+        names=$(port -q contents $roots | sed 's/^[[:space:]]*//' | while IFS= read -r f; do
+                    [ -f "$f" ] && [ ! -L "$f" ] || continue
+                    case "${f##*/}" in
+                    (*.py|*.sh|*.txt) continue ;;
+                    (*.dylib|*.so|*.so.*) ;;
+                    (*) [ -x "$f" ] || continue ;;
+                    esac
+                    echo "${f##*/}"
+                done | sort -u)
+        names=$(printf '%s\n%s\n%s\n' "$seen" "$linked_all" "$names" | awk -F/ 'NF {print $NF}' | sort -u)
         namesakes=$(for d in /opt/local/lib /opt/local/libexec /opt/local/bin /opt/local/Library/Frameworks /opt/local/share; do
                         if [ -d "$d" ]; then find "$d" \( -type f -o -type l \) 2> /dev/null; fi
                     done | awk -F/ 'NR == FNR { n[$0] = 1; next } $NF in n' <(echo "$names") - | sort -u)
@@ -929,8 +929,8 @@ step_update() {
     fi
     local outdated bundled
     outdated=$(port -q echo outdated | awk '{print $1}')
-    # BUNDLE_ONLY_REBUILD=1: only the outdated ports whose files go into the DMG (bundled_ports),
-    # with the dependencies that "port upgrade" upgrades with them. The other build tools stay at
+    # BUNDLE_ONLY_REBUILD=1: only the outdated ports whose files go into the DMG and their
+    # namesakes (bundled_ports -n), with the dependencies that "port upgrade" upgrades with them. The other build tools stay at
     # their installed version, built from MacPorts' archives: on x86_64, the archives of a newer
     # version are often missing, and upgrading them all built about ten from source. One that a
     # changed dependency breaks is rebuilt once from source by step_rebuild_target.
