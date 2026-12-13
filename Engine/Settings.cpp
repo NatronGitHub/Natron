@@ -1627,7 +1627,7 @@ Settings::initializeKnobsPlugins()
     _preferBundledPlugins = AppManager::createKnob<KnobBool>( this, tr("Prefer bundled plug-ins over system-wide plug-ins") );
     _preferBundledPlugins->setName("preferBundledPlugins");
     _preferBundledPlugins->setHintToolTip( tr("When checked, and if \"Use bundled plug-ins\" is also checked, plug-ins bundled with the %1 binary distribution will take precedence over system-wide plug-ins "
-                                              "if they have the same internal ID.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) );
+                                              "that have the same ID and version (a higher minor version of the same major version is always used, wherever it is).").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) );
     _pluginsTab->addKnob(_preferBundledPlugins);
 
     _useStdOFXPluginsLocation = AppManager::createKnob<KnobBool>( this, tr("Enable default OpenFX plugins location") );
@@ -1643,9 +1643,13 @@ Settings::initializeKnobsPlugins()
                                           "- plugins bundled with the binary distribution of %1 (if \"Prefer bundled plug-ins over "
                                           "system-wide plug-ins\" is checked)\n"
                                           "- plug-ins found in OFX_PLUGIN_PATH\n"
-                                          "- plug-ins found in %2 (if \"Enable default OpenFX plug-ins location\" is checked)\n"
+                                          "- plug-ins found in %2, then in the %1 and Nuke folders next to it (if \"Enable default OpenFX "
+                                          "plug-ins location\" is checked)\n"
+                                          "- plug-ins found in the search paths of this setting\n"
                                           "- plugins bundled with the binary distribution of %1 (if \"Prefer bundled plug-ins over "
                                           "system-wide plug-ins\" is not checked)\n"
+                                          "Of two copies of a plug-in with the same ID and version, the one with the higher priority is used; "
+                                          "a higher minor version of the same major version is always used, wherever it is.\n"
                                           "Any change will take effect on the next launch of %1.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ).arg( QString::fromUtf8( searchPath.c_str() ) ) );
     _extraPluginPaths->setMultiPath(true);
     _pluginsTab->addKnob(_extraPluginPaths);
