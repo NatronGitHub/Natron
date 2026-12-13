@@ -1108,18 +1108,20 @@ Natron-Tests: integration and parity
   OpenFX plug-in repository's plug-ins that run through Natron, each
   directory with its own ``run_tests.sh``.
 - **A plug-in repository's Natron tests live in Natron-Tests, and Natron's
-  CI runs them.** Every test of an openfx* repository that runs
+  CI is to run them.** Every test of an openfx* repository that runs
   NatronRenderer or Natron, uses Natron's Python API or reads a ``.ntp``
   project goes in Natron-Tests: ``plugins/<repository>/``, or ``parity/``
   for a parity test. The plug-in repositories' CI doesn't run them, and
-  doesn't download Natron for them. Natron's package workflows run every
-  ``plugins/*/run_tests.sh`` after the integration suite, on each package's
-  Natron and the plug-ins bundled with it, on every weekly run, release and
-  manual dispatch; a skipped test or a plug-in missing from the package
-  fails the package, except on Windows ARM64, whose packages have no
-  software OpenGL yet: there the GUI tests skip, and skips are allowed. The
-  weekly runs are the safety net: a failure there gets an issue where its
-  cause is. *Why: the tests check the plug-ins that
+  doesn't download Natron for them. Natron's package workflows are to run
+  every ``plugins/*/run_tests.sh`` after the integration suite, on each
+  package's Natron and the plug-ins bundled with it, on every weekly run,
+  release and manual dispatch; a skipped test or a plug-in missing from the
+  package is to fail the package, except on Windows ARM64, whose packages
+  have no software OpenGL yet: there the GUI tests skip, and skips are
+  allowed. The weekly runs are then the safety net: a failure there gets an
+  issue where its cause is. The package workflows don't run them yet: until
+  they do, the local run before the push (below) is their only check.
+  *Why: the tests check the plug-ins that
   users get, in the Natron they get them with, and a plug-in's CI needs no
   Natron build.*
 - **A plug-in fix that needs a Natron test is tested locally before the
@@ -1127,12 +1129,13 @@ Natron-Tests: integration and parity
   the pull request's build of the plug-in, with and without the fix, and
   give both results in the final reconciled review (see `Reviews`_). The
   Natron-Tests test lands in a Natron-Tests pull request of its own, linked
-  from that review, merged after the plug-in fix (before it, the next weekly
-  run fails). A plug-in change that changes what an existing Natron test
+  from that review, merged after the plug-in fix (once the package
+  workflows run the suite, a test merged before its fix fails the next
+  weekly run). A plug-in change that changes what an existing Natron test
   checks updates that test in a Natron-Tests pull request merged together
-  with it. *Why: no CI runs the test before the next weekly run, so the
-  local run is the only check that the test fails without the fix and
-  passes with it.*
+  with it. *Why: no CI runs the test before it is merged, so the local run
+  is the only check that the test fails without the fix and passes with
+  it.*
 - **A parity test that runs through Natron belongs in Natron-Tests,** a
   plug-in's included: a test that renders with NatronRenderer or reads a
   ``.ntp`` project goes in Natron-Tests' ``parity/``, under the directory of

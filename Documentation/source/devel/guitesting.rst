@@ -165,8 +165,8 @@ Testing plug-ins with a Natron build
 The tests of an OpenFX plug-in that run through Natron, headless (``NatronRenderer -t``) or with the
 user interface (``Natron --test``; under ``xvfb-run`` on Linux), are in
 `Natron-Tests <https://github.com/NatronGitHub/Natron-Tests>`_, in ``plugins/<repository>/``, each
-directory with its own ``run_tests.sh``. The plug-in repositories' CI doesn't run them: Natron's
-package workflows run them on each package, with the plug-ins bundled with it. To run them on a
+directory with its own ``run_tests.sh``. The plug-in repositories' CI doesn't run them, and Natron's
+package workflows don't run them yet either: run them by hand, as below. To run them on a
 plug-in under development, with a recent Natron build, use the public pre-release
 `natron_testing <https://github.com/NatronGitHub/Natron/releases/tag/natron_testing>`_ of Natron,
 which needs no token and has these assets:

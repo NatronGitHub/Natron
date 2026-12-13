@@ -966,7 +966,8 @@ which need a reference host and run locally, not in CI (the checks against
 stored reference-host renders stay in ``integration/``); its ``README.md``
 gives their rules. ``plugins/<repository>/`` has the other tests of a
 plug-in repository's plug-ins that run through Natron, each directory with
-its own ``run_tests.sh`` (see :ref:`maint-guidelines-natron-tests`). The plug-in
+its own ``run_tests.sh`` (see :ref:`maint-guidelines-natron-tests`); no
+workflow runs them yet. The plug-in
 repositories keep the parity tests that run
 without Natron (on the reference host, hostDemo or the Python host) in their
 own repositories. Natron's parity tools are in ``parity/natron/``; the
