@@ -38,7 +38,9 @@
 #                                    FILE-full.tar.zst.sha256 the one of the full archive)
 #   macos_sdk.sh sources DIR         list the sources of the provisioned SDK (every active port:
 #                                    tools/license/source-archive.sh collect -S, which only works
-#                                    where the SDK was provisioned) into DIR/SOURCES.txt and
+#                                    where the SDK was provisioned; -P ~/provision-logs/from-sources,
+#                                    the sources of the SDK that an update started from, when
+#                                    there) into DIR/SOURCES.txt and
 #                                    DIR/sources.tar.xz, published with the SDK archive; the
 #                                    SOURCES.txt also goes into the SDK, as
 #                                    /opt/local/etc/natron-sdk-SOURCES.txt (run it before save)
@@ -112,10 +114,17 @@ where)
     # .sha256, which sdk_release.sh upload adds last; not only ID-full.tar.zst or the sources),
     # else the run that built it (the last field of ID), which has it as the artifact ID.
     # (SDK_RELEASE_ASSETS: the "<date> <name>" lines of the assets, for macos_sdk_test.sh)
+    # (-R: the repository of GH_REPO or GITHUB_REPOSITORY, else gh's, that of the checkout)
     id=$1
-    if { if [ -n "${SDK_RELEASE_ASSETS:-}" ]; then cat "$SDK_RELEASE_ASSETS"
-         else gh release view "$RELEASE" --json assets --jq '.assets[] | "\(.createdAt) \(.name)"' 2> /dev/null || true; fi; } |
-            awk -v n="$id.tar.zst.sha256" '$2 == n {f = 1} END {exit !f}'; then
+    repo=${GH_REPO:-${GITHUB_REPOSITORY:-}}
+    if [ -n "${SDK_RELEASE_ASSETS:-}" ]; then
+        list=$(cat "$SDK_RELEASE_ASSETS")
+    elif ! list=$(gh release view "$RELEASE" ${repo:+-R "$repo"} --json assets --jq '.assets[] | "\(.createdAt) \(.name)"'); then
+        # (then the artifact of the run, which expires after 90 days)
+        echo "::warning::cannot read the $RELEASE release${repo:+ of $repo}: looking for the SDK $id as an artifact of its run" >&2
+        list=
+    fi
+    if awk -v n="$id.tar.zst.sha256" '$2 == n {f = 1} END {exit !f}' <<< "$list"; then
         echo release
     else
         echo "${id##*-}"
@@ -294,7 +303,12 @@ sources)
     root=$(cd "$(dirname "$0")/../.." && pwd)
     rm -rf "$dir"
     mkdir -p "$dir"
-    "$root/tools/license/source-archive.sh" collect -S -p macos -a "$(uname -m)" -n "$root" -o "$dir/sources" -s "$dir/SOURCES.txt"
+    # (the sources of the SDK that an update started from, for the ports that it left at their
+    # version: macos_sdk.yml)
+    prev=$HOME/provision-logs/from-sources
+    if [ -f "$prev/SOURCES-MANIFEST.txt" ]; then set -- -P "$prev"; else set --; fi
+    "$root/tools/license/source-archive.sh" collect -S "$@" -p macos -a "$(uname -m)" -n "$root" -o "$dir/sources" -s "$dir/SOURCES.txt"
+    rm -rf "$prev"
     tar -C "$dir/sources" -cJf "$dir/sources.tar.xz" .
     rm -rf "$dir/sources"
     sudo cp "$dir/SOURCES.txt" /opt/local/etc/natron-sdk-SOURCES.txt

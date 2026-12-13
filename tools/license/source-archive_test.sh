@@ -232,6 +232,42 @@ if [ "$s" = 1 ] && grep -q "port dir ImageMagick7 failed" "$tmp/log"; then
 else
     fail "collect -S macos: port dir: status $s" "$(cat "$tmp/log")"
 fi
+# -P: an update kept ImageMagick7 at its installed version (the tree has 7.1.2-38), or no tree has
+# it any more: its Portfile, files/, PortGroups and distfiles come from the earlier SDK's sources
+prev=$tmp/prev-sources
+mkdir -p "$prev/macports/ImageMagick7/files" "$prev/macports/_resources/port1.0/group"
+printf 'PortGroup old 1.0\n' > "$prev/macports/ImageMagick7/Portfile"
+echo patch > "$prev/macports/ImageMagick7/files/patch-old.diff"
+echo 'proc old {} {}' > "$prev/macports/_resources/port1.0/group/old-1.0.tcl"
+printf '%s\n' "# prev" "$(printf 'port\tImageMagick7\t7.1.2-37_0+natron')" \
+    "$(printf 'file\tMacPorts/ImageMagick7/ImageMagick-7.1.2-37.tar.xz\tc909\thttps://old.example/IM.tar.xz\t10')" \
+    "$(printf 'port\tx264\t0.165.3222_0+natron')" "$(printf 'portstree\t/old/ports\tabc')" > "$prev/SOURCES-MANIFEST.txt"
+sed "s/printf '7.1.2-37/printf '7.1.2-38/" "$tmp/bin/port" > "$tmp/bin-conflict/port"
+s=0; PATH="$tmp/bin-conflict:$PATH" "$script" collect -S -P "$prev" -p macos -a arm64 -n "$root" -o "$tmp/macos-sdk-p" -s "$tmp/p.txt" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && grep -qxF "$(printf 'file\tMacPorts/ImageMagick7/ImageMagick-7.1.2-37.tar.xz\tc909\thttps://old.example/IM.tar.xz\t10')" "$tmp/macos-sdk-p/SOURCES-MANIFEST.txt" &&
+    [ -f "$tmp/macos-sdk-p/macports/ImageMagick7/files/patch-old.diff" ] && [ -f "$tmp/macos-sdk-p/macports/_resources/port1.0/group/old-1.0.tcl" ] &&
+    grep -q "^portstree	/old/ports	abc$" "$tmp/macos-sdk-p/SOURCES-MANIFEST.txt" && grep -q "^port	x264	" "$tmp/macos-sdk-p/SOURCES-MANIFEST.txt"; then
+    pass "collect -S -P macos: an outdated port's Portfile, files/, PortGroups and distfiles from the earlier SDK"
+else
+    fail "collect -S -P macos: status $s" "$(cat "$tmp/log")" "$(cat "$tmp/macos-sdk-p/SOURCES-MANIFEST.txt" 2> /dev/null)"
+fi
+sed 's/"dir ImageMagick7 ") echo .*/"dir ImageMagick7 ") exit 1 ;;/' "$tmp/bin/port" > "$tmp/bin-conflict/port"
+s=0; PATH="$tmp/bin-conflict:$PATH" "$script" collect -S -P "$prev" -p macos -a arm64 -n "$root" -o "$tmp/macos-sdk-p2" -s "$tmp/p2.txt" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && [ -f "$tmp/macos-sdk-p2/macports/ImageMagick7/Portfile" ]; then
+    pass "collect -S -P macos: a port that no ports tree has any more, from the earlier SDK"
+else
+    fail "collect -S -P macos: no tree: status $s" "$(cat "$tmp/log")"
+fi
+sed "s/printf '7.1.2-37/printf '7.1.2-38/" "$tmp/bin/port" > "$tmp/bin-conflict/port"
+sed -i.bak 's/7\.1\.2-37_0+natron/7.1.2-36_0+natron/' "$prev/SOURCES-MANIFEST.txt"
+s=0; PATH="$tmp/bin-conflict:$PATH" "$script" collect -S -P "$prev" -p macos -a arm64 -n "$root" -o "$tmp/macos-sdk-p3" -s "$tmp/p3.txt" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "does not list ImageMagick7 7.1.2-37_0+natron" "$tmp/log"; then
+    pass "collect -S -P macos: the earlier SDK has another version: fails"
+else
+    fail "collect -S -P macos: other version: status $s" "$(cat "$tmp/log")"
+fi
+s=0; "$script" collect -P "$prev" -p macos -a arm64 -n "$root" -o "$tmp/macos-p4" -s "$tmp/p4.txt" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "is for a macOS SDK archive" "$tmp/log"; then pass "collect -P without -S fails"; else fail "collect -P without -S: status $s" "$(cat "$tmp/log")"; fi
 # -c: a copy of Natron's tools/ without git (the tart VM)
 mkdir -p "$tmp/nogit"
 "$script" collect -S -p macos -a arm64 -n "$tmp/nogit" -c "$commit" -o "$tmp/macos-sdk-c" -s "$tmp/macos-sdk-c/SOURCES.txt" > "$tmp/log" 2>&1 ||
