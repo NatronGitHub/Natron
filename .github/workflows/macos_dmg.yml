@@ -35,7 +35,8 @@ name: macOS DMG
 #    (after an update: sdk=scratch).
 # 2. dmg: OSMesa and LLVM (static, from the SDK) checked for minos 14.0, then Natron and the
 #    plug-ins built from source with tools/jenkins/launchBuildMain.sh (CMake,
-#    the compiler of compiler-common.sh), the DMG (build-OSX-installer.sh, as in the tart VM), and
+#    the compiler of compiler-common.sh, through a ccache kept across runs except on tags), the
+#    DMG (build-OSX-installer.sh, as in the tart VM), and
 #    its minos check (tools/tart/check-minos.sh -t 14.0), and the system libraries it loads
 #    (tools/tart/check-system-libs.sh: only those of tools/tart/macos14-system-libs.txt). Never skipped: MacPorts and the runner
 #    image are rolling.
@@ -152,6 +153,34 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: '"$SDK_TOOL" download "$SDK" "$SDK_RUN_ID" "$RUNNER_TEMP/sdk"'
 
+      # ccache (#2894): Natron and the plug-ins compile through a ccache kept across runs, except on
+      # tags, whose release builds start from their sources alone. It is kept as the artifact
+      # ccache-macos-ARCH (15 days), not with actions/cache: ci.yml's caches fill the repository's
+      # 10 GB every day, which would evict a cache used once a week. A run restores the newest one of
+      # its branch, else of the default branch; the weekly and on-demand runs save theirs (an
+      # artifact evicts nothing). The pinned ccache release binary (universal, system libraries only)
+      # stays out of the SDK. CMake reads CMAKE_<LANG>_COMPILER_LAUNCHER from the environment. The
+      # compiler, /usr/bin/clang++, is an xcrun shim that doesn't change with the Xcode: ccache
+      # identifies it by its --version, and hashes the headers, so that a cache made with another
+      # Xcode or SDK gives no stale objects. A cold build: delete the ccache-macos-ARCH artifacts.
+      # Only artifacts of runs of this repository's own branches: a pull request from a fork runs its
+      # own workflow files, and its branch may also be called RB-2.6. (Before hide-homebrew: gh is
+      # Homebrew's.)
+      - name: Find the ccache of an earlier run
+        id: ccache-find
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch || 'RB-2.6' }}
+        run: |
+          set -o pipefail
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=ccache-macos-$ARCH&per_page=100" --jq "
+            [.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id and (.workflow_run.head_branch == \"$GITHUB_REF_NAME\" or .workflow_run.head_branch == \"$DEFAULT_BRANCH\"))]
+            | sort_by([.workflow_run.head_branch == \"$GITHUB_REF_NAME\", .created_at]) | last | .workflow_run.id // empty")
+          echo "ccache of run: ${run:-(none)}"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
       - name: Restore the SDK
         run: |
           if [ "$SDK_RUN_ID" = release ]; then
@@ -164,6 +193,51 @@ jobs:
           "$SDK_TOOL" hide-homebrew
           mkdir -p ~/Documents/third_party
           ln -sfn "$GITHUB_WORKSPACE" ~/Documents/third_party/Natron
+
+      - name: Install ccache
+        id: ccache
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        # a missing ccache only makes the build slower
+        continue-on-error: true
+        env:
+          CCACHE_VERSION: 4.14.4
+          CCACHE_SHA256: de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72
+        run: |
+          set -o pipefail
+          d=$RUNNER_TEMP/ccache-bin
+          mkdir -p "$d"
+          curl -fsSL --retry 5 -o "$d/ccache.tar.gz" "https://github.com/ccache/ccache/releases/download/v$CCACHE_VERSION/ccache-$CCACHE_VERSION-darwin.tar.gz"
+          echo "$CCACHE_SHA256  $d/ccache.tar.gz" | shasum -a 256 -c
+          tar xzf "$d/ccache.tar.gz" -C "$d" --strip-components 1 "ccache-$CCACHE_VERSION-darwin/ccache"
+          "$d/ccache" --version | sed -n 1p
+          cat >> "$GITHUB_ENV" <<EOT
+          CCACHE=$d/ccache
+          CCACHE_DIR=$RUNNER_TEMP/ccache
+          CCACHE_MAXSIZE=1500M
+          CCACHE_BASEDIR=$HOME/Development/workspace
+          CCACHE_COMPILERCHECK=%compiler% --version
+          CMAKE_C_COMPILER_LAUNCHER=$d/ccache
+          CMAKE_CXX_COMPILER_LAUNCHER=$d/ccache
+          CMAKE_OBJCXX_COMPILER_LAUNCHER=$d/ccache
+          EOT
+
+      - name: Download ccache
+        id: ccache-download
+        if: steps.ccache.outcome == 'success' && steps.ccache-find.outputs.run != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: ccache-macos-${{ inputs.arch }}
+          run-id: ${{ steps.ccache-find.outputs.run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/ccache-download
+
+      - name: Restore ccache
+        if: steps.ccache-download.outcome == 'success'
+        continue-on-error: true
+        run: |
+          tar xf "$RUNNER_TEMP/ccache-download/ccache.tar" -C "$RUNNER_TEMP"
+          rm -rf "$RUNNER_TEMP/ccache-download"
 
       - name: Check that OSMesa and LLVM target macOS 14.0
         run: |
@@ -184,6 +258,7 @@ jobs:
           # makes the DMG and checks its minos (check-minos.sh). sync: the overlay of this commit.
           # PLUGIN_COMMITS: the plug-in commits of the build key, which provision.sh passes on to
           # launchBuildMain.sh (it keeps the environment)
+          [ -z "${CCACHE:-}" ] || "$CCACHE" -z
           [[ $PLUGIN_COMMITS =~ ^([A-Z]+_COMMIT=[0-9a-f]{40}( |$))*$ ]] || { echo "::error::bad plugin_commits: $PLUGIN_COMMITS"; exit 1; }
           # shellcheck disable=SC2086 # one NAME=VALUE per word
           env $PLUGIN_COMMITS GIT_BRANCH="$GITHUB_REF_NAME" GIT_COMMIT="$GITHUB_SHA" UNIT_TESTS=false NATRON_LICENSE=GPL \
@@ -197,6 +272,31 @@ jobs:
           [ "$archs" = "$ARCH" ] || { echo "::error::Natron is built for $archs, not $ARCH"; exit 1; }
           echo "DMG_DIR=$PWD" >> "$GITHUB_ENV"
           echo "DMG_NAME=${dmg%.dmg}" >> "$GITHUB_ENV"
+
+      - name: ccache statistics
+        if: ${{ !cancelled() && steps.ccache.outcome == 'success' }}
+        run: '"$CCACHE" -s'
+
+      # weekly and on-demand runs only (see "Install ccache"), also after a failed build, whose
+      # objects a re-run then reuses
+      - name: Pack ccache
+        id: ccache-pack
+        if: ${{ !cancelled() && steps.ccache.outcome == 'success' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        # a cache that can't be saved never costs the DMG
+        continue-on-error: true
+        run: tar cf "$RUNNER_TEMP/ccache.tar" -C "$RUNNER_TEMP" ccache
+
+      - name: Save ccache
+        if: ${{ !cancelled() && steps.ccache-pack.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          overwrite: true
+          name: ccache-macos-${{ inputs.arch }}
+          path: ${{ runner.temp }}/ccache.tar
+          retention-days: 15
+          # ccache compresses its files
+          compression-level: 0
 
       - name: Check the system libraries that the DMG loads
         run: |

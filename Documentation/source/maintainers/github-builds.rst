@@ -806,6 +806,14 @@ and runners:
    Natron-Tests on a clean macOS 14; add one only after checking that macOS 14
    has it), and on a relative rpath or library load, which dyld would resolve
    against the current directory.
+   Except on tags, whose release builds start from their sources alone,
+   Natron and the plug-ins compile through ccache (its pinned release binary,
+   outside the SDK, through ``CMAKE_<LANG>_COMPILER_LAUNCHER`` in the
+   environment). The cache is the artifact ``ccache-macos-<arch>`` (at most
+   1500 MB, kept 15 days), not an Actions cache, which ``ci.yml``'s caches
+   would evict within a day: every run starts from the newest one of its
+   branch, else of the default branch, and the weekly and manual runs upload
+   theirs. Deleting these artifacts forces a cold build.
 3. **test**: Natron-Tests on another fresh runner of the latest macOS, against
    the DMG's ``Natron.app``, with Homebrew moved away and no SDK
    (``macos_dmg_tests.yml``, ``tools/tart/run-natron-tests.sh``).
