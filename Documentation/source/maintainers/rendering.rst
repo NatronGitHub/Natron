@@ -480,7 +480,8 @@ a frame render of a render thread on that device ends with a free context and de
 output image. Images between nodes are always in RAM (OpenGL renders are still
 not cached, as before). Natron sets the projection of the render window after
 ``setOutput()``, which third-party plug-ins expect.
-``NATRON_OPENGL_RENDER_LOG=1`` prints a line per OpenGL render action
+``NATRON_OPENGL_RENDER_LOG=1`` (or ``NATRON_GPU_RENDER_LOG=1``, for every
+GPU API) prints a line per OpenGL render action
 ("OpenGL render: <node> frame <t> (<renderer>)"), e.g. to check that
 NatronRenderer rendered a GPU project with OpenGL.
 
