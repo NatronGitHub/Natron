@@ -701,9 +701,17 @@ public:
     void restoreIndices( KnobI* knob, const std::vector<std::string>& optionIDs = std::vector<std::string>() );
 
     /**
+     * @brief The index of the option optionID, as setValueFromID() and the .ntp loader match it, or -1.
+     **/
+    int matchOption_mt_safe(const std::string& optionID) const;
+
+    /**
      * @brief Whether optionID is one of the options, as setValueFromID() matches it.
      **/
-    bool hasOption_mt_safe(const std::string& optionID) const;
+    bool hasOption_mt_safe(const std::string& optionID) const
+    {
+        return matchOption_mt_safe(optionID) >= 0;
+    }
 
     enum MissingOptionEnum
     {

@@ -1758,12 +1758,12 @@ KnobChoice::defaultAtLoadEnd_locked(int dim,
     return ( found != _missingKeyframeOptions[dim].end() ) && found->second.defaultAtLoadEnd;
 }
 
-bool
-KnobChoice::hasOption_mt_safe(const std::string& optionID) const
+int
+KnobChoice::matchOption_mt_safe(const std::string& optionID) const
 {
     QMutexLocker k(&_entriesMutex);
 
-    return matchOption_locked(optionID, 0) >= 0;
+    return matchOption_locked(optionID, 0);
 }
 
 // the text that the menu shows for an option
