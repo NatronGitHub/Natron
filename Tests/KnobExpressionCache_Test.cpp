@@ -276,8 +276,10 @@ TEST_F(KnobExpressionCacheTest, ResultIsClearedOnTheThreadThatSetTheValue)
 // getValueAtTime(frame - 1, 0), gave an operator as the dimension: the expression was refused (#2647). A call without
 // its dimension, getValueAtTime(frame), made the parser give up, so that no parameter of the expression was
 // registered: it reads the dimension 0, the default in Python. A comment inside a call, outside a string, is left out
-// of its arguments, and a triple-quoted string is read whole. A dimension given by its keyword is read; one that can't
-// be evaluated outside the expression, such as the variable of a generator or a comprehension, registers all the
+// of its arguments, and a triple-quoted string is read whole; a comment inside the parentheses of the name of the
+// parameter, e.g. in getattr(thisNode, ...), is skipped, and a call in a comment or a string literal is not read,
+// except in the replacement field of an f-string. A dimension given by its keyword is read; one that can't be
+// evaluated outside the expression, such as the variable of a generator or a comprehension, registers all the
 // dimensions. Each case must be accepted, give its value at frame 5 and register the parameters and dimensions it
 // reads.
 TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall)
@@ -331,6 +333,22 @@ TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall
         { "a comment with an apostrophe and parentheses", "ret = thisNode.doubleFrom.getValueAtTime(frame - 1,  # don't read frame (the current one), 1\n    0)", { {from, 0} }, 40., true },
         { "a triple-quoted string that holds a quote", "thisNode.doubleFrom.getValueAtTime(len('''it's''') + frame, 0)", { {from, 0} }, 90. },
         { "a # in a string is not a comment", "thisNode.doubleFrom.getValueAtTime(len(\"#,)\") + frame, 0)", { {from, 0} }, 80. },
+        // a comment inside the parentheses of the parameter's name: its parenthesis was counted, or its apostrophe was
+        // taken for a string, so that the name was wrong and no dependency was registered
+        { "a comment with a parenthesis in the name of the parameter", "ret = getattr(thisNode,  # see (\n    \"doubleFrom\").getValueAtTime(frame, 0)", { {from, 0} }, 50., true },
+        { "a comment with an apostrophe in the name of the parameter", "x = 1\nret = getattr(thisNode,  # don't\n    \"doubleFrom\").getValueAtTime(frame, 0)", { {from, 0} }, 50., true },
+        // a call in a comment or in a string literal is not read: it registered a parameter that the expression doesn't
+        // read, or gave a name that made the script that registers the dependencies invalid
+        { "an older call kept in a comment", "ret = thisNode.doubleFrom.getValueAtTime(frame, 0)  # was thisNode.double2DFrom.getValue(1)", { {from, 0} }, 50., true },
+        { "a line commented out", "# ret = thisNode.double2DFrom.getValue(1)\nret = thisNode.doubleFrom.getValueAtTime(frame, 0)", { {from, 0} }, 50., true },
+        { "a call in a string literal", "x = \"thisNode.double2DFrom.getValue(1)\"\nret = thisNode.doubleFrom.getValueAtTime(frame, 0)", { {from, 0} }, 50., true },
+        // the replacement fields of an f-string are code, its text is not
+        { "a call in the field of an f-string", "ret = float(f\"{thisNode.doubleFrom.getValueAtTime(frame, 0):.3f}\")", { {from, 0} }, 50., true },
+        { "an f-string in the name of the parameter", "n = \"From\"\nret = getattr(thisNode, f\"double{n}\").getValueAtTime(frame, 0)", { {from, 0} }, 50., true },
+        { "a format spec with a # before a call", "ret = float(f\"{1.5:#.3g}\") * 0 + thisNode.doubleFrom.getValueAtTime(frame, 0)", { {from, 0} }, 50., true },
+        { "a format spec with the = alignment before a call", "ret = float(f\"{1.5:=#8.3g}\") * 0 + thisNode.doubleFrom.getValueAtTime(frame, 0)", { {from, 0} }, 50., true },
+        { "a format spec with a quote fill and a nested field", "w = 4\nret = float(f\"{thisNode.doubleFrom.getValueAtTime(frame, 0):'>{w}}\".strip(\"'\"))", { {from, 0} }, 50., true },
+        { "a call in the braces of the text of an f-string", "x = f\"{{thisNode.double2DFrom.getValue(1)}}\"\nret = thisNode.doubleFrom.getValueAtTime(frame, 0)", { {from, 0} }, 50., true },
         // a dimension by its keyword; a dimension that the script that registers the dependencies can't evaluate (the
         // variable of a generator or a comprehension) registers them all: it made the script fail, and the expression
         // was refused
