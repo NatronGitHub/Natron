@@ -57,7 +57,10 @@ Each option also has a string that identifies it, its ID, which :func:`getOption
 returns, and which a project saves with the value and with each keyframe. When the project is loaded, and when the
 options change, the value and each keyframe get the option of their ID, wherever it is in the menu now. An ID that is
 not an option gets it when it appears, e.g. a layer of an input that is connected later; meanwhile the value or the
-keyframe keeps its index, or, for :ref:`StrChoice parameters<choice.strchoice>`, has the default. The menus of
+keyframe keeps its index. The menus whose options are known when the project loads, the
+:ref:`StrChoice parameters<choice.strchoice>` and the menus of OpenFX plug-ins whose options have IDs and don't
+change, give the default to a keyframe whose option the plug-in removed, and the keyframe gets its option back if the
+plug-in adds it; the value of a StrChoice parameter gets the default and forgets the removed option. The menus of
 OpenFX plug-ins whose options have no IDs keep the saved index of the value and of each keyframe, whatever the text
 of its option now. :func:`getValueID()<NatronEngine.ChoiceParam.getValueID>` returns the ID of the value.
 
@@ -276,9 +279,10 @@ a layer of an input that is connected later, as when an *.ntp* project is loaded
 
 For the StrChoice parameters of OpenFX plug-ins (OFX 1.5), whose options are identified by a string
 (:func:`getOption()<NatronEngine.ChoiceParam.getOption>`), *label* must be that string exactly,
-case included; a label or a string that is not an option leaves the value unchanged. This is how a Python project
-file restores the value. :func:`setValue(option)<NatronEngine.ChoiceParam.setValue>` also takes the label of an
-option.
+case included: this is how a Python project file restores the value. A label or a string that is not an option
+leaves the value unchanged, except while a PyPlug or a Python project file creates its nodes: the label of only one
+option then selects that option, as Natron 2.2 and older wrote it.
+:func:`setValue(option)<NatronEngine.ChoiceParam.setValue>` also takes the label of an option.
 
 For the :ref:`view parameters<choice.views>`, *label* is the name of a view, and *dimension* chooses the menu (1
 for the second menu of a view pair).
