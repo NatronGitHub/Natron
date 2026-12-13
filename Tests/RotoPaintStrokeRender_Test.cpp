@@ -45,6 +45,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <utility> // pair
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -63,6 +64,7 @@
 #include "Engine/Image.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
+#include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/RotoContext.h"
 #include "Engine/RotoLayer.h"
@@ -425,7 +427,9 @@ TEST_F(RotoPaintStrokeRenderTest, LargeSmearOverManyPassesFinishes)
 // on frames 0 and 2, at x = 10..40 on frame 1 (the TestRotoParity case clone_time_offset). The time offset of the
 // stroke was not given to its TimeOffset node (a double since TimeOffset 2: it was set only if it was an integer)
 // and, with TimeOffset 1, had the opposite sign; set before the Absolute mode, it was not given to the FrameHold node.
-// The stroke clones the frame at the offset from the current one (Relative), or the frame given (Absolute).
+// The stroke clones the frame at the offset from the current one (Relative), or the frame given (Absolute). #2930: its
+// FrameHold node is FrameHold 1, whose First Frame is an integer; FrameHold 2's is a double, and the Absolute offset
+// was ignored with it.
 TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffset)
 {
     if (!_hasPlugins) {
@@ -435,6 +439,10 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffset)
     ASSERT_TRUE( bool(background) );
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeClone, 16., line(50., 20., 50., 80.));
     ASSERT_TRUE( bool(stroke) );
+    const NodePtr frameHold = stroke->getFrameHoldNode();
+    ASSERT_TRUE( bool(frameHold) );
+    EXPECT_EQ( 1, frameHold->getMajorVersion() );
+    EXPECT_TRUE( bool( std::dynamic_pointer_cast<KnobInt>( frameHold->getKnobByName("firstFrame") ) ) );
     // without an offset, the stroke clones the current frame: the image does not change
     EXPECT_NEAR(kBright, redAt(renderAt(_rotoPaint, 2.), 54, 55), 1e-6);
     EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 1.), 54, 55), 1e-6);
@@ -458,6 +466,50 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffset)
     timeOffsetMode->setValue(1);
     EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 2.), 54, 55), 1e-6);
     EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 0.), 54, 55), 1e-6);
+}
+
+// #2930: the internal nodes of a stroke are created at the majors that Natron pins, also when these are deactivated, as
+// openfx-misc's obsolete majors are (FrameHold 1, since FrameHold 2) and as the Preferences can deactivate a plug-in:
+// the Clone stroke is made, and clones the frame of its Absolute offset.
+TEST_F(RotoPaintStrokeRenderTest, CloneStrokeWithDeactivatedInternalPlugins)
+{
+    if (!_hasPlugins) {
+        return;
+    }
+    NodePtr background = makeBackground({ { 0., 50., 40., 80., 70. }, { 1., 10., 40., 40., 70. }, { 2., 50., 40., 80., 70. } });
+    ASSERT_TRUE( bool(background) );
+    // deactivates the plug-ins, and restores them at the end, as the other tests expect them
+    struct Deactivated
+    {
+        std::vector<std::pair<Plugin*, bool> > plugins;
+        Deactivated() = default;
+        Deactivated(const Deactivated&) = delete;
+        Deactivated& operator=(const Deactivated&) = delete;
+        ~Deactivated()
+        {
+            for (const std::pair<Plugin*, bool>& p : plugins) {
+                p.first->setActivated(p.second);
+            }
+        }
+    } deactivated;
+    const std::pair<const char*, int> internalPlugins[] = {
+        { PLUGINID_OFX_FRAMEHOLD, 1 }, { PLUGINID_OFX_TIMEOFFSET, -1 }, { PLUGINID_OFX_TRANSFORM, -1 },
+        { PLUGINID_OFX_MERGE, -1 }, { PLUGINID_OFX_CONSTANT, -1 },
+    };
+    for (const std::pair<const char*, int>& id : internalPlugins) {
+        Plugin* plugin = appPTR->getPluginBinary(QString::fromUtf8(id.first), id.second, -1, false);
+        ASSERT_TRUE(plugin) << id.first;
+        deactivated.plugins.push_back( std::make_pair( plugin, plugin->isActivated() ) );
+        plugin->setActivated(false);
+    }
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeClone, 16., line(50., 20., 50., 80.));
+    ASSERT_TRUE( bool(stroke) );
+    ASSERT_TRUE( bool( stroke->getFrameHoldNode() ) );
+    EXPECT_EQ( 1, stroke->getFrameHoldNode()->getMajorVersion() );
+    // Absolute, frame 1: frame 2 shows frame 1 under the stroke
+    stroke->getTimeOffsetKnob()->setValue(1);
+    stroke->getTimeOffsetModeKnob()->setValue(1);
+    EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 2.), 54, 55), 1e-6);
 }
 
 // #2416: Natron 2.5 and earlier cloned frame t - offset for a Relative offset. A project they saved keeps its render:

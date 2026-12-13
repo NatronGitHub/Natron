@@ -274,15 +274,6 @@ GCC_DIAG_ON(maybe-uninitialized)
 
 #define kTrackerParamCornerPinFromPointsSetOnce "fromPointsSet"
 
-// The major versions of the Transform and CornerPin plug-ins that the Tracker creates, inside it and on export: their
-// latest. In Transform 2.0 and CornerPin 2.2, Clamp sets the negative values to 0, and Deringing limits the ringing
-// of the sharp filters to the nearby source values, one filtering pass at a time, as Clamp did in version 1 (and in
-// CornerPin 2.0 and 2.1) over the 2D range under the filter
-// (NodeSerialization::renameTrackerClampSavedBeforeTransform2()). A later major is a change of these numbers, with
-// the conversion of the Trackers saved before it if it changes a meaning.
-#define kTrackerTransformMajorVersion 2
-#define kTrackerCornerPinMajorVersion 2
-
 #define kTransformParamTranslate "translate"
 #define kTransformParamRotate "rotate"
 #define kTransformParamScale "scale"

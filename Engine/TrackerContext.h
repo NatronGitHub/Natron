@@ -45,6 +45,18 @@
 #include "Engine/Transform.h"
 #include "Engine/ViewIdx.h"
 
+// The major versions of the Transform and CornerPin plug-ins that the Tracker creates, inside it and on export (and
+// the export of the Tracker panel of Natron 1 projects, TrackerPanelV1): their latest. In Transform 2.0 and
+// CornerPin 2.2, Clamp sets the negative values to 0, and Deringing limits the ringing of the sharp filters to the
+// nearby source values, one filtering pass at a time, as Clamp did in version 1 (and in CornerPin 2.0 and 2.1) over
+// the 2D range under the filter (NodeSerialization::renameTrackerClampSavedBeforeTransform2()). A later major is a
+// change of these numbers, with the conversion of the Trackers saved before it if it changes a meaning.
+#define kTrackerTransformMajorVersion 2
+#define kTrackerCornerPinMajorVersion 2
+// The major version of the TrackerPM plug-in of the pattern-matching track markers (TrackMarkerPM::initializeKnobs()),
+// whose parameters Natron reads and sets (#2930)
+#define kTrackerPMMajorVersion 1
+
 namespace mv {
 class AutoTrack;
 }

@@ -65,6 +65,23 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/ViewIdx.h"
 #include "Engine/EngineFwd.h"
 
+// The major versions of the plug-ins of the internal nodes of RotoPaint (RotoDrawableItem::createNodes(),
+// RotoDrawableItem::createBlendNodes(), RotoContext::getOrCreateGlobalMergeNode()), whose parameters Natron reads and
+// sets. A new major breaks the compatibility of a plug-in: the internal nodes would get it, in the items of existing
+// projects too, and Natron would silently ignore the parameters that changed, as FrameHold 2's First Frame, a double
+// where FrameHold 1's is an integer (#2930). A later major is a change of these numbers, with the code that reads its
+// parameters. Without that major, a node gets the closest one above, else the highest
+// (AppManager::findBestPluginVersion()). The nodes are created also when their major is obsolete (openfx-misc marks
+// the older majors obsolete, which deactivates them) or disabled in the Preferences
+// (kCreateNodeArgsPropAllowNonUserCreatablePlugins).
+#define kRotoPaintBlurCImgMajorVersion 5
+#define kRotoPaintConstantMajorVersion 1
+#define kRotoPaintFrameHoldMajorVersion 1
+#define kRotoPaintMergeMajorVersion 3
+#define kRotoPaintRotoMajorVersion 1
+#define kRotoPaintTimeOffsetMajorVersion 2
+#define kRotoPaintTransformMajorVersion 2
+
 #define ROTO_DEFAULT_OPACITY 1.
 #define ROTO_DEFAULT_FEATHER 1.5
 #define ROTO_DEFAULT_FEATHERFALLOFF 1.

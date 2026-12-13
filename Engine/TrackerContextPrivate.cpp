@@ -163,6 +163,8 @@ TrackerContextPrivate::TrackerContextPrivate(TrackerContext* publicInterface,
             QString cornerPinName = fixedNamePrefix + QLatin1String("CornerPin");
             CreateNodeArgs args(PLUGINID_OFX_CORNERPIN, isTrackerNode);
             args.setProperty<int>(kCreateNodeArgsPropPluginVersion, kTrackerCornerPinMajorVersion, 0);
+            // also when that major is obsolete or deactivated in the Preferences (#2930)
+            args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
             args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
             args.setProperty<bool>(kCreateNodeArgsPropNoNodeGUI, true);
             args.setProperty<std::string>(kCreateNodeArgsPropNodeInitialName, cornerPinName.toStdString());
@@ -178,6 +180,7 @@ TrackerContextPrivate::TrackerContextPrivate(TrackerContext* publicInterface,
             QString transformName = fixedNamePrefix + QLatin1String("Transform");
             CreateNodeArgs args(PLUGINID_OFX_TRANSFORM, isTrackerNode);
             args.setProperty<int>(kCreateNodeArgsPropPluginVersion, kTrackerTransformMajorVersion, 0);
+            args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
             args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
             args.setProperty<bool>(kCreateNodeArgsPropNoNodeGUI, true);
             args.setProperty<std::string>(kCreateNodeArgsPropNodeInitialName, transformName.toStdString());
