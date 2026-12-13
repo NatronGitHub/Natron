@@ -34,6 +34,7 @@
 #include <QTimer>
 
 #include <QAction>
+#include <QApplication>
 #include <QVBoxLayout>
 #include <QCheckBox>
 #include <QPalette>
@@ -1171,6 +1172,10 @@ ViewerTab::ViewerTab(const std::list<NodeGuiPtr> & existingNodesContext,
             _imp->syncViewerButton->setChecked(true);
         }
     }
+
+    // the keyboard focus of the overlays follows that of the viewer's widget tree (updateOverlaysFocus())
+    _imp->focusTracker = new ViewerTabFocusTracker(this);
+    qApp->installEventFilter(_imp->focusTracker);
 }
 
 NATRON_NAMESPACE_EXIT

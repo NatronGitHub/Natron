@@ -45,8 +45,8 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - I2
      - `ofxInteract.h:50-56 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxInteract.h#L50-L56>`__ kOfxInteractPropPixelScale, double X2, "interact instance and actions (read only)": "size of a real screen pixel under the interact's canonical projection"
      - MUST (valid value)
-     - Hooked on instance and args (ofxhI:103,136,168,185). Viewer: ``ViewerGL::getPixelScale`` (Gui/ViewerGL.cpp:3861) = 1/zoom, in Qt logical pixels, not device pixels (the Natron extension kOfxInteractPropScreenPixelRatio gives the ratio). Param interact: 1,1 (Gui/CustomParamInteract.cpp:227), consistent with its pixel projection.
-     - PARTIAL (HiDPI: logical pixels, see problem 7)
+     - Hooked on instance and args (ofxhI:103,136,168,185). Viewer: ``ViewerGL::getPixelScale`` (Gui/ViewerGL.cpp:3861) = 1/zoom, in Qt logical pixels, not device pixels (the Natron extension kOfxInteractPropScreenPixelRatio gives the ratio). Param interact: 1,1 (Gui/CustomParamInteract.cpp:227), consistent with its pixel projection. A screen pixel is a logical pixel on HiDPI screens, as the DrawSuite implies ("The host should adjust for screen density"); see :ref:`ofx-host-conformance-ambiguities`.
+     - OK (by decision: logical pixels)
    * - I3
      - `ofxInteract.h:60-69 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxInteract.h#L60-L69>`__ kOfxInteractPropBackgroundColour, double X3, 0..1, RO on instance and in Draw args
      - MUST
@@ -130,8 +130,8 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - I19
      - `ofxInteract.h:267-302 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxInteract.h#L267-L302>`__ PenMotion: "issued whenever the pen moves an the interact's has focus ... whether the pen is currently up or down"; inArgs incl. PenPosition, PenViewportPosition, PenPressure; pre: GainFocus called
      - MUST (args) / SHOULD (focus)
-     - Args: ``Instance::penAction`` (ofxhI:504-536; see I6, I7 for the values). Focus: viewer overlays get GainFocus when the ViewerGL gets Qt focus (ViewerGL.cpp:3273-3285, ``setFocus()`` on press :1889; focus policy commented out :135), but PenMotion is sent on every hover with mouse tracking, before any click, and interacts created while the viewer already has focus never get GainFocus. Param interacts get the focus on click (I24).
-     - PARTIAL
+     - Args: ``Instance::penAction`` (ofxhI:504-536; see I6, I7 for the values). Focus is the keyboard focus of the viewer's widget tree: the ``ViewerTab`` or one of its children (``ViewerTab::updateOverlaysFocus``, from an application event filter at each FocusIn and FocusOut). Inside Natron the focus follows the mouse: the mouse over the viewer gives it the focus (``PanelWidget::enterEventBase``), unless a text field keeps it (``Gui::isFocusStealingPossible``: a Natron text field, a ``LineEdit`` such as a parameter's field, a filter field or a node's name in its settings panel, from the click that gives it the focus until Return commits its text, and while text is typed; a plain ``QLineEdit`` and the multi-line text fields, the Script Editor and a multi-line parameter, always). After Return with the mouse already over the viewer, the viewer takes the focus at once (``LineEdit::giveFocusToPanelUnderMouse``). A click gives it (``setFocus()`` in ``ViewerGL::mousePressEvent``). Natron's windows get the keyboard focus only from the system. An OpenFX interact gets GainFocus when the viewer gets the focus, before the pen motions of the hover, and gets PenMotion, PenDown, PenUp and the key actions only after that GainFocus from the viewer (``ViewerTabPrivate::overlayMayGetEvents``): none while the viewer doesn't have the focus or its window isn't the active one. On a click that gives the viewer the focus, a PenMotion at the click comes between GainFocus and PenDown (``ViewerTab::notifyOverlaysPenDown``). Natron's own overlays (Roto, Tracker), and the handles that Natron draws for a plug-in without an interact, are not OpenFX interacts: they get the pen motions of the hover also without the focus. An overlay that appears while the viewer has the focus (its node created, activated or enabled, its settings panel opened) gets GainFocus then if the viewer's window (the main window, or the floating window of its pane) is the active one (``Gui::giveFocusToNewOverlaysLater``, ``ViewerTab::giveFocusToNewOverlaysNow``), else when the window is activated again and gives the viewer the focus back, and in any case before its first pen or key action (``ViewerTab::giveFocusToNewOverlays``, Gui/ViewerTab20.cpp). Param interacts get the focus on click (I24). See :ref:`ofx-host-conformance-ambiguities`. Tests: Tests/gui/test_overlay_focus.py, test_hover_focus_committed_field.py, test_overlay_builtin_hover.py.
+     - OK
    * - I20
      - `ofxInteract.h:293-300 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxInteract.h#L293-L300>`__, 331-338, 367-374 post: "if the instance returns kOfxStatOK the host should not pass the pen motion to any other interactive object" (PenMotion/Down/Up)
      - SHOULD
@@ -150,8 +150,8 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - I23
      - `ofxInteract.h:478-526 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxInteract.h#L478-L526>`__ GainFocus/LoseFocus inArgs (EffectInstance, PixelScale, BackgroundColour, Time, RenderScale); `ofxInteracts.rst:189-191 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxInteracts.rst?plain=1#L189-L191>`__ "should be issued a gain focus action before any key or pen actions ... and a lose focus action when it goes"
      - SHOULD
-     - Args: ofxhI:700-760. Viewer: see I19.
-     - PARTIAL (see I19)
+     - Args: ofxhI:700-760. Viewer: GainFocus as in I19. LoseFocus goes to the overlays that got GainFocus from the viewer (``ViewerTab::takeFocusFromOverlays``), when the focus leaves its widget tree, and when the viewer is removed (``ViewerTab::notifyOverlaysViewerRemoved``, from ``Gui::removeViewerTab`` and ``~ViewerTab``), which gets no FocusOut. Never in the middle of a drag: when the focus goes while a mouse button is down, LoseFocus comes after its PenUp (``notifyOverlaysPenUp``), or once the dialog is gone when the focus went to a dialog shown during the drag, whose PenUp the viewer never gets; the drag keeps its pen actions until then but gets no key action. A held mouse button keeps the focus where the drag started, so only a window deactivation, a dialog or a programmatic focus change can move it during a drag, and only the last one, inside Natron's window, can bring the dragging viewer a key from elsewhere (a modifier that Natron passes on); only a viewer removed during a drag, and a dialog that took the drag's PenUp, end the drag without a PenUp. When the focus goes while a dialog shows (a plug-in's message), the LoseFocus waits until the last dialog is gone (``ShowingDialogScope`` in Gui/GuiAppInstance.cpp, then ``ViewerTab::giveFocusToNewOverlaysNow``), and the interact gets no pen or key action meanwhile, unless the focus comes back to the viewer first. An overlay has one interact for all the viewers: a viewer that gets the focus first takes it from the other viewers (``ViewerTab::takeFocusFromOtherViewers``), and gives none to an overlay whose drag goes on in another viewer until its PenUp. Key actions: an OpenFX interact gets them only after its GainFocus from the viewer, so only while the viewer has the focus and its window is the active one. The keys that Natron passes to a viewer without the focus (``Gui::keyPressEvent`` and ``keyReleaseEvent``: a modifier key to the first viewer, a key that no other panel took to the panel of the last click) still reach the viewer and its shortcuts, but no OpenFX interact; a viewer gets each modifier key once, from the focus, the panel of the last click or the first viewer. The overlays get the state of the modifiers with each pen action (``kNatronOfxInteractPropKeyModifiers``, which the Support library reads), so they don't need the key actions of the modifier keys. See :ref:`ofx-host-conformance-ambiguities`. Test: Tests/gui/test_overlay_focus.py.
+     - OK
    * - I24
      - `ofxInteracts.rst:161-182 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxInteracts.rst?plain=1#L161-L182>`__ param interacts receive pen/key/focus actions "whenever the interact has the input focus"
      - SHOULD
@@ -180,8 +180,8 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - I29
      - `ofxParam.h:218-240 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L218-L240>`__ kOfxParamPropInteractSizeAspect ("the custom interface ... will be of a size with this aspect ratio"), MinimumSize ("Any custom interface will not be less than this size"), PreferedSize ("A host should attempt to set ... to be this size") — param descriptor properties
      - MUST / SHOULD
-     - The plug-in sets these on the *param* descriptor (HS ofxhParam.cpp), the Support library on the interact descriptor (``OFX::ParamInteractDescriptor``). ``OfxParamOverlayInteract::getMinimumSize``/``getPreferredSize``/``getPixelAspectRatio`` (Engine/OfxOverlayInteract.cpp) read the parameter instance, and the interact descriptor when the parameter has the default value; the aspect as a double. ``CustomParamInteract`` applies the minimum size (``setMinimumSize``) and the preferred size (``sizeHint``). The aspect is read but not applied to the widget (the default is 1, so applying it would make every custom interface square unless the plug-in set it).
-     - PARTIAL (aspect not applied)
+     - The plug-in sets these on the *param* descriptor (HS ofxhParam.cpp), the Support library on the interact descriptor (``OFX::ParamInteractDescriptor``). ``OfxParamOverlayInteract::getMinimumSize``/``getPreferredSize``/``getPixelAspectRatio`` (Engine/OfxOverlayInteract.cpp) read the parameter instance, and the interact descriptor when the parameter has the default value; the aspect as a double. ``CustomParamInteract`` applies the minimum size, rounded up (``minimumSizeHint``; with an aspect of 0, ``setMinimumSize``), and the preferred size (``sizeHint``). With an aspect other than 0, it has a ``Maximum`` horizontal and a ``Fixed`` vertical size policy, and the height of its size hint is that of the aspect ratio for the width it has (``CustomParamInteract::sizeHint``, ``heightForWidth``, updated at each width change), not a Qt height for width, which the settings panel's tab widget would ask for a width of 0: the widget gets its preferred size when the settings panel has room for it, and is otherwise narrower, with the aspect ratio, never below its minimum size. That height is also its minimum height, so that a floating settings panel shorter than its contents scrolls instead of squeezing it. Where scroll bars take room (Linux, Windows), the height for the width could loop at the height where the panel's vertical scroll bar appears (with the bar, the interact is narrower, so shorter, so the bar goes): a width that goes back to the previous one by at most the scroll bar's width keeps its height (``CustomParamInteract::resizeEvent``), so the layout settles, with an aspect ratio off by at most the scroll bar's width until the next width change. The settings panel's height is the size hint of its current page plus the real height of the tab bar and frame (``DockablePanelTabWidget::sizeHint``: 22 px on macOS, 30 px with Natron's style sheet on Linux), so that no row is squeezed. With the default aspect, 1, a wide interact that sets no aspect is square when the panel is narrower than its preferred width. See :ref:`ofx-host-conformance-ambiguities`. Test: Tests/gui/test_param_interact_aspect.py.
+     - OK
 
 2. ofxDrawSuite.h (RB-2.6)
 --------------------------
@@ -483,22 +483,16 @@ Problems (MISSING / WRONG / PARTIAL), by severity
 Wrong results / wrong behaviour
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-1. **I29 PARTIAL: kOfxParamPropInteractSizeAspect is not applied to custom param interacts.** ``OfxParamOverlayInteract::getPixelAspectRatio`` reads it (as a double, from the parameter, or from the interact descriptor when the parameter has the default), but ``CustomParamInteract`` does not use it; the minimum and preferred sizes are applied.
-
-2. **I16 MISSING: an interact whose Draw returns kOfxStatFailed is not ignored afterwards.** HS drawAction keeps ``_state``; Natron ignores the status (``OfxEffectInstance::drawOverlay``, ``CustomParamInteract::paintGL``). Second check: in HostSupport, ``_state = eFailed`` is only set by describe and createInstance (ofxhI:77, 417), and in Natron by ``OfxParamOverlayInteract::destroyInstanceAction``; nothing sets it after a failed Draw.
+1. **I16 MISSING: an interact whose Draw returns kOfxStatFailed is not ignored afterwards.** HS drawAction keeps ``_state``; Natron ignores the status (``OfxEffectInstance::drawOverlay``, ``CustomParamInteract::paintGL``). Second check: in HostSupport, ``_state = eFailed`` is only set by describe and createInstance (ofxhI:77, 417), and in Natron by ``OfxParamOverlayInteract::destroyInstanceAction``; nothing sets it after a failed Draw.
 
 Spec-only
 ~~~~~~~~~
 
-3. **I19/I23 PARTIAL: GainFocus is not guaranteed before pen actions** in viewers (hover PenMotion before the first click; overlays created while the viewer already has focus never get GainFocus). ViewerGL.cpp:135-136, 1889, 3273-3300.
+2. **I20 PARTIAL (deliberate): PenUp and KeyUp are sent to every overlay** even after one returned kOfxStatOK (ViewerTab20.cpp:699-701, 931-935). **Deliberate, won't fix.**
 
-4. **I20 PARTIAL (deliberate): PenUp and KeyUp are sent to every overlay** even after one returned kOfxStatOK (ViewerTab20.cpp:699-701, 931-935). **Deliberate, won't fix.**
+3. **I1 PARTIAL: kOfxInteractPropSlaveToParam** is read once after createInstance for overlays and never for param interacts.
 
-5. **I1 PARTIAL: kOfxInteractPropSlaveToParam** is read once after createInstance for overlays and never for param interacts.
-
-6. **I2 PARTIAL (low, ambiguous): kOfxInteractPropPixelScale is per logical pixel**, not per "real screen pixel" on HiDPI screens (ViewerGL.cpp:3861-3868); Natron offers kOfxInteractPropScreenPixelRatio as an extension.
-
-7. **K14 PARTIAL (low): duplicate-version path ranking uses the last matching string prefix** of the plug-in path list (ofxhAPI:690-704).
+4. **K14 PARTIAL (low): duplicate-version path ranking uses the last matching string prefix** of the plug-in path list (ofxhAPI:690-704).
 
 NEXT items met: kOfxImageEffectPropMetalTextureSupported, Win-arm64ec folder, kOfxInteractPropKeyModifiers (OFX 1.6, under ``#ifdef``), the interact cursor extension (a Natron extension).
 
@@ -515,9 +509,9 @@ Over the 72 table rows (sections 1, 2, 4, 5, 6; the DrawSuite section 3 is not c
    * - verdict
      - count
    * - OK
-     - 58
+     - 63
    * - PARTIAL
-     - 8
+     - 3
    * - WRONG
      - 0
    * - MISSING

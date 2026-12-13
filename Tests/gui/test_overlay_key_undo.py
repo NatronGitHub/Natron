@@ -27,6 +27,11 @@ fit_viewer()
 
 x = node.getParam("x")
 y = node.getParam("y")
+# the mouse over the viewer gives it the keyboard focus, and the overlay its GainFocus, before which an OpenFX
+# interact gets no key action
+cx, cy = rod_center(gen)
+NatronGuiTest.penEvent("Viewer1", "move", cx, cy, "none")
+wait_idle()
 
 
 def values():

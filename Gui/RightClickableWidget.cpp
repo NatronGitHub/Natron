@@ -38,6 +38,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 
 #include "Gui/CurveWidget.h"
 #include "Gui/GuiMacros.h"
+#include "Gui/GuiTest.h"
 #include "Gui/Histogram.h"
 #include "Gui/NodeGraph.h"
 #include "Gui/ViewerGL.h"
@@ -73,7 +74,9 @@ RightClickableWidget::enterEvent(QtCompat::QEnterEvent* e)
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
 
-    QWidget* currentFocus = qApp->focusWidget();
+    // (in the GUI tests, the widget of the synthetic focus, as in Gui::isFocusStealingPossible(): a parameter's field
+    // that has it keeps it)
+    QWidget* currentFocus = GuiTest::focusWidget();
     bool canSetFocus = !currentFocus ||
                        dynamic_cast<ViewerGL*>(currentFocus) ||
                        dynamic_cast<CurveWidget*>(currentFocus) ||

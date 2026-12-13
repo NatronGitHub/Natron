@@ -32,6 +32,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <QtCore/QCoreApplication>
@@ -80,6 +81,7 @@
 #include "Gui/Edge.h"
 #include "Gui/Gui.h"
 #include "Gui/GuiAppInstance.h"
+#include "Gui/GuiApplicationManager.h" // isGuiTestNoFocus()
 #include "Gui/NodeGraph.h"
 #include "Gui/NodeGui.h"
 #include "Gui/TimeLineGui.h"
@@ -111,6 +113,8 @@ struct GuiTestState
     QPointer<QWidget> hovered; // the widget of the last synthetic pen event (for Enter/Leave)
     QPointer<QWidget> focused; // the target of the last synthetic key event or press (for FocusIn/FocusOut)
     std::vector<QPointer<QWidget> > activated; // the widgets that got a synthetic WindowActivate (updateActivated())
+    // the windows deactivated by setWindowActive(), each with the focus widget it had (it gets it back when activated)
+    std::vector<std::pair<QPointer<QWidget>, QPointer<QWidget> > > deactivated;
     std::vector<QPointer<QWidget> > openedSubmenus; // submenus opened by a menu answer (not answered again)
     QPointer<QDrag> drag; // the drag of GuiTest::execDrag(), until it is dropped
     QPointer<QWidget> dragOver; // the widget the drag is over (for DragEnter/DragLeave)
@@ -128,6 +132,7 @@ struct GuiTestState
         , hovered()
         , focused()
         , activated()
+        , deactivated()
         , openedSubmenus()
         , drag()
         , dragOver()
@@ -1171,14 +1176,27 @@ updateFocused(QWidget* w)
 {
     QPointer<QWidget>& focused = state().focused;
 
-    if ( !w || (focused == w) ) {
+    if (!w) {
         return;
     }
-    if (focused) {
-        QFocusEvent out(QEvent::FocusOut, Qt::OtherFocusReason);
-        QCoreApplication::sendEvent(focused.data(), &out);
+    // a key or a press in a deactivated window activates it, as a click would
+    std::vector<std::pair<QPointer<QWidget>, QPointer<QWidget> > >& deactivated = state().deactivated;
+    for (std::size_t i = 0; i < deactivated.size(); ++i) {
+        if ( deactivated[i].first == w->window() ) {
+            deactivated.erase( deactivated.begin() + i );
+            break;
+        }
     }
+    if (focused == w) {
+        return;
+    }
+    // as in Qt, GuiTest::focusWidget() is already the new focus widget during the FocusOut of the old one
+    QPointer<QWidget> old = focused;
     focused = w;
+    if (old) {
+        QFocusEvent out(QEvent::FocusOut, Qt::OtherFocusReason);
+        QCoreApplication::sendEvent(old.data(), &out);
+    }
     QFocusEvent in(QEvent::FocusIn, Qt::OtherFocusReason);
     QCoreApplication::sendEvent(w, &in);
 }
@@ -1308,7 +1326,14 @@ py_penEvent(PyObject* /*self*/,
     // the substitute of QCursor::pos() in test mode
     state().cursorPos = global;
     state().cursorPosSet = true;
+    QPointer<QWidget> window = w->window();
+    QPointer<QWidget> windowFocus = window->focusWidget();
     updateHovered(w, pos);
+    if ( window && (window->focusWidget() != windowFocus.data()) && window->focusWidget() ) {
+        // the Enter gave the focus (inside Natron the focus follows the mouse: PanelWidget::enterEventBase()): the
+        // synthetic focus follows, before the event itself
+        GuiTest::focusGivenByMouse( window->focusWidget() );
+    }
     if ( (evType == QEvent::MouseButtonPress) || (evType == QEvent::MouseButtonDblClick) ) {
         // the target, not a graph's viewport
         updateFocused(target);
@@ -1511,6 +1536,128 @@ py_keyEvent(PyObject* /*self*/,
     updateFocused(w);
     QKeyEvent e( evType, key, mods, keyText(key, mods) );
     QCoreApplication::sendEvent(w, &e);
+    QCoreApplication::processEvents();
+
+    Py_RETURN_NONE;
+}
+
+// hasFocus(target): whether target (as for penEvent()), resolved through its focus proxies, has the keyboard focus.
+PyObject*
+py_hasFocus(PyObject* /*self*/,
+            PyObject* args)
+{
+    const char* targetName = 0;
+
+    if ( !PyArg_ParseTuple(args, "s", &targetName) ) {
+        return 0;
+    }
+    QWidget* w = findTarget(targetName);
+    if (!w) {
+        return 0;
+    }
+    while ( w->focusProxy() ) {
+        w = w->focusProxy();
+    }
+
+    return PyBool_FromLong( w == GuiTest::focusWidget() );
+}
+
+// syntheticFocus(): whether the harness fakes the keyboard focus (NATRON_TEST_NO_FOCUS, the default in test mode)
+PyObject*
+py_syntheticFocus(PyObject* /*self*/,
+                  PyObject* /*args*/)
+{
+    return PyBool_FromLong( GuiApplicationManager::isGuiTestNoFocus() );
+}
+
+// draftRender(): whether the viewers render in draft mode, as during a drag of an overlay (Gui::isDraftRenderEnabled())
+PyObject*
+py_draftRender(PyObject* /*self*/,
+               PyObject* /*args*/)
+{
+    Gui* gui = getGui();
+
+    return PyBool_FromLong( gui && gui->isDraftRenderEnabled() );
+}
+
+// setFocus(target): a programmatic QWidget::setFocus() on target (as for penEvent()), resolved through its focus
+// proxies: what a Python callback or Natron's code can do during a drag, which no user action can. With the synthetic
+// focus, the synthetic focus moves as the real one would (in a window deactivated by setWindowActive(), only when it
+// is activated again).
+PyObject*
+py_setFocus(PyObject* /*self*/,
+            PyObject* args)
+{
+    const char* targetName = 0;
+
+    if ( !PyArg_ParseTuple(args, "s", &targetName) ) {
+        return 0;
+    }
+    QWidget* w = findTarget(targetName);
+    if (!w) {
+        return 0;
+    }
+    while ( w->focusProxy() ) {
+        w = w->focusProxy();
+    }
+    if ( GuiApplicationManager::isGuiTestNoFocus() ) {
+        GuiTest::focusGivenByMouse(w); // the same rule as the focus that the mouse gives
+    } else {
+        w->setFocus(Qt::OtherFocusReason);
+    }
+    QCoreApplication::processEvents();
+
+    Py_RETURN_NONE;
+}
+
+// The window of target deactivated or activated again, as when the user switches to another application and
+// back: the focus widget of a deactivated window loses the focus (FocusOut, ActiveWindowFocusReason), and gets it
+// back (FocusIn) when the window is activated. GuiTest::isActiveWindow() follows it.
+PyObject*
+py_setWindowActive(PyObject* /*self*/,
+                   PyObject* args)
+{
+    const char* targetName = 0;
+    int active = 1;
+
+    if ( !PyArg_ParseTuple(args, "sp", &targetName, &active) ) {
+        return 0;
+    }
+    if ( !GuiApplicationManager::isGuiTestNoFocus() ) {
+        PyErr_SetString(PyExc_RuntimeError, "setWindowActive() needs the synthetic focus (NATRON_TEST_NO_FOCUS=1)");
+
+        return 0;
+    }
+    QWidget* w = findTarget(targetName);
+    if (!w) {
+        return 0;
+    }
+    QWidget* window = w->window();
+    GuiTestState& s = state();
+    std::vector<std::pair<QPointer<QWidget>, QPointer<QWidget> > >::iterator it = s.deactivated.begin();
+    while ( (it != s.deactivated.end()) && (it->first != window) ) {
+        ++it;
+    }
+    if (!active) {
+        if ( it == s.deactivated.end() ) {
+            QPointer<QWidget> old;
+            if ( s.focused && (s.focused->window() == window) ) {
+                old = s.focused;
+                s.focused.clear();
+                QFocusEvent out(QEvent::FocusOut, Qt::ActiveWindowFocusReason);
+                QCoreApplication::sendEvent(old.data(), &out);
+            }
+            s.deactivated.push_back( std::make_pair(QPointer<QWidget>(window), old) );
+        }
+    } else if ( it != s.deactivated.end() ) {
+        QPointer<QWidget> focus = it->second;
+        s.deactivated.erase(it);
+        if (focus && !s.focused) {
+            s.focused = focus;
+            QFocusEvent in(QEvent::FocusIn, Qt::ActiveWindowFocusReason);
+            QCoreApplication::sendEvent(focus.data(), &in);
+        }
+    }
     QCoreApplication::processEvents();
 
     Py_RETURN_NONE;
@@ -1884,6 +2031,25 @@ PyMethodDef guiTestMethods[] = {
       "Send one key press (type 'press') or release ('release') of key (a key in QKeySequence portable text, or "
       "'Shift', 'Ctrl', 'Alt' or 'Meta' for a modifier key) to target (as for sendKey()), without shortcuts: e.g. "
       "a modifier key held during pen events." },
+    { "hasFocus", py_hasFocus, METH_VARARGS,
+      "hasFocus(target) -> bool\n"
+      "Whether target (as for penEvent()), resolved through its focus proxies, has the keyboard focus." },
+    { "syntheticFocus", py_syntheticFocus, METH_NOARGS,
+      "syntheticFocus() -> bool\n"
+      "True with the synthetic keyboard focus (NATRON_TEST_NO_FOCUS, the default in test mode), False with the real "
+      "one (NATRON_TEST_NO_FOCUS=0)." },
+    { "draftRender", py_draftRender, METH_NOARGS,
+      "draftRender() -> bool\n"
+      "Whether the viewers render in draft mode, as during a drag of an overlay." },
+    { "setFocus", py_setFocus, METH_VARARGS,
+      "setFocus(target)\n"
+      "A programmatic setFocus() on target (as for penEvent()), as a Python callback or Natron's code can do during a "
+      "drag, which no user action can; the synthetic focus follows." },
+    { "setWindowActive", py_setWindowActive, METH_VARARGS,
+      "setWindowActive(target, active)\n"
+      "Deactivate the window of target (active False), as when the user switches to another application: its focus "
+      "widget loses the focus, and gets it back when the window is activated again (active True), or a key or a "
+      "press in that window activates it." },
     { "getDisplayedPixel", py_getDisplayedPixel, METH_VARARGS,
       "getDisplayedPixel(viewer, x, y) -> (r, g, b, a)\n"
       "The 8-bit colour displayed by the viewer at the canvas coordinates (x, y), after the display LUT." },
@@ -2132,6 +2298,28 @@ runTestScript(const QString& path)
 } // anonymous namespace
 
 namespace GuiTest {
+void
+focusGivenByMouse(QWidget* w)
+{
+    if ( !w || !appPTR || !appPTR->isTestMode() || !GuiApplicationManager::isGuiTestNoFocus() ) {
+        return;
+    }
+    // as the real focus in an active window. In a window deactivated by setWindowActive(), the widget gets it only
+    // when the window is activated again (setFocus() in an inactive window activates nothing).
+    QWidget* window = w->window();
+    bool inDeactivated = false;
+    std::vector<std::pair<QPointer<QWidget>, QPointer<QWidget> > >& deactivated = state().deactivated;
+    for (std::size_t i = 0; i < deactivated.size(); ++i) {
+        if ( deactivated[i].first == window ) {
+            deactivated[i].second = w;
+            inDeactivated = true;
+        }
+    }
+    if (!inDeactivated) {
+        updateFocused(w);
+    }
+}
+
 QPoint
 cursorPos()
 {
@@ -2149,6 +2337,46 @@ cursorPos()
     }
 
     return QCursor::pos();
+}
+
+QWidget*
+focusWidget()
+{
+    if ( appPTR && appPTR->isTestMode() && GuiApplicationManager::isGuiTestNoFocus() ) {
+        return state().focused.data();
+    }
+
+    return QApplication::focusWidget();
+}
+
+bool
+isActiveWindow(const QWidget* w)
+{
+    if (!w) {
+        return false;
+    }
+    if ( appPTR && appPTR->isTestMode() && GuiApplicationManager::isGuiTestNoFocus() ) {
+        const std::vector<std::pair<QPointer<QWidget>, QPointer<QWidget> > >& deactivated = state().deactivated;
+        for (std::size_t i = 0; i < deactivated.size(); ++i) {
+            if ( deactivated[i].first == w->window() ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    return w->isActiveWindow();
+}
+
+Qt::MouseButtons
+mouseButtons()
+{
+    if ( appPTR && appPTR->isTestMode() ) {
+        return state().pressedButtons;
+    }
+
+    return QGuiApplication::mouseButtons();
 }
 
 void

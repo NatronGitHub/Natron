@@ -22,7 +22,7 @@ in ``libs/OpenFX/HostSupport/src/``. Other Natron files are named without their 
 (``Engine/`` or ``Gui/``).
 
 The table rows have their own identifiers (H, T, P, S, L, R); the problems at the end of the page
-are numbered "Problem 1" to "Problem 8", and the verdict column refers to them as "problem N".
+are numbered "Problem 1" to "Problem 7", and the verdict column refers to them as "problem N".
 
 Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but contradicts the spec); **PARTIAL** (partly implemented, or only in some cases); **N/A** (does not apply to Natron); **NEXT** (seen, but out of scope of these pages). The level column gives the strength of the spec statement (MUST, SHOULD, MAY) or DEFAULT for a default value. Spec references link to the upstream ``OFX_Release_1.5.1`` tag. Code references are plain paths. Where they give line numbers, these are those of Natron 7dea437a6 and HostSupport 93c21ed7, and they are not updated when the code moves; references by function name are those of 01c7767d1 and c7ffe369. Items marked **deliberate, won't fix** are known deviations that Natron keeps on purpose.
 
@@ -225,8 +225,8 @@ Table 3: ofxParam.h, parameter properties
    * - P-Int3
      - `ofxParam.h:209-240 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L209-L240>`__ InteractSizeAspect (default 1), MinimumSize (10,10), PreferedSize (10,10) on the **param descriptor**; "A host should attempt to set ... to be this size"
      - SHOULD
-     - Defaults OK (hP.cpp:531-533). Natron also declares them on the interact descriptor, where the Support library sets them (OIEI.cpp ``getOfxParamOverlayInteractDescProps``). A value the plug-in set on the param wins over the interact descriptor's (``OfxParamOverlayInteract::getMinimumSize``, ``getPreferredSize`` and ``getPixelAspectRatio`` in OfxOverlayInteract.cpp); a param value equal to the default (10x10, aspect 1) counts as unset. The widget takes the minimum and preferred sizes (Gui/CustomParamInteract.cpp); the aspect is read as a double but not applied to the widget
-     - PARTIAL (problem 6)
+     - Defaults OK (hP.cpp:531-533). Natron also declares them on the interact descriptor, where the Support library sets them (OIEI.cpp ``getOfxParamOverlayInteractDescProps``). A value the plug-in set on the param wins over the interact descriptor's (``OfxParamOverlayInteract::getMinimumSize``, ``getPreferredSize`` and ``getPixelAspectRatio`` in OfxOverlayInteract.cpp); a param value equal to the default (10x10, aspect 1) counts as unset. The widget keeps the aspect ratio, and takes the preferred size when the panel has room for it, never less than the minimum size (Gui/CustomParamInteract.cpp; see interacts I29)
+     - OK
    * - P1
      - `ofxParam.h:242-249 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L242-L249>`__ ParamPropType, ro, "set to the type the parameter was created with"
      - MUST
@@ -290,8 +290,8 @@ Table 3: ofxParam.h, parameter properties
    * - P13
      - `ofxParam.h:404-429 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L404-L429>`__ Default per type (0 / "" / nullptr for Bytes; none for Group/Page/PushButton), inst rw
      - DEFAULT
-     - hP.cpp:205-233, 576-582; notify → setDefault (e.g. OPI.cpp:808). On project load, ``cloneDefaultValues`` replaces the plug-in default with the default saved in the project (Node.cpp:1174) for every knob in the project: "reset to default" then gives the old plug-in default (spec `ofxParameter.rst:629-632 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L629-L632>`__ step 4 says the plug-in defaults)
-     - PARTIAL (low)
+     - hP.cpp:205-233, 576-582; notify → setDefault (e.g. OPI.cpp:808). On project load, ``cloneDefaultValues`` replaces the plug-in default with the default saved in the project (Node.cpp:1174) for every knob in the project: "reset to default" then gives the old plug-in default (spec `ofxParameter.rst:629-632 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L629-L632>`__ step 4 says the plug-in defaults). Kept on purpose, as the "should" of that text allows: the defaults set from Python or by a PyPlug survive a save (see :ref:`ofx-host-conformance-ambiguities`)
+     - PARTIAL (deliberate, won't fix)
    * - P14
      - `ofxParam.h:431-487 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L431-L487>`__ DoubleType default Plain; Angle in degrees, Scale, Time/AbsoluteTime in frames, X/Y/XY(Absolute) canonical
      - DEFAULT
@@ -548,7 +548,7 @@ Table 5: Parameter persistence / project load (`ofxParameter.rst:612-640 <https:
      - Saved setup → plug-in defaults (step 4)
      - MUST
      - Defaults overwritten by the defaults saved in the project (Node.cpp:1174): see P13
-     - PARTIAL (low)
+     - PARTIAL (deliberate, won't fix)
    * - L6
      - SyncPrivateData before save/copy (`ofxParam.h:283-293 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L283-L293>`__, `ofxParameter.rst:20-25 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L20-L25>`__)
      - MUST
@@ -667,17 +667,15 @@ Spec-only / UI / return codes
 
 **Problem 5. Custom params are always hidden and disabled, so their InteractV1 is never shown (PARTIAL).** Spec `ofxParameter.rst:381-394 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L381-L394>`__. OIEI.cpp ``newParam`` makes them secret and disabled; ``OfxCustomInstance::setSecret`` and ``setEnabled`` (OPI.cpp) are no-ops (T14).
 
-**Problem 6. The param interact aspect is not applied (PARTIAL).** Spec `ofxParam.h:209-240 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L209-L240>`__. Natron reads kOfxParamPropInteractSizeAspect (``OfxParamOverlayInteract::getPixelAspectRatio``), but the widget doesn't keep that aspect (Gui/CustomParamInteract.cpp). Also, a size or aspect set on the param that equals the default (10x10, aspect 1) counts as unset, so the interact descriptor's value is used instead (P-Int3).
+**Problem 6. Project load replaces plug-in defaults with the defaults saved in the project (PARTIAL, deliberate).** Spec `ofxParameter.rst:630 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L630>`__ (step 4). ``cloneDefaultValues`` in Node.cpp; this only affects "reset to default" for knobs saved in the project (P13, L5). **Deliberate, won't fix:** the defaults that Python or a PyPlug set survive a save.
 
-**Problem 7. Project load replaces plug-in defaults with the defaults saved in the project (PARTIAL, low).** Spec `ofxParameter.rst:630 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L630>`__ (step 4). ``cloneDefaultValues`` in Node.cpp; this only affects "reset to default" for knobs saved in the project (P13, L5).
-
-**Problem 8. Small ones (PARTIAL, low):** ScriptName is ignored (Python uses the param name, P10); ShowTimeMarker is ignored (P17).
+**Problem 7. Small ones (PARTIAL, low):** ScriptName is ignored (Python uses the param name, P10); ShowTimeMarker is ignored (P17).
 
 NEXT items seen (out of scope): kOfxParamInterpType (HostSupport hP.cpp:676-685). InstanceChanged after project load is sent for clips only: params whose value changes after createInstance (links and expressions restored later) are not notified.
 
 Counts
 ------
 
-Table rows (105): OK 93, PARTIAL 9, WRONG 1, NEXT 2. Some topics appear in more than one row: paramCopy in S15 and R13, custom interpolation in H1, T15 and P32, ChoiceOrder in T9 and P25, the project defaults (problem 7) in P13 and L5.
+Table rows (105): OK 94, PARTIAL 8, WRONG 1, NEXT 2. Some topics appear in more than one row: paramCopy in S15 and R13, custom interpolation in H1, T15 and P32, ChoiceOrder in T9 and P25, the project defaults (problem 6) in P13 and L5.
 
-Distinct problems (1-8): 1 WRONG (3), 7 PARTIAL (1; 2 and 4 deliberate; 5, 6, 7, 8).
+Distinct problems (1-7): 1 WRONG (3), 6 PARTIAL (1; 2, 4 and 6 deliberate; 5, 7).

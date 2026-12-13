@@ -55,6 +55,27 @@ CLANG_DIAG_ON(uninitialized)
 
 NATRON_NAMESPACE_ENTER
 
+/**
+ * @brief An application event filter that makes the keyboard focus of the overlays follow that of the viewer's widget
+ * tree (the ViewerTab, its ViewerGL, its spin boxes...): ViewerTab::updateOverlaysFocus() at each FocusIn and FocusOut.
+ **/
+class ViewerTabFocusTracker
+    : public QObject
+{
+public:
+    explicit ViewerTabFocusTracker(ViewerTab* tab)
+        : QObject(tab)
+        , _tab(tab)
+    {
+    }
+
+protected:
+    virtual bool eventFilter(QObject* target, QEvent* e) OVERRIDE FINAL;
+
+private:
+    ViewerTab* _tab;
+};
+
 struct ViewerTabPrivate
 {
     struct InputName
@@ -200,6 +221,22 @@ struct ViewerTabPrivate
 
     bool hasPenDown;
     bool hasCaughtPenMotionWhileDragging;
+    // this viewer's drag switched the draft render on (the flag is global: the timeline, the sliders and the curve
+    // editor use it for their own drags)
+    bool draftRenderByDrag;
+
+    // The keyboard focus of the overlays: "An interact instance should be issued a gain focus action before any key
+    // or pen actions are issued, and a lose focus action when it goes" (ofxInteracts.rst). overlaysFocused is true
+    // while the keyboard focus is in the viewer's widget tree (focusTracker); focusedOverlays are the overlays that
+    // got GainFocus from this viewer and no LoseFocus since (ViewerTab::giveFocusToNewOverlays()); loseFocusOnPenUp
+    // is true when the focus went during a drag: the overlays get LoseFocus after its pen up, not in the middle of it.
+    bool overlaysFocused;
+    std::list<NodeWPtr> focusedOverlays;
+    bool loseFocusOnPenUp;
+    // an overlay got GainFocus since the last pen motion: the next pen down comes after a pen motion at its position
+    // (the click that gives the viewer the focus), where a plug-in may pick the handle under the pen
+    bool penMotionDue;
+    ViewerTabFocusTracker* focusTracker; // owned by the ViewerTab
 
     ViewerTabPrivate(ViewerTab* publicInterface,
                      ViewerInstance* node);
@@ -232,6 +269,12 @@ struct ViewerTabPrivate
 
     // Returns true if this node has a viewer context but it is not active
     bool hasInactiveNodeViewerContext(const NodePtr& node);
+
+    // Whether the overlay of node may get a pen action, or a key action (keyAction): an OFX plug-in's interact only
+    // after its GainFocus from this viewer, so only while the viewer has the keyboard focus and its window is the
+    // active one, and its pen actions also during the drag in which the focus went; Natron's own overlays (Roto,
+    // Tracker), and the host handles of a plug-in without an interact, always
+    bool overlayMayGetEvents(const NodePtr& node, bool keyAction = false) const;
 
     // the overlays drawn at the last redraw, in test mode (ViewerTab::getDrawnOverlays())
     std::list<ViewerTab::DrawnOverlay> drawnOverlays;

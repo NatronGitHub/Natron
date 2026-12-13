@@ -545,6 +545,18 @@ ViewerTab::centerViewer()
 
 ViewerTab::~ViewerTab()
 {
+    // no focus events from the children destroyed with the viewer
+    delete _imp->focusTracker;
+    _imp->focusTracker = NULL;
+    // a viewer destroyed without Gui::removeViewerTab(): its FocusOut never comes
+    try {
+        notifyOverlaysViewerRemoved();
+    } catch (const std::exception& e) {
+        // no exception out of a destructor (the LoseFocus actions run plug-in code)
+        qDebug() << "~ViewerTab: LoseFocus failed:" << e.what();
+    } catch (...) {
+        qDebug() << "~ViewerTab: LoseFocus failed";
+    }
     Gui* gui = getGui();
     if (gui) {
         NodeGraph* graph = nullptr;

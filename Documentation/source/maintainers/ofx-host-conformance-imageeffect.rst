@@ -246,8 +246,8 @@ Natron does not use HS ``Instance::getClipPreferences()``. It has its own path: 
    * - 6
      - `ofxClipPreferences.rst:161-170 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxClipPreferences.rst?plain=1#L161-L170>`__ components: "in all contexts, except for the general context, mandated input clips cannot have their component types remapped, nor can the output"; general output default "RGBA if any of the inputs is RGBA, otherwise A if the effect has any inputs, otherwise RGBA"
      - MUST/DEFAULT
-     - Default (EffectInstance.cpp:5404-5420 and :5483-5505): the output gets the "most components" of the connected inputs, mapped to the closest supported value. Example: RGB + Alpha inputs give RGB, where the spec says A. The plug-in's component writes are accepted on any clip in any context; nothing enforces the Filter/Transition/Paint/Retimer restrictions. checkMetadata only maps to supported components (:5790-5792).
-     - PARTIAL
+     - Default (``EffectInstance::getDefaultMetadata``): in the General context, the output gets the union of the components of the connected inputs other than the masks, mapped to the closest supported value: Alpha with Alpha gives Alpha, RGB with RGB gives RGB, Alpha with RGB or RGBA gives RGBA; with no input, RGBA. This is the rule of the NatronGitHub HostSupport and Support library (``getDefaultOutputClipComponents``); upstream HostSupport takes the most chromatic components instead (RGB with Alpha gives RGB). The spec's default covers RGBA and Alpha only (see :ref:`ofx-host-conformance-ambiguities`). In the Filter, Paint and Retimer contexts the output gets the Source's components, and in the Transition context SourceFrom, SourceTo and the output get the union of the two sources' (``OfxEffectInstance::getInputsWithOutputComponents``). In every context but General, the plug-in's requests for the components of the output and the mandated inputs are ignored, with a warning in the error log naming them (also the depth and the PAR in Paint, Transition and Retimer); optional inputs keep the plug-in's requests. Tests: ``OfxClipComponents.*``.
+     - OK (General default by decision)
    * - 7
      - `ofxClipPreferences.rst:174-177 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxClipPreferences.rst?plain=1#L174-L177>`__ the host "must map the clip to RGBA in a manner transparent to the plugin" for unsupported input components
      - MUST
@@ -274,7 +274,7 @@ Natron does not use HS ``Instance::getClipPreferences()``. It has its own path: 
      - The FPS is accepted (OfxImageEffectInstance.cpp:1523), but the output frame range is never remapped (OfxEffectInstance.cpp:1759-1828 has no FPS term). Input clip frame ranges are not converted to output time either (`ofxCoordSystem.rst:287-321 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxCoordSystem.rst?plain=1#L287-L321>`__; OfxClipInstance.cpp:432-447). Differing input FPS are refused at connection (NodeInputs.cpp:766-768) and warned about (EffectInstance.cpp:5851-5860). Either implement the mapping or advertise SetableFrameRate=0.
 
        Kept at 1 for 2.6: the plug-in's output FPS is honoured, and a plug-in that changes the number of frames maps time itself, with getTimeDomain and getFramesNeeded (openfx-misc Deinterlace "Double Framerate" does; a host-side mapping would apply its mapping a second time). The shipped plug-ins rely on the value 1: the openfx-io readers (GenericReader::getClipPreferences) set the file's FPS whatever the host says, and it is the only way Natron learns it (viewer playback, the writers' frame rate); openfx-misc Deinterlace only doubles the FPS, and NoOp only defines its "Set Frame Rate" parameter, when the host says 1. Advertising 0 would lose the doubled FPS and NoOp's parameter, and ignoring the readers' FPS would play and write every file at the project FPS. Nuke, Resolve, Fusion, Catalyst Edit and Vegas advertise 0 (`openfx-misc README-hosts.txt <https://github.com/NatronGitHub/openfx-misc/blob/master/README-hosts.txt>`__). Implementing the host-side mapping, as the spec models it (the output frame range scaled, input clips in output time), would change what NoOp and the readers expect.
-     - PARTIAL (kept for 2.6)
+     - PARTIAL (deliberate, won't fix; see :ref:`ofx-host-conformance-ambiguities`)
    * - 12
      - `ofxClipPreferences.rst:265-280 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxClipPreferences.rst?plain=1#L265-L280>`__ premult: the plug-in cannot change input premult; output default "premultiplied if any input premultiplied, otherwise unpremultiplied if any unpremultiplied, otherwise opaque"
      - DEFAULT
@@ -311,7 +311,7 @@ Which preferences can a host refuse, and what Natron does:
 
 - Frame rate: refusable when SetableFrameRate=0. Natron advertises 1 and accepts it, without time mapping; the plug-in maps time itself (3.11).
 
-- Components of mandated clips and the output in non-General contexts: refusable. Natron accepts them (3.6).
+- Components of mandated clips and the output in non-General contexts: refusable. Natron ignores them, with a warning (3.6).
 
 - Input premultiplication: never settable. Natron gives the plug-in no way to set it (OK).
 
@@ -338,8 +338,8 @@ N: Engine/OfxClipInstance.cpp. HS: ofxhClip.cpp.
    * - 2
      - `ofxImageEffect.h:893-917 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L893-L917>`__ and `ofxImageEffect.h:945-970 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L945-L970>`__ the None value "implying a clip is unconnected" (mapped and unmapped)
      - DEFAULT
-     - Unconnected clips report real values: unmapped depth = the plug-in's deepest supported depth (OfxClipInstance.cpp:192-206); unmapped components = the first input's components or RGBA (:233-256); mapped depth/components come from the default metadata (RGBA/float). kOfxImageClipPropConnected is correct (4.12), so plug-ins that check it are fine.
-     - PARTIAL (spec-only)
+     - An unconnected input clip, optional or not, reports kOfxImageComponentNone and kOfxBitDepthNone, mapped and unmapped (``OfxClipInstance::getComponents``, ``getUnmappedComponents``, ``getPixelDepth``, ``getUnmappedBitDepth``), also after it is disconnected. kOfxImageClipPropConnected is correct (4.11). Test: ``OfxClipComponents.*``.
+     - OK
    * - 3
      - `ofxImageEffect.h:945-970 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L945-L970>`__ Unmapped depth/components = value before mapping
      - MUST
@@ -364,12 +364,12 @@ N: Engine/OfxClipInstance.cpp. HS: ofxhClip.cpp.
      - `ofxImageEffect.h:1092-1116 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1092-L1116>`__ FrameRange, UnmappedFrameRange
      - MUST
      - Input node frame range or project range (:432-447, :528-540). No FPS mapping: the plug-in that changes the FPS maps time itself (3.11).
-     - PARTIAL (only matters with FPS changes; kept for 2.6, see 3.11)
+     - PARTIAL (deliberate, won't fix; only matters with FPS changes, see 3.11)
    * - 8
      - `ofxImageEffect.h:931-943 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L931-L943>`__, `ofxImageClip.rst:69-73 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxImageClip.rst?plain=1#L69-L73>`__ ContinuousSamples (and "frame rate should then be set to 0")
      - MUST
-     - :547-560 ``canRenderContinuously()``. The FPS is not zeroed for continuous clips.
-     - PARTIAL (spec-only)
+     - :547-560 ``canRenderContinuously()``. A continuous-sample clip keeps the frame rate of its input or of the project, as the "should" of the header allows: the writers take their frame rate from their input, and 0 would break them (see :ref:`ofx-host-conformance-ambiguities`).
+     - PARTIAL (deliberate, won't fix)
    * - 9
      - `ofxImageEffect.h:1282-1291 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1282-L1291>`__ clip FieldOrder
      - MUST
@@ -592,8 +592,8 @@ Mapping: N OfxEffectInstance.cpp:2164-2199 maps the property to ``eRenderSafetyU
    * - 6.4
      - HostFrameThreading=1 (FullySafe): "the host will attempt to multithread an effect instance by calling it's render function simultaneously ... different renderWindow ... same frame"; 0: "the host only ever calls the render function once per frame"
      - MAY/MUST
-     - FullySafeFrame splits the window into tiles when tiles are supported and threads are free (EffectInstanceRenderRoI.cpp:1305-1316, 1963-2005). With HostFrameThreading=0, Natron does not run concurrent tiles. It may still call render several times per frame, one after the other, with different windows (identity-based splitting ``optimizeRectsToRender`` :1319, and separate viewer requests).
-     - PARTIAL (spec-only)
+     - FullySafeFrame splits the window into tiles when tiles are supported and threads are free (EffectInstanceRenderRoI.cpp:1305-1316, 1963-2005). With HostFrameThreading=0, Natron does not split a frame across threads, which is what the header defines ("0 - which means that the plugin will perform any per frame SMP threading"). It may still call render several times per frame, one after the other, each with a partial window (the identity split ``optimizeRectsToRender`` :1319 during paint strokes, the tiles missing from the cache, separate viewer requests), which a plug-in that supports tiles accepts (see :ref:`ofx-host-conformance-ambiguities`).
+     - OK (by decision)
    * - 6.5
      - `ofxThreadSafety.rst:27-35 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxThreadSafety.rst?plain=1#L27-L35>`__ the only actions on render threads are Begin/Render/End, IsIdentity, FramesNeeded, RoD and RoI
      - MUST
@@ -736,9 +736,9 @@ Verdict counts
    * - verdict
      - count
    * - OK
-     - 85
+     - 88
    * - PARTIAL
-     - 18
+     - 15
    * - WRONG
      - 3
    * - MISSING
@@ -763,31 +763,27 @@ Wrong results
 
 3. **A sequential Writer is not rendered in frame order** (5.15 and 5.16, PARTIAL). In a render on disk, the nodes upstream of the Writer that need sequential rendering (SequentialRender=1, read on the instance each time) and the nodes downstream of them render one frame at a time, in frame order, without the frames cached before, and they get SequentialRenderStatus=1. The Writer itself gets SequentialRenderStatus=1 in every render on disk, while its frames are rendered by several threads, out of order; a sequential Writer such as WriteFFmpeg puts its frames in order itself.
 
-4. **PAR mismatch is resampled only through a Reformat that the user accepts** (3.8, PARTIAL). The Node Graph proposes a Reformat for a new input with another PAR, and Python raises ValueError unless the script uses ``Effect.connectInputWithReformat()``; project loads, PyPlugs and later upstream PAR changes keep the mismatch, which checkMetadata relabels with a warning. The target PAR is the other inputs', not the smallest of all inputs. **Frame-rate change is not mapped to the output frame range** (3.11 and 4.7, PARTIAL) although SetableFrameRate=1. SetableFrameRate stays 1 for 2.6, because the shipped readers, Deinterlace and NoOp rely on it (3.11). Second check: ``EffectInstance::Implementation::checkMetadata()``, ``Node::canConnectInput()`` (NodeInputs.cpp) and ``OfxEffectInstance::getFrameRange()`` (no FPS term).
+4. **PAR mismatch is resampled only through a Reformat that the user accepts** (3.8, PARTIAL). The Node Graph proposes a Reformat for a new input with another PAR, and Python raises ValueError unless the script uses ``Effect.connectInputWithReformat()``; project loads, PyPlugs and later upstream PAR changes keep the mismatch, which checkMetadata relabels with a warning. The target PAR is the other inputs', not the smallest of all inputs. **Frame-rate change is not mapped to the output frame range** (3.11 and 4.7, PARTIAL) although SetableFrameRate=1. SetableFrameRate stays 1, because the shipped readers, Deinterlace and NoOp rely on it (3.11): **Deliberate, won't fix.** Second check: ``EffectInstance::Implementation::checkMetadata()``, ``Node::canConnectInput()`` (NodeInputs.cpp) and ``OfxEffectInstance::getFrameRange()`` (no FPS term).
 
-5. **Clip-preference context restrictions not enforced** (3.6, PARTIAL). Natron accepts component changes on mandated clips and the output in Filter/Transition/Paint/Retimer.
-
-6. **Non-tiled input clips can get less than their RoD; no padding for non-multires plug-ins** (5.21 and 5.4, PARTIAL, deliberate per the comment in HS ``Instance::getRegionOfInterestAction()``). **Deliberate, won't fix.**
+5. **Non-tiled input clips can get less than their RoD; no padding for non-multires plug-ins** (5.21 and 5.4, PARTIAL, deliberate per the comment in HS ``Instance::getRegionOfInterestAction()``). **Deliberate, won't fix.**
 
 Spec-only
 ~~~~~~~~~
 
-7. **GetClipPreferences is called with mandatory clips disconnected** (3.2, WRONG, deliberate, commit 90d644baa). Second check: ``Node::refreshAllInputRelatedData()``. Neither ``areAllNonOptionalClipsConnected`` nor ``checkClipConnectionStatus`` has a caller. **Deliberate, won't fix.**
+6. **GetClipPreferences is called with mandatory clips disconnected** (3.2, WRONG, deliberate, commit 90d644baa). Second check: ``Node::refreshAllInputRelatedData()``. Neither ``areAllNonOptionalClipsConnected`` nor ``checkClipConnectionStatus`` has a caller. **Deliberate, won't fix.**
 
-8. **GetTimeDomain is called in the Generator context; its default includes optional inputs** (5.7, WRONG/PARTIAL). Both are deliberate (comments in ``OfxEffectInstance::getFrameRange()``). **Deliberate, won't fix.**
+7. **GetTimeDomain is called in the Generator context; its default includes optional inputs** (5.7, WRONG/PARTIAL). Both are deliberate (comments in ``OfxEffectInstance::getFrameRange()``). **Deliberate, won't fix.**
 
-9. **Fielding accepted although SetableFielding=0** (3.10, WRONG). Fields are not supported at all.
+8. **Fielding accepted although SetableFielding=0** (3.10, WRONG). Fields are not supported at all.
 
-10. **Unconnected clips report real components and depths instead of None** (4.2, PARTIAL). The FPS is not zeroed for continuous clips (4.8, PARTIAL).
+9. **The FPS is not zeroed for continuous clips** (4.8, PARTIAL). **Deliberate, won't fix.**
 
-11. **Default output components, premultiplication and FrameVarying differ from the spec defaults** (3.6, 3.12 and 3.13, PARTIAL). The premultiplication default is shared with HS and is deliberate, won't fix.
+10. **Default output premultiplication and FrameVarying differ from the spec defaults** (3.12 and 3.13, PARTIAL). The premultiplication default is shared with HS and is deliberate, won't fix.
 
-12. **clipGetImage on the output clip returns the same handle for identical calls** (7.5, PARTIAL). Input clips return a new handle for each call.
+11. **clipGetImage on the output clip returns the same handle for identical calls** (7.5, PARTIAL). Input clips return a new handle for each call.
 
-13. **ThumbnailRender is always "false"** (5.19, PARTIAL): node previews are not marked as thumbnail renders, and the property is not in the GetClipPreferences inArgs, which Natron passes as NULL.
+12. **ThumbnailRender is always "false"** (5.19, PARTIAL): node previews are not marked as thumbnail renders, and the property is not in the GetClipPreferences inArgs, which Natron passes as NULL.
 
-14. **HostFrameThreading=0 still allows several sequential render calls per frame** (6.4, PARTIAL).
-
-15. **kOfxImageEffectPropPluginHandle is the OfxPlugin\*, not the describe handle** (8.3, PARTIAL, ambiguous wording).
+13. **kOfxImageEffectPropPluginHandle is the OfxPlugin\*, not the describe handle** (8.3, PARTIAL, ambiguous wording).
 
 NEXT items met: HostSupport descriptor inheritance of SupportsTiles (an upstream HostSupport bug), which is correct in this HostSupport (2.8). kOfxImageEffectPluginPropObsolete: plug-ins that set it are loaded but not offered for new nodes; Natron does not read the Natron extension kNatronOfxImageEffectPropDeprecated.

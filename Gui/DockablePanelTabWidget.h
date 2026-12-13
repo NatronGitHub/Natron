@@ -62,6 +62,9 @@ public:
 
 private:
 
+    /// the height of the tab bar and of the frame around the pages
+    int pagesMargin() const;
+
     virtual void keyPressEvent(QKeyEvent* event) OVERRIDE FINAL;
 };
 

@@ -372,7 +372,9 @@ The functional tests of the main panels:
   ``test_param_field_undo.py`` (*Ctrl+Z* and the redo keys while typing in a field and after *Return*),
   ``test_param_field_text.py`` (what leaving a multi-line text field commits),
   ``test_param_drag_link.py`` (*Ctrl+drag* and *Ctrl+Shift+drag* links), ``test_properties_bin.py``
-  (several panels and the buttons of their header);
+  (several panels and the buttons of their header), ``test_hover_focus_committed_field.py`` (a field keeps the
+  keyboard focus until Return, then the viewer under the mouse gets it, unless a modal dialog shows),
+  ``test_param_interact_aspect.py`` (the size and aspect ratio of an OpenFX parameter interact);
 - Script Editor: ``test_script_editor.py``;
 - Python panels: ``test_pypanel_keys.py`` (the keys that a docked or floating Python panel doesn't take, Escape);
 - Project: ``test_project_file.py`` (new, open, save, save as, recent files), ``test_preferences_dialog.py``;
@@ -432,7 +434,10 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    A press, and a key sent with :func:`sendKey`, first send *FocusOut* to the previous target and
    *FocusIn* to the new one, as a click or typing would: the window is not activated (no focus is
    taken from the user), but the widgets react as usual, e.g. the node graph becomes the last focused
-   graph, which pasting and rendering with *F7* use. A press in a window that is not active also sends
+   graph, which pasting and rendering with *F7* use. An *Enter* that gives the focus (inside Natron, the
+   focus follows the mouse, unless a text field has it) moves the synthetic focus too, before the event
+   itself, except in a window deactivated by :func:`setWindowActive`, whose widget then gets the focus
+   when the window is activated again. A press in a window that is not active also sends
    it a *WindowActivate* event, once, as the activation by a real click would, without activating the
    window: e.g. the node graph's scene becomes active: its items are only active
    (``QGraphicsItem::isActive()``) in an active scene, and the node graph only picks active items.
@@ -467,6 +472,37 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    modifiers already held. The press of a modifier key has its own modifier, its release no longer has it,
    as the window system reports them. Pass the held modifiers to the pen events too, e.g.
    ``drag(..., modifiers="Ctrl")``.
+
+.. function:: hasFocus(target)
+
+   Whether *target* (as for :func:`penEvent`), resolved through its focus proxies, has the keyboard
+   focus (the synthetic one with ``NATRON_TEST_NO_FOCUS``).
+
+.. function:: syntheticFocus()
+
+   ``True`` with the synthetic focus (``NATRON_TEST_NO_FOCUS``, the default in test mode), ``False`` with
+   the real one (``NATRON_TEST_NO_FOCUS=0``); ``natrontest.synthetic_focus()`` returns it.
+
+.. function:: draftRender()
+
+   Whether the viewers render in draft mode, as they do during the drag of an overlay: ``False`` once the
+   drag is over.
+
+.. function:: setFocus(target)
+
+   A programmatic ``QWidget::setFocus()`` on *target* (as for :func:`penEvent`), resolved through its
+   focus proxies: what a Python callback or Natron's own code can do, e.g. during a drag, which no user
+   action can (a pointer held down keeps the focus where the drag started). With the synthetic focus, the
+   synthetic focus moves as the real one would; in a window deactivated by :func:`setWindowActive`, the
+   widget gets it when the window is activated again.
+
+.. function:: setWindowActive(target, active)
+
+   Deactivate the window of *target* (*active* ``False``), as when the user switches to another
+   application: the widget that has the focus in that window gets *FocusOut*, and Natron sees the window
+   as inactive. Activated again (*active* ``True``), the window gives the focus back to that widget
+   (*FocusIn*). A key or a press in a deactivated window activates it, as a click would. No real window is
+   activated or deactivated: it needs the synthetic focus (``NATRON_TEST_NO_FOCUS``, the default).
 
 .. function:: getEdgeLine(node, inputNb)
 
@@ -635,6 +671,13 @@ state, the project and the displayed pixels (``Tests/gui``):
   the in and out points and the Bounce mode, a keyframe seek and parameter changes during a playback.
 - ``test_viewer_display_options``: the checkerboard, clip to format (its button and Shift+C).
 - ``test_viewer_overlay_info``: the overlays of the nodes whose settings panel is open, hidden parameters, O.
+- ``test_overlay_focus``: the keyboard focus of the OpenFX interacts: GainFocus before any pen or key action, from
+  the hover, a click or a key, LoseFocus when the focus goes (after the pen up of a drag, once a dialog is gone), with
+  two viewers, a deactivated window and a deleted viewer; no pen motion and no passed key without the focus.
+- ``test_overlay_builtin_hover``: Natron's own overlays (Roto) keep the pen motions of the hover while a text field
+  has the focus.
+- ``test_keys_inactive_window`` (interactive, X11): no key reaches Natron while another application's window has
+  the focus, also with the mouse over the viewer.
 - ``test_viewer_layer_full_frame``: the layer menu (a layer of a Shuffle, then the colour layer again), and Full
   Frame: zoomed in, the viewer renders what it shows, with Full Frame the rest of the image, which a pan then shows
   without rendering again (without Full Frame, the same pan renders).

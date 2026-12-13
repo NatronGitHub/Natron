@@ -38,10 +38,13 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QKeyEvent>
+#include <QFocusEvent>
 #include <QKeySequence>
 #include <QUrl>
 #include <QMimeData>
 #include <QStyle>
+#include <QApplication>
+#include <QTimer>
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 
@@ -51,6 +54,8 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/Gui.h"
 #include "Gui/GuiApplicationManager.h"
 #include "Gui/GuiDefines.h"
+#include "Gui/GuiTest.h"
+#include "Gui/PanelWidget.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -60,16 +65,79 @@ LineEdit::LineEdit(QWidget* parent)
     , dirty(false)
     , altered(false)
     , uncommittedEdit(false)
+    , committedSinceFocusIn(false)
 {
     setAttribute(Qt::WA_MacShowFocusRect, 0);
     setFixedHeight( TO_DPIY(NATRON_MEDIUM_BUTTON_SIZE) );
     QObject::connect( this, &QLineEdit::textEdited, this, [this]() { uncommittedEdit = true; } );
-    QObject::connect( this, &QLineEdit::editingFinished, this, [this]() { uncommittedEdit = false; } );
+    QObject::connect( this, &QLineEdit::editingFinished, this, [this]() {
+        uncommittedEdit = false;
+        committedSinceFocusIn = true;
+        if (GuiTest::focusWidget() == this) {
+            // Return (not the focus out): queued, once the commit is done
+            QTimer::singleShot( 0, this, [this]() { giveFocusToPanelUnderMouse(); } );
+        }
+    } );
     QObject::connect( this, &QLineEdit::editingFinished, this, &LineEdit::clearTextUndoHistory );
+}
+
+void
+LineEdit::giveFocusToPanelUnderMouse()
+{
+    if ( (GuiTest::focusWidget() != this) || keepsHoverFocus() ) {
+        // the focus went, or text was typed again
+        return;
+    }
+    // the panel or viewer under the mouse takes the focus, as on the Enter that the mouse made while the field kept
+    // the focus (PanelWidget::enterEventBase()), unless it is the field's own panel, or a window that a modal dialog
+    // blocks (it gets no Enter either)
+    QWidget* under = QApplication::widgetAt( GuiTest::cursorPos() );
+    QWidget* modal = QApplication::activeModalWidget();
+    if ( under && modal && (modal != under->window()) && !modal->isAncestorOf(under) ) {
+        return;
+    }
+    for (QWidget* w = under; w; w = w->parentWidget()) {
+        PanelWidget* panel = dynamic_cast<PanelWidget*>(w);
+        if (panel) {
+            if ( !w->isAncestorOf(this) && panel->enterEventBase() ) {
+                GuiTest::focusGivenByMouse( panel->getWidget() );
+            }
+
+            return;
+        }
+    }
 }
 
 LineEdit::~LineEdit()
 {
+}
+
+namespace {
+// the field gets the focus back after a window deactivation or a popup (its right-click menu): not a new focus
+bool
+isFocusReturning(const QFocusEvent* e)
+{
+    return (e->reason() == Qt::ActiveWindowFocusReason) || (e->reason() == Qt::PopupFocusReason);
+}
+}
+
+void
+LineEdit::focusInEvent(QFocusEvent* e)
+{
+    if ( !isFocusReturning(e) ) {
+        committedSinceFocusIn = false;
+    }
+    QLineEdit::focusInEvent(e);
+}
+
+void
+LineEdit::focusOutEvent(QFocusEvent* e)
+{
+    const bool committed = committedSinceFocusIn;
+
+    QLineEdit::focusOutEvent(e); // editingFinished(), also when the field gets the focus back later
+    // the field keeps its state until the focus returns, else the next focus in starts afresh, whatever its reason
+    committedSinceFocusIn = isFocusReturning(e) ? committed : false;
 }
 
 void
