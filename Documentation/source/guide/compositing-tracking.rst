@@ -242,15 +242,21 @@ The transform is computed again at the end of every tracking run. With
 whenever a parameter that affects it changes; when it is off, press
 **Compute** after such changes.
 
-**Filter**, **Clamp**, **Deringing**, **Black Outside** and **Downscale
-Filtering** (see :doc:`thenodes-common-properties`) set how the transform
-filters the image, with both Transform Types. **Clamp** sets the negative
-output values to 0, and keeps the values above 0. **Deringing** limits the
-ringing of the sharp filters (the halos that filters such as Lanczos add at
-edges) to the range of the nearby source values. They are shown in the
+**Filter**, **Clamp**, **Deringing**, **Black Outside**, **Downscale
+Filtering** and **Extend Edges** (see :doc:`thenodes-common-properties` and
+:doc:`compositing-transform-filtering`) set how the transform filters the
+image, with both Transform Types. **Clamp** sets the negative output values to
+0, and keeps the values above 0. **Deringing** limits the ringing of the sharp
+filters (the halos that filters such as Lanczos add at edges) to the range of
+the nearby source values. **Extend Edges** (off by default, and available only
+when **Black Outside** is unchecked) makes the output also cover the area of the
+input image, filled with its repeated edge pixels, so that a stabilized image
+leaves no transparent area where the input was. They are shown in the
 Transform tab when **Motion Type** is not None, and are copied to the exported
 node, which is the same version of Transform or CornerPin as the one the
-Tracker uses, so that they mean the same there.
+Tracker uses, so that they mean the same there. A Tracker from a project saved
+before the Tracker had Extend Edges opens with it unchecked, and renders as
+before.
 
 In a project saved by Natron 2.5 or earlier, a Tracker with **Clamp** checked
 opens with **Deringing** checked and **Clamp** unchecked: its Clamp limited

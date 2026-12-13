@@ -27,8 +27,11 @@
 //   the filters that blur there (Mitchell, Parzen, Notch: version 1 with Clamp filters, version 2 passes the source
 //   through), with Downscale Filtering Exact where the image is scaled down, and with Rows at every scale (version 1
 //   clamps to the 2D range under the filter, Deringing each pass); Natron 2.5 had neither mode.
+// - the Tracker also has the Extend Edges of Transform 2 and CornerPin 2 (#2917), off by default and disabled while
+//   Black Outside is checked, which drives the internal nodes; a Tracker saved before has no saved value and loads
+//   with it off.
 // The tests need openfx-misc: they are skipped without it, and their CornerPin parts without CornerPin 2.2 (the first
-// with Deringing).
+// with Deringing) or a CornerPin 2 with Extend Edges (openfx-misc 2026-12-06).
 
 // ***** BEGIN PYTHON BLOCK *****
 #include <Python.h>
@@ -57,6 +60,7 @@
 #include "Engine/Image.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
+#include "Engine/NodeGroup.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/ParallelRenderArgs.h"
 #include "Engine/Plugin.h"
@@ -651,4 +655,179 @@ TEST(TrackerTransformClamp, TrackerSavedWithTransform1KeepsTheAnimationAsDeringi
     ASSERT_TRUE( bool(loaded) );
     EXPECT_FALSE( boolKnob(loaded, kParamClampName)->getValue() ) << "Clamp";
     EXPECT_FALSE( boolKnob(loaded, kParamDeringingName)->getValue() ) << "Deringing";
+}
+
+// ---- Extend Edges (#2917) ----
+// Shown and hidden with the other filtering parameters, and copied on export: TrackerHeadless_Test.cpp
+// (FilteringParametersShownInCornerPinMode, ExportCopiesTheFilteringParameters)
+namespace {
+// Extend Edges and Black Outside of the Transform and CornerPin plug-ins and of the Tracker (kParamTransform3x3ExtendEdges
+// in openfx-supportext's ofxsTransform3x3.h, kParamFilterBlackOutside in ofxsFilter.h), the Tracker's translate
+constexpr const char kParamExtendEdgesName[] = "extendEdges";
+constexpr const char kParamBlackOutsideName[] = "black_outside";
+constexpr const char kTrackerParamTranslate[] = "translate";
+
+std::string
+toString(const RectD& r)
+{
+    std::ostringstream os;
+
+    os << '(' << r.x1 << ", " << r.y1 << ") - (" << r.x2 << ", " << r.y2 << ')';
+
+    return os.str();
+}
+} // anonymous namespace
+
+// The Tracker has the Extend Edges of Transform 2, off by default, which drives its internal Transform, and its
+// CornerPin when the plug-in has it (a CornerPin 2 from openfx-misc 2026-12-06 on). As in the plug-ins, it is disabled
+// while Black Outside is checked (the default).
+TEST(TrackerExtendEdges, DrivesTheInternalNodes)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    NatronTest::NodeScope nodes;
+    NodePtr tracker = nodes.create(PLUGINID_NATRON_TRACKER);
+    ASSERT_TRUE( bool(tracker) );
+    KnobBoolPtr extendEdges = boolKnob(tracker, kParamExtendEdgesName);
+    KnobBoolPtr blackOutside = boolKnob(tracker, kParamBlackOutsideName);
+    ASSERT_TRUE( bool(extendEdges) ) << "the Tracker has no Extend Edges";
+    ASSERT_TRUE( bool(blackOutside) );
+    EXPECT_FALSE( extendEdges->getValue() );
+    NodePtr transform = selectTransformType(tracker, kTransformTypeTransform);
+    NodePtr cornerPin = selectTransformType(tracker, kTransformTypeCornerPin);
+    ASSERT_TRUE(transform && cornerPin);
+    ASSERT_TRUE( bool( boolKnob(transform, kParamExtendEdgesName) ) );
+    const bool cornerPinHasExtendEdges = bool( boolKnob(cornerPin, kParamExtendEdgesName) );
+    if (!cornerPinHasExtendEdges) {
+        NatronTest::skipPart("CornerPin 2 has no Extend Edges (needs a later openfx-misc)");
+    }
+    EXPECT_FALSE( boolKnob(transform, kParamExtendEdgesName)->getValue() ) << "the internal Transform";
+    if (cornerPinHasExtendEdges) {
+        EXPECT_FALSE( boolKnob(cornerPin, kParamExtendEdgesName)->getValue() ) << "the internal CornerPin";
+    }
+    for (bool on : { true, false }) {
+        SCOPED_TRACE(on);
+        extendEdges->setValue(on);
+        EXPECT_EQ( on, boolKnob(transform, kParamExtendEdgesName)->getValue() ) << "the internal Transform";
+        if (cornerPinHasExtendEdges) {
+            EXPECT_EQ( on, boolKnob(cornerPin, kParamExtendEdgesName)->getValue() ) << "the internal CornerPin";
+        }
+    }
+    // enabled only while Black Outside is unchecked
+    ASSERT_TRUE( blackOutside->getValue() ) << "Black Outside is not on by default";
+    EXPECT_FALSE( extendEdges->isEnabled(0) ) << "enabled with Black Outside checked";
+    blackOutside->setValue(false);
+    EXPECT_TRUE( extendEdges->isEnabled(0) ) << "disabled with Black Outside unchecked";
+    blackOutside->setValue(true);
+    EXPECT_FALSE( extendEdges->isEnabled(0) ) << "enabled with Black Outside checked again";
+}
+
+// With Extend Edges and Black Outside off, the stabilized output of the Tracker, as a node connected to it reads it,
+// also covers its input; without it, only the moved input. A node connected to the Tracker reads the node connected to
+// the Output node inside it (the region of definition of the Tracker group itself is that of its input).
+TEST(TrackerExtendEdges, StabilizedOutputCoversTheInput)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN, PLUGINID_OFX_RECTANGLE }, "openfx-misc") ) {
+        return;
+    }
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const NatronTest::ProjectResetScope resetProject;
+    project->reset(false, true);
+    project->setAutoSetProjectFormatEnabled(true);
+    project->setOrAddProjectFormat( Format(0, 0, 64, 64, "TrackerExtendEdges", 1.) );
+    NatronTest::NodeScope nodes;
+    NodePtr rect = nodes.create(PLUGINID_OFX_RECTANGLE);
+    ASSERT_TRUE( bool(rect) );
+    setDouble(rect, "bottomLeft", { 18., 20. });
+    setDouble(rect, "size", { 26., 21. });
+    NodePtr tracker = nodes.create(PLUGINID_NATRON_TRACKER);
+    ASSERT_TRUE( bool(tracker) );
+    ASSERT_TRUE( tracker->connectInput(rect, 0) );
+    NodePtr dot = nodes.create(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE( bool(dot) );
+    ASSERT_TRUE( dot->connectInput(tracker, 0) );
+    KnobBoolPtr extendEdges = boolKnob(tracker, kParamExtendEdgesName);
+    ASSERT_TRUE( bool(extendEdges) ) << "the Tracker has no Extend Edges";
+    std::dynamic_pointer_cast<KnobChoice>( tracker->getKnobByName(kTrackerParamMotionType) )->setValue(kMotionTypeStabilize);
+    selectTransformType(tracker, kTransformTypeTransform);
+    setBool(tracker, kParamBlackOutsideName, false);
+    setDouble(tracker, kTrackerParamTranslate, { 30., 0. });
+    const RectD input = regionOfDefinition(rect);
+    ASSERT_FALSE( input.isNull() );
+    NodeGroup* group = dynamic_cast<NodeGroup*>( tracker->getEffectInstance().get() );
+    ASSERT_TRUE(group);
+    // what the Dot reads: the node connected to the Output node inside the Tracker
+    const NodePtr output = dot->getInput(0);
+    ASSERT_TRUE( bool(output) );
+    EXPECT_EQ( group->getOutputNodeInput(false), output ) << "the Dot does not read the output of the Tracker";
+
+    extendEdges->setValue(false);
+    const RectD moved = regionOfDefinition(output);
+    ASSERT_FALSE( moved.isNull() );
+    EXPECT_FALSE( moved.contains(input) ) << "the output " << toString(moved) << " covers the input " << toString(input) << " without Extend Edges";
+    extendEdges->setValue(true);
+    const RectD extended = regionOfDefinition(output);
+    EXPECT_TRUE( extended.contains(input) ) << "Extend Edges: the output " << toString(extended) << " does not cover the input " << toString(input);
+    EXPECT_TRUE( extended.contains(moved) ) << "Extend Edges: the output " << toString(extended) << " does not cover the moved input " << toString(moved);
+    // ignored with Black Outside
+    setBool(tracker, kParamBlackOutsideName, true);
+    const RectD blackOutside = regionOfDefinition(output);
+    EXPECT_FALSE( blackOutside.contains(input) ) << "Extend Edges with Black Outside: the output " << toString(blackOutside) << " covers the input " << toString(input);
+}
+
+// A Tracker saved before it had Extend Edges (by Natron 2.5, or by a 2.6 version before it) has no saved value: it
+// loads with Extend Edges off, the default, with no conversion and no change of the serialization version; a Tracker
+// saved with it on keeps it
+TEST(TrackerExtendEdges, TrackerSavedWithoutItLoadsItOff)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    NatronTest::NodeScope nodes;
+    NodePtr tracker = nodes.create(PLUGINID_NATRON_TRACKER);
+    ASSERT_TRUE( bool(tracker) );
+    ASSERT_TRUE( bool( boolKnob(tracker, kParamExtendEdgesName) ) ) << "the Tracker has no Extend Edges";
+    // a Tracker with a modified parameter, saved without Extend Edges, as a Natron that did not have it: its parameter
+    // is not saved (the Tracker saves its hidden parameters, whose visibility differs from the default)
+    boolKnob(tracker, kParamBlackOutsideName)->setValue(false);
+    boolKnob(tracker, kParamExtendEdgesName)->setIsPersistent(false);
+    const NodeSerialization saved(tracker);
+    boolKnob(tracker, kParamExtendEdgesName)->setIsPersistent(true);
+    ASSERT_FALSE( saved.hasKnob(kParamExtendEdgesName) ) << "Extend Edges is saved";
+    ASSERT_TRUE( saved.hasKnob(kParamBlackOutsideName) );
+    const struct { unsigned int version; const char* what; } cases[] = {
+        { NODE_SERIALIZATION_INTRODUCES_TRACKER_CONTEXT, "saved by Natron 2.5" }, // the version of 2.5
+        { NODE_SERIALIZATION_TRACKER_TRANSFORM_2 - 1, "saved before Transform 2" },
+        { NODE_SERIALIZATION_CURRENT_VERSION, "saved with Transform 2" },
+    };
+    for (const auto& c : cases) {
+        SCOPED_TRACE(c.what);
+        NodePtr loaded = loadTracker( nodes, saveAndLoadAsVersion(saved, c.version), std::string("NoExtendEdges") + std::to_string(c.version) );
+        ASSERT_TRUE( bool(loaded) );
+        EXPECT_FALSE( boolKnob(loaded, kParamBlackOutsideName)->getValue() ) << "the saved Black Outside";
+        EXPECT_FALSE( boolKnob(loaded, kParamExtendEdgesName)->getValue() ) << "the Tracker";
+        EXPECT_TRUE( boolKnob(loaded, kParamExtendEdgesName)->isEnabled(0) ) << "the Tracker, with Black Outside unchecked";
+        NodePtr transform = selectTransformType(loaded, kTransformTypeTransform);
+        ASSERT_TRUE( bool(transform) );
+        EXPECT_FALSE( boolKnob(transform, kParamExtendEdgesName)->getValue() ) << "the internal Transform";
+    }
+    // a Tracker saved with no parameter at all
+    {
+        NodePtr loaded = loadTracker( nodes, std::make_shared<NodeSerialization>(), "NoExtendEdgesEmpty" );
+        ASSERT_TRUE( bool(loaded) );
+        EXPECT_FALSE( boolKnob(loaded, kParamExtendEdgesName)->getValue() ) << "a Tracker saved without parameters";
+    }
+    // a Tracker saved with Extend Edges on keeps it, and so does its internal Transform
+    boolKnob(tracker, kParamExtendEdgesName)->setValue(true);
+    const NodeSerialization savedOn(tracker);
+    EXPECT_TRUE( savedOn.hasKnob(kParamExtendEdgesName) );
+    NodePtr loaded = loadTracker( nodes, saveAndLoadAsVersion(savedOn, NODE_SERIALIZATION_CURRENT_VERSION), "ExtendEdgesOn" );
+    ASSERT_TRUE( bool(loaded) );
+    EXPECT_TRUE( boolKnob(loaded, kParamExtendEdgesName)->getValue() ) << "the Tracker";
+    NodePtr transform = selectTransformType(loaded, kTransformTypeTransform);
+    ASSERT_TRUE( bool(transform) );
+    EXPECT_TRUE( boolKnob(transform, kParamExtendEdgesName)->getValue() ) << "the internal Transform";
 }
