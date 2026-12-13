@@ -216,10 +216,13 @@ CLANG_DIAG_ON(uninitialized)
 #define kRotoBrushNatron25ParamHint \
     "Paints the stroke as Natron 2.5 and earlier did: wider soft dabs computed in 8 bits, hard dabs without " \
     "antialiasing whose opacity the pressure does not alter, dabs closer together where the pressure makes them " \
-    "smaller, the visible portion counted in the points evaluated along the stroke, and a Blur stroke that fades to " \
-    "black near the edges of the image.\n" \
+    "smaller, the visible portion counted in the points evaluated along the stroke, a Blur stroke that fades to " \
+    "black near the edges of the image, and a Clone or Reveal stroke that doesn't extend the edges of its source.\n" \
     "Projects saved by Natron 2.5 and earlier open with it checked, so that their strokes render as they did; new " \
     "strokes (also those made by Python scripts) have it unchecked."
+
+// the Extend Edges parameter of the Transform node of a Clone or Reveal stroke (versions that have it)
+#define kTransformParamExtendEdges "extendEdges"
 
 #define kRotoBrushTimeOffsetParam "timeOffset"
 #define kRotoBrushTimeOffsetParamLabel "Clone time offset"
