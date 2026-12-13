@@ -638,15 +638,23 @@ jobs:
           retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
 
       - name: Compare the passing tests with the 2.5.0 release
-        # Informative: 2.5.0 was a Qt4 MINGW64 (x86-64) build, so differences are expected
+        # Informative: 2.5.0 was a Qt4 MINGW64 (x86-64) build, so differences are expected (new tests,
+        # known failures, tests fixed since): the diff is printed, and the step warns only about the tests
+        # that passed in 2.5.0 and now fail without being known failures (which the next step reports
+        # as errors too)
         if: matrix.msystem == 'UCRT64'
         continue-on-error: true
         run: |
           curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -O https://github.com/NatronGitHub/Natron/releases/download/v2.5.0/Natron-2.5.0-Windows-x86_64-tests.txt
           if diff Natron-2.5.0-Windows-x86_64-tests.txt "results/${NAME}-tests.txt"; then
             echo "Test results match the 2.5.0 release"
-          else
-            echo "::warning::Natron-Tests results differ from the 2.5.0 release (see the diff above)"
+          fi
+          # "<test> : PASS|FAIL|KNOWN FAIL|UNEXPECTED PASS" lines
+          regressions=$(tr -d '\r' < Natron-2.5.0-Windows-x86_64-tests.txt | awk -F' : ' '
+            NR == FNR { if ($2 == "PASS") passed[$1] = 1; next }
+            $2 == "FAIL" && ($1 in passed) { printf " %s", $1 }' - "results/${NAME}-tests.txt")
+          if [ -n "$regressions" ]; then
+            echo "::warning::Natron-Tests: passed in 2.5.0, fail now and are not known failures:$regressions"
           fi
 
       - name: Check the Natron-Tests results

@@ -256,10 +256,12 @@ set_tests_properties(TestsOfxCache PROPERTIES FIXTURES_REQUIRED OfxPluginCache T
 set(NATRON_TESTS_SKIP_REGEX "\\[  SKIPPED \\];\\[  PARTIAL  \\]")
 # The tests of OpenGL renders (the render locks, #1998; the CPU retry, #1945; the contexts, #1984) on Linux, also with
 # a software renderer (Mesa's llvmpipe on CI, through EGL), which Natron doesn't use for OpenGL rendering otherwise
-# (NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER, #2083): in the Tests test they are skipped there.
+# (NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER, #2083): in the Tests test they are skipped there. Also the OpenGL drawing of
+# overlays (OfxDrawSuite, #2755) and the OpenGL part of VeryDeepChainOfDisabledNodes, which skip in Tests for the same
+# reason; they pass with EGL too, without a display.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME TestsOpenGLSoftware COMMAND Tests
-        "--gtest_filter=OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled*:OpenGLRenderers.*:OfxCPURenderSupport.*")
+        "--gtest_filter=OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled*:OpenGLRenderers.*:OfxCPURenderSupport.*:OfxDrawSuite.*:DeepGraphRender.VeryDeepChainOfDisabledNodes")
     # A skipped test fails it: it exists to run them. Its own caches: with a software renderer accepted, the plug-ins
     # are described with OpenGL, in another OFX plug-in cache file (OfxHost.cpp, getCacheFilePath()) than the one of
     # Tests, which TestsOfxCacheCorrupt expects alone (it scans the plug-ins itself). It still runs after Tests
@@ -686,6 +688,12 @@ endforeach()
 if(TEST gui.pyplug_export_version)
     set_property(TEST gui.pyplug_export_version gui.graph_par_reformat APPEND PROPERTY ENVIRONMENT
         "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
+endif()
+# The wheel-focus case of test_param_field_commit.py needs the real focus (an active main window), which the default
+# synthetic focus of the GUI tests never gives (NATRON_TEST_NO_FOCUS=1, so that a test doesn't take a user's keyboard,
+# #1464): in CI (CI set at configure time), whose GUI tests run under Xvfb, the test runs with the real focus.
+if(TEST gui.param_field_commit AND DEFINED ENV{CI})
+    set_property(TEST gui.param_field_commit APPEND PROPERTY ENVIRONMENT "NATRON_TEST_NO_FOCUS=0")
 endif()
 # splitting a pane with an OpenGL view in it gives no OpenGL error: an incomplete framebuffer (Qt's warning),
 # and in a Debug build glCheckError() and the glad debug callback (#2591)

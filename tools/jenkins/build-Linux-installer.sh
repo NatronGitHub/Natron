@@ -667,10 +667,13 @@ function installPlugin() {
             fi
         done
 
-        # Set the rpath of the shared libraries to origin
+        # Set the rpath of the copied libraries to origin. Not of the symlinks to the Natron
+        # libraries made above: they dangle until the bundle is in ${TMP_PORTABLE_DIR}/Plugins,
+        # and fixrpath already set the rpath of their targets in ${TMP_PORTABLE_DIR}/lib.
         pushd "$LIBS_DIR"
-        chmod 755 *.so* || true
         for i in *.so*; do
+            [ -f "$i" ] && [ ! -L "$i" ] || continue
+            chmod 755 "$i" || true
             patchelf --force-rpath --set-rpath "\$ORIGIN" "$i" || true
         done
         popd

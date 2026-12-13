@@ -31,7 +31,7 @@ Overview
      - When
      - What
    * - *Tests* (``ci.yml``)
-     - pull requests that are ready for review, pushes to ``master``,
+     - pull requests that are ready for review, merge groups, pushes to ``master``,
        ``RB-*`` and ``v*`` tags; Sunday 03:17 UTC; by hand
      - builds Natron with CMake and runs ``ctest`` on Linux, Windows and
        macOS
@@ -90,8 +90,8 @@ runs ``ctest`` (the ``Tests`` google-test binary, the Python-driven
 - **Linux** (``unix_test``): Ubuntu 24.04 with its Qt 5, PySide2 5.15.13 and
   Python 3.12 (pinned: Ubuntu 26.04 no longer ships PySide2), gcc and Ninja.
   Before building, it runs the unit tests of the Python tools (``python3 -m unittest discover -s
-  tools/utils -p 'test_*.py'``). The tests use the ``natron_testing``
-  builds of openfx-io and openfx-misc (Ubuntu 24.04 zips) and
+  tools/utils -p 'test_*.py'`` and ``tools/test_md2rst.py``). The tests use the ``natron_testing``
+  builds of openfx-io (its Ubuntu 24.04 zip) and openfx-misc (its Rocky Linux 9 zip) and
   OpenColorIO-Configs 2.6.
 - **Windows** (``win-test``): ``windows-latest`` with MSYS2 UCRT64 and the stock
   MSYS2 packages (Qt 5, PySide2, MSYS2's Python), gcc and Ninja. It doesn't
@@ -102,12 +102,13 @@ runs ``ctest`` (the ``Tests`` google-test binary, the Python-driven
   MacPorts' CMake and Ninja and MacPorts libraries (Python 3.11, PySide2), never Homebrew, which the job
   takes off the ``PATH``. ``/opt/local`` is restored from a cache keyed on the
   MacPorts version, the overlay (``tools/MacPorts``), the port list and
-  ``MACPORTS_CACHE_VERSION`` (bump it to drop the cache). There are no prebuilt
-  macOS plug-ins, so ``BaseTest.*`` is filtered out, and the tests that need
-  openfx-io or openfx-misc skip (the ``Renderer*`` tests, ``RenderSoak*``
-  and several ``headless.*`` ones).
+  ``MACPORTS_CACHE_VERSION`` (bump it to drop the cache); only pushes to
+  ``master`` and ``RB-*`` and the weekly run save it, never pull requests.
+  There are no prebuilt macOS plug-ins, so ``BaseTest.*`` is filtered out,
+  and the tests that need openfx-io or openfx-misc skip (the ``Renderer*``
+  tests, ``RenderSoak*`` and several ``headless.*`` ones).
 
-The jobs run on pull requests against ``master`` and ``RB-*``, and on pushes
+The jobs run on pull requests against ``master`` and ``RB-*``, on their merge groups, and on pushes
 to ``master``, ``RB-*`` and ``v*`` tags only: a topic branch is built once,
 through its pull request. In addition:
 
@@ -811,7 +812,8 @@ and runners:
    (``macos_dmg_tests.yml``, ``tools/tart/run-natron-tests.sh``).
    ``test-macos15`` (in ``macos_arm64.yml`` and ``macos_x86_64.yml``) then runs
    the same tests on macOS 15, with results named ``<dmg>-macos15-tests.txt``
-   etc. The ``macos15`` job (``wait_for_job.sh``, on a Linux runner) is its
+   etc., once the DMG is built, even when the tests on the latest macOS
+   failed. The ``macos15`` job (``wait_for_job.sh``, on a Linux runner) is its
    verdict: it fails if the tests ran on a runner and failed, and passes if
    they passed or if the job got no runner (none assigned after 3 hours on
    arm64, 2.5 hours on x86_64, which leaves the tests time to run within the

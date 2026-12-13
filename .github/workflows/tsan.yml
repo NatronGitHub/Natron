@@ -40,19 +40,22 @@ env:
   # - the GPU suites (TSAN_GPU_SUITES, TSAN_CUDA_SUITES): they run in runs of their own, on Mesa's
   #   software OpenGL and PoCL's CPU OpenCL, and on the tests' fake CUDA driver, as the
   #   TestsOpenGLSoftware, TestsOpenCLCPU and TestsCUDAFake tests of ci.yml do (Tests/CMakeLists.txt:
-  #   keep the filters and the environment the same);
-  # - TSAN_DRAW_SUITES: the drawing of overlays with OpenGL, which needs a display and a renderer that
-  #   Natron accepts: it runs on its own, under Xvfb with Mesa's software OpenGL allowed (in ci.yml,
-  #   whose Tests test doesn't allow it, it skips);
+  #   keep the filters and the environment the same, except for TestsOpenGLSoftware's OfxDrawSuite.*,
+  #   which is TSAN_DRAW_SUITES here, and DeepGraphRender.VeryDeepChainOfDisabledNodes, in TSAN_EXCLUDED);
+  # - TSAN_DRAW_SUITES: the drawing of overlays with OpenGL, which needs a renderer that Natron
+  #   accepts: it runs on its own, under Xvfb with Mesa's software OpenGL allowed (in ci.yml, in
+  #   TestsOpenGLSoftware);
   # - TSAN_PATH_SUITES: NatronPath, which changes the search path of the whole process, runs alone with
   #   NATRON_TESTS_SESSION_PATH, as ci.yml's TestsNatronPath.
   # ProjectFileFormat.LargeProject runs in the main run, with the project that ci.yml's weekly run
   # downloads. Some tests skip themselves here as in ci.yml (the plug-ins that natron_testing doesn't
   # have, a small volume, a comma locale), and OperationCost.ReadingAParameterIsLinear on purpose: it
   # compares times (NATRON_TESTS_TIMED, ci.yml's TestsPerf), which ThreadSanitizer makes noise.
+  # DebuggerBacktrace.GdbPrintsTheBacktraceOfAnAbort skips too: the runner has no gdb (ci.yml's Linux and
+  # Windows jobs run it).
   TSAN_EXCLUDED: DeepGraphRender.VeryDeep*:DeepGraphRender.RenderTimeIsLinear
   TSAN_GPU_SUITES: >-
-    OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled:OpenGLRenderers.*:OfxCPURenderSupport.*:OpenCLRender.*:GPURender.*
+    OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled*:OpenGLRenderers.*:OfxCPURenderSupport.*:OpenCLRender.*:GPURender.*
   TSAN_CUDA_SUITES: CUDARender.*:GPURender.NodeKeepsTheCheckboxOfAnApiNotBuilt:OfxCPURenderSupport.*
   TSAN_DRAW_SUITES: OfxDrawSuite.*
   TSAN_PATH_SUITES: NatronPath.*

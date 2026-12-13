@@ -556,6 +556,7 @@ jobs:
           # (an MSYS2 Python extension) restores the PATH search.
           # In parallel, as on Linux (each test has its own cache directories; RESOURCE_LOCK and RUN_SERIAL in
           # Tests/CMakeLists.txt keep the tests with shared state apart, and the GUI tests are skipped here)
+          # No GUI tests (NATRON_GUI_TESTS unset): the runners give the viewer no OpenGL context, even with Mesa's opengl32.dll (#2890)
           PYTHONLEGACYWINDOWSDLLLOADING=1 PYTHONHOME=${MINGW_PREFIX} OFX_PLUGIN_PATH=$PWD/ofx-plugins OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio ctest -V --no-tests=error -j"$(nproc)"
 
       - name: Upload ${{ matrix.os }} ${{ matrix.config }} Test Log artifacts
@@ -677,9 +678,10 @@ jobs:
           # Overlay ports that fail to parse are left out of the PortIndex (the
           # upstream port is used instead). The Natron-only dependencies
           # installed below don't need the broken ones, so only warn.
-          failed=$(sed -n 's/^Ports failed:[[:space:]]*//p' portindex.log)
+          # (portindex pads the count with a trailing space: keep the digits only)
+          failed=$(sed -n 's/^Ports failed:[[:space:]]*\([0-9][0-9]*\).*/\1/p' portindex.log)
           if [ "${failed:-unknown}" != 0 ]; then
-            echo "::warning::portindex of the Natron MacPorts overlay: ${failed} ports failed to parse"
+            echo "::warning::portindex of the Natron MacPorts overlay: ${failed:-unknown} ports failed to parse"
           fi
           grep -q '^file:///opt/MacPorts-Natron' /opt/local/etc/macports/sources.conf ||
             sudo perl -0pi -e 's|^(rsync://\S+ \[default\])|file:///opt/MacPorts-Natron\n$1|m' /opt/local/etc/macports/sources.conf
@@ -705,7 +707,10 @@ jobs:
           sudo port -N clean --work --dist installed || true
 
       - name: Save MacPorts to cache
-        if: steps.macports-cache.outputs.cache-hit != 'true'
+        # only from pushes to master and RB-* and the weekly run (on the default branch), whose caches the
+        # pull requests can restore, as the ccache saves: never from pull requests (a 2.7 GB cache that only
+        # that pull request could use), tags or manual runs, in a repository whose caches are limited to 10 GB
+        if: steps.macports-cache.outputs.cache-hit != 'true' && ((github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')) || github.event_name == 'schedule')
         run: |
           mkdir -p ~/macports-cache
           sudo tar -cpf ~/macports-cache/opt-local.tar -C / \
@@ -714,7 +719,7 @@ jobs:
           ls -lh ~/macports-cache
 
       - name: Upload MacPorts cache
-        if: steps.macports-cache.outputs.cache-hit != 'true'
+        if: steps.macports-cache.outputs.cache-hit != 'true' && ((github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')) || github.event_name == 'schedule')
         uses: actions/cache/save@v6
         with:
           path: ~/macports-cache
@@ -764,6 +769,7 @@ jobs:
           # (the Linux and Windows jobs download them), so the tests that need
           # them (BaseTest.*, and those that skip without openfx-misc) don't run.
           # In parallel, as on Linux and Windows (the GUI tests are skipped here).
+          # No GUI tests (NATRON_GUI_TESTS unset): not enabled on macOS yet (#2907)
           cd build
           GTEST_FILTER='-BaseTest.*' OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio ctest -V --no-tests=error -j"$(sysctl -n hw.ncpu)"
 

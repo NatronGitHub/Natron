@@ -81,7 +81,9 @@ jobs:
   # needs a queued job waits for it, up to GitHub's 24 hours.
   test-macos15:
     needs: [key, build]
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    # once the DMG is built, whatever its tests on the latest runner gave (build fails then): the
+    # macOS 15 results are wanted most when those fail
+    if: ${{ !cancelled() && needs.build.outputs.dmg != '' }}
     uses: ./.github/workflows/macos_dmg_tests.yml
     with:
       artifact: Natron-macOS-x86_64-dmg
@@ -93,7 +95,7 @@ jobs:
   macos15:
     name: Natron-Tests on macOS 15 (or no runner)
     needs: build
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    if: ${{ !cancelled() && needs.build.outputs.dmg != '' }}
     runs-on: ubuntu-latest
     # below GitHub's 6 hours: 150 minutes in the queue at most, then 200 minutes left for the tests, which took 31-149 minutes
     # (macos-15 and latest runners, 2026-11); a gate that times out blocks, as a failure does
