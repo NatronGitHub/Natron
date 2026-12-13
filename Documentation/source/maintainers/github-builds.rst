@@ -752,7 +752,8 @@ and runners:
      release, then among the earlier runs of the same workflow: it reuses an
      SDK of the same key if it is less than 30 days old; otherwise it updates
      the newest SDK of the branch or of the default branch (port sync,
-     ``upgrade outdated``, rebuild: about 50 minutes); it builds from scratch
+     ``upgrade outdated``, rebuild: under an hour with a few upgrades, about
+     3.5 hours on Intel with many); it builds from scratch
      only if there is none. The ``sdk`` input of a manual run forces
      ``update`` or ``scratch``. An update keeps the OSMesa it restores, and
      the ports built with the old Xcode: after changing the OSMesa pin or
@@ -767,6 +768,24 @@ and runners:
      it and resumes: the step that was interrupted is run again, and MacPorts
      resumes its build. The last stage fails if the SDK still isn't finished:
      add stages to ``macos_dmg.yml``.
+   - *Bounds.* An update that isn't finished after ``UPDATE_MAX_STAGES``
+     stages (2, in ``macos_sdk.yml``) fails: it has then taken as long as a
+     rebuild from scratch on Intel. Raise it if a rebuild from scratch needs
+     more stages. MacPorts' ``rev-upgrade``, which finds the ports whose
+     files link a missing library, never runs by itself and only reports
+     (``revupgrade_autorun no`` and ``revupgrade_mode report``, set by
+     ``provision.sh``'s ``macports_conf`` step): left to itself, it runs after
+     every install and upgrade and rebuilds such ports from source, after each
+     port that the ``rebuild_target`` step rebuilds, so that a stage can get
+     through only one port. ``rebuild_target`` runs it before its rebuilds:
+     the broken ports that it may rebuild (with ``BUNDLE_ONLY_REBUILD=1``,
+     the ports whose files go into the DMG) are rebuilt from source, once,
+     with the others, and any other broken port (a build tool) fails the
+     step at once. It runs it again after its rebuilds, where any broken port
+     fails the step. Either failure names the ports in the run's error, and
+     the step's log (``rebuild_target.log`` in the
+     ``sdk-logs-<arch>-stage-<N>`` artifact) lists their broken files and
+     the libraries they miss. `Recovering the macOS SDK`_ gives the way out.
 
 2. **dmg**: on a fresh runner, the SDK is restored, Xcode 16.4 selected, and
    Homebrew moved out of ``/usr/local`` and ``/opt/homebrew``; OSMesa and LLVM
@@ -812,6 +831,40 @@ and runners:
    SDK that built the DMG goes to the ``macos-sdk`` release, unless it came
    from there, on a Linux runner (the jobs that build never get the write
    token).
+
+Recovering the macOS SDK
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+When the SDK stages of ``macos_arm64.yml`` or ``macos_x86_64.yml`` fail, the
+error of the failed stage says which case it is:
+
+- *The update is not finished after two stages*, or *ports with broken links*
+  after an update: rebuild the SDK from scratch. Run the workflow by hand on
+  the same branch with ``sdk=scratch`` (*Actions*, the workflow, *Run
+  workflow*; or ``gh workflow run macos_x86_64.yml --ref RB-2.6 -f
+  sdk=scratch``). That takes about 8.5 hours on Intel (two stages) and 3.6
+  hours on arm64 (one stage), then builds the DMG and runs its tests as any
+  run does. On RB-2.6, once the DMG is built, the new SDK goes to the
+  ``macos-sdk`` release, where the next runs find it. The update that failed
+  left nothing behind: a stage that fails saves no SDK. Until a rebuild from
+  scratch succeeds, every run, the weekly one included, updates the same SDK
+  and fails the same way, after up to two stages.
+- *Ports with broken links* after a rebuild from scratch: the broken links
+  come from the MacPorts ports tree or from the overlay, and another rebuild
+  won't help. The error names the ports, and the stage's
+  ``rebuild_target.log`` lists their broken files and the libraries they
+  miss. Fix the cause: the overlay port that changed a library's install
+  name, a port of the tree whose binary archive is out of date with its
+  dependencies (rebuild it from source in ``provision.sh``, or wait for
+  MacPorts to bump it), or a port that the SDK no longer needs (uninstall it
+  in ``provision.sh``'s ``update`` step), then run with ``sdk=scratch`` once
+  more.
+- *The SDK is not finished after the last stage* of a rebuild from scratch:
+  the SDK grew (more ports, or ports built from source), and
+  ``macos_dmg.yml`` needs another ``sdk-N`` stage.
+
+Re-running the failed stage resumes the same state: it helps only when the
+stage failed for another reason (a network error, a runner lost).
 
 tart: one-time validation
 ~~~~~~~~~~~~~~~~~~~~~~~~~

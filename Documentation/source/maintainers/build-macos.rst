@@ -248,7 +248,10 @@ Every Mach-O file in the ``.dmg`` must have a minimum macOS (``minos`` in
   they were made on) are used. On a newer build macOS, ``buildfromsource
   always`` is needed too (``step_macports_conf`` sets it there), and
   ``qt5-qtwebengine`` then needs a full Xcode to build. ``macosx_sdk_version``
-  keeps its default (the build OS's SDK). The arm64 and x86_64 DMGs are built
+  keeps its default (the build OS's SDK). ``rev-upgrade`` only reports
+  (``revupgrade_autorun no``, ``revupgrade_mode report``): ``provision.sh``'s
+  ``rebuild_target`` step runs it, rebuilds the broken ports that it may
+  rebuild, once, and fails on the others. The arm64 and x86_64 DMGs are built
   on GitHub's macOS 15 runners (``.github/workflows/macos_arm64.yml`` and
   ``macos_x86_64.yml``, through ``macos_dmg.yml``), where
   ``provision.sh`` runs with ``BUNDLE_ONLY_REBUILD=1``: the binary archives are

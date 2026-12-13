@@ -355,8 +355,18 @@ step_macports_conf() {
         # then built from source, and qt5-qtwebengine needs a full Xcode (see INSTALL_MACOS.md).
         set_macports_conf buildfromsource always
     fi
-    grep -E '^(macosx_deployment_target|macosx_sdk_version|buildfromsource)[[:space:]]' /opt/local/etc/macports/macports.conf
+    # MacPorts' rev-upgrade never runs by itself, and only reports: step_rebuild_target runs it,
+    # rebuilds the broken ports that it may rebuild and fails on the others (broken_ports). By
+    # default it runs after every install, upgrade and reclaim, and rebuilds from source the ports
+    # whose files link a missing library when their binary archive doesn't fix them: after each
+    # port that step_rebuild_target rebuilt, an SDK once rebuilt llvm-19, sqlite3 and kerberos5,
+    # and got through about one port per stage, for days.
+    set_macports_conf revupgrade_autorun no
+    set_macports_conf revupgrade_mode report
+    grep -E '^(macosx_deployment_target|macosx_sdk_version|buildfromsource|revupgrade_autorun|revupgrade_mode)[[:space:]]' /opt/local/etc/macports/macports.conf
     grep -q "^macosx_deployment_target[[:space:]]*$macos_target\$" /opt/local/etc/macports/macports.conf
+    grep -q '^revupgrade_autorun[[:space:]]*no$' /opt/local/etc/macports/macports.conf
+    grep -q '^revupgrade_mode[[:space:]]*report$' /opt/local/etc/macports/macports.conf
 }
 
 # Fetch the ports tree over HTTPS (works through the SOCKS proxy; rsync would not).
@@ -686,6 +696,8 @@ bundled_ports() {
 # The active ports that have a Mach-O file built for a macOS newer than $macos_target: installed
 # from MacPorts' binary archives, or built before step_macports_conf set the deployment target.
 # With BUNDLE_ONLY_REBUILD=1, only the ports whose files go into the DMG (bundled_ports).
+# The ports it looks at (those that step_rebuild_target may rebuild) go to REBUILD_CANDIDATES.
+REBUILD_CANDIDATES=$LOGDIR/rebuild_target.candidates
 ports_newer_than_target() {
     local p rc candidates
     if [ "$BUNDLE_ONLY_REBUILD" = 1 ]; then
@@ -694,6 +706,7 @@ ports_newer_than_target() {
     else
         candidates=$(port -q installed active | awk '{print $1}')
     fi
+    echo "$candidates" | sed '/^$/d' | LC_ALL=C sort -u > "$REBUILD_CANDIDATES"
     for p in $candidates; do
         rc=0
         # -N: ports may install files without a minimum version (e.g. archives of non-Mach-O
@@ -722,6 +735,35 @@ deps_order() {
     } | tsort 2>/dev/null
 }
 
+# The ports whose Mach-O files link a library that is missing (e.g. a dependency that changed
+# its install name without a revision bump of its dependents), or the wrong C++ library: those
+# of "port rev-upgrade", which only reports them (revupgrade_mode report, step_macports_conf).
+# Prints their names; its report (with the broken files) goes to stderr.
+broken_ports() {
+    { set +x; } 2> /dev/null   # the report is printed once, below
+    local conf=/opt/local/etc/macports/macports.conf out
+    # in rebuild mode, rev-upgrade would rebuild them, from source the second time
+    grep -q '^revupgrade_mode[[:space:]]*report$' $conf || { echo "broken_ports: revupgrade_mode is not report in $conf" >&2; return 1; }
+    # (-v: the report names the missing libraries)
+    out=$($SUDO port -v -N rev-upgrade 2>&1) || { printf '%s\n' "$out" >&2; echo "broken_ports: port rev-upgrade failed" >&2; return 1; }
+    printf '%s\n' "$out" >&2
+    printf '%s\n' "$out" | revupgrade_report_ports
+}
+# The port names in the report of "port rev-upgrade" (revupgrade_mode report) on stdin: after
+# "--->  Found N broken ports:", one line per port, "     NAME @VERSION_REVISION+VARIANTS",
+# followed by its broken files, indented further.
+revupgrade_report_ports() {
+    awk '/^---> +Found [0-9]+ broken ports?:/ {f = 1; next} f && /^     [^ ]/ {print $1}' | LC_ALL=C sort -u
+}
+# The error message of the broken ports, which BROKEN_PORTS_FILE lists (for macos_sdk.yml's annotation).
+BROKEN_PORTS_FILE=$LOGDIR/broken-ports.txt
+broken_ports_error() { # port...
+    printf '%s\n' "$@" > "$BROKEN_PORTS_FILE"
+    echo "ERROR: ports with broken links (port rev-upgrade, above): $*"
+    echo "MacPorts' rev-upgrade would rebuild them from source (it only reports here, see step_macports_conf)."
+    echo "After an update of the SDK, rebuild it from scratch. If a rebuild from scratch has them too, fix the cause: the ports tree, the overlay, or a port that the SDK no longer needs."
+}
+
 # Rebuild from source, for $macos_target, every installed port built for a newer macOS, in
 # dependency order (so that static libraries and headers come from rebuilt dependencies).
 # Resumable: a port is selected by its files, so the ports already rebuilt are skipped.
@@ -731,9 +773,14 @@ deps_order() {
 # tells whether that matters. E.g. librsvg-2.a (not in the DMG) has the objects of the Rust
 # standard library of MacPorts' rust archive, built for the macOS of its builder; librsvg's
 # dylib has minos $macos_target but links the same objects (ld warns).
+# The links are checked before (broken_ports): the broken ports that it may rebuild (those of
+# ports_newer_than_target) are rebuilt from source, once, and any other broken port (a build tool,
+# with BUNDLE_ONLY_REBUILD=1) fails it at once, rather than after the rebuilds; and after, where
+# any broken port fails it.
 # Never marked done: run after every update.
 step_rebuild_target() {
     local skip=$LOGDIR/rebuild_target.skip p v bdeps variants vfile out todo=() failed=() n=0
+    rm -f "$BROKEN_PORTS_FILE"
     touch "$skip"
     pango_no_x11   # SDKs made before step_libs had it
     # a rebuild below interrupted between the uninstall and the install: install the port again
@@ -757,8 +804,18 @@ step_rebuild_target() {
         fi
         todo+=("$p")
     done
+    local broken others
+    broken=$(broken_ports)
+    others=$(LC_ALL=C comm -23 <(echo "$broken" | sed '/^$/d') "$REBUILD_CANDIDATES")
+    # shellcheck disable=SC2086 # one word per port
+    [ -z "$others" ] || { echo "===== broken ports that this step doesn't rebuild"; broken_ports_error $others; return 1; }
+    # the broken ones that are not too new (or were skipped): rebuilt too, from source
+    for p in $broken; do
+        case " ${todo[*]:-} " in *" $p "*) ;; *) todo+=("$p") ;; esac
+    done
+    [ -z "$broken" ] || echo "===== broken ports, rebuilt below: $(echo "$broken" | tr '\n' ' ')"
     [ ${#todo[@]} -gt 0 ] || { echo "all installed ports are built for macOS $macos_target or older"; return 0; }
-    echo "===== ${#todo[@]} ports built for a macOS newer than $macos_target: ${todo[*]}"
+    echo "===== ${#todo[@]} ports to rebuild (built for a macOS newer than $macos_target, or broken): ${todo[*]}"
     for p in $(deps_order "${todo[@]}"); do
         n=$((n + 1))
         echo "===== [$n/${#todo[@]}] rebuilding $p for macOS $macos_target $(date '+%F %T')"
@@ -809,6 +866,9 @@ step_rebuild_target() {
     echo "===== ports still built for a macOS newer than $macos_target (see $skip):"
     cat "$skip"
     if [ ${#failed[@]} -gt 0 ]; then echo "===== ports that could not be rebuilt: ${failed[*]}"; return 1; fi
+    broken=$(broken_ports)
+    # shellcheck disable=SC2086 # one word per port
+    [ -z "$broken" ] || { echo "===== ports still broken after the rebuilds"; broken_ports_error $broken; return 1; }
 }
 
 # Update an existing SDK image: refresh MacPorts and the overlay, upgrade outdated ports.

@@ -26,10 +26,13 @@ name: macOS DMG
 #    always kept). A run reuses the SDK of the same key if it is less than 30 days old, from that
 #    release first, then from the artifacts, else it updates the newest one of the branch or the
 #    default branch, or else of RB-2.6, RB-2.7 or the branch of an open or merged pull request into
-#    the default branch, never of another feature branch (port sync, upgrade outdated, rebuild: 50
-#    minutes with a few upgrades), and only builds from scratch if there is none. The "sdk" input
-#    forces update or scratch; scratch also resets an SDK that updates can't clean (an update
-#    neither downgrades nor removes ports).
+#    the default branch, never of another feature branch (port sync, upgrade outdated, rebuild:
+#    under an hour with a few upgrades, about 3.5 hours on Intel with many), and only builds from
+#    scratch if there is none. The "sdk" input forces update or scratch; scratch also resets an
+#    SDK that updates can't clean (an update neither downgrades nor removes ports). An update that
+#    isn't finished after 2 stages fails, as does a stage that finds ports with broken links that
+#    it can't rebuild, before or after its rebuilds (macos_sdk.yml); the error gives the way out
+#    (after an update: sdk=scratch).
 # 2. dmg: OSMesa and LLVM (static, from the SDK) checked for minos 14.0, then Natron and the
 #    plug-ins built from source with tools/jenkins/launchBuildMain.sh (CMake,
 #    the compiler of compiler-common.sh), the DMG (build-OSX-installer.sh, as in the tart VM), and
