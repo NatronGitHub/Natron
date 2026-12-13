@@ -50,9 +50,11 @@ env:
   # downloads. Some tests skip themselves here as in ci.yml (the plug-ins that natron_testing doesn't
   # have, a small volume, a comma locale), and OperationCost.ReadingAParameterIsLinear on purpose: it
   # compares times (NATRON_TESTS_TIMED, ci.yml's TestsPerf), which ThreadSanitizer makes noise.
+  # DebuggerBacktrace.GdbPrintsTheBacktraceOfAnAbort skips too: the runner has no gdb (ci.yml's Linux and
+  # Windows jobs run it).
   TSAN_EXCLUDED: DeepGraphRender.VeryDeep*:DeepGraphRender.RenderTimeIsLinear
   TSAN_GPU_SUITES: >-
-    OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled:OpenGLRenderers.*:OfxCPURenderSupport.*:OpenCLRender.*:GPURender.*
+    OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled*:OpenGLRenderers.*:OfxCPURenderSupport.*:OpenCLRender.*:GPURender.*
   TSAN_CUDA_SUITES: CUDARender.*:GPURender.NodeKeepsTheCheckboxOfAnApiNotBuilt:OfxCPURenderSupport.*
   TSAN_DRAW_SUITES: OfxDrawSuite.*
   TSAN_PATH_SUITES: NatronPath.*
