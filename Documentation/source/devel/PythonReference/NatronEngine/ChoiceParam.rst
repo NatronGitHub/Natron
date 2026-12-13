@@ -374,7 +374,8 @@ Set a new keyframe with the given *option* at the given *time*, in the given *di
 or a label, as :func:`setValue(option)<NatronEngine.ChoiceParam.setValue>` takes it (an exact match for a StrChoice
 parameter, see :ref:`StrChoice parameters<choice.strchoice>`, else as :func:`set(label)<NatronEngine.ChoiceParam.set>`
 compares it); an option that the parameter doesn't have sets no keyframe, with a warning. While a PyPlug or a Python
-project file creates its nodes, an option that a StrChoice parameter doesn't have gives a keyframe on the default,
-with a warning, which gets the option if the plug-in adds it, as in an *.ntp* project.
+project file creates its nodes, an option that a StrChoice parameter, or the menu of an OpenFX plug-in whose options
+have IDs and don't change, doesn't have gives a keyframe on the default, with a warning, which gets the option if the
+plug-in adds it, as in an *.ntp* project. A Python project writes the keyframes of these parameters by option ID.
 
 .. versionadded:: 2.6

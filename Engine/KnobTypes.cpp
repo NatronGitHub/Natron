@@ -2077,7 +2077,9 @@ KnobChoice::setKeyframeOfMissingOption(double time,
 void
 KnobChoice::restoreKeyframeOptions(const KeyframeOptionIDs& keyframeOptionIDs)
 {
-    // the options are there when the project loads: a saved option that is not one of them was removed
+    // the options are there when the project loads: a saved option that is not one of them was removed (the Python
+    // exporter, exportKnobValues(), and ChoiceParam::setValueAtTime() make the same test for the keyframes they
+    // write and set by option ID)
     const bool knownOptions = (_optionRestoration == eOptionRestorationExactIDOrDefault) || _fixedOptions;
     // read the default before locking _entriesMutex (it locks the values)
     const int defaultIndex = getDefaultValue(0);

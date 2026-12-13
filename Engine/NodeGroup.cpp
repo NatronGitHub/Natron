@@ -2323,12 +2323,17 @@ exportKnobValues(int indentLevel,
                 }
                 KeyFrameSet::const_iterator computedKey = computedKeys.begin();
                 std::list<KeyFrame> derivatives;
-                // the option ID of each keyframe of a StrChoice param, its value, also one that the plug-in removed, which
-                // the keyframe keeps (KnobChoice::getKeyframeOptionIDs()); a newer version of the plug-in may have it at
-                // another index (ChoiceParam.setValueAtTime() takes it)
+                // the option ID of each keyframe, as the .ntp file saves it (KnobChoice::getKeyframeOptionIDs()), also
+                // one that the plug-in removed, which the keyframe keeps: a newer version of the plug-in may have it at
+                // another index (ChoiceParam.setValueAtTime() takes it). For the menus whose options are known when the
+                // script runs: a StrChoice param (its value), and a menu with option IDs and fixed options, as its static
+                // value (param.set()). The keyframes of a menu whose options may come later (from the inputs) keep their
+                // indices, as those of a menu without option IDs. (The same test as KnobChoice::restoreKeyframeOptions()
+                // and ChoiceParam::setValueAtTime().)
                 std::map<double, std::string> keyOptionIDs;
                 if ( isChoice && !exportedByIndex(isChoice) &&
-                     (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) ) {
+                     ( (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) ||
+                       ( (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationMatch) && isChoice->hasFixedOptions() ) ) ) {
                     const KnobChoice::KeyframeOptionIDs ids = isChoice->getKeyframeOptionIDs();
                     if ( i < (int)ids.size() ) {
                         keyOptionIDs = ids[i];
