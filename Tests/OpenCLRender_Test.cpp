@@ -26,7 +26,8 @@
 // the CPU, under a node that renders in tiles or fetches it from a thread function, renders with OpenCL on the frame's
 // thread; an OpenCL action waits, with its queue, for an upstream render in progress on another thread, and compiles
 // its kernel on the device of its queue after the caches were cleared during the action; an Unsafe plug-in's OpenCL
-// action releases its plug-in lock for the renders upstream, as on the CPU; and projects
+// action releases its plug-in lock for the renders upstream, as on the CPU; a stored device that is gone is reported,
+// and the other devices chosen render; and projects
 // saved before the per-API node checkboxes load with the same node settings. Each test checks that no OfxImage of
 // its renders is left alive. They run on any OpenCL device (Apple's on macOS, PoCL
 // on the Linux CI with NATRON_OPENCL_ALLOW_CPU_DEVICE=1), and are skipped without one.
@@ -43,6 +44,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <list>
 #include <string>
 #include <thread>
 #include <vector>
@@ -58,6 +60,7 @@
 #include "Engine/GPURender.h"
 #include "Engine/Image.h"
 #include "Engine/KnobTypes.h"
+#include "Engine/LogEntry.h"
 #include "Engine/Node.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
@@ -584,6 +587,52 @@ TEST_F(OpenCLRender, CachesClearedDuringAnActionKeepItsDevice)
     EXPECT_EQ( 0, counter("RenderLock.InstanceSafe.waitTimeout") );
     EXPECT_EQ( 1, counter("GPUApis.OpenCL") - cl ) << "the OpenCL action";
     EXPECT_EQ( 0, counter("GPUApis.CPU") - cpu ) << "rendered again on the CPU";
+}
+
+// A stored device that is gone is reported in the error log: the other devices chosen render, or the default device
+// (the first usable one) when none of them is left. The report said "the default device" in both cases.
+TEST_F(OpenCLRender, StoredDeviceGone)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    Settings* settings = appPTR->getCurrentSettings().get();
+    KnobStringPtr stored = std::dynamic_pointer_cast<KnobString>( settings->getKnobByName("openCLDevices") );
+    ASSERT_TRUE(stored);
+    GPUApiBackend* backend = appPTR->getGPUBackend(GPUApi::OpenCL);
+    ASSERT_TRUE(backend);
+    const std::vector<int> savedEnabled = backend->enabledDevices();
+    ASSERT_FALSE( savedEnabled.empty() );
+    const std::string saved = stored->getValue();
+    const std::string key = backend->devices()[savedEnabled[0]].key;
+    // the error-log reports of the missing device, ending with the given text
+    const auto reports = [](const char* end) {
+        std::list<LogEntry> log;
+        appPTR->getErrorLog_mt_safe(&log);
+        int n = 0;
+        for (const LogEntry& e : log) {
+            n += ( e.message.contains( QString::fromUtf8("opencl:Gone:Missing device") ) && e.message.endsWith( QString::fromUtf8(end) ) ) ? 1 : 0;
+        }
+
+        return n;
+    };
+    const int others = reports("rendering on the other devices chosen.");
+    const int defaults = reports("rendering on the default device.");
+
+    stored->setValue(key + "\nopencl:Gone:Missing device");
+    settings->restoreGPUDevices(GPUApi::OpenCL);
+    EXPECT_EQ( std::vector<int> { savedEnabled[0] }, backend->enabledDevices() ) << "the other device chosen";
+    EXPECT_EQ( 1, reports("rendering on the other devices chosen.") - others );
+    EXPECT_EQ( 0, reports("rendering on the default device.") - defaults );
+
+    stored->setValue("opencl:Gone:Missing device");
+    settings->restoreGPUDevices(GPUApi::OpenCL);
+    EXPECT_EQ( 1u, backend->enabledDevices().size() ) << "the default device";
+    EXPECT_EQ( 1, reports("rendering on the default device.") - defaults );
+
+    stored->setValue(saved);
+    settings->restoreGPUDevices(GPUApi::OpenCL);
+    EXPECT_EQ( savedEnabled, backend->enabledDevices() );
 }
 
 // The plug-in lock of an Unsafe plug-in is released while its OpenCL action waits for a render upstream, as on the CPU
