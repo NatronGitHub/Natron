@@ -687,6 +687,13 @@ if(TEST gui.pyplug_export_version)
     set_property(TEST gui.pyplug_export_version gui.graph_par_reformat APPEND PROPERTY ENVIRONMENT
         "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
 endif()
+# quitting with a typed, uncommitted field (#2850): only the real focus gives the field the focus out that the
+# window's hide sends at quit
+foreach(_natron_gui_test gui.exit_typed_value gui.exit_typed_expression)
+    if(TEST ${_natron_gui_test})
+        set_property(TEST ${_natron_gui_test} APPEND PROPERTY ENVIRONMENT "NATRON_TEST_NO_FOCUS=0")
+    endif()
+endforeach()
 # splitting a pane with an OpenGL view in it gives no OpenGL error: an incomplete framebuffer (Qt's warning),
 # and in a Debug build glCheckError() and the glad debug callback (#2591)
 if(TEST gui.panes_split_close)

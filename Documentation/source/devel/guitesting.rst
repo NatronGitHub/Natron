@@ -633,7 +633,9 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    ``gui-interactive`` (in addition to ``gui``). They are meant for a display that no user works on, e.g. a
    CI job under Xvfb that sets the variable, or a virtual machine; on a desktop, they only run when the
    user opts in, because they take the keyboard and mouse. The Linux job of ``.github/workflows/ci.yml``
-   sets ``NATRON_TEST_INTERACTIVE=1``.
+   sets ``NATRON_TEST_INTERACTIVE=1``. A test that needs the real focus rather than the synthetic one also gets
+   ``NATRON_TEST_NO_FOCUS=0`` from ``Tests/CMakeLists.txt``, as ``test_exit_typed_value`` and
+   ``test_exit_typed_expression`` do: only the real focus gives a field its focus out when the window hides.
 
 .. function:: holdQuitAfterGuiClosing(seconds, afterProjectReset=False)
 
