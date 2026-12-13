@@ -424,6 +424,9 @@ check(all(app.getNode(n) is None for n in names) and input_name(merge2, a2) == x
 redo()
 check(input_name(merge2, a2) == names[1] and input_name(merge3, a3) == names[2] and input_name(app.getNode(names[1]), 0) == names[0],
       "redo of the creation: A is %r and %r" % (input_name(merge2, a2), input_name(merge3, a3)))
+# the redo selects the created node, as the creation did, not the Reformats inserted for it: with them, the next node
+# created from the Tab menu would not be connected
+check(selected_names() == [names[0]], "selected after the redo of the creation: %r" % selected_names())
 undo()
 
 # A PyPlug created with a node selected is connected once the nodes inside it exist, with the PAR of its input:

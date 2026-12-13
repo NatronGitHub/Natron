@@ -108,6 +108,7 @@ AddMultipleNodesCommand::AddMultipleNodesCommand(NodeGraph* graph,
                                                  QUndoCommand *parent)
     : QUndoCommand(parent)
     , _nodes()
+    , _selectedCount( nodes.size() )
     , _graph(graph)
     , _firstRedoCalled(false)
     , _isUndone(false)
@@ -123,6 +124,7 @@ AddMultipleNodesCommand::AddMultipleNodesCommand(NodeGraph* graph,
                                                  QUndoCommand* parent)
     : QUndoCommand(parent)
     , _nodes()
+    , _selectedCount(1)
     , _graph(graph)
     , _firstRedoCalled(false)
     , _isUndone(false)
@@ -198,8 +200,14 @@ AddMultipleNodesCommand::redo()
     }
 
 
-    if ( (nodes.size() != 1) || !nodes.front()->getNode()->isEffectGroup() ) {
-        _graph->setSelection(nodes);
+    // the nodes of the command, not those added after it (the Reformats that an automatic connection inserted, which
+    // the creation didn't select: with them, the next node created from the Tab menu would not be connected)
+    std::list<NodeGuiPtr> selection;
+    for (std::list<NodeGuiPtr>::const_iterator it = nodes.begin(); it != nodes.end() && selection.size() < _selectedCount; ++it) {
+        selection.push_back(*it);
+    }
+    if ( (selection.size() != 1) || !selection.front()->getNode()->isEffectGroup() ) {
+        _graph->setSelection(selection);
     }
 
     _graph->getGui()->getApp()->recheckInvalidExpressions();
