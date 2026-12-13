@@ -556,6 +556,7 @@ jobs:
           # (an MSYS2 Python extension) restores the PATH search.
           # In parallel, as on Linux (each test has its own cache directories; RESOURCE_LOCK and RUN_SERIAL in
           # Tests/CMakeLists.txt keep the tests with shared state apart, and the GUI tests are skipped here)
+          # No GUI tests (NATRON_GUI_TESTS unset): the runners give the viewer no OpenGL context, even with Mesa's opengl32.dll (#2890)
           PYTHONLEGACYWINDOWSDLLLOADING=1 PYTHONHOME=${MINGW_PREFIX} OFX_PLUGIN_PATH=$PWD/ofx-plugins OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio ctest -V --no-tests=error -j"$(nproc)"
 
       - name: Upload ${{ matrix.os }} ${{ matrix.config }} Test Log artifacts
@@ -768,6 +769,7 @@ jobs:
           # (the Linux and Windows jobs download them), so the tests that need
           # them (BaseTest.*, and those that skip without openfx-misc) don't run.
           # In parallel, as on Linux and Windows (the GUI tests are skipped here).
+          # No GUI tests (NATRON_GUI_TESTS unset): not enabled on macOS yet (#2907)
           cd build
           GTEST_FILTER='-BaseTest.*' OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio ctest -V --no-tests=error -j"$(sysctl -n hw.ncpu)"
 
