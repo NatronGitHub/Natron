@@ -38,6 +38,7 @@
 #include <functional>
 #include <initializer_list>
 #include <iostream>
+#include <list>
 #include <map>
 #include <memory>
 #include <string>
@@ -57,6 +58,7 @@
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/KnobTypes.h"
+#include "Engine/LogEntry.h"
 #include "Engine/MemoryPressure.h"
 #include "Engine/Node.h"
 #include "Engine/GPUContextPool.h"
@@ -427,6 +429,23 @@ writeFile(const QString& path,
     QFile file(path);
 
     return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && (file.write(contents) == contents.size());
+}
+
+// The number of entries of the error log (AppManager::getErrorLog_mt_safe()) whose message contains text
+inline int
+errorLogCount(const std::string& text)
+{
+    std::list<NATRON_NAMESPACE::LogEntry> entries;
+    NATRON_NAMESPACE::appPTR->getErrorLog_mt_safe(&entries);
+    const QString t = QString::fromUtf8( text.c_str() );
+    int n = 0;
+    for (const NATRON_NAMESPACE::LogEntry& e : entries) {
+        if ( e.message.contains(t) ) {
+            ++n;
+        }
+    }
+
+    return n;
 }
 
 #ifdef KNOB_SERIALIZATION_VERSION

@@ -381,22 +381,6 @@ fromInputOf(const NodePtr& node)
     return node ? std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("fromInput") ) : KnobChoicePtr();
 }
 
-// the number of log entries whose message contains message
-int
-logCount(const std::string& message)
-{
-    std::list<LogEntry> entries;
-    appPTR->getErrorLog_mt_safe(&entries);
-    int n = 0;
-    for (const LogEntry& e : entries) {
-        if ( e.message.contains( QString::fromUtf8( message.c_str() ) ) ) {
-            ++n;
-        }
-    }
-
-    return n;
-}
-
 // replace the first occurrence of from by to, which must be there
 std::string
 replaceFirst(std::string s,
@@ -565,9 +549,9 @@ TEST(OfxChoiceRestore, KeyframesOfMenuRebuiltFromItsInputDuringTheLoad)
         const std::map<double, std::string> ids = { { 0., "Y" }, { 10., "X" }, { 20., c.atFrame20 } };
         ASSERT_EQ( 1u, knob->getKeyframeOptionIDs().size() );
         EXPECT_EQ( ids, knob->getKeyframeOptionIDs()[0] );
-        EXPECT_EQ( c.warnings, logCount("of the keyframe at frame") );
+        EXPECT_EQ( c.warnings, NatronTest::errorLogCount("of the keyframe at frame") );
         if (c.warnings) {
-            EXPECT_EQ( 1, logCount("the option \"W\" of the keyframe at frame 20 does not exist") );
+            EXPECT_EQ( 1, NatronTest::errorLogCount("the option \"W\" of the keyframe at frame 20 does not exist") );
         }
     }
 }
@@ -706,9 +690,9 @@ TEST(OfxChoiceRestore, KeyframesFollowTheirOptionIDs)
         EXPECT_EQ( 0, noIDs->getValueAtTime(1.) );
         EXPECT_EQ( 1, noIDs->getValueAtTime(5.) );
         if (c.warning) {
-            EXPECT_EQ( 1, logCount("Warning: parameter \"" + label + "\" (withIDs): " + c.warning) );
+            EXPECT_EQ( 1, NatronTest::errorLogCount("Warning: parameter \"" + label + "\" (withIDs): " + c.warning) );
         }
-        EXPECT_EQ( c.warning ? 1 : 0, logCount("of the keyframe at frame") );
+        EXPECT_EQ( c.warning ? 1 : 0, NatronTest::errorLogCount("of the keyframe at frame") );
     }
 }
 
@@ -791,7 +775,7 @@ TEST(OfxChoiceRestore, KeyframesRoundTripThroughPython)
         ASSERT_EQ( 1u, ids.size() );
         const std::map<double, std::string> expected = { { 1., c.idAtFrame1 }, { 5., c.idAtFrame5 } };
         EXPECT_EQ(expected, ids[0]);
-        EXPECT_EQ( c.warnings, logCount("Warning: parameter \"" + label + "\" (withIDs): the option \"removedInV2\" of the keyframe at frame 1 does not exist, using the default \"A\"") );
+        EXPECT_EQ( c.warnings, NatronTest::errorLogCount("Warning: parameter \"" + label + "\" (withIDs): the option \"removedInV2\" of the keyframe at frame 1 does not exist, using the default \"A\"") );
         KnobChoicePtr noIDs = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("noIDs") );
         ASSERT_TRUE( bool(noIDs) );
         EXPECT_EQ( 2, noIDs->getValueAtTime(1.) );
@@ -954,7 +938,7 @@ TEST(OfxChoiceRestore, PastedKeyframesOfAnotherMenu)
     EXPECT_EQ( 2, loaded->getKeyFramesCount(ViewIdx(0), 0) );
     EXPECT_EQ( 0, loaded->getValueAtTime(0.) );
     EXPECT_EQ( 1, loaded->getValueAtTime(10.) );
-    EXPECT_EQ( 0, logCount("of the keyframe at frame") );
+    EXPECT_EQ( 0, NatronTest::errorLogCount("of the keyframe at frame") );
 }
 
 // The keyframes pasted onto a menu that has their options in another order get their options after the curve
