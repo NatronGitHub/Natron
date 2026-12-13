@@ -274,8 +274,8 @@ private:
 
     struct RenderActionData
     {
-        //We keep track of the images being rendered (on the output clip) so that we return the same pointer
-        //if this is the same image
+        // the images that the plug-in got in this render, each removed when the plug-in releases it (each call of
+        // clipGetImage returns a new handle, on the output clip too)
         std::list<OfxImageCommon*> imagesBeingRendered;
 
         //Used to determine the plane to render in a call to getOutputImageInternal()

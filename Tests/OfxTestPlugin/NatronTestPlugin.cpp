@@ -72,7 +72,9 @@
 //   It records the pixel aspect ratio of each input clip and image, times 1000, in render.
 // - net.natron.test.ClipGetImage: asks for a small region of Source in getRegionsOfInterest; in render,
 //   fetches that small region, then a larger one, and counts the images that don't cover the requested
-//   region (clipped to the RoD) and the calls that returned the same handle twice. A render calls the function
+//   region (clipped to the RoD) and the calls that returned the same handle twice. It then fetches the output
+//   image twice, and counts the calls that returned the same handle ("ClipGetImage.outputSameHandle") or
+//   handles to other pixels ("ClipGetImage.outputOtherPixels"). A render calls the function
 //   of NatronTestPluginSetClipGetImageRenderHook(), once, after it has fetched its images
 //   (Tests/RenderTLSLifetime_Test.cpp).
 // - net.natron.test.Sequential and net.natron.test.SequentialStatus: kOfxImageEffectInstancePropSequentialRender
@@ -1397,6 +1399,31 @@ clipGetImagePluginMain(const char* action,
         }
         if (large2) {
             gEffectSuite->clipReleaseImage(large2);
+        }
+        // the same rule on the output clip: two handles, to the same pixels
+        OfxImageClipHandle output = getClip(effect, kOfxImageEffectOutputClipName);
+        OfxPropertySetHandle output1 = 0;
+        OfxPropertySetHandle output2 = 0;
+        if ( !output || (gEffectSuite->clipGetImage(output, time, NULL, &output1) != kOfxStatOK) ||
+             (gEffectSuite->clipGetImage(output, time, NULL, &output2) != kOfxStatOK) ) {
+            incrementCounter("ClipGetImage.fetchFailed");
+        } else {
+            void* data1 = 0;
+            void* data2 = 0;
+            gPropSuite->propGetPointer(output1, kOfxImagePropData, 0, &data1);
+            gPropSuite->propGetPointer(output2, kOfxImagePropData, 0, &data2);
+            if (output1 == output2) {
+                incrementCounter("ClipGetImage.outputSameHandle");
+            }
+            if ( !data1 || (data1 != data2) ) {
+                incrementCounter("ClipGetImage.outputOtherPixels");
+            }
+        }
+        if (output1) {
+            gEffectSuite->clipReleaseImage(output1);
+        }
+        if (output2) {
+            gEffectSuite->clipReleaseImage(output2);
         }
         if ( void (*hook)() = gClipGetImageRenderHook.exchange(nullptr) ) {
             hook();

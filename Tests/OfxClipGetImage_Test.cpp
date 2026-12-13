@@ -17,8 +17,9 @@
  * ***** END LICENSE BLOCK ***** */
 
 // clipGetImage, called again in the same render for a larger region, must return an image that covers
-// that region (clipped to the RoD), and two calls must return two handles (#1377). The kOfxActionInstanceChanged
-// action of a clip connected for the first time gets the image of that clip (#2286).
+// that region (clipped to the RoD), and two calls must return two handles (#1377), also on the output clip
+// (#1385). The kOfxActionInstanceChanged action of a clip connected for the first time gets the image of that
+// clip (#2286).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -50,11 +51,17 @@ TEST(OfxClipGetImage, LargerRegionAndSeparateHandles)
     const int fetchFailed = NatronTestPlugin::counter("ClipGetImage.fetchFailed");
     const int regionErrors = NatronTestPlugin::counter("ClipGetImage.regionErrors");
     const int sameHandle = NatronTestPlugin::counter("ClipGetImage.sameHandle");
+    const int outputSameHandle = NatronTestPlugin::counter("ClipGetImage.outputSameHandle");
+    const int outputOtherPixels = NatronTestPlugin::counter("ClipGetImage.outputOtherPixels");
     ASSERT_TRUE( bool( NatronTestPlugin::renderFrame(node, 1.) ) );
     ASSERT_EQ( checks + 1, NatronTestPlugin::counter("ClipGetImage.checks") );
     EXPECT_EQ( fetchFailed, NatronTestPlugin::counter("ClipGetImage.fetchFailed") );
     EXPECT_EQ( regionErrors, NatronTestPlugin::counter("ClipGetImage.regionErrors") ) << "an image does not cover the requested region";
     EXPECT_EQ( sameHandle, NatronTestPlugin::counter("ClipGetImage.sameHandle") ) << "two calls returned the same image handle";
+    // the output clip too (it returned the handle of the first call again, #1385), and both handles show the
+    // pixels that the render writes
+    EXPECT_EQ( outputSameHandle, NatronTestPlugin::counter("ClipGetImage.outputSameHandle") ) << "two calls on the output clip returned the same image handle";
+    EXPECT_EQ( outputOtherPixels, NatronTestPlugin::counter("ClipGetImage.outputOtherPixels") ) << "the two output images have different pixels";
 
     node->destroyNode(true, false);
     source->destroyNode(true, false);
