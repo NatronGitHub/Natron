@@ -22,6 +22,8 @@ newer OFX API version. Natron advertises OFX API 1.5
    2bddf052. The rows of the :ref:`spec ambiguities <ofx-host-conformance-ambiguities>`, image
    effects 4.2 and the interacts rows I19, I23 and I29 were checked again at 4ff1d0c1fc,
    with the changes that come with these rows; their code references are by function name.
+   So were core A14, image effects 1.14, 2.11, 3.10, 3.13, 4.9, 4.10 and 7.5, parameters T14
+   and R2, and interacts I1 and I16, at 1f63198177, with the changes that come with these rows.
 
    Verdict counts per area, over the table rows. A row with a mixed verdict is
    counted by its first word. The image-effect page has one row without a
@@ -42,43 +44,43 @@ newer OFX API version. Natron advertises OFX API 1.5
         - NEXT
       * - :ref:`Core <ofx-host-conformance-core>`
         - 99
-        - 82
+        - 83
         - 11
-        - 1
+        - 0
         - 0
         - 5
         - 0
       * - :ref:`Parameters <ofx-host-conformance-params>`
         - 105
-        - 94
-        - 8
-        - 1
+        - 96
+        - 7
+        - 0
         - 0
         - 0
         - 2
       * - :ref:`Image effects <ofx-host-conformance-imageeffect>`
         - 111
-        - 88
-        - 15
-        - 3
+        - 92
+        - 14
+        - 2
         - 0
-        - 4
+        - 2
         - 0
       * - :ref:`Interacts, GPU, colour, packaging <ofx-host-conformance-interact-gpu-packaging>`
         - 72
-        - 63
-        - 3
+        - 65
+        - 2
         - 0
-        - 1
+        - 0
         - 5
         - 0
       * - **Total**
         - 387
-        - 327
-        - 37
-        - 5
-        - 1
-        - 14
+        - 336
+        - 34
+        - 2
+        - 0
+        - 12
         - 2
 
 .. toctree::
@@ -201,6 +203,9 @@ in :ref:`ofx-host-conformance-ambiguities`.
        proposes or that Python inserts, to the other inputs' PAR rather than
        the smallest of all (project loads and later upstream PAR changes keep
        it) (PARTIAL).
+   * - Image effects 4.10
+     - Fielded clips are rendered as full frames: no field extraction, no render
+       of each field (PARTIAL).
    * - Image effects 5.4, 5.21
      - Non-tiled input clips can get less than their RoD, and plug-ins
        without multi-resolution support get no padded inputs (PARTIAL,
@@ -212,8 +217,6 @@ in :ref:`ofx-host-conformance-ambiguities`.
    * - Image effects 6.1
      - The plug-in lock of an Unsafe plug-in is released while a CPU, OpenCL,
        Metal or CUDA render waits in clipGetImage (PARTIAL, deliberate).
-   * - Interacts I16
-     - An interact whose Draw fails is not ignored afterwards (MISSING).
    * - Parameters S16, S18
      - Edit blocks opened off the main thread are ignored (PARTIAL); plug-in
        writes in InstanceChanged outside an edit block are not undoable

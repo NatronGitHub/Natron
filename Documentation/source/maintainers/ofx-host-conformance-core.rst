@@ -224,8 +224,8 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - A14
      - `ofxCore.h:283-291 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L283-L291>`__ PurgeCaches returns may include kOfxStatErrFatal and kOfxStatFailed
      - (host must tolerate them)
-     - ``assert(stat == kOfxStatOK || stat == kOfxStatReplyDefault)`` after both PurgeCaches and SyncPrivateData (``OfxEffectInstance::purgeCaches``, Engine/OfxEffectInstance.cpp:3484, 3500). A legal kOfxStatFailed aborts a debug build. Release builds define NDEBUG (the installers set ``NATRON_NO_ASSERTIONS``, CMakeLists.txt:204-206, 392-394).
-     - WRONG (debug builds only)
+     - ``OfxEffectInstance::purgeCaches`` accepts the four statuses of PurgeCaches and of the SyncPrivateData it sends next, which it still sends after a failed PurgeCaches. The plug-in posts its own message. Test ``OfxActionStatus.PurgeCachesAndSyncPrivateDataFailures``.
+     - OK
    * - A15
      - `ofxCore.h:297-301 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L297-L301>`__ SyncPrivateData "generally occurs when an effect is about to be saved or copied"; \\post private state can be reconstructed from the params
      - SHOULD
@@ -711,8 +711,6 @@ Spec-only
 
 10. **G5/G7:** host-level Error and Warning messages go only to the log (deliberate, because of Sapphire), and Natron clears the plug-ins' persistent messages itself (Engine/Node.cpp:2940, 3511). Host-level messages going to the log is deliberate, won't fix. Clearing the plug-ins' persistent messages is kept, deliberately, until the plug-ins clear their own (see G7).
 
-11. **A14:** asserts on legal PurgeCaches and SyncPrivateData return codes (Engine/OfxEffectInstance.cpp:3484, 3500). This affects debug builds only.
-
-12. **D1:** the standard OfxDialogSuiteV1 is not provided; a fork-only V2 is served under the standard name. This is allowed (optional suite): no issue.
+11. **D1:** the standard OfxDialogSuiteV1 is not provided; a fork-only V2 is served under the standard name. This is allowed (optional suite): no issue.
 
 NEXT items met: InstanceChanged after project load, and after a paste, a clone, a PyPlug, a toolset or a Python project, with kOfxTypeClip, for each input clip with an input node, with kOfxChangePluginEdited, as the kOfxActionInstanceChanged doc of openfx main says (its kOfxActionCreateInstance doc still says kOfxChangeUserEdited; see A9).
