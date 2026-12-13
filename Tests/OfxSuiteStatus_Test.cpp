@@ -552,6 +552,12 @@ TEST_F(OfxSuiteStatusTest, RequestDialog)
 
     // no handle, and no action of an effect running on this thread: no effect to send it to
     EXPECT_EQ( kOfxStatFailed, suite->requestDialog(0, 0, 0) );
+
+    // a handle that is not an effect (the magic number of ImageEffect::Base, effectBaseFromHandle()): ofxDialog.h has
+    // no kOfxStatErrBadHandle, so kOfxStatFailed, and no dialog; without the check, it was cast and dynamic_cast
+    std::vector<unsigned char> notAnEffect(256, 0);
+    EXPECT_EQ( kOfxStatFailed, suite->requestDialog( (OfxImageEffectHandle)&notAnEffect[0], 0, 0 ) );
+    EXPECT_EQ( dialogs + 2, NatronTestPlugin::counter("Params.dialog") );
 }
 
 // A request queued from another thread, then the node is destroyed before the main thread processes it:

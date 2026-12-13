@@ -2353,8 +2353,9 @@ OfxHost::requestDialog(OfxImageEffectHandle instance,
     try {
         OfxImageEffectInstance *effectInstance = NULL;
         if (instance) {
-            // the same check as HostSupport's effectHandleToInstance(): ImageEffect::Base has no magic number
-            OFX::Host::ImageEffect::Base *effectBase = reinterpret_cast<OFX::Host::ImageEffect::Base*>(instance);
+            // NULL if the handle is not an effect (its magic number): kOfxStatFailed below, ofxDialog.h has no
+            // kOfxStatErrBadHandle
+            OFX::Host::ImageEffect::Base *effectBase = OFX::Host::ImageEffect::effectBaseFromHandle(instance);
             effectInstance = dynamic_cast<OfxImageEffectInstance*>(effectBase);
         } else {
             // A NULL instance handle (OfxDialogSuiteV2 with a NULL handle; HostSupport also passes NULL for
