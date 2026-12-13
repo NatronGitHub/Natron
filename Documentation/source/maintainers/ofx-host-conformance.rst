@@ -24,6 +24,8 @@ newer OFX API version. Natron advertises OFX API 1.5
    with the changes that come with these rows; their code references are by function name.
    So were core A14, image effects 1.14, 2.11, 3.10, 3.13, 4.9, 4.10 and 7.5, parameters T14
    and R2, and interacts I1 and I16, at 1f63198177, with the changes that come with these rows.
+   Core P2, S2, L4, D2 and D3, and packaging K4 and K14, were checked again with HostSupport
+   38108492; their HostSupport line numbers are those of 38108492.
 
    Verdict counts per area, over the table rows. A row with a mixed verdict is
    counted by its first word. The image-effect page has one row without a
@@ -44,8 +46,8 @@ newer OFX API version. Natron advertises OFX API 1.5
         - NEXT
       * - :ref:`Core <ofx-host-conformance-core>`
         - 99
-        - 83
-        - 11
+        - 84
+        - 10
         - 0
         - 0
         - 5
@@ -68,16 +70,16 @@ newer OFX API version. Natron advertises OFX API 1.5
         - 0
       * - :ref:`Interacts, GPU, colour, packaging <ofx-host-conformance-interact-gpu-packaging>`
         - 72
-        - 65
-        - 2
+        - 66
+        - 1
         - 0
         - 0
         - 5
         - 0
       * - **Total**
         - 387
-        - 336
-        - 34
+        - 338
+        - 32
         - 2
         - 0
         - 12
@@ -176,9 +178,6 @@ in :ref:`ofx-host-conformance-ambiguities`.
      - Contexts the host does not support are filtered out, but
        DescribeInContext is called only until one context succeeds, not once
        for each context both sides support (PARTIAL).
-   * - Core P2
-     - Parameter instances report kOfxTypeParameter instead of
-       kOfxTypeParameterInstance (PARTIAL).
    * - Core A1
      - The script of a PyPlug or a toolset sets its nodes' values after their
        CreateInstance, and when a project loads, the nodes inside a PyPlug

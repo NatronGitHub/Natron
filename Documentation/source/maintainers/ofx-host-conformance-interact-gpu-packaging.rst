@@ -409,7 +409,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - K4
      - `ofxPackaging.rst:150-159 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxPackaging.rst?plain=1#L150-L159>`__ "All such directories are examined for plug-in bundles and sub directories are also recursively examined"; OFX_PLUGIN_PATH "examined, first to last, ... then the default location"
      - SHOULD
-     - ``PluginCache()`` (ofxhPC:601-646): OFX_PLUGIN_PATH entries in order, then the default location; scanPluginFiles walks ``_pluginPath`` in order, recursively (ofxhPC:825-829). Natron then adds /…/OFX/Natron and /…/OFX/Nuke, the preference paths, and the bundled Plugins/OFX/Natron (appended, or prepended if "prefer bundled plug-ins", Engine/OfxHost.cpp:1034-1061); "use standard OFX location" can be turned off (OfxHost.cpp:1015-1020). Host choices the spec leaves open ("entirely up to it").
+     - ``PluginCache()`` (ofxhPC:589-641): OFX_PLUGIN_PATH entries in order, then the default location; scanPluginFiles walks ``_pluginPath`` in order, recursively (ofxhPC:822-826). Natron then adds /…/OFX/Natron and /…/OFX/Nuke, the preference paths, and the bundled Plugins/OFX/Natron (appended, or prepended if "prefer bundled plug-ins"); "use standard OFX location" can be turned off (``OfxHost::loadOFXPlugins``, Engine/OfxHost.cpp). Host choices the spec leaves open ("entirely up to it").
      - OK
    * - K5
      - `ofxPackaging.rst:161-187 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxPackaging.rst?plain=1#L161-L187>`__ Windows: ';' list, ``getStdOFXPluginPath`` (CSIDL_PROGRAM_FILES_COMMON\\OFX\\Plugins), and the deprecated ``C:\Program Files\Common Files\OFX\Plugins`` "should still be examined"
@@ -459,8 +459,8 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - K14
      - `ofxPluginStruct.rst:72-78 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxPluginStruct.rst?plain=1#L72-L78>`__ pluginIdentifier "should be unique among all plug-ins"; duplicates with the same version
      - (no host rule)
-     - Same id+major+minor in two folders: HS keeps the one in the earlier plug-in path entry (ofxhAPI:682-708). The rank is the *last* path entry that is a string prefix of the bundle path (no separator check), so nested or prefix-sharing path entries can pick the wrong copy. Plug-ins from the bundled path and a system path with the same version: the earlier path in the list wins (see K4 for the order).
-     - PARTIAL (low)
+     - Same id+major+minor in two folders: HS keeps the one in the earlier plug-in path entry, the first entry that holds the bundle path followed by a directory separator (``pluginPathRank()`` and ``PluginCache::confirmPlugin``, ofxhAPI:687-747), so nested or prefix-sharing path entries keep the path order; a static plug-in wins over a bundle. ``getPluginById()`` and ``getPluginsByID()`` give the same copy as ``getPluginsByIDMajor()``, which Natron lists. Plug-ins from the bundled path and a system path with the same version: the earlier path in the list wins (see K4 for the order, which the Preferences document).
+     - OK
    * - K15
      - `ofxCore.h:683-695 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L683-L695>`__ kOfxPropVersion / VersionLabel on the plug-in descriptor; `ofxImageEffect.h:785-793 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L785-L793>`__ kOfxImageEffectPluginPropGrouping ("purely a user interface hint ... group related effects on any menus")
      - DEFAULT
@@ -485,8 +485,6 @@ Spec-only
 
 1. **I20 PARTIAL (deliberate): PenUp and KeyUp are sent to every overlay** even after one returned kOfxStatOK (ViewerTab20.cpp:699-701, 931-935). **Deliberate, won't fix.**
 
-2. **K14 PARTIAL (low): duplicate-version path ranking uses the last matching string prefix** of the plug-in path list (ofxhAPI:690-704).
-
 NEXT items met: kOfxImageEffectPropMetalTextureSupported, Win-arm64ec folder, kOfxInteractPropKeyModifiers (OFX 1.6, under ``#ifdef``), the interact cursor extension (a Natron extension).
 
 Verdict counts
@@ -502,9 +500,9 @@ Over the 72 table rows (sections 1, 2, 4, 5, 6; the DrawSuite section 3 is not c
    * - verdict
      - count
    * - OK
-     - 65
+     - 66
    * - PARTIAL
-     - 2
+     - 1
    * - WRONG
      - 0
    * - MISSING
