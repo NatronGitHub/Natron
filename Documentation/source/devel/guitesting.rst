@@ -355,7 +355,9 @@ invalidate the wrappers of its children, which then raise "Internal C++ object a
 ``param_widgets()`` the fields of a parameter in the open settings panels, ``set_field()`` types in a field
 and presses *Return*, ``context_menu()`` chooses an item of the right-click menu of a widget,
 ``click_page()`` shows a page of a settings panel, and ``undo()`` and ``redo()`` press the shortcuts of
-*Edit > Undo* and *Edit > Redo* in a panel or in the node graph. ``dot()`` creates a named Dot,
+*Edit > Undo* and *Edit > Redo* in a panel or in the node graph. ``standard_key()`` gives the key of a
+standard key sequence on this platform (e.g. ``standard_key("MoveToEndOfLine")``): the keys that move the
+cursor in a field differ, *End* on Linux and Windows, *Control+Right* on macOS. ``dot()`` creates a named Dot,
 ``input_name()`` gives the node connected to an input, ``roto_items()`` the items of a Roto context, and
 ``displayed_red()`` the red value that a viewer displays at a point.
 

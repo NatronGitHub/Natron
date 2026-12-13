@@ -269,6 +269,16 @@ def redo_shortcut():
     return QtGui.QKeySequence(QtGui.QKeySequence.Redo).toString(QtGui.QKeySequence.PortableText)
 
 
+def standard_key(name):
+    """The key of a QKeySequence standard key on this platform, for NatronGuiTest.sendKey().
+
+    name is the name of the standard key, e.g. "MoveToEndOfLine". The keys that move the cursor differ: the end of a
+    line edit is End on Linux and Windows, Control+Right on macOS ("Meta+Right"), where End doesn't move it.
+    """
+    QtGui = qt_modules()[1]
+    return QtGui.QKeySequence(getattr(QtGui.QKeySequence, name)).toString(QtGui.QKeySequence.PortableText)
+
+
 def undo(target="NodeGraph"):
     """Ctrl+Z in target (Edit > Undo, on the undo stack of target), then wait."""
     NatronGuiTest.sendKey(target, "Ctrl+Z")
