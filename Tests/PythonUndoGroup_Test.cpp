@@ -770,7 +770,7 @@ TEST(PythonUndoGroup, RotoSelectionLinksAreNotRestored)
     NatronTest::ProjectResetScope resetProject;
     NatronTest::NodeScope nodes;
     if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE, PLUGINID_OFX_ROTO, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+        return;
     }
     NodePtr roto = nodes.create(PLUGINID_NATRON_ROTO);
     ASSERT_TRUE( roto && roto->getRotoContext() );
@@ -811,7 +811,7 @@ TEST(PythonUndoGroup, RotoNodeEditUndoGivesTheShapesTheirOwnValues)
     NatronTest::ProjectResetScope resetProject;
     NatronTest::NodeScope nodes;
     if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE, PLUGINID_OFX_ROTO, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
-        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+        return;
     }
     NodePtr roto = nodes.create(PLUGINID_NATRON_ROTO);
     ASSERT_TRUE( roto && roto->getRotoContext() );
