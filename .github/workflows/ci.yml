@@ -677,9 +677,10 @@ jobs:
           # Overlay ports that fail to parse are left out of the PortIndex (the
           # upstream port is used instead). The Natron-only dependencies
           # installed below don't need the broken ones, so only warn.
-          failed=$(sed -n 's/^Ports failed:[[:space:]]*//p' portindex.log)
+          # (portindex pads the count with a trailing space: keep the digits only)
+          failed=$(sed -n 's/^Ports failed:[[:space:]]*\([0-9][0-9]*\).*/\1/p' portindex.log)
           if [ "${failed:-unknown}" != 0 ]; then
-            echo "::warning::portindex of the Natron MacPorts overlay: ${failed} ports failed to parse"
+            echo "::warning::portindex of the Natron MacPorts overlay: ${failed:-unknown} ports failed to parse"
           fi
           grep -q '^file:///opt/MacPorts-Natron' /opt/local/etc/macports/sources.conf ||
             sudo perl -0pi -e 's|^(rsync://\S+ \[default\])|file:///opt/MacPorts-Natron\n$1|m' /opt/local/etc/macports/sources.conf
