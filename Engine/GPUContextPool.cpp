@@ -102,55 +102,6 @@ usable(const std::vector<OpenGLRendererInfo>& listed,
     return ret;
 }
 
-std::vector<int>
-enabled(const std::vector<OpenGLRendererInfo>& usable,
-        const std::vector<std::string>& stored,
-        std::vector<std::string>* missing)
-{
-    std::vector<int> ret;
-    const auto add = [&ret](int i) {
-        if ( std::find(ret.begin(), ret.end(), i) == ret.end() ) {
-            ret.push_back(i);
-        }
-    };
-    for (const std::string& key : stored) {
-        int found = -1;
-        for (int i = 0; i < (int)usable.size() && found < 0; ++i) {
-            if (usable[i].key() == key) {
-                found = i;
-            }
-        }
-        // the same renderer of the backend with another id: "backend:<id>:name"
-        const std::size_t c1 = key.find(':');
-        const std::size_t c2 = (c1 == std::string::npos) ? std::string::npos : key.find(':', c1 + 1);
-        if ( (found < 0) && (c2 != std::string::npos) ) {
-            const std::string backend = key.substr(0, c1);
-            const std::string name = key.substr(c2 + 1);
-            for (int i = 0; i < (int)usable.size() && found < 0; ++i) {
-                if ( (usable[i].backend == backend) && (usable[i].vendorName + ' ' + usable[i].rendererName == name) ) {
-                    found = i;
-                }
-            }
-        }
-        // Natron 2.5's choice: the label of the renderer
-        for (int i = 0; i < (int)usable.size() && found < 0; ++i) {
-            if (usable[i].label() == key) {
-                found = i;
-            }
-        }
-        if (found >= 0) {
-            add(found);
-        } else if (missing) {
-            missing->push_back(key);
-        }
-    }
-    if ( ret.empty() && !usable.empty() ) {
-        ret.push_back(0);
-    }
-
-    return ret;
-}
-
 std::string
 noUsableRendererReason(const std::vector<OpenGLRendererInfo>& listed,
                        bool allowSoftware)
