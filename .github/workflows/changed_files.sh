@@ -36,7 +36,7 @@ set -uo pipefail
 # path from the repository root; KEPT are the paths under them that it keeps. Keep both in sync with
 # the "paths:" list of ci.yml's push trigger (changed_files_test.sh checks it).
 IGNORED='^(Documentation/.*|README\.md|INSTALL_[^/]*\.md|BUGS\.md|CONTRIBUTING\.md|CODE_OF_CONDUCT\.md|OpenColorIO-Configs-README\.md|skills/.*|\.github/ISSUE_TEMPLATE/.*|\.github/PULL_REQUEST_TEMPLATE\.md|tools/tart/.*)$'
-KEPT='^tools/tart/provision\.sh$'
+KEPT='^tools/tart/(provision|check-minos)\.sh$'
 # C or C++ code for the ci:skip Windows rule: a C, C++ or Objective-C++ source or header, a Windows
 # resource, a CMakeLists.txt or .cmake file, or a file under .github; a submodule pointer (gitlink,
 # mode 160000) is found in the raw diff

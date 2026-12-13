@@ -1,0 +1,86 @@
+name: macOS SDK stages
+
+# The macOS MacPorts SDK of one architecture, in up to 4 chained stages of less than 6 hours
+# (macos_sdk.yml, which describes a stage), called by macos_sdk_build.yml. From scratch, the SDK
+# takes about 8.5 hours of runner time in 2 stages on Intel, 3.6 hours in 1 stage on arm64; an
+# update of the pinned SDK takes under an hour with a few upgrades. Outputs the id of the new SDK,
+# the artifact of this run with that name, and the SHA-256 of its archive (the line of
+# tools/sdk-pins.txt).
+on:
+  workflow_call:
+    inputs:
+      arch:
+        description: 'x86_64 or arm64'
+        type: string
+        required: true
+      runner:
+        description: 'The runner of the SDK: at most one macOS release above the deployment target (see macos_dmg.yml)'
+        type: string
+        required: true
+      mode:
+        description: 'update (the pinned SDK, or from) or scratch'
+        type: string
+        default: update
+      from:
+        description: 'mode update: an asset <from>.tar.zst of the macos-sdk release to start from instead of the pinned SDK'
+        type: string
+        default: ''
+    outputs:
+      sdk:
+        description: 'The id of the new SDK (natron-sdk-macos-<arch>-<key>-<YYYYMMDD>-<run>)'
+        value: ${{ jobs.sdk-1.outputs.sdk || jobs.sdk-2.outputs.sdk || jobs.sdk-3.outputs.sdk || jobs.sdk-4.outputs.sdk }}
+      sdk_sha256:
+        description: 'The SHA-256 of its archive <id>.tar.zst'
+        value: ${{ jobs.sdk-1.outputs.sdk_sha256 || jobs.sdk-2.outputs.sdk_sha256 || jobs.sdk-3.outputs.sdk_sha256 || jobs.sdk-4.outputs.sdk_sha256 }}
+
+permissions:
+  contents: read
+
+jobs:
+  sdk-1:
+    uses: ./.github/workflows/macos_sdk.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      arch: ${{ inputs.arch }}
+      runner: ${{ inputs.runner }}
+      stage: 1
+      mode: ${{ inputs.mode }}
+      from: ${{ inputs.from }}
+  sdk-2:
+    needs: sdk-1
+    if: needs.sdk-1.outputs.state != ''
+    uses: ./.github/workflows/macos_sdk.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      arch: ${{ inputs.arch }}
+      runner: ${{ inputs.runner }}
+      stage: 2
+      state: ${{ needs.sdk-1.outputs.state }}
+  sdk-3:
+    needs: sdk-2
+    if: needs.sdk-2.outputs.state != ''
+    uses: ./.github/workflows/macos_sdk.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      arch: ${{ inputs.arch }}
+      runner: ${{ inputs.runner }}
+      stage: 3
+      state: ${{ needs.sdk-2.outputs.state }}
+  sdk-4:
+    needs: sdk-3
+    if: needs.sdk-3.outputs.state != ''
+    uses: ./.github/workflows/macos_sdk.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      arch: ${{ inputs.arch }}
+      runner: ${{ inputs.runner }}
+      stage: 4
+      state: ${{ needs.sdk-3.outputs.state }}

@@ -14,7 +14,8 @@
 #   env:       REDO="step..." re-runs steps already marked done; PROXY=socks5h://... for internet access
 #              BUNDLE_ONLY_REBUILD=1: on a macOS newer than the target (GitHub's macos-15 runners),
 #              install from MacPorts' binary archives, and rebuild from source only the ports whose
-#              files go into the DMG (bundled_ports), not the build tools
+#              files go into the DMG (bundled_ports), not the build tools; "update" upgrades only
+#              those, and a broken build tool is rebuilt once from source (step_rebuild_target)
 #   others:    sync (re-publish the overlay), update (refresh an existing SDK), cleanup (shrink the image), build (build Natron)
 # Logs:  ~/provision-logs/<step>.log ; done markers in ~/provision-logs/<step>.done
 set -euo pipefail
@@ -773,10 +774,11 @@ broken_ports_error() { # port...
 # tells whether that matters. E.g. librsvg-2.a (not in the DMG) has the objects of the Rust
 # standard library of MacPorts' rust archive, built for the macOS of its builder; librsvg's
 # dylib has minos $macos_target but links the same objects (ld warns).
-# The links are checked before (broken_ports): the broken ports that it may rebuild (those of
-# ports_newer_than_target) are rebuilt from source, once, and any other broken port (a build tool,
-# with BUNDLE_ONLY_REBUILD=1) fails it at once, rather than after the rebuilds; and after, where
-# any broken port fails it.
+# The links are checked before (broken_ports): every broken port is rebuilt from source, once,
+# with the others: those that it may rebuild (ports_newer_than_target) and the others (a build
+# tool that isn't in the DMG, with BUNDLE_ONLY_REBUILD=1, e.g. one that step_update left at its
+# installed version and whose dependency changed). They are checked again after the rebuilds,
+# where any broken port fails it.
 # Never marked done: run after every update.
 step_rebuild_target() {
     local skip=$LOGDIR/rebuild_target.skip p v bdeps variants vfile out todo=() failed=() n=0
@@ -807,13 +809,13 @@ step_rebuild_target() {
     local broken others
     broken=$(broken_ports)
     others=$(LC_ALL=C comm -23 <(echo "$broken" | sed '/^$/d') "$REBUILD_CANDIDATES")
-    # shellcheck disable=SC2086 # one word per port
-    [ -z "$others" ] || { echo "===== broken ports that this step doesn't rebuild"; broken_ports_error $others; return 1; }
-    # the broken ones that are not too new (or were skipped): rebuilt too, from source
+    # the broken ones that are not too new (or were skipped), build tools included: rebuilt too,
+    # from source, once
     for p in $broken; do
         case " ${todo[*]:-} " in *" $p "*) ;; *) todo+=("$p") ;; esac
     done
     [ -z "$broken" ] || echo "===== broken ports, rebuilt below: $(echo "$broken" | tr '\n' ' ')"
+    [ -z "$others" ] || echo "===== broken build tools, rebuilt once from source: $(echo "$others" | tr '\n' ' ')"
     [ ${#todo[@]} -gt 0 ] || { echo "all installed ports are built for macOS $macos_target or older"; return 0; }
     echo "===== ${#todo[@]} ports to rebuild (built for a macOS newer than $macos_target, or broken): ${todo[*]}"
     for p in $(deps_order "${todo[@]}"); do
@@ -857,7 +859,9 @@ step_rebuild_target() {
             rm -f "$LOGDIR/rebuild-$p.variants"
         fi
         rm -f "$out"
-        if port -q contents "$p" | "$CHECK_MINOS" -N -t "$macos_target" -l; then :; else
+        # a build tool (not a candidate) may stay built for a newer macOS: it isn't in the DMG
+        if ! grep -qxF "$p" "$REBUILD_CANDIDATES"; then :
+        elif port -q contents "$p" | "$CHECK_MINOS" -N -t "$macos_target" -l; then :; else
             v=$(port -q installed "$p" | awk '/\(active\)/ {print $2}')
             echo "WARNING: $p $v is still built for a macOS newer than $macos_target"
             echo "$p $v" >> "$skip"
@@ -894,8 +898,18 @@ step_update() {
             $PORT uninstall ImageMagick "$v"
         done
     fi
-    local outdated
+    local outdated bundled
     outdated=$(port -q echo outdated | awk '{print $1}')
+    # BUNDLE_ONLY_REBUILD=1: only the outdated ports whose files go into the DMG (bundled_ports),
+    # with the dependencies that "port upgrade" upgrades with them. The other build tools stay at
+    # their installed version, built from MacPorts' archives: on x86_64, the archives of a newer
+    # version are often missing, and upgrading them all built about ten from source. One that a
+    # changed dependency breaks is rebuilt once from source by step_rebuild_target.
+    if [ "$BUNDLE_ONLY_REBUILD" = 1 ] && [ -n "$outdated" ]; then
+        bundled=$(bundled_ports)
+        echo "===== outdated build tools left at their installed version: $(LC_ALL=C comm -23 <(echo "$outdated" | LC_ALL=C sort -u) <(echo "$bundled" | LC_ALL=C sort -u) | tr '\n' ' ')"
+        outdated=$(LC_ALL=C comm -12 <(echo "$outdated" | LC_ALL=C sort -u) <(echo "$bundled" | LC_ALL=C sort -u))
+    fi
     for p in $outdated; do
         echo "===== upgrading $p"
         $PORT upgrade "$p"

@@ -36,7 +36,8 @@ on:
     # filter to tag pushes). Left out: the documentation (Read the Docs builds it, no job reads it), the
     # root Markdown files (not CHANGELOG.md, which Gui/GuiResources.qrc compiles in), the agent skills,
     # the issue and pull-request templates, and tools/tart (macOS VM builds) except provision.sh, whose
-    # Mesa version tools/license/check-bundled-licenses_test.sh checks. Never leave out a path that a
+    # Mesa version tools/license/check-bundled-licenses_test.sh checks, and check-minos.sh (both are in
+    # the macOS SDK's definition, whose pins unix_test checks). Never leave out a path that a
     # step reads (tools/MacPorts: the macOS job; tools/docker, tools/jenkins, tools/MINGW-packages: the
     # licence and package script tests). A later pattern overrides an earlier one. changed_files.sh has
     # the same list, for pull requests and merge groups (changed_files_test.sh checks it).
@@ -54,6 +55,7 @@ on:
       - '!.github/PULL_REQUEST_TEMPLATE.md'
       - '!tools/tart/**'
       - 'tools/tart/provision.sh'
+      - 'tools/tart/check-minos.sh'
   # No path filter on pull requests and merge groups: a workflow that a path filter skips reports no
   # check at all, and a required check that is never reported blocks the pull request and the merge
   # queue. The changes job ("Changed files") skips the build jobs instead when only the paths that
@@ -234,6 +236,7 @@ jobs:
           tools/license/source-archive_test.sh
           .github/workflows/collect_bundled_licenses_test.sh
           .github/workflows/sdk_release_test.sh
+          .github/workflows/macos_sdk_test.sh
           .github/workflows/install_natron_pacman_repo_test.sh
           .github/workflows/publish_weekly_test.sh
           tools/jenkins/release-ref_test.sh
@@ -243,6 +246,9 @@ jobs:
           .github/workflows/check_natron_tests_test.sh
           .github/workflows/natron_commit_test.sh
           .github/workflows/changed_files_test.sh
+          # the macOS SDKs that tools/sdk-pins.txt pins must be built from this commit's SDK
+          # definition (macos_sdk.sh key): a change of the definition re-pins them in its pull request
+          for a in x86_64 arm64; do .github/workflows/macos_sdk.sh pin "$a" > /dev/null; done
       # Since Ubuntu 26.04, apt installs the amd64v3 builds of the packages (-march=x86-64-v3) on the CPUs that
       # support them, the GitHub runners included. The amd64v3 libcairo2 1.18.4-3 rasterizes mesh patterns with
       # holes (most pixels of a patch stay empty), so the Roto feathers render transparent (RotoRenderTest,
@@ -570,11 +576,10 @@ jobs:
         run: exit 1
 
   macos-test:
-    # Built with MacPorts (as the official macOS binaries), never Homebrew.
-    # The Natron-only dependencies come from MacPorts binary archives; the
-    # resulting /opt/local is cached, keyed on the MacPorts version, the
-    # overlay (tools/MacPorts) and MACPORTS_CACHE_VERSION (bump it when the
-    # port list below changes).
+    # Built with MacPorts (as the official macOS binaries), never Homebrew: against the arm64 macOS
+    # SDK that tools/sdk-pins.txt pins (macos_sdk.sh pin: the job fails, with the way out, if the pin
+    # is missing or stale), as the DMG is, with the SDK's Xcode. Nothing is installed or upgraded
+    # (macos_sdk_build.yml is the only workflow that does).
     # macOS arm64 runners are scarce: run only once Linux and Windows have passed (so not on draft
     # pull requests, where they don't run). Merging only requires Linux and Windows; this job is
     # informative. Weekly, it always runs, whatever the Linux and Windows results. Never on a merge group.
@@ -590,6 +595,10 @@ jobs:
         # Fast on pull requests and branch pushes; Debug and Release weekly, on tags and by hand
         config: ${{ fromJSON((github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.build != 'fast')) && '["Debug","Release"]' || '["Fast"]') }}
     timeout-minutes: 360
+    permissions:
+      contents: read
+      # the pinned SDK, while it is still an artifact of the run that built it (macos_sdk.sh where)
+      actions: read
     defaults:
       run:
         # bash -eo pipefail
@@ -597,12 +606,6 @@ jobs:
     env:
       CI: 'True'
       OCIO_CONFIG_VERSION: 2.6
-      MACPORTS_VERSION: 2.12.7
-      # sha256 of MacPorts-${MACPORTS_VERSION}-15-Sequoia.pkg (its SHA2-256 in MacPorts-${MACPORTS_VERSION}.chk.txt)
-      MACPORTS_PKG_SHA256: 87b2e87ed7adc4aca947b42eb7ff991614cc0edfccb486237f2bbc75f28aae63
-      MACPORTS_CACHE_VERSION: 2
-      MACPORTS_PORTS: >-
-        cmake ninja pkgconfig zstd python311 py311-pyside2 py311-qtpy boost expat cairo gtest
       PYVER: '3.11'
       # not CONFIG: MSYS2's pacman scripts read $CONFIG as their configuration file
       CI_CONFIG: ${{ matrix.config }}
@@ -612,29 +615,39 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Restore MacPorts from cache
-        id: macports-cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/macports-cache
-          key: macports-${{ env.MACPORTS_CACHE_VERSION }}-macos15-arm64-${{ env.MACPORTS_VERSION }}-${{ hashFiles('tools/MacPorts/*/*/Portfile', 'tools/MacPorts/*/*/files/**') }}-${{ env.MACPORTS_PORTS }}
-          restore-keys: |
-            macports-${{ env.MACPORTS_CACHE_VERSION }}-macos15-arm64-${{ env.MACPORTS_VERSION }}-
-
-      - name: Hide Homebrew
+      # unix_test runs them on Linux; here they run under macOS's bash 3.2 and BSD tools (before the
+      # SDK, which they don't need)
+      - name: Unit tests of the licence collection and SDK scripts (bash 3.2)
         run: |
-          # GitHub runners come with Homebrew; keep it out of the build so
-          # that only MacPorts dependencies are found.
+          BASH_UNDER_TEST=/bin/bash .github/workflows/collect_bundled_licenses_test.sh
+          BASH_UNDER_TEST=/bin/bash .github/workflows/sdk_release_test.sh
+          .github/workflows/macos_sdk_test.sh
+
+      - name: Download and restore the pinned macOS SDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tool=.github/workflows/macos_sdk.sh
+          line=$("$tool" pin arm64)
+          read -r sdk sum <<< "$line"
+          run=$("$tool" where "$sdk")
+          echo "SDK $sdk ($run)"
+          # with Homebrew's gh and zstd, which hide-homebrew then moves away; checked against the pin
+          "$tool" download "$sdk" "$run" "$RUNNER_TEMP/sdk" "$sum"
+          "$tool" restore "$RUNNER_TEMP/sdk/natron-sdk.tar.zst"
+          rm -rf "$RUNNER_TEMP/sdk"
+          "$tool" select-xcode
+          "$tool" hide-homebrew
+
+      - name: PATH without Homebrew
+        run: |
+          # hide-homebrew (above) moved Homebrew away (/opt/homebrew, and /usr/local's contents):
+          # its directories leave the PATH too, so that only the SDK's tools are found
           newpath=
           IFS=: read -ra entries <<< "$PATH"
           for e in "${entries[@]}"; do
-            skip=0
-            for p in /opt/homebrew /usr/local; do
-              if [ -x "$p/bin/brew" ]; then
-                case "$e" in "$p"/*) skip=1 ;; esac
-              fi
-            done
-            [ $skip = 1 ] || newpath="${newpath:+$newpath:}$e"
+            case "$e" in /opt/homebrew/*|/usr/local/*) continue ;; esac
+            newpath="${newpath:+$newpath:}$e"
           done
           echo "PATH=/opt/local/bin:/opt/local/sbin:$newpath" >> "$GITHUB_ENV"
           for v in $(env | sed -n 's/^\(HOMEBREW_[A-Za-z_]*\)=.*/\1/p'); do
@@ -642,89 +655,10 @@ jobs:
           done
           echo "New PATH: /opt/local/bin:/opt/local/sbin:$newpath"
 
-      # unix_test runs it on Linux; here it runs under macOS's bash 3.2 and BSD tools
-      - name: Unit test of the licence collection script (bash 3.2)
-        shell: bash
-        run: BASH_UNDER_TEST=/bin/bash .github/workflows/collect_bundled_licenses_test.sh
-
-      - name: Install MacPorts
+      - name: Check the SDK
         run: |
-          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o MacPorts.pkg \
-            "https://github.com/macports/macports-base/releases/download/v${MACPORTS_VERSION}/MacPorts-${MACPORTS_VERSION}-15-Sequoia.pkg"
-          echo "${MACPORTS_PKG_SHA256}  MacPorts.pkg" | shasum -a 256 -c -
-          sudo installer -pkg MacPorts.pkg -target /
-          rm MacPorts.pkg
-          if [ -f ~/macports-cache/opt-local.tar ]; then
-            echo "Restoring /opt/local from the cache"
-            sudo tar -xpf ~/macports-cache/opt-local.tar -C /
-            rm -rf ~/macports-cache
-            if [ "${{ steps.macports-cache.outputs.cache-hit }}" != true ]; then
-              # partial hit (restore-keys): the restored ports are brought up to date
-              # once the overlay is in place (its sources.conf already lists it)
-              echo "UPGRADE_OUTDATED=1" >> "$GITHUB_ENV"
-            fi
-          else
-            for i in 1 2 3; do sudo port -N selfupdate && break; [ $i = 3 ] && exit 1; sleep 30; done
-          fi
-          port version
-
-      - name: Add Natron MacPorts overlay
-        run: |
-          # As in INSTALL_MACOS.md, step 3.
-          sudo mkdir -p /opt/MacPorts-Natron
-          sudo chown "$(id -un):staff" /opt/MacPorts-Natron
-          (cd tools/MacPorts && ./sync.sh) | tee portindex.log
-          # Overlay ports that fail to parse are left out of the PortIndex (the
-          # upstream port is used instead). The Natron-only dependencies
-          # installed below don't need the broken ones, so only warn.
-          failed=$(sed -n 's/^Ports failed:[[:space:]]*//p' portindex.log)
-          if [ "${failed:-unknown}" != 0 ]; then
-            echo "::warning::portindex of the Natron MacPorts overlay: ${failed} ports failed to parse"
-          fi
-          grep -q '^file:///opt/MacPorts-Natron' /opt/local/etc/macports/sources.conf ||
-            sudo perl -0pi -e 's|^(rsync://\S+ \[default\])|file:///opt/MacPorts-Natron\n$1|m' /opt/local/etc/macports/sources.conf
-          grep -v '^#' /opt/local/etc/macports/sources.conf
-          grep -q '^file:///opt/MacPorts-Natron' /opt/local/etc/macports/sources.conf || {
-            echo "::error::the Natron overlay could not be added to sources.conf"; exit 1; }
-
-      - name: Install MacPorts dependencies
-        if: steps.macports-cache.outputs.cache-hit != 'true'
-        run: |
-          # -N: non-interactive. Binary archives are used when available
-          # (all of these have one for macOS 15 arm64 with default variants).
-          if [ "${UPGRADE_OUTDATED:-0}" = 1 ]; then
-            for i in 1 2 3; do sudo port -N selfupdate && break; [ $i = 3 ] && exit 1; sleep 30; done
-            sudo port -N upgrade outdated || { echo "::error::port upgrade outdated failed"; exit 1; }
-          fi
-          for i in 1 2 3; do
-            sudo port -N install $MACPORTS_PORTS && break
-            [ $i = 3 ] && exit 1
-            sleep 30
-          done
-          sudo port select --set python3 python311
-          sudo port -N clean --work --dist installed || true
-
-      - name: Save MacPorts to cache
-        if: steps.macports-cache.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p ~/macports-cache
-          sudo tar -cpf ~/macports-cache/opt-local.tar -C / \
-            --exclude opt/local/var/macports/build --exclude opt/local/var/macports/distfiles \
-            opt/local
-          ls -lh ~/macports-cache
-
-      - name: Upload MacPorts cache
-        if: steps.macports-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ~/macports-cache
-          key: ${{ steps.macports-cache.outputs.cache-primary-key }}
-
-      - name: Check MacPorts installation
-        run: |
-          rm -rf ~/macports-cache
-          port installed $MACPORTS_PORTS
           python3 --version
+          python3 -c 'import PySide2.QtCore, qtpy; print("PySide2", PySide2.__version__)'
           command -v python3 pkg-config cmake ninja
           cmake --version
           test -x /opt/local/Library/Frameworks/Python.framework/Versions/$PYVER/lib/python$PYVER/site-packages/shiboken2_generator/shiboken2
