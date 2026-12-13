@@ -35,10 +35,13 @@
 
 #include <gtest/gtest.h>
 
+#include <QtCore/QtGlobal>
+
 #include <ofxhUtilities.h>
 
 #include "Engine/AppManager.h"
 #include "Engine/GPUContextPool.h"
+#include "Engine/GPURender.h"
 #include "Engine/LogEntry.h"
 
 NATRON_NAMESPACE_USING
@@ -73,6 +76,19 @@ contains(const std::list<QString>& messages,
 
     return false;
 }
+
+QtMessageHandler previousMessageHandler = nullptr;
+
+// passes on every Qt message but the debug ones (qDebug(), which Debug builds print on stderr too)
+void
+dropDebugMessages(QtMsgType type,
+                  const QMessageLogContext& context,
+                  const QString& message)
+{
+    if ( (type != QtDebugMsg) && previousMessageHandler ) {
+        previousMessageHandler(type, context, message);
+    }
+}
 } // anonymous namespace
 
 // A warning of core HostSupport is printed and goes to the error log, without its "OFX: " prefix (the context is
@@ -103,4 +119,24 @@ TEST(OfxLogHook, OpenGLMessagesHaveOnePrefix)
     EXPECT_NE( std::string::npos, output.find("OpenGL: a test error of #2202\n") ) << output;
     EXPECT_EQ( std::string::npos, output.find("OpenGL: OpenGL:") ) << output;
     EXPECT_TRUE( contains(errorLogMessages("OpenGL"), "a test error of #2202") );
+}
+
+// The OpenGL component's information lines go where those of the other GPU APIs go (logGPUMessage()): printed during
+// the probe at startup, with one "OpenGL: " prefix. They went to qDebug only, which release builds don't print: the
+// debug messages are dropped during the call, so that a line that goes to qDebug only isn't seen in Debug builds either.
+TEST(OfxLogHook, OpenGLInformationIsPrintedAtStartup)
+{
+    GPUContextPool* pool = appPTR->getGPUContextPool();
+    ASSERT_TRUE(pool);
+    ASSERT_TRUE( bool( pool->hooks().log ) );
+    testing::internal::CaptureStderr();
+    previousMessageHandler = qInstallMessageHandler(dropDebugMessages);
+    setGPUStartupLogging(true);
+    pool->hooks().log(OFX::Host::LogLevel::Info, "OpenGL: a test information line at startup");
+    setGPUStartupLogging(false);
+    qInstallMessageHandler(previousMessageHandler);
+    const std::string output = testing::internal::GetCapturedStderr();
+    EXPECT_NE( std::string::npos, output.find("OpenGL: a test information line at startup\n") ) << output;
+    EXPECT_EQ( std::string::npos, output.find("OpenGL: OpenGL:") ) << output;
+    EXPECT_FALSE( contains(errorLogMessages("OpenGL"), "a test information line at startup") );
 }
