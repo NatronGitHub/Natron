@@ -1467,6 +1467,8 @@ These rules apply to the unit and script tests of every repository (Natron's
 - **CI:** a failure shows whether it is functional or regression (two
   ``ctest`` steps in Natron, no extra job); both must pass to merge.
 
+.. _maint-guidelines-natron-tests:
+
 Natron-Tests: integration and parity
 ------------------------------------
 

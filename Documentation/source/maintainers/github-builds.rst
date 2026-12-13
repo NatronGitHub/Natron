@@ -1384,7 +1384,7 @@ Natron-independent ones are in SupportExt's ``parity/``, which Natron-Tests
 has as its ``SupportExt`` submodule. ``plugins/<repository>/`` has the
 tests of an OpenFX plug-in repository's plug-ins in Natron (viewer interacts,
 undo, dynamic choices: what a minimal OpenFX host can't test), each with its
-own ``run_tests.sh``. The package workflows run the
+own ``run_tests.sh`` (see :ref:`maint-guidelines-natron-tests`). The package workflows run the
 integration suite, which doesn't use the submodule, so they check Natron-Tests
 out without it. They run it on the packaged Natron, with its bundled
 plug-ins, from Natron-Tests' ``master`` (``natron_tests_ref`` selects another
@@ -1392,8 +1392,10 @@ branch, tag or commit; a branch whose workflows still run the suite from the
 repository root uses the ``pre-reorg`` tag, the last commit with the old
 layout):
 ``linux_packages.yml`` (``test`` and ``test_latest``), ``macos_dmg_tests.yml``
-(called by ``macos_dmg.yml`` for ``macos_x86_64.yml`` and
-``macos_arm64.yml``), and ``build_installer.yml``
+(called by ``macos_dmg.yml`` for the DMG it builds, on the latest runner;
+by ``macos_dmg_publish.yml`` for that DMG on macOS 15; and by
+``macos_arm64.yml``'s ``test-dmg`` job for a DMG given as input), and
+``build_installer.yml``
 (``natron-tests``). ``tools/tart/natron-test.sh`` runs it by hand on a DMG in
 a clean macOS 14 tart VM, an optional check on the oldest supported macOS. Each
 uploads ``<package>-tests.txt``, ``-tests-summary.txt`` and
