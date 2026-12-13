@@ -40,6 +40,7 @@
 #include <list>
 #include <set>
 #include <string>
+#include <utility> // pair
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -176,6 +177,42 @@ protected:
     }
 };
 } // anonymous namespace
+
+// #2930: the internal CornerPin and Transform of a Tracker are created at the majors that Natron pins, also when these
+// are deactivated, as openfx-misc's obsolete majors are and as the Preferences can deactivate a plug-in
+TEST(TrackerInternalNodes, CreatedWithDeactivatedPlugins)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+        return;
+    }
+    // deactivates the plug-ins, and restores them at the end, as the other tests expect them
+    struct Deactivated
+    {
+        std::vector<std::pair<Plugin*, bool> > plugins;
+        Deactivated() = default;
+        Deactivated(const Deactivated&) = delete;
+        Deactivated& operator=(const Deactivated&) = delete;
+        ~Deactivated()
+        {
+            for (const std::pair<Plugin*, bool>& p : plugins) {
+                p.first->setActivated(p.second);
+            }
+        }
+    } deactivated;
+    const std::pair<const char*, int> internalPlugins[] = {
+        { PLUGINID_OFX_CORNERPIN, kTrackerCornerPinMajorVersion }, { PLUGINID_OFX_TRANSFORM, kTrackerTransformMajorVersion },
+    };
+    for (const std::pair<const char*, int>& id : internalPlugins) {
+        Plugin* plugin = appPTR->getPluginBinary(QString::fromUtf8(id.first), id.second, -1, false);
+        ASSERT_TRUE(plugin) << id.first;
+        deactivated.plugins.push_back( std::make_pair( plugin, plugin->isActivated() ) );
+        plugin->setActivated(false);
+    }
+    NodePtr tracker = createNode(PLUGINID_NATRON_TRACKER);
+    ASSERT_TRUE( bool(tracker) );
+    EXPECT_TRUE( bool( tracker->getTrackerContext() ) );
+    tracker->destroyNode(true, false);
+}
 
 // The transform solve sets the solved parameters before it returns, without an event loop
 TEST_F(TrackerHeadlessTest, SolveSetsTheParametersAtOnce)

@@ -497,24 +497,32 @@ RotoDrawableItem::createBlendNodes()
     AppInstancePtr app = node->getApp();
     const QString prefix = internalNodeNamePrefix();
 
-    const std::pair<NodePtr*, const char*> nodes[] = {
-        { &_imp->colorNode, PLUGINID_OFX_CONSTANT },
-        { &_imp->blendNode, PLUGINID_OFX_MERGE },
+    const struct
+    {
+        NodePtr* node;
+        const char* pluginID;
+        int majorVersion;
+    } nodes[] = {
+        { &_imp->colorNode, PLUGINID_OFX_CONSTANT, kRotoPaintConstantMajorVersion },
+        { &_imp->blendNode, PLUGINID_OFX_MERGE, kRotoPaintMergeMajorVersion },
     };
-    for (const std::pair<NodePtr*, const char*>& n : nodes) {
-        CreateNodeArgs args( n.second, NodeCollectionPtr() );
+    for (const auto& n : nodes) {
+        CreateNodeArgs args( n.pluginID, NodeCollectionPtr() );
+        args.setProperty<int>(kCreateNodeArgsPropPluginVersion, n.majorVersion, 0);
+        // also when that major is obsolete or deactivated (see the kRotoPaint*MajorVersion defines, RotoContextPrivate.h)
+        args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
         args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
         args.setProperty<bool>(kCreateNodeArgsPropNoNodeGUI, true);
         args.setProperty<std::string>( kCreateNodeArgsPropNodeInitialName,
-                                       ( prefix + QString::fromUtf8( (n.first == &_imp->colorNode) ? "Color" : "Blend" ) ).toStdString() );
-        *n.first = app->createNode(args);
-        if (!*n.first) {
-            throw std::runtime_error( std::string("Rotopaint requires the plug-in ") + n.second + " in order to work" );
+                                       ( prefix + QString::fromUtf8( (n.node == &_imp->colorNode) ? "Color" : "Blend" ) ).toStdString() );
+        *n.node = app->createNode(args);
+        if (!*n.node) {
+            throw std::runtime_error( std::string("Rotopaint requires the plug-in ") + n.pluginID + " in order to work" );
         }
-        (*n.first)->attachRotoItem(thisShared);
+        (*n.node)->attachRotoItem(thisShared);
         if ( node->isDuringPaintStrokeCreation() ) {
-            (*n.first)->setWhileCreatingPaintStroke(true);
-            (*n.first)->setRenderThreadSafety(eRenderSafetyInstanceSafe);
+            (*n.node)->setWhileCreatingPaintStroke(true);
+            (*n.node)->setRenderThreadSafety(eRenderSafetyInstanceSafe);
         }
     }
     copyColorToConstant(*_imp->color, *_imp->colorNode);
@@ -547,6 +555,7 @@ RotoDrawableItem::createNodes(bool connectNodes)
     QString fixedNamePrefix = internalNodeNamePrefix();
 
     QString pluginId;
+    int pluginMajorVersion = -1; // the highest, for a built-in plug-in
     RotoStrokeType type;
     RotoDrawableItemPtr thisShared = std::dynamic_pointer_cast<RotoDrawableItem>( shared_from_this() );
     assert(thisShared);
@@ -561,16 +570,20 @@ RotoDrawableItem::createNodes(bool connectNodes)
     switch (type) {
     case eRotoStrokeTypeBlur:
         pluginId = QString::fromUtf8(PLUGINID_OFX_BLURCIMG);
+        pluginMajorVersion = kRotoPaintBlurCImgMajorVersion;
         break;
     case eRotoStrokeTypeEraser:
         pluginId = QString::fromUtf8(PLUGINID_OFX_CONSTANT);
+        pluginMajorVersion = kRotoPaintConstantMajorVersion;
         break;
     case eRotoStrokeTypeSolid:
         pluginId = QString::fromUtf8(PLUGINID_OFX_ROTO);
+        pluginMajorVersion = kRotoPaintRotoMajorVersion;
         break;
     case eRotoStrokeTypeClone:
     case eRotoStrokeTypeReveal:
         pluginId = QString::fromUtf8(PLUGINID_OFX_TRANSFORM);
+        pluginMajorVersion = kRotoPaintTransformMajorVersion;
         break;
     case eRotoStrokeTypeBurn:
     case eRotoStrokeTypeDodge:
@@ -589,6 +602,7 @@ RotoDrawableItem::createNodes(bool connectNodes)
         fixedNamePrefix.append( QString::fromUtf8("Effect") );
 
         CreateNodeArgs args( pluginId.toStdString(), NodeCollectionPtr() );
+        args.setProperty<int>(kCreateNodeArgsPropPluginVersion, pluginMajorVersion, 0);
         args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
         args.setProperty<bool>(kCreateNodeArgsPropNoNodeGUI, true);
         args.setProperty<bool>(kCreateNodeArgsPropTrustPluginID, true);
@@ -612,6 +626,8 @@ RotoDrawableItem::createNodes(bool connectNodes)
                 fixedNamePrefix = baseFixedName;
                 fixedNamePrefix.append( QString::fromUtf8("TimeOffset") );
                 CreateNodeArgs args(PLUGINID_OFX_TIMEOFFSET, NodeCollectionPtr() );
+                args.setProperty<int>(kCreateNodeArgsPropPluginVersion, kRotoPaintTimeOffsetMajorVersion, 0);
+                args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
                 args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
                 args.setProperty<bool>(kCreateNodeArgsPropNoNodeGUI, true);
                 args.setProperty<std::string>(kCreateNodeArgsPropNodeInitialName, fixedNamePrefix.toStdString());
@@ -625,7 +641,10 @@ RotoDrawableItem::createNodes(bool connectNodes)
             {
                 fixedNamePrefix = baseFixedName;
                 fixedNamePrefix.append( QString::fromUtf8("FrameHold") );
+                // its First Frame is an integer in FrameHold 1 (copyCloneTimeOffset()), obsolete since FrameHold 2
                 CreateNodeArgs args( PLUGINID_OFX_FRAMEHOLD, NodeCollectionPtr() );
+                args.setProperty<int>(kCreateNodeArgsPropPluginVersion, kRotoPaintFrameHoldMajorVersion, 0);
+                args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
                 args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
                 args.setProperty<bool>(kCreateNodeArgsPropNoNodeGUI, true);
                 args.setProperty<std::string>(kCreateNodeArgsPropNodeInitialName, fixedNamePrefix.toStdString());
@@ -642,6 +661,8 @@ RotoDrawableItem::createNodes(bool connectNodes)
     fixedNamePrefix.append( QString::fromUtf8("Merge") );
 
     CreateNodeArgs args( PLUGINID_OFX_MERGE, NodeCollectionPtr() );
+    args.setProperty<int>(kCreateNodeArgsPropPluginVersion, kRotoPaintMergeMajorVersion, 0);
+    args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
     args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
     args.setProperty<bool>(kCreateNodeArgsPropNoNodeGUI, true);
     args.setProperty<std::string>(kCreateNodeArgsPropNodeInitialName, fixedNamePrefix.toStdString());
@@ -917,7 +938,8 @@ makeRelativeCloneFrames(const KeyFrameSet& offsetKeys,
 // when the offset is animated: the current frame plus the offset at that frame, which TimeOffset can't do). TimeOffset
 // shows frame t - offset of its input ("frame f from the input will be at f + offset"), hence the minus sign; its
 // offset is an integer in TimeOffset 1, a double since TimeOffset 2, and does not animate (#2416): it has the offset
-// at the current frame.
+// at the current frame. FrameHold's First Frame is an integer in FrameHold 1 (kRotoPaintFrameHoldMajorVersion), a double
+// since FrameHold 2.
 static void
 copyCloneTimeOffset(KnobInt& timeOffset,
                     KnobChoice& timeOffsetMode,
@@ -933,6 +955,7 @@ copyCloneTimeOffset(KnobInt& timeOffset,
         isInt->setValue(-value);
     }
     KnobInt* firstFrame = dynamic_cast<KnobInt*>( frameHoldNode.getKnobByName(kFrameHoldParamFirstFrame).get() );
+    assert(firstFrame);
     if (!firstFrame) {
         return;
     }

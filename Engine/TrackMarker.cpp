@@ -1421,6 +1421,8 @@ TrackMarkerPM::initializeKnobs()
     NodePtr node;
     {
         CreateNodeArgs args( PLUGINID_OFX_TRACKERPM, NodeCollectionPtr() );
+        // the major whose parameters are read below: a later one breaks its compatibility (#2930)
+        args.setProperty<int>(kCreateNodeArgsPropPluginVersion, kTrackerPMMajorVersion, 0);
         args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
         args.setProperty<bool>(kCreateNodeArgsPropNoNodeGUI, true);
         args.setProperty<std::string>(kCreateNodeArgsPropNodeInitialName, "TrackerPMNode");

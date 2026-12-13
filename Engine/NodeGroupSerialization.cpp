@@ -212,6 +212,8 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
                 ///Create the parent
                 if (!foundParent) {
                     CreateNodeArgs args(pluginID, group);
+                    // the major of its children (#2930)
+                    args.setProperty<int>(kCreateNodeArgsPropPluginVersion, (*it)->getPluginMajorVersion(), 0);
                     args.setProperty<bool>(kCreateNodeArgsPropSilent, true);
                     args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
                     args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
