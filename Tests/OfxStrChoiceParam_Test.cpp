@@ -642,23 +642,27 @@ TEST_F(OfxStrChoiceParamTest, Copy)
 }
 
 // The Python ChoiceParam API works as for Choice params: the value is the option index, getOption() gives the
-// enum, setValue() takes an index or an enum.
+// enum, setValue() takes an index or an enum. (The index getters issue a FutureWarning for a StrChoice param, which
+// PythonOptionForms checks: ignored here.)
 TEST_F(OfxStrChoiceParamTest, PythonChoiceParam)
 {
     SKIP_IF_NO_PLUGIN();
     const std::string node = appPTR->getTopLevelInstance()->getAppIDString() + "." + _node->getFullyQualifiedName();
     const std::string script =
-        "p = " + node + ".getParam(\"str\")\n"
-        "assert type(p).__name__ == \"ChoiceParam\", type(p)\n"
-        "assert p.getValue() == 2, p.getValue()\n"
-        "assert p.getDefaultValue() == 2, p.getDefaultValue()\n"
-        "assert p.getNumOptions() == 4, p.getNumOptions()\n"
-        "assert p.getOption(2) == \"blue\", p.getOption(2)\n"
-        "assert list(p.getOptions()) == [\"red\", \"green\", \"blue\", \"alpha\"], p.getOptions()\n"
-        "p.setValue(\"alpha\")\n"
-        "assert p.getValue() == 3, p.getValue()\n"
-        "p.setValue(1)\n"
-        "assert p.getValue() == 1, p.getValue()\n";
+        "import warnings\n"
+        "with warnings.catch_warnings():\n"
+        "    warnings.simplefilter(\"ignore\", FutureWarning)\n"
+        "    p = " + node + ".getParam(\"str\")\n"
+        "    assert type(p).__name__ == \"ChoiceParam\", type(p)\n"
+        "    assert p.getValue() == 2, p.getValue()\n"
+        "    assert p.getDefaultValue() == 2, p.getDefaultValue()\n"
+        "    assert p.getNumOptions() == 4, p.getNumOptions()\n"
+        "    assert p.getOption(2) == \"blue\", p.getOption(2)\n"
+        "    assert list(p.getOptions()) == [\"red\", \"green\", \"blue\", \"alpha\"], p.getOptions()\n"
+        "    p.setValue(\"alpha\")\n"
+        "    assert p.getValue() == 3, p.getValue()\n"
+        "    p.setValue(1)\n"
+        "    assert p.getValue() == 1, p.getValue()\n";
     std::string error, output;
     EXPECT_TRUE( ::Natron::Python::interpretPythonScript(script, &error, &output) ) << error << output;
     EXPECT_EQ( std::string(), error );
