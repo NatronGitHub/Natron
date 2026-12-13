@@ -450,8 +450,12 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
             status.dataLost = true;
         }
         if (!createNodes) {
-            // the values that the project saved, which replace those of the script
+            // the values that the project saved, which replace those of the script; the decoder (encoder) of a Read
+            // (Write) node, which ran its create instance action with the script's values, is told of those that
+            // change, as of a user edit (#2423)
+            const Node::KnobStates states = n->getKnobStates();
             n->loadKnobs(**it, false, NodePtr(), savedBy26);
+            n->notifyKnobChangesSince(states, it->get());
         }
         assert(n);
 

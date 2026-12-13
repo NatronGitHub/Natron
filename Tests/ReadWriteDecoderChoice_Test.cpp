@@ -48,6 +48,7 @@
 #include "Engine/KnobFile.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
+#include "Engine/NodeSerialization.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/ReadNode.h"
@@ -895,6 +896,69 @@ TEST(ReadWriteDecoderChoice, DefaultEntryHelp)
                                          node->getEffectInstance()->getPluginDescription() }) {
             EXPECT_EQ( std::string::npos, help.find("Preferences") ) << c.pluginID << ": " << help;
             EXPECT_NE( std::string::npos, help.find("that Natron prefers for th") ) << c.pluginID << ": " << help;
+        }
+    }
+}
+
+// A preset that has a decoder (encoder) chosen in the menu, loaded onto a Read (Write) node that has the default one,
+// with the node's file or another one, gives the node the decoder of the preset, which the menu and the plug-in ID then
+// show; its Undo gives the node the default decoder back (#2423). The decoder choice was told after the file, which had
+// reset it, or with the ID that the load had set, which made it look applied already.
+TEST(ReadWriteDecoderChoice, PresetChoiceReplacesTheDecoder)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READPNG, PLUGINID_OFX_READOIIO, PLUGINID_OFX_WRITEPNG, PLUGINID_OFX_WRITEOIIO }, "openfx-io") ) {
+        return;
+    }
+    const std::string decoderID = nonDefaultPluginForPNG(true);
+    const std::string encoderID = nonDefaultPluginForPNG(false);
+    ASSERT_FALSE( decoderID.empty() );
+    ASSERT_FALSE( encoderID.empty() );
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    appPTR->getTopLevelInstance()->getProject()->resetProject();
+    const std::string dir = tmpDir.path().toStdString() + "/";
+    ASSERT_TRUE( writePNG( QString::fromUtf8( ( dir + "input.png" ).c_str() ) ) );
+    ASSERT_TRUE( writePNG( QString::fromUtf8( ( dir + "other.png" ).c_str() ) ) );
+
+    const struct
+    {
+        const char* nodeID;
+        const char* choiceName;
+        const char* idName;
+        std::string chosenID;
+        const char* file;
+    } cases[] = {
+        { PLUGINID_NATRON_READ, kNatronReadNodeParamDecodingPluginChoice, kNatronReadNodeParamDecodingPluginID, decoderID, "input.png" },
+        { PLUGINID_NATRON_WRITE, kNatronWriteNodeParamEncodingPluginChoice, kNatronWriteNodeParamEncodingPluginID, encoderID, "output.png" },
+    };
+    for (const auto& c : cases) {
+        for (const char* presetFile : { c.file, "other.png" }) {
+            SCOPED_TRACE( std::string(c.nodeID) + ", preset with " + presetFile );
+            NodePtr other = createIONode( c.nodeID, dir + presetFile );
+            ASSERT_TRUE(other);
+            KnobChoicePtr menu = std::dynamic_pointer_cast<KnobChoice>( other->getKnobByName(c.choiceName) );
+            ASSERT_TRUE(menu);
+            menu->setValueFromID(c.chosenID, 0); // as the user does in the menu
+            menu.reset();
+            ASSERT_EQ( c.chosenID, embeddedPluginID(other) );
+            const NodeSerializationPtr preset = makeDetachedNodeSerialization(other);
+            ASSERT_TRUE(preset);
+
+            NodePtr node = createIONode( c.nodeID, dir + c.file );
+            ASSERT_TRUE(node);
+            const std::string defaultID = embeddedPluginID(node);
+            ASSERT_NE( c.chosenID, defaultID );
+            const NodeSerializationPtr before = makeDetachedNodeSerialization(node, false, true);
+            ASSERT_TRUE(before);
+
+            node->loadPreset(*preset);
+            EXPECT_EQ( c.chosenID, embeddedPluginID(node) );
+            EXPECT_EQ( c.chosenID, menuEntryID(node, c.choiceName) );
+            EXPECT_EQ( c.chosenID, pluginIDKnobValue(node, c.idName) );
+
+            node->loadStateBeforePreset(*before);
+            EXPECT_EQ( defaultID, embeddedPluginID(node) );
         }
     }
 }

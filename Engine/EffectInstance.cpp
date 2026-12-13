@@ -80,6 +80,7 @@
 #include "Engine/UndoCommand.h"
 #include "Engine/ViewIdx.h"
 #include "Engine/ViewerInstance.h"
+#include "Engine/WriteNode.h"
 
 //#define NATRON_ALWAYS_ALLOCATE_FULL_IMAGE_BOUNDS
 
@@ -5123,10 +5124,20 @@ EffectInstance::onKnobValueChanged_public(KnobI* k,
     
     // While creating a PyPlug, never handle changes, but call syncPrivateData before any other action,
     // fixes https://github.com/MrKepzie/Natron/issues/1637
-    if (getApp()->isCreatingPythonGroup() && kh && kh->isDeclaredByPlugin() && !wasFormatKnobCaught) {
+    // (except while the plug-ins are told of the values that the scripts set, AppInstance::isNotifyingKnobsSetByScript())
+    if ( getApp()->isCreatingPythonGroup() && !getApp()->isNotifyingKnobsSetByScript() && kh && kh->isDeclaredByPlugin() &&
+         !wasFormatKnobCaught ) {
         // must sync private data in EffectInstance::getPreferredMetadata_public()
-        QMutexLocker l(&_imp->mustSyncPrivateDataMutex);
-        _imp->mustSyncPrivateData = true;
+        {
+            QMutexLocker l(&_imp->mustSyncPrivateDataMutex);
+            _imp->mustSyncPrivateData = true;
+        }
+        // A value that the script set on a knob of a Read (Write) node's decoder (encoder), not the plug-in itself: the
+        // plug-in is told once the script has ended (AppInstance::notifyKnobsSetByPythonGroupScript(), #2423)
+        if ( (reason != eValueChangedReasonPluginEdited) && (reason != eValueChangedReasonTimeChanged) &&
+             ( dynamic_cast<ReadNode*>(this) || dynamic_cast<WriteNode*>(this) ) ) {
+            getApp()->addKnobSetByPythonGroupScript( kh->shared_from_this() );
+        }
     } else if (kh && kh->isDeclaredByPlugin() && !wasFormatKnobCaught) {
         // The render args of the tree, so that if the instance changed action reads its inputs (their region of
         // definition, an image), they are computed with the right parameters. Only this node gets them at once: the

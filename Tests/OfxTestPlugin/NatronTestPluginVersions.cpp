@@ -27,9 +27,15 @@
 // test that reads .cdr or writes .pfm files through a Read or Write node must use another format.
 // Both also update a parameter in their create instance action, as a plug-in does to update a value that its
 // older versions saved (Tests/ReadWriteVersion_Test.cpp, #2407): kParamUpdated 1 becomes 2. They hide kParamHidden
-// there and when their file changes, as a plug-in hides a parameter that its file doesn't use (#2408).
+// there and when their file changes, as a plug-in hides a parameter that its file doesn't use (#2408). They record the
+// changes that the host tells them of as user edits (kOfxChangeUserEdited) in kParamUserEdits, a parameter that is not
+// saved: "[" and "]" for kOfxActionBeginInstanceChanged and kOfxActionEndInstanceChanged, and "name=value;" ("name;" for
+// a parameter that is not an integer) for each kOfxActionInstanceChanged, as a plug-in sees the values loaded from a
+// preset, or set by the script of a PyPlug or a toolset (#2423). They set kParamSetByPlugin to 1 in their create instance
+// action, and to 0 when their file changes, as a reader resets its frame range for a new file.
 
 #include <cstring>
+#include <string>
 
 #include <ofxCore.h>
 #include <ofxImageEffect.h>
@@ -48,6 +54,51 @@ const OfxParameterSuiteV1* gParamSuite = 0;
 // the parameter that the create instance action updates (see the comment at the top)
 const char* const kParamUpdated = "natronTestUpdatedOnCreate";
 const char* const kParamHidden = "natronTestHiddenOnCreate";
+const char* const kParamUserEdits = "natronTestUserEdits";
+const char* const kParamSetByPlugin = "natronTestSetByPlugin";
+
+// sets the integer parameter name to value
+OfxStatus
+setIntParam(OfxImageEffectHandle effect,
+            const char* name,
+            int value)
+{
+    OfxParamSetHandle paramSet;
+    OfxParamHandle param;
+    if ( (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ||
+         (gParamSuite->paramGetHandle(paramSet, name, &param, 0) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+
+    return gParamSuite->paramSetValue(param, value);
+}
+
+// appends text to kParamUserEdits
+OfxStatus
+recordUserEdit(OfxImageEffectHandle effect,
+               const std::string& text)
+{
+    OfxParamSetHandle paramSet;
+    OfxParamHandle param;
+    const char* recorded = 0;
+    if ( (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ||
+         (gParamSuite->paramGetHandle(paramSet, kParamUserEdits, &param, 0) != kOfxStatOK) ||
+         (gParamSuite->paramGetValue(param, &recorded) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+
+    return gParamSuite->paramSetValue( param, ( std::string(recorded ? recorded : "") + text ).c_str() );
+}
+
+// whether inArgs, the arguments of an instance changed action, have the reason kOfxChangeUserEdited
+bool
+isUserEdit(OfxPropertySetHandle inArgs)
+{
+    const char* reason = 0;
+
+    return inArgs && (gPropSuite->propGetString(inArgs, kOfxPropChangeReason, 0, &reason) == kOfxStatOK) && reason &&
+           (std::strcmp(reason, kOfxChangeUserEdited) == 0);
+}
 
 // hides kParamHidden
 OfxStatus
@@ -126,9 +177,14 @@ versionPluginMain(bool isReader,
         gPropSuite->propSetString(props, kOfxParamPropStringMode, 0, kOfxParamStringIsFilePath);
         gPropSuite->propSetInt(props, kOfxParamPropStringFilePathExists, 0, isReader ? 1 : 0);
         if ( (gParamSuite->paramDefine(paramSet, kOfxParamTypeInteger, kParamUpdated, &props) != kOfxStatOK) ||
-             (gParamSuite->paramDefine(paramSet, kOfxParamTypeInteger, kParamHidden, &props) != kOfxStatOK) ) {
+             (gParamSuite->paramDefine(paramSet, kOfxParamTypeInteger, kParamHidden, &props) != kOfxStatOK) ||
+             (gParamSuite->paramDefine(paramSet, kOfxParamTypeInteger, kParamSetByPlugin, &props) != kOfxStatOK) ) {
             return kOfxStatFailed;
         }
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeString, kParamUserEdits, &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetInt(props, kOfxParamPropPersistant, 0, 0);
 
         return kOfxStatOK;
     }
@@ -145,13 +201,46 @@ versionPluginMain(bool isReader,
         if ( (value == 1) && (gParamSuite->paramSetValue(param, 2) != kOfxStatOK) ) {
             return kOfxStatFailed;
         }
+        if (setIntParam(effect, kParamSetByPlugin, 1) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
 
         return hideParam(effect);
     }
+    if ( (std::strcmp(action, kOfxActionBeginInstanceChanged) == 0) || (std::strcmp(action, kOfxActionEndInstanceChanged) == 0) ) {
+        if ( isUserEdit(inArgs) ) {
+            return recordUserEdit(effect, std::strcmp(action, kOfxActionBeginInstanceChanged) == 0 ? "[" : "]");
+        }
+
+        return kOfxStatReplyDefault;
+    }
     if (std::strcmp(action, kOfxActionInstanceChanged) == 0) {
         const char* name = 0;
-        if ( inArgs && (gPropSuite->propGetString(inArgs, kOfxPropName, 0, &name) == kOfxStatOK) && name &&
-             (std::strcmp(name, kOfxImageEffectFileParamName) == 0) ) {
+        if ( !inArgs || (gPropSuite->propGetString(inArgs, kOfxPropName, 0, &name) != kOfxStatOK) || !name ) {
+            return kOfxStatReplyDefault;
+        }
+        if ( isUserEdit(inArgs) && (std::strcmp(name, kParamUserEdits) != 0) ) {
+            std::string text(name);
+            OfxParamSetHandle paramSet;
+            OfxParamHandle param;
+            OfxPropertySetHandle props;
+            const char* type = 0;
+            int value = 0;
+            if ( (gEffectSuite->getParamSet(effect, &paramSet) == kOfxStatOK) &&
+                 (gParamSuite->paramGetHandle(paramSet, name, &param, &props) == kOfxStatOK) &&
+                 (gPropSuite->propGetString(props, kOfxParamPropType, 0, &type) == kOfxStatOK) && type &&
+                 (std::strcmp(type, kOfxParamTypeInteger) == 0) && (gParamSuite->paramGetValue(param, &value) == kOfxStatOK) ) {
+                text += "=" + std::to_string(value);
+            }
+            if (recordUserEdit(effect, text + ";") != kOfxStatOK) {
+                return kOfxStatFailed;
+            }
+        }
+        if (std::strcmp(name, kOfxImageEffectFileParamName) == 0) {
+            if (setIntParam(effect, kParamSetByPlugin, 0) != kOfxStatOK) {
+                return kOfxStatFailed;
+            }
+
             return hideParam(effect);
         }
 

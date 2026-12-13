@@ -1155,30 +1155,29 @@ LoadNodePresetsCommand::undo()
     NodeGuiPtr node = _node.lock();
     NodePtr internalNode = node->getNode();
     MultiInstancePanelPtr panel = node->getMultiInstancePanel();
-    internalNode->loadKnobs(*_oldSerialization.front(), true);
-    if ( internalNode->getRotoContext() || internalNode->getTrackerContext() ) {
-        // loadKnobs() replaced the shapes or tracks by new ones (#1247). The
-        // commands after this one in the node's undo stack (already undone)
-        // refer to the replaced items and to their settings panel tree items,
-        // which are deleted: redoing them would use deleted items. If there
-        // are any, clear the stack once this undo is finished.
-        std::weak_ptr<QUndoStack> weakStack = node->getUndoStack();
-        QTimer::singleShot(0, [weakStack]() {
-            QUndoStackPtr stack = weakStack.lock();
-            if ( stack && ( stack->count() > stack->index() + 1 ) ) {
-                stack->clear();
-            }
-        });
-    }
-    // loadKnobs() may have created user knobs: rebuild the settings panel (#480)
-    internalNode->getEffectInstance()->recreateUserKnobs(true);
-    if (panel) {
-        std::list<NodePtr> newChildren, oldChildren;
-        getListAsShared(_newChildren, newChildren);
-        getListAsShared(_oldChildren, oldChildren);
-        panel->removeInstances(newChildren);
-        panel->addInstances(oldChildren);
-    }
+    internalNode->loadStateBeforePreset(*_oldSerialization, [&]() {
+        if ( internalNode->getRotoContext() || internalNode->getTrackerContext() ) {
+            // loadKnobs() replaced the shapes or tracks by new ones (#1247). The
+            // commands after this one in the node's undo stack (already undone)
+            // refer to the replaced items and to their settings panel tree items,
+            // which are deleted: redoing them would use deleted items. If there
+            // are any, clear the stack once this undo is finished.
+            std::weak_ptr<QUndoStack> weakStack = node->getUndoStack();
+            QTimer::singleShot(0, [weakStack]() {
+                QUndoStackPtr stack = weakStack.lock();
+                if ( stack && ( stack->count() > stack->index() + 1 ) ) {
+                    stack->clear();
+                }
+            });
+        }
+        if (panel) {
+            std::list<NodePtr> newChildren, oldChildren;
+            getListAsShared(_newChildren, newChildren);
+            getListAsShared(_oldChildren, oldChildren);
+            panel->removeInstances(newChildren);
+            panel->addInstances(oldChildren);
+        }
+    });
     internalNode->getEffectInstance()->incrHashAndEvaluate(true, true);
     internalNode->getApp()->triggerAutoSave();
 }
@@ -1191,8 +1190,15 @@ LoadNodePresetsCommand::redo()
     MultiInstancePanelPtr panel = node->getMultiInstancePanel();
 
     if (!_firstRedoCalled) {
-        ///Serialize the current state of the node
-        node->serializeInternal(_oldSerialization);
+        // The current state of the node, which undo() restores. A NodeSerialization of the node would read the values
+        // of its knobs when undo() loads it, i.e. the preset's (#2660): a copy that keeps the current ones, with the knobs
+        // at their defaults, which the preset may change. The multi-instance children are restored as nodes
+        // (_oldChildren).
+        _oldSerialization = makeDetachedNodeSerialization(internalNode, false, true);
+        if (!_oldSerialization) {
+            // the copy failed (an archive error): the serialization of the node, as before
+            _oldSerialization = std::make_shared<NodeSerialization>(internalNode, false);
+        }
 
         if (panel) {
             const std::list<std::pair<NodeWPtr, bool> >& children = panel->getInstances();
@@ -1217,28 +1223,17 @@ LoadNodePresetsCommand::redo()
         }
     }
 
-    internalNode->loadKnobs(*_newSerializations.front(), true);
-    // loadKnobs() may have created user knobs: rebuild the settings panel (#480)
-    internalNode->getEffectInstance()->recreateUserKnobs(true);
-    if (panel) {
-        std::list<NodePtr> oldChildren, newChildren;
-        getListAsShared(_oldChildren, oldChildren);
-        getListAsShared(_newChildren, newChildren);
-        panel->removeInstances(oldChildren);
-        if (_firstRedoCalled) {
-            panel->addInstances(newChildren);
+    internalNode->loadPreset(*_newSerializations.front(), [&]() {
+        if (panel) {
+            std::list<NodePtr> oldChildren, newChildren;
+            getListAsShared(_oldChildren, oldChildren);
+            getListAsShared(_newChildren, newChildren);
+            panel->removeInstances(oldChildren);
+            if (_firstRedoCalled) {
+                panel->addInstances(newChildren);
+            }
         }
-    }
-
-    NodesList allNodes;
-    internalNode->getApp()->getProject()->getActiveNodesExpandGroups(&allNodes);
-
-    std::map<std::string, std::string> oldNewScriptNames;
-    internalNode->storeKnobsLinks(*_newSerializations.front(), oldNewScriptNames);
-    // A preset is file data: a link that can't be restored (its master node isn't in the
-    // project, or a damaged dimension) is skipped, as for a paste, instead of throwing out
-    // of the undo stack (#1612).
-    internalNode->restoreKnobsLinks(allNodes, oldNewScriptNames, false);
+    });
     internalNode->getEffectInstance()->incrHashAndEvaluate(true, true);
     internalNode->getApp()->triggerAutoSave();
     _firstRedoCalled = true;

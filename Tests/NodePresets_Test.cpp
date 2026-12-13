@@ -25,6 +25,7 @@
 // current ones. Restoring a PyPlug from a project does the same on the children made by the PyPlug script
 // (NodeCollectionSerialization::restoreFromSerialization() with createNodes == false). In both cases the
 // node is already declared to Python: the loaded items must be declared, and the replaced ones removed.
+// Undo of a preset restores the values that the node had before it (#2660).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -55,6 +56,7 @@
 #include "Engine/TrackMarker.h"
 #include "Engine/TrackerContext.h"
 
+#include "OfxTestPlugin.h"
 #include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
@@ -299,4 +301,55 @@ TEST(NodePresets, ScriptMadeRotoRestoredFromProject)
     checkPython("assert " + roto + "." + loaded->getFullyQualifiedName() + ".getScriptName() == '" + shapeName + "'\n");
 
     node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+}
+
+// LoadNodePresetsCommand::redo() keeps the state of the node before the preset, which undo() loads again. It kept a
+// NodeSerialization of the node, which reads the values of its knobs when it is loaded: the undo loaded the preset's
+// values, and the node kept them (#2660). The command now keeps makeDetachedNodeSerialization(), with the knobs at their
+// defaults, which a NodeSerialization doesn't save: "wide" is at its default before the preset, which sets it. The
+// undo also gives the knobs their expressions back, and removes those that the preset added: "fps" has an expression
+// that the preset replaces, "par" has none, and the preset gives it one. The test calls the Engine functions that the
+// command calls (Node::loadPreset(), Node::loadStateBeforePreset()).
+TEST(NodePresets, UndoRestoresParameterValues)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    NatronTest::NodeScope nodes;
+    // the preset, saved from another node
+    NodePtr presetNode = nodes.create(kNatronTestPluginGenerator);
+    NodePtr node = nodes.create(kNatronTestPluginGenerator);
+    ASSERT_TRUE(presetNode && node);
+    KnobDoublePtr presetPar = std::dynamic_pointer_cast<KnobDouble>( presetNode->getKnobByName("par") );
+    KnobDoublePtr presetFps = std::dynamic_pointer_cast<KnobDouble>( presetNode->getKnobByName("fps") );
+    KnobDoublePtr par = std::dynamic_pointer_cast<KnobDouble>( node->getKnobByName("par") );
+    KnobDoublePtr fps = std::dynamic_pointer_cast<KnobDouble>( node->getKnobByName("fps") );
+    KnobBoolPtr presetWide = std::dynamic_pointer_cast<KnobBool>( presetNode->getKnobByName("wide") );
+    KnobBoolPtr wide = std::dynamic_pointer_cast<KnobBool>( node->getKnobByName("wide") );
+    ASSERT_TRUE(presetPar && presetFps && par && fps && presetWide && wide);
+    presetPar->setExpression(0, "3", false, true);
+    presetFps->setExpression(0, "25", false, true);
+    presetWide->setValue(true);
+    const NodeSerializationPtr preset = std::make_shared<NodeSerialization>(presetNode);
+    par->setValue(2.);
+    fps->setExpression(0, "12", false, true);
+    ASSERT_FALSE( wide->getValue() ); // the default
+
+    // as LoadNodePresetsCommand::redo()
+    const NodeSerializationPtr before = makeDetachedNodeSerialization(node, false, true);
+    ASSERT_TRUE(before);
+    node->loadPreset(*preset);
+    EXPECT_EQ( 3., par->getValue() );
+    EXPECT_EQ( "3", par->getExpression(0) );
+    EXPECT_EQ( "25", fps->getExpression(0) );
+    EXPECT_TRUE( wide->getValue() );
+
+    // as LoadNodePresetsCommand::undo()
+    node->loadStateBeforePreset(*before);
+    EXPECT_EQ( 2., par->getValue() );
+    EXPECT_EQ( "", par->getExpression(0) );
+    EXPECT_EQ( "12", fps->getExpression(0) );
+    EXPECT_EQ( 12., fps->getValue() );
+    EXPECT_FALSE( wide->getValue() );
 }

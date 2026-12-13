@@ -979,65 +979,6 @@ TEST(OfxProjectLoad, MovedPyPlugIsFoundInSearchPaths)
 }
 
 namespace {
-// Restores, whatever the assertions of a test do: the preference "loadFromPyFile", NATRON_PLUGIN_PATH, and the
-// Python path and module of a test PyPlug
-class ScopedPyPlugTestEnv
-{
-public:
-    ScopedPyPlugTestEnv(const QString& pyPlugDir,
-                        const QString& moduleName)
-        : _pyPlugDir( pyPlugDir.toStdString() )
-        , _moduleName( moduleName.toStdString() )
-        , _loadFromPyFile( std::dynamic_pointer_cast<KnobBool>( appPTR->getCurrentSettings()->getKnobByName("loadFromPyFile") ) )
-        , _oldLoadFromPyFile( _loadFromPyFile ? _loadFromPyFile->getValue() : true )
-        , _oldPluginPath( qgetenv(NATRON_PLUGIN_PATH_ENV_VAR) )
-        , _hadPluginPath( qEnvironmentVariableIsSet(NATRON_PLUGIN_PATH_ENV_VAR) )
-    {
-        std::string err, output;
-        _sysPathSet = NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import sys\nsys.path.insert(0, r'" + _pyPlugDir + "')\n", &err, &output);
-        qputenv( NATRON_PLUGIN_PATH_ENV_VAR, pyPlugDir.toUtf8() );
-    }
-
-    ~ScopedPyPlugTestEnv()
-    {
-        if (_hadPluginPath) {
-            qputenv(NATRON_PLUGIN_PATH_ENV_VAR, _oldPluginPath);
-        } else {
-            qunsetenv(NATRON_PLUGIN_PATH_ENV_VAR);
-        }
-        if (_loadFromPyFile) {
-            _loadFromPyFile->setValue(_oldLoadFromPyFile);
-        }
-        std::string err, output;
-        if (_sysPathSet) {
-            NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import sys\nsys.path.remove(r'" + _pyPlugDir + "')\n", &err, &output);
-        }
-        NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import sys\nsys.modules.pop('" + _moduleName + "', None)\n", &err, &output);
-    }
-
-    ScopedPyPlugTestEnv(const ScopedPyPlugTestEnv&) = delete;
-    ScopedPyPlugTestEnv& operator=(const ScopedPyPlugTestEnv&) = delete;
-
-    bool isValid() const
-    {
-        return _sysPathSet && bool(_loadFromPyFile);
-    }
-
-    void setLoadFromPyFile(bool value)
-    {
-        _loadFromPyFile->setValue(value);
-    }
-
-private:
-    const std::string _pyPlugDir;
-    const std::string _moduleName;
-    const KnobBoolPtr _loadFromPyFile;
-    const bool _oldLoadFromPyFile;
-    const QByteArray _oldPluginPath;
-    const bool _hadPluginPath;
-    bool _sysPathSet = false;
-};
-
 QString
 canonicalDir(const QString& path)
 {
@@ -1078,7 +1019,7 @@ TEST(OfxProjectLoad, ProjectPyPlugIsFoundByFileName)
     const QString scriptName = moduleName + QString::fromUtf8(".py");
     ASSERT_TRUE( writeFile( thisDir + scriptName, QByteArray( script(2).c_str() ) ) );
     ASSERT_TRUE( writeFile( otherDir + scriptName, QByteArray( script(1).c_str() ) ) );
-    ScopedPyPlugTestEnv env(thisDir, moduleName);
+    NatronTest::ScopedPyPlugTestEnv env(thisDir, moduleName);
     ASSERT_TRUE( env.isValid() );
     Plugin* plugin = appPTR->registerPlugin( thisDir, QStringList() << QString::fromUtf8("Other") << QString::fromUtf8("Test"),
                                              QString::fromUtf8(pyPlugID), QString::fromUtf8("PyPlugByFileName"), QString(), QStringList(),

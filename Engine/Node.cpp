@@ -1214,6 +1214,305 @@ Node::computeHashAfterInputChange()
 
 
 void
+Node::dropLinksMissingFrom(const NodeSerialization & state)
+{
+    std::unordered_set<std::string> withLinks;
+    for (const KnobSerializationPtr& k : state.getKnobsValues()) {
+        if ( k->hasLinksOrExpressions() ) {
+            withLinks.insert( k->getName() );
+        }
+    }
+    for (const KnobIPtr& knob : getKnobs()) {
+        if ( knob->isUserKnob() || withLinks.count( knob->getName() ) ) {
+            continue;
+        }
+        if ( const KnobIPtr aliasMaster = knob->getAliasMaster() ) {
+            knob->setKnobAsAliasOfThis(aliasMaster, false);
+        }
+        for (int d = 0; d < knob->getDimension(); ++d) {
+            if ( knob->isSlave(d) ) {
+                knob->unSlave(d, false);
+            }
+            if ( !knob->getExpression(d).empty() ) {
+                knob->clearExpression(d, true);
+            }
+        }
+    }
+}
+
+void
+Node::restoreSerializationLinks(const NodeSerialization & serialization)
+{
+    NodesList allNodes;
+    getApp()->getProject()->getActiveNodesExpandGroups(&allNodes);
+    std::map<std::string, std::string> oldNewScriptNames;
+    storeKnobsLinks(serialization, oldNewScriptNames);
+    restoreKnobsLinks(allNodes, oldNewScriptNames, false);
+}
+
+void
+Node::loadPreset(const NodeSerialization & preset,
+                 const std::function<void()>& afterLoad)
+{
+    // A Read (Write) node loads the preset onto its decoder (encoder), which is then told of the values that changed,
+    // as of a user edit, as OpenFX says of presets (#2423)
+    const KnobStates states = getKnobStates();
+    loadKnobs(preset, true);
+    // loadKnobs() may have created user knobs: rebuild the settings panel (#480)
+    _imp->effect->recreateUserKnobs(true);
+    if (afterLoad) {
+        afterLoad();
+    }
+    // A preset is file data: a link that can't be restored (its master node isn't in the project, or a damaged
+    // dimension) is skipped, as for a paste, instead of throwing out of the undo stack (#1612).
+    restoreSerializationLinks(preset);
+    notifyKnobChangesSince(states, &preset);
+}
+
+void
+Node::loadStateBeforePreset(const NodeSerialization & before,
+                            const std::function<void()>& afterLoad)
+{
+    // the decoder (encoder) of a Read (Write) node is told of the values that change, as loadPreset() does, also those
+    // that dropping the preset's expressions and links changes (#2423)
+    const KnobStates states = getKnobStates();
+    // the expressions and links that the preset added, which the old state doesn't have (#2660)
+    dropLinksMissingFrom(before);
+    loadKnobs(before, true);
+    _imp->effect->recreateUserKnobs(true);
+    if (afterLoad) {
+        afterLoad();
+    }
+    // the expressions and links of the old state, as loadPreset() restores the preset's
+    restoreSerializationLinks(before);
+    notifyKnobChangesSince(states, &before);
+}
+
+namespace {
+// whether effect is a Read (Write) node, whose decoder (encoder) is told of the values loaded onto the node (#2423)
+bool
+isReadOrWriteNode(const EffectInstancePtr& effect)
+{
+    return dynamic_cast<const ReadNode*>( effect.get() ) || dynamic_cast<const WriteNode*>( effect.get() );
+}
+
+// the decoder (encoder) of a Read (Write) node, null if it has none yet (no file name) or for another node
+NodePtr
+embeddedPluginNode(const EffectInstancePtr& effect)
+{
+    if ( const ReadNode* isReader = dynamic_cast<const ReadNode*>( effect.get() ) ) {
+        return isReader->getEmbeddedReader();
+    }
+    if ( const WriteNode* isWriter = dynamic_cast<const WriteNode*>( effect.get() ) ) {
+        return isWriter->getEmbeddedWriter();
+    }
+
+    return NodePtr();
+}
+
+// the knobs of a Read (Write) node whose change may replace its decoder (encoder) and reset values of the decoder
+// (ReadNode::knobChanged(), WriteNode::knobChanged()), in the order in which they are told: the file name resets the
+// decoder choice to the default for the file (ReadNodePrivate::setDefaultPluginIDForFile()), then the choice
+bool
+isFileOrDecoderChoice(const std::string& name)
+{
+    return (name == kOfxImageEffectFileParamName) || (name == kNatronReadNodeParamDecodingPluginChoice) ||
+           (name == kNatronWriteNodeParamEncodingPluginChoice);
+}
+
+// the knobs of a Read (Write) node that follow its decoder (encoder): its plug-in ID and version
+bool
+isDecoderIDOrVersion(const std::string& name)
+{
+    return (name == kNatronReadNodeParamDecodingPluginID) || (name == kNatronReadNodeParamDecodingPluginVersion) ||
+           (name == kNatronWriteNodeParamEncodingPluginID) || (name == kNatronWriteNodeParamEncodingPluginVersion);
+}
+} // anonymous namespace
+
+Node::KnobStates
+Node::getKnobStates() const
+{
+    KnobStates states;
+    if ( !isReadOrWriteNode( getEffectInstance() ) ) {
+        return states;
+    }
+    for (const KnobIPtr& knob : getKnobs()) {
+        if ( knob->getIsPersistent() && !dynamic_cast<KnobPage*>( knob.get() ) && !dynamic_cast<KnobGroup*>( knob.get() ) ) {
+            states.push_back( std::make_pair( KnobIWPtr(knob), knobStateString(knob) ) );
+        }
+    }
+
+    return states;
+}
+
+void
+Node::notifyKnobChangesSince(const KnobStates& states,
+                             const NodeSerialization* loaded)
+{
+    std::vector<KnobIPtr> changed;
+    for (const std::pair<KnobIWPtr, std::string>& state : states) {
+        const KnobIPtr knob = state.first.lock();
+        if ( knob && (knobStateString(knob) != state.second) ) {
+            changed.push_back(knob);
+        }
+    }
+    notifyKnobChanges(changed, loaded);
+}
+
+void
+Node::notifyKnobChanges(const std::vector<KnobIPtr>& knobs,
+                        const NodeSerialization* loaded)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    const EffectInstancePtr effect = getEffectInstance();
+    if ( !isReadOrWriteNode(effect) || knobs.empty() ) {
+        return;
+    }
+    // OpenFX, kOfxActionInstanceChanged, kOfxChangeUserEdited: "the user or host changed the instance somehow and
+    // caused a change to something, this includes undo/redos, resets and loading values from files or presets"
+    const double time = getApp()->getTimeLine()->currentFrame();
+    const auto tell = [&effect, time](const KnobIPtr& knob) {
+        effect->onKnobValueChanged_public(knob.get(), eValueChangedReasonUserEdited, time, ViewSpec::all(), true);
+    };
+    // the knobs still of the node: the file name and the decoder choice, in that order, and the others
+    std::vector<KnobIPtr> fileAndChoice, others;
+    for (const KnobIPtr& knob : knobs) {
+        if ( getKnobByName( knob->getName() ) == knob ) {
+            ( isFileOrDecoderChoice( knob->getName() ) ? fileAndChoice : others ).push_back(knob);
+        }
+    }
+    std::stable_sort( fileAndChoice.begin(), fileAndChoice.end(), [](const KnobIPtr& a, const KnobIPtr& b) {
+        return (a->getName() == kOfxImageEffectFileParamName) && (b->getName() != kOfxImageEffectFileParamName);
+    } );
+    if ( !fileAndChoice.empty() ) {
+        // They are told first, as the user's changes of them are: they may replace the decoder (encoder), whose new
+        // instance runs its create instance action, and the file resets the decoder choice
+        // (ReadNodePrivate::refreshPluginSelectorKnob()) and values of the decoder to those of the file (the frame range,
+        // the colorspace). The loaded values are then loaded again, onto the knobs of the same names (those of the new
+        // decoder), without telling the plug-in, which is told of them below: all the values of loaded, else those of
+        // knobs. The decoder is never recreated while the file and the decoder choice stay the same.
+        std::list<KnobSerializationPtr> values;
+        int major = getMajorVersion(), minor = getMinorVersion();
+        if (loaded) {
+            values = loaded->getKnobsValues();
+            major = loaded->getPluginMajorVersion();
+            minor = loaded->getPluginMinorVersion();
+        } else {
+            for (const std::vector<KnobIPtr>* list : { &fileAndChoice, &others }) {
+                for (const KnobIPtr& knob : *list) {
+                    if ( const KnobSerializationPtr copy = makeDetachedKnobSerialization(knob) ) {
+                        values.push_back(copy);
+                    }
+                }
+            }
+            if ( const NodePtr embedded = embeddedPluginNode(effect) ) {
+                major = embedded->getMajorVersion();
+                minor = embedded->getMinorVersion();
+            }
+        }
+        // the file name is not loaded again, and the plug-in ID and version follow the decoder
+        values.remove_if( [](const KnobSerializationPtr& value) {
+            return !value || (value->getName() == kOfxImageEffectFileParamName) || isDecoderIDOrVersion( value->getName() );
+        } );
+        // the file resets the decoder choice: a loaded choice that the file reset to the one it had is loaded again too
+        const std::string choiceName = dynamic_cast<const ReadNode*>( effect.get() ) ?
+                                       kNatronReadNodeParamDecodingPluginChoice : kNatronWriteNodeParamEncodingPluginChoice;
+        const bool choiceChanged = ( std::find_if( fileAndChoice.begin(), fileAndChoice.end(),
+                                                   [&choiceName](const KnobIPtr& knob) {
+            return knob->getName() == choiceName;
+        } ) != fileAndChoice.end() );
+        const bool choiceLoaded = ( std::find_if( values.begin(), values.end(), [&choiceName](const KnobSerializationPtr& value) {
+            return value->getName() == choiceName;
+        } ) != values.end() );
+        if (!choiceChanged && choiceLoaded) {
+            if ( const KnobIPtr choice = getKnobByName(choiceName) ) {
+                fileAndChoice.push_back(choice);
+            }
+        }
+        for (const KnobIPtr& fileOrChoice : fileAndChoice) {
+            const KnobIPtr knob = getKnobByName( fileOrChoice->getName() );
+            if (!knob) {
+                continue;
+            }
+            if ( knob->getName() != kOfxImageEffectFileParamName ) {
+                const std::string choiceBefore = knobStateString(knob);
+                loadKnob(knob, values, major, minor);
+                if ( !choiceChanged && (knobStateString(knob) == choiceBefore) ) {
+                    continue; // the file kept the loaded choice
+                }
+            }
+            tell(knob);
+        }
+        const KnobStates afterFile = getKnobStates();
+        std::vector<std::string> otherNames;
+        for (const KnobIPtr& knob : others) {
+            otherNames.push_back( knob->getName() );
+        }
+        others.clear();
+        for (const KnobSerializationPtr& value : values) {
+            const KnobIPtr knob = getKnobByName( value->getName() );
+            if ( knob && !isFileOrDecoderChoice( knob->getName() ) ) {
+                // the values only: the hidden and disabled states stay those that the plug-in set for the file, as on
+                // a project load (loadKnobs())
+                const bool secret = knob->getIsSecret();
+                std::vector<bool> enabled;
+                for (int i = 0; i < knob->getDimension(); ++i) {
+                    enabled.push_back( knob->isEnabled(i) );
+                }
+                loadKnob(knob, values, major, minor);
+                knob->setSecret(secret);
+                for (int i = 0; i < (int)enabled.size(); ++i) {
+                    knob->setEnabled(i, enabled[i]);
+                }
+            }
+        }
+        // the knobs that were told, and those that the file changed and the load set back
+        for (const std::string& name : otherNames) {
+            if ( const KnobIPtr knob = getKnobByName(name) ) {
+                others.push_back(knob);
+            }
+        }
+        for (const std::pair<KnobIWPtr, std::string>& state : afterFile) {
+            const KnobIPtr knob = state.first.lock();
+            if ( knob && ( getKnobByName( knob->getName() ) == knob ) && !isFileOrDecoderChoice( knob->getName() ) &&
+                 ( std::find( others.begin(), others.end(), knob ) == others.end() ) && (knobStateString(knob) != state.second) ) {
+                others.push_back(knob);
+            }
+        }
+    }
+    // the decoder is told of its knobs in one bracket (OfxEffectInstance::beginKnobsValuesChanged()); the knobs of the
+    // decoder belong to the node (OfxParamToKnob::getKnobHolder()), whose knobChanged() passes them on to the decoder.
+    // The node is then told of its own knobs.
+    std::unordered_set<const KnobI*> decoderKnobs;
+    const NodePtr embedded = embeddedPluginNode(effect);
+    if (embedded) {
+        for (const KnobIPtr& knob : embedded->getKnobs()) {
+            decoderKnobs.insert( knob.get() );
+        }
+    }
+    std::vector<KnobIPtr> nodeKnobs;
+    if (embedded) {
+        const EffectInstancePtr decoder = embedded->getEffectInstance();
+        KnobsValuesChangedGroup_RAII group( decoder.get() ); // ended also on exceptions
+        group.setReason(eValueChangedReasonUserEdited);
+        for (const KnobIPtr& knob : others) {
+            if ( !decoderKnobs.count( knob.get() ) ) {
+                nodeKnobs.push_back(knob);
+            } else if ( getKnobByName( knob->getName() ) == knob ) {
+                tell(knob);
+            }
+        }
+    } else {
+        nodeKnobs = others;
+    }
+    for (const KnobIPtr& knob : nodeKnobs) {
+        if ( getKnobByName( knob->getName() ) == knob ) {
+            tell(knob);
+        }
+    }
+} // Node::notifyKnobChanges
+
+void
 Node::loadKnobs(const NodeSerialization & serialization,
                 bool updateKnobGui,
                 const NodePtr& loadedEmbeddedNode,
@@ -1243,11 +1542,13 @@ Node::loadKnobs(const NodeSerialization & serialization,
             loadedKnobs.insert( knob.get() );
         }
     }
-    const std::vector<KnobIPtr> & nodeKnobs = getKnobs();
+    // a copy: loading a knob may change the knobs of the node, e.g. the decoder choice of a Read (Write) node, which
+    // replaces its decoder (encoder, ReadNode::knobChanged()); the knobs of a replaced decoder are skipped
+    const std::vector<KnobIPtr> nodeKnobs = getKnobs();
     ///for all knobs of the node
     for (U32 j = 0; j < nodeKnobs.size(); ++j) {
         const KnobIPtr& knob = nodeKnobs[j];
-        if ( loadedKnobs.count( knob.get() ) ) {
+        if ( loadedKnobs.count( knob.get() ) || ( getKnobByName( knob->getName() ) != knob ) ) {
             continue;
         }
         // The knobs that NodeSerialization saves (the user knobs are restored by restoreUserKnobs())
