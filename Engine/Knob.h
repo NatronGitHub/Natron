@@ -1012,6 +1012,14 @@ public:
     virtual const std::string & getOriginalName() const = 0;
 
     /**
+     * @brief The name Python gives the knob: the script name of an OFX parameter (kOfxParamPropScriptName) when it
+     * differs from getName(), else getName(). Python attributes, Effect.getParam() and expressions answer to both
+     * names; projects save getName(). An empty name resets it to getName().
+     **/
+    virtual void setPythonName(const std::string & name) = 0;
+    virtual const std::string & getPythonName() const = 0;
+
+    /**
      * @brief Set the given knob as the parent of this knob.
      * @param knob It must be a tab or group knob.
      */
@@ -1636,6 +1644,8 @@ public:
     virtual void setName(const std::string & name, bool throwExceptions = false) OVERRIDE FINAL;
     virtual const std::string & getName() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual const std::string & getOriginalName() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual void setPythonName(const std::string & name) OVERRIDE FINAL;
+    virtual const std::string & getPythonName() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual void setParentKnob(KnobIPtr knob) OVERRIDE FINAL;
     virtual void resetParent() OVERRIDE FINAL;
     virtual KnobIPtr getParentKnob() const OVERRIDE FINAL WARN_UNUSED_RETURN;
@@ -2672,6 +2682,9 @@ public:
     std::shared_ptr<K> createKnob(const std::string &label, int dimension = 1) const WARN_UNUSED_RETURN;
     AppInstancePtr getApp() const WARN_UNUSED_RETURN;
     KnobIPtr getKnobByName(const std::string & name) const WARN_UNUSED_RETURN;
+    // the knob that Python names name (KnobI::getPythonName()): getKnobByName(name), else the knob whose OFX script name
+    // is name
+    KnobIPtr getKnobByPythonName(const std::string & name) const WARN_UNUSED_RETURN;
     KnobIPtr getOtherKnobByName(const std::string & name, const KnobI* caller) const WARN_UNUSED_RETURN;
 
     template <typename TYPE>

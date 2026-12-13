@@ -1172,7 +1172,9 @@ Effect::getParam(const QString& name) const
             fallbackSearchName = name.mid(0, name.size() - str.size());
         }
     }
-    KnobIPtr knob = node->getKnobByName( name.toStdString() );
+    // also the script name of an OFX parameter (KnobI::getPythonName())
+    const EffectInstancePtr effect = node->getEffectInstance();
+    KnobIPtr knob = effect ? effect->getKnobByPythonName( name.toStdString() ) : KnobIPtr();
 
     if (knob) {
         return createParamWrapperForKnob(knob);

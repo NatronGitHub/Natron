@@ -342,7 +342,8 @@ Node::makeDocumentation(bool genHTML) const
 
         if (!isPage && !isSep && !isGroup && !isLabel) {
             QStringList row;
-            row << knobLabel << knobScriptName << knobType << defValuesStr << knobHint;
+            // the name Python gives the parameter
+            row << knobLabel << QString::fromUtf8( (*it)->getPythonName().c_str() ) << knobType << defValuesStr << knobHint;
             items.append(row);
         }
     } // for (KnobsVec::const_iterator it = knobs.begin(); it!=knobs.end(); ++it) {

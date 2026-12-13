@@ -54,8 +54,8 @@ newer OFX API version. Natron advertises OFX API 1.5
         - 0
       * - :ref:`Parameters <ofx-host-conformance-params>`
         - 105
-        - 96
-        - 7
+        - 97
+        - 6
         - 0
         - 0
         - 0
@@ -78,8 +78,8 @@ newer OFX API version. Natron advertises OFX API 1.5
         - 0
       * - **Total**
         - 387
-        - 338
-        - 32
+        - 339
+        - 31
         - 2
         - 0
         - 12

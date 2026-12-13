@@ -888,6 +888,11 @@ OfxImageEffectInstance::newParam(const std::string &paramName,
     }
 
     //knob->setName(paramName);
+    // "the name of a parameter in [host] scripts", whose default is the parameter's name (kOfxParamPropScriptName,
+    // ofxParam.h): Node::initializeKnobs() checks it once all the knobs exist
+    if ( descriptor.getScriptName() != paramName ) {
+        knob->setPythonName( descriptor.getScriptName() );
+    }
     knob->setEvaluateOnChange( descriptor.getEvaluateOnChange() );
 
     bool persistent = descriptor.getIsPersistent();

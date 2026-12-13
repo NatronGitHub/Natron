@@ -275,8 +275,8 @@ Table 3: ofxParam.h, parameter properties
    * - P10
      - `ofxParam.h:358-367 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L358-L367>`__ ScriptName default = name: "the name of a parameter in [host] scripts"
      - MAY
-     - hP.cpp:337 default; Natron's Python API uses the param name, and ScriptName is never read (``git grep kOfxParamPropScriptName`` in Engine/Gui finds nothing)
-     - PARTIAL (low)
+     - hP.cpp:337 default. A ScriptName that differs from the name is the param's Python name (``KnobI::getPythonName``, set in OIEI.cpp ``newParam``): node attribute, ``Effect.getParam``, ``Param.getScriptName``, tooltip; the name stays an alias, and projects save the name. ``checkKnobPythonNames`` (Node.cpp, from ``Node::initializeKnobs`` and ``Node::declarePythonFields``) falls back to the name, with one error-log warning per plug-in and param, for a ScriptName that is not a Python identifier, is the name or ScriptName of another knob (of the Read or Write node too), or an attribute of ``Effect``; a user param can't take a ScriptName (``KnobHolder::getKnobByPythonName``). Tests ``OfxParamScriptName.*``
+     - OK
    * - P11
      - `ofxParam.h:369-394 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L369-L394>`__ CacheInvalidation default ValueChange
      - MAY
@@ -663,13 +663,13 @@ Spec-only / UI / return codes
 
 **Problem 6. Project load replaces plug-in defaults with the defaults saved in the project (PARTIAL, deliberate).** Spec `ofxParameter.rst:630 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L630>`__ (step 4). ``cloneDefaultValues`` in Node.cpp; this only affects "reset to default" for knobs saved in the project (P13, L5). **Deliberate, won't fix:** the defaults that Python or a PyPlug set survive a save.
 
-**Problem 7. Small ones (PARTIAL, low):** ScriptName is ignored (Python uses the param name, P10); ShowTimeMarker is ignored (P17).
+**Problem 7. Small ones (PARTIAL, low):** ShowTimeMarker is ignored (P17).
 
 NEXT items seen (out of scope): kOfxParamInterpType (HostSupport hP.cpp:676-685). InstanceChanged after project load is sent for clips only: params whose value changes after createInstance (links and expressions restored later) are not notified.
 
 Counts
 ------
 
-Table rows (105): OK 96, PARTIAL 7, NEXT 2. Some topics appear in more than one row: paramCopy in S15 and R13, custom interpolation in H1, T15 and P32, ChoiceOrder in T9 and P25, the project defaults (problem 6) in P13 and L5.
+Table rows (105): OK 97, PARTIAL 6, NEXT 2. Some topics appear in more than one row: paramCopy in S15 and R13, custom interpolation in H1, T15 and P32, ChoiceOrder in T9 and P25, the project defaults (problem 6) in P13 and L5.
 
 Distinct problems (1, 2, 4, 6 and 7): 5 PARTIAL (1; 2, 4 and 6 deliberate; 7).

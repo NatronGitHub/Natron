@@ -1656,7 +1656,8 @@ AddKnobDialog::onOkClicked()
     std::string stdName = name.toStdString();
     const KnobsVec& knobs = _imp->panel->getHolder()->getKnobs();
     for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
-        if ( ( (*it)->getName() == stdName ) && ( (*it) != _imp->knob ) ) {
+        // or the script name of an OFX parameter, which Python gives it
+        if ( ( ( (*it)->getName() == stdName ) || ( (*it)->getPythonName() == stdName ) ) && ( (*it) != _imp->knob ) ) {
             badFormat = true;
             break;
         }
