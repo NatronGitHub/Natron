@@ -1138,6 +1138,9 @@ public:
 
     // callback which should set secret state as appropriate
     virtual void setSecret() OVERRIDE FINAL;
+
+    // whether the custom parameter of param (a descriptor or an instance) has kOfxParamPropInteractV1
+    static bool hasInteract(const OFX::Host::Param::Base& param);
     virtual void setLabel() OVERRIDE FINAL;
 
     virtual void setInViewportSecret() OVERRIDE FINAL;

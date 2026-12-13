@@ -224,8 +224,8 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - A14
      - `ofxCore.h:283-291 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L283-L291>`__ PurgeCaches returns may include kOfxStatErrFatal and kOfxStatFailed
      - (host must tolerate them)
-     - ``assert(stat == kOfxStatOK || stat == kOfxStatReplyDefault)`` after both PurgeCaches and SyncPrivateData (``OfxEffectInstance::purgeCaches``, Engine/OfxEffectInstance.cpp:3484, 3500). A legal kOfxStatFailed aborts a debug build. Release builds define NDEBUG (the installers set ``NATRON_NO_ASSERTIONS``, CMakeLists.txt:204-206, 392-394).
-     - WRONG (debug builds only)
+     - ``OfxEffectInstance::purgeCaches`` accepts the four statuses of PurgeCaches and of the SyncPrivateData it sends next, which it still sends after a failed PurgeCaches. The plug-in posts its own message. Test ``OfxActionStatus.PurgeCachesAndSyncPrivateDataFailures``.
+     - OK
    * - A15
      - `ofxCore.h:297-301 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L297-L301>`__ SyncPrivateData "generally occurs when an effect is about to be saved or copied"; \\post private state can be reconstructed from the params
      - SHOULD
@@ -268,8 +268,8 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - P2
      - `ofxCore.h:648-661 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L648-L661>`__ kOfxPropType valid values incl. kOfxTypeImageEffectHost, kOfxTypeImageEffectInstance, kOfxTypeParameterInstance (`ofxImageEffect.h:80-81 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L80-L81>`__, `ofxParam.h:20-21 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L20-L21>`__)
      - DEFAULT
-     - Host: kOfxTypeImageEffectHost (HS/ofxhHost.cpp:101). Effect **instances** copy the descriptor set, then set kOfxTypeImageEffectInstance (HS/ofxhImageEffect.cpp:933). Param **instances** copy the descriptor set (HS/ofxhParam.cpp:886-888) and keep kOfxTypeParameter (HS/ofxhParam.cpp:334): nothing sets kOfxTypeParameterInstance (grep in HS and Engine).
-     - PARTIAL (parameter instances)
+     - Host: kOfxTypeImageEffectHost (HS/ofxhHost.cpp:101). Effect **instances** copy the descriptor set, then set kOfxTypeImageEffectInstance (HS/ofxhImageEffect.cpp:997-999). Param **instances** copy the descriptor set, then set kOfxTypeParameterInstance (``Param::Instance::Instance``, HS/ofxhParam.cpp:905-914). Test ``OfxSuiteStatusTest.ParamInstanceType``.
+     - OK
    * - P3
      - `ofxCore.h:625-636 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L625-L636>`__ kOfxPluginPropFilePath, effect descriptor (read only): bundle path
      - MUST
@@ -567,8 +567,8 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - S2
      - `ofxProgress.h:46-57 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxProgress.h#L46-L57>`__ progressStart: effectInstance "cannot be NULL"; ErrBadHandle "effectInstance was invalid"; OK or Failed
      - MUST
-     - ``ProgressStartV1`` and ``ProgressStart`` (HS/ofxhImageEffect.cpp:4826-4861) map the handle with ``effectHandleToInstance()`` (HS/ofxhImageEffect.cpp:4817-4824): a NULL or descriptor handle gives kOfxStatErrBadHandle, and an exception kOfxStatFailed. ``ImageEffect::Base`` has no magic number, so another non-NULL pointer is undefined behaviour. In background mode the start is a no-op, and the suite returns OK (Engine/AppInstance.h:326-335).
-     - OK (other pointers: see the Problems list)
+     - ``ProgressStartV1`` and ``ProgressStart`` (HS/ofxhImageEffect.cpp:4972-5006) map the handle with ``effectHandleToInstance()`` (HS/ofxhImageEffect.cpp:4962-4969), which checks the magic number of ``ImageEffect::Base`` (``effectBaseFromHandle()``, ofxhImageEffect.h): a NULL or descriptor handle, or a pointer that is not an effect, gives kOfxStatErrBadHandle, and an exception kOfxStatFailed. A deleted effect is not detected. In background mode the start is a no-op, and the suite returns OK (Engine/AppInstance.h:326-335). Test ``OfxSuiteStatusTest.EffectHandleNotAnEffect``.
+     - OK
    * - S3
      - `ofxProgress.h:17-27 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxProgress.h#L17-L27>`__ (API 1.4) "expected that it can be raised in a modal manner and have a 'cancel' button when invoked in instanceChanged… kOfxStatReplyNo should be returned… when the user presses cancel"
      - SHOULD
@@ -621,8 +621,8 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - L4
      - ErrBadHandle "the effect handle was invalid"
      - MUST
-     - ``TimeLineGetTime``, ``TimeLineGotoTime`` and ``TimeLineGetBounds`` (HS/ofxhImageEffect.cpp:4926-4979) map the handle with ``effectHandleToInstance()``: a NULL or descriptor handle, or a NULL return pointer, gives kOfxStatErrBadHandle. Another non-NULL pointer is undefined behaviour (no magic number, see S2).
-     - OK (other pointers: see S2)
+     - ``TimeLineGetTime``, ``TimeLineGotoTime`` and ``TimeLineGetBounds`` (HS/ofxhImageEffect.cpp:5071-5124) map the handle with ``effectHandleToInstance()`` (see S2): a NULL or descriptor handle, a pointer that is not an effect, or a NULL return pointer, gives kOfxStatErrBadHandle. Test ``OfxSuiteStatusTest.EffectHandleNotAnEffect``.
+     - OK
 
 11. ofxDialog.h: OfxDialogSuiteV1
 ---------------------------------
@@ -645,12 +645,12 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - D2
      - `ofxDialog.h:33-42 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxDialog.h#L33-L42>`__ kOfxActionDialog "runs in the host's UI thread… host will not send any other messages asynchronous to this one"
      - MUST (if provided)
-     - V2 → ``requestOFXDIalogOnMainThread`` (Engine/OfxHost.cpp:1738-1748).
+     - V2 → ``requestOFXDIalogOnMainThread`` (``OfxHost::requestDialog``, Engine/OfxHost.cpp). A handle that is not an effect (``effectBaseFromHandle()``) gives kOfxStatFailed, the only failure that ofxDialog.h lists (test ``OfxSuiteStatusTest.RequestDialog``).
      - N/A for V1
    * - D3
      - `ofxDialog.h:57-64 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxDialog.h#L57-L64>`__ NotifyRedrawPending returns kOfxStatReplyDefault
      - MUST
-     - Engine/OfxHost.cpp:1752-1759 (V2).
+     - ``OfxHost::notifyRedrawPending`` (Engine/OfxHost.cpp, V2).
      - N/A for V1
 
 12. ofxStructure.rst, ofxThreadSafety.rst: other host statements
@@ -690,29 +690,23 @@ Wrong results or behaviour visible to plug-ins
 
 1. **C17: DescribeInContext is not called for each mutually supported context.** A Natron node has one context: ``OfxHost::getPluginContextAndDescribe`` (Engine/OfxHost.cpp:792-825) describes the supported contexts by order of preference until one succeeds, and never describes the contexts after it (after a failed Reader or Writer context, no other context is tried). A plug-in with no context that Natron supports is not loaded (Engine/OfxHost.cpp:1115-1129). Natron uses the Reader, Writer, Paint and Tracker contexts without advertising them; Reader and Writer are not advertised because of Furnace (Engine/OfxHost.cpp:342-344).
 
-2. **P2: kOfxPropType is wrong on parameter instances.** They report kOfxTypeParameter, copied from the descriptor (HS/ofxhParam.cpp:334, 886-888), instead of kOfxTypeParameterInstance. Effect instances report kOfxTypeImageEffectInstance (HS/ofxhImageEffect.cpp:933). (Also relevant to the params area.)
+2. **A1: the nodes that a PyPlug's or a toolset's script creates get their values after CreateInstance.** The script sets them after CreateInstance, and when a project loads, the values saved in the project then replace those of the script. Most plug-ins get no InstanceChanged for these values (none while a PyPlug is created, none while a project loads), and a plug-in that derives state from its parameter values in CreateInstance keeps the state of the earlier values until the next change (see A1). Only the decoders of Read nodes and the encoders of Write nodes are told, after the script or the load, by one InstanceChanged bracket per node with kOfxChangeUserEdited.
 
-3. **A1: the nodes that a PyPlug's or a toolset's script creates get their values after CreateInstance.** The script sets them after CreateInstance, and when a project loads, the values saved in the project then replace those of the script. Most plug-ins get no InstanceChanged for these values (none while a PyPlug is created, none while a project loads), and a plug-in that derives state from its parameter values in CreateInstance keeps the state of the earlier values until the next change (see A1). Only the decoders of Read nodes and the encoders of Write nodes are told, after the script or the load, by one InstanceChanged bracket per node with kOfxChangeUserEdited.
+3. **H1: plug-ins can write the six host-descriptor properties.** kOfxPropAPIVersion, Type, Name, Label, Version and VersionLabel are declared read-only (HS/ofxhHost.cpp:99-108), and no plug-in can write or reset the private host pointer. But Natron's ``ePluginReadOnlyWarn`` policy (deliberate, see R2) lets a plug-in write the six, with a one-time warning, so one plug-in can rename the host for the others (see H1).
 
-4. **H1: plug-ins can write the six host-descriptor properties.** kOfxPropAPIVersion, Type, Name, Label, Version and VersionLabel are declared read-only (HS/ofxhHost.cpp:99-108), and no plug-in can write or reset the private host pointer. But Natron's ``ePluginReadOnlyWarn`` policy (deliberate, see R2) lets a plug-in write the six, with a one-time warning, so one plug-in can rename the host for the others (see H1).
-
-5. **T10:** the tracker's pattern-matching mode calls the kOfxActionInstanceChanged of its internal TrackerPM plug-in from the tracking threads (``TrackMarkerPM::trackMarker``, Engine/TrackMarker.cpp), while the main thread may run it for the values that the previous track step set. The node is internal and the plug-in is Natron's own. **Deliberate, won't fix.**
+4. **T10:** the tracker's pattern-matching mode calls the kOfxActionInstanceChanged of its internal TrackerPM plug-in from the tracking threads (``TrackMarkerPM::trackMarker``, Engine/TrackMarker.cpp), while the main thread may run it for the values that the previous track step set. The node is internal and the plug-in is Natron's own. **Deliberate, won't fix.**
 
 Spec-only
 ~~~~~~~~~
 
-6. **R2:** read-only properties are writable with a warning (``ePluginReadOnlyWarn``, Engine/OfxHost.cpp:235). This is deliberate, for old third-party plug-ins. **Deliberate, won't fix.**
+5. **R2:** read-only properties are writable with a warning (``ePluginReadOnlyWarn``, Engine/OfxHost.cpp:235). This is deliberate, for old third-party plug-ins. **Deliberate, won't fix.**
 
-7. **S3:** progress is not modal: ``processEvents()`` lets the user keep editing while a plug-in analyses in instanceChanged (``ProgressPanel::updateTask``, Gui/ProgressPanel.cpp:545-584).
+6. **S3:** progress is not modal: ``processEvents()`` lets the user keep editing while a plug-in analyses in instanceChanged (``ProgressPanel::updateTask``, Gui/ProgressPanel.cpp:545-584).
 
-8. **S2/L4:** the progress and timeline suites reject NULL and descriptor handles, but can't tell another non-NULL pointer from an instance, because ``ImageEffect::Base`` has no magic number (``effectHandleToInstance()``, HS/ofxhImageEffect.cpp:4817-4824): such a pointer is undefined behaviour (see S2).
+7. **P5:** the host kOfxPropName is user-set and proxied per plug-in. **Deliberate, won't fix.**
 
-9. **P5:** the host kOfxPropName is user-set and proxied per plug-in. **Deliberate, won't fix.**
+8. **G5/G7:** host-level Error and Warning messages go only to the log (deliberate, because of Sapphire), and Natron clears the plug-ins' persistent messages itself (Engine/Node.cpp:2940, 3511). Host-level messages going to the log is deliberate, won't fix. Clearing the plug-ins' persistent messages is kept, deliberately, until the plug-ins clear their own (see G7).
 
-10. **G5/G7:** host-level Error and Warning messages go only to the log (deliberate, because of Sapphire), and Natron clears the plug-ins' persistent messages itself (Engine/Node.cpp:2940, 3511). Host-level messages going to the log is deliberate, won't fix. Clearing the plug-ins' persistent messages is kept, deliberately, until the plug-ins clear their own (see G7).
-
-11. **A14:** asserts on legal PurgeCaches and SyncPrivateData return codes (Engine/OfxEffectInstance.cpp:3484, 3500). This affects debug builds only.
-
-12. **D1:** the standard OfxDialogSuiteV1 is not provided; a fork-only V2 is served under the standard name. This is allowed (optional suite): no issue.
+9. **D1:** the standard OfxDialogSuiteV1 is not provided; a fork-only V2 is served under the standard name. This is allowed (optional suite): no issue.
 
 NEXT items met: InstanceChanged after project load, and after a paste, a clone, a PyPlug, a toolset or a Python project, with kOfxTypeClip, for each input clip with an input node, with kOfxChangePluginEdited, as the kOfxActionInstanceChanged doc of openfx main says (its kOfxActionCreateInstance doc still says kOfxChangeUserEdited; see A9).

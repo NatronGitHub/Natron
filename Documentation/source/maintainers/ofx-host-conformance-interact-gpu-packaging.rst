@@ -40,8 +40,8 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - I1
      - `ofxInteract.h:35-48 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxInteract.h#L35-L48>`__ kOfxInteractPropSlaveToParam, "interact instance property (read/write)", default none; "will need to be redrawn if any of those parameters' values change"
      - DEFAULT / SHOULD
-     - HS ofxhI:108 declares it RW, dim 0. Overlay: ``OfxEffectInstance::tryInitializeOverlayInteracts`` (Engine/OfxEffectInstance.cpp:1174-1189) reads it once, after createInstance; ``EffectInstance.cpp:4752`` redraws when a slave knob changes. Natron also redraws on any param change of an effect with an overlay (EffectInstance.cpp:4743-4750). Param interacts: the property is never read; KnobGui.cpp:289-292 only redraws on the interact's own param. Later changes of the property are not followed.
-     - PARTIAL
+     - HS ofxhI:108 declares it RW, dim 0. Overlays: Natron redraws the overlay of an effect at any change of one of its parameters (``EffectInstance::onKnobValueChanged_public``), which covers the slave parameters whatever the property says. Parameter interacts: at each change of a parameter on the main thread, ``EffectInstance::onKnobValueChanged_public`` redraws the parameter interacts of the effect whose property lists it, and at each time change ``EffectInstance::refreshExtraStateAfterTimeChanged`` (called for the nodes whose settings panel is open, which are the only ones whose parameter interacts are shown) redraws those whose property lists an animated parameter or one with an expression, reading the property each time, so that later changes of it are followed; the interact's own parameter redraws it too (``KnobGui::updateGuiInternal``). Test ``OfxOverlayInput.ParamInteractSlaveToParam``.
+     - OK
    * - I2
      - `ofxInteract.h:50-56 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxInteract.h#L50-L56>`__ kOfxInteractPropPixelScale, double X2, "interact instance and actions (read only)": "size of a real screen pixel under the interact's canonical projection"
      - MUST (valid value)
@@ -115,8 +115,8 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - I16
      - `ofxInteract.h:263 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxInteract.h#L263>`__ Draw returns kOfxStatFailed: "the host should ignore this interact in future"
      - SHOULD
-     - HS drawAction (ofxhI:422-471) does not change ``_state``; ``OfxEffectInstance::drawOverlay`` (OfxEffectInstance.cpp:2812-2824) and ``CustomParamInteract::paintGL`` (:162) ignore the status, so the interact keeps being drawn and receiving events.
-     - MISSING
+     - After a Draw that returns kOfxStatFailed, Natron's interacts (``OfxOverlayInteract`` and ``OfxParamOverlayInteract``, through ``NatronOverlayInteractSupport::callEntryUnlessIgnored``) fail every later action without calling the plug-in, but kOfxActionDestroyInstance: the overlay or parameter interact is no longer drawn and gets no pen, key or focus action, and the viewer passes the events on; the error log says so once. Test ``OfxOverlayInput.IgnoredAfterFailedDraw``. Plug-ins written with the Support library return kOfxStatFailed from Draw only when it throws.
+     - OK
    * - I17
      - `ofxInteract.h:236-238 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxInteract.h#L236-L238>`__ / `ofxInteracts.rst:85 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxInteracts.rst?plain=1#L85>`__ "If this is called via ...OverlayInteractV2, drawing MUST use DrawSuite"; V1 SHOULD use OpenGL
      - MUST (host side: choose entry)
@@ -409,7 +409,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - K4
      - `ofxPackaging.rst:150-159 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxPackaging.rst?plain=1#L150-L159>`__ "All such directories are examined for plug-in bundles and sub directories are also recursively examined"; OFX_PLUGIN_PATH "examined, first to last, ... then the default location"
      - SHOULD
-     - ``PluginCache()`` (ofxhPC:601-646): OFX_PLUGIN_PATH entries in order, then the default location; scanPluginFiles walks ``_pluginPath`` in order, recursively (ofxhPC:825-829). Natron then adds /…/OFX/Natron and /…/OFX/Nuke, the preference paths, and the bundled Plugins/OFX/Natron (appended, or prepended if "prefer bundled plug-ins", Engine/OfxHost.cpp:1034-1061); "use standard OFX location" can be turned off (OfxHost.cpp:1015-1020). Host choices the spec leaves open ("entirely up to it").
+     - ``PluginCache()`` (ofxhPC:589-641): OFX_PLUGIN_PATH entries in order, then the default location; scanPluginFiles walks ``_pluginPath`` in order, recursively (ofxhPC:822-826). Natron then adds /…/OFX/Natron and /…/OFX/Nuke, the preference paths, and the bundled Plugins/OFX/Natron (appended, or prepended if "prefer bundled plug-ins"); "use standard OFX location" can be turned off (``OfxHost::loadOFXPlugins``, Engine/OfxHost.cpp). Host choices the spec leaves open ("entirely up to it").
      - OK
    * - K5
      - `ofxPackaging.rst:161-187 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxPackaging.rst?plain=1#L161-L187>`__ Windows: ';' list, ``getStdOFXPluginPath`` (CSIDL_PROGRAM_FILES_COMMON\\OFX\\Plugins), and the deprecated ``C:\Program Files\Common Files\OFX\Plugins`` "should still be examined"
@@ -459,8 +459,8 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - K14
      - `ofxPluginStruct.rst:72-78 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxPluginStruct.rst?plain=1#L72-L78>`__ pluginIdentifier "should be unique among all plug-ins"; duplicates with the same version
      - (no host rule)
-     - Same id+major+minor in two folders: HS keeps the one in the earlier plug-in path entry (ofxhAPI:682-708). The rank is the *last* path entry that is a string prefix of the bundle path (no separator check), so nested or prefix-sharing path entries can pick the wrong copy. Plug-ins from the bundled path and a system path with the same version: the earlier path in the list wins (see K4 for the order).
-     - PARTIAL (low)
+     - Same id+major+minor in two folders: HS keeps the one in the earlier plug-in path entry, the first entry that holds the bundle path followed by a directory separator (``pluginPathRank()`` and ``PluginCache::confirmPlugin``, ofxhAPI:687-747), so nested or prefix-sharing path entries keep the path order; a static plug-in wins over a bundle. ``getPluginById()`` and ``getPluginsByID()`` give the same copy as ``getPluginsByIDMajor()``, which Natron lists. Plug-ins from the bundled path and a system path with the same version: the earlier path in the list wins (see K4 for the order, which the Preferences document).
+     - OK
    * - K15
      - `ofxCore.h:683-695 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L683-L695>`__ kOfxPropVersion / VersionLabel on the plug-in descriptor; `ofxImageEffect.h:785-793 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L785-L793>`__ kOfxImageEffectPluginPropGrouping ("purely a user interface hint ... group related effects on any menus")
      - DEFAULT
@@ -480,19 +480,10 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
 Problems (MISSING / WRONG / PARTIAL), by severity
 -------------------------------------------------
 
-Wrong results / wrong behaviour
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-1. **I16 MISSING: an interact whose Draw returns kOfxStatFailed is not ignored afterwards.** HS drawAction keeps ``_state``; Natron ignores the status (``OfxEffectInstance::drawOverlay``, ``CustomParamInteract::paintGL``). Second check: in HostSupport, ``_state = eFailed`` is only set by describe and createInstance (ofxhI:77, 417), and in Natron by ``OfxParamOverlayInteract::destroyInstanceAction``; nothing sets it after a failed Draw.
-
 Spec-only
 ~~~~~~~~~
 
-2. **I20 PARTIAL (deliberate): PenUp and KeyUp are sent to every overlay** even after one returned kOfxStatOK (ViewerTab20.cpp:699-701, 931-935). **Deliberate, won't fix.**
-
-3. **I1 PARTIAL: kOfxInteractPropSlaveToParam** is read once after createInstance for overlays and never for param interacts.
-
-4. **K14 PARTIAL (low): duplicate-version path ranking uses the last matching string prefix** of the plug-in path list (ofxhAPI:690-704).
+1. **I20 PARTIAL (deliberate): PenUp and KeyUp are sent to every overlay** even after one returned kOfxStatOK (ViewerTab20.cpp:699-701, 931-935). **Deliberate, won't fix.**
 
 NEXT items met: kOfxImageEffectPropMetalTextureSupported, Win-arm64ec folder, kOfxInteractPropKeyModifiers (OFX 1.6, under ``#ifdef``), the interact cursor extension (a Natron extension).
 
@@ -509,13 +500,13 @@ Over the 72 table rows (sections 1, 2, 4, 5, 6; the DrawSuite section 3 is not c
    * - verdict
      - count
    * - OK
-     - 63
+     - 66
    * - PARTIAL
-     - 3
+     - 1
    * - WRONG
      - 0
    * - MISSING
-     - 1
+     - 0
    * - N/A
      - 5
 

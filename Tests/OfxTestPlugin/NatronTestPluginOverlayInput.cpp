@@ -27,6 +27,9 @@
 //   doesn't set the property).
 // Its Double parameter "interact" has a parameter interact that records the same, with the prefix
 // "OverlayInput.param." (#1283), and the draw action as <action>.modifiers.<...> too ("param.draw").
+// Both interacts count their draws (<prefix>draw.count) and their kOfxActionDestroyInstance (<prefix>destroy.count),
+// and their kOfxInteractActionDraw returns the status in the counter <prefix>draw.status, if it is not 0. The
+// parameter interact lists the Double parameter "slave" in its kOfxInteractPropSlaveToParam.
 
 #include <cstring>
 #include <string>
@@ -46,6 +49,7 @@ OfxHost* gHost = 0;
 const OfxPropertySuiteV1* gPropSuite = 0;
 const OfxImageEffectSuiteV1* gEffectSuite = 0;
 const OfxParameterSuiteV1* gParamSuite = 0;
+const OfxInteractSuiteV1* gInteractSuite = 0;
 
 const std::string kPrefix("OverlayInput.");
 
@@ -98,11 +102,31 @@ recordKey(const std::string& name,
 OfxStatus
 recordInteractAction(const std::string& prefix,
                      const char* action,
+                     const void* handle,
                      OfxPropertySetHandle inArgs)
 {
-    if ( (std::strcmp(action, kOfxActionDescribe) == 0) || (std::strcmp(action, kOfxActionCreateInstance) == 0) ||
-         (std::strcmp(action, kOfxActionDestroyInstance) == 0) ) {
+    if (std::strcmp(action, kOfxActionCreateInstance) == 0) {
+        OfxPropertySetHandle props = 0;
+        if ( !prefix.empty() && (gInteractSuite->interactGetPropertySet( (OfxInteractHandle)handle, &props ) == kOfxStatOK) ) {
+            gPropSuite->propSetString(props, kOfxInteractPropSlaveToParam, 0, "slave");
+        }
+
         return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxActionDestroyInstance) == 0) {
+        natronTestIncrementCounter(kPrefix + prefix + "destroy.count");
+
+        return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxActionDescribe) == 0) {
+        return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxInteractActionDraw) == 0) {
+        natronTestIncrementCounter(kPrefix + prefix + "draw.count");
+        const OfxStatus status = (OfxStatus)natronTestGetCounter(kPrefix + prefix + "draw.status");
+        if (status != kOfxStatOK) {
+            return status;
+        }
     }
     if (std::strcmp(action, kOfxInteractActionPenDown) == 0) {
         recordPen(prefix + "penDown", inArgs);
@@ -125,20 +149,20 @@ recordInteractAction(const std::string& prefix,
 
 OfxStatus
 overlayMain(const char* action,
-            const void* /*handle*/,
+            const void* handle,
             OfxPropertySetHandle inArgs,
             OfxPropertySetHandle /*outArgs*/)
 {
-    return recordInteractAction(std::string(), action, inArgs);
+    return recordInteractAction(std::string(), action, handle, inArgs);
 }
 
 OfxStatus
 paramInteractMain(const char* action,
-                  const void* /*handle*/,
+                  const void* handle,
                   OfxPropertySetHandle inArgs,
                   OfxPropertySetHandle /*outArgs*/)
 {
-    return recordInteractAction("param.", action, inArgs);
+    return recordInteractAction("param.", action, handle, inArgs);
 }
 
 OfxStatus
@@ -156,8 +180,9 @@ overlayInputPluginMain(const char* action,
         gPropSuite = (const OfxPropertySuiteV1*)gHost->fetchSuite(gHost->host, kOfxPropertySuite, 1);
         gEffectSuite = (const OfxImageEffectSuiteV1*)gHost->fetchSuite(gHost->host, kOfxImageEffectSuite, 1);
         gParamSuite = (const OfxParameterSuiteV1*)gHost->fetchSuite(gHost->host, kOfxParameterSuite, 1);
+        gInteractSuite = (const OfxInteractSuiteV1*)gHost->fetchSuite(gHost->host, kOfxInteractSuite, 1);
 
-        return (gPropSuite && gEffectSuite && gParamSuite) ? kOfxStatOK : kOfxStatErrMissingHostFeature;
+        return (gPropSuite && gEffectSuite && gParamSuite && gInteractSuite) ? kOfxStatOK : kOfxStatErrMissingHostFeature;
     }
     if (std::strcmp(action, kOfxActionDescribe) == 0) {
         OfxPropertySetHandle props;
@@ -191,6 +216,9 @@ overlayInputPluginMain(const char* action,
             return kOfxStatFailed;
         }
         gPropSuite->propSetPointer(paramProps, kOfxParamPropInteractV1, 0, (void*)&paramInteractMain);
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeDouble, "slave", &paramProps) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
 
         return kOfxStatOK;
     }

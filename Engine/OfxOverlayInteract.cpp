@@ -28,6 +28,9 @@
 #include <cassert>
 #include <stdexcept>
 
+#include <QtCore/QCoreApplication>
+#include <QtCore/QDateTime>
+
 #include <ofxNatron.h>
 #include <ofxhParam.h>
 
@@ -38,6 +41,7 @@
 #include "Engine/Knob.h"
 #include "Engine/Node.h"
 #include "Engine/AppInstance.h"
+#include "Engine/AppManager.h"
 
 
 NATRON_NAMESPACE_ENTER
@@ -323,7 +327,9 @@ OfxParamOverlayInteract::callEntry(const char *action,
     OfxImageEffectInstance::ThreadIsActionCaller_RAII actionCaller(_effect);
     OfxImageEffectInstance::MainThreadAction_RAII mainThreadAction(_effect);
 
-    return OFX::Host::Interact::Instance::callEntry(action, inArgs);
+    return callEntryUnlessIgnored( _effect, action, [&]() {
+        return OFX::Host::Interact::Instance::callEntry(action, inArgs);
+    } );
 }
 
 OfxStatus
@@ -334,7 +340,9 @@ OfxOverlayInteract::callEntry(const char *action,
     OfxImageEffectInstance::ThreadIsActionCaller_RAII actionCaller(_effect);
     OfxImageEffectInstance::MainThreadAction_RAII mainThreadAction(_effect);
 
-    return OFX::Host::ImageEffect::OverlayInteract::callEntry(action, inArgs);
+    return callEntryUnlessIgnored( _effect, action, [&]() {
+        return OFX::Host::ImageEffect::OverlayInteract::callEntry(action, inArgs);
+    } );
 }
 
 void
@@ -384,11 +392,24 @@ NatronOverlayInteractSupport::toPenViewportPosition(const QPointF& widgetPos) co
     return ret;
 }
 
+void
+NatronOverlayInteractSupport::logIgnored(OfxImageEffectInstance* effect)
+{
+    OfxEffectInstancePtr natronEffect = effect ? effect->getOfxEffectInstance() : OfxEffectInstancePtr();
+    NodePtr node = natronEffect ? natronEffect->getNode() : NodePtr();
+    const QString label = node ? QString::fromUtf8( node->getLabel().c_str() ) : QString();
+
+    appPTR->writeToErrorLog_mt_safe(label, QDateTime::currentDateTime(),
+                                    QCoreApplication::translate("OfxOverlayInteract", "An interact of this node failed to draw (kOfxInteractActionDraw returned kOfxStatFailed): "
+                                                                "Natron no longer draws it, and sends it no more events."), false);
+}
+
 NatronOverlayInteractSupport::NatronOverlayInteractSupport()
     : _hasColorPicker(false)
     , _lastColorPicker()
     , _viewport(NULL)
     , _keyModifiers(0)
+    , _ignored(false)
 {
 }
 
@@ -437,7 +458,7 @@ NatronOverlayInteractSupport::n_getPixelScale(double & xScale,
 }
 
 #ifdef OFX_EXTENSIONS_NATRON
-// hooks to live kOfxInteractPropScreenPixelRatio in the property set
+// the value of kOfxInteractPropScreenPixelRatio, in the inArgs of every interact action (HostSupport's initArgProp)
 double
 NatronOverlayInteractSupport::n_getScreenPixelRatio() const
 {

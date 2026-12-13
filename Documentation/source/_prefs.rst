@@ -327,7 +327,7 @@ When unchecked, only system-wide plug-ins found in are loaded (more information 
 
 **Prefer bundled plug-ins over system-wide plug-ins**
 
-When checked, and if “Use bundled plug-ins” is also checked, plug-ins bundled with the Natron binary distribution will take precedence over system-wide plug-ins if they have the same internal ID.
+When checked, and if “Use bundled plug-ins” is also checked, plug-ins bundled with the Natron binary distribution will take precedence over system-wide plug-ins that have the same ID and version (a higher minor version of the same major version is always used, wherever it is).
 
 **Enable default OpenFX plugins location**
 
@@ -343,9 +343,13 @@ The priority order for system-wide plug-ins, from high to low, is:
 
 - plug-ins found in OFX_PLUGIN_PATH
 
-- plug-ins found in /Library/OFX/Plugins (if “Enable default OpenFX plug-ins location” is checked)
+- plug-ins found in /Library/OFX/Plugins, then in the Natron and Nuke folders next to it (if “Enable default OpenFX plug-ins location” is checked)
+
+- plug-ins found in the search paths of this setting
 
 - plugins bundled with the binary distribution of Natron (if “Prefer bundled plug-ins over system-wide plug-ins” is not checked)
+
+Of two copies of a plug-in with the same ID and version, the one with the higher priority is used; a higher minor version of the same major version is always used, wherever it is.
 
 Any change will take effect on the next launch of Natron.
 

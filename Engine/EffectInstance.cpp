@@ -5082,6 +5082,29 @@ EffectInstance::isOverlaySlaveParam(const KnobI* knob) const
     return false;
 }
 
+namespace {
+// Redraw the OpenFX parameter interacts of knobs whose kOfxInteractPropSlaveToParam lists a parameter for which
+// changed(name) is true: "The interact will need to be redrawn if any of those parameters' values change" (OFX 1.5.1,
+// ofxInteract.h). The property is read each time, so that a plug-in that changes it is followed.
+template <typename Changed>
+void
+redrawParamInteractsSlavedTo(const KnobsVec& knobs,
+                             Changed changed)
+{
+    for (const KnobIPtr& other : knobs) {
+        const OfxParamOverlayInteractPtr interact = other ? other->getCustomInteract() : OfxParamOverlayInteractPtr();
+        if (!interact) {
+            continue;
+        }
+        std::vector<std::string> slaves;
+        interact->getSlaveToParam(slaves);
+        if ( std::any_of(slaves.begin(), slaves.end(), changed) ) {
+            ignore_result( interact->redraw() );
+        }
+    }
+}
+} // anonymous namespace
+
 bool
 EffectInstance::onKnobValueChanged_public(KnobI* k,
                                           ValueChangedReasonEnum reason,
@@ -5198,6 +5221,13 @@ EffectInstance::onKnobValueChanged_public(KnobI* k,
         if (isOverlaySlaveParam(kh)) {
             kh->redraw();
         }
+    }
+    // the parameter interacts slaved to k (on a time change: refreshExtraStateAfterTimeChanged())
+    if ( kh && ( QThread::currentThread() == qApp->thread() ) ) {
+        const std::string& name = k->getOriginalName();
+        redrawParamInteractsSlavedTo( getKnobs(), [&name](const std::string & slave) {
+            return slave == name;
+        } );
     }
 
     ret |= node->onEffectKnobValueChanged(k, reason);
@@ -5758,7 +5788,11 @@ EffectInstance::getDefaultMetadata(NodeMetadata &metadata)
     // set some stuff up
     metadata.setOutputFrameRate(frameRate);
     metadata.setOutputFielding(eImageFieldingOrderNone);
-    metadata.setIsFrameVarying( node->hasAnimatedKnob() );
+    // "kOfxImageEffectFrameVarying ... default is 0" (OFX 1.5.1, ofxImageEffect.h, the outArgs of
+    // kOfxImageEffectActionGetClipPreferences): an effect is frame varying if it "will generate a different image
+    // from frame to frame, even if no parameters or input image changes". Animated parameters are not frame
+    // varying: isFrameVaryingOrAnimated_Recursive() looks at the animation itself.
+    metadata.setIsFrameVarying(false);
     metadata.setIsContinuous(false);
 
     // now find the best depth that the plugin supports
@@ -6298,6 +6332,25 @@ EffectInstance::refreshExtraStateAfterTimeChanged(bool isPlayback,
                                                   double time)
 {
     KnobHolder::refreshExtraStateAfterTimeChanged(isPlayback, time);
+
+    // the parameter interacts slaved to a parameter whose value changes with the time (animated or with an
+    // expression)
+    // (by their OpenFX names, as onKnobValueChanged_public())
+    const KnobsVec& knobs = getKnobs();
+    redrawParamInteractsSlavedTo( knobs, [&knobs](const std::string & slave) {
+        for (const KnobIPtr& knob : knobs) {
+            if ( !knob || (knob->getOriginalName() != slave) ) {
+                continue;
+            }
+            for (int i = 0; i < knob->getDimension(); ++i) {
+                if ( knob->isAnimated(i) || !knob->getExpression(i).empty() ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    } );
 
     getNode()->refreshIdentityState();
 }

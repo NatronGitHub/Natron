@@ -1187,23 +1187,9 @@ OfxClipInstance::getOutputImageInternal(const std::string* ofxPlane,
     }
 
 
-    //Check if the plug-in already called clipGetImage on this image, in which case we may already have an OfxImage laying around
-    //so we try to re-use it.
-    if (renderData) {
-        for (std::list<OfxImageCommon*>::const_iterator it = renderData->imagesBeingRendered.begin(); it != renderData->imagesBeingRendered.end(); ++it) {
-            if ( (*it)->getInternalImage() == outputImage ) {
-                OfxImage* isImage = dynamic_cast<OfxImage*>(*it);
-                if (isImage) {
-                    *retImage = isImage;
-                    isImage->addReference();
-
-                    return true;
-                }
-            }
-        }
-    }
-
-    //This is the firs time the plug-ins asks for this OfxImage, just allocate it and register it in the TLS
+    // Each call returns a new handle to the output image (OFX 1.5.1, clipGetImage: "If clipGetImage is called twice
+    // with the same parameters, then two separate image handles will be returned, each of which must be release"),
+    // as for the input clips: the handles of one render share the pixels of outputImage.
     std::string ofxComponents;
     int nComps;
     if (isMultiplanar) {
@@ -1543,7 +1529,11 @@ OfxImageCommon::OfxImageCommon(OFX::Host::ImageEffect::ImageBase* ofxImageBase,
     ofxImageBase->setStringProperty( kOfxImageEffectPropComponents, components);
     ofxImageBase->setStringProperty( kOfxImageEffectPropPixelDepth, OfxClipInstance::natronsDepthToOfxDepth( internalImage->getBitDepth() ) );
     ofxImageBase->setStringProperty( kOfxImageEffectPropPreMultiplication, OfxClipInstance::natronsPremultToOfxPremult( internalImage->getPremultiplication() ) );
-    ofxImageBase->setStringProperty( kOfxImagePropField, OfxClipInstance::natronsFieldingToOfxFielding( internalImage->getFieldingOrder() ) );
+    // Natron renders full frames (kOfxImageEffectPropFieldToRender is kOfxImageFieldNone), so an image is "an
+    // unfielded frame" (ofxImageEffect.h, kOfxImagePropField), even from interlaced material: kOfxImageFieldLower and
+    // kOfxImageFieldUpper mean "the image is fielded and contains a single field". The clip's
+    // kOfxImageClipPropFieldOrder still gives the fielding of the material.
+    ofxImageBase->setStringProperty(kOfxImagePropField, kOfxImageFieldNone);
     ofxImageBase->setStringProperty( kOfxImagePropUniqueIdentifier, QString::number(internalImage->getHashKey(), 16).toStdString() );
     ofxImageBase->setDoubleProperty( kOfxImagePropPixelAspectRatio, par );
 

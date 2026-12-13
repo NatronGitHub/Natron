@@ -111,7 +111,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - 14
      - `ofxImageEffect.h:691-715 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L691-L715>`__ host SetableFrameRate / SetableFielding
      - DEFAULT
-     - N OfxHost.cpp:355-356 = 1 / 0. SetableFrameRate stays 1 for 2.6, see 3.11 (test ``OfxHostProperties.SetableFrameRate``).
+     - Both 1 (``OfxHost::setProperties``). SetableFrameRate stays 1 for 2.6, see 3.11 (test ``OfxHostProperties.SetableFrameRate``); SetableFielding is 1 because Natron keeps the fielding a plug-in sets, see 3.10 (test ``OfxClipPreferences.SetableFielding``).
      - OK (see 3.10 and 3.11)
    * - 15
      - `ofxImageEffect.h:829-857 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L829-L857>`__ host SupportsMultiResolution, SupportsTiles; `ofxImageEffect.h:860-873 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L860-L873>`__ TemporalClipAccess
@@ -196,7 +196,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
      - `ofxImageEffect.h:1369-1378 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1369-L1378>`__ FieldRenderTwiceAlways (default 1); `ofxImageEffect.h:1380-1394 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1380-L1394>`__ clip FieldExtraction (default Doubled)
      - DEFAULT
      - HS :114 and ofxhClip.cpp:51 set the defaults. Natron never renders fields (see 4.10).
-     - N/A (no fielded footage)
+     - OK
    * - 12
      - `ofxImageEffect.h:1027-1048 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1027-L1048>`__ clip Optional (default 0), IsMask (default 0)
      - DEFAULT
@@ -266,8 +266,8 @@ Natron does not use HS ``Instance::getClipPreferences()``. It has its own path: 
    * - 10
      - `ofxClipPreferences.rst:204-223 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxClipPreferences.rst?plain=1#L204-L223>`__, `ofxImageEffect.h:705-715 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L705-L715>`__ fielding: plug-in may set kOfxImageClipPropFieldOrder only if host SetableFielding=1
      - MAY (host may refuse)
-     - Host says 0 (OfxHost.cpp:298), but the out-arg is writable (OfxImageEffectInstance.cpp:1207) and its value is stored (:1392) and propagated as metadata fielding. Natron renders unfielded anyway.
-     - WRONG (spec-only)
+     - The host says 1 (``OfxHost::setProperties``): the fielding that the plug-in sets in the out-args (``OfxImageEffectInstance::getClipPreferences_safe``) is the node's metadata fielding, which the output clip and the input clips downstream report (``OfxClipInstance::getFieldOrder``), and which a writer reads (WriteFFmpeg encodes interlaced material). openfx-misc's Deinterlace sets "none", and NoOp offers its field order options only with 1. The default is kOfxImageFieldNone, whatever the inputs ("host dependent"). Natron renders frames, never fields. Test ``OfxClipPreferences.SetableFielding``.
+     - OK
    * - 11
      - `ofxClipPreferences.rst:228-263 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxClipPreferences.rst?plain=1#L228-L263>`__ frame rate: SetableFrameRate=1 lets the plug-in change the output FPS, which "is effectively changing the number of frames in the output clip", nFrames' = nFrames\*FPS'/FPS
      - descriptive (consequence)
@@ -283,8 +283,8 @@ Natron does not use HS ``Instance::getClipPreferences()``. It has its own path: 
    * - 13
      - `ofxImageEffect.h:328-331 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L328-L331>`__, `ofxClipPreferences.rst:52-75 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxClipPreferences.rst?plain=1#L52-L75>`__ ContinuousSamples default false, FrameVarying default 0
      - DEFAULT
-     - ContinuousSamples default false (EffectInstance.cpp:5426). The FrameVarying default is ``node->hasAnimatedKnob()`` (:5425), not 0. The value is read back at OfxImageEffectInstance.cpp:1394-1396.
-     - PARTIAL (spec-only)
+     - ContinuousSamples and FrameVarying default to false (``EffectInstance::getDefaultMetadata``), and the values are read back from the out-args (``OfxImageEffectInstance::getClipPreferences_safe``). An animated parameter doesn't make an effect frame varying: the render and the cache look at the animation itself (``EffectInstance::isFrameVaryingOrAnimated_Recursive``). Test ``OfxClipPreferences.FrameVaryingDefault``.
+     - OK
    * - 14
      - `ofxImageEffect.h:315-318 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L315-L318>`__ OfxImageClipPropPreferredColourspaces\_
      - —
@@ -307,7 +307,7 @@ Which preferences can a host refuse, and what Natron does:
 
 - PAR: the plug-in may set it only if both sides support multiple PARs. Natron forces the inputs to the output PAR, but accepts the plug-in's output PAR (3.8).
 
-- Fielding: refusable when SetableFielding=0. Natron advertises 0 but accepts the value (3.10).
+- Fielding: refusable when SetableFielding=0. Natron advertises 1 and keeps the value (3.10).
 
 - Frame rate: refusable when SetableFrameRate=0. Natron advertises 1 and accepts it, without time mapping; the plug-in maps time itself (3.11).
 
@@ -373,13 +373,13 @@ N: Engine/OfxClipInstance.cpp. HS: ofxhClip.cpp.
    * - 9
      - `ofxImageEffect.h:1282-1291 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1282-L1291>`__ clip FieldOrder
      - MUST
-     - :456-471 metadata fielding (always None in practice).
+     - The metadata fielding (``OfxClipInstance::getFieldOrder()``): the output fielding that the plug-in sets in GetClipPreferences (SetableFielding is 1), given to the output clip and to the input clips that it feeds; a value that is not None, Lower or Upper (Both) is ignored with a warning. The default output fielding is None, whatever the inputs.
      - OK
    * - 10
      - `ofxImageEffect.h:1356-1367 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1356-L1367>`__, `ofxRendering.rst:207-340 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxRendering.rst?plain=1#L207-L340>`__ fields: FieldToRender, kOfxImagePropField, FieldExtraction, render twice at t and t+0.5
      - MUST if fielded
-     - Natron always passes kOfxImageFieldNone (OfxEffectInstance.cpp:1849, :2052) and never renders fields.
-     - N/A (no fielded clips)
+     - Natron renders full frames, also from fielded clips: it always passes kOfxImageFieldNone as FieldToRender (``OfxEffectInstance::render()``, ``isIdentity()`` and ``getTransform()``), and the images are unfielded frames (kOfxImagePropField None, ``OfxImageCommon``). It does not extract fields (FieldExtraction) and does not render twice.
+     - PARTIAL
    * - 11
      - `ofxImageEffect.h:1118-1127 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1118-L1127>`__ Connected; "Any clip that is not optional will always be connected during a render action"
      - MUST
@@ -648,8 +648,8 @@ HS ofxhImageEffect.cpp:3838-4358. Natron overrides ``getImage`` / ``getRegionOfD
    * - 7.5
      - clipGetImage: "If clipGetImage is called twice with the same parameters, then two separate image handles will be returned, each of which must be release[d]"
      - MUST
-     - Input clips: each call makes a new ``OfxImage``, so two identical calls return two handles, each released on its own. Output clip: ``OfxClipInstance::getOutputImageInternal()`` (OfxClipInstance.cpp:1136-1150) returns the handle of an earlier call for the same image, with ``addReference()``. Releasing it twice is safe (reference count), but the two handles are the same.
-     - PARTIAL (spec-only): the output clip returns the same handle
+     - Each call makes a new ``OfxImage``, so two identical calls return two handles, each released on its own: on the input clips, and on the output clip (``OfxClipInstance::getOutputImageInternal()``), whose handles of one render share the pixels of the output image. Tests ``OfxClipGetImage.LargerRegionAndSeparateHandles``.
+     - OK
    * - 7.6
      - clipGetImage returns: Failed when the image does not exist (plug-in assumes black), ErrMemory on OOM, ErrBadHandle on a bad clip
      - MUST
@@ -736,15 +736,15 @@ Verdict counts
    * - verdict
      - count
    * - OK
-     - 88
+     - 92
    * - PARTIAL
-     - 15
+     - 14
    * - WRONG
-     - 3
+     - 2
    * - MISSING
      - 0
    * - N/A
-     - 4
+     - 2
 
 Counted from the first word of each table row's verdict. Rows with mixed verdicts count once, by their first word: 5.7 counts as WRONG. Row 5.8 (see section 3) has no verdict. 111 rows in all, 110 of them with a verdict.
 
@@ -767,23 +767,21 @@ Wrong results
 
 5. **Non-tiled input clips can get less than their RoD; no padding for non-multires plug-ins** (5.21 and 5.4, PARTIAL, deliberate per the comment in HS ``Instance::getRegionOfInterestAction()``). **Deliberate, won't fix.**
 
+6. **Fielded clips are rendered as full frames** (4.10, PARTIAL). Natron keeps the field order of a clip, but renders and passes whole frames (FieldToRender and kOfxImagePropField None): no field extraction, no render at t and t+0.5.
+
 Spec-only
 ~~~~~~~~~
 
-6. **GetClipPreferences is called with mandatory clips disconnected** (3.2, WRONG, deliberate, commit 90d644baa). Second check: ``Node::refreshAllInputRelatedData()``. Neither ``areAllNonOptionalClipsConnected`` nor ``checkClipConnectionStatus`` has a caller. **Deliberate, won't fix.**
+7. **GetClipPreferences is called with mandatory clips disconnected** (3.2, WRONG, deliberate, commit 90d644baa). Second check: ``Node::refreshAllInputRelatedData()``. Neither ``areAllNonOptionalClipsConnected`` nor ``checkClipConnectionStatus`` has a caller. **Deliberate, won't fix.**
 
-7. **GetTimeDomain is called in the Generator context; its default includes optional inputs** (5.7, WRONG/PARTIAL). Both are deliberate (comments in ``OfxEffectInstance::getFrameRange()``). **Deliberate, won't fix.**
-
-8. **Fielding accepted although SetableFielding=0** (3.10, WRONG). Fields are not supported at all.
+8. **GetTimeDomain is called in the Generator context; its default includes optional inputs** (5.7, WRONG/PARTIAL). Both are deliberate (comments in ``OfxEffectInstance::getFrameRange()``). **Deliberate, won't fix.**
 
 9. **The FPS is not zeroed for continuous clips** (4.8, PARTIAL). **Deliberate, won't fix.**
 
-10. **Default output premultiplication and FrameVarying differ from the spec defaults** (3.12 and 3.13, PARTIAL). The premultiplication default is shared with HS and is deliberate, won't fix.
+10. **The default output premultiplication differs from the spec default** (3.12, PARTIAL). It is shared with HS and is deliberate, won't fix.
 
-11. **clipGetImage on the output clip returns the same handle for identical calls** (7.5, PARTIAL). Input clips return a new handle for each call.
+11. **ThumbnailRender is always "false"** (5.19, PARTIAL): node previews are not marked as thumbnail renders, and the property is not in the GetClipPreferences inArgs, which Natron passes as NULL.
 
-12. **ThumbnailRender is always "false"** (5.19, PARTIAL): node previews are not marked as thumbnail renders, and the property is not in the GetClipPreferences inArgs, which Natron passes as NULL.
-
-13. **kOfxImageEffectPropPluginHandle is the OfxPlugin\*, not the describe handle** (8.3, PARTIAL, ambiguous wording).
+12. **kOfxImageEffectPropPluginHandle is the OfxPlugin\*, not the describe handle** (8.3, PARTIAL, ambiguous wording).
 
 NEXT items met: HostSupport descriptor inheritance of SupportsTiles (an upstream HostSupport bug), which is correct in this HostSupport (2.8). kOfxImageEffectPluginPropObsolete: plug-ins that set it are loaded but not offered for new nodes; Natron does not read the Natron extension kNatronOfxImageEffectPropDeprecated.

@@ -88,6 +88,7 @@ set(Tests_SOURCES
     OfxClipComponentsView_Test.cpp
     OfxClipDepth_Test.cpp
     OfxClipGetImage_Test.cpp
+    OfxClipPreferences_Test.cpp
     OfxClipRoDView_Test.cpp
     OfxClipTLS_Test.cpp
     OfxCustomParamInterp_Test.cpp
@@ -108,6 +109,7 @@ set(Tests_SOURCES
     OfxParamKeys_Test.cpp
     OfxParamAnimating_Test.cpp
     OfxParamRange_Test.cpp
+    OfxParamUI_Test.cpp
     OfxStringValues_Test.cpp
     OfxParamCopy_Test.cpp
     OfxOpenGLSupport_Test.cpp

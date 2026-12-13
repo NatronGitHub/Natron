@@ -142,7 +142,6 @@ TEST(OfxHostProperties, SetableFrameRate)
     ASSERT_TRUE(OFX::Host::ImageEffect::gImageEffectHost != NULL);
     OFX::Host::Property::Set& props = hostProps();
     EXPECT_EQ( 1, props.getIntProperty(kOfxImageEffectPropSetableFrameRate) );
-    EXPECT_EQ( 0, props.getIntProperty(kOfxImageEffectPropSetableFielding) );
 
     if ( !NatronTestPlugin::isAvailable(kNatronTestPluginGenerator) ) {
         NatronTestPlugin::reportMissing(kNatronTestPluginGenerator);

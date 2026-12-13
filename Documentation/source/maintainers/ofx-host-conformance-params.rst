@@ -176,8 +176,8 @@ Table 2: ofxParam.h, parameter types
    * - T14
      - `ofxParameter.rst:363-394 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L363-L394>`__ Custom: no interface by default; "if they animate, the host's animation sheet should present a keyframe/curve representation"; "if the custom param sets kOfxParamPropInteractV1, this should be used by the host in any normal interface"
      - SHOULD
-     - OIEI.cpp:762-763 forces every Custom param secret and disabled, and OPI.cpp custom setSecret/setEnabled are no-ops (comment: "Always make custom parameters secret"). So a custom param with an InteractV1 is never shown, and an animated custom param shows no key representation
-     - PARTIAL (problem 5)
+     - A custom param with an InteractV1 is shown, its interact as its interface, with the secret and enabled states that the plug-in sets, also in a loaded project, which does not restore them: an ``.ntp`` project keeps no secret or enabled state of a custom param (a Python script or a PyPlug still sets them), as earlier versions saved them all secret and disabled, so a plug-in that changes them sets them again after a load, in CreateInstance or InstanceChanged (``OfxImageEffectInstance::newParam``, ``OfxCustomInstance::setSecret`` and ``setEnabled``, ``Node::loadKnob``; tests ``OfxParamUI.CustomParamWithInteractIsShown`` and ``OfxParamUI.CustomParamStateNotRestored``). A custom param without one stays secret and disabled, as in other hosts (it may hold a very long string). An animated custom param, shown or not, is in the dope sheet, which lists every parameter that animates, hidden or not (``DopeSheet.cpp``, the node's knob GUIs, which exist for hidden parameters too)
+     - OK
    * - T15
      - `ofxParameter.rst:373-379 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L373-L379>`__, `ofxParameter.rst:787-796 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L787-L796>`__, `ofxParameter.rst:879-902 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L879-L902>`__ Custom interp callback: called with ``(OfxParamSetHandle instance, inArgs{Name,Time,CustomValue x2,InterpolationTime x2,InterpolationAmount}, outArgs{CustomValue})``
      - MUST (host calls it as typed)
@@ -270,7 +270,7 @@ Table 3: ofxParam.h, parameter properties
    * - P9
      - `ofxParam.h:345-356 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L345-L356>`__ Secret default 0, inst rw; hidden "but should otherwise behave as a normal parameter"
      - MUST
-     - hP.cpp:335; notify hook → setSecret (e.g. OPI.cpp:762). Custom params ignore it (T14). On project load Natron also restores Secret/Enabled from the project (Node.cpp:1216-1222): not a spec requirement, but it keeps plug-in logic that toggles visibility consistent; after the load, the plug-in also gets an instanceChanged with kOfxChangePluginEdited for each input clip with an input node
+     - hP.cpp:335; notify hook → setSecret (e.g. OPI.cpp:762). Custom params without an interact ignore it: they stay hidden (T14). On project load Natron also restores Secret/Enabled from the project (``Node::loadKnob``), except for custom params (T14): not a spec requirement, but it keeps plug-in logic that toggles visibility consistent; after the load, the plug-in also gets an instanceChanged with kOfxChangePluginEdited for each input clip with an input node
      - OK
    * - P10
      - `ofxParam.h:358-367 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L358-L367>`__ ScriptName default = name: "the name of a parameter in [host] scripts"
@@ -581,8 +581,8 @@ Table 6: ofxParametricParam.h (+ `ofxParameter.rst:929-1117 <https://github.com/
    * - R2
      - `ofxParametricParam.h:58-71 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParametricParam.h#L58-L71>`__ ParametricUIColour, default unset, 3 doubles per dimension; "**If not set, the host should generally draw these in white**"
      - SHOULD
-     - OPI.cpp:4557-4566 reads 3\*dim values into a zero-filled vector (``Set::getPropertyN`` swallows the BadIndex, hPS.cpp:745-753), so unset colours give **black** (0,0,0) curves, and partly set colours fill the rest with 0. Worse, oPP.cpp:177-187 (the "default colour" code, run for each curve after the constructor) writes its default colour vector **into kOfxParamPropDisplayMax** instead of UIColour, with dim\*3 values (``getDoublePropertyN(kOfxParamPropDisplayMax...)`` / ``setDoublePropertyN(kOfxParamPropDisplayMax, &v[0], dim*3)``). With UIColour unset, DisplayMax becomes [1,0,0,0,1,0,...]: DisplayMax 0 for curves 1 and 2 of a 3D parametric, and the DisplayMax notify hook passes it to the knob (OPI.cpp:4683-4698)
-     - WRONG (problem 3)
+     - The curves whose colour the plug-in doesn't set are white: the ``OfxParametricInstance`` constructor (OPI.cpp) reads the colours that are set and makes the others white, and ``ParametricInstance::defaultInitializeFromDescriptor`` (oPP.cpp) fills kOfxParamPropParametricUIColour with white up to three values per curve, keeping those of the plug-in. Test ``OfxParamUI.ParametricCurveColours``.
+     - OK
    * - R3
      - `ofxParametricParam.h:73-86 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParametricParam.h#L73-L86>`__ ParametricInteractBackground default NULL; host draws the default background; ortho transform in parametric space; no pen/key actions
      - MAY
@@ -659,13 +659,7 @@ Undo grouping (no data loss)
 Spec-only / UI / return codes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Problem 3. Parametric UI colour: black when unset, and the default-colour code clobbers DisplayMax (WRONG, UI).** Spec `ofxParametricParam.h:58-71 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParametricParam.h#L58-L71>`__. The ``OfxParametricInstance`` constructor (OPI.cpp) reads the colours into a zero-filled vector, so unset colours give black curves. ofxhParametricParam.cpp:177-187 reads and writes **kOfxParamPropDisplayMax** where it means kOfxParamPropParametricUIColour (dim\*3 values, pattern [1,0,0,0,1,0,...]), which can set a 0 display max for curves 1 and 2 through the DisplayMax notify hook (R2).
-
-*Second check:* no other code sets UIColour. Plug-ins that set UIColour for every curve (most openfx-misc ones) are not affected.
-
 **Problem 4. paramGetNumKeys/KeyTime report 2 fake keys (t=0, t=1) when dimension 0 has an expression (PARTIAL, deliberate).** Spec `ofxParam.h:1134-1164 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1134-L1164>`__. ``getOfxKeyFrames`` (OPI.cpp, a documented workaround so that GeneratorPlugin isIdentity sees animation). The expression on dimension 0 is used for every dimension. **Deliberate, won't fix** (S10).
-
-**Problem 5. Custom params are always hidden and disabled, so their InteractV1 is never shown (PARTIAL).** Spec `ofxParameter.rst:381-394 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L381-L394>`__. OIEI.cpp ``newParam`` makes them secret and disabled; ``OfxCustomInstance::setSecret`` and ``setEnabled`` (OPI.cpp) are no-ops (T14).
 
 **Problem 6. Project load replaces plug-in defaults with the defaults saved in the project (PARTIAL, deliberate).** Spec `ofxParameter.rst:630 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L630>`__ (step 4). ``cloneDefaultValues`` in Node.cpp; this only affects "reset to default" for knobs saved in the project (P13, L5). **Deliberate, won't fix:** the defaults that Python or a PyPlug set survive a save.
 
@@ -676,6 +670,6 @@ NEXT items seen (out of scope): kOfxParamInterpType (HostSupport hP.cpp:676-685)
 Counts
 ------
 
-Table rows (105): OK 94, PARTIAL 8, WRONG 1, NEXT 2. Some topics appear in more than one row: paramCopy in S15 and R13, custom interpolation in H1, T15 and P32, ChoiceOrder in T9 and P25, the project defaults (problem 6) in P13 and L5.
+Table rows (105): OK 96, PARTIAL 7, NEXT 2. Some topics appear in more than one row: paramCopy in S15 and R13, custom interpolation in H1, T15 and P32, ChoiceOrder in T9 and P25, the project defaults (problem 6) in P13 and L5.
 
-Distinct problems (1-7): 1 WRONG (3), 6 PARTIAL (1; 2, 4 and 6 deliberate; 5, 7).
+Distinct problems (1, 2, 4, 6 and 7): 5 PARTIAL (1; 2, 4 and 6 deliberate; 7).

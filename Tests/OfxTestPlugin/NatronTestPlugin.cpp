@@ -62,12 +62,21 @@
 //   It counts its renders ("Generator.render") and the pixels of their render windows ("Generator.renderedPixels").
 //   It counts its kOfxImageEffectActionGetRegionOfDefinition actions ("Generator.regionOfDefinition"), and that
 //   action also fails while the counter "Generator.failRoD" is set: a file that goes missing and comes back,
-//   without a parameter change (so the hashes stay the same).
+//   without a parameter change (so the hashes stay the same). If its "fielded" parameter (a slave parameter)
+//   is true, it sets the output fielding to kOfxImageFieldUpper (kOfxImageEffectPropSetableFielding); if its
+//   "fieldBoth" parameter (another slave parameter) is true, it sets kOfxImageFieldBoth, which is not a valid
+//   kOfxImageClipPropFieldOrder (openfx-misc's NoOp offers it). In
+//   getClipPreferences, it records the default kOfxImageEffectFrameVarying of the outArgs, before it sets
+//   anything, in the counter "Generator.frameVaryingDefault" (1 for true, 0 for false).
 // - net.natron.test.MultiPAR: two inputs, Source and B, and kOfxImageEffectPropSupportsMultipleClipPARs.
 //   It records the pixel aspect ratio of each input clip and image, times 1000, in render.
 // - net.natron.test.ClipGetImage: asks for a small region of Source in getRegionsOfInterest; in render,
 //   fetches that small region, then a larger one, and counts the images that don't cover the requested
-//   region (clipped to the RoD) and the calls that returned the same handle twice. A render calls the function
+//   region (clipped to the RoD) and the calls that returned the same handle twice. It then fetches the output
+//   image twice, and counts the calls that returned the same handle ("ClipGetImage.outputSameHandle") or
+//   handles to other pixels ("ClipGetImage.outputOtherPixels"). It counts the source images whose kOfxImagePropField
+//   is not the kOfxImageEffectPropFieldToRender of the render ("ClipGetImage.wrongField").
+//   A render calls the function
 //   of NatronTestPluginSetClipGetImageRenderHook(), once, after it has fetched its images
 //   (Tests/RenderTLSLifetime_Test.cpp).
 // - net.natron.test.Sequential and net.natron.test.SequentialStatus: kOfxImageEffectInstancePropSequentialRender
@@ -1084,6 +1093,8 @@ generatorPluginMain(const char* action,
         gPropSuite->propSetString(props, kOfxImageEffectPropClipPreferencesSlaveParam, 0, "par");
         gPropSuite->propSetString(props, kOfxImageEffectPropClipPreferencesSlaveParam, 1, "fps");
         gPropSuite->propSetString(props, kOfxImageEffectPropClipPreferencesSlaveParam, 2, "opaque");
+        gPropSuite->propSetString(props, kOfxImageEffectPropClipPreferencesSlaveParam, 3, "fielded");
+        gPropSuite->propSetString(props, kOfxImageEffectPropClipPreferencesSlaveParam, 4, "fieldBoth");
 
         return kOfxStatOK;
     }
@@ -1110,6 +1121,12 @@ generatorPluginMain(const char* action,
             return kOfxStatFailed;
         }
         if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "opaque", &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "fielded", &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "fieldBoth", &props) != kOfxStatOK) {
             return kOfxStatFailed;
         }
 
@@ -1151,6 +1168,9 @@ generatorPluginMain(const char* action,
         }
     }
     if (std::strcmp(action, kOfxImageEffectActionGetClipPreferences) == 0) {
+        int frameVarying = -1;
+        gPropSuite->propGetInt(outArgs, kOfxImageEffectFrameVarying, 0, &frameVarying);
+        setCounter("Generator.frameVaryingDefault", frameVarying);
         double par = 1.;
         OfxParamHandle param = getParam(effect, "par");
         if (param) {
@@ -1172,6 +1192,22 @@ generatorPluginMain(const char* action,
         }
         if (fps > 0.) {
             gPropSuite->propSetDouble(outArgs, kOfxImageEffectPropFrameRate, 0, fps);
+        }
+        int fielded = 0;
+        param = getParam(effect, "fielded");
+        if (param) {
+            gParamSuite->paramGetValue(param, &fielded);
+        }
+        if (fielded) {
+            gPropSuite->propSetString(outArgs, kOfxImageClipPropFieldOrder, 0, kOfxImageFieldUpper);
+        }
+        int fieldBoth = 0;
+        param = getParam(effect, "fieldBoth");
+        if (param) {
+            gParamSuite->paramGetValue(param, &fieldBoth);
+        }
+        if (fieldBoth) {
+            gPropSuite->propSetString(outArgs, kOfxImageClipPropFieldOrder, 0, kOfxImageFieldBoth);
         }
 
         return kOfxStatOK;
@@ -1348,7 +1384,19 @@ clipGetImagePluginMain(const char* action,
         if (!source) {
             return kOfxStatFailed;
         }
+        const char* fieldToRender = 0;
+        gPropSuite->propGetString(inArgs, kOfxImageEffectPropFieldToRender, 0, &fieldToRender);
+        // "the image is fielded and contains a single field" (kOfxImagePropField) only when the host renders
+        // one field: the Support library's checkBadRenderScaleOrField() fails the render otherwise
+        auto checkField = [fieldToRender](OfxPropertySetHandle image) {
+            const char* field = 0;
+            if ( image && ( (gPropSuite->propGetString(image, kOfxImagePropField, 0, &field) != kOfxStatOK) ||
+                            !field || !fieldToRender || (std::strcmp(field, fieldToRender) != 0) ) ) {
+                incrementCounter("ClipGetImage.wrongField");
+            }
+        };
         OfxPropertySetHandle small = fetchAndCheck(source, time, kClipGetImageSmall);
+        checkField(small);
         OfxPropertySetHandle large = fetchAndCheck(source, time, kClipGetImageLarge);
         // "If clipGetImage is called twice with the same parameters, then two separate image handles will
         // be returned, each of which must be release."
@@ -1365,6 +1413,31 @@ clipGetImagePluginMain(const char* action,
         }
         if (large2) {
             gEffectSuite->clipReleaseImage(large2);
+        }
+        // the same rule on the output clip: two handles, to the same pixels
+        OfxImageClipHandle output = getClip(effect, kOfxImageEffectOutputClipName);
+        OfxPropertySetHandle output1 = 0;
+        OfxPropertySetHandle output2 = 0;
+        if ( !output || (gEffectSuite->clipGetImage(output, time, NULL, &output1) != kOfxStatOK) ||
+             (gEffectSuite->clipGetImage(output, time, NULL, &output2) != kOfxStatOK) ) {
+            incrementCounter("ClipGetImage.fetchFailed");
+        } else {
+            void* data1 = 0;
+            void* data2 = 0;
+            gPropSuite->propGetPointer(output1, kOfxImagePropData, 0, &data1);
+            gPropSuite->propGetPointer(output2, kOfxImagePropData, 0, &data2);
+            if (output1 == output2) {
+                incrementCounter("ClipGetImage.outputSameHandle");
+            }
+            if ( !data1 || (data1 != data2) ) {
+                incrementCounter("ClipGetImage.outputOtherPixels");
+            }
+        }
+        if (output1) {
+            gEffectSuite->clipReleaseImage(output1);
+        }
+        if (output2) {
+            gEffectSuite->clipReleaseImage(output2);
         }
         if ( void (*hook)() = gClipGetImageRenderHook.exchange(nullptr) ) {
             hook();

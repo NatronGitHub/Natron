@@ -1767,7 +1767,13 @@ Node::loadKnob(const KnobIPtr & knob,
             } else {
                 knob->cloneAndUpdateGui( serializedKnob.get() );
             }
-            knob->restoreSecretAndEnabled(*serializedKnob);
+            // The interface of an OpenFX custom parameter is the plug-in's: hidden without an interact, the
+            // plug-in's kOfxParamPropSecret and kOfxParamPropEnabled with one. Projects saved before custom
+            // parameters with an interact were shown saved them all secret and disabled.
+            const KnobString* isString = dynamic_cast<const KnobString*>( knob.get() );
+            if ( !isString || !isString->isCustomKnob() ) {
+                knob->restoreSecretAndEnabled(*serializedKnob);
+            }
         }
         // after choiceRestoration() too, which also clones the curves
         knob->dropKeyFramesIfNotAnimating();
@@ -6515,29 +6521,6 @@ Node::areKeyframesVisibleOnTimeline() const
     assert( QThread::currentThread() == qApp->thread() );
 
     return _imp->keyframesDisplayedOnTimeline;
-}
-
-bool
-Node::hasAnimatedKnob() const
-{
-    const KnobsVec & knobs = getKnobs();
-    bool hasAnimation = false;
-
-    for (U32 i = 0; i < knobs.size(); ++i) {
-        if ( knobs[i]->canAnimate() ) {
-            for (int j = 0; j < knobs[i]->getDimension(); ++j) {
-                if ( knobs[i]->isAnimated(j) ) {
-                    hasAnimation = true;
-                    break;
-                }
-            }
-        }
-        if (hasAnimation) {
-            break;
-        }
-    }
-
-    return hasAnimation;
 }
 
 void

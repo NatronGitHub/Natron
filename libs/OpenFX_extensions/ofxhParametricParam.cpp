@@ -22,6 +22,7 @@
  *
  */
 
+#include <algorithm>
 #include <cassert>
 #include <sstream>
 #include <cmath>
@@ -176,15 +177,13 @@ OfxStatus ParametricInstance::defaultInitializeFromDescriptor(int curveIndex,con
     }
     n = _properties.getDimension(kOfxParamPropParametricUIColour);
     if (n != dim * 3) {
-        // UIColor is alternatively red, green, blue for each dimension
-        std::vector<double> v(dim * 3, 0);
-        for (int i = 0; i < dim * 3; i += 4) {
-            v[i] = 1.;
-        }
+        // "If not set, the host should generally draw these in white" (ofxParametricParam.h): the curves whose
+        // colour the plug-in did not set are white.
+        std::vector<double> v(dim * 3, 1.);
         if (n) {
-            _properties.getDoublePropertyN(kOfxParamPropDisplayMax, &v[0], n);
+            _properties.getDoublePropertyN( kOfxParamPropParametricUIColour, &v[0], (std::min)(n, dim * 3) );
         }
-        _properties.setDoublePropertyN(kOfxParamPropDisplayMax, &v[0], dim * 3);
+        _properties.setDoublePropertyN(kOfxParamPropParametricUIColour, &v[0], dim * 3);
     }
 
     std::string name = kOfxParamPropControlPoints "_" + unsignedToString(curveIndex);

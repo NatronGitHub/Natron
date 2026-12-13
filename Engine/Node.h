@@ -1336,8 +1336,6 @@ public:
      **/
     void getAllKnobsKeyframes(std::list<SequenceTime>* keyframes);
 
-    bool hasAnimatedKnob() const;
-
 
     void setNodeIsRendering(std::list<NodeWPtr>& nodes);
     void unsetNodeIsRendering();

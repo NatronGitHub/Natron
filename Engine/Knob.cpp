@@ -1409,6 +1409,10 @@ KnobHelper::cloneCurve(ViewSpec view,
         _signalSlotHandler->s_animationRemoved(view, dimension);
     }
     thisCurve->clone(curve);
+    // the node renders each frame only while its holder knows that it animates (KnobHolder::getHasAnimation())
+    if (_imp->holder) {
+        _imp->holder->updateHasAnimation();
+    }
     // (not animationRemoved_virtual(): the keyframes are replaced, and those that are the same keep their data)
     keyframesCloned_virtual(dimension, curve);
     if (!useGuiCurve) {
