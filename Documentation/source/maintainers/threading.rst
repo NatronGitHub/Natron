@@ -301,7 +301,10 @@ Four preferences, on the *Threading* page
    * - Preference
      - What it sets
    * - *Number of render threads* (``noRenderThreads``)
-     - The pool's maximum thread count, in ``Settings::onKnobValueChanged()``.
+     - The pool's maximum thread count, in ``AppManager::setNThreadsToRender()``,
+       which the settings call when they are restored at launch
+       (``Settings::restoreSettings()``) and when the preference changes
+       (``Settings::onKnobValueChanged()``).
        -1 turns multi-threading off: the pool gets one thread, the renders in
        flight are aborted (``AppManager::abortAnyProcessing()``), tiles and
        thread functions run on the calling thread, and the Viewer renders its
@@ -309,12 +312,7 @@ Four preferences, on the *Threading* page
        :math:`\min\left(n_\text{cores}, \max\left(1, \lfloor \text{RAM} / 3.5\,\text{GiB} \rfloor\right)\right)`,
        where :math:`n_\text{cores}` is the hardware thread count
        (``QThread::idealThreadCount()``), and any other value is the count
-       itself. **Known not to work**: the pool is resized only when the
-       preference changes, and at launch it doesn't change when its value is
-       the default 0 (a first launch, ``--no-settings``, or 0 saved). The pool
-       then keeps Qt's default size, ``QThread::idealThreadCount()``, and the
-       memory bound of 0 applies only after the preference is changed in the
-       session, to another value and then back to 0.
+       itself.
    * - *Number of parallel renders* (``nParallelRenders``)
      - How many frames a scheduler renders at once
        (``OutputSchedulerThread::adjustNumberOfThreads()``): 0 means as many

@@ -46,6 +46,7 @@
 #endif
 #endif
 
+#include <algorithm> // std::min, std::max
 #include <clocale>
 #include <csignal>
 #include <cstddef>
@@ -3585,12 +3586,36 @@ AppManager::getOCIOConfigPath() const
     return _imp->currentOCIOConfigPath;
 }
 
+namespace {
+// The size of the global thread pool for a value of the Number of render threads setting
+int
+threadPoolSizeForNThreadsToRender(int nThreads)
+{
+    if (nThreads == -1) {
+        return 1;
+    }
+    if (nThreads > 0) {
+        return nThreads;
+    }
+    // 0: min(hardware threads, RAM / 3.5 GiB), at least 1 (#554)
+    const U64 ramPerThread = (3ULL * 1024ULL + 512ULL) * 1024ULL * 1024ULL;
+    const U64 byRAM = std::max<U64>(1, getSystemTotalRAM() / ramPerThread);
+
+    return (int)std::min<U64>( byRAM, (U64)std::max( 1, QThread::idealThreadCount() ) );
+}
+
+} // anonymous namespace
+
 void
 AppManager::setNThreadsToRender(int nThreads)
 {
-    QMutexLocker l(&_imp->nThreadsMutex);
+    {
+        QMutexLocker l(&_imp->nThreadsMutex);
 
-    _imp->nThreadsToRender = nThreads;
+        _imp->nThreadsToRender = nThreads;
+    }
+    // Also when the value is the one restored at launch, which changes no knob (#2885)
+    QThreadPool::globalInstance()->setMaxThreadCount( threadPoolSizeForNThreadsToRender(nThreads) );
 }
 
 void

@@ -35,7 +35,6 @@
 #include <QDebug>
 #include <QDir>
 #include <QSettings>
-#include <QThreadPool>
 #include <QThread>
 #include <QTextStream>
 
@@ -2595,18 +2594,9 @@ Settings::onKnobValueChanged(KnobI* k,
         }
     } else if ( k == _numberOfThreads.get() ) {
         int nbThreads = getNumberOfThreads();
-        appPTR->setNThreadsToRender(nbThreads);
+        appPTR->setNThreadsToRender(nbThreads); // also sizes the global thread pool
         if (nbThreads == -1) {
-            QThreadPool::globalInstance()->setMaxThreadCount(1);
             appPTR->abortAnyProcessing();
-        } else if (nbThreads == 0) {
-            // See https://github.com/NatronGitHub/Natron/issues/554
-            // min(num_cores, RAM/3.5Gb)
-            int maxThread = getSystemTotalRAM() / ( (3ULL * 1024ULL + 512ULL) * 1024ULL * 1024ULL );
-            maxThread = std::min( std::max(1, maxThread), QThread::idealThreadCount() );
-            QThreadPool::globalInstance()->setMaxThreadCount(maxThread);
-        } else {
-            QThreadPool::globalInstance()->setMaxThreadCount(nbThreads);
         }
     } else if ( k == _nThreadsPerEffect.get() ) {
         appPTR->setNThreadsPerEffect( getNumberOfThreadsPerEffect() );
