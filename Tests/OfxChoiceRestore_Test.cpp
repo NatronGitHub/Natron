@@ -92,20 +92,6 @@ createNode(const NodeSerializationPtr& serialization = NodeSerializationPtr())
     return app->createNode(args);
 }
 
-// the node saved as in a project (XML)
-std::string
-saveNode(const NodePtr& node)
-{
-    std::stringstream ss;
-    {
-        NodeSerialization s(node);
-        boost::archive::xml_oarchive oArchive(ss);
-        oArchive << boost::serialization::make_nvp("Node", s);
-    }
-
-    return ss.str();
-}
-
 // xml, where the param name has the saved option text savedText (as an older version of the plug-in saved it)
 std::string
 withSavedText(std::string xml,
@@ -123,19 +109,6 @@ withSavedText(std::string xml,
     }
 
     return xml.replace( label + start.size(), labelEnd - label - start.size(), savedText );
-}
-
-NodeSerializationPtr
-loadNode(const std::string& xml)
-{
-    std::stringstream ss(xml);
-    NodeSerializationPtr loaded = std::make_shared<NodeSerialization>();
-    {
-        boost::archive::xml_iarchive iArchive(ss);
-        iArchive >> boost::serialization::make_nvp("Node", *loaded);
-    }
-
-    return loaded;
 }
 
 // the saved knob name of a loaded node
@@ -174,7 +147,7 @@ restoredIndex(const std::string& name,
         return -2;
     }
     original->setValue( (savedIndex == 0) ? 2 : savedIndex );
-    NodeSerializationPtr loaded = loadNode( withSavedText(saveNode(node), name, savedText) );
+    NodeSerializationPtr loaded = NatronTest::loadNode( withSavedText(NatronTest::saveNode(node), name, savedText) );
     KnobChoicePtr saved = savedChoice(loaded, name);
     if (!saved) {
         ADD_FAILURE() << "no saved " << name;
@@ -317,7 +290,7 @@ TEST(OfxChoiceRestore, StaleOptionRoundTripsThroughPython)
             ASSERT_TRUE( bool(knob) ) << name;
             knob->setValue(2);
         }
-        loaded = loadNode( withSavedText(withSavedText(saveNode(node), "withIDs", "16-bit"), "dynamic", "16-bit") );
+        loaded = NatronTest::loadNode( withSavedText(withSavedText(NatronTest::saveNode(node), "withIDs", "16-bit"), "dynamic", "16-bit") );
         node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
     }
     for (const char* name : { "withIDs", "dynamic" }) {
@@ -605,7 +578,7 @@ TEST(OfxChoiceRestore, KeyframesRoundTrip)
     NatronTest::NodeScope nodes;
     NodePtr node = nodes.create(kNatronTestPluginChoiceRestore);
     ASSERT_TRUE( bool( keyframed(node, "withIDs") ) );
-    const std::string xml = saveNode(node);
+    const std::string xml = NatronTest::saveNode(node);
     EXPECT_NE( std::string::npos, xml.find("<KeyframeStrings>") );
     const std::string start("<KeyframeStrings");
     for (std::size_t pos = xml.find(start); pos != std::string::npos; pos = xml.find(start, pos + 1)) {
@@ -615,7 +588,7 @@ TEST(OfxChoiceRestore, KeyframesRoundTrip)
         EXPECT_EQ( std::string::npos, element.find("class_id") ) << element;
         EXPECT_EQ( std::string::npos, element.find("version=") ) << element;
     }
-    NodeSerializationPtr loaded = loadNode(xml);
+    NodeSerializationPtr loaded = NatronTest::loadNode(xml);
     const KnobChoice::KeyframeOptionIDs ids = savedKeyframeIDs(loaded, "withIDs");
     ASSERT_EQ( 1u, ids.size() );
     const std::map<double, std::string> expected = { { 1., "c" }, { 5., "a" } };
@@ -650,7 +623,7 @@ TEST(OfxChoiceRestore, KeyframesFollowTheirOptionIDs)
     ASSERT_TRUE( bool(original) && bool( keyframed(node, "noIDs") ) );
     const std::string label = original->getLabel();
     original.reset();
-    const std::string xml = saveNode(node);
+    const std::string xml = NatronTest::saveNode(node);
 
     struct Case
     {
@@ -669,7 +642,7 @@ TEST(OfxChoiceRestore, KeyframesFollowTheirOptionIDs)
     };
     for (const Case& c : cases) {
         SCOPED_TRACE(c.name);
-        NodeSerializationPtr loaded = loadNode(c.xml);
+        NodeSerializationPtr loaded = NatronTest::loadNode(c.xml);
         // the indices of the options C, A, B, and of a menu without IDs whose texts changed
         for (const char * name : { "withIDs", "noIDs" }) {
             KnobChoicePtr saved = savedChoice(loaded, name);

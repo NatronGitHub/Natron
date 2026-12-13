@@ -41,6 +41,7 @@
 #include <list>
 #include <map>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -447,6 +448,39 @@ errorLogCount(const std::string& text)
 
     return n;
 }
+
+// saveNode() and loadNode() exist only in the tests that include Engine/NodeSerialization.h,
+// <boost/archive/xml_iarchive.hpp> and <boost/archive/xml_oarchive.hpp> before this file (or before OfxTestPlugin.h,
+// which includes it): elsewhere, NatronTest::saveNode is undeclared.
+#if defined(NODESERIALIZATION_H) && defined(BOOST_ARCHIVE_XML_IARCHIVE_HPP) && defined(BOOST_ARCHIVE_XML_OARCHIVE_HPP)
+// The node saved as in a project (XML)
+inline std::string
+saveNode(const NATRON_NAMESPACE::NodePtr& node)
+{
+    std::stringstream ss;
+    {
+        NATRON_NAMESPACE::NodeSerialization s(node);
+        boost::archive::xml_oarchive oArchive(ss);
+        oArchive << boost::serialization::make_nvp("Node", s);
+    }
+
+    return ss.str();
+}
+
+// The node that saveNode() saved in xml
+inline NATRON_NAMESPACE::NodeSerializationPtr
+loadNode(const std::string& xml)
+{
+    std::stringstream ss(xml);
+    NATRON_NAMESPACE::NodeSerializationPtr loaded = std::make_shared<NATRON_NAMESPACE::NodeSerialization>();
+    {
+        boost::archive::xml_iarchive iArchive(ss);
+        iArchive >> boost::serialization::make_nvp("Node", *loaded);
+    }
+
+    return loaded;
+}
+#endif
 
 #ifdef KNOB_SERIALIZATION_VERSION
 // (for the tests that include Engine/KnobSerialization.h first)

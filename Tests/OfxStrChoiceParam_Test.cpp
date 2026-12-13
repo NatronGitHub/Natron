@@ -139,33 +139,6 @@ enumOf(OfxParamHandle param)
     return getEnum(param, &value) ? value : std::string("<error>");
 }
 
-// save the node as in a project (XML)
-std::string
-saveNode(const NodePtr& node)
-{
-    std::stringstream ss;
-    {
-        NodeSerialization s(node);
-        boost::archive::xml_oarchive oArchive(ss);
-        oArchive << boost::serialization::make_nvp("Node", s);
-    }
-
-    return ss.str();
-}
-
-NodeSerializationPtr
-loadNode(const std::string& xml)
-{
-    std::stringstream ss(xml);
-    NodeSerializationPtr loaded = std::make_shared<NodeSerialization>();
-    {
-        boost::archive::xml_iarchive iArchive(ss);
-        iArchive >> boost::serialization::make_nvp("Node", *loaded);
-    }
-
-    return loaded;
-}
-
 // the serialization of the knob name in a loaded node
 KnobSerializationPtr
 serializedKnob(const NodeSerializationPtr& node,
@@ -248,7 +221,7 @@ protected:
     // a node created from xml, the saved _node edited by the caller
     NodePtr restore(const std::string& xml)
     {
-        return createStrChoiceNode( loadNode(xml) );
+        return createStrChoiceNode( NatronTest::loadNode(xml) );
     }
 
     NodePtr _node;
@@ -382,7 +355,7 @@ TEST_F(OfxStrChoiceParamTest, ProjectStoresEnum)
 {
     SKIP_IF_NO_PLUGIN();
     ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(_str, "green") );
-    NodeSerializationPtr loaded = loadNode( saveNode(_node) );
+    NodeSerializationPtr loaded = NatronTest::loadNode( NatronTest::saveNode(_node) );
     KnobSerializationPtr saved = serializedKnob(loaded, "str");
     ASSERT_TRUE( bool(saved) );
     const ChoiceExtraData* data = dynamic_cast<const ChoiceExtraData*>( saved->getExtraData() );
@@ -405,7 +378,7 @@ TEST_F(OfxStrChoiceParamTest, RemovedEnumGivesDefault)
 {
     SKIP_IF_NO_PLUGIN();
     ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(_str, "green") );
-    const std::string xml = saveNode(_node);
+    const std::string xml = NatronTest::saveNode(_node);
     ASSERT_NE( std::string::npos, xml.find(">green<") );
     const char* const removed[] = { "removedInV2", "GREEN", "Green" };
     for (int i = 0; i < 3; ++i) {
@@ -427,7 +400,7 @@ TEST_F(OfxStrChoiceParamTest, RemovedEnumWarns)
 {
     SKIP_IF_NO_PLUGIN();
     ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(_str, "green") );
-    const std::string xml = saveNode(_node);
+    const std::string xml = NatronTest::saveNode(_node);
     appPTR->clearErrorLog_mt_safe();
     NodePtr restored = restore( replaceAll(xml, ">green<", ">removedInV2<") );
     ASSERT_TRUE( bool(restored) );
@@ -450,7 +423,7 @@ TEST_F(OfxStrChoiceParamTest, RemovedEnumAndInvalidDefaultGivesFirstOption)
 {
     SKIP_IF_NO_PLUGIN();
     ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(_str, "green") );
-    NodeSerializationPtr loaded = loadNode( replaceAll(saveNode(_node), ">green<", ">removedInV2<") );
+    NodeSerializationPtr loaded = NatronTest::loadNode( replaceAll(NatronTest::saveNode(_node), ">green<", ">removedInV2<") );
     KnobSerializationPtr saved = serializedKnob(loaded, "str");
     ASSERT_TRUE( bool(saved) );
     KnobChoicePtr savedKnob = std::dynamic_pointer_cast<KnobChoice>( saved->getKnob() );
@@ -471,7 +444,7 @@ TEST_F(OfxStrChoiceParamTest, DefaultIsNotLoaded)
     SKIP_IF_NO_PLUGIN();
     // a knob that has its default value is not saved
     ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(_str, "green") );
-    NodeSerializationPtr loaded = loadNode( saveNode(_node) );
+    NodeSerializationPtr loaded = NatronTest::loadNode( NatronTest::saveNode(_node) );
     KnobSerializationPtr saved = serializedKnob(loaded, "str");
     ASSERT_TRUE( bool(saved) );
     KnobChoicePtr savedKnob = std::dynamic_pointer_cast<KnobChoice>( saved->getKnob() );
@@ -809,7 +782,7 @@ TEST_F(OfxStrChoiceParamTest, KeyframesRoundTrip)
 {
     SKIP_IF_NO_PLUGIN();
     ASSERT_TRUE( setKeyframes( paramHandle(_node, "strAnimates") ) );
-    NodeSerializationPtr loaded = loadNode( saveNode(_node) );
+    NodeSerializationPtr loaded = NatronTest::loadNode( NatronTest::saveNode(_node) );
     KnobSerializationPtr saved = serializedKnob(loaded, "strAnimates");
     ASSERT_TRUE( bool(saved) );
     const ChoiceExtraData* data = dynamic_cast<const ChoiceExtraData*>( saved->getExtraData() );
@@ -1176,7 +1149,7 @@ TEST_F(OfxStrChoiceParamTest, ChoiceRestoresAsStrChoice)
     const std::string label = std::dynamic_pointer_cast<KnobChoice>( _node->getKnobByName("strAnimates") )->getLabel();
     const std::string strLabel = _knob->getLabel();
     const std::string sameLabelsLabel = std::dynamic_pointer_cast<KnobChoice>( _node->getKnobByName("strSameLabels") )->getLabel();
-    const std::string xml = saveNode(_node);
+    const std::string xml = NatronTest::saveNode(_node);
     const std::string old = NatronTest::withoutKeyframeIDs(xml);
     // the value of str saved as its option text, "Green", as Natron 2.2 saved it
     const std::string savedText = replaceAll(old, "<ChoiceLabel>green</ChoiceLabel>", "<ChoiceLabel>Green</ChoiceLabel>");
@@ -1220,7 +1193,7 @@ TEST_F(OfxStrChoiceParamTest, ChoiceRestoresAsStrChoice)
     };
     for (const Case& c : cases) {
         SCOPED_TRACE(c.name);
-        NodeSerializationPtr loaded = loadNode(c.xml);
+        NodeSerializationPtr loaded = NatronTest::loadNode(c.xml);
         if (c.atFrame5 >= 0) {
             KnobSerializationPtr saved = serializedKnob(loaded, "strAnimates");
             KnobChoicePtr savedKnob = saved ? std::dynamic_pointer_cast<KnobChoice>( saved->getKnob() ) : KnobChoicePtr();
