@@ -855,3 +855,54 @@ def preferences_button(text):
                          and w.isVisible() and w.window().metaObject().className() == "Natron::PreferencesPanel")
     check(len(found) == 1, "the %s button of the Preferences: %d" % (text, len(found)))
     return found[0]
+
+
+def type_uncommitted_and_quit(text, field="number"):
+    """Types text in a field of a Group's parameter without committing it, then quits (natron.quit(0)).
+
+    The exit tests of a typed, uncommitted field call it: quitting closes the project (its parameters are deleted),
+    then hides the window, which takes the focus from the field, and the field's focus out commits its text. Only
+    the real focus (NATRON_TEST_NO_FOCUS=0, which ctest sets for these interactive tests) gives the field that focus
+    out, so the function fails with the synthetic focus, and when the field doesn't have the focus.
+
+    field is the field typed in: "number", the field of a Double parameter; "font size" or "font", the font size
+    field or the line edit of the font menu of a rich text String parameter. For "font", text is None: the name of
+    another font of the menu is typed.
+    """
+    import NatronEngine
+    check(not synthetic_focus(), "this test needs the real focus (NATRON_TEST_NO_FOCUS=0)")
+    QtWidgets = qt_modules()[2]
+    node = natron.getGuiInstance(0).createNode("fr.inria.built-in.Group")
+    check(node is not None, "createNode(Group) failed")
+    if field == "number":
+        param = node.createDoubleParam("tQuit", "Quit")
+    else:
+        param = node.createStringParam("tQuit", "Quit")
+        param.setType(NatronEngine.StringParam.TypeEnum.eStringTypeRichTextMultiLine)
+    node.refreshUserParamsGUI()
+    open_settings_panel(node)
+    click_page(node, "User")
+    value = param.get()
+    w = click_param_field("tQuit", "QLineEdit" if field == "font" else "SpinBox", count=1)
+    if field != "number" and not w.hasFocus():
+        # the test's click doesn't give the focus to the font fields (on Linux and macOS): SpinBox::focusInEvent()
+        # refuses a mouse focus unless QApplication::mouseButtons() has a button pressed (against the wheel), which
+        # the synthetic click doesn't set, and the font menu's line edit has the menu as its focus proxy. They get it
+        # as with Tab
+        w.setFocus(qt_modules()[0].Qt.TabFocusReason)
+        wait_idle()
+    if field == "font":
+        combo = w.parentWidget()
+        others = [combo.itemText(i) for i in range(combo.count())
+                  if combo.itemText(i) != combo.currentText() and combo.itemText(i).replace(" ", "").isalpha()]
+        check(others, "no other font in the font menu: %r" % combo.currentText())
+        text = others[-1]
+    field_keys(w, "Ctrl+A")
+    type_text(w, text)
+    wait_idle()
+    # hasFocus(): the font menu's line edit has the menu as its focus proxy
+    check(w.hasFocus(), "the field doesn't have the focus: %r has it" % QtWidgets.QApplication.focusWidget())
+    check(w.text().startswith(text) and param.get() == value,
+          "%r typed, not committed: the field shows %r, the value %r (was %r)" % (text, w.text(), param.get(), value))
+    natron.quit(0)
+    print("natron.quit() returned")
