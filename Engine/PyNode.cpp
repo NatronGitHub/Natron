@@ -518,16 +518,20 @@ runPythonEdit(bool queued,
     return true;
 }
 
-// Prints the error of a queued edit that fails without an exception (e.g. connectInput() returns False)
+// The error of an edit that fails without an exception (e.g. connectInput() returns False): raised as a RuntimeError
+// when the script makes the edit at once, as its other errors; printed when queued, since nobody gets it
 void
-reportQueuedEditFailure(const NodePtr& node,
-                        const QString& message)
+reportEditFailure(bool queued,
+                  const NodePtr& node,
+                  const QString& message)
 {
     const AppInstancePtr app = node->getApp();
     const QString name = QString::fromUtf8( node->getFullyQualifiedName().c_str() );
     const std::string text = QString::fromUtf8("%1: %2").arg(name, message).toStdString();
 
-    if (app) {
+    if (!queued) {
+        PyErr_SetString( PyExc_RuntimeError, text.c_str() );
+    } else if (app) {
         app->appendToScriptEditor(text);
     } else {
         std::cerr << text << std::endl;
@@ -603,8 +607,8 @@ Effect::connectInputLater(int inputNumber,
             Effect effect(node);
             const std::unique_ptr<Effect> inputEffect = inputNode ? std::make_unique<Effect>(inputNode) : nullptr;
             if ( !effect.connectInput( inputNumber, inputEffect.get() ) && !PyErr_Occurred() ) {
-                reportQueuedEditFailure( node, QString::fromUtf8("Effect.connectInputLater(): could not connect "
-                                                                 "input %1").arg(inputNumber) );
+                reportEditFailure( queued, node, QString::fromUtf8("Effect.connectInputLater(): could not connect "
+                                                                   "input %1").arg(inputNumber) );
             }
         });
     });
@@ -640,8 +644,8 @@ Effect::setScriptNameLater(const QString& scriptName)
 
         return nodeGoneOrClosing(node) || runPythonEdit(queued, [&]() {
             if ( !Effect(node).setScriptName(scriptName) && !PyErr_Occurred() ) {
-                reportQueuedEditFailure( node, QString::fromUtf8("Effect.setScriptNameLater(): could not rename the "
-                                                                 "node %1").arg(scriptName) );
+                reportEditFailure( queued, node, QString::fromUtf8("Effect.setScriptNameLater(): could not rename the "
+                                                                   "node %1").arg(scriptName) );
             }
         });
     });
