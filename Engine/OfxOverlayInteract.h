@@ -186,7 +186,7 @@ public:
     void n_getPixelScale(double & xScale, double & yScale) const;
 
 #ifdef OFX_EXTENSIONS_NATRON
-    // hooks to live kOfxInteractPropScreenPixelRatio in the property set
+    // the value of kOfxInteractPropScreenPixelRatio, in the inArgs of every interact action (HostSupport's initArgProp)
     double n_getScreenPixelRatio() const;
 #endif
    // hooks to kOfxInteractPropBackgroundColour in the property set
@@ -272,7 +272,7 @@ public:
     }
 
 #ifdef OFX_EXTENSIONS_NATRON
-    // hooks to live kOfxInteractPropScreenPixelRatio in the property set
+    // the value of kOfxInteractPropScreenPixelRatio, in the inArgs of every interact action (HostSupport's initArgProp)
     virtual double getScreenPixelRatio() const OVERRIDE FINAL
     {
         return n_getScreenPixelRatio();
@@ -602,7 +602,7 @@ public:
     }
 
 #ifdef OFX_EXTENSIONS_NATRON
-    // hooks to live kOfxInteractPropScreenPixelRatio in the property set
+    // the value of kOfxInteractPropScreenPixelRatio, in the inArgs of every interact action (HostSupport's initArgProp)
     virtual double getScreenPixelRatio() const OVERRIDE FINAL
     {
         return n_getScreenPixelRatio();

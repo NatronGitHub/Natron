@@ -451,6 +451,48 @@ TEST_F(OfxSuiteStatusTest, GotoTime)
     timeline->seekFrame(startFrame, false, 0, eTimelineChangeReasonOtherSeek);
 }
 
+// The progress and timeline suites: "kOfxStatErrBadHandle - effectInstance was invalid" (ofxProgress.h), "the effect
+// handle was invalid" (ofxTimeLine.h). A pointer that is not an effect is told by the magic number of
+// ImageEffect::Base (HostSupport's effectBaseFromHandle()); it used to be cast and dynamic_cast.
+TEST_F(OfxSuiteStatusTest, EffectHandleNotAnEffect)
+{
+    if ( skipped() ) {
+        return;
+    }
+    const OfxProgressSuiteV1* progress = (const OfxProgressSuiteV1*)fetchSuite(kOfxProgressSuite, 1);
+    const OfxTimeLineSuiteV1* timeline = (const OfxTimeLineSuiteV1*)fetchSuite(kOfxTimeLineSuite, 1);
+    ASSERT_TRUE(progress && timeline);
+    std::vector<unsigned char> notAnEffect(256, 0);
+    void* bad = &notAnEffect[0];
+
+    EXPECT_EQ( kOfxStatErrBadHandle, progress->progressStart(bad, "OfxSuiteStatus") );
+    EXPECT_EQ( kOfxStatErrBadHandle, progress->progressUpdate(bad, 0.5) );
+    EXPECT_EQ( kOfxStatErrBadHandle, progress->progressEnd(bad) );
+    double time = 0., first = 0., last = 0.;
+    EXPECT_EQ( kOfxStatErrBadHandle, timeline->getTime(bad, &time) );
+    EXPECT_EQ( kOfxStatErrBadHandle, timeline->gotoTime(bad, 1.) );
+    EXPECT_EQ( kOfxStatErrBadHandle, timeline->getTimeBounds(bad, &first, &last) );
+    EXPECT_EQ( kOfxStatOK, timeline->getTime(_effect, &time) );
+}
+
+// kOfxPropType: "kOfxTypeParameterInstance" is the "string value on the kOfxPropType property for all parameter
+// instances" (ofxParam.h); a parameter instance used to keep its descriptor's kOfxTypeParameter
+TEST_F(OfxSuiteStatusTest, ParamInstanceType)
+{
+    if ( skipped() ) {
+        return;
+    }
+    const OfxParameterSuiteV1* params = NatronTestPlugin::parameterSuite();
+    const OfxPropertySuiteV1* props = NatronTestPlugin::propertySuite();
+    OFX::Host::Param::Instance* value = NatronTestPlugin::ofxParam(_node, "doubleFrom");
+    ASSERT_TRUE(params && props && value);
+    OfxPropertySetHandle valueProps = 0;
+    ASSERT_EQ( kOfxStatOK, params->paramGetPropertySet( (OfxParamHandle)value->getHandle(), &valueProps ) );
+    const char* type = 0;
+    ASSERT_EQ( kOfxStatOK, props->propGetString(valueProps, kOfxPropType, 0, &type) );
+    EXPECT_STREQ(kOfxTypeParameterInstance, type);
+}
+
 #ifdef OFX_SUPPORTS_OPENGLRENDER
 // flushResources: "kOfxStatOK - the host has actually released some resources", "kOfxStatReplyDefault -
 // nothing the host could do": Natron releases nothing, so the plug-in must not retry its allocation.

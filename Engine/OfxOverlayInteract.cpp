@@ -458,7 +458,7 @@ NatronOverlayInteractSupport::n_getPixelScale(double & xScale,
 }
 
 #ifdef OFX_EXTENSIONS_NATRON
-// hooks to live kOfxInteractPropScreenPixelRatio in the property set
+// the value of kOfxInteractPropScreenPixelRatio, in the inArgs of every interact action (HostSupport's initArgProp)
 double
 NatronOverlayInteractSupport::n_getScreenPixelRatio() const
 {
