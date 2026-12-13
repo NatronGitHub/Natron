@@ -22,7 +22,7 @@
 function version_gt() { test "$(printf '%s\n' "$@" | $GSORT -V | head -n 1)" != "$1"; }
 
 # The Tests that the Linux x86_64 package scripts (build-natron.sh, build-Linux-installer.sh) don't run
-# under valgrind, which must fit the whole suite in 30 minutes; all of them run without valgrind in CI
+# under valgrind, which must fit the whole suite in 60 minutes (run_with_backtrace 3600); all of them run without valgrind in CI
 # (ci.yml) and in the package runs on the other platforms:
 # - DeepGraphRender.VeryDeepChain (a 5000-node graph) takes 7 minutes without valgrind and more than
 #   the whole limit with it; VeryDeepMaskChainLayers and VeryDeepChainOfDisabledNodes (long chains too)

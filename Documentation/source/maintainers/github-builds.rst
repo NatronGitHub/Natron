@@ -31,7 +31,7 @@ Overview
      - When
      - What
    * - *Tests* (``ci.yml``)
-     - pull requests that are ready for review, pushes to ``master``,
+     - pull requests that are ready for review, merge groups, pushes to ``master``,
        ``RB-*`` and ``v*`` tags; Sunday 03:17 UTC; by hand
      - builds Natron with CMake and runs ``ctest`` on Linux, Windows and
        macOS
@@ -90,8 +90,8 @@ runs ``ctest`` (the ``Tests`` google-test binary, the Python-driven
 - **Linux** (``unix_test``): Ubuntu 24.04 with its Qt 5, PySide2 5.15.13 and
   Python 3.12 (pinned: Ubuntu 26.04 no longer ships PySide2), gcc and Ninja.
   Before building, it runs the unit tests of the Python tools (``python3 -m unittest discover -s
-  tools/utils -p 'test_*.py'``). The tests use the ``natron_testing``
-  builds of openfx-io and openfx-misc (Ubuntu 24.04 zips) and
+  tools/utils -p 'test_*.py'`` and ``tools/test_md2rst.py``). The tests use the ``natron_testing``
+  builds of openfx-io (its Ubuntu 24.04 zip) and openfx-misc (its Rocky Linux 9 zip) and
   OpenColorIO-Configs 2.6.
 - **Windows** (``win-test``): ``windows-latest`` with MSYS2 UCRT64 and the stock
   MSYS2 packages (Qt 5, PySide2, MSYS2's Python), gcc and Ninja. It doesn't
@@ -107,7 +107,7 @@ runs ``ctest`` (the ``Tests`` google-test binary, the Python-driven
   openfx-io or openfx-misc skip (the ``Renderer*`` tests, ``RenderSoak*``
   and several ``headless.*`` ones).
 
-The jobs run on pull requests against ``master`` and ``RB-*``, and on pushes
+The jobs run on pull requests against ``master`` and ``RB-*``, on their merge groups, and on pushes
 to ``master``, ``RB-*`` and ``v*`` tags only: a topic branch is built once,
 through its pull request. In addition:
 
