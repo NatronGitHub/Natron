@@ -454,8 +454,11 @@ page stayed "operational" during a shortage of macOS arm64 runners.
   local build and waiting.
 - This is the only exception to "never re-run a macOS job". Pull-request runs
   are not retried: there, a job that got no runner counts as green when
-  Linux passed (see "Green CI" above); a required check on a branch with a
-  merge queue doesn't (see `Merge queue`_).
+  Linux passed (see "Green CI" above). The exception is a required check on a
+  branch with a merge queue, which doesn't count that way: its run's failed
+  jobs are re-run once (see `Merge queue`_). On Natron, that re-run also
+  starts the macOS job, which waits for the Windows job: it is that job's
+  first run, not a re-run.
 
 .. _maint-weekly-runs:
 
@@ -730,7 +733,11 @@ The process, for every pull request, code or documentation:
    no merge queue, and never to bypass a queue.
 5. **CI fails** (or, in the local tier, a local or EC2 test, or the merge
    queue removes the pull request, except when a Windows job got no runner:
-   see `Merge queue`_): put it back to draft, fix it, and go back to step 2.
+   see `Merge queue`_): put it back to draft (``gh pr ready N --undo``) and
+   cancel its run if it is still going (``gh run cancel <run>``). Going back
+   to draft doesn't stop the run, and in Natron's and openfx-misc's
+   workflows, where a draft's runs have a concurrency group of their own, the
+   next push doesn't either. Fix it, and go back to step 2.
 
 Merge methods (Natron): RB-2.6 merges through its merge queue, with a merge
 commit, so a pull request's commits land as they are: one commit per issue,
@@ -838,9 +845,11 @@ change of the base.*
   got no runner: its pull requests are queued again once, with no change and
   no new approval; if that happens a second time, tell the maintainer. A
   pull request whose own required Windows check failed for lack of a runner
-  can't be queued: tell the maintainer. When the queue removes a pull
-  request, cancel the merge-group runs still going whose
-  ``gh-readonly-queue/`` branch no longer exists.
+  can't be queued: re-run that run's failed jobs once (``gh run rerun <run>
+  --failed``), with no change and no new approval, and queue it when its
+  required checks are green; if the re-run gets no runner either, tell the
+  maintainer. When the queue removes a pull request, cancel the merge-group
+  runs still going whose ``gh-readonly-queue/`` branch no longer exists.
 
 Commits
 -------
@@ -1680,3 +1689,9 @@ and the rule each one replaced, so that the rules themselves need no dates:
        squash and rebase merges). Workflows with required checks have no
        path filter on pull requests and merge groups (it replaced
        ``paths-ignore`` for documentation).
+   * - 2026-12-13
+     - On a base branch with a merge queue, a pull request whose own required
+       Windows check got no runner has that run's failed jobs re-run once
+       before the maintainer is told (it replaced telling the maintainer at
+       once), and a pull request put back to draft has its run cancelled if
+       it is still going (going back to draft alone stops nothing).
