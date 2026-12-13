@@ -9,3 +9,5 @@
 #
 # macOS: macos_sdk_build.yml (macos_sdk.sh pin ARCH), the asset <id>.tar.zst of the macos-sdk
 # release, or the artifact <id> of the run that built it (the last field of <id>).
+macos-arm64 natron-sdk-macos-arm64-4df44bbb03e0433c-20261213-49145340150 7ec43c71c9a403895c8a27fdfddc9ac36e1f3898f158aa4d531862cb34eb9aa8
+macos-x86_64 natron-sdk-macos-x86_64-4df44bbb03e0433c-20261213-49145340150 b9b34dce7810565f973aa61cdcbe67b0053d085e256179028b792bc0addbf0ce
