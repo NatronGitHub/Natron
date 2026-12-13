@@ -298,7 +298,11 @@ The workflows are described in :doc:`github-builds`; the rules are:
   group skip every build job and their required checks pass within minutes;
   an SDK pull request whose files a job reads (Natron's ``tools/docker/``,
   ``tools/MINGW-packages/``, ``tools/MacPorts/``) runs the Linux and Windows
-  jobs in its merge group.
+  jobs in its merge group. Once a platform builds against its pinned SDK
+  (see the frozen SDKs below), a pull request that changes what defines that
+  SDK, or its line in ``tools/sdk-pins.txt``, is no longer an SDK pull
+  request in this sense: it changes what every build of that platform
+  compiles against, and is in the CI tier.
 - **Two tiers for the other pull requests.** A pull request in the **local
   tier** is tested locally, plus a Linux build and test on the shared EC2
   hosts (see `Shared build machine`_), and skips the pull-request CI: it
@@ -307,6 +311,8 @@ The workflows are described in :doc:`github-builds`; the rules are:
   pull-request CI below. It is everything else, and every change on this
   list, even when it is also a test, a script or a small fix:
 
+  - Natron's SDK definitions and ``tools/sdk-pins.txt``, for the platforms
+    that build against their pinned SDK;
   - build, CMake, workflow or packaging files (a test that only adds its
     file to an existing CMake list stays in the local tier);
   - shared code: the openfx public API and HostSupport, SupportExt,
@@ -332,12 +338,60 @@ The workflows are described in :doc:`github-builds`; the rules are:
   branch with a merge queue, a local-tier pull request still runs every Linux
   and Windows job once, in its merge group: ``ci:skip`` saves only the pull
   request's own run, and its EC2 Linux run is a check before the queue.
+- **Frozen SDKs: builds never update their toolchain.** Natron's package
+  builds and its CI (its pull-request runs and its weekly run) build
+  against the SDK that their commit's ``tools/sdk-pins.txt`` names: on
+  macOS an archive of ``/opt/local`` with OSMesa and LLVM, on Linux the
+  Rocky Linux 9 image (by its digest), on Windows an archive of the MSYS2
+  tree with Natron's package repository and Inno Setup. A build downloads
+  that SDK, checks it against the SHA-256 that the pin records (one pass
+  over the archive), and installs, upgrades or syncs nothing: no
+  ``port sync``, ``upgrade`` or ``rev-upgrade``, no ``pacman -Syu`` or
+  ``pacman -S``, no ``dnf``, ``apt`` or ``choco`` for the build. It fails,
+  with the way out in its error, when the pinned SDK is missing, or when it
+  is stale: when the SDK definition at the build's commit (the files that
+  define it, hashed) is not the one that the pinned SDK was built from.
+
+  - **Only the SDK workflows install and upgrade packages.** Each publishes
+    an SDK under an id that is never rebuilt: its definition key, its build
+    date and its run. After an update, the macOS SDK workflow rebuilds from
+    source, once, every port with broken links, a build tool included, and
+    fails only if one is still broken after that.
+  - **A change of an SDK's definition** (the MacPorts overlay, the Windows
+    package repository, the Linux SDK scripts) runs the SDK workflow on its
+    branch, and pins the SDK it built in the same pull request.
+  - **A scheduled refresh job,** monthly, updates each pinned SDK against
+    the current MacPorts, MSYS2 and Rocky Linux 9 packages, builds a package
+    with it, runs Natron-Tests on that package, and opens a draft pull
+    request that bumps the pin. That run is the draft's evidence: a pull
+    request that a workflow opens starts no workflow runs itself, and
+    marking it ready runs the pull-request CI that the merge queue
+    requires.
+  - **Pinned SDKs are never pruned** (see `Weekly runs, build keys and
+    retention`_).
+  - **The test jobs that stand in for a user's machine** still install their
+    runtime packages at run time: Natron-Tests on the latest runners, in the
+    Rocky Linux 9 container (dnf) and on the Ubuntu runner (apt).
+
+  *Why: a package or a CI result then depends only on its commit, and a
+  toolchain change arrives as a reviewed pull request with its own package
+  and test run.* **Status:** no Natron build follows this rule yet. The
+  Linux packages come closest: their ``package`` job runs in the SDK image
+  of their definition hash and installs nothing, but it selects the image by
+  its tag (which a forced rebuild moves), and the package workflow builds
+  the image itself when it is missing. The macOS and Windows packages and
+  the CI install their dependencies at run time (:doc:`github-builds`), and
+  there is no pin file, SDK workflow or refresh job yet. Each platform
+  switches in turn; until it has, the toolchain exceptions under `C++ and
+  Python versions`_, the SDK's definition key as its build-key input, and
+  the 30-day SDK retention still hold for it.
 - **The weekly runs are the safety net** for the local tier: a weekly failure
   traced to a local-tier pull request becomes an issue, and that kind of
   change moves to the CI tier.
 - **Exactly three full builds with tests per CI-tier pull request:** macOS 15
   arm64 (the system Xcode clang and MacPorts libraries), one Linux target
-  (Ubuntu 24.04 today) and one Windows target (MSYS2 UCRT64 for Natron).
+  (Ubuntu 24.04 until the Linux CI builds in the Rocky Linux 9 SDK image)
+  and one Windows target (MSYS2 UCRT64 for Natron).
 - **macOS is informative.** macOS runners are scarce: the macOS job runs only
   after Linux and Windows pass, and it is never a required check. Don't re-run
   a macOS job that was cancelled or got no runner (the package runs'
@@ -444,12 +498,12 @@ Runner shortages
 GitHub publishes no availability signal for its hosted runners: its status
 page stayed "operational" during a shortage of macOS arm64 runners.
 
-- **Package, weekly and release jobs that never got a runner are retried on a
-  bounded schedule.** Such a job has the annotation "The job was not acquired
-  by Runner of type hosted even after multiple attempts" and ran no step.
-  Re-run it with ``gh run rerun <run> --failed`` at 02:00 and 14:00 UTC, at
-  most 6 times (3 days), and stop as soon as the job runs or its output is
-  published. One scheduler per run, never a tight loop.
+- **Package, SDK, refresh, weekly and release jobs that never got a runner are
+  retried on a bounded schedule.** Such a job has the annotation "The job was
+  not acquired by Runner of type hosted even after multiple attempts" and ran
+  no step. Re-run it with ``gh run rerun <run> --failed`` at 02:00 and 14:00
+  UTC, at most 6 times (3 days), and stop as soon as the job runs or its output
+  is published. One scheduler per run, never a tight loop.
 - **After the sixth failure,** tell the maintainer, who chooses between a
   local build and waiting.
 - This is the only exception to "never re-run a macOS job". Pull-request runs
@@ -513,29 +567,32 @@ sorted list of ``name=value`` lines, one per input. Its inputs:
   package repository version and the Natron-Tests commit that the published
   results depend on.
 
-Rolling toolchains are never inputs: MSYS2 packages, MacPorts binary
-archives, apt or dnf on ``-latest`` images, runner image versions, MSVC and
-Xcode.
+The SDK is an input by its pinned id (``sdk.<platform>-<arch>``), which
+fixes everything its SDK workflow installed. Rolling package sources are
+never inputs (MSYS2 packages, MacPorts binary archives, apt or dnf), and
+neither are the hosted runner images: a macOS build selects the SDK's Xcode
+by its path, and the other compilers come from the SDK.
 
-- **Only fully pinned jobs skip.** A job that uses a pinned container image or
-  SDK archive and pinned sources, and installs nothing rolling at run time,
-  skips its weekly when the key is unchanged, that is, equal to the key
-  recorded with the latest published weekly of that workflow. The job
-  summary then says "unchanged since <date> (<key>)", and the published
-  ``-build-inputs.txt`` lists the inputs.
-- **Rolling jobs rebuild every week,** even with an unchanged key, so that
-  toolchain drift shows up within a week. Rolling test jobs still run on a
-  week whose pinned build skips, on the latest published build that matched
-  the key. Today almost every plug-in job is rolling. In Natron, the
-  ``package`` job of the Linux packages (Rocky Linux 9 SDK image) may skip. Its ``test`` and ``test_latest`` jobs install rolling
-  packages (dnf, apt), so they still run every week: when the ``package`` job
-  skips, they test the latest published package of each architecture that
-  matched the key. They catch the operating system and library updates
-  that break the existing package without a change in Natron. A failure
-  fails the run and gets an issue as usual, and nothing is republished. The
-  Windows packages (MSYS2) always rebuild, and so do the macOS packages (the
-  runner's Xcode and image), unless the job pins its Xcode and runner
-  image.
+- **Pinned jobs skip.** A job that builds against a pinned SDK (an SDK
+  archive, or a container image by its digest) from pinned sources, and
+  installs nothing at run time, skips its weekly when the key is unchanged,
+  that is, equal to the key recorded with the latest published weekly of
+  that workflow. A hosted macOS or Windows runner image doesn't make a job
+  rolling. The job summary then says "unchanged since <date> (<key>)", and
+  the published ``-build-inputs.txt`` lists the inputs.
+- **Rolling jobs run every week,** even with an unchanged key, so that drift
+  shows up within a week: the jobs that still install a toolchain at run
+  time (most plug-in jobs today), and the test jobs that stand in for a
+  user's machine, which install runtime packages (dnf, apt) or run on the
+  latest runner image. A rolling test job still runs on a week whose pinned
+  build skips, on the latest published build that matched the key. It
+  catches the operating system and library updates that break an existing
+  package without a change in Natron. A failure fails the run and gets an
+  issue as usual, and nothing is republished. In Natron, the Linux
+  ``package`` job may skip today, and its ``test`` and ``test_latest`` jobs
+  then test the latest published package of each architecture that matched
+  the key; the macOS and Windows packages rebuild every week until they build
+  against their pinned SDKs.
 - **Each workflow says which of its jobs are pinned,** in a comment.
 - **A manual run or a tag always builds everything.**
 - **The key is recorded on every run,** also by jobs that never skip: as
@@ -571,10 +628,14 @@ publish weekly packages or SDKs.
 **SDKs.**
 
 - Natron's SDKs (macOS: an archive of ``/opt/local``; Linux: the Rocky Linux 9
-  ``SDK_HOME``; Windows: the MSYS2 package repository zip) are published as
-  release assets with their ``.sha256``, under the same retention.
+  ``SDK_HOME``; Windows: the MSYS2 package repository zip, and an archive of
+  the MSYS2 tree) are published as release assets with their ``.sha256``,
+  under the same retention, except that an SDK that ``tools/sdk-pins.txt``
+  pins on a maintained branch (RB-2.6, RB-2.7) is never deleted, whatever
+  its age. Only the SDK workflows build and update them (see `CI and
+  packages`_).
 - A full SDK is osmesa-install's OSMesa/LLVM archive plus the repository's
-  SDK archive.
+  SDK archive (Natron's macOS SDK has OSMesa and LLVM inside).
 - The plug-in repositories with external dynamic dependencies (openfx-io,
   openfx-arena) build against Natron's macOS, Linux and Windows SDKs (on
   Linux, the SDK archive or the matching GHCR image). openfx, openfx-misc and
@@ -1702,3 +1763,12 @@ and the rule each one replaced, so that the rules themselves need no dates:
        before the maintainer is told (it replaced telling the maintainer at
        once), and a pull request put back to draft has its run cancelled if
        it is still going (going back to draft alone stops nothing).
+   * - 2026-12-13
+     - Frozen SDKs: Natron's package builds and CI build against the SDK
+       that ``tools/sdk-pins.txt`` pins and never install or upgrade
+       packages; only the SDK workflows do, and a monthly refresh job opens
+       the draft that bumps the pin. Package jobs on hosted macOS and Windows
+       runner images that build against a pinned SDK count as pinned, and may
+       skip an unchanged weekly (it replaced "the macOS and Windows packages
+       always rebuild"). After an update, the macOS SDK rebuilds a broken
+       build tool once from source, and fails only if it is still broken.
