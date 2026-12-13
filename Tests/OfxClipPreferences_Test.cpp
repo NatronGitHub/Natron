@@ -83,6 +83,19 @@ TEST(OfxClipPreferences, SetableFielding)
     EXPECT_EQ( eImageFieldingOrderUpper, generator->getEffectInstance()->getFieldingOrder() );
     EXPECT_EQ( std::string(kOfxImageFieldUpper), clipFieldOrder(generator, kOfxImageEffectOutputClipName) );
     EXPECT_EQ( std::string(kOfxImageFieldUpper), clipFieldOrder(filter, kOfxImageEffectSimpleSourceClipName) );
+
+    // Natron renders full frames: the images of a fielded clip are still "an unfielded frame" (kOfxImagePropField),
+    // the kOfxImageEffectPropFieldToRender of the render, not "a single field" (they were Upper)
+    if ( NatronTestPlugin::requireTestPlugins({ kNatronTestPluginClipGetImage }) ) {
+        NodePtr reader = nodes.create(kNatronTestPluginClipGetImage);
+        ASSERT_TRUE( bool(reader) );
+        ASSERT_TRUE( reader->getApp()->getProject()->connectNodes(0, generator, reader) );
+        const int checks = NatronTestPlugin::counter("ClipGetImage.checks");
+        const int wrongField = NatronTestPlugin::counter("ClipGetImage.wrongField");
+        ASSERT_TRUE( bool( NatronTestPlugin::renderFrame(reader, 1.) ) );
+        ASSERT_EQ( checks + 1, NatronTestPlugin::counter("ClipGetImage.checks") );
+        EXPECT_EQ( wrongField, NatronTestPlugin::counter("ClipGetImage.wrongField") );
+    }
 }
 
 // kOfxImageClipPropFieldOrder "must be one of" kOfxImageFieldNone, kOfxImageFieldLower or kOfxImageFieldUpper

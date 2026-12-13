@@ -74,7 +74,9 @@
 //   fetches that small region, then a larger one, and counts the images that don't cover the requested
 //   region (clipped to the RoD) and the calls that returned the same handle twice. It then fetches the output
 //   image twice, and counts the calls that returned the same handle ("ClipGetImage.outputSameHandle") or
-//   handles to other pixels ("ClipGetImage.outputOtherPixels"). A render calls the function
+//   handles to other pixels ("ClipGetImage.outputOtherPixels"). It counts the source images whose kOfxImagePropField
+//   is not the kOfxImageEffectPropFieldToRender of the render ("ClipGetImage.wrongField").
+//   A render calls the function
 //   of NatronTestPluginSetClipGetImageRenderHook(), once, after it has fetched its images
 //   (Tests/RenderTLSLifetime_Test.cpp).
 // - net.natron.test.Sequential and net.natron.test.SequentialStatus: kOfxImageEffectInstancePropSequentialRender
@@ -1382,7 +1384,19 @@ clipGetImagePluginMain(const char* action,
         if (!source) {
             return kOfxStatFailed;
         }
+        const char* fieldToRender = 0;
+        gPropSuite->propGetString(inArgs, kOfxImageEffectPropFieldToRender, 0, &fieldToRender);
+        // "the image is fielded and contains a single field" (kOfxImagePropField) only when the host renders
+        // one field: the Support library's checkBadRenderScaleOrField() fails the render otherwise
+        auto checkField = [fieldToRender](OfxPropertySetHandle image) {
+            const char* field = 0;
+            if ( image && ( (gPropSuite->propGetString(image, kOfxImagePropField, 0, &field) != kOfxStatOK) ||
+                            !field || !fieldToRender || (std::strcmp(field, fieldToRender) != 0) ) ) {
+                incrementCounter("ClipGetImage.wrongField");
+            }
+        };
         OfxPropertySetHandle small = fetchAndCheck(source, time, kClipGetImageSmall);
+        checkField(small);
         OfxPropertySetHandle large = fetchAndCheck(source, time, kClipGetImageLarge);
         // "If clipGetImage is called twice with the same parameters, then two separate image handles will
         // be returned, each of which must be release."

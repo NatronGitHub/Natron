@@ -1529,7 +1529,11 @@ OfxImageCommon::OfxImageCommon(OFX::Host::ImageEffect::ImageBase* ofxImageBase,
     ofxImageBase->setStringProperty( kOfxImageEffectPropComponents, components);
     ofxImageBase->setStringProperty( kOfxImageEffectPropPixelDepth, OfxClipInstance::natronsDepthToOfxDepth( internalImage->getBitDepth() ) );
     ofxImageBase->setStringProperty( kOfxImageEffectPropPreMultiplication, OfxClipInstance::natronsPremultToOfxPremult( internalImage->getPremultiplication() ) );
-    ofxImageBase->setStringProperty( kOfxImagePropField, OfxClipInstance::natronsFieldingToOfxFielding( internalImage->getFieldingOrder() ) );
+    // Natron renders full frames (kOfxImageEffectPropFieldToRender is kOfxImageFieldNone), so an image is "an
+    // unfielded frame" (ofxImageEffect.h, kOfxImagePropField), even from interlaced material: kOfxImageFieldLower and
+    // kOfxImageFieldUpper mean "the image is fielded and contains a single field". The clip's
+    // kOfxImageClipPropFieldOrder still gives the fielding of the material.
+    ofxImageBase->setStringProperty(kOfxImagePropField, kOfxImageFieldNone);
     ofxImageBase->setStringProperty( kOfxImagePropUniqueIdentifier, QString::number(internalImage->getHashKey(), 16).toStdString() );
     ofxImageBase->setDoubleProperty( kOfxImagePropPixelAspectRatio, par );
 
