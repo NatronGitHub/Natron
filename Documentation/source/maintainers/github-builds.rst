@@ -841,7 +841,10 @@ the new SDKs in its job summary.
   made before the pins): ``port sync``, the pinned ports, ``upgrade`` of the
   outdated ports whose files go into the DMG (with the dependencies that
   ``port upgrade`` upgrades with them; the other build tools keep their
-  installed version), then ``rebuild_target``: under an hour with a few
+  installed version: the sources of the SDK, ``collect -S -P``, take the
+  Portfile, patches and distfiles of such a port from the sources of the
+  SDK that the update started from, when the ports tree has another
+  version), then ``rebuild_target``: under an hour with a few
   upgrades. Mode ``scratch`` rebuilds it. An update keeps the OSMesa it
   restores, and the ports built with the old Xcode: after changing the OSMesa
   pin or ``XCODE_APP``, use ``scratch``.
@@ -859,7 +862,10 @@ the new SDKs in its job summary.
   ``macos-sdk`` release, the full archive first (`The SDK
   releases`_), with ``<id>.SOURCES.txt`` and ``<id>.sources.tar.xz``, then
   prunes it: the SDKs older than 30 days go, except the two newest of each
-  architecture and every SDK that RB-2.6 or RB-2.7 pins.
+  architecture and every SDK that RB-2.6 or RB-2.7 pins. The SDK of a
+  release is never deleted: a ``v*`` tag's ``tools/sdk-pins.txt`` records
+  the SDK that the release was built with, and the retention keeps the SDKs
+  that the tags pin, for the release's bug-fix builds.
 - *Deadlines, save and resume.* A GitHub job may run 360 minutes. Each
   stage runs ``provision.sh`` until it is done or until its budget
   (``BUDGET_MINUTES``, 290 minutes after the job started), then stops it

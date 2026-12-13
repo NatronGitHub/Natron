@@ -20,7 +20,8 @@ name: macOS SDK
 # - On a push to RB-2.6 or RB-2.7 that changes tools/sdk-pins.txt (publish): the pinned SDKs that
 #   are still artifacts are copied to the macos-sdk release (never rebuilt), where the later
 #   builds, the plug-in repositories and the retention rule (sdk_release.sh prune: 30 days, the two
-#   newest of each architecture, and every SDK that RB-2.6 or RB-2.7 pins) find them.
+#   newest of each architecture, and every SDK that RB-2.6, RB-2.7 or a v* release tag pins) find
+#   them.
 # - create (temporary, removed by the commit that adds the first pins): the creation of the branch
 #   macos-frozen-sdk builds its first SDKs, from the newest SDKs made before the pins, as a
 #   dispatch would (GitHub only dispatches the workflows of the default branch).
@@ -98,7 +99,12 @@ jobs:
             create)
               # temporary: the first SDKs of the pins, from the newest SDKs made before them
               # (macos-frozen-sdk*: another branch of the same commit, should a run never start)
-              case $GITHUB_REF in refs/heads/macos-frozen-sdk*)
+              case $GITHUB_REF in
+              refs/heads/macos-frozen-sdk-arm64*)
+                # (the arm64 SDK again, after the fix of its sources step)
+                arm64=true
+                from_arm64=natron-sdk-macos-arm64-d1b0c02c67de29de ;;
+              refs/heads/macos-frozen-sdk*)
                 x86_64=true arm64=true
                 from_x86_64=natron-sdk-macos-x86_64-c11c4831edb9da95
                 from_arm64=natron-sdk-macos-arm64-d1b0c02c67de29de ;;
@@ -302,19 +308,34 @@ jobs:
             mv "$d/sdk-sources/SOURCES.txt" "$d/$id.SOURCES.txt"
             mv "$d/sdk-sources/sources.tar.xz" "$d/$id.sources.tar.xz"
             "$release" upload -t "Natron macOS SDKs" \
-              -N "The MacPorts SDKs of the macOS builds of RB-2.6 and RB-2.7 (/opt/local, OSMesa and LLVM), one per architecture: <id>.tar.zst for the builds, <id>-full.tar.zst (with MacPorts' port archives) for the next update, pinned by tools/sdk-pins.txt. Kept 30 days, and while RB-2.6 or RB-2.7 pins them (the two newest of each architecture are always kept). Not releases. See \"The SDK releases\" in Documentation/source/maintainers/github-builds.rst." \
+              -N "The MacPorts SDKs of the macOS builds of RB-2.6 and RB-2.7 (/opt/local, OSMesa and LLVM), one per architecture: <id>.tar.zst for the builds, <id>-full.tar.zst (with MacPorts' port archives) for the next update, pinned by tools/sdk-pins.txt. Kept 30 days, and while RB-2.6 or RB-2.7 pins them; the SDK of a release (the one that its v* tag pins) is never deleted, for its bug-fix builds; the two newest of each architecture are always kept. Not releases. See \"The SDK releases\" in Documentation/source/maintainers/github-builds.rst." \
               macos-sdk "$d/$id.tar.zst" "$d/$id.SOURCES.txt" "$d/$id.sources.tar.xz"
             rm -rf "$d"
           done
       - name: Retention
         run: |
-          # every SDK that RB-2.6 or RB-2.7 pins (their heads, and this commit) is kept, whatever its age
-          # (without them nothing is pruned: a failed fetch fails the step)
+          # every SDK that RB-2.6 or RB-2.7 pins (their heads, and this commit) is kept, whatever its
+          # age, and so is the SDK of every release, the one that its v* tag pins (for bug-fix builds
+          # of that release; the tag's tools/sdk-pins.txt records it). Without them nothing is
+          # pruned: a failed fetch fails the step.
           git fetch -q --depth=1 origin +refs/heads/RB-2.6:refs/remotes/origin/RB-2.6 +refs/heads/RB-2.7:refs/remotes/origin/RB-2.7 ||
             { echo "::error::cannot fetch RB-2.6 and RB-2.7, whose pins the retention keeps: nothing pruned"; exit 1; }
+          all=("$(cat tools/sdk-pins.txt)" "$(git show origin/RB-2.6:tools/sdk-pins.txt 2> /dev/null || true)"
+               "$(git show origin/RB-2.7:tools/sdk-pins.txt 2> /dev/null || true)")
+          tags=$(git ls-remote --tags --refs origin 'refs/tags/v*') ||
+            { echo "::error::cannot list the release tags, whose pins the retention keeps: nothing pruned"; exit 1; }
+          while read -r _ ref; do
+            [ -n "$ref" ] || continue
+            # (a tag made before the pins has no tools/sdk-pins.txt: HTTP 404)
+            if pins=$(gh api -H 'Accept: application/vnd.github.raw' "repos/$GH_REPO/contents/tools/sdk-pins.txt?ref=$ref" 2> "$RUNNER_TEMP/err"); then
+              all+=("$pins")
+            elif ! grep -q 'HTTP 404' "$RUNNER_TEMP/err"; then
+              cat "$RUNNER_TEMP/err"
+              echo "::error::cannot read tools/sdk-pins.txt of ${ref#refs/tags/}: nothing pruned"; exit 1
+            fi
+          done <<< "$tags"
           keep=()
-          for pins in "$(cat tools/sdk-pins.txt)" "$(git show origin/RB-2.6:tools/sdk-pins.txt 2> /dev/null || true)" \
-                      "$(git show origin/RB-2.7:tools/sdk-pins.txt 2> /dev/null || true)"; do
+          for pins in "${all[@]}"; do
             while read -r p id _; do
               case $p in macos-*) keep+=(-k "$id") ;; esac
             done <<< "$(grep -v '^#' <<< "$pins" || true)"

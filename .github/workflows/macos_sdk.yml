@@ -162,6 +162,34 @@ jobs:
           "$SDK_TOOL" restore "$RUNNER_TEMP/sdk/$FILE"
           echo "restored after $(( ($(date +%s) - JOB_START) / 60 )) minutes"
 
+      - name: The sources of the SDK to update
+        # An update leaves the build tools at their installed version, whose Portfile the ports
+        # tree may no longer have: the sources step (collect -P) takes theirs from the sources of
+        # the SDK it started from (the release's <id>.sources.tar.xz, or the sdk-sources of its
+        # -full artifact), kept in ~/provision-logs (in the state of the later stages)
+        if: needs.find.outputs.what == 'update'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ needs.find.outputs.name }}
+          RUN: ${{ needs.find.outputs.run }}
+        run: |
+          base=${NAME%-full}
+          dest=~/provision-logs/from-sources
+          rm -rf "$dest"; mkdir -p "$dest"
+          if [ "$RUN" = release ]; then
+            .github/workflows/sdk_release.sh download macos-sdk "$base.sources.tar.xz" "$RUNNER_TEMP/from-sources"
+            tar -C "$dest" -xJf "$RUNNER_TEMP/from-sources/$base.sources.tar.xz"
+            rm -rf "$RUNNER_TEMP/from-sources"
+          elif [ -f "$RUNNER_TEMP/sdk/sdk-sources/sources.tar.xz" ]; then
+            tar -C "$dest" -xJf "$RUNNER_TEMP/sdk/sdk-sources/sources.tar.xz"
+          fi
+          if [ -f "$dest/SOURCES-MANIFEST.txt" ]; then
+            echo "the sources of $base: $(grep -c '^port' "$dest/SOURCES-MANIFEST.txt") ports"
+          else
+            rm -rf "$dest"
+            echo "::warning::no sources of $base: a port that the update leaves at its version, if the ports tree no longer has its Portfile, fails the sources step"
+          fi
+
       - name: Prepare the runner
         run: |
           "$SDK_TOOL" select-xcode
@@ -285,6 +313,7 @@ jobs:
           path: |
             ${{ runner.temp }}/out/natron-sdk-full.tar.zst
             ${{ runner.temp }}/out/natron-sdk-full.tar.zst.sha256
+            ${{ runner.temp }}/out/sdk-sources
           retention-days: 90
           compression-level: 0
 
