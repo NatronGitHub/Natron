@@ -365,7 +365,10 @@ Node::getCurrentOpenGLRenderSupport() const
     bool neededWithCPU = false;
     if (_imp->plugin) {
         const PluginOpenGLRenderSupport pluginProp = _imp->plugin->getPluginOpenGLRenderSupport();
-        neededWithCPU = (pluginProp == ePluginOpenGLRenderSupportNeeded) && _imp->effect && _imp->effect->canRenderOnCPU();
+        if (pluginProp == ePluginOpenGLRenderSupportNeeded) {
+            const EffectInstancePtr effect = getEffectInstance(); // (a render thread: see getEffectInstance())
+            neededWithCPU = effect && effect->canRenderOnCPU();
+        }
         if ( (pluginProp != ePluginOpenGLRenderSupportYes) && !neededWithCPU ) {
             // (a plug-in that needs OpenGL fails in renderRoI when the checks below don't allow it, with the reason)
             return pluginProp;
@@ -426,7 +429,8 @@ Node::getGPUApiLevels(GPUApi api) const
         l.plugin = (s == ePluginOpenGLRenderSupportNeeded) ? GPUSupport::Needed : (s == ePluginOpenGLRenderSupportYes) ? GPUSupport::Yes : GPUSupport::None;
     } else if ( _imp->plugin->getGPUSupport(api) != GPUSupport::None ) {
         // the instance's support, which kOfxActionInstanceChanged may change
-        l.plugin = _imp->effect ? _imp->effect->supportsGPURender(api) : GPUSupport::None;
+        const EffectInstancePtr effect = getEffectInstance(); // (a render thread: see getEffectInstance())
+        l.plugin = effect ? effect->supportsGPURender(api) : GPUSupport::None;
     }
     l.preferences = appPTR->getCurrentSettings()->isGPURenderingEnabled(api);
     l.pluginSetting = _imp->plugin->isGPUApiEnabled(api);
