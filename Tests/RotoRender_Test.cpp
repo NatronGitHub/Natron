@@ -2023,15 +2023,25 @@ TEST_F(RotoRenderTest, PremultiplyByShapesWithOperatorsAndStrokes)
 {
     const double background[4] = { 0.6, 0.4, 0.2, 0.5 };
     const RectI window(0, 0, 500, 500);
-    const auto expectPremultipliedBy = [&](const NodePtr& roto, const KnobBoolPtr& premultiply, double matte, int x, int y) {
+    // a point (x, y) of the render and the matte expected there
+    struct MattePoint
+    {
+        double matte;
+        int x, y;
+    };
+    // one render without Premultiply and one with it, compared at each point
+    const auto expectPremultipliedBy = [&](const NodePtr& roto, const KnobBoolPtr& premultiply, std::initializer_list<MattePoint> points) {
         premultiply->setValue(false);
         const Alpha plain( renderFrame(roto, 0, window) );
         premultiply->setValue(true);
         const Alpha premultiplied( renderFrame(roto, 0, window) );
-        for (int c = 0; c < 3; ++c) {
-            EXPECT_NEAR(plain.channelAt(x, y, c) * matte, premultiplied.channelAt(x, y, c), 1e-4) << "channel " << c;
+        for (const MattePoint& p : points) {
+            SCOPED_TRACE( "at (" + std::to_string(p.x) + ", " + std::to_string(p.y) + ")" );
+            for (int c = 0; c < 3; ++c) {
+                EXPECT_NEAR(plain.channelAt(p.x, p.y, c) * p.matte, premultiplied.channelAt(p.x, p.y, c), 1e-4) << "channel " << c;
+            }
+            EXPECT_NEAR(plain.channelAt(p.x, p.y, 3), premultiplied.channelAt(p.x, p.y, 3), 1e-6) << "the alpha is unchanged";
         }
-        EXPECT_NEAR(plain.channelAt(x, y, 3), premultiplied.channelAt(x, y, 3), 1e-6) << "the alpha is unchanged";
     };
     {
         NodePtr roto = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTO, background);
@@ -2061,9 +2071,8 @@ TEST_F(RotoRenderTest, PremultiplyByShapesWithOperatorsAndStrokes)
         for (const auto& c : cases) {
             SCOPED_TRACE( Merge::getOperatorString(c.op) );
             middle->getOperatorKnob()->setValue( (int)c.op, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
-            expectPremultipliedBy(roto, premultiply, c.matte, 250, 250);
-            expectPremultipliedBy(roto, premultiply, 0.6, 150, 150); // the square only
-            expectPremultipliedBy(roto, premultiply, 0., 50, 50); // outside: black
+            // the middle shape over the square, the square only, and outside (black)
+            expectPremultipliedBy( roto, premultiply, { { c.matte, 250, 250 }, { 0.6, 150, 150 }, { 0., 50, 50 } } );
         }
     }
     {
