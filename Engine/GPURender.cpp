@@ -506,14 +506,6 @@ GPUFrameResources::release(GPUApi api,
     }
 }
 
-int
-GPUFrameResources::queueCount(GPUApi api)
-{
-    std::lock_guard<std::mutex> l(_mutex);
-
-    return (int)_slots[static_cast<int>(api)].leases.size();
-}
-
 thread_local GPURenderSessionThread* GPURenderSessionThread::tCurrent = nullptr;
 thread_local GPURenderSessionThread::CPUImages* GPURenderSessionThread::tBypass = nullptr;
 
