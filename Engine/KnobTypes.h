@@ -671,7 +671,8 @@ public:
     /**
      * @brief A keyframe at time whose option optionID is not one of the options, as a loaded project has it (a Python
      * project, ChoiceParam.setValueAtTime()): the keyframe gets the default, or the first option, keeps optionID
-     * (it gets the option if the plug-in adds it), and a warning goes to the load log. For a StrChoice param.
+     * (it gets the option if the plug-in adds it), and a warning goes to the load log. For a menu whose options are
+     * known when the project loads: a StrChoice param, or a menu with option IDs and fixed options (hasFixedOptions()).
      **/
     void setKeyframeOfMissingOption(double time, int dimension, const std::string& optionID);
 
@@ -700,9 +701,17 @@ public:
     void restoreIndices( KnobI* knob, const std::vector<std::string>& optionIDs = std::vector<std::string>() );
 
     /**
+     * @brief The index of the option optionID, as setValueFromID() and the .ntp loader match it, or -1.
+     **/
+    int matchOption_mt_safe(const std::string& optionID) const;
+
+    /**
      * @brief Whether optionID is one of the options, as setValueFromID() matches it.
      **/
-    bool hasOption_mt_safe(const std::string& optionID) const;
+    bool hasOption_mt_safe(const std::string& optionID) const
+    {
+        return matchOption_mt_safe(optionID) >= 0;
+    }
 
     enum MissingOptionEnum
     {

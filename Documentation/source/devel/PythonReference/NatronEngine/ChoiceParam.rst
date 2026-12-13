@@ -57,7 +57,10 @@ Each option also has a string that identifies it, its ID, which :func:`getOption
 returns, and which a project saves with the value and with each keyframe. When the project is loaded, and when the
 options change, the value and each keyframe get the option of their ID, wherever it is in the menu now. An ID that is
 not an option gets it when it appears, e.g. a layer of an input that is connected later; meanwhile the value or the
-keyframe keeps its index, or, for :ref:`StrChoice parameters<choice.strchoice>`, has the default. The menus of
+keyframe keeps its index. The menus whose options are known when the project loads, the
+:ref:`StrChoice parameters<choice.strchoice>` and the menus of OpenFX plug-ins whose options have IDs and don't
+change, give the default to a keyframe whose option the plug-in removed, and the keyframe gets its option back if the
+plug-in adds it; the value of a StrChoice parameter gets the default and forgets the removed option. The menus of
 OpenFX plug-ins whose options have no IDs keep the saved index of the value and of each keyframe, whatever the text
 of its option now. :func:`getValueID()<NatronEngine.ChoiceParam.getValueID>` returns the ID of the value.
 
@@ -276,9 +279,10 @@ a layer of an input that is connected later, as when an *.ntp* project is loaded
 
 For the StrChoice parameters of OpenFX plug-ins (OFX 1.5), whose options are identified by a string
 (:func:`getOption()<NatronEngine.ChoiceParam.getOption>`), *label* must be that string exactly,
-case included; a label or a string that is not an option leaves the value unchanged. This is how a Python project
-file restores the value. :func:`setValue(option)<NatronEngine.ChoiceParam.setValue>` also takes the label of an
-option.
+case included: this is how a Python project file restores the value. A label or a string that is not an option
+leaves the value unchanged, except while a PyPlug or a Python project file creates its nodes: the label of only one
+option then selects that option, as Natron 2.2 and older wrote it.
+:func:`setValue(option)<NatronEngine.ChoiceParam.setValue>` also takes the label of an option.
 
 For the :ref:`view parameters<choice.views>`, *label* is the name of a view, and *dimension* chooses the menu (1
 for the second menu of a view pair).
@@ -340,10 +344,11 @@ Same as :func:`set<NatronEngine.ChoiceParam.setValue>`, in the given *dimension*
 
     :param option: :class:`str`
 
-Set the value to the given *option*. For a StrChoice parameter, *option* is an option ID, or else a label, exactly,
-case included: the recommended way to set a StrChoice parameter (see :ref:`StrChoice parameters<choice.strchoice>`).
-An option that the parameter doesn't have leaves the value unchanged, with a warning. For other choice parameters,
-the same as :func:`set(label)<NatronEngine.ChoiceParam.set>`.
+Set the value to the given *option*. For a StrChoice parameter, *option* is an option ID, or else the label of only one
+option, exactly, case included: the recommended way to set a StrChoice parameter (see :ref:`StrChoice
+parameters<choice.strchoice>`). An option that the parameter doesn't have, or a label that several options have, leaves
+the value unchanged, with a warning. For other choice parameters, the same as
+:func:`set(label)<NatronEngine.ChoiceParam.set>`.
 
 .. versionchanged:: 2.6
    StrChoice parameters take an option ID or a label.
@@ -373,8 +378,11 @@ Same as :func:`set(time)<NatronEngine.ChoiceParam.set`
 Set a new keyframe with the given *option* at the given *time*, in the given *dimension*. The *option* is an option ID
 or a label, as :func:`setValue(option)<NatronEngine.ChoiceParam.setValue>` takes it (an exact match for a StrChoice
 parameter, see :ref:`StrChoice parameters<choice.strchoice>`, else as :func:`set(label)<NatronEngine.ChoiceParam.set>`
-compares it); an option that the parameter doesn't have sets no keyframe, with a warning. While a PyPlug or a Python
-project file creates its nodes, an option that a StrChoice parameter doesn't have gives a keyframe on the default,
-with a warning, which gets the option if the plug-in adds it, as in an *.ntp* project.
+compares it); an option that the parameter doesn't have, or, for a StrChoice parameter, a label that several options
+have, sets no keyframe, with a warning. While a PyPlug or a Python project file creates its nodes, an option that a
+StrChoice parameter, or the menu of an OpenFX plug-in whose options have IDs and don't change, doesn't have gives a
+keyframe on the default, with a warning, which gets the option if the plug-in adds it, as in an *.ntp* project. A
+Python project or a PyPlug that Natron 2.6 writes sets the keyframes of these parameters by option ID, with this
+function: it needs Natron 2.6 or later.
 
 .. versionadded:: 2.6

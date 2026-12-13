@@ -195,6 +195,11 @@ Limitations
 - A keyframe whose tangents Natron would compute differently (edited, or computed by an older Natron)
   gets them explicitly, and reloads as a free keyframe: Natron no longer recomputes them when its
   neighbours change.
+- The keyframes of a menu are written by their option index, except those of the OpenFX menus whose
+  options the plug-in fixes (StrChoice parameters, and Choice parameters with option IDs), which are
+  written by option ID: a layer menu, for instance, doesn't have its options yet when the script sets
+  them. A *.ntp* file also saves the option of each keyframe of a menu whose options have IDs, which
+  the keyframe gets back when the options change.
 - A missing plug-in or PyPlug stops the load, where a *.ntp* file would load the rest of the project.
 - Saving a reloaded project again writes the same file.
 

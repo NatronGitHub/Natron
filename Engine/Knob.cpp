@@ -2518,8 +2518,9 @@ KnobHelper::hasAnimation() const
 // The end of the string literal or of the comment that starts at pos: the position after the closing quote of the
 // string (the closing three quotes of a triple-quoted string), or the position of the newline that ends the comment,
 // or end if it does not end before end; pos if neither starts there. In a string literal, a backslash escapes the next
-// character, as Python reads it, in a raw string too (r"a\"" is not closed by its second quote): the same rule as the
-// backward scan of parseTokenFrom().
+// character, as Python reads it, in a raw string too (r"a\"" is not closed by its second quote): "even in a raw
+// literal, quotes can be escaped with a backslash, but the backslash remains in the result" (The Python Language
+// Reference, String and Bytes literals).
 static std::size_t
 skipStringOrComment(const std::string& str,
                     std::size_t pos,
@@ -2550,6 +2551,166 @@ skipStringOrComment(const std::string& str,
     }
 
     return end;
+}
+
+typedef std::vector<std::pair<std::size_t, std::size_t> > TextRanges;
+
+// Whether the quote at quotePos starts an f-string: its prefix, the letters right before it, is f or F, alone or with
+// r or R (f, rf, fr, in any case), and is not the end of a longer name
+static bool
+isFStringQuote(const std::string& str,
+               std::size_t quotePos)
+{
+    std::size_t p = quotePos;
+    bool f = false;
+
+    while ( (p > 0) && (quotePos - p < 2) && (str[p - 1] != '\0') && std::strchr("rRfF", str[p - 1]) ) {
+        --p;
+        f = f || (str[p] == 'f') || (str[p] == 'F');
+    }
+
+    return f && ( (p == 0) || !( std::isalnum( (unsigned char)str[p - 1] ) || (str[p - 1] == '_') ) );
+}
+
+static std::size_t addTextRangesOfFString(const std::string& str, std::size_t pos, std::size_t end, TextRanges* ranges);
+static std::size_t addTextRangesOfField(const std::string& str, std::size_t pos, std::size_t end, TextRanges* ranges);
+
+// Adds the [start, end) of each string literal and comment in the code from pos to end, in order, as Python reads them
+// (skipStringOrComment()). In the replacement field of an f-string (inField), it stops at the '}' that ends the field,
+// or at the ':' that starts its format spec, outside the brackets of the field (a walrus is always in parentheses
+// there: f"{x:=10}" is the spec "=10"). Returns where it stopped.
+static std::size_t
+addTextRanges(const std::string& str,
+              std::size_t pos,
+              std::size_t end,
+              bool inField,
+              TextRanges* ranges)
+{
+    int depth = 0; // the parentheses, brackets and braces opened in the field
+    std::size_t i = pos;
+
+    while (i < end) {
+        const char c = str[i];
+        if ( ( (c == '"') || (c == '\'') ) && isFStringQuote(str, i) ) {
+            i = addTextRangesOfFString(str, i, end, ranges);
+            continue;
+        }
+        const std::size_t next = skipStringOrComment(str, i, end);
+        if (next != i) {
+            ranges->push_back( std::make_pair(i, next) );
+            i = next;
+            continue;
+        }
+        if (inField) {
+            if ( (c == '(') || (c == '[') || (c == '{') ) {
+                ++depth;
+            } else if ( (c == ')') || (c == ']') || (c == '}') ) {
+                if (depth == 0) {
+                    return i;
+                }
+                --depth;
+            } else if ( (c == ':') && (depth == 0) ) {
+                return i;
+            }
+        }
+        ++i;
+    }
+
+    return end;
+}
+
+// The replacement field of an f-string whose code starts at pos: its code, then its format spec (after a ':'), which is
+// text, except its nested fields ({...}), e.g. f"{x:#.3g}" or f"{x:>{width}}". Returns the position of the '}' that
+// ends it, or end.
+static std::size_t
+addTextRangesOfField(const std::string& str,
+                     std::size_t pos,
+                     std::size_t end,
+                     TextRanges* ranges)
+{
+    std::size_t i = addTextRanges(str, pos, end, true, ranges);
+
+    if ( (i < end) && (str[i] == ':') ) {
+        std::size_t pieceStart = i;
+        while ( (i < end) && (str[i] != '}') ) {
+            if (str[i] == '{') {
+                ranges->push_back( std::make_pair(pieceStart, i) );
+                i = addTextRangesOfField(str, i + 1, end, ranges);
+                if (i < end) {
+                    ++i; // the '}' is code, as the '{': the backward scan of parseTokenFrom() counts both
+                }
+                pieceStart = i;
+            } else {
+                ++i;
+            }
+        }
+        ranges->push_back( std::make_pair(pieceStart, i) );
+    }
+
+    return i;
+}
+
+// The f-string at pos: its literal parts are text; its replacement fields ({...}, not {{ or }}) are code, which Python
+// runs (e.g. f"{thisNode.a.getValue():.3f}"). Returns the position after its closing quote, or end.
+static std::size_t
+addTextRangesOfFString(const std::string& str,
+                       std::size_t pos,
+                       std::size_t end,
+                       TextRanges* ranges)
+{
+    const char c = str[pos];
+    const std::string triple(3, c);
+    const std::string quote = ( (pos + 3 <= end) && (str.compare(pos, 3, triple) == 0) ) ? triple : std::string(1, c);
+    bool raw = false;
+    for (std::size_t p = pos; (p > 0) && (pos - p < 2) && std::isalpha( (unsigned char)str[p - 1] ); --p) {
+        raw = raw || (str[p - 1] == 'r') || (str[p - 1] == 'R');
+    }
+    std::size_t pieceStart = pos;
+    std::size_t i = pos + quote.size();
+
+    while (i < end) {
+        if (str[i] == '\\') {
+            if ( !raw && (i + 2 < end) && (str[i + 1] == 'N') && (str[i + 2] == '{') ) {
+                // a named escape, \N{...}, is not a field
+                const std::size_t close = str.find('}', i + 2);
+                i = (close == std::string::npos) ? end : close + 1;
+            } else if ( (i + 1 < end) && ( (str[i + 1] == '{') || (str[i + 1] == '}') ) ) {
+                ++i; // a backslash doesn't escape a brace: \{x} is a backslash and a field
+            } else {
+                i += 2;
+            }
+        } else if ( (i + quote.size() <= end) && (str.compare(i, quote.size(), quote) == 0) ) {
+            ranges->push_back( std::make_pair(pieceStart, i + quote.size()) );
+
+            return i + quote.size();
+        } else if ( ( (str[i] == '{') || (str[i] == '}') ) && (i + 1 < end) && (str[i + 1] == str[i]) ) {
+            i += 2; // {{ or }}: a brace of the text
+        } else if (str[i] == '{') {
+            ranges->push_back( std::make_pair(pieceStart, i) );
+            i = addTextRangesOfField(str, i + 1, end, ranges); // at the '}' that ends the field
+            if (i < end) {
+                ++i; // the '}' is code, as the '{': the backward scan of parseTokenFrom() counts both
+            }
+            pieceStart = i;
+        } else {
+            ++i;
+        }
+    }
+    ranges->push_back( std::make_pair( pieceStart, std::min(i, end) ) );
+
+    return end;
+}
+
+// The [start, end) of each string literal and comment of str, in order, as Python reads them: the code of the
+// replacement fields of an f-string is not text
+static TextRanges
+stringAndCommentRanges(const std::string& str)
+{
+    TextRanges ranges;
+
+    addTextRanges(str, 0, str.size(), false, &ranges);
+
+    return ranges;
 }
 
 // The position of the closingChar that matches the openingChar at openingParenthesisPos, outside string literals
@@ -2653,6 +2814,9 @@ parseTokenFrom(int fromDim,
                std::string* output)
 {
     std::size_t pos;
+    // the string literals and comments, which Python doesn't run: a token inside one is not a call (e.g. an older
+    // call kept in a comment, "# was thisNode.a.getValue()"), and the backward scan below skips them whole
+    const TextRanges skipped = stringAndCommentRanges(str);
 
 //    std::size_t tokenSize;
     bool foundMatchingToken = false;
@@ -2661,6 +2825,17 @@ parseTokenFrom(int fromDim,
         pos = str.find(token, inputPos);
         if (pos == std::string::npos) {
             return false;
+        }
+        bool inStringOrComment = false;
+        for (std::size_t r = 0; r < skipped.size() && skipped[r].first <= pos; ++r) {
+            if (pos < skipped[r].second) {
+                inStringOrComment = true;
+                inputPos = skipped[r].second;
+                break;
+            }
+        }
+        if (inStringOrComment) {
+            continue;
         }
 
         *tokenStart = pos;
@@ -2772,33 +2947,25 @@ parseTokenFrom(int fromDim,
     // Find the start of the symbol: back to an operator, a space, a comma or an opening parenthesis, bracket or brace
     // that are not inside the parentheses, brackets or braces of the symbol itself, e.g.
     // getattr(thisGroup, "Blur" + str(n)).size, which stopped at the space and the "+" inside them, so that the script
-    // that registers the dependencies was invalid. A string literal is skipped whole: the characters inside it are
-    // not counted.
-    int i = (int)*tokenStart - 2;
+    // that registers the dependencies was invalid. A string literal or a comment is skipped whole: the characters
+    // inside it are not counted. They are found by the forward scan above (skipped): a comment can't be found from its
+    // end, and "# don't" is not a string.
+    const int symbolEnd = (int)*tokenStart - 1; // the '.' before the token, outside the skipped ranges
+    std::size_t nBefore = 0; // the skipped ranges before the symbol
+    while ( ( nBefore < skipped.size() ) && ( (int)skipped[nBefore].first < symbolEnd ) ) {
+        ++nBefore;
+    }
+    int i = symbolEnd - 1;
     int depth = 0; // the parentheses, brackets and braces closed, from the end of the symbol
     while (i >= 0) {
+        if ( (nBefore > 0) && ( i < (int)skipped[nBefore - 1].second ) ) {
+            // inside a string literal or a comment: back to the character before it
+            --nBefore;
+            i = (int)skipped[nBefore].first - 1;
+            continue;
+        }
         const char c = str[i];
-        if ( (c == '"') || (c == '\'') ) {
-            // back to the opening quote: a quote that an odd number of backslashes precede is escaped ("a\\" ends
-            // with an escaped backslash, not an escaped quote). The same in a raw string (r"..."), as Python reads
-            // it: "even in a raw literal, quotes can be escaped with a backslash, but the backslash remains in the
-            // result" (The Python Language Reference, String and Bytes literals), so r"a\" is not a string.
-            const auto isEscaped = [&str](int pos) {
-                int backslashes = 0;
-                for (int k = pos - 1; (k >= 0) && (str[k] == '\\'); --k) {
-                    ++backslashes;
-                }
-
-                return (backslashes % 2) == 1;
-            };
-            --i;
-            while ( (i >= 0) && !( (str[i] == c) && !isEscaped(i) ) ) {
-                --i;
-            }
-            if (i < 0) {
-                break; // no opening quote: the symbol starts at the start
-            }
-        } else if ( (c == ')') || (c == ']') || (c == '}') ) {
+        if ( (c == ')') || (c == ']') || (c == '}') ) {
             ++depth;
         } else if ( (c == '(') || (c == '[') || (c == '{') ) {
             if (depth == 0) {

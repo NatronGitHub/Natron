@@ -712,6 +712,93 @@ TEST(OfxChoiceRestore, KeyframesFollowTheirOptionIDs)
     }
 }
 
+// A Python project writes the keyframes of a Choice param with option IDs and fixed options by their option IDs, as the
+// .ntp saves them and as it writes the static value (param.set()), so that a newer version of the plug-in that
+// reorders its options gives each keyframe its option. A keyframe whose option the plug-in removed gets the default and
+// keeps its option, with a warning, as in the .ntp (KeyframesFollowTheirOptionIDs). A menu without option IDs is
+// written by its indices. Before, the keyframes of withIDs were written by their indices.
+TEST(OfxChoiceRestore, KeyframesRoundTripThroughPython)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginChoiceRestore) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginChoiceRestore);
+
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    project->resetProject();
+
+    std::string nodeName, label;
+    {
+        NodePtr node = createNode();
+        ASSERT_TRUE( bool(node) );
+        nodeName = node->getScriptName_mt_safe();
+        KnobChoicePtr withIDs = keyframed(node, "withIDs");
+        ASSERT_TRUE( bool(withIDs) && bool( keyframed(node, "noIDs") ) );
+        label = withIDs->getLabel();
+    }
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("Keys.py"), &savedPath, eProjectFileFormatPython ) );
+    const std::string script = NatronTest::readFile( dir + QString::fromUtf8("Keys.py") ).toStdString();
+    const std::size_t withIDsLines = script.find("getParam(\"withIDs\")");
+    const std::size_t noIDsLines = script.find("getParam(\"noIDs\")");
+    ASSERT_NE(std::string::npos, withIDsLines) << script;
+    ASSERT_NE(std::string::npos, noIDsLines) << script;
+    EXPECT_NE( std::string::npos, script.find("param.setValueAtTime(\"c\", 1)", withIDsLines) ) << script;
+    EXPECT_NE( std::string::npos, script.find("param.setValueAtTime(\"a\", 5)", withIDsLines) ) << script;
+    EXPECT_NE( std::string::npos, script.find("param.setValueAtTime(2, 1)", noIDsLines) ) << script;
+    // the project of a version of the plug-in that had an option that this one removed
+    std::string removed = script;
+    const std::size_t key = removed.find("param.setValueAtTime(\"c\", 1)", withIDsLines);
+    ASSERT_NE(std::string::npos, key);
+    removed.replace(key, std::strlen("param.setValueAtTime(\"c\""), "param.setValueAtTime(\"removedInV2\"");
+    ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromUtf8("Removed.py"), QByteArray::fromStdString(removed) ) );
+    // the keyframes on each other's options: each one gets its option by ID, not the index of the other one
+    std::string swapped = script;
+    swapped.replace(swapped.find("param.setValueAtTime(\"c\", 1)", withIDsLines), std::strlen("param.setValueAtTime(\"c\", 1)"), "param.setValueAtTime(\"a\", 1)");
+    swapped.replace(swapped.find("param.setValueAtTime(\"a\", 5)", withIDsLines), std::strlen("param.setValueAtTime(\"a\", 5)"), "param.setValueAtTime(\"c\", 5)");
+    ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromUtf8("Swapped.py"), QByteArray::fromStdString(swapped) ) );
+
+    struct Case
+    {
+        const char* fileName;
+        int atFrame1;
+        const char* idAtFrame1;
+        int atFrame5;
+        const char* idAtFrame5;
+        int warnings;
+    };
+    const Case cases[] = {
+        { "Keys.py", 2, "c", 0, "a", 0 },
+        { "Removed.py", 0, "removedInV2", 0, "a", 1 },
+        { "Swapped.py", 0, "a", 2, "c", 0 },
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.fileName);
+        appPTR->clearErrorLog_mt_safe();
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(c.fileName) ) );
+        NodePtr node = project->getNodeByName(nodeName);
+        ASSERT_TRUE( bool(node) );
+        KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("withIDs") );
+        ASSERT_TRUE( bool(knob) );
+        EXPECT_EQ( 2, knob->getKeyFramesCount(ViewIdx(0), 0) );
+        EXPECT_EQ( c.atFrame1, knob->getValueAtTime(1.) );
+        EXPECT_EQ( c.atFrame5, knob->getValueAtTime(5.) );
+        const KnobChoice::KeyframeOptionIDs ids = knob->getKeyframeOptionIDs();
+        ASSERT_EQ( 1u, ids.size() );
+        const std::map<double, std::string> expected = { { 1., c.idAtFrame1 }, { 5., c.idAtFrame5 } };
+        EXPECT_EQ(expected, ids[0]);
+        EXPECT_EQ( c.warnings, logCount("Warning: parameter \"" + label + "\" (withIDs): the option \"removedInV2\" of the keyframe at frame 1 does not exist, using the default \"A\"") );
+        KnobChoicePtr noIDs = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("noIDs") );
+        ASSERT_TRUE( bool(noIDs) );
+        EXPECT_EQ( 2, noIDs->getValueAtTime(1.) );
+        EXPECT_EQ( 0, noIDs->getValueAtTime(5.) );
+    }
+}
+
 // Keyframes copied from a Choice param in the Curve Editor or the Dope Sheet and pasted at other times onto another one
 // (CurveWidget::pasteKeyFramesFromClipBoardToSelectedCurve(), DSPasteKeysCommand): the clipboard has the option of each
 // keyframe (copyKeyframeOptions()), the paste sets the keyframes with their indices, then gives them their options

@@ -362,7 +362,7 @@ Example::
 
 As :func:`connectInput()<NatronEngine.Effect.connectInput>`, from any thread, also in a render callback: the main
 thread connects the input later (see :ref:`the functions that edit the graph<effectGraphEdits>`). It returns nothing;
-if the edit fails then, its error is printed.
+an edit made at once raises :class:`RuntimeError` if it fails, and a queued edit that fails prints its error.
 
 .. versionadded:: 2.6
 
@@ -870,7 +870,7 @@ but using app1.Blur1 would report the following error::
 
 As :func:`setScriptName()<NatronEngine.Effect.setScriptName>`, from any thread, also in a render callback: the main
 thread renames the node later (see :ref:`the functions that edit the graph<effectGraphEdits>`). It returns nothing;
-if the edit fails then, its error is printed.
+an edit made at once raises :class:`RuntimeError` if it fails, and a queued edit that fails prints its error.
 
 .. versionadded:: 2.6
 

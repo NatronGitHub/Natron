@@ -642,23 +642,27 @@ TEST_F(OfxStrChoiceParamTest, Copy)
 }
 
 // The Python ChoiceParam API works as for Choice params: the value is the option index, getOption() gives the
-// enum, setValue() takes an index or an enum.
+// enum, setValue() takes an index or an enum. (The index getters issue a FutureWarning for a StrChoice param, which
+// PythonOptionForms checks: ignored here.)
 TEST_F(OfxStrChoiceParamTest, PythonChoiceParam)
 {
     SKIP_IF_NO_PLUGIN();
     const std::string node = appPTR->getTopLevelInstance()->getAppIDString() + "." + _node->getFullyQualifiedName();
     const std::string script =
-        "p = " + node + ".getParam(\"str\")\n"
-        "assert type(p).__name__ == \"ChoiceParam\", type(p)\n"
-        "assert p.getValue() == 2, p.getValue()\n"
-        "assert p.getDefaultValue() == 2, p.getDefaultValue()\n"
-        "assert p.getNumOptions() == 4, p.getNumOptions()\n"
-        "assert p.getOption(2) == \"blue\", p.getOption(2)\n"
-        "assert list(p.getOptions()) == [\"red\", \"green\", \"blue\", \"alpha\"], p.getOptions()\n"
-        "p.setValue(\"alpha\")\n"
-        "assert p.getValue() == 3, p.getValue()\n"
-        "p.setValue(1)\n"
-        "assert p.getValue() == 1, p.getValue()\n";
+        "import warnings\n"
+        "with warnings.catch_warnings():\n"
+        "    warnings.simplefilter(\"ignore\", FutureWarning)\n"
+        "    p = " + node + ".getParam(\"str\")\n"
+        "    assert type(p).__name__ == \"ChoiceParam\", type(p)\n"
+        "    assert p.getValue() == 2, p.getValue()\n"
+        "    assert p.getDefaultValue() == 2, p.getDefaultValue()\n"
+        "    assert p.getNumOptions() == 4, p.getNumOptions()\n"
+        "    assert p.getOption(2) == \"blue\", p.getOption(2)\n"
+        "    assert list(p.getOptions()) == [\"red\", \"green\", \"blue\", \"alpha\"], p.getOptions()\n"
+        "    p.setValue(\"alpha\")\n"
+        "    assert p.getValue() == 3, p.getValue()\n"
+        "    p.setValue(1)\n"
+        "    assert p.getValue() == 1, p.getValue()\n";
     std::string error, output;
     EXPECT_TRUE( ::Natron::Python::interpretPythonScript(script, &error, &output) ) << error << output;
     EXPECT_EQ( std::string(), error );
@@ -1052,7 +1056,7 @@ TEST_F(OfxStrChoiceParamTest, PythonProjectKeepsKeyframeEnums)
 // A PyPlug or a project saved as Python by Natron 2.2 or older sets a choice by its option text
 // (param.set(<label>)), also where the Choice had an enum: a StrChoice param gets the only option of that text
 // (#2849; ofxNatron.h, kNatronOfxParamHostPropRestoresChoiceAsStrChoice), and keeps its value if two options have it,
-// with a warning, as for any option that it doesn't have.
+// with a warning, as for any option that it doesn't have; ChoiceParam.setValueAtTime() with that text sets no keyframe.
 TEST_F(OfxStrChoiceParamTest, PythonProjectOfNatron22SetsOptionText)
 {
     SKIP_IF_NO_PLUGIN();
@@ -1077,7 +1081,12 @@ TEST_F(OfxStrChoiceParamTest, PythonProjectOfNatron22SetsOptionText)
     ASSERT_EQ( 1, script.count(green) ) << script.constData();
     ASSERT_EQ( 1, script.count(one) ) << script.constData();
     script.replace( green, QByteArray("param.set(\"Green\")") );
-    script.replace( one, QByteArray("param.set(\"Same\")") );
+    // and a keyframe on a label that two options have, which is not a removed option either: no keyframe, which
+    // would keep the label as its option ID
+    const int oneAt = script.indexOf(one);
+    const int lineStart = script.lastIndexOf('\n', oneAt) + 1;
+    const QByteArray indent = script.mid(lineStart, oneAt - lineStart);
+    script.replace( one, QByteArray("param.set(\"Same\")\n") + indent + QByteArray("param.setValueAtTime(\"Same\", 3)") );
     ASSERT_TRUE( NatronTest::writeFile(dir + name, script) );
 
     appPTR->clearErrorLog_mt_safe();
@@ -1087,7 +1096,11 @@ TEST_F(OfxStrChoiceParamTest, PythonProjectOfNatron22SetsOptionText)
     EXPECT_EQ( std::string("green"), enumOf( paramHandle(loaded, "str") ) );
     EXPECT_EQ( std::string("other"), enumOf( paramHandle(loaded, "strSameLabels") ) );
     EXPECT_EQ( 0, logCount( std::string(), "(str): the option" ) );
-    EXPECT_EQ( 1, logCount( std::string(), "(strSameLabels): the option \"Same\" does not exist" ) );
+    EXPECT_EQ( 2, logCount( std::string(), "(strSameLabels): the option \"Same\" does not exist" ) );
+    KnobChoicePtr sameLabels = std::dynamic_pointer_cast<KnobChoice>( loaded->getKnobByName("strSameLabels") );
+    ASSERT_TRUE( bool(sameLabels) );
+    EXPECT_EQ( 0, sameLabels->getKeyFramesCount(ViewIdx(0), 0) );
+    EXPECT_TRUE( sameLabels->getKeyframeOptionIDs().empty() );
 }
 
 // paramCopy copies the keyframes by enum, offset by dstOffset, and the value by its enum: the params of two instances,
@@ -1274,7 +1287,8 @@ TEST_F(OfxStrChoiceParamTest, CascadingAndTooltips)
     destroy(node);
 }
 
-// ChoiceParam.setValue() and setValueAtTime() take an option ID, a label or an index (the option at that index now);
+// ChoiceParam.setValue() and setValueAtTime() take an option ID, a label that only one option has, or an index (the
+// option at that index now);
 // getValueID() and getValueIDAtTime() return the option ID. get(), getValue() and getValueAtTime(), which return the
 // index, issue a FutureWarning for a StrChoice param (shown outside __main__ too, #2635); an expression that reads one
 // gets the index, without a
@@ -1303,6 +1317,15 @@ TEST_F(OfxStrChoiceParamTest, PythonOptionForms)
         "    assert q.getValueID() == \"green\", q.getValueID()\n"
         "    q.setValue(0)\n"
         "    assert q.getValueID() == \"red\", q.getValueID()\n"
+        "    # a label that two options have is not an option, as for set() and the .ntp loader\n"
+        "    s = n.getParam(\"strSameLabels\")\n"
+        "    s.setValue(\"two\")\n"
+        "    s.setValue(\"Same\")\n"
+        "    assert s.getValueID() == \"two\", s.getValueID()\n"
+        "    s.setValueAtTime(\"Same\", 3)\n"
+        "    assert s.getValueIDAtTime(3) == \"two\", s.getValueIDAtTime(3)\n"
+        "    s.setValue(\"Other\")\n"
+        "    assert s.getValueID() == \"other\", s.getValueID()\n"
         "    # an expression gets the index\n"
         "    i = n.createIntParam(\"strIndex\", \"Index\")\n"
         "    i.setExpression(\"thisNode.strAnimates.getValueAtTime(frame)\", False)\n"
@@ -1335,4 +1358,8 @@ TEST_F(OfxStrChoiceParamTest, PythonOptionForms)
     ASSERT_TRUE( bool(knob) );
     EXPECT_EQ( 3, knob->getKeyFramesCount(ViewIdx(0), 0) );
     EXPECT_EQ( 1, logCount( std::string(), "the option \"nope\" does not exist, the value stays" ) );
+    EXPECT_EQ( 2, logCount( std::string(), "(strSameLabels): the option \"Same\" does not exist, the value stays" ) );
+    KnobChoicePtr sameLabels = std::dynamic_pointer_cast<KnobChoice>( _node->getKnobByName("strSameLabels") );
+    ASSERT_TRUE( bool(sameLabels) );
+    EXPECT_EQ( 0, sameLabels->getKeyFramesCount(ViewIdx(0), 0) );
 }
