@@ -31,7 +31,7 @@ Overview
      - When
      - What
    * - *Tests* (``ci.yml``)
-     - pull requests that are ready for review, pushes to ``master``,
+     - pull requests that are ready for review, merge groups, pushes to ``master``,
        ``RB-*`` and ``v*`` tags; Sunday 03:17 UTC; by hand
      - builds Natron with CMake and runs ``ctest`` on Linux, Windows and
        macOS
@@ -106,8 +106,10 @@ runs ``ctest`` (the ``Tests`` google-test binary, the Python-driven
 - **Linux** (``unix_test``): Ubuntu 24.04 with its Qt 5, PySide2 5.15.13 and
   Python 3.12 (pinned: Ubuntu 26.04 no longer ships PySide2), gcc and Ninja.
   Before building, it runs the unit tests of the Python tools (``python3 -m unittest discover -s
-  tools/utils -p 'test_*.py'``). The tests use the ``natron_testing``
-  builds of openfx-io (Ubuntu 24.04) and openfx-misc (Rocky Linux 9) and
+  tools/utils -p 'test_*.py'``, then those of ``tools/test_md2rst.py``,
+  ``tools/test_check_overlays.py``, ``tools/tutorials`` and the documentation's
+  plug-in tutorials). The tests use the ``natron_testing``
+  builds of openfx-io (its Ubuntu 24.04 zip) and openfx-misc (its Rocky Linux 9 zip) and
   OpenColorIO-Configs 2.6. openfx-misc's Shadertoy is built without OSMesa,
   so the ``ShadertoyOSMesaTest.*`` renders skip in the Linux and Windows jobs;
   the package workflows run them.
@@ -124,7 +126,7 @@ runs ``ctest`` (the ``Tests`` google-test binary, the Python-driven
   macOS build, so the tests that need it skip (``RenderSoak*`` and many
   ``headless.*`` ones).
 
-The jobs run on pull requests against ``master`` and ``RB-*``, and on pushes
+The jobs run on pull requests against ``master`` and ``RB-*``, on their merge groups, and on pushes
 to ``master``, ``RB-*`` and ``v*`` tags only: a topic branch is built once,
 through its pull request. In addition:
 
@@ -1433,11 +1435,10 @@ Other workflows
   listed in ``TSAN_EXCLUDED``, each with its reason (those too slow under
   ThreadSanitizer, the very deep graphs, and a test that compares render
   times), and with the large project of the weekly ``Tests`` run; the GPU
-  suites run on their own, on Mesa's software OpenGL, PoCL's CPU OpenCL and
-  the tests' fake CUDA driver, as in the ``Tests`` workflow; the overlay
-  drawing suites run on their own under Xvfb with Mesa's software OpenGL, and
-  so do, without a display, the search path suite and the deep graph suite
-  (for the runner's memory). The job fails if an excluded pattern no longer
+  suites, the overlay drawing suite among them, run on their own without a
+  display, on Mesa's software OpenGL, PoCL's CPU OpenCL and the tests' fake
+  CUDA driver, as in the ``Tests`` workflow, and so do the search path suite
+  and the deep graph suite (for the runner's memory). The job fails if an excluded pattern no longer
   matches a test, if fewer tests ran than ``Tests`` lists (without its
   disabled tests), or if a test (or a part of one) of a run of its own
   skipped. When ``xvfb-run`` fails after ``Tests`` passed, the run doesn't
