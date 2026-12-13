@@ -57,6 +57,10 @@ holder = app.createNode("fr.inria.built-in.Group")
 check(holder is not None, "createNode(Group) failed")
 holder.createDoubleParam("tHold", "Hold")
 holder.refreshUserParamsGUI()
+# the Group's graph may have opened as a tab of the node graph's pane, in front of it (when a graph had the focus
+# before: Gui::createGroupGui()): the steps below need the main node graph shown, which a hidden widget's
+# setFocus() can't give the focus to
+show_tab("nodeGraph")
 open_settings_panel(holder)
 click_page(holder, "User")  # the user parameters are on the User page
 open_settings_panel(first)
