@@ -682,3 +682,34 @@ def play_and_stop_before_quit(app):
     # no settle time: the stop is processed (the timer is armed), and the timer has not fired yet
     check(NatronGuiTest.waitIdle(10, 0.0), "the playback did not stop with K")
     print("stopped at frame %d" % v.getCurrentFrame())
+
+
+def type_uncommitted_and_quit(text):
+    """Types text in a numeric field of a Group's parameter without committing it, then quits (natron.quit(0)).
+
+    The exit tests of a typed, uncommitted field call it: quitting closes the project (its parameters are deleted),
+    then hides the window, which takes the focus from the field, and the field's focus out commits its text. Only
+    the real focus (NATRON_TEST_NO_FOCUS=0, which Tests/CMakeLists.txt sets for these tests) gives the field that
+    focus out, so the function fails with the synthetic focus, and when the field doesn't have the focus.
+    """
+    check(not synthetic_focus(), "this test needs the real focus (NATRON_TEST_NO_FOCUS=0)")
+    QtWidgets = qt_modules()[2]
+    node = natron.getGuiInstance(0).createNode("fr.inria.built-in.Group")
+    check(node is not None, "createNode(Group) failed")
+    param = node.createDoubleParam("tPlain", "Plain")
+    node.refreshUserParamsGUI()
+    open_settings_panel(node)
+    click_page(node, "User")
+    fields = param_widgets("tPlain", "SpinBox")
+    check(len(fields) == 1, "the field of tPlain: %r" % fields)
+    fields[0].setObjectName("f_tPlain")
+    click("f_tPlain", fields[0].width() / 2.0, fields[0].height() / 2.0)
+    NatronGuiTest.sendKey("f_tPlain", "Ctrl+A")
+    type_text(fields[0], text)
+    wait_idle()
+    check(QtWidgets.QApplication.focusWidget() is fields[0],
+          "the field doesn't have the focus: %r has it" % QtWidgets.QApplication.focusWidget())
+    check(fields[0].text() == text and param.get() == 0.0,
+          "%r typed, not committed: the field shows %r, the value %r" % (text, fields[0].text(), param.get()))
+    natron.quit(0)
+    print("natron.quit() returned")

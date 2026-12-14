@@ -1009,6 +1009,12 @@ KnobGuiValue::onSpinBoxValueChanged()
     SpinBox* changedBox = qobject_cast<SpinBox*>( sender() );
     KnobDoubleBasePtr doubleKnob = _imp->getKnobAsDouble();
     KnobIntBasePtr intKnob = _imp->getKnobAsInt();
+    if (!doubleKnob && !intKnob) {
+        // the parameter is gone, its field not yet: e.g. a value typed but not committed when Natron quits, which
+        // closes the project, then hides the window, whose focus out commits the field (as
+        // KnobGuiString::onLineChanged() does)
+        return;
+    }
     int spinBoxDim = -1;
     std::vector<double> oldValue( _imp->spinBoxes.size() );
     std::vector<double> newValue( _imp->spinBoxes.size() );
