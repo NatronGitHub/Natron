@@ -111,9 +111,23 @@ Code (Natron)
   headers. See :doc:`design-techniques`.
 - **Keep saved projects and scripts working.** The ``*Serialization`` classes
   and the ``Py*`` Python API are backward-compatibility-critical: bump
-  ``BOOST_CLASS_VERSION`` on a serialization change, and keep the Python API
-  stable (see :doc:`python-bindings`). For the plug-ins, see `Differences
-  between the repositories`_.
+  ``BOOST_CLASS_VERSION`` on the first serialization change since the last
+  official release (a version that no release saved changes in place), and
+  keep the Python API stable (see :doc:`python-bindings`). Which files count
+  is in the next rule; for the plug-ins, see `Differences between the
+  repositories`_.
+- **Compatibility only with official releases,** in every repository
+  (Natron, openfx and the plug-ins): projects, presets, saved file formats,
+  plug-in identifiers and versions, settings and APIs stay compatible with
+  what an official release (a tag) saved or exposed; the ``natron_testing``
+  and ``natron-weekly`` releases don't count. Nothing that only
+  development builds, weekly packages or unmerged branches produced gets
+  conversion code, aliases, fallbacks or version checks: when a change breaks
+  such files, the pull request description says so, and the user re-checks
+  or re-creates them. Deprecated things are removed, unless they are upstream
+  OpenFX API or the public API of an official release. *Why: compatibility
+  code for files that no release wrote protects no user, and it stays in the
+  code for good.*
 - **Qt 5 and Qt 6 must both build**: prefer APIs that both have, then the
   shims of ``Global/QtCompat.h``, then ``QT_VERSION_CHECK`` guards.
 - **Never silence deprecation warnings** (no pragmas, ``-Wno-deprecated*`` or
@@ -148,6 +162,8 @@ Code (plug-ins)
 - **Use** ``OFXS_PI`` (from SupportExt), never ``M_PI`` or the other ``M_*``
   constants: they aren't standard C++, and MSVC needs ``_USE_MATH_DEFINES``
   for them.
+- **Compatibility only with official releases:** see `Code (Natron)`_; the
+  plug-in versions are in `Differences between the repositories`_.
 
 .. _maint-reference-host-parity:
 
@@ -219,8 +235,8 @@ the plug-ins.
   blocks the merge.
 - **The OFX ABI is fixed:** plug-in binaries keep working. Never change the
   layout of a suite struct; version a suite you extend.
-- **Deprecated things are removed,** not kept, unless they are upstream OpenFX
-  API or the public API of an official release.
+- **Deprecated things are removed:** see the compatibility rule in `Code
+  (Natron)`_, which covers every repository and lists the exceptions.
 - **Overlays:** keep an overlay's OpenGL drawing (V1) and add a DrawSuite
   version (V2) where possible; Natron uses the V1 overlay of a plug-in that
   has both. The details are in :doc:`openfx-host`.
@@ -1532,9 +1548,10 @@ Differences between the repositories
        go at the end: Nuke and Resolve restore a choice by its index, Natron by
        its option id. openfx-gmic is the exception: its plug-in version is
        G'MIC's major.minor (see `Releases`_).
-       openfx-supportext: a fix that changes plausible output of existing
-       projects keeps the old behaviour behind a flag that the plug-in enables
-       for its old version (crash, NaN and garbage fixes excepted). Library
+       openfx-supportext: a fix that changes plausible output of projects
+       saved by an official release keeps the old behaviour behind a flag
+       that the plug-in enables for its old version (crash, NaN and garbage
+       fixes excepted). Library
        upgrades in 2.6 (e.g. ImageMagick 7, a new G'MIC) may change the output;
        old results need Natron 2.5.
    * - C++ standard
@@ -1784,3 +1801,12 @@ and the rule each one replaced, so that the rules themselves need no dates:
        skip an unchanged weekly (it replaced "the macOS and Windows packages
        always rebuild"). After an update, the macOS SDK rebuilds a broken
        build tool once from source, and fails only if it is still broken.
+   * - 2026-12-14
+     - Compatibility only with official releases: in every repository,
+       projects, presets, saved file formats, plug-in identifiers and
+       versions, settings and APIs stay compatible with what a tagged release
+       saved or exposed; what only development builds, weekly packages or
+       unmerged branches produced gets no conversion code, aliases, fallbacks
+       or version checks, and a pull request that breaks such files says so
+       in its description; ``BOOST_CLASS_VERSION`` is bumped at most once per
+       release cycle. It extends the 2026-11-22 rule on deprecated things.
