@@ -156,7 +156,7 @@ Table 2: ofxParam.h, parameter types
    * - T10
      - `ofxParameter.rst:264-309 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L264-L309>`__ StrChoice behaviour (store the enum, restore by enum, unknown enum → default)
      - SHOULD
-     - The project saves the enum (the option string of the ``KnobChoice``, T8) and restores it by exact match (``KnobChoice::eOptionRestorationExactIDOrDefault``); an enum that is not found gives the default, which is the plug-in's (not the option index saved in the project). Options and enums changed on an instance keep the selected enum. ChoiceOrder: T9
+     - The project saves the enum (the option string of the ``KnobChoice``, T8) and restores it by exact match, else by the only enum that differs from it by letter case only (``KnobChoice::eOptionRestorationExactIDOrDefault``); an enum that is not found gives the default, which is the plug-in's (not the option index saved in the project). Options and enums changed on an instance keep the selected enum. ChoiceOrder: T9
      - OK
    * - T11
      - `ofxParameter.rst:311-331 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L311-L331>`__, `ofxParameter.rst:798-847 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L798-L847>`__ String modes: SingleLine/MultiLine/FilePath/DirectoryPath/Label/RichText

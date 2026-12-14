@@ -582,8 +582,10 @@ public:
         // OFX StrChoice params, whose value is the option ID: "finds and selects the option with the
         // corresponding enum". An option that is not found (removed by the plug-in) gives the default
         // value, as the spec recommends. The default is not loaded from the project: it is an option index.
-        // setValueFromID() and the options set again (populateChoices()...) also match the exact ID only;
-        // an option that the plug-in removed from an instance gives the default too.
+        // The saved ID matches exactly, else the only option ID that differs from it by letter case only (#2953), as
+        // setValueFromID() matches it. When the options are set again (populateChoices()...), the selected option
+        // and those of the keyframes match exactly: an option that the plug-in removed from an instance gives the
+        // default too, and gets selected again if the plug-in appends it.
         eOptionRestorationExactIDOrDefault,
         // The value is an index that keeps its meaning when the options change: the view params of the Nuke
         // OFX extension (OfxViewChooserInstance, OfxViewPairInstance), whose options are the project's views
@@ -812,9 +814,10 @@ private:
 
     void findAndSetOldChoice();
 
-    // the index of the entry that matches optionID (choiceMatch(), or the exact ID for
-    // eOptionRestorationExactIDOrDefault), -1 if none; the caller holds _entriesMutex
-    int matchOption_locked(const std::string& optionID, ChoiceOption* matchedEntry) const;
+    // the index of the entry that matches optionID (choiceMatch(), or for eOptionRestorationExactIDOrDefault the exact
+    // ID, else, if caseInsensitive, the only ID that differs by letter case only), -1 if none; the caller holds
+    // _entriesMutex
+    int matchOption_locked(const std::string& optionID, ChoiceOption* matchedEntry, bool caseInsensitive = true) const;
 
     // isActiveEntryPresentInEntries(); the caller holds _entriesMutex
     bool isActiveEntryPresentInEntries_locked() const;

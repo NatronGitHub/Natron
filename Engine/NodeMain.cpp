@@ -747,6 +747,10 @@ Node::storeKnobsLinks(const NodeSerialization & serialization,
                 knob = getKnobByName(name);
             }
         }
+        if (!knob) {
+            // a parameter renamed by letter case only, which loadKnob() loaded (#2935)
+            knob = getKnobOfSavedCaseVariant(*it, knobsValues);
+        }
         if ( !knob && (*it)->getKnob() && ( (*it)->getKnob()->typeName() == KnobBool::typeNameStatic() ) ) {
             // a Boolean that a Choice replaced (loadChoiceFromReplacedBoolean() loaded its values): its expressions
             // and links go to the Choice

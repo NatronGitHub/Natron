@@ -1969,9 +1969,10 @@ ChoiceParam::set(const QString& label,
     }
     recordForUndoGroup(knob);
     if ( app && app->isCreatingPythonGroup() && (knob->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) &&
-         !choiceID.empty() && !knob->hasOption_mt_safe(choiceID) ) {
+         !choiceID.empty() && ( knob->getEntryID_mt_safe( knob->matchOption_mt_safe(choiceID) ) != choiceID ) ) {
         // A PyPlug or a Python project of Natron 2.2 or older set the label of the option, not its enum: the only
-        // option with that label, as the .ntp loader does (Node::loadKnob(), KnobChoice::uniqueLabelIndex_mt_safe())
+        // option with that label, before an enum that differs from it by letter case only, as the .ntp loader does
+        // (Node::loadKnob(), KnobChoice::uniqueLabelIndex_mt_safe())
         const int index = knob->uniqueLabelIndex_mt_safe(choiceID);
         if (index >= 0) {
             knob->setValue(index, ViewSpec::current(), dimension);
@@ -1995,7 +1996,7 @@ ChoiceParam::set(const QString& label,
         knob->setActiveEntry( ChoiceOption(choiceID) );
     }
     if ( (knob->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) && !knob->hasOption_mt_safe(choiceID) ) {
-        // a StrChoice param matches the exact enum: say that an enum that it doesn't have changed nothing
+        // a StrChoice param matches its enums (KnobChoice::matchOption_mt_safe()): say that an enum that it doesn't have changed nothing
         warnUnknownOption( knob, QString::fromUtf8( choiceID.c_str() ) );
     }
 }
@@ -2028,9 +2029,9 @@ ChoiceParam::optionIndex(const KnobChoicePtr& knob,
                          const QString& option)
 {
     const std::string s = option.toStdString();
-    // the option as set() and the .ntp loader match it; for a StrChoice param (the exact option ID), else the label
-    // (which may change in another version of the plug-in), exactly, if only one option has it, as set() and the .ntp
-    // loader find a label (KnobChoice::uniqueLabelIndex_mt_safe())
+    // the option as set() and the .ntp loader match it; for a StrChoice param (the option ID, exactly or by letter
+    // case), else the label (which may change in another version of the plug-in), exactly, if only one option has it,
+    // as set() and the .ntp loader find a label (KnobChoice::uniqueLabelIndex_mt_safe())
     const int index = knob->matchOption_mt_safe(s);
     if ( (index >= 0) || (knob->getOptionRestoration() != KnobChoice::eOptionRestorationExactIDOrDefault) ) {
         return index;

@@ -54,6 +54,7 @@
 #ifdef DEBUG
 #include "Global/FloatingPointExceptions.h"
 #endif
+#include "Global/StrUtils.h"
 
 #include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppInstance.h"
@@ -1452,7 +1453,11 @@ Node::notifyKnobChanges(const std::vector<KnobIPtr>& knobs,
         }
         others.clear();
         for (const KnobSerializationPtr& value : values) {
-            const KnobIPtr knob = getKnobByName( value->getName() );
+            // (or the knob of a parameter renamed by letter case only, as loadKnobs() loaded it, #2935)
+            KnobIPtr knob = getKnobByName( value->getName() );
+            if (!knob) {
+                knob = getKnobOfSavedCaseVariant(value, values);
+            }
             if ( knob && !isFileOrDecoderChoice( knob->getName() ) ) {
                 // the values only: the hidden and disabled states stay those that the plug-in set for the file, as on
                 // a project load (loadKnobs())
@@ -1629,6 +1634,65 @@ Node::restoreSublabel()
     }
 }
 
+KnobSerializationPtr
+Node::getSavedCaseVariant(const KnobIPtr& knob,
+                          const std::list<KnobSerializationPtr>& knobsValues) const
+{
+    const std::string& name = knob->getName();
+    KnobSerializationPtr caseVariant;
+
+    for (const KnobSerializationPtr& saved : knobsValues) {
+        if (saved->getName() == name) {
+            // the exact name
+
+            return KnobSerializationPtr();
+        }
+        if ( StrUtils::iequals(saved->getName(), name) ) {
+            if (caseVariant) {
+                // two case variants
+
+                return KnobSerializationPtr();
+            }
+            caseVariant = saved;
+        }
+    }
+    if (!caseVariant) {
+        return caseVariant;
+    }
+    for (const KnobIPtr& other : getKnobs()) {
+        if ( (other != knob) && StrUtils::iequals( other->getName(), caseVariant->getName() ) ) {
+            // also the case variant of another knob
+
+            return KnobSerializationPtr();
+        }
+    }
+    const ProjectBeingLoadedInfo projectInfos = getApp()->getProjectBeingLoadedInfo();
+    for (const KnobSerializationPtr& saved : knobsValues) {
+        std::string compatName = saved->getName();
+        if ( filterKnobNameCompat(getPluginID(), getMajorVersion(), getMinorVersion(), projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, &compatName) &&
+             ( (compatName == name) || (saved == caseVariant) ) ) {
+            // a saved knob that the filters rename to knob, or the case variant renamed to another knob
+
+            return KnobSerializationPtr();
+        }
+    }
+
+    return caseVariant;
+} // Node::getSavedCaseVariant
+
+KnobIPtr
+Node::getKnobOfSavedCaseVariant(const KnobSerializationPtr& saved,
+                                const std::list<KnobSerializationPtr>& knobsValues) const
+{
+    for (const KnobIPtr& knob : getKnobs()) {
+        if ( StrUtils::iequals( knob->getName(), saved->getName() ) && (getSavedCaseVariant(knob, knobsValues) == saved) ) {
+            return knob;
+        }
+    }
+
+    return KnobIPtr();
+}
+
 bool
 Node::loadKnob(const KnobIPtr & knob,
                const NodeSerialization & serialization,
@@ -1670,12 +1734,14 @@ Node::loadKnob(const KnobIPtr & knob,
         }
     }
 
+    const KnobSerializationPtr caseVariant = getSavedCaseVariant(knob, knobsValues);
+
     bool loaded = false;
     for (NodeSerialization::KnobValues::const_iterator it = knobsValues.begin(); it != knobsValues.end(); ++it) {
 
         std::string serializedName = (*it)->getName();
         bool foundMatch = false;
-        if (serializedName == knob->getName()) {
+        if ( (serializedName == knob->getName()) || (*it == caseVariant) ) {
             foundMatch = true;
         } else {
             if (filterKnobNameCompat(getPluginID(), getMajorVersion(), getMinorVersion(), projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, &serializedName)) {
@@ -1735,15 +1801,19 @@ Node::loadKnob(const KnobIPtr & knob,
                         filterKnobChoiceOptionCompat(getPluginID(), pluginMajorVersion, pluginMinorVersion, projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, (*it)->getName(), &optionID);
                         id = isChoice->choiceRestorationId(choiceSerialized, optionID);
                     }
-                    if ( (id < 0) && !optionID.empty() &&
+                    if ( ( (id < 0) || (isChoice->getEntryID_mt_safe(id) != optionID) ) && !optionID.empty() &&
                          ( (*it)->_version < KNOB_SERIALIZATION_CHANGE_PLANES_SERIALIZATION ) &&
                          (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) ) {
                         // Natron 2.2 and older (knob serialization 13 or older) saved the label of the option, also
                         // when the plug-in gave it an enum (kOfxParamPropChoiceEnum): a StrChoice param, which
-                        // matches enums only, finds it by its label, if only one option has it. Newer files saved
-                        // the enum: an unknown one gets the default ("it is recommended that the host use the
-                        // default value", OFX 1.5 StrChoice params).
-                        id = isChoice->uniqueLabelIndex_mt_safe(optionID);
+                        // matches enums only, finds it by its label, if only one option has it, before an enum that
+                        // differs from it by letter case only (#2953). Newer files saved the enum: an unknown one gets
+                        // the default ("it is recommended that the host use the default value", OFX 1.5 StrChoice
+                        // params).
+                        const int labelIndex = isChoice->uniqueLabelIndex_mt_safe(optionID);
+                        if (labelIndex >= 0) {
+                            id = labelIndex;
+                        }
                     }
                     isChoice->choiceRestoration(choiceSerialized, optionID, id, choiceData->_dimensionChoiceStrings, choiceData->_keyframeChoiceStrings);
                     //if (id >= 0) {

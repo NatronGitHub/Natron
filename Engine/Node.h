@@ -236,6 +236,16 @@ private:
     // plane, the plane that writers write today
     bool isWriterColorLayerHelper(const KnobSerialization& saved) const;
 
+    // The saved knob whose name differs from the name of knob by letter case only, which loadKnob() loads into knob: a
+    // parameter that its plug-in renamed so (#2935). Null if a saved knob has the name of knob (exactly or through
+    // filterKnobNameCompat()), if another saved knob differs from it by case only, if another knob of the node has
+    // the saved name up to case, or if filterKnobNameCompat() renames the saved knob.
+    KnobSerializationPtr getSavedCaseVariant(const KnobIPtr& knob, const std::list<KnobSerializationPtr>& knobsValues) const;
+
+    // The knob of the node that saved, one of knobsValues, is the case variant of (getSavedCaseVariant()), or null
+    KnobIPtr getKnobOfSavedCaseVariant(const KnobSerializationPtr& saved,
+                                       const std::list<KnobSerializationPtr>& knobsValues) const;
+
 public:
 
     void restoreUserKnobs(const NodeSerialization& serialization);
