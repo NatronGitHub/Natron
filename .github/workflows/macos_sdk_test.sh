@@ -1,7 +1,7 @@
 #!/bin/bash
-# Unit test of macos_sdk.sh without GitHub: pin (missing, malformed, stale and current pins),
-# where (the macos-sdk release, or the run of an artifact) and download of an artifact (a fake gh:
-# checked against a SHA-256, or the artifact's own .sha256). Run it after changing macos_sdk.sh:
+# Unit test of macos_sdk.sh without GitHub: pin (missing, duplicate, malformed, stale and current
+# pins, another branch's), branch, where (the macos-sdk release, or the run of an artifact) and
+# download of an artifact (a fake gh: checked against a SHA-256, or the artifact's own .sha256). Run it after changing macos_sdk.sh:
 # .github/workflows/macos_sdk_test.sh
 set -euo pipefail
 
@@ -9,7 +9,7 @@ script=$(cd "$(dirname "$0")" && pwd)/macos_sdk.sh
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 failed=0
-export SDK_PINS=$tmp/pins SDK_RELEASE_ASSETS=$tmp/assets SDK_RELEASE_NOW=1796040000
+export SDK_PINS=$tmp/pins SDK_BRANCH=RB-2.6 SDK_RELEASE_ASSETS=$tmp/assets SDK_RELEASE_NOW=1796040000
 
 # check NAME EXPECTED ACTUAL
 check() {
@@ -30,18 +30,36 @@ id=natron-sdk-macos-arm64-$key-20261214-123456789
 : > "$SDK_PINS"
 check "pin: no line, an error" "::error::tools/sdk-pins.txt pins no macO
 status 1" "$(pin arm64)"
-echo "macos-arm64 $id $sum" > "$SDK_PINS"
+echo "RB-2.6 macos-arm64 $id $sum" > "$SDK_PINS"
 check "pin: the current definition" "$id $sum" "$("$script" pin arm64)"
 check "pin: another arch is not pinned" "status 1" "$(pin x86_64 | tail -1)"
-echo "macos-arm64 natron-sdk-macos-arm64-0123456789abcdef-20261214-123456789 $sum" > "$SDK_PINS"
+# the lines of the other branches are ignored: RB-2.6's, of any key, whatever comes first
+printf '%s\n' "RB-2.7 macos-arm64 natron-sdk-macos-arm64-0123456789abcdef-20261214-1 $sum" "RB-2.6 macos-arm64 $id $sum" > "$SDK_PINS"
+check "pin: the line of this branch, another branch's ignored" "$id $sum" "$("$script" pin arm64)"
+check "pin: a branch without a line" "status 1" "$(SDK_BRANCH=RB-2.8 pin arm64 | tail -1)"
+printf '%s\n' "RB-2.6 macos-arm64 $id $sum" "RB-2.6 macos-arm64 $id $sum" > "$SDK_PINS"
+check "pin: two lines of the arch" "::error::tools/sdk-pins.txt has more tha
+status 1" "$(pin arm64)"
+# the branch: SDK_BRANCH, else that of the base branch of a pull request, of a release branch or
+# tag, else of Global/Macros.h
+check "branch: SDK_BRANCH" "RB-2.6" "$("$script" branch)"
+check "branch: an SDK_BRANCH that isn't a release branch" "2" "$(SDK_BRANCH=main "$script" branch > /dev/null 2>&1 || echo $?)"
+check "branch: a merge queue's branch" "RB-2.7" "$(env -u SDK_BRANCH -u GITHUB_BASE_REF GITHUB_REF_NAME=gh-readonly-queue/RB-2.7/pr-12-0123abcd "$script" branch)"
+check "branch: a pull request's base branch" "RB-2.7" "$(env -u SDK_BRANCH GITHUB_BASE_REF=RB-2.7 GITHUB_REF_NAME=1234/merge "$script" branch)"
+check "branch: a push to a release branch" "RB-2.7" "$(env -u SDK_BRANCH -u GITHUB_BASE_REF GITHUB_REF_NAME=RB-2.7 "$script" branch)"
+check "branch: a tag" "RB-2.7" "$(env -u SDK_BRANCH GITHUB_BASE_REF= GITHUB_REF_NAME=v2.7.0-rc1 "$script" branch)"
+# shellcheck disable=SC1091
+tree=$(. "$(dirname "$script")/../../tools/jenkins/release-ref.sh" && natron_tree_version "$(dirname "$script")/../..")
+check "branch: another branch, of Global/Macros.h" "RB-$tree" "$(env -u SDK_BRANCH -u GITHUB_BASE_REF GITHUB_REF_NAME=feature-x "$script" branch)"
+echo "RB-2.6 macos-arm64 natron-sdk-macos-arm64-0123456789abcdef-20261214-123456789 $sum" > "$SDK_PINS"
 check "pin: stale" "::error::the pinned macOS arm64 SDK natr
 status 1" "$(pin arm64)"
-echo "macos-arm64 $id 0123" > "$SDK_PINS"
+echo "RB-2.6 macos-arm64 $id 0123" > "$SDK_PINS"
 check "pin: no SHA-256" "status 1" "$(pin arm64 | tail -1)"
-echo "macos-arm64 natron-sdk-macos-arm64-$key $sum" > "$SDK_PINS"
+echo "RB-2.6 macos-arm64 natron-sdk-macos-arm64-$key $sum" > "$SDK_PINS"
 check "pin: an id without date and run" "status 1" "$(pin arm64 | tail -1)"
 
-echo "macos-arm64 natron-sdk-macos-arm64-0123456789abcdef-20261214-123456789 $sum" > "$SDK_PINS"
+echo "RB-2.6 macos-arm64 natron-sdk-macos-arm64-0123456789abcdef-20261214-123456789 $sum" > "$SDK_PINS"
 check "pin any: a stale pin, for an update" "natron-sdk-macos-arm64-0123456789abcdef-20261214-123456789 $sum" "$("$script" pin arm64 any)"
 check "check: the current definition" "0" "$("$script" check arm64 "$id" > /dev/null 2>&1; echo $?)"
 check "check: stale" "1" "$("$script" check arm64 natron-sdk-macos-arm64-0123456789abcdef-20261214-1 > /dev/null 2>&1; echo $?)"

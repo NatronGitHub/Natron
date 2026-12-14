@@ -1,12 +1,10 @@
 name: Linux packages
 
 # Linux portable archives, x86_64 and aarch64 (#1498, #1654, #1655):
-# 1. the Rocky Linux 9 SDK image (tools/docker/natron-sdk-rockylinux), only when its definition
-#    changed (the hash of the files that build it, linux_sdk_hash.sh) or on demand ("rebuild_sdk"), built in stages
-#    (linux_sdk_stage.yml) and pushed to ghcr.io/<owner>/natron-sdk-rockylinux9 as :<hash> and,
-#    on the default branch, :latest (multi-arch; :<hash>-amd64 and :<hash>-arm64 per arch), with
-#    the directions to its source, /opt/Natron-sdk/SOURCES.txt (build.sh, #2675); on RB-2.6, its
-#    SDK_HOME is also published as an archive on the linux-sdk release (sdk_archive);
+# 1. the Rocky Linux 9 SDK image that tools/sdk-pins.txt pins, by its digest (linux_sdk.sh pin):
+#    never built or updated here, only by linux_sdk.yml (#2952). The run fails, with the way out,
+#    if the pin is missing or stale (the SDK definition, linux_sdk_hash.sh, changed), or if the
+#    image of the pinned digest is missing;
 # 2. the package: tools/jenkins/launchBuildMain.sh in the SDK image (CMake builds of Natron and
 #    the plug-ins, the bundled unit tests, the portable archive, whose system libraries and
 #    symbol versions build-Linux-installer.sh checks against Rocky Linux 9.0, checkBundle);
@@ -28,7 +26,7 @@ name: Linux packages
 # job), and add them, dated, to the natron-weekly pre-release (30 days, #2156), with their build
 # key. The plug-ins are built from their moving branches (Global/plugin-branches.sh): a weekly run
 # builds nothing only if its build key (build_key: the commits of Natron, the plug-ins,
-# osmesa-install and Natron-Tests, and the SDK hash) is the one of the latest natron-weekly
+# osmesa-install and Natron-Tests, and the pinned SDKs) is the one of the latest natron-weekly
 # build; its test and test_latest jobs still run, on that natron-weekly build (#2164). GPL
 # only (no COMMERCIAL build, see tools/jenkins/README.md).
 on:
@@ -38,10 +36,6 @@ on:
         description: 'Natron-Tests branch, tag or full commit SHA (actions/checkout takes no short SHA) to test with (default master), e.g. the branch of a Natron-Tests pull request'
         required: false
         default: master
-      rebuild_sdk:
-        description: 'Rebuild the SDK image from scratch (newest Rocky Linux 9 base image and packages, no layer cache), even if its definition did not change'
-        type: boolean
-        default: false
   schedule:
   - cron: '47 4 * * 0'
   push:
@@ -61,14 +55,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # The build key (#2156). The packages of this workflow are pinned: the SDK image of its hash,
-  # and the sources at their commits (Natron, the plug-ins of Global/plugin-branches.sh,
-  # osmesa-install, Natron-Tests). So a weekly run whose key equals the one recorded with the
-  # latest natron-weekly build of each arch builds and publishes nothing (sdk_release.sh
-  # unchanged), and says so in its summary; manual and tag runs always build. Only package (and
-  # the SDK jobs) are pinned: test (the rockylinux/rockylinux:9 image and dnf) and test_latest
-  # (the runner image and apt) roll, so on such a week they still run, on that natron-weekly
-  # build of each arch (weekly_<arch>), and a failure fails the run (#2164). The key and its
+  # The build key (#2156). The packages of this workflow are pinned: the SDK images that
+  # tools/sdk-pins.txt pins (their ids), and the sources at their commits (Natron, the plug-ins
+  # of Global/plugin-branches.sh, osmesa-install, Natron-Tests). So a weekly run whose key equals
+  # the one recorded with the latest natron-weekly build of each arch builds and publishes
+  # nothing (sdk_release.sh unchanged), and says so in its summary; manual and tag runs always
+  # build. Only package is pinned: test (the rockylinux/rockylinux:9 image and dnf) and
+  # test_latest (the runner image and apt) roll, so on such a week they still run, on that
+  # natron-weekly build of each arch (weekly_<arch>), and a failure fails the run (#2164). The key and its
   # inputs are the build-key artifact, which natron_testing publishes with the packages. A tag
   # run's key is never published (only RB-2.6's weekly and manual runs publish one); on a release
   # tag, it has the commits of the plug-ins' Natron-<version> tags, which the build uses.
@@ -81,7 +75,6 @@ jobs:
       # when the other one didn't; only used when skip is true)
       weekly_x86_64: ${{ steps.key.outputs.weekly_x86_64 }}
       weekly_aarch64: ${{ steps.key.outputs.weekly_aarch64 }}
-      sdk_hash: ${{ steps.key.outputs.sdk_hash }}
       io_commit: ${{ steps.key.outputs.io_commit }}
       misc_commit: ${{ steps.key.outputs.misc_commit }}
       arena_commit: ${{ steps.key.outputs.arena_commit }}
@@ -99,13 +92,15 @@ jobs:
         EVENT: ${{ github.event_name }}
         NATRON_TESTS_REF: ${{ inputs.natron_tests_ref || 'master' }}
       run: |
-        # the SDK definition: the files that the SDK build uses (linux_sdk_hash.sh)
-        sdk_hash=$(.github/workflows/linux_sdk_hash.sh)
+        # the pinned SDK of each arch (linux_sdk.sh pin: fails if it is missing or stale; the steps
+        # have no pipefail, so not in a pipe)
+        line=$(.github/workflows/linux_sdk.sh pin x86_64); sdk_x86_64=${line%% *}
+        line=$(.github/workflows/linux_sdk.sh pin aarch64); sdk_aarch64=${line%% *}
         tool=.github/workflows/sdk_release.sh
         mkdir -p build-key
         # the inputs (natron_key_inputs.sh), then the key
         .github/workflows/natron_key_inputs.sh .github/workflows/linux_packages.yml "$NATRON_TESTS_REF" \
-            "sdk.linux=$sdk_hash" \
+            "sdk.linux-x86_64=$sdk_x86_64" "sdk.linux-aarch64=$sdk_aarch64" \
             "osmesa=$(sed -n 's/^OSMESA_INSTALL_COMMIT=//p' tools/jenkins/include/scripts/pkg/osmesa.sh)" > build-key/inputs
         key=$("$tool" key -i build-key/build-inputs.txt < build-key/inputs)
         rm build-key/inputs
@@ -136,14 +131,15 @@ jobs:
               echo "The build key is the one of the latest natron-weekly builds of both archs:"
               echo; echo '```'; echo "$unchanged"; cat build-key/build-inputs.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
         fi
-        { echo "key=$key"; echo "skip=$skip"; echo "sdk_hash=$sdk_hash"; } >> "$GITHUB_OUTPUT"
+        { echo "key=$key"; echo "skip=$skip"; } >> "$GITHUB_OUTPUT"
     - uses: actions/upload-artifact@v7
       with:
         name: build-key
         path: build-key/
         retention-days: 14
 
-  sdk_check:
+  # the pinned SDK images (tools/sdk-pins.txt), by digest: the run stops here if one is missing
+  sdk:
     needs: build_key
     if: needs.build_key.outputs.skip != 'true'
     runs-on: ubuntu-24.04
@@ -151,252 +147,40 @@ jobs:
       contents: read
       packages: read
     outputs:
-      image: ${{ steps.sdk.outputs.image }}
-      hash: ${{ steps.sdk.outputs.hash }}
-      build: ${{ steps.sdk.outputs.build }}
-      default_branch: ${{ steps.sdk.outputs.default_branch }}
-    steps:
-    - uses: actions/checkout@v7
-      with:
-        persist-credentials: false
-    - uses: docker/login-action@v4
-      with:
-        registry: ghcr.io
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
-    - id: sdk
-      env:
-        SDK_HASH: ${{ needs.build_key.outputs.sdk_hash }}
-        OWNER: ${{ github.repository_owner }}
-        REBUILD: ${{ inputs.rebuild_sdk }}
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      run: |
-        image="ghcr.io/${OWNER,,}/natron-sdk-rockylinux9"
-        # the SDK definition (build_key)
-        hash=$SDK_HASH
-        # (the schedule event has no repository object: ask the API)
-        default_branch=false
-        [ "$GITHUB_REF" != "refs/heads/$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)" ] || default_branch=true
-        build=true
-        if [ "$REBUILD" != true ] && docker buildx imagetools inspect "$image:$hash" > /dev/null 2>&1; then
-            build=false
-        fi
-        echo "SDK image $image:$hash, build: $build, default branch: $default_branch"
-        { echo "image=$image"; echo "hash=$hash"; echo "build=$build"; echo "default_branch=$default_branch"; } >> "$GITHUB_OUTPUT"
-
-  # one job per stage (STAGE_ENDS in tools/docker/natron-sdk-rockylinux/split-stages.sh)
-  sdk_stage1:
-    needs: sdk_check
-    if: needs.sdk_check.outputs.build == 'true'
-    permissions:
-      contents: read
-      packages: write
-    uses: ./.github/workflows/linux_sdk_stage.yml
-    with:
-      stage: '1'
-      image: ${{ needs.sdk_check.outputs.image }}
-      hash: ${{ needs.sdk_check.outputs.hash }}
-      rebuild: ${{ inputs.rebuild_sdk == true }}
-      export_cache: ${{ needs.sdk_check.outputs.default_branch == 'true' }}
-  sdk_stage2:
-    needs: [sdk_check, sdk_stage1]
-    permissions:
-      contents: read
-      packages: write
-    uses: ./.github/workflows/linux_sdk_stage.yml
-    with:
-      stage: '2'
-      image: ${{ needs.sdk_check.outputs.image }}
-      hash: ${{ needs.sdk_check.outputs.hash }}
-      rebuild: ${{ inputs.rebuild_sdk == true }}
-      export_cache: ${{ needs.sdk_check.outputs.default_branch == 'true' }}
-  sdk_stage3:
-    needs: [sdk_check, sdk_stage2]
-    permissions:
-      contents: read
-      packages: write
-    uses: ./.github/workflows/linux_sdk_stage.yml
-    with:
-      stage: '3'
-      image: ${{ needs.sdk_check.outputs.image }}
-      hash: ${{ needs.sdk_check.outputs.hash }}
-      rebuild: ${{ inputs.rebuild_sdk == true }}
-      export_cache: ${{ needs.sdk_check.outputs.default_branch == 'true' }}
-  sdk_stage4:
-    needs: [sdk_check, sdk_stage3]
-    permissions:
-      contents: read
-      packages: write
-    uses: ./.github/workflows/linux_sdk_stage.yml
-    with:
-      stage: '4'
-      image: ${{ needs.sdk_check.outputs.image }}
-      hash: ${{ needs.sdk_check.outputs.hash }}
-      rebuild: ${{ inputs.rebuild_sdk == true }}
-      export_cache: ${{ needs.sdk_check.outputs.default_branch == 'true' }}
-  sdk_final:
-    needs: [sdk_check, sdk_stage4]
-    permissions:
-      contents: read
-      packages: write
-    uses: ./.github/workflows/linux_sdk_stage.yml
-    with:
-      stage: final
-      image: ${{ needs.sdk_check.outputs.image }}
-      hash: ${{ needs.sdk_check.outputs.hash }}
-      rebuild: ${{ inputs.rebuild_sdk == true }}
-      export_cache: ${{ needs.sdk_check.outputs.default_branch == 'true' }}
-
-  sdk_manifest:
-    needs: [sdk_check, sdk_final]
-    # also when the SDK image exists, to move :latest to it on the default branch
-    if: ${{ !cancelled() && needs.sdk_check.result == 'success' && (needs.sdk_final.result == 'success' || needs.sdk_check.outputs.build == 'false') }}
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      packages: write
-    steps:
-    - uses: docker/setup-buildx-action@v4
-    - uses: docker/login-action@v4
-      with:
-        registry: ghcr.io
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
-    - name: Multi-arch tags
-      env:
-        IMAGE: ${{ needs.sdk_check.outputs.image }}
-        HASH: ${{ needs.sdk_check.outputs.hash }}
-        DEFAULT_BRANCH: ${{ needs.sdk_check.outputs.default_branch }}
-      run: |
-        tags=(-t "$IMAGE:$HASH")
-        # :latest is the SDK of the default branch only
-        [ "$DEFAULT_BRANCH" != true ] || tags+=(-t "$IMAGE:latest")
-        docker buildx imagetools create "${tags[@]}" "$IMAGE:$HASH-amd64" "$IMAGE:$HASH-arm64"
-        docker buildx imagetools inspect "$IMAGE:$HASH"
-
-  # RB-2.6 only (weekly and on-demand runs; never other branches or tags, #2156): the SDK of the
-  # image, SDK_HOME (/opt/Natron-sdk), as natron-sdk-linux-<arch>-<hash>.tar.zst on the linux-sdk
-  # release, with its .sha256, unless it is there already; kept 30 days, the two newest of each
-  # arch always kept (sdk_release.sh prune). The image stays the SDK of this workflow (it has the
-  # Rocky Linux 9 toolchain): the archive is for the plug-in repositories and for builds outside
-  # docker. It also has, at its root: natron-sdk-setup.sh (tools/docker), which installs the system
-  # packages of the image (natron-sdk-rpms.txt, with their versions) in a rockylinux/rockylinux:9
-  # container (a rolling route: pinned jobs use the image),
-  # natron-sdk-env.sh (the environment of the image), natron-sdk.txt (hash, image, commit, label, run) and
-  # SOURCES.txt, which the image has there. Next to it on the release, the directions to its
-  # source (#2662, GPL-3.0 section 6(d)): <name>.SOURCES.txt, and <name>.sources.tar.xz with the
-  # manifest of every source, which the maintainer stages on SourceForge (sdk-source-mirror.rst):
-  # the files of the image (/opt/Natron-sdk/SOURCES.txt, /opt/Natron-sdk.sources.tar.xz), which
-  # tools/docker/natron-sdk-rockylinux/build.sh writes with tools/license/source-archive.sh
-  # collect -S (#2675), so the image, its archive and the release share one collect run. If the
-  # archive of this hash is already there without them (a run stopped between the uploads), they
-  # are added to it, which also moves its date (retention); the archives of other hashes are not.
-  sdk_archive:
-    needs: [sdk_check, sdk_manifest]
-    if: ${{ !cancelled() && needs.sdk_manifest.result == 'success' && github.ref == 'refs/heads/RB-2.6' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
-    name: SDK archive ${{ matrix.arch }}
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-        - arch: x86_64
-          runner: ubuntu-24.04
-          docker_arch: amd64
-        - arch: aarch64
-          runner: ubuntu-24.04-arm
-          docker_arch: arm64
-    runs-on: ${{ matrix.runner }}
-    permissions:
-      contents: write
-      packages: read
-    concurrency:
-      group: linux-sdk-${{ matrix.arch }}
-      cancel-in-progress: false
+      image_x86_64: ${{ steps.sdk.outputs.image_x86_64 }}
+      image_aarch64: ${{ steps.sdk.outputs.image_aarch64 }}
     steps:
     - uses: actions/checkout@v7
       with:
         persist-credentials: false
         sparse-checkout: |
-          .github/workflows/sdk_release.sh
-          tools/docker/natron-sdk-setup.sh
+          .github/workflows/linux_sdk.sh
+          .github/workflows/linux_sdk_hash.sh
+          tools/jenkins/release-ref.sh
+          Global/Macros.h
+          tools/sdk-pins.txt
         sparse-checkout-cone-mode: false
     - uses: docker/login-action@v4
       with:
         registry: ghcr.io
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
-    - name: Archive the SDK and publish it on the linux-sdk release
-      env:
-        IMAGE: ${{ needs.sdk_check.outputs.image }}
-        HASH: ${{ needs.sdk_check.outputs.hash }}
-        ARCH: ${{ matrix.arch }}
-        DOCKER_ARCH: ${{ matrix.docker_arch }}
-        REBUILD: ${{ inputs.rebuild_sdk }}
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        GH_REPO: ${{ github.repository }}
+    - id: sdk
       run: |
-        name=natron-sdk-linux-$ARCH-$HASH
-        tool=.github/workflows/sdk_release.sh
-        img=$IMAGE:$HASH-$DOCKER_ARCH
-        # the directions to the source of the SDK, from the image (build.sh)
-        src=$RUNNER_TEMP/sources
-        image_sources() {
-            docker pull -q "$img"
-            mkdir -p "$src"
-            if ! docker run --rm "$img" cat /opt/Natron-sdk/SOURCES.txt > "$src/$name.SOURCES.txt" ||
-                ! docker run --rm "$img" cat /opt/Natron-sdk.sources.tar.xz > "$src/$name.sources.tar.xz"; then
-                echo "::error::$img has no /opt/Natron-sdk/SOURCES.txt or /opt/Natron-sdk.sources.tar.xz (tools/docker/natron-sdk-rockylinux/build.sh): rebuild it (rebuild_sdk)"
+        for arch in x86_64 aarch64; do
+            line=$(.github/workflows/linux_sdk.sh pin "$arch")
+            read -r id digest <<< "$line"
+            image=$(.github/workflows/linux_sdk.sh image "$id" "$digest")
+            if ! docker buildx imagetools inspect "$image" > /dev/null; then
+                echo "::error::the pinned Linux $arch SDK $id ($image) is missing from the registry: run linux_sdk.yml on this branch and commit the line it prints in tools/sdk-pins.txt (https://natron.readthedocs.io/en/rb-2.6/maintainers/github-builds.html#the-sdk-image)"
                 exit 1
             fi
-            cat "$src/$name.SOURCES.txt"
-        }
-        # (rebuild_sdk: the image of this hash was rebuilt, its archive is replaced)
-        if [ "$REBUILD" != true ] && "$tool" find linux-sdk "natron-sdk-linux-$ARCH-" | awk '{print $2}' | grep -xF "$name" > /dev/null; then
-            echo "$name.tar.zst is already on the linux-sdk release"
-            # (the .sha256 of the .sources.tar.xz is the last file that upload sends)
-            if ! gh release view linux-sdk --json assets --jq '.assets[].name' | grep -xF "$name.sources.tar.xz.sha256" > /dev/null; then
-                echo "adding the directions to its source"
-                image_sources
-                "$tool" upload linux-sdk "$src/$name.SOURCES.txt" "$src/$name.sources.tar.xz"
-            fi
-        else
-            image_sources
-            extra=$RUNNER_TEMP/sdk-extra
-            mkdir -p "$extra"
-            cp tools/docker/natron-sdk-setup.sh "$extra/"
-            # the environment of the image (ENV of build-Linux-sdk.sh's Dockerfile)
-            docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$img" |
-                grep -E '^(PATH|QTDIR|LIBRARY_PATH|LD_LIBRARY_PATH|LD_RUN_PATH|CPATH|PKG_CONFIG_PATH|LLVM_INSTALL_DIR)=' |
-                sed "s/^\([A-Z_]*\)=\(.*\)$/export \1='\2'/" > "$extra/natron-sdk-env.sh"
-            # its system packages: "<name> <name>-<version>-<release>.<arch>" (natron-sdk-setup.sh
-            # installs those versions if dnf still has them, else the current ones)
-            docker run --rm "$img" rpm -qa --qf '%{NAME} %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey ' |
-                LC_ALL=C sort -u > "$extra/natron-sdk-rpms.txt"
-            # (commit: of this run; sources: the label of the image, with the commit that built it,
-            # which SOURCES.txt names)
-            printf 'hash %s\nimage %s\ndigest %s\ncommit %s\nsources %s\ndate %s\nrun %s/%s/actions/runs/%s\n' "$HASH" "$img" \
-                "$(docker image inspect --format '{{index .RepoDigests 0}}' "$img")" "$GITHUB_SHA" \
-                "$(docker image inspect --format '{{index .Config.Labels "org.natrongithub.sdk.sources"}}' "$img")" "$(date -u '+%F %T')" \
-                "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > "$extra/natron-sdk.txt"
-            cat "$extra/natron-sdk-env.sh" "$extra/natron-sdk.txt"
-            wc -l "$extra/natron-sdk-rpms.txt"
-            # SDK_HOME (tools/jenkins/common.sh), with these files at its root, as opt/Natron-sdk/...
-            docker run --rm -v "$extra:/extra:ro" "$img" sh -c 'cp /extra/* /opt/Natron-sdk/ && tar -C / -cf - opt/Natron-sdk' |
-                zstd -T0 -9 -q -o "$RUNNER_TEMP/$name.tar.zst"
-            docker image rm "$img"
-            df -h "$RUNNER_TEMP"
-            "$tool" upload -t "Natron Linux SDKs" \
-                -N "The Rocky Linux 9 SDKs of the Linux packages of RB-2.6 (SDK_HOME, /opt/Natron-sdk, of the image ghcr.io/natrongithub/natron-sdk-rockylinux9:<hash>), one per arch and SDK hash, kept 30 days (the two newest of each arch are always kept). Not releases. See \"The SDK releases\" in Documentation/source/maintainers/github-builds.rst." \
-                linux-sdk "$RUNNER_TEMP/$name.tar.zst" "$src/$name.SOURCES.txt" "$src/$name.sources.tar.xz"
-            rm -f "$RUNNER_TEMP/$name.tar.zst"
-        fi
-        "$tool" prune linux-sdk "natron-sdk-linux-$ARCH-"
+            echo "Linux $arch SDK: $id, $image"
+            echo "image_$arch=$image" >> "$GITHUB_OUTPUT"
+        done
 
   package:
-    needs: [build_key, sdk_check, sdk_manifest]
-    # the SDK image exists, or was just built
-    if: ${{ !cancelled() && needs.sdk_check.result == 'success' && (needs.sdk_check.outputs.build == 'false' || needs.sdk_manifest.result == 'success') }}
+    needs: [build_key, sdk]
     name: package ${{ matrix.arch }}
     timeout-minutes: 345
     strategy:
@@ -405,10 +189,8 @@ jobs:
         include:
         - arch: x86_64
           runner: ubuntu-24.04
-          docker_arch: amd64
         - arch: aarch64
           runner: ubuntu-24.04-arm
-          docker_arch: arm64
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -424,7 +206,8 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
     - name: Build Natron, the plug-ins and the portable archive
       env:
-        SDK_IMAGE: ${{ needs.sdk_check.outputs.image }}:${{ needs.sdk_check.outputs.hash }}-${{ matrix.docker_arch }}
+        # the pinned image, by digest: docker pull checks its content
+        SDK_IMAGE: ${{ matrix.arch == 'x86_64' && needs.sdk.outputs.image_x86_64 || needs.sdk.outputs.image_aarch64 }}
         ARCH: ${{ matrix.arch }}
         # the plug-in commits of the build key (launchBuildMain.sh)
         IO_COMMIT: ${{ needs.build_key.outputs.io_commit }}

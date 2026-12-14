@@ -35,10 +35,14 @@ Overview
        ``RB-*`` and ``v*`` tags; Sunday 03:17 UTC; by hand
      - builds Natron with CMake and runs ``ctest`` on Linux, Windows and
        macOS
-   * - *Linux packages* (``linux_packages.yml``, ``linux_sdk_stage.yml``)
+   * - *Linux packages* (``linux_packages.yml``)
      - Sunday 04:47 UTC; by hand; pre-release tags
-     - the Rocky Linux 9 SDK image, the Linux portable archives (x86_64 and
-       aarch64), Natron-Tests on them, the ``natron_testing`` pre-release
+     - the Linux portable archives (x86_64 and aarch64) in the pinned SDK
+       image, Natron-Tests on them, the ``natron_testing`` pre-release
+   * - *Linux SDK* (``linux_sdk.yml``, ``linux_sdk_stage.yml``)
+     - by hand; pushes to RB-2.6 that change ``tools/sdk-pins.txt``
+     - the Rocky Linux 9 SDK image and its pin lines; on a pin change, the
+       ``linux-sdk`` release (`The SDK image`_)
    * - *macOS x86_64 DMG* (``macos_x86_64.yml``, ``macos_dmg.yml``)
      - Sunday 05:17 UTC; by hand; pre-release tags
      - the x86_64 DMG with the pinned SDK, Natron-Tests on it, the
@@ -246,9 +250,9 @@ RB-2.6, one after the other (after the plug-in repositories' Saturday runs):
    * - 04:47
      - ``linux_packages.yml``
      - if the build key is unchanged, only Natron-Tests, on the matching
-       ``natron-weekly`` build; else SDK image (only if its definition
-       changed) and ``linux-sdk`` archive, archives, Natron-Tests,
-       ``natron_testing``, ``natron-weekly``
+       ``natron-weekly`` build; else archives (in the pinned SDK image,
+       ``tools/sdk-pins.txt``), Natron-Tests, ``natron_testing``,
+       ``natron-weekly``
    * - 05:17
      - ``macos_x86_64.yml``
      - DMG with the pinned SDK (``tools/sdk-pins.txt``), Natron-Tests,
@@ -273,28 +277,28 @@ may skip, publishing, retention, SDKs) are in :ref:`maint-weekly-runs`. This
 is how Natron's workflows apply them:
 
 - **linux_packages.yml** is the only one whose ``package`` job may skip (it
-  builds in the SDK image of its hash). Its first job, ``build_key``, writes
-  the key's inputs (``.github/workflows/natron_key_inputs.sh``: ``self``, the
-  Natron commit, which also fixes its submodules and every script of the
-  checkout; ``workflow``; ``plugin.openfx-io`` and the other plug-in branches'
-  commits, or on a release tag those of their ``Natron-<version>`` tags;
-  ``natron_tests``; ``ocio_configs``, the OpenColorIO-Configs tag of
-  the tag or release branch, or, for any other branch, of the version in its
+  builds in the SDK image that ``tools/sdk-pins.txt`` pins, by digest). Its
+  first job, ``build_key``, writes the key's inputs
+  (``.github/workflows/natron_key_inputs.sh``: ``self``, the Natron commit,
+  which also fixes its submodules and every script of the checkout;
+  ``workflow``; ``plugin.openfx-io`` and the other plug-in branches' commits,
+  or on a release tag those of their ``Natron-<version>`` tags;
+  ``natron_tests``; ``ocio_configs``, the OpenColorIO-Configs tag of the tag
+  or release branch, or, for any other branch, of the version in its
   ``Global/Macros.h`` (that of the branch it was made from); plus
-  ``sdk.linux`` and ``osmesa``) and the key
-  (``sdk_release.sh key``). The package and the tests build and test exactly
-  those commits (``IO_COMMIT``, ``MISC_COMMIT``, ``ARENA_COMMIT`` and
-  ``GMIC_COMMIT`` of ``launchBuildMain.sh``). A scheduled run whose key is the
-  one recorded with the newest ``natron-weekly`` build of both archs
-  (``-build-key.txt``; ``sdk_release.sh unchanged``) skips the SDK, package
-  and publishing jobs, and its summary says "unchanged since <date> (<key>)". Its ``test`` and
-  ``test_latest`` jobs (rolling: dnf in ``rockylinux/rockylinux:9``, apt on
-  the Ubuntu runner) still run, on the ``natron-weekly`` build of that key for
-  each arch (``weekly_x86_64`` and ``weekly_aarch64`` of ``build_key``,
-  downloaded with ``sdk_release.sh download``); a failure fails the run, and
-  nothing is published. A
-  ``rebuild_sdk`` run keeps the key (same hash) and replaces the
-  ``linux-sdk`` archive of that hash.
+  ``sdk.linux-x86_64`` and ``sdk.linux-aarch64``, the ids of the pinned SDKs,
+  and ``osmesa``) and the key (``sdk_release.sh key``). The package and the
+  tests build and test exactly those commits (``IO_COMMIT``, ``MISC_COMMIT``,
+  ``ARENA_COMMIT`` and ``GMIC_COMMIT`` of ``launchBuildMain.sh``). A scheduled
+  run whose key is the one recorded with the newest ``natron-weekly`` build of
+  both archs (``-build-key.txt``; ``sdk_release.sh unchanged``) skips the
+  ``sdk``, package and publishing jobs, and its summary says "unchanged since
+  <date> (<key>)". Its ``test`` and ``test_latest`` jobs (rolling: dnf in
+  ``rockylinux/rockylinux:9``, apt on the Ubuntu runner) still run, on the
+  ``natron-weekly`` build of that key for each arch (``weekly_x86_64`` and
+  ``weekly_aarch64`` of ``build_key``, downloaded with ``sdk_release.sh
+  download``); a failure fails the run, and nothing is published. A new pin (a
+  new SDK id) changes the key.
 - **macos_x86_64.yml, macos_arm64.yml and build_installer.yml** never skip
   yet (``build_installer.yml`` installs MSYS2 at run time; the macOS builds
   use the pinned SDK, with the runners' Xcode and image, but don't compare
@@ -326,7 +330,7 @@ downloads: the osmesa-install OSMesa/LLVM archive of the platform and
 architecture (release ``osmesa-mesa-<Mesa>-llvm-<LLVM>`` of
 `osmesa-install <https://github.com/devernay/osmesa-install/releases>`__,
 with ``SHA256SUMS``), then the Natron SDK archive (on macOS, the one that
-``tools/sdk-pins.txt`` pins; elsewhere, the newest):
+``tools/sdk-pins.txt`` pins on macOS and Linux; on Windows, the newest):
 
 .. list-table::
    :header-rows: 1
@@ -348,13 +352,15 @@ with ``SHA256SUMS``), then the Natron SDK archive (on macOS, the one that
        RB-2.7 that changes ``tools/sdk-pins.txt``: it copies the pinned SDKs from the
        artifacts of the run that built them (`The macOS SDK`_)
    * - Linux
-     - ``natron-sdk-linux-<arch>-<hash>.tar.zst`` (``linux-sdk``): ``SDK_HOME``
-       (``/opt/Natron-sdk``) of the SDK image of that hash, OSMesa and LLVM
-       included; the licence files of each package's sources are in
-       ``share/licenses/<package>``, for the plug-ins that bundle its
-       libraries
-     - ``linux_packages.yml`` (``sdk_archive`` job), on RB-2.6, once per hash
-       (again after a ``rebuild_sdk`` run)
+     - ``natron-sdk-linux-<arch>-<key>-<YYYYMMDD>-<run>.tar.zst``
+       (``linux-sdk``; ``natron-sdk-linux-<arch>-<key>.tar.zst`` for those
+       made before the pins): ``SDK_HOME`` (``/opt/Natron-sdk``) of the pinned
+       SDK image of that id, OSMesa and LLVM included; the licence files of
+       each package's sources are in ``share/licenses/<package>``, for the
+       plug-ins that bundle its libraries
+     - ``linux_sdk.yml`` (``publish`` job), on a push to RB-2.6 that
+       changes ``tools/sdk-pins.txt``: it archives the pinned images
+       (`The SDK image`_)
    * - Windows
      - ``natron_package_repo-[<msystem>-]<version>.zip``
        (``windows-mingw-package-repo``): the pacman repository
@@ -380,24 +386,24 @@ reads the SDKs this way:
   ``tools/sdk-pins.txt`` pins (``macos_sdk.sh pin``), from ``macos-sdk``, or
   else from the artifact of the run that built it (``macos_sdk.sh where``),
   and check it against the pin's SHA-256 (`The macOS SDK`_).
-- Linux: CI keeps using the GHCR image
-  (``ghcr.io/natrongithub/natron-sdk-rockylinux9:<hash>``), which also has
+- Linux: the packages build in the GHCR image that ``tools/sdk-pins.txt``
+  pins, by its digest (``linux_sdk.sh pin``; `The SDK image`_), which also has
   the Rocky Linux 9 toolchain (``gcc-toolset-14`` and the ``-devel``
   packages). The archive is for the plug-in repositories and builds outside
   docker: unpacked at ``/opt/Natron-sdk`` (its prefix is built in) in a
-  ``rockylinux/rockylinux:9`` container, its ``natron-sdk-setup.sh``
-  installs the system packages of the image (``natron-sdk-rpms.txt``, with
-  their versions: those versions if dnf still has them, else the current
-  ones), ``. /opt/Natron-sdk/natron-sdk-env.sh`` sets the environment of the
-  image, and the build runs under ``scl enable gcc-toolset-14``, as in CI.
-  ``natron-sdk.txt`` has the hash, the image digest, the commit and the run,
-  and the image's label, which names the commit that built the image.
-  **This route is rolling** (the container and its packages move): a job that
-  wants the build-key skip builds in the pinned image
-  ``ghcr.io/natrongithub/natron-sdk-rockylinux9:<hash>-<arch>`` instead.
+  ``rockylinux/rockylinux:9`` container, its ``natron-sdk-setup.sh`` installs
+  the system packages of the image (``natron-sdk-rpms.txt``, with their
+  versions: those versions if dnf still has them, else the current ones),
+  ``. /opt/Natron-sdk/natron-sdk-env.sh`` sets the environment of the image,
+  and the build runs under ``scl enable gcc-toolset-14``, as in CI.
+  ``natron-sdk.txt`` has the SDK id, the image's tag and digest, the commit
+  and the run, and the image's label, which names the commit that built the
+  image. **This route is rolling** (the container and its packages move): a
+  job that wants the build-key skip builds in the pinned image
+  (``ghcr.io/natrongithub/natron-sdk-rockylinux9@sha256:<digest>``) instead.
 
 **From another repository** (the plug-ins' CI): the asset name gives the
-hash or key, for the build key (``sdk.linux=natron-sdk-linux-x86_64-<hash>``).
+id, for the build key (``sdk.linux=natron-sdk-linux-x86_64-<id>``).
 The script is only in Natron: the other repositories call it through the
 reusable workflows ``.github/workflows/weekly_key.yml`` (the build key and
 whether it is unchanged, recorded as the ``weekly-key`` artifact on every run;
@@ -434,8 +440,8 @@ All of Natron's dependencies are built in the Rocky Linux 9 SDK Docker image
 ``INSTALL_LINUX.md``), published as
 ``ghcr.io/natrongithub/natron-sdk-rockylinux9``.
 
-- **The SDK hash.** The ``build_key`` job hashes the git tree entries of
-  everything the SDK build uses (``.github/workflows/linux_sdk_hash.sh``):
+- **The SDK hash.** ``.github/workflows/linux_sdk_hash.sh`` hashes the git
+  tree entries of everything the SDK build uses:
   ``tools/jenkins/include/scripts/build-Linux-sdk.sh``,
   ``tools/jenkins/include/scripts/pkg``, ``tools/jenkins/include/patches``,
   ``tools/jenkins/sdk-common.sh`` (the settings that the SDK build shares
@@ -443,32 +449,67 @@ All of Natron's dependencies are built in the Rocky Linux 9 SDK Docker image
   ``tools/docker/natron-sdk-rockylinux`` (first 16 hex digits of the
   sha256). ``common.sh``, ``compiler-common.sh`` and the other Natron build
   scripts are not part of it: the package job runs them from its own
-  checkout, not from their copies in the image. The image is tagged ``:<hash>`` (multi-arch), ``:<hash>-amd64`` and
-  ``:<hash>-arm64``; on the default branch, ``:latest`` moves to it.
-- **What triggers a rebuild:** only a change of one of those files (a new
-  hash with no image yet), or a manual run with ``rebuild_sdk`` checked,
-  which rebuilds from scratch with the newest Rocky Linux 9 base image and
-  packages, without the layer cache. Otherwise the existing image is used as
-  is, so a weekly run doesn't pick up new Rocky Linux packages by itself.
+  checkout, not from their copies in the image. It is the SDK's definition
+  key (``linux_sdk.sh key``).
+- **The pin.** ``linux_packages.yml`` builds in the image that
+  ``tools/sdk-pins.txt`` pins for its branch and each arch, a line
+  ``<branch> linux-<arch> natron-sdk-linux-<arch>-<key>-<YYYYMMDD>-<run>
+  <digest>`` (``<branch>``: ``linux_sdk.sh branch``, the base branch of a
+  pull request, the branch of a push, the branch that a release tag was
+  made from, else the ``RB-X.Y`` of the commit's ``Global/Macros.h``;
+  ``<arch>``: ``x86_64`` or ``aarch64``; ``<digest>``: the 64 hex digits of
+  the image's sha256 digest). The lines of the other branches are ignored.
+  The run fails, with the way out, when the line is missing or when the key
+  in the id is not the commit's (``linux_sdk.sh pin``, in its first job,
+  ``build_key``; ``ci.yml`` checks it on every pull request too), or when the
+  registry has no image of that digest (its ``sdk`` job). The package job
+  pulls ``<image>@sha256:<digest>``, which checks the image's content, and
+  never builds or updates it. As for macOS (`The macOS SDK`_), a change of
+  the definition and the pin of the SDK built from it go in the same pull
+  request. The file is forward-merged as it is: RB-2.7's lines are added by
+  a pull request on RB-2.6, once ``linux_sdk.yml`` has run on the result of
+  the forward merge into RB-2.7 (a branch made from it, with ``pins_branch``
+  ``RB-2.7``: that branch's ``Global/Macros.h`` may still have RB-2.6's
+  version) and printed them; a later change of the definition on RB-2.6
+  makes them stale again at the next forward merge.
+- **Only linux_sdk.yml builds the image**, by hand on the branch that changes
+  its definition (or on any branch, with ``rebuild``). It builds the image of
+  the key when the registry has none (``:<key>-amd64`` and ``:<key>-arm64``,
+  and ``:<key>``, multi-arch), or always with ``rebuild``: from scratch, with
+  the newest Rocky Linux 9 base image and packages, without the layer cache.
+  Otherwise it reuses the image of the key. Then it gives each arch's image a
+  tag that is never moved, ``:<key>-<YYYYMMDD>-<run>-<arch>``, and prints the
+  two pin lines in its summary; the branch commits them (a re-run of that run
+  keeps the tag, and fails if the image of the key has changed since). A later
+  ``rebuild`` moves ``:<key>-<arch>``, never a pinned image. The image is
+  public: anyone can ``docker pull`` it without logging in; only pushing needs
+  a token. The registry's images are never deleted.
 - **Stages.** The whole SDK takes longer than the 6 hours a GitHub-hosted job
   may run, so ``tools/docker/natron-sdk-rockylinux/split-stages.sh`` splits
-  its Dockerfile into stages (``STAGE_ENDS="git libheif ffmpeg"``),
-  each built by one job (``sdk_stage1`` to ``sdk_stage4``, then
-  ``sdk_final``) of ``linux_sdk_stage.yml`` and pushed as
+  its Dockerfile into stages (``STAGE_ENDS="git libheif ffmpeg"``), each built
+  by one job (``sdk_stage1`` to ``sdk_stage4``, then ``sdk_final``) of
+  ``linux_sdk_stage.yml`` (called by ``linux_sdk.yml``) and pushed as
   ``:<hash>-<arch>-stage<N>``. A stage that already exists (a re-run) isn't
   rebuilt. The stages reuse the layers of earlier builds through a registry
-  cache (``:buildcache-<arch>-<stage>``), which only the default branch
-  updates. Changing ``STAGE_ENDS`` changes the hash, and the number of
-  ``sdk_stage<N>`` jobs in ``linux_packages.yml`` must match it.
+  cache (``:buildcache-<arch>-<stage>``), which every build updates (the SDK
+  is only built by hand, on the branch that changes it). Changing
+  ``STAGE_ENDS`` changes the hash, and the number of ``sdk_stage<N>`` jobs in
+  ``linux_sdk.yml`` must match it.
 - **The directions to its source.** ``build.sh`` runs
   ``tools/license/source-archive.sh collect -S`` and puts its
   ``SOURCES.txt`` into the image as ``/opt/Natron-sdk/SOURCES.txt``, with
   the manifest as ``/opt/Natron-sdk.sources.tar.xz`` and the label
   ``org.natrongithub.sdk.sources``, which names the file and the
   ``Natron-<commit>/`` folder on SourceForge (:doc:`sdk-source-mirror`).
-- **The archive.** On RB-2.6, ``sdk_archive`` publishes the image's
-  ``SDK_HOME`` on the ``linux-sdk`` release, once per hash (`The SDK
-  releases`_), with the image's two files next to it.
+- **The archive.** On a push to RB-2.6 that changes the pins,
+  ``linux_sdk.yml``'s ``publish`` job archives the ``SDK_HOME`` of each
+  pinned image on the ``linux-sdk`` release as ``<id>.tar.zst`` (`The SDK
+  releases`_), with the image's two files next to it, unless it is there
+  already; then its ``latest`` job moves ``:latest`` to the two pinned
+  images. Only RB-2.6 publishes, the SDKs of its lines: the plug-in
+  repositories build against the newest archive, which is then RB-2.6's
+  SDK. Its retention keeps the archives of the SDKs that a line of
+  ``tools/sdk-pins.txt`` (of any branch) or a release tag pins.
 
 The archives and their tests
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -835,14 +876,20 @@ the new SDKs in its job summary.
   ``.github/workflows/macos_sdk_definition.sh`` (the Xcode and the
   ``provision.sh`` steps); not ``tools/sdk-pins.txt``, ``macos_sdk.sh``, nor
   the Natron build (``build-dmg.sh``, the rest of ``tools/jenkins``). A pin
-  line is ``macos-<arch> <id> <sha256>``, the SHA-256 of ``<id>.tar.zst``.
-  A build whose commit's key is not the one in the pinned id fails, and so
-  does the Linux job of ``ci.yml``, which checks both pins: run
-  ``macos_sdk_build.yml`` on that branch and commit the lines it prints, in
-  the same pull request as the change of the definition. This holds for the
-  forward merge of RB-2.6 into RB-2.7 too: when the merge gives RB-2.7 an
-  SDK definition that no pin was built from, the merge's pull request
-  re-pins RB-2.7's SDKs.
+  line is ``<branch> macos-<arch> <id> <sha256>``, the SHA-256 of
+  ``<id>.tar.zst``; a build uses the lines of its branch (``macos_sdk.sh
+  branch``, as for Linux, `The SDK image`_). A build whose commit's key is
+  not the one in the pinned id fails, and so does the Linux job of
+  ``ci.yml``, which checks both pins: run ``macos_sdk_build.yml`` on that
+  branch and commit the lines it prints, in the same pull request as the
+  change of the definition. The file is forward-merged as it is: RB-2.7's
+  lines are added by a pull request on RB-2.6, once ``macos_sdk_build.yml``
+  has run on the result of the forward merge into RB-2.7 (with
+  ``pins_branch`` ``RB-2.7``, as for Linux) and printed them. An ``update``
+  on such a branch starts from the SDK of the branch of its
+  ``Global/Macros.h`` (RB-2.6's, while RB-2.7's still has RB-2.6's version),
+  not from ``pins_branch``'s: give it ``from_<arch>`` to start from RB-2.7's,
+  or use mode ``scratch``.
 - *Update or scratch.* Mode ``update`` (the default) starts from the pinned
   SDK's full archive (``<id>-full``, with MacPorts' port archives), or from
   ``from_<arch>``, an asset of the ``macos-sdk`` release (for example an SDK
@@ -869,11 +916,13 @@ the new SDKs in its job summary.
   of the builds, its SHA-256 and the directions to its source) and
   ``<id>-full`` (with its own SHA-256) of the run that built it, kept 90
   days. On a push to RB-2.6 or RB-2.7 that changes ``tools/sdk-pins.txt``,
-  the ``publish`` job copies the pinned SDKs that are still artifacts to the
+  the ``publish`` job copies the SDKs that the branch's lines pin and that
+  are still artifacts to the
   ``macos-sdk`` release, the full archive first (`The SDK
   releases`_), with ``<id>.SOURCES.txt`` and ``<id>.sources.tar.xz``, then
   prunes it: the SDKs older than 30 days go, except the two newest of each
-  architecture and every SDK that RB-2.6 or RB-2.7 pins. The SDK of a
+  architecture and every SDK that a line of ``tools/sdk-pins.txt`` (of any
+  branch) pins. The SDK of a
   release is never deleted: a ``v*`` tag's ``tools/sdk-pins.txt`` records
   the SDK that the release was built with, and the retention keeps the SDKs
   that the tags pin, for the release's bug-fix builds.
@@ -964,8 +1013,8 @@ differently:
   which pins the Mesa, GLU and LLVM tarballs and the Python wheels of Mesa's
   meson build (with their sha256), and the osmesa-install commit
   (``OSMESA_INSTALL_COMMIT``). It builds Mesa 25.0.7 with LLVM 19.1.7.
-  Changing it changes the SDK hash, so the next run of
-  ``linux_packages.yml`` rebuilds the SDK.
+  Changing it changes the SDK hash: its pull request runs ``linux_sdk.yml``,
+  which rebuilds the SDK, and pins the new images.
 - **macOS**: the ``osmesa`` step of ``tools/tart/provision.sh``, with the
   osmesa-install checkout of the tart host, or on GitHub the commit pinned
   by ``NATRON_OSMESA_INSTALL_COMMIT`` in ``tools/jenkins/macos-release.sh``,

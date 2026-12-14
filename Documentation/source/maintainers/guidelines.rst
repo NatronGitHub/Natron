@@ -360,6 +360,19 @@ The workflows are described in :doc:`github-builds`; the rules are:
   - **A change of an SDK's definition** (the MacPorts overlay, the Windows
     package repository, the Linux SDK scripts) runs the SDK workflow on its
     branch, and pins the SDK it built in the same pull request.
+  - **One pin file for every branch.** ``tools/sdk-pins.txt`` has a line
+    per branch, platform and architecture, ``<branch> <platform>-<arch>
+    <id> <sha256>``, and is forward-merged as it is. A build uses the lines
+    of its branch (of a pull request: its base branch; of a release tag: the
+    branch it was made from) and ignores the others. The lines of a newer
+    branch are added once its SDKs are built on it: the SDK workflows run on
+    the result of the forward merge into that branch (with the newer branch
+    as their ``pins_branch``), so that the SDKs have the definitions that
+    the newer branch will have, and a pull request on the oldest maintained
+    branch adds the lines they print, which the forward merge then brings to
+    the newer branch. Until then, and again after each change of an SDK
+    definition on the older branch, the newer branch's builds fail, with the
+    way out.
   - **A scheduled refresh job,** monthly, updates each pinned SDK against
     the current MacPorts, MSYS2 and Rocky Linux 9 packages, builds a package
     with it, runs Natron-Tests on that package, and opens a draft pull
@@ -374,17 +387,15 @@ The workflows are described in :doc:`github-builds`; the rules are:
     Rocky Linux 9 container (dnf) and on the Ubuntu runner (apt).
 
   *Why: a package or a CI result then depends only on its commit, and a
-  toolchain change arrives as a reviewed pull request with its own package
-  and test run.* **Status:** no Natron build follows this rule yet. The
-  Linux packages come closest: their ``package`` job runs in the SDK image
-  of their definition hash and installs nothing, but it selects the image by
-  its tag (which a forced rebuild moves), and the package workflow builds
-  the image itself when it is missing. The macOS and Windows packages and
-  the CI install their dependencies at run time (:doc:`github-builds`), and
-  there is no pin file, SDK workflow or refresh job yet. Each platform
+  toolchain change arrives as a reviewed pull request with its own package and
+  test run.* **Status:** the macOS and Linux packages follow this rule:
+  ``tools/sdk-pins.txt`` pins their SDKs (the macOS archives by their SHA-256,
+  the Linux images by their digest), and only their SDK workflows build them
+  (:doc:`github-builds`); the Linux SDK has no refresh job yet. The Windows
+  packages and the CI install their dependencies at run time. Each platform
   switches in turn; until it has, the toolchain exceptions under `C++ and
-  Python versions`_, the SDK's definition key as its build-key input, and
-  the 30-day SDK retention still hold for it.
+  Python versions`_, the SDK's definition key as its build-key input, and the
+  30-day SDK retention still hold for it.
 - **The weekly runs are the safety net** for the local tier: a weekly failure
   traced to a local-tier pull request becomes an issue, and that kind of
   change moves to the CI tier.
@@ -630,9 +641,10 @@ publish weekly packages or SDKs.
 - Natron's SDKs (macOS: an archive of ``/opt/local``; Linux: the Rocky Linux 9
   ``SDK_HOME``; Windows: the MSYS2 package repository zip, and an archive of
   the MSYS2 tree) are published as release assets with their ``.sha256``,
-  under the same retention, except that an SDK that ``tools/sdk-pins.txt``
-  pins on a maintained branch (RB-2.6, RB-2.7) is never deleted, whatever
-  its age. Only the SDK workflows build and update them (see `CI and
+  under the same retention, except that an SDK that a line of
+  ``tools/sdk-pins.txt`` pins (the file has the lines of every maintained
+  branch), or that a release tag's copy of it pins, is never deleted,
+  whatever its age. Only the SDK workflows build and update them (see `CI and
   packages`_).
 - A full SDK is osmesa-install's OSMesa/LLVM archive plus the repository's
   SDK archive (Natron's macOS SDK has OSMesa and LLVM inside).

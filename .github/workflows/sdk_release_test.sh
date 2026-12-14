@@ -292,5 +292,24 @@ check "download -s: the pinned SHA-256 matches" "0" "$(download -s "$sum" macos-
 check "download -s: another SHA-256 fails at once, without the archive" "1
 no archive" "$(download -s 0123 macos-sdk sdk.tar.zst "$tmp/dl" > /dev/null 2>&1; echo $?; [ -e "$tmp/dl/sdk.tar.zst" ] || echo no archive)"
 
+# 7. the Linux SDKs pinned by tools/sdk-pins.txt, <key>-<YYYYMMDD>-<run>, next to the older <hash>
+# archives (the ERE and the -k of linux_sdk.yml's publish job): the two newest of each arch and the
+# recent ones stay, and so does a pinned one
+assets <<'EOF'
+2026-09-01T00:00:00Z natron-sdk-linux-x86_64-abbfdc6db04b72a3.tar.zst +
+2026-09-15T00:00:00Z natron-sdk-linux-x86_64-abbfdc6db04b72a3-20260915-111.tar.zst +
+2026-10-01T00:00:00Z natron-sdk-linux-x86_64-abbfdc6db04b72a3-20261001-222.tar.zst +
+2026-11-20T00:00:00Z natron-sdk-linux-x86_64-abbfdc6db04b72a3-20261120-333.tar.zst +
+2026-09-01T00:00:00Z natron-sdk-linux-aarch64-abbfdc6db04b72a3-20260901-444.tar.zst +
+EOF
+linux=(-u '[0-9a-f]+(-[0-9]+-[0-9]+)?' linux-sdk natron-sdk-linux-x86_64-)
+check "linux pins: the old hash archive and the older dated one deleted" "natron-sdk-linux-x86_64-abbfdc6db04b72a3-20260915-111.tar.zst
+natron-sdk-linux-x86_64-abbfdc6db04b72a3-20260915-111.tar.zst.sha256
+natron-sdk-linux-x86_64-abbfdc6db04b72a3.tar.zst
+natron-sdk-linux-x86_64-abbfdc6db04b72a3.tar.zst.sha256" "$(deleted "${linux[@]}" | LC_ALL=C sort)"
+check "linux pins, -k: a pinned SDK kept" "natron-sdk-linux-x86_64-abbfdc6db04b72a3.tar.zst
+natron-sdk-linux-x86_64-abbfdc6db04b72a3.tar.zst.sha256" \
+    "$(deleted -k natron-sdk-linux-x86_64-abbfdc6db04b72a3-20260915-111 "${linux[@]}" | LC_ALL=C sort)"
+
 [ "$failed" = 0 ] && echo "all passed"
 exit "$failed"
