@@ -394,6 +394,107 @@ TEST_F(OfxStrChoiceParamTest, RemovedEnumGivesDefault)
     }
 }
 
+// A project saved before its plug-in renamed a param by letter case only (#2935: G'MIC's DepthofField_Type, now
+// DepthOfField_Type) restores the param from the saved knob of the old name. A saved knob of the exact name wins; a
+// name that differs by case from two saved knobs, or from two params of the node (strCase and StrCase: a project saves
+// only strCase if StrCase has its default), restores nothing, nor a saved knob of another type. (Node::loadKnob() is
+// tested here, with the params of the StrChoice test plug-in; no filterKnobNameCompat() entry is about them.)
+TEST_F(OfxStrChoiceParamTest, KnobNameThatDiffersByCaseRestores)
+{
+    SKIP_IF_NO_PLUGIN();
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(_str, "green") );
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(paramHandle(_node, "strCase"), "cd") );
+    const std::string xml = NatronTest::saveNode(_node);
+    ASSERT_NE( std::string::npos, xml.find("<Name>str</Name>") );
+    ASSERT_NE( std::string::npos, xml.find("<Name>strCase</Name>") );
+    NodePtr restored = restore( replaceAll( replaceAll(xml, "<Name>str</Name>", "<Name>STR</Name>"),
+                                            "<Name>strCase</Name>", "<Name>STRCASE</Name>" ) );
+    ASSERT_TRUE( bool(restored) );
+    EXPECT_EQ( std::string("green"), enumOf( paramHandle(restored, "str") ) );
+    EXPECT_EQ( std::string("ef"), enumOf( paramHandle(restored, "strCase") ) );
+    EXPECT_EQ( std::string("ef"), enumOf( paramHandle(restored, "StrCase") ) );
+    destroy(restored);
+    restored = restore(xml);
+    ASSERT_TRUE( bool(restored) );
+    EXPECT_EQ( std::string("cd"), enumOf( paramHandle(restored, "strCase") ) );
+    EXPECT_EQ( std::string("ef"), enumOf( paramHandle(restored, "StrCase") ) );
+    destroy(restored);
+
+    // the saved knob str (green) as the given name, with the value alpha if alpha
+    const auto saved = [&xml](const std::string& name, bool alpha) {
+        const std::string edited = replaceAll( alpha ? replaceAll(xml, ">green<", ">alpha<") : xml, "<Name>str</Name>", "<Name>" + name + "</Name>" );
+
+        return serializedKnob(NatronTest::loadNode(edited), name);
+    };
+    // the saved Boolean disableNode, as STR
+    KnobBoolPtr disable = std::dynamic_pointer_cast<KnobBool>( _node->getKnobByName(kDisableNodeKnobName) );
+    ASSERT_TRUE( bool(disable) );
+    disable->setValue(true);
+    const std::string disabledXml = NatronTest::saveNode(_node);
+    disable->setValue(false);
+    ASSERT_NE( std::string::npos, disabledXml.find("<Name>" kDisableNodeKnobName "</Name>") );
+    const KnobSerializationPtr savedBoolean =
+        serializedKnob(NatronTest::loadNode( replaceAll(disabledXml, "<Name>" kDisableNodeKnobName "</Name>", "<Name>STR</Name>") ), "STR");
+    struct Case
+    {
+        const char* name;
+        std::list<KnobSerializationPtr> knobs;
+        bool loaded;
+        const char* restored;
+    };
+    const Case cases[] = {
+        { "case variant", { saved("STR", false) }, true, "green" },
+        { "exact name and case variant", { saved("Str", true), saved("str", false) }, true, "green" },
+        { "two case variants", { saved("STR", false), saved("Str", true) }, false, "blue" },
+        { "case variant of another type", { savedBoolean }, false, "blue" },
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        NodePtr node = createStrChoiceNode();
+        ASSERT_TRUE( bool(node) );
+        for (const KnobSerializationPtr& knob : c.knobs) {
+            ASSERT_TRUE( bool(knob) );
+        }
+        EXPECT_EQ( c.loaded, node->loadKnob(node->getKnobByName("str"), c.knobs, 1, 0) );
+        EXPECT_EQ( std::string(c.restored), enumOf( paramHandle(node, "str") ) );
+        destroy(node);
+    }
+}
+
+// A project whose param its plug-in renamed by letter case only (#2935) keeps the expression of the param, and logs
+// nothing about it: the expressions and links of a knob are restored after the values (Node::storeKnobsLinks()).
+TEST_F(OfxStrChoiceParamTest, KnobNameThatDiffersByCaseKeepsItsExpression)
+{
+    SKIP_IF_NO_PLUGIN();
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    _knob->setExpression(0, "3", false /*hasRetVariable*/, true /*failIfInvalid*/);
+    ASSERT_EQ( std::string("alpha"), enumOf(_str) );
+    const std::string nodeName = _node->getScriptName();
+    _knob.reset();
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const QString name = QString::fromUtf8("KnobNameCase.ntp");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatText ) );
+    destroy(_node);
+    QByteArray contents = NatronTest::readFile(dir + name);
+    ASSERT_EQ( 1, contents.count("<Name>str</Name>") );
+    contents.replace( QByteArray("<Name>str</Name>"), QByteArray("<Name>STR</Name>") );
+    ASSERT_TRUE( NatronTest::writeFile(dir + name, contents) );
+
+    appPTR->clearErrorLog_mt_safe();
+    ASSERT_TRUE( project->loadProject(dir, name) );
+    NodePtr loaded = project->getNodeByName(nodeName);
+    ASSERT_TRUE( bool(loaded) );
+    KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( loaded->getKnobByName("str") );
+    ASSERT_TRUE( bool(knob) );
+    EXPECT_EQ( std::string("3"), knob->getExpression(0) );
+    EXPECT_EQ( std::string("alpha"), enumOf( paramHandle(loaded, "str") ) );
+    EXPECT_EQ( 0, logCount( std::string(), "Could not find a parameter" ) );
+}
+
 // A project whose enum the plug-in removed gives the default, and a warning, printed and in the log, that names the
 // node, the parameter, the saved enum and the default as the menu shows them (the default was used silently, #2072).
 TEST_F(OfxStrChoiceParamTest, RemovedEnumWarns)
