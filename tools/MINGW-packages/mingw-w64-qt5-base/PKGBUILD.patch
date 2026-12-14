@@ -1,17 +1,17 @@
---- PKGBUILD.orig	2026-12-05 15:14:30
-+++ PKGBUILD	2026-12-05 15:15:01
+--- PKGBUILD.orig	2026-12-14 16:07:48
++++ PKGBUILD	2026-12-14 16:07:49
 @@ -1,5 +1,20 @@
  # Contributor: Mehdi Chinoune <mehdi.chinoune@hotmail.com>
  
 +# Natron: MSYS2's mingw-w64-qt5-base (PKGBUILD.orig, msys2/MINGW-packages
-+# 7269c9f66a, KDE kde/5.15 fbed962c31) with 1001-natron-qmutex-fix-lost-wakeup-arm64.patch,
++# 4c9e02b595, KDE kde/5.15 fbed962c31) with 1001-natron-qmutex-fix-lost-wakeup-arm64.patch,
 +# the QMutex lost wake-up fix of NatronGitHub/Natron#1453 (#1451): Qt 5's non-futex
 +# QMutex, which Windows always uses, can leave a thread asleep on an unlocked mutex
 +# on weakly ordered CPUs. Only built for CLANGARM64 (Windows on ARM64, #1494): on
 +# x86-64 every CAS is a full barrier, so UCRT64 is not affected in practice. No Qt 6
 +# counterpart: MSYS2's qt6-base (6.12) uses WaitOnAddress futexes on Windows (#1453).
-+# Same pkgname as MSYS2's, so it replaces the system package. pkgrel is 3.1: above
-+# MSYS2's 5.15.19+kde+r96-3, below any MSYS2 rebuild (-4) or update. Then
++# Same pkgname as MSYS2's, so it replaces the system package. pkgrel is 4.1: above
++# MSYS2's 5.15.19+kde+r96-4, below any MSYS2 rebuild (-5) or update. Then
 +# natron_repo_install_overrides fails (NATRON_REPO_OVERRIDES_REQUIRED), rather than
 +# bring back the hang: check that MSYS2's has the fix (a KDE kde/5.15 backport, see
 +# #1546), or rebase this package on MSYS2's new PKGBUILD. Delete this
@@ -25,9 +25,9 @@
           "${MINGW_PACKAGE_PREFIX}-${_realname}-debug")
  _qtver=5.15.19
  pkgver=5.15.19+kde+r96
--pkgrel=3
+-pkgrel=4
 -pkgdesc="A cross-platform application and UI framework (mingw-w64)"
-+pkgrel=3.1
++pkgrel=4.1
 +pkgdesc="A cross-platform application and UI framework (mingw-w64, Natron: QMutex lost wake-up fix)"
  arch=('any')
 -mingw_arch=('mingw64' 'ucrt64' 'clang64' 'clangarm64')
