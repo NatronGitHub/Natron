@@ -830,7 +830,9 @@ KnobChoice::findAndSetOldChoice()
 
         if ( !_currentEntry.id.empty() ) {
             ChoiceOption matched;
-            found = matchOption_locked(_currentEntry.id, &matched);
+            // exactly: an option that the plug-in appends later, when it rebuilds its options one at a time, is
+            // selected again, not one whose ID differs by case only
+            found = matchOption_locked(_currentEntry.id, &matched, false);
             if (found != -1) {
                 _currentEntry = matched;
             } else if ( (_optionRestoration == eOptionRestorationExactIDOrDefault) &&
@@ -931,7 +933,7 @@ KnobChoice::remapKeyframeOptions(const std::vector<ChoiceOption>& oldEntries,
                     // an index that was not an option keeps it
                     continue;
                 }
-                index = matchOption_locked(optionID, NULL);
+                index = matchOption_locked(optionID, NULL, false); // exactly, as findAndSetOldChoice()
                 if (index >= 0) {
                     eraseMissingKeyframeOption_locked(dim, time);
                 } else {
@@ -1437,12 +1439,17 @@ KnobChoice::setDefaultValueFromID(const std::string & value,
 
 int
 KnobChoice::matchOption_locked(const std::string& optionID,
-                               ChoiceOption* matchedEntry) const
+                               ChoiceOption* matchedEntry,
+                               bool caseInsensitive) const
 {
     if (_optionRestoration != eOptionRestorationExactIDOrDefault) {
         // a view param (eOptionRestorationIndex) finds a view as a choice finds an option
         return choiceMatch(optionID, _entries, matchedEntry);
     }
+    // the exact ID, else the only ID that differs by letter case only: a plug-in that changed the case of an option ID
+    // (#2953), like the case-insensitive step of choiceMatch(), but only if one option matches
+    int caseVariant = -1;
+    bool ambiguous = false;
     for (std::size_t i = 0; i < _entries.size(); ++i) {
         if (_entries[i].id == optionID) {
             if (matchedEntry) {
@@ -1451,9 +1458,19 @@ KnobChoice::matchOption_locked(const std::string& optionID,
 
             return (int)i;
         }
+        if ( caseInsensitive && StrUtils::iequals(_entries[i].id, optionID) ) {
+            ambiguous = ambiguous || (caseVariant >= 0);
+            caseVariant = (int)i;
+        }
+    }
+    if ( (caseVariant < 0) || ambiguous ) {
+        return -1;
+    }
+    if (matchedEntry) {
+        *matchedEntry = _entries[caseVariant];
     }
 
-    return -1;
+    return caseVariant;
 }
 
 std::string

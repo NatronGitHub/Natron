@@ -1735,15 +1735,19 @@ Node::loadKnob(const KnobIPtr & knob,
                         filterKnobChoiceOptionCompat(getPluginID(), pluginMajorVersion, pluginMinorVersion, projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, (*it)->getName(), &optionID);
                         id = isChoice->choiceRestorationId(choiceSerialized, optionID);
                     }
-                    if ( (id < 0) && !optionID.empty() &&
+                    if ( ( (id < 0) || (isChoice->getEntryID_mt_safe(id) != optionID) ) && !optionID.empty() &&
                          ( (*it)->_version < KNOB_SERIALIZATION_CHANGE_PLANES_SERIALIZATION ) &&
                          (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) ) {
                         // Natron 2.2 and older (knob serialization 13 or older) saved the label of the option, also
                         // when the plug-in gave it an enum (kOfxParamPropChoiceEnum): a StrChoice param, which
-                        // matches enums only, finds it by its label, if only one option has it. Newer files saved
-                        // the enum: an unknown one gets the default ("it is recommended that the host use the
-                        // default value", OFX 1.5 StrChoice params).
-                        id = isChoice->uniqueLabelIndex_mt_safe(optionID);
+                        // matches enums only, finds it by its label, if only one option has it, before an enum that
+                        // differs from it by letter case only (#2953). Newer files saved the enum: an unknown one gets
+                        // the default ("it is recommended that the host use the default value", OFX 1.5 StrChoice
+                        // params).
+                        const int labelIndex = isChoice->uniqueLabelIndex_mt_safe(optionID);
+                        if (labelIndex >= 0) {
+                            id = labelIndex;
+                        }
                     }
                     isChoice->choiceRestoration(choiceSerialized, optionID, id, choiceData->_dimensionChoiceStrings, choiceData->_keyframeChoiceStrings);
                     //if (id >= 0) {
