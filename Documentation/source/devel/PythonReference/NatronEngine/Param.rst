@@ -383,6 +383,9 @@ in the tooltip of the parameter when hovering the mouse over it on the GUI.
 See :ref:`this section<autoVar>` for an explanation of the difference between
 the *label* and the *script name*
 
+For a parameter of an OpenFX plug-in that gives it a script name of its own, different from the
+name of the parameter, this is that script name: see :ref:`paramScriptName`.
+
 
 
 

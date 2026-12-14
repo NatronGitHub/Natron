@@ -187,7 +187,7 @@ Param::getScriptName() const
     if (!knob) {
         return QString();
     }
-    return QString::fromUtf8( knob->getName().c_str() );
+    return QString::fromUtf8( knob->getPythonName().c_str() );
 }
 
 QString

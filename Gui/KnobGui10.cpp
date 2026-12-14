@@ -482,7 +482,7 @@ KnobGui::removeKeyframes(const std::vector<KeyFrame>& keys,
 QString
 KnobGui::getScriptNameHtml() const
 {
-    return QString::fromUtf8("<font size = 4><b>%1</b></font>").arg( QString::fromUtf8( getKnob()->getName().c_str() ) );
+    return QString::fromUtf8("<font size = 4><b>%1</b></font>").arg( QString::fromUtf8( getKnob()->getPythonName().c_str() ) );
 }
 
 QString
@@ -495,7 +495,7 @@ KnobGui::toolTip() const
     QString realTt;
 
     if (isMarkdown) {
-        tt = QString::fromUtf8( knob.get()->getName().c_str() );
+        tt = QString::fromUtf8( knob.get()->getPythonName().c_str() );
         tt.append( QString::fromUtf8("\n==========\n\n") );
     } else {
         tt = getScriptNameHtml();

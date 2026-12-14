@@ -33,6 +33,8 @@
 #include <stdexcept>
 #include <sstream> // stringstream
 #include <unordered_set>
+#include <iostream>
+#include <set>
 #include <vector>
 
 #include "Global/Macros.h"
@@ -3218,6 +3220,90 @@ Node::initializeDefaultKnobs(bool loadingSerialization)
     }
 } // Node::initializeDefaultKnobs
 
+namespace {
+// The script names of OFX parameters (KnobI::setPythonName()) that Python can't use fall back to the parameters' names,
+// with one warning per plug-in and parameter in the error log: a name that is not an identifier, a Python keyword, the
+// name or the script name of another knob of the node (or of its Read or Write node, otherKnobs), or an attribute of
+// the Effect class (a method, such as getParam). Called when the knobs are created, and again by
+// declarePythonFields(), after the user knobs of a project are restored or a user knob is added. Returns the script
+// names that it rejected.
+std::vector<std::string>
+checkKnobPythonNames(const KnobsVec& knobs,
+                     const KnobsVec& otherKnobs)
+{
+    std::vector<KnobIPtr> candidates;
+    for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+        if ( (*it)->getPythonName() != (*it)->getName() ) {
+            candidates.push_back(*it);
+        }
+    }
+    std::vector<std::string> rejectedNames;
+    if ( candidates.empty() ) {
+        // most nodes: no Python to call
+
+        return rejectedNames;
+    }
+    std::vector<std::pair<KnobIPtr, const char*> > rejected;
+#ifndef NATRON_RUN_WITHOUT_PYTHON
+    PythonGILLocker pgl;
+    PyObject* module = PyImport_ImportModule(NATRON_ENGINE_PYTHON_MODULE_NAME);
+    PyObject* effectClass = module ? PyObject_GetAttrString(module, "Effect") : NULL;
+    Py_XDECREF(module);
+    if (!effectClass) {
+        PyErr_Clear();
+    }
+#endif
+    for (std::size_t i = 0; i < candidates.size(); ++i) {
+        const KnobIPtr& knob = candidates[i];
+        const std::string& pythonName = knob->getPythonName();
+        const char* reason = NULL;
+        if ( (NATRON_PYTHON_NAMESPACE::makeNameScriptFriendly(pythonName) != pythonName) ||
+             NATRON_PYTHON_NAMESPACE::isKeyword(pythonName) ) {
+            reason = "is not a Python identifier";
+        }
+        for (const KnobsVec * list : { &knobs, &otherKnobs }) {
+            for (KnobsVec::const_iterator other = list->begin(); !reason && other != list->end(); ++other) {
+                if ( (*other != knob) && ( ( (*other)->getName() == pythonName ) || ( (*other)->getPythonName() == pythonName ) ) ) {
+                    reason = "is the name or the script name of another parameter";
+                }
+            }
+        }
+#ifndef NATRON_RUN_WITHOUT_PYTHON
+        if ( !reason && effectClass && PyObject_HasAttrString( effectClass, pythonName.c_str() ) ) {
+            reason = "is an attribute of Effect";
+        }
+#endif
+        if (reason) {
+            rejected.push_back( std::make_pair(knob, reason) );
+        }
+    }
+#ifndef NATRON_RUN_WITHOUT_PYTHON
+    Py_XDECREF(effectClass);
+#endif
+    // once per plug-in and parameter: the knobs of each instance are checked. Only the main thread checks them
+    // (initializeKnobs(), declarePythonFields()).
+    static std::set<std::string> warned;
+    for (std::size_t i = 0; i < rejected.size(); ++i) {
+        const KnobIPtr& knob = rejected[i].first;
+        // the plug-in of the knob: a decoder's or encoder's knobs are also the knobs of its Read or Write node
+        const EffectInstance* effect = dynamic_cast<const EffectInstance*>( knob->getHolder() );
+        const std::string pluginID = effect ? effect->getPluginID() : std::string();
+        if ( warned.insert( pluginID + '/' + knob->getName() ).second ) {
+            const std::string message = "warning: " + pluginID + ": the script name \"" + knob->getPythonName() +
+                                        "\" of the parameter \"" + knob->getName() + "\" " + rejected[i].second +
+                                        " (kOfxParamPropScriptName, ofxParam.h: \"ASCII string unique to all parameters in the plug-in\"): Python uses \"" +
+                                        knob->getName() + "\"";
+            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8("OpenFX"), QDateTime::currentDateTime(),
+                                             QString::fromUtf8( message.c_str() ) );
+        }
+        rejectedNames.push_back( knob->getPythonName() );
+        knob->setPythonName( std::string() );
+    }
+
+    return rejectedNames;
+} // checkKnobPythonNames
+} // anonymous namespace
+
 void
 Node::initializeKnobs(bool loadingSerialization)
 {
@@ -3248,6 +3334,8 @@ Node::initializeKnobs(bool loadingSerialization)
         _imp->effect->initializeKnobsPublic();
     }
     _imp->effect->endChanges();
+
+    checkKnobPythonNames( _imp->effect->getKnobs(), KnobsVec() );
 
     _imp->knobsInitialized = true;
 
@@ -7846,6 +7934,9 @@ Node::declarePythonFields()
     } else {
         nodeName = getFullyQualifiedName();
     }
+    // the knobs of a Read or Write node and its decoder or encoder share its Python attributes
+    const NodePtr ioContainer = getIOContainer();
+    const std::vector<std::string> rejectedNames = checkKnobPythonNames( getKnobs(), ioContainer ? ioContainer->getKnobs() : KnobsVec() );
     std::string appID = getApp()->getAppIDString();
     bool alreadyDefined = false;
     std::string nodeFullName = appID + "." + nodeName;
@@ -7863,9 +7954,23 @@ Node::declarePythonFields()
     ss << "if not " << nodeFullName << ":\n";
     ss << "    print(\"[BUG]: " << nodeFullName << " is not defined!\")\n";
 #endif
+    // a script name rejected after it was declared (e.g. a user param of that name restored by a preset): its attribute
+    // goes before the knobs are declared, so that the knob that has that name gets it (an attribute of Effect, a class
+    // attribute, stays: deleting it from the node fails)
+    for (std::size_t i = 0; i < rejectedNames.size(); ++i) {
+        if ( PyObject_HasAttrString( nodeObj, rejectedNames[i].c_str() ) && (PyObject_DelAttrString( nodeObj, rejectedNames[i].c_str() ) < 0) ) {
+            PyErr_Clear();
+        }
+    }
     const KnobsVec& knobs = getKnobs();
     for (U32 i = 0; i < knobs.size(); ++i) {
         const std::string& knobName = knobs[i]->getName();
+        // the script name of an OFX parameter (KnobI::getPythonName()), checked by initializeKnobs(), and its name
+        const std::string& pythonName = knobs[i]->getPythonName();
+        if ( (pythonName != knobName) && !PyObject_HasAttrString( nodeObj, pythonName.c_str() ) ) {
+            ss << nodeFullName <<  "." << pythonName << " = ";
+            ss << nodeFullName << ".getParam(\"" << knobName << "\")\n";
+        }
         if ( !knobName.empty() && (knobName.find(" ") == std::string::npos) && !std::isdigit(knobName[0], locale) ) {
             if ( PyObject_HasAttrString( nodeObj, knobName.c_str() ) ) {
                 continue;

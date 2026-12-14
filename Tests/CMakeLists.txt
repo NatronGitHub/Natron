@@ -110,6 +110,7 @@ set(Tests_SOURCES
     OfxParamAnimating_Test.cpp
     OfxParamRange_Test.cpp
     OfxParamUI_Test.cpp
+    OfxParamScriptName_Test.cpp
     OfxStringValues_Test.cpp
     OfxParamCopy_Test.cpp
     OfxOpenGLSupport_Test.cpp

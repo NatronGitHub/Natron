@@ -475,6 +475,7 @@ struct KnobHelperPrivate
     std::string name; //< the knob can have a name different than the label displayed on GUI.
     //By default this is the same as label but can be set by calling setName().
     std::string originalName; //< the original name passed to setName() by the user
+    std::string pythonName; //< the name Python gives the knob, if it differs from name (setPythonName())
 
     // Gui related stuff
     bool newLine;
@@ -575,6 +576,7 @@ struct KnobHelperPrivate
         , iconFilePath()
         , name( label_.c_str() )
         , originalName( label_.c_str() )
+        , pythonName()
         , newLine(true)
         , addSeparator(false)
         , itemSpacing(0)
@@ -782,6 +784,9 @@ KnobHelper::deleteKnob()
                 effect->getNode()->removePositionHostOverlay(this);
             }
             effect->getNode()->removeParameterFromPython( getName() );
+            if ( getPythonName() != getName() ) {
+                effect->getNode()->removeParameterFromPython( getPythonName() );
+            }
         }
     }
     _signalSlotHandler.reset();
@@ -3917,6 +3922,20 @@ KnobHelper::getOriginalName() const
     return _imp->originalName;
 }
 
+// main thread only, while the node is created or its Python attributes are declared (Node::declarePythonFields());
+// other threads only read it
+void
+KnobHelper::setPythonName(const std::string & name)
+{
+    _imp->pythonName = (name == _imp->name) ? std::string() : name;
+}
+
+const std::string &
+KnobHelper::getPythonName() const
+{
+    return _imp->pythonName.empty() ? _imp->name : _imp->pythonName;
+}
+
 void
 KnobHelper::resetParent()
 {
@@ -6326,7 +6345,8 @@ createUserKnob(KnobHolder* holder,
                int dimension,
                bool userKnob)
 {
-    KnobIPtr existingKnob = holder->getKnobByName(name);
+    // also the script name of an OFX parameter, which Python gives it
+    KnobIPtr existingKnob = holder->getKnobByPythonName(name);
 
     if (existingKnob) {
         std::shared_ptr<K> ret = std::dynamic_pointer_cast<K>(existingKnob);
@@ -7046,6 +7066,24 @@ KnobHolder::getKnobByName(const std::string & name) const
 
     for (U32 i = 0; i < _imp->knobs.size(); ++i) {
         if (_imp->knobs[i]->getName() == name) {
+            return _imp->knobs[i];
+        }
+    }
+
+    return KnobIPtr();
+}
+
+KnobIPtr
+KnobHolder::getKnobByPythonName(const std::string & name) const
+{
+    KnobIPtr knob = getKnobByName(name);
+
+    if (knob) {
+        return knob;
+    }
+    QMutexLocker k(&_imp->knobsMutex);
+    for (U32 i = 0; i < _imp->knobs.size(); ++i) {
+        if (_imp->knobs[i]->getPythonName() == name) {
             return _imp->knobs[i];
         }
     }

@@ -603,7 +603,8 @@ of arrows in input.
 
 
 Returns a :doc:`parameter<Param>` by its script-name or None if
-no such parameter exists.
+no such parameter exists. A parameter of an OpenFX plug-in that has a script name of its own is
+found by that script name and by its name (see :ref:`paramScriptName`).
 
 
 
