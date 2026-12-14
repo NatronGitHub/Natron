@@ -22,7 +22,10 @@
 // kOfxPropName the object was created with"; openfx#384).
 // - net.natron.test.LabelShortOnly sets only kOfxPropShortLabel ("ShortOnly");
 // - net.natron.test.LabelLongOnly sets only kOfxPropLongLabel ("LongOnly");
-// - net.natron.test.LabelNone sets no label.
+// - net.natron.test.LabelNone sets no label;
+// - net.natron.test.SameLabelA, net.natron.test.SameLabelB and net.natron.test.SameLabelC have the same label
+//   ("SameLabel") in two subgroups of one top-level group (A and C in Other/Test/A, B in Other/Test/B): their Tab
+//   dialog entries (#2972, Tests/gui/test_tab_dialog_same_label.py).
 
 #include <cstring>
 
@@ -41,6 +44,7 @@ const OfxImageEffectSuiteV1* gEffectSuite = nullptr;
 OfxStatus
 labelPluginMain(const char* labelProperty,
                 const char* label,
+                const char* grouping,
                 const char* action,
                 OfxImageEffectHandle effect,
                 OfxPropertySetHandle inArgs)
@@ -63,7 +67,7 @@ labelPluginMain(const char* labelProperty,
         if (labelProperty) {
             gPropSuite->propSetString(props, labelProperty, 0, label);
         }
-        gPropSuite->propSetString(props, kOfxImageEffectPluginPropGrouping, 0, "Other/Test");
+        gPropSuite->propSetString(props, kOfxImageEffectPluginPropGrouping, 0, grouping);
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedContexts, 0, kOfxImageEffectContextGenerator);
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthFloat);
         gPropSuite->propSetString(props, kOfxImageEffectPluginRenderThreadSafety, 0, kOfxImageEffectRenderFullySafe);
@@ -100,7 +104,7 @@ shortOnlyMain(const char* action,
               OfxPropertySetHandle inArgs,
               OfxPropertySetHandle /*outArgs*/)
 {
-    return labelPluginMain(kOfxPropShortLabel, "ShortOnly", action, effectHandle(handle), inArgs);
+    return labelPluginMain(kOfxPropShortLabel, "ShortOnly", "Other/Test", action, effectHandle(handle), inArgs);
 }
 
 OfxStatus
@@ -109,7 +113,7 @@ longOnlyMain(const char* action,
              OfxPropertySetHandle inArgs,
              OfxPropertySetHandle /*outArgs*/)
 {
-    return labelPluginMain(kOfxPropLongLabel, "LongOnly", action, effectHandle(handle), inArgs);
+    return labelPluginMain(kOfxPropLongLabel, "LongOnly", "Other/Test", action, effectHandle(handle), inArgs);
 }
 
 OfxStatus
@@ -118,7 +122,34 @@ noLabelMain(const char* action,
             OfxPropertySetHandle inArgs,
             OfxPropertySetHandle /*outArgs*/)
 {
-    return labelPluginMain(nullptr, nullptr, action, effectHandle(handle), inArgs);
+    return labelPluginMain(nullptr, nullptr, "Other/Test", action, effectHandle(handle), inArgs);
+}
+
+OfxStatus
+sameLabelAMain(const char* action,
+               const void* handle,
+               OfxPropertySetHandle inArgs,
+               OfxPropertySetHandle /*outArgs*/)
+{
+    return labelPluginMain(kOfxPropLabel, "SameLabel", "Other/Test/A", action, effectHandle(handle), inArgs);
+}
+
+OfxStatus
+sameLabelBMain(const char* action,
+               const void* handle,
+               OfxPropertySetHandle inArgs,
+               OfxPropertySetHandle /*outArgs*/)
+{
+    return labelPluginMain(kOfxPropLabel, "SameLabel", "Other/Test/B", action, effectHandle(handle), inArgs);
+}
+
+OfxStatus
+sameLabelCMain(const char* action,
+               const void* handle,
+               OfxPropertySetHandle inArgs,
+               OfxPropertySetHandle /*outArgs*/)
+{
+    return labelPluginMain(kOfxPropLabel, "SameLabel", "Other/Test/A", action, effectHandle(handle), inArgs);
 }
 
 void
@@ -131,8 +162,12 @@ OfxPlugin gPlugins[] = {
     { kOfxImageEffectPluginApi, 1, "net.natron.test.LabelShortOnly", 1, 0, setHost, shortOnlyMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.LabelLongOnly", 1, 0, setHost, longOnlyMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.LabelNone", 1, 0, setHost, noLabelMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.SameLabelA", 1, 0, setHost, sameLabelAMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.SameLabelB", 1, 0, setHost, sameLabelBMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.SameLabelC", 1, 0, setHost, sameLabelCMain },
 };
 NatronTestPluginRegistrar gRegistrars[] = {
     NatronTestPluginRegistrar(&gPlugins[0]), NatronTestPluginRegistrar(&gPlugins[1]), NatronTestPluginRegistrar(&gPlugins[2]),
+    NatronTestPluginRegistrar(&gPlugins[3]), NatronTestPluginRegistrar(&gPlugins[4]), NatronTestPluginRegistrar(&gPlugins[5]),
 };
 } // anonymous namespace
