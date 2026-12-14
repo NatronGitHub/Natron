@@ -294,9 +294,11 @@ C++ and Python versions
 - **Python:** Qt 5 builds use Python 3.11 with Qt 5.15.19 and
   PySide2/Shiboken2 5.15.19; Qt 6 builds use Python 3.13 (VFX Reference
   Platform CY2026/CY2027) with PySide6. Python 3.10 (end of life) is not used.
-  Exceptions: Windows uses MSYS2 UCRT64's rolling Python and its PySide2; the
-  Linux CI uses Ubuntu 24.04's Python 3.12 and PySide2; RB-2.7's Linux Qt 6 CI
-  uses Ubuntu 26.04's Python 3.14 and PySide6 6.10.
+  Exceptions: Windows uses MSYS2 UCRT64's rolling Python and its PySide2
+  (Python 3.14 today, which the packages must not ship: the Windows package
+  repository is moving to Python 3.13, see `CI and packages`_); the Linux CI
+  uses Ubuntu 24.04's Python 3.12 and PySide2; RB-2.7's Linux Qt 6 CI uses
+  Ubuntu 26.04's Python 3.14 and PySide6 6.10.
 
 CI and packages
 ---------------
@@ -412,6 +414,36 @@ The workflows are described in :doc:`github-builds`; the rules are:
   switches in turn; until it has, the toolchain exceptions under `C++ and
   Python versions`_, the SDK's definition key as its build-key input, and the
   30-day SDK retention still hold for it.
+- **No version newer than the VFX Reference Platform in what we ship:**
+  release and weekly binaries, and the SDKs they are built with, use no
+  version newer than the one that the `VFX Reference Platform
+  <https://vfxplatform.com/#reference-platform>`__ gives for the branch's
+  release year: CY2027 for 2.6 (Python 3.13, Boost 1.91, OpenEXR 3.5,
+  OpenColorIO 2.6, oneTBB 2023, NumPy 2.4, and, on Linux, gcc 14.2 and
+  glibc 2.34). Components that the platform doesn't list (FFmpeg,
+  ImageMagick, LibRaw, and the like) are not covered, and older versions
+  are fine where a branch needs them (RB-2.6: Qt 5, PySide2, Python 3.11,
+  C++17). CI (pull-request runs, test jobs, unpublished builds) is done the
+  easiest way, without the platform's versions. Build-time tools that
+  aren't linked or shipped (meson, a Python that only runs scripts) are not
+  covered, and a compiler that the platform lists only for another OS
+  (gcc 14.2 is Linux's) doesn't cover MinGW. An SDK update, the scheduled
+  refresh included, keeps to these versions; on Linux, that includes
+  keeping gcc at 14.2 when ``gcc-toolset-14`` is updated. *Why: studios and
+  plug-in developers build their Python modules and libraries for a
+  platform year, and a package that ships newer versions can't load them.*
+  **Status:** the pinned Linux SDK image conforms (Python 3.11, Boost 1.91,
+  OpenEXR 3.5, OpenColorIO 2.6, gcc 14.2). The pinned macOS SDKs, and the
+  packages built with them, conform too (Python 3.11, Boost 1.76, and 1.88
+  for poppler, OpenEXR 3.5, OpenColorIO 2.6, oneTBB 2023, NumPy 2.4); the
+  Python 3.13 and 3.14 that MacPorts installs there are build tools only.
+  OpenColorIO and oneTBB are overlay ports, but OpenEXR and NumPy come from
+  upstream MacPorts without a pin, so a macOS SDK update must check their
+  versions. The Windows packages don't conform yet: they take MSYS2's
+  current UCRT64 and CLANGARM64 packages, which today include Python 3.14
+  and Boost 1.92, newer than CY2027's 3.13 and 1.91. The Windows package
+  repository (``tools/MINGW-packages``) is moving to Python 3.13 and
+  Boost 1.91; until it has, the Windows packages are the known exception.
 - **The weekly runs are the safety net** for the local tier: a weekly failure
   traced to a local-tier pull request becomes an issue, and that kind of
   change moves to the CI tier.
@@ -1810,3 +1842,11 @@ and the rule each one replaced, so that the rules themselves need no dates:
        or version checks, and a pull request that breaks such files says so
        in its description; ``BOOST_CLASS_VERSION`` is bumped at most once per
        release cycle. It extends the 2026-11-22 rule on deprecated things.
+   * - 2026-12-14
+     - Release and weekly binaries, and the SDKs they are built with, use no
+       version newer than the VFX Reference Platform of the branch's release
+       year (CY2027 for 2.6). Components that the platform doesn't list,
+       build-time tools that aren't linked or shipped, and CI (pull-request
+       runs, test jobs, unpublished builds) are not covered; older versions
+       are fine where a branch needs them; a compiler that the platform lists
+       only for another OS (Linux's gcc) doesn't cover MinGW.
