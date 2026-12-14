@@ -26,9 +26,13 @@
 
 #include <gtest/gtest.h>
 
+#include <memory>
+#include <vector>
+
 #include <QString>
 #include <QStringList>
 
+#include "Engine/AppManager.h"
 #include "Engine/DocumentationGroups.h"
 #include "Engine/Plugin.h"
 
@@ -105,4 +109,90 @@ TEST(PluginGrouping,
 {
     restoreDefaultFlagsAfterClearing(false);
     restoreDefaultFlagsAfterClearing(true);
+}
+
+namespace {
+// the plug-ins of a PluginsMap, which owns them
+class PluginsMapFixture
+{
+public:
+    Plugin* add(const char* id,
+                const char* label,
+                const char* grouping,
+                int majorVersion = 1)
+    {
+        _owned.push_back( std::make_unique<Plugin>( nullptr, QString(), QString::fromUtf8(id), QString::fromUtf8(label), QString(), QStringList(),
+                                                    QString::fromUtf8(grouping).split( QLatin1Char('/') ), nullptr, majorVersion, 0, false, false, false ) );
+        Plugin* plugin = _owned.back().get();
+        plugins[id].insert(plugin);
+
+        return plugin;
+    }
+
+    PluginsMap plugins;
+
+private:
+    std::vector<std::unique_ptr<Plugin> > _owned;
+};
+}
+
+// The labels of the plug-in menus and of the Tab dialog, and the default node names (AppManager::onAllPluginsLoaded(),
+// https://github.com/NatronGitHub/Natron/issues/2966): the "OFX", "CImg" or "OIIO" suffix is removed, except when
+// another listed plug-in has the same label without suffix in the same grouping
+TEST(PluginGrouping,
+     LabelWithoutSuffix)
+{
+    PluginsMapFixture f;
+    // same label and grouping: both keep their suffix
+    Plugin* blurCImg = f.add("a.BlurCImg", "BlurCImg", "Filter");
+    Plugin* blurOFX = f.add("b.BlurOFX", "BlurOFX", "Filter");
+    // same label, different groupings: no suffix
+    Plugin* sharpenCImg = f.add("a.SharpenCImg", "SharpenCImg", "Filter");
+    Plugin* sharpenOFX = f.add("b.SharpenOFX", "SharpenOFX", "Other");
+    // the first plug-in (in plug-in ID order) with the same label is in another grouping, a later one is in the same
+    // grouping: GlowCImg and GlowOFX keep their suffix (a search that stops at the first plug-in with the same label,
+    // a.Glow, removes it and gives two "Glow" in Filter)
+    Plugin* glow = f.add("a.Glow", "Glow", "Other");
+    Plugin* glowCImg = f.add("b.GlowCImg", "GlowCImg", "Filter");
+    Plugin* glowOFX = f.add("c.GlowOFX", "GlowOFX", "Filter");
+    // a plug-in that is not listed (deactivated, or for internal use only) keeps its label and doesn't count
+    Plugin* edgeCImg = f.add("a.EdgeCImg", "EdgeCImg", "Filter");
+    Plugin* edgeOFX = f.add("b.EdgeOFX", "EdgeOFX", "Filter");
+    edgeOFX->setActivated(false);
+    Plugin* edgeOIIO = f.add("c.EdgeOIIO", "EdgeOIIO", "Filter");
+    edgeOIIO->setForInternalUseOnly(true);
+    // readers and writers keep their label
+    Plugin* readOFX = f.add("a.ReadOFX", "ReadOFX", "Image/Readers");
+    // every listed version gets the label of the highest version, listed or not, without suffix; the versions that
+    // are not listed keep their own label
+    Plugin* tint1 = f.add("a.Tint", "TintOld", "Color", 1);
+    Plugin* tint2 = f.add("a.Tint", "TintMid", "Color", 2);
+    Plugin* tint3 = f.add("a.Tint", "TintOFX", "Color", 3);
+    tint3->setActivated(false);
+    // a plug-in counts as a duplicate when one of its versions is listed, with the label and grouping of its highest
+    // version
+    Plugin* fade1 = f.add("a.Fade", "FadeOld", "Color", 1);
+    Plugin* fade2 = f.add("a.Fade", "FadeOFX", "Color", 2);
+    fade2->setActivated(false);
+    Plugin* fadeCImg = f.add("b.FadeCImg", "FadeCImg", "Color");
+
+    AppManager::makePluginLabelsWithoutSuffix(f.plugins);
+
+    EXPECT_EQ( QString::fromUtf8("BlurCImg"), blurCImg->getLabelWithoutSuffix() );
+    EXPECT_EQ( QString::fromUtf8("BlurOFX"), blurOFX->getLabelWithoutSuffix() );
+    EXPECT_EQ( QString::fromUtf8("Sharpen"), sharpenCImg->getLabelWithoutSuffix() );
+    EXPECT_EQ( QString::fromUtf8("Sharpen"), sharpenOFX->getLabelWithoutSuffix() );
+    EXPECT_EQ( QString::fromUtf8("Glow"), glow->getLabelWithoutSuffix() );
+    EXPECT_EQ( QString::fromUtf8("GlowCImg"), glowCImg->getLabelWithoutSuffix() );
+    EXPECT_EQ( QString::fromUtf8("GlowOFX"), glowOFX->getLabelWithoutSuffix() );
+    EXPECT_EQ( QString::fromUtf8("Edge"), edgeCImg->getLabelWithoutSuffix() );
+    EXPECT_EQ( QString::fromUtf8("EdgeOFX"), edgeOFX->getLabelWithoutSuffix() );
+    EXPECT_EQ( QString::fromUtf8("EdgeOIIO"), edgeOIIO->getLabelWithoutSuffix() );
+    EXPECT_EQ( QString::fromUtf8("ReadOFX"), readOFX->getLabelWithoutSuffix() );
+    EXPECT_EQ( QString::fromUtf8("Tint"), tint1->getLabelWithoutSuffix() );
+    EXPECT_EQ( QString::fromUtf8("Tint"), tint2->getLabelWithoutSuffix() );
+    EXPECT_EQ( QString::fromUtf8("TintOFX"), tint3->getLabelWithoutSuffix() );
+    EXPECT_EQ( QString::fromUtf8("FadeOFX"), fade1->getLabelWithoutSuffix() );
+    EXPECT_EQ( QString::fromUtf8("FadeOFX"), fade2->getLabelWithoutSuffix() );
+    EXPECT_EQ( QString::fromUtf8("FadeCImg"), fadeCImg->getLabelWithoutSuffix() );
 }

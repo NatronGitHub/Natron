@@ -100,6 +100,8 @@
 #include <QDateTime>
 #include <QDebug>
 #include <QDir>
+#include <QHash>
+#include <QPair>
 #include <QSet>
 #include <QCoreApplication>
 #include <QFile>
@@ -1668,80 +1670,74 @@ AppManager::loadAllPlugins()
 void
 AppManager::onAllPluginsLoaded()
 {
-    //We try to make nicer plug-in labels, only do this if the user use Natron with some sort of interaction (either command line
-    //or GUI, otherwise don't bother doing this)
-
-    AppManager::AppTypeEnum appType = appPTR->getAppType();
-
-    if ( (appType != AppManager::eAppTypeBackground) &&
-         ( appType != AppManager::eAppTypeGui) &&
-         ( appType != AppManager::eAppTypeInterpreter) ) {
-        return;
-    }
-
-    //Make sure there is no duplicates with the same label
+    // the labels are made in every mode: loadAllPlugins() runs before the application type is known (it is still
+    // eAppTypeBackground), so the check on it that was here never skipped them; the default node names of a script or
+    // project run use the full labels (Node::initNodeScriptName())
     const PluginsMap& plugins = getPluginsList();
+    makePluginLabelsWithoutSuffix(plugins);
     for (PluginsMap::const_iterator it = plugins.begin(); it != plugins.end(); ++it) {
-        assert( !it->second.empty() );
-        if (it->second.empty()) {
-            continue;
-        }
-        PluginVersionsOrdered::reverse_iterator first = it->second.rbegin();
-        bool isUserCreatable = false;
         for (PluginVersionsOrdered::reverse_iterator itver = it->second.rbegin(); itver != it->second.rend(); ++itver) {
             if ( isListedPlugin(**itver) ) {
-                isUserCreatable = true;
-            } else {
-                (*itver)->setLabelWithoutSuffix( (*itver)->getPluginLabel() );
-            }
-        }
-        if (!isUserCreatable) {
-            continue;
-        }
-
-        QString labelWithoutSuffix = Plugin::makeLabelWithoutSuffix( (*first)->getPluginLabel() );
-
-        //Find a duplicate
-        for (PluginsMap::const_iterator it2 = plugins.begin(); it2 != plugins.end(); ++it2) {
-            if (it->first == it2->first) {
-                continue;
-            }
-
-
-            PluginVersionsOrdered::reverse_iterator other = it2->second.rbegin();
-            bool isOtherUserCreatable = false;
-            for (PluginVersionsOrdered::reverse_iterator it2ver = it2->second.rbegin(); it2ver != it2->second.rend(); ++it2ver) {
-                if ( isListedPlugin(**it2ver) ) {
-                    isOtherUserCreatable = true;
-                    break;
-                }
-            }
-
-            if (!isOtherUserCreatable) {
-                continue;
-            }
-
-            QString otherLabelWithoutSuffix = Plugin::makeLabelWithoutSuffix( (*other)->getPluginLabel() );
-            if (otherLabelWithoutSuffix == labelWithoutSuffix) {
-                QString otherGrouping = (*other)->getGrouping().join( QChar::fromLatin1('/') );
-                const QStringList& thisGroupingSplit = (*first)->getGrouping();
-                QString thisGrouping = thisGroupingSplit.join( QChar::fromLatin1('/') );
-                if (otherGrouping == thisGrouping) {
-                    labelWithoutSuffix = (*first)->getPluginLabel();
-                }
-                break;
-            }
-        }
-
-
-        for (PluginVersionsOrdered::reverse_iterator itver = it->second.rbegin(); itver != it->second.rend(); ++itver) {
-            if ( isListedPlugin(**itver) ) {
-                (*itver)->setLabelWithoutSuffix(labelWithoutSuffix);
                 onPluginLoaded(*itver);
             }
         }
     }
 } // AppManager::onAllPluginsLoaded
+
+void
+AppManager::makePluginLabelsWithoutSuffix(const PluginsMap& plugins)
+{
+    // each label without suffix is computed once, and counted by label and grouping in a hash: this is linear in the
+    // number of plug-ins (comparing every pair took 0.6 to 1.6 s of each startup with 1450 plug-ins,
+    // https://github.com/NatronGitHub/Natron/issues/2966)
+    struct ListedPlugin
+    {
+        const PluginVersionsOrdered* versions;
+        QString labelWithoutSuffix;
+        QString grouping;
+    };
+    std::vector<ListedPlugin> listed;
+
+    listed.reserve( plugins.size() );
+    QHash<QPair<QString, QString>, int> countByLabelAndGrouping;
+    for (PluginsMap::const_iterator it = plugins.begin(); it != plugins.end(); ++it) {
+        assert( !it->second.empty() );
+        if ( it->second.empty() ) {
+            continue;
+        }
+        bool isListed = false;
+        for (PluginVersionsOrdered::const_reverse_iterator itver = it->second.rbegin(); itver != it->second.rend(); ++itver) {
+            if ( isListedPlugin(**itver) ) {
+                isListed = true;
+            } else {
+                // the Preferences show the plug-ins that are not listed too
+                (*itver)->setLabelWithoutSuffix( (*itver)->getPluginLabel() );
+            }
+        }
+        if (!isListed) {
+            continue;
+        }
+        const Plugin* highest = *it->second.rbegin();
+        ListedPlugin p = {
+            &it->second,
+            Plugin::makeLabelWithoutSuffix( highest->getPluginLabel() ),
+            highest->getGrouping().join( QLatin1Char('/') )
+        };
+        ++countByLabelAndGrouping[qMakePair(p.labelWithoutSuffix, p.grouping)];
+        listed.push_back(p);
+    }
+
+    for (std::vector<ListedPlugin>::const_iterator it = listed.begin(); it != listed.end(); ++it) {
+        const PluginVersionsOrdered& versions = *it->versions;
+        const QString& label = countByLabelAndGrouping.value( qMakePair(it->labelWithoutSuffix, it->grouping) ) > 1 ?
+                               (*versions.rbegin())->getPluginLabel() : it->labelWithoutSuffix;
+        for (PluginVersionsOrdered::const_reverse_iterator itver = versions.rbegin(); itver != versions.rend(); ++itver) {
+            if ( isListedPlugin(**itver) ) {
+                (*itver)->setLabelWithoutSuffix(label);
+            }
+        }
+    }
+} // AppManager::makePluginLabelsWithoutSuffix
 
 bool
 AppManager::isListedPlugin(const Plugin& plugin)
