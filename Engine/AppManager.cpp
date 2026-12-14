@@ -1834,6 +1834,8 @@ AppManager::loadBuiltinNodePlugins(IOPluginsMap* /*readersMap*/,
     registerBuiltInPlugin<RotoSmear>(QString::fromUtf8(""), false, true);
     registerBuiltInPlugin<PrecompNode>(QString::fromUtf8(NATRON_IMAGES_PATH "precompNodeIcon.png"), false, false);
     registerBuiltInPlugin<TrackerNode>(QString::fromUtf8(NATRON_IMAGES_PATH "trackerNodeIcon.png"), false, false);
+    // the Tracker of Natron 2.5, for its projects and PyPlugs: obsolete, out of the menus
+    registerBuiltInPlugin<TrackerNode1>(QString::fromUtf8(NATRON_IMAGES_PATH "trackerNodeIcon.png"), true, false);
     registerBuiltInPlugin<JoinViewsNode>(QString::fromUtf8(NATRON_IMAGES_PATH "joinViewsNode.png"), false, false);
     registerBuiltInPlugin<OneViewNode>(QString::fromUtf8(NATRON_IMAGES_PATH "oneViewNode.png"), false, false);
     // the nodes of a project whose plug-in is missing (NodeCollectionSerialization::restoreFromSerialization())

@@ -329,7 +329,7 @@ protected:
         return _nodes.add( app->createNode(args) );
     }
 
-    // A Tracker loaded from serialization (with no saved value at all for a Tracker of Natron 2.5)
+    // A Tracker loaded from serialization (at the latest major: the serialization's major is not passed)
     NodePtr loadTracker(const NodeSerializationPtr& serialization,
                         const std::string& name)
     {
@@ -415,7 +415,7 @@ saveAndLoadStroke(const RotoStrokeItemPtr& stroke,
 }
 } // anonymous namespace
 
-// A new Tracker has the Downscale Filtering of the plug-ins (the choice, or the Boolean of older versions), and it
+// A new Tracker (Tracker 2) has the Downscale Filtering of the plug-ins (the choice, or the Boolean of older versions), and it
 // controls its internal Transform and CornerPin
 TEST_F(TransformDownscaleFilteringTest, NewTrackerControlsTheInternalNodes)
 {
@@ -432,8 +432,10 @@ TEST_F(TransformDownscaleFilteringTest, NewTrackerControlsTheInternalNodes)
     }
 }
 
-// A Tracker saved without Downscale Filtering (by Natron 2.5, or with the default value) gets the default of the
-// plug-ins, as a Transform node of the same project does
+// A Tracker 2 saved without Downscale Filtering (with the default value) gets the default of the plug-ins, as a
+// Transform node of the same project does. A Tracker of Natron 2.5 is a Tracker 1, which has no Downscale Filtering:
+// its internal Transform 1 and CornerPin 1 keep their default, Supersampling, as Natron 2.5 filtered
+// (TrackerTransformClamp_Test.cpp, TrackerVersions.Tracker1HasTheParametersOfNatron25).
 TEST_F(TransformDownscaleFilteringTest, TrackerSavedWithoutItGetsThePluginDefault)
 {
     if ( skippedWithoutDownscaleFiltering({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }) ) {

@@ -16,19 +16,22 @@
  * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
  * ***** END LICENSE BLOCK ***** */
 
-// The Tracker uses Transform 2 and CornerPin 2 inside it and on export, with their Clamp and Deringing (#2865):
-// - in the version 1 of the plug-ins (Natron 2.5), Clamp limited the output of the filters to the range of the nearby
-//   source values; in Transform 2.0 and CornerPin 2.2, Clamp sets the negative values to 0, and Deringing does what
-//   Clamp did, one filtering pass at a time;
-// - the internal nodes and the exported node are the latest majors, and Clamp and Deringing drive them and are
-//   copied on export;
-// - a Tracker saved before (NodeSerialization version 17) with Clamp on loads with Clamp off and Deringing on, which
-//   renders as version 1 with Clamp (Transform2DeringingRendersAsTransform1Clamp), except at an exact identity with
-//   the filters that blur there (Mitchell, Parzen, Notch: version 1 with Clamp filters, version 2 passes the source
-//   through), with Downscale Filtering Exact where the image is scaled down, and with Rows at every scale (version 1
-//   clamps to the 2D range under the filter, Deringing each pass); Natron 2.5 had neither mode.
+// The versions of the Tracker (#2916) and the Clamp and Deringing of their internal nodes (#2865):
+// - Tracker 1, the Tracker of Natron 2.5, which the projects and PyPlugs of Natron 2.5 create (they save the major),
+//   has a Transform 1 and a CornerPin 1 inside and creates them on export: their Clamp limits the output of the filters
+//   to the range of the nearby source values, as in Natron 2.5, and it has no Deringing, Downscale Filtering or Extend
+//   Edges. It is obsolete: out of the menus, but created by the projects and scripts that ask for it. Nothing is
+//   converted when a project loads.
+// - Tracker 2, which new Trackers and scripts without a version are, has a Transform 2 and a CornerPin 2 inside and
+//   creates them on export: Clamp sets the negative values to 0, and Deringing, which the Tracker has, limits the
+//   ringing to the range of the nearby source values, one filtering pass at a time; Clamp and Deringing drive the
+//   internal nodes and are copied on export.
+// - Tracker 2 also has the Extend Edges of Transform 2 and CornerPin 2 (#2917), off by default and disabled while
+//   Black Outside is checked, which drives the internal nodes; a Tracker 2 saved with it off (the default, not
+//   saved) loads with it off.
 // The tests need openfx-misc: they are skipped without it, and their CornerPin parts without CornerPin 2.2 (the first
-// with Deringing).
+// with Deringing) or a CornerPin 2 with Extend Edges (openfx-misc 2026-12-06), their Tracker 1 parts without the
+// version 1 of Transform and CornerPin (openfx-misc 2026-11-15).
 
 // ***** BEGIN PYTHON BLOCK *****
 #include <Python.h>
@@ -48,6 +51,8 @@
 #include <boost/archive/xml_iarchive.hpp>
 #include <boost/archive/xml_oarchive.hpp>
 
+#include <QtCore/QTemporaryDir>
+
 #include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
@@ -57,6 +62,7 @@
 #include "Engine/Image.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
+#include "Engine/NodeGroup.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/ParallelRenderArgs.h"
 #include "Engine/Plugin.h"
@@ -77,10 +83,10 @@ NATRON_NAMESPACE_USING
 namespace {
 constexpr double kTime = 1.;
 
-// A node of the major version major of pluginID, as a project's node of an obsolete version is
+// A node of the major version major of pluginID, as a project's node of an obsolete version is (in the project, which
+// destroys it when it resets)
 NodePtr
-createVersion(NatronTest::NodeScope& nodes,
-              const std::string& pluginID,
+createVersion(const std::string& pluginID,
               int major)
 {
     AppInstancePtr app = appPTR->getTopLevelInstance();
@@ -93,7 +99,16 @@ createVersion(NatronTest::NodeScope& nodes,
     args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
     args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
 
-    return nodes.add( app->createNode(args) );
+    return app->createNode(args);
+}
+
+// The same, destroyed with nodes
+NodePtr
+createVersion(NatronTest::NodeScope& nodes,
+              const std::string& pluginID,
+              int major)
+{
+    return nodes.add( createVersion(pluginID, major) );
 }
 
 RectD
@@ -245,125 +260,6 @@ setChoice(const NodePtr& node,
 }
 } // anonymous namespace
 
-// Transform 2 and CornerPin 2 with Clamp off and Deringing on render as their version 1 with Clamp, the settings
-// that a Tracker saved with a version 1 inside gets: every filter, with and without Black Outside, translated,
-// rotated, scaled up and down (Downscale Filtering Supersampling, Feline and None: the ones of version 1 where the
-// two agree; a version 1 without Downscale Filtering supersamples), and at the identity with the filters that don't
-// blur there
-TEST(TrackerTransformClamp, Transform2DeringingRendersAsTransform1Clamp)
-{
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN, PLUGINID_OFX_RECTANGLE }, "openfx-misc") ) {
-        return;
-    }
-    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
-    const NatronTest::ProjectResetScope resetProject;
-    project->reset(false, true);
-    project->setAutoSetProjectFormatEnabled(true);
-    project->setOrAddProjectFormat( Format(0, 0, 64, 64, "TrackerTransformClamp", 1.) );
-    NatronTest::NodeScope nodes;
-    NodePtr rect = nodes.create(PLUGINID_OFX_RECTANGLE);
-    ASSERT_TRUE( bool(rect) );
-    setDouble(rect, "bottomLeft", { 18., 20. });
-    setDouble(rect, "size", { 26., 21. });
-    // a component above 1, a negative one and one at 1 inside, a dim colour outside: the sharp filters overshoot
-    // above the range of the source and undershoot below it
-    setDouble(rect, "color1", { 2., -0.5, 1., 1. });
-    setDouble(rect, "color0", { 0.1, 0.3, 0., 0.2 });
-
-    // the same image, within rounding (they are equal on Linux, to 1.2e-7 with Box)
-    constexpr double kTolerance = 1e-6;
-    const char* const filters[] = { "Impulse", "Box", "Bilinear", "Cubic", "Keys", "Simon", "Rifman", "Mitchell", "Parzen", "Notch", "Lanczos4", "Lanczos6", "Sinc4" };
-    constexpr int kMitchellIndex = 7, kParzenIndex = 8, kNotchIndex = 9; // blur at the identity (FilterEnum)
-    const char* const downscales[] = { "Supersampling", "Exact", "Feline", "Rows", "None" };
-    constexpr int kExactIndex = 1, kRowsIndex = 3;
-    // the geometries: Transform's translate, rotate, scale; CornerPin's "to" points, from the corners of the format
-    struct Geometry
-    {
-        const char* name;
-        double tx, ty, rotate, sx, sy;
-        double to[4][2];
-    };
-    const Geometry geometries[] = {
-        { "identity", 0., 0., 0., 1., 1., { { 0., 0. }, { 64., 0. }, { 64., 64. }, { 0., 64. } } },
-        { "translated", 0.37, 0.61, 0., 1., 1., { { 0.37, 0.61 }, { 64.37, 0.61 }, { 64.37, 64.61 }, { 0.37, 64.61 } } },
-        { "rotated, scaled up", 0.37, 0.61, 13., 1.25, 1.25, { { -3.2, 1.1 }, { 70.4, -4.3 }, { 72.9, 75.6 }, { -6.1, 69.8 } } },
-        { "scaled down", 0.37, 0.61, 13., 0.4, 0.45, { { 20.3, 21.7 }, { 45.2, 19.9 }, { 47.6, 46.1 }, { 18.8, 43.4 } } },
-    };
-    const struct
-    {
-        const char* pluginID;
-        bool isTransform;
-    } plugins[] = { { PLUGINID_OFX_TRANSFORM, true }, { PLUGINID_OFX_CORNERPIN, false } };
-    for (const auto& plugin : plugins) {
-        SCOPED_TRACE(plugin.pluginID);
-        NodePtr v1 = createVersion(nodes, plugin.pluginID, 1);
-        NodePtr v2 = createVersion(nodes, plugin.pluginID, 2);
-        ASSERT_TRUE( bool(v1) ) << "no version 1";
-        ASSERT_TRUE( bool(v2) ) << "no version 2";
-        ASSERT_EQ( 1, v1->getMajorVersion() );
-        ASSERT_EQ( 2, v2->getMajorVersion() );
-        ASSERT_FALSE( bool( v1->getKnobByName(kParamDeringingName) ) );
-        if ( !v2->getKnobByName(kParamDeringingName) ) {
-            NatronTest::skipPart( std::string(plugin.pluginID) + " 2 has no Deringing (needs a later openfx-misc)" );
-            continue;
-        }
-        v1->connectInput(rect, 0);
-        v2->connectInput(rect, 0);
-        // without Downscale Filtering, the version 1 supersamples, as Natron 2.5 did
-        const int downscaleModes = v1->getKnobByName("downscaleFiltering") ? 5 : 1;
-        int compared = 0;
-        for (bool blackOutside : { true, false }) {
-            for (const Geometry& g : geometries) {
-                const bool identity = (g.tx == 0.) && (g.ty == 0.) && (g.sx == 1.);
-                const bool down = (g.sx < 1.);
-                for (int downscale = 0; downscale < (down ? downscaleModes : 1); ++downscale) {
-                    if ( (downscale == kExactIndex) || (downscale == kRowsIndex) ) {
-                        continue; // the two differ there (see the top of this file)
-                    }
-                    for (int f = 0; f < (int)( sizeof(filters) / sizeof(filters[0]) ); ++f) {
-                        if ( identity && ( (f == kMitchellIndex) || (f == kParzenIndex) || (f == kNotchIndex) ) ) {
-                            continue; // version 1 with Clamp blurs there, version 2 passes the source through
-                        }
-                        SCOPED_TRACE( std::string(g.name) + ", " + filters[f] + ", " + downscales[downscale] + (blackOutside ? ", Black Outside" : "") );
-                        for (const NodePtr& n : { v1, v2 }) {
-                            if (plugin.isTransform) {
-                                setDouble(n, "translate", { g.tx, g.ty });
-                                setDouble(n, "rotate", { g.rotate });
-                                setBool(n, "uniform", false);
-                                setDouble(n, "scale", { g.sx, g.sy });
-                                setDouble(n, "center", { 32., 32. });
-                            } else {
-                                const double from[4][2] = { { 0., 0. }, { 64., 0. }, { 64., 64. }, { 0., 64. } };
-                                for (int i = 0; i < 4; ++i) {
-                                    setDouble(n, ( "from" + std::to_string(i + 1) ).c_str(), { from[i][0], from[i][1] });
-                                    setDouble(n, ( "to" + std::to_string(i + 1) ).c_str(), { g.to[i][0], g.to[i][1] });
-                                }
-                            }
-                            setChoice(n, "filter", f);
-                            setBool(n, "black_outside", blackOutside);
-                            if ( n->getKnobByName("downscaleFiltering") ) {
-                                setChoice(n, "downscaleFiltering", downscale);
-                            }
-                            setDouble(n, "motionBlur", { 0. });
-                        }
-                        setBool(v1, kParamClampName, true);
-                        setBool(v2, kParamClampName, false);
-                        setBool(v2, kParamDeringingName, true);
-                        ImagePtr expected = renderFrame(v1);
-                        ImagePtr rendered = renderFrame(v2);
-                        ASSERT_TRUE(expected && rendered) << "render failed";
-                        const ImageDifference d = compareImages(expected, rendered, kTolerance);
-                        EXPECT_FALSE(d.boundsDiffer) << "not the same bounds";
-                        EXPECT_LE(d.maxAbs, kTolerance) << d.pixelsAbove << " of " << d.pixels << " pixels differ";
-                        ++compared;
-                    }
-                }
-            }
-        }
-        EXPECT_GT(compared, 0);
-    }
-}
-
 // ---- the Tracker tests ----
 namespace {
 #define kTrackerParamMotionType "motionType" // Engine/TrackerContextPrivate.h
@@ -446,12 +342,15 @@ saveAndLoadAsVersion(const NodeSerialization& serialization, unsigned int nodeVe
     return loaded;
 }
 
+// A Tracker loaded from serialization as a project loads it: at the saved major (NodeCollectionSerialization)
 NodePtr
 loadTracker(NatronTest::NodeScope& nodes, const NodeSerializationPtr& serialization, const std::string& name)
 {
     AppInstancePtr app = appPTR->getTopLevelInstance();
     CreateNodeArgs args( PLUGINID_NATRON_TRACKER, app->getProject() );
 
+    args.setProperty<int>(kCreateNodeArgsPropPluginVersion, serialization->getPluginMajorVersion(), 0);
+    args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true); // also the obsolete Tracker 1
     args.setProperty<NodeSerializationPtr>(kCreateNodeArgsPropNodeSerialization, serialization);
     args.setProperty<std::string>(kCreateNodeArgsPropNodeInitialName, name);
     args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
@@ -460,49 +359,235 @@ loadTracker(NatronTest::NodeScope& nodes, const NodeSerializationPtr& serializat
 
     return nodes.add( app->createNode(args) );
 }
+
+// Whether openfx-misc has the major version major of pluginID (getPluginBinary() returns another major without it)
+bool
+hasMajor(const char* pluginID,
+         int major)
+{
+    const Plugin* plugin = appPTR->getPluginBinary(QString::fromUtf8(pluginID), major, -1, false);
+
+    return plugin && (plugin->getMajorVersion() == major);
+}
+
+// Whether openfx-misc has the internal nodes of a Tracker of the major trackerMajor; skips the part otherwise
+bool
+hasInternalNodes(int trackerMajor)
+{
+    if ( hasMajor( PLUGINID_OFX_TRANSFORM, trackerTransformMajorVersion(trackerMajor) ) &&
+         hasMajor( PLUGINID_OFX_CORNERPIN, trackerCornerPinMajorVersion(trackerMajor) ) ) {
+        return true;
+    }
+    NatronTest::skipPart( "no Transform or CornerPin of the majors of Tracker " + std::to_string(trackerMajor) + " (needs a later openfx-misc)" );
+
+    return false;
+}
+
+// The node that the export of tracker creates (TrackerContext::exportTrackDataFromExportOptions())
+NodePtr
+exportNode(NatronTest::NodeScope& nodes,
+           const NodePtr& tracker)
+{
+    const NodesList before = appPTR->getTopLevelInstance()->getProject()->getNodes();
+    NodePtr exported;
+
+    tracker->getTrackerContext()->exportTrackDataFromExportOptions();
+    for (const NodePtr& n : appPTR->getTopLevelInstance()->getProject()->getNodes()) {
+        if ( std::find(before.begin(), before.end(), n) == before.end() ) {
+            exported = nodes.add(n);
+        }
+    }
+
+    return exported;
+}
 } // anonymous namespace
 
-// The Tracker's internal Transform and CornerPin are the latest majors of the plug-ins, as the node it exports. A new
-// major of Transform or CornerPin makes it fail on purpose: kTrackerTransformMajorVersion and
-// kTrackerCornerPinMajorVersion (Engine/TrackerContextPrivate.h) must then follow, with the conversion of the saved
-// Trackers if a parameter changes its meaning.
-TEST(TrackerTransformClamp, InternalAndExportedNodesAreTheLatestMajors)
+// Tracker 1, the Tracker of Natron 2.5, is obsolete: out of the menus (which list the user-creatable plug-ins), but
+// created at its major. Tracker 2 is the latest, which a node created without a version is.
+TEST(TrackerVersions, Tracker1IsObsolete)
+{
+    const Plugin* tracker1 = appPTR->getPluginBinary(QString::fromUtf8(PLUGINID_NATRON_TRACKER), kTrackerNodeMajorVersion1, -1, false);
+    const Plugin* latest = appPTR->getPluginBinary(QString::fromUtf8(PLUGINID_NATRON_TRACKER), -1, -1, false);
+
+    ASSERT_TRUE(tracker1 && latest);
+    EXPECT_EQ(kTrackerNodeMajorVersion1, tracker1->getMajorVersion());
+    EXPECT_TRUE( tracker1->getIsDeprecated() );
+    EXPECT_FALSE( tracker1->getIsUserCreatable() ) << "Tracker 1 is in the menus";
+    EXPECT_EQ(kTrackerNodeMajorVersion, latest->getMajorVersion());
+    EXPECT_FALSE( latest->getIsDeprecated() );
+    EXPECT_TRUE( latest->getIsUserCreatable() );
+}
+
+// The internal Transform and CornerPin of a Tracker, and the node it exports (with its Clamp), are the majors of the
+// Tracker's: version 1 in Tracker 1, the latest in Tracker 2. A new major of Transform or CornerPin makes it fail on purpose:
+// trackerTransformMajorVersion() and trackerCornerPinMajorVersion() (Engine/TrackerContext.h) must then follow, with a
+// new major of the Tracker if a parameter changes its meaning.
+TEST(TrackerVersions, InternalAndExportedNodesFollowTheTrackerMajor)
 {
     if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
         return;
     }
     const NatronTest::ProjectResetScope resetProject;
     NatronTest::NodeScope nodes;
-    NodePtr tracker = nodes.create(PLUGINID_NATRON_TRACKER);
-    ASSERT_TRUE( bool(tracker) );
-    std::dynamic_pointer_cast<KnobChoice>( tracker->getKnobByName(kTrackerParamMotionType) )->setValue(kMotionTypeStabilize);
-    const struct { int type; const char* pluginID; } types[] = {
-        { kTransformTypeTransform, PLUGINID_OFX_TRANSFORM }, { kTransformTypeCornerPin, PLUGINID_OFX_CORNERPIN },
-    };
-    for (const auto& t : types) {
-        SCOPED_TRACE(t.pluginID);
-        const int latest = latestMajor(t.pluginID);
-        NodePtr internal = selectTransformType(tracker, t.type);
-        ASSERT_TRUE( bool(internal) );
-        EXPECT_EQ( t.pluginID, internal->getPluginID() );
-        EXPECT_EQ( latest, internal->getMajorVersion() ) << "the internal node";
-        const NodesList before = appPTR->getTopLevelInstance()->getProject()->getNodes();
-        tracker->getTrackerContext()->exportTrackDataFromExportOptions();
-        NodePtr exported;
-        for (const NodePtr& n : appPTR->getTopLevelInstance()->getProject()->getNodes()) {
-            if ( std::find(before.begin(), before.end(), n) == before.end() ) {
-                exported = nodes.add(n);
-            }
+    for (int trackerMajor : { kTrackerNodeMajorVersion1, kTrackerNodeMajorVersion }) {
+        SCOPED_TRACE("Tracker " + std::to_string(trackerMajor));
+        if ( !hasInternalNodes(trackerMajor) ) {
+            continue;
         }
-        ASSERT_TRUE( bool(exported) ) << "nothing exported";
-        EXPECT_EQ( t.pluginID, exported->getPluginID() );
-        EXPECT_EQ( latest, exported->getMajorVersion() ) << "the exported node";
+        NodePtr tracker = createVersion(nodes, PLUGINID_NATRON_TRACKER, trackerMajor);
+        ASSERT_TRUE( bool(tracker) );
+        EXPECT_EQ( trackerMajor, tracker->getMajorVersion() );
+        std::dynamic_pointer_cast<KnobChoice>( tracker->getKnobByName(kTrackerParamMotionType) )->setValue(kMotionTypeStabilize);
+        boolKnob(tracker, kParamClampName)->setValue(true); // copied on export, with its meaning in that major
+        const struct { int type; const char* pluginID; int major; } types[] = {
+            { kTransformTypeTransform, PLUGINID_OFX_TRANSFORM, trackerTransformMajorVersion(trackerMajor) },
+            { kTransformTypeCornerPin, PLUGINID_OFX_CORNERPIN, trackerCornerPinMajorVersion(trackerMajor) },
+        };
+        for (const auto& t : types) {
+            SCOPED_TRACE(t.pluginID);
+            if (trackerMajor == kTrackerNodeMajorVersion) {
+                EXPECT_EQ( latestMajor(t.pluginID), t.major ) << "Tracker 2 does not use the latest major";
+            } else {
+                EXPECT_EQ(1, t.major);
+            }
+            NodePtr internal = selectTransformType(tracker, t.type);
+            ASSERT_TRUE( bool(internal) );
+            EXPECT_EQ( t.pluginID, internal->getPluginID() );
+            EXPECT_EQ( t.major, internal->getMajorVersion() ) << "the internal node";
+            NodePtr exported = exportNode(nodes, tracker);
+            ASSERT_TRUE( bool(exported) ) << "nothing exported";
+            EXPECT_EQ( t.pluginID, exported->getPluginID() );
+            EXPECT_EQ( t.major, exported->getMajorVersion() ) << "the exported node";
+            EXPECT_TRUE( boolKnob(exported, kParamClampName)->getValue() ) << "the exported node's Clamp";
+        }
     }
-    // Transform 2 is the first with Deringing: the Tracker must not use an older one
-    EXPECT_GE(latestMajor(PLUGINID_OFX_TRANSFORM), 2);
+    // Transform 2 is the first with Deringing: Tracker 2 must not use an older one
+    EXPECT_GE(trackerTransformMajorVersion(kTrackerNodeMajorVersion), 2);
 }
 
-// The Tracker has the Deringing of Transform 2, which drives its internal Transform, and its CornerPin when the
+// Tracker 1 has the filtering parameters of Natron 2.5: Clamp, which drives its internal Transform 1 and CornerPin 1,
+// and no Deringing, Downscale Filtering or Extend Edges; the internal nodes keep their default Downscale Filtering,
+// Supersampling, as Natron 2.5 filtered. Tracker 2 has all of them.
+TEST(TrackerVersions, Tracker1HasTheParametersOfNatron25)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+        return;
+    }
+    if ( !hasInternalNodes(kTrackerNodeMajorVersion1) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    NatronTest::NodeScope nodes;
+    NodePtr tracker = createVersion(nodes, PLUGINID_NATRON_TRACKER, kTrackerNodeMajorVersion1);
+    ASSERT_TRUE( bool(tracker) );
+    for ( const char * name : { kParamDeringingName, "downscaleFiltering", "prefilter", "extendEdges" } ) {
+        EXPECT_FALSE( bool( tracker->getKnobByName(name) ) ) << "Tracker 1 has " << name;
+    }
+    KnobBoolPtr clamp = boolKnob(tracker, kParamClampName);
+    ASSERT_TRUE( bool(clamp) );
+    EXPECT_FALSE( clamp->getValue() );
+    NodePtr transform = selectTransformType(tracker, kTransformTypeTransform);
+    NodePtr cornerPin = selectTransformType(tracker, kTransformTypeCornerPin);
+    ASSERT_TRUE(transform && cornerPin);
+    for (const NodePtr& internal : { transform, cornerPin }) {
+        SCOPED_TRACE( internal->getPluginID() );
+        KnobChoicePtr downscale = std::dynamic_pointer_cast<KnobChoice>( internal->getKnobByName("downscaleFiltering") );
+        if (downscale) {
+            EXPECT_EQ( "supersampling", downscale->getActiveEntry().id ) << "the internal node";
+        }
+        for (bool on : { true, false }) {
+            clamp->setValue(on);
+            EXPECT_EQ( on, boolKnob(internal, kParamClampName)->getValue() ) << "the internal node's Clamp";
+        }
+    }
+    NodePtr tracker2 = createVersion(nodes, PLUGINID_NATRON_TRACKER, kTrackerNodeMajorVersion);
+    ASSERT_TRUE( bool(tracker2) );
+    EXPECT_TRUE( bool( tracker2->getKnobByName(kParamDeringingName) ) ) << "Tracker 2 has no Deringing";
+    EXPECT_TRUE( tracker2->getKnobByName("downscaleFiltering") || tracker2->getKnobByName("prefilter") ) << "Tracker 2 has no Downscale Filtering";
+    EXPECT_TRUE( bool( tracker2->getKnobByName("extendEdges") ) ) << "Tracker 2 has no Extend Edges";
+}
+
+// Tracker 1 with Clamp renders as Transform 1 and CornerPin 1 with Clamp (Natron 2.5), and Tracker 2 as Transform 2
+// and CornerPin 2: a sharp filter rotating and scaling up an image with a component above 1 and a negative one, whose
+// Clamp in version 1 keeps the negative values that the source has, and in version 2 sets them to 0. Each Tracker is
+// compared with its version of the plug-in, with the same parameters, and must differ from the other version.
+TEST(TrackerVersions, TrackerRendersAsItsVersionOfThePlugins)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN, PLUGINID_OFX_RECTANGLE }, "openfx-misc") ) {
+        return;
+    }
+    if ( !hasInternalNodes(kTrackerNodeMajorVersion1) || !hasInternalNodes(kTrackerNodeMajorVersion) ) {
+        return;
+    }
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const NatronTest::ProjectResetScope resetProject;
+    project->reset(false, true);
+    project->setAutoSetProjectFormatEnabled(true);
+    project->setOrAddProjectFormat( Format(0, 0, 64, 64, "TrackerVersions", 1.) );
+    NatronTest::NodeScope nodes;
+    NodePtr rect = nodes.create(PLUGINID_OFX_RECTANGLE);
+    ASSERT_TRUE( bool(rect) );
+    setDouble(rect, "bottomLeft", { 18., 20. });
+    setDouble(rect, "size", { 26., 21. });
+    setDouble(rect, "color1", { 2., -0.5, 1., 1. });
+    setDouble(rect, "color0", { 0.1, 0.3, 0., 0.2 });
+    constexpr double kTolerance = 1e-6; // the same image, within rounding
+    constexpr double kDiffers = 0.1; // the two Clamps differ by 0.5 where the source is negative
+    constexpr int kLanczos4 = 10; // FilterEnum
+    const double to[4][2] = { { -3.2, 1.1 }, { 70.4, -4.3 }, { 72.9, 75.6 }, { -6.1, 69.8 } };
+    for (int type : { kTransformTypeTransform, kTransformTypeCornerPin }) {
+        const char* pluginID = (type == kTransformTypeTransform) ? PLUGINID_OFX_TRANSFORM : PLUGINID_OFX_CORNERPIN;
+        // the geometry, on the Tracker and on the plug-ins: rotated and scaled up
+        auto setGeometry = [&](const NodePtr & n) {
+            if (type == kTransformTypeTransform) {
+                setDouble(n, "translate", { 0.37, 0.61 });
+                setDouble(n, "rotate", { 13. });
+                setDouble(n, "scale", { 1.25, 1.25 });
+                setDouble(n, "center", { 32., 32. });
+            } else {
+                const double from[4][2] = { { 0., 0. }, { 64., 0. }, { 64., 64. }, { 0., 64. } };
+                for (int i = 0; i < 4; ++i) {
+                    setDouble(n, ( "from" + std::to_string(i + 1) ).c_str(), { from[i][0], from[i][1] });
+                    setDouble(n, ( "to" + std::to_string(i + 1) ).c_str(), { to[i][0], to[i][1] });
+                }
+            }
+            setChoice(n, "filter", kLanczos4);
+            setBool(n, kParamClampName, true);
+            setDouble(n, "motionBlur", { 0. });
+        };
+        std::map<int, ImagePtr> plugins; // by major
+        for (int major : { 1, 2 }) {
+            NodePtr n = createVersion(nodes, pluginID, major);
+            ASSERT_TRUE( n && (n->getMajorVersion() == major) );
+            n->connectInput(rect, 0);
+            setGeometry(n);
+            plugins[major] = renderFrame(n);
+            ASSERT_TRUE( bool(plugins[major]) ) << pluginID << " " << major << ": render failed";
+        }
+        for (int trackerMajor : { kTrackerNodeMajorVersion1, kTrackerNodeMajorVersion }) {
+            SCOPED_TRACE( std::string(pluginID) + ", Tracker " + std::to_string(trackerMajor) );
+            NodePtr tracker = createVersion(nodes, PLUGINID_NATRON_TRACKER, trackerMajor);
+            ASSERT_TRUE( bool(tracker) );
+            ASSERT_TRUE( tracker->connectInput(rect, 0) );
+            NodePtr dot = nodes.create(PLUGINID_NATRON_DOT);
+            ASSERT_TRUE( dot && dot->connectInput(tracker, 0) );
+            std::dynamic_pointer_cast<KnobChoice>( tracker->getKnobByName(kTrackerParamMotionType) )->setValue(kMotionTypeStabilize);
+            selectTransformType(tracker, type);
+            setGeometry(tracker);
+            // what the Dot reads: the node connected to the Output node inside the Tracker
+            ImagePtr rendered = renderFrame( dot->getInput(0) );
+            ASSERT_TRUE( bool(rendered) ) << "render failed";
+            const int sameMajor = (trackerMajor == kTrackerNodeMajorVersion1) ? 1 : 2;
+            const ImageDifference same = compareImages(plugins[sameMajor], rendered, kTolerance);
+            EXPECT_FALSE(same.boundsDiffer) << "not the bounds of version " << sameMajor;
+            EXPECT_LE(same.maxAbs, kTolerance) << "not version " << sameMajor << ": " << same.pixelsAbove << " of " << same.pixels << " pixels differ";
+            const ImageDifference other = compareImages(plugins[3 - sameMajor], rendered, kTolerance);
+            EXPECT_GT(other.maxAbs, kDiffers) << "renders as version " << (3 - sameMajor) << " too";
+        }
+    }
+}
+
+// Tracker 2 has the Deringing of Transform 2, which drives its internal Transform, and its CornerPin when the
 // plug-in has it; Clamp drives both
 TEST(TrackerTransformClamp, ClampAndDeringingDriveTheInternalNodes)
 {
@@ -542,7 +627,7 @@ TEST(TrackerTransformClamp, ClampAndDeringingDriveTheInternalNodes)
     EXPECT_EQ( !cornerPinHasDeringing, deringing->getIsSecret() );
 }
 
-// Export copies Clamp and Deringing, with the other filtering parameters, to the exported node
+// The export of Tracker 2 copies Clamp and Deringing, with the other filtering parameters, to the exported node
 TEST(TrackerTransformClamp, ExportCopiesClampAndDeringing)
 {
     if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
@@ -581,41 +666,137 @@ TEST(TrackerTransformClamp, ExportCopiesClampAndDeringing)
     }
 }
 
-// A Tracker saved before its internal Transform was Transform 2 (by Natron 2.5) with Clamp on gets Deringing on and
-// Clamp off, the settings of Transform 2 that render as Transform 1 with Clamp; a Tracker saved since keeps them
-TEST(TrackerTransformClamp, TrackerSavedWithTransform1GetsDeringing)
+// A Tracker saved by Natron 2.5 (major 1, NodeSerialization version 15) loads as Tracker 1, with its Clamp as saved
+// (its value and animation): nothing is converted. A Tracker 2 saved since loads as Tracker 2.
+TEST(TrackerVersions, SavedTrackersKeepTheirMajorAndClamp)
 {
     if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
         return;
     }
+    if ( !hasInternalNodes(kTrackerNodeMajorVersion1) ) {
+        return;
+    }
     const NatronTest::ProjectResetScope resetProject;
     NatronTest::NodeScope nodes;
-    NodePtr tracker = nodes.create(PLUGINID_NATRON_TRACKER);
-    ASSERT_TRUE( bool(tracker) );
-    ASSERT_TRUE( bool( boolKnob(tracker, kParamDeringingName) ) ) << "the Tracker has no Deringing";
-    boolKnob(tracker, kParamClampName)->setValue(true);
-    const NodeSerialization saved(tracker);
-    const struct { unsigned int version; bool clamp, deringing; const char* what; } cases[] = {
-        { NODE_SERIALIZATION_INTRODUCES_TRACKER_CONTEXT, false, true, "saved by Natron 2.5" }, // the version of 2.5
-        { NODE_SERIALIZATION_TRACKER_TRANSFORM_2 - 1, false, true, "saved before Transform 2" },
-        { NODE_SERIALIZATION_CURRENT_VERSION, true, false, "saved with Transform 2" },
+    const struct { int major; unsigned int version; const char* what; } cases[] = {
+        { kTrackerNodeMajorVersion1, NODE_SERIALIZATION_INTRODUCES_TRACKER_CONTEXT, "saved by Natron 2.5" }, // the version of 2.5
+        { kTrackerNodeMajorVersion1, NODE_SERIALIZATION_CURRENT_VERSION, "Tracker 1 saved now" },
+        { kTrackerNodeMajorVersion, NODE_SERIALIZATION_CURRENT_VERSION, "Tracker 2 saved now" },
     };
     for (const auto& c : cases) {
         SCOPED_TRACE(c.what);
-        NodePtr loaded = loadTracker( nodes, saveAndLoadAsVersion(saved, c.version), std::string("Loaded") + std::to_string(c.version) );
+        NodePtr tracker = createVersion(nodes, PLUGINID_NATRON_TRACKER, c.major);
+        ASSERT_TRUE( bool(tracker) );
+        KnobBoolPtr clamp = boolKnob(tracker, kParamClampName);
+        ASSERT_TRUE( bool(clamp) );
+        clamp->setValueAtTime(1., false, ViewSpec::all(), 0);
+        clamp->setValueAtTime(10., true, ViewSpec::all(), 0);
+        const NodeSerialization saved(tracker);
+        EXPECT_EQ( c.major, saved.getPluginMajorVersion() );
+        NodePtr loaded = loadTracker( nodes, saveAndLoadAsVersion(saved, c.version), std::string("Loaded") + std::to_string(c.major) + "v" + std::to_string(c.version) );
         ASSERT_TRUE( bool(loaded) );
-        EXPECT_EQ( c.clamp, boolKnob(loaded, kParamClampName)->getValue() ) << "Clamp";
-        EXPECT_EQ( c.deringing, boolKnob(loaded, kParamDeringingName)->getValue() ) << "Deringing";
+        EXPECT_EQ( c.major, loaded->getMajorVersion() );
+        KnobBoolPtr loadedClamp = boolKnob(loaded, kParamClampName);
+        ASSERT_TRUE( bool(loadedClamp) );
+        EXPECT_TRUE( loadedClamp->isAnimated(0) ) << "Clamp";
+        EXPECT_FALSE( loadedClamp->getValueAtTime(1.) ) << "Clamp at frame 1";
+        EXPECT_TRUE( loadedClamp->getValueAtTime(10.) ) << "Clamp at frame 10";
+        EXPECT_EQ( c.major == kTrackerNodeMajorVersion, bool( boolKnob(loaded, kParamDeringingName) ) ) << "Deringing";
+        KnobBoolPtr loadedDeringing = boolKnob(loaded, kParamDeringingName);
+        if (loadedDeringing) {
+            EXPECT_FALSE( loadedDeringing->isAnimated(0) || loadedDeringing->getValueAtTime(10.) ) << "Deringing";
+        }
         NodePtr transform = selectTransformType(loaded, kTransformTypeTransform);
         ASSERT_TRUE( bool(transform) );
-        EXPECT_EQ( c.clamp, boolKnob(transform, kParamClampName)->getValue() ) << "the internal Transform's Clamp";
-        EXPECT_EQ( c.deringing, boolKnob(transform, kParamDeringingName)->getValue() ) << "the internal Transform's Deringing";
+        EXPECT_EQ( trackerTransformMajorVersion(c.major), transform->getMajorVersion() ) << "the internal Transform";
+        EXPECT_TRUE( boolKnob(transform, kParamClampName)->getValueAtTime(10.) ) << "the internal Transform's Clamp";
     }
 }
 
-// The animation of the saved Clamp goes to Deringing; a Deringing saved before Transform 2 (meaningless then) is
-// dropped
-TEST(TrackerTransformClamp, TrackerSavedWithTransform1KeepsTheAnimationAsDeringing)
+// Projects saved as .ntp and as Python (whose script creates the nodes as a PyPlug does, with their major) keep the
+// major of their Trackers; a script that creates a Tracker without a version gets Tracker 2, and one that asks for
+// version 1 (as the PyPlugs and Python projects of Natron 2.5 do) gets Tracker 1.
+TEST(TrackerVersions, ProjectsAndScriptsCreateTheirMajor)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+        return;
+    }
+    if ( !hasInternalNodes(kTrackerNodeMajorVersion1) ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const struct { ProjectFileFormatEnum format; const char* fileName; } formats[] = {
+        { eProjectFileFormatText, "TrackerVersions.ntp" },
+        { eProjectFileFormatPython, "TrackerVersions.py" },
+    };
+    for (const auto& f : formats) {
+        SCOPED_TRACE(f.fileName);
+        project->resetProject();
+        for (int major : { kTrackerNodeMajorVersion1, kTrackerNodeMajorVersion }) {
+            NodePtr tracker = createVersion(PLUGINID_NATRON_TRACKER, major);
+            ASSERT_TRUE( bool(tracker) );
+            tracker->setScriptName("SavedTracker" + std::to_string(major));
+            boolKnob(tracker, kParamClampName)->setValue(true);
+        }
+        QString savedPath;
+        ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8(f.fileName), &savedPath, f.format ) );
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(f.fileName) ) );
+        for (int major : { kTrackerNodeMajorVersion1, kTrackerNodeMajorVersion }) {
+            NodePtr loaded = project->getNodeByName("SavedTracker" + std::to_string(major));
+            ASSERT_TRUE( bool(loaded) ) << "Tracker " << major;
+            EXPECT_EQ( major, loaded->getMajorVersion() );
+            EXPECT_TRUE( boolKnob(loaded, kParamClampName)->getValue() ) << "Tracker " << major << ": Clamp";
+        }
+    }
+
+    project->resetProject();
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    const std::string app_ = app->getAppIDString();
+    const std::string trackerID = PLUGINID_NATRON_TRACKER;
+    const std::string script =
+        "t = " + app_ + ".createNode('" + trackerID + "')\n"
+        "t.setScriptName('ScriptTracker')\n"
+        "t1 = " + app_ + ".createNode('" + trackerID + "', 1)\n"
+        "t1.setScriptName('ScriptTracker1')\n";
+    std::string err, output;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, &output) ) << err;
+    NodePtr scripted = project->getNodeByName("ScriptTracker");
+    NodePtr scripted1 = project->getNodeByName("ScriptTracker1");
+    ASSERT_TRUE(scripted && scripted1);
+    EXPECT_EQ( kTrackerNodeMajorVersion, scripted->getMajorVersion() ) << "without a version";
+    EXPECT_EQ( kTrackerNodeMajorVersion1, scripted1->getMajorVersion() ) << "version 1";
+    project->resetProject();
+}
+
+// ---- Extend Edges (#2917) ----
+// Shown and hidden with the other filtering parameters, and copied on export: TrackerHeadless_Test.cpp
+// (FilteringParametersShownInCornerPinMode, ExportCopiesTheFilteringParameters)
+namespace {
+// Extend Edges and Black Outside of the Transform and CornerPin plug-ins and of the Tracker (kParamTransform3x3ExtendEdges
+// in openfx-supportext's ofxsTransform3x3.h, kParamFilterBlackOutside in ofxsFilter.h), the Tracker's translate
+constexpr const char kParamExtendEdgesName[] = "extendEdges";
+constexpr const char kParamBlackOutsideName[] = "black_outside";
+constexpr const char kTrackerParamTranslate[] = "translate";
+
+std::string
+toString(const RectD& r)
+{
+    std::ostringstream os;
+
+    os << '(' << r.x1 << ", " << r.y1 << ") - (" << r.x2 << ", " << r.y2 << ')';
+
+    return os.str();
+}
+} // anonymous namespace
+
+// The Tracker has the Extend Edges of Transform 2, off by default, which drives its internal Transform, and its
+// CornerPin when the plug-in has it (a CornerPin 2 from openfx-misc 2026-12-06 on). As in the plug-ins, it is disabled
+// while Black Outside is checked (the default).
+TEST(TrackerExtendEdges, DrivesTheInternalNodes)
 {
     if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
         return;
@@ -624,31 +805,140 @@ TEST(TrackerTransformClamp, TrackerSavedWithTransform1KeepsTheAnimationAsDeringi
     NatronTest::NodeScope nodes;
     NodePtr tracker = nodes.create(PLUGINID_NATRON_TRACKER);
     ASSERT_TRUE( bool(tracker) );
-    KnobBoolPtr clamp = boolKnob(tracker, kParamClampName);
-    KnobBoolPtr deringing = boolKnob(tracker, kParamDeringingName);
-    ASSERT_TRUE(clamp && deringing);
-    clamp->setValueAtTime(1., false, ViewSpec::all(), 0);
-    clamp->setValueAtTime(10., true, ViewSpec::all(), 0);
-    deringing->setValue(true);
-    const NodeSerialization saved(tracker);
-    NodePtr loaded = loadTracker( nodes, saveAndLoadAsVersion(saved, NODE_SERIALIZATION_TRACKER_TRANSFORM_2 - 1), "LoadedAnimated" );
-    ASSERT_TRUE( bool(loaded) );
-    KnobBoolPtr loadedClamp = boolKnob(loaded, kParamClampName);
-    KnobBoolPtr loadedDeringing = boolKnob(loaded, kParamDeringingName);
-    ASSERT_TRUE(loadedClamp && loadedDeringing);
-    EXPECT_FALSE( loadedClamp->isAnimated(0) ) << "Clamp";
-    EXPECT_FALSE( loadedClamp->getValueAtTime(10.) ) << "Clamp";
-    EXPECT_TRUE( loadedDeringing->isAnimated(0) ) << "Deringing has the animation of Clamp";
-    EXPECT_FALSE( loadedDeringing->getValueAtTime(1.) ) << "Deringing at frame 1";
-    EXPECT_TRUE( loadedDeringing->getValueAtTime(10.) ) << "Deringing at frame 10";
+    KnobBoolPtr extendEdges = boolKnob(tracker, kParamExtendEdgesName);
+    KnobBoolPtr blackOutside = boolKnob(tracker, kParamBlackOutsideName);
+    ASSERT_TRUE( bool(extendEdges) ) << "the Tracker has no Extend Edges";
+    ASSERT_TRUE( bool(blackOutside) );
+    EXPECT_FALSE( extendEdges->getValue() );
+    NodePtr transform = selectTransformType(tracker, kTransformTypeTransform);
+    NodePtr cornerPin = selectTransformType(tracker, kTransformTypeCornerPin);
+    ASSERT_TRUE(transform && cornerPin);
+    ASSERT_TRUE( bool( boolKnob(transform, kParamExtendEdgesName) ) );
+    const bool cornerPinHasExtendEdges = bool( boolKnob(cornerPin, kParamExtendEdgesName) );
+    if (!cornerPinHasExtendEdges) {
+        NatronTest::skipPart("CornerPin 2 has no Extend Edges (needs a later openfx-misc)");
+    }
+    EXPECT_FALSE( boolKnob(transform, kParamExtendEdgesName)->getValue() ) << "the internal Transform";
+    if (cornerPinHasExtendEdges) {
+        EXPECT_FALSE( boolKnob(cornerPin, kParamExtendEdgesName)->getValue() ) << "the internal CornerPin";
+    }
+    for (bool on : { true, false }) {
+        SCOPED_TRACE(on);
+        extendEdges->setValue(on);
+        EXPECT_EQ( on, boolKnob(transform, kParamExtendEdgesName)->getValue() ) << "the internal Transform";
+        if (cornerPinHasExtendEdges) {
+            EXPECT_EQ( on, boolKnob(cornerPin, kParamExtendEdgesName)->getValue() ) << "the internal CornerPin";
+        }
+    }
+    // enabled only while Black Outside is unchecked
+    ASSERT_TRUE( blackOutside->getValue() ) << "Black Outside is not on by default";
+    EXPECT_FALSE( extendEdges->isEnabled(0) ) << "enabled with Black Outside checked";
+    blackOutside->setValue(false);
+    EXPECT_TRUE( extendEdges->isEnabled(0) ) << "disabled with Black Outside unchecked";
+    blackOutside->setValue(true);
+    EXPECT_FALSE( extendEdges->isEnabled(0) ) << "enabled with Black Outside checked again";
+}
 
-    // Deringing on and Clamp off, saved before Transform 2: Deringing is dropped
-    NodePtr other = nodes.create(PLUGINID_NATRON_TRACKER);
-    ASSERT_TRUE( bool(other) );
-    boolKnob(other, kParamDeringingName)->setValue(true);
-    const NodeSerialization savedDeringing(other);
-    loaded = loadTracker( nodes, saveAndLoadAsVersion(savedDeringing, NODE_SERIALIZATION_TRACKER_TRANSFORM_2 - 1), "LoadedDeringing" );
+// With Extend Edges and Black Outside off, the stabilized output of the Tracker, as a node connected to it reads it,
+// also covers its input; without it, only the moved input. A node connected to the Tracker reads the node connected to
+// the Output node inside it (the region of definition of the Tracker group itself is that of its input).
+TEST(TrackerExtendEdges, StabilizedOutputCoversTheInput)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN, PLUGINID_OFX_RECTANGLE }, "openfx-misc") ) {
+        return;
+    }
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const NatronTest::ProjectResetScope resetProject;
+    project->reset(false, true);
+    project->setAutoSetProjectFormatEnabled(true);
+    project->setOrAddProjectFormat( Format(0, 0, 64, 64, "TrackerExtendEdges", 1.) );
+    NatronTest::NodeScope nodes;
+    NodePtr rect = nodes.create(PLUGINID_OFX_RECTANGLE);
+    ASSERT_TRUE( bool(rect) );
+    setDouble(rect, "bottomLeft", { 18., 20. });
+    setDouble(rect, "size", { 26., 21. });
+    NodePtr tracker = nodes.create(PLUGINID_NATRON_TRACKER);
+    ASSERT_TRUE( bool(tracker) );
+    ASSERT_TRUE( tracker->connectInput(rect, 0) );
+    NodePtr dot = nodes.create(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE( bool(dot) );
+    ASSERT_TRUE( dot->connectInput(tracker, 0) );
+    KnobBoolPtr extendEdges = boolKnob(tracker, kParamExtendEdgesName);
+    ASSERT_TRUE( bool(extendEdges) ) << "the Tracker has no Extend Edges";
+    std::dynamic_pointer_cast<KnobChoice>( tracker->getKnobByName(kTrackerParamMotionType) )->setValue(kMotionTypeStabilize);
+    selectTransformType(tracker, kTransformTypeTransform);
+    setBool(tracker, kParamBlackOutsideName, false);
+    setDouble(tracker, kTrackerParamTranslate, { 30., 0. });
+    const RectD input = regionOfDefinition(rect);
+    ASSERT_FALSE( input.isNull() );
+    NodeGroup* group = dynamic_cast<NodeGroup*>( tracker->getEffectInstance().get() );
+    ASSERT_TRUE(group);
+    // what the Dot reads: the node connected to the Output node inside the Tracker
+    const NodePtr output = dot->getInput(0);
+    ASSERT_TRUE( bool(output) );
+    EXPECT_EQ( group->getOutputNodeInput(false), output ) << "the Dot does not read the output of the Tracker";
+
+    extendEdges->setValue(false);
+    const RectD moved = regionOfDefinition(output);
+    ASSERT_FALSE( moved.isNull() );
+    EXPECT_FALSE( moved.contains(input) ) << "the output " << toString(moved) << " covers the input " << toString(input) << " without Extend Edges";
+    extendEdges->setValue(true);
+    const RectD extended = regionOfDefinition(output);
+    EXPECT_TRUE( extended.contains(input) ) << "Extend Edges: the output " << toString(extended) << " does not cover the input " << toString(input);
+    EXPECT_TRUE( extended.contains(moved) ) << "Extend Edges: the output " << toString(extended) << " does not cover the moved input " << toString(moved);
+    // ignored with Black Outside
+    setBool(tracker, kParamBlackOutsideName, true);
+    const RectD blackOutside = regionOfDefinition(output);
+    EXPECT_FALSE( blackOutside.contains(input) ) << "Extend Edges with Black Outside: the output " << toString(blackOutside) << " covers the input " << toString(input);
+}
+
+// A Tracker 2 saved without a value for Extend Edges (off, the default, is not saved) loads with it off; a Tracker
+// saved with it on keeps it (a Tracker of Natron 2.5 is a Tracker 1, which has no Extend Edges: TrackerVersions)
+TEST(TrackerExtendEdges, TrackerSavedWithoutItLoadsItOff)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    NatronTest::NodeScope nodes;
+    NodePtr tracker = nodes.create(PLUGINID_NATRON_TRACKER);
+    ASSERT_TRUE( bool(tracker) );
+    ASSERT_TRUE( bool( boolKnob(tracker, kParamExtendEdgesName) ) ) << "the Tracker has no Extend Edges";
+    // a Tracker with a modified parameter, saved without Extend Edges: its parameter is not saved (the Tracker saves its hidden parameters, whose visibility differs from the default)
+    boolKnob(tracker, kParamBlackOutsideName)->setValue(false);
+    boolKnob(tracker, kParamExtendEdgesName)->setIsPersistent(false);
+    const NodeSerialization saved(tracker);
+    boolKnob(tracker, kParamExtendEdgesName)->setIsPersistent(true);
+    ASSERT_FALSE( saved.hasKnob(kParamExtendEdgesName) ) << "Extend Edges is saved";
+    ASSERT_TRUE( saved.hasKnob(kParamBlackOutsideName) );
+    const struct { unsigned int version; const char* what; } cases[] = {
+        { NODE_SERIALIZATION_CURRENT_VERSION, "saved without it" },
+    };
+    for (const auto& c : cases) {
+        SCOPED_TRACE(c.what);
+        NodePtr loaded = loadTracker( nodes, saveAndLoadAsVersion(saved, c.version), std::string("NoExtendEdges") + std::to_string(c.version) );
+        ASSERT_TRUE( bool(loaded) );
+        EXPECT_FALSE( boolKnob(loaded, kParamBlackOutsideName)->getValue() ) << "the saved Black Outside";
+        EXPECT_FALSE( boolKnob(loaded, kParamExtendEdgesName)->getValue() ) << "the Tracker";
+        EXPECT_TRUE( boolKnob(loaded, kParamExtendEdgesName)->isEnabled(0) ) << "the Tracker, with Black Outside unchecked";
+        NodePtr transform = selectTransformType(loaded, kTransformTypeTransform);
+        ASSERT_TRUE( bool(transform) );
+        EXPECT_FALSE( boolKnob(transform, kParamExtendEdgesName)->getValue() ) << "the internal Transform";
+    }
+    // a Tracker saved with no parameter at all
+    {
+        NodePtr loaded = loadTracker( nodes, std::make_shared<NodeSerialization>(), "NoExtendEdgesEmpty" );
+        ASSERT_TRUE( bool(loaded) );
+        EXPECT_FALSE( boolKnob(loaded, kParamExtendEdgesName)->getValue() ) << "a Tracker saved without parameters";
+    }
+    // a Tracker saved with Extend Edges on keeps it, and so does its internal Transform
+    boolKnob(tracker, kParamExtendEdgesName)->setValue(true);
+    const NodeSerialization savedOn(tracker);
+    EXPECT_TRUE( savedOn.hasKnob(kParamExtendEdgesName) );
+    NodePtr loaded = loadTracker( nodes, saveAndLoadAsVersion(savedOn, NODE_SERIALIZATION_CURRENT_VERSION), "ExtendEdgesOn" );
     ASSERT_TRUE( bool(loaded) );
-    EXPECT_FALSE( boolKnob(loaded, kParamClampName)->getValue() ) << "Clamp";
-    EXPECT_FALSE( boolKnob(loaded, kParamDeringingName)->getValue() ) << "Deringing";
+    EXPECT_TRUE( boolKnob(loaded, kParamExtendEdgesName)->getValue() ) << "the Tracker";
+    NodePtr transform = selectTransformType(loaded, kTransformTypeTransform);
+    ASSERT_TRUE( bool(transform) );
+    EXPECT_TRUE( boolKnob(transform, kParamExtendEdgesName)->getValue() ) << "the internal Transform";
 }
