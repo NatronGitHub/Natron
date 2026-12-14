@@ -318,7 +318,7 @@ Layout, under ``Third_Party/Sources``:
 
    ``macos_sdk.yml`` writes it for each
    macOS SDK, on the runner that provisioned it (``macos_sdk.sh sources``),
-   which ``macos_dmg.yml`` publishes with it, and ``build_pacman_repo.yml``
+   which ``macos_sdk_build.yml`` publishes with it, and ``build_pacman_repo.yml``
    for each zip, which the maintainer uploads with the zip
    (``tools/MINGW-packages/README.md``). The tart SDK image keeps the
    directory in ``~admin/natron-sdk-sources`` (``tools/tart/README.md``).

@@ -14,7 +14,9 @@
 #   env:       REDO="step..." re-runs steps already marked done; PROXY=socks5h://... for internet access
 #              BUNDLE_ONLY_REBUILD=1: on a macOS newer than the target (GitHub's macos-15 runners),
 #              install from MacPorts' binary archives, and rebuild from source only the ports whose
-#              files go into the DMG (bundled_ports), not the build tools
+#              files go into the DMG (bundled_ports), not the build tools; "update" upgrades only
+#              those (and their namesakes, bundled_ports -n), and a broken build tool is rebuilt
+#              once from source (step_rebuild_target)
 #   others:    sync (re-publish the overlay), update (refresh an existing SDK), cleanup (shrink the image), build (build Natron)
 # Logs:  ~/provision-logs/<step>.log ; done markers in ~/provision-logs/<step>.done
 set -euo pipefail
@@ -657,6 +659,10 @@ step_python_migrate() {
 # step_libs and step_python_qt install, libomp, every qt5 subport, and the ports owning the
 # libraries that their Mach-O files link (otool -L), recursively. When this list misses a port,
 # the minos check of the DMG fails and lists its files: add the port to bundle_roots.
+# bundled_ports -n (for step_update) adds the ports owning a file of the same name as one of their
+# libraries or executables (Mach-O or not), whose sources the licence step of the DMG
+# (source-archive.sh collect) lists too, and which must then be at their Portfile's version; not
+# for step_rebuild_target, which would rebuild them from source (other Pythons, Boosts...).
 bundle_roots() {
     echo dbus glib2 libjpeg-turbo libpng tiff expat libmng boost cairo x264 x265 libvpx libraw \
         openexr minizip-ng pystring opencolorio opencolorio1 seexpr211 librsvg poppler librevenge \
@@ -668,7 +674,7 @@ macho_files() { # NUL-separated paths on stdin: print the Mach-O files
 }
 bundled_ports() {
     { set +x; } 2> /dev/null   # one trace line per file (100k) otherwise; this runs in a subshell
-    local p roots seen todo deps others
+    local p roots seen todo deps others linked linked_all="" names namesakes=""
     roots=$(for p in $(bundle_roots); do port -q installed "$p" 2> /dev/null | grep -q '(active)' && echo "$p"; done | sort -u)
     # shellcheck disable=SC2086
     # symlinks are resolved: e.g. boost's libboost_*.dylib point into boost176's libexec/boost/1.76
@@ -678,18 +684,42 @@ bundled_ports() {
            done | macho_files | sort -u)
     todo=$seen
     while [ -n "$todo" ]; do
-        deps=$(echo "$todo" | while IFS= read -r f; do otool -L "$f" 2> /dev/null | awk 'NR > 1 && $1 ~ "^/opt/local/" {print $1}'; done |
-                   while IFS= read -r f; do realpath "$f" 2> /dev/null || true; done | sort -u)
+        linked=$(echo "$todo" | while IFS= read -r f; do otool -L "$f" 2> /dev/null | awk 'NR > 1 && $1 ~ "^/opt/local/" {print $1}'; done | sort -u)
+        linked_all=$(printf '%s\n%s\n' "$linked_all" "$linked" | sed '/^$/d' | sort -u)
+        deps=$(echo "$linked" | while IFS= read -r f; do [ -z "$f" ] || realpath "$f" 2> /dev/null || true; done | sort -u)
         todo=$(comm -13 <(echo "$seen") <(echo "$deps"))
         seen=$(printf '%s\n%s\n' "$seen" "$todo" | sed '/^$/d' | sort -u)
     done
+    # the files of the same name as those, as the paths they are linked with (which the DMG keeps)
+    # or as the libraries and executables of the root ports: the package's licence step
+    # (source-archive.sh collect) maps a bundled file to every file of its name under the prefix
+    # (index_prefix), e.g. liblzma.5.dylib to xz's and to xz-bootstrap's, and needs all their ports
+    # at their Portfile's version (the directories of index_prefix: keep them the same)
+    if [ "${1:-}" = -n ]; then
+        # the names of the root ports' libraries and executables, Mach-O or not, but not their
+        # symlinks (source-archive.sh's bundled_binaries: e.g. Python's
+        # config-3.11-darwin/install-sh, also automake's)
+        # shellcheck disable=SC2086
+        names=$(port -q contents $roots | sed 's/^[[:space:]]*//' | while IFS= read -r f; do
+                    [ -f "$f" ] && [ ! -L "$f" ] || continue
+                    case "${f##*/}" in
+                    (*.py|*.sh|*.txt) continue ;;
+                    (*.dylib|*.so|*.so.*) ;;
+                    (*) [ -x "$f" ] || continue ;;
+                    esac
+                    echo "${f##*/}"
+                done | sort -u)
+        names=$(printf '%s\n%s\n%s\n' "$seen" "$linked_all" "$names" | awk -F/ 'NF {print $NF}' | sort -u)
+        namesakes=$(for d in /opt/local/lib /opt/local/libexec /opt/local/bin /opt/local/Library/Frameworks /opt/local/share; do
+                        if [ -d "$d" ]; then find "$d" \( -type f -o -type l \) 2> /dev/null; fi
+                    done | awk -F/ 'NR == FNR { n[$0] = 1; next } $NF in n' <(echo "$names") - | sort -u)
+    fi
     # the files outside the root ports: their owners
     # shellcheck disable=SC2086
-    others=$(comm -13 <(port -q contents $roots | sed 's/^[[:space:]]*//' | sort -u) <(echo "$seen"))
+    others=$(comm -13 <(port -q contents $roots | sed 's/^[[:space:]]*//' | sort -u) <(printf '%s\n%s\n' "$seen" "$namesakes" | sed '/^$/d' | sort -u))
     {
         echo "$roots"
-        # shellcheck disable=SC2086
-        [ -z "$others" ] || port provides $others | sed -n 's/.* is provided by: //p'
+        [ -z "$others" ] || echo "$others" | tr '\n' '\0' | xargs -0 port provides | sed -n 's/.* is provided by: //p'
     } | sed '/^$/d' | sort -u
 }
 
@@ -773,10 +803,11 @@ broken_ports_error() { # port...
 # tells whether that matters. E.g. librsvg-2.a (not in the DMG) has the objects of the Rust
 # standard library of MacPorts' rust archive, built for the macOS of its builder; librsvg's
 # dylib has minos $macos_target but links the same objects (ld warns).
-# The links are checked before (broken_ports): the broken ports that it may rebuild (those of
-# ports_newer_than_target) are rebuilt from source, once, and any other broken port (a build tool,
-# with BUNDLE_ONLY_REBUILD=1) fails it at once, rather than after the rebuilds; and after, where
-# any broken port fails it.
+# The links are checked before (broken_ports): every broken port is rebuilt from source, once,
+# with the others: those that it may rebuild (ports_newer_than_target) and the others (a build
+# tool that isn't in the DMG, with BUNDLE_ONLY_REBUILD=1, e.g. one that step_update left at its
+# installed version and whose dependency changed). They are checked again after the rebuilds,
+# where any broken port fails it.
 # Never marked done: run after every update.
 step_rebuild_target() {
     local skip=$LOGDIR/rebuild_target.skip p v bdeps variants vfile out todo=() failed=() n=0
@@ -807,13 +838,13 @@ step_rebuild_target() {
     local broken others
     broken=$(broken_ports)
     others=$(LC_ALL=C comm -23 <(echo "$broken" | sed '/^$/d') "$REBUILD_CANDIDATES")
-    # shellcheck disable=SC2086 # one word per port
-    [ -z "$others" ] || { echo "===== broken ports that this step doesn't rebuild"; broken_ports_error $others; return 1; }
-    # the broken ones that are not too new (or were skipped): rebuilt too, from source
+    # the broken ones that are not too new (or were skipped), build tools included: rebuilt too,
+    # from source, once
     for p in $broken; do
         case " ${todo[*]:-} " in *" $p "*) ;; *) todo+=("$p") ;; esac
     done
     [ -z "$broken" ] || echo "===== broken ports, rebuilt below: $(echo "$broken" | tr '\n' ' ')"
+    [ -z "$others" ] || echo "===== broken build tools, rebuilt once from source: $(echo "$others" | tr '\n' ' ')"
     [ ${#todo[@]} -gt 0 ] || { echo "all installed ports are built for macOS $macos_target or older"; return 0; }
     echo "===== ${#todo[@]} ports to rebuild (built for a macOS newer than $macos_target, or broken): ${todo[*]}"
     for p in $(deps_order "${todo[@]}"); do
@@ -857,7 +888,9 @@ step_rebuild_target() {
             rm -f "$LOGDIR/rebuild-$p.variants"
         fi
         rm -f "$out"
-        if port -q contents "$p" | "$CHECK_MINOS" -N -t "$macos_target" -l; then :; else
+        # a build tool (not a candidate) may stay built for a newer macOS: it isn't in the DMG
+        if ! grep -qxF "$p" "$REBUILD_CANDIDATES"; then :
+        elif port -q contents "$p" | "$CHECK_MINOS" -N -t "$macos_target" -l; then :; else
             v=$(port -q installed "$p" | awk '/\(active\)/ {print $2}')
             echo "WARNING: $p $v is still built for a macOS newer than $macos_target"
             echo "$p $v" >> "$skip"
@@ -894,8 +927,18 @@ step_update() {
             $PORT uninstall ImageMagick "$v"
         done
     fi
-    local outdated
+    local outdated bundled
     outdated=$(port -q echo outdated | awk '{print $1}')
+    # BUNDLE_ONLY_REBUILD=1: only the outdated ports whose files go into the DMG and their
+    # namesakes (bundled_ports -n), with the dependencies that "port upgrade" upgrades with them. The other build tools stay at
+    # their installed version, built from MacPorts' archives: on x86_64, the archives of a newer
+    # version are often missing, and upgrading them all built about ten from source. One that a
+    # changed dependency breaks is rebuilt once from source by step_rebuild_target.
+    if [ "$BUNDLE_ONLY_REBUILD" = 1 ] && [ -n "$outdated" ]; then
+        bundled=$(bundled_ports -n)
+        echo "===== outdated build tools left at their installed version: $(LC_ALL=C comm -23 <(echo "$outdated" | LC_ALL=C sort -u) <(echo "$bundled" | LC_ALL=C sort -u) | tr '\n' ' ')"
+        outdated=$(LC_ALL=C comm -12 <(echo "$outdated" | LC_ALL=C sort -u) <(echo "$bundled" | LC_ALL=C sort -u))
+    fi
     for p in $outdated; do
         echo "===== upgrading $p"
         $PORT upgrade "$p"

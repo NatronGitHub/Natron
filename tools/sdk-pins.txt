@@ -1,0 +1,13 @@
+# The SDKs that the packages and the CI of this commit build against, one line per platform and
+# architecture: "<platform>-<arch> <SDK id> <SHA-256 of its archive>". The builds download exactly
+# that SDK, check it against that SHA-256, and install or upgrade nothing; they fail if it is
+# missing, or stale (its definition key, in its id, is not the one of this commit). Only the SDK
+# workflows build an SDK, and print the line to put here: a change of what defines an SDK and the
+# pin of the SDK built from it go in the same pull request (see "CI and packages" in
+# Documentation/source/maintainers/guidelines.rst). Not part of any SDK key. At a v* tag, it records
+# the SDKs that the release was built with, which the retention of the SDK releases never deletes.
+#
+# macOS: macos_sdk_build.yml (macos_sdk.sh pin ARCH), the asset <id>.tar.zst of the macos-sdk
+# release, or the artifact <id> of the run that built it (the last field of <id>).
+macos-arm64 natron-sdk-macos-arm64-4df44bbb03e0433c-20261213-49145340150 7ec43c71c9a403895c8a27fdfddc9ac36e1f3898f158aa4d531862cb34eb9aa8
+macos-x86_64 natron-sdk-macos-x86_64-4df44bbb03e0433c-20261213-49145340150 b9b34dce7810565f973aa61cdcbe67b0053d085e256179028b792bc0addbf0ce

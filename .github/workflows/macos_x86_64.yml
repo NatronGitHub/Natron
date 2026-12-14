@@ -14,9 +14,10 @@ name: macOS x86_64 DMG
 #   results replace those of the rolling natron_testing pre-release, and are added, dated, to
 #   the natron-weekly pre-release (30 days, #2156).
 # Weekly and on-demand runs keep the DMG and test results as artifacts for 14 days.
-# Never skipped (#2156: only fully pinned jobs skip an unchanged weekly): the SDK is pinned (by its
-# key), but not the runner image, its Xcode, or the MacPorts binary archives that an SDK update
-# installs. The build key is only recorded with the published packages (natron_testing job).
+# Not skipped yet on an unchanged weekly, although its build is pinned (#2156): the SDK of
+# tools/sdk-pins.txt (never updated here, see macos_dmg.yml), Xcode (XCODE_APP) and the sources at
+# their commits; the runner image is not an input. The build key is only recorded with the
+# published packages (natron_testing job).
 on:
   workflow_dispatch:
     inputs:
@@ -24,11 +25,6 @@ on:
         description: 'Natron-Tests branch, tag or full commit SHA (actions/checkout takes no short SHA) to test with (default master), e.g. the branch of a Natron-Tests pull request'
         required: false
         default: master
-      sdk:
-        description: 'SDK: reuse (same definition, < 30 days old; else update the newest), update (the newest), or scratch (rebuild it, about 8.5 hours)'
-        type: choice
-        options: [reuse, update, scratch]
-        default: reuse
   schedule:
   # Sunday 05:17 UTC (ci.yml runs at 03:17)
   - cron: '17 5 * * 0'
@@ -62,14 +58,12 @@ jobs:
     needs: key
     uses: ./.github/workflows/macos_dmg.yml
     permissions:
-      # write: only for macos_dmg.yml's sdk_release job (the SDK on the macos-sdk release, RB-2.6)
-      contents: write
+      contents: read
       actions: read
     with:
       arch: x86_64
       build_runner: macos-15-intel
       test_runner: macos-26-intel
-      sdk: ${{ inputs.sdk || 'reuse' }}
       natron_tests_ref: ${{ needs.key.outputs.natron_tests || inputs.natron_tests_ref || 'master' }}
       plugin_commits: ${{ needs.key.outputs.plugin_commits }}
 

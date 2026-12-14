@@ -46,7 +46,7 @@
 # The upstream files are shared by all the commits; a file name is never given another content.
 #
 # Commands:
-#   source-archive.sh collect [-S] [-N] -p linux|macos|windows -a ARCH -n NATRON_SRC
+#   source-archive.sh collect [-S [-P PREV_SOURCES]] [-N] -p linux|macos|windows -a ARCH -n NATRON_SRC
 #                             [-c COMMIT] [-i ID] [-K SDK_SOURCES] -o DIR -s SOURCES_TXT
 #                             [-g GITDIR]... [-f FILES]... [-x ERE]... [BUNDLED_DIR]...
 #       Run by the package builds (build-*-installer.sh), CI and local: writes DIR/
@@ -80,6 +80,11 @@
 #       -S: the sources of an SDK archive instead (platform <platform>-sdk): Linux, the same; macOS,
 #       every active port (run it where the SDK was provisioned); Windows, every package of
 #       tools/MINGW-packages (the package repository zip; runs anywhere).
+#       -P (macOS, with -S): the "collect -S" output (extracted) of the SDK that this one was
+#       updated from. An update keeps some ports (the build tools) at their installed version,
+#       whose Portfile the ports tree no longer has: such a port's Portfile, files/, PortGroups
+#       and distfiles are taken from PREV_SOURCES when it lists the same version and variants
+#       (else collect fails, as without -P).
 #   source-archive.sh stage -n GIT -o STAGEDIR [-u SF_USER] [-L LISTING] DIR...
 #       Run by the maintainer, after a release, a weekly or an SDK is published, on the DIRs of
 #       the published packages (their docs/sources, or Contents/Resources/sources on macOS),
@@ -358,6 +363,30 @@ negated_defaults() {
         done
 }
 
+# reuse_port PORT VERSION OUTDIR MANIFEST WORK: copy PORT's Portfile, files/, PortGroups and
+# distfiles ("file" lines) from PREV_SOURCES (collect -P) if its manifest lists PORT at VERSION
+# (with its variants); fails otherwise
+reuse_port() {
+    local m="$PREV_SOURCES/SOURCES-MANIFEST.txt"
+    [ -n "$PREV_SOURCES" ] && [ -f "$PREV_SOURCES/macports/$1/Portfile" ] || return 1
+    # the "file" lines that follow the "port PORT VERSION" line
+    awk -F'\t' -v p="$1" -v v="$2" '
+        $1 == "port" { on = ($2 == p && $3 == v); if (on) found = 1; next }
+        $1 != "file" { on = 0 }
+        on { print }
+        END { exit !found }' "$m" > "$5/reused" || return 1
+    rm -rf "${3:?}/macports/$1"
+    mkdir -p "$3/macports"
+    cp -pR "$PREV_SOURCES/macports/$1" "$3/macports/"
+    # (a PortGroup that a port of the current tree already brought, of the same name and version,
+    # is not copied again: the reused port is listed with that one)
+    copy_portgroups "$3/macports/$1/Portfile" "$PREV_SOURCES/macports" "" "$3/macports"
+    cat "$5/reused" >> "$4"
+    # (the earlier SDK's trees, at their revisions then: a tree path may then be listed twice, at
+    # the current revision and at the earlier one, which the reused ports come from)
+    awk -F'\t' '$1 == "portstree"' "$m" >> "$5/prevtrees"
+}
+
 collect_macos() { # collect_macos OUTDIR MANIFEST DIR...
     local out="$1" manifest="$2" work port ver variants dir tree tree_ver inst default name sha urls size
     shift 2
@@ -379,14 +408,23 @@ collect_macos() { # collect_macos OUTDIR MANIFEST DIR...
         variants=$(echo "$ver" | sed -n 's/^@[^+]*//p')
         variants="${variants//+/ +}$(negated_defaults "$port" "$variants")"
         tab port "$port" "${ver#@}" >> "$manifest"
-        dir=$(port dir "$port") || die "port dir $port failed: no ports tree has it"
-        # the Portfile of the ports tree gives the distfiles: it must be the installed version's
-        # (not so for an outdated port, or an overlay port changed since it was installed)
-        tree_ver=$(port -q info --line --version --revision "$port" 2> /dev/null | tr '\t' _ || true)
         inst=${ver#@}
         inst=${inst%%+*}
-        [ "$tree_ver" = "$inst" ] ||
-            die "$port $inst is installed, but its Portfile ($dir) is ${tree_ver:-unreadable}: upgrade or reinstall it, then collect again"
+        # the Portfile of the ports tree gives the distfiles: it must be the installed version's
+        # (not so for an outdated port, or an overlay port changed since it was installed); else
+        # (-P) the earlier SDK's sources may have it
+        if ! dir=$(port dir "$port" 2> /dev/null); then
+            reuse_port "$port" "${ver#@}" "$out" "$manifest" "$work" || die "port dir $port failed: no ports tree has it${PREV_SOURCES:+, nor $PREV_SOURCES at ${ver#@}}"
+            echo "$port ${ver#@}: no ports tree has it: its Portfile, files/ and distfiles are those of $PREV_SOURCES" >&2
+            continue
+        fi
+        tree_ver=$(port -q info --line --version --revision "$port" 2> /dev/null | tr '\t' _ || true)
+        if [ "$tree_ver" != "$inst" ]; then
+            reuse_port "$port" "${ver#@}" "$out" "$manifest" "$work" ||
+                die "$port $inst is installed, but its Portfile ($dir) is ${tree_ver:-unreadable}${PREV_SOURCES:+, and $PREV_SOURCES does not list $port ${ver#@}}: upgrade or reinstall it, then collect again"
+            echo "$port ${ver#@}: the ports tree has ${tree_ver:-no readable Portfile}: its Portfile, files/ and distfiles are those of $PREV_SOURCES" >&2
+            continue
+        fi
         # (<tree>/<category>/<port>)
         tree=$(dirname "$(dirname "$dir")")
         echo "$tree" >> "$work/trees"
@@ -414,6 +452,8 @@ collect_macos() { # collect_macos OUTDIR MANIFEST DIR...
     if [ -s "$work/trees" ]; then
         sort -u "$work/trees" | while IFS= read -r tree; do tab portstree "$tree" "$(tree_revision "$tree")"; done >> "$manifest"
     fi
+    # (and those of the earlier SDK, for the ports taken from it)
+    if [ -s "$work/prevtrees" ]; then sort -u "$work/prevtrees" >> "$manifest"; fi
     rm -rf "$work"
 }
 
@@ -542,9 +582,10 @@ cmd_collect() {
     NOSDK=0
     NOSOURCE_RE=""
     OPTIND=1
-    while getopts SNp:a:n:c:i:o:s:g:f:K:x: opt; do
+    PREV_SOURCES=""
+    while getopts SNp:a:n:c:i:o:s:g:f:K:x:P: opt; do
         case "$opt" in
-            S) SDK=1 ;; N) nosdk=1 NOSDK=1 ;; K) sdkdir=$OPTARG ;; i) id=$OPTARG ;;
+            S) SDK=1 ;; N) nosdk=1 NOSDK=1 ;; K) sdkdir=$OPTARG ;; i) id=$OPTARG ;; P) PREV_SOURCES=$OPTARG ;;
             x) NOSOURCE_RE="${NOSOURCE_RE:+$NOSOURCE_RE|}$OPTARG" ;;
             p) platform=$OPTARG ;; a) arch=$OPTARG ;; n) natron=$OPTARG ;; c) commit=$OPTARG ;; o) out=$OPTARG ;;
             s) sources_txt=$OPTARG ;; g) gitdirs+=("$OPTARG") ;; f) files+=("$OPTARG") ;; *) die "collect: bad option" ;;
@@ -557,6 +598,8 @@ cmd_collect() {
     if [ "$SDK" = 1 ] && { [ -n "$id$sdkdir" ] || [ "$nosdk" = 1 ]; }; then die "collect: -S is an SDK's own sources: no -i, -K or -N"; fi
     if [ "$nosdk" = 1 ] && [ -n "$sdkdir" ]; then die "collect: -N (no SDK) and -K (an SDK's sources) together"; fi
     if [ -n "$sdkdir" ] && [ "$platform" != linux ]; then die "collect: -K is for the Linux SDK archive (-p linux)"; fi
+    if [ -n "$PREV_SOURCES" ] && { [ "$SDK" != 1 ] || [ "$platform" != macos ]; }; then die "collect: -P is for a macOS SDK archive (-S -p macos)"; fi
+    if [ -n "$PREV_SOURCES" ] && [ ! -f "$PREV_SOURCES/SOURCES-MANIFEST.txt" ]; then die "collect -P: $PREV_SOURCES has no SOURCES-MANIFEST.txt"; fi
     for g in "$@"; do [ -d "$g" ] || die "collect: no directory $g"; done
     # (-c: the commit of NATRON_SRC)
     ncommit=${commit:-$(git -C "$natron" rev-parse HEAD)}

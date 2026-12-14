@@ -53,6 +53,7 @@ check "docs only" "$base" "$(change Documentation/source/index.rst README.md INS
 check "skills and templates" "$base" "$(change skills/a/SKILL.md .github/ISSUE_TEMPLATE/bug.md .github/PULL_REQUEST_TEMPLATE.md)" "build=false cxx=true"
 check "tools/tart" "$base" "$(change tools/tart/README.md)" "build=false cxx=false"
 check "tools/tart/provision.sh is kept" "$base" "$(change tools/tart/provision.sh)" "build=true cxx=false"
+check "tools/tart/check-minos.sh is kept" "$base" "$(change tools/tart/check-minos.sh)" "build=true cxx=false"
 check "C++" "$base" "$(change Engine/Node.cpp)" "build=true cxx=true"
 check "C++ and docs" "$base" "$(change Engine/Node.cpp Documentation/source/index.rst)" "build=true cxx=true"
 check "script" "$base" "$(change tools/utils/a.py)" "build=true cxx=false"

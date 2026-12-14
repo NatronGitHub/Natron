@@ -267,5 +267,30 @@ rm -f "$tmp/gh.log"*
 check "upload: a release that another job created meanwhile is used" "0
 uploads: 2" "$(upload race > /dev/null 2>&1; echo $?; echo "uploads: $(grep -c '^gh release upload' "$tmp/gh.log")")"
 
+# download: a gh that serves the files of $tmp/rel (an asset in parts, and its .sha256)
+mkdir -p "$tmp/dlbin" "$tmp/rel"
+cat > "$tmp/dlbin/gh" <<'GH'
+#!/bin/bash
+# gh release download TAG -D DIR -p PATTERN
+[ "$1 $2" = "release download" ] || exit 1
+shift 3
+while [ $# -gt 0 ]; do case $1 in -D) d=$2; shift 2 ;; -p) p=$2; shift 2 ;; *) shift ;; esac; done
+n=0
+for f in "$FAKE_GH_DIR"/$p; do [ -e "$f" ] || continue; cp "$f" "$d/"; n=$((n + 1)); done
+[ "$n" -gt 0 ]
+GH
+chmod +x "$tmp/dlbin/gh"
+printf 'part one\n' > "$tmp/rel/sdk.tar.zst.partaa"
+printf 'part two\n' > "$tmp/rel/sdk.tar.zst.partab"
+sum=$(cat "$tmp/rel/sdk.tar.zst.part"* | { sha256sum 2> /dev/null || shasum -a 256; } | cut -d' ' -f1)
+echo "$sum  sdk.tar.zst" > "$tmp/rel/sdk.tar.zst.sha256"
+download() { PATH=$tmp/dlbin:$PATH FAKE_GH_DIR=$tmp/rel run download "$@"; }
+check "download: the parts joined and checked" "0
+part one
+part two" "$(download macos-sdk sdk.tar.zst "$tmp/dl" > /dev/null 2>&1; echo $?; cat "$tmp/dl/sdk.tar.zst")"
+check "download -s: the pinned SHA-256 matches" "0" "$(download -s "$sum" macos-sdk sdk.tar.zst "$tmp/dl" > /dev/null 2>&1; echo $?)"
+check "download -s: another SHA-256 fails at once, without the archive" "1
+no archive" "$(download -s 0123 macos-sdk sdk.tar.zst "$tmp/dl" > /dev/null 2>&1; echo $?; [ -e "$tmp/dl/sdk.tar.zst" ] || echo no archive)"
+
 [ "$failed" = 0 ] && echo "all passed"
 exit "$failed"
