@@ -274,6 +274,12 @@ The test mode does not isolate everything:
 - a test that opens a project file, and is ended by the watchdog or a crash, leaves that project's
   ``.lock`` file: give the tests copies of the projects;
 - ``NATRON_TEST_NO_FOCUS=0`` (set explicitly) lets the windows take the focus;
+- the settings that Natron reads with ``QSettings(organization, application)`` (e.g. the Tab dialog's
+  plug-in ranking, the window geometry, the colour palette) come from the user's preferences, in the
+  native format, which the test mode does not redirect: it only stops writing them. A test that depends
+  on them can point ``QSettings.NativeFormat`` at the settings directory of its run
+  (``QtCore.QSettings.setPath()``), which works where the native settings are files (Linux and the other
+  Unix systems), not on macOS or Windows;
 - debug builds do not trap floating point exceptions in test mode: the OpenGL driver's threads (e.g.
   Mesa llvmpipe's, under Xvfb) inherit the trapping, and their shaders raise exceptions.
 

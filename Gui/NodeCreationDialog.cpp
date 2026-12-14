@@ -361,11 +361,13 @@ struct NodeCreationDialogPrivate
     }
 };
 
+// The Tab completion ranking of a plug-in version. The caller opens the settings once for all the
+// plug-ins: a QSettings per plug-in cost ~75 ms per opening of the dialog with ~1400 plug-ins (#2966).
 static int
-getPluginWeight(const QString& pluginID,
+getPluginWeight(const QSettings& settings,
+                const QString& pluginID,
                 int majVersion)
 {
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
     QString propName( pluginID + QString::number(majVersion) + QString::fromUtf8("_tab_weight") );
     int curValue = settings.value( propName, QVariant(0) ).toInt();
 
@@ -401,6 +403,7 @@ NodeCreationDialog::NodeCreationDialog(const QString& initialFilter,
 
 
     CompleterLineEdit::PluginsNamesMap pluginsMap;
+    const QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
     QString initialFilterName;
     std::string stdInitialFilter = initialFilter.toStdString();
     for (PluginsMap::iterator it = _imp->items.begin(); it != _imp->items.end(); ++it) {
@@ -423,7 +426,7 @@ NodeCreationDialog::NodeCreationDialog(const QString& initialFilter,
                 idNamePair.first = idNamePair.second.left(indexOfBracket);
             }
 
-            int weight = getPluginWeight( p->getPluginID(), p->getMajorVersion() );
+            int weight = getPluginWeight( settings, p->getPluginID(), p->getMajorVersion() );
             pluginsMap.insert( std::make_pair(weight, idNamePair) );
 
             if (it->first == stdInitialFilter) {
@@ -449,7 +452,7 @@ NodeCreationDialog::NodeCreationDialog(const QString& initialFilter,
                     idNamePair.first = idNamePair.second.left(indexOfBracket);
                 }
 
-                int weight = getPluginWeight( (*it2)->getPluginID(), (*it2)->getMajorVersion() );
+                int weight = getPluginWeight( settings, (*it2)->getPluginID(), (*it2)->getMajorVersion() );
                 pluginsMap.insert( std::make_pair(weight, idNamePair) );
             }
             if (it->first == stdInitialFilter) {
