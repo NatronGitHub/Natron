@@ -221,6 +221,11 @@ public:
     /// highest minor, offered or not, a new node gets its highest offered minor, if one is.
     static Plugin* choosePluginVersion(const PluginVersionsOrdered& versions, int majorVersion, bool offeredFirst) WARN_UNUSED_RETURN;
     Plugin* getPluginBinaryFromOldID(const QString & pluginId, int majorVersion, int minorVersion) const WARN_UNUSED_RETURN;
+    /// Sets the label without suffix (Plugin::getLabelWithoutSuffix()) of every version of plugins: its own label for
+    /// a version that is not listed (isListedPlugin()); for the listed versions of a plug-in, the label of its highest
+    /// version (listed or not) without its suffix (Plugin::makeLabelWithoutSuffix()), or with it if another listed
+    /// plug-in has the same label without suffix and the same grouping
+    static void makePluginLabelsWithoutSuffix(const PluginsMap& plugins);
 
     /*Find a builtin format with the same resolution and aspect ratio*/
     Format findExistingFormat(int w, int h, double par = 1.0) const WARN_UNUSED_RETURN;
