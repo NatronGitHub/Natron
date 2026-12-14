@@ -19,7 +19,7 @@ name: Weekly release
 #         key_inputs: |
 #           self=${{ github.sha }}
 #           submodule.openfx=...
-#           sdk.linux=natron-sdk-linux-x86_64-<hash>
+#           sdk.linux=natron-sdk-linux-x86_64-<id>
 #     build:
 #       needs: key
 #       # only fully pinned jobs skip an unchanged weekly (a pinned container or SDK, pinned sources)

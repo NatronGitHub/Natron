@@ -1,6 +1,6 @@
 #!/bin/bash
-# Unit test of release-ref.sh (the version of a source tree, and the OpenColorIO-Configs version
-# and the release tag of a ref): run it after changing release-ref.sh (BASH_UNDER_TEST=/bin/bash
+# Unit test of release-ref.sh (the version of a source tree, and the OpenColorIO-Configs version,
+# the branch of the SDK pins and the release tag of a ref): run it after changing release-ref.sh (BASH_UNDER_TEST=/bin/bash
 # runs it with another bash, e.g. macOS' bash 3.2).
 set -euo pipefail
 
@@ -73,6 +73,18 @@ for t in "v2.6.0-rc1 t210 2.6" "tags/v2.6.0 t210 2.6" "RB-2.7 t26 2.7" "origin/R
     read -r ref dir want <<< "$t"
     check "ocio $ref (tree $dir)" "$want" "$(natron_ocio_configs_version "$ref" "$tmp/$dir")"
 done
+
+# the branch of the SDK pins: of a version tag or a release branch, else of the tree; none without
+sdkb() { natron_sdk_branch "$@" || echo none; }
+for t in "v2.6.0-rc1 t210 RB-2.6" "refs/tags/v2.6.0 t210 RB-2.6" "RB-2.7 t26 RB-2.7" "refs/heads/RB-2.6 t210 RB-2.6" \
+    "origin/RB-2.6 t210 RB-2.6" "gh-readonly-queue/RB-2.7/pr-1234-0123abcd t26 RB-2.7" \
+    "refs/heads/gh-readonly-queue/RB-2.6/pr-5-ff t210 RB-2.6" "RB-2.6-fix t210 RB-2.10" "feature-x t26 RB-2.6" "v-test t26 RB-2.6" "feature-x none none" \
+    "feature-x broken none"; do
+    read -r ref dir want <<< "$t"
+    check "sdk branch $ref (tree $dir)" "$want" "$(sdkb "$ref" "$tmp/$dir")"
+done
+check "sdk branch feature-x (no tree)" none "$(sdkb feature-x)"
+check "sdk branch of this checkout" "RB-$(treev "$top")" "$(sdkb feature-x "$top")"
 
 # the release tags: "VERSION STATUS NUMBER", or "none" (not a release tag)
 release() { natron_release_tag "$1" || echo none; }

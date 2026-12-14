@@ -13,8 +13,15 @@
 # sdk_release.sh while a maintained branch pins them).
 #
 #   macos_sdk.sh key [COMMIT]        print the definition key of the SDK at COMMIT (see below)
-#   macos_sdk.sh pin ARCH [any]      print "ID SHA256" of the SDK of ARCH that tools/sdk-pins.txt
-#                                    pins; fail if there is none, or if it is stale (unless any)
+#   macos_sdk.sh branch              print the branch whose lines of tools/sdk-pins.txt this
+#                                    build uses (SDK_BRANCH, else natron_sdk_branch of
+#                                    tools/jenkins/release-ref.sh: of the base branch of a pull
+#                                    request, of the branch or tag of a run, else of
+#                                    Global/Macros.h)
+#   macos_sdk.sh pin ARCH [any]      print "ID SHA256" of the SDK of ARCH that the line
+#                                    "<branch> macos-ARCH <id> <sha256>" of tools/sdk-pins.txt
+#                                    pins (the other branches' lines are ignored); fail if there
+#                                    is none or more than one, or if it is stale (unless any)
 #   macos_sdk.sh check ARCH ID       fail if ID isn't an SDK id of ARCH, or if it is stale
 #   macos_sdk.sh where ID            print "release" if the macos-sdk release has the SDK ID, else
 #                                    the run id of the artifact ID
@@ -59,8 +66,26 @@ SDK_RELEASE=$(cd "$(dirname "$0")" && pwd)/sdk_release.sh
 . "$(cd "$(dirname "$0")" && pwd)/macos_sdk_definition.sh"
 PATHS=(opt/local opt/osmesa opt/llvm opt/MacPorts-Natron "${HOME#/}/provision-logs")
 
+# the branch of the pins (only here: the jobs that check out this script alone don't need
+# release-ref.sh and Global/Macros.h)
+branch() {
+    local root
+    if [ -n "${SDK_BRANCH:-}" ]; then
+        [[ $SDK_BRANCH =~ ^RB-[0-9]+\.[0-9]+$ ]] || { echo "::error::macos_sdk.sh: SDK_BRANCH is a release branch, RB-X.Y, not $SDK_BRANCH" >&2; exit 2; }
+        echo "$SDK_BRANCH"; return
+    fi
+    root=$(cd "$(dirname "$0")/../.." && pwd)
+    # shellcheck source=../../tools/jenkins/release-ref.sh disable=SC1091
+    . "$root/tools/jenkins/release-ref.sh"
+    natron_sdk_branch "${GITHUB_BASE_REF:-${GITHUB_REF_NAME:-}}" "$root" ||
+        { echo "::error::macos_sdk.sh: no branch for the SDK pins (not a release branch or tag, and no version in Global/Macros.h): set SDK_BRANCH" >&2; exit 1; }
+}
+
 cmd=${1:-}; shift || true
 case $cmd in
+branch)
+    branch
+    ;;
 key)
     # The definition key of the SDK at COMMIT (default HEAD): the first 16 hex digits of the
     # sha256 of the git tree entries (mode, blob sha, path) of what defines it, and only that:
@@ -79,8 +104,8 @@ key)
         { if command -v sha256sum > /dev/null; then sha256sum; else shasum -a 256; fi; } | cut -c1-16
     ;;
 pin|check)
-    # pin ARCH [any]: the SDK of ARCH that tools/sdk-pins.txt pins, "ID SHA256" (the SHA-256 of
-    # ID.tar.zst). Fails, with the way out, if there is none, or if it is stale: if its definition
+    # pin ARCH [any]: the SDK of ARCH that the line of this build's branch in tools/sdk-pins.txt
+    # pins, "ID SHA256" (the SHA-256 of ID.tar.zst). Fails, with the way out, if there is none, or if it is stale: if its definition
     # key (in ID) is not the one of this commit (key); "any": not checked (the SDK that an update
     # starts from). check ARCH ID: fails if the SDK ID of ARCH is malformed or stale.
     arch=$1
@@ -89,10 +114,15 @@ pin|check)
     doc="https://natron.readthedocs.io/en/rb-2.6/maintainers/github-builds.html#the-macos-sdk"
     if [ "$cmd" = pin ]; then
         # (SDK_PINS: another pin file, for macos_sdk_test.sh)
-        line=$(awk -v p="macos-$arch" '$1 == p {print $2, $3}' "${SDK_PINS:-$root/tools/sdk-pins.txt}")
+        b=$(branch)
+        line=$(awk -v b="$b" -v p="macos-$arch" '$1 == b && $2 == p {print $3, $4}' "${SDK_PINS:-$root/tools/sdk-pins.txt}")
+        if [ "$(grep -c . <<< "$line")" -gt 1 ]; then
+            echo "::error::tools/sdk-pins.txt has more than one $b macos-$arch line: keep one ($doc)" >&2
+            exit 1
+        fi
         read -r id sum <<< "$line"
         if [ -z "${id:-}" ] || ! [[ ${sum:-} =~ ^[0-9a-f]{64}$ ]]; then
-            echo "::error::tools/sdk-pins.txt pins no macOS $arch SDK (a line \"macos-$arch <SDK id> <sha256>\"): run macos_sdk_build.yml on this branch and commit the line it prints ($doc)" >&2
+            echo "::error::tools/sdk-pins.txt pins no macOS $arch SDK for $b (a line \"$b macos-$arch <SDK id> <sha256>\"): run macos_sdk_build.yml on this branch and commit the line it prints (the lines of a branch newer than RB-2.6: in a pull request on RB-2.6, $doc)" >&2
             exit 1
         fi
         what=pinned

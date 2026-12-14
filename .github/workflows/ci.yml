@@ -237,6 +237,7 @@ jobs:
           .github/workflows/collect_bundled_licenses_test.sh
           .github/workflows/sdk_release_test.sh
           .github/workflows/macos_sdk_test.sh
+          .github/workflows/linux_sdk_test.sh
           .github/workflows/install_natron_pacman_repo_test.sh
           .github/workflows/publish_weekly_test.sh
           tools/jenkins/release-ref_test.sh
@@ -246,9 +247,11 @@ jobs:
           .github/workflows/check_natron_tests_test.sh
           .github/workflows/natron_commit_test.sh
           .github/workflows/changed_files_test.sh
-          # the macOS SDKs that tools/sdk-pins.txt pins must be built from this commit's SDK
-          # definition (macos_sdk.sh key): a change of the definition re-pins them in its pull request
+          # the SDKs that tools/sdk-pins.txt pins for this branch (the base branch of a pull request;
+          # the other branches' lines are ignored) must be built from this commit's SDK definitions
+          # (macos_sdk.sh key, linux_sdk.sh key): a change of a definition re-pins them in its pull request
           for a in x86_64 arm64; do .github/workflows/macos_sdk.sh pin "$a" > /dev/null; done
+          for a in x86_64 aarch64; do .github/workflows/linux_sdk.sh pin "$a" > /dev/null; done
       # Since Ubuntu 26.04, apt installs the amd64v3 builds of the packages (-march=x86-64-v3) on the CPUs that
       # support them, the GitHub runners included. The amd64v3 libcairo2 1.18.4-3 rasterizes mesh patterns with
       # holes (most pixels of a patch stay empty), so the Roto feathers render transparent (RotoRenderTest,

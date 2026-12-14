@@ -5,7 +5,7 @@ name: macOS SDK
 # repositories take SDKs of the macos-sdk release).
 # For each architecture: the SDK (macos_sdk_stages.yml, which chains the stages of macos_sdk.yml),
 # then a DMG built with it and Natron-Tests on that DMG (macos_dmg.yml), then the line of
-# tools/sdk-pins.txt that pins it (the job summary).
+# tools/sdk-pins.txt that pins it for the branch (macos_sdk.sh branch; the job summary).
 #
 # - By hand: after a change of what defines the SDK (tools/MacPorts, provision.sh, ...: the
 #   builds then fail, the pin being stale), on the branch of that change, which then commits the
@@ -17,11 +17,11 @@ name: macOS SDK
 #   tree; when both DMGs and their tests pass, it opens a draft pull request that bumps the pins,
 #   whose evidence is this run (a pull request that a workflow opens starts no workflow runs;
 #   marking it ready runs the CI that the merge queue requires).
-# - On a push to RB-2.6 or RB-2.7 that changes tools/sdk-pins.txt (publish): the pinned SDKs that
-#   are still artifacts are copied to the macos-sdk release (never rebuilt), where the later
-#   builds, the plug-in repositories and the retention rule (sdk_release.sh prune: 30 days, the two
-#   newest of each architecture, and every SDK that RB-2.6, RB-2.7 or a v* release tag pins) find
-#   them.
+# - On a push to RB-2.6 or RB-2.7 that changes tools/sdk-pins.txt (publish): the SDKs that the
+#   branch's lines pin and that are still artifacts are copied to the macos-sdk release (never
+#   rebuilt), where the later builds, the plug-in repositories and the retention rule
+#   (sdk_release.sh prune: 30 days, the two newest of each architecture, and every SDK that a line
+#   of tools/sdk-pins.txt, of any branch, or a v* release tag pins) find them.
 on:
   workflow_dispatch:
     inputs:
@@ -41,6 +41,10 @@ on:
         default: ''
       from_arm64:
         description: 'mode update, arm64: the same for arm64'
+        required: false
+        default: ''
+      pins_branch:
+        description: 'The branch of the printed pin lines (default: macos_sdk.sh branch, the RB-X.Y of this branch or of its Global/Macros.h), e.g. RB-2.7 on a branch made from the forward merge of RB-2.6 into RB-2.7'
         required: false
         default: ''
       natron_tests_ref:
@@ -169,17 +173,29 @@ jobs:
       ARM64: ${{ needs.sdk_arm64.outputs.sdk }} ${{ needs.sdk_arm64.outputs.sdk_sha256 }}
       X86_64_OK: ${{ needs.dmg_x86_64.result == 'success' }}
       ARM64_OK: ${{ needs.dmg_arm64.result == 'success' }}
+      SDK_BRANCH: ${{ inputs.pins_branch }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows/macos_sdk.sh
+            .github/workflows/macos_sdk_definition.sh
+            tools/jenkins/release-ref.sh
+            Global/Macros.h
+          sparse-checkout-cone-mode: false
       - name: The pin lines
         run: |
+          # the branch of the lines (macos_sdk.sh branch: RB-2.6 on a branch made from RB-2.6)
+          branch=$(.github/workflows/macos_sdk.sh branch)
           {
             echo "### tools/sdk-pins.txt"
             echo
-            echo "The lines that pin the SDKs of this run (each with its DMG and Natron-Tests result):"
+            echo "The lines that pin the SDKs of this run for $branch (each with its DMG and Natron-Tests result):"
             echo
             echo '```'
-            [ "$X86_64" = " " ] || echo "macos-x86_64 $X86_64"
-            [ "$ARM64" = " " ] || echo "macos-arm64 $ARM64"
+            [ "$X86_64" = " " ] || echo "$branch macos-x86_64 $X86_64"
+            [ "$ARM64" = " " ] || echo "$branch macos-arm64 $ARM64"
             echo '```'
             echo
             echo "DMG and tests: x86_64 $X86_64_OK, arm64 $ARM64_OK"
@@ -211,9 +227,11 @@ jobs:
           # (the run id: a re-run of this job after a push that went through gets a new branch)
           branch=sdk-refresh-$(date -u +%Y%m%d)-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT
           pins=tools/sdk-pins.txt
-          awk -v x="macos-x86_64 $X86_64" -v a="macos-arm64 $ARM64" '
-            $1 == "macos-x86_64" {print x; dx = 1; next}
-            $1 == "macos-arm64" {print a; da = 1; next}
+          # (the lines of this branch, the default branch of the monthly refresh)
+          b=$(.github/workflows/macos_sdk.sh branch)
+          awk -v b="$b" -v x="$b macos-x86_64 $X86_64" -v a="$b macos-arm64 $ARM64" '
+            $1 == b && $2 == "macos-x86_64" {print x; dx = 1; next}
+            $1 == b && $2 == "macos-arm64" {print a; da = 1; next}
             {print}
             END {if (!dx) print x; if (!da) print a}' "$pins" > "$RUNNER_TEMP/pins"
           mv "$RUNNER_TEMP/pins" "$pins"
@@ -257,8 +275,14 @@ jobs:
           assets=$(gh release view macos-sdk --json assets --jq '.assets[].name' 2> /dev/null || true)
           # complete on the release: its .sha256 is uploaded last (sdk_release.sh upload)
           have() { grep -qxF -- "$1.sha256" <<< "$assets"; }
+          # the lines of this branch (none yet: nothing to publish)
+          branch=$("$tool" branch)
           for arch in x86_64 arm64; do
-            # (any: a stale pin is still published, e.g. RB-2.6's pins on RB-2.7 after a merge)
+            if ! awk -v b="$branch" -v p="macos-$arch" '$1 == b && $2 == p {f = 1} END {exit !f}' tools/sdk-pins.txt; then
+              echo "::notice::tools/sdk-pins.txt has no $branch macos-$arch line: nothing to publish"
+              continue
+            fi
+            # (any: a stale pin is still published)
             line=$("$tool" pin "$arch" any)
             read -r id sum <<< "$line"
             run=${id##*-}
@@ -297,14 +321,14 @@ jobs:
           done
       - name: Retention
         run: |
-          # every SDK that RB-2.6 or RB-2.7 pins (their heads, and this commit) is kept, whatever its
-          # age, and so is the SDK of every release, the one that its v* tag pins (for bug-fix builds
-          # of that release; the tag's tools/sdk-pins.txt records it). Without them nothing is
-          # pruned: a failed fetch fails the step.
-          git fetch -q --depth=1 origin +refs/heads/RB-2.6:refs/remotes/origin/RB-2.6 +refs/heads/RB-2.7:refs/remotes/origin/RB-2.7 ||
-            { echo "::error::cannot fetch RB-2.6 and RB-2.7, whose pins the retention keeps: nothing pruned"; exit 1; }
-          all=("$(cat tools/sdk-pins.txt)" "$(git show origin/RB-2.6:tools/sdk-pins.txt 2> /dev/null || true)"
-               "$(git show origin/RB-2.7:tools/sdk-pins.txt 2> /dev/null || true)")
+          # every SDK that a line of tools/sdk-pins.txt pins (the lines of every branch) is kept,
+          # whatever its age, and so is the SDK of every release, the one that its v* tag's
+          # tools/sdk-pins.txt pins (for bug-fix builds of that release). Without the tags nothing
+          # is pruned: a failed read fails the step.
+          # (and RB-2.6's, which a push to RB-2.7 may not have merged yet)
+          git fetch -q --depth=1 origin +refs/heads/RB-2.6:refs/remotes/origin/RB-2.6 ||
+            { echo "::error::cannot fetch RB-2.6, whose pins the retention keeps: nothing pruned"; exit 1; }
+          all=("$(cat tools/sdk-pins.txt)" "$(git show origin/RB-2.6:tools/sdk-pins.txt 2> /dev/null || true)")
           tags=$(git ls-remote --tags --refs origin 'refs/tags/v*') ||
             { echo "::error::cannot list the release tags, whose pins the retention keeps: nothing pruned"; exit 1; }
           while read -r _ ref; do
@@ -317,12 +341,11 @@ jobs:
               echo "::error::cannot read tools/sdk-pins.txt of ${ref#refs/tags/}: nothing pruned"; exit 1
             fi
           done <<< "$tags"
+          # (the macOS ids, whatever the format of the line: with or without its branch)
           keep=()
-          for pins in "${all[@]}"; do
-            while read -r p id _; do
-              case $p in macos-*) keep+=(-k "$id") ;; esac
-            done <<< "$(grep -v '^#' <<< "$pins" || true)"
-          done
+          while read -r id; do
+            keep+=(-k "$id")
+          done < <(printf '%s\n' "${all[@]}" | grep -v '^#' | grep -oE "(^| )natron-sdk-macos-(x86_64|arm64)-[0-9a-f]{16}-[0-9]{8}-[0-9]+( |$)" | tr -d ' ' | sort -u)
           echo "kept: ${keep[*]:-none}"
           for arch in x86_64 arm64; do
             .github/workflows/sdk_release.sh prune -u '[0-9a-f]+(-[0-9]+-[0-9]+)?' ${keep[@]+"${keep[@]}"} macos-sdk "natron-sdk-macos-$arch-"

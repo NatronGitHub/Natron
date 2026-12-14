@@ -217,7 +217,7 @@ pre-release of a tag gets "Source code: … ``Natron-<commit>/``" in its notes
 notes of a stable release by hand, keep that line. The SDK archives and the
 Windows package repository zips have theirs next to them on their release:
 ``<archive>.SOURCES.txt``, where ``<archive>`` is the asset's name without
-its extension (``natron-sdk-linux-<arch>-<hash>``,
+its extension (``natron-sdk-linux-<arch>-<id>``,
 ``natron-sdk-macos-<arch>-<key>``, ``natron_package_repo-<version>``), and
 ``<archive>.sources.tar.xz``, the
 output of ``collect -S`` (see below), which ``stage`` reads. They are
@@ -296,21 +296,20 @@ Layout, under ``Third_Party/Sources``:
 
    For an SDK archive or a package repository zip, download its
    ``<archive>.sources.tar.xz``, extract it into a directory, and give that
-   directory to ``stage``, with the packages of the same commit (the commit
-   in its ``SOURCES.txt``) or alone. For the Linux SDK, it is written once
-   per image, by ``tools/docker/natron-sdk-rockylinux/build.sh``, which puts
-   it in the image (``/opt/Natron-sdk.sources.tar.xz``); the
-   ``sdk_archive`` job of ``linux_packages.yml`` publishes the image's two
-   files with the archive that it makes from that image (and adds them to
-   the archive of the current SDK hash if that one was published without
-   them, but not to the archives of other hashes). The image, and every
-   archive made from it, names the commit that built the image, which can
-   be a commit of a pull request's branch (a run dispatched on that branch,
-   whose image RB-2.6 then reuses): stage it on the day the image is built,
-   after ``git -C <Natron clone> fetch origin <commit>``, while the branch
-   still has it. For an image that has no archive (one built on another
-   branch, or one whose archives were pruned after 30 days), take the
-   manifest from the image, without running it::
+   directory to ``stage``, with the packages of the same commit (the commit in
+   its ``SOURCES.txt``) or alone. For the Linux SDK, it is written once per
+   image, by ``tools/docker/natron-sdk-rockylinux/build.sh``, which puts it in
+   the image (``/opt/Natron-sdk.sources.tar.xz``); the ``publish`` job of
+   ``linux_sdk.yml`` publishes the image's two files with the archive that it
+   makes from each pinned image (and adds them to the archive of a pinned SDK
+   if that one was published without them). The image, and every archive made
+   from it, names the commit that built the image, which can be a commit of a
+   pull request's branch (a run dispatched on that branch, whose image RB-2.6
+   then reuses): stage it on the day the image is built, after ``git -C
+   <Natron clone> fetch origin <commit>``, while the branch still has it. For
+   an image that has no archive (one built on another branch, or one whose
+   archives were pruned after 30 days), take the manifest from the image,
+   without running it::
 
       id=$(docker create --platform linux/<amd64|arm64> <image>)
       docker cp "$id:/opt/Natron-sdk.sources.tar.xz" . && docker rm "$id"
@@ -419,8 +418,9 @@ Layout, under ``Third_Party/Sources``:
       )
       tools/license/source-archive.sh prune -u <user> $(cat /tmp/published.txt)
 
-   The images need ``gh`` with the ``read:packages`` scope
-   (``gh auth refresh -s read:packages``) and ``docker login ghcr.io``. On an
+   Listing the images needs ``gh`` with the ``read:packages`` scope
+   (``gh auth refresh -s read:packages``), although the images are public;
+   reading their labels needs no ``docker login``. On an
    error, ``/tmp/published.txt`` is not written, and ``prune`` without
    a commit refuses to run. The block also stops on a published archive that
    has no ``.SOURCES.txt``, and on an SDK image without the label (one
