@@ -80,10 +80,7 @@ public Q_SLOTS:
 
     void onItemSelectionChanged();
 
-    void onItemEnabledCheckBoxChecked(bool);
-    void onRSEnabledCheckBoxChecked(bool);
-    void onMTEnabledCheckBoxChecked(bool);
-    void onGPUEnabledCheckBoxChecked(bool);
+    void onPluginItemChanged(QTreeWidgetItem* item, int column);
 
     void filterPlugins(const QString & txt);
 

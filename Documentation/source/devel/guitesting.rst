@@ -274,6 +274,12 @@ The test mode does not isolate everything:
 - a test that opens a project file, and is ended by the watchdog or a crash, leaves that project's
   ``.lock`` file: give the tests copies of the projects;
 - ``NATRON_TEST_NO_FOCUS=0`` (set explicitly) lets the windows take the focus;
+- the settings that Natron reads with ``QSettings(organization, application)`` (e.g. the Tab dialog's
+  plug-in ranking, the window geometry, the colour palette) come from the user's preferences, in the
+  native format, which the test mode does not redirect: it only stops writing them. A test that depends
+  on them can point ``QSettings.NativeFormat`` at the settings directory of its run
+  (``QtCore.QSettings.setPath()``), which works where the native settings are files (Linux and the other
+  Unix systems), not on macOS or Windows;
 - debug builds do not trap floating point exceptions in test mode: the OpenGL driver's threads (e.g.
   Mesa llvmpipe's, under Xvfb) inherit the trapping, and their shaders raise exceptions.
 
@@ -620,6 +626,14 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    node (a Read node, a time node such as TimeOffset, FrameRange or Retime, or a group; *node*: its fully
    qualified name), or ``None`` if it draws none. *end* is one frame after the last frame shown: the clip of a
    Read node of frames 1 to 10 is ``(1, 11)``.
+
+.. function:: getPluginFlags(pluginID, majorVersion=-1)
+
+   Return the flags of a plug-in that *Preferences > Plug-ins* edits, for the version that a new node of
+   *majorVersion* gets (-1: the highest major version; an offered minor version first), as a dictionary:
+   ``version`` (``"major.minor"``), ``activated`` (the *Enabled* column), ``renderScale`` (*R-S*), ``multiThreading``
+   (*M-T*), ``gpu`` (for each GPU API name, e.g. ``"OpenGL"``, whether it is enabled), ``gpuSupported``
+   (for each GPU API name, whether the plug-in supports it) and ``deprecated``.
 
 .. function:: getUndoStack(target)
 

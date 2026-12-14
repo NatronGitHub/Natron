@@ -68,7 +68,9 @@
 #include "Global/GlobalDefines.h"
 
 #include "Engine/AppManager.h"
+#include "Engine/GPURender.h"
 #include "Engine/Node.h"
+#include "Engine/Plugin.h"
 #include "Engine/ViewerInstance.h"
 #include "Engine/Project.h"
 
@@ -950,6 +952,60 @@ py_getUndoStack(PyObject* /*self*/,
     }
     PyObject* ret = Py_BuildValue( "{s:i,s:O}", "index", stack->index(), "commands", commands );
     Py_DECREF(commands);
+
+    return ret;
+}
+
+// The flags of a plug-in that Preferences > Plug-ins edits
+PyObject*
+py_getPluginFlags(PyObject* /*self*/,
+                  PyObject* args)
+{
+    const char* pluginID = 0;
+    int majorVersion = -1;
+
+    if ( !PyArg_ParseTuple(args, "s|i", &pluginID, &majorVersion) ) {
+        return 0;
+    }
+    Plugin* plugin = 0;
+    try {
+        plugin = appPTR->getPluginBinary(QString::fromUtf8(pluginID), majorVersion, -1, false);
+    } catch (const std::exception&) {
+        plugin = 0;
+    }
+    if (!plugin) {
+        PyErr_Format(PyExc_ValueError, "no plug-in %s", pluginID);
+
+        return 0;
+    }
+    PyObject* gpu = PyDict_New();
+    PyObject* gpuSupported = PyDict_New();
+    if (!gpu || !gpuSupported) {
+        Py_XDECREF(gpu);
+        Py_XDECREF(gpuSupported);
+
+        return 0;
+    }
+    for (GPUApi api : gpuApis()) {
+        if ( (PyDict_SetItemString(gpu, gpuApiName(api), plugin->isGPUApiEnabled(api) ? Py_True : Py_False) < 0) ||
+             (PyDict_SetItemString(gpuSupported, gpuApiName(api), (plugin->getGPUSupport(api) != GPUSupport::None) ? Py_True : Py_False) < 0) ) {
+            Py_DECREF(gpu);
+            Py_DECREF(gpuSupported);
+
+            return 0;
+        }
+    }
+    const std::string version = std::to_string( plugin->getMajorVersion() ) + "." + std::to_string( plugin->getMinorVersion() );
+    PyObject* ret = Py_BuildValue( "{s:s,s:O,s:O,s:O,s:O,s:O,s:O}",
+                                   "version", version.c_str(),
+                                   "activated", plugin->isActivated() ? Py_True : Py_False,
+                                   "renderScale", plugin->isRenderScaleEnabled() ? Py_True : Py_False,
+                                   "multiThreading", plugin->isMultiThreadingEnabled() ? Py_True : Py_False,
+                                   "deprecated", plugin->getIsDeprecated() ? Py_True : Py_False,
+                                   "gpu", gpu,
+                                   "gpuSupported", gpuSupported );
+    Py_DECREF(gpu);
+    Py_DECREF(gpuSupported);
 
     return ret;
 }
@@ -2121,6 +2177,13 @@ PyMethodDef guiTestMethods[] = {
       "The times of the left and right edges of the clip that the Dope Sheet draws for a node (a Read, a time node "
       "or a group; node: its fully qualified name; end is one frame after the last frame shown), or None if it has "
       "none." },
+    { "getPluginFlags", py_getPluginFlags, METH_VARARGS,
+      "getPluginFlags(pluginID, majorVersion=-1) -> dict\n"
+      "The flags of a plug-in version that Preferences > Plug-ins edits (the one that a new node of majorVersion gets, "
+      "-1: the highest; AppManager::getPluginBinary()): version ('major.minor'), activated "
+      "(Enabled), renderScale (R-S), multiThreading (M-T), gpu (a dict: for each GPU API name, e.g. 'OpenGL', "
+      "whether it is enabled), gpuSupported (for each GPU API name, whether the plug-in supports it) and "
+      "deprecated." },
     { "getUndoStack", py_getUndoStack, METH_VARARGS,
       "getUndoStack(target) -> dict\n"
       "The undo stack of a node's settings panel (target: the Effect or its fully qualified name) or of a "
