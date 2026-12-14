@@ -1,5 +1,5 @@
---- Portfile.orig	2026-12-14 12:11:29
-+++ Portfile	2026-12-14 12:16:59
+--- Portfile.orig	2026-12-15 18:48:57
++++ Portfile	2026-12-16 10:15:57
 @@ -16,13 +16,15 @@
  
  # Keep this condition the same in the opencolorio, openimageio, and osl ports.
@@ -21,7 +21,7 @@
  } else {
      github.setup        AcademySoftwareFoundation OpenImageIO 2.1.20.0 v
      revision            21
-@@ -36,11 +38,48 @@
+@@ -36,11 +38,47 @@
  github.tarball_from     archive
  
  if {${port_latest}} {
@@ -62,8 +62,7 @@
 +}
 +
 +if {${port_latest}} {
-+    # Natron: openvdb (and onetbb with it) is only pulled in by the openvdb variant
-+    # (+natron conflicts with it)
++    # Natron: no openvdb and no onetbb (OpenVDB and TBB are off)
      depends_lib-append  port:imath \
                          port:libxml2 \
                          port:openexr \
@@ -72,10 +71,11 @@
                          port:OpenJPH \
                          port:tcp_wrappers \
                          path:lib/libssl.dylib:openssl
-@@ -125,24 +164,87 @@
+@@ -124,6 +162,48 @@
+                         port:bzip2 \
                          port:libpng \
                          port:tiff
- 
++
 +# we need gcc atomics (clang >= 3.5 maybe?, gcc >= 4.8 works)
 +# tested with openimageio 1.4.6rc1:
 +# macports-clang-3.3 and later work
@@ -117,10 +117,10 @@
 +    ## -latomic is necessary on ppc for __atomic_fetch_add_8 and __atomic_exchange_8
 +    #configure.args-append -DCMAKE_SHARED_LINKER_FLAGS=-latomic -DCMAKE_EXE_LINKER_FLAGS=-latomic
 +}
-+
+ 
  # optional components
  
- if {${os.platform} eq "darwin" && ${os.major} < 11} {
+@@ -131,9 +211,6 @@
      configure.args-append \
                          -DUSE_QT=OFF
      # configure.args-append -DUSE_OPENGL=OFF
@@ -130,24 +130,23 @@
  }
  
  if {[string match *gcc* ${configure.compiler}] \
-     && ${configure.build_arch} in [list i386 ppc]} {
-     configure.ldflags-append \
+@@ -142,7 +219,31 @@
                          -latomic
-+}
-+
+ }
+ 
 +default_variants    +opencolorio +openjpeg +freetype
 +
-+variant natron conflicts ffmpeg qt5 dicom openvdb ptex dicom requires opencolorio openjpeg freetype jxl description {Natron version} {
++variant natron conflicts ffmpeg dicom ptex requires opencolorio openjpeg freetype jxl description {Natron version} {
 +    if {${configure.cxx_stdlib} eq "libstdc++"} {
 +    }
 +    # Natron: fail to configure if one of Natron's optional formats is missing, instead of
 +    # silently leaving it out, as in Natron's Linux and Windows SDKs (quoted: the ';' are
 +    # CMake list separators, not shell ones)
 +    configure.args-append {-DOpenImageIO_REQUIRED_DEPS="JXL;openjph;libuhdr;WebP;GIF"}
- }
- 
++}
++
  configure.args-append   -DUSE_PYTHON=OFF
-+# Natron: OpenVDB off unless the openvdb variant is selected (don't pick it up just because it is installed)
++# Natron: OpenVDB off, and no openvdb variant (don't pick it up just because it is installed)
 +configure.args-append   -DUSE_OPENVDB:BOOL=FALSE
 +# Natron: likewise FFmpeg (the ffmpeg PortGroup always adds port:ffmpeg8, a second FFmpeg next to the
 +# port:ffmpeg that openfx-io uses), OpenCV, Ptex, DICOM and JPEG XL: off unless their variant is selected
@@ -163,7 +162,7 @@
  
  set pythons_suffixes    {310 311 312 313 314}
  
-@@ -166,6 +268,8 @@
+@@ -166,6 +267,8 @@
          configure.args-append   -DPYTHON_VERSION=${v} \
                                  -DPYTHON_EXECUTABLE=${prefix}/bin/python${v} \
                                  -DPYTHON_SITE_DIR=${frameworks_dir}/Python.framework/Versions/${v}/lib/python${v}
@@ -172,7 +171,7 @@
      "
  }
  
-@@ -181,16 +285,38 @@
+@@ -181,16 +284,38 @@
      default_variants        +python314
  }
  
@@ -211,7 +210,7 @@
  set opencv_ver 4
  if {${os.platform} eq "darwin" && ${os.major} < 11} {
      # opencv4 does not build on 10.6 and earlier.
-@@ -200,31 +326,83 @@
+@@ -200,31 +325,64 @@
      configure.args-append   -DOpenCV_INCLUDE_DIR=${prefix}/include/opencv${opencv_ver} \
                              -DOpenCV_ROOT=${prefix}/lib/opencv${opencv_ver}
  }
@@ -247,28 +246,9 @@
  #configure.args-append       -DUSE_LIBRAW=OFF
  depends_lib-append          port:libraw
  
-+# Natron: no TBB unless the openvdb variant needs it, as in Natron's Linux and Windows SDKs
++# Natron: no TBB, as in Natron's Linux and Windows SDKs
 +# (OIIO only uses it in parallel_for, and not by default: oiio_use_tbb is 0)
 +configure.args-append       -DUSE_TBB:BOOL=FALSE
-+
-+variant openvdb description {Use OpenVDB.} {
-+    if {${port_latest}} {
-+        depends_lib-append          port:openvdb \
-+                                    port:onetbb
-+        configure.args-append       -DTBB_ROOT=${prefix}/libexec/onetbb
-+        configure.args-delete -DUSE_OPENVDB:BOOL=FALSE
-+        configure.args-append -DUSE_OPENVDB:BOOL=TRUE
-+    } else {
-+        depends_lib-append          port:openvdb \
-+                                    port:tbb
-+        # https://trac.macports.org/ticket/69842
-+        #configure.args-append       -DUSE_OPENVDB=OFF
-+
-+        configure.args-append       -DTBB_ROOT=${prefix}/libexec/tbb
-+    }
-+    configure.args-delete -DUSE_TBB:BOOL=FALSE
-+    configure.args-append -DUSE_TBB:BOOL=TRUE
-+}
 +
 +variant jxl description {Use JPEG-XL.} {
 +depends_lib-append          port:libjxl

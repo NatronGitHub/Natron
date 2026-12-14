@@ -360,9 +360,10 @@ check_qt_refs() {
 }
 
 # macdeployqt deploys every plug-in of the directories that the binaries need (all of
-# imageformats/, with qt5-qtwebengine's libqpdf.dylib, which links QtPdf and embeds PDFium), and the
-# frameworks that these plug-ins link: leave out the plug-ins that link a Qt framework that is not
-# shipped (qt-modules.sh) and the plug-in directories of NATRON_QT_PLUGIN_DIRS_LEFT_OUT, then these
+# imageformats/, which also has qt5-qtwebengine's libqpdf.dylib, linking QtPdf and embedding
+# PDFium, when that port is installed; the SDK no longer has it), and the frameworks that these
+# plug-ins link: leave out the plug-ins that link a Qt framework that is not shipped
+# (qt-modules.sh) and the plug-in directories of NATRON_QT_PLUGIN_DIRS_LEFT_OUT, then these
 # frameworks. Nothing that stays may load them (check_qt_refs).
 echo "*** Removing the Qt plug-ins and frameworks that Natron doesn't ship"
 for plugin in "${package}/Contents/PlugIns"/*/*.dylib; do

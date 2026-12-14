@@ -246,14 +246,14 @@ Every Mach-O file in the ``.dmg`` must have a minimum macOS (``minos`` in
   MacPorts. ``macports.conf`` has ``macosx_deployment_target 14.0``. On macOS
   14 that is MacPorts' default, and its binary archives (built for the macOS
   they were made on) are used. On a newer build macOS, ``buildfromsource
-  always`` is needed too (``step_macports_conf`` sets it there), and
-  ``qt5-qtwebengine`` then needs a full Xcode to build. ``macosx_sdk_version``
-  keeps its default (the build OS's SDK). ``rev-upgrade`` only reports
-  (``revupgrade_autorun no``, ``revupgrade_mode report``): ``provision.sh``'s
-  ``rebuild_target`` step runs it, rebuilds every broken port from source,
-  once, and fails if one is still broken. The arm64 and x86_64 DMGs are built
-  on GitHub's macOS 15 runners with the pinned SDKs, which
-  ``.github/workflows/macos_sdk_build.yml`` builds on the same runners, where
+  always`` is needed too (``step_macports_conf`` sets it there).
+  ``macosx_sdk_version`` keeps its default (the build OS's SDK).
+  ``rev-upgrade`` only reports (``revupgrade_autorun no``, ``revupgrade_mode
+  report``): ``provision.sh``'s ``rebuild_target`` step runs it, rebuilds
+  every broken port from source, once, and fails if one is still broken. The
+  arm64 and x86_64 DMGs are built on GitHub's macOS 15 runners with the
+  pinned SDKs, which ``.github/workflows/macos_sdk_build.yml`` builds on the
+  same runners, where
   ``provision.sh`` runs with ``BUNDLE_ONLY_REBUILD=1``: the binary archives are
   used, and only the ports whose files go into the ``.dmg`` are rebuilt from
   source (see ``tools/tart/README.md``).
