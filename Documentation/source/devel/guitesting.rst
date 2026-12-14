@@ -627,6 +627,14 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    qualified name), or ``None`` if it draws none. *end* is one frame after the last frame shown: the clip of a
    Read node of frames 1 to 10 is ``(1, 11)``.
 
+.. function:: getPluginFlags(pluginID, majorVersion=-1)
+
+   Return the flags of a plug-in that *Preferences > Plug-ins* edits, for the version that a new node of
+   *majorVersion* gets (-1: the highest major version; an offered minor version first), as a dictionary:
+   ``version`` (``"major.minor"``), ``activated`` (the *Enabled* column), ``renderScale`` (*R-S*), ``multiThreading``
+   (*M-T*), ``gpu`` (for each GPU API name, e.g. ``"OpenGL"``, whether it is enabled), ``gpuSupported``
+   (for each GPU API name, whether the plug-in supports it) and ``deprecated``.
+
 .. function:: getUndoStack(target)
 
    Return the undo stack of a node's settings panel (*target*: the :class:`Effect<NatronEngine.Effect>`

@@ -682,3 +682,46 @@ def play_and_stop_before_quit(app):
     # no settle time: the stop is processed (the timer is armed), and the timer has not fired yet
     check(NatronGuiTest.waitIdle(10, 0.0), "the playback did not stop with K")
     print("stopped at frame %d" % v.getCurrentFrame())
+
+
+def preferences_window():
+    """The Preferences window if it is shown, else None."""
+    found = find_widgets(lambda w: w.metaObject().className() == "Natron::PreferencesPanel" and w.isVisible())
+    return found[0] if found else None
+
+
+def open_preferences():
+    """Open the Preferences window with its shortcut (Edit > Preferences...); return it."""
+    QtCore, QtGui, QtWidgets = qt_modules()
+    seq = QtGui.QKeySequence(QtGui.QKeySequence.Preferences).toString(QtGui.QKeySequence.PortableText)
+    NatronGuiTest.sendKey("NodeGraph", seq or "Shift+S")
+    wait_idle()
+    window = preferences_window()
+    check(window is not None, "%s did not open the Preferences window" % (seq or "Shift+S"))
+    return window
+
+
+def show_preferences_page(label):
+    """Click a page (e.g. "Plug-ins") in the list of pages of the Preferences window."""
+    QtCore, QtGui, QtWidgets = qt_modules()
+    window = preferences_window()
+    check(window is not None, "the Preferences window is not shown")
+    for tree in window.findChildren(QtWidgets.QTreeWidget):
+        items = tree.findItems(label, QtCore.Qt.MatchExactly | QtCore.Qt.MatchRecursive) if tree.isVisible() else []
+        if items:
+            tree.scrollToItem(items[0])
+            center = tree.visualItemRect(items[0]).center()
+            mouse_click(tree.viewport(), center.x(), center.y())
+            wait_idle()
+            check(tree.currentItem() is items[0], "the click did not show the %s page" % label)
+            return
+    check(False, "no %s page in the Preferences" % label)
+
+
+def preferences_button(text):
+    """The button of the Preferences window with that text (e.g. "Save", "Discard", "Restore Defaults")."""
+    QtCore, QtGui, QtWidgets = qt_modules()
+    found = find_widgets(lambda w: isinstance(w, QtWidgets.QAbstractButton) and w.text().replace("&", "") == text
+                         and w.isVisible() and w.window().metaObject().className() == "Natron::PreferencesPanel")
+    check(len(found) == 1, "the %s button of the Preferences: %d" % (text, len(found)))
+    return found[0]
