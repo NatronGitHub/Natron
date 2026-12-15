@@ -172,8 +172,8 @@ cp -a "${TMP_BINARIES_PATH}/PyPlugs" "${package}/Contents/Plugins/"
 # a Python module: Contents/Plugins is on the Python path
 cp "${TMP_BINARIES_PATH}/natron_convert_project.py" "${package}/Contents/Plugins/"
 cp -a "${TMP_BINARIES_PATH}/Resources" "${package}/Contents/"
-# The Tests run of build-natron.sh imported the PyPlugs of PyPlugs/ and of the OFX bundles
-# (Contents/Resources/PyPlugs, #1854): their __pycache__ must not be packaged (#1923)
+# No __pycache__ of the PyPlugs of PyPlugs/ and of the OFX bundles (Contents/Resources/PyPlugs,
+# #1854) may be packaged (#1923)
 find "${package}/Contents/Plugins" -type d -name __pycache__ -prune -exec rm -rf {} +
 
 NATRON_BIN_VERSION="${NATRON_VERSION_SHORT}"
@@ -1202,8 +1202,10 @@ if [ ! -e "${PORTABLE_DIRNAME}.app/Contents/MacOS/Tests" ]; then
     echo "${PORTABLE_DIRNAME}.app/Contents/MacOS/Tests is not present! This is a bug"
     exit 1
 fi
-# Tests segfault on exit on Qt5
-${TIMEOUT} -s KILL 1800 "${PORTABLE_DIRNAME}.app/Contents/MacOS/Tests" || [ "${QT_VERSION_MAJOR}" = 5 ] 
+# The only run of the unit tests in the build (build-natron.sh doesn't run them): a failed test
+# fails the build, with Qt 5 too, as on Linux and Windows
+rm -rf "$HOME/Library/Caches/INRIA/Natron"* &> /dev/null || true
+${TIMEOUT} -s KILL 1800 "${PORTABLE_DIRNAME}.app/Contents/MacOS/Tests"
 rm "${PORTABLE_DIRNAME}.app/Contents/MacOS/Tests"
 
 # Issue with __pycache__ being generated inside the python directories:

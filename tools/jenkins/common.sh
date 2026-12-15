@@ -21,7 +21,7 @@
 # see https://stackoverflow.com/a/24067243
 function version_gt() { test "$(printf '%s\n' "$@" | $GSORT -V | head -n 1)" != "$1"; }
 
-# The Tests that the Linux x86_64 package scripts (build-natron.sh, build-Linux-installer.sh) don't run
+# The Tests that the Linux x86_64 package script (build-Linux-installer.sh) doesn't run
 # under valgrind, which must fit the whole suite in 30 minutes; all of them run without valgrind in CI
 # (ci.yml) and in the package runs on the other platforms:
 # - DeepGraphRender.VeryDeepChain (a 5000-node graph) takes 7 minutes without valgrind and more than
@@ -53,7 +53,7 @@ run_with_backtrace() {
     done
     hung=$(mktemp "${TMPDIR:-/tmp}/run_with_backtrace.XXXXXX")
     (
-        # no xtrace of the polling loop (build-natron.sh runs the tests under set -x)
+        # no xtrace of the polling loop (when the caller runs under set -x)
         { set +x; } 2> /dev/null
         "$TIMEOUT" -s TERM -k 60 $((limit + 180)) "$@" &
         tpid=$!
@@ -109,7 +109,7 @@ run_with_backtrace() {
 # shellcheck source=sdk-common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/sdk-common.sh"
 
-# The valgrind command of the Linux x86_64 package scripts (build-natron.sh, build-Linux-installer.sh),
+# The valgrind command of the Linux x86_64 package script (build-Linux-installer.sh),
 # run with NATRON_VALGRIND_ENV:
 # - no error limit (by default memcheck stops reporting after 10,000,000 errors, or 1,000 different
 #   ones, so that an error repeated in a loop hides all the later ones), and exit status 99 if any
@@ -498,9 +498,9 @@ else
     (>&2 echo "Info: Setting OSMESA_PATH=$SDK_HOME/osmesa")
     OSMESA_PATH="$SDK_HOME/osmesa"
 fi
-# build-plugins.sh always builds openfx-misc's Shadertoy with OSMesa: the Tests runs of
-# build-natron.sh and build-*-installer.sh must render with it (Tests/ShadertoyOSMesa_Test.cpp
-# fails instead of skipping)
+# build-plugins.sh always builds openfx-misc's Shadertoy with OSMesa: the Tests run of
+# build-*-installer.sh must render with it (Tests/ShadertoyOSMesa_Test.cpp fails instead of
+# skipping)
 export NATRON_TESTS_REQUIRE_OSMESA=1
 
 if [ -n "${LLVM_PREFIX:-}" ]; then

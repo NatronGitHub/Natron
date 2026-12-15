@@ -545,8 +545,9 @@ Testing
 
 Two independent test layers:
 
-- **Basic unit tests** — the google-test ``Tests`` binary, run automatically
-  during packaging. Expect ``[ PASSED ] N tests``.
+- **Basic unit tests** — the google-test ``Tests`` binary, run once during
+  packaging, from the app bundle (``build-OSX-installer.sh``). Expect
+  ``[ PASSED ] N tests``; a failed test fails the build.
 - **Full render/regression suite** — ``runTests.sh`` from the
   `Natron-Tests <https://github.com/NatronGitHub/Natron-Tests>`_ repo, invoked
   by ``runUnitTests.sh`` when ``UNIT_TESTS=true``. It renders ~200 ``.ntp``

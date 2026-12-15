@@ -62,7 +62,10 @@ if "$GENDOCS"; then
     # The bundled documentation uses Sphinx's alabaster theme, which every SDK
     # has, with the palette of _static/natron.css (see source/conf.py).
     export NATRON_DOCS_BUNDLED=1
-    $SPHINX_BIN -b html source html
+    # -j auto: read and write the pages on every core. The extensions of source/_ext declare
+    # themselves parallel-safe, as do sphinxcontrib-mermaid and sphinxcontrib-katex. Sphinx
+    # builds in parallel only where it can fork (macOS, Linux), and serially on Windows.
+    $SPHINX_BIN -j auto -b html source html
     cp -R html "$RES_DIR/docs/"
 fi
 
