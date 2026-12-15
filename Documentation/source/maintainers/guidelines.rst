@@ -116,18 +116,18 @@ Code (Natron)
   keep the Python API stable (see :doc:`python-bindings`). Which files count
   is in the next rule; for the plug-ins, see `Differences between the
   repositories`_.
-- **Compatibility only with official releases,** in every repository
-  (Natron, openfx and the plug-ins): projects, presets, saved file formats,
-  plug-in identifiers and versions, settings and APIs stay compatible with
-  what an official release (a tag) saved or exposed; the ``natron_testing``
-  and ``natron-weekly`` releases don't count. Nothing that only
-  development builds, weekly packages or unmerged branches produced gets
-  conversion code, aliases, fallbacks or version checks: when a change breaks
-  such files, the pull request description says so, and the user re-checks
-  or re-creates them. Deprecated things are removed, unless they are upstream
-  OpenFX API or the public API of an official release. *Why: compatibility
-  code for files that no release wrote protects no user, and it stays in the
-  code for good.*
+- **Compatibility only with official releases,** in every repository (Natron,
+  openfx and the plug-ins): projects, presets, saved file formats, plug-in
+  identifiers and versions, settings and APIs stay compatible with what an
+  official release (a final ``vX.Y.Z`` tag; beta and rc tags don't count)
+  saved or exposed; the ``natron_testing`` and ``natron-weekly`` releases
+  don't count either. Nothing that only development builds, weekly packages or
+  unmerged branches produced gets conversion code, aliases, fallbacks or
+  version checks: when a change breaks such files, the pull request
+  description says so, and the user re-checks or re-creates them. Deprecated
+  things are removed, unless they are upstream OpenFX API or the public API of
+  an official release. *Why: compatibility code for files that no release
+  wrote protects no user, and it stays in the code for good.*
 - **Qt 5 and Qt 6 must both build**: prefer APIs that both have, then the
   shims of ``Global/QtCompat.h``, then ``QT_VERSION_CHECK`` guards.
 - **Never silence deprecation warnings** (no pragmas, ``-Wno-deprecated*`` or
@@ -1884,3 +1884,7 @@ and the rule each one replaced, so that the rules themselves need no dates:
      - The rule that the documentation cites no issues doesn't cover
        openfx-misc's ``README-hosts.txt``, a maintainer note whose entries
        cite their sources, issues and pull requests included.
+   * - 2026-12-15
+     - An official release, for the compatibility rule, is a final
+       ``vX.Y.Z`` tag; beta and rc tags don't count (it replaced "a
+       tag").
