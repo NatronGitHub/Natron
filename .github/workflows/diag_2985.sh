@@ -114,7 +114,7 @@ labels() { # labels DOMAIN: the labels of DOMAIN's iconservices services
             l=$(labels "$domain")
             [ -n "$l" ] || { note "kickstart $domain: no iconservices label found"; continue; }
             for label in $l; do
-                rc=0; T60 "${sudo[@]}" launchctl kickstart -k "$domain/$label" || rc=$?
+                rc=0; T60 ${sudo[@]+"${sudo[@]}"} launchctl kickstart -k "$domain/$label" || rc=$?
                 note "kickstart -k $domain/$label: exit status $rc"
             done
             echo "--- pgrep -lf -i iconservices, after the restart in $domain:"; T60 pgrep -lf -i iconservices
