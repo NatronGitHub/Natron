@@ -371,8 +371,12 @@ pages, which link here from these rows.
   window is the active one; otherwise when the window is activated again. The overlays get
   LoseFocus when the focus goes, after the pen up when it goes during a drag
   (never in the middle of the drag), once the dialog is gone when it goes while
-  a dialog shows (also when the dialog showed during a drag, whose pen up the
-  viewer then never gets), and when their viewer is removed. A drag whose focus
+  a dialog shows (even if the focus came back before the dialog closed: then
+  GainFocus follows), and when their viewer is removed. A dialog that shows
+  during a drag takes its release: once the dialog is gone, the overlays get a
+  pen up at the last pen position, before that LoseFocus, so that they end the
+  drag as on a release; no action reaches them while the dialog shows. A viewer
+  removed during a drag sends its pen up too. A drag whose focus
   went keeps its pen actions until its LoseFocus but gets no key action: a held
   mouse button keeps the focus, so only a window deactivation, a dialog or a
   programmatic focus change moves it during a drag, and only the last one can

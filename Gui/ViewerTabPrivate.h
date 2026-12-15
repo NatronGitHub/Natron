@@ -220,6 +220,15 @@ struct ViewerTabPrivate
     double fps;
 
     bool hasPenDown;
+    // the last pen event of the drag (its pen down, a pen motion, or the pen up that came while a dialog showed): the
+    // overlays get the pen up that a dialog took, or that came while it showed, at its position once the dialog is
+    // gone (ViewerTab::sendActionsPutOffByDialog())
+    QPointF lastPenViewportPos;
+    QPointF lastPenPos;
+    double lastPenTimestamp;
+    KeyboardModifiers lastPenModifiers;
+    // ViewerTab::sendOverlaysPenUp() is running (its overlay undo gesture is not over)
+    bool sendingPenUp;
     bool hasCaughtPenMotionWhileDragging;
     // this viewer's drag switched the draft render on (the flag is global: the timeline, the sliders and the curve
     // editor use it for their own drags)
@@ -233,6 +242,10 @@ struct ViewerTabPrivate
     bool overlaysFocused;
     std::list<NodeWPtr> focusedOverlays;
     bool loseFocusOnPenUp;
+    // the keyboard focus left the viewer's widget tree while a dialog showed (the dialog took it): the overlays get
+    // its LoseFocus once the dialog is gone, even if the focus came back meanwhile, then GainFocus
+    // (ViewerTab::sendActionsPutOffByDialog())
+    bool focusLostDuringDialog;
     // an overlay got GainFocus since the last pen motion: the next pen down comes after a pen motion at its position
     // (the click that gives the viewer the focus), where a plug-in may pick the handle under the pen
     bool penMotionDue;
@@ -240,6 +253,18 @@ struct ViewerTabPrivate
 
     ViewerTabPrivate(ViewerTab* publicInterface,
                      ViewerInstance* node);
+
+    // the position of the pen up that the overlays get if a dialog takes the drag's one (lastPenPos...)
+    void recordLastPen(const QPointF & viewportPos,
+                       const QPointF & pos,
+                       double timestamp,
+                       KeyboardModifiers modifiers)
+    {
+        lastPenViewportPos = viewportPos;
+        lastPenPos = pos;
+        lastPenTimestamp = timestamp;
+        lastPenModifiers = modifiers;
+    }
 
     // The channels of an item of the channels combo box (see ViewerTab's constructor), RGB for an invalid index
     static DisplayChannelsEnum channelsForComboIndex(int index);

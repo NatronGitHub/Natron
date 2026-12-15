@@ -692,7 +692,8 @@ state, the project and the displayed pixels (``Tests/gui``):
 - ``test_viewer_overlay_info``: the overlays of the nodes whose settings panel is open, hidden parameters, O.
 - ``test_overlay_focus``: the keyboard focus of the OpenFX interacts: GainFocus before any pen or key action, from
   the hover, a click or a key, LoseFocus when the focus goes (after the pen up of a drag, once a dialog is gone), with
-  two viewers, a deactivated window and a deleted viewer; no pen motion and no passed key without the focus.
+  two viewers, a deactivated window and a deleted viewer; no pen motion and no passed key without the focus; the pen
+  up at the last pen position of a drag whose release a dialog took, or that its viewer's deletion ended.
 - ``test_overlay_builtin_hover``: Natron's own overlays (Roto) keep the pen motions of the hover while a text field
   has the focus.
 - ``test_keys_inactive_window`` (interactive, X11): no key reaches Natron while another application's window has

@@ -153,11 +153,17 @@ ViewerTabPrivate::ViewerTabPrivate(ViewerTab* publicInterface,
     , fpsMutex()
     , fps(24.)
     , hasPenDown(false)
+    , lastPenViewportPos()
+    , lastPenPos()
+    , lastPenTimestamp(0.)
+    , lastPenModifiers(eKeyboardModifierNone)
+    , sendingPenUp(false)
     , hasCaughtPenMotionWhileDragging(false)
     , draftRenderByDrag(false)
     , overlaysFocused(false)
     , focusedOverlays()
     , loseFocusOnPenUp(false)
+    , focusLostDuringDialog(false)
     , penMotionDue(false)
     , focusTracker(NULL)
 {
@@ -176,6 +182,10 @@ getOverlayTransformRecursive(double time,
                              Transform::Matrix3x3* transform,
                              std::set<EffectInstance*>* visited)
 {
+    if (!currentNode) {
+        // (as getTimeTransformRecursive(): e.g. the viewer's node, gone before its tab)
+        return false;
+    }
     EffectInstance* targetNode = target->getEffectInstance().get();
     NodeGroup* isGroupNode = dynamic_cast<NodeGroup*>(targetNode);
     if (isGroupNode) {
