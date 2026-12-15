@@ -31,7 +31,8 @@ name: macOS DMG
 # 3. test: Natron-Tests on a fresh runner, against the DMG's Natron.app, with Homebrew moved away
 #    and no SDK (macos_dmg_tests.yml, which runs tools/tart/run-natron-tests.sh, as
 #    tools/tart/natron-test.sh does).
-# The DMG (Natron-macOS-<arch>-dmg), its minos list, the build logs and the test results
+# The DMG (Natron-macOS-<arch>-dmg), its minos list, the build logs, the report of the SDK ports
+# that it uses (Natron-macOS-<arch>-sdk-usage, also in the job summary) and the test results
 # (Natron-macOS-<arch>-tests) are kept as artifacts for 14 days.
 on:
   workflow_call:
@@ -312,6 +313,32 @@ jobs:
           overwrite: true
           name: Natron-macOS-${{ inputs.arch }}-build-logs
           path: ~/provision-logs
+          retention-days: 14
+
+      # The SDK ports that the DMG uses (it bundles or links them, or the build runs their tools),
+      # and every other port with the chain of dependencies that pulls it in
+      # (tools/utils/sdk_usage_macos.py), into the job summary and an artifact. A report only, for
+      # now: it never fails the job (#2976).
+      - name: Report the SDK ports that the DMG uses
+        id: sdk-usage
+        if: ${{ !cancelled() && env.DMG_NAME != '' }}
+        continue-on-error: true
+        # about 1.5 min; a hang (hdiutil, otool, port) must not use up the job's time
+        timeout-minutes: 10
+        run: |
+          mkdir -p "$RUNNER_TEMP/sdk-usage"
+          report=$RUNNER_TEMP/sdk-usage/$DMG_NAME-sdk-usage.md
+          /usr/bin/python3 -I tools/utils/sdk_usage_macos.py --port /opt/local/bin/port --output "$report" "$DMG_DIR/$DMG_NAME.dmg"
+          cat "$report" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the SDK usage report
+        if: ${{ !cancelled() && steps.sdk-usage.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          overwrite: true
+          name: Natron-macOS-${{ inputs.arch }}-sdk-usage
+          path: ${{ runner.temp }}/sdk-usage
           retention-days: 14
 
   test:

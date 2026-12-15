@@ -886,7 +886,23 @@ and runners:
    ``tools/tart/macos14-system-libs.txt`` (the libraries of the DMG that passed
    Natron-Tests on a clean macOS 14; add one only after checking that macOS 14
    has it), and on a relative rpath or library load, which dyld would resolve
-   against the current directory.
+   against the current directory. ``tools/utils/sdk_usage_macos.py`` then
+   reports which ports of the SDK the DMG uses: the ports of the files that
+   it bundles or links, those whose data or static libraries the build uses,
+   and those of the tools that the build scripts run, with what these tools
+   need; every other port is listed with the chain of dependencies that pulls
+   it in. The report goes into the job summary and the artifact
+   ``Natron-macOS-<arch>-sdk-usage``; it never fails the job. It runs on a
+   DMG and an SDK on any Mac: ``sdk_usage_macos.py --prefix <SDK>/opt/local
+   [--port /opt/local/bin/port] Natron.dmg``, ``--prefix`` being where the
+   archive of an SDK was extracted (its registry records ``/opt/local``).
+   ``--port`` is optional: with it, the chains also follow the build
+   dependencies, read from the ports tree of that MacPorts, which must have
+   every port of the SDK, the overlay ports of ``tools/MacPorts`` included
+   (the report lists the ports that it lacks); a local MacPorts tree can
+   also differ from the SDK's, which changes the chains. On a COMMERCIAL
+   DMG, the report counts the GPL ports as used and their ``-lgpl`` copies
+   as unused.
    Except on tags, whose release builds start from their sources alone,
    Natron and the plug-ins compile through ccache (its pinned release binary,
    outside the SDK, through ``CMAKE_<LANG>_COMPILER_LAUNCHER`` in the
