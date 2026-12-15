@@ -329,6 +329,10 @@ or ``/opt/local/var/macports/sources/distfiles.macports.org/ports`` when the
 default source in ``/opt/local/etc/macports/sources.conf`` is the HTTPS one.
 ``check.sh`` finds it by itself.
 
+``tools/check_overlays.py`` lists the stale ports without ``port
+selfupdate``, from a sparse clone of upstream (:ref:`maint-overlay-check`); a
+weekly workflow keeps its list in an issue.
+
 #. **Update MacPorts and list what changed upstream**::
 
        sudo port selfupdate

@@ -1,0 +1,111 @@
+name: Overlay check
+
+# Checks Natron's MacPorts overlay (tools/MacPorts) and MSYS2 packages (tools/MINGW-packages)
+# against upstream macports-ports and MINGW-packages with tools/check_overlays.py: stale
+# Portfile.orig and PKGBUILD.orig files, MSYS2 packages that are no longer older than ours or than
+# the published repository's (so ours is no longer installed), a published repository older than
+# the tree, pinned ports that upstream rev-bumped or caught up with, and versions past the VFX
+# Reference Platform's. The report goes to the job summary; on RB-2.6, the items that need
+# action also replace the checklist of the pinned "Overlay upgrades" issue (its body is edited in
+# place, no comments). The job is red when something needs action. It builds nothing and touches
+# no package or weekly workflow.
+#
+# Rolling, not pinned (#2156): it reads upstream's default branches as they are on the day, so it
+# records no build key and is never skipped. Weekly on Saturday, before the Sunday weeklies, and on
+# demand (a run on another branch only writes the job summary).
+on:
+  schedule:
+  - cron: '23 5 * * 6'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  issues: write   # the "Overlay upgrades" issue
+
+# One group per event (as ci.yml, #2497): a manual run can't replace a waiting weekly run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false   # nothing is pushed
+      - name: Check the overlays against upstream
+        id: check
+        shell: bash
+        run: |
+          status=0
+          python3 tools/check_overlays.py --checklist checklist.md > report.md || status=$?
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          # 0: nothing to do, 1: something needs action; anything else is an error, and an
+          # incomplete report must never replace the issue's checklist
+          if [ "$status" -gt 1 ] || ! [ -s report.md ]; then
+            echo "::error::tools/check_overlays.py failed (status $status): the issue is left as it is"
+            [ "$status" -gt 1 ] || status=2
+          fi
+          # the published package repository that couldn't be read, as an annotation too
+          grep '^- \[ \] MSYS2 published package repository' checklist.md 2> /dev/null |
+            sed 's/^- \[ \] /::warning::/' || true
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+      - name: Update the "Overlay upgrades" issue
+        if: ${{ github.ref == 'refs/heads/RB-2.6' && (steps.check.outputs.status == '0' || steps.check.outputs.status == '1') }}
+        shell: bash
+        env:
+          # only here: the step that clones and reads the upstream repositories has no token
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_TITLE: Overlay upgrades
+        run: |
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          {
+            echo "<!-- Written by .github/workflows/overlay_check.yml, which replaces this text every week: don't edit it by hand. -->"
+            echo "The overlay check of $(date -u +%Y-%m-%d) ([run]($run_url)) lists what needs action in Natron's MacPorts overlay (\`tools/MacPorts\`) and MSYS2 packages (\`tools/MINGW-packages\`). Run \`tools/check_overlays.py\` locally for the same report; the maintainer guide's \"Checking the overlays against upstream\" explains each item."
+            echo
+            if [ -s checklist.md ] && grep -q . checklist.md; then
+              cat checklist.md
+            else
+              echo "Nothing needs action."
+            fi
+            echo
+            echo "<details><summary>Full report</summary>"
+            echo
+            cat report.md
+            echo
+            echo "</details>"
+          } > body.md
+          # the workflow's own issue: by title and author (anyone can open an issue with that title),
+          # in every state, so that closing it doesn't make the next run open a new one
+          # (a failing gh fails the step here, rather than looking like "no issue" and opening another)
+          found=$(gh issue list -R "$GITHUB_REPOSITORY" --state all --author app/github-actions \
+            --search "\"$ISSUE_TITLE\" in:title" --json number,title,state \
+            --jq "[.[] | select(.title == \"$ISSUE_TITLE\")] | sort_by(.number) | .[0] | select(.) | \"\(.number) \(.state)\"")
+          number='' state=''
+          read -r number state <<< "$found" || true
+          if [ -n "${number:-}" ]; then
+            gh issue edit "$number" -R "$GITHUB_REPOSITORY" --body-file body.md
+            if [ "$state" = CLOSED ] && grep -q . checklist.md; then
+              gh issue reopen "$number" -R "$GITHUB_REPOSITORY"
+            fi
+          else
+            url=$(gh issue create -R "$GITHUB_REPOSITORY" --title "$ISSUE_TITLE" --body-file body.md \
+              --label type:task --label prio:normal --label difficulty:medium)
+            echo "Created $url"
+            gh issue pin "$url" -R "$GITHUB_REPOSITORY" || echo "::warning::could not pin $url: pin it by hand"
+          fi
+      - name: Fail when something needs action, or on an error
+        if: ${{ steps.check.outputs.status != '0' }}
+        shell: bash
+        env:
+          STATUS: ${{ steps.check.outputs.status }}
+        run: |
+          if [ "$STATUS" = 1 ]; then
+            echo "::error::the overlays need action (see the job summary)"
+          else
+            echo "::error::the overlay check failed (status $STATUS, see the check step)"
+          fi
+          exit 1
