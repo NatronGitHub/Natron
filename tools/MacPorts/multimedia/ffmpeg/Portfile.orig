@@ -18,7 +18,7 @@ conflicts           ffmpeg-devel
 
 # Please increase the revision of mpv whenever ffmpeg's version is updated.
 version             9.1
-revision            0
+revision            1
 epoch               1
 
 license             LGPL-2.1+
