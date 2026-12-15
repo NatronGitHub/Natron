@@ -417,21 +417,26 @@ The workflows are described in :doc:`github-builds`; the rules are:
 - **No version newer than the VFX Reference Platform in what we ship:**
   release and weekly binaries, and the SDKs they are built with, use no
   version newer than the one that the `VFX Reference Platform
-  <https://vfxplatform.com/#reference-platform>`__ gives for the branch's
-  release year: CY2027 for 2.6 (Python 3.13, Boost 1.91, OpenEXR 3.5,
-  OpenColorIO 2.6, oneTBB 2023, NumPy 2.4, and, on Linux, gcc 14.2 and
-  glibc 2.34). Components that the platform doesn't list (FFmpeg,
-  ImageMagick, LibRaw, and the like) are not covered, and older versions
-  are fine where a branch needs them (RB-2.6: Qt 5, PySide2, Python 3.11,
-  C++17). CI (pull-request runs, test jobs, unpublished builds) is done the
-  easiest way, without the platform's versions. Build-time tools that
-  aren't linked or shipped (meson, a Python that only runs scripts) are not
-  covered, and a compiler that the platform lists only for another OS
-  (gcc 14.2 is Linux's) doesn't cover MinGW. An SDK update, the scheduled
-  refresh included, keeps to these versions; on Linux, that includes
-  keeping gcc at 14.2 when ``gcc-toolset-14`` is updated. *Why: studios and
-  plug-in developers build their Python modules and libraries for a
-  platform year, and a package that ships newer versions can't load them.*
+  <https://vfxplatform.com/#reference-platform>`__ gives for the year of the
+  release. The rule rolls with the calendar: a release published in 2027
+  stays within CY2027 (Python 3.13, Boost 1.91, OpenEXR 3.5, OpenColorIO
+  2.6, oneTBB 2023, NumPy 2.4, and, on Linux, gcc 14.2 and glibc 2.34), one
+  published in 2028 within CY2028, patch releases of an older branch
+  included. Weekly binaries and the SDKs stay within the platform of the
+  year that the branch's next release is planned for, or of the current year
+  when none is planned: CY2027 for 2.6 today. Components that the platform
+  doesn't list (FFmpeg, ImageMagick, LibRaw, and the like) are not covered,
+  and older versions are fine where a branch needs them (RB-2.6: Qt 5,
+  PySide2, Python 3.11, C++17). CI (pull-request runs, test jobs,
+  unpublished builds) is done the easiest way, without the platform's
+  versions. Build-time tools that aren't linked or shipped (meson, a Python
+  that only runs scripts) are not covered, and a compiler that the platform
+  lists only for another OS (gcc 14.2 is Linux's) doesn't cover MinGW. An
+  SDK update, the scheduled refresh included, keeps to these versions; on
+  Linux, that includes keeping gcc at 14.2 when ``gcc-toolset-14`` is
+  updated. *Why: studios and plug-in developers build their Python modules
+  and libraries for a platform year, and a package that ships newer versions
+  can't load them.*
   **Status:** the pinned Linux SDK image conforms (Python 3.11, Boost 1.91,
   OpenEXR 3.5, OpenColorIO 2.6, gcc 14.2). The pinned macOS SDKs, and the
   packages built with them, conform too (Python 3.11, Boost 1.76, and 1.88
@@ -1850,3 +1855,9 @@ and the rule each one replaced, so that the rules themselves need no dates:
        runs, test jobs, unpublished builds) are not covered; older versions
        are fine where a branch needs them; a compiler that the platform lists
        only for another OS (Linux's gcc) doesn't cover MinGW.
+   * - 2026-12-15
+     - The VFX Reference Platform rule rolls: each release keeps to the
+       platform of the year it is published (CY2028 for a release in 2028,
+       on every branch), and weekly binaries and SDKs to the year that the
+       branch's next release is planned for, or the current year when none
+       is planned (it replaced "the branch's release year").
