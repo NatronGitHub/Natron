@@ -503,13 +503,16 @@ public:
     void setNumberOfThreads(int threadsNb);
 
     /**
-     * @brief The value held by the Number of render threads settings.
-     * It is stored it for faster access (1 mutex instead of 3 read/write locks)
+     * @brief Applies the value held by the Number of render threads setting.
+     * It is stored for faster access (1 mutex instead of 3 read/write locks), and the
+     * global thread pool is sized from it: 1 thread for -1 (no multi-threading),
+     * min(hardware threads, RAM / 3.5 GiB), at least 1, for 0, and the value itself otherwise.
      *
      * WARNING: This has nothing to do with the setNumberOfThreads function!
-     * This function is just called by the Settings so that the getNThreadsSettings
-     * function is cheap (no need to pass by the Knob API), whereas the
-     * setNumberOfThreads function actually set the value of the Knob in the settings!
+     * This function is just called by the Settings, when they are restored and when the
+     * setting changes, so that the getNThreadsSettings function is cheap (no need to pass
+     * by the Knob API), whereas the setNumberOfThreads function actually set the value of
+     * the Knob in the settings!
      **/
     void setNThreadsToRender(int nThreads);
     void setNThreadsPerEffect(int nThreadsPerEffect);
@@ -670,6 +673,8 @@ public:
     AppTLS* getAppTLS() const;
     const OfxHost* getOFXHost() const;
     GPUContextPool* getGPUContextPool() const;
+    /// reports the renders that still run NATRON_ABORT_TIMEOUT_MS after their abort (AbortableRenderInfo.h)
+    AbortedRenderWatchdog* getAbortedRenderWatchdog() const;
     /// the backend of a GPU API (GPURender.h), nullptr if this build or OS doesn't have the API
     GPUApiBackend* getGPUBackend(GPUApi api) const;
     /// Lists the devices of api again (the tests, e.g. with a fake driver), while no render runs, and updates the

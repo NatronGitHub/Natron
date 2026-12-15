@@ -26,6 +26,7 @@
 #include "AppManagerPrivate.h"
 
 #include <chrono>
+#include <memory>
 #include <mutex>
 
 #include <QDateTime>
@@ -276,6 +277,7 @@ AppManagerPrivate::AppManagerPrivate()
     , openGLFunctionsMutex()
     , openGLFunctionLoader(nullptr)
     , renderingContextPool()
+    , abortedRenderWatchdog( std::make_unique<AbortedRenderWatchdog>( std::chrono::milliseconds(NATRON_ABORT_TIMEOUT_MS) ) )
 {
     setMaxCacheFiles();
 

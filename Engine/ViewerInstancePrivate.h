@@ -376,7 +376,8 @@ public:
             ++renderAge[texIndex];
         }
 
-        AbortableRenderInfoPtr info = AbortableRenderInfo::create(canAbort, ret);
+        // interactive: the current frame, playback and paint strokes, whose stall is reported in a dialog in GUI mode
+        AbortableRenderInfoPtr info = AbortableRenderInfo::create(canAbort, ret, true /*isInteractive*/);
 
         return info;
     }

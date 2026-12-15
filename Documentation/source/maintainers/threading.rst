@@ -85,6 +85,11 @@ The threads
      - Remove the entries of hashes that can't be produced any more; destroy
        evicted entries away from the thread that evicted them
      - ``Cache.h`` (see :ref:`maint-cache`)
+   * - **Aborted-render watchdog** (``AbortedRenderWatchdog``)
+     - Reports the renders that still run 5 s after their abort (see
+       :ref:`maint-aborts`); started at the first abort, stopped first in
+       ``~AppManager``
+     - ``AbortableRenderInfo.h``; owned by the ``AppManager``
    * - **Autosave**
      - ``Project::autoSave()``, through ``QtConcurrent::run``, never while a
        node renders; the main thread first syncs the OFX private data
@@ -301,7 +306,10 @@ Four preferences, on the *Threading* page
    * - Preference
      - What it sets
    * - *Number of render threads* (``noRenderThreads``)
-     - The pool's maximum thread count, in ``Settings::onKnobValueChanged()``.
+     - The pool's maximum thread count, in ``AppManager::setNThreadsToRender()``,
+       which the settings call when they are restored at launch
+       (``Settings::restoreSettings()``) and when the preference changes
+       (``Settings::onKnobValueChanged()``).
        -1 turns multi-threading off: the pool gets one thread, the renders in
        flight are aborted (``AppManager::abortAnyProcessing()``), tiles and
        thread functions run on the calling thread, and the Viewer renders its
@@ -309,12 +317,7 @@ Four preferences, on the *Threading* page
        :math:`\min\left(n_\text{cores}, \max\left(1, \lfloor \text{RAM} / 3.5\,\text{GiB} \rfloor\right)\right)`,
        where :math:`n_\text{cores}` is the hardware thread count
        (``QThread::idealThreadCount()``), and any other value is the count
-       itself. **Known not to work**: the pool is resized only when the
-       preference changes, and at launch it doesn't change when its value is
-       the default 0 (a first launch, ``--no-settings``, or 0 saved). The pool
-       then keeps Qt's default size, ``QThread::idealThreadCount()``, and the
-       memory bound of 0 applies only after the preference is changed in the
-       session, to another value and then back to 0.
+       itself.
    * - *Number of parallel renders* (``nParallelRenders``)
      - How many frames a scheduler renders at once
        (``OutputSchedulerThread::adjustNumberOfThreads()``): 0 means as many
@@ -654,19 +657,13 @@ nothing in background mode until one of these runs.
 
 **Timers.** A ``QTimer`` belongs to the thread that created it, and is
 started and stopped there; its slot runs in that thread's event loop. The
-timers of the Engine live on the main thread, except the abort timers, which
-live on the thread that created their abort info. Among them:
+timers of the Engine live on the main thread. Among them:
 
 - the autosave timer (``ProjectPrivate::autoSaveTimer``, single-shot),
   started by ``Project::triggerAutoSave()`` on the main thread, and never in
   background mode. When it fires, ``Project::onAutoSaveTimerTriggered()``
   syncs the OFX private data and runs ``Project::autoSave()`` on the pool, or
   tries again in 2 s while a node renders or a dialog is shown;
-- the abort timer of each ``AbortableRenderInfo``, created with it. Since an
-  abort may come from any thread, ``setAborted()`` starts it in its owner
-  thread through a queued signal (``startTimerInOriginalThread()``), and the
-  destructor deletes it there (``deleteLater()``). On a thread that runs no
-  event loop, the timer never fires (see :ref:`maint-aborts`);
 - the retries that wait for the main thread to be free:
   ``QTimer::singleShot()`` with a main-thread object as context (``qApp``,
   the ``Project``, the ``AppManager``), for the queued Python
@@ -992,19 +989,29 @@ Because feedback must be immediate, any render in flight can be **aborted**.
   callback. OFX plug-ins check it with the ``abort`` function of the image
   effect suite (``OfxImageEffectInstance::abort()``).
 - **A render that ignores it.** If a thread registered for the render
-  (``AbortableRenderInfo::registerThreadForRender()``) still runs 5 s after
-  the abort (``NATRON_ABORT_TIMEOUT_MS``), ``onAbortTimerTimeout()`` reports
-  the node and the action it is stuck in: in the log in background mode, in a
-  dialog otherwise (not for readers and writers). The timer belongs to the
-  thread that created the abort info, and runs in its event loop (see
-  :ref:`maint-event-loop`). **Known not to work**: only the abort infos
-  created on a thread that runs an event loop get the report, in practice the
-  Viewer's current-frame requests in GUI mode, made on the main thread. The
-  abort infos that the render, scheduler and pool threads create (the frames
-  of a render to disk and of playback, the previews, the current-frame
-  renders of a paint stroke) and, in background mode, those of the main thread
-  outside ``app.waitForRenders()`` never fire their timer, so a render that
-  ignores the abort there is not reported. When you
+  (``AbortableRenderInfo::registerThreadForRender()``) still runs in an action
+  of a node 5 s after the abort (``NATRON_ABORT_TIMEOUT_MS``), the
+  aborted-render watchdog reports the node and the action it is stuck in
+  (``AbortableRenderInfo::reportStalledThreads()``). ``setAborted()`` hands
+  the render to the watchdog (``AbortedRenderWatchdog::watch()``), and the
+  render leaves it when its last thread unregisters. Only the renders that
+  are aborted are watched: ``setAborted()`` is called for those of the
+  schedulers' render threads (renders to disk, playback) and for the
+  Viewer's requests; the infos of the previews, the tracker and the actions
+  are never aborted. The
+  watchdog is one thread, owned by the ``AppManager``, that sleeps on a
+  condition variable until the nearest deadline: it reports the renders of
+  every thread, in GUI and background mode, without an event loop. The
+  report is a dialog on the main thread (a queued call, which the watchdog
+  doesn't wait for) for a render of the Viewer (its current frame, playback,
+  a paint stroke: ``isInteractive()``) in GUI mode, unless a reader or a
+  writer is stalled; it is an entry of the error log otherwise (renders to
+  disk, and every render in background mode). While a dialog is shown, the
+  other reports go to the error log, and so does the report of a render
+  that ended before its dialog came up.
+  The watchdog's mutex is a short data mutex, never held while it calls the
+  render info; the report takes the render's ``threadsMutex``, then each
+  thread's own mutex (``AbortableThread::getCurrentActionInfos()``). When you
   write a long-running loop in render code, check ``aborted()`` periodically:
   a render that ignores aborts makes the whole UI feel stuck.
 
