@@ -1,5 +1,5 @@
---- Portfile.orig	2026-12-04 16:32:06
-+++ Portfile	2026-12-04 16:53:22
+--- Portfile.orig	2026-12-15 18:49:28
++++ Portfile	2026-12-15 18:49:28
 @@ -88,6 +88,13 @@
  
      # Backport fix for bundled libpng
