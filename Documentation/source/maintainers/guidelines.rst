@@ -116,18 +116,18 @@ Code (Natron)
   keep the Python API stable (see :doc:`python-bindings`). Which files count
   is in the next rule; for the plug-ins, see `Differences between the
   repositories`_.
-- **Compatibility only with official releases,** in every repository
-  (Natron, openfx and the plug-ins): projects, presets, saved file formats,
-  plug-in identifiers and versions, settings and APIs stay compatible with
-  what an official release (a tag) saved or exposed; the ``natron_testing``
-  and ``natron-weekly`` releases don't count. Nothing that only
-  development builds, weekly packages or unmerged branches produced gets
-  conversion code, aliases, fallbacks or version checks: when a change breaks
-  such files, the pull request description says so, and the user re-checks
-  or re-creates them. Deprecated things are removed, unless they are upstream
-  OpenFX API or the public API of an official release. *Why: compatibility
-  code for files that no release wrote protects no user, and it stays in the
-  code for good.*
+- **Compatibility only with official releases,** in every repository (Natron,
+  openfx and the plug-ins): projects, presets, saved file formats, plug-in
+  identifiers and versions, settings and APIs stay compatible with what an
+  official release (a final ``vX.Y.Z`` tag; beta and rc tags don't count)
+  saved or exposed; the ``natron_testing`` and ``natron-weekly`` releases
+  don't count either. Nothing that only development builds, weekly packages or
+  unmerged branches produced gets conversion code, aliases, fallbacks or
+  version checks: when a change breaks such files, the pull request
+  description says so, and the user re-checks or re-creates them. Deprecated
+  things are removed, unless they are upstream OpenFX API or the public API of
+  an official release. *Why: compatibility code for files that no release
+  wrote protects no user, and it stays in the code for good.*
 - **Qt 5 and Qt 6 must both build**: prefer APIs that both have, then the
   shims of ``Global/QtCompat.h``, then ``QT_VERSION_CHECK`` guards.
 - **Never silence deprecation warnings** (no pragmas, ``-Wno-deprecated*`` or
@@ -164,6 +164,15 @@ Code (plug-ins)
   for them.
 - **Compatibility only with official releases:** see `Code (Natron)`_; the
   plug-in versions are in `Differences between the repositories`_.
+- **Output within a few ulp, not bit for bit:** refactors and speed changes
+  keep the rendered output within a few units in the last place (ulp) of the
+  old code's, checked numerically, on more than one compiler where fused
+  multiply-adds differ (Apple clang, GCC for x86-64-v2 and v3, or aarch64). A
+  few ulp of difference between platforms is fine. A plausible output change
+  beyond rounding still needs the plug-in's version switch (see `Differences
+  between the repositories`_). *Why: compilers and instruction sets fuse
+  multiply-adds differently, so the same code doesn't give the same bits on
+  every platform, and differences of a few ulp are invisible in a render.*
 
 .. _maint-reference-host-parity:
 
@@ -1026,12 +1035,13 @@ Descriptions and the CHANGELOG
   (README, ``INSTALL*``, CONTRIBUTING, BUGS, and Natron's
   ``OpenColorIO-Configs-README.md``). Links to the issue tracker itself,
   releases, documentation pages and external projects stay. The changelog,
-  the code of conduct and the maintainer notes under ``tools/`` are not
-  covered. The documentation says what is true now, re-checked against the
-  code, and what is known not to work; never "not re-audited" or "to be
-  re-checked": re-check instead. Issue numbers go in commits, pull request
-  descriptions and issues. *Why: the linked issues close and the text goes
-  stale.*
+  the code of conduct, the maintainer notes under ``tools/`` and
+  openfx-misc's ``README-hosts.txt`` (a maintainer note whose entries cite
+  their sources, issues and pull requests included) are not covered. The
+  documentation says what is true now, re-checked against the code, and what
+  is known not to work; never "not re-audited" or "to be re-checked":
+  re-check instead. Issue numbers go in commits, pull request descriptions
+  and issues. *Why: the linked issues close and the text goes stale.*
 - **Pull requests don't edit the changelog file** (``CHANGELOG.md``, or
   openfx-arena's ``ChangeLog.md``). The description ends with a
   ``### CHANGELOG`` section: its lines, each under its target heading (``New
@@ -1215,9 +1225,10 @@ Reviews
 
   - every refactor keeps the behaviour exactly (arguments, defaults, edge
     cases, which copy won where copies had drifted, errors, side effects,
-    threads and locks, call order), each bug fix is right and complete, no
-    test is weakened, and API, ABI, serialization and build configuration
-    stay compatible;
+    threads and locks, call order) and the numbers within a few ulp (see
+    `Code (plug-ins)`_), each bug fix is right and complete, no test is
+    weakened, and API, ABI, serialization and build configuration stay
+    compatible;
   - each finding gives file:line, the old and the new behaviour, a failing
     scenario and a severity (bug, risk or nit), under a summary "Reviewer C
     (correctness), round N, at <sha>: …";
@@ -1861,3 +1872,19 @@ and the rule each one replaced, so that the rules themselves need no dates:
        on every branch), and weekly binaries and SDKs to the year that the
        branch's next release is planned for, or the current year when none
        is planned (it replaced "the branch's release year").
+   * - 2026-12-15
+     - Refactors and speed changes keep the rendered output within a few ulp
+       of the old code's, checked numerically on more than one compiler where
+       fused multiply-adds differ, not bit for bit; a few ulp between
+       platforms is fine, and a plausible output change beyond rounding still
+       needs the plug-in's version switch. Week reviews check that a refactor
+       keeps the behaviour exactly and the numbers within a few ulp (it
+       replaced "keeps the behaviour exactly").
+   * - 2026-12-15
+     - The rule that the documentation cites no issues doesn't cover
+       openfx-misc's ``README-hosts.txt``, a maintainer note whose entries
+       cite their sources, issues and pull requests included.
+   * - 2026-12-15
+     - An official release, for the compatibility rule, is a final
+       ``vX.Y.Z`` tag; beta and rc tags don't count (it replaced "a
+       tag").
