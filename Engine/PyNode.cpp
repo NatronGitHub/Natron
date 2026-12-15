@@ -1179,6 +1179,18 @@ Effect::getParam(const QString& name) const
     if (knob) {
         return createParamWrapperForKnob(knob);
     } else {
+        if ( node->getApp()->isCreatingPythonGroup() ) {
+            // A project or PyPlug script that names a parameter that its plug-in renamed by letter case only, as
+            // Node::loadKnob() loads it (#2964): the only parameter whose name equals name up to case. The warning is
+            // written at each call: a script that names the parameter for its value and again for its expression or
+            // links writes it twice (no state records what the current script already reported).
+            const KnobIPtr caseVariant = node->getKnobByNameUpToCase( name.toStdString() );
+            if (caseVariant) {
+                node->warnKnobLoadedByCase( *caseVariant, name.toStdString() );
+
+                return createParamWrapperForKnob(caseVariant);
+            }
+        }
         if (!fallbackSearchName.isEmpty()) {
             return getParam(fallbackSearchName);
         }

@@ -1656,15 +1656,10 @@ Node::getSavedCaseVariant(const KnobIPtr& knob,
             caseVariant = saved;
         }
     }
-    if (!caseVariant) {
-        return caseVariant;
-    }
-    for (const KnobIPtr& other : getKnobs()) {
-        if ( (other != knob) && StrUtils::iequals( other->getName(), caseVariant->getName() ) ) {
-            // also the case variant of another knob
+    if ( !caseVariant || (getKnobByNameUpToCase( caseVariant->getName() ) != knob) ) {
+        // none, or also the case variant of another knob
 
-            return KnobSerializationPtr();
-        }
+        return KnobSerializationPtr();
     }
     const ProjectBeingLoadedInfo projectInfos = getApp()->getProjectBeingLoadedInfo();
     for (const KnobSerializationPtr& saved : knobsValues) {
@@ -1684,13 +1679,34 @@ KnobIPtr
 Node::getKnobOfSavedCaseVariant(const KnobSerializationPtr& saved,
                                 const std::list<KnobSerializationPtr>& knobsValues) const
 {
+    const KnobIPtr knob = getKnobByNameUpToCase( saved->getName() );
+
+    return ( knob && (getSavedCaseVariant(knob, knobsValues) == saved) ) ? knob : KnobIPtr();
+}
+
+KnobIPtr
+Node::getKnobByNameUpToCase(const std::string& name) const
+{
+    KnobIPtr match;
+
     for (const KnobIPtr& knob : getKnobs()) {
-        if ( StrUtils::iequals( knob->getName(), saved->getName() ) && (getSavedCaseVariant(knob, knobsValues) == saved) ) {
-            return knob;
+        if ( StrUtils::iequals(knob->getName(), name) ) {
+            if (match) {
+                return KnobIPtr();
+            }
+            match = knob;
         }
     }
 
-    return KnobIPtr();
+    return match;
+}
+
+void
+Node::warnKnobLoadedByCase(const KnobI& knob,
+                           const std::string& savedName) const
+{
+    reportKnobWarning( knob, tr("Warning: parameter \"%1\" loaded as \"%2\".").arg( QString::fromUtf8( savedName.c_str() ),
+                                                                                    QString::fromUtf8( knob.getName().c_str() ) ) );
 }
 
 bool
@@ -1859,6 +1875,9 @@ Node::loadKnob(const KnobIPtr & knob,
         }
 
         //}
+        if (*it == caseVariant) {
+            warnKnobLoadedByCase(*knob, serializedName);
+        }
         loaded = true;
         break;
 

@@ -872,9 +872,6 @@ private:
     // changed.
     bool cloneMissingKeyframeOptions(KnobI* other, double offset, const RangeD* range, int dimension, int otherDimension);
 
-    // warnMissingOption(), warnMissingKeyframeOption(): printed, and written in the log
-    void reportWarning(const QString& message) const;
-
     // How a loaded choice finds its option: savedIndex if its option is optionID, else the option that matches
     // optionID (matchOption_locked()), -1 if none; the caller holds _entriesMutex
     int restorationIndex_locked(int savedIndex, const std::string& optionID, ChoiceOption* matchedEntry) const;

@@ -279,6 +279,18 @@ reportKnobSerializationWarning(const std::string& knobName,
 }
 
 void
+reportKnobWarning(const KnobI& knob,
+                  const QString& message)
+{
+    const NamedKnobHolder* holder = dynamic_cast<const NamedKnobHolder*>( knob.getHolder() );
+    const QString node = holder ? QString::fromUtf8( holder->getFullyQualifiedName().c_str() ) : QString();
+
+    // printed, e.g. by NatronRenderer, and in the log, as reportKnobSerializationWarning() does
+    std::cerr << node.toStdString() << ": " << message.toStdString() << std::endl;
+    appPTR->writeToErrorLog_mt_safe( node, QDateTime::currentDateTime(), message, false, LogEntry::LogEntryColor(), true /*printed*/ );
+}
+
+void
 KnobSerialization::storeKnobLinks(const KnobIPtr & knob)
 {
     if (_masterIsAlias) {

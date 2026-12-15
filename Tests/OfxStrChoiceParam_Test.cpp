@@ -45,6 +45,7 @@
 
 #include <gtest/gtest.h>
 
+#include <QFileInfo>
 #include <QTemporaryDir>
 
 GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_OFF
@@ -441,12 +442,13 @@ TEST_F(OfxStrChoiceParamTest, KnobNameThatDiffersByCaseRestores)
         std::list<KnobSerializationPtr> knobs;
         bool loaded;
         const char* restored;
+        int warnings; // "Warning: parameter "STR" loaded as "str"." (#2964)
     };
     const Case cases[] = {
-        { "case variant", { saved("STR", false) }, true, "green" },
-        { "exact name and case variant", { saved("Str", true), saved("str", false) }, true, "green" },
-        { "two case variants", { saved("STR", false), saved("Str", true) }, false, "blue" },
-        { "case variant of another type", { savedBoolean }, false, "blue" },
+        { "case variant", { saved("STR", false) }, true, "green", 1 },
+        { "exact name and case variant", { saved("Str", true), saved("str", false) }, true, "green", 0 },
+        { "two case variants", { saved("STR", false), saved("Str", true) }, false, "blue", 0 },
+        { "case variant of another type", { savedBoolean }, false, "blue", 0 },
     };
     for (const Case& c : cases) {
         SCOPED_TRACE(c.name);
@@ -455,14 +457,18 @@ TEST_F(OfxStrChoiceParamTest, KnobNameThatDiffersByCaseRestores)
         for (const KnobSerializationPtr& knob : c.knobs) {
             ASSERT_TRUE( bool(knob) );
         }
+        appPTR->clearErrorLog_mt_safe();
         EXPECT_EQ( c.loaded, node->loadKnob(node->getKnobByName("str"), c.knobs, 1, 0) );
         EXPECT_EQ( std::string(c.restored), enumOf( paramHandle(node, "str") ) );
+        EXPECT_EQ( c.warnings, logCount(node->getFullyQualifiedName(), "Warning: parameter \"STR\" loaded as \"str\".") );
+        EXPECT_EQ( c.warnings, logCount(std::string(), "loaded as") );
         destroy(node);
     }
 }
 
-// A project whose param its plug-in renamed by letter case only (#2935) keeps the expression of the param, and logs
-// nothing about it: the expressions and links of a knob are restored after the values (Node::storeKnobsLinks()).
+// A project whose param its plug-in renamed by letter case only (#2935) keeps the expression of the param: the
+// expressions and links of a knob are restored after the values (Node::storeKnobsLinks()). The log says that the
+// saved param was loaded as the new one (#2964), and nothing else about it.
 TEST_F(OfxStrChoiceParamTest, KnobNameThatDiffersByCaseKeepsItsExpression)
 {
     SKIP_IF_NO_PLUGIN();
@@ -493,6 +499,84 @@ TEST_F(OfxStrChoiceParamTest, KnobNameThatDiffersByCaseKeepsItsExpression)
     EXPECT_EQ( std::string("3"), knob->getExpression(0) );
     EXPECT_EQ( std::string("alpha"), enumOf( paramHandle(loaded, "str") ) );
     EXPECT_EQ( 0, logCount( std::string(), "Could not find a parameter" ) );
+    EXPECT_EQ( 1, logCount(loaded->getFullyQualifiedName(), "Warning: parameter \"STR\" loaded as \"str\".") );
+}
+
+// A Python project that names a param that its plug-in renamed by letter case only (#2964: getParam("DepthofField_Type")
+// for G'MIC 4's DepthOfField_Type) sets the param, as a .ntp project loads it (Node::loadKnob()), and the log says that
+// the param was loaded as the new one. A name that differs by case from two params of the node (STRCASE: strCase and
+// StrCase) finds none, and outside a project or PyPlug script, getParam() finds only the exact name and writes no
+// warning.
+TEST_F(OfxStrChoiceParamTest, PythonProjectParamNameThatDiffersByCase)
+{
+    SKIP_IF_NO_PLUGIN();
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(_str, "green") );
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(paramHandle(_node, "strCase"), "cd") );
+    const std::string nodeName = _node->getScriptName();
+    _knob.reset();
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const QString name = QString::fromUtf8("ParamNameCase.py");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatPython ) );
+    destroy(_node);
+    QByteArray contents = NatronTest::readFile(dir + name);
+    ASSERT_EQ( 1, contents.count("getParam(\"str\")") ) << contents.toStdString();
+    ASSERT_EQ( 1, contents.count("getParam(\"strCase\")") ) << contents.toStdString();
+    contents.replace( QByteArray("getParam(\"str\")"), QByteArray("getParam(\"STR\")") );
+    contents.replace( QByteArray("getParam(\"strCase\")"), QByteArray("getParam(\"STRCASE\")") );
+    ASSERT_TRUE( NatronTest::writeFile(dir + name, contents) );
+
+    appPTR->clearErrorLog_mt_safe();
+    ASSERT_TRUE( project->loadProject(dir, name) );
+    NodePtr loaded = project->getNodeByName(nodeName);
+    ASSERT_TRUE( bool(loaded) );
+    EXPECT_EQ( std::string("green"), enumOf( paramHandle(loaded, "str") ) );
+    EXPECT_EQ( std::string("ef"), enumOf( paramHandle(loaded, "strCase") ) );
+    EXPECT_EQ( std::string("ef"), enumOf( paramHandle(loaded, "StrCase") ) );
+    EXPECT_EQ( 1, logCount(loaded->getFullyQualifiedName(), "Warning: parameter \"STR\" loaded as \"str\".") );
+    EXPECT_EQ( 1, logCount(std::string(), "loaded as") );
+
+    const std::string script = "n = " + loaded->getApp()->getAppIDString() + "." + nodeName + "\n"
+                               "assert n.getParam('str') is not None\n"
+                               "assert n.getParam('STR') is None\n"
+                               "del n\n";
+    std::string error, output;
+    EXPECT_TRUE( ::Natron::Python::interpretPythonScript(script, &error, &output) ) << error << output;
+    EXPECT_EQ( 1, logCount(std::string(), "loaded as") );
+}
+
+// A script with createInstance(), the form of a PyPlug that Natron 2.5 saved, that names a param that its plug-in
+// renamed by letter case only (#2964) sets the param, and the log says that the param was loaded as the new one.
+// AppInstance::loadPythonScript() runs it as AppInstance::createNodeFromPythonModule() runs a PyPlug.
+TEST_F(OfxStrChoiceParamTest, CreateInstanceScriptParamNameThatDiffersByCase)
+{
+    SKIP_IF_NO_PLUGIN();
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString path = tmpDir.path() + QString::fromUtf8("/natronTest2964CreateInstance.py");
+    const std::string script = "def createInstance(app, group):\n"
+                               "    param = app.getNode('" + _node->getScriptName() + "').getParam('STR')\n"
+                               "    param.set('green')\n";
+    ASSERT_TRUE( NatronTest::writeFile( path, QByteArray( script.c_str() ) ) );
+
+    appPTR->clearErrorLog_mt_safe();
+    EXPECT_TRUE( _node->getApp()->loadPythonScript( QFileInfo(path) ) );
+    EXPECT_EQ( std::string("green"), enumOf(_str) );
+    EXPECT_EQ( 1, logCount(_node->getFullyQualifiedName(), "Warning: parameter \"STR\" loaded as \"str\".") );
+    EXPECT_EQ( 1, logCount(std::string(), "loaded as") );
+
+    // what the script left in Python: the directory added to sys.path, the imported module
+    const std::string dir = tmpDir.path().toStdString();
+    const std::string cleanup = "import sys\n"
+                                "while '" + dir + "' in sys.path:\n"
+                                "    sys.path.remove('" + dir + "')\n"
+                                "sys.modules.pop('natronTest2964CreateInstance', None)\n";
+    std::string error, output;
+    EXPECT_TRUE( ::Natron::Python::interpretPythonScript(cleanup, &error, &output) ) << error << output;
 }
 
 // A project whose enum the plug-in removed gives the default, and a warning, printed and in the log, that names the
