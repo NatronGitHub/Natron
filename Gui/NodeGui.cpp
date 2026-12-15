@@ -1314,11 +1314,10 @@ NodeGui::refreshDashedStateOfEdges()
         int nbInputsConnected = 0;
 
         for (U32 i = 0; i < _inputEdges.size(); ++i) {
-            if ( ( (int)i == activeInputs[0] ) || ( (int)i == activeInputs[1] ) ) {
-                _inputEdges[i]->setDashed(false);
-            } else {
-                _inputEdges[i]->setDashed(true);
-            }
+            // the inputs that aren't shown are the optional ones: the arrow of an input shown must not stay faded
+            const bool shown = ( (int)i == activeInputs[0] ) || ( (int)i == activeInputs[1] );
+            _inputEdges[i]->setDashed(!shown);
+            _inputEdges[i]->setOptional(!shown);
             if ( _inputEdges[i]->getSource() ) {
                 ++nbInputsConnected;
             }
@@ -1326,6 +1325,7 @@ NodeGui::refreshDashedStateOfEdges()
         if ( (nbInputsConnected == 0) && !_inputEdges.empty() ) {
             if (_inputEdges[0]) {
                 _inputEdges[0]->setDashed(false);
+                _inputEdges[0]->setOptional(false);
             }
         }
     }

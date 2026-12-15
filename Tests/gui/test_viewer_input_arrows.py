@@ -1,7 +1,7 @@
 # Node Graph: the arrows of the Viewer's inputs that it doesn't show are dashed. The first input connected becomes
 # both A and B, and B is only shown with a compositing operator (wipe...): without one, its arrow must be dashed when
 # another input is shown as A. Checked with three nodes connected one after the other, the number keys, the wipe (W),
-# Shift+number and the A and B menus.
+# Shift+number and the A and B menus. The solid arrows are not faded as those of optional inputs.
 # Needs openfx-misc (Constant).
 import NatronGuiTest
 from natrontest import *
@@ -23,6 +23,9 @@ def check_solid(expected, what):
     got = [i for i in range(len(nodes))
            if viewer.getInput(i) is not None and not NatronGuiTest.isEdgeDashed("Viewer1", i)]
     print("%s: A %d, B %d, solid arrows %r" % (what, v.getAInput(), v.getBInput(), got))
+    faded = [i for i in got if NatronGuiTest.isEdgeFaded("Viewer1", i)]
+    if faded:
+        failures.append("%s: the arrows of inputs %r are faded" % (what, faded))
     if got != expected:
         failures.append("%s: the solid arrows are those of inputs %r, expected %r" % (what, got, expected))
 

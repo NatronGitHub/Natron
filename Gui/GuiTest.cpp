@@ -1959,10 +1959,9 @@ py_getEdgeLine(PyObject* /*self*/,
     return Py_BuildValue( "((dd)(dd))", p1.x(), p1.y(), p2.x(), p2.y() );
 }
 
-// isEdgeDashed(node, inputNb): whether the arrow of an input of a node is drawn dashed.
-PyObject*
-py_isEdgeDashed(PyObject* /*self*/,
-                PyObject* args)
+// the arrow of an input of a node, from the arguments (node, inputNb), or NULL with a Python error set
+Edge*
+inputArrowFromArgs(PyObject* args)
 {
     const char* nodeName = 0;
     int inputNb = 0;
@@ -1981,11 +1980,29 @@ py_isEdgeDashed(PyObject* /*self*/,
     Edge* edge = ( (inputNb >= 0) && ( inputNb < node->getNInputs() ) ) ? nodeUi->getInputArrow(inputNb) : 0;
     if (!edge) {
         PyErr_Format(PyExc_ValueError, "%s has no input %d", nodeName, inputNb);
-
-        return 0;
     }
 
-    return PyBool_FromLong( edge->isDashed() );
+    return edge;
+}
+
+// isEdgeDashed(node, inputNb): whether the arrow of an input of a node is drawn dashed.
+PyObject*
+py_isEdgeDashed(PyObject* /*self*/,
+                PyObject* args)
+{
+    Edge* edge = inputArrowFromArgs(args);
+
+    return edge ? PyBool_FromLong( edge->isDashed() ) : 0;
+}
+
+// isEdgeFaded(node, inputNb): whether the arrow of an input of a node is drawn faded (an optional input).
+PyObject*
+py_isEdgeFaded(PyObject* /*self*/,
+               PyObject* args)
+{
+    Edge* edge = inputArrowFromArgs(args);
+
+    return edge ? PyBool_FromLong( edge->isFaded() ) : 0;
 }
 
 // getVisibleRect(graph="NodeGraph"): the part of a node graph shown in its view, as (x, y, width, height) in
@@ -2175,6 +2192,10 @@ PyMethodDef guiTestMethods[] = {
     { "isEdgeDashed", py_isEdgeDashed, METH_VARARGS,
       "isEdgeDashed(node, inputNb) -> bool\n"
       "Whether the arrow of the input inputNb of node (its fully qualified name) is drawn dashed." },
+    { "isEdgeFaded", py_isEdgeFaded, METH_VARARGS,
+      "isEdgeFaded(node, inputNb) -> bool\n"
+      "Whether the arrow of the input inputNb of node (its fully qualified name) is drawn faded, as that of an "
+      "optional input." },
     { "getVisibleRect", py_getVisibleRect, METH_VARARGS,
       "getVisibleRect(graph='NodeGraph') -> (x, y, width, height)\n"
       "The part of a node graph (as for penEvent()) shown in its view, in the node graph coordinates of "

@@ -106,6 +106,11 @@ public:
 
     bool isDashed() const;
 
+    /**
+     * @brief The arrow of an optional input is faded, unless it is dashed
+     **/
+    bool isFaded() const;
+
     void setBendPointVisible(bool visible);
 
     bool isRotoEdge() const;

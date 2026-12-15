@@ -532,6 +532,11 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    Return whether the arrow of the input *inputNb* of *node* (its fully qualified name) is drawn dashed, as those
    of the inputs that a Viewer doesn't show.
 
+.. function:: isEdgeFaded(node, inputNb)
+
+   Return whether the arrow of the input *inputNb* of *node* (its fully qualified name) is drawn faded, as those
+   of the optional inputs that aren't dashed.
+
 .. function:: getVisibleRect(graph='NodeGraph')
 
    Return the part of a node graph (as for :func:`penEvent`) shown in its view, as ``(x, y, width, height)``
