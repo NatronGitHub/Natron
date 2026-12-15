@@ -1,5 +1,5 @@
---- Portfile.orig	2026-12-10 10:18:44
-+++ Portfile	2026-12-10 10:18:44
+--- Portfile.orig	2026-12-15 18:49:28
++++ Portfile	2026-12-15 18:49:28
 @@ -71,6 +71,9 @@
                      path:bin/pkg-config:pkgconfig \
                      port:texinfo
