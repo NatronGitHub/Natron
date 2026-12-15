@@ -7,15 +7,22 @@
 # 1. The runner, into OUTDIR/NAME-diag-runner.txt: macOS, SIP, the login session and the window
 #    server (CGSessionCopyCurrentDictionary), the displays (system_profiler SPDisplaysDataType), and
 #    the OpenGL renderers and contexts (diag_2985_glprobe.c).
-# 2. Natron.app copied out of the DMG, re-signed ad hoc with its own entitlements plus
+# 2. IconServices, into OUTDIR/NAME-diag-iconservices.txt: diag_2985_iconprobe.m (a system icon
+#    and NSImageNameCaution drawn into a bitmap, timed) with the runner's HOME and a fresh one, the
+#    iconservices launchd services and processes, and their last 15 min of log. If a probe times
+#    out (60 s), the gui-domain iconservices services are restarted (launchctl kickstart -k), then
+#    the system-domain ones (sudo -n) if it still times out, and the probe runs again after each.
+#    Every command here has a 60 s limit and never fails the job. What happened is summed up at
+#    the end of the file, and printed.
+# 3. Natron.app copied out of the DMG, re-signed ad hoc with its own entitlements plus
 #    get-task-allow, so that lldb and sample may attach to it (the hardened runtime is kept).
-# 3. One GUI test of Natron-Tests' openfx-gmic suite (DIAG_TEST, default test_gmic_point_click),
-#    three times, through diag_2985_wrapper.sh (which samples a hung Natron after DIAG_HANG_SECS,
-#    default 240 s, prints its backtraces and kills it): Natron run directly, under lldb, and
-#    directly with QT_QPA_PLATFORM=offscreen. Each in OUTDIR/NAME-diag-<variant>/ (its log.txt,
-#    sample report and screenshots); the logs are also printed.
+# 4. One GUI test of Natron-Tests' openfx-gmic suite (DIAG_TEST, default test_gmic_point_click),
+#    run directly (DIAG_VARIANTS="direct lldb" adds a run under lldb), after the restart if any,
+#    through diag_2985_wrapper.sh, which samples a hung Natron after DIAG_HANG_SECS (default
+#    240 s), prints its backtraces and kills it; in
+#    OUTDIR/NAME-diag-<variant>/ (its log.txt, sample report and screenshots); the log is also printed.
 set -u
-[ $# = 4 ] || { sed -n 2,16p "$0"; exit 2; }
+[ $# = 4 ] || { sed -n 2,23p "$0"; exit 2; }
 DMG=$1
 NT=$(cd "$2" && pwd)
 mkdir -p "$3"
@@ -65,6 +72,61 @@ print("main display %#x: %d x %d" % (did, cg.CGDisplayPixelsWide(did), cg.CGDisp
 } > "$OUT/$NAME-diag-runner.txt" 2>&1
 cat "$OUT/$NAME-diag-runner.txt"
 
+log "IconServices"
+T60() { "$work/bin/timeout" -s KILL 60 "$@"; }
+ICONS=$OUT/$NAME-diag-iconservices.txt
+summary=
+note() { summary="$summary$*"$'\n'; }
+probe() { # probe LABEL [ENV...]: 0 if the probe finished, 1 otherwise
+    local rc=0
+    echo "--- iconprobe, $1:"
+    shift
+    T60 env "$@" "$work/iconprobe" || rc=$?
+    echo "--- exit status $rc"
+    [ $rc = 0 ]
+}
+probes() { # probes WHEN: both probes; 0 if both finished
+    local ok=0 h
+    probe "$1, runner HOME=$HOME" || ok=1
+    h=$(mktemp -d "${RUNNER_TEMP:-/tmp}/diag-2985-home.XXXXXX")
+    probe "$1, fresh HOME=$h" HOME="$h" || ok=1
+    if [ $ok = 0 ]; then note "probes $1: finished"; else note "probes $1: TIMED OUT or failed"; fi
+    return $ok
+}
+labels() { # labels DOMAIN: the labels of DOMAIN's iconservices services
+    T60 launchctl print "$1" 2> /dev/null | awk 'NF == 3 && ($1 ~ /^[0-9]+$/ || $1 == "-") && tolower($3) ~ /iconservices/ { print $3 }'
+}
+{
+    if /usr/bin/clang -o "$work/iconprobe" "$here/diag_2985_iconprobe.m" -framework AppKit; then
+        probes "before any restart" && hung=0 || hung=1
+    else
+        note "iconprobe: did not compile"; hung=-1
+    fi
+    uid=$(id -u)
+    echo "--- launchctl print gui/$uid | grep -i iconservices:"; T60 launchctl print "gui/$uid" | grep -i iconservices
+    echo "--- launchctl print system | grep -i iconservices:"; T60 launchctl print system | grep -i iconservices
+    echo "--- pgrep -lf -i iconservices:"; T60 pgrep -lf -i iconservices
+    echo "--- log show --last 15m, process BEGINSWITH iconservices (first 3000 lines):"
+    T60 log show --last 15m --style compact --predicate 'process BEGINSWITH "iconservices"' | head -n 3000
+    if [ "$hung" = 1 ]; then
+        for domain in "gui/$uid" system; do
+            sudo=(); [ "$domain" = system ] && sudo=(sudo -n)
+            l=$(labels "$domain")
+            [ -n "$l" ] || { note "kickstart $domain: no iconservices label found"; continue; }
+            for label in $l; do
+                rc=0; T60 "${sudo[@]}" launchctl kickstart -k "$domain/$label" || rc=$?
+                note "kickstart -k $domain/$label: exit status $rc"
+            done
+            echo "--- pgrep -lf -i iconservices, after the restart in $domain:"; T60 pgrep -lf -i iconservices
+            probes "after the restart in $domain" && { hung=0; break; }
+        done
+        if [ "$hung" = 0 ]; then state=answering; else state="still hung"; fi
+        note "$TESTNAME below runs after the restart, with IconServices $state"
+    fi
+    echo "=== summary"; printf '%s' "$summary"
+} > "$ICONS" 2>&1
+cat "$ICONS"
+
 log "Natron.app from $DMG"
 mnt=$work/dmg; mkdir "$mnt"
 hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mnt" "$DMG" > /dev/null || exit 1
@@ -89,11 +151,9 @@ else
 fi
 
 status=0
-for variant in direct lldb offscreen; do
-    case $variant in
-        offscreen) mode=direct; qpa=offscreen ;;
-        *) mode=$variant; qpa= ;;
-    esac
+# shellcheck disable=SC2086 # a list of variants
+for variant in ${DIAG_VARIANTS:-direct}; do
+    mode=$variant
     res=$OUT/$NAME-diag-$variant
     log "$TESTNAME, $variant"
     rc=0
@@ -104,7 +164,6 @@ for variant in direct lldb offscreen; do
         NATRON_BIN_DIR="$APP/Contents/MacOS" OFX_PLUGIN_PATH="$APP/Contents/Plugins/OFX/Natron" NATRON_TESTS_NO_SKIP=1 \
         OCIO="$APP/Contents/Resources/OpenColorIO-Configs/blender/config.ocio" OUT="$res" TEST_TIMEOUT=$((HANG + 300)) \
         NATRON_TEST_WRAPPER="$here/diag_2985_wrapper.sh" DIAG_MODE=$mode DIAG_HANG_SECS="$HANG" DIAG_OUT="$res/$TESTNAME" \
-        ${qpa:+QT_QPA_PLATFORM=$qpa} \
         'QT_LOGGING_RULES=qt.qpa.*.debug=true;qt.qpa.input*.debug=false;qt.qpa.events*.debug=false;qt.qpa.keys*.debug=false;qt.qpa.mouse*.debug=false;qt.qpa.tablet*.debug=false' \
         /bin/bash "$NT/plugins/openfx-gmic/run_tests.sh" "$NT/plugins/openfx-gmic/functional/$TESTNAME.py" < /dev/null) || rc=$?
     log "$TESTNAME, $variant: run_tests.sh exited with status $rc"
