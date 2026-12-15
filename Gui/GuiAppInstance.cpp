@@ -37,6 +37,7 @@
 #include <QSettings>
 #include <QMutex>
 #include <QCoreApplication>
+#include <QDebug>
 #include <QPointer>
 #include <QThread>
 #include <QUndoStack>
@@ -1306,6 +1307,28 @@ GuiAppInstance::loadProject(const std::string& filename,
     return _imp->_gui->openProject(filename, missingPluginsAction);
 }
 
+namespace {
+// The lines of a list of nodes that a dialog shows: at most kShownNodes, and a last one that says how many more there
+// are, so that the dialog fits on the screen; then *details gets them all, for the dialog's details
+QString
+nodesForDialog(const QStringList& lines,
+               QString* details)
+{
+    const int kShownNodes = 10;
+
+    if (lines.size() <= kShownNodes) {
+        details->clear();
+
+        return lines.join( QLatin1Char('\n') );
+    }
+    *details = lines.join( QLatin1Char('\n') );
+    QStringList shown = lines.mid(0, kShownNodes);
+    shown.push_back( GuiAppInstance::tr("and %1 more (see the details)").arg(lines.size() - kShownNodes) );
+
+    return shown.join( QLatin1Char('\n') );
+}
+} // anonymous namespace
+
 MissingPluginsActionEnum
 GuiAppInstance::chooseMissingPluginsAction(const QString& projectFile,
                                            const std::list<MissingPluginNode>& nodes,
@@ -1329,18 +1352,12 @@ GuiAppInstance::chooseMissingPluginsAction(const QString& projectFile,
         return eMissingPluginsActionFail;
     }
     appPTR->hideSplashScreen();
-    // at most kShownNodes nodes in the text, so that the dialog fits on the screen; all of them in the details
-    const int kShownNodes = 10;
-    QStringList lines = list.split( QLatin1Char('\n') );
-    if (lines.size() > kShownNodes) {
-        const int more = lines.size() - kShownNodes;
-        lines = lines.mid(0, kShownNodes);
-        lines.push_back( tr("and %1 more (see the details)").arg(more) );
-    }
-    QMessageBox box(QMessageBox::Warning, title, text + QString::fromUtf8("\n\n") + lines.join( QLatin1Char('\n') ) + QString::fromUtf8("\n\n") + question,
+    QString details;
+    const QString shown = nodesForDialog(list.split( QLatin1Char('\n') ), &details);
+    QMessageBox box(QMessageBox::Warning, title, text + QString::fromUtf8("\n\n") + shown + QString::fromUtf8("\n\n") + question,
                     QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel, _imp->_gui);
-    if ( (int)nodes.size() > kShownNodes ) {
-        box.setDetailedText(list);
+    if ( !details.isEmpty() ) {
+        box.setDetailedText(details);
     }
     box.button(QMessageBox::Yes)->setText( tr("Use Placeholders") );
     box.button(QMessageBox::No)->setText( tr("Delete Nodes") );
@@ -1359,6 +1376,48 @@ GuiAppInstance::chooseMissingPluginsAction(const QString& projectFile,
 
         return eMissingPluginsActionFail;
     }
+}
+
+void
+GuiAppInstance::showPluginVersionsReport(const QString& projectFile,
+                                         const std::list<PyPlugVersionNode>& pyPlugVersions)
+{
+    if (!_imp->_gui) {
+        return;
+    }
+    const QStringList lines = getProject()->getPluginVersionsReport(pyPlugVersions);
+    if ( lines.empty() ) {
+        return;
+    }
+    const QString title = tr("Plug-in versions");
+    const QString text = tr("%1 has nodes whose plug-in or PyPlug has another version installed, or none:")
+                         .arg( QFileInfo(projectFile).fileName() );
+    const QString note = tr("They keep the version that the project saved, so that it renders as it did, except the PyPlugs of a "
+                            "project saved by Natron 2.5 or older, which use the installed version. "
+                            "A new node gets the newest version.");
+    const QString printed = text + QLatin1Char('\n') + lines.join( QLatin1Char('\n') ) + QLatin1Char('\n') + note;
+    if ( appPTR->isTestMode() ) {
+        // a test (--test) answers the dialogs it expects, and a project with such nodes would fail every test that
+        // loads one: the text goes to the Qt messages, which a test can read (NatronGuiTest.getMessageLog())
+        qInfo().noquote() << title + QLatin1Char('\n') + printed;
+
+        return;
+    }
+    if ( appPTR->isDialogsDisabled() ) {
+        Dialogs::printDismissedDialog( title.toStdString(), printed.toStdString() );
+
+        return;
+    }
+    appPTR->hideSplashScreen();
+    QString details;
+    const QString shown = nodesForDialog(lines, &details);
+    QMessageBox box(QMessageBox::Information, title, text + QString::fromUtf8("\n\n") + shown + QString::fromUtf8("\n\n") + note,
+                    QMessageBox::Ok, _imp->_gui);
+    if ( !details.isEmpty() ) {
+        box.setDetailedText(details);
+    }
+    ShowingDialogScope showingDialog(*_imp);
+    box.exec();
 }
 
 ///Close the current project but keep the window

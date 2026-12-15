@@ -92,6 +92,7 @@
 #include "Engine/NodeGuiSerialization.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/OutputSchedulerThread.h"
+#include "Engine/Plugin.h"
 #include "Engine/PortableBinaryArchive.h"
 #include "Engine/ProjectGuiSerialization.h"
 #include "Engine/ProjectPrivate.h"
@@ -645,6 +646,9 @@ Project::loadProjectImpl(const QString & path,
         if ( status.showErrorLog || (log.size() > logSize) ) {
             appPTR->showErrorLog();
         }
+        // the nodes that keep an older major of their plug-in than the newest installed one, and the PyPlugs of
+        // another version than the installed one (#2951): named by the project, not by its auto-save
+        getApp()->showPluginVersionsReport(realPath + name, status.pyPlugVersions);
     } catch (const MissingPluginsError & e) {
         // the project does not load: nothing of it is kept
         reset(false, true);
@@ -3036,6 +3040,129 @@ AlphaToColorEnum
 Project::getAlphaToColor() const
 {
     return _imp->natron25AlphaToColor->getValue() ? eAlphaToColorCopyAlpha : eAlphaToColorBlack;
+}
+
+QString
+NewerMajorNode::describe(const std::list<NewerMajorNode>& nodes)
+{
+    QStringList lines;
+
+    for (const NewerMajorNode& node : nodes) {
+        lines.push_back( QCoreApplication::translate("Project", "%1 (%2): version %3; version %4 is installed.")
+                         .arg( QString::fromUtf8( node.name.c_str() ), QString::fromUtf8( node.pluginID.c_str() ) )
+                         .arg(node.major).arg(node.newestMajor) );
+    }
+
+    return lines.join( QLatin1Char('\n') );
+}
+
+namespace {
+// The newest major of the plug-in pluginID that is activated and not deprecated, -1 if none
+int
+newestInstalledMajor(const std::string& pluginID)
+{
+    const PluginsMap& plugins = appPTR->getPluginsList();
+    const PluginsMap::const_iterator found = plugins.find(pluginID);
+    int newest = -1;
+
+    if ( found != plugins.end() ) {
+        for (const Plugin* plugin : found->second) {
+            if ( plugin->isActivated() && !plugin->getIsDeprecated() ) {
+                newest = std::max( newest, plugin->getMajorVersion() );
+            }
+        }
+    }
+
+    return newest;
+}
+
+// If a newer major of the plug-in of node is installed: node, named name, in nodes
+void
+appendIfNewerMajor(const Node& node,
+                   const std::string& name,
+                   std::list<NewerMajorNode>* nodes)
+{
+    const std::string pluginID = node.getPluginID();
+    const int newest = newestInstalledMajor(pluginID);
+
+    if ( newest > node.getMajorVersion() ) {
+        NewerMajorNode older;
+        older.name = name;
+        older.pluginID = pluginID;
+        older.major = node.getMajorVersion();
+        older.newestMajor = newest;
+        nodes->push_back(older);
+    }
+}
+
+void
+appendNodesWithNewerMajors(const NodeCollection& collection,
+                           std::list<NewerMajorNode>* nodes)
+{
+    for (const NodePtr& node : collection.getNodes()) {
+        const std::string name = node->getFullyQualifiedName();
+        appendIfNewerMajor(*node, name, nodes);
+        // the decoder (encoder) of a Read (Write), which keeps its major too (not one of the nodes of the project)
+        NodePtr embedded;
+        if ( const ReadNode* isRead = dynamic_cast<const ReadNode*>( node->getEffectInstance().get() ) ) {
+            embedded = isRead->getEmbeddedReader();
+        } else if ( const WriteNode* isWrite = dynamic_cast<const WriteNode*>( node->getEffectInstance().get() ) ) {
+            embedded = isWrite->getEmbeddedWriter();
+        }
+        if (embedded) {
+            appendIfNewerMajor(*embedded, name, nodes);
+        }
+        // the nodes of a PyPlug are its own
+        NodeGroup* group = node->isEffectGroup();
+        if ( group && !node->isPyPlug() ) {
+            appendNodesWithNewerMajors(*group, nodes);
+        }
+    }
+}
+} // anonymous namespace
+
+std::list<NewerMajorNode>
+Project::getNodesWithNewerMajors() const
+{
+    std::list<NewerMajorNode> nodes;
+
+    appendNodesWithNewerMajors(*this, &nodes);
+
+    return nodes;
+}
+
+QStringList
+Project::getPluginVersionsReport(const std::list<PyPlugVersionNode>& pyPlugVersions) const
+{
+    // a PyPlug line that records a change of version at load (a Python project's script asked for another one, or a
+    // project saved by Natron 2.5 was updated) names its node instead of the newer-major line, which would hide it
+    std::set<std::string> changed;
+    for (const PyPlugVersionNode& node : pyPlugVersions) {
+        if (node.askedByPythonScript || !node.loadedFromProject) {
+            changed.insert(node.name);
+        }
+    }
+    std::list<NewerMajorNode> newer = getNodesWithNewerMajors();
+    newer.remove_if([&changed](const NewerMajorNode& node) { return changed.count(node.name) != 0; });
+    std::set<std::string> named;
+    for (const NewerMajorNode& node : newer) {
+        named.insert(node.name);
+    }
+    std::list<PyPlugVersionNode> others;
+    for (const PyPlugVersionNode& node : pyPlugVersions) {
+        if ( named.find(node.name) == named.end() ) {
+            others.push_back(node);
+        }
+    }
+    QStringList lines;
+    if ( !newer.empty() ) {
+        lines << NewerMajorNode::describe(newer).split( QLatin1Char('\n') );
+    }
+    if ( !others.empty() ) {
+        lines << PyPlugVersionNode::describe(others).split( QLatin1Char('\n') );
+    }
+
+    return lines;
 }
 
 bool

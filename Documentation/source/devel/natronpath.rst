@@ -92,7 +92,9 @@ imported, or the preference is unchecked, the node is loaded from the content sa
 with the saved PyPlug ID and version (see :ref:`pyplugWriting-update`); the callbacks of a node loaded
 this way are those of the installed version of the PyPlug, if one is installed. The GUI, NatronRenderer and
 Python scripts load a project in the same way, and the Script Editor (the output of NatronRenderer)
-lists the PyPlug nodes whose saved version is not the installed one, or that are not installed.
+lists the PyPlug nodes whose saved version is not the installed one, or that are not installed. The
+GUI also shows these nodes in one *Plug-in versions* dialog at the end of the load, together with
+the nodes whose plug-in has a newer major version installed.
 
 .. mermaid::
    :alt: The search order is: the bundled PyPlugs if "Use bundled plug-ins" and "Prefer

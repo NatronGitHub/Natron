@@ -69,6 +69,7 @@ set(Tests_SOURCES
     NaNGuards_FastMath.cpp
     NaNGuards_Test.cpp
     NatronPath_Test.cpp
+    NewerMajorNodes_Test.cpp
     NodeCreatedCallback_Test.cpp
     NodeDestroyed_Test.cpp
     NodeGroup_Test.cpp

@@ -62,6 +62,24 @@ NATRON_NAMESPACE_ENTER
 
 struct ProjectPrivate;
 
+/**
+ * @brief A node of a project whose plug-in has a newer major installed than the node's, which the node keeps (#2951):
+ * e.g. Transform 1, CornerPin 1 or the Tracker of Natron 2.5, a PyPlug node that keeps the older version that the
+ * project saved (#2950), or the decoder (encoder) of a Read (Write) node. See Project::getNodesWithNewerMajors().
+ **/
+struct NewerMajorNode
+{
+    std::string name; // the fully qualified name of the node (the Read or Write node, for its decoder or encoder)
+    std::string pluginID;
+    int major = -1; // the node's
+    int newestMajor = -1; // the newest installed major of pluginID
+
+    /**
+     * @brief The list of these nodes for the user, one per line: name, plug-in, the node's major and the newest one.
+     **/
+    static QString describe(const std::list<NewerMajorNode>& nodes);
+};
+
 class Project
     : public KnobHolder
     , public NodeCollection
@@ -201,6 +219,24 @@ public:
      * nodes made during that load keep the render of Natron 2.5 (#2393, #2394, #2398, #2416, #2418).
      **/
     bool isLoadingProjectOlderThan26() const;
+
+    /**
+     * @brief The nodes of the project, also in its Groups, whose plug-in (OpenFX, built-in or PyPlug) has a newer major
+     * installed (activated and not deprecated) than the node's, in the order of the nodes, and the decoders (encoders)
+     * of its Read (Write) nodes. Not the nodes inside a PyPlug, which are the PyPlug's: the PyPlug node itself is
+     * listed.
+     **/
+    std::list<NewerMajorNode> getNodesWithNewerMajors() const;
+
+    /**
+     * @brief The report of a project load on the versions of its plug-ins, which the GUI shows (#2951), one node per
+     * line: the nodes of getNodesWithNewerMajors(), then those of pyPlugVersions (the PyPlug nodes whose saved version
+     * is not the installed one, see NodesRestoreStatus) that the first lines don't name: not installed, an older
+     * version installed, or updated to the installed version in a project saved by Natron 2.5. A PyPlug node whose
+     * version changed at load (updated, or another version than its Python project asked for) gets its PyPlug line,
+     * not a newer-major line. Empty if none.
+     **/
+    QStringList getPluginVersionsReport(const std::list<PyPlugVersionNode>& pyPlugVersions) const;
 
     /**
      * @brief The color channels of an alpha-only image that a node gets, or renders, as RGB or RGBA

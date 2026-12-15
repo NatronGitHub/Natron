@@ -636,6 +636,15 @@ public:
                                                                 const std::list<MissingPluginNode>& nodes,
                                                                 bool* listShown);
 
+    /**
+     * @brief Called when the project file projectFile is loaded, with the PyPlug nodes whose saved version is not the
+     * installed one (NodesRestoreStatus::pyPlugVersions): the GUI shows Project::getPluginVersionsReport() in one
+     * dialog (#2951); in test mode and with --no-dialogs, it prints it. Nothing in background mode, where the Script
+     * Editor lines of the load (the output) list the PyPlugs, and a render uses the majors that the project saved.
+     **/
+    virtual void showPluginVersionsReport(const QString& /*projectFile*/,
+                                          const std::list<PyPlugVersionNode>& /*pyPlugVersions*/) {}
+
     ///Close the current project but keep the window
     virtual bool resetProject();
 
