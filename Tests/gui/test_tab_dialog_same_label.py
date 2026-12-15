@@ -27,10 +27,7 @@ def visible_widget(name):
 def open_dialog(query):
     """Open the Tab dialog, type query; return the completions listed, in their order."""
     click("NodeGraph", 300, 300)
-    NatronGuiTest.sendKey("NodeGraph", "Tab")
-    wait_idle()
-    dialog = visible_widget("nodeCreationDialog")
-    check(dialog is not None, "Tab did not open the node creation dialog")
+    dialog = open_tab_dialog()
     NatronGuiTest.sendKey("NodeCreationDialogLineEdit", ", ".join(query))
     wait_idle()
     lists = [w for w in dialog.findChildren(QtWidgets.QListView) if w.isVisible()]
@@ -69,8 +66,7 @@ check(created == expected, "the entries %r created %r, not %r" % (names[:len(EXP
 
 # the next opening of the dialog shows the entry of the plug-in created last, its whole name: Return creates it again
 click("NodeGraph", 300, 300)
-NatronGuiTest.sendKey("NodeGraph", "Tab")
-wait_idle()
+open_tab_dialog()
 edit = visible_widget("NodeCreationDialogLineEdit")
 check(edit is not None, "Tab did not open the node creation dialog")
 last = names[len(EXPECTED) - 1]

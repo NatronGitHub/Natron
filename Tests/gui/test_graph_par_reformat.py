@@ -364,14 +364,13 @@ check(merge3.connectInput(a3, x_node), "could not connect A of the third Merge")
 wait_idle()
 
 
-def create_with_tab(selected, keys=None, text=None):
+def create_with_tab(selected, keys=None, text=None, answers=()):
     """Selects selected, creates a node with Tab and the keys typed (or the text set) in the dialog, and returns the
-    nodes created."""
+    nodes created. answers are the answers of the questions of the creation."""
     app.selectNode(selected, True)
     wait_idle()
     before = set(n.getScriptName() for n in app.getChildren())
-    NatronGuiTest.sendKey("NodeGraph", "Tab")
-    wait_idle()
+    open_tab_dialog(answers)
     if keys is not None:
         NatronGuiTest.sendKey("NodeCreationDialogLineEdit", keys)
     else:
@@ -396,8 +395,7 @@ def check_questions_for(node, merges, pars):
 
 def create_reformat_below_x(answer):
     NatronGuiTest.clearDialogLog()
-    NatronGuiTest.setDialogAnswers([answer, answer])
-    created = create_with_tab(x_node, "R, E, F, O, R, M, A, T")
+    created = create_with_tab(x_node, "R, E, F, O, R, M, A, T", answers=[answer, answer])
     check(len(created) >= 1 and created[0].getPluginID() == REFORMAT,
           "Tab created %r" % [(n.getScriptName(), n.getPluginID()) for n in created])
     new = [n for n in created if input_name(n, 0) == x_name]
@@ -444,8 +442,7 @@ for m in (merge4, merge5):
 a4, a5 = input_index(merge4, "A"), input_index(merge5, "A")
 wait_idle()
 NatronGuiTest.clearDialogLog()
-NatronGuiTest.setDialogAnswers(["cancel", "cancel"])
-created = create_with_tab(src, text="NatronTestPassThrough")
+created = create_with_tab(src, text="NatronTestPassThrough", answers=["cancel", "cancel"])
 pyplugs = [n for n in created if n.getPluginID() == PYPLUG]
 check(len(pyplugs) == 1, "Tab created %r" % [(n.getScriptName(), n.getPluginID()) for n in created])
 pyplug = pyplugs[0]
