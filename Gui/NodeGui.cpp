@@ -1305,6 +1305,12 @@ NodeGui::refreshDashedStateOfEdges()
         int activeInputs[2];
         viewer->getActiveInputs(activeInputs[0], activeInputs[1]);
 
+        // B (at first the same input as A) is only shown with a compositing operator
+        OpenGLViewerI* viewerUI = viewer->getUiContext();
+        if ( !viewerUI || (viewerUI->getCompositingOperator() == eViewerCompositingOperatorNone) ) {
+            activeInputs[1] = -1;
+        }
+
         int nbInputsConnected = 0;
 
         for (U32 i = 0; i < _inputEdges.size(); ++i) {

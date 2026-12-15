@@ -527,6 +527,11 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    (the source node, or the tail of an unconnected input). ``None`` if the arrow is hidden. A drag from a point
    of an input arrow to a node connects the input to that node, and to an empty area disconnects it.
 
+.. function:: isEdgeDashed(node, inputNb)
+
+   Return whether the arrow of the input *inputNb* of *node* (its fully qualified name) is drawn dashed, as those
+   of the inputs that a Viewer doesn't show.
+
 .. function:: getVisibleRect(graph='NodeGraph')
 
    Return the part of a node graph (as for :func:`penEvent`) shown in its view, as ``(x, y, width, height)``

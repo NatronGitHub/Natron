@@ -104,6 +104,8 @@ public:
 
     void setDashed(bool dashed);
 
+    bool isDashed() const;
+
     void setBendPointVisible(bool visible);
 
     bool isRotoEdge() const;

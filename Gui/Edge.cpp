@@ -381,7 +381,16 @@ Edge::setOptional(bool optional)
 void
 Edge::setDashed(bool dashed)
 {
-    _imp->paintWithDash = dashed;
+    if (_imp->paintWithDash != dashed) {
+        _imp->paintWithDash = dashed;
+        update();
+    }
+}
+
+bool
+Edge::isDashed() const
+{
+    return _imp->paintWithDash;
 }
 
 void
