@@ -139,6 +139,10 @@ inline constexpr int kKnobSerializationMaxDimension = 4096;
 // a preset, the clipboard, or a node's own saved state.
 void reportKnobSerializationWarning(const std::string& knobName, const std::string& message);
 
+// Reports a problem met while loading the value of knob, which was worked around (e.g. a missing option): on stderr,
+// and in the error log, both under the fully qualified name of the node of knob
+void reportKnobWarning(const KnobI& knob, const QString& message);
+
 // Thrown when the knob data read from a project file (or a preset, or the clipboard) is not
 // valid, e.g. an unknown knob type or an impossible number of dimensions: the file is damaged
 // or was edited by hand. Project::loadProjectInternal() reports it as a damaged project file.

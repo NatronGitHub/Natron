@@ -39,7 +39,6 @@
 #include <QDebug>
 #include <QThread>
 #include <QCoreApplication>
-#include <QDateTime>
 
 #include "Global/MathUtils.h"
 #include "Engine/AppInstance.h"
@@ -1811,10 +1810,10 @@ KnobChoice::warnMissingOption(const std::string& optionID,
         break;
     }
     // one pass: a label or an option that contains "%3" is not substituted again
-    reportWarning( format.arg( QString::fromUtf8( getLabel().c_str() ),
-                               QString::fromUtf8( getName().c_str() ),
-                               QString::fromUtf8( optionID.c_str() ),
-                               optionLabel(used) ) );
+    reportKnobWarning( *this, format.arg( QString::fromUtf8( getLabel().c_str() ),
+                                          QString::fromUtf8( getName().c_str() ),
+                                          QString::fromUtf8( optionID.c_str() ),
+                                          optionLabel(used) ) );
 }
 
 void
@@ -1835,22 +1834,11 @@ KnobChoice::warnMissingKeyframeOption(double time,
                  : tr("Warning: parameter \"%1\" (%2): the option \"%4\" of the keyframe at frame %3 does not exist, using the default \"%5\".");
     }
     // one pass: a label or an option that contains "%4" is not substituted again
-    reportWarning( format.arg( QString::fromUtf8( getLabel().c_str() ),
-                               QString::fromUtf8( getName().c_str() ),
-                               QString::number(time),
-                               optionID.empty() ? QString::number(savedIndex) : QString::fromUtf8( optionID.c_str() ),
-                               optionLabel(used) ) );
-}
-
-void
-KnobChoice::reportWarning(const QString& message) const
-{
-    const NamedKnobHolder* holder = dynamic_cast<const NamedKnobHolder*>( getHolder() );
-    const QString node = holder ? QString::fromUtf8( holder->getFullyQualifiedName().c_str() ) : QString();
-
-    // printed, e.g. by NatronRenderer, and in the log, as reportKnobSerializationWarning() does
-    std::cerr << node.toStdString() << ": " << message.toStdString() << std::endl;
-    appPTR->writeToErrorLog_mt_safe( node, QDateTime::currentDateTime(), message, false, LogEntry::LogEntryColor(), true /*printed*/ );
+    reportKnobWarning( *this, format.arg( QString::fromUtf8( getLabel().c_str() ),
+                                          QString::fromUtf8( getName().c_str() ),
+                                          QString::number(time),
+                                          optionID.empty() ? QString::number(savedIndex) : QString::fromUtf8( optionID.c_str() ),
+                                          optionLabel(used) ) );
 }
 
 KnobChoice::KeyframeOptionIDs

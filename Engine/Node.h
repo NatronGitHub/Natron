@@ -969,6 +969,15 @@ public:
      **/
     KnobIPtr getKnobByName(const std::string & name) const;
 
+    // The only knob of the node whose name (KnobI::getName()) equals name up to letter case, the exact name included;
+    // null if none or several do. A parameter that its plug-in renamed by letter case only (#2935): loadKnob() and
+    // Effect.getParam() find it so.
+    KnobIPtr getKnobByNameUpToCase(const std::string& name) const;
+
+    // Writes "Warning: parameter <savedName> loaded as <the name of knob>." in the error log, and prints it: loadKnob()
+    // or Effect.getParam() mapped the saved parameter savedName to knob by letter case (#2964)
+    void warnKnobLoadedByCase(const KnobI& knob, const std::string& savedName) const;
+
     /*@brief The derived class should query this to abort any long process
        in the engine function.*/
     bool aborted() const;

@@ -605,6 +605,11 @@ of arrows in input.
 Returns a :doc:`parameter<Param>` by its script-name or None if
 no such parameter exists. A parameter of an OpenFX plug-in that has a script name of its own is
 found by that script name and by its name (see :ref:`paramScriptName`).
+While a Python project, a PyPlug, a toolset or a script with a ``createInstance()`` function runs,
+a name that no parameter has finds the only parameter whose name differs from it by letter case
+only, and writes a warning in the error log (a plug-in may have renamed the parameter that way
+since the script was saved). If several parameters have that name up to letter case, it returns
+None. Elsewhere, the name must match exactly.
 
 
 
