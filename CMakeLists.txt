@@ -488,6 +488,26 @@ function(natron_set_main_thread_stack_size target)
     endif()
 endfunction()
 
+# The processor check (Global/CpuCheck.c, #2955), in each executable: on Windows x86-64, a processor without
+# SSE4.2 or POPCNT gets a message instead of an illegal instruction (Linux's loader refuses the Rocky Linux 9
+# builds itself, see the file). Built for the x86-64 baseline, which comes after the compiler's default
+# (x86-64-v2 on Rocky Linux 9) and -march=x86-64-v2 (MinGW, above), and without sanitizers: it runs before
+# the executable's static initializers.
+set(NATRON_CPU_CHECK_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/Global/CpuCheck.c")
+# natron_add_cpu_check(<target> [GUI]): GUI for Natron (WIN32_EXECUTABLE), which shows the message in a box;
+# the console programs only write it to stderr.
+function(natron_add_cpu_check target)
+    target_sources(${target} PRIVATE "${NATRON_CPU_CHECK_SOURCE}")
+    if(ARGV1 STREQUAL "GUI")
+        set_source_files_properties("${NATRON_CPU_CHECK_SOURCE}" TARGET_DIRECTORY ${target}
+            PROPERTIES COMPILE_DEFINITIONS NATRON_CPU_CHECK_GUI)
+    endif()
+    if(NOT MSVC AND NOT APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64)$")
+        set_source_files_properties("${NATRON_CPU_CHECK_SOURCE}" TARGET_DIRECTORY ${target}
+            PROPERTIES COMPILE_OPTIONS "-march=x86-64;-mtune=generic;-fno-sanitize=all")
+    endif()
+endfunction()
+
 enable_testing()
 
 add_subdirectory(libs)
