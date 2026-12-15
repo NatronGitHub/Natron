@@ -75,6 +75,10 @@ Overview
    * - *Build pacman repo* (``build_pacman_repo.yml``)
      - by hand; ``v*`` tags
      - the Windows package repository (``tools/MINGW-packages``)
+   * - *Overlay check* (``overlay_check.yml``)
+     - Saturday 05:23 UTC; by hand
+     - the MacPorts and MSYS2 overlays against upstream, the *Overlay
+       upgrades* issue (`Checking the overlays against upstream`_)
    * - *Render soak* (``render_soak.yml``)
      - by hand
      - hours of renders, to catch stalls
@@ -712,6 +716,82 @@ both environments, OSMesa is osmesa-install's prebuilt archive with its own
 LLVM, so MSYS2 LLVM updates don't affect it.
 ``tools/MINGW-packages/README.md`` has the full procedure, the list of
 packages and when to rebuild.
+
+.. _maint-overlay-check:
+
+Checking the overlays against upstream
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Natron overrides some upstream packages: MacPorts ports in
+``tools/MacPorts`` (see :ref:`maint-macos-overlay-reintegrate`) and MSYS2
+packages in ``tools/MINGW-packages``. An override that upstream has moved
+past goes unnoticed by the builds. On macOS, the overlay always wins, so a
+stale port hides upstream's version updates and revision bumps. On Windows,
+Natron's package is installed only while it is newer than MSYS2's (``vercmp``),
+so an MSYS2 update replaces it and Natron's fix is lost (or, for the required
+overrides, the repository installation fails).
+
+``tools/check_overlays.py`` compares them with upstream. It needs only
+Python 3.9 or later and git, neither ``port selfupdate`` nor an MSYS2
+checkout: it makes shallow, sparse clones of `macports-ports
+<https://github.com/macports/macports-ports>`_ and `MINGW-packages
+<https://github.com/msys2/MINGW-packages>`_ with only the directories of the
+overridden packages (a few seconds), and prints a Markdown report:
+
+- a MacPorts port with ``Portfile.orig`` is stale when upstream's
+  ``Portfile`` or ``files/`` changed: reintegrate it;
+- a pinned port (``PINNED``) keeps its ``Portfile``, but needs action when
+  upstream's ``Portfile`` or ``files/`` changed (refresh ``Portfile.orig`` and
+  ``Portfile.patch``; a revision bump of upstream's, after a dependency's ABI
+  changed, must reach ours too), and when upstream caught up with a port
+  pinned ``ahead``: unpin it;
+- a port without ``Portfile.orig`` needs action when upstream gets a port of
+  the same name, in any category;
+- on Windows, what CI installs is the published package repository: the
+  script reads its ``natron.db`` from the zips that
+  ``windows_pacman_repo_version.txt`` names (a few HTTP range requests, not
+  the whole zips). When that fails, it uses the tree only, and that needs
+  action too (one checklist line and a warning in the run), so that this
+  check doesn't stop working unnoticed. A
+  package whose published version differs from the tree's needs action
+  (rebuild and publish the repository);
+- an MSYS2 package with ``PKGBUILD.orig`` needs action when MSYS2's version
+  is newer than or equal to the tree's or the published one (ours is then no
+  longer installed), when MSYS2's ``PKGBUILD`` or files changed since
+  ``PKGBUILD.orig``, or when it is missing from ``NATRON_REPO_OVERRIDES``.
+  MSYS2's version is that of its ``PKGBUILD`` on the master branch, which
+  its binary packages can lag behind. The ``mingw-w64-natron_*`` packages are
+  compared, for information, with the MSYS2 package they are built from,
+  except that a ``PKGBUILD`` that says "Keep pkgver equal to MSYS2's" (the
+  LGPL builds of libheif and libtiff, whose DLLs replace MSYS2's in
+  COMMERCIAL installers) needs action when MSYS2's is newer;
+- for a component that the `VFX Reference Platform
+  <https://vfxplatform.com/#reference-platform>`_ lists (the table at the top
+  of the script: OpenColorIO and oneTBB), our version past the platform's
+  needs action. Upstream's past it is a note on macOS (keep or pin ours, and
+  backport upstream's fixes instead of reintegrating), but needs action on
+  Windows, where MSYS2's newer package would replace ours. The caps follow the
+  platform year of the branch's next release, which rolls with the calendar
+  (``VFX_PLATFORM_YEAR``, CY2027 for 2.6): update it and the caps when that
+  year changes, each January or when the release is planned for another
+  year.
+
+It exits with 1 when something needs action. Run it before a reintegration,
+then ``sudo port selfupdate`` and ``check.sh`` only for what it reports::
+
+    tools/check_overlays.py                      # temporary clones
+    tools/check_overlays.py --upstream /tmp/up   # keeps the clones; delete them to refresh
+
+The *Overlay check* workflow (``overlay_check.yml``) runs it every Saturday
+on RB-2.6, writes the report to the job summary, and replaces the checklist
+of the pinned *Overlay upgrades* issue with the items that need action (it
+edits the issue body, it posts no comments). It only uses the issue that it
+opened itself, and reopens it when it was closed and something needs action
+again. The run is red while something needs action. Only RB-2.6 is checked:
+the schedule runs on the default branch, and the issue is only updated from
+RB-2.6, so RB-2.7's overlays are checked by hand (a manual run on RB-2.7
+writes its report to the job summary). It reads upstream as it is on the
+day, so it records no build key and is never skipped.
 
 The Windows installer and portable zip
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
