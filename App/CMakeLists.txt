@@ -146,6 +146,7 @@ endif()
 
 add_executable(Natron ${Natron_SOURCES})
 natron_set_main_thread_stack_size(Natron)
+natron_add_cpu_check(Natron GUI)
 if(WIN32)
     # GUI subsystem: no console window.
     set_target_properties(Natron PROPERTIES WIN32_EXECUTABLE TRUE)

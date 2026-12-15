@@ -66,8 +66,12 @@ Checking the processor
 
 On x86-64, Natron 2.6 and its plug-ins need a processor with SSE4.2, the
 level that compilers call x86-64-v2 (it also includes SSSE3, SSE4.1 and
-POPCNT). Natron does not run on an older processor: it crashes, at start-up
-or when a node uses these instructions (Linux reports an "Illegal
+POPCNT). Natron does not run on an older processor. On Windows, it stops at
+start-up with a message that says so (in a window for Natron, on the terminal
+for NatronRenderer). On Linux, the system refuses to start it: started from a
+terminal, it prints "CPU ISA level is lower than required"; started from the
+desktop, nothing happens. In another OpenFX host, the plug-ins
+crash when a node uses these instructions (Linux reports an "Illegal
 instruction", Windows the exception code ``0xc000001d``). Almost every x86-64
 processor made since 2009–2011 has it, from Intel's first Core i3, i5 and i7
 and AMD's FX, Ryzen and later processors. The processors left out are:
