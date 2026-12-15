@@ -1035,12 +1035,13 @@ Descriptions and the CHANGELOG
   (README, ``INSTALL*``, CONTRIBUTING, BUGS, and Natron's
   ``OpenColorIO-Configs-README.md``). Links to the issue tracker itself,
   releases, documentation pages and external projects stay. The changelog,
-  the code of conduct and the maintainer notes under ``tools/`` are not
-  covered. The documentation says what is true now, re-checked against the
-  code, and what is known not to work; never "not re-audited" or "to be
-  re-checked": re-check instead. Issue numbers go in commits, pull request
-  descriptions and issues. *Why: the linked issues close and the text goes
-  stale.*
+  the code of conduct, the maintainer notes under ``tools/`` and
+  openfx-misc's ``README-hosts.txt`` (a maintainer note whose entries cite
+  their sources, issues and pull requests included) are not covered. The
+  documentation says what is true now, re-checked against the code, and what
+  is known not to work; never "not re-audited" or "to be re-checked":
+  re-check instead. Issue numbers go in commits, pull request descriptions
+  and issues. *Why: the linked issues close and the text goes stale.*
 - **Pull requests don't edit the changelog file** (``CHANGELOG.md``, or
   openfx-arena's ``ChangeLog.md``). The description ends with a
   ``### CHANGELOG`` section: its lines, each under its target heading (``New
@@ -1879,3 +1880,7 @@ and the rule each one replaced, so that the rules themselves need no dates:
        needs the plug-in's version switch. Week reviews check that a refactor
        keeps the behaviour exactly and the numbers within a few ulp (it
        replaced "keeps the behaviour exactly").
+   * - 2026-12-15
+     - The rule that the documentation cites no issues doesn't cover
+       openfx-misc's ``README-hosts.txt``, a maintainer note whose entries
+       cite their sources, issues and pull requests included.
