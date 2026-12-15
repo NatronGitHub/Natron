@@ -35,6 +35,7 @@ CLANG_DIAG_ON(deprecated)
 
 #include "Gui/GuiAppInstance.h"
 #include "Gui/Gui.h"
+#include "Gui/NodeGraph.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/Project.h"
 
@@ -208,6 +209,14 @@ ToolButton::onTriggered()
     CreateNodeArgs args(_imp->_id.toStdString(), group);
     args.setProperty<int>(kCreateNodeArgsPropPluginVersion, _imp->_major, 0);
     args.setProperty<int>(kCreateNodeArgsPropPluginVersion, _imp->_minor, 1);
+    // the node graph's right-click menu has the menus of the tool buttons: the node goes where it was opened, as
+    // with the Tab dialog (from the toolbar, it goes to the centre of the view)
+    NodeGraph* graph = app->getGui()->getLastSelectedGraph();
+    QPointF pos;
+    if ( graph && graph->getMenuScenePosition(&pos) ) {
+        args.setProperty<double>(kCreateNodeArgsPropNodeInitialPosition, pos.x(), 0);
+        args.setProperty<double>(kCreateNodeArgsPropNodeInitialPosition, pos.y(), 1);
+    }
     app->createNode(args);
 }
 
