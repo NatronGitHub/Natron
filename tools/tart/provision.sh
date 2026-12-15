@@ -1127,6 +1127,12 @@ step_update() {
         echo "===== uninstalling onetbb and openvdb (unused)"
         uninstall_all openvdb onetbb
     fi
+    # giflib 5 from Natron's overlay (before it was dropped): upstream's giflib is the older 4.2.3,
+    # so it is never outdated, and giflib5 replaces it
+    if port -q installed giflib 2>/dev/null | grep -q '@5\.' && group_unused giflib; then
+        echo "===== uninstalling giflib 5 (the overlay's former port, unused)"
+        uninstall_all giflib
+    fi
     # ImageMagick 7 for openfx-arena (Natron 2.6), for the images created before step_libs had it
     if ! port -q installed ImageMagick7 2>/dev/null | grep -q '+natron.*(active)'; then
         echo "===== installing ImageMagick7 +natron"
