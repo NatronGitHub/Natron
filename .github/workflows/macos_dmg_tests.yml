@@ -90,30 +90,16 @@ jobs:
             echo "::error::NatronRenderer is built for $archs: it cannot run on this $(uname -m) runner"; exit 1 ;;
           esac
 
-      - name: Run Natron-Tests
+      # [do not merge] diagnostic for #2985: instead of Natron-Tests, one openfx-gmic GUI test,
+      # sampled and backtraced when it hangs (diag_2985.sh), in the same bare macOS
+      - name: "Diagnostic for #2985: one openfx-gmic GUI test"
+        timeout-minutes: 45
         run: |
           echo "Natron-Tests: $(git -C Natron-Tests log -1 --format='%h %cs %s')" | tee -a "$GITHUB_STEP_SUMMARY"
-          # before the download, which creates integration/
-          [ -f Natron-Tests/integration/runTests.sh ] || { echo "::error::Natron-Tests has no integration/runTests.sh: use a Natron-Tests with the integration/ and parity/ layout"; exit 1; }
-          # runTests.sh downloads these from SourceForge, which is sometimes slow or flaky: fetch
-          # them first, and stop at once if that fails (#2068)
-          tools/utils/fetch_natron_examples.sh Natron-Tests/integration Natron_2.3.12_Spaceship.zip Natron_2.3.12_BayMax.zip
-          # a bare macOS, as far as possible: no Homebrew (/usr/local; /opt/homebrew on arm64), no SDK,
-          # no MacPorts, and no Python.framework in /Library/Frameworks (which dyld searches by
-          # default, so it could hide a framework missing from Natron.app)
           .github/workflows/macos_sdk.sh hide-homebrew
-          [ ! -e /opt/homebrew ] || { echo "::error::/opt/homebrew exists"; exit 1; }
           hidden=$HOME/hidden-from-tests; mkdir -p "$hidden"
           [ ! -e /Library/Frameworks/Python.framework ] || sudo mv /Library/Frameworks/Python.framework "$hidden/"
-          [ ! -e /opt/local ] || { echo "::error::/opt/local exists"; exit 1; }
-          # the plug-in suites too, with Natron's Tests/gui helpers of the calling run's commit (for
-          # a DMG given to macos_arm64.yml, which may come from another commit, the helpers of this
-          # one); a skipped test or a missing plug-in fails. pytest, which drives openfx-misc's
-          # suite, in a virtual environment of the system Python (not Natron's)
-          /usr/bin/python3 -m venv "$RUNNER_TEMP/pytest"
-          "$RUNNER_TEMP/pytest/bin/python" -m pip install -q --disable-pip-version-check pytest
-          PLUGIN_SUITES=1 NATRON_COMMIT=$GITHUB_SHA PYTEST="$RUNNER_TEMP/pytest/bin/python -m pytest" \
-            tools/tart/run-natron-tests.sh "$DMG" Natron-Tests "$RUNNER_TEMP/results" "$DMG_NAME"
+          .github/workflows/diag_2985.sh "$DMG" Natron-Tests "$RUNNER_TEMP/results" "$DMG_NAME"
 
       - name: Upload the test results
         if: always()

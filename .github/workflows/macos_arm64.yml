@@ -219,8 +219,9 @@ jobs:
     uses: ./.github/workflows/macos_dmg_tests.yml
     with:
       artifact: Natron-macOS-dmg-to-test
-      runner: macos-26
-      results: Natron-macOS-arm64-tests
+      # [do not merge] diagnostic for #2985: an x86_64 DMG (dmg=RUN_ID/ARTIFACT) on the Intel runner
+      runner: macos-26-intel
+      results: Natron-macOS-x86_64-diag-2985
       natron_tests_ref: ${{ inputs.natron_tests_ref || 'master' }}
 
   release-tests:
