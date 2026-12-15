@@ -1,5 +1,5 @@
 --- Portfile.orig	2026-12-15 18:48:57
-+++ Portfile	2026-12-16 10:15:57
++++ Portfile	2026-12-16 10:16:29
 @@ -16,13 +16,15 @@
  
  # Keep this condition the same in the opencolorio, openimageio, and osl ports.
@@ -228,8 +228,8 @@
 -configure.args-append       -DUSE_GIF=OFF
 -# depends_lib-append          port:giflib
 +#configure.args-append       -DUSE_GIF=OFF
-+# Natron: giflib5 (5.2.2, in libexec), which the overlay's webp and libjxl already use (the overlay's
-+# giflib, 5.2.1 in ${prefix}/lib, would bundle a second libgif.7.dylib)
++# Natron: giflib5 (5.2.2, in libexec), which the overlay's webp and upstream's libjxl already use (upstream's
++# giflib is the older 4.2.3)
 +depends_lib-append          port:giflib5
 +configure.args-append       -DUSE_GIF:BOOL=TRUE -DGIF_ROOT=${prefix}/libexec/giflib5
  
