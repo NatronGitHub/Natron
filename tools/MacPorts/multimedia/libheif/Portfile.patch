@@ -1,5 +1,5 @@
---- Portfile.orig	2026-11-20 08:26:03
-+++ Portfile	2026-11-20 08:26:27
+--- Portfile.orig	2026-12-15 18:49:28
++++ Portfile	2026-12-15 18:49:28
 @@ -111,6 +111,37 @@
  configure.args-append \
                              -DENABLE_PLUGIN_LOADING:BOOL=OFF
