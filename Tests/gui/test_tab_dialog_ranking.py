@@ -29,10 +29,7 @@ def visible_widget(name):
 def completions(query):
     """The completions that the Tab dialog lists for query, in their order (then the dialog is closed)."""
     click("NodeGraph", 300, 300)
-    NatronGuiTest.sendKey("NodeGraph", "Tab")
-    wait_idle()
-    dialog = visible_widget("nodeCreationDialog")
-    check(dialog is not None, "Tab did not open the node creation dialog")
+    dialog = open_tab_dialog()
     NatronGuiTest.sendKey("NodeCreationDialogLineEdit", ", ".join(query))
     wait_idle()
     lists = [w for w in dialog.findChildren(QtWidgets.QListView) if w.isVisible()]

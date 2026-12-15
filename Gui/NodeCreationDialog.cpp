@@ -217,7 +217,9 @@ CompleterLineEdit::filterText(const QString & txt)
     // Position the text edit
     //   _imp->listView->setFixedSize(width(),maxHeight);
 
-    _imp->listView->move(p);
+    if ( _imp->listView->isWindow() ) {
+        _imp->listView->move(p);
+    }
     _imp->listView->show();
 } // CompleterLineEdit::filterText
 
@@ -403,7 +405,8 @@ NodeCreationDialog::NodeCreationDialog(const QString& initialFilter,
     , _imp( new NodeCreationDialogPrivate() )
 {
     setWindowTitle( tr("Node Creation Tool") );
-    setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
+    // A popup, not a dialog: some window managers place the dialogs themselves and ignore move()
+    setWindowFlags(Qt::Popup);
     setObjectName( QString::fromUtf8("nodeCreationDialog") );
     setAttribute(Qt::WA_DeleteOnClose, true);
     _imp->layout = new QVBoxLayout(this);
@@ -499,6 +502,15 @@ NodeCreationDialog::NodeCreationDialog(const QString& initialFilter,
     move( global.x(), global.y() );
 
     _imp->layout->addWidget(_imp->textEdit);
+
+    // The list is in the popup, not a window of its own: a popup takes a click on another window as a click
+    // outside of it, and closes
+    QListView* view = _imp->textEdit->getView();
+    view->setWindowFlags(Qt::Widget);
+    view->setFocusPolicy(Qt::NoFocus);
+    _imp->layout->setSpacing(0);
+    _imp->layout->addWidget(view);
+
     _imp->textEdit->setFocus();
     _imp->textEdit->selectAll();
     QTimer::singleShot( 20, _imp->textEdit, SLOT(showCompleter()) );
@@ -557,6 +569,7 @@ NodeCreationDialog::finish(bool accepted)
         return;
     }
     _imp->isFinished = true;
+    hide(); // the popup grabs the input, and creating the node may open a dialog
     Q_EMIT dialogFinished(accepted);
 }
 
