@@ -561,6 +561,9 @@ AppManager::~AppManager()
     _imp->destroying = true;
     // first: its thread trims _nodeCache, through appPTR
     _imp->memoryPressureMonitor.reset();
+    // its reports use the apps and their nodes: stopped (not destroyed, the render infos still reach it through
+    // appPTR) before they go
+    _imp->abortedRenderWatchdog->stop();
 #ifdef __NATRON_UNIX__
     disarmShutDownSignalPipe();
 #endif
@@ -4391,6 +4394,12 @@ GPUContextPool*
 AppManager::getGPUContextPool() const
 {
     return _imp->renderingContextPool.get();
+}
+
+AbortedRenderWatchdog*
+AppManager::getAbortedRenderWatchdog() const
+{
+    return _imp->abortedRenderWatchdog.get();
 }
 
 GPUApiBackend*

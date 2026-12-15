@@ -125,6 +125,7 @@ typedef std::shared_ptr<AutoTrack> AutoTrackPtr;
 
 NATRON_NAMESPACE_ENTER
 class AbortableRenderInfo;
+class AbortedRenderWatchdog;
 class AbortableThread;
 class AbstractOfxEffectInstance;
 class ActionsCache;

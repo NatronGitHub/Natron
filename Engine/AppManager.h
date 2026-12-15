@@ -673,6 +673,8 @@ public:
     AppTLS* getAppTLS() const;
     const OfxHost* getOFXHost() const;
     GPUContextPool* getGPUContextPool() const;
+    /// reports the renders that still run NATRON_ABORT_TIMEOUT_MS after their abort (AbortableRenderInfo.h)
+    AbortedRenderWatchdog* getAbortedRenderWatchdog() const;
     /// the backend of a GPU API (GPURender.h), nullptr if this build or OS doesn't have the API
     GPUApiBackend* getGPUBackend(GPUApi api) const;
     /// Lists the devices of api again (the tests, e.g. with a fake driver), while no render runs, and updates the
