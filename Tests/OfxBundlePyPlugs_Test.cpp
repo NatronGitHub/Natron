@@ -332,10 +332,10 @@ TEST(OfxBundlePyPlugs, NoDuplicateSearchPath)
 
 // A project saved when the PyPlug was elsewhere (e.g. PIKColor in Natron's Plugins/PyPlugs, before it came with
 // openfx-misc's Misc.ofx.bundle) finds it by its file name in the PyPlug search path, which has the PyPlugs directories
-// of the OFX bundles, when "Load PyPlugs in projects from .py if possible" is on: the node is created from the
-// registered PyPlug of that ID (the bundle's, or the overriding one under TestsOfxBundlePyPlugOverride), the version
-// change is offered (the background app answers yes) and the project is saved with it. When the preference is off,
-// the node is loaded from the project and the file is not changed.
+// of the OFX bundles, when "Load PyPlugs in projects from .py if possible" is on: in a project of Natron 2.5, the node
+// is created from the registered PyPlug of that ID (the bundle's, or the overriding one under
+// TestsOfxBundlePyPlugOverride), with its version, and the project is saved with it (a later project keeps its saved
+// version, #2950). When the preference is off, the node is loaded from the project and the file is not changed.
 TEST(OfxBundlePyPlugs, ProjectFindsMovedPyPlugInBundle)
 {
 #ifndef NATRON_TESTS_OFX_PLUGIN_DIR
@@ -372,7 +372,7 @@ TEST(OfxBundlePyPlugs, ProjectFindsMovedPyPlugInBundle)
         ASSERT_TRUE( pref.isValid() );
         const QString name = QString::fromUtf8("MovedBundlePyPlug%1.ntp").arg(loadFromPy);
 
-        // a project with the PyPlug, saved as text to edit it: version 0, at oldModule
+        // a project of Natron 2.5 with the PyPlug, saved as text to edit it: version 0, at oldModule
         project->resetProject();
         {
             CreateNodeArgs args( kBundlePyPlugID, project );
@@ -390,6 +390,7 @@ TEST(OfxBundlePyPlugs, ProjectFindsMovedPyPlugInBundle)
         ASSERT_EQ( 1, contents.count("<PythonModule>" + savedModule + "</PythonModule>") );
         contents.replace("<PythonModule>" + savedModule + "</PythonModule>", "<PythonModule>" + oldModule + "</PythonModule>");
         contents.replace(version1, version0);
+        ASSERT_TRUE( NatronTest::markSavedByNatron25(&contents) );
         ASSERT_TRUE( writeFile(dir + name, contents) );
 
         testing::internal::CaptureStdout();
@@ -398,9 +399,9 @@ TEST(OfxBundlePyPlugs, ProjectFindsMovedPyPlugInBundle)
         ASSERT_TRUE(loaded) << output;
         const QByteArray reloaded = readFile(dir + name);
         if (loadFromPy) {
-            // the version change was asked (the background app answers yes), then the project was updated to the
-            // PyPlug found in the search path; the load doesn't write the file (#2424): a save does
-            EXPECT_NE( std::string::npos, output.find("QUESTION ASKED: New PyPlug version") ) << output;
+            // the project was updated to the PyPlug found in the search path; the load doesn't write the file
+            // (#2424): a save does
+            EXPECT_NE( std::string::npos, output.find("uses the installed version 1; the project, saved by a Natron older than 2.6, has version 0.") ) << output;
             EXPECT_EQ(contents, reloaded) << output;
             EXPECT_FALSE( project->isSaveUpToDate() );
             ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatText ) );
@@ -410,8 +411,8 @@ TEST(OfxBundlePyPlugs, ProjectFindsMovedPyPlugInBundle)
             EXPECT_EQ( registeredModuleFile, canonical( module.endsWith( QString::fromUtf8(".py") ) ? module : module + QString::fromUtf8(".py") ) )
                 << module.toStdString();
         } else {
-            // loaded from the project, without looking at the PyPlug's version: nothing asked, the file is unchanged
-            EXPECT_EQ( std::string::npos, output.find("PyPlug version") ) << output;
+            // loaded from the project, without looking at the PyPlug's version: nothing listed, the file is unchanged
+            EXPECT_EQ( std::string::npos, output.find("Project load: PyPlugs saved with another version") ) << output;
             EXPECT_EQ(contents, reloaded) << output;
         }
     }

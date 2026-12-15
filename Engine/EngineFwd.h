@@ -222,6 +222,7 @@ class NodeMetadata;
 class NodeRenderWatcher;
 class NodeSerialization;
 struct MissingPluginNode;
+struct PyPlugVersionNode;
 struct NodesRestoreStatus;
 class NodeSettingsPanel;
 class OfxClipInstance;

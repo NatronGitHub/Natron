@@ -189,6 +189,14 @@ public:
     bool isRunningPythonProjectScript() const;
 
     /**
+     * @brief While the script of a Python project runs: its createNode() made the PyPlug node of another version than
+     * askedVersion, which is not installed (AppInstance::createNodeInternal()). The load lists it, as a .ntp load
+     * lists the PyPlugs of another version (#2950).
+     **/
+    void notePyPlugVersionOfPythonProject(const NodePtr& node,
+                                          int askedVersion);
+
+    /**
      * @brief Whether a project saved by Natron 2.5 or earlier (or by an unknown version) is loading: the items and
      * nodes made during that load keep the render of Natron 2.5 (#2393, #2394, #2398, #2416, #2418).
      **/
@@ -677,8 +685,9 @@ private:
     NodesRestoreStatus loadProjectInternal(const QString & path, const QString & name, bool isAutoSave,
                                            bool isUntitledAutosave) WARN_UNUSED_RETURN;
 
-    // Loads a project saved in eProjectFileFormatPython (see loadProjectImpl())
-    void loadPythonProjectInternal(const QString & path, const QString & name);
+    // Loads a project saved in eProjectFileFormatPython (see loadProjectImpl()): the PyPlug nodes that its script asked
+    // for with a version that is not installed
+    std::list<PyPlugVersionNode> loadPythonProjectInternal(const QString & path, const QString & name) WARN_UNUSED_RETURN;
 
     // The end of both loads: takes the project lock (a lock file), unless an auto-save was loaded, runs the
     // afterProjectLoad callback and processes the pending events

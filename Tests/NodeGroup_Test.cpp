@@ -249,6 +249,44 @@ TEST(NodeGroup, ExportedPyPlugKeepsUsePointInteract)
     groupNode->destroyNode(true, false);
 }
 
+// The PyPlug export names the exported Group "group" (the argument of createInstance()) in the links that a node of a
+// Group inside it has to its parameters: it named it by its script name, which the exported PyPlug doesn't define
+// (NameError when it is created).
+TEST(NodeGroup, ExportedPyPlugLinksFromSubGroupToTheGroup)
+{
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+
+    NodePtr groupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, app->getProject(), kNoInitialNodes);
+    ASSERT_TRUE( bool(groupNode) );
+    NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() );
+    ASSERT_TRUE( bool(group) );
+    KnobPagePtr page = group->getOrCreateUserPageKnob();
+    KnobIntPtr amount = group->createIntKnob("amount", "Amount", 1);
+    ASSERT_TRUE(page && amount);
+    page->addKnob(amount);
+
+    NodePtr subNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, group, kNoInitialNodes);
+    ASSERT_TRUE( bool(subNode) );
+    NodeGroupPtr sub = std::dynamic_pointer_cast<NodeGroup>( subNode->getEffectInstance() );
+    ASSERT_TRUE( bool(sub) );
+    NodePtr dot = NatronTest::createNode(PLUGINID_NATRON_DOT, sub);
+    ASSERT_TRUE( bool(dot) );
+    KnobPagePtr dotPage = dot->getEffectInstance()->getOrCreateUserPageKnob();
+    KnobIntPtr linked = dot->getEffectInstance()->createIntKnob("linked", "Linked", 1);
+    ASSERT_TRUE(dotPage && linked);
+    dotPage->addKnob(linked);
+    ASSERT_TRUE( linked->slaveTo(0, amount, 0) );
+
+    QString output;
+    group->exportGroupToPython( QString::fromUtf8("fr.inria.test.SubGroupLink"), QString::fromUtf8("SubGroupLink"), QString(),
+                                QString(), QString::fromUtf8("Other"), 1, output );
+    EXPECT_TRUE( output.contains( QString::fromUtf8("param.slaveTo(group.getParam(\"amount\"), 0, 0)") ) ) << output.toStdString();
+    EXPECT_FALSE( output.contains( QString::fromUtf8( (groupNode->getScriptName() + ".getParam").c_str() ) ) ) << output.toStdString();
+
+    groupNode->destroyNode(true, false);
+}
+
 // The PyPlug export writes an infinite parameter range as float("inf"): it wrote "inf", which a PyPlug (a module of
 // its own, without the "from math import *" of __main__) doesn't define, so the exported PyPlug didn't load
 // (NameError). Found by the week review of 2026-11-29 (#2078).

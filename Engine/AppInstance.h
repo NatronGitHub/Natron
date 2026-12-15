@@ -204,6 +204,17 @@ public:
     /** @brief Create a new node  in the node graph.
     **/
     NodePtr createNode(CreateNodeArgs & args);
+
+    /**
+     * @brief Makes the Group node the PyPlug savedID of version savedVersion, whose script is savedModule (a path or
+     * a file name, as a project saves it), with the nodes that it has: a project, a copy or a Python script saved them,
+     * and the installed script doesn't make them (#2950). See the definition.
+     **/
+    void setSavedGroupPyPlug(const NodePtr& node,
+                             const std::string& savedModule,
+                             const std::string& savedID,
+                             unsigned int savedVersion);
+
     NodePtr createReader(const std::string& filename,
                          CreateNodeArgs& args);
 

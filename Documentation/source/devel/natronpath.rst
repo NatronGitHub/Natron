@@ -79,14 +79,20 @@ the same name in these search paths, in the same order and recursively, the Open
 included. So a project saved with another installation of Natron uses the PyPlugs of this one, and a project saved
 when PIKColor was in Natron's ``Plugins/PyPlugs`` (it now ships in ``Misc.ofx.bundle``) finds it.
 If a file is found and the *Load PyPlugs in projects from .py if possible* preference is checked,
-the node is created from the PyPlug of that ID that Natron loaded at startup, in its highest version
-(by the rules above, it can come from another file); if the version of the file found differs from
-the one saved in the project, Natron first asks whether to use it, once for all the nodes of that
-PyPlug (NatronRenderer answers Yes, or No with ``--no-dialogs``). After the answer Yes, it saves the
-updated project right away, unless errors were logged while loading it, or plug-ins changed
-parameter values during the load: the project is then only marked modified. When no file is found,
-the file can't be imported, the preference is unchecked, or the answer is No, the node is loaded
-from the content saved in the project (see :ref:`pyplugWriting-update`).
+Natron compares its version with the one saved in the project. When they are the same, the node is
+created from the PyPlug of that ID that Natron loaded at startup, in that version (by the rules
+above, it can come from another file). When they differ, a project saved by Natron 2.6 or later
+keeps the saved version: the node is loaded from the content saved in the project, with the saved
+PyPlug ID and version, so that the project renders as it did when it was saved, and is saved again
+with that version. The same holds for a PyPlug node with a PyPlug inside it of another version than
+the saved one. A project saved by an older version of Natron, which didn't save the whole content
+of its PyPlug nodes, uses the version of the file found, as that version of Natron did; the project
+is then marked modified, and saving it keeps that version. When no file is found, the file can't be
+imported, or the preference is unchecked, the node is loaded from the content saved in the project,
+with the saved PyPlug ID and version (see :ref:`pyplugWriting-update`); the callbacks of a node loaded
+this way are those of the installed version of the PyPlug, if one is installed. The GUI, NatronRenderer and
+Python scripts load a project in the same way, and the Script Editor (the output of NatronRenderer)
+lists the PyPlug nodes whose saved version is not the installed one, or that are not installed.
 
 .. mermaid::
    :alt: The search order is: the bundled PyPlugs if "Use bundled plug-ins" and "Prefer

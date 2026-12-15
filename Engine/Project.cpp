@@ -87,6 +87,8 @@
 #include "Engine/KnobFile.h"
 #include "Engine/LogEntry.h"
 #include "Engine/Node.h"
+#include "Engine/NodeGroup.h"
+#include "Engine/NodeGroupSerialization.h"
 #include "Engine/NodeGuiSerialization.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/OutputSchedulerThread.h"
@@ -475,8 +477,9 @@ getNodesGuiDataWithoutGui(const NodeCollection& collection)
         }
         std::list<NodeGuiSerializationPtr> children;
         const NodeGroup* isGroup = (*it)->isEffectGroup();
-        // the nodes of a PyPlug instance are placed by the PyPlug when it is loaded
-        if ( isGroup && !(*it)->isPyPlug() ) {
+        // the nodes of a PyPlug instance are placed by the PyPlug when it is loaded, unless they are those that the
+        // project saved for it (#2950)
+        if ( isGroup && ( !(*it)->isPyPlug() || (*it)->isPyPlugFromSavedGroup() ) ) {
             children = getNodesGuiDataWithoutGui(*isGroup);
         }
         NodeGuiSerializationPtr data = (*it)->getGuiDataWithoutGui();
@@ -629,7 +632,7 @@ Project::loadProjectImpl(const QString & path,
         const std::size_t logSize = log.size();
         if ( isPythonProjectFile(realPath + realName) ) {
             // a project saved in eProjectFileFormatPython (its auto-saves are binary)
-            loadPythonProjectInternal(realPath, realName);
+            status.pyPlugVersions = loadPythonProjectInternal(realPath, realName);
         } else if ( hasPythonFileExtension(realName) ) {
             // e.g. a script chosen in File > Open, which offers the Python projects
             throw std::invalid_argument( tr("%1 is not a %2 project file: it doesn't start with the \"%3\" header.")
@@ -946,6 +949,45 @@ Project::finishLoad(bool isAutoSave)
 }
 
 void
+Project::notePyPlugVersionOfPythonProject(const NodePtr& node,
+                                          int askedVersion)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    _imp->pythonProjectPyPlugVersions.push_back( std::make_pair(NodeWPtr(node), askedVersion) );
+}
+
+namespace {
+// The PyPlug nodes of collection (and of the Groups inside it) that the script of a Python project made from their
+// Groups (Effect.setSavedGroupPyPlug()) and whose version is not the installed one, or that are not installed, as a
+// .ntp load lists them (NodeCollectionSerialization::restoreFromSerialization())
+void
+appendSavedGroupPyPlugVersions(const NodeCollection& collection,
+                               std::list<PyPlugVersionNode>& versions)
+{
+    for (const NodePtr& node : collection.getNodes()) {
+        if ( !node->isActivated() ) {
+            continue;
+        }
+        if ( node->isPyPlugFromSavedGroup() ) {
+            const int installed = NodeCollectionSerialization::getInstalledPyPlugVersion( node->getPluginPythonModule(), node->getPluginID() );
+            if ( installed != node->getMajorVersion() ) {
+                PyPlugVersionNode version;
+                version.name = node->getFullyQualifiedName();
+                version.pyPlugID = node->getPluginID();
+                version.savedVersion = node->getMajorVersion();
+                version.installedVersion = installed;
+                version.loadedFromProject = true;
+                versions.push_back(version);
+            }
+        }
+        if ( const NodeGroup* group = node->isEffectGroup() ) {
+            appendSavedGroupPyPlugVersions(*group, versions);
+        }
+    }
+}
+} // anonymous namespace
+
+std::list<PyPlugVersionNode>
 Project::loadPythonProjectInternal(const QString & path,
                                    const QString & name)
 {
@@ -970,6 +1012,7 @@ Project::loadPythonProjectInternal(const QString & path,
     _imp->pythonProjectSetGuiData = false;
     std::string error;
     bool scriptOk;
+    _imp->pythonProjectPyPlugVersions.clear();
     {
         // raised while the script runs, also if it throws: createNodeInternal() exempts its nodes
         // (isRunningPythonProjectScript())
@@ -982,6 +1025,29 @@ Project::loadPythonProjectInternal(const QString & path,
         scriptOk = getApp()->runPythonProjectScript(filePath, &error);
     }
     const bool hasGuiData = _imp->pythonProjectSetGuiData;
+    // the PyPlugs of another version than the script asked for, named as the script left them (a script that Natron
+    // wrote before it wrote every PyPlug node as its Group, or that another program wrote), then those made from
+    // their Groups whose version is not installed, as a .ntp load lists them (ProjectPrivate::restoreFromSerialization())
+    std::list<PyPlugVersionNode> pyPlugVersions;
+    for (const std::pair<NodeWPtr, int>& noted : _imp->pythonProjectPyPlugVersions) {
+        const NodePtr node = noted.first.lock();
+        if ( node && node->isActivated() ) {
+            PyPlugVersionNode version;
+            version.name = node->getFullyQualifiedName();
+            version.pyPlugID = node->getPluginID();
+            version.savedVersion = noted.second;
+            version.installedVersion = node->getMajorVersion();
+            version.askedByPythonScript = true;
+            pyPlugVersions.push_back(version);
+        }
+    }
+    _imp->pythonProjectPyPlugVersions.clear();
+    if (scriptOk) {
+        appendSavedGroupPyPlugVersions(*this, pyPlugVersions);
+    }
+    if ( scriptOk && !pyPlugVersions.empty() ) {
+        getApp()->appendToScriptEditor( PyPlugVersionNode::scriptEditorReport(pyPlugVersions).toStdString() );
+    }
     if (!scriptOk) {
         // the script stopped at the first error: the project is incomplete (loadProjectImpl() sets fileLoadedWithErrors())
         throw std::runtime_error( tr("%1: the Python script failed: %2").arg( filePath, QString::fromUtf8( error.c_str() ) ).toStdString() );
@@ -1012,6 +1078,8 @@ Project::loadPythonProjectInternal(const QString & path,
     Q_EMIT projectNameChanged(filePath, false);
 
     finishLoad(false);
+
+    return pyPlugVersions;
 } // Project::loadPythonProjectInternal
 
 bool

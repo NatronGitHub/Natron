@@ -292,7 +292,8 @@ public:
 };
 
 // The environment of a test's PyPlugs, which are in pyPlugDir, restored when the scope ends, also when an ASSERT fails:
-// the preference "loadFromPyFile", NATRON_PLUGIN_PATH (pyPlugDir meanwhile), pyPlugDir on the Python path, and the
+// the preference "loadFromPyFile", NATRON_PLUGIN_PATH (pyPlugDir meanwhile), pyPlugDir on the Python path (and no
+// bytecode written meanwhile: sys.dont_write_bytecode), and the
 // modules of the PyPlugs (moduleName and those of registerPyPlug()), which are unloaded. The plug-ins that
 // registerPyPlug() registered are deactivated: there is no way to unregister a plug-in. Their nodes must be gone first
 // (e.g. a ProjectResetScope declared after this scope).
@@ -311,7 +312,11 @@ public:
             _moduleNames.push_back( moduleName.toStdString() );
         }
         std::string err, output;
-        _sysPathSet = NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import sys\nsys.path.insert(0, r'" + _pyPlugDir + "')\n", &err, &output);
+        // no bytecode: a test that rewrites a PyPlug with another version, of the same size in the same second, would
+        // import the bytecode of the previous one (CI writes bytecode)
+        _sysPathSet = NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import sys\nsys.path.insert(0, r'" + _pyPlugDir + "')\n"
+                                                                                       "sys.__dict__.setdefault('_natronTestDontWriteBytecode', []).append(sys.dont_write_bytecode)\n"
+                                                                                       "sys.dont_write_bytecode = True\n", &err, &output);
         qputenv( NATRON_PLUGIN_PATH_ENV_VAR, pyPlugDir.toUtf8() );
     }
 
@@ -335,7 +340,8 @@ public:
             }
             std::string script = "import sys\n";
             if (_sysPathSet) {
-                script += "if r'" + _pyPlugDir + "' in sys.path:\n    sys.path.remove(r'" + _pyPlugDir + "')\n";
+                script += "if r'" + _pyPlugDir + "' in sys.path:\n    sys.path.remove(r'" + _pyPlugDir + "')\n"
+                          "sys.dont_write_bytecode = sys._natronTestDontWriteBytecode.pop()\n";
             }
             for (const std::string& moduleName : _moduleNames) {
                 script += "sys.modules.pop('" + moduleName + "', None)\n";
@@ -362,10 +368,12 @@ public:
     }
 
     // Registers the PyPlug <pyPlugDir>/<moduleName>.py as the plug-in pluginID, a toolset if toolset (then imported, as
-    // the PyPlug scan imports the toolsets at startup; a PyPlug is imported when its node is created). Null on failure.
+    // the PyPlug scan imports the toolsets at startup; a PyPlug is imported when its node is created), with the major
+    // version that its getVersion() returns. Null on failure.
     NATRON_NAMESPACE::Plugin* registerPyPlug(const std::string& pluginID,
                                              const std::string& moduleName,
-                                             bool toolset = false)
+                                             bool toolset = false,
+                                             int version = 1)
     {
         // The import system caches the directory listing, which a file written in the same clock tick as the previous
         // import from this directory may not be in (#2431)
@@ -379,7 +387,7 @@ public:
         const QString module = QString::fromUtf8( moduleName.c_str() );
         NATRON_NAMESPACE::Plugin* plugin = NATRON_NAMESPACE::appPTR->registerPlugin( dir, QStringList() << QString::fromUtf8("Other") << QString::fromUtf8("Test"),
                                                                                      QString::fromUtf8( pluginID.c_str() ), module, QString(), QStringList(),
-                                                                                     false, false, 0, false, 1, 0, false );
+                                                                                     false, false, 0, false, version, 0, false );
         if (!plugin) {
             ADD_FAILURE() << "could not register " << pluginID;
 
@@ -430,6 +438,21 @@ writeFile(const QString& path,
     QFile file(path);
 
     return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && (file.write(contents) == contents.size());
+}
+
+// Makes the contents of a project file saved as text by this Natron those of a project saved by Natron 2.5, which
+// Project::isLoadingProjectOlderThan26() tells apart: false if the saved Natron version is not found once
+[[nodiscard]] inline bool
+markSavedByNatron25(QByteArray* contents)
+{
+    const QByteArray thisMinor = "<VersionMinor>" + QByteArray::number(NATRON_VERSION_MINOR) + "</VersionMinor>";
+
+    if ( (NATRON_VERSION_MAJOR != 2) || (contents->count(thisMinor) != 1) ) {
+        return false;
+    }
+    contents->replace( thisMinor, QByteArray("<VersionMinor>5</VersionMinor>") );
+
+    return true;
 }
 
 // The number of entries of the error log (AppManager::getErrorLog_mt_safe()) whose message contains text

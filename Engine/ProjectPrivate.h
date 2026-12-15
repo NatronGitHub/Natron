@@ -99,6 +99,9 @@ public:
     bool fileHasGuiData = false; //< see Project::fileHasGuiData(), protected by projectLock
     // While a Python project runs (see Project::onGuiDataSet()). Atomic: nodes set them without the projectLock
     std::atomic<bool> runningPythonProjectScript{false};
+    // While a Python project runs, the PyPlug nodes that its script asked for with a version that is not installed,
+    // with that version (Project::notePyPlugVersionOfPythonProject(), main thread)
+    std::list<std::pair<NodeWPtr, int> > pythonProjectPyPlugVersions;
     // > 0 while a script replays the keyframes of a project or a PyPlug (Project::keepsKeysOfNonAnimatingKnobs())
     std::atomic<int> keepingKeysOfNonAnimatingKnobs{0};
     std::atomic<bool> pythonProjectSetGuiData{false};
