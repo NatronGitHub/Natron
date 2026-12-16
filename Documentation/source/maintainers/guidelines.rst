@@ -432,11 +432,12 @@ The workflows are described in :doc:`github-builds`; the rules are:
   test run.* **Status:** the macOS and Linux packages follow this rule:
   ``tools/sdk-pins.txt`` pins their SDKs (the macOS archives by their SHA-256,
   the Linux images by their digest), and only their SDK workflows build them
-  (:doc:`github-builds`); the Linux SDK has no refresh job yet. The Windows
-  packages and the CI install their dependencies at run time. Each platform
-  switches in turn; until it has, the toolchain exceptions under `C++ and
-  Python versions`_, the SDK's definition key as its build-key input, and the
-  30-day SDK retention still hold for it.
+  (:doc:`github-builds`); the Linux SDK has no refresh job yet. The CI's
+  macOS job builds against the pinned arm64 macOS SDK too. The Windows
+  packages and the CI's Linux and Windows jobs install their dependencies at
+  run time. Each platform switches in turn; until it has, the toolchain
+  exceptions under `C++ and Python versions`_, the SDK's definition key as its
+  build-key input, and the 30-day SDK retention still hold for it.
 - **No version newer than the VFX Reference Platform in what we ship:**
   release and weekly binaries, and the SDKs they are built with, use no
   version newer than the one that the `VFX Reference Platform
@@ -774,18 +775,14 @@ these steps, in several repositories, in this order:
 3. **Tag Natron** ``vX.Y.Z``.
 4. **Commit the new baseline** of openfx-misc, openfx-io and openfx-arena, in
    one small pull request per repository, with the release tag fetched.
-   openfx-misc and openfx-arena run the shared script of their SupportExt
-   submodule, which reads the repository's configuration::
+   Each runs the shared script of its SupportExt submodule, which reads the
+   repository's configuration::
 
        SupportExt/tools/released_versions.py tests/released-versions.json > tests/released-versions.txt
 
-   openfx-io, until it moves to the shared script, runs its own copy::
-
-       .github/tools/released-versions.py > tests/released-versions.txt
-
-   Both read the majors from the sources at the ``Natron-X.Y.Z`` tag, without
-   building them, and the file starts with a line ``# release Natron-X.Y.Z
-   <date>`` that names it.
+   The script reads the majors from the sources at the ``Natron-X.Y.Z`` tag,
+   without building them, and the file starts with a line ``# release
+   Natron-X.Y.Z <date>`` that names it.
 
 **The plug-in major check.** A saved project records each node's major, and
 a major that no release has shipped can still change in place, so a plug-in
