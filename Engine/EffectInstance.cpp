@@ -1430,28 +1430,26 @@ void
 EffectInstance::getFrameRange(double *first,
                               double *last)
 {
-    // default is infinite if there are no non optional input clips
-    *first = std::numeric_limits<int>::min();
-    *last = std::numeric_limits<int>::max();
+    // Natron's default for its built-in nodes: the union of the frame ranges of all the connected inputs, optional
+    // ones included (OFX effects follow the OpenFX default instead, OfxEffectInstance::getFrameRange()); an infinite
+    // input makes the union infinite; infinite if no input is connected.
+    bool connected = false;
     for (int i = 0; i < getNInputs(); ++i) {
         EffectInstancePtr input = getInput(i);
-        if (input) {
-            double inpFirst, inpLast;
-            // cached, as in OfxEffectInstance::getFrameRange(): the uncached getFrameRange() of the input
-            // recursed over the whole graph upstream, for every node of a chain of such effects (e.g. Dots)
-            input->getFrameRange_public(input->getRenderHash(), &inpFirst, &inpLast);
-            if (i == 0) {
-                *first = inpFirst;
-                *last = inpLast;
-            } else {
-                if (inpFirst < *first) {
-                    *first = inpFirst;
-                }
-                if (inpLast > *last) {
-                    *last = inpLast;
-                }
-            }
+        if (!input) {
+            continue;
         }
+        double inpFirst, inpLast;
+        // cached, as in OfxEffectInstance::getFrameRange(): the uncached getFrameRange() of the input
+        // recursed over the whole graph upstream, for every node of a chain of such effects (e.g. Dots)
+        input->getFrameRange_public(input->getRenderHash(), &inpFirst, &inpLast);
+        *first = connected ? std::min(*first, inpFirst) : inpFirst;
+        *last = connected ? std::max(*last, inpLast) : inpLast;
+        connected = true;
+    }
+    if (!connected) {
+        *first = std::numeric_limits<int>::min();
+        *last = std::numeric_limits<int>::max();
     }
 }
 

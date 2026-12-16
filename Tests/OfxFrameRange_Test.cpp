@@ -22,6 +22,9 @@
 // (Tests/OfxTestPlugin/NatronTestPluginFrameRange.cpp) reads its Output clip's frame range in
 // kOfxActionCreateInstance: it gets the default frame range of an effect without inputs, not unset values; once
 // created, the frame range is its time domain.
+//
+// The default frame range of Natron's built-in nodes (EffectInstance::getFrameRange()) is the union of all their
+// connected inputs: a JoinViews whose input 0 is not connected gets the range of its input 1 (it was infinite).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -31,10 +34,18 @@
 
 #include "Global/Macros.h"
 
+#include <memory>
+#include <string>
+#include <utility>
+
 #include <gtest/gtest.h>
 
+#include "Engine/AppInstance.h"
+#include "Engine/AppManager.h"
 #include "Engine/EffectInstance.h"
+#include "Engine/KnobFile.h"
 #include "Engine/Node.h"
+#include "Engine/Project.h"
 
 #include "OfxTestPlugin.h"
 
@@ -60,4 +71,47 @@ TEST(OfxFrameRange, NotCachedBeforeInitialization)
     effect->getFrameRange_public(effect->getRenderHash(), &first, &last);
     EXPECT_EQ(10., first);
     EXPECT_EQ(20., last);
+}
+
+namespace {
+// the frame range of node: first, last
+std::pair<double, double>
+frameRange(const NodePtr& node)
+{
+    EffectInstancePtr effect = node->getEffectInstance();
+    std::pair<double, double> range(0., 0.);
+
+    effect->getFrameRange_public(effect->getRenderHash(), &range.first, &range.second);
+
+    return range;
+}
+} // anonymous namespace
+
+TEST(OfxFrameRange, BuiltInDefaultSkipsUnconnectedInputs)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginFrameRange }) ) {
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    KnobPathPtr viewsList = std::dynamic_pointer_cast<KnobPath>( app->getProject()->getKnobByName("viewsList") );
+    ASSERT_TRUE( bool(viewsList) );
+    // a stereo project, and back to the views the other tests expect at the end, also if an assertion fails
+    struct ViewsRestorer
+    {
+        KnobPathPtr knob;
+        std::string saved;
+        ~ViewsRestorer() { knob->setValue(saved); }
+    } restorer = { viewsList, viewsList->getValue() };
+    app->getProject()->setupProjectForStereo();
+    {
+        NatronTest::NodeScope nodes; // destroyed before the views change back
+        NodePtr join = nodes.create(PLUGINID_NATRON_JOINVIEWS);
+        ASSERT_TRUE( bool(join) );
+        ASSERT_EQ( 2, join->getNInputs() );
+        NodePtr source = nodes.create(kNatronTestPluginFrameRange);
+        ASSERT_TRUE( bool(source) );
+        ASSERT_TRUE( join->connectInput(source, 1) ); // input 0 stays unconnected
+        EXPECT_EQ( std::make_pair(10., 20.), frameRange(join) );
+    }
 }
