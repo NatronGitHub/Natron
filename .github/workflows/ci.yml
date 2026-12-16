@@ -93,8 +93,9 @@ jobs:
   # which build jobs run, from the files that changed (changed_files.sh):
   # - build: false when only files that the push trigger leaves out changed (documentation, root
   #   Markdown files, skills, templates, tools/tart): every build job is skipped.
-  # - cxx: false when no C or C++ code changed (a C, C++ or Objective-C++ source or header, a Windows
-  #   resource, a CMakeLists.txt or .cmake file, a submodule pointer, a file under .github): only read
+  # - cxx: false when no C or C++ code changed (a C, C++, Objective-C or Objective-C++ source or header,
+  #   a Windows resource or manifest, a CMakeLists.txt or .cmake file, a submodule pointer, a file under
+  #   .github; changed_files.sh has the list of extensions): only read
   #   on a pull request labelled ci:skip (the local tier, see "CI and packages" in the Maintainer
   #   Guide's Project Guidelines), whose Linux and macOS jobs never run and whose Windows job runs only
   #   then (the MSVC and MinGW headers define macros, such as near, that break code which builds
@@ -248,6 +249,8 @@ jobs:
           .github/workflows/check_natron_tests_test.sh
           .github/workflows/natron_commit_test.sh
           .github/workflows/changed_files_test.sh
+          .github/workflows/download_test_data_test.sh
+          .github/workflows/tsan_filters_test.sh
           # the SDKs that tools/sdk-pins.txt pins for this branch (the base branch of a pull request;
           # the other branches' lines are ignored) must be built from this commit's SDK definitions
           # (macos_sdk.sh key, linux_sdk.sh key): a change of a definition re-pins them in its pull request
@@ -298,10 +301,7 @@ jobs:
           glxinfo -B || echo "::warning::no GLX context under Xvfb: the GUI tests will be skipped"
 
       - name: Download OpenColorIO-Configs
-        run: |
-          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
-          tar xzf Natron-v${OCIO_CONFIG_VERSION}.tar.gz
-          mv OpenColorIO-Configs-Natron-v${OCIO_CONFIG_VERSION} OpenColorIO-Configs
+        run: .github/workflows/download_test_data.sh ocio "$OCIO_CONFIG_VERSION" OpenColorIO-Configs
 
       # ProjectFileFormat.LargeProject (Tests/ProjectFileFormat_Test.cpp, a few seconds) runs only with
       # NATRON_TEST_LARGE_PROJECT, which this step sets in the weekly and manual runs only, not in pull requests,
@@ -315,17 +315,10 @@ jobs:
           echo "$LARGE_PROJECT_SHA256  Spaceship_Natron_23.ntp" | sha256sum -c
           echo "NATRON_TEST_LARGE_PROJECT=$PWD/Spaceship_Natron_23.ntp" >> "$GITHUB_ENV"
 
+      # openfx-io and openfx-misc (Misc, CImg and Shadertoy). Shadertoy loads only with OpenGL:
+      # headless.destroy_gl_node_during_render accepts the runner's software renderer (Tests/CMakeLists.txt)
       - name: Download Plugins
-        run: |
-          mkdir Plugins && cd Plugins
-          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-ubuntu_24-testing.zip
-          unzip openfx-io-build-ubuntu_24-testing.zip
-          # Misc, CImg and Shadertoy (the RotoPaint, Tracker, Shuffle, Merge... tests need them), built on
-          # Rocky Linux 9: openfx-misc no longer updates its ubuntu_24 bundle. Shadertoy loads only with OpenGL:
-          # headless.destroy_gl_node_during_render accepts the runner's software renderer (Tests/CMakeLists.txt)
-          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-rocky9-testing.zip
-          unzip openfx-misc-build-rocky9-testing.zip
-          cd ..
+        run: .github/workflows/download_test_data.sh plugins linux Plugins
 
       - name: Restore ccache
         id: ccache
@@ -493,10 +486,7 @@ jobs:
           python -c 'import shiboken2; import PySide2.QtCore; print("PySide2", PySide2.__version__, "Qt", PySide2.QtCore.qVersion())'
 
       - name: Download OpenColorIO-Configs
-        run: |
-          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
-          tar xzf Natron-v${OCIO_CONFIG_VERSION}.tar.gz
-          mv OpenColorIO-Configs-Natron-v${OCIO_CONFIG_VERSION} OpenColorIO-Configs
+        run: .github/workflows/download_test_data.sh ocio "$OCIO_CONFIG_VERSION" OpenColorIO-Configs
 
       # ProjectFileFormat.LargeProject, in the weekly and manual runs only, not in pull requests, branch pushes or
       # tags: an opt-in test that needs a download runs only there (maintainer decision, 2026-12-04; see unix_test).
@@ -554,17 +544,11 @@ jobs:
 
           # build/Plugins is Natron's own (natron_convert_project.py, #1586): unpack the OFX
           # plug-ins next to it, and fail if a step fails, so that ctest never runs from the
-          # wrong directory and finds no tests (it then exits 0).
-          set -e
-          mkdir -p ofx-plugins && cd ofx-plugins
-          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-windows_ucrt64-testing.zip
-          unzip -q openfx-io-build-windows_ucrt64-testing.zip
-          # Misc, CImg and Shadertoy (the RotoPaint, Tracker, Shuffle, Merge... tests need them). Shadertoy loads
+          # wrong directory and finds no tests (it then exits 0). Shadertoy (openfx-misc) loads
           # only with OpenGL, and this runner has no OpenGL renderer that Natron can use: here
           # headless.destroy_gl_node_during_render skips (it runs on Linux, with the software renderer)
-          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-windows_ucrt64-testing.zip
-          unzip -q openfx-misc-build-windows_ucrt64-testing.zip
-          cd ..
+          set -e
+          ../.github/workflows/download_test_data.sh plugins windows ofx-plugins
 
           # MSYS2's Python (>= 3.11) loads extension modules with
           # LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, which ignores PATH: only the
@@ -635,6 +619,7 @@ jobs:
           BASH_UNDER_TEST=/bin/bash .github/workflows/collect_bundled_licenses_test.sh
           BASH_UNDER_TEST=/bin/bash .github/workflows/sdk_release_test.sh
           .github/workflows/macos_sdk_test.sh
+          BASH_UNDER_TEST=/bin/bash .github/workflows/download_test_data_test.sh
 
       - name: Download and restore the pinned macOS SDK
         env:
@@ -678,12 +663,7 @@ jobs:
           if command -v brew; then echo "::error::Homebrew is still in PATH"; exit 1; fi
 
       - name: Download OpenColorIO-Configs
-        run: |
-          # (to a file: after a failed partial transfer, a retry would append a second copy to a pipe)
-          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o ocio-configs.tar.gz https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
-          tar xzf ocio-configs.tar.gz
-          rm ocio-configs.tar.gz
-          mv OpenColorIO-Configs-Natron-v${OCIO_CONFIG_VERSION} OpenColorIO-Configs
+        run: .github/workflows/download_test_data.sh ocio "$OCIO_CONFIG_VERSION" OpenColorIO-Configs
 
       - name: Build Natron (CMake, ${{ matrix.config }})
         run: |

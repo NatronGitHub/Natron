@@ -135,7 +135,8 @@ through its pull request. In addition:
 - **The** ``ci:skip`` **label** (the local tier, see :doc:`guidelines`): the
   Linux and macOS jobs don't run, and the Windows job runs only if the pull
   request changes C or C++ code. That is a
-  C, C++ or Objective-C++ source or header, a Windows resource (``.rc``,
+  C, C++, Objective-C or Objective-C++ source or header (included sources
+  such as ``.inc`` and ``.tcc`` too), a Windows resource (``.rc``,
   ``.manifest``), a ``CMakeLists.txt`` or ``.cmake`` file, a submodule
   pointer, or a file under ``.github``. The jobs read the label from the
   event that started the run. A label change starts no run, and a re-run

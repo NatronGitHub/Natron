@@ -40,7 +40,7 @@ env:
   # - the GPU suites (TSAN_GPU_SUITES, TSAN_CUDA_SUITES): they run in runs of their own, on Mesa's
   #   software OpenGL and PoCL's CPU OpenCL, and on the tests' fake CUDA driver, as the
   #   TestsOpenGLSoftware, TestsOpenCLCPU and TestsCUDAFake tests of ci.yml do (Tests/CMakeLists.txt:
-  #   keep the filters and the environment the same);
+  #   keep the filters and the environment the same; tsan_filters_test.sh, in ci.yml, checks the filters);
   # - TSAN_DRAW_SUITES: the drawing of overlays with OpenGL, which needs a display and a renderer that
   #   Natron accepts: it runs on its own, under Xvfb with Mesa's software OpenGL allowed (in ci.yml,
   #   whose Tests test doesn't allow it, it skips);
@@ -53,7 +53,7 @@ env:
   # (NATRON_TESTS_TIMED, ci.yml's TestsPerf), which ThreadSanitizer makes noise.
   TSAN_EXCLUDED: DeepGraphRender.VeryDeep*:DeepGraphRender.RenderTimeIsLinear
   TSAN_GPU_SUITES: >-
-    OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled:OpenGLRenderers.*:OfxCPURenderSupport.*:OpenCLRender.*:GPURender.*
+    OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled*:OpenGLRenderers.*:OfxCPURenderSupport.*:OpenCLRender.*:GPURender.*
   TSAN_CUDA_SUITES: CUDARender.*:GPURender.NodeKeepsTheCheckboxOfAnApiNotBuilt:OfxCPURenderSupport.*
   TSAN_DRAW_SUITES: OfxDrawSuite.*
   TSAN_PATH_SUITES: NatronPath.*
@@ -90,14 +90,8 @@ jobs:
         run: |
           wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q -O Spaceship_Natron_23.ntp "$LARGE_PROJECT_URL"
           echo "$LARGE_PROJECT_SHA256  Spaceship_Natron_23.ntp" | sha256sum -c
-          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q "https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz"
-          tar xzf "Natron-v${OCIO_CONFIG_VERSION}.tar.gz"
-          mv "OpenColorIO-Configs-Natron-v${OCIO_CONFIG_VERSION}" OpenColorIO-Configs
-          mkdir Plugins && cd Plugins
-          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-ubuntu_24-testing.zip
-          unzip -q openfx-io-build-ubuntu_24-testing.zip
-          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-rocky9-testing.zip
-          unzip -q openfx-misc-build-rocky9-testing.zip
+          .github/workflows/download_test_data.sh ocio "$OCIO_CONFIG_VERSION" OpenColorIO-Configs
+          .github/workflows/download_test_data.sh plugins linux Plugins
 
       # MemoryFileTest.ReserveFailsWhenTheDiskIsFull's small volume, as in ci.yml
       - name: Mount a small volume (NATRON_TEST_SMALL_VOLUME)
