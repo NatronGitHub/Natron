@@ -1,5 +1,5 @@
---- PKGBUILD.orig	2026-12-11 07:55:00
-+++ PKGBUILD	2026-12-11 07:55:00
+--- PKGBUILD.orig	2026-12-14 08:52:26
++++ PKGBUILD	2026-12-14 08:59:20
 @@ -1,18 +1,30 @@
  # Maintainer: Alexey Pavlov <alexpux@gmail.com>
  
@@ -21,7 +21,7 @@
  pkgver=1.5.1
 -pkgrel=1
 -pkgdesc="Library for encoding and decoding ultrahdr images (mingw-w64)"
-+pkgrel=1.1
++pkgrel=1.2
 +pkgdesc="Library for encoding and decoding ultrahdr images (mingw-w64, Natron: without OpenGL ES)"
  arch=('any')
 -mingw_arch=('mingw64' 'ucrt64' 'clang64' 'clangarm64')

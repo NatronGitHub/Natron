@@ -436,6 +436,13 @@ elseif(WIN32)
     enable_language(RC)
     add_compile_definitions(WINDOWS WIN32 _UNICODE UNICODE NOMINMAX QHTTP_SERVER_STATIC)
     if (NOT MSVC)
+        if (CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64)$")
+            # Natron 2.6's minimum x86-64 processor: x86-64-v2 (SSE4.2, POPCNT), on Windows as on
+            # Linux, where the Rocky Linux 9 compilers already default to it. MSYS2's default is
+            # -march=nocona -msahf. C and C++ only, not windres. ARM64 keeps the compiler's default.
+            add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-march=x86-64-v2>
+                                $<$<COMPILE_LANGUAGE:C,CXX>:-mtune=generic>)
+        endif()
         add_compile_options(-municode)
         if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
             # compile and link (thread-safe exception handling with MinGW-w64)
