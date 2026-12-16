@@ -677,8 +677,9 @@ public:
     AbortedRenderWatchdog* getAbortedRenderWatchdog() const;
     /// the backend of a GPU API (GPURender.h), nullptr if this build or OS doesn't have the API
     GPUApiBackend* getGPUBackend(GPUApi api) const;
-    /// Lists the devices of api again (the tests, e.g. with a fake driver), while no render runs, and updates the
-    /// host properties of the API and the plug-ins offered (refreshOfferedPlugins()); false if none. Main thread.
+    /// Lists the devices of api again (the tests, e.g. with a fake driver) and updates the host properties of the API
+    /// and the plug-ins offered (refreshOfferedPlugins()); false if none. Main thread. Precondition: no render runs,
+    /// and none starts until it returns (GPUApiBackend::probe()); only the tests call it.
     bool reprobeGPUApi(GPUApi api, std::string* why = nullptr);
 
 

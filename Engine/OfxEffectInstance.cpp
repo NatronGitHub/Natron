@@ -3564,9 +3564,8 @@ OfxEffectInstance::supportsGPURender(GPUApi api) const
     if ( (api == GPUApi::OpenGL) || !effectInstance() ) {
         return GPUSupport::None;
     }
-    const GPUApiBackend* backend = appPTR->getGPUBackend(api);
-
-    return backend ? backend->pluginSupport( *effectInstance() ) : GPUSupport::None;
+    // the instance's properties, which kOfxActionInstanceChanged may change
+    return appPTR->getGPUBackend(api) ? bufferApiSupport( api, effectInstance()->getProps() ) : GPUSupport::None;
 }
 
 bool

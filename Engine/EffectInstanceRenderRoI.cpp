@@ -2376,7 +2376,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                 frameQueue.api = *bufferApi;
                 frameQueue.queue = gpuResources->acquire(*bufferApi);
                 if (frameQueue.queue) {
-                    gpuThreadScope = backend->threadScope( frameQueue.queue->device() );
+                    gpuThreadScope = backend->threadScope(*frameQueue.queue);
                     GPURenderGeometry geometry;
                     geometry.renderWindow = { roi.x1, roi.y1, roi.x2, roi.y2 };
                     const RectI& bounds = renderFullScaleThenDownscale ? upscaledImageBounds : downscaledImageBounds;
