@@ -19,6 +19,7 @@ Compositing
    compositing-transform-filtering
    compositing-time
    compositing-color
+   compositing-color-management
    compositing-evaluating-color
    compositing-stereo
    compositing-exprs

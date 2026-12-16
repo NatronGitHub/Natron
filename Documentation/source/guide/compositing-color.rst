@@ -150,11 +150,6 @@ show what the basic color operations do to a gradient. They use Nuke node
 names, but these operations are the same in Natron.
 
 
-.. toctree::
-   :maxdepth: 2
-
-   compositing-color-management
-
 See also
 --------
 

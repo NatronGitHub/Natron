@@ -9,8 +9,8 @@ Getting started
    
    getstarted-about
    getstarted-installation
-   Transition-fromNuke_01
    getstarted-environment
+   getstarted-transition-nuke
    getstarted-faq-common
    getstarted-troubleshooting
    

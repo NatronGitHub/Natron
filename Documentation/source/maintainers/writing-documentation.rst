@@ -1,10 +1,12 @@
 .. for help on writing/extending this file, see the reStructuredText cheatsheet
    http://github.com/ralsina/rst-cheatsheet/raw/master/rst-cheatsheet.pdf
 
+.. _writing-documentation:
+
 Writing documentation
 =====================
 
-This tutorial explains how to write or change the documentation of Natron and
+This page explains how to write or change the documentation of Natron and
 of its plug-ins.
 
 .. _writing-natron-manual:
@@ -63,11 +65,24 @@ used by the documentation, from the root of the Natron repository:
    venv/bin/pip install -r Documentation/source/requirements.txt
 
 (On Windows, the programs are in ``venv\Scripts`` instead of ``venv/bin``.)
-Then build the HTML documentation:
+
+Diagrams are written as `Mermaid <https://mermaid.js.org/>`_ text in a
+``.. mermaid::`` directive, never as image files, and math in LaTeX with the
+``:math:`` role and the ``.. math::`` directive (see :ref:`maint-diagrams` and
+:ref:`maint-math`). To see the diagrams and the math as readers will, install
+the Node.js packages of the documentation once, with Node.js 22.13 or later:
 
 .. code-block:: bash
 
    cd Documentation
+   npm ci
+
+Without them, the build shows the diagrams as source and takes the math style
+sheet from the network. Then build the HTML documentation, from
+``Documentation``:
+
+.. code-block:: bash
+
    ../venv/bin/sphinx-build -b html source html
 
 Open ``Documentation/html/index.html`` in a web browser to check your

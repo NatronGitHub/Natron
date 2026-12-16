@@ -63,6 +63,7 @@ knobs age, request pass…) that these chapters use.
 
     design-techniques
     contributing
+    writing-documentation
     guidelines
 
 .. toctree::
