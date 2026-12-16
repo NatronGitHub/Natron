@@ -19,9 +19,9 @@ What operating systems are supported by Natron?
 
 Natron 2.6 runs on:
 
-* Windows 10 or later, 64-bit (x86-64), and Windows 11 on Arm (ARM64, a preview);
+* Windows 10 or later, 64-bit, on an :ref:`x86-64 processor with SSE4.2 <check-processor>` (most processors since 2009–2011), and Windows 11 on Arm (ARM64, a preview);
 * macOS 14 (Sonoma) or later, on Apple Silicon (arm64) and Intel (x86-64) Macs;
-* 64-bit Linux (x86-64 or aarch64) with glibc 2.34 or later, for example RHEL, Rocky Linux or AlmaLinux 9, Debian 12, Ubuntu 22.04 LTS, or later versions.
+* 64-bit Linux with glibc 2.34 or later, on an :ref:`x86-64 processor with SSE4.2 <check-processor>` (most processors since 2009–2011) or an aarch64 processor, for example RHEL, Rocky Linux or AlmaLinux 9, Debian 12, Ubuntu 22.04 LTS, or later versions.
 
 32-bit systems are not supported by Natron 2.6. See :ref:`system-requirements` for the details.
 

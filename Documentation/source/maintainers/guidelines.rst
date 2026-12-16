@@ -558,6 +558,16 @@ The workflows are described in :doc:`github-builds`; the rules are:
   x86-64 and Arm64X (or, if Arm64X isn't possible, Arm64EC and AArch64).
   openfx-supportext uses MSVC per pull request (an x64 compile check), and
   MSYS2 UCRT64 in its weekly run.
+- **x86-64 baseline:** on x86-64, Natron 2.6 and its plug-ins need an
+  x86-64-v2 processor (SSE4.2, POPCNT), on Windows as on Linux; Windows 10
+  stays supported. MinGW builds use ``-march=x86-64-v2 -mtune=generic``
+  (in Natron: ``CMakeLists.txt``, the package repository's
+  ``tools/MINGW-packages/makepkg_natron.conf`` and ``build-plugins.sh``;
+  the plug-in repositories' MinGW builds likewise), MSVC builds
+  ``/arch:SSE4.2``, and Linux builds the default of the Rocky Linux 9
+  compilers, which is x86-64-v2. The packages that come from MSYS2 keep
+  MSYS2's baseline. ARM64 and macOS keep their compilers' defaults. The
+  user guide states the requirement and how to check a processor.
 - **No COMMERCIAL builds** (``NATRON_LICENSE`` or ``OFX_LICENSE`` set to
   ``COMMERCIAL``) in CI, weekly runs or releases; scripts may keep a manual
   option. COMMERCIAL work is labelled ``commercial`` and ``prio:low``. GPL
@@ -1866,6 +1876,10 @@ and the rule each one replaced, so that the rules themselves need no dates:
        runs, test jobs, unpublished builds) are not covered; older versions
        are fine where a branch needs them; a compiler that the platform lists
        only for another OS (Linux's gcc) doesn't cover MinGW.
+   * - 2026-12-14
+     - On x86-64, Natron 2.6 and its plug-ins need an x86-64-v2 processor
+       (SSE4.2) on Windows as on Linux, and Windows 10 stays supported (it
+       replaced MSYS2's ``-march=nocona`` baseline on Windows).
    * - 2026-12-15
      - The VFX Reference Platform rule rolls: each release keeps to the
        platform of the year it is published (CY2028 for a release in 2028,

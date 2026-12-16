@@ -15,15 +15,17 @@ Natron 2.6 binaries are 64-bit only. 32-bit systems are no longer supported.
 
 Operating system and processor:
 
-- **Windows:** Windows 10 or later, 64-bit, on an x86-64 processor. A preview build for
-  Windows 11 on Arm (ARM64 processors, e.g. Snapdragon) is also available (Windows 10 on Arm
-  is untested).
+- **Windows:** Windows 10 or later, 64-bit, on an
+  :ref:`x86-64 processor with SSE4.2 <check-processor>` (most processors since
+  2009–2011). A preview build for Windows 11 on Arm (ARM64 processors, e.g.
+  Snapdragon) is also available (Windows 10 on Arm is untested).
 - **macOS:** macOS 14 (Sonoma) or later, on a Mac with Apple Silicon (arm64)
   or an Intel processor (x86-64).
-- **Linux:** a 64-bit distribution (x86-64 or aarch64) at least as recent as
-  RHEL, Rocky Linux or AlmaLinux 9: glibc 2.34 or later, and the C++ runtime,
-  X11 and OpenGL libraries of the system. See :doc:`getstarted-installation-linux`
-  for details.
+- **Linux:** a 64-bit distribution at least as recent as RHEL, Rocky Linux or
+  AlmaLinux 9, on an :ref:`x86-64 processor with SSE4.2 <check-processor>`
+  (most processors since 2009–2011) or an aarch64 processor: glibc 2.34 or
+  later, and the C++ runtime, X11 and OpenGL libraries of the system. See
+  :doc:`getstarted-installation-linux` for details.
 
 Graphics card:
 
@@ -56,6 +58,49 @@ Caching.
    getstarted-installation-windows
    getstarted-installation-mac
    getstarted-installation-linux
+
+.. _check-processor:
+
+Checking the processor
+~~~~~~~~~~~~~~~~~~~~~~
+
+On x86-64, Natron 2.6 and its plug-ins need a processor with SSE4.2, the
+level that compilers call x86-64-v2 (it also includes SSSE3, SSE4.1 and
+POPCNT). Natron does not run on an older processor: it crashes, at start-up
+or when a node uses these instructions (Linux reports an "Illegal
+instruction", Windows the exception code ``0xc000001d``). Almost every x86-64
+processor made since 2009–2011 has it, from Intel's first Core i3, i5 and i7
+and AMD's FX, Ryzen and later processors. The processors left out are:
+
+- Intel Core 2, Pentium Dual-Core, the Celerons based on the Core 2, and older
+  processors;
+- AMD Phenom II, Athlon II, the first A-series processors (A4, A6 and
+  A8-3000, 2011) and older processors, and AMD's first low-power E- and
+  C-series processors (2011–2012);
+- the first Intel Atom processors (before 2013).
+
+In a virtual machine, the virtual processor must also have SSE4.2 and
+POPCNT: some generic processor models of virtual machines don't.
+
+To check a processor:
+
+- **Windows:** install and run
+  `CPU-Z <https://www.cpuid.com/softwares/cpu-z.html>`_: its *CPU* tab lists
+  ``SSE4.2`` under *Instructions* when the processor has it. On Windows 11,
+  `Coreinfo <https://learn.microsoft.com/sysinternals/downloads/coreinfo>`_
+  from Microsoft Sysinternals also works: unzip it and run ``Coreinfo64 -f``
+  in a command prompt in that folder; the line ``SSE4.2`` must have a ``*``
+  (a ``-`` means that the processor does not have it).
+- **Linux:** run ``grep -o -m1 sse4_2 /proc/cpuinfo`` in a terminal: it prints
+  ``sse4_2`` if the processor has it, and nothing otherwise. The command
+  ``/lib64/ld-linux-x86-64.so.2 --help | grep x86-64-v2`` checks the whole
+  x86-64-v2 level: it prints ``x86-64-v2 (supported, searched)`` when the
+  processor has it, and only ``x86-64-v2`` when it doesn't.
+- **macOS:** no check is needed: every Intel Mac that runs macOS 14 has
+  SSE4.2 (see Apple's `list of the Macs that macOS Sonoma supports
+  <https://support.apple.com/en-us/105113>`_: the iMac Pro of 2017, and
+  models from 2018 and later).
+- **ARM64** (Apple Silicon, Windows on Arm, aarch64 Linux): no check is needed.
 
 Additional elements
 -------------------

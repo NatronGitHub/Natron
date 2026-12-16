@@ -683,6 +683,16 @@ repository is built by hand (the ``msystem`` input of
 hand. ARM64 isn't released yet: its weekly packages are published on
 ``natron_testing`` only.
 
+On x86-64, Natron, the plug-ins and Natron's own MSYS2 packages are built for
+x86-64-v2 (``-march=x86-64-v2 -mtune=generic``: SSE4.2, POPCNT), Natron 2.6's
+minimum processor, as on Linux, where the Rocky Linux 9 compilers default to
+it; MSYS2's own default is ``-march=nocona -msahf``. ``CMakeLists.txt`` adds
+the flags to Natron's build, ``tools/jenkins/build-plugins.sh`` to the
+plug-ins', and ``tools/MINGW-packages/makepkg_natron.conf`` (which
+``makepkg.sh`` and ``build_natron_package_repo.sh`` pass to
+``makepkg-mingw``) to the package repository's. CLANGARM64 keeps the
+compiler's defaults.
+
 The package repository
 ~~~~~~~~~~~~~~~~~~~~~~
 
