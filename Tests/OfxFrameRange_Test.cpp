@@ -22,6 +22,12 @@
 // (Tests/OfxTestPlugin/NatronTestPluginFrameRange.cpp) reads its Output clip's frame range in
 // kOfxActionCreateInstance: it gets the default frame range of an effect without inputs, not unset values; once
 // created, the frame range is its time domain.
+//
+// The default frame range of Natron's built-in nodes (EffectInstance::getFrameRange()) is the union of their connected
+// inputs but the masks: a JoinViews whose input 0 is not connected gets the range of its input 1 (it was infinite), and
+// the Mask of a RotoPaint doesn't count. A RotoPaint with only its Mask connected stays infinite, as in Natron 2.5; one
+// with its Bg and an infinite Mask gets the Bg's range (2.5 counted the Mask: infinite, or the union with a longer
+// Mask).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -31,10 +37,19 @@
 
 #include "Global/Macros.h"
 
+#include <limits>
+#include <memory>
+#include <string>
+#include <utility>
+
 #include <gtest/gtest.h>
 
+#include "Engine/AppInstance.h"
+#include "Engine/AppManager.h"
 #include "Engine/EffectInstance.h"
+#include "Engine/KnobFile.h"
 #include "Engine/Node.h"
+#include "Engine/Project.h"
 
 #include "OfxTestPlugin.h"
 
@@ -60,4 +75,75 @@ TEST(OfxFrameRange, NotCachedBeforeInitialization)
     effect->getFrameRange_public(effect->getRenderHash(), &first, &last);
     EXPECT_EQ(10., first);
     EXPECT_EQ(20., last);
+}
+
+namespace {
+// the frame range of node: first, last
+std::pair<double, double>
+frameRange(const NodePtr& node)
+{
+    EffectInstancePtr effect = node->getEffectInstance();
+    std::pair<double, double> range(0., 0.);
+
+    effect->getFrameRange_public(effect->getRenderHash(), &range.first, &range.second);
+
+    return range;
+}
+} // anonymous namespace
+
+TEST(OfxFrameRange, BuiltInDefaultSkipsUnconnectedInputs)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginFrameRange }) ) {
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    KnobPathPtr viewsList = std::dynamic_pointer_cast<KnobPath>( app->getProject()->getKnobByName("viewsList") );
+    ASSERT_TRUE( bool(viewsList) );
+    // a stereo project, and back to the views the other tests expect at the end, also if an assertion fails
+    struct ViewsRestorer
+    {
+        KnobPathPtr knob;
+        std::string saved;
+        ~ViewsRestorer() { knob->setValue(saved); }
+    } restorer = { viewsList, viewsList->getValue() };
+    app->getProject()->setupProjectForStereo();
+    {
+        NatronTest::NodeScope nodes; // destroyed before the views change back
+        NodePtr join = nodes.create(PLUGINID_NATRON_JOINVIEWS);
+        ASSERT_TRUE( bool(join) );
+        ASSERT_EQ( 2, join->getNInputs() );
+        NodePtr source = nodes.create(kNatronTestPluginFrameRange);
+        ASSERT_TRUE( bool(source) );
+        ASSERT_TRUE( join->connectInput(source, 1) ); // input 0 stays unconnected
+        EXPECT_EQ( std::make_pair(10., 20.), frameRange(join) );
+    }
+}
+
+TEST(OfxFrameRange, BuiltInDefaultSkipsMasks)
+{
+    const char* const kInfiniteGenerator = "net.natron.test.AlphaGenerator"; // a generator without a time domain
+    // a RotoPaint node renders through internal openfx-misc nodes, without which it can't be made
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginFrameRange, kInfiniteGenerator }) ||
+         !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    const std::pair<double, double> infinite( std::numeric_limits<int>::min(), std::numeric_limits<int>::max() );
+    NatronTest::NodeScope nodes;
+    NodePtr rotoPaint = nodes.create(PLUGINID_NATRON_ROTOPAINT);
+    ASSERT_TRUE( bool(rotoPaint) );
+    const int bg = rotoPaint->getInputNumberFromLabel("Bg");
+    const int mask = rotoPaint->getInputNumberFromLabel("Mask");
+    ASSERT_GE(bg, 0);
+    ASSERT_GE(mask, 0);
+    ASSERT_TRUE( rotoPaint->getEffectInstance()->isInputMask(mask) );
+    NodePtr range10to20 = nodes.create(kNatronTestPluginFrameRange);
+    NodePtr infiniteRange = nodes.create(kInfiniteGenerator);
+    ASSERT_TRUE(range10to20 && infiniteRange);
+    ASSERT_TRUE( rotoPaint->connectInput(range10to20, mask) );
+    EXPECT_EQ( infinite, frameRange(rotoPaint) ) << "only the Mask, 10..20";
+    ASSERT_EQ( mask, rotoPaint->disconnectInput(mask) );
+    ASSERT_TRUE( rotoPaint->connectInput(infiniteRange, mask) );
+    ASSERT_TRUE( rotoPaint->connectInput(range10to20, bg) );
+    EXPECT_EQ( std::make_pair(10., 20.), frameRange(rotoPaint) ) << "the Bg, 10..20, and an infinite Mask";
 }
