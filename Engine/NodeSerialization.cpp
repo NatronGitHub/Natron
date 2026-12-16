@@ -36,6 +36,7 @@
 #include "Engine/Knob.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
+#include "Engine/NodeGroup.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/PlaceholderNode.h"
 #include "Engine/RotoLayer.h"
@@ -60,6 +61,7 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
     , _node()
     , _pythonModuleVersion(0)
     , _convertedPyPlugVersion(0)
+    , _subGraphEditable(true)
 {
     if (n) {
         if ( PlaceholderNode* placeholder = dynamic_cast<PlaceholderNode*>( n->getEffectInstance().get() ) ) {
@@ -165,6 +167,9 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
         if ( !n->hasPyPlugBeenEdited() ) {
             _pythonModule = n->getPluginPythonModule();
             _pythonModuleVersion = n->getMajorVersion();
+            if ( const NodeGroup* group = n->isEffectGroup() ) {
+                _subGraphEditable = group->isSubGraphEditable();
+            }
         } else if ( !n->isPyPlug() ) {
             // a PyPlug converted to a Group keeps what Export as PyPlug proposes (#1754)
             _convertedPyPlugID = n->getPyPlugID();

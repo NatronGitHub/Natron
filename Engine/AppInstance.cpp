@@ -2450,6 +2450,8 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
         if (serialization) {
             if ( !serialization->getPythonModule().empty() ) {
                 setSavedGroupPyPlug( node, serialization->getPythonModule(), serialization->getPluginID(), serialization->getPythonModuleVersion() );
+                // the lock of its graph, which its script hid (#3006)
+                isGrp->setSubGraphEditable( serialization->isSubGraphEditable() );
             }
             onGroupCreationFinished(node, serialization, autoConnect);
         } else if ( createInitialNodes && !serialization  && createGui && !_imp->_creatingGroup && (isGrp->getPluginID() == PLUGINID_NATRON_GROUP) ) {

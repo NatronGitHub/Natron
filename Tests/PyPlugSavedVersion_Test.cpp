@@ -64,12 +64,14 @@ namespace {
 // Version `version` of the PyPlug pluginID: an Input, a Dot "madeByV<version>" with an Int parameter "linked", and an
 // Output, and an Int parameter "amount" of default `version`; with innerID, also a node "inner" of that PyPlug. With
 // links, the Dot also has "fromAmount", whose expression reads "amount", and "aliased", an alias of the PyPlug's
-// parameter "shown", as the PyPlugs expose their nodes' parameters.
+// parameter "shown", as the PyPlugs expose their nodes' parameters. With locked, the script hides the lock of its graph
+// (Effect.setSubGraphEditable(False)).
 std::string
 pyPlugScript(const std::string& pluginID,
              int version,
              const std::string& innerID = std::string(),
-             bool links = false)
+             bool links = false,
+             bool locked = false)
 {
     std::string script = "from NatronEngine import *\n"
                          "def getPluginID():\n"
@@ -96,6 +98,9 @@ pyPlugScript(const std::string& pluginID,
         script += "    inner = app.createNode('" + innerID + "', -1, group)\n"
                   "    inner.setScriptName('inner')\n";
     }
+    if (locked) {
+        script += "    group.setSubGraphEditable(False)\n";
+    }
 
     return script;
 }
@@ -119,10 +124,11 @@ protected:
                                const std::string& module,
                                int version,
                                const std::string& innerID = std::string(),
-                               bool links = false)
+                               bool links = false,
+                               bool locked = false)
     {
         if ( !NatronTest::writeFile( _dir + QString::fromUtf8( module.c_str() ) + QString::fromUtf8(".py"),
-                                     QByteArray( pyPlugScript(pluginID, version, innerID, links).c_str() ) ) ||
+                                     QByteArray( pyPlugScript(pluginID, version, innerID, links, locked).c_str() ) ) ||
              !forget(module) ) {
             return false;
         }
@@ -1172,4 +1178,52 @@ TEST_F(PyPlugSavedVersion, SetSavedGroupPyPlug)
     EXPECT_TRUE( group->isPyPlugFromSavedGroup() );
     EXPECT_EQ( id, group->getPluginID() );
     EXPECT_EQ( 3, group->getMajorVersion() );
+}
+
+// Regression test (#3006): a PyPlug whose script hides the lock of its graph (Effect.setSubGraphEditable(False)) keeps
+// it hidden when the node is loaded from the Group saved in the project, not made by the script: with "Load PyPlugs in
+// projects from .py if possible" off, with the PyPlug uninstalled, in a copy of such a node, and in a Python project. The
+// project didn't save it, so the lock came back, and clicking it made the node editable.
+TEST_F(PyPlugSavedVersion, SubGraphLockIsKept)
+{
+    const std::string id = "net.natron.test.SavedVersionLocked";
+    const std::string module = "NatronTestSavedVersionLocked";
+    ASSERT_TRUE( install(id, module, 1, std::string(), false, true) );
+    const QString name = QString::fromUtf8("locked.ntp");
+    const QByteArray contents = saveProjectWith(id, name);
+    EXPECT_EQ( 1, contents.count("<SubGraphEditable>0</SubGraphEditable>") ) << contents.constData();
+    const auto expectLocked = [](const NodePtr& node, const std::string& output) {
+        ASSERT_TRUE( bool(node) ) << output;
+        EXPECT_TRUE( node->isPyPlug() ) << output;
+        const NodeGroup* group = node->isEffectGroup();
+        ASSERT_TRUE(group);
+        EXPECT_FALSE( group->isSubGraphEditable() ) << output;
+    };
+
+    std::string output;
+    // made by the script
+    NodePtr node = load(name, &output);
+    ASSERT_TRUE( bool(node) );
+    EXPECT_FALSE( node->isPyPlugFromSavedGroup() );
+    expectLocked(node, output);
+
+    // the preference off: the saved Group
+    _env->setLoadFromPyFile(false);
+    node = load(name, &output);
+    ASSERT_TRUE( bool(node) );
+    EXPECT_TRUE( node->isPyPlugFromSavedGroup() );
+    expectLocked(node, output);
+    _env->setLoadFromPyFile(true);
+
+    // not installed: the saved Group, its copy, and a Python project of it
+    ASSERT_TRUE( uninstall(module) );
+    node = load(name, &output);
+    ASSERT_TRUE( bool(node) );
+    EXPECT_TRUE( node->isPyPlugFromSavedGroup() );
+    expectLocked(node, output);
+    // (the Python project first: the copy is pasted into the project)
+    const QByteArray script = saveAgain(QString::fromUtf8("locked.py"), eProjectFileFormatPython);
+    EXPECT_NE( -1, script.indexOf(".setSubGraphEditable(False)") ) << script.constData();
+    expectLocked(copyOf(node), output);
+    expectLocked(load(QString::fromUtf8("locked.py"), &output), output);
 }

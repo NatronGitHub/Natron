@@ -32,6 +32,18 @@ try:
     contents, edited = fields.subn(b"<Plugin_id>" + PYPLUG_ID.encode() + rb"</Plugin_id>\1<PythonModule>" + PYPLUG_MODULE.encode() +
                                    rb"</PythonModule>\2<PythonModuleVersion>%d</PythonModuleVersion>" % PYPLUG_VERSION, contents)
     check(edited == 1, "the project has %d Groups to edit" % edited)
+    # a PyPlug node also saves whether its graph can be edited, after its last field, ConvertedPyPlugIconFilePath,
+    # which follows its children (its Input, Output and Dot, none of them a Group): the one after theirs
+    tag = b"</ConvertedPyPlugIconFilePath>"
+    start = contents.find(b"<Plugin_id>" + PYPLUG_ID.encode() + b"</Plugin_id>")
+    children = re.compile(rb"<Children>(\d+)</Children>").search(contents, start)
+    check(children is not None, "the Group has no Children")
+    end = children.end()
+    for _ in range(int(children.group(1)) + 1):
+        end = contents.find(tag, end)
+        check(end >= 0, "the Group has no ConvertedPyPlugIconFilePath")
+        end += len(tag)
+    contents = contents[:end] + b"\n<SubGraphEditable>1</SubGraphEditable>" + contents[end:]
     with open(project, "wb") as f:
         f.write(contents)
     check(app.resetProject(), "resetProject() failed")
