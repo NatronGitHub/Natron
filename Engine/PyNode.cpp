@@ -2005,5 +2005,43 @@ Effect::setConvertedPyPlugInfo(const QString& pluginID,
     node->setPyPlugEdited(true);
 }
 
+void
+Effect::setSavedGroupPyPlug(const QString& pluginID,
+                            int version,
+                            const QString& pythonModule)
+{
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.setSavedGroupPyPlug()") ) {
+        return;
+    }
+    NodePtr node = getInternalNode();
+    if ( raiseIfNodeDeleted( node.get() ) ) {
+        return;
+    }
+    if ( !node || !node->isEffectGroup() ) {
+        PyErr_SetString(PyExc_ValueError, "setSavedGroupPyPlug: the node is not a Group");
+
+        return;
+    }
+    if ( node->isPyPlug() ) {
+        PyErr_SetString(PyExc_ValueError, "setSavedGroupPyPlug: the node is already a PyPlug");
+
+        return;
+    }
+    if ( pluginID.isEmpty() || pythonModule.isEmpty() || (version < 0) ) {
+        PyErr_SetString(PyExc_ValueError, "setSavedGroupPyPlug: the PyPlug ID, version and module must be given");
+
+        return;
+    }
+    const AppInstancePtr app = node->getApp();
+    if (!app) {
+        PyErr_SetString(PyExc_RuntimeError, "setSavedGroupPyPlug: the node has no application");
+
+        return;
+    }
+    // as a .ntp load does (AppInstance::createNodeInternal())
+    app->setSavedGroupPyPlug( node, pythonModule.toStdString(), pluginID.toStdString(), static_cast<unsigned int>(version) );
+}
+
 NATRON_PYTHON_NAMESPACE_EXIT
 NATRON_NAMESPACE_EXIT

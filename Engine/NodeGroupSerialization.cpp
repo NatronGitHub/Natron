@@ -63,6 +63,39 @@ MissingPluginNode::describe(const std::list<MissingPluginNode>& nodes)
     return lines.join( QLatin1Char('\n') );
 }
 
+QString
+PyPlugVersionNode::describe(const std::list<PyPlugVersionNode>& nodes)
+{
+    QStringList lines;
+
+    for (const PyPlugVersionNode& node : nodes) {
+        const QString name = QString::fromUtf8( node.name.c_str() );
+        const QString id = QString::fromUtf8( node.pyPlugID.c_str() );
+        if (node.askedByPythonScript) {
+            lines.push_back( QCoreApplication::translate("NodeCollection", "%1 (%2): uses the installed version %3; the project's Python script asks for version %4, which is not installed.")
+                             .arg(name, id).arg(node.installedVersion).arg(node.savedVersion) );
+        } else if (!node.loadedFromProject) {
+            lines.push_back( QCoreApplication::translate("NodeCollection", "%1 (%2): uses the installed version %3; the project, saved by a Natron older than 2.6, has version %4.")
+                             .arg(name, id).arg(node.installedVersion).arg(node.savedVersion) );
+        } else if (node.installedVersion < 0) {
+            lines.push_back( QCoreApplication::translate("NodeCollection", "%1 (%2): uses version %3, saved in the project; the PyPlug is not installed or can't be imported.")
+                             .arg(name, id).arg(node.savedVersion) );
+        } else {
+            lines.push_back( QCoreApplication::translate("NodeCollection", "%1 (%2): uses version %3, saved in the project; version %4 is installed.")
+                             .arg(name, id).arg(node.savedVersion).arg(node.installedVersion) );
+        }
+    }
+
+    return lines.join( QLatin1Char('\n') );
+}
+
+QString
+PyPlugVersionNode::scriptEditorReport(const std::list<PyPlugVersionNode>& nodes)
+{
+    return QCoreApplication::translate("NodeCollection", "Project load: PyPlugs saved with another version than the installed one, or not installed:\n%1")
+           .arg( describe(nodes) );
+}
+
 void
 NodeCollectionSerialization::initialize(const NodeCollection& group)
 {
@@ -112,8 +145,7 @@ NodeCollectionSerialization::findPyPlugScript(const std::string& savedModule)
     if ( !savedPath.endsWith( QString::fromUtf8(".py") ) ) {
         savedPath.append( QString::fromUtf8(".py") );
     }
-    // after the last / or \ (a path saved on Windows may use backslashes)
-    const QString fileName = savedPath.mid( std::max( savedPath.lastIndexOf( QLatin1Char('/') ), savedPath.lastIndexOf( QLatin1Char('\\') ) ) + 1 );
+    const QString fileName = pyPlugFileName(savedPath);
 
     // the PyPlugs of this Natron first (Plugin::getPythonModule() has no .py extension)
     const PluginsMap& plugins = appPTR->getPluginsList();
@@ -146,11 +178,121 @@ NodeCollectionSerialization::findPyPlugScript(const std::string& savedModule)
     return QString();
 }
 
+QString
+NodeCollectionSerialization::pyPlugFileName(const QString& path)
+{
+    return path.mid( std::max( path.lastIndexOf( QLatin1Char('/') ), path.lastIndexOf( QLatin1Char('\\') ) ) + 1 );
+}
+
+namespace {
+// The ID and version of the installed PyPlug of a node that a project saved with the module savedModule and the
+// plug-in ID savedID (see NodeCollectionSerialization::findPyPlugScript()), or false if it is not found, its script
+// can't be imported, or it is another PyPlug, whose script has the same file name. An empty savedID, or the Group
+// plug-in ID that old projects saved for a PyPlug (see NodeSerialization::loadAfterScriptName()), takes the PyPlug
+// of any ID.
+bool
+getInstalledPyPlug(const std::string& savedModule,
+                   const std::string& savedID,
+                   std::string* pluginID,
+                   unsigned int* version)
+{
+    const QFileInfo info( NodeCollectionSerialization::findPyPlugScript(savedModule) );
+
+    if ( !info.exists() ) {
+        return false;
+    }
+    QString moduleName = info.fileName();
+    if ( moduleName.endsWith( QString::fromUtf8(".py") ) ) {
+        moduleName.chop(3);
+    }
+    std::string label, iconFilePath, grouping, description;
+    bool isToolset;
+
+    if ( !NATRON_PYTHON_NAMESPACE::getGroupInfos(info.path().toStdString() + '/', moduleName.toStdString(), pluginID, &label,
+                                                 &iconFilePath, &grouping, &description, &isToolset, version) ) {
+        return false;
+    }
+
+    return savedID.empty() || (savedID == PLUGINID_NATRON_GROUP) || (*pluginID == savedID);
+}
+
+// Whether each PyPlug that serialization saved inside it (in the Groups and PyPlugs inside it too) is installed with
+// its saved version: the script of the outer PyPlug, which makes them, then makes them as they were saved
+bool
+nestedPyPlugsAreInstalled(const NodeSerialization& serialization)
+{
+    for (const NodeSerializationPtr& child : serialization.getNodesCollection()) {
+        if ( !child->getPythonModule().empty() ) {
+            std::string pluginID;
+            unsigned int version = 0;
+            if ( !getInstalledPyPlug(child->getPythonModule(), child->getPluginID(), &pluginID, &version) ||
+                 (version != child->getPythonModuleVersion()) ) {
+                return false;
+            }
+        }
+        if ( !nestedPyPlugsAreInstalled(*child) ) {
+            return false;
+        }
+    }
+
+    return true;
+}
+} // anonymous namespace
+
+bool
+NodeCollectionSerialization::isMadeByInstalledScript(const NodeSerialization& serialization,
+                                                     bool savedWholeGroup,
+                                                     std::string* installedID,
+                                                     int* installedVersion)
+{
+    assert( !serialization.getPythonModule().empty() );
+    std::string pluginID;
+    unsigned int version = 0;
+    // a project saved by an older Natron: the PyPlug of that file name, as that Natron loaded it
+    if ( !getInstalledPyPlug(serialization.getPythonModule(), savedWholeGroup ? serialization.getPluginID() : std::string(), &pluginID, &version) ) {
+        return false;
+    }
+    if (installedID) {
+        *installedID = pluginID;
+    }
+    if (installedVersion) {
+        *installedVersion = (int)version;
+    }
+    if (!savedWholeGroup) {
+        // a project saved by an older Natron, which didn't save the whole Group: the installed version, as that
+        // Natron loaded it
+        return true;
+    }
+
+    return (version == serialization.getPythonModuleVersion()) && nestedPyPlugsAreInstalled(serialization);
+}
+
+int
+NodeCollectionSerialization::getInstalledPyPlugVersion(const std::string& savedModule,
+                                                       const std::string& savedID)
+{
+    std::string pluginID;
+    unsigned int version = 0;
+
+    return getInstalledPyPlug(savedModule, savedID, &pluginID, &version) ? static_cast<int>(version) : -1;
+}
+
+std::string
+NodeCollectionSerialization::getPluginIDForCopy(const NodeSerialization& serialization,
+                                                bool* madeByScript)
+{
+    *madeByScript = !serialization.getPythonModule().empty() && isMadeByInstalledScript(serialization, true, nullptr, nullptr);
+    if ( !serialization.getPythonModule().empty() && !*madeByScript ) {
+        return PLUGINID_NATRON_GROUP;
+    }
+
+    return serialization.getPluginID();
+}
+
 NodesRestoreStatus
 NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerializationPtr> & serializedNodes,
                                                       const NodeCollectionPtr& group,
-                                                      bool createNodes,
-                                                      std::map<std::string, bool>* moduleUpdatesProcessed)
+                                                      bool createNodes)
 {
     NodesRestoreStatus status;
     NodeGroup* isNodeGroup = dynamic_cast<NodeGroup*>( group.get() );
@@ -236,72 +378,45 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
         const std::string& pythonModuleAbsolutePath = (*it)->getPythonModule();
         NodePtr n;
         bool usingPythonModule = false;
-        // with usingPythonModule, the version of the PyPlug that is used: the project's, or the one the user chose
+        // with usingPythonModule, the version of the installed PyPlug that is used
         int pyPlugVersion = -1;
+        // a PyPlug whose saved version is not the installed one, or which is not installed: reported once created
+        bool hasVersionNode = false;
+        PyPlugVersionNode versionNode;
         // (a PyPlug inside a PyPlug is made by the script of the outer one: it is looked up below)
         if ( createNodes && !pythonModuleAbsolutePath.empty() ) {
-            unsigned int savedPythonModuleVersion = (*it)->getPythonModuleVersion();
-            // The path that has been saved in the project might not be corresponding on this computer.
-            const QString qPyModulePath = findPyPlugScript(pythonModuleAbsolutePath);
-
-
-            //This is a python group plug-in, try to find the corresponding .py file, maybe a more recent version of the plug-in exists.
-            QFileInfo pythonModuleInfo(qPyModulePath);
-            // "Load PyPlugs in projects from .py if possible" off, or no .py found: load the Group saved in the project (#1646)
-            if ( !pythonModuleInfo.exists() || !appPTR->getCurrentSettings()->isLoadFromPyPlugsEnabled() ) {
+            const unsigned int savedVersion = (*it)->getPythonModuleVersion();
+            std::string installedID;
+            int installedVersion = -1;
+            versionNode.pyPlugID = pluginID;
+            versionNode.savedVersion = (int)savedVersion;
+            // Otherwise the Group saved in the project, with its saved PyPlug ID and version (see
+            // AppInstance::createNodeInternal()): "Load PyPlugs in projects from .py if possible" is off (#1646), no
+            // script is found, or the script can't be imported (the saved PyPlug ID may not be registered, which would
+            // drop the node and its children); or, in a project saved by Natron 2.6 or later, which has the whole
+            // Group, the installed version is not the saved one, here or in a PyPlug inside it (#2950).
+            if ( !appPTR->getCurrentSettings()->isLoadFromPyPlugsEnabled() ) {
                 pluginID = PLUGINID_NATRON_GROUP;
-                usingPythonModule = false;
-            } else {
-                std::string pythonPluginID, pythonPluginLabel, pythonIcFilePath, pythonGrouping, pythonDesc;
-                unsigned int pyVersion;
-                QString pythonModuleName = pythonModuleInfo.fileName();
-                if ( pythonModuleName.endsWith( QString::fromUtf8(".py") ) ) {
-                    pythonModuleName = pythonModuleName.remove(pythonModuleName.size() - 3, 3);
+            } else if ( isMadeByInstalledScript(**it, savedBy26, &installedID, &installedVersion) ) {
+                pluginID = installedID;
+                usingPythonModule = true;
+                pyPlugVersion = installedVersion;
+                // a project saved by an older Natron, with another version than the installed one
+                if ( installedVersion != (int)savedVersion ) {
+                    hasVersionNode = true;
+                    versionNode.pyPlugID = installedID;
+                    versionNode.installedVersion = installedVersion;
                 }
-
-                std::string stdModuleName = pythonModuleName.toStdString();
-                bool istoolset;
-                if ( NATRON_PYTHON_NAMESPACE::getGroupInfos(pythonModuleInfo.path().toStdString() + '/', stdModuleName, &pythonPluginID, &pythonPluginLabel, &pythonIcFilePath, &pythonGrouping, &pythonDesc, &istoolset, &pyVersion) ) {
-                    if (pyVersion != savedPythonModuleVersion) {
-                        std::map<std::string, bool>::iterator found = moduleUpdatesProcessed->find(stdModuleName);
-                        if ( found != moduleUpdatesProcessed->end() ) {
-                            if (found->second) {
-                                pluginID = pythonPluginID;
-                                usingPythonModule = true;
-                                pyPlugVersion = (int)pyVersion;
-                            } else {
-                                // "No" for an earlier node of this PyPlug: the Group saved in the project, as for that node
-                                pluginID = PLUGINID_NATRON_GROUP;
-                                usingPythonModule = false;
-                            }
-                        } else {
-                            StandardButtonEnum rep = Dialogs::questionDialog( ( (pyVersion > savedPythonModuleVersion) ? tr("New PyPlug version") : tr("Old PyPlug version") ).toStdString(),
-                                                                              ( tr("Version %1 of PyPlug \"%2\" was found in the PyPlug search path.").arg(pyVersion).arg( QString::fromUtf8( stdModuleName.c_str() ) ).toStdString() + '\n' +
-                                                                                tr("This file is using version %1.").arg(savedPythonModuleVersion).toStdString() + '\n' +
-                                                                               ( (pyVersion > savedPythonModuleVersion) ? tr("Would you like to use the newer version? Save the project to keep it.") : tr("Would you like to use the older version? Save the project to keep it.") ).toStdString() + '\n' +
-                                                                               tr("If you click 'No', the PyPlug found in this file will be used instead.").toStdString() ),
-                                                                              false,
-                                                                              StandardButtons(eStandardButtonYes | eStandardButtonNo) );
-                            if (rep == eStandardButtonYes) {
-                                pluginID = pythonPluginID;
-                                usingPythonModule = true;
-                                pyPlugVersion = (int)pyVersion;
-                            } else {
-                                pluginID = PLUGINID_NATRON_GROUP;
-                                usingPythonModule = false;
-                            }
-                            moduleUpdatesProcessed->insert( std::make_pair(stdModuleName, rep == eStandardButtonYes) );
-                        }
-                    } else {
-                        pluginID = pythonPluginID;
-                        usingPythonModule = true;
-                        pyPlugVersion = (int)pyVersion;
-                    }
+            } else {
+                pluginID = PLUGINID_NATRON_GROUP;
+                versionNode.installedVersion = installedVersion;
+                versionNode.loadedFromProject = true;
+                if (installedVersion < 0) {
+                    // (old projects saved the Group plug-in ID of a PyPlug, see NodeSerialization::loadAfterScriptName())
+                    hasVersionNode = (versionNode.pyPlugID != PLUGINID_NATRON_GROUP);
                 } else {
-                    // the script can't be imported: load the Group saved in the project, as when no script is found
-                    // (the saved PyPlug ID may not be registered, which would drop the node and its children)
-                    pluginID = PLUGINID_NATRON_GROUP;
-                    usingPythonModule = false;
+                    // the saved version may be the installed one, when a PyPlug inside it has another version
+                    hasVersionNode = ( installedVersion != (int)savedVersion );
                 }
             }
         } // if (!pythonModuleAbsolutePath.empty()) {
@@ -342,8 +457,8 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
 
         int majorVersion, minorVersion;
         if (usingPythonModule) {
-            // the version of the script found at the saved path, which is the saved version or the one the user chose:
-            // another version of the same PyPlug may be installed too
+            // the version of the script found at the saved path, which is the saved version, or the installed one in a
+            // project saved by a Natron older than 2.6: another version of the same PyPlug may be installed too
             majorVersion = pyPlugVersion;
             minorVersion = -1;
         } else {
@@ -441,8 +556,8 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
             }
         }
         if ( createNodes && !usingPythonModule && !pythonModuleAbsolutePath.empty() && n->getPluginPythonModule().empty() ) {
-            // The PyPlug could not be imported (AppInstance::setGroupLabelIDAndVersion()): the node is a Group with
-            // the nodes saved in the project, and it would be saved without its PyPlug.
+            // An old project, which saved the Group plug-in ID of a PyPlug that can't be imported (AppInstance::setSavedGroupPyPlug()):
+            // the node is a Group with the nodes saved in the project, and it would be saved without its PyPlug.
             QString text( tr("ERROR: The PyPlug %1 of the node %2 could not be found or imported (see the messages above): it was loaded as a Group with "
                              "the nodes saved in the project, and saving the project would drop the PyPlug.")
                           .arg( QString::fromUtf8( pythonModuleAbsolutePath.c_str() ) )
@@ -460,6 +575,10 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
             n->notifyKnobChangesSince(states, it->get());
         }
         assert(n);
+        if (hasVersionNode) {
+            versionNode.name = n->getFullyQualifiedName();
+            status.pyPlugVersions.push_back(versionNode);
+        }
 
         createdNodes[n] = *it;
 
@@ -469,18 +588,22 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
             const bool madeByScript = usingPythonModule || !createNodes;
             NodeGroup* isGrp = n->isEffectGroup();
             if ( isGrp && madeByScript && n->isPyPlug() && ( n->getMajorVersion() != (int)(*it)->getPythonModuleVersion() ) ) {
-                // Another version of the PyPlug than the project's, which the user chose (see above): its nodes may not
-                // be those that were saved, and the saved values would undo the changes of that version. A message, as for
-                // the update itself (ProjectPrivate::restoreFromSerialization()), not an entry of the error log.
-                appInst->appendToScriptEditor( tr("Project load: %1 uses version %2 of its PyPlug, the project saved version %3: the nodes inside it have the values of version %2.")
-                                               .arg( QString::fromUtf8( n->getFullyQualifiedName().c_str() ) )
-                                               .arg( n->getMajorVersion() )
-                                               .arg( (*it)->getPythonModuleVersion() ).toStdString() );
+                // The installed version of the PyPlug, which is not the project's (a project saved by a Natron older
+                // than 2.6, see above, or a PyPlug made by the script of another one in such a project): its nodes may not
+                // be those that were saved, and the saved values would undo the changes of that version.
+                if (!createNodes) {
+                    PyPlugVersionNode nested;
+                    nested.name = n->getFullyQualifiedName();
+                    nested.pyPlugID = n->getPluginID();
+                    nested.savedVersion = (int)(*it)->getPythonModuleVersion();
+                    nested.installedVersion = n->getMajorVersion();
+                    status.pyPlugVersions.push_back(nested);
+                }
             } else if (isGrp) {
                 EffectInstancePtr sharedEffect = isGrp->shared_from_this();
                 NodeGroupPtr sharedGrp = std::dynamic_pointer_cast<NodeGroup>(sharedEffect);
                 // the errors in the group (e.g. a child whose plug-in is missing) are errors of the project
-                status |= NodeCollectionSerialization::restoreFromSerialization(children, sharedGrp, !madeByScript, moduleUpdatesProcessed);
+                status |= NodeCollectionSerialization::restoreFromSerialization(children, sharedGrp, !madeByScript);
             } else {
                 ///For multi-instances, wait for the group to be entirely created then load the sub-tracks in a separate loop.
                 assert( n->isMultiInstance() );
@@ -491,7 +614,7 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
 
     for (std::list<NodeSerializationPtr>::const_iterator it = multiInstancesToRecurse.begin(); it != multiInstancesToRecurse.end(); ++it) {
         // the tracks of a multi-instance node of a PyPlug are its script's, as the node
-        status |= NodeCollectionSerialization::restoreFromSerialization( (*it)->getNodesCollection(), group, createNodes, moduleUpdatesProcessed );
+        status |= NodeCollectionSerialization::restoreFromSerialization( (*it)->getNodesCollection(), group, createNodes );
     }
 
 

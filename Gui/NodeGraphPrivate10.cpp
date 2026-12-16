@@ -34,6 +34,7 @@
 #include "Engine/NodeSerialization.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
+#include "Engine/NodeGroupSerialization.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/Project.h"
 #include "Engine/RotoLayer.h"
@@ -207,7 +208,11 @@ NodeGraphPrivate::pasteNode(const NodeSerializationPtr & internalSerialization,
                             bool clone,
                             std::map<std::string, std::string>* oldNewScriptNamesMapping)
 {
-    CreateNodeArgs args(internalSerialization->getPluginID(), grp);
+    // a PyPlug whose installed script doesn't make it with the copied version is a Group with the copied nodes, which
+    // keeps its PyPlug ID and version, as in a project load (#2950)
+    bool madeByScript = false;
+    const std::string pluginID = NodeCollectionSerialization::getPluginIDForCopy(*internalSerialization, &madeByScript);
+    CreateNodeArgs args(pluginID, grp);
     args.setProperty<NodeSerializationPtr>(kCreateNodeArgsPropNodeSerialization, internalSerialization);
     if (!parentName.empty()) {
         args.setProperty<std::string>(kCreateNodeArgsPropMultiInstanceParentName, parentName);
@@ -300,8 +305,9 @@ NodeGraphPrivate::pasteNode(const NodeSerializationPtr & internalSerialization,
         (*oldNewScriptNamesMapping)[internalSerialization->getNodeScriptName()] = n->getScriptName();
     }
 
-    // For PyPlugs, don't recurse otherwise we would recreate all nodes on top of the ones created by the python script
-    if ( !nodes.empty() && n->getPluginPythonModule().empty()) {
+    // For PyPlugs made by their script, don't recurse otherwise we would recreate all nodes on top of the ones created by
+    // the python script
+    if ( !nodes.empty() && !madeByScript ) {
         std::string parentName;
         NodeCollectionPtr collection;
         if (isGrp) {

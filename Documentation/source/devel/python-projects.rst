@@ -135,7 +135,10 @@ and *File > Save* it: Natron writes it again in its own, longer form, with the p
 clones (:meth:`Effect.setCloneOf()<NatronEngine.Effect.setCloneOf>`), and, for each Read, whether its
 decoder already took its parameters from its file (its ``ParamExistingInstance`` parameter): when the
 project loads, that Read keeps the values of the project and doesn't take them from the file again, as
-with a *.ntp* file.
+with a *.ntp* file. The links, aliases and expressions of the parameters come last, once all the
+nodes exist, as a *.ntp* file restores them: a parameter can be linked to a node that the script
+creates later, or to a node in another Group. These lines name each node by its path, e.g.
+``group.getNode("Dot1")`` or ``group.getNode("Group1.Dot1")``.
 
 Writing a project by hand:
 
@@ -176,20 +179,26 @@ Limitations
   their positions and inputs with
   :meth:`Group.setViewerWithoutGui()<NatronEngine.Group.setViewerWithoutGui>` when the Viewer is
   *None*.
-- The nodes added or removed from Python inside a PyPlug instance that was never edited: the instance
-  is saved as a reference to its PyPlug, which must be installed, with its parameters and the
-  parameters of the nodes directly inside it that are not at their default value (editing a PyPlug
-  instance converts it to a Group, which is saved with its nodes). These values are set whatever the
-  version of the installed PyPlug. A *.ntp* file restores them only when the installed PyPlug has the
-  saved version, and also restores the Roto shapes and the tracks of these nodes, and the nodes of the
-  Groups and PyPlugs inside the instance; a project saved by Natron 2.6 or later also restores the
-  parameters set back to their default value and the removed expressions.
-- The parameter definitions of such a PyPlug instance: the installed PyPlug creates its parameters,
-  and the script only sets their values. The instance gets the help texts, menu entries, ranges,
-  defaults and pages of the installed version of the PyPlug, and its user parameters (some may have
-  been added or removed), where a *.ntp* file keeps the ones it saved. The values of the parameters
-  that the installed PyPlug no longer has, and of the nodes inside it that it no longer creates, are
-  left out. So a Python project always follows the installed version of the PyPlug.
+- What the script of a PyPlug does when it makes a node, and its callbacks. The script writes each
+  PyPlug node, edited or not, as a Group with all its parameters and its nodes, PyPlugs inside it
+  included, then makes it that PyPlug again with
+  :meth:`Effect.setSavedGroupPyPlug()<NatronEngine.Effect.setSavedGroupPyPlug>`, as a *.ntp* file
+  saves it: the project renders as it was saved, whether the saved version of the PyPlug, another
+  one or none is installed, and the load lists the PyPlug nodes whose version is not installed. The
+  Group of each PyPlug and version is written once, in a function near the end of the script (named
+  after the PyPlug ID and the version, e.g. ``_natronPyPlug_fr_inria_Glow_v2``), which each node
+  of that PyPlug calls once it is created, before it sets its own parameter values and links. The
+  function doesn't write the value of a parameter that an expression, a link or an alias gives,
+  such as the parameters of its nodes that a PyPlug shows as its own: the node's own parameter
+  gives it. A node whose graph has other values than that function's, links to a node outside its Group,
+  or was edited (it is then a Group) is written in full. The
+  installed PyPlug's ``createInstance()`` and ``createInstanceExt()`` don't run, even when it has the
+  saved version, where a *.ntp* file runs them: what they set that the node's parameters don't hold
+  is not restored, e.g. ``setSubGraphEditable(False)``, so the node's graph can be edited again. As
+  when a *.ntp* file loads a node from what it saved, the callbacks of the node are those of the
+  installed version of the PyPlug, if one is installed. A script that creates a PyPlug with
+  :meth:`App.createNode()<NatronEngine.App.createNode>` and a version that isn't installed gets the
+  installed version, and the load lists the node.
 - The project information that every save changes (*Last Saved On*, *Last Author*, *Saved With*), so
   that saving the same project twice writes the same file.
 - A keyframe whose tangents Natron would compute differently (edited, or computed by an older Natron)
@@ -200,7 +209,7 @@ Limitations
   written by option ID: a layer menu, for instance, doesn't have its options yet when the script sets
   them. A *.ntp* file also saves the option of each keyframe of a menu whose options have IDs, which
   the keyframe gets back when the options change.
-- A missing plug-in or PyPlug stops the load, where a *.ntp* file would load the rest of the project.
+- A missing plug-in stops the load, where a *.ntp* file would load the rest of the project.
 - Saving a reloaded project again writes the same file.
 
 These losses are known:

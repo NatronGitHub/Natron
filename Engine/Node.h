@@ -1565,6 +1565,14 @@ public:
 
     bool isPyPlug() const;
 
+    /**
+     * @brief Whether this PyPlug is made of the nodes that a project or a copy saved for it, not by its installed
+     * script: its installed version is another one, or it is not installed (#2950). Its nodes are then saved and
+     * exported with it, as a Group's. setPluginIDAndVersionForGui() clears it.
+     **/
+    bool isPyPlugFromSavedGroup() const;
+    void setPyPlugFromSavedGroup(bool fromSavedGroup);
+
     std::string getPluginPythonModule() const;
 
     //Returns true if changed

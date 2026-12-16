@@ -82,6 +82,32 @@ struct MissingPluginNode
 };
 
 /**
+ * @brief A PyPlug node of a project file whose saved version is not the installed one, or which is not installed
+ * (#2950). A project saved by Natron 2.6 or later loads such a node from the Group that it saved, with its saved
+ * version; an older project, which didn't save the whole Group, uses the installed version, as Natron 2.5 did.
+ **/
+struct PyPlugVersionNode
+{
+    std::string name; // the fully qualified name of the node
+    std::string pyPlugID;
+    int savedVersion = -1;
+    int installedVersion = -1; // -1: not installed, or its script can't be imported
+    bool loadedFromProject = false; // the Group saved in the project, with savedVersion; else the installed script
+    // the script of a Python project asked for savedVersion, which is not installed: createNode() made installedVersion
+    bool askedByPythonScript = false;
+
+    /**
+     * @brief The list of these nodes for the user, one per line: name, PyPlug, versions, and the one used.
+     **/
+    static QString describe(const std::list<PyPlugVersionNode>& nodes);
+
+    /**
+     * @brief The message of a project load that lists these nodes, for the Script Editor (the output of NatronRenderer).
+     **/
+    static QString scriptEditorReport(const std::list<PyPlugVersionNode>& nodes);
+};
+
+/**
  * @brief What restoring the nodes of a project file reported (see NodeCollectionSerialization::restoreFromSerialization()).
  **/
 struct NodesRestoreStatus
@@ -94,12 +120,15 @@ struct NodesRestoreStatus
     bool dataLost = false;
     // The nodes whose plug-in is missing or unsupported, loaded as placeholders, in the order of the file.
     std::list<MissingPluginNode> missingPlugins;
+    // The PyPlug nodes whose saved version is not the installed one, or which are not installed, in the order of the file.
+    std::list<PyPlugVersionNode> pyPlugVersions;
 
     NodesRestoreStatus& operator|=(const NodesRestoreStatus& other)
     {
         showErrorLog = showErrorLog || other.showErrorLog;
         dataLost = dataLost || other.dataLost;
         missingPlugins.insert( missingPlugins.end(), other.missingPlugins.begin(), other.missingPlugins.end() );
+        pyPlugVersions.insert( pyPlugVersions.end(), other.pyPlugVersions.begin(), other.pyPlugVersions.end() );
 
         return *this;
     }
@@ -141,11 +170,41 @@ public:
      * node gives its saved state (parameters, Roto shapes, tracks, links and expressions) to the node of the same
      * script name, which the script made with the same plug-in and major version; another saved node is reported in
      * the error log, not created. The connections are the script's.
+     * A PyPlug of a project saved by Natron 2.6 or later is made by its installed script only if the installed
+     * version is the saved one, and so are those of the PyPlugs saved inside it; otherwise it is the Group saved in
+     * the project, with the saved PyPlug ID and version (#2950). See PyPlugVersionNode.
      **/
     static NodesRestoreStatus restoreFromSerialization(const std::list<NodeSerializationPtr> & serializedNodes,
                                                        const NodeCollectionPtr& group,
-                                                       bool createNodes,
-                                                       std::map<std::string, bool>* moduleUpdatesProcessed) WARN_UNUSED_RETURN;
+                                                       bool createNodes) WARN_UNUSED_RETURN;
+
+    /**
+     * @brief Whether the installed script of the PyPlug that serialization saved (its PythonModule, not empty) makes
+     * the node, rather than the nodes saved with it (#2950): its script is found and can be imported and, if
+     * savedWholeGroup (a project saved by Natron 2.6 or later, or a copy of a node), its version is the saved one, and
+     * so are those of the PyPlugs saved inside it. Otherwise the node is a Group with the saved nodes, which keeps its
+     * PyPlug ID and version (AppInstance::setSavedGroupPyPlug()). installedID and installedVersion (if not null) get
+     * the installed PyPlug, or are left unchanged if it is not found or its script can't be imported.
+     **/
+    static bool isMadeByInstalledScript(const NodeSerialization& serialization,
+                                        bool savedWholeGroup,
+                                        std::string* installedID,
+                                        int* installedVersion);
+
+    /**
+     * @brief The version of the installed PyPlug of the module savedModule (see findPyPlugScript()), or -1 if it is
+     * not found, its script can't be imported, or it is another PyPlug than savedID (a script of the same file name).
+     **/
+    static int getInstalledPyPlugVersion(const std::string& savedModule, const std::string& savedID);
+
+    /**
+     * @brief The plug-in ID with which to create a copy of the node that serialization saved (a paste, a duplicate, a
+     * clone, Ctrl+G), and whether the copy is made by its PyPlug's script (madeByScript), which then makes the nodes
+     * inside it: they are not created from serialization. As for a project load, a PyPlug whose installed script
+     * doesn't make it with the saved version is a Group with the saved nodes (isMadeByInstalledScript()).
+     **/
+    static std::string getPluginIDForCopy(const NodeSerialization& serialization,
+                                          bool* madeByScript);
 
     /**
      * @brief The script (.py) of the PyPlug that a project saved as savedModule (a path, or a file name, with or
@@ -155,6 +214,11 @@ public:
      * exists; the first file of that name in the PyPlug search paths, recursively (#1645).
      */
     static QString findPyPlugScript(const std::string& savedModule) WARN_UNUSED_RETURN;
+
+    /**
+     * @brief The file name of the script path, after its last / or \ (a path saved on Windows may use backslashes).
+     */
+    static QString pyPlugFileName(const QString& path) WARN_UNUSED_RETURN;
 
 private:
 

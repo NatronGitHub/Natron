@@ -390,7 +390,7 @@ The default beforeNodeRemoval callback that will be set for new projects.
 
 **Load PyPlugs in projects from .py if possible**
 
-When checked, if a project contains a PyPlug, it will try to first load the PyPlug from the .py file. If the version of the PyPlug has changed Natron will ask you whether you want to upgrade to the new version of the PyPlug in your project. If the .py file is not found, it will fallback to the same behavior as when this option is unchecked. When unchecked the PyPlug will load as a regular group with the information embedded in the project file.
+When checked, if a project contains a PyPlug, it will try to first load the PyPlug from the .py file, if it has the version saved in the project. A project saved by Natron 2.5 or older uses the version of the .py file. If the .py file is not found, or has another version in a project saved by Natron 2.6 or later, it will fallback to the same behavior as when this option is unchecked. When unchecked the PyPlug will load with the information embedded in the project file, and keep its saved version. A project saved as a Python script always loads each PyPlug with the information it saved, regardless of this option.
 
 **Print auto-declared variables in the Script Editor**
 

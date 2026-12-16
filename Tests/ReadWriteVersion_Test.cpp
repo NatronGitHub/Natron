@@ -838,19 +838,41 @@ TEST(ReadWriteVersion, PyPlugTellsThePlugin)
     check(project->getNodeByName(instanceName), 9, "project", false);
     project->resetProject();
 
-    // a PyPlug that a Python project's script creates: its decoders are told once its own script has ended, although
-    // the project's script still runs
+    // a PyPlug that a Python project's script creates with app.createNode() (a script written by hand, or by an
+    // earlier build: Natron now writes a PyPlug node as its Group, whose nodes keep their saved values as in a .ntp
+    // load): its decoders are told once its own script has ended, although the project's script still runs
+    {
+        const QString pyName = QString::fromUtf8("PyPlugUserEdits.py");
+        ASSERT_TRUE( NatronTest::writeFile( dir + pyName, QByteArray( ( std::string(NATRON_PROJECT_PYTHON_MAGIC "\n"
+                                                                                    "lastNode = app.createNode('") + pluginID + "')\n"
+                                                                        "lastNode.setScriptName('PyInstance')\n" ).c_str() ) ) );
+        testing::internal::CaptureStdout();
+        const bool pyLoaded = project->loadProject(dir, pyName);
+        const std::string pyOutput = testing::internal::GetCapturedStdout();
+        ASSERT_TRUE(pyLoaded) << pyOutput;
+        check(project->getNodeByName("PyInstance"), 7, "Python project", false);
+        project->resetProject();
+    }
+    // a Python project that Natron saves: the PyPlug node, written as its Group, keeps the values of its nodes
     {
         NodePtr pyInstance = createPyPlugNode(pluginID, project);
         ASSERT_TRUE(pyInstance);
         const std::string pyInstanceName = pyInstance->getScriptName();
-        ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("PyPlugUserEdits.py"), &savedPath, eProjectFileFormatPython ) );
+        pyInstance.reset();
+        ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("PyPlugSaved.py"), &savedPath, eProjectFileFormatPython ) );
         project->resetProject();
         testing::internal::CaptureStdout();
-        const bool pyLoaded = project->loadProject( dir, QString::fromUtf8("PyPlugUserEdits.py") );
+        const bool pyLoaded = project->loadProject( dir, QString::fromUtf8("PyPlugSaved.py") );
         const std::string pyOutput = testing::internal::GetCapturedStdout();
         ASSERT_TRUE(pyLoaded) << pyOutput;
-        check(project->getNodeByName(pyInstanceName), 7, "Python project", false);
+        const NodePtr loaded = project->getNodeByName(pyInstanceName);
+        ASSERT_TRUE(loaded) << pyOutput;
+        EXPECT_TRUE( loaded->isPyPlugFromSavedGroup() ) << pyOutput;
+        for (const std::string& name : names) {
+            const NodePtr node = loaded->isEffectGroup()->getNodeByName(name);
+            ASSERT_TRUE(node) << name;
+            EXPECT_EQ( 7, knobOf<KnobInt>(node, kParamUpdated)->getValue() ) << name;
+        }
         project->resetProject();
     }
 

@@ -69,6 +69,7 @@ set(Tests_SOURCES
     NaNGuards_FastMath.cpp
     NaNGuards_Test.cpp
     NatronPath_Test.cpp
+    NewerMajorNodes_Test.cpp
     NodeCreatedCallback_Test.cpp
     NodeDestroyed_Test.cpp
     NodeGroup_Test.cpp
@@ -150,6 +151,7 @@ set(Tests_SOURCES
     ProjectAutoSave_Test.cpp
     ProjectDefaultLayers_Test.cpp
     PyEffectEquality_Test.cpp
+    PyPlugSavedVersion_Test.cpp
     PyPlugToolset_Test.cpp
     PyExprUtilsNoise_Test.cpp
     PyParamDefault_Test.cpp

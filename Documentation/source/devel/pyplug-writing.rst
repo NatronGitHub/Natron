@@ -315,6 +315,15 @@ The exported file has this layout:
   ``getIconPath()`` and ``getPluginDescription()`` if you gave an icon and a description;
 - ``createInstance(app, group)``, which creates the user parameters of the group, then each node
   with its parameters, then the connections and the expressions. Viewer nodes are not exported.
+  A link to a parameter of a node outside the Group names that node by its path in the project
+  (``app.getNode("Transform1")``), so it works only in a project that has that node.
+  A PyPlug node inside the Group is written with all its nodes, then made that PyPlug again with
+  :meth:`Effect.setSavedGroupPyPlug()<NatronEngine.Effect.setSavedGroupPyPlug>`; as in a project
+  saved as a Python script (see :ref:`pythonProjects`), the Group of each inner PyPlug and version
+  is written once, in a function after ``createInstance()``, which its nodes call: the exported
+  PyPlug keeps the version that the inner PyPlug had at the export, and a new version of the inner
+  PyPlug doesn't change it (to follow a new version, update that node and export again). Such a
+  file needs Natron 2.6 or later: Natron 2.5 has no ``setSavedGroupPyPlug()``.
 
 Exporting the Group again overwrites the file, so don't edit it.
 Put hand-written code in a second file, ``<Label>Ext.py``, in the same directory. The exported
@@ -362,8 +371,8 @@ version returned by ``getVersion()`` and keep the old file too. A project restor
 it saved for the nodes inside a PyPlug node when it uses the saved version (see the note in
 :ref:`pyplugWriting-update`): a new value inside the PyPlug reaches the existing projects only
 when they use a new version. Several versions of the same plug-in ID can be installed side by
-side: new nodes use the highest version, a project uses the file of the name that it saved (and
-asks which version to use if that file has another version), and
+side: new nodes use the highest version, a project uses the file of the name that it saved when that
+file has the saved version (see :ref:`natronPath` for a file of another version), and
 ``app.createNode(pluginID, majorVersion)`` picks a given one. If two files have the same plug-in ID
 and version, Natron uses the first one found in the search paths. The two versions must be in
 files with different names, e.g. ``MyEffect.py`` and ``MyEffect2.py``: Natron loads only one file
@@ -393,18 +402,25 @@ parameters...* still make the node editable.
 
 A project stores the whole content of each PyPlug node (its nodes, parameters and connections),
 with the path and the version of the PyPlug file. A project therefore opens on a computer where the
-PyPlug isn't installed: its nodes are loaded as Groups, and the callbacks defined in the PyPlug
-don't run.
+PyPlug isn't installed: its nodes are loaded from that content, and keep their PyPlug ID and version,
+but the callbacks defined in the PyPlug's files don't run. When another version of the PyPlug is
+installed, the node is loaded from that content too, but its callbacks are those of the installed
+version: Python has one module per name, so the callbacks that the node saved call the functions of
+the installed files, on nodes that these files didn't make. A copy of such a node (copy and paste,
+duplicate, clone, or *Group from selection*) keeps its nodes, its PyPlug ID and its version. A
+project saved as a Python script, and *Export as PyPlug*, write every PyPlug node with its nodes,
+whichever version of the PyPlug is installed, so that it loads with the saved version; the
+PyPlug's script doesn't run when such a file is loaded (see :ref:`pythonProjects`).
 
 .. note::
 
     With the *Load PyPlugs in projects from .py if possible* preference (*Python* tab) checked
-    (the default), Natron runs the installed PyPlug file again for each PyPlug node of a project,
-    and asks whether to use it when its version differs from the one saved in the project. When it
-    is unchecked, or when the PyPlug file isn't found or can't be imported, Natron loads each
-    PyPlug node from the content saved in the project (see :ref:`natronPath` for where the file is
-    looked for). From Natron 2.2.3 to the 2.6 betas, the preference had the opposite
-    effect.
+    (the default), Natron runs the installed PyPlug file again for each PyPlug node of a project
+    whose version is the one saved in the project. When it is unchecked, when the PyPlug file
+    isn't found or can't be imported, or when its version differs from the saved one in a project
+    saved by Natron 2.6 or later, Natron loads each PyPlug node from the content saved in the
+    project (see :ref:`natronPath` for where the file is looked for, and for the projects of older
+    versions). From Natron 2.2.3 to the 2.6 betas, the preference had the opposite effect.
 
     When the PyPlug file is run again, the nodes inside the PyPlug node and their connections are
     the ones that the file makes. If the project saved this version of the PyPlug, each of these
@@ -416,9 +432,9 @@ don't run.
     file makes between the parameters of the PyPlug node and those of its nodes are kept. A node
     that the project saved but the file no longer makes, or makes with another plug-in or another
     major version of it (the PyPlug changed without a new version), keeps the values of the file,
-    and the error log says so. If you choose the other version of the PyPlug, the nodes inside it
-    get the values of that version, and only the parameters of the PyPlug node itself keep the
-    project's. Natron 2.5 and older gave these nodes the values of the file, whatever the project
+    and the error log says so. When a project saved by Natron 2.5 or older uses another version of
+    the PyPlug, the nodes inside it get the values of that version, and only the parameters of the
+    PyPlug node itself keep the project's. Natron 2.5 and older gave these nodes the values of the file, whatever the project
     saved, and a project also saves values that nobody edited (e.g. a size that followed the
     project format when the node was made): a project saved by Natron 2.5 or older, with the PyPlug
     version that it saved installed, may render differently than in Natron 2.5.

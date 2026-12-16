@@ -573,7 +573,8 @@ TEST(OfxProjectLoad, AnimatedValuesChangedAfterLoadAreLogged)
 }
 
 // A project whose PyPlug was updated at load is not saved by the load, which never writes the file (#2424): it is
-// modified, and the user decides, also when the plug-ins changed saved values in the actions after the load.
+// modified, and the user decides, also when the plug-ins changed saved values in the actions after the load. Only a
+// project saved by Natron 2.5 is updated: a later one keeps its PyPlug versions (#2950, PyPlugSavedVersion_Test.cpp).
 // The PyPlug makes a node that derives "derived" from its Source, through the GroupInput: the action changes it only
 // when the PyPlug is connected.
 TEST(OfxProjectLoad, PyPlugUpdateIsNotSaved)
@@ -612,7 +613,7 @@ TEST(OfxProjectLoad, PyPlugUpdateIsNotSaved)
                                              false, false, 0, false, 2, 0, false );
     ASSERT_TRUE(plugin);
     plugin->setPythonModule(dir + moduleName);
-    // NodeCollectionSerialization::restoreFromSerialization() offers the PyPlug update only when the preference
+    // NodeCollectionSerialization::restoreFromSerialization() updates the PyPlug only when the preference
     // "loadFromPyFile" is on, as its tooltip says (it was the reverse from 2.2.3 to 2.6, #1646)
     KnobBoolPtr loadFromPyFile = std::dynamic_pointer_cast<KnobBool>( appPTR->getCurrentSettings()->getKnobByName("loadFromPyFile") );
     ASSERT_TRUE( bool(loadFromPyFile) );
@@ -621,7 +622,7 @@ TEST(OfxProjectLoad, PyPlugUpdateIsNotSaved)
 
     AppInstancePtr app = appPTR->getTopLevelInstance();
     ProjectPtr project = app->getProject();
-    // two projects with the PyPlug, version 1: connected to a source (the action changes "derived") or not
+    // two projects of Natron 2.5 with the PyPlug, version 1: connected to a source (the action changes "derived") or not
     for (int connected = 0; connected < 2; ++connected) {
         const QString name = QString::fromUtf8("ProjectLoadPyPlug%1.ntp").arg(connected);
         project->resetProject();
@@ -645,6 +646,7 @@ TEST(OfxProjectLoad, PyPlugUpdateIsNotSaved)
         const QByteArray version1("<PythonModuleVersion>1</PythonModuleVersion>");
         ASSERT_EQ( 1, contents.count(version2) );
         contents.replace(version2, version1);
+        ASSERT_TRUE( NatronTest::markSavedByNatron25(&contents) );
         ASSERT_TRUE( writeFile(dir + name, contents) );
     }
     project->resetProject();
@@ -655,9 +657,8 @@ TEST(OfxProjectLoad, PyPlugUpdateIsNotSaved)
         const bool loaded = project->loadProject(dir, name);
         output = testing::internal::GetCapturedStdout();
         ASSERT_TRUE(loaded) << output;
-        // the update was offered and accepted (the background app answers yes), and not saved: the file is
-        // unchanged (no backup either), and the project is modified
-        EXPECT_NE( std::string::npos, output.find("QUESTION ASKED: New PyPlug version") ) << output;
+        // the PyPlug was updated, and not saved: the file is unchanged (no backup either), and the project is modified
+        EXPECT_NE( std::string::npos, output.find("uses the installed version 2; the project, saved by a Natron older than 2.6, has version 1.") ) << output;
         EXPECT_EQ( 1, readFile(dir + name).count("<PythonModuleVersion>1</PythonModuleVersion>") ) << "connected " << connected;
         EXPECT_FALSE( QFile::exists( dir + name + QString::fromUtf8(".~1~") ) ) << "connected " << connected;
         EXPECT_FALSE( project->isSaveUpToDate() ) << "connected " << connected;
@@ -884,7 +885,8 @@ TEST(OfxProjectLoad, InstanceChangedAfterPyPlugToolsetAndPythonProject)
 }
 
 // A project's PyPlug whose file moved since the project was saved is found by its file name in the PyPlug search
-// paths (NATRON_PLUGIN_PATH, recursively), so its version is compared and the update offered (#1645): the search
+// paths (NATRON_PLUGIN_PATH, recursively), so its version is compared and, in a project of Natron 2.5, the PyPlug
+// updated (#1645): the search
 // was given the saved absolute path, which can't be found, and it looked in sub-directories relative to the current
 // directory.
 TEST(OfxProjectLoad, MovedPyPlugIsFoundInSearchPaths)
@@ -918,15 +920,14 @@ TEST(OfxProjectLoad, MovedPyPlugIsFoundInSearchPaths)
                                              false, false, 0, false, 2, 0, false );
     ASSERT_TRUE(plugin);
     plugin->setPythonModule(savedDir + moduleName);
-    // NodeCollectionSerialization::restoreFromSerialization() loads the PyPlugs from their file, and offers the
-    // update, only when the preference "loadFromPyFile" is on, as its tooltip says (it was the reverse from 2.2.3
-    // to 2.6, #1646)
+    // NodeCollectionSerialization::restoreFromSerialization() loads the PyPlugs from their file, and updates them,
+    // only when the preference "loadFromPyFile" is on, as its tooltip says (it was the reverse from 2.2.3 to 2.6, #1646)
     KnobBoolPtr loadFromPyFile = std::dynamic_pointer_cast<KnobBool>( appPTR->getCurrentSettings()->getKnobByName("loadFromPyFile") );
     ASSERT_TRUE( bool(loadFromPyFile) );
     const bool oldLoadFromPyFile = loadFromPyFile->getValue();
     loadFromPyFile->setValue(true);
 
-    // a project with the PyPlug, version 1
+    // a project of Natron 2.5 with the PyPlug, version 1
     AppInstancePtr app = appPTR->getTopLevelInstance();
     ProjectPtr project = app->getProject();
     const QString name = QString::fromUtf8("MovedPyPlug.ntp");
@@ -944,6 +945,7 @@ TEST(OfxProjectLoad, MovedPyPlugIsFoundInSearchPaths)
     const QByteArray version1("<PythonModuleVersion>1</PythonModuleVersion>");
     ASSERT_EQ( 1, contents.count(version2) );
     contents.replace(version2, version1);
+    ASSERT_TRUE( NatronTest::markSavedByNatron25(&contents) );
     ASSERT_TRUE( writeFile(dir + name, contents) );
     project->resetProject();
 
@@ -962,8 +964,8 @@ TEST(OfxProjectLoad, MovedPyPlugIsFoundInSearchPaths)
     const bool loaded = project->loadProject(dir, name);
     output = testing::internal::GetCapturedStdout();
     EXPECT_TRUE(loaded) << output;
-    // the update was offered and accepted (the background app answers yes); the load doesn't write the file (#2424)
-    EXPECT_NE( std::string::npos, output.find("QUESTION ASKED: New PyPlug version") ) << output;
+    // the PyPlug was found and updated; the load doesn't write the file (#2424)
+    EXPECT_NE( std::string::npos, output.find("uses the installed version 2; the project, saved by a Natron older than 2.6, has version 1.") ) << output;
     EXPECT_EQ( contents, readFile(dir + name) ) << output;
     EXPECT_FALSE( project->isSaveUpToDate() );
 
@@ -1055,8 +1057,8 @@ TEST(OfxProjectLoad, ProjectPyPlugIsFoundByFileName)
             const bool loaded = project->loadProject( dir, QString::fromUtf8(name) );
             const std::string output = testing::internal::GetCapturedStdout();
             EXPECT_TRUE(loaded) << name << ", loadFromPyFile " << fromPyFile << ": " << output;
-            // the saved version is the version of this Natron's PyPlug: nothing to ask
-            EXPECT_EQ( std::string::npos, output.find("PyPlug version") ) << name << ", loadFromPyFile " << fromPyFile << ": " << output;
+            // the saved version is the version of this Natron's PyPlug: nothing to list
+            EXPECT_EQ( std::string::npos, output.find("Project load: PyPlugs saved with another version") ) << name << ", loadFromPyFile " << fromPyFile << ": " << output;
             const NodesList nodes = project->getNodes();
             ASSERT_EQ( 1, (int)nodes.size() ) << name << ", loadFromPyFile " << fromPyFile;
             const QString module = QString::fromUtf8( nodes.front()->getPluginPythonModule().c_str() );

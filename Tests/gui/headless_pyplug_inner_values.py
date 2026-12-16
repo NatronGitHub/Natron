@@ -9,9 +9,9 @@ removed), in a Group or a PyPlug inside the PyPlug too, and the aliases that the
 of the PyPlug that the project saved is used, although a newer one is installed. An instance that was not edited
 has the script's values. A saved node that the script doesn't make, or makes with another plug-in, keeps the
 script's values, and that is not an error of the load. A project saved with another version of the PyPlug than the
-one found (NatronRenderer answers "yes" to "use the other version?") gets that version's values. In a project saved
-by Natron 2.5 the saved values go over the script's. A Python project (.py) restores the parameters of the nodes
-too.
+one found loads the instance from the nodes that it saved, with their values. In a project saved
+by Natron 2.5 the saved values go over the script's. A Python project (.py), which writes each PyPlug instance as
+its Group, restores the whole state of its nodes too.
 """
 import os
 import re
@@ -65,9 +65,6 @@ SCRIPT_STATE = {"premultiply": False, "feather": 10., "opacity": ("thisGroup.amo
 EDITED_STATE = {"premultiply": True, "feather": 25., "opacity": ("thisGroup.amount.get() / 2", 0.375),
                 "otherMaskInvert": False, "otherMix": ("", 0.3),
                 "subPremultiply": True, "subOpacity": 0.4, "track": (15., 20.), "shapes": 1}
-# the values of the script, with the parameters of the PyPlug node edited
-SCRIPT_STATE_EDITED_PYPLUG = dict(SCRIPT_STATE, opacity=("thisGroup.amount.get()", 0.75),
-                                  otherMix=("thisGroup.amount.get()", 0.75), subOpacity=0.4)
 
 
 def edit(app, name):
@@ -168,16 +165,14 @@ def main(app):
         check(state(app, edited_name) == expected,
               "Merge saved with another major version: %s" % (state(app, edited_name),))
 
-        # saved with another version of the PyPlug: the values of the version found
+        # saved with another version of the PyPlug: the instance is loaded from the nodes that the project saved
         text_version, count = re.subn(r"(<PythonModule>[^<]*NatronTestInnerValues\.py</PythonModule>\s*"
                                       r"<PythonModuleVersion>)1(</PythonModuleVersion>)", r"\g<1>0\g<2>", text)
         check(count == 3, "%d instances of %s in the saved project" % (count, PYPLUG))
         app = load(app, write(os.path.join(tmp, "other-version.ntp"), text_version))
-        check(not app.projectLoadedWithErrors(), "the choice of another version is an error of the load")
-        # the parameters of the PyPlug node are the project's, the nodes inside it have the values of version 1
-        check(state(app, edited_name) == SCRIPT_STATE_EDITED_PYPLUG, "other version: %s" % (state(app, edited_name),))
-        check(state(app, nested_name) == SCRIPT_STATE_EDITED_PYPLUG,
-              "nested, other version: %s" % (state(app, nested_name),))
+        check(not app.projectLoadedWithErrors(), "another saved version is an error of the load")
+        check(state(app, edited_name) == EDITED_STATE, "other version: %s" % (state(app, edited_name),))
+        check(state(app, nested_name) == EDITED_STATE, "nested, other version: %s" % (state(app, nested_name),))
 
         # saved by Natron 2.5, which didn't save every parameter with an expression: the saved values go over the
         # script's, which keeps its expression and the value that was set back to its default
@@ -189,11 +184,12 @@ def main(app):
         check(state(app, edited_name) == expected, "Natron 2.5: %s" % (state(app, edited_name),))
         check(state(app, nested_name) == expected, "Natron 2.5, nested: %s" % (state(app, nested_name),))
 
-        # a Python project sets the parameters of the nodes inside a PyPlug (not those of a Group inside it, nor the
-        # Roto shapes)
+        # a Python project writes each PyPlug instance as its Group, with its nodes (also those of a Group inside it,
+        # the Roto shapes and the tracks)
         app = load(app, py)
-        check(app.getNode(edited_name + ".Roto").getParam("premultiply").getValue(), ".py: premultiply not restored")
-        check(state(app, unedited_name)["feather"] == 10., ".py: not version 1")
+        check(state(app, edited_name) == EDITED_STATE, ".py: %s" % (state(app, edited_name),))
+        check(state(app, unedited_name) == SCRIPT_STATE, ".py, unedited instance: %s" % (state(app, unedited_name),))
+        check(state(app, nested_name) == EDITED_STATE, ".py, nested: %s" % (state(app, nested_name),))
 
 
 natronheadless.run(main)

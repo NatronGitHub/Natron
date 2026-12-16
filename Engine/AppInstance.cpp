@@ -1922,6 +1922,66 @@ AppInstance::setGroupLabelIDAndVersion(const NodePtr& node,
     }
 }
 
+// The PyPlug of a Group made from the nodes that a project, a copy or a Python script saved for it, not by its script:
+// a project saved by Natron 2.6 or later, or a copy, has another version of the PyPlug than the installed one, or one
+// that is not installed, or "Load PyPlugs in projects from .py if possible" is off
+// (NodeCollectionSerialization::isMadeByInstalledScript()). The node keeps the saved PyPlug ID and version, so that
+// it is saved back as that PyPlug (#2950), and gets the directory of the installed script, found as when the project
+// is loaded (#1920), even if the project saved only a file name or a path of another machine (its resources, the
+// export dialog). Its label, grouping, description and icon are those of the installed script of the same ID (of any
+// version), or its module name alone.
+void
+AppInstance::setSavedGroupPyPlug(const NodePtr& node,
+                                 const std::string& savedModule,
+                                 const std::string& savedID,
+                                 unsigned int savedVersion)
+{
+    assert(node);
+    QString pythonModulePath = NodeCollectionSerialization::findPyPlugScript(savedModule);
+    if ( pythonModulePath.isEmpty() ) {
+        pythonModulePath = QString::fromUtf8( savedModule.c_str() );
+    }
+    // a file name alone, which was not found, has no path: the module is imported by its name
+    QString moduleName = NodeCollectionSerialization::pyPlugFileName(pythonModulePath);
+    const QString modulePath = pythonModulePath.left( pythonModulePath.size() - moduleName.size() );
+    QtCompat::removeFileExtension(moduleName);
+    if ( savedID.empty() || (savedID == PLUGINID_NATRON_GROUP) ) {
+        // an old project, which saved the Group plug-in ID of a PyPlug (see NodeSerialization::loadAfterScriptName()):
+        // the installed PyPlug, if its script can be imported
+        setGroupLabelIDAndVersion(node, modulePath, moduleName);
+        node->setPyPlugFromSavedGroup(true);
+
+        return;
+    }
+    std::string pluginID, pluginLabel, iconFilePath, pluginGrouping, description;
+    unsigned int version;
+    bool istoolset;
+    const bool hasInfos = NATRON_PYTHON_NAMESPACE::getGroupInfos(modulePath.toStdString(), moduleName.toStdString(), &pluginID, &pluginLabel, &iconFilePath,
+                                                                 &pluginGrouping, &description, &istoolset, &version);
+    if ( !hasInfos || (pluginID != savedID) ) {
+        pluginLabel = moduleName.toStdString();
+        iconFilePath.clear();
+        pluginGrouping.clear();
+        description.clear();
+    }
+    QString module = modulePath + moduleName + QString::fromUtf8(".py");
+    if ( hasInfos && (pluginID != savedID) ) {
+        // the script found is another PyPlug, whose script has the same file name: the node keeps the saved module
+        module = QString::fromUtf8( savedModule.c_str() );
+        if ( !module.endsWith( QString::fromUtf8(".py") ) ) {
+            module.append( QString::fromUtf8(".py") );
+        }
+    }
+    std::list<std::string> grouping;
+    const QStringList groupingSplits = QString::fromUtf8( pluginGrouping.c_str() ).split( QLatin1Char('/'), Qt::SkipEmptyParts );
+    for (const QString& g : groupingSplits) {
+        grouping.push_back( g.toStdString() );
+    }
+    node->setPluginIDAndVersionForGui(grouping, pluginLabel, savedID, description, iconFilePath, savedVersion);
+    node->setPluginPythonModule( module.toStdString() );
+    node->setPyPlugFromSavedGroup(true);
+}
+
 NodePtr
 AppInstance::createReader(const std::string& filename,
                           CreateNodeArgs& args)
@@ -2211,7 +2271,17 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
         bool disableLoadFromScript = args.getProperty<bool>(kCreateNodeArgsPropDoNotLoadPyPlugFromScript);
         if (!disableLoadFromScript) {
             try {
-                return createNodeFromPythonModule(plugin, args);
+                const NodePtr pyPlug = createNodeFromPythonModule(plugin, args);
+                // the script of a Python project asked for a version of the PyPlug that is not installed: the load
+                // lists it, as an .ntp load lists the PyPlugs of another version (#2950); not the PyPlugs that the
+                // script of another PyPlug creates. Natron now writes every PyPlug node as its Group (#2991): these are
+                // the scripts that earlier builds of Natron, or other programs, wrote
+                if ( pyPlug && (versionMajor != -1) && (pyPlug->getMajorVersion() != versionMajor) &&
+                     getProject()->isRunningPythonProjectScript() && !isCreatingPyPlug() ) {
+                    getProject()->notePyPlugVersionOfPythonProject(pyPlug, versionMajor);
+                }
+
+                return pyPlug;
             } catch (const std::exception& e) {
                 if (!isSilentCreation) {
                     Dialogs::errorDialog(tr("Plugin error").toStdString(),
@@ -2378,27 +2448,8 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
         bool autoConnect = args.getProperty<bool>(kCreateNodeArgsPropAutoConnect);
         bool createInitialNodes = !args.getProperty<bool>(kCreateNodeArgsPropNodeGroupDisableCreateInitialNodes);
         if (serialization) {
-            if ( serialization && !serialization->getPythonModule().empty() ) {
-                // the script found as when the project is loaded (#1920), so that the node gets the directory of its
-                // PyPlug (its resources, the export dialog), even if the project saved only a file name or a path of
-                // another machine
-                QString pythonModulePath = NodeCollectionSerialization::findPyPlugScript( serialization->getPythonModule() );
-                if ( pythonModulePath.isEmpty() ) {
-                    pythonModulePath = QString::fromUtf8( serialization->getPythonModule().c_str() );
-                }
-                QString moduleName;
-                QString modulePath;
-                // a path saved on Windows may use backslashes
-                int foundLastSlash = std::max( pythonModulePath.lastIndexOf( QChar::fromLatin1('/') ), pythonModulePath.lastIndexOf( QChar::fromLatin1('\\') ) );
-                if (foundLastSlash != -1) {
-                    modulePath = pythonModulePath.mid(0, foundLastSlash + 1);
-                    moduleName = pythonModulePath.remove(0, foundLastSlash + 1);
-                } else {
-                    // a file name alone, which was not found: the module is imported by its name
-                    moduleName = pythonModulePath;
-                }
-                QtCompat::removeFileExtension(moduleName);
-                setGroupLabelIDAndVersion(node, modulePath, moduleName);
+            if ( !serialization->getPythonModule().empty() ) {
+                setSavedGroupPyPlug( node, serialization->getPythonModule(), serialization->getPluginID(), serialization->getPythonModuleVersion() );
             }
             onGroupCreationFinished(node, serialization, autoConnect);
         } else if ( createInitialNodes && !serialization  && createGui && !_imp->_creatingGroup && (isGrp->getPluginID() == PLUGINID_NATRON_GROUP) ) {

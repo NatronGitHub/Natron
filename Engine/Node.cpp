@@ -5794,6 +5794,7 @@ Node::setPluginIDAndVersionForGui(const std::list<std::string>& grouping,
         _imp->pyPlugInfo.pyPlugLabel = pluginLabel;
         _imp->pyPlugInfo.pyPlugGrouping = grouping;
         _imp->pyPlugInfo.pyPlugIconFilePath = pluginIconFilePath;
+        _imp->pyPlugInfo.fromSavedGroup = false;
     }
 
     if (!nodeGui) {
@@ -5837,6 +5838,22 @@ bool
 Node::isPyPlug() const
 {
     return _imp->pyPlugInfo.isPyPlug;
+}
+
+bool
+Node::isPyPlugFromSavedGroup() const
+{
+    QMutexLocker k(&_imp->pyPluginInfoMutex);
+
+    return _imp->pyPlugInfo.isPyPlug && _imp->pyPlugInfo.fromSavedGroup;
+}
+
+void
+Node::setPyPlugFromSavedGroup(bool fromSavedGroup)
+{
+    QMutexLocker k(&_imp->pyPluginInfoMutex);
+
+    _imp->pyPlugInfo.fromSavedGroup = fromSavedGroup;
 }
 
 void
@@ -7521,14 +7538,15 @@ NATRON_NAMESPACE_ANONYMOUS_ENTER
 void
 notifyGuiDataSet(const Node& node)
 {
-    // the nodes of a PyPlug instance are placed by the PyPlug, not by the file
+    // the nodes of a PyPlug instance are placed by the PyPlug, not by the file, unless they are those that the file
+    // saved for it (#2950)
     for (NodeCollectionPtr collection = node.getGroup(); collection; ) {
         NodeGroup* isGroup = dynamic_cast<NodeGroup*>( collection.get() );
         if (!isGroup) {
             break;
         }
         NodePtr groupNode = isGroup->getNode();
-        if ( !groupNode || groupNode->isPyPlug() ) {
+        if ( !groupNode || ( groupNode->isPyPlug() && !groupNode->isPyPlugFromSavedGroup() ) ) {
             return;
         }
         collection = groupNode->getGroup();

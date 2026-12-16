@@ -69,6 +69,7 @@ Functions
 - def :meth:`setSubGraphEditable<NatronEngine.Effect.setSubGraphEditable>` (editable)
 - def :meth:`setPagesOrder<NatronEngine.Effect.setPagesOrder>` (pages)
 - def :meth:`setConvertedPyPlugInfo<NatronEngine.Effect.setConvertedPyPlugInfo>` (pluginID, version[, label=""[, grouping=""[, description=""[, iconFilePath=""]]]])
+- def :meth:`setSavedGroupPyPlug<NatronEngine.Effect.setSavedGroupPyPlug>` (pluginID, version, pythonModule)
 
 .. _Effectdetails:
 
@@ -923,5 +924,27 @@ proposes. A project saved as a Python script calls it for such a Group, as a ``.
 keeps them, and so does a PyPlug written by *Export as PyPlug* for such a Group inside it. The Group
 stays a Group. Raises a ValueError if this node is not a Group, or is a PyPlug that was not
 converted to a Group.
+
+
+.. method:: Effect.setSavedGroupPyPlug(pluginID, version, pythonModule)
+
+    :param pluginID: :class:`str`
+    :param version: :class:`int`
+    :param pythonModule: :class:`str`
+
+Makes this Group the PyPlug *pluginID* of version *version*, whose script is *pythonModule* (its
+file name, which is looked for in the PyPlug search paths, or its path), with the nodes that the
+Group has: a script of that file name that is another PyPlug (of another ID) is not used. The
+scripts that Natron writes give the file name only, e.g. ``Glow.py``. It is meant for the scripts
+that Natron writes: a project saved as a Python script, and a PyPlug written by *Export as PyPlug*,
+create each PyPlug node as a Group, create its nodes, then call this function, so that the node
+keeps its version whichever version of the PyPlug is installed, as a ``.ntp`` project keeps it. The
+label, grouping, description and icon of the node are those of the installed PyPlug of that ID, if
+there is one.
+
+Raises a ValueError if this node is not a Group, if it is already a PyPlug, if *pluginID* or
+*pythonModule* is empty, or if *version* is negative. Raises a RuntimeError if the node was
+deleted or belongs to no application, or, as the other functions that edit the graph, if it is
+called from another thread than the main thread.
 
 
