@@ -107,7 +107,9 @@ jobs:
               echo "::warning::testing an x86_64 DMG on an arm64 runner, under Rosetta"
             fi
             /usr/bin/pgrep -l oahd || echo "Rosetta's oahd is not running"
-            arch -x86_64 /usr/bin/true 2> /dev/null || sudo softwareupdate --install-rosetta --agree-to-license
+            arch -x86_64 /usr/bin/true 2> /dev/null ||
+              { sudo softwareupdate --install-rosetta --agree-to-license && arch -x86_64 /usr/bin/true; } ||
+              { echo "::error::Rosetta is not available on this runner"; exit 1; }
             # an x86_64 process is translated (sysctl.proc_translated 1)
             echo "under Rosetta: uname -m $(arch -x86_64 /usr/bin/uname -m), sysctl.proc_translated $(arch -x86_64 /usr/sbin/sysctl -n sysctl.proc_translated)" ;;
           *)
@@ -119,6 +121,7 @@ jobs:
           # before the long step; it checks natron-python only. natron-python also prints its
           # Python home and path
           machine=$("$app/Contents/MacOS/natron-python" -c 'import platform; print("machine=" + platform.machine())' | sed -n 's/^machine=//p')
+          [ -n "$machine" ] || { echo "::error::the app's natron-python did not run (no machine= line in its output)"; exit 1; }
           echo "the app's natron-python runs as $machine"
           case " $archs " in *" $machine "*) ;; *) echo "::error::the app's natron-python runs as $machine, not as $archs"; exit 1 ;; esac
 

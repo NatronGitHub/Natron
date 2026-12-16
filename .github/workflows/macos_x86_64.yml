@@ -153,8 +153,8 @@ jobs:
   natron_testing:
     name: Publish to natron_testing
     needs: [key, build, macos15]
-    # build (macos_dmg.yml) succeeds only if its dmg and test jobs both passed; macos15, if the
-    # macOS 15 tests passed or got no runner
+    # build (macos_dmg.yml) succeeds only if its dmg, test and test-gui jobs passed; macos15, if
+    # the macOS 15 tests passed or got no runner
     if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/RB-2.6' && (inputs.natron_tests_ref || 'master') == 'master' && needs.build.result == 'success' && needs.macos15.result == 'success' }}
     runs-on: ubuntu-latest
     # one natron_testing publish of this workflow at a time (never a group shared with the other
