@@ -500,11 +500,17 @@ at all; the linker/``macdeployqt`` apply this automatically. That is enough to
 run locally but **Gatekeeper rejects** ad-hoc/unsigned apps downloaded from the
 internet (they are quarantined).
 
-Ad-hoc (re-)sign an app and DMG cleanly::
+Ad-hoc (re-)sign an app cleanly::
 
     codesign --force --deep --options runtime --sign - Natron.app
     codesign --verify --deep --strict --verbose=2 Natron.app   # expect "valid on disk"
-    codesign --force --sign - Natron.dmg
+
+Leave the DMG unsigned unless it is signed with a Developer ID and notarized.
+Once a browser has quarantined it, macOS refuses to open an ad-hoc signed DMG
+("Apple could not verify … is free of malware"), but mounts an unsigned one and
+checks only the app, which the user then allows with "Open Anyway" in System
+Settings → Privacy & Security. ``build-OSX-installer.sh`` signs the DMG only
+when ``CODE_SIGN_IDENTITY`` is a real identity.
 
 .. note::
 
@@ -523,7 +529,8 @@ Distribution options:
      - Result
    * - Ship ad-hoc + document bypass
      - Free
-     - Runs, but users must clear quarantine:
+     - Runs, but users must allow it once: "Open Anyway" in System Settings →
+       Privacy & Security, or
        ``xattr -dr com.apple.quarantine /Applications/Natron.app``. First-launch
        warning. Common for small OSS.
    * - Developer ID + notarize + staple

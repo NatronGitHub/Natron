@@ -1311,7 +1311,13 @@ rm -f "${DMG_FINAL}"
 dmgbuild -s dmgbuild_settings.py "${APP_NAME}" "${DMG_FINAL}"
 rm -f dmgbuild_settings.py "${DMG_BACK_TMP}"
 
-"${CODESIGN}" "${CODE_SIGN_OPTS[@]}" -i "${BUNDLE_ID}" "${DMG_FINAL}" || echo "Warning: codesign of ${DMG_FINAL} failed (no signing identity?); continuing unsigned."
+# Sign the DMG only with a real identity. Once a browser has quarantined it,
+# macOS refuses to open an ad-hoc signed DMG ("Apple could not verify ... is
+# free of malware"), while it mounts an unsigned one and checks only the app,
+# which "Open Anyway" in System Settings → Privacy & Security then allows.
+if [ "${CODE_SIGN_IDENTITY}" != "-" ]; then
+    "${CODESIGN}" "${CODE_SIGN_OPTS[@]}" -i "${BUNDLE_ID}" "${DMG_FINAL}" || echo "Warning: codesign of ${DMG_FINAL} failed (no signing identity?); continuing unsigned."
+fi
 
 # Rename to the original portable dir name so that the unit tests script can be the same
 # than the one used for other platforms
