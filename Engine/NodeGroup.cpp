@@ -3289,6 +3289,17 @@ exportAllNodeKnobs(int indentLevel,
 {
     const KnobsVec& knobs = node->getKnobs();
     std::list<KnobPage*> userPages;
+    // The script creates the user planes of the node before it sets its parameters (lastNode.addUserPlane()), which
+    // selects each of them in the output plane menu (Node::addUserComponents()): the menu's value is written also
+    // when it is the default
+    KnobChoicePtr outputPlaneMenu;
+    {
+        std::list<ImagePlaneDesc> userPlanes;
+        node->getUserCreatedComponents(&userPlanes);
+        if ( !userPlanes.empty() ) {
+            outputPlaneMenu = node->getOutputPlaneMenu();
+        }
+    }
 
     for (KnobsVec::const_iterator it2 = knobs.begin(); it2 != knobs.end(); ++it2) {
         if ( (exported != eExportedNodeKnobsUserDefinitions) && (*it2)->getIsPersistent() && !(*it2)->isUserKnob() ) {
@@ -3299,7 +3310,8 @@ exportAllNodeKnobs(int indentLevel,
             }
             getParamStr += QString::fromUtf8( paramName.c_str() );
             getParamStr += QString::fromUtf8("\")");
-            if ( exportKnobValues(indentLevel, *it2, getParamStr, true, ts) ) {
+            const ExportedValuesEnum exportedValues = (*it2 == outputPlaneMenu) ? eExportedValuesAll : eExportedValuesModified;
+            if ( exportKnobValues(indentLevel, *it2, getParamStr, true, ts, exportedValues) ) {
                 WRITE_STATIC_LINE("");
             }
         }
