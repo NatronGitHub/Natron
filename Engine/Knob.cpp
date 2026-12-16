@@ -3300,6 +3300,16 @@ KnobHelper::validateExpression(const std::string& expression,
                                bool hasRetVariable,
                                std::string* resultAsString)
 {
+    return validateExpressionInternal(expression, dimension, hasRetVariable, resultAsString, false);
+}
+
+std::string
+KnobHelper::validateExpressionInternal(const std::string& expression,
+                                       int dimension,
+                                       bool hasRetVariable,
+                                       std::string* resultAsString,
+                                       bool install)
+{
 
 #ifdef NATRON_RUN_WITHOUT_PYTHON
     throw std::invalid_argument("NATRON_RUN_WITHOUT_PYTHON is defined");
@@ -3369,8 +3379,8 @@ KnobHelper::validateExpression(const std::string& expression,
 
     std::string script = ss.str();
     script.append(exprCpy);
-    script.append(exprFuncPrefix + exprFuncName + " = " + exprFuncName);
 
+    // what the dimension's expression runs once the function is installed
     std::string funcExecScript = "ret = " + exprFuncPrefix + exprFuncName;
 
     ///Try to compile the expression and evaluate it, if it doesn't have a good syntax, throw an exception
@@ -3380,7 +3390,9 @@ KnobHelper::validateExpression(const std::string& expression,
 
         // The scripts get the global variables of __main__, but store their variables (the function
         // and "ret") in their own dictionary, not in __main__, where they would overwrite those of
-        // the user scripts (#1252). The function itself keeps the globals of __main__.
+        // the user scripts (#1252). The function itself keeps the globals of __main__. It is
+        // evaluated from that dictionary: until it is installed, the dimension's expression keeps its
+        // own function (#2840).
         PyObject* locals = PyDict_New();
         if (!locals) {
             PyErr_Clear();
@@ -3392,7 +3404,7 @@ KnobHelper::validateExpression(const std::string& expression,
         }
 
         std::stringstream ss;
-        ss << funcExecScript << '(' << getCurrentTime() << ", " <<  getCurrentView() << ")\n";
+        ss << "ret = " << exprFuncName << '(' << getCurrentTime() << ", " <<  getCurrentView() << ")\n";
         if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(ss.str(), &error, 0, NULL, locals) ) {
             Py_DECREF(locals);
             throw std::runtime_error(error);
@@ -3400,15 +3412,22 @@ KnobHelper::validateExpression(const std::string& expression,
 
         PyObject *ret = PyDict_GetItemString(locals, "ret"); //get our ret variable created above (borrowed reference)
         Py_XINCREF(ret);
-        Py_DECREF(locals);
 
         if ( !ret || PyErr_Occurred() ) {
 #ifdef DEBUG
             PyErr_Print();
 #endif
             Py_XDECREF(ret);
+            Py_DECREF(locals);
             throw std::runtime_error("return value must be assigned to the \"ret\" variable");
         }
+        if ( install && !NATRON_PYTHON_NAMESPACE::interpretPythonScript(exprFuncPrefix + exprFuncName + " = " + exprFuncName + "\n",
+                                                                         &error, 0, NULL, locals) ) {
+            Py_DECREF(ret);
+            Py_DECREF(locals);
+            throw std::runtime_error(error);
+        }
+        Py_DECREF(locals);
 
 
         KnobDoubleBase* isDouble = dynamic_cast<KnobDoubleBase*>(this);
@@ -3451,7 +3470,7 @@ KnobHelper::validateExpression(const std::string& expression,
 
 
     return funcExecScript;
-} // KnobHelper::validateExpression
+} // KnobHelper::validateExpressionInternal
 
 bool
 KnobHelper::checkInvalidExpressions()
@@ -3571,7 +3590,7 @@ KnobHelper::setExpressionInternal(int dimension,
     std::string exprCpy;
     std::string exprInvalid;
     try {
-        exprCpy = validateExpression(expression, dimension, hasRetVariable, &exprResult);
+        exprCpy = validateExpressionInternal(expression, dimension, hasRetVariable, &exprResult, true);
     } catch (const std::exception &e) {
         exprInvalid = e.what();
         // no function to run: the text itself is not run (#2758), it is in originalExpression, and

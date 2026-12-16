@@ -19,7 +19,7 @@
 // The app keeps the list of knobs with an invalid expression, which it re-checks when nodes
 // are created, renamed or connected. A knob must stay in it while at least one of its
 // dimensions has an invalid expression, and every such knob must be in it. An invalid expression
-// is not run (#2758).
+// is not run (#2758), and checking an expression doesn't change the one that is set (#2840).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -221,4 +221,44 @@ TEST_F(KnobInvalidExpressionTest, InvalidExpressionIsNotRun)
 
     from->clearExpression(0, true);
     NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("del natronTest2758Runs, natronTest2758Count\n", &error, 0);
+}
+
+// validateExpression() checks a text without setting it (the Edit Expression dialog at each keystroke, a formula typed
+// in a field, the Curve Editor): the parameter's expression keeps its function (#2840). The validation installed the
+// function of the text it checked, so that the expression, with its text unchanged, evaluated the checked text.
+TEST_F(KnobInvalidExpressionTest, ValidationKeepsTheExpression)
+{
+    if ( skipped() ) {
+        return;
+    }
+    KnobDoublePtr from = std::dynamic_pointer_cast<KnobDouble>( knob("doubleFrom") );
+    ASSERT_TRUE( bool(from) );
+
+    std::string error;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("natronTest2840 = 3.\n", &error, 0) ) << error;
+    from->setExpression(0, "natronTest2840 * 2", false, true);
+    EXPECT_EQ( 6., from->getValueAtTime(1.) );
+
+    // each check on a frame that is not in the expression cache yet
+    std::string result;
+    const auto validate = [&](const char* text) {
+        const std::string script = from->validateExpression(text, 0, false, &result);
+
+        return script;
+    };
+    EXPECT_THROW( validate("natronTest2840NoSuch.get()"), std::exception );
+    EXPECT_EQ( 6., from->getValueAtTime(2.) ) << "an invalid text that was checked replaced the expression";
+    EXPECT_TRUE( from->isExpressionValid(0, &error) ) << error;
+
+    EXPECT_NO_THROW( validate("42") );
+    EXPECT_EQ( "42", result );
+    EXPECT_EQ( 6., from->getValueAtTime(3.) ) << "a valid text that was checked replaced the expression";
+    EXPECT_EQ( "natronTest2840 * 2", from->getExpression(0) );
+
+    // setting it installs it
+    from->setExpression(0, "42", false, true);
+    EXPECT_EQ( 42., from->getValueAtTime(4.) );
+
+    from->clearExpression(0, true);
+    NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("del natronTest2840\n", &error, 0);
 }
