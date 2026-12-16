@@ -201,7 +201,8 @@ public:
      * @brief The plug-in ID with which to create a copy of the node that serialization saved (a paste, a duplicate, a
      * clone, Ctrl+G), and whether the copy is made by its PyPlug's script (madeByScript), which then makes the nodes
      * inside it: they are not created from serialization. As for a project load, a PyPlug whose installed script
-     * doesn't make it with the saved version is a Group with the saved nodes (isMadeByInstalledScript()).
+     * doesn't make it with the saved version is a Group with the saved nodes (isMadeByInstalledScript()); a copy made
+     * by Natron 2.5, which didn't save the whole Group, is made by the installed version.
      **/
     static std::string getPluginIDForCopy(const NodeSerialization& serialization,
                                           bool* madeByScript);

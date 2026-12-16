@@ -38,11 +38,16 @@
 
 #include <map>
 #include <memory>
+#include <regex>
+#include <sstream>
 #include <string>
 #include <vector>
 
 #include <QtCore/QFile>
 #include <QtCore/QTemporaryDir>
+
+#include <boost/archive/xml_iarchive.hpp>
+#include <boost/archive/xml_oarchive.hpp>
 
 #include <gtest/gtest.h>
 
@@ -455,6 +460,54 @@ TEST_F(PyPlugSavedVersion, OlderInstalledVersionKeepsSavedVersion)
     expectEditedValues(node, 2);
     const std::string listed = node->getFullyQualifiedName() + " (" + id + "): uses version 2, saved in the project; version 1 is installed.";
     EXPECT_NE( std::string::npos, output.find(listed) ) << output;
+}
+
+// Regression test (#2993): a copy of a PyPlug node made by Natron 2.5 (through the system clipboard, as a version 15
+// NodeSerialization), which didn't save the whole Group of a PyPlug, is pasted as 2.5 pasted it: made by the installed
+// script, here version 2, not as the copied Group of version 1.
+TEST_F(PyPlugSavedVersion, CopyFromNatron25IsMadeByTheInstalledScript)
+{
+    const std::string id = "net.natron.test.SavedVersionCopy25";
+    const std::string module = "NatronTestSavedVersionCopy25";
+    ASSERT_TRUE( install(id, module, 1) );
+    const AppInstancePtr app = appPTR->getTopLevelInstance();
+    const ProjectPtr project = app->getProject();
+    project->resetProject();
+    CreateNodeArgs args( id, project );
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+    const NodePtr node = app->createNode(args);
+    ASSERT_TRUE( bool(node) );
+    std::stringstream saved;
+    {
+        NodeSerialization serialization(node);
+        boost::archive::xml_oarchive archive(saved);
+        archive << boost::serialization::make_nvp("Node", serialization);
+    }
+    // the copy as 2.5 wrote it: version 15, without the fields of the later versions
+    std::string copied = saved.str();
+    const std::string version = "version=\"" + std::to_string(NODE_SERIALIZATION_CURRENT_VERSION) + "\"";
+    const std::string::size_type at = copied.find(version, copied.find("<Node "));
+    ASSERT_NE(std::string::npos, at) << copied;
+    copied.replace( at, version.size(), "version=\"15\"" );
+    copied = std::regex_replace( copied, std::regex("<(ConvertedPyPlug[A-Za-z]*|SubGraphEditable)>[^<]*</\\1>|<(ConvertedPyPlug[A-Za-z]*|SubGraphEditable)/>"), std::string() );
+    ASSERT_EQ(std::string::npos, copied.find("ConvertedPyPlug")) << copied;
+
+    ASSERT_TRUE( install(id, module, 2) );
+    const NodeSerializationPtr serialization = std::make_shared<NodeSerialization>();
+    {
+        std::stringstream in(copied);
+        boost::archive::xml_iarchive archive(in);
+        archive >> boost::serialization::make_nvp("Node", *serialization);
+    }
+    EXPECT_FALSE( serialization->isSavedByNatron26OrLater() );
+    const NodePtr copy = pasteCopy(serialization, project);
+    ASSERT_TRUE( bool(copy) );
+    EXPECT_TRUE( copy->isPyPlug() );
+    EXPECT_FALSE( copy->isPyPlugFromSavedGroup() );
+    EXPECT_EQ( 2, copy->getMajorVersion() );
+    EXPECT_TRUE( bool( child(copy, "madeByV2") ) );
+    EXPECT_FALSE( bool( child(copy, "madeByV1") ) );
 }
 
 // A copy of a PyPlug node loaded from its saved Group, version 1, where version 2 is installed: the copy is that

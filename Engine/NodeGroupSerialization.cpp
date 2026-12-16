@@ -281,7 +281,10 @@ std::string
 NodeCollectionSerialization::getPluginIDForCopy(const NodeSerialization& serialization,
                                                 bool* madeByScript)
 {
-    *madeByScript = !serialization.getPythonModule().empty() && isMadeByInstalledScript(serialization, true, nullptr, nullptr);
+    // a copy made by Natron 2.5 (through the system clipboard), which didn't save the whole Group: the installed
+    // version, as 2.5 pasted it (#2993)
+    *madeByScript = !serialization.getPythonModule().empty() &&
+                    isMadeByInstalledScript(serialization, serialization.isSavedByNatron26OrLater(), nullptr, nullptr);
     if ( !serialization.getPythonModule().empty() && !*madeByScript ) {
         return PLUGINID_NATRON_GROUP;
     }
