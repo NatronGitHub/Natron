@@ -1382,9 +1382,11 @@ Other workflows
   in MSYS2 CLANGARM64 on ``windows-11-arm``, and its unit tests (headless:
   the runner has no GPU), with openfx-io built in the same environment
   (``openfx_io_ref``; its plug-ins go in ``Contents/Win-arm64``). Unless
-  ``patched_qt`` is off, it builds Natron's ``qt5-base``, with the fix of a
-  lost wake-up in ``QMutex`` on arm64, without which a test can hang, and the
-  QMenu fix (cached; the first run after a change takes 1-2 hours). The ``qt`` input selects
+  ``patched_qt`` is off, it builds Natron's ``qt5-base``, at the commit of
+  KDE's `Qt5 Patch Collection <https://community.kde.org/Qt5PatchCollection>`_
+  that the macOS and Linux builds use, with the fix of a lost wake-up in
+  ``QMutex`` on arm64, without which a test can hang, and the QMenu fix
+  (cached; the first run after a change takes 1-2 hours). The ``qt`` input selects
   Qt 6 only on RB-2.7.
 
 .. _maint-github-releases:
