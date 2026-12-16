@@ -109,9 +109,9 @@ jobs:
   # starts no run (no "labeled" type), and a re-run keeps the labels of its event, so label the pull
   # request before "gh pr ready", or the label takes effect at the next push or ready_for_review (gh pr
   # ready --undo, then gh pr ready). Pushes, tags, the weekly and manual runs skip this job, and their
-  # build jobs run as before. Draft pull requests run no CI (maintainer, 2026-11-25): a draft is rebased
-  # on the latest base before it is marked ready, so its earlier runs would have to be redone anyway.
-  # Marking it ready (ready_for_review) runs CI.
+  # build jobs run as before. Draft pull requests run no CI (maintainer, 2026-11-25): a draft still
+  # changes during its review, and the run that counts is that of the head marked ready (then the merge
+  # queue's, which builds it on the latest base). Marking it ready (ready_for_review) runs CI.
   changes:
     if: >-
       github.event_name == 'merge_group' ||
