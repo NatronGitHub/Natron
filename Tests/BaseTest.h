@@ -75,6 +75,7 @@ protected:
     ///disconnection is expected to succeed, and vice versa.
     void disconnectNodes(NodePtr input, NodePtr output, bool expectedReturnvalue);
 
+    // Fills _allTestPluginIDs and _missingTestPluginIDs; a plug-in that is loaded without its binary is a failure.
     void registerTestPlugins();
 
     ///////////////Pointers to plug-ins that might be used by all the tests. This makes
@@ -89,6 +90,7 @@ protected:
     QString _readOIIOPluginID;
     QString _writeOIIOPluginID;
     std::vector<QString> _allTestPluginIDs;
+    std::vector<QString> _missingTestPluginIDs; // those of _allTestPluginIDs that are not loaded: SetUp() skips the test
     AppInstanceWPtr _app;
 };
 
