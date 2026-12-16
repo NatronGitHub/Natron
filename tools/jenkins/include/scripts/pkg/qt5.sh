@@ -41,6 +41,11 @@ if build_step && { force_build || { [ ! -s "$QT5PREFIX/lib/pkgconfig/Qt5Core.pc"
     if [ -n "$QT5_PATCH" ]; then
         patch -Np1 -i "$SRC_PATH/$QT5_PATCH"
     fi
+    # QMenu: ignore the mouse moves within QApplication::startDragDistance() of where the menu
+    # was opened, so that a short right-click no longer triggers the item under the cursor
+    # (QTBUG-57849, #3014): backport of Qt 6.0's qtbase 4292ad0292e7, as in the MacPorts
+    # overlay's qt5-qtbase and the MINGW-packages qt5-base. No Qt 6 counterpart needed.
+    patch -d qtbase -Np1 -i "$INC_PATH/patches/Qt5/qtbase-${QT5_VERSION}-qmenu-mouse-jitter.patch"
     mkdir -pv qtbase/.git
     QT5_SKIP=()
     for r in qt*/; do

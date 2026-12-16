@@ -1,5 +1,5 @@
---- Portfile.orig	2026-12-15 18:49:28
-+++ Portfile	2026-12-15 18:49:28
+--- Portfile.orig	2026-12-17 08:29:09
++++ Portfile	2026-12-17 08:29:09
 @@ -88,6 +88,13 @@
  
      # Backport fix for bundled libpng
@@ -19,29 +19,36 @@
          ""
          "variant overrides: "
 -        "revision 0"
-+        "revision 1"
++        "revision 2"
          "License: "
      }
      qtcharts {
-@@ -1088,6 +1095,13 @@
+@@ -1087,7 +1094,21 @@
+             # macOS Tahoe removed AGL.framework
              # https://trac.macports.org/ticket/72729
              patchfiles-append patch-qtbase-tahoe-no-agl-framework.diff
- 
++
 +            # Natron: fix a lost wake-up in the non-futex QMutex on arm64 (NatronGitHub/Natron#1451):
 +            # derefWaiters() must be a release, the waiters CAS in lockInternal() an acquire
 +            # (repro, litmus tests and the Qt dev patch: tools/qt-mutex-repro). No Qt6 counterpart needed:
 +            # Natron's Qt6 builds (MacPorts qt6-qtbase 6.12, Windows) always use futexes; the Qt dev
 +            # patch in tools/qt-mutex-repro is for upstream.
 +            patchfiles-append patch-qtbase-qmutex-arm64-lost-wakeup.diff
+ 
++            # Natron: QMenu, ignore the mouse moves within QApplication::startDragDistance() of
++            # where the menu was opened, so that a short right-click no longer triggers the item
++            # under the cursor (QTBUG-57849, NatronGitHub/Natron#3014): backport of Qt 6.0's
++            # https://github.com/qt/qtbase/commit/4292ad0292e719bf57b2bd1e8b2d1e156264faad.
++            # No Qt6 counterpart needed: Qt 6 has it.
++            patchfiles-append patch-qtbase-qmenu-mouse-jitter.diff
 +
              # find the Rez program
              patchfiles-append patch-find_rez.diff
              post-patch {
-@@ -2364,4 +2378,38 @@
-             conflicts-delete ${qt_replace_name}-qtbase
+@@ -2365,3 +2386,37 @@
          }
      }
-+}
+ }
 +
 +# Natron: MacPorts only installs a port from a binary archive if the port's own ports tree lists
 +# archive sites, which this overlay doesn't: every qt5 subport would be built from source, and
@@ -68,7 +75,7 @@
 +    qt5-qtserialport qt5-qtspeech qt5-qtsvg qt5-qttools qt5-qttranslations qt5-qtvirtualkeyboard
 +    qt5-qtwebchannel qt5-qtwebengine qt5-qtwebsockets qt5-qtwebview qt5-qtxmlpatterns
 +    qt5-sqlite-plugin
- }
++}
 +if {${subport} in ${natron_archive_subports}
 +    && ${prefix} eq "/opt/local"
 +    && ${frameworks_dir} eq "/opt/local/Library/Frameworks"

@@ -687,7 +687,9 @@ hand. ARM64 isn't released yet: its weekly packages are published on
 On x86-64, Natron, the plug-ins and Natron's own MSYS2 packages are built for
 x86-64-v2 (``-march=x86-64-v2 -mtune=generic``: SSE4.2, POPCNT), Natron 2.6's
 minimum processor, as on Linux, where the Rocky Linux 9 compilers default to
-it; MSYS2's own default is ``-march=nocona -msahf``. ``CMakeLists.txt`` adds
+it; MSYS2's own default is ``-march=nocona -msahf``. Natron's ``qt5-base``
+keeps MSYS2's flags: Natron.exe loads Qt before its start-up processor check
+runs, so Qt must run on any x86-64 processor. ``CMakeLists.txt`` adds
 the flags to Natron's build, ``tools/jenkins/build-plugins.sh`` to the
 plug-ins', and ``tools/MINGW-packages/makepkg_natron.conf`` (which
 ``makepkg.sh`` and ``build_natron_package_repo.sh`` pass to
@@ -1380,9 +1382,9 @@ Other workflows
   in MSYS2 CLANGARM64 on ``windows-11-arm``, and its unit tests (headless:
   the runner has no GPU), with openfx-io built in the same environment
   (``openfx_io_ref``; its plug-ins go in ``Contents/Win-arm64``). Unless
-  ``patched_qt`` is off, it builds Natron's ``qt5-base`` with the fix of a
-  lost wake-up in ``QMutex`` on arm64 (cached; the first run after a change
-  takes 1-2 hours), without which a test can hang. The ``qt`` input selects
+  ``patched_qt`` is off, it builds Natron's ``qt5-base``, with the fix of a
+  lost wake-up in ``QMutex`` on arm64, without which a test can hang, and the
+  QMenu fix (cached; the first run after a change takes 1-2 hours). The ``qt`` input selects
   Qt 6 only on RB-2.7.
 
 .. _maint-github-releases:

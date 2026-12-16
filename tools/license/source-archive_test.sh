@@ -283,13 +283,15 @@ expect "collect -S windows: Natron's packages, without pacman" "$out/SOURCES-MAN
 if grep -q "^file	MSYS2/" "$out/SOURCES-MANIFEST.txt"; then fail "collect -S windows: an MSYS2 package"; else pass "collect -S windows: no MSYS2 package"; fi
 expect "collect -S windows: SOURCES.txt is an SDK archive's" "$tmp/wsdk-SOURCES.txt" "^Natron's windows-sdk-x86_64 build SDK, commit $commit:$"
 expect "collect -S windows: a git source's commit" "$out/SOURCES-MANIFEST.txt" "^git	seexpr	https://github\.com/wdas/SeExpr	[0-9a-f]{7,40}$"
-# in an MSYS2 environment, only its packages (mingw_arch): qt5-base is CLANGARM64's only
-for env in UCRT64 CLANGARM64; do
+# in an MSYS2 environment, only its packages (mingw_arch): every package is built for UCRT64 and
+# CLANGARM64, none for MINGW64
+for env in UCRT64 CLANGARM64 MINGW64; do
     MSYSTEM=$env MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64 "$script" collect -S -p windows -a x86_64 -n "$root" -o "$tmp/wsdk-$env" -s "$tmp/wsdk-$env.txt" > "$tmp/log" 2>&1 ||
         fail "collect -S windows $env" "$(cat "$tmp/log")"
 done
 expect "collect -S windows CLANGARM64: a git source without a name, at its commit" "$tmp/wsdk-CLANGARM64/SOURCES-MANIFEST.txt" "^git	qtbase	https://invent\.kde\.org/qt/qt/qtbase	[0-9a-f]{40}$"
-if grep -q "qtbase" "$tmp/wsdk-UCRT64/SOURCES-MANIFEST.txt"; then fail "collect -S windows UCRT64: CLANGARM64's qt5-base listed"; else pass "collect -S windows UCRT64: only its packages"; fi
+expect "collect -S windows UCRT64: qt5-base" "$tmp/wsdk-UCRT64/SOURCES-MANIFEST.txt" "^git	qtbase	https://invent\.kde\.org/qt/qt/qtbase	[0-9a-f]{40}$"
+if grep -q "^file	MSYS2-natron/\|^git	qtbase	" "$tmp/wsdk-MINGW64/SOURCES-MANIFEST.txt"; then fail "collect -S windows MINGW64: a package of another environment listed"; else pass "collect -S windows MINGW64: only its packages"; fi
 
 # --- collect -i: a plug-in repository's own bundle (openfx-io, ...)
 pc=0123456789abcdef0123456789abcdef01234567

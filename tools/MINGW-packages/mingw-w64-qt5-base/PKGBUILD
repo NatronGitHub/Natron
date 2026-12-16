@@ -4,15 +4,21 @@
 # 4c9e02b595, KDE kde/5.15 fbed962c31) with 1001-natron-qmutex-fix-lost-wakeup-arm64.patch,
 # the QMutex lost wake-up fix of NatronGitHub/Natron#1453 (#1451): Qt 5's non-futex
 # QMutex, which Windows always uses, can leave a thread asleep on an unlocked mutex
-# on weakly ordered CPUs. Only built for CLANGARM64 (Windows on ARM64, #1494): on
-# x86-64 every CAS is a full barrier, so UCRT64 is not affected in practice. No Qt 6
-# counterpart: MSYS2's qt6-base (6.12) uses WaitOnAddress futexes on Windows (#1453).
-# Same pkgname as MSYS2's, so it replaces the system package. pkgrel is 4.1: above
+# on weakly ordered CPUs (ARM64, #1494; on x86-64 every CAS is a full barrier, so it
+# is harmless there). No Qt 6 counterpart: MSYS2's qt6-base (6.12) uses WaitOnAddress
+# futexes on Windows (#1453).
+# And 1002-natron-qmenu-mouse-jitter.patch, QTBUG-57849: a short right-click no longer
+# triggers the menu item under the cursor (NatronGitHub/Natron#3014), backport of Qt 6.0's
+# https://github.com/qt/qtbase/commit/4292ad0292e719bf57b2bd1e8b2d1e156264faad (no Qt 6
+# counterpart needed). The same patches as the MacPorts overlay's qt5-qtbase. Built for
+# UCRT64 and CLANGARM64; build() keeps MSYS2's compiler flags (x86-64: -march=nocona, not
+# makepkg_natron.conf's x86-64-v2), as for every package that Natron.exe loads at start.
+# Same pkgname as MSYS2's, so it replaces the system package. pkgrel is 4.2: above
 # MSYS2's 5.15.19+kde+r96-4, below any MSYS2 rebuild (-5) or update. Then
 # natron_repo_install_overrides fails (NATRON_REPO_OVERRIDES_REQUIRED), rather than
-# bring back the hang: check that MSYS2's has the fix (a KDE kde/5.15 backport, see
+# lose the fixes: check that MSYS2's has them (KDE kde/5.15 backports, see
 # #1546), or rebase this package on MSYS2's new PKGBUILD. Delete this
-# directory as soon as MSYS2's qt5-base has the fix (see "Packages that replace
+# directory as soon as MSYS2's qt5-base has both fixes (see "Packages that replace
 # MSYS2's" in ../README.md).
 
 # Use the right mkspecs file
@@ -28,10 +34,10 @@ pkgname=("${MINGW_PACKAGE_PREFIX}-${_realname}"
          "${MINGW_PACKAGE_PREFIX}-${_realname}-debug")
 _qtver=5.15.19
 pkgver=5.15.19+kde+r96
-pkgrel=4.1
-pkgdesc="A cross-platform application and UI framework (mingw-w64, Natron: QMutex lost wake-up fix)"
+pkgrel=4.2
+pkgdesc="A cross-platform application and UI framework (mingw-w64, Natron: QMutex lost wake-up and QMenu mouse jitter fixes)"
 arch=('any')
-mingw_arch=('clangarm64')
+mingw_arch=('ucrt64' 'clangarm64')
 url='https://www.qt.io/'
 msys2_repository_url='https://github.com/qt/qttools'
 msys2_references=(
@@ -67,6 +73,10 @@ makedepends=("${MINGW_PACKAGE_PREFIX}-cc"
              "${MINGW_PACKAGE_PREFIX}-libmariadbclient" \
              "${MINGW_PACKAGE_PREFIX}-postgresql")
              "git"
+             # Natron: configure.bat runs syncqt.pl with the MSYS perl on a git checkout (0023 and
+             # 0024 patch it for that perl). MSYS2's git no longer pulls perl in since its split
+             # into git and git-perl (msys2/MSYS2-packages 3a4371716d, 2026-12-16).
+             "perl"
              "rsync")
 _pkgfn="${_realname/5-/}"
 _commit=fbed962c3195ab3952fa54d40e012ad1a4fdc42b
@@ -103,7 +113,8 @@ source=(git+https://invent.kde.org/qt/qt/$_pkgfn#commit=$_commit
         0030-fix-std-terminate-without-exceptions.patch
         0101-QSslCertificate-remove-manual-parsing-code-for-ASN.1.patch
         0102-Update-sources-to-support-OpenSSL-4.patch
-        1001-natron-qmutex-fix-lost-wakeup-arm64.patch)
+        1001-natron-qmutex-fix-lost-wakeup-arm64.patch
+        1002-natron-qmenu-mouse-jitter.patch)
 sha256sums=('4b781e4bb7d5497606da0f7bee8357d3f92cb5e39e9f6e39db1f3b136c840061'
             'a74eec5be1aee1bd3a37af0955b7c5f3d36d54bc64c07e4c2edd5526cdc3cad5'
             'e0a535278057f42e43952405e567c23cc493ef6badeeb3bbce0154953cd545a5'
@@ -137,7 +148,8 @@ sha256sums=('4b781e4bb7d5497606da0f7bee8357d3f92cb5e39e9f6e39db1f3b136c840061'
             '217457594144fd5bf9bc454080fd05332d1f96f3063c3bc03503234122fe771d'
             'f061ea5385769613f71adff67e5bb30e704577d4bdf503c197d46e7c5f131313'
             '6ec8a575da75d43dfef1436633254eeef0d8958abce6dd3ea6403e803187da92'
-            '24011e26055db28544ad7324a2fc7cb12c1f9982970b653e37f5f9bdc4664e4f')
+            '24011e26055db28544ad7324a2fc7cb12c1f9982970b653e37f5f9bdc4664e4f'
+            'f5ec0f87da4a6e463352ec75bcc0d499721ff064fa5d6035e575798d2fd3dfdb')
 
 # Helper macros to help make tasks easier #
 apply_patch_with_msg() {
@@ -212,6 +224,11 @@ prepare() {
   # Natron: QMutex lost wake-up on weakly ordered CPUs (NatronGitHub/Natron#1451, #1453)
   apply_patch_with_msg \
     1001-natron-qmutex-fix-lost-wakeup-arm64.patch
+
+  # Natron: QMenu less sensitive to mouse jitter (QTBUG-57849, NatronGitHub/Natron#3014)
+  # https://github.com/qt/qtbase/commit/4292ad0292e719bf57b2bd1e8b2d1e156264faad
+  apply_patch_with_msg \
+    1002-natron-qmenu-mouse-jitter.patch
 
   local _ARCH_TUNE=
   if [[ ${CARCH} == x86_64 ]]; then

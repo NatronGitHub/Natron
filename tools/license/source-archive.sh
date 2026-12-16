@@ -493,7 +493,7 @@ collect_windows() { # collect_windows NATRON_SRC MANIFEST DIR...
     # upstream sources go to MSYS2-natron/<pkgbase>/. "<pkgbase>-<version><TAB><PKGBUILD>", an
     # epoch written "<epoch>~" as in MSYS2's file names (Windows forbids ":")
     # In an MSYS2 environment, only the packages that it builds (their mingw_arch lists it, as
-    # build_natron_package_repo.sh checks: e.g. qt5-base is CLANGARM64's only)
+    # build_natron_package_repo.sh checks)
     env=$(echo "${MSYSTEM:-}" | tr '[:upper:]' '[:lower:]')
     for p in "$natron"/tools/MINGW-packages/*/PKGBUILD; do
         [ -f "$p" ] || continue

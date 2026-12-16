@@ -8,7 +8,7 @@ BUILD_SCRIPT_DIR=$(realpath $(dirname "${BASH_SOURCE[0]}"))
 # else comes from MSYS2 itself (see the natron-build-deps-* meta-packages).
 # Built for the environment of the calling shell (UCRT64 or CLANGARM64); a
 # package whose mingw_arch doesn't list it is skipped.
-# mingw-w64-freetype, mingw-w64-qt5-base (CLANGARM64 only) and
+# mingw-w64-freetype, mingw-w64-qt5-base and
 # mingw-w64-libultrahdr replace MSYS2's packages (NATRON_REPO_OVERRIDES in
 # natron_repo_common.sh), and are built first so that the packages that follow
 # are built and checked with them.

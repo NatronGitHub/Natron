@@ -5,9 +5,10 @@ name: Windows ARM64
 # environment (its plug-ins go in Contents/Win-arm64). Not per pull request (CI policy): run it by
 # hand (Actions -> Windows ARM64 -> Run workflow). The runner has no GPU: headless tests only.
 #
-# Qt 5 comes from MSYS2, except qt5-base, which is rebuilt with the QMutex lost wake-up fix of
-# #1453 (tools/MINGW-packages/mingw-w64-qt5-base) unless patched_qt is off: without it, a test can
-# hang on an unlocked mutex (#1451). The package is cached, keyed on its PKGBUILD directory and on
+# Qt 5 comes from MSYS2, except qt5-base, which is rebuilt with Natron's patches
+# (tools/MINGW-packages/mingw-w64-qt5-base: the QMutex lost wake-up fix of #1453 and the QMenu fix
+# of QTBUG-57849, #3014) unless patched_qt is off: without the QMutex fix, a test can hang on an
+# unlocked mutex (#1451). The package is cached, keyed on its PKGBUILD directory and on
 # the MSYS2 versions of qt5-base and its main dependencies (ICU, OpenSSL, ...), so only the first run
 # after a change (about 1-2 hours) builds it.
 on:
@@ -24,7 +25,7 @@ on:
         options: ['5', '6']
         default: '5'
       patched_qt:
-        description: 'Build and install the qt5-base with the QMutex fix of #1453 (tools/MINGW-packages/mingw-w64-qt5-base)'
+        description: 'Build and install Natron''s qt5-base, with the QMutex fix of #1453 and the QMenu fix of #3014 (tools/MINGW-packages/mingw-w64-qt5-base)'
         type: boolean
         default: true
       openfx_io_ref:
@@ -144,7 +145,8 @@ jobs:
           set -eo pipefail
           # over MSYS2's qt5-base (same files; pacman -U may report a downgrade if MSYS2 rebuilt it)
           pacman -U --noconfirm qt5-base-pkg/${MINGW_PACKAGE_PREFIX}-qt5-base-[0-9]*.pkg.tar.*
-          if ! pacman -Qi ${MINGW_PACKAGE_PREFIX}-qt5-base | grep -q 'QMutex lost wake-up fix'; then
+          # the pkgdesc of Natron's package: "A cross-platform application and UI framework (mingw-w64, Natron: ...)"
+          if ! pacman -Qi ${MINGW_PACKAGE_PREFIX}-qt5-base | grep -qF '(mingw-w64, Natron: '; then
             echo "::error::the installed ${MINGW_PACKAGE_PREFIX}-qt5-base is not Natron's (tools/MINGW-packages/mingw-w64-qt5-base)"
             exit 1
           fi
