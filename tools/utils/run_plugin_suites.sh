@@ -71,7 +71,12 @@ for s in "$NT"/plugins/*/run_tests.sh; do
     if [ $rc = 0 ]; then
         echo "plugins/$repo: PASS"
     else
-        echo "plugins/$repo: FAIL (exit status $rc; 77: no NatronRenderer in NATRON_BIN_DIR, or every test skipped)"
+        case $rc in
+            1) why="a test failed, a known failure passed (UNEXPECTED PASS), or the suite's setup failed" ;;
+            77) why="no NatronRenderer in NATRON_BIN_DIR, or every test skipped" ;;
+            *) why="the suite was interrupted or could not run" ;;
+        esac
+        echo "plugins/$repo: FAIL (exit status $rc: $why)"
         status=1
     fi
     if [ -f "$res.txt" ]; then
