@@ -277,6 +277,13 @@ private Q_SLOTS:
 protected:
 
     /**
+     * @brief Stops the thread and waits for it: the destructor of each most-derived class calls it first. The running
+     * thread calls the virtual functions of this object (tasksQueueBehaviour(), threadLoopOnce()), and in
+     * ~GenericSchedulerThread() the object is no longer of its class, and the members of its class are destroyed.
+     **/
+    void stopThreadBeforeDestruction();
+
+    /**
      * @brief How to pick the task to process from the consumer thread
      **/
     virtual TaskQueueBehaviorEnum tasksQueueBehaviour() const = 0;
