@@ -19,6 +19,8 @@
 // The mask channel menu of a node (Tests/MaskChannel_Test.cpp, #1685). They write a black output image.
 // - net.natron.test.AlphaGenerator: a generator whose output is alpha-only;
 // - net.natron.test.Masked: a filter (Source, Output) with an optional Mask input (kOfxImageClipPropIsMask).
+// Both return kOfxStatReplyDefault for kOfxImageEffectActionGetTimeDomain: Tests/OfxFrameRange_Test.cpp relies on it
+// for the host's default frame range (#3010).
 
 #include <cstring>
 
