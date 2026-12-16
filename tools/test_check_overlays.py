@@ -251,7 +251,10 @@ class CheckMacPortsTest(unittest.TestCase):
         git = ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-C', str(upstream)]
         for args in (['init', '-q'], ['add', '-A'], ['commit', '-q', '-m', 'upstream']):
             subprocess.run(git + args, check=True, capture_output=True)
-        with mock.patch.object(check_overlays, 'MACPORTS_DIR', overlay):
+        # No overlay port is past its cap now; keep the oneTBB one to test that action.
+        tbb_cap = {'oneTBB': ('2023', ('MacPorts devel/onetbb',))}
+        with mock.patch.object(check_overlays, 'MACPORTS_DIR', overlay), \
+                mock.patch.dict(check_overlays.VFX_CAPS, tbb_cap):
             cls.findings = {f.name.split(' ', 1)[1]: f
                             for f in check_overlays.check_macports(upstream)}
 

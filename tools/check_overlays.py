@@ -82,7 +82,6 @@ MSYS2_URL = 'https://github.com/msys2/MINGW-packages'
 VFX_PLATFORM_YEAR = 'CY2027'
 VFX_CAPS = {
     'OpenColorIO': ('2.6', ('MacPorts graphics/opencolorio',)),
-    'oneTBB': ('2023', ('MacPorts devel/onetbb',)),
 }
 
 # The published package repositories that CI installs (natron_repo_install_overrides,

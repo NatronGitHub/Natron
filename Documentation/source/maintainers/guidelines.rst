@@ -449,15 +449,15 @@ The workflows are described in :doc:`github-builds`; the rules are:
   **Status:** the pinned Linux SDK image conforms (Python 3.11, Boost 1.91,
   OpenEXR 3.5, OpenColorIO 2.6, gcc 14.2). The pinned macOS SDKs, and the
   packages built with them, conform too (Python 3.11, Boost 1.76, and 1.88
-  for poppler, OpenEXR 3.5, OpenColorIO 2.6, oneTBB 2023, NumPy 2.4); the
-  Python 3.13 and 3.14 that MacPorts installs there are build tools only.
-  OpenColorIO and oneTBB are overlay ports, but OpenEXR and NumPy come from
-  upstream MacPorts without a pin, so a macOS SDK update must check their
-  versions. The Windows packages don't conform yet: they take MSYS2's
-  current UCRT64 and CLANGARM64 packages, which today include Python 3.14
-  and Boost 1.92, newer than CY2027's 3.13 and 1.91. The Windows package
-  repository (``tools/MINGW-packages``) is moving to Python 3.13 and
-  Boost 1.91; until it has, the Windows packages are the known exception.
+  for poppler, OpenEXR 3.5, OpenColorIO 2.6, NumPy 2.4); the Python 3.13
+  and 3.14 that MacPorts installs there are build tools only. OpenColorIO is
+  an overlay port, but OpenEXR and NumPy come from upstream MacPorts without
+  a pin, so a macOS SDK update must check their versions. The Windows
+  packages don't conform yet: they take MSYS2's current UCRT64 and
+  CLANGARM64 packages, which today include Python 3.14 and Boost 1.92, newer
+  than CY2027's 3.13 and 1.91. The Windows package repository
+  (``tools/MINGW-packages``) is moving to Python 3.13 and Boost 1.91; until
+  it has, the Windows packages are the known exception.
 - **The weekly runs are the safety net** for the local tier: a weekly failure
   traced to a local-tier pull request becomes an issue, and that kind of
   change moves to the CI tier.

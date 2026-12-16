@@ -1,3 +1,11 @@
+OpenImageIO RAW reader: with the "oiio:ReducedResolutions" open hint, LibRaw's half-size processing
+(as with "raw:half_size") is MIP level 1, only for the files that LibRaw halves (with a colour filter
+array: not LinearRaw DNG, Foveon or sRAW); seeking reopens the file at the other level, and reading
+fails if LibRaw returns another size than the spec. Documented in src/doc/builtinplugins.md.
+Author: Frédéric Devernay <devernay@users.noreply.github.com>
+Upstream status: not submitted yet; Natron's drafts for OpenImageIO are https://github.com/NatronGitHub/Natron/issues/2633
+and https://github.com/NatronGitHub/openfx-io/issues/703
+
 diff --git src/raw.imageio/rawinput.cpp src/raw.imageio/rawinput.cpp
 index bb413b8..afa0de6 100644
 --- src/raw.imageio/rawinput.cpp

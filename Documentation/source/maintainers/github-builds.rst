@@ -777,7 +777,7 @@ overridden packages (a few seconds), and prints a Markdown report:
   COMMERCIAL installers) needs action when MSYS2's is newer;
 - for a component that the `VFX Reference Platform
   <https://vfxplatform.com/#reference-platform>`_ lists (the table at the top
-  of the script: OpenColorIO and oneTBB), our version past the platform's
+  of the script), our version past the platform's
   needs action. Upstream's past it is a note on macOS (keep or pin ours, and
   backport upstream's fixes instead of reintegrating), but needs action on
   Windows, where MSYS2's newer package would replace ours. The caps follow the

@@ -94,8 +94,8 @@ PORT="port_retry"
 # large downloads through the SOCKS tunnel are sometimes cancelled: retry port commands.
 # MacPorts fetches binary archives in the background while it installs other ports, and when
 # such a fetch fails it silently builds the port from source (e.g. llvm-18, hours instead of
-# seconds, or qt5-qtwebengine, which can't be built without Xcode): so fetch the archives of the
-# ports to install and of their dependencies first, with retries.
+# seconds): so fetch the archives of the ports to install and of their dependencies first, with
+# retries.
 # The ports keep their variants: archivefetch leaves a work directory whose variants must match
 # the install's (and those of the dependencies are removed afterwards).
 prefetch_archives() { # [-n] install|upgrade [-f] port [+variant -variant]...
@@ -354,7 +354,7 @@ step_macports_conf() {
         set_macports_conf buildfromsource ifneeded
     else
         # UNTESTED: an SDK image on a macOS newer than $macos_target (BASE_IMAGE). Every port is
-        # then built from source, and qt5-qtwebengine needs a full Xcode (see INSTALL_MACOS.md).
+        # then built from source (see INSTALL_MACOS.md).
         set_macports_conf buildfromsource always
     fi
     # MacPorts' rev-upgrade never runs by itself, and only reports: step_rebuild_target runs it,
@@ -513,6 +513,10 @@ step_libs() {
     $PORT install ffmpeg +gpl2 +highbitdepth +natronmini
     # COMMERCIAL builds (NATRON_LICENSE=COMMERCIAL): LGPL FFmpeg, LibRaw and libheif in libexec
     $PORT install ffmpeg-lgpl libraw-lgpl libheif-lgpl
+    # openimageio +python$pyv (and py$pyv-pyside2, step_python_qt) pull NumPy in: install it first,
+    # without gfortran, to keep gcc15 and libgcc out. The VFX Reference Platform CY2027 allows
+    # NumPy 2.4 (https://vfxplatform.com/#reference-platform); nothing here pins the version.
+    $PORT install py$pyv-numpy -gfortran
     $PORT install openimageio +freetype +natron +opencolorio +openjpeg $(oiio_python_variants)
 }
 
@@ -535,9 +539,8 @@ print(u["url"], u["digests"]["sha256"])' < "$d/release.json")
 
 step_python_qt() {
     $PORT install py$pyv-pip
-    $PORT install py$pyv-numpy -gfortran
     $PORT install py$pyv-sphinx
-    $PORT install qt5 qt5-qtwebengine
+    $PORT install qt5
     $PORT install py$pyv-pyside2
     sudo port select --set python python$pyv
     sudo port select --set python3 python$pyv
@@ -563,6 +566,24 @@ step_fixups() {
     sudo ln -sf shiboken2-$pyver /opt/local/bin/shiboken2
     [ -e /opt/local/Library/lib ] || sudo ln -s Frameworks /opt/local/Library/lib
     if [ -x /opt/local/bin/dmgbuild-$pyver ]; then sudo ln -sf dmgbuild-$pyver /opt/local/bin/dmgbuild; fi
+    no_unwanted_ports
+}
+
+# The GCC ports (compilers, their libc++ and runtimes), as an awk regular expression.
+gcc_ports_re='gcc[0-9]+(-libcxx)?|libgcc[0-9]*'
+
+# Ports that the SDK must not have: GCC (its runtime came only with the +gfortran variants of NumPy
+# and FFTW; py$pyv-numpy is installed -gfortran), and qt5-qtwebengine with pulseaudio and FFTW
+# (the overlay's py$pyv-pyside2 doesn't need it). Fail if one is installed, so that a new
+# dependency on it, or a skipped cleanup in step_update, shows.
+no_unwanted_ports() {
+    local ports
+    ports=$(port -q installed 2>/dev/null | awk -v re="^($gcc_ports_re|qt5-qtwebengine|pulseaudio|fftw-3|fftw-3-single)\$" '$1 ~ re {print $1}' | sort -u) || return 1
+    if [ -n "$ports" ]; then
+        ports=$(tr '\n' ' ' <<< "$ports")
+        echo "Error: ports that the SDK must not have are installed: ${ports% } (port -q dependents ${ports% } shows what needs them)"
+        return 1
+    fi
 }
 
 step_dmgtools() {
@@ -643,6 +664,8 @@ step_python_migrate() {
         ! [ -x $site/shiboken2_generator/shiboken2 ] ||
         ! python$pyver -c 'import qtpy, PySide2.QtCore' 2>/dev/null; then
         echo "===== installing the Python $pyver ports"
+        # NumPy without gfortran before py$pyv-pyside2 and openimageio pull it in (see step_libs)
+        $PORT install py$pyv-numpy -gfortran
         step_python_qt
     fi
     if ! [ -x /opt/local/bin/dmgbuild-$pyver ]; then
@@ -851,7 +874,7 @@ step_rebuild_target() {
         n=$((n + 1))
         echo "===== [$n/${#todo[@]}] rebuilding $p for macOS $macos_target $(date '+%F %T')"
         # BUNDLE_ONLY_REBUILD: its build dependencies first, without -s, from the binary archives
-        # (with -s, the missing ones would be built from source, e.g. nodejs for qt5-qtwebengine)
+        # (with -s, the missing ones would be built from source)
         if [ "$BUNDLE_ONLY_REBUILD" = 1 ]; then
             bdeps=$(port -q info --line --depends_fetch --depends_extract --depends_patch --depends_build "$p" | tr '\t,' '  ')
             # shellcheck disable=SC2086
@@ -904,6 +927,83 @@ step_rebuild_target() {
     [ -z "$broken" ] || { echo "===== ports still broken after the rebuilds"; broken_ports_error $broken; return 1; }
 }
 
+# True if none of the installed ports given (a group, e.g. a library and its runtime) is used by a
+# port outside the group: none of the Mach-O files of their other registered dependents links one
+# of their files (otool -L; an @rpath, @loader_path or @executable_path entry by its file name).
+# The registry is not enough: it keeps the dependencies a port had when it was built, e.g. onetbb
+# for an openimageio built when it depended on it, and later built without. A failed query means
+# "used" (false). A use that is not a link (a run dependency, dlopen) is not seen: the dependents
+# are logged, and step_rebuild_target (rev-upgrade) catches a library removed from under a link.
+group_unused() { # port...
+    local p group="" files deps linked hits=""
+    for p in "$@"; do
+        if [ -n "$(port -q installed "$p" 2>/dev/null)" ]; then group="$group $p"; fi
+    done
+    [ -n "$group" ] || return 1
+    # shellcheck disable=SC2086 # one word per port
+    files=$(port -q contents $group | sed 's/^[[:space:]]*//' | LC_ALL=C sort -u) || return 1
+    # shellcheck disable=SC2086
+    deps=$(port -q dependents $group | LC_ALL=C sort -u |
+               LC_ALL=C comm -23 - <(printf '%s\n' $group | LC_ALL=C sort -u)) || return 1
+    if [ -n "$deps" ]; then
+        # shellcheck disable=SC2086
+        linked=$(port -q contents $deps | sed 's/^[[:space:]]*//' | while IFS= read -r f; do
+                     if [ -f "$f" ]; then printf '%s\0' "$f"; fi
+                 done | macho_files | while IFS= read -r f; do
+                     otool -L "$f" 2> /dev/null | awk 'NR > 1 {print $1}' || true
+                 done | LC_ALL=C sort -u) || return 1
+        hits=$(LC_ALL=C comm -12 <(echo "$linked") <(echo "$files")
+               LC_ALL=C comm -12 <(echo "$linked" | awk -F/ '/^@/ {print $NF}' | LC_ALL=C sort -u) \
+                                 <(echo "$files" | awk -F/ '{print $NF}' | LC_ALL=C sort -u))
+    fi
+    echo "=====$group: registered dependents: $(tr '\n' ' ' <<< "${deps:-none}"); linked: $(tr '\n' ' ' <<< "${hits:-nothing}")"
+    [ -z "$hits" ]
+}
+
+# Uninstall every installed version of the ports given (-f: a stale registry dependent, see
+# group_unused, would make "port uninstall" refuse).
+uninstall_all() { # port...
+    local p v
+    for p in "$@"; do
+        for v in $(port -q installed "$p" 2>/dev/null | awk '{print $2}'); do
+            $PORT -f uninstall "$p" "$v"
+        done
+    done
+}
+
+# Uninstall qt5-qtwebengine, if nothing links it, with the ports that only it needed: the
+# unrequested ports of its library and run dependency closure, and its build dependencies, whose
+# registered dependents are all in that set (added until none is left; the registry, not the
+# linkage, since many of them are used without being linked, e.g. as tools). fftw-3 and
+# fftw-3-single are candidates even if requested: provision.sh installed them before openfx-gmic
+# moved to pocketfft.
+prune_qtwebengine() {
+    local set=qt5-qtwebengine cands c dependents changed=1
+    [ -n "$(port -q installed qt5-qtwebengine 2>/dev/null)" ] || return 0
+    group_unused qt5-qtwebengine || return 0
+    cands=$({ port -q rdeps --no-build qt5-qtwebengine | sed 's/^[[:space:]]*//'
+              port -q info --line --depends_build qt5-qtwebengine | tr -s ', \t' '\n'
+            } | sed '/^$/d' | LC_ALL=C sort -u |
+            LC_ALL=C comm -12 - <({ port -q echo unrequested | awk '{print $1}'; echo fftw-3; echo fftw-3-single; } |
+                                 LC_ALL=C sort -u)) || return 1
+    while [ "$changed" = 1 ]; do
+        changed=0
+        for c in $cands; do
+            case " $set " in *" $c "*) continue ;; esac
+            dependents=$(port -q dependents "$c" | LC_ALL=C sort -u) || return 1
+            # shellcheck disable=SC2086 # one word per port
+            if [ -z "$(LC_ALL=C comm -23 <(echo "$dependents" | sed '/^$/d') <(printf '%s\n' $set | LC_ALL=C sort -u))" ]; then
+                set="$set $c"
+                changed=1
+            fi
+        done
+    done
+    echo "===== uninstalling qt5-qtwebengine and the ports that only it needed: $set"
+    # qt5-qtwebengine last, so that an interrupted run computes the rest again
+    # shellcheck disable=SC2086
+    uninstall_all ${set#qt5-qtwebengine } qt5-qtwebengine
+}
+
 # Update an existing SDK image: refresh MacPorts and the overlay, upgrade outdated ports.
 step_update() {
     # resumable: "natron-sdk.sh create" re-runs the update while this marker exists
@@ -927,7 +1027,27 @@ step_update() {
             $PORT uninstall ImageMagick "$v"
         done
     fi
-    local outdated bundled
+    # QtWebEngine: upgrade py$pyv-pyside2 to the overlay's (without QtWebEngine), then remove
+    # qt5-qtwebengine with the ports that only it needed, before the outdated ports are listed.
+    # The py$pyv-pyside2 of the SDKs made before links QtWebEngine, so bundled_ports would list
+    # qt5-qtwebengine and its libraries, and they would be upgraded (on x86_64, where its new
+    # revision has no archive, from source, for hours) only to be removed afterwards. The replaced
+    # images go too: they are registered dependents of qt5-qtwebengine.
+    if port -q echo outdated 2>/dev/null | awk '{print $1}' | grep -qx "py$pyv-pyside2"; then
+        echo "===== upgrading py$pyv-pyside2"
+        $PORT upgrade py$pyv-pyside2
+    fi
+    for v in $(port -q installed py$pyv-pyside2 2>/dev/null | awk '!/\(active\)/ {print $2}'); do
+        $PORT -f uninstall py$pyv-pyside2 "$v"
+    done
+    prune_qtwebengine
+    # still there: something else links it (e.g. a py310-pyside2), and the upgrades below would
+    # upgrade it (from source on x86_64) before the fixups step fails on it
+    if [ -n "$(port -q installed qt5-qtwebengine 2>/dev/null)" ]; then
+        echo "Error: qt5-qtwebengine is still installed: a port other than py$pyv-pyside2 links it (see the group_unused line above); remove that port, then run the update again"
+        exit 1
+    fi
+    local outdated bundled v
     outdated=$(port -q echo outdated | awk '{print $1}')
     # BUNDLE_ONLY_REBUILD=1: only the outdated ports whose files go into the DMG and their
     # namesakes (bundled_ports -n), with the dependencies that "port upgrade" upgrades with them. The other build tools stay at
@@ -981,6 +1101,38 @@ step_update() {
         fi
     done
     step_python_migrate
+    # The ports that the SDK no longer needs, for the images created before (qt5-qtwebengine went
+    # above): NumPy without gfortran (step_libs; installing the other variant of the same version
+    # activates it), then the GCC runtime that the +gfortran variants pulled in, onetbb and
+    # openvdb (openimageio is built without TBB and OpenVDB), if still installed and unused.
+    local images gcc_ports
+    # NumPy without gfortran (step_libs): installed, and no active image without +gfortran (also
+    # an interrupted reinstall, which left no image active); then the replaced +gfortran images
+    # (inactive; -f: they are registered dependents of libgcc)
+    images=$(port -q installed py$pyv-numpy 2>/dev/null) || images=""
+    if [ -n "$images" ] && ! awk '/\(active\)/ && !/\+gfortran/ {ok = 1} END {exit !ok}' <<< "$images"; then
+        echo "===== reinstalling py$pyv-numpy without gfortran"
+        $PORT install py$pyv-numpy -gfortran
+    fi
+    for v in $(port -q installed py$pyv-numpy 2>/dev/null | awk '!/\(active\)/ && /\+gfortran/ {print $2}'); do
+        $PORT -f uninstall py$pyv-numpy "$v"
+    done
+    gcc_ports=$(port -q installed 2>/dev/null | awk -v re="^($gcc_ports_re)\$" '$1 ~ re {print $1}' | LC_ALL=C sort -u) || gcc_ports=""
+    # shellcheck disable=SC2086 # one word per port
+    if [ -n "$gcc_ports" ] && group_unused $gcc_ports; then
+        echo "===== uninstalling the GCC runtime (unused): $(tr '\n' ' ' <<< "$gcc_ports")"
+        uninstall_all $gcc_ports
+    fi
+    if group_unused openvdb onetbb; then
+        echo "===== uninstalling onetbb and openvdb (unused)"
+        uninstall_all openvdb onetbb
+    fi
+    # giflib 5 from Natron's overlay (before it was dropped): upstream's giflib is the older 4.2.3,
+    # so it is never outdated, and giflib5 replaces it
+    if port -q installed giflib 2>/dev/null | grep -q '@5\.' && group_unused giflib; then
+        echo "===== uninstalling giflib 5 (the overlay's former port, unused)"
+        uninstall_all giflib
+    fi
     # ImageMagick 7 for openfx-arena (Natron 2.6), for the images created before step_libs had it
     if ! port -q installed ImageMagick7 2>/dev/null | grep -q '+natron.*(active)'; then
         echo "===== installing ImageMagick7 +natron"
