@@ -382,15 +382,13 @@ jobs:
         continue-on-error: true
         run: |
           cd build
-          # the GUI tests (label gui) run in the Fast and Release builds, not twice in the weekly Debug one
-          gui=(); [ "$CI_CONFIG" = Debug ] && gui=(-LE gui)
           # in parallel, which the private cache directories of the tests allow (#1505): TestsOfxCache, which
           # must find the OFX plug-in cache that Tests wrote, runs next to the other tests (the GUI ones still
           # one at a time, RESOURCE_LOCK NatronGui)
           # under a window manager (openbox): a bare Xvfb doesn't reparent, decorate and place the windows as
           # on users' desktops, e.g. the floating Curve Editor of Tests/gui/test_gl_panel_tab_drag.py (#536)
           OFX_PLUGIN_PATH=$PWD/../Plugins OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio \
-            ../.github/workflows/with-window-manager.sh ctest -V --no-tests=error -j$(nproc) "${gui[@]}"
+            ../.github/workflows/with-window-manager.sh ctest -V --no-tests=error -j$(nproc)
           # the OpenGL render tests once more without any display: the render contexts then come from EGL (a device
           # or surfaceless), as in a headless NatronRenderer (#1984)
           if [ "$(uname)" = Linux ]; then

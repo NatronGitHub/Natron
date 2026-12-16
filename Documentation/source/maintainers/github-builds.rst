@@ -220,8 +220,8 @@ are reparented, decorated and placed as on users' desktops), and sets
 (``Tests/gui``, ctest label ``gui``, see :ref:`guiTests`) run there, the
 interactive ones included, as they can't take a user's keyboard and mouse.
 A step prints the GLX context first; without one, the GUI tests are skipped
-(exit status 77), not failed. They run in the Fast and Release builds,
-not a second time in the weekly Debug build (``ctest -LE gui``). The tests
+(exit status 77), not failed. They run in every Linux build, Fast, Debug and
+Release: the Debug build checks the assertions that Release leaves out. The tests
 run in parallel on Linux, Windows and macOS (``ctest -j`` with the core count;
 each test has its own cache directories), the GUI tests one at a time
 (``RESOURCE_LOCK NatronGui``), and the timed ones (label ``perf``) alone
