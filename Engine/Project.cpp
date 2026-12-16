@@ -53,6 +53,7 @@
 #define snprintf _snprintf
 #elif defined(__NATRON_UNIX__)
 #include <pwd.h> //for getpwuid
+#include <unistd.h> //for getuid
 #endif
 
 
@@ -120,17 +121,23 @@ getUserName()
 {
 #ifdef __NATRON_WIN32__
     wchar_t user_name[UNLEN + 1];
-    DWORD user_name_size = sizeof(user_name);
-    GetUserNameW(user_name, &user_name_size);
+    DWORD user_name_size = UNLEN + 1; // a count of characters, not bytes
+    std::string accountName;
+    if ( GetUserNameW(user_name, &user_name_size) ) {
+        accountName = StrUtils::utf16_to_utf8( std::wstring(user_name) );
+    }
 
-    std::wstring wUserName(user_name);
-    std::string sUserName = StrUtils::utf16_to_utf8(wUserName);
-    return sUserName;
+    // in UTF-16, as the account name: getenv() would give the ANSI code page
+    const wchar_t* envUserName = _wgetenv(L"USERNAME");
+    const std::string envName = envUserName ? StrUtils::utf16_to_utf8( std::wstring(envUserName) ) : std::string();
+
+    return Project::chooseUserName( { accountName.c_str(), envName.c_str() }, "unknown" );
 #elif defined(__NATRON_UNIX__)
-    struct passwd *passwd;
-    passwd = getpwuid( getuid() );
+    const uid_t uid = getuid();
+    const struct passwd* passwd = getpwuid(uid); // null when uid has no entry in the password database
 
-    return passwd->pw_name;
+    return Project::chooseUserName( { passwd ? passwd->pw_name : nullptr, std::getenv("USER"), std::getenv("LOGNAME") },
+                                    std::to_string( static_cast<unsigned long>(uid) ) );
 #endif
 }
 
@@ -298,6 +305,19 @@ Project::isPythonProjectFile(const QString& filePath)
     }
 
     return false;
+}
+
+std::string
+Project::chooseUserName(const std::vector<const char*>& candidates,
+                        const std::string& lastResort)
+{
+    for (const char * name : candidates) {
+        if (name && name[0] != '\0') {
+            return name;
+        }
+    }
+
+    return lastResort;
 }
 
 bool

@@ -2097,3 +2097,15 @@ TEST(ProjectFileFormat, LoadEventsDeferQuit)
     EXPECT_EQ( 0, appPTR->getNestedEventLoopsCount() );
     project->resetProject();
 }
+
+// The user name saved in the project's author fields (#3003): when the user ID has no entry in the password
+// database (getpwuid() returns null, as in a container run with a numeric --user), it comes from the environment,
+// then from the numeric user ID, and is never empty. Natron used to crash at startup there.
+TEST(ProjectFileFormat, UserNameFallback)
+{
+    EXPECT_EQ( "alice", Project::chooseUserName( { "alice", "bob", "carol" }, "1000" ) );
+    EXPECT_EQ( "bob", Project::chooseUserName( { nullptr, "bob", "carol" }, "1000" ) );
+    EXPECT_EQ( "carol", Project::chooseUserName( { "", nullptr, "carol" }, "1000" ) );
+    EXPECT_EQ( "1000", Project::chooseUserName( { nullptr, "", nullptr }, "1000" ) );
+    EXPECT_EQ( "1000", Project::chooseUserName( {}, "1000" ) );
+}

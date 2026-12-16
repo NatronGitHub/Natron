@@ -32,6 +32,7 @@
 
 #include <map>
 #include <optional>
+#include <string>
 #include <vector>
 
 CLANG_DIAG_OFF(deprecated)
@@ -353,6 +354,13 @@ public:
      * the file systems of macOS and Windows; other .py files are Python scripts (hasPythonFileExtension()).
      **/
     static bool isProjectFile(const QString& filePath) WARN_UNUSED_RETURN;
+
+    /**
+     * @brief The user name written in the project's author fields: the first of candidates that is neither null nor
+     * empty (the account name, then the environment variables that name the user), else lastResort. The account name
+     * is null when the user ID has no entry in the password database (a container run with a numeric --user).
+     **/
+    static std::string chooseUserName(const std::vector<const char*>& candidates, const std::string& lastResort) WARN_UNUSED_RETURN;
 
     // Whether the suffix of filePath is NATRON_PYTHON_FILE_EXT (resp. NATRON_PROJECT_FILE_EXT), case-insensitively
     static bool hasPythonFileExtension(const QString& filePath) WARN_UNUSED_RETURN;
