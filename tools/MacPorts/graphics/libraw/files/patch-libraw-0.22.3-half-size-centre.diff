@@ -7,9 +7,10 @@ so that they are aligned (no colour fringes at edges).
   are co-circular, or the middle is on an edge of the triangle, the 4 sites of the quad, bilinear if they form a
   parallelogram, else the mean of the quad's triangulations; pre_interpolate()'s X-Trans fill goes. This also fixes
   stock LibRaw's OpenMP data race on X-Trans half size (G was whichever thread wrote last).
-Natron SDK patch, https://github.com/NatronGitHub/openfx-io/issues/702
+Author: Frédéric Devernay <devernay@users.noreply.github.com>
+Upstream status: not submitted yet; Natron's draft for LibRaw is https://github.com/NatronGitHub/openfx-io/issues/702
 
-diff --git a/src/demosaic/misc_demosaic.cpp b/src/demosaic/misc_demosaic.cpp
+diff --git src/demosaic/misc_demosaic.cpp src/demosaic/misc_demosaic.cpp
 index 16cc98a..91af33b 100644
 --- src/demosaic/misc_demosaic.cpp
 +++ src/demosaic/misc_demosaic.cpp
@@ -91,7 +92,7 @@ index 16cc98a..91af33b 100644
        }
      }
      else
-diff --git a/src/preprocessing/raw2image.cpp b/src/preprocessing/raw2image.cpp
+diff --git src/preprocessing/raw2image.cpp src/preprocessing/raw2image.cpp
 index 899aad3..7e59ca6 100644
 --- src/preprocessing/raw2image.cpp
 +++ src/preprocessing/raw2image.cpp
