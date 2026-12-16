@@ -62,6 +62,7 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
     , _pythonModuleVersion(0)
     , _convertedPyPlugVersion(0)
     , _subGraphEditable(true)
+    , _archiveVersion(NODE_SERIALIZATION_CURRENT_VERSION)
 {
     if (n) {
         if ( PlaceholderNode* placeholder = dynamic_cast<PlaceholderNode*>( n->getEffectInstance().get() ) ) {
