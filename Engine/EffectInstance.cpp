@@ -1430,12 +1430,20 @@ void
 EffectInstance::getFrameRange(double *first,
                               double *last)
 {
-    // Natron's default for its built-in nodes: the union of the frame ranges of the connected inputs but the masks,
-    // which don't bring their frames into the output (OFX effects follow the OpenFX default instead,
-    // OfxEffectInstance::getFrameRange()); an infinite input makes the union infinite; infinite if no input counts.
+    // Natron's default for its built-in nodes; OFX effects follow the OpenFX default instead
+    // (OfxEffectInstance::getFrameRange()). A mask doesn't bring its frames into the output.
+    getUnionOfInputFrameRanges(eFrameRangeInputsNotMasks, first, last);
+}
+
+void
+EffectInstance::getUnionOfInputFrameRanges(FrameRangeInputsEnum counted,
+                                           double *first,
+                                           double *last)
+{
     bool connected = false;
     for (int i = 0; i < getNInputs(); ++i) {
-        if ( isInputMask(i) ) {
+        if ( ( (counted == eFrameRangeInputsNotMasks) && isInputMask(i) ) ||
+             ( (counted == eFrameRangeInputsNotOptional) && isInputOptional(i) ) ) {
             continue;
         }
         const EffectInstancePtr input = getInput(i);
@@ -1444,8 +1452,8 @@ EffectInstance::getFrameRange(double *first,
         }
         double inpFirst = 0.;
         double inpLast = 0.;
-        // cached, as in OfxEffectInstance::getFrameRange(): the uncached getFrameRange() of the input
-        // recursed over the whole graph upstream, for every node of a chain of such effects (e.g. Dots)
+        // cached: the uncached getFrameRange() of the input recursed over the whole graph upstream, for every node
+        // of a chain of such effects (e.g. Dots)
         input->getFrameRange_public(input->getRenderHash(), &inpFirst, &inpLast);
         *first = connected ? std::min(*first, inpFirst) : inpFirst;
         *last = connected ? std::max(*last, inpLast) : inpLast;

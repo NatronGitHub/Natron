@@ -28,6 +28,17 @@
 // the Mask of a RotoPaint doesn't count. A RotoPaint with only its Mask connected stays infinite, as in Natron 2.5; one
 // with its Bg and an infinite Mask gets the Bg's range (2.5 counted the Mask: infinite, or the union with a longer
 // Mask).
+//
+// The default time domain of an OFX effect (#3010): in the General context, an effect that doesn't trap
+// kOfxImageEffectActionGetTimeDomain gets "the union of all the frame ranges of the non optional input clips, infinite
+// if there are no non optional input clips" (ofxImageEffect.h); "Only effects instantiated in the General Context can
+// have this called on them. In all other the host is in strict control over the temporal duration of the effect": in
+// the other contexts, the union of all the connected inputs, optional ones included, as in Natron 2.5. The union
+// doesn't depend on the order of the inputs. The effects are net.natron.test.Masked (General context: Source, optional
+// Mask), net.natron.test.ComponentsGeneral and net.natron.test.ComponentsFilter (General and Filter contexts: Source,
+// optional Extra) and net.natron.test.ComponentsTransition (Transition context, where the action is never called:
+// SourceFrom and SourceTo, optional Extra); their inputs are net.natron.test.FrameRange (10..20),
+// net.natron.test.FrameRange30to40 and net.natron.test.AlphaGenerator (infinite: a generator without a time domain).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -41,6 +52,7 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -54,6 +66,12 @@
 #include "OfxTestPlugin.h"
 
 #define kNatronTestPluginFrameRange "net.natron.test.FrameRange"
+#define kNatronTestPluginFrameRange30to40 "net.natron.test.FrameRange30to40"
+#define kNatronTestPluginInfinite "net.natron.test.AlphaGenerator"
+#define kNatronTestPluginMasked "net.natron.test.Masked"
+#define kNatronTestPluginTransition "net.natron.test.ComponentsTransition"
+#define kNatronTestPluginGeneral "net.natron.test.ComponentsGeneral"
+#define kNatronTestPluginFilter "net.natron.test.ComponentsFilter"
 
 NATRON_NAMESPACE_USING
 
@@ -78,6 +96,9 @@ TEST(OfxFrameRange, NotCachedBeforeInitialization)
 }
 
 namespace {
+constexpr double kInfiniteFirst = std::numeric_limits<int>::min();
+constexpr double kInfiniteLast = std::numeric_limits<int>::max();
+
 // the frame range of node: first, last
 std::pair<double, double>
 frameRange(const NodePtr& node)
@@ -90,6 +111,57 @@ frameRange(const NodePtr& node)
     return range;
 }
 } // anonymous namespace
+
+TEST(OfxFrameRange, DefaultTimeDomainOfTheContext)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMasked, kNatronTestPluginTransition, kNatronTestPluginGeneral,
+                                                 kNatronTestPluginFilter, kNatronTestPluginFrameRange,
+                                                 kNatronTestPluginFrameRange30to40, kNatronTestPluginInfinite }) ) {
+        return;
+    }
+    const char* const k10to20 = kNatronTestPluginFrameRange;
+    const char* const k30to40 = kNatronTestPluginFrameRange30to40;
+    const char* const kInfinite = kNatronTestPluginInfinite;
+    const char* const kMasked = kNatronTestPluginMasked;
+    const char* const kTransition = kNatronTestPluginTransition;
+    const char* const kGeneral = kNatronTestPluginGeneral;
+    const char* const kFilter = kNatronTestPluginFilter;
+    using Input = std::pair<const char*, const char*>; // input label, plug-in connected to it
+    struct Case
+    {
+        const char* name;
+        const char* effect;
+        std::vector<Input> inputs;
+        double first, last; // the expected frame range
+    };
+    const Case cases[] = {
+        { "no input", kMasked, {}, kInfiniteFirst, kInfiniteLast },
+        { "only the optional Mask", kMasked, { { "Mask", k30to40 } }, kInfiniteFirst, kInfiniteLast },
+        { "the Source", kMasked, { { "Source", k10to20 } }, 10., 20. },
+        { "the Source and the Mask", kMasked, { { "Source", k10to20 }, { "Mask", k30to40 } }, 10., 20. },
+        { "two finite inputs", kTransition, { { "SourceFrom", k10to20 }, { "SourceTo", k30to40 } }, 10., 40. },
+        { "finite, then infinite", kTransition, { { "SourceFrom", k10to20 }, { "SourceTo", kInfinite } }, kInfiniteFirst, kInfiniteLast },
+        { "infinite, then finite", kTransition, { { "SourceFrom", kInfinite }, { "SourceTo", k10to20 } }, kInfiniteFirst, kInfiniteLast },
+        { "General: the Source and the optional Extra", kGeneral, { { "Source", k10to20 }, { "Extra", k30to40 } }, 10., 20. },
+        { "Filter: the Source and the optional Extra", kFilter, { { "Source", k10to20 }, { "Extra", k30to40 } }, 10., 40. },
+        { "Transition: SourceFrom and the optional Extra", kTransition, { { "SourceFrom", k10to20 }, { "Extra", k30to40 } }, 10., 40. },
+        { "Transition: only the optional Extra", kTransition, { { "Extra", k30to40 } }, 30., 40. },
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        NatronTest::NodeScope nodes;
+        NodePtr node = nodes.create(c.effect);
+        ASSERT_TRUE( bool(node) );
+        for (const Input& input : c.inputs) {
+            const int inputNb = node->getInputNumberFromLabel(input.first);
+            ASSERT_GE(inputNb, 0) << input.first;
+            NodePtr upstream = nodes.create(input.second);
+            ASSERT_TRUE( bool(upstream) );
+            ASSERT_TRUE( node->connectInput(upstream, inputNb) );
+        }
+        EXPECT_EQ( std::make_pair(c.first, c.last), frameRange(node) );
+    }
+}
 
 TEST(OfxFrameRange, BuiltInDefaultSkipsUnconnectedInputs)
 {

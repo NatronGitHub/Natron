@@ -9,11 +9,12 @@ with :kbd:`S` in the Node Graph) is the range that Write nodes render by
 default.
 
 Each node output also has its own frame range. By default, it is the union of
-the frame ranges of the node's inputs, so a Merge or a Switch node covers all
-its inputs. Some plug-ins change it: Retime, for example, can make a clip
-longer or shorter. This range is only a hint: a node may still render images
-outside of it. The **Info** tab of each node's properties shows its frame
-range.
+the frame ranges of the node's connected inputs, so a Merge or a Switch node
+covers all its inputs. Natron's own nodes leave their masks out, and so does
+the default of most plug-ins for their optional inputs, such as a Mask. Some
+plug-ins change it: Retime, for example, can make a clip longer or shorter.
+This range is only a hint: a node may still render images outside of it. The
+**Info** tab of each node's properties shows its frame range.
 
 Most generators (for example CheckerBoard, ColorBars, ColorWheel, Constant and
 Solid) have a **Frame Range** parameter, which is 1 to 1 by default. The

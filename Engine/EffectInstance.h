@@ -1179,10 +1179,25 @@ protected:
 
     /**
      * @brief Can be derived to get the frame range wherein the plugin is capable of producing frames.
-     * By default it merges the frame range of the inputs.
+     * By default it is the union of the frame ranges of the connected inputs but the masks
+     * (getUnionOfInputFrameRanges()).
      * In case of failure the plugin should return eStatusFailed.
      **/
     virtual void getFrameRange(double *first, double *last);
+
+    // the inputs that getUnionOfInputFrameRanges() counts
+    enum FrameRangeInputsEnum
+    {
+        eFrameRangeInputsAll, // every input: the default of OpenFX effects in the contexts other than General
+        eFrameRangeInputsNotMasks, // the inputs but the masks: Natron's default for its built-in nodes
+        eFrameRangeInputsNotOptional, // the non-optional inputs: the OpenFX default in the General context
+    };
+
+    /**
+     * @brief The union of the frame ranges of the connected inputs that count: the first of the firsts and the last of
+     * the lasts, so an infinite input makes it infinite. Infinite if no connected input counts.
+     **/
+    void getUnionOfInputFrameRanges(FrameRangeInputsEnum counted, double *first, double *last);
 
     /**
      * @brief Returns true if the value of renderScale is supported for the given the value of supportsRS.
