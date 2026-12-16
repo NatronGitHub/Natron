@@ -1388,7 +1388,7 @@ struct NodeGroupPrivate
     NodesWList outputs, guiOutputs;
     bool isDeactivatingGroup;
     bool isActivatingGroup;
-    bool isEditable;
+    std::atomic<bool> isEditable; // setSubGraphEditable() (main thread), read by the project saves too
     KnobButtonPtr exportAsTemplate, convertToGroup;
 
     NodeGroupPrivate()
@@ -1966,8 +1966,6 @@ NodeGroup::setSubGraphEditable(bool editable)
 bool
 NodeGroup::isSubGraphEditable() const
 {
-    assert( QThread::currentThread() == qApp->thread() );
-
     return _imp->isEditable;
 }
 
@@ -3614,6 +3612,16 @@ savedGroupPyPlugCall(const NodePtr& node)
            QString::fromUtf8(", ") + ESC(fileName) + QLatin1Char(')');
 }
 
+// After savedGroupPyPlugCall(), the call that hides the lock of the graph of the PyPlug node node, as its script did
+// (Effect.setSubGraphEditable()), or an empty string if its graph can be edited (#3006)
+static QString
+subGraphLockCall(const NodePtr& node)
+{
+    const NodeGroup* group = node->isEffectGroup();
+
+    return ( group && !group->isSubGraphEditable() ) ? QString::fromUtf8(".setSubGraphEditable(False)") : QString();
+}
+
 // The links of the nodes of a script, which it writes after all the nodes of top (the group that the script or a
 // PyPlug function creates) exist, the nodes named from there (linkNodeName()): a link to a node that the script
 // creates later, e.g. a Roto node, which comes after the other nodes, or to a node in another Group, works
@@ -3971,6 +3979,10 @@ exportGroupInternal(int indentLevel,
                 WRITE_INDENT(indentLevel); WRITE_STRING( function + QString::fromUtf8("(app, lastNode)") );
                 exportUserKnobValues(indentLevel, *it, ts);
                 WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode") + savedGroupPyPlugCall(*it) );
+                const QString lockCall = subGraphLockCall(*it);
+                if ( !lockCall.isEmpty() ) {
+                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode") + lockCall );
+                }
             }
         }
         WRITE_INDENT(indentLevel); WRITE_STRING("del lastNode");
@@ -4004,6 +4016,10 @@ exportGroupInternal(int indentLevel,
             exportGroupInternal(indentLevel, isGrp, depth + 1, exportViewers, ts, false, links);
             if (isPyPlugGroup) {
                 WRITE_INDENT(indentLevel); WRITE_STRING( nodeNameInScript + savedGroupPyPlugCall(*it) );
+                const QString lockCall = subGraphLockCall(*it);
+                if ( !lockCall.isEmpty() ) {
+                    WRITE_INDENT(indentLevel); WRITE_STRING(nodeNameInScript + lockCall);
+                }
             }
             WRITE_STATIC_LINE("");
         }

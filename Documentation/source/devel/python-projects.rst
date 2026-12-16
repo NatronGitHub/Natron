@@ -194,7 +194,8 @@ Limitations
   or was edited (it is then a Group) is written in full. The
   installed PyPlug's ``createInstance()`` and ``createInstanceExt()`` don't run, even when it has the
   saved version, where a *.ntp* file runs them: what they set that the node's parameters don't hold
-  is not restored, e.g. ``setSubGraphEditable(False)``, so the node's graph can be edited again. As
+  is not restored, except the lock of the node's graph that ``setSubGraphEditable(False)`` hides,
+  which the script writes after ``setSavedGroupPyPlug()``. As
   when a *.ntp* file loads a node from what it saved, the callbacks of the node are those of the
   installed version of the PyPlug, if one is installed. A script that creates a PyPlug with
   :meth:`App.createNode()<NatronEngine.App.createNode>` and a version that isn't installed gets the

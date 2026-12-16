@@ -107,6 +107,7 @@ public:
         , _pythonModuleVersion(0)
         , _convertedPyPlugID()
         , _convertedPyPlugVersion(0)
+        , _subGraphEditable(true)
     {
     }
 
@@ -203,6 +204,14 @@ public:
     unsigned int getConvertedPyPlugVersion() const
     {
         return _convertedPyPlugVersion;
+    }
+
+    // Whether the graph of a PyPlug node can be edited: false if its script hid the lock of its graph
+    // (NodeGroup::setSubGraphEditable()). Saved for the PyPlug nodes only; true for the other nodes, and in the projects
+    // saved before Natron 2.6.
+    bool isSubGraphEditable() const
+    {
+        return _subGraphEditable;
     }
 
     const std::vector<std::string> & getOldInputs() const
@@ -331,6 +340,7 @@ private:
     unsigned int _pythonModuleVersion;
     std::string _convertedPyPlugID;
     unsigned int _convertedPyPlugVersion;
+    bool _subGraphEditable;
     std::string _convertedPyPlugLabel;
     std::string _convertedPyPlugGrouping; // "A/B"
     std::string _convertedPyPlugDescription;
@@ -397,6 +407,9 @@ private:
         ar & ::boost::serialization::make_nvp("ConvertedPyPlugGrouping", _convertedPyPlugGrouping);
         ar & ::boost::serialization::make_nvp("ConvertedPyPlugDescription", _convertedPyPlugDescription);
         ar & ::boost::serialization::make_nvp("ConvertedPyPlugIconFilePath", _convertedPyPlugIconFilePath);
+        if ( !_pythonModule.empty() ) {
+            ar & ::boost::serialization::make_nvp("SubGraphEditable", _subGraphEditable);
+        }
     } // save
 
     template<class Archive>
@@ -529,6 +542,10 @@ private:
             ar & ::boost::serialization::make_nvp("ConvertedPyPlugGrouping", _convertedPyPlugGrouping);
             ar & ::boost::serialization::make_nvp("ConvertedPyPlugDescription", _convertedPyPlugDescription);
             ar & ::boost::serialization::make_nvp("ConvertedPyPlugIconFilePath", _convertedPyPlugIconFilePath);
+        }
+        // (in place in version 17, which no release saved)
+        if ( (version >= NODE_SERIALIZATION_TRACKER_TRANSFORM_2) && !_pythonModule.empty() ) {
+            ar & ::boost::serialization::make_nvp("SubGraphEditable", _subGraphEditable);
         }
     } // loadAfterScriptName
 
