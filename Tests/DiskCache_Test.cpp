@@ -28,6 +28,8 @@
 // - #1812: the frame range of a DiskCache node follows the project range.
 // - #2595: an image rendered only in part is not restored as rendered.
 // - #2595: a lookup returns every mipmap level of the key, from the memory and disk portions.
+// - #2901: an image stored on disk that grows stays on disk, and is counted once; when its file can't grow (a full
+//   disk), the render fails and the image keeps its bounds and pixels.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -40,6 +42,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <cerrno>
+#include <csignal>
 #include <cstring>
 #include <iostream>
 #include <list>
@@ -53,6 +57,7 @@
 
 #ifndef _WIN32
 #include <sys/file.h> // flock
+#include <sys/resource.h> // setrlimit
 #include <sys/stat.h> // stat
 #endif
 
@@ -401,6 +406,171 @@ TEST_F(DiskCacheTest, LookupReturnsEveryLevelOfTheKey)
     level2.reset();
     EXPECT_EQ( 3U, allEntries(_cache).size() );
 }
+
+// #2901: an image stored on disk that grows (Image::ensureBounds(): another render needs more of it) stays on disk, in
+// its file grown to the new bounds, with its pixels. The cache counts its file by its params, without the bitmap: the
+// memory size comes back to 0 when it is moved to the disk portion, which then counts the new size. Before, the growth
+// of the bitmap was added to the memory size and never subtracted.
+TEST_F(DiskCacheTest, GrownImageStaysOnDisk)
+{
+    const ImageKey key = makeKey(0x6666666666666666ULL);
+    const ImageParamsPtr params = Image::makeParams(RectD(0., 0., 32., 24.), RectI(0, 0, 16, 16), 1., 0, false,
+                                                    ImagePlaneDesc::getRGBAComponents(), eImageBitDepthByte,
+                                                    eImagePremultiplicationPremultiplied, eImageFieldingOrderNone,
+                                                    eStorageModeDisk);
+    const RectI grown(0, 0, 32, 24);
+    const std::size_t grownBytes = 32 * 24 * 4;
+    std::string file;
+    {
+        ImagePtr image;
+        _cache->getOrCreate(key, params, NULL, &image);
+        ASSERT_TRUE( bool(image) );
+        image->allocateMemory();
+        ASSERT_TRUE( image->isStoredOnDisk() );
+        ASSERT_EQ(kImageBytes, _cache->getMemoryCacheSize());
+        {
+            Image::WriteAccess w( image.get() );
+            for (int y = 0; y < 16; ++y) {
+                for (int x = 0; x < 16; ++x) {
+                    unsigned char* pix = w.pixelAt(x, y);
+                    for (int c = 0; c < 4; ++c) {
+                        pix[c] = (unsigned char)(x + 16 * y + c);
+                    }
+                }
+            }
+        }
+        image->markForRendered( image->getBounds() );
+        file = image->getFilePath();
+        ASSERT_FALSE( file.empty() );
+
+        ASSERT_TRUE( image->ensureBounds(grown, true) );
+        EXPECT_TRUE( image->isStoredOnDisk() );
+        EXPECT_EQ( file, image->getFilePath() );
+        EXPECT_EQ( (qint64)grownBytes, QFileInfo( QString::fromUtf8( file.c_str() ) ).size() );
+        EXPECT_EQ(grownBytes, _cache->getMemoryCacheSize());
+        Image::ReadAccess r( image.get() );
+        EXPECT_EQ( 5 + 16 * 7 + 2, (int)r.pixelAt(5, 7)[2] ) << "a pixel of the former bounds";
+        EXPECT_EQ( 0, (int)r.pixelAt(20, 20)[3] ) << "a pixel of the grown part";
+    }
+    _cache->clearInMemoryPortion(false);
+    EXPECT_EQ(0U, _cache->getMemoryCacheSize());
+    EXPECT_EQ(grownBytes, _cache->getDiskCacheSize());
+
+    // read back from the file
+    std::list<ImagePtr> found;
+    ASSERT_TRUE( _cache->get(key, &found) );
+    ASSERT_EQ( 1U, found.size() );
+    const ImagePtr image = found.front();
+    EXPECT_EQ( grown, image->getBounds() );
+    EXPECT_EQ(grownBytes, _cache->getMemoryCacheSize());
+    EXPECT_EQ(0U, _cache->getDiskCacheSize());
+    Image::ReadAccess r( image.get() );
+    EXPECT_EQ( 5 + 16 * 7 + 2, (int)r.pixelAt(5, 7)[2] ) << "a pixel of the former bounds, read from the file";
+}
+
+#ifndef _WIN32
+namespace {
+// the file size limit of the process (RLIMIT_FSIZE) set to bytes while it lives, with SIGXFSZ ignored (a write past the
+// limit then fails with EFBIG instead of killing the process); both are restored when it goes
+class FileSizeLimit
+{
+public:
+    explicit FileSizeLimit(rlim_t bytes)
+    {
+        if (::getrlimit(RLIMIT_FSIZE, &_saved) != 0) {
+            _error = std::strerror(errno);
+
+            return;
+        }
+        _savedHandler = std::signal(SIGXFSZ, SIG_IGN);
+        struct rlimit limit = _saved;
+        limit.rlim_cur = bytes;
+        if (::setrlimit(RLIMIT_FSIZE, &limit) != 0) {
+            _error = std::strerror(errno);
+            std::signal(SIGXFSZ, _savedHandler);
+
+            return;
+        }
+        _set = true;
+    }
+
+    ~FileSizeLimit()
+    {
+        if (_set) {
+            ::setrlimit(RLIMIT_FSIZE, &_saved);
+            std::signal(SIGXFSZ, _savedHandler);
+        }
+    }
+
+    FileSizeLimit(const FileSizeLimit&) = delete;
+    FileSizeLimit& operator=(const FileSizeLimit&) = delete;
+
+    bool isSet() const { return _set; }
+    const std::string& error() const { return _error; }
+
+private:
+    struct rlimit _saved;
+    void (*_savedHandler)(int) = SIG_DFL;
+    bool _set = false;
+    std::string _error;
+};
+} // anon namespace
+
+// #2901: when the file of an image stored on disk can't grow (a full disk; here the file size limit of the process,
+// RLIMIT_FSIZE, which makes ftruncate() fail with EFBIG), ensureBounds() fails the render with std::bad_alloc, and the
+// image keeps its bounds, its pixels, its file and its count in the cache
+TEST_F(DiskCacheTest, GrownImageOnAFullDiskKeepsItsBounds)
+{
+    const ImageKey key = makeKey(0x7777777777777777ULL);
+    const ImageParamsPtr params = Image::makeParams(RectD(0., 0., 32., 24.), RectI(0, 0, 16, 16), 1., 0, false,
+                                                    ImagePlaneDesc::getRGBAComponents(), eImageBitDepthByte,
+                                                    eImagePremultiplicationPremultiplied, eImageFieldingOrderNone,
+                                                    eStorageModeDisk);
+    const RectI bounds(0, 0, 16, 16);
+    ImagePtr image;
+    _cache->getOrCreate(key, params, NULL, &image);
+    ASSERT_TRUE( bool(image) );
+    image->allocateMemory();
+    ASSERT_TRUE( image->isStoredOnDisk() );
+    {
+        Image::WriteAccess w( image.get() );
+        for (int y = 0; y < 16; ++y) {
+            for (int x = 0; x < 16; ++x) {
+                unsigned char* pix = w.pixelAt(x, y);
+                for (int c = 0; c < 4; ++c) {
+                    pix[c] = (unsigned char)(x + 16 * y + c);
+                }
+            }
+        }
+    }
+    image->markForRendered(bounds);
+    const QString file = QString::fromUtf8( image->getFilePath().c_str() );
+    ASSERT_EQ( (qint64)kImageBytes, QFileInfo(file).size() );
+    const std::size_t memorySize = _cache->getMemoryCacheSize();
+
+    {
+        // the limit is process-wide: set just around the call (a file of another thread can't grow past 2 kB
+        // meanwhile), and restored with the SIGXFSZ handler however the block ends, so that the next tests of the
+        // process write their files as usual
+        FileSizeLimit limit(2 * kImageBytes);
+        if ( !limit.isSet() ) {
+            NatronTest::skip("RLIMIT_FSIZE can't be set: " + limit.error());
+
+            return;
+        }
+        // (an ASSERT: after another exception, the file may be left unmapped, and reading the image would crash)
+        ASSERT_THROW(image->ensureBounds(RectI(0, 0, 32, 24), true), std::bad_alloc) << "the file can't grow";
+    }
+    EXPECT_EQ( bounds, image->getBounds() );
+    EXPECT_TRUE( image->isStoredOnDisk() );
+    EXPECT_EQ( file, QString::fromUtf8( image->getFilePath().c_str() ) );
+    EXPECT_EQ( (qint64)kImageBytes, QFileInfo(file).size() ) << "the file got its former size back";
+    EXPECT_EQ( memorySize, _cache->getMemoryCacheSize() );
+    Image::ReadAccess r( image.get() );
+    EXPECT_EQ( 5 + 16 * 7 + 2, (int)r.pixelAt(5, 7)[2] ) << "a pixel kept";
+    EXPECT_EQ( (15 + 16 * 15 + 3) % 256, (int)r.pixelAt(15, 15)[3] ) << "the last pixel kept";
+}
+#endif // !_WIN32
 
 // #1265, #2276: the --cache-dir option takes precedence over NATRON_DISK_CACHE_PATH, which takes precedence over the
 // "Disk cache path" preference (see their documentation); a folder of the variable or of the preference that can't be
