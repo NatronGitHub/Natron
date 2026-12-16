@@ -306,7 +306,28 @@ NodeGraphPrivate::pasteNode(const NodeSerializationPtr & internalSerialization,
     }
 
     // For PyPlugs made by their script, don't recurse otherwise we would recreate all nodes on top of the ones created by
-    // the python script
+    // the python script. A copy made by Natron 2.6 or later, which has the whole state of the nodes inside it (the
+    // script's version is the copied one, getPluginIDForCopy()), gives them that state, edits included, as a project
+    // load does: the copied values replace the script's, then the links (#2541). (Natron 2.5 copied only the PyPlug's own
+    // parameters.)
+    if ( !nodes.empty() && madeByScript && isGrp && internalSerialization->isSavedByNatron26OrLater() ) {
+        // the error log is shown when the restore wrote to it (e.g. a copied node that the script doesn't make), as
+        // after a project load (Project::loadProject())
+        std::list<LogEntry> log;
+        appPTR->getErrorLog_mt_safe(&log);
+        const std::size_t logSize = log.size();
+        const NodesRestoreStatus status = NodeCollectionSerialization::restoreFromSerialization(nodes, isGrp, false);
+        NodesList innerNodes;
+        isGrp->getNodes_recursive(innerNodes, true);
+        for (NodesList::const_iterator it = innerNodes.begin(); it != innerNodes.end(); ++it) {
+            (*it)->restoreKnobsLinks(allNodes, *oldNewScriptNamesMapping, false); // may fail
+        }
+        log.clear();
+        appPTR->getErrorLog_mt_safe(&log);
+        if ( status.showErrorLog || (log.size() > logSize) ) {
+            appPTR->showErrorLog();
+        }
+    }
     if ( !nodes.empty() && !madeByScript ) {
         std::string parentName;
         NodeCollectionPtr collection;
