@@ -579,6 +579,8 @@ TEST(MemoryFileTest, ReserveAllocatesDiskSpace)
 //   hdiutil create -size 32m -fs APFS -volname NatronTest /tmp/small.dmg
 //   hdiutil attach -nobrowse -mountpoint /tmp/small /tmp/small.dmg
 //   NATRON_TEST_SMALL_VOLUME=/tmp/small Tests --gtest_filter=MemoryFileTest.*
+// or on Linux a 32 MB tmpfs (as the Linux jobs of ci.yml and tsan.yml):
+//   sudo mount -t tmpfs -o size=32m,mode=1777 natron-small-volume /mnt/small
 TEST(MemoryFileTest, ReserveFailsWhenTheDiskIsFull)
 {
     const QString dir = QString::fromUtf8( qgetenv("NATRON_TEST_SMALL_VOLUME") );

@@ -365,6 +365,17 @@ jobs:
           path: ${{ env.CCACHE_DIR }}
           key: ${{ steps.ccache.outputs.cache-primary-key }}
 
+      # MemoryFileTest.ReserveFailsWhenTheDiskIsFull (Tests/DiskCache_Test.cpp, #192) runs only on a volume
+      # with less than 512 MB free (NATRON_TEST_SMALL_VOLUME): a 32 MB tmpfs, on which posix_fallocate()
+      # fails with ENOSPC as on a full disk
+      - name: Mount a small volume (NATRON_TEST_SMALL_VOLUME)
+        shell: bash
+        run: |
+          sudo mkdir -p /mnt/natron-small-volume
+          sudo mount -t tmpfs -o size=32m,mode=1777 natron-small-volume /mnt/natron-small-volume
+          df -h /mnt/natron-small-volume
+          echo "NATRON_TEST_SMALL_VOLUME=/mnt/natron-small-volume" >> "$GITHUB_ENV"
+
       - name: Run Unix Tests (${{ matrix.config }})
         id: run-unix-tests
         # Allow continuing after error so logs can be uploaded.

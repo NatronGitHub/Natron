@@ -47,9 +47,10 @@ env:
   # - TSAN_PATH_SUITES: NatronPath, which changes the search path of the whole process, runs alone with
   #   NATRON_TESTS_SESSION_PATH, as ci.yml's TestsNatronPath.
   # ProjectFileFormat.LargeProject runs in the main run, with the project that ci.yml's weekly run
-  # downloads. Some tests skip themselves here as in ci.yml (the plug-ins that natron_testing doesn't
-  # have, a small volume, a comma locale), and OperationCost.ReadingAParameterIsLinear on purpose: it
-  # compares times (NATRON_TESTS_TIMED, ci.yml's TestsPerf), which ThreadSanitizer makes noise.
+  # downloads, and MemoryFileTest.ReserveFailsWhenTheDiskIsFull on a small tmpfs, as in ci.yml. Some
+  # tests skip themselves here as in ci.yml (the plug-ins that natron_testing doesn't have, a comma
+  # locale), and OperationCost.ReadingAParameterIsLinear on purpose: it compares times
+  # (NATRON_TESTS_TIMED, ci.yml's TestsPerf), which ThreadSanitizer makes noise.
   TSAN_EXCLUDED: DeepGraphRender.VeryDeep*:DeepGraphRender.RenderTimeIsLinear
   TSAN_GPU_SUITES: >-
     OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled:OpenGLRenderers.*:OfxCPURenderSupport.*:OpenCLRender.*:GPURender.*
@@ -97,6 +98,14 @@ jobs:
           unzip -q openfx-io-build-ubuntu_24-testing.zip
           wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-rocky9-testing.zip
           unzip -q openfx-misc-build-rocky9-testing.zip
+
+      # MemoryFileTest.ReserveFailsWhenTheDiskIsFull's small volume, as in ci.yml
+      - name: Mount a small volume (NATRON_TEST_SMALL_VOLUME)
+        run: |
+          sudo mkdir -p /mnt/natron-small-volume
+          sudo mount -t tmpfs -o size=32m,mode=1777 natron-small-volume /mnt/natron-small-volume
+          df -h /mnt/natron-small-volume
+          echo "NATRON_TEST_SMALL_VOLUME=/mnt/natron-small-volume" >> "$GITHUB_ENV"
 
       - name: Build Tests (RelWithDebInfo, NATRON_SANITIZE=thread)
         run: |
