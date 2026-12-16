@@ -941,9 +941,12 @@ The macOS SDK
 ``macos_sdk_build.yml`` is the only workflow that builds or updates the
 macOS SDKs; Natron's macOS builds (the DMGs, ``ci.yml``) use the SDK that
 ``tools/sdk-pins.txt`` pins, and never install or upgrade a port. The
-plug-in repositories download an SDK of the ``macos-sdk`` release (the
-newest one, or one that they name), not yet Natron's pin. For each
-architecture it builds the SDK
+plug-in repositories download an SDK of the ``macos-sdk`` release, each in
+its own way: openfx-arena reads Natron's pin at the Natron commit that its
+workflows pin (``macos_sdk.sh pin <arch> any``) and checks the download
+against the pin's SHA-256; openfx-gmic names the SDK and its SHA-256 itself,
+in its ``ci.yml``, and is bumped by hand; openfx-io takes the newest SDK.
+For each architecture, ``macos_sdk_build.yml`` builds the SDK
 (``macos_sdk_stages.yml``, which chains up to four stages of
 ``macos_sdk.yml``), then a DMG with it and Natron-Tests on that DMG
 (``macos_dmg.yml``), and prints the lines of ``tools/sdk-pins.txt`` that pin
