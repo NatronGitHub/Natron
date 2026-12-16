@@ -227,7 +227,7 @@ TEST(ProjectPythonRoundTrip, VisibleAndEnabledStateAreKept)
 
 // The parameters that a Write's encoder shows for its file (WriteOIIO: the EXR options): while a Python project
 // created the Write, the encoder didn't get the action for its file name, and kept the parameters that it shows
-// for no file (#2006).
+// for no file (#2006). The project loader now gives it that action once the script has run (#2433).
 TEST(ProjectPythonRoundTrip, WriteShowsTheParametersOfItsFile)
 {
     if ( !NatronTest::requirePlugins({ PLUGINID_OFX_WRITEOIIO }, "openfx-io") ) {

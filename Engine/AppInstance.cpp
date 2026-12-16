@@ -1460,6 +1460,38 @@ saveReadKnobsSetByScript(const NodesList& nodes,
     return saved;
 }
 
+// The parameters of the encoders of the Write nodes that a Python project's script set (see runPythonProjectScript()),
+// with what it set in them but their hidden and enabled states, which are the ones that the encoder sets for its file,
+// as after an .ntp load (#2408, #2433)
+SavedKnobs
+saveWriteKnobsSetByScript(const NodesList& nodes,
+                          const KnobsSetByScript& knobsSetByScript)
+{
+    SavedKnobs saved;
+
+    for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        const WriteNode* isWrite = dynamic_cast<const WriteNode*>( (*it)->getEffectInstance().get() );
+        const NodePtr encoder = isWrite ? isWrite->getEmbeddedWriter() : NodePtr();
+        if (!encoder) {
+            continue;
+        }
+        std::list<SavedKnob> knobs;
+        const KnobsVec& encoderKnobs = encoder->getKnobs();
+        for (KnobsVec::const_iterator k = encoderKnobs.begin(); k != encoderKnobs.end(); ++k) {
+            const KnobsSetByScript::const_iterator found = knobsSetByScript.find(*k);
+            if ( (found != knobsSetByScript.end() ) && (*k)->isDeclaredByPlugin() && (*k)->getIsPersistent() &&
+                 !dynamic_cast<KnobPage*>( k->get() ) && !dynamic_cast<KnobGroup*>( k->get() ) ) {
+                knobs.push_back( SavedKnob { *k, copyOfKnob(*k), found->second & ~AppInstance::eKnobSetByScriptState } );
+            }
+        }
+        if ( !knobs.empty() ) {
+            saved.push_back( std::make_pair( encoder, knobs ) );
+        }
+    }
+
+    return saved;
+}
+
 // Gives the saved knobs back what the script set in them (their values, defaults or state; not the state of the
 // decoder's parameters), as the .ntp loader restores the saved knobs (Node::loadKnob()), and keeps what the decoder set
 // in the rest (e.g. the default First Frame of the file, when the script only set its value), without telling the
@@ -1601,6 +1633,24 @@ AppInstance::runPythonProjectScript(const QString& filePath,
             }
         }
         restoreSavedKnobs(readKnobsSetByScript);
+        // The same for the encoder of a Write node, which got its file when the script created it, or later, and
+        // handled none of the values that the script set (#2433): it handles its file now, as when a project loads,
+        // and sets the parameters that it shows and enables for it (e.g. WriteOIIO the EXR options), then the
+        // parameters that the script set get back what it set in them, but their states.
+        const SavedKnobs writeKnobsSetByScript = saveWriteKnobsSetByScript(nodes, knobsSetByScript);
+        for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+            WriteNode* isWrite = dynamic_cast<WriteNode*>( (*it)->getEffectInstance().get() );
+            const NodePtr encoder = isWrite ? isWrite->getEmbeddedWriter() : NodePtr();
+            const KnobIPtr fileKnob = encoder ? encoder->getKnobByName(kOfxImageEffectFileParamName) : KnobIPtr();
+            if (fileKnob) {
+                // in a begin/end block of the Write node, which holds the knobs of its encoder (see the Reads above)
+                isWrite->beginChanges();
+                encoder->getEffectInstance()->onKnobValueChanged_public(fileKnob.get(), eValueChangedReasonPluginEdited, getTimeLine()->currentFrame(),
+                                                                        ViewSpec(0), true);
+                isWrite->endChanges();
+            }
+        }
+        restoreSavedKnobs(writeKnobsSetByScript);
         // The OCIO plug-ins (openfx-io) show their colorspace parameters, strings, as menus that are not saved, which
         // they set from the strings when they are created (from an .ntp file: with the saved strings) or when a
         // string changes: let them set the menus from the strings that the script set (not as a user edit, after
