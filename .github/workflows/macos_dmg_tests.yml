@@ -11,6 +11,10 @@ name: macOS DMG tests
 # macos_arm64.yml and macos_x86_64.yml (that DMG on macOS 15, with the name suffix -macos15), and
 # macos_arm64.yml (a DMG given to it, e.g. one built with tools/tart), with the DMG as an artifact
 # of the calling run. The results are kept as an artifact for 14 days.
+# part (run-natron-tests.sh's TESTS_PART) splits the tests between two runners: macos_dmg.yml runs
+# the x86_64 DMG's headless tests on macos-26-intel, and its GUI tests (the plug-in suites') on an
+# arm64 runner, under Rosetta: on GitHub's macos-26-intel image, a GUI app that asks for a system
+# icon hangs (the user's IconServices agent can't reach the window server, #2985).
 on:
   workflow_call:
     inputs:
@@ -34,15 +38,20 @@ on:
         description: 'The Natron-Tests branch, tag or full commit SHA (actions/checkout takes no short SHA) to test with'
         type: string
         default: master
+      part:
+        description: 'The tests to run: all, headless (the integration suite, and the plug-in suites without their GUI tests) or gui (the plug-in suites, GUI tests included)'
+        type: string
+        default: all
 
 permissions:
   contents: read
 
 jobs:
   test:
-    name: Natron-Tests on the DMG (${{ inputs.runner }})
+    name: Natron-Tests on the DMG (${{ inputs.runner }}${{ inputs.part != 'all' && format(', {0}', inputs.part) || '' }})
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 300
+    # the GUI part runs only the plug-in suites (at most an hour, PLUGIN_SUITES_TIMEOUT)
+    timeout-minutes: ${{ inputs.part == 'gui' && 120 || 300 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -73,22 +82,48 @@ jobs:
           ARTIFACT: ${{ inputs.artifact }}
           NAME_SUFFIX: ${{ inputs.name_suffix }}
 
-      - name: Check the DMG and the runner
+      - name: Check the DMG, the runner, and the architecture that natron-python runs as
+        timeout-minutes: 15
+        env:
+          PART: ${{ inputs.part }}
         run: |
           sw_vers
           mnt=$(mktemp -d); hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mnt" "$DMG"
           trap 'hdiutil detach -quiet "$mnt"' EXIT
-          archs=$(lipo -archs "$mnt"/*.app/Contents/MacOS/NatronRenderer)
-          echo "NatronRenderer: $archs; runner: $(uname -m)"
+          app=$(echo "$mnt"/*.app)
+          archs=$(lipo -archs "$app/Contents/MacOS/NatronRenderer")
+          # Natron (the GUI tests) must be built as NatronRenderer is
+          gui_archs=$(lipo -archs "$app/Contents/MacOS/Natron")
+          [ "$gui_archs" = "$archs" ] || { echo "::error::Natron is built for $gui_archs, NatronRenderer for $archs"; exit 1; }
+          echo "Natron and NatronRenderer: $archs; runner: $(uname -m)"
           case " $archs " in
           *" $(uname -m) "*) ;;
           " x86_64 ")
-            # an x86_64 DMG on an arm64 runner: only a smoke test of this workflow, under Rosetta
-            echo "::warning::testing an x86_64 DMG on an arm64 runner, under Rosetta"
-            arch -x86_64 /usr/bin/true 2> /dev/null || sudo softwareupdate --install-rosetta --agree-to-license ;;
+            # an x86_64 DMG on an arm64 runner, under Rosetta: its GUI tests (part gui, from
+            # macos_dmg.yml), else only a smoke test of this workflow
+            if [ "$PART" = gui ]; then
+              echo "::notice::the GUI tests of an x86_64 DMG, on an arm64 runner under Rosetta"
+            else
+              echo "::warning::testing an x86_64 DMG on an arm64 runner, under Rosetta"
+            fi
+            /usr/bin/pgrep -l oahd || echo "Rosetta's oahd is not running"
+            arch -x86_64 /usr/bin/true 2> /dev/null ||
+              { sudo softwareupdate --install-rosetta --agree-to-license && arch -x86_64 /usr/bin/true; } ||
+              { echo "::error::Rosetta is not available on this runner"; exit 1; }
+            # an x86_64 process is translated (sysctl.proc_translated 1)
+            echo "under Rosetta: uname -m $(arch -x86_64 /usr/bin/uname -m), sysctl.proc_translated $(arch -x86_64 /usr/sbin/sysctl -n sysctl.proc_translated)" ;;
           *)
             echo "::error::NatronRenderer is built for $archs: it cannot run on this $(uname -m) runner"; exit 1 ;;
           esac
+          # the architecture that one of the app's binaries, natron-python, runs as (x86_64 under
+          # Rosetta: uname reports the process's architecture): it catches a bundle that mixes
+          # architectures or has a universal natron-python, and shows that the app's binaries run
+          # before the long step; it checks natron-python only. natron-python also prints its
+          # Python home and path
+          machine=$("$app/Contents/MacOS/natron-python" -c 'import platform; print("machine=" + platform.machine())' | sed -n 's/^machine=//p')
+          [ -n "$machine" ] || { echo "::error::the app's natron-python did not run (no machine= line in its output)"; exit 1; }
+          echo "the app's natron-python runs as $machine"
+          case " $archs " in *" $machine "*) ;; *) echo "::error::the app's natron-python runs as $machine, not as $archs"; exit 1 ;; esac
 
       - name: Run Natron-Tests
         run: |
@@ -97,7 +132,8 @@ jobs:
           [ -f Natron-Tests/integration/runTests.sh ] || { echo "::error::Natron-Tests has no integration/runTests.sh: use a Natron-Tests with the integration/ and parity/ layout"; exit 1; }
           # runTests.sh downloads these from SourceForge, which is sometimes slow or flaky: fetch
           # them first, and stop at once if that fails (#2068)
-          tools/utils/fetch_natron_examples.sh Natron-Tests/integration Natron_2.3.12_Spaceship.zip Natron_2.3.12_BayMax.zip
+          # (only the integration suite uses them: not for the gui part)
+          [ "$PART" = gui ] || tools/utils/fetch_natron_examples.sh Natron-Tests/integration Natron_2.3.12_Spaceship.zip Natron_2.3.12_BayMax.zip
           # a bare macOS, as far as possible: no Homebrew (/usr/local; /opt/homebrew on arm64), no SDK,
           # no MacPorts, and no Python.framework in /Library/Frameworks (which dyld searches by
           # default, so it could hide a framework missing from Natron.app)
@@ -112,8 +148,10 @@ jobs:
           # suite, in a virtual environment of the system Python (not Natron's)
           /usr/bin/python3 -m venv "$RUNNER_TEMP/pytest"
           "$RUNNER_TEMP/pytest/bin/python" -m pip install -q --disable-pip-version-check pytest
-          PLUGIN_SUITES=1 NATRON_COMMIT=$GITHUB_SHA PYTEST="$RUNNER_TEMP/pytest/bin/python -m pytest" \
+          PLUGIN_SUITES=1 TESTS_PART=$PART NATRON_COMMIT=$GITHUB_SHA PYTEST="$RUNNER_TEMP/pytest/bin/python -m pytest" \
             tools/tart/run-natron-tests.sh "$DMG" Natron-Tests "$RUNNER_TEMP/results" "$DMG_NAME"
+        env:
+          PART: ${{ inputs.part }}
 
       - name: Upload the test results
         if: always()

@@ -857,7 +857,8 @@ and runners:
   then rebuild the SDKs (``macos_sdk_build.yml``, mode ``scratch``) and pin
   them. The tests run on the latest
   runners (``macos-26``, ``macos-26-intel``) and on macOS 15 (``macos-15``,
-  ``macos-15-intel``).
+  ``macos-15-intel``); the x86_64 DMG's GUI tests run on ``macos-26``, under
+  Rosetta (see **test** below).
 
 1. **resolve**: the SDK that ``tools/sdk-pins.txt`` pins for the
    architecture (``macos_sdk.sh pin``), or, when ``macos_sdk_build.yml``
@@ -914,6 +915,20 @@ and runners:
 3. **test**: Natron-Tests on another fresh runner of the latest macOS, against
    the DMG's ``Natron.app``, with Homebrew moved away and no SDK
    (``macos_dmg_tests.yml``, ``tools/tart/run-natron-tests.sh``).
+   The x86_64 DMG's tests are split between two runners (``macos_dmg.yml``'s
+   ``gui_test_runner``, ``run-natron-tests.sh``'s ``TESTS_PART``): ``test``
+   runs the headless tests on ``macos-26-intel`` (the integration suite, and
+   the plug-in suites without their GUI tests, which skip there), and
+   ``test-gui`` runs the plug-in suites in full, GUI tests included, on
+   ``macos-26``, where the x86_64 ``Natron.app`` runs under Rosetta (the job
+   installs Rosetta if needed, and checks that ``Natron`` and
+   ``NatronRenderer`` are built for the same architecture and that the app's
+   ``natron-python`` runs as it; it downloads no example projects, which only
+   the integration suite uses). On GitHub's ``macos-26-intel`` image, a GUI
+   application that asks for a system icon hangs: the user's IconServices
+   agent can't reach the window server, and restarting it doesn't help. The
+   GUI job's results are the artifact ``Natron-macOS-x86_64-gui-tests``
+   (``<dmg>-gui-plugins-<repository>.*``); both jobs must pass.
    ``test-macos15`` (in ``macos_arm64.yml`` and ``macos_x86_64.yml``) then runs
    the same tests on macOS 15, with results named ``<dmg>-macos15-tests.txt``
    etc. The ``macos15`` job (``wait_for_job.sh``, on a Linux runner) is its
@@ -1216,7 +1231,11 @@ published. The Windows runners have no OpenGL that Natron's viewer can use
 (not even with the x86_64 zip's ``bin/mesa/opengl32.dll``, which the step
 copies to ``bin/``), so there the GUI tests skip, and skips are allowed
 (``PLUGIN_SUITES_ALLOW_SKIP=1``): failures still fail the job, and
-openfx-misc's suite fails any skip. A suite may have its own
+openfx-misc's suite fails any skip. The x86_64 DMG's plug-in suites run on two
+macOS runners (see `The DMGs on GitHub`_): its headless job on
+``macos-26-intel`` skips their GUI tests and allows skips, and its GUI job on
+``macos-26`` (under Rosetta) runs them in full and fails on any skip; the GUI
+job's results are the artifact ``Natron-macOS-x86_64-gui-tests``. A suite may have its own
 ``known_failures/`` lists, read as the integration suite's (below): a listed
 test that fails is a ``KNOWN FAIL``, one that passes fails the job. A suite
 that pytest drives (openfx-misc's) runs it with the system Python: in the
@@ -1227,8 +1246,8 @@ runner's Python (on Windows, set up by ``actions/setup-python``), named by
 package workflows do, on every weekly run, release and manual dispatch.
 Their results, ``<package>-plugins-<repository>.log``, ``.txt`` (the
 summary) and a directory with each test's log and screenshots, are in the
-same artifact as the integration results; they are not attached to the
-releases. The example projects that some tests render (BayMax, Spaceship) come
+same artifact as the integration results (the x86_64 DMG's GUI job: in its
+own); they are not attached to the releases. The example projects that some tests render (BayMax, Spaceship) come
 from SourceForge: in the Linux and macOS jobs (and the round-trip and soak
 workflows), ``tools/utils/fetch_natron_examples.sh`` downloads them first,
 trying several mirrors and giving up on a slow one, and the Natron-Tests job

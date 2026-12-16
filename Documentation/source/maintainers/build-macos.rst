@@ -582,8 +582,9 @@ passes.
 For the DMGs built on GitHub, ``.github/workflows/macos_arm64.yml`` and
 ``macos_x86_64.yml`` run the same script (``tools/tart/run-natron-tests.sh``,
 through ``macos_dmg_tests.yml``) on a fresh macOS 26 runner, with Homebrew
-moved away and no MacPorts, and attach these files and the DMG to the
-release on pre-release tags.
+moved away and no MacPorts (the x86_64 DMG's GUI tests on an arm64 runner,
+under Rosetta), and attach these files and the DMG to the release on
+pre-release tags.
 The known failures are listed in Natron-Tests, shared by the three platforms:
 ``integration/known_failures/common.txt``, ``macos.txt``, ``linux.txt``,
 ``windows.txt``, ``arm64.txt`` and ``x86_64.txt`` (one test per line, with its

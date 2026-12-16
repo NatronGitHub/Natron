@@ -144,6 +144,8 @@ jobs:
       arch: x86_64
       build_runner: macos-15-intel
       test_runner: macos-26-intel
+      # the GUI tests under Rosetta (macos_dmg.yml)
+      gui_test_runner: macos-26
       sdk: ${{ needs.sdk_x86_64.outputs.sdk }}
       sdk_sha256: ${{ needs.sdk_x86_64.outputs.sdk_sha256 }}
       natron_tests_ref: ${{ inputs.natron_tests_ref || 'master' }}
