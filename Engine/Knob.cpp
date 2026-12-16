@@ -448,7 +448,7 @@ typedef std::vector<CurvePtr> CurvesMap;
 
 struct Expr
 {
-    std::string expression; //< the one modified by Natron
+    std::string expression; //< the script that calls the compiled function ("ret = app1.Node.param.expression0"), empty if invalid
     std::string originalExpression; //< the one input by the user
     std::string exprInvalid;
     bool hasRet;
@@ -3574,7 +3574,9 @@ KnobHelper::setExpressionInternal(int dimension,
         exprCpy = validateExpression(expression, dimension, hasRetVariable, &exprResult);
     } catch (const std::exception &e) {
         exprInvalid = e.what();
-        exprCpy = expression;
+        // no function to run: the text itself is not run (#2758), it is in originalExpression, and
+        // checkInvalidExpressions() validates it again
+        exprCpy.clear();
         if (failIfInvalid) {
             throw; // not "throw e", which would throw a std::exception without the message
         }
@@ -3653,7 +3655,7 @@ KnobHelper::getExpressionDependencies(int dimension,
 {
     std::lock_guard<std::mutex> k(_imp->expressionMutex);
 
-    if ( !_imp->expressions[dimension].expression.empty() ) {
+    if ( !_imp->expressions[dimension].originalExpression.empty() ) {
         dependencies = _imp->expressions[dimension].dependencies;
 
         return true;
@@ -3814,6 +3816,15 @@ KnobHelper::executeExpression(double time,
     {
         std::lock_guard<std::mutex> k(_imp->expressionMutex);
         expr = _imp->expressions[dimension].expression;
+        if ( expr.empty() ) {
+            // an expression that could not be validated has no function (#2758), and its text is not run
+            if (error) {
+                *error = _imp->expressions[dimension].exprInvalid;
+            }
+            *ret = 0;
+
+            return false;
+        }
     }
     std::stringstream ss;
 

@@ -18,7 +18,8 @@
 
 // The app keeps the list of knobs with an invalid expression, which it re-checks when nodes
 // are created, renamed or connected. A knob must stay in it while at least one of its
-// dimensions has an invalid expression, and every such knob must be in it.
+// dimensions has an invalid expression, and every such knob must be in it. An invalid expression
+// is not run (#2758).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -28,6 +29,7 @@
 
 #include "Global/Macros.h"
 
+#include <limits>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -167,4 +169,56 @@ TEST_F(KnobInvalidExpressionTest, FailedEvaluationIsInvalidWithMessage)
 
     from->clearExpression(0, true);
     NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("del natronTestBroken\n", &error, 0);
+}
+
+namespace {
+// The value of a Python variable of __main__, as a double (NaN if it is not a number)
+double
+mainValue(const char* name)
+{
+    PythonGILLocker pgl;
+    PyObject* v = PyObject_GetAttrString(NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::getMainModule(), name); // new reference
+    const double d = v ? PyFloat_AsDouble(v) : std::numeric_limits<double>::quiet_NaN();
+    Py_XDECREF(v);
+    PyErr_Clear();
+
+    return d;
+}
+} // anonymous namespace
+
+// An expression that can't be validated when it is set without failIfInvalid (a project load, a link to a deleted
+// node) is not run when the parameter is evaluated (#2758): its text was run with "(time, view)" appended, so that an
+// infix expression gave a SyntaxWarning and a side effect ran at each evaluation.
+TEST_F(KnobInvalidExpressionTest, InvalidExpressionIsNotRun)
+{
+    if ( skipped() ) {
+        return;
+    }
+    KnobDoublePtr from = std::dynamic_pointer_cast<KnobDouble>( knob("doubleFrom") );
+    ASSERT_TRUE( bool(from) );
+
+    std::string error;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("natronTest2758Runs = []\n", &error, 0) ) << error;
+    // NameError: the validation runs it once
+    from->setExpression(0, "natronTest2758Runs.append(1) or natronTest2758Missing.x.get() * 2", false, false);
+    EXPECT_FALSE( from->isExpressionValid(0, &error) );
+    EXPECT_NE( std::string::npos, error.find("natronTest2758Missing") ) << error;
+    EXPECT_TRUE( isListed(from) );
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("natronTest2758Count = len(natronTest2758Runs)\n", &error, 0) ) << error;
+    const double runsAfterSet = mainValue("natronTest2758Count");
+
+    testing::internal::CaptureStderr();
+    const double value = from->getValueAtTime(2.);
+    const std::string errOutput = testing::internal::GetCapturedStderr();
+    Q_UNUSED(value);
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("natronTest2758Count = len(natronTest2758Runs)\n", &error, 0) ) << error;
+    EXPECT_EQ( runsAfterSet, mainValue("natronTest2758Count") ) << "the invalid expression ran at the evaluation";
+    EXPECT_EQ( std::string::npos, errOutput.find("SyntaxWarning") ) << errOutput;
+    // still invalid, with the validation's message
+    EXPECT_FALSE( from->isExpressionValid(0, &error) );
+    EXPECT_NE( std::string::npos, error.find("natronTest2758Missing") ) << error;
+    EXPECT_EQ( "natronTest2758Runs.append(1) or natronTest2758Missing.x.get() * 2", from->getExpression(0) );
+
+    from->clearExpression(0, true);
+    NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("del natronTest2758Runs, natronTest2758Count\n", &error, 0);
 }
