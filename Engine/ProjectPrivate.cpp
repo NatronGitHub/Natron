@@ -635,7 +635,10 @@ ProjectPrivate::runOnProjectSaveCallback(const std::string& filename,
             std::string appID = _publicInterface->getApp()->getAppIDString();
             std::stringstream ss;
             ss << _publicInterface->getApp()->getAppVariableAssignment();
-            ss << "ret = " << onProjectSave << "(\"" << filename << "\"," << appID << ",";
+            // the file name as a literal: quotes and backslashes in it are part of the name, not code (#2785)
+            ss << "ret = " << onProjectSave << "("
+               << NATRON_PYTHON_NAMESPACE::pythonStringLiteral( QString::fromUtf8( filename.c_str() ) ).toStdString() << ","
+               << appID << ",";
             if (autoSave) {
                 ss << "True)\n";
             } else {

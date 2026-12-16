@@ -751,6 +751,17 @@ set_property(TEST headless.pyplug_rebound_app headless.unsaved_project_path head
     headless.connect_par_reformat
     APPEND PROPERTY ENVIRONMENT
     "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
+# a PyPlug whose file name is not a module name, in a directory whose name has an apostrophe (#2785), next to a
+# __pycache__ directory
+set(_natron_test_quoted_pyplugs "${CMAKE_CURRENT_BINARY_DIR}/pyplugs O'Brien")
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/data/pyplug-file-name/natron-test-file-name.py"
+    "${_natron_test_quoted_pyplugs}/natron-test-file-name.py" COPYONLY)
+# a bytecode cache, which is not added to sys.path
+file(MAKE_DIRECTORY "${_natron_test_quoted_pyplugs}/__pycache__")
+set_property(TEST headless.pyplug_file_name APPEND PROPERTY ENVIRONMENT
+    "NATRON_PLUGIN_PATH=${_natron_test_quoted_pyplugs}"
+    "NATRON_TEST_QUOTED_PYPLUG_PATH=${_natron_test_quoted_pyplugs}"
+    "PYTHONDONTWRITEBYTECODE=1")
 # an init.py that adds a directory of PyPlugs with natron.appendToNatronPath() (#1271)
 set_property(TEST headless.append_natron_path APPEND PROPERTY ENVIRONMENT
     "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/append-natron-path/init"

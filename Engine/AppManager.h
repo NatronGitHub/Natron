@@ -1040,6 +1040,13 @@ std::string makeNameScriptFriendly(const std::string& str);
 bool isKeyword(const std::string& str);
 
 /**
+ * @brief Returns str as a Python string literal, in double quotes, with its quotes, backslashes and non-printable
+ * characters escaped, so that the literal evaluates to str. Use it to write a value, such as a file or directory
+ * name, into Python source.
+ **/
+QString pythonStringLiteral(const QString& str);
+
+/**
  * @brief The objects of the Python API (Effect, Param, ItemBase, Track...) refuse every use once their node is deleted
  * (Node::isDeleted(): kept only for undo): this sets RuntimeError("Node <name> was deleted") and returns true if node is
  * deleted, or if it is null and nullIsDestroyed (the Effect of a destroyed node). The caller returns a dummy value,

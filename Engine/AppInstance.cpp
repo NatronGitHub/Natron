@@ -1247,13 +1247,50 @@ AppInstance::loadInternal(const CLArgs& cl,
     }
 } // AppInstance::load
 
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// A new Python dictionary, released with the GIL taken when it goes out of scope, even through an exception
+// (C++ Core Guidelines R.1). get() is NULL if it could not be created.
+class PythonDictionary
+{
+public:
+    PythonDictionary()
+    {
+        PythonGILLocker pgl;
+        _dict = PyDict_New(); // new reference
+        if (!_dict) {
+            PyErr_Clear();
+        }
+    }
+
+    ~PythonDictionary()
+    {
+        if (_dict) {
+            PythonGILLocker pgl;
+            Py_DECREF(_dict);
+        }
+    }
+
+    PythonDictionary(const PythonDictionary&) = delete;
+    PythonDictionary& operator=(const PythonDictionary&) = delete;
+
+    PyObject* get() const
+    {
+        return _dict;
+    }
+
+private:
+    PyObject* _dict;
+};
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
 bool
 AppInstance::loadPythonScript(const QFileInfo& file)
 {
-    std::string addToPythonPath("sys.path.append(\"");
-
-    addToPythonPath += file.path().toStdString();
-    addToPythonPath += "\")\n";
+    // a directory name may contain quotes or backslashes (#2785)
+    const std::string addToPythonPath = "sys.path.append(" +
+                                        NATRON_PYTHON_NAMESPACE::pythonStringLiteral( file.path() ).toStdString() + ")\n";
 
     std::string err;
     bool ok  = NATRON_PYTHON_NAMESPACE::interpretPythonScript(addToPythonPath, &err, 0);
@@ -1302,9 +1339,36 @@ AppInstance::loadPythonScript(const QFileInfo& file)
             moduleName = moduleName.left(lastDotPos);
         }
 
+        // Load the module from this file, not by its name (#2785): the file name need not be a valid module name
+        // (my-script.py), and the first module of that name on sys.path may be another one (from the standard
+        // library, or a PyPlug). As after "import <name>", the module is in sys.modules and in __main__ under that
+        // name, and a later load of the same file reuses it: its top-level code runs once per process. The name is
+        // not taken in sys.modules when it is already another module's (os.py must not replace the os module, nor
+        // sys.py the built-in sys, which has no __file__): such a script runs again at each load. Nor in __main__
+        // when it is another variable there (app.py must not replace app). SourceFileLoader, so that a script whose
+        // name doesn't end with .py loads too. The loader's own variables go into a dictionary of their own.
+        const std::string name = NATRON_PYTHON_NAMESPACE::pythonStringLiteral(moduleName).toStdString();
         std::stringstream ss;
-        ss << "import " << moduleName.toStdString() << '\n';
-        ss << moduleName.toStdString() << ".createInstance(app,app)";
+        ss << "import importlib.machinery, importlib.util, sys\n"
+           << "name = " << name << "\n"
+           << "path = " << NATRON_PYTHON_NAMESPACE::pythonStringLiteral( file.absoluteFilePath() ).toStdString() << "\n"
+           << "module = sys.modules.get(name)\n"
+           << "register = name not in sys.modules or getattr(module, '__file__', None) == path\n"
+           << "if not register or module is None:\n"
+           << "    spec = importlib.util.spec_from_loader(name, importlib.machinery.SourceFileLoader(name, path))\n"
+           << "    module = importlib.util.module_from_spec(spec)\n"
+           << "    if register:\n"
+           << "        sys.modules[name] = module\n"
+           << "    try:\n"
+           << "        spec.loader.exec_module(module)\n"
+           << "    except BaseException:\n"
+           << "        if register:\n"
+           // the name was free: nothing to put back
+           << "            sys.modules.pop(name, None)\n"
+           << "        raise\n"
+           << "if register and (name not in globals() or getattr(globals()[name], '__file__', None) == path):\n"
+           << "    globals()[name] = module\n"
+           << "module.createInstance(app, app)\n";
 
         {
             // Declared before createNodeTree, so that the previews are refreshed once the tree is created.
@@ -1314,7 +1378,12 @@ AppInstance::loadPythonScript(const QFileInfo& file)
                 FlagIncrementer flag(&_imp->_creatingGroup, &_imp->creatingGroupMutex);
                 InputsConnectedInNodeTree_RAII inputsConnected(this);
                 CreatingNodeTreeFlag_RAII createNodeTree( shared_from_this() );
-                if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(ss.str(), &err, &output) ) {
+                const PythonDictionary locals;
+                if ( !locals.get() ) {
+                    return false;
+                }
+                const bool created = NATRON_PYTHON_NAMESPACE::interpretPythonScript(ss.str(), &err, &output, NULL, locals.get() );
+                if (!created) {
                     if ( !err.empty() ) {
                         Dialogs::errorDialog(tr("Python").toStdString(), err);
                     }
@@ -1923,7 +1992,10 @@ AppInstance::createNodeFromPythonModule(Plugin* plugin,
         // may have rebound to another App object than app1 (#1525).
         const std::string appID = getAppIDString();
         std::stringstream ss;
-        ss << moduleName.toStdString();
+        // the module that getGroupInfos() imported, by its name written as a string literal: a file name need not
+        // be a module name (my-plug.py, #2785)
+        ss << "__import__(\"importlib\").import_module("
+           << NATRON_PYTHON_NAMESPACE::pythonStringLiteral(moduleName).toStdString() << ")";
         ss << ".createInstance(" << appID;
         if (istoolsetScript) {
             ss << ",\"\"";
