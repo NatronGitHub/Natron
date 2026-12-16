@@ -5,11 +5,16 @@
 # LibRaw 0.19+ dropped the GPL demosaic packs: patch-libraw-0.22.3-gpl-demosaic-packs.diff restores them
 # (from https://github.com/devernay/LibRaw/commit/56970694). When bumping LIBRAW_VERSION, check that
 # the patch still applies and that "make check" (tests/demosaic_test) reports the packs.
+# patch-libraw-0.22.3-half-size-centre.diff: half-size output with the three colours at the middle of each 2x2
+# block: R and B interpolated there for 2x2 Bayer images; for Fuji X-Trans images, each colour interpolated linearly
+# there from its nearest sites (the Delaunay triangle around the middle of the block)
+# (https://github.com/NatronGitHub/openfx-io/issues/702).
 # The GPL builds use libraw-gpl3 (both packs: GPL 3.0 or later), the COMMERCIAL ones libraw-lgpl.
 LIBRAW_VERSION=0.22.3
 # recorded in $SDK_HOME/share/natron-sdk/libraw.version: a change rebuilds LibRaw (and OpenImageIO)
-# in an existing SDK ("+gpl3": the GPL builds moved from libraw-gpl2 to libraw-gpl3)
-LIBRAW_SDK_VERSION="${LIBRAW_VERSION}+gpl3"
+# in an existing SDK ("+gpl3": the GPL builds moved from libraw-gpl2 to libraw-gpl3; "+halfcentre2":
+# patch-libraw-0.22.3-half-size-centre.diff, with X-Trans)
+LIBRAW_SDK_VERSION="${LIBRAW_VERSION}+gpl3+halfcentre2"
 LIBRAW_PACKS_VERSION=0.18.8
 LIBRAW_TAR="LibRaw-${LIBRAW_VERSION}.tar.gz"
 LIBRAW_SHA256=789f3c33466210a1a0907f747a97c715d21bbf4af712f257fcbbd90111b227e4
@@ -39,6 +44,7 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/libraw-gpl3/lib/pkgconfig/
     untar "$SRC_PATH/$LIBRAW_DEMOSAIC_PACK_GPL2"
     untar "$SRC_PATH/$LIBRAW_DEMOSAIC_PACK_GPL3"
     patch -p1 -i "$INC_PATH/patches/LibRaw/patch-libraw-${LIBRAW_VERSION}-gpl-demosaic-packs.diff"
+    patch -p1 -i "$INC_PATH/patches/LibRaw/patch-libraw-${LIBRAW_VERSION}-half-size-centre.diff"
     autoreconf -fi
     LIBRAW_PACK_GPL2_DIR="$PWD/LibRaw-demosaic-pack-GPL2-${LIBRAW_PACKS_VERSION}"
     LIBRAW_PACK_GPL3_DIR="$PWD/LibRaw-demosaic-pack-GPL3-${LIBRAW_PACKS_VERSION}"

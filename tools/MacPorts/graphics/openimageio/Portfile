@@ -21,7 +21,7 @@ set port_latest 1
 if {${port_latest}} {
     # Natron: OpenImageIO 3.2 (upstream MacPorts has 3.1.17.0)
     github.setup        AcademySoftwareFoundation OpenImageIO 3.2.3.0 v
-    revision            3
+    revision            4
     checksums           rmd160  b29ec2708d5648d16282c64467f24969d1e346e8 \
                         sha256  c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e \
                         size    58605807
@@ -58,7 +58,9 @@ if {${port_latest}} {
     # and 1/8 scales that libjpeg decodes directly as MIP levels (needs the IOProxy patch above)
     patchfiles-append   oiio-3.2.3-jpeg-reducedresolutions.patch
     # Natron: with the open hint oiio:ReducedResolutions, the RAW reader exposes LibRaw's
-    # half-size processing as MIP level 1
+    # half-size processing as MIP level 1, only for the files that LibRaw halves (with a
+    # color filter array: not LinearRaw DNG, Foveon or sRAW), and fails if LibRaw returns
+    # another size than the spec
     patchfiles-append   oiio-3.2.3-raw-reducedresolutions.patch
     # Natron: find WebP without its CMake config (MacPorts' webp is built with autotools, which
     # installs only pkg-config files), so that the WebP plug-in is built
