@@ -29,7 +29,8 @@
 // - a Clone stroke whose rotated and scaled source doesn't cover it extends the edges of the source (#2417), and a
 //   pasted Clone stroke clones as the stroke it copies;
 // - a new Clone or Reveal stroke rotates its source about the centre of the format of its input, and its Transform node
-//   about its Center, also when it is pasted, loaded, or its Time Offset Mode changes (#2492).
+//   about its Center, also when it is pasted, loaded, or its Time Offset Mode changes (#2492);
+// - the mask input of the internal Roto node of a shape is optional, and the shape renders on an alpha-only background.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -1701,4 +1702,44 @@ TEST_F(RotoPaintStrokeRenderTest, SmearOfNatron25ProjectKeepsItsDot)
     EXPECT_NEAR(0.344, redAt(image, 52, 50), 0.01);
     EXPECT_NEAR(0.802, redAt(image, 52, 46), 0.01);
     EXPECT_NEAR(0.681, redAt(image, 52, 52), 0.01);
+}
+
+// The "Roto" input of the internal Roto node of a shape takes the shape's rasterised mask from Natron, not from a
+// connection: it is optional (OfxEffectInstance::createOfxImageEffectInstance() read the flag before setting it, and
+// Node::hasMandatoryInputDisconnected() said that the node missed a mandatory input). Its metadata are those of the
+// output (the Source of the node isn't connected: RGBA, float), and the shape renders over an alpha-only background as
+// over any other.
+TEST_F(RotoPaintStrokeRenderTest, ShapeMaskInputIsOptional)
+{
+    ASSERT_TRUE( NatronTestPlugin::requireTestPlugins({ "net.natron.test.AlphaGenerator" }) );
+    const NodePtr background = create("net.natron.test.AlphaGenerator"); // transparent black, alpha-only
+    _rotoPaint = create(PLUGINID_NATRON_ROTOPAINT);
+    ASSERT_TRUE( background && _rotoPaint && _rotoPaint->connectInput(background, 0) && _rotoPaint->getRotoContext() );
+    const RotoContextPtr context = _rotoPaint->getRotoContext();
+    const BezierPtr square = context->makeBezier(20., 20., kRotoBezierBaseName, 1., false);
+    ASSERT_TRUE( bool(square) );
+    for (const auto& p : { std::make_pair(80., 20.), std::make_pair(80., 80.), std::make_pair(20., 80.) }) {
+        square->addControlPoint(p.first, p.second, 1.);
+    }
+    square->setCurveFinished(true);
+    for (int i = 0; i < 3; ++i) {
+        square->getColorKnob()->setValue(0.25, ViewSpec::all(), i);
+    }
+    const NodePtr effect = square->getEffectNode();
+    ASSERT_TRUE( bool(effect) );
+    const EffectInstancePtr instance = effect->getEffectInstance();
+    const int brush = instance->getRotoBrushInputIndex();
+    ASSERT_GE(brush, 0);
+    EXPECT_TRUE( instance->isInputOptional(brush) );
+    EXPECT_FALSE( effect->hasMandatoryInputDisconnected() );
+
+    const ImagePtr image = renderAt(_rotoPaint, 1.);
+    ASSERT_TRUE( bool(image) );
+    EXPECT_EQ( 4, instance->getMetadataNComps(brush) );
+    EXPECT_EQ( instance->getMetadataNComps(-1), instance->getMetadataNComps(brush) ) << "the mask, as the output";
+    EXPECT_EQ( instance->getBitDepth(-1), instance->getBitDepth(brush) ) << "the mask, as the output";
+    ASSERT_EQ( 4u, image->getComponentsCount() );
+    EXPECT_NEAR( 0.25, redAt(image, 50, 50), 1e-5 ) << "inside the shape";
+    EXPECT_NEAR( 1., alphaAt(image, 50, 50), 1e-5 ) << "inside the shape";
+    EXPECT_NEAR( 0., alphaAt(image, 5, 5), 1e-5 ) << "outside the shape";
 }
