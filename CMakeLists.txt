@@ -436,6 +436,13 @@ elseif(WIN32)
     enable_language(RC)
     add_compile_definitions(WINDOWS WIN32 _UNICODE UNICODE NOMINMAX QHTTP_SERVER_STATIC)
     if (NOT MSVC)
+        if (CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64)$")
+            # Natron 2.6's minimum x86-64 processor: x86-64-v2 (SSE4.2, POPCNT), on Windows as on
+            # Linux, where the Rocky Linux 9 compilers already default to it. MSYS2's default is
+            # -march=nocona -msahf. C and C++ only, not windres. ARM64 keeps the compiler's default.
+            add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-march=x86-64-v2>
+                                $<$<COMPILE_LANGUAGE:C,CXX>:-mtune=generic>)
+        endif()
         add_compile_options(-municode)
         if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
             # compile and link (thread-safe exception handling with MinGW-w64)
@@ -478,6 +485,26 @@ function(natron_set_main_thread_stack_size target)
         else() # MinGW-w64 (GNU ld or lld)
             target_link_options(${target} PRIVATE "-Wl,--stack,${NATRON_MAIN_THREAD_STACK_SIZE}")
         endif()
+    endif()
+endfunction()
+
+# The processor check (Global/CpuCheck.c, #2955), in each executable: on Windows x86-64, a processor without
+# SSE4.2 or POPCNT gets a message instead of an illegal instruction (Linux's loader refuses the Rocky Linux 9
+# builds itself, see the file). Built for the x86-64 baseline, which comes after the compiler's default
+# (x86-64-v2 on Rocky Linux 9) and -march=x86-64-v2 (MinGW, above), and without sanitizers: it runs before
+# the executable's static initializers.
+set(NATRON_CPU_CHECK_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/Global/CpuCheck.c")
+# natron_add_cpu_check(<target> [GUI]): GUI for Natron (WIN32_EXECUTABLE), which shows the message in a box;
+# the console programs only write it to stderr.
+function(natron_add_cpu_check target)
+    target_sources(${target} PRIVATE "${NATRON_CPU_CHECK_SOURCE}")
+    if(ARGV1 STREQUAL "GUI")
+        set_source_files_properties("${NATRON_CPU_CHECK_SOURCE}" TARGET_DIRECTORY ${target}
+            PROPERTIES COMPILE_DEFINITIONS NATRON_CPU_CHECK_GUI)
+    endif()
+    if(NOT MSVC AND NOT APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64)$")
+        set_source_files_properties("${NATRON_CPU_CHECK_SOURCE}" TARGET_DIRECTORY ${target}
+            PROPERTIES COMPILE_OPTIONS "-march=x86-64;-mtune=generic;-fno-sanitize=all")
     endif()
 endfunction()
 

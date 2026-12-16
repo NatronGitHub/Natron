@@ -23,6 +23,7 @@ set(Tests_SOURCES
     AppTLS_Test.cpp
     CLArgs_Test.cpp
     CacheHolderID_Test.cpp
+    CpuCheck_Test.cpp
     CUDARender_Test.cpp
     Curve_Test.cpp
     DebuggerBacktrace_Test.cpp
@@ -202,6 +203,7 @@ if(WIN32)
 endif()
 add_executable(Tests ${Tests_HEADERS} ${Tests_SOURCES})
 natron_set_main_thread_stack_size(Tests)
+natron_add_cpu_check(Tests)
 # NaNGuards_FastMath.cpp checks that MathUtils::isFinite()/isNaN() still work in code
 # compiled with -ffast-math, which assumes that NaN and infinity never happen.
 if(MSVC) # MSVC and clang-cl

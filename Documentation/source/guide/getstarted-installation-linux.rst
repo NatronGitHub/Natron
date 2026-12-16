@@ -10,7 +10,9 @@ Requirements
 ------------
 
 The Linux binaries are built on Rocky Linux 9, for x86-64 and aarch64
-processors. They run on any 64-bit Linux distribution that has:
+processors; on x86-64, they need a
+:ref:`processor with SSE4.2 <check-processor>` (most processors since
+2009–2011). They run on any 64-bit Linux distribution that has:
 
 * glibc 2.34 or later;
 * the C++ and OpenMP runtime libraries of GCC 11 or later (``libstdc++``,
