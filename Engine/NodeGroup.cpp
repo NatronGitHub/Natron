@@ -2440,11 +2440,19 @@ exportKnobValues(int indentLevel,
                     // a view param: the view index, as the .ntp file saves it
                     writeParamLine( QString::fromUtf8("param.setDefaultValue(") + NUM_INT( isChoice->getDefaultValue(i) ) + QString::fromUtf8(", ") + NUM_INT(i) + QLatin1Char(')') );
                 } else if (isChoice) {
-                    if (isChoice->getOptionRestoration() != KnobChoice::eOptionRestorationExactIDOrDefault) {
+                    const int defaultIndex = isChoice->getDefaultValue(0);
+                    if ( !isProjectKnob && (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationMatch) &&
+                         !isChoice->hasFixedOptions() ) {
+                        // A menu of a node whose options may come later (a layer menu, from its inputs, or a
+                        // menu of a built-in node): by its index, as the .ntp file saves and restores it, and as its
+                        // keyframes (see above). Its option
+                        // at that index may not be there yet when the script runs, and ChoiceParam.setDefaultValue()
+                        // with an option that the menu doesn't have leaves the default as it was (#2538).
+                        writeParamLine( QString::fromUtf8("param.setDefaultValue(") + NUM_INT(defaultIndex) + QString::fromUtf8(", 0)") );
+                    } else if (isChoice->getOptionRestoration() != KnobChoice::eOptionRestorationExactIDOrDefault) {
                         // by the ID of its option, which doesn't depend on the order of the options (e.g. the formats
                         // of the project), as the value (param.set())
                         // (nothing for an index out of range, which the .ntp loader rejects)
-                        const int defaultIndex = isChoice->getDefaultValue(0);
                         const std::vector<ChoiceOption> options = isChoice->getEntries_mt_safe();
                         if ( (defaultIndex >= 0) && ( defaultIndex < (int)options.size() ) ) {
                             writeParamLine( QString::fromUtf8("param.setDefaultValue(") + ESC(options[defaultIndex].id) + QLatin1Char(')') );
