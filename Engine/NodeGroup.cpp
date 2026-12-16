@@ -2550,23 +2550,20 @@ exportKnobValues(int indentLevel,
     // The visible and enabled state, as an .ntp file saves and restores it (KnobSerialization, Node::loadKnob()): for
     // every parameter that it saves, also a state equal to the default. A plug-in sets the state of its parameters from
     // their values (in its instanceChanged action), which it doesn't do for the values that the script sets while the
-    // project loads (#2006). The encoder of a Write node, which gets its file name after its creation, does not
-    // update the state of its parameters for it while the script runs (e.g. WriteOIIO hides the EXR options), and
-    // the .ntp loader restores the state of the parameters of the Write node after the encoder is created: every
-    // parameter of the encoder (WriteNode::isEncoderKnob(), not the Write node's own ones) gets its state.
-    // Not the project parameters, whose state comes from Natron (see above). A user parameter gets its default
-    // state, which its creation by the script doesn't set, and the state that differs from it.
+    // project loads (#2006). (The decoder of a Read and the encoder of a Write handle their file once the script has
+    // run, and set the state of their parameters for it, which they keep, as after an .ntp load: see
+    // AppInstance::runPythonProjectScript(), #2408, #2433.) Not the project parameters, whose state comes from Natron
+    // (see above). A user parameter gets its default state, which its creation by the script doesn't set, and the state
+    // that differs from it.
     const bool isSecretByDefault = knob->getDefaultIsSecret();
     const bool isSecret = knob->getIsSecret();
-    const WriteNode* isWriteNode = dynamic_cast<const WriteNode*>( knob->getHolder() );
-    const bool isEncoderKnob = isWriteNode && isWriteNode->isEncoderKnob( knob.get() );
     const bool hasState = knob->isUserKnob() || !isProjectKnob;
     // Also the state that the plug-in set (KnobHelper::isStateSetByPlugin()), the default one too: a plug-in may set
     // it from the values of its parameters when its instance is created (from an .ntp file: with the saved values),
     // which the script sets after creating the node (e.g. ColorLookup shows its Display for its hidden parameter
     // hasBackgroundInteract)
     const bool writeAllState = !knob->isUserKnob() && !isProjectKnob &&
-                               ( knob->hasModificationsForSerialization() || !pendingOption.empty() || isEncoderKnob ||
+                               ( knob->hasModificationsForSerialization() || !pendingOption.empty() ||
                                  ( knobHelper && knobHelper->isStateSetByPlugin() ) );
     if (knob->isUserKnob() && isSecretByDefault) {
         writeParamLine( QString::fromUtf8("param.setVisibleByDefault(False)") );

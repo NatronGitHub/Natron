@@ -148,7 +148,9 @@ Writing a project by hand:
   created. While the script runs, the nodes don't react to parameter changes, as when a PyPlug creates
   its nodes: each Read reads its file once the script has run, as when the user gives it a file (it
   takes its frame range, frame rate... from the file), and keeps the values and the state that the
-  script gave its parameters, as a Read of a *.ntp* file keeps the saved ones. The Read doesn't
+  script gave its parameters, as a Read of a *.ntp* file keeps the saved ones. The encoder of each
+  Write handles its file then too: it shows and enables its parameters for the file, and keeps the
+  values that the script gave them. The Read doesn't
   update the parameters that depend on the ones that the script sets, as it does when the user sets
   them (setting ``firstFrame`` doesn't move ``startingTime``): set them too, as a saved project does.
   Don't set ``ParamExistingInstance``: a Read whose script sets it is the Read of a saved project, which
