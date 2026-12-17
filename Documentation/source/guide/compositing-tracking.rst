@@ -342,9 +342,12 @@ The correspondences used at a frame come from the tracks that are enabled at
 that frame (the **Enabled** parameter, which can be animated) and that have a
 tracked position at that frame.
 
-**Fitting Error (px)** shows, for each frame, how far in pixels the tracked
-points are from the reference points moved by the computed model (a root mean
-square over all tracks). It estimates the quality of the model. A warning
+**Fitting Error (px)** shows, for each frame, half the distance in pixels
+between the tracked points and the reference points moved by the computed
+model (the solvers split the error between the two images). It is a root mean
+square over all tracks, weighted as the robust solver weights the tracks when
+**Robust Model** is checked, so that a track far from the model counts less.
+It estimates the quality of the model. A warning
 ("Incorrect model") is shown when it reaches **Warn If Error Is Above**.
 
 The transform is computed as a second step, after tracking, over all the

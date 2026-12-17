@@ -145,6 +145,24 @@ homography_from_four_points(const Vec3 &p1, const Vec3 &p2, const Vec3 &p3, cons
 **/
 struct Mat3ModelNormalizer {
 
+    /// normalized units per pixel
+    static double NormalizationScale(int w, int /*h*/)
+    {
+        return 2. / w;
+    }
+
+    /// the normalization matrix above
+    static Mat3 NormalizationMatrix(int w, int h)
+    {
+        Mat3 T;
+
+        T << 2. / w, 0., -(w - 1.) / w,
+        0., -2. / w, (h - 1.) / w,
+        0., 0., 1.;
+
+        return T;
+    }
+
     static void Normalize(double *x, double *y, int w, int h)
     {
         *x = (2. / w) * *x - (w - 1.) / w;
@@ -321,6 +339,10 @@ struct FundamentalSolver {
     }
 
     enum CoDimensionEnum { CODIMENSION = 1 };
+
+    /// Whether ComputeModelFromNSamples() weighs the squared errors by its weights (a weighted mean), or the equations
+    /// (the rows of a DLT system: the squared errors are weighted by the squared weights)
+    static constexpr bool kWeightsSquaredErrors = false;
 
     static void FindCoeffs(const Vec9& f1,
                            const Vec9& f2,
@@ -643,7 +665,8 @@ struct FundamentalSolver {
             return 0;
         }
 
-        A.resize(nbInliers, 9);
+        // keep the rows of the samples with a weight > 0 (resize() would not keep the values)
+        A.conservativeResize(nbInliers, 9);
 
 
         typedef Eigen::Matrix<double, 9, 1> Vec9;
@@ -724,22 +747,30 @@ struct FundamentalSolver {
 
     /// Beta is the probability that a match is declared inlier by mistake,
     ///  i.e. the ratio of the "inlier surface" by the "total surface".
-    /// For the computation of the 2D Similarity:
-    ///     The "inlier surface" is a disc of radius InlierThreshold.
+    /// For the computation of the fundamental matrix:
+    ///     The "inlier surface" is a band of width 2*InlierThreshold around the epipolar line,
+    ///     about (width + height) / 2 long: InlierThreshold*(width+height).
     ///     The "total surface" is the surface of the image = width * height
     /// Beta (its ratio) is then
-    ///  pi*InlierThreshold^2/(width*height)
+    ///  InlierThreshold*(width+height)/(width*height)
+    /// The threshold, the width and the height are in the same units.
     static double Beta(double inlierThreshold, double width, double height)
     {
         return std::min(1., inlierThreshold * (width + height) / width / height);
     }
 
-    /// The Sampson distance, which approximates the distance to the epipolar lines: a distance,
-    /// as the errors of the other solvers, since it is compared with InlierThreshold() and
-    /// sigma_MAD (SampsonError() is its square).
+    /// The Sampson distance: the first-order approximation of the geometric distance from (x1, x2) to the
+    /// variety x2^T F x1 = 0 in the joint (x1, x2) space ([HZ] sec. 11.4.3). It is a distance, as the errors
+    /// of the other solvers, since it is compared with InlierThreshold() and sigma_MAD (SampsonError() is its
+    /// square).
     static double Error(const Model &model, const Vec2 &x1, const Vec2 &x2)
     {
         return std::sqrt(SampsonError(model, x1, x2));
+    }
+
+    static double NormalizationScale(int w1, int h1)
+    {
+        return Mat3ModelNormalizer::NormalizationScale(w1, h1);
     }
 
     static void Normalize(Mat* x1, Mat* x2, int w1, int h1, int w2, int h2)
@@ -753,10 +784,7 @@ struct FundamentalSolver {
         // Mat3ModelNormalizer::Normalize() for the first image: x2'^T F' x1' = 0 is
         // x2^T (T^T F' T) x1 = 0. (Mat3ModelNormalizer::Unnormalize() is for homographies,
         // which transform as T^-1 H' T.)
-        Mat3 T;
-        T << 2. / w1, 0., -(w1 - 1.) / w1,
-        0., -2. / w1, (h1 - 1.) / w1,
-        0., 0., 1.;
+        const Mat3 T = Mat3ModelNormalizer::NormalizationMatrix(w1, h1);
         *model = T.transpose() * (*model) * T;
     }
 
@@ -778,6 +806,10 @@ struct Homography2DSolver {
     }
 
     enum CoDimensionEnum { CODIMENSION = 2 };
+
+    /// Whether ComputeModelFromNSamples() weighs the squared errors by its weights (a weighted mean), or the equations
+    /// (the rows of a DLT system: the squared errors are weighted by the squared weights)
+    static constexpr bool kWeightsSquaredErrors = false;
 
 
 
@@ -863,7 +895,8 @@ struct Homography2DSolver {
             return 0;
         }
 
-        A.resize(2 * nbInliers, 9);
+        // keep the rows of the samples with a weight > 0 (resize() would not keep the values)
+        A.conservativeResize(2 * nbInliers, 9);
 
         typedef Eigen::Matrix<double, 9, 1> Vec9;
         Eigen::JacobiSVD<ColMajorMat> svd(A, Eigen::ComputeFullV);
@@ -960,6 +993,7 @@ struct Homography2DSolver {
     ///     The "total surface" is the surface of the image = width * height
     /// Beta (its ratio) is then
     ///  pi*InlierThreshold^2/(width*height)
+    /// The threshold, the width and the height are in the same units.
     static double Beta(double inlierThreshold, double width, double height)
     {
         return std::min(1., kPi * inlierThreshold * inlierThreshold / (width * height));
@@ -1021,6 +1055,11 @@ struct Homography2DSolver {
         return Homography2DSampsonDistance(model, x1, x2);
     }
 
+    static double NormalizationScale(int w1, int h1)
+    {
+        return Mat3ModelNormalizer::NormalizationScale(w1, h1);
+    }
+
     static void Normalize(Mat* x1, Mat* x2, int w1, int h1, int w2, int h2)
     {
         Mat3ModelNormalizer::Normalize(x1, x2, w1, h1, w2, h2);
@@ -1055,6 +1094,10 @@ struct Similarity2DSolver {
     }
 
     enum CoDimensionEnum { CODIMENSION = 2 };
+
+    /// Whether ComputeModelFromNSamples() weighs the squared errors by its weights (a weighted mean), or the equations
+    /// (the rows of a DLT system: the squared errors are weighted by the squared weights)
+    static constexpr bool kWeightsSquaredErrors = true;
 
     static void rtsFromVec4(const Vec4& S, double* tx, double* ty, double* scale, double* rot)
     {
@@ -1196,6 +1239,7 @@ struct Similarity2DSolver {
     ///     The "total surface" is the surface of the image = width * height
     /// Beta (its ratio) is then
     ///  pi*InlierThreshold^2/(width*height)
+    /// The threshold, the width and the height are in the same units.
     static double Beta(double inlierThreshold, double width, double height)
     {
         return std::min(1., kPi * inlierThreshold * inlierThreshold / (width * height));
@@ -1214,6 +1258,12 @@ struct Similarity2DSolver {
         const double dx = (x1(0) * ccosa - x1(1) * csina) + tx - x2(0);
         const double dy = (x1(0) * csina + x1(1) * ccosa) + ty - x2(1);
         return std::sqrt(dx * dx + dy * dy) * fac; // be consistent with image distance in each image
+    }
+
+    /// normalized units per pixel (Normalize())
+    static double NormalizationScale(int w1, int h1)
+    {
+        return 1. / std::max(w1, h1);
     }
 
     static void Normalize(Mat* x1, Mat* x2, int w1, int h1, int /*w2*/, int /*h2*/)
@@ -1259,6 +1309,10 @@ struct Translation2DSolver {
     }
 
     enum CoDimensionEnum { CODIMENSION = 2 };
+
+    /// Whether ComputeModelFromNSamples() weighs the squared errors by its weights (a weighted mean), or the equations
+    /// (the rows of a DLT system: the squared errors are weighted by the squared weights)
+    static constexpr bool kWeightsSquaredErrors = true;
 
     static int translationFromNPoints(const Mat& x1, const Mat& x2, const Vec& weights, Vec2* translation)
     {
@@ -1311,6 +1365,7 @@ struct Translation2DSolver {
     ///     The "total surface" is the surface of the image = width * height
     /// Beta (its ratio) is then
     ///  pi*InlierThreshold^2/(width*height)
+    /// The threshold, the width and the height are in the same units.
     static double Beta(double inlierThreshold, double width, double height)
     {
         return std::min(1., kPi * inlierThreshold * inlierThreshold / (width * height));
@@ -1320,6 +1375,12 @@ struct Translation2DSolver {
     {
         Vec2 tmp = 0.5 * (x1 + model - x2); // be consistent with image distance in each image
         return tmp.norm();
+    }
+
+    /// normalized units per pixel (Normalize())
+    static double NormalizationScale(int w1, int h1)
+    {
+        return 1. / std::max(w1, h1);
     }
 
     static void Normalize(Mat* x1, Mat* x2, int w1, int h1, int /*w2*/, int /*h2*/)

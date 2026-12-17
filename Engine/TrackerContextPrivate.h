@@ -216,8 +216,8 @@ GCC_DIAG_ON(maybe-uninitialized)
 
 #define kTrackerParamFittingError "fittingError"
 #define kTrackerParamFittingErrorLabel "Fitting Error (px)"
-#define kTrackerParamFittingErrorHint "This parameter indicates the error for each frame of the fitting of the model (i.e: Transform / CornerPin) to the tracks data. This value is in pixels and represents the rooted weighted sum of squared errors for each track. The error is " \
-    "essentially the difference between the point position computed from the original point onto which is applied the fitted model and the original tracked point. "
+#define kTrackerParamFittingErrorHint "This parameter indicates the error for each frame of the fitting of the model (i.e: Transform / CornerPin) to the tracks data. This value is in pixels and represents the root mean square of the errors of the tracks; with Robust Model checked, it is weighted as the robust solver weights the tracks, and a track far from the model counts less. The error of a track is " \
+    "half the distance between the tracked point and its reference point moved by the fitted model (the solvers split the error between the two images). "
 
 #define kTrackerParamFittingErrorWarnValue "fittingErrorWarnAbove"
 #define kTrackerParamFittingErrorWarnValueLabel "Warn If Error Is Above"

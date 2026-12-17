@@ -183,6 +183,7 @@ public:
         , _h1(h1)
         , _w2(w2)
         , _h2(h2)
+        , _scale( Solver::NormalizationScale(w1, h1) )
         , beta(0.01)
         , inlierThreshold(0.)
         , maxOutliersProportion(0.8)
@@ -202,7 +203,8 @@ public:
         double normalizedSigma = ScalarNormalize(sigma);
 
         inlierThreshold = InlierThreshold<Solver::CODIMENSION>(normalizedSigma);
-        beta = Solver::Beta(inlierThreshold, w1, h1);
+        // the threshold and the image size in the same (normalized) units
+        beta = Solver::Beta( inlierThreshold, ScalarNormalize(w1), ScalarNormalize(h1) );
     }
 
     static std::size_t MinimumSamples()
@@ -216,14 +218,15 @@ public:
     }
 
 
+    // A distance in pixels in normalized units, the units of Solver::Normalize()
     double ScalarNormalize(double v) const
     {
-        return v * 2. / (double)_w1;
+        return v * _scale;
     }
 
     double ScalarUnormalize(double v) const
     {
-        return v * ((double)_w1 / 2.);
+        return v / _scale;
     }
 
     void Unnormalize(Model* model) const
@@ -311,10 +314,66 @@ public:
         }
 
         if (RMS) {
-            *RMS = std::sqrt(*RMS / nbInliers);
+            *RMS = nbInliers > 0 ? std::sqrt(*RMS / nbInliers) : 0.;
         }
 
         return nbInliers;
+    }
+
+    /// The error of model on sample j that the fitting error (RMSError(), RobustRMSError()) reports, in normalized
+    /// units: the solver's error, which splits the distance between the two images (half the distance between
+    /// model(x1) and x2 for a translation). Change it here to report another distance.
+    double FittingError(const Model& model, int j) const
+    {
+        return Solver::Error(model, _x1.col(j), _x2.col(j));
+    }
+
+    /// The root mean square of the fitting errors of model on all the samples (normalized units)
+    double RMSError(const Model& model) const
+    {
+        const int n = (int)_x1.cols();
+        double sum = 0.;
+
+        for (int j = 0; j < n; ++j) {
+            const double error = FittingError(model, j);
+            sum += error * error;
+        }
+
+        return n > 0 ? std::sqrt(sum / n) : 0.;
+    }
+
+    /// The robust counterpart of RMSError(), for the M-estimator: the weighted root mean square of the fitting errors
+    /// of model on the inliers, sqrt(sum(w e^2) / sum(w)), with the weights that the M-estimator gives the squared
+    /// errors (WeightsPseudoHuberFromErrors()): w = cost(e) / e^2 for the Pseudo-Huber cost at the scale sigma_MAD of
+    /// the errors, which is 1 for an error small compared with the scale and decreases as the error grows, so that an
+    /// outlier, which the M-estimator down-weights, counts less. Equal errors give their RMS, whatever the scale; with
+    /// sigma_MAD = 0 (at least half of the errors are equal) every weight is 1.
+    double RobustRMSError(const Model& model, const InliersVec& inliers) const
+    {
+        const int n = (int)inliers.size();
+        Vec errors(n);
+
+        for (int i = 0; i < n; ++i) {
+            errors(i) = inliers[i] ? Solver::Error(model, _x1.col(i), _x2.col(i)) : 0.;
+        }
+        // the weights come from the solver's errors, as in the M-estimator
+        const double b = InlierThreshold<Solver::CODIMENSION>( SigmaMAD(errors, inliers) );
+        double sumWE2 = 0.;
+        double sumW = 0.;
+
+        for (int i = 0; i < n; ++i) {
+            if (inliers[i]) {
+                const double e = errors(i);
+                // cost(e) / e^2 with cost(e) = 2 b^2 (sqrt(1 + (e/b)^2) - 1), written so that it neither overflows nor
+                // loses its digits
+                const double w = b > 0. ? 2. / (std::hypot(1., e / b) + 1.) : 1.;
+                const double f = FittingError(model, i);
+                sumWE2 += w * f * f;
+                sumW += w;
+            }
+        }
+
+        return sumW > 0. ? std::sqrt(sumWE2 / sumW) : 0.;
     }
 
 
@@ -370,35 +429,37 @@ public:
         }
 
         double sigmaMAD = SigmaMAD(errors, inliers);
-        double sigmaMAD_old = 0.;
-        bool succeeded;
         int i = 0;
         *optimizedModel = model;
 
-        do {
-            if (sigmaMAD > 0.) {
-                succeeded = MEstimatorIterationFromErrors(*optimizedModel, errors, inliers, sigmaMAD, optimizedModel, RMS);
-            } else {
-                succeeded = false;
-                ++i; // sigmaMAD is 0: mark the model as optimized, although we didn't compute anything
+        if ( !(sigmaMAD > 0.) ) {
+            i = 1; // sigmaMAD is 0: mark the model as optimized, although we didn't compute anything
+        }
+        // Iterate while the scale of the errors decreases, and keep the model with the smallest scale: the first
+        // iteration (from the least-squares model) is always kept, a later one only if it reduces sigma_MAD (#2579: the
+        // loop stopped after one iteration, and kept the model of an iteration that increased the scale)
+        while (i < maxNbIterations && sigmaMAD > 0.) {
+            Model candidate;
+            if ( !MEstimatorIterationFromErrors(*optimizedModel, errors, inliers, sigmaMAD, &candidate) ) {
+                break;
             }
-
-            if (succeeded) {
-                ++i;
-
-                for (std::size_t i = 0; i < inliers.size(); ++i) {
-                    if (inliers[i]) {
-                        errors(i) = Solver::Error(*optimizedModel, _x1.col(i), _x2.col(i));
-                    } else {
-                        errors(i) = 0.;
-                    }
-
-                }
-
-                sigmaMAD = SigmaMAD(errors, inliers);
-                sigmaMAD_old = sigmaMAD;
+            Vec candidateErrors(n);
+            for (std::size_t j = 0; j < inliers.size(); ++j) {
+                candidateErrors(j) = inliers[j] ? Solver::Error(candidate, _x1.col(j), _x2.col(j)) : 0.;
             }
-        } while (i < maxNbIterations && succeeded && sigmaMAD < sigmaMAD_old);
+            const double candidateSigmaMAD = SigmaMAD(candidateErrors, inliers);
+            if ( (i > 0) && !(candidateSigmaMAD < sigmaMAD) ) {
+                break;
+            }
+            ++i;
+            *optimizedModel = candidate;
+            errors = candidateErrors;
+            sigmaMAD = candidateSigmaMAD;
+        }
+
+        if (RMS) {
+            *RMS = RobustRMSError(*optimizedModel, inliers);
+        }
 
         if (sigmaMAD_p) {
             *sigmaMAD_p = sigmaMAD;
@@ -444,11 +505,12 @@ private:
                 double d_over_b = d / b;
                 double cost = 2 * (b * b) * (std::sqrt(1 + d_over_b * d_over_b) - 1.);
 
-                if (d == 0. || cost <= 0.) {
-                    (*weights)(inlierIndex) = 1. / sigma;
-                } else {
-                    (*weights)(inlierIndex) = std::sqrt(cost) / (d * sigma);
-                }
+                // the weight of an equation (a row of the DLT systems): its squared error is weighted by cost/d^2
+                const double w = (d == 0. || cost <= 0.) ? 1. / sigma : std::sqrt(cost) / (d * sigma);
+                // the solvers that weigh the squared errors (weighted means) get the weight of the squared error, so that
+                // every solver weighs a squared error by cost/d^2 (#2579: the translation and similarity weighed it by
+                // sqrt(cost)/d, and down-weighted the outliers less)
+                (*weights)(inlierIndex) = Solver::kWeightsSquaredErrors ? w * w : w;
 
                 x1Out->col(inlierIndex) = x1.col(i);
                 x2Out->col(inlierIndex) = x2.col(i);
@@ -465,7 +527,7 @@ private:
     /// The cost function is the Pseudo-Huber cost function, which behaves like d^2
     /// for small d, and abs(d) for large d.
     /// Reference: Hartley & Zisserman sec. A6.8
-    bool MEstimatorIterationFromErrors(const Model &model, const Vec& errors, const InliersVec &inliers, double sigmaMAD, Model* optimizedModel, double *RMS = 0) const
+    bool MEstimatorIterationFromErrors(const Model &model, const Vec& errors, const InliersVec &inliers, double sigmaMAD, Model* optimizedModel) const
     {
         // Iterating over it does iteratively reweighted least squares (IRLS)
         Vec weights;
@@ -473,23 +535,8 @@ private:
         WeightsPseudoHuberFromErrors(_x1, _x2, errors, inliers, sigmaMAD, &weights, &x1Inlier, &x2Inlier);
         assert(weights.rows() == x1Inlier.cols() && x1Inlier.cols() == x2Inlier.cols());
         *optimizedModel = model; //initialize model in case it needs a starting point
-        bool ok = (Solver::ComputeModelFromNSamples(x1Inlier, x2Inlier, weights, optimizedModel) == 1);
 
-        if (ok && RMS) {
-            *RMS = 0;
-            double sumW = 0.;
-            int nSamples = weights.rows();
-
-            for (int i = 0; i < nSamples; ++i) {
-                sumW += weights(i);
-                *RMS += (errors(i) * errors(i)) * weights(i);
-            }
-
-            *RMS = std::sqrt(*RMS / (nSamples * sumW));
-
-        }
-
-        return ok;
+        return Solver::ComputeModelFromNSamples(x1Inlier, x2Inlier, weights, optimizedModel) == 1;
     }
 
     bool MEstimatorIteration(const Model &model, const InliersVec &inliers, Model* optimizedModel, double *RMS = 0, double *sigmaMAD_p = 0) const
@@ -513,12 +560,16 @@ private:
         }
 
         // if sigmaMAD = 0. the model is already optimal
-        if (sigmaMAD > 0.) {
-            return MEstimatorIterationFromErrors(model, errors, inliers, sigmaMAD, optimizedModel, RMS);
+        const bool ok = sigmaMAD > 0. && MEstimatorIterationFromErrors(model, errors, inliers, sigmaMAD, optimizedModel);
+
+        if (!ok) {
+            *optimizedModel = model;
+        }
+        if (RMS) {
+            *RMS = RobustRMSError(*optimizedModel, inliers);
         }
 
-        *optimizedModel = model;
-        return false;
+        return ok;
     }
 
 
@@ -526,6 +577,7 @@ private:
 
     Mat _x1, _x2;       // Normalized input data
     int _w1, _h1, _w2, _h2;
+    double _scale; // normalized units per pixel (Solver::NormalizationScale())
 
     double beta; // beta is the probability that a match is declared inlier by mistake, i.e. the ratio of the "inlier"
     // surface by the total surface. The inlier surface is a disc with radius 1.96s for
