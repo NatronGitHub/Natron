@@ -84,14 +84,6 @@ namespace OpenGLRenderers {
 /// renderer and version) only once, from the first backend that lists it.
 std::vector<OpenGLRendererInfo> usable(const std::vector<OpenGLRendererInfo>& listed, bool allowSoftware);
 
-/// The indices in usable of the enabled devices, from the stored keys (OpenGLRendererInfo::key()): a key
-/// matches its renderer, else a renderer of the same backend and name (its id changed), else a renderer
-/// whose label() is the key (the choice of Natron 2.5). The keys that match nothing go to *missing. With
-/// no key, or no key that matches, the default device: the first usable renderer. Empty if usable is.
-std::vector<int> enabled(const std::vector<OpenGLRendererInfo>& usable,
-                         const std::vector<std::string>& stored,
-                         std::vector<std::string>* missing);
-
 /// Why no renderer is usable (usable() is empty), for the user (#2151): none was listed; only software renderers
 /// were listed, which allowSoftware (NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1) would accept; or the listed ones don't
 /// meet the requirements of Natron's OpenGL rendering.

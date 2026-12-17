@@ -5772,11 +5772,11 @@ EffectInstance::getDefaultMetadata(NodeMetadata &metadata)
     // The output of a node that ties it to some of its inputs (getInputsWithOutputComponents(), e.g. the Source of an
     // OpenFX filter) gets the union of the components of those that are connected, whatever its other inputs, and so
     // do these inputs. Else, or if none of them is connected, it gets the union of the components of all the inputs
-    // but the masks (the General context, #2471). The spec's General default covers RGBA and Alpha only ("RGBA if any
-    // of the inputs is RGBA", "otherwise A if the effect has any inputs", ofxClipPreferences.rst); Alpha and colour
-    // make RGBA as in HostSupport's default clip preferences and the Support library's
-    // getDefaultOutputClipComponents(), which leave the masks out too. Natron doesn't use HostSupport's
-    // setDefaultClipPreferences().
+    // but the masks, which only count by their number of components, above (the General context, #2471). The spec's
+    // General default covers RGBA and Alpha only ("RGBA if any of the inputs is RGBA", "otherwise A if the effect has
+    // any inputs", ofxClipPreferences.rst); Alpha and colour make RGBA as in HostSupport's default clip preferences and
+    // the Support library's getDefaultOutputClipComponents(), which leave the masks out of the union too. Natron
+    // doesn't use HostSupport's setDefaultClipPreferences().
     const std::vector<int> tiedInputs = getInputsWithOutputComponents();
     int tiedComponents = 0;
     for (int i : tiedInputs) {

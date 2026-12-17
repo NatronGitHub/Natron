@@ -39,6 +39,7 @@
 
 #include "Engine/AppManager.h"
 #include "Engine/GPUContextPool.h"
+#include "Engine/GPURender.h"
 #include "Engine/LogEntry.h"
 
 NATRON_NAMESPACE_USING
@@ -103,4 +104,21 @@ TEST(OfxLogHook, OpenGLMessagesHaveOnePrefix)
     EXPECT_NE( std::string::npos, output.find("OpenGL: a test error of #2202\n") ) << output;
     EXPECT_EQ( std::string::npos, output.find("OpenGL: OpenGL:") ) << output;
     EXPECT_TRUE( contains(errorLogMessages("OpenGL"), "a test error of #2202") );
+}
+
+// The OpenGL component's information lines go where those of the other GPU APIs go (logGPUMessage()): printed during
+// the probe at startup, with one "OpenGL: " prefix. They went to qDebug only, which release builds don't print.
+TEST(OfxLogHook, OpenGLInformationIsPrintedAtStartup)
+{
+    GPUContextPool* pool = appPTR->getGPUContextPool();
+    ASSERT_TRUE(pool);
+    ASSERT_TRUE( bool( pool->hooks().log ) );
+    testing::internal::CaptureStderr();
+    setGPUStartupLogging(true);
+    pool->hooks().log(OFX::Host::LogLevel::Info, "OpenGL: a test information line at startup");
+    setGPUStartupLogging(false);
+    const std::string output = testing::internal::GetCapturedStderr();
+    EXPECT_NE( std::string::npos, output.find("OpenGL: a test information line at startup\n") ) << output;
+    EXPECT_EQ( std::string::npos, output.find("OpenGL: OpenGL:") ) << output;
+    EXPECT_FALSE( contains(errorLogMessages("OpenGL"), "a test information line at startup") );
 }

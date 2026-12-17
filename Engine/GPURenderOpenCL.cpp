@@ -206,6 +206,9 @@ public:
 
     virtual const OFX::Host::ImageEffect::Instance& effect() const OVERRIDE { return _effect; }
 
+    /// the Device of the session's queue (the lease keeps it while the session lives, also after clearCaches())
+    CL::Device& clDevice() const { return _lease.clDevice(); }
+
 private:
     OFX::Host::ImageEffect::Instance& _effect;
     OpenCLQueueLease& _lease;
@@ -366,16 +369,14 @@ public:
                                      int optional,
                                      void* result) OVERRIDE
     {
-        // the device of the OpenCL render of this thread (its scope also on the threads of the multi-thread suite)
+        // the device of the OpenCL render of this thread (its scope also on the threads of the multi-thread suite):
+        // the Device of its queue, not the one cached for that device, which clearCaches() may have reset or replaced
+        // (a program built on another context than the queue's can't be enqueued on it)
         void* queue = CL::currentQueue();
         GPURenderSession* session = GPURenderSessionThread::current();
-        std::shared_ptr<CL::Device> clDevice;
+        CL::Device* clDevice = nullptr;
         if ( queue && session && (session->api() == GPUApi::OpenCL) ) {
-            std::lock_guard<std::mutex> l(_mutex);
-            const int dev = session->device();
-            if ( (dev >= 0) && ( dev < (int)_clDevices.size() ) ) {
-                clDevice = _clDevices[dev];
-            }
+            clDevice = &static_cast<OpenCLSession*>(session)->clDevice(); // the only OpenCL session
         }
         if (!clDevice) {
             // no OpenCL render on this thread: "if non-zero, host may skip compiling on this call"

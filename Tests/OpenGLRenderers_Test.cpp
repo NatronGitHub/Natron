@@ -69,6 +69,28 @@ renderer(const std::string& backend,
     return r;
 }
 
+// The enabled devices among usable, from the stored keys, as Settings::restoreGPUDevices() chooses the OpenGL ones:
+// GPUDevices::enabled() on the devices of OpenGLBackend::probe(), with OpenGLBackend::matchesByFallback()
+std::vector<int>
+enabled(const std::vector<OpenGLRendererInfo>& usable,
+        const std::vector<std::string>& stored,
+        std::vector<std::string>* missing)
+{
+    const OpenGLBackend backend(nullptr); // (matchesByFallback() doesn't use the pool)
+    std::vector<GPUDeviceInfo> devices;
+    for (const OpenGLRendererInfo& r : usable) {
+        GPUDeviceInfo d;
+        d.key = r.key();
+        d.label = r.label();
+        d.software = r.software;
+        devices.push_back(d);
+    }
+
+    return GPUDevices::enabled(devices, stored, [&backend](const GPUDeviceInfo& d, const std::string& key) {
+        return backend.matchesByFallback(d, key);
+    }, missing);
+}
+
 // sets an environment variable for the lifetime of the object (nullptr: unset)
 class ScopedEnv
 {
@@ -188,7 +210,7 @@ TEST(OpenGLRenderers, IdenticalDevicesOfOneBackend)
     EXPECT_EQ(1, usable[1].id);
     // each stored by its id
     std::vector<std::string> missing;
-    EXPECT_EQ( ( std::vector<int>{ 1 } ), OpenGLRenderers::enabled(usable, { usable[1].key() }, &missing) );
+    EXPECT_EQ( ( std::vector<int>{ 1 } ), enabled(usable, { usable[1].key() }, &missing) );
 }
 
 // The devices stored in the Preferences (OpenGLRendererInfo::key()) are enabled again, several at once; without any,
@@ -199,15 +221,15 @@ TEST(OpenGLRenderers, StoredChoiceRestored)
         renderer("egl-device", 0, "GPU A"), renderer("egl-device", 1, "GPU B"), renderer("egl-device", 2, "GPU C")
     };
     std::vector<std::string> missing;
-    EXPECT_EQ( ( std::vector<int>{ 2, 0 } ), OpenGLRenderers::enabled(usable, { usable[2].key(), usable[0].key() }, &missing) );
+    EXPECT_EQ( ( std::vector<int>{ 2, 0 } ), enabled(usable, { usable[2].key(), usable[0].key() }, &missing) );
     EXPECT_TRUE( missing.empty() );
-    EXPECT_EQ( ( std::vector<int>{ 0 } ), OpenGLRenderers::enabled(usable, {}, &missing) );
+    EXPECT_EQ( ( std::vector<int>{ 0 } ), enabled(usable, {}, &missing) );
     EXPECT_TRUE( missing.empty() );
     // a device whose id changed (the devices in another order) is found by its backend and name
-    EXPECT_EQ( ( std::vector<int>{ 1 } ), OpenGLRenderers::enabled(usable, { "egl-device:7:Vendor GPU B" }, &missing) );
+    EXPECT_EQ( ( std::vector<int>{ 1 } ), enabled(usable, { "egl-device:7:Vendor GPU B" }, &missing) );
     EXPECT_TRUE( missing.empty() );
     // Natron 2.5's choice: the label of the renderer
-    EXPECT_EQ( ( std::vector<int>{ 2 } ), OpenGLRenderers::enabled(usable, { usable[2].label() }, &missing) );
+    EXPECT_EQ( ( std::vector<int>{ 2 } ), enabled(usable, { usable[2].label() }, &missing) );
     EXPECT_TRUE( missing.empty() );
 }
 
@@ -217,14 +239,14 @@ TEST(OpenGLRenderers, MissingStoredDeviceGivesDefault)
 {
     const std::vector<OpenGLRendererInfo> usable = { renderer("cgl", 1, "GPU A"), renderer("cgl", 2, "GPU B") };
     std::vector<std::string> missing;
-    EXPECT_EQ( ( std::vector<int>{ 0 } ), OpenGLRenderers::enabled(usable, { "cgl:9:Vendor Gone GPU" }, &missing) );
+    EXPECT_EQ( ( std::vector<int>{ 0 } ), enabled(usable, { "cgl:9:Vendor Gone GPU" }, &missing) );
     ASSERT_EQ(1u, missing.size());
     EXPECT_EQ("cgl:9:Vendor Gone GPU", missing[0]);
     // with another stored device that is there: only that one
     missing.clear();
-    EXPECT_EQ( ( std::vector<int>{ 1 } ), OpenGLRenderers::enabled(usable, { "cgl:9:Vendor Gone GPU", usable[1].key() }, &missing) );
+    EXPECT_EQ( ( std::vector<int>{ 1 } ), enabled(usable, { "cgl:9:Vendor Gone GPU", usable[1].key() }, &missing) );
     EXPECT_EQ(1u, missing.size());
-    EXPECT_TRUE( OpenGLRenderers::enabled( {}, { usable[0].key() }, nullptr ).empty() );
+    EXPECT_TRUE( enabled( {}, { usable[0].key() }, nullptr ).empty() );
 }
 
 // The renderers listed at startup obey the same rule: no software renderer unless NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1

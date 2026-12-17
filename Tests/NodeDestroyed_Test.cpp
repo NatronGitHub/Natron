@@ -32,15 +32,23 @@
 
 #include <gtest/gtest.h>
 
+#include <ofxGPURender.h>
+
 #include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppInstance.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/ImagePlaneDesc.h"
+#include "Engine/GPURender.h"
 #include "Engine/Node.h"
+#include "Engine/Plugin.h"
 #include "Engine/ParallelRenderArgs.h"
 #include "Engine/TimeLine.h"
 
 #include "OfxTestPlugin.h"
+
+// Tests/OfxTestPlugin/NatronTestPluginGPUApis.cpp, NatronTestPluginOpenGL.cpp
+#define kNatronTestPluginGPUApis "net.natron.test.GPUApis"
+#define kNatronTestPluginGLAttachFailedNeededCPU "net.natron.test.GLAttachFailedNeededCPU"
 
 NATRON_NAMESPACE_USING
 
@@ -80,6 +88,37 @@ TEST(NodeDestroyed, RenderPathMethodsGiveNeutralAnswers)
     EXPECT_FALSE( node->getPreferredInputNode() );
     node->clearLastRenderedImage();
     EXPECT_FALSE( effect->getNearestNonDisabled() );
+}
+
+// The GPU questions of the render path read the effect only for a plug-in that declares the API, or whose OpenGL is
+// "needed": asked of a destroyed node of such a plug-in, they read the null effect (under its mutex) and give the
+// plug-in's answer without the instance. That is the null path only: the race with destroyNode() on a render thread is
+// shown by the weekly ThreadSanitizer job.
+TEST(NodeDestroyed, GPUQuestionsOfADestroyedGPUNode)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGPUApis }) ) {
+        return;
+    }
+    {
+        NodePtr node = NatronTest::createNode(kNatronTestPluginGPUApis);
+        ASSERT_TRUE(node);
+        ASSERT_NE( GPUSupport::None, node->getPlugin()->getGPUSupport(GPUApi::OpenCL) ) << "the plug-in declares OpenCL";
+        node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+        EXPECT_FALSE( node->getEffectInstance() );
+        EXPECT_EQ( GPUSupport::None, node->getGPUApiLevels(GPUApi::OpenCL).plugin );
+    }
+    // OpenGL "needed", CPU "true" set by the plug-in (offered only where the host has OpenGL)
+    if ( !NatronTestPlugin::requireGPUOnlyTestPluginPart( kNatronTestPluginGLAttachFailedNeededCPU,
+                                                          NatronTestPlugin::hostSupportsAnyGPUApi({ kOfxImageEffectPropOpenGLRenderSupported }) ) ) {
+        return;
+    }
+    NodePtr node = NatronTest::createNode(kNatronTestPluginGLAttachFailedNeededCPU);
+    ASSERT_TRUE(node);
+    ASSERT_EQ( ePluginOpenGLRenderSupportNeeded, node->getPlugin()->getPluginOpenGLRenderSupport() );
+    node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+    EXPECT_FALSE( node->getEffectInstance() );
+    // without the instance, the plug-in's "needed" (not "true": the CPU support is the instance's)
+    EXPECT_EQ( ePluginOpenGLRenderSupportNeeded, node->getCurrentOpenGLRenderSupport() );
 }
 
 // A frame whose tree root was destroyed before its render arguments are set: the setter sets none, instead of

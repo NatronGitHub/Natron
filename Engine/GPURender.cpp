@@ -506,14 +506,6 @@ GPUFrameResources::release(GPUApi api,
     }
 }
 
-int
-GPUFrameResources::queueCount(GPUApi api)
-{
-    std::lock_guard<std::mutex> l(_mutex);
-
-    return (int)_slots[static_cast<int>(api)].leases.size();
-}
-
 thread_local GPURenderSessionThread* GPURenderSessionThread::tCurrent = nullptr;
 thread_local GPURenderSessionThread::CPUImages* GPURenderSessionThread::tBypass = nullptr;
 
@@ -631,11 +623,11 @@ logGPUMessage(GPUApi api,
             // once, at startup: the devices found
             std::cerr << prefix << text << std::endl;
         } else {
-            qDebug() << gpuApiName(api) << ":" << text.c_str();
+            qDebug().noquote() << QString::fromUtf8( ( prefix + text ).c_str() );
         }
         break;
     case OFX::Host::LogLevel::Debug:
-        qDebug() << gpuApiName(api) << ":" << text.c_str();
+        qDebug().noquote() << QString::fromUtf8( ( prefix + text ).c_str() );
         break;
     }
 }

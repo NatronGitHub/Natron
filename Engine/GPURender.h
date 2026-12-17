@@ -54,8 +54,8 @@ NATRON_NAMESPACE_ENTER
  *   stable identity stored in the Preferences (GPUDevices::enabled());
  * - for the APIs whose images are buffers (OpenCL, Metal, CUDA: GPUBufferBackend), one device per frame tree, a
  *   queue (or stream) leased only while a GPU render action of the frame runs (GPUFrameResources), and the render
- *   session of an action (GPURenderSession), which the plug-in's threads of the multi-thread suite reach through the
- *   render args of the frame (ParallelRenderArgs::gpuSession).
+ *   session of an action (GPURenderSession), which multiThread() passes from the action's thread
+ *   (GPURenderSessionThread::find()) to the plug-in's threads of the multi-thread suite (SpawnedThreadEffect_RAII).
  * OpenGL's contexts (GPUContextPool.h) are taken last, in the OpenGL render actions (OpenGLActionContext): they are
  * the only GPU resource a render can wait for, and a thread that holds one waits for nothing.
  * See Documentation/source/maintainers/rendering.rst, "GPU renders".
@@ -234,7 +234,8 @@ public:
     /// the plug-in descriptor's support (before an instance exists, e.g. to create the node's knobs)
     virtual GPUSupport descriptorSupport(const OFX::Host::Property::Set& descriptor) const = 0;
 
-    /// Clear all caches: the API's caches (e.g. OpenCL's program cache), when no render runs
+    /// Clear all caches: the API's caches (e.g. OpenCL's program cache). Renders may run (only the viewers' are
+    /// aborted first, AppManager::clearAllCaches()): a queue leased before keeps its device until it is released.
     virtual void clearCaches() {}
 
 protected:
@@ -386,8 +387,6 @@ public:
     GPUQueueLease* acquire(GPUApi api);
     /// the action that acquired queue ended; when no action of the frame uses a queue of api, they are given back
     void release(GPUApi api, GPUQueueLease* queue);
-    /// the queues of api the frame holds (for the tests)
-    int queueCount(GPUApi api);
 
 private:
     struct Lease

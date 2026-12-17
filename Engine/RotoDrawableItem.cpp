@@ -96,7 +96,6 @@
 #define kTransformParamPrefilter "prefilter" // the Boolean that older versions of Transform 1.1 have instead (on: Exact)
 #define kTransformParamResetCenter "resetCenter"
 #define kTransformParamBlackOutside "black_outside"
-#define kTransformParamExtendEdges "extendEdges"
 #define kTransformParamCenterChanged "transformCenterChanged" // SupportExt's kParamTransformCenterChanged
 
 //This will enable correct evaluation of beziers
