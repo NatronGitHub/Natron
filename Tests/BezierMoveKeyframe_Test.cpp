@@ -28,7 +28,9 @@
 
 #include "Global/Macros.h"
 
+#include <list>
 #include <set>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -36,6 +38,7 @@
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/Bezier.h"
+#include "Engine/BezierCP.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/Node.h"
 #include "Engine/RotoContext.h"
@@ -110,4 +113,59 @@ TEST(BezierMoveKeyframe, KeepsTheOrientation)
     }
     ASSERT_EQ( 2u, orientations.size() );
     EXPECT_NE( orientations[0], orientations[1] ) << "the polygons do not have opposite orientations";
+}
+
+// Bezier::moveKeyframes() moves the keyframes of a drag or of a scale in an order where none lands on another keyframe
+// of the list before that one has moved (#2720), whatever the order of the list: a shape with a keyframe on each of
+// 150 frames (as a tracked shape has) is moved by one frame, both ways, then scaled by 2 and back, each time from a
+// list in the worst order. Each keyframe keeps its points: the first control point is at x = 1000 + its frame before
+// the moves. (The order is what is tested: a collision shows with any number of keyframes. The cost, O(n log n), is
+// not timed.)
+TEST(BezierMoveKeyframe, MovesManyKeyframesInAnyOrder)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    NatronTest::NodeScope nodes;
+    NodePtr roto = nodes.create(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE(roto);
+    BezierPtr shape = makeKeyedPolygon(roto, { {10., 10.}, {50., 10.}, {50., 50.}, {10., 50.} });
+    ASSERT_TRUE(shape);
+    const int n = 150;
+    BezierCPPtr first = shape->getControlPointAtIndex(0);
+    ASSERT_TRUE(first);
+    for (int t = 0; t < n; ++t) {
+        shape->setKeyframe(t);
+        first->setPositionAtTime(false, t, 1000. + t, 10.);
+    }
+    ASSERT_EQ( n, shape->getKeyframesCount() );
+
+    // map: the move; from: the frame before all the moves of the keyframe now at a frame. The list is in the worst
+    // order, where the keyframe at the new time of each one comes after it.
+    auto moveAll = [&](double (*map)(double), double (*from)(double), const char* what) {
+        SCOPED_TRACE(what);
+        std::list<std::pair<double, double> > moves;
+        std::set<double> times;
+        shape->getKeyframeTimes(&times);
+        for (std::set<double>::const_iterator it = times.begin(); it != times.end(); ++it) {
+            moves.push_back( std::make_pair( *it, map(*it) ) );
+        }
+        if ( map(1.) < 1. ) {
+            moves.reverse(); // from the last one
+        }
+        shape->moveKeyframes(moves);
+        std::set<double> moved;
+        shape->getKeyframeTimes(&moved);
+        ASSERT_EQ( (std::size_t)n, moved.size() ) << "a keyframe landed on another one";
+        for (std::set<double>::const_iterator it = moved.begin(); it != moved.end(); ++it) {
+            double x, y;
+            ASSERT_TRUE( first->getPositionAtTime(false, *it, ViewIdx(0), &x, &y) );
+            ASSERT_EQ( 1000. + from(*it), x ) << "the keyframe at " << *it << " has the points of another one";
+        }
+    };
+    moveAll([](double t) { return t + 1.; }, [](double t) { return t - 1.; }, "drag by one frame");
+    moveAll([](double t) { return t - 1.; }, [](double t) { return t; }, "its undo");
+    moveAll([](double t) { return 2. * t; }, [](double t) { return t / 2.; }, "scale by 2 around 0");
+    moveAll([](double t) { return t / 2.; }, [](double t) { return t; }, "its undo");
 }

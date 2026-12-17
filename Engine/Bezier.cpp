@@ -31,7 +31,11 @@
 #include <limits>
 #include <cmath>
 #include <cassert>
+#include <functional> // greater
+#include <list>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 #include <QLineF>
 #include <QDebug>
@@ -2567,6 +2571,20 @@ Bezier::moveKeyframe(double oldTime,
     if (oldTime == newTime) {
         return;
     }
+    moveKeyframeOfPoints(oldTime, newTime);
+    {
+        QMutexLocker k(&itemMutex);
+        copyInternalPointsToGuiPoints();
+    }
+    incrementNodesAge();
+    Q_EMIT keyframeRemoved(oldTime);
+    Q_EMIT keyframeSet(newTime);
+}
+
+void
+Bezier::moveKeyframeOfPoints(double oldTime,
+                             double newTime)
+{
     bool useFeather = useFeatherPoints();
     BezierCPs::iterator fp = _imp->featherPoints.begin();
     for (BezierCPs::iterator it = _imp->points.begin(); it != _imp->points.end(); ++it) {
@@ -2609,14 +2627,56 @@ Bezier::moveKeyframe(double oldTime,
         } else {
             _imp->isClockwiseOriented.erase(newTime);
         }
+    }
+} // Bezier::moveKeyframeOfPoints
 
+void
+Bezier::moveKeyframes(const std::list<std::pair<double, double> >& moves)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    // In a fixed order, the undo of a drag of the keyframes at 10 and 20 by 10 put the one at 30 onto the one at 20
+    // (#2720). With the order of the times kept, a keyframe that moves later can't land on one that moves earlier,
+    // nor the reverse, so only the keyframes that move the same way could collide: the one that is ahead goes first.
+    std::vector<std::pair<double, double> > later, earlier;
+    for (std::list<std::pair<double, double> >::const_iterator it = moves.begin(); it != moves.end(); ++it) {
+        if (it->second > it->first) {
+            later.push_back(*it);
+        } else if (it->second < it->first) {
+            earlier.push_back(*it);
+        }
+    }
+    if ( later.empty() && earlier.empty() ) {
+        return;
+    }
+#ifndef NDEBUG
+    {
+        // the precondition: the moves keep the order of the times (a mirror, a scale by a negative ratio, would not)
+        std::vector<std::pair<double, double> > byOldTime( moves.begin(), moves.end() );
+        std::sort( byOldTime.begin(), byOldTime.end() );
+        for (std::size_t i = 1; i < byOldTime.size(); ++i) {
+            assert(byOldTime[i - 1].second <= byOldTime[i].second);
+        }
+    }
+#endif
+    std::sort( later.begin(), later.end(), std::greater<std::pair<double, double> >() );
+    std::sort( earlier.begin(), earlier.end() );
+    std::vector<std::pair<double, double> > order(later);
+    order.insert( order.end(), earlier.begin(), earlier.end() );
+    // the points first, then their copies for the GUI and the signals once: copying the curves of all the points at
+    // each move made a move of n keyframes O(n^2)
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        moveKeyframeOfPoints(order[i].first, order[i].second);
+    }
+    {
+        QMutexLocker k(&itemMutex);
         copyInternalPointsToGuiPoints();
     }
-
     incrementNodesAge();
-    Q_EMIT keyframeRemoved(oldTime);
-    Q_EMIT keyframeSet(newTime);
-} // Bezier::moveKeyframe
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        Q_EMIT keyframeRemoved(order[i].first);
+        Q_EMIT keyframeSet(order[i].second);
+    }
+}
 
 int
 Bezier::getKeyframesCount() const
