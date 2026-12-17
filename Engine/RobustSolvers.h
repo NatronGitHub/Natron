@@ -62,6 +62,23 @@ namespace Robust
 
 constexpr double kPi = 3.14159265358979323846264338327950288;
 
+/// The JacobiSVD of m, computed with Options (Eigen::ComputeFullV...): Eigen 5, and the 3.4.90 development versions
+/// before it, take them as a template parameter and deprecate the constructor that takes them, which Eigen 3.4 (an
+/// installed Eigen, with NATRON_SYSTEM_LIBS) only has. 3.4.90, as libmv's patch 0006, covers both.
+template <int Options, typename MatrixType>
+auto
+jacobiSVD(const MatrixType& m)
+{
+#if EIGEN_VERSION_AT_LEAST(3, 4, 90)
+    return Eigen::JacobiSVD<MatrixType, Options>(m);
+#else
+    return Eigen::JacobiSVD<MatrixType>(m, Options);
+#endif
+}
+
+constexpr int kSVDFullUV = Eigen::ComputeFullU | Eigen::ComputeFullV;
+constexpr int kSVDThinUV = Eigen::ComputeThinU | Eigen::ComputeThinV;
+
 inline Vec3 crossprod(const Vec3& p1, const Vec3& p2)
 {
     return p1.cross(p2);
@@ -590,7 +607,7 @@ struct FundamentalSolver {
         //matrix<double> V( tsvd.getU());
 
         // perform svd decomposition A = U.S.tV
-        Eigen::JacobiSVD<Matrix79> svd(mA, Eigen::ComputeFullV);
+        const auto svd = jacobiSVD<Eigen::ComputeFullV>(mA);
 
         if (svd.rank() < 7) {
             F->resize(0);
@@ -670,7 +687,7 @@ struct FundamentalSolver {
 
 
         typedef Eigen::Matrix<double, 9, 1> Vec9;
-        Eigen::JacobiSVD<ColMajorMat> A_svd(A, Eigen::ComputeFullV);
+        const auto A_svd = jacobiSVD<Eigen::ComputeFullV>(A);
 
         if (A_svd.rank() < 8) {
             return 0; // degenerate case
@@ -691,7 +708,7 @@ struct FundamentalSolver {
 
         {
             // perform svd decomposition A = U.W.tV
-            Eigen::JacobiSVD<Mat3> tsvd(F0, Eigen::ComputeFullU | Eigen::ComputeFullV);
+            const auto tsvd = jacobiSVD<kSVDFullUV>(F0);
 
             if (tsvd.rank() < 2) {
                 return 0; // degenerate case
@@ -899,7 +916,7 @@ struct Homography2DSolver {
         A.conservativeResize(2 * nbInliers, 9);
 
         typedef Eigen::Matrix<double, 9, 1> Vec9;
-        Eigen::JacobiSVD<ColMajorMat> svd(A, Eigen::ComputeFullV);
+        const auto svd = jacobiSVD<Eigen::ComputeFullV>(A);
 
         if (svd.rank() < 8) {
             return 0; // degenerate case
@@ -1037,7 +1054,7 @@ struct Homography2DSolver {
         J << j1, j2, j3, 0,
         j4, j5, 0, j3;
 
-        Eigen::JacobiSVD<Mat> svd(J, Eigen::ComputeThinU | Eigen::ComputeThinV);
+        const auto svd = jacobiSVD<kSVDThinUV>(J);
         *dX = svd.solve(t);
 
     }
@@ -1163,7 +1180,7 @@ struct Similarity2DSolver {
         // Eq. (38)
         //const Mat2 sigma = one_over_n * dst_demean * src_demean.transpose();
 
-        Eigen::JacobiSVD<Mat2> svd(sigma, Eigen::ComputeFullU | Eigen::ComputeFullV);
+        const auto svd = jacobiSVD<kSVDFullUV>(sigma);
 
         if (svd.rank() < 1) {
             return 0; // probably no two points are distinct

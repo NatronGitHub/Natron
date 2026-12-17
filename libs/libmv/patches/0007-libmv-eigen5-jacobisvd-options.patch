@@ -1,0 +1,70 @@
+Subject: [PATCH 0007] numeric, track_region: JacobiSVD options as a template parameter with Eigen 5
+
+What: Nullspace(), Nullspace2() and OrthogonalProcrustes() pass the
+computation options of Eigen::JacobiSVD as its template parameter with
+Eigen >= 3.4.90, and to its constructor otherwise.
+
+Why Natron needs it: Eigen 5 documents the JacobiSVD(matrix, options)
+constructor as deprecated, to be removed in its next major version (its
+EIGEN_DEPRECATED is commented out in 5.0.1, so it does not warn yet).
+The bundled Eigen (libs/Eigen) is 5.0.1; with NATRON_SYSTEM_LIBS libmv
+builds with the Eigen of the installed Ceres, often 3.4.0, which only
+has the constructor form. Both forms compute the same decomposition.
+Nullspace() and Nullspace2() are templates that no bundled file calls;
+they are ported to keep the code consistent.
+
+Upstream: Blender still uses the constructor form (main, 2026-12-17).
+Drop the #else branches once NATRON_SYSTEM_LIBS requires Eigen >= 3.4.90.
+
+Apply from libs/libmv with: patch -p1 < patches/0007-libmv-eigen5-jacobisvd-options.patch
+---
+ libmv/numeric/numeric.h        | 8 ++++++++
+ libmv/tracking/track_region.cc | 5 +++++
+ 2 files changed, 13 insertions(+)
+
+diff --git a/libmv/numeric/numeric.h b/libmv/numeric/numeric.h
+index 33cf40c..63a8d3f 100644
+--- a/libmv/numeric/numeric.h
++++ b/libmv/numeric/numeric.h
+@@ -158,7 +158,11 @@ inline void SVD(TMat* /*A*/, Vec* /*s*/, Mat* /*U*/, Mat* /*VT*/) {
+ // TODO(maclean): Take the SVD of the transpose instead of this zero padding.
+ template <typename TMat, typename TVec>
+ double Nullspace(TMat* A, TVec* nullspace) {
++#if EIGEN_VERSION_AT_LEAST(3, 4, 90)
++  Eigen::JacobiSVD<TMat, Eigen::ComputeFullV> svd(*A);
++#else
+   Eigen::JacobiSVD<TMat> svd(*A, Eigen::ComputeFullV);
++#endif
+   (*nullspace) = svd.matrixV().col(A->cols() - 1);
+   if (A->rows() >= A->cols()) {
+     return svd.singularValues()(A->cols() - 1);
+@@ -174,7 +178,11 @@ double Nullspace(TMat* A, TVec* nullspace) {
+ // x if necessary.
+ template <typename TMat, typename TVec1, typename TVec2>
+ double Nullspace2(TMat* A, TVec1* x1, TVec2* x2) {
++#if EIGEN_VERSION_AT_LEAST(3, 4, 90)
++  Eigen::JacobiSVD<TMat, Eigen::ComputeFullV> svd(*A);
++#else
+   Eigen::JacobiSVD<TMat> svd(*A, Eigen::ComputeFullV);
++#endif
+   *x1 = svd.matrixV().col(A->cols() - 1);
+   *x2 = svd.matrixV().col(A->cols() - 2);
+   if (A->rows() >= A->cols()) {
+diff --git a/libmv/tracking/track_region.cc b/libmv/tracking/track_region.cc
+index 07db4ec..9c8e986 100644
+--- a/libmv/tracking/track_region.cc
++++ b/libmv/tracking/track_region.cc
+@@ -766,8 +766,13 @@ struct TranslationScaleWarp {
+ 
+ // Assumes the given points are already zero-centroid and the same size.
+ Mat2 OrthogonalProcrustes(const Mat2& correlation_matrix) {
++#if EIGEN_VERSION_AT_LEAST(3, 4, 90)
++  Eigen::JacobiSVD<Mat2, Eigen::ComputeFullU | Eigen::ComputeFullV> svd(
++      correlation_matrix);
++#else
+   Eigen::JacobiSVD<Mat2> svd(correlation_matrix,
+                              Eigen::ComputeFullU | Eigen::ComputeFullV);
++#endif
+   return svd.matrixV() * svd.matrixU().transpose();
+ }
+ 
