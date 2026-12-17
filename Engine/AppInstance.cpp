@@ -531,7 +531,7 @@ AppInstance::notifyInputsRestored(const NodesList& nodes,
         appendUpstreamFirst(*root, this, &visited, &tree);
         ParallelRenderArgsSetterPtr renderArgs;
         for (NodesList::const_iterator it = tree.begin(); it != tree.end(); ++it) {
-            if ( !toNotify.count( it->get() ) || !(*it)->getEffectInstance()->wantsInputsRestoredAfterProjectLoad() ) {
+            if ( !toNotify.count( it->get() ) || !(*it)->wantsInputsRestoredAfterProjectLoad() ) {
                 continue;
             }
             if (!renderArgs) {

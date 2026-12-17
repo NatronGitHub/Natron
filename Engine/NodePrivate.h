@@ -329,6 +329,10 @@ public:
     AppInstanceWPtr app; // pointer to the app: needed to access the application's default-project's format
     bool isPartOfProject;
     bool knobsInitialized;
+    // the values of the knobs that the OpenFX plug-in declared, as it saw them in its create instance action, in a node
+    // that a PyPlug's script made while a project loaded: it is told of those that differ once the inputs are restored
+    // (Node::recordKnobsSeenByCreateInstance(), main thread only, #2796)
+    std::vector<std::pair<KnobIWPtr, std::string> > knobsSeenByCreateInstance;
     std::atomic<bool> inputsInitialized; // written by the main thread, read by render threads
     mutable QMutex outputsMutex;
     NodesWList outputs, guiOutputs;

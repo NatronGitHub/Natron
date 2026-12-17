@@ -227,6 +227,17 @@ public:
 
 private:
 
+    // A node that the script of a PyPlug makes while a project loads: its OpenFX plug-in saw the values of the knobs
+    // that it declared in its create instance action, and no instance changed action follows the values that the script
+    // and then the project set (none while a PyPlug is created or a project loads). Records those values
+    // (Node::load()).
+    void recordKnobsSeenByCreateInstance();
+
+    // Tells the plug-in of the knobs whose values differ from those that recordKnobsSeenByCreateInstance() recorded,
+    // once the links and expressions are restored, and forgets them (#2796): kOfxActionInstanceChanged with
+    // kOfxChangePluginEdited for each, as for the clips of a loaded project, in one bracket.
+    void notifyKnobsChangedSinceCreateInstance();
+
     // The choice whose value saved is, if saved is the helper string of a multi-plane choice of Natron 2.0-2.2 (the
     // name of the choice in the saved project, which may have been renamed since, plus "Choice"), or null.
     // savedChoiceName receives the name of the choice in the saved project.
@@ -1193,7 +1204,9 @@ public:
 
     /**
      * @brief Called once on each node of a project that was just loaded, when all its nodes, links and input
-     * connections are restored and the clip preferences are computed, before the first render: calls
+     * connections are restored and the clip preferences are computed, before the first render: tells the plug-in of
+     * the knobs that changed since its create instance action, in a node that a PyPlug's script made
+     * (notifyKnobsChangedSinceCreateInstance()), then calls
      * EffectInstance::onInputsRestoredAfterProjectLoad() if EffectInstance::wantsInputsRestoredAfterProjectLoad(), with
      * the render thread storage of the caller if it covers this node (see createRenderArgsForInstanceChanged()).
      * The knob changed handlers aren't called while a project is loading: the caller records the holders whose knob
@@ -1201,6 +1214,16 @@ public:
      * KnobHolder::ValueChangesRecorder, and gives their nodes a new age and refreshes their input related data.
      **/
     void onInputsRestoredAfterProjectLoad();
+
+    /**
+     * @brief Whether onInputsRestoredAfterProjectLoad() does something:
+     * EffectInstance::wantsInputsRestoredAfterProjectLoad(), or the values that the plug-in saw in its create instance
+     * action, in a node that a PyPlug's script made while the project loaded (recordKnobsSeenByCreateInstance()).
+     **/
+    bool wantsInputsRestoredAfterProjectLoad() const WARN_UNUSED_RETURN;
+
+    // Forgets the values recorded by recordKnobsSeenByCreateInstance(): the load ended without telling the plug-in
+    void forgetKnobsSeenByCreateInstance();
 
     /**
      * @brief The load that restored the knobs (a project, a node tree created from a serialization) has finished:

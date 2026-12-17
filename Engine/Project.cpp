@@ -624,6 +624,21 @@ Project::loadProjectImpl(const QString & path,
             }
         }
 
+        // A load that fails before the inputs are restored leaves the values that the plug-ins of the nodes made by
+        // PyPlug scripts saw in their create instance action (Node::recordKnobsSeenByCreateInstance()): forgotten
+        // when the load ends, whether it succeeds or fails, before the error handlers below run.
+        struct ForgetKnobsSeenByCreateInstance
+        {
+            const Project* project;
+            ~ForgetKnobsSeenByCreateInstance()
+            {
+                NodesList nodes;
+                project->getNodes_recursive(nodes, false);
+                for (const NodePtr& node : nodes) {
+                    node->forgetKnobsSeenByCreateInstance();
+                }
+            }
+        } forgetKnobsSeen{this};
         NodesRestoreStatus status;
         // the messages of the load, also those that don't set showErrorLog, e.g. a menu option that a plug-in no
         // longer has (#2072): the log is shown when the load wrote one (#2210). In background mode, every entry is

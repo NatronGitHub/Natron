@@ -127,6 +127,11 @@ when only the current frame changes, even if the parameter is animated. For a gr
 the callback set on the group is called for the parameters of the group, not for those of the
 nodes inside it (see :ref:`pyplugWriting-ext` for an example).
 
+When a project loads, the callback is not called for the values that it loads, except on the nodes
+that the script of a PyPlug makes: their values differ from those that their plug-in was created
+with, and the callback of such a node is called once the project is loaded for each parameter of
+its plug-in whose value differs, with ``userEdited`` false.
+
 For the *parameter changed callback* of :ref:`PyPanel<pypanel>` and :ref:`PyModalDialog<pyModalDialog>`, the signature of the callback function is:
 
     callback(paramName, app, userEdited)

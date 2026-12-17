@@ -541,7 +541,7 @@ public:
 
     /**
      * @brief Calls notify on each node of nodes that belongs to this app and whose effect wants to be told that its
-     * inputs are connected (EffectInstance::wantsInputsRestoredAfterProjectLoad()): notify calls
+     * inputs are connected (Node::wantsInputsRestoredAfterProjectLoad()): notify calls
      * Node::onInputsRestoredAfterProjectLoad(). Upstream nodes first, so that an effect sees the metadata of its inputs
      * as refreshed after their own action: the nodes upstream of each root (a node of nodes that no node of nodes
      * reads), and the nodes inside a Group before it. The render thread storage that the actions need is set once on

@@ -527,8 +527,11 @@ File > Open (``Gui::openProjectInternal``), the command line and
       with the serialization), after asking which version of a PyPlug to use,
       and a placeholder (``PLUGINID_NATRON_PLACEHOLDER``) if the plug-in is
       missing. The nodes of a Group are restored right after the Group, by a
-      recursive call; those of a PyPlug are made by its script, and get the
-      saved values on top (``loadKnobs`` with ``createNodes`` false). Then,
+      recursive call; those of a PyPlug are made by its script
+      (``Node::load`` records the values that their plug-ins saw in their
+      create instance action, ``Node::recordKnobsSeenByCreateInstance``), and
+      get the saved values on top (``loadKnobs``, with ``createNodes`` false);
+      their plug-ins are told of the values that differ in step 4b. Then,
       for the nodes of this collection: the links to a master node
       (``slaveAllKnobs``), the inputs (``NodeCollection::connectNodes``, by
       input label, or by index for Natron 1 files), the Viewers kept in
@@ -551,8 +554,16 @@ File > Open (``Gui::openProjectInternal``), the command line and
       matches;
    b. ``AppInstance::notifyInputsRestored`` calls
       ``Node::onInputsRestoredAfterProjectLoad`` on every effect with a
-      connected input, upstream first (see
-      :ref:`maint-lifecycle-tree`);
+      connected input, and on every node made by a PyPlug's script, upstream
+      first (see :ref:`maint-lifecycle-tree`). A node made by a PyPlug's
+      script first gets one instance changed action per parameter whose value
+      differs from what its create instance action saw, with
+      ``kOfxChangePluginEdited`` (the reason of the clips of a loaded project),
+      in one bracket, before those of the clips; its Python ``onParamChanged``
+      callbacks get ``userEdited`` false. The values compared are those that
+      the plug-in reads: the keyframes of an animated parameter, else the
+      value at the current frame, so that a parameter driven by an expression
+      or a link that varies with time is compared at the current frame only;
    c. the menus restored by index forget their saved option, the project gets
       its name, path and save time, and the errors of the links are thrown
       at the end, once everything else is restored.

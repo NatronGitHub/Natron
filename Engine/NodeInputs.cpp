@@ -2048,12 +2048,19 @@ Node::forgetSavedChoiceOptions()
     }
 }
 
+bool
+Node::wantsInputsRestoredAfterProjectLoad() const
+{
+    return !_imp->knobsSeenByCreateInstance.empty() || _imp->effect->wantsInputsRestoredAfterProjectLoad();
+}
+
 void
 Node::onInputsRestoredAfterProjectLoad()
 {
     assert( QThread::currentThread() == qApp->thread() );
     // most effects (Dot, Viewer, Group, GroupInput/Output, effects without an input node) have nothing to do
-    if ( !_imp->effect->wantsInputsRestoredAfterProjectLoad() ) {
+    const bool effectWants = _imp->effect->wantsInputsRestoredAfterProjectLoad();
+    if ( !effectWants && _imp->knobsSeenByCreateInstance.empty() ) {
         return;
     }
 
@@ -2064,7 +2071,11 @@ Node::onInputsRestoredAfterProjectLoad()
         if ( !_imp->effect->getParallelRenderArgsTLS() ) {
             frameRenderArgs = createRenderArgsForInstanceChanged();
         }
-        _imp->effect->onInputsRestoredAfterProjectLoad();
+        // the parameters first: the clips' actions then see the plug-in in the state of the loaded values
+        notifyKnobsChangedSinceCreateInstance();
+        if (effectWants) {
+            _imp->effect->onInputsRestoredAfterProjectLoad();
+        }
     }
 
     // As in onInputChanged(): the plug-in might have changed its internal state, kill the render clones, and redraw
