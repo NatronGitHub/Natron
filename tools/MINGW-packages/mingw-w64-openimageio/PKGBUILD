@@ -57,6 +57,7 @@ source=(https://github.com/AcademySoftwareFoundation/OpenImageIO/archive/v${pkgv
         oiio-3.1-invalidatespec.patch
         oiio-3.2.3-jpeg2000-miplevels.patch
         oiio-3.2.3-jpeg2000-small-write.patch
+        oiio-3.2.3-jpeg2000-jph-output.patch
         oiio-3.2.3-oiiotool-croptofull-miplevels.patch
         oiio-3.2.3-jpeg-ioproxy-reopen.patch
         oiio-3.2.3-jpeg-reducedresolutions.patch
@@ -69,6 +70,7 @@ sha256sums=('c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e'
             '91085ca7ff87e6427751d5b5ee48bc92a8c555925fc7077935d32f530c9472c8'
             '9cec486e58cdbd2d97b2426ec5d6ab52ca212e1cc1516b1dd78bb384084f4f90'
             '2db5246cb30cdc1d32807342cfada4180391a5f518516054fd2c85b673dcf993'
+            'c78e0f29ed7e7e7fe571c8169be6a196ab9ff8049d1b0e876ce4c6753822b49e'
             '0d62e57ce791196b853779615fa9dcaf4582f596218691facd249e8d655e40c9'
             '34ae54d250e6fee0eecf3eb39c326f91f7c2283b85714934849475ff07684343'
             '601dfd08aacd6e477ab732466a15e914c671ee7041f8449b0183ae22748e3466'
@@ -98,6 +100,10 @@ prepare() {
   patch -Nbp0 -i "${srcdir}/oiio-3.2.3-jpeg2000-miplevels.patch"
   # Natron: the JPEG 2000 writer writes images under 32 pixels and reports encoder failures, as on macOS
   patch -Nbp0 -i "${srcdir}/oiio-3.2.3-jpeg2000-small-write.patch"
+  # Natron: the JPEG 2000 writer writes a .jph file as JPH (HTJ2K in JP2 boxes) with OpenJPH, returns
+  # OpenJPH's errors instead of aborting, reports a disk that fills at close, and writes greyscale HTJ2K
+  # and 32-bit or float input, as on macOS
+  patch -Nbp0 -i "${srcdir}/oiio-3.2.3-jpeg2000-jph-output.patch"
   # Natron: oiiotool keeps the MIP levels when it crops an image to its display window, as on macOS
   patch -Nbp0 -i "${srcdir}/oiio-3.2.3-oiiotool-croptofull-miplevels.patch"
   # Natron: the JPEG reader keeps the caller's IOProxy when it reopens the file, as on macOS
