@@ -1,0 +1,556 @@
+Natron: the JPEG 2000 writer writes .jph files, and fails cleanly where it aborted.
+- A .jph file is written with OpenJPH as a JPH file (ISO/IEC 15444-15 Annex D): the JP2
+  boxes (signature, file type with the "jph " brand, header with the ICC profile or
+  enumerated sRGB/greyscale colour) followed by the HTJ2K codestream. OpenImageIO handed
+  .jph to OpenJPEG, which can't write it: an empty file, without an error. Every OpenJPH
+  file but .j2c and .j2k (.jph, and .jp2 with compression "htj2k", which was a raw
+  codestream) gets the boxes.
+- OpenJPH's exceptions (a bad jph:block_size, a full disk, an unsupported depth) become
+  errors instead of aborting the program. A greyscale image no longer asks OpenJPH for a
+  colour transform, which it refused (an abort).
+- OpenJPH writes through the IOProxy (it wrote to the file name, ignoring a caller's
+  proxy), and a short write that OpenJPH ignores is an error. Both writers flush and close
+  the file and check the result: IOFile's flush() and close() now record fflush() and
+  fclose() failures in error(), so a disk that fills at the end is an error. After any
+  failure, a file that the writer opened itself is removed (a caller's IOProxy is left to
+  the caller), so that a failed write can't pass for an image. The writer can be reused
+  after close(), and a scanline written after the image is saved, or a tile written after
+  close(), is an error (both crashed).
+- Both writers declare no more bits than they store (uint8 or uint16): 32-bit, float and
+  half input wrote 32-bit components holding 16-bit data, which OpenJPEG can't read.
+- Extensions are compared ignoring case (.J2C, .J2K and .JP2 failed), and the reader lists
+  jph.
+
+--- a/src/doc/builtinplugins.md
++++ b/src/doc/builtinplugins.md
+@@ -1334,8 +1334,10 @@
+        un-association to store in the file.
+ ```
+ 
+-If OpenJPH is installed, and the file extension is {file}`.j2c`, or if the -`compression` flag is set to `"htj2k"`, the
+-writer will attempt to write the file with the OpenJPH library, and the following flags will be available:
++If OpenJPH is installed, and the file extension is {file}`.j2c` or {file}`.jph`, or if the -`compression` flag is set to `"htj2k"`, the
++writer will attempt to write the file with the OpenJPH library, and the following flags will be available.
++A {file}`.j2c` or {file}`.j2k` file is a raw codestream; any other file, such as {file}`.jph`, is written
++in the JPH file format (the codestream in JP2 boxes, ISO/IEC 15444-15):
+ 
+ ```{eval-rst}
+ .. list-table::
+--- a/src/jpeg2000.imageio/jpeg2000input.cpp
++++ b/src/jpeg2000.imageio/jpeg2000input.cpp
+@@ -291,7 +291,7 @@
+ }
+ OIIO_EXPORT const char* jpeg2000_input_extensions[] = { "jp2", "j2k",
+ #ifdef USE_OPENJPH
+-                                                        "j2c",
++                                                        "j2c", "jph",
+ #endif
+                                                         nullptr };
+ 
+--- a/src/jpeg2000.imageio/jpeg2000output.cpp
++++ b/src/jpeg2000.imageio/jpeg2000output.cpp
+@@ -37,6 +37,38 @@
+ OIIO_PLUGIN_NAMESPACE_BEGIN
+ 
+ 
++#ifdef USE_OPENJPH
++// OpenJPH output to the IOProxy (the caller's, or the file open() created).
++// OpenJPH ignores the result of some of its writes, so remember a short one.
++class jph_outfile final : public ojph::outfile_base {
++public:
++    explicit jph_outfile(Filesystem::IOProxy* io)
++        : m_io(io)
++    {
++    }
++    size_t write(const void* ptr, size_t size) override
++    {
++        const size_t n = m_io->write(ptr, size);
++        if (n < size)
++            m_failed = true;
++        return n;
++    }
++    bool failed() const { return m_failed; }
++    ojph::si64 tell() override { return m_io->tell(); }
++    int seek(ojph::si64 offset, enum outfile_base::seek origin) override
++    {
++        return m_io->seek(offset, int(origin)) ? 0 : -1;
++    }
++    void flush() override { m_io->flush(); }
++
++private:
++    Filesystem::IOProxy* m_io;
++    bool m_failed = false;
++};
++#endif
++
++
++
+ class Jpeg2000Output final : public ImageOutput {
+ public:
+     Jpeg2000Output() { init(); }
+@@ -58,6 +90,8 @@
+ 
+ private:
+     std::string m_filename;
++    std::string m_ext;  //< lower-case extension of m_filename
++    bool m_own_file = false;  //< open() created the file (no caller's IOProxy)
+     opj_cparameters_t m_compression_parameters;
+     opj_image_t* m_image;
+     opj_codec_t* m_codec;
+@@ -71,7 +105,7 @@
+ 
+ #ifdef USE_OPENJPH
+     // opj_cparameters_t m_compression_parameters;
+-    std::unique_ptr<ojph::j2c_outfile> m_jph_image;
++    std::unique_ptr<jph_outfile> m_jph_image;
+     std::unique_ptr<ojph::codestream> m_jph_stream;
+     int output_depth;
+ #endif
+@@ -82,7 +116,9 @@
+         m_codec         = NULL;
+         m_stream        = NULL;
+         m_convert_alpha = true;
++        m_own_file      = false;
+         m_icc_profile.clear();
++        std::vector<unsigned char>().swap(m_tilebuffer);
+ 
+         ioproxy_clear();
+     }
+@@ -114,6 +150,13 @@
+     }
+ 
+     bool save_image();
++    bool save_image_data();
++
++    bool finish_file();
++    void remove_own_file();
++#ifdef USE_OPENJPH
++    bool finish_jph_stream();
++#endif
+ 
+     template<typename T> void copy_scanline(int y, int z, const void* data);
+ 
+@@ -156,7 +199,8 @@
+     static void openjpeg_dummy_callback(const char* /*msg*/, void* /*data*/) {}
+ 
+ #ifdef USE_OPENJPH
+-    void create_jph_image();
++    bool create_jph_image();
++    bool write_jph_boxes();
+     template<typename T>
+     void write_jph_scanline(int y, int /*z*/, const void* data);
+ #endif
+@@ -192,6 +236,7 @@
+         return false;
+ 
+     m_filename = name;
++    m_ext      = Strutil::lower(Filesystem::extension(name));
+ 
+     // If not uint8 or uint16, default to uint16
+     if (m_spec.format != TypeDesc::UINT8 && m_spec.format != TypeDesc::UINT16)
+@@ -204,6 +249,7 @@
+                       && !m_spec.get_int_attribute("oiio:UnassociatedAlpha", 0);
+ 
+     ioproxy_retrieve_from_config(m_spec);
++    m_own_file = !ioproxy();
+     if (!ioproxy_use_or_open(name))
+         return false;
+ 
+@@ -227,14 +273,27 @@
+         if (compressionparms_str.compare(0, 5, "htj2k") == 0)
+             use_openjph = true;
+     }
+-    std::string ext = Filesystem::extension(name);
+-    if (ext == ".j2c")
++    if (m_ext == ".j2c")
+         // TODO - Need to check if j2c files can be created with openjpeg
+         use_openjph = true;
++    // A .jph file is HTJ2K, which OpenJPEG can't encode
++    if (m_ext == ".jph")
++        use_openjph = true;
+ 
+     if (use_openjph) {
+-        create_jph_image();
+-        return true;
++        // OpenJPH reports errors with exceptions: return them as errors
++        bool ok = false;
++        try {
++            ok = create_jph_image();
++        } catch (const std::exception& e) {
++            errorfmt("Cannot write HTJ2K file \"{}\": {}", m_filename,
++                     e.what());
++        }
++        if (!ok) {
++            remove_own_file();
++            init();
++        }
++        return ok;
+     }
+ #else
+     // If we are not using OpenJPH, we need to create a JPEG2000 image.
+@@ -289,6 +348,15 @@
+ Jpeg2000Output::write_scanline(int y, int z, TypeDesc format, const void* data,
+                                stride_t xstride)
+ {
++    // m_codec exists once the OpenJPEG image is saved (or failed to save)
++    bool is_open = m_image != nullptr && m_codec == nullptr;
++#ifdef USE_OPENJPH
++    is_open |= m_jph_image != nullptr;
++#endif
++    if (!is_open) {  // closed, finished, or a write that failed
++        errorfmt("\"{}\" is not open for writing", m_filename);
++        return false;
++    }
+     y -= m_spec.y;
+     if (y < 0 || y >= m_spec.height) {
+         errorfmt("Attempt to write scanline {} outside the image to {}",
+@@ -317,10 +385,17 @@
+ 
+ #ifdef USE_OPENJPH
+     if (m_jph_image) {
+-        if (m_spec.format == TypeDesc::UINT8)
+-            write_jph_scanline<uint8_t>(y, z, data);
+-        else
+-            write_jph_scanline<uint16_t>(y, z, data);
++        try {
++            if (m_spec.format == TypeDesc::UINT8)
++                write_jph_scanline<uint8_t>(y, z, data);
++            else
++                write_jph_scanline<uint16_t>(y, z, data);
++        } catch (const std::exception& e) {
++            errorfmt("Cannot write HTJ2K file \"{}\": {}", m_filename,
++                     e.what());
++            remove_own_file();
++            return false;
++        }
+     } else
+ #endif  // USE_OPENJPH
+         if (m_spec.format == TypeDesc::UINT8)
+@@ -341,6 +416,10 @@
+                            const void* data, stride_t xstride, stride_t ystride,
+                            stride_t zstride)
+ {
++    if (m_tilebuffer.empty()) {  // closed, or not opened for tiles
++        errorfmt("\"{}\" is not open for writing", m_filename);
++        return false;
++    }
+     // Emulate tiles by buffering the whole image
+     return copy_tile_to_image_buffer(x, y, z, format, data, xstride, ystride,
+                                      zstride, &m_tilebuffer[0]);
+@@ -357,8 +436,10 @@
+ #ifdef USE_OPENJPH
+     is_open |= m_jph_image != nullptr;
+ #endif
+-    if (!is_open)  // Already closed
++    if (!is_open) {  // Already closed
++        init();
+         return true;
++    }
+ 
+     bool ok = true;
+     if (m_spec.tile_width) {
+@@ -371,10 +452,12 @@
+ 
+ #ifdef USE_OPENJPH
+     if (m_jph_image) {
+-        m_jph_stream->flush();
+-        m_jph_stream->close();
+-        destroy_stream();
+-        return true;
++        ok &= finish_jph_stream();
++        ok = finish_file() && ok;
++        if (!ok)
++            remove_own_file();
++        init();
++        return ok;
+     }
+ #endif
+ 
+@@ -400,12 +483,21 @@
+ bool
+ Jpeg2000Output::save_image()
+ {
++    if (save_image_data())
++        return true;
++    remove_own_file();
++    return false;
++}
++
++
++
++bool
++Jpeg2000Output::save_image_data()
++{
+ #ifdef USE_OPENJPH
+     if (m_jph_stream) {
+-        m_jph_stream->flush();
+-        m_jph_stream->close();
+-        destroy_stream();
+-        return true;
++        const bool ok = finish_jph_stream();
++        return finish_file() && ok;
+     }
+ #endif
+ 
+@@ -452,11 +544,71 @@
+         return false;
+     }
+ 
++    return finish_file();
++}
++
++
++
++// The encoder's last bytes may still be buffered: flush them, close the
++// file that open() created, and report a failure (a full disk) as an error.
++bool
++Jpeg2000Output::finish_file()
++{
++    Filesystem::IOProxy* io = ioproxy();
++    if (!io)
++        return true;
++    const std::string before = io->error();
++    io->flush();
++    if (m_own_file)
++        io->close();
++    if (io->error() != before) {
++        errorfmt("Cannot write \"{}\": {}", m_filename, io->error());
++        return false;
++    }
+     return true;
++}
++
++
++
++#ifdef USE_OPENJPH
++// Write the rest of the codestream, and destroy the OpenJPH objects
++bool
++Jpeg2000Output::finish_jph_stream()
++{
++    bool ok = true;
++    try {
++        m_jph_stream->flush();
++        m_jph_stream->close();
++    } catch (const std::exception& e) {
++        errorfmt("Cannot write HTJ2K file \"{}\": {}", m_filename, e.what());
++        ok = false;
++    }
++    if (ok && m_jph_image->failed()) {
++        errorfmt("Cannot write HTJ2K file \"{}\": short write", m_filename);
++        ok = false;
++    }
++    destroy_stream();
++    return ok;
+ }
++#endif
+ 
+ 
+ 
++// After a failure, leave no empty or partial file that open() created, so
++// that it can't pass for an image (a caller's IOProxy is left to the caller).
++void
++Jpeg2000Output::remove_own_file()
++{
++    destroy_stream();
++    if (!m_own_file)
++        return;
++    ioproxy_clear();
++    Filesystem::remove(m_filename);
++    m_own_file = false;
++}
++
++
++
+ opj_image_t*
+ Jpeg2000Output::create_jpeg2000_image()
+ {
+@@ -474,6 +626,8 @@
+     else if (m_spec.format == TypeDesc::UINT8
+              || m_spec.format == TypeDesc::INT8)
+         precision = 8;
++    // The samples are stored as m_spec.format (uint8 or uint16): no more bits
++    precision = std::min(precision, int(m_spec.format.size() * 8));
+ 
+     const int MAX_J2K_COMPONENTS = 4;
+     opj_image_cmptparm_t component_params[MAX_J2K_COMPONENTS];
+@@ -534,11 +688,10 @@
+ opj_codec_t*
+ Jpeg2000Output::create_compressor()
+ {
+-    std::string ext         = Filesystem::extension(m_filename);
+     opj_codec_t* compressor = NULL;
+-    if (ext == ".j2k")
++    if (m_ext == ".j2k")
+         compressor = opj_create_compress(OPJ_CODEC_J2K);
+-    else if (ext == ".jp2")
++    else if (m_ext == ".jp2")
+         compressor = opj_create_compress(OPJ_CODEC_JP2);
+ 
+     return compressor;
+@@ -749,7 +902,7 @@
+ 
+ 
+ 
+-void
++bool
+ Jpeg2000Output::create_jph_image()
+ {
+     m_jph_stream        = std::make_unique<ojph::codestream>();
+@@ -786,6 +939,8 @@
+     }
+ 
+     output_depth = m_spec.get_int_attribute("jph:bit_depth", precision);
++    // The samples are stored as m_spec.format (uint8 or uint16): no more bits
++    output_depth = std::min(output_depth, int(m_spec.format.size() * 8));
+ 
+     siz.set_num_components(m_spec.nchannels);
+     ojph::point subsample(1, 1);  // Default subsample
+@@ -809,7 +964,9 @@
+     ss >> block_size_x >> comma >> block_size_y;
+ 
+     cod.set_block_dims(block_size_x, block_size_y);
+-    cod.set_color_transform(true);
++    // OpenJPH throws (uncaught: the program aborts) for a colour transform
++    // with fewer than 3 components
++    cod.set_color_transform(m_spec.nchannels >= 3);
+ 
+     int num_precincts            = -1;
+     const int max_precinct_sizes = 33;  //maximum number of decompositions is 32
+@@ -841,13 +998,106 @@
+ 
+     cod.set_num_decomposition(m_spec.get_int_attribute("jph:num_decomps", 5));
+     m_jph_stream->set_planar(false);
+-    m_jph_image = std::make_unique<ojph::j2c_outfile>();
+-    m_jph_image->open(m_filename.c_str());
++    m_jph_image = std::make_unique<jph_outfile>(ioproxy());
++    // .j2c and .j2k are raw codestreams; any other name (.jph, and .jp2 with
++    // compression "htj2k") gets the JPH boxes
++    if (m_ext != ".j2c" && m_ext != ".j2k" && !write_jph_boxes())
++        return false;
+     m_jph_stream->write_headers(m_jph_image.get());  //, "test comment", 1);
++    return true;
+ }
+ 
+ 
+ 
++// A JPH file (ISO/IEC 15444-15 Annex D) is the HTJ2K codestream in the JP2
++// box structure (ISO/IEC 15444-1 Annex I) with the brand "jph ". OpenJPH
++// writes only the codestream, so write the boxes that come before it: the
++// signature, the file type, and the header (image header, colour
++// specification and, with alpha, channel definition), then the codestream
++// box header with a length of 0, which means "to the end of the file".
++// The colour specification is the ICC profile, as the OpenJPEG writer
++// writes it, or else enumerated sRGB or greyscale.
++bool
++Jpeg2000Output::write_jph_boxes()
++{
++    std::vector<uint8_t> b;
++    auto u8  = [&](uint32_t v) { b.push_back(uint8_t(v)); };
++    auto u16 = [&](uint32_t v) {
++        u8(v >> 8);
++        u8(v);
++    };
++    auto u32 = [&](uint32_t v) {
++        u16(v >> 16);
++        u16(v);
++    };
++    auto type = [&](const char* t) {
++        for (int i = 0; i < 4; ++i)
++            u8(uint8_t(t[i]));
++    };
++    auto box = [&](uint32_t len, const char* t) {
++        u32(len);
++        type(t);
++    };
++    const uint32_t nc    = uint32_t(m_spec.nchannels);
++    const bool has_alpha = nc == 4 && m_spec.alpha_channel >= 0
++                           && m_spec.alpha_channel < int(nc);
++    const std::vector<uint8_t> icc = get_colorspace_icc_profile(m_spec);
++    const uint32_t ihdr_len        = 8 + 14;
++    const uint32_t colr_len = 8 + 3 + (icc.empty() ? 4 : uint32_t(icc.size()));
++    const uint32_t cdef_len = has_alpha ? 8 + 2 + 6 * nc : 0;
++
++    box(12, "jP  ");
++    u32(0x0D0A870A);
++    box(8 + 12, "ftyp");
++    type("jph ");  // brand
++    u32(0);        // minor version
++    type("jph ");  // compatibility list
++    box(8 + ihdr_len + colr_len + cdef_len, "jp2h");
++    box(ihdr_len, "ihdr");
++    u32(uint32_t(m_spec.height));
++    u32(uint32_t(m_spec.width));
++    u16(nc);
++    u8(uint32_t(output_depth - 1));  // unsigned samples
++    u8(7);                           // compression type: JPEG 2000
++    u8(0);                           // colour space known
++    u8(0);                           // no intellectual property box
++    box(colr_len, "colr");
++    if (icc.empty()) {
++        u8(1);  // enumerated colour space
++        u8(0);
++        u8(0);
++        u32(nc >= 3 ? 16 : 17);  // sRGB or greyscale
++    } else {
++        u8(2);  // restricted ICC profile
++        u8(0);
++        u8(0);
++        b.insert(b.end(), icc.begin(), icc.end());
++    }
++    if (has_alpha) {
++        box(cdef_len, "cdef");
++        u16(nc);
++        for (uint32_t c = 0, colour = 1; c < nc; ++c) {
++            u16(c);
++            if (int(c) == m_spec.alpha_channel) {
++                u16(1);  // opacity (unassociated, as written)
++                u16(0);  // of the whole image
++            } else {
++                u16(0);  // colour
++                u16(colour++);
++            }
++        }
++    }
++    box(0, "jp2c");
++
++    if (m_jph_image->write(b.data(), b.size()) != b.size()) {
++        errorfmt("Could not write the JPH header to \"{}\"", m_filename);
++        return false;
++    }
++    return true;
++}
++
++
++
+ template<typename T>
+ void
+ Jpeg2000Output::write_jph_scanline(int y, int /*z*/, const void* data)
+--- a/src/libutil/filesystem.cpp
++++ b/src/libutil/filesystem.cpp
+@@ -1257,7 +1257,11 @@
+ Filesystem::IOFile::close()
+ {
+     if (m_file) {
+-        fclose(m_file);
++        if (fclose(m_file) != 0 && m_mode == Write) {
++            int e           = errno;
++            const char* msg = e ? std::strerror(e) : nullptr;
++            error(msg ? msg : "unknown error");
++        }
+         m_file = nullptr;
+     }
+     m_mode = Closed;
+@@ -1352,8 +1356,11 @@
+ void
+ Filesystem::IOFile::flush()
+ {
+-    if (m_file)
+-        fflush(m_file);
++    if (m_file && fflush(m_file) != 0 && m_mode == Write) {
++        int e           = errno;
++        const char* msg = e ? std::strerror(e) : nullptr;
++        error(msg ? msg : "unknown error");
++    }
+ }
+ 
+ 
