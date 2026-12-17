@@ -2597,16 +2597,18 @@ Bezier::moveKeyframe(double oldTime,
 
     {
         QMutexLocker k(&itemMutex);
-        bool foundOld;
-        bool oldValue;
+        // the orientation of the shape at oldTime, if it was computed, goes to newTime with the points; otherwise
+        // the orientation at newTime is computed again when needed (isFeatherPolygonClockwiseOrientedInternal()).
+        // It took the time as the orientation (clockwise at any time but 0), or "not clockwise" when not computed:
+        // the feather of a moved keyframe could go to the wrong side.
         std::map<double, bool>::iterator foundOldIt = _imp->isClockwiseOriented.find(oldTime);
-        foundOld = foundOldIt != _imp->isClockwiseOriented.end();
-        if (foundOld) {
-            oldValue = foundOldIt->first;
+        if ( foundOldIt != _imp->isClockwiseOriented.end() ) {
+            const bool clockwise = foundOldIt->second;
+            _imp->isClockwiseOriented.erase(foundOldIt);
+            _imp->isClockwiseOriented[newTime] = clockwise;
         } else {
-            oldValue = 0;
+            _imp->isClockwiseOriented.erase(newTime);
         }
-        _imp->isClockwiseOriented[newTime] = oldValue;
 
         copyInternalPointsToGuiPoints();
     }
