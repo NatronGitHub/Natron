@@ -6110,6 +6110,7 @@ EffectInstance::refreshMetadata_internal()
     NodeMetadata metadata;
 
     getPreferredMetadata_public(metadata);
+    _imp->mapAlphaInputsAsNatron25(metadata);
     _imp->checkMetadata(metadata);
 
     bool ret = setMetadataInternal(metadata);
@@ -6164,6 +6165,27 @@ EffectInstance::refreshMetadata_public(bool recurse)
         }
 
         return ret;
+    }
+}
+
+// declared in EffectInstancePrivate.h
+void
+EffectInstance::Implementation::mapAlphaInputsAsNatron25(NodeMetadata& md)
+{
+    NodePtr node = _publicInterface->getNode();
+
+    // the nodes inside the trees of the Roto and RotoPaint nodes (and the OpenFX Roto nodes), which
+    // Node::usesAlpha0ToConvertFromRGBToRGBA() marks; not the Roto and RotoPaint nodes themselves, also marked, which
+    // copy the channels that they don't draw from their Bg as it is (RotoPaint::render())
+    if ( !node || node->isRotoPaintingNode() || !node->usesAlpha0ToConvertFromRGBToRGBA() || (md.getNComps(-1) != 4) ||
+         (_publicInterface->getApp()->getProject()->getAlphaToColor() != eAlphaToColorCopyAlpha) ) {
+        return;
+    }
+    const int nInputs = node->getNInputs();
+    for (int i = 0; i < nInputs; ++i) {
+        if ( !_publicInterface->isInputMask(i) && (md.getComponentsType(i) == kNatronColorPlaneID) && (md.getNComps(i) == 1) ) {
+            md.setNComps(i, 4);
+        }
     }
 }
 

@@ -1505,9 +1505,14 @@ TEST_F(RotoRenderTest, AnimatedFromBecomesMinusInA25Project)
 
 // #2499: an alpha-only image that a node gets as RGB or RGBA has black R, G and B (#2351), but the alpha in R, G and B
 // in a project saved by Natron 2.5 or earlier, as 2.5 rendered it (the "Natron 2.5 Alpha to Color" project setting):
-// - a Merge of an alpha-only A (a Constant) over a plate: the A input of an OpenFX effect;
-// - a Roto drawing R, G, B and A over the alpha-only Bg: R, G and B outside its shape;
-// - a Roto drawing only A, without an input: alpha-only in 2.6, RGBA in 2.5.
+// - a Merge of an alpha-only A (a Constant) over a plate: the A input of an OpenFX effect, a Merge 2 as a 2.5 project
+//   has (from Merge 3, openfx-misc reads an Alpha input itself, as (0, 0, 0, a), whatever the host's conversion);
+// - a Roto drawing R, G, B and A over the alpha-only Bg: R, G and B outside its shape, also with the Merge 3 nodes of
+//   its tree (RotoContextPrivate.h), which get the Bg as RGBA from Natron with the setting (#3053, EffectInstance's
+//   mapAlphaInputsAsNatron25());
+// - a Roto drawing only A, without an input: alpha-only in 2.6, RGBA in 2.5; over the alpha-only Bg, its R, G and B
+//   (which it doesn't draw) are 0 either way.
+// A new Merge (Merge 3) reads an Alpha A as (0, 0, 0, a) without the setting.
 // The setting is saved with the project when it is checked (.ntp or Python), so that the 2.5 project saved again by 2.6
 // keeps it; a new project doesn't have it. A node pasted from one project into the other converts as the project it is
 // pasted into, and changing the setting in an open project renders again (no cached image of the other conversion).
@@ -1553,11 +1558,28 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
         NodePtr bg = makeConstant("Bg", matte, true);
         NodePtr plateNode = makeConstant("Plate", plate, false);
         ASSERT_TRUE( bg && plateNode );
-        NodePtr merge = NatronTest::createNode(PLUGINID_OFX_MERGE);
+        NodePtr merge;
+        {
+            CreateNodeArgs args( PLUGINID_OFX_MERGE, project );
+            args.setProperty<int>(kCreateNodeArgsPropPluginVersion, 2, 0);
+            args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true); // an obsolete major, as a project loads it
+            args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+            args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+            args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+            merge = project->getApplication()->createNode(args);
+        }
         ASSERT_TRUE( bool(merge) );
+        ASSERT_EQ( 2, merge->getMajorVersion() );
         merge->setScriptName("Merge1");
         ASSERT_TRUE( merge->connectInput(plateNode, 0) ); // B
         ASSERT_TRUE( merge->connectInput(bg, 1) ); // A
+        // a new Merge, which reads an Alpha A itself (Merge 3 and later, openfx-misc#742)
+        NodePtr merge3 = NatronTest::createNode(PLUGINID_OFX_MERGE);
+        ASSERT_TRUE( bool(merge3) );
+        ASSERT_GE( merge3->getMajorVersion(), 3 );
+        merge3->setScriptName("Merge3");
+        ASSERT_TRUE( merge3->connectInput(plateNode, 0) ); // B
+        ASSERT_TRUE( merge3->connectInput(bg, 1) ); // A
         NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
         ASSERT_TRUE( bool(roto) );
         roto->setScriptName("Roto1");
@@ -1568,6 +1590,11 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
         }
         ASSERT_TRUE( roto->connectInput(bg, 0) );
         ASSERT_TRUE( bool( makePolygon(roto->getRotoContext(), kSquare, 0.) ) );
+        NodePtr rotoBgA = NatronTest::createNode(PLUGINID_NATRON_ROTO); // only A (the default), over the alpha-only Bg
+        ASSERT_TRUE( bool(rotoBgA) );
+        rotoBgA->setScriptName("RotoBgA");
+        ASSERT_TRUE( rotoBgA->connectInput(bg, 0) );
+        ASSERT_TRUE( bool( makePolygon(rotoBgA->getRotoContext(), kSquare, 0.) ) );
         NodePtr rotoA = NatronTest::createNode(PLUGINID_NATRON_ROTO); // only A (the default), no input
         ASSERT_TRUE( bool(rotoA) );
         rotoA->setScriptName("RotoA");
@@ -1615,6 +1642,28 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
         ASSERT_TRUE( bool(rotoA) );
         EXPECT_EQ( (expected == eAlphaToColorCopyAlpha) ? 4 : 1, rotoA->getEffectInstance()->getMetadataNComps(-1) );
         check("", expected);
+        {
+            // a Roto drawing only A over the alpha-only Bg: R, G and B, which it doesn't draw, are 0, also with the
+            // setting (the colour channels that a node does not process are 0 over an alpha-only source)
+            NodePtr rotoBgA = project->getNodeByName("RotoBgA");
+            ASSERT_TRUE( bool(rotoBgA) );
+            // alpha-only in 2.6, RGBA in 2.5, as RotoA
+            const int nComps = rotoBgA->getEffectInstance()->getMetadataNComps(-1);
+            EXPECT_EQ( (expected == eAlphaToColorCopyAlpha) ? 4 : 1, nComps );
+            const Alpha image( renderFrame( rotoBgA, 0, RectI(0, 0, 500, 500) ) );
+            for (int c = 0; c < ( (nComps == 4) ? 3 : 0 ); ++c) {
+                EXPECT_NEAR( 0., image.channelAt(outside[0], outside[1], c), 1e-6 ) << "RotoBgA, channel " << c << " outside";
+                EXPECT_NEAR( 0., image.channelAt(250, 250, c), 1e-6 ) << "RotoBgA, channel " << c << " inside";
+            }
+            EXPECT_NEAR( bgAlpha, image.at(outside[0], outside[1]), 1e-6 ) << "RotoBgA";
+        }
+        if (expected == eAlphaToColorBlack) {
+            // the new Merge: an Alpha A is (0, 0, 0, a), as the host converts it without the setting
+            const Alpha image( renderFrame( project->getNodeByName("Merge3"), 0, RectI(0, 0, 500, 500) ) );
+            for (int c = 0; c < 3; ++c) {
+                EXPECT_NEAR( plate[c] * (1. - bgAlpha), image.channelAt(outside[0], outside[1], c), 1e-5 ) << "Merge 3, channel " << c;
+            }
+        }
     };
     // Copies of Bg, Plate, Merge1 and Roto1 of the loaded project, to paste into another project
     const auto copyNodes = [&]() {
@@ -1633,8 +1682,12 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
     const auto pasteAndCheck = [&](const std::list<NodeSerializationPtr>& copies, AlphaToColorEnum expected) {
         SCOPED_TRACE("pasted");
         for (const NodeSerializationPtr& copy : copies) {
+            // with the version of the copy, as a paste creates it (NodeGraphPrivate::pasteNode())
             CreateNodeArgs args( copy->getPluginID(), project );
             args.setProperty<NodeSerializationPtr>(kCreateNodeArgsPropNodeSerialization, copy);
+            args.setProperty<int>(kCreateNodeArgsPropPluginVersion, copy->getPluginMajorVersion(), 0);
+            args.setProperty<int>(kCreateNodeArgsPropPluginVersion, copy->getPluginMinorVersion(), 1);
+            args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
             args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
             args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
             args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
