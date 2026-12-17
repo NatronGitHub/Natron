@@ -36,7 +36,6 @@
 #include "Engine/BezierCP.h"
 #include "Engine/AppManager.h"
 #include "Engine/EffectInstance.h"
-#include "Engine/KnobSerialization.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/PyNode.h"
 #include "Engine/Node.h"
@@ -219,14 +218,7 @@ ItemBase::getParam(const QString& name) const
     }
     KnobIPtr knob = drawable->getKnobByName( name.toStdString() );
     if (!knob) {
-        // A Boolean that a Choice replaced, set by a Python project or PyPlug (see Effect::getParam())
-        RotoContextPtr context = drawable->getContext();
-        NodePtr node = context ? context->getNode() : NodePtr();
-        const char* choiceName = ( node && node->getApp()->isCreatingPythonGroup() ) ? filterKnobBooleanReplacedByChoiceCompat( name.toStdString() ) : nullptr;
-        knob = choiceName ? drawable->getKnobByName(choiceName) : KnobIPtr();
-        if ( !std::dynamic_pointer_cast<KnobChoice>(knob) ) {
-            return 0;
-        }
+        return 0;
     }
     Param* ret = Effect::createParamWrapperForKnob(knob);
 

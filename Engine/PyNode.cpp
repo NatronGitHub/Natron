@@ -43,7 +43,6 @@
 #include "Engine/Node.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/KnobFile.h"
-#include "Engine/KnobSerialization.h"
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/EffectInstance.h"
@@ -1194,14 +1193,6 @@ Effect::getParam(const QString& name) const
         if (!fallbackSearchName.isEmpty()) {
             return getParam(fallbackSearchName);
         }
-        // A Boolean that a Choice replaced (filterKnobBooleanReplacedByChoiceCompat()): a script setting False or True
-        // sets the option 0 or 1
-        const char* choiceName = node->getApp()->isCreatingPythonGroup() ? filterKnobBooleanReplacedByChoiceCompat( name.toStdString() ) : nullptr;
-        KnobIPtr choice = choiceName ? node->getKnobByName(choiceName) : KnobIPtr();
-        if ( std::dynamic_pointer_cast<KnobChoice>(choice) ) {
-            return createParamWrapperForKnob(choice);
-        }
-
         return NULL;
     }
 }

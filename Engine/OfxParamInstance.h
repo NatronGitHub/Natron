@@ -439,6 +439,14 @@ private:
     KnobBoolWPtr _knob;
 };
 
+/// The options of an OFX Choice param, descriptor or instance: the labels kOfxParamPropChoiceOption, the IDs
+/// kOfxParamPropChoiceEnum (else the labels), the tooltips kOfxParamPropChoiceLabelOption
+std::vector<ChoiceOption> choiceOptionsFromProperties(const OFX::Host::Property::Set& properties);
+
+/// The indices of the options of an OFX Choice param in their display order (kOfxParamPropChoiceOrder), or an empty
+/// vector (the natural order)
+std::vector<int> choiceDisplayOrderFromProperties(const OFX::Host::Property::Set& properties);
+
 class OfxChoiceInstance
     : public OfxParamToKnob, public OFX::Host::Param::ChoiceInstance
 {

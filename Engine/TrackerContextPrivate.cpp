@@ -694,16 +694,15 @@ TrackerContextPrivate::TrackerContextPrivate(TrackerContext* publicInterface,
         blackOutsideKnob->setSecret(true);
         blackOutside = blackOutsideKnob;
         // Downscale Filtering, with the default of the plug-ins (Exact): the internal nodes are not saved, so without
-        // it they would filter with no control (#2211). The plug-ins have the Choice, or the Prefilter Downscaling
-        // Boolean in the versions before it (#2315), or neither before Transform 1.1 and CornerPin 2.1.
-        for (const char* name : { kTransformParamDownscaleFiltering, kTransformParamPrefilter }) {
-            KnobIPtr transformKnob = tNode->getKnobByName(name);
-            KnobIPtr cornerPinKnob = cNode ? cNode->getKnobByName(name) : KnobIPtr();
-            if ( hasTransform2Parameters && transformKnob && cornerPinKnob && (transformKnob->typeName() == cornerPinKnob->typeName()) ) {
-                KnobIPtr downscaleKnob = createDuplicateKnob<KnobI>(name, tNode, effect, transformPage, KnobGroupPtr(), cNode);
+        // it they would filter with no control (#2211). Plug-ins without it (before Transform 1.1 and CornerPin 2.1)
+        // leave the Tracker without it.
+        {
+            KnobIPtr transformKnob = tNode->getKnobByName(kTransformParamDownscaleFiltering);
+            KnobIPtr cornerPinKnob = cNode ? cNode->getKnobByName(kTransformParamDownscaleFiltering) : KnobIPtr();
+            if ( hasTransform2Parameters && std::dynamic_pointer_cast<KnobChoice>(transformKnob) && std::dynamic_pointer_cast<KnobChoice>(cornerPinKnob) ) {
+                KnobIPtr downscaleKnob = createDuplicateKnob<KnobI>(kTransformParamDownscaleFiltering, tNode, effect, transformPage, KnobGroupPtr(), cNode);
                 downscaleKnob->setSecret(true);
                 downscaleFiltering = downscaleKnob;
-                break;
             }
         }
         // Extend Edges (every Transform 2, and a CornerPin 2 from openfx-misc 2026-12-06 on; off by default), after

@@ -328,27 +328,6 @@ bool filterKnobObsoleteCompat(const std::string& pluginID,
                               int pluginVersionMajor,
                               const KnobSerialization& saved);
 
-/*
- * @brief The name of the Boolean parameter that the Choice parameter choiceName replaced, or NULL. A saved value of the
- * Boolean loads into the Choice with loadChoiceFromReplacedBoolean(): off as the option 0, on as the option 1.
- * The Prefilter Downscaling of the Transform and CornerPin plug-ins, the Tracker and the RotoPaint strokes, saved by
- * 2.6 development versions, became Downscale Filtering: on is Exact, off is Supersampling.
- */
-const char* filterKnobChoiceReplacedBooleanCompat(const std::string& choiceName);
-
-/*
- * @brief The name of the Choice parameter that replaced the Boolean parameter booleanName, or NULL (the reverse of
- * filterKnobChoiceReplacedBooleanCompat()): the parameter that the expressions and links saved on the Boolean, and the
- * Python scripts that set it, now apply to.
- */
-const char* filterKnobBooleanReplacedByChoiceCompat(const std::string& booleanName);
-
-/*
- * @brief Loads savedBoolean, a saved value of the Boolean that choice replaced (filterKnobChoiceReplacedBooleanCompat()),
- * into choice, with its animation, and makes the loaded option the active one.
- */
-void loadChoiceFromReplacedBoolean(KnobChoice& choice, KnobI& savedBoolean);
-
 class KnobSerializationBase;
 struct ValueSerialization
 {
@@ -1501,6 +1480,14 @@ private:
 // themselves, which read them when they are written (ReadNode and WriteNode keep the parameters of their decoder or
 // encoder this way while they replace it)
 std::list<KnobSerializationPtr> copyKnobSerializations(const std::list<KnobSerializationPtr>& serialized);
+
+/**
+ * @brief Restores the loaded menu knob from serialization, the serialization of a menu, by the saved option ID of its
+ * value and of its keyframes (ChoiceExtraData), as KnobChoice::choiceRestorationId() and choiceRestoration() find them,
+ * rather than by the saved index, whose option may have moved. Does nothing and returns false if serialization is not
+ * the serialization of a menu.
+ **/
+bool restoreChoiceByOptionID(KnobChoice& knob, const KnobSerialization& serialization);
 
 NATRON_NAMESPACE_EXIT
 

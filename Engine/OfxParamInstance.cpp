@@ -1636,7 +1636,8 @@ choiceOptionFromProperties(const OFX::Host::Property::Set& properties,
     return option;
 }
 
-static std::vector<ChoiceOption>
+// declared in OfxParamInstance.h
+std::vector<ChoiceOption>
 choiceOptionsFromProperties(const OFX::Host::Property::Set& properties)
 {
     std::vector<ChoiceOption> options( properties.getDimension(kOfxParamPropChoiceOption) );
@@ -1654,7 +1655,8 @@ choiceOptionsFromProperties(const OFX::Host::Property::Set& properties)
 // same value (undefined behaviour) keep their natural order. HostSupport gives the property OFX 1.5.1's
 // default ("Zero-based ordinal list of same length as OfxParamPropChoiceOption") and keeps it as long as
 // the options: an order that sorts to 0..n-1 is the natural order (KnobChoice::populateChoices()).
-static std::vector<int>
+// declared in OfxParamInstance.h
+std::vector<int>
 choiceDisplayOrderFromProperties(const OFX::Host::Property::Set& properties)
 {
     const int nOptions = properties.getDimension(kOfxParamPropChoiceOption);

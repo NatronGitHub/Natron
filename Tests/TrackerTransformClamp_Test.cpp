@@ -480,7 +480,7 @@ TEST(TrackerVersions, Tracker1HasTheParametersOfNatron25)
     NatronTest::NodeScope nodes;
     NodePtr tracker = createVersion(nodes, PLUGINID_NATRON_TRACKER, kTrackerNodeMajorVersion1);
     ASSERT_TRUE( bool(tracker) );
-    for ( const char * name : { kParamDeringingName, "downscaleFiltering", "prefilter", "extendEdges" } ) {
+    for ( const char * name : { kParamDeringingName, "downscaleFiltering", "extendEdges" } ) {
         EXPECT_FALSE( bool( tracker->getKnobByName(name) ) ) << "Tracker 1 has " << name;
     }
     KnobBoolPtr clamp = boolKnob(tracker, kParamClampName);
@@ -493,7 +493,7 @@ TEST(TrackerVersions, Tracker1HasTheParametersOfNatron25)
         SCOPED_TRACE( internal->getPluginID() );
         KnobChoicePtr downscale = std::dynamic_pointer_cast<KnobChoice>( internal->getKnobByName("downscaleFiltering") );
         if (downscale) {
-            EXPECT_EQ( "supersampling", downscale->getActiveEntry().id ) << "the internal node";
+            EXPECT_EQ( "supersampling", downscale->getEntry( downscale->getValue() ).id ) << "the internal node";
         }
         for (bool on : { true, false }) {
             clamp->setValue(on);
@@ -503,7 +503,7 @@ TEST(TrackerVersions, Tracker1HasTheParametersOfNatron25)
     NodePtr tracker2 = createVersion(nodes, PLUGINID_NATRON_TRACKER, kTrackerNodeMajorVersion);
     ASSERT_TRUE( bool(tracker2) );
     EXPECT_TRUE( bool( tracker2->getKnobByName(kParamDeringingName) ) ) << "Tracker 2 has no Deringing";
-    EXPECT_TRUE( tracker2->getKnobByName("downscaleFiltering") || tracker2->getKnobByName("prefilter") ) << "Tracker 2 has no Downscale Filtering";
+    EXPECT_TRUE( bool( tracker2->getKnobByName("downscaleFiltering") ) ) << "Tracker 2 has no Downscale Filtering";
     EXPECT_TRUE( bool( tracker2->getKnobByName("extendEdges") ) ) << "Tracker 2 has no Extend Edges";
 }
 
