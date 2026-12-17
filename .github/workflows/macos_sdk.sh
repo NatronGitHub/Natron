@@ -1,28 +1,47 @@
 #!/bin/bash
 # Helpers of the macOS SDK workflows (macos_sdk_build.yml, macos_sdk.yml) and of its users
 # (macos_dmg.yml, ci.yml, the plug-in repositories): the macOS MacPorts SDK of the DMG of one
-# architecture (x86_64 or arm64), on GitHub's macOS 15 runners (macos-15-intel, macos-15). The SDK
+# architecture (x86_64 or arm64) and one flavour (SDK_FLAVOUR: qt5, Qt 5.15, PySide2 and Python
+# 3.11, the SDK of RB-2.6's builds; qt6, Qt 6.12, PySide6 and Python 3.13, the SDK of RB-2.7's
+# Qt 6 builds; default: the flavour of the branch, natron_sdk_flavour), on GitHub's macOS 15
+# runners (macos-15-intel, macos-15). The SDK
 # is made by tools/tart/provision.sh (the steps of the arm64 tart SDK image, minus disk, nobrew and
 # clt), with BUNDLE_ONLY_REBUILD=1, only by the SDK workflow; the builds use the SDK that
 # tools/sdk-pins.txt pins, and never update it. It is saved as zstd tarballs of /opt/local,
 # /opt/osmesa, /opt/llvm, /opt/MacPorts-Natron and ~/provision-logs, under the id
-# natron-sdk-macos-ARCH-<key>-<YYYYMMDD>-<run>: <id>.tar.zst for the builds, without MacPorts'
+# natron-sdk-macos-ARCH-<key>-<YYYYMMDD>-<run> (qt6: natron-sdk-macos-qt6-ARCH-..., so that a
+# consumer that takes the newest natron-sdk-macos-ARCH- never gets a Qt 6 SDK): <id>.tar.zst for
+# the builds, without MacPorts'
 # port archives (var/macports/software), and <id>-full.tar.zst, with them, for the next update.
 # They are the artifacts <id> and <id>-full of the run that built it, and, once pinned on RB-2.6, on the
 # macos-sdk release (macos_sdk_build.yml's publish job, kept by the retention rule of
 # sdk_release.sh while a maintained branch pins them).
 #
-#   macos_sdk.sh key [COMMIT]        print the definition key of the SDK at COMMIT (see below)
+# Without SDK_FLAVOUR, every command but select-xcode, hide-homebrew, unhide-homebrew, download
+# and restore needs tools/jenkins/release-ref.sh (and, without SDK_BRANCH, Global/Macros.h) in
+# the checkout: a sparse checkout without them sets SDK_FLAVOUR and SDK_BRANCH.
+#
+#   macos_sdk.sh key [COMMIT]        print the definition key of the SDK of the flavour at COMMIT
+#                                    (see below)
+#   macos_sdk.sh flavour             print the flavour (SDK_FLAVOUR, default the branch's:
+#                                    natron_sdk_flavour of tools/jenkins/release-ref.sh, of
+#                                    SDK_BRANCH or of natron_sdk_branch below)
+#   macos_sdk.sh platform ARCH       print the platform field of its pin lines, macos-ARCH (qt5)
+#                                    or macos-qt6-ARCH
+#   macos_sdk.sh prefix ARCH         print the start of its SDK ids, natron-sdk-<platform>-
 #   macos_sdk.sh branch              print the branch whose lines of tools/sdk-pins.txt this
 #                                    build uses (SDK_BRANCH, else natron_sdk_branch of
 #                                    tools/jenkins/release-ref.sh: of the base branch of a pull
 #                                    request, of the branch or tag of a run, else of
-#                                    Global/Macros.h)
+#                                    Global/Macros.h; for a flavour that is not that branch's,
+#                                    the flavour's: qt5 RB-2.6, qt6 RB-2.7)
 #   macos_sdk.sh pin ARCH [any]      print "ID SHA256" of the SDK of ARCH that the line
-#                                    "<branch> macos-ARCH <id> <sha256>" of tools/sdk-pins.txt
-#                                    pins (the other branches' lines are ignored); fail if there
+#                                    "<branch> <platform> <id> <sha256>" of tools/sdk-pins.txt
+#                                    pins (the other branches' and flavours' lines are
+#                                    ignored); fail if there
 #                                    is none or more than one, or if it is stale (unless any)
-#   macos_sdk.sh check ARCH ID       fail if ID isn't an SDK id of ARCH, or if it is stale
+#   macos_sdk.sh check ARCH ID       fail if ID isn't an SDK id of ARCH and the flavour, or if it
+#                                    is stale
 #   macos_sdk.sh where ID            print "release" if the macos-sdk release has the SDK ID, else
 #                                    the run id of the artifact ID
 #   macos_sdk.sh select-xcode        select the Xcode that builds the SDK and the DMG ($XCODE_APP)
@@ -54,10 +73,62 @@
 #   macos_sdk.sh steps               print the provision.sh steps of the SDK
 set -euo pipefail
 
-# the SDK of ARCH is natron-sdk-macos-ARCH-<id>, <id> being <key>-<YYYYMMDD>-<run> (its
+# release-ref.sh (only here: the jobs that check out this script alone, for the commands that
+# don't read the pins nor take the flavour from the branch, don't need it nor Global/Macros.h)
+release_ref() {
+    # shellcheck source=../../tools/jenkins/release-ref.sh disable=SC1091
+    . "$(cd "$(dirname "$0")/../.." && pwd)/tools/jenkins/release-ref.sh"
+}
+# the branch of this checkout (SDK_BRANCH, else natron_sdk_branch)
+tree_branch() {
+    if [ -n "${SDK_BRANCH:-}" ]; then
+        [[ $SDK_BRANCH =~ ^RB-[0-9]+\.[0-9]+$ ]] || { echo "::error::macos_sdk.sh: SDK_BRANCH is a release branch, RB-X.Y, not $SDK_BRANCH" >&2; exit 2; }
+        echo "$SDK_BRANCH"; return
+    fi
+    release_ref
+    natron_sdk_branch "${GITHUB_BASE_REF:-${GITHUB_REF_NAME:-}}" "$(cd "$(dirname "$0")/../.." && pwd)" ||
+        { echo "::error::macos_sdk.sh: no branch for the SDK pins (not a release branch or tag, and no version in Global/Macros.h): set SDK_BRANCH" >&2; exit 1; }
+}
+# the branch of the pins: SDK_BRANCH, else this checkout's, unless the flavour is another branch's
+# (a qt6 SDK built on RB-2.6: the lines of RB-2.7, its first branch; a qt5 SDK on a newer branch:
+# RB-2.6's)
+branch() {
+    local b
+    b=$(tree_branch)
+    if [ -z "${SDK_BRANCH:-}" ] && [ "$(release_ref; natron_sdk_flavour "$b")" != "$FLAVOUR" ]; then
+        b=$(release_ref; natron_flavour_branch "$FLAVOUR")
+    fi
+    echo "$b"
+}
+
+# The flavour: qt5 (the only one before 2026-12-17, whose ids and pin lines keep their names) or
+# qt6. Its suffix, -qt6, goes after "macos" in the platform field of the pin lines and in the SDK
+# ids. The definition files that only one flavour uses are left out of the key of the other
+# (key), so that a change of Qt 5's overlay ports doesn't make the Qt 6 SDKs stale, nor the
+# reverse. Without SDK_FLAVOUR, the flavour of the branch (natron_sdk_flavour: qt5 on RB-2.6, qt6
+# after it), so that the workflows that use the pinned SDK are the same files on every branch;
+# the commands that don't depend on it take qt5 then, and need no release-ref.sh.
+FLAVOUR=${SDK_FLAVOUR:-}
+if [ -z "$FLAVOUR" ]; then
+    case ${1:-} in
+        select-xcode|hide-homebrew|unhide-homebrew|download|restore) FLAVOUR=qt5 ;;
+        *)
+            fbranch=$(tree_branch)
+            FLAVOUR=$(release_ref; natron_sdk_flavour "$fbranch") ||
+                { echo "::error::macos_sdk.sh: no SDK flavour for the branch $fbranch: set SDK_FLAVOUR" >&2; exit 1; } ;;
+    esac
+fi
+case $FLAVOUR in
+    qt5) FTAG='' OTHER_ONLY=(tools/MacPorts/python/py-pyside6) ;;
+    qt6) FTAG=-qt6 OTHER_ONLY=(tools/MacPorts/aqua/qt5 tools/MacPorts/python/py-pyside2) ;;
+    *) echo "::error::macos_sdk.sh: SDK_FLAVOUR is qt5 or qt6, not $FLAVOUR" >&2; exit 2 ;;
+esac
+export SDK_FLAVOUR=$FLAVOUR
+
+# the SDK of ARCH is natron-sdk-macos[-qt6]-ARCH-<id>, <id> being <key>-<YYYYMMDD>-<run> (its
 # definition key, the UTC date and the run that built it, macos_sdk.yml): an artifact of that
 # run, and, once it is pinned on RB-2.6, assets of the macos-sdk release
-ARTIFACT_PREFIX=natron-sdk-macos-
+ARTIFACT_PREFIX=natron-sdk-macos$FTAG-
 # the release of the SDKs of RB-2.6, with the same names (+ .tar.zst)
 RELEASE=macos-sdk
 SDK_RELEASE=$(cd "$(dirname "$0")" && pwd)/sdk_release.sh
@@ -66,25 +137,18 @@ SDK_RELEASE=$(cd "$(dirname "$0")" && pwd)/sdk_release.sh
 . "$(cd "$(dirname "$0")" && pwd)/macos_sdk_definition.sh"
 PATHS=(opt/local opt/osmesa opt/llvm opt/MacPorts-Natron "${HOME#/}/provision-logs")
 
-# the branch of the pins (only here: the jobs that check out this script alone don't need
-# release-ref.sh and Global/Macros.h)
-branch() {
-    local root
-    if [ -n "${SDK_BRANCH:-}" ]; then
-        [[ $SDK_BRANCH =~ ^RB-[0-9]+\.[0-9]+$ ]] || { echo "::error::macos_sdk.sh: SDK_BRANCH is a release branch, RB-X.Y, not $SDK_BRANCH" >&2; exit 2; }
-        echo "$SDK_BRANCH"; return
-    fi
-    root=$(cd "$(dirname "$0")/../.." && pwd)
-    # shellcheck source=../../tools/jenkins/release-ref.sh disable=SC1091
-    . "$root/tools/jenkins/release-ref.sh"
-    natron_sdk_branch "${GITHUB_BASE_REF:-${GITHUB_REF_NAME:-}}" "$root" ||
-        { echo "::error::macos_sdk.sh: no branch for the SDK pins (not a release branch or tag, and no version in Global/Macros.h): set SDK_BRANCH" >&2; exit 1; }
-}
-
 cmd=${1:-}; shift || true
 case $cmd in
 branch)
     branch
+    ;;
+flavour)
+    echo "$FLAVOUR"
+    ;;
+platform|prefix)
+    arch=${1:-}
+    case $arch in x86_64|arm64) ;; *) echo "$cmd: ARCH is x86_64 or arm64, not $arch" >&2; exit 2 ;; esac
+    if [ "$cmd" = platform ]; then echo "macos$FTAG-$arch"; else echo "$ARTIFACT_PREFIX$arch-"; fi
     ;;
 key)
     # The definition key of the SDK at COMMIT (default HEAD): the first 16 hex digits of the
@@ -94,13 +158,17 @@ key)
     # check-minos.sh, macos-release.sh (the target and the osmesa-install commit), omp-probe.cpp
     # (the OpenMP check of the compiler step) and macos_sdk_definition.sh (XCODE_APP, the steps).
     # Not tools/sdk-pins.txt, this script, nor the Natron build (build-dmg.sh, the rest of
-    # tools/jenkins).
+    # tools/jenkins). Nor the ports that only the other flavour installs (OTHER_ONLY): the qt5
+    # key is the one that this computation gave before the flavours.
     root=$(cd "$(dirname "$0")/../.." && pwd)
     git -C "$root" ls-tree -r "${1:-HEAD}" -- tools/MacPorts tools/tart/provision.sh tools/tart/check-minos.sh \
             tools/jenkins/macos-release.sh tools/jenkins/omp-probe.cpp .github/workflows/macos_sdk_definition.sh |
-        awk -F '\t' '$2 !~ "^tools/MacPorts/" ||
-                     $2 == "tools/MacPorts/sync.sh" || $2 == "tools/MacPorts/macports-env.sh" ||
-                     $2 !~ "^tools/MacPorts/skills/" && $2 !~ "^tools/MacPorts/[^/]+$" && $2 !~ "/Portfile[.](orig|patch)$"' |
+        awk -F '\t' -v other="${OTHER_ONLY[*]}" '
+            BEGIN { n = split(other, o, " ") }
+            { for (i = 1; i <= n; i++) if (index($2, o[i] "/") == 1) next }
+            $2 !~ "^tools/MacPorts/" ||
+            $2 == "tools/MacPorts/sync.sh" || $2 == "tools/MacPorts/macports-env.sh" ||
+            $2 !~ "^tools/MacPorts/skills/" && $2 !~ "^tools/MacPorts/[^/]+$" && $2 !~ "/Portfile[.](orig|patch)$"' |
         { if command -v sha256sum > /dev/null; then sha256sum; else shasum -a 256; fi; } | cut -c1-16
     ;;
 pin|check)
@@ -115,25 +183,26 @@ pin|check)
     if [ "$cmd" = pin ]; then
         # (SDK_PINS: another pin file, for macos_sdk_test.sh)
         b=$(branch)
-        line=$(awk -v b="$b" -v p="macos-$arch" '$1 == b && $2 == p {print $3, $4}' "${SDK_PINS:-$root/tools/sdk-pins.txt}")
+        p=macos$FTAG-$arch
+        line=$(awk -v b="$b" -v p="$p" '$1 == b && $2 == p {print $3, $4}' "${SDK_PINS:-$root/tools/sdk-pins.txt}")
         if [ "$(grep -c . <<< "$line")" -gt 1 ]; then
-            echo "::error::tools/sdk-pins.txt has more than one $b macos-$arch line: keep one ($doc)" >&2
+            echo "::error::tools/sdk-pins.txt has more than one $b $p line: keep one ($doc)" >&2
             exit 1
         fi
         read -r id sum <<< "$line"
         if [ -z "${id:-}" ] || ! [[ ${sum:-} =~ ^[0-9a-f]{64}$ ]]; then
-            echo "::error::tools/sdk-pins.txt pins no macOS $arch SDK for $b (a line \"$b macos-$arch <SDK id> <sha256>\"): run macos_sdk_build.yml on this branch and commit the line it prints (the lines of a branch newer than RB-2.6: in a pull request on RB-2.6, $doc)" >&2
+            echo "::error::tools/sdk-pins.txt pins no macOS $arch${FTAG:+ qt6} SDK for $b (a line \"$b $p <SDK id> <sha256>\"): run macos_sdk_build.yml (flavour $FLAVOUR) on this branch and commit the line it prints (a flavour's first SDK: mode scratch, or from_<arch>, an SDK of the macos-sdk release; the lines of a branch newer than RB-2.6: in a pull request on RB-2.6, $doc)" >&2
             exit 1
         fi
         what=pinned
     else
         id=${2:-} sum='' what=given
     fi
-    [[ $id =~ ^$ARTIFACT_PREFIX$arch-([0-9a-f]{16})-[0-9]{8}-[0-9]+$ ]] || { echo "::error::$id is not a macOS $arch SDK id ($ARTIFACT_PREFIX$arch-<key>-<YYYYMMDD>-<run>)" >&2; exit 1; }
+    [[ $id =~ ^$ARTIFACT_PREFIX$arch-([0-9a-f]{16})-[0-9]{8}-[0-9]+$ ]] || { echo "::error::$id is not a macOS $arch${FTAG:+ qt6} SDK id ($ARTIFACT_PREFIX$arch-<key>-<YYYYMMDD>-<run>)" >&2; exit 1; }
     if [ "${3:-}" != any ] && [ "${2:-}" != any ]; then
         key=$("$0" key)
         if [ "${BASH_REMATCH[1]}" != "$key" ]; then
-            echo "::error::the $what macOS $arch SDK $id is stale: it was built from the SDK definition ${BASH_REMATCH[1]}, and this commit's is $key (tools/MacPorts, provision.sh, ... changed). Run macos_sdk_build.yml on this branch (mode update) and commit the line it prints in tools/sdk-pins.txt ($doc)" >&2
+            echo "::error::the $what macOS $arch${FTAG:+ qt6} SDK $id is stale: it was built from the SDK definition ${BASH_REMATCH[1]}, and this commit's is $key (tools/MacPorts, provision.sh, ... changed). Run macos_sdk_build.yml (flavour $FLAVOUR) on this branch (mode update) and commit the line it prints in tools/sdk-pins.txt ($doc)" >&2
             exit 1
         fi
     fi
@@ -270,7 +339,7 @@ run)
     echo "provision.sh $steps, until $(date -r "$deadline" '+%F %T')"
     # in its own process group (perl's setpgrp), to stop all of it at the deadline
     # shellcheck disable=SC2086 # one word per step
-    BUNDLE_ONLY_REBUILD=1 perl -e 'setpgrp(0, 0); exec @ARGV' "$HOME/Documents/third_party/Natron/tools/tart/provision.sh" $steps &
+    BUNDLE_ONLY_REBUILD=1 SDK_FLAVOUR=$FLAVOUR perl -e 'setpgrp(0, 0); exec @ARGV' "$HOME/Documents/third_party/Natron/tools/tart/provision.sh" $steps &
     pid=$!
     stopped=0
     while kill -0 "$pid" 2> /dev/null; do
@@ -307,7 +376,7 @@ save)
     if [ "$final" = final ]; then
         [ -n "$id" ] || { echo "save: final needs the SDK id" >&2; exit 2; }
         excludes+=(--exclude 'opt/local/var/macports/build/*' --exclude 'opt/local/var/macports/logs/*')
-        printf 'id %s\ncommit %s\ndate %s\nrun %s/%s/actions/runs/%s\n' "$id" "${GITHUB_SHA:-}" "$(date -u '+%F %T')" \
+        printf 'id %s\nflavour %s\ncommit %s\ndate %s\nrun %s/%s/actions/runs/%s\n' "$id" "$FLAVOUR" "${GITHUB_SHA:-}" "$(date -u '+%F %T')" \
             "${GITHUB_SERVER_URL:-}" "${GITHUB_REPOSITORY:-}" "${GITHUB_RUN_ID:-}" | sudo tee /opt/local/etc/natron-sdk.txt
         # the full SDK, for the next update (port needs the archives of the installed ports to
         # deactivate or reinstall them)
@@ -337,7 +406,8 @@ sources)
     # version: macos_sdk.yml)
     prev=$HOME/provision-logs/from-sources
     if [ -f "$prev/SOURCES-MANIFEST.txt" ]; then set -- -P "$prev"; else set --; fi
-    "$root/tools/license/source-archive.sh" collect -S "$@" -p macos -a "$(uname -m)" -n "$root" -o "$dir/sources" -s "$dir/SOURCES.txt"
+    # (the flavour names the SDK in the manifest: macos-sdk-<arch>, or macos-qt6-sdk-<arch>)
+    SDK_FLAVOUR=$FLAVOUR "$root/tools/license/source-archive.sh" collect -S "$@" -p macos -a "$(uname -m)" -n "$root" -o "$dir/sources" -s "$dir/SOURCES.txt"
     rm -rf "$prev"
     tar -C "$dir/sources" -cJf "$dir/sources.tar.xz" .
     rm -rf "$dir/sources"
