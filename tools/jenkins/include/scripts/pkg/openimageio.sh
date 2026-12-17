@@ -13,8 +13,9 @@ OIIO_VERSION_SHORT=3.2 # ${OIIO_VERSION%.*}
 # "+rawredres2": oiio-3.2.3-raw-reducedresolutions.patch, RAW MIP level 1 only for files with a CFA,
 # "+j2koffset": oiio-3.2.3-jpeg2000-miplevels.patch, the image offset at every MIP level,
 # "+j2kopen": oiio-3.2.3-jpeg2000-miplevels.patch, open() with the hint decodes only the coarsest level,
-# "+rawcfa": oiio-3.2.3-raw-reducedresolutions.patch, raw:FilterPattern in every mode, MIP level 1 only when exactly half)
-OIIO_SDK_VERSION="${OIIO_VERSION}+j2kmip+j2kwrite+cropmip+jpegioproxy+jpegredres+rawredres+findwebp+htj2k+uhdr+rawredres2+j2koffset+j2kopen+rawcfa"
+# "+rawcfa": oiio-3.2.3-raw-reducedresolutions.patch, raw:FilterPattern in every mode, MIP level 1 only when exactly half,
+# "+jphout": oiio-3.2.3-jpeg2000-jph-output.patch)
+OIIO_SDK_VERSION="${OIIO_VERSION}+j2kmip+j2kwrite+cropmip+jpegioproxy+jpegredres+rawredres+findwebp+htj2k+uhdr+rawredres2+j2koffset+j2kopen+rawcfa+jphout"
 OIIO_TAR="OpenImageIO-${OIIO_VERSION}.tar.gz"
 OIIO_SHA256=c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e
 # The header-only dependencies that the SDK doesn't have, from checked tarballs, in a private

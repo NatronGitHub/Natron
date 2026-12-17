@@ -1,5 +1,5 @@
 --- Portfile.orig	2026-12-20 19:19:18
-+++ Portfile	2026-12-20 20:27:18
++++ Portfile	2026-12-20 23:43:12
 @@ -16,13 +16,15 @@
  
  # Keep this condition the same in the opencolorio, openimageio, and osl ports.
@@ -21,7 +21,7 @@
  } else {
      github.setup        AcademySoftwareFoundation OpenImageIO 2.1.20.0 v
      revision            21
-@@ -36,11 +38,50 @@
+@@ -36,11 +38,57 @@
  github.tarball_from     archive
  
  if {${port_latest}} {
@@ -37,6 +37,13 @@
 +    # Natron: the JPEG 2000 writer writes images under 32 pixels (fewer resolutions) and
 +    # reports encoder failures, which it ignored, leaving a broken file
 +    patchfiles-append   oiio-3.2.3-jpeg2000-small-write.patch
++    # Natron: the JPEG 2000 writer writes a .jph file as JPH (the HTJ2K codestream in JP2
++    # boxes) with OpenJPH; it handed .jph to OpenJPEG, which left an empty file. It also
++    # writes HTJ2K through the caller's IOProxy, returns OpenJPH's errors instead of aborting,
++    # reports a disk that fills when the file is closed and removes the file it failed to
++    # write, writes greyscale HTJ2K, declares no more bits than it stores (32-bit and float
++    # input), and ignores the case of the extension
++    patchfiles-append   oiio-3.2.3-jpeg2000-jph-output.patch
 +    # Natron: oiiotool keeps the MIP levels when it crops an image to its display window,
 +    # as it does on output to TIFF and other formats without one (it kept only level 0)
 +    patchfiles-append   oiio-3.2.3-oiiotool-croptofull-miplevels.patch
@@ -74,10 +81,11 @@
                          port:OpenJPH \
                          port:tcp_wrappers \
                          path:lib/libssl.dylib:openssl
-@@ -125,15 +166,54 @@
+@@ -124,6 +172,48 @@
+                         port:bzip2 \
                          port:libpng \
                          port:tiff
- 
++
 +# we need gcc atomics (clang >= 3.5 maybe?, gcc >= 4.8 works)
 +# tested with openimageio 1.4.6rc1:
 +# macports-clang-3.3 and later work
@@ -119,10 +127,10 @@
 +    ## -latomic is necessary on ppc for __atomic_fetch_add_8 and __atomic_exchange_8
 +    #configure.args-append -DCMAKE_SHARED_LINKER_FLAGS=-latomic -DCMAKE_EXE_LINKER_FLAGS=-latomic
 +}
-+
+ 
  # optional components
  
- if {${os.platform} eq "darwin" && ${os.major} < 11} {
+@@ -131,9 +221,6 @@
      configure.args-append \
                          -DUSE_QT=OFF
      # configure.args-append -DUSE_OPENGL=OFF
@@ -132,7 +140,7 @@
  }
  
  if {[string match *gcc* ${configure.compiler}] \
-@@ -142,7 +222,31 @@
+@@ -142,7 +229,31 @@
                          -latomic
  }
  
@@ -164,7 +172,7 @@
  
  set pythons_suffixes    {310 311 312 313 314}
  
-@@ -166,6 +270,8 @@
+@@ -166,6 +277,8 @@
          configure.args-append   -DPYTHON_VERSION=${v} \
                                  -DPYTHON_EXECUTABLE=${prefix}/bin/python${v} \
                                  -DPYTHON_SITE_DIR=${frameworks_dir}/Python.framework/Versions/${v}/lib/python${v}
@@ -173,7 +181,7 @@
      "
  }
  
-@@ -181,16 +287,38 @@
+@@ -181,16 +294,38 @@
      default_variants        +python314
  }
  
@@ -212,7 +220,7 @@
  set opencv_ver 4
  if {${os.platform} eq "darwin" && ${os.major} < 11} {
      # opencv4 does not build on 10.6 and earlier.
-@@ -200,31 +328,64 @@
+@@ -200,31 +335,64 @@
      configure.args-append   -DOpenCV_INCLUDE_DIR=${prefix}/include/opencv${opencv_ver} \
                              -DOpenCV_ROOT=${prefix}/lib/opencv${opencv_ver}
  }
