@@ -3,11 +3,18 @@
 # Install Python3
 # see http://www.linuxfromscratch.org/blfs/view/svn/general/python3.html
 
-# Python 3.11 for Qt5 builds (with PySide2 5.15.19).
-PY3_VERSION=3.11.18
+# Python 3.11 for the qt5 SDK (with PySide2 5.15.19), Python 3.13 for the qt6 SDK (with
+# PySide6 6.12; the Python of the VFX Reference Platform CY2027): see SDK_FLAVOUR in
+# build-Linux-sdk.sh.
+if [ "${SDK_FLAVOUR:-qt5}" = "qt6" ]; then
+    PY3_VERSION=3.13.18
+    PY3_SHA256=abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538cfc5e9847029f68
+else
+    PY3_VERSION=3.11.18
+    PY3_SHA256=9120e0a653868f6e3698d36cdd99e5a58903ec9469e448f21d98f7b16d8fa290
+fi
 PY3_VERSION_SHORT=${PY3_VERSION%.*}
 PY3_TAR="Python-${PY3_VERSION}.tar.xz"
-PY3_SHA256=9120e0a653868f6e3698d36cdd99e5a58903ec9469e448f21d98f7b16d8fa290
 PY3_SITE="https://www.python.org/ftp/python/${PY3_VERSION}"
 
 PY3VER="${PY3_VERSION_SHORT}"
