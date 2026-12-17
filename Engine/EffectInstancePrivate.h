@@ -454,14 +454,16 @@ private:
                         const EffectInstancePtr& treeRoot)  WARN_UNUSED_RETURN;
 
     /*
-     * @brief In a project that converts alpha-only images to color as Natron 2.5 did (eAlphaToColorCopyAlpha), the
-     * nodes inside the trees of the Roto and RotoPaint nodes (the nodes that Node::usesAlpha0ToConvertFromRGBToRGBA()
-     * marks, the OpenFX Roto nodes included, but not the Roto and RotoPaint nodes themselves) get their alpha-only
-     * color inputs as RGBA if their output is RGBA, which Natron
-     * converts to (a, a, a, a): the Merge 3 nodes of a Roto tree, which read an Alpha input themselves as
-     * (0, 0, 0, a), render the Roto as Natron 2.5 did. Other nodes and the default conversion are unchanged.
+     * @brief The nodes inside the trees of the Roto and RotoPaint nodes (the nodes that
+     * Node::usesAlpha0ToConvertFromRGBToRGBA() marks, the OpenFX Roto nodes included, but not the Roto and RotoPaint
+     * nodes themselves, which copy the channels that they don't draw from their Bg as it is) get their RGB and
+     * alpha-only color inputs as RGBA if their output is RGBA, as Merge 2 asked for its inputs, whatever components
+     * the plug-in asks for (openfx-misc's Merge 3 asks for their own): Natron converts an RGB input with alpha 0 (the
+     * marker), so that a Roto over an RGB image draws its alpha, and an alpha-only input as the project converts it
+     * (Project::getAlphaToColor()), (a, a, a, a) in a project of Natron 2.5 (#3053), (0, 0, 0, a), as Merge 3 reads
+     * it, otherwise. Other nodes are unchanged.
      */
-    void mapAlphaInputsAsNatron25(NodeMetadata &metadata);
+    void mapRotoTreeColorInputsToRGBA(NodeMetadata &metadata);
 
     void checkMetadata(NodeMetadata &metadata);
 };

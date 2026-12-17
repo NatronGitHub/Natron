@@ -1503,13 +1503,60 @@ TEST_F(RotoRenderTest, AnimatedFromBecomesMinusInA25Project)
     project->resetProject();
 }
 
+// A Roto drawing only A (the default), or R, G, B and A, over an RGB image: alpha 0 outside its shape, with or without
+// the "Natron 2.5 Alpha to Color" setting, as in Natron 2.5 and in the reference host. Natron converts the RGB Bg with
+// alpha 0 for the Merge 3 nodes of its tree, which read an RGB input as opaque (openfx-misc#742) and gave alpha 1. A
+// Roto drawing R, G and B without A keeps the opaque alpha of the Bg, which it doesn't draw.
+TEST_F(RotoRenderTest, RGBBgHasNoAlphaOutsideTheShapes)
+{
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const double plate[3] = { 0.2, 0.4, 0.6 };
+    NodePtr bg = _nodes.create(PLUGINID_OFX_CONSTANT);
+    ASSERT_TRUE( bool(bg) );
+    KnobChoicePtr components = std::dynamic_pointer_cast<KnobChoice>( bg->getKnobByName("outputComponents") );
+    ASSERT_TRUE( bool(components) );
+    components->setValueFromID("RGB", 0);
+    KnobColorPtr color = std::dynamic_pointer_cast<KnobColor>( bg->getKnobByName("color") );
+    ASSERT_TRUE( bool(color) );
+    color->setValues(plate[0], plate[1], plate[2], 1., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    ASSERT_EQ( 3, bg->getEffectInstance()->getMetadataNComps(-1) );
+    KnobBoolPtr setting = std::dynamic_pointer_cast<KnobBool>( project->getKnobByName("natron25AlphaToColor") );
+    ASSERT_TRUE( bool(setting) );
+    // the channels drawn: A (the default), R, G, B and A, or R, G and B without A
+    for (const char* draw : { "A", "RGBA", "RGB" }) {
+        const std::string channels(draw);
+        const bool drawsAlpha = (channels != "RGB");
+        NodePtr roto = makeRoto();
+        ASSERT_TRUE( bool(roto) );
+        for (const char* c : { "R", "G", "B", "A" }) {
+            KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName( std::string("NatronOfxParamProcess") + c ) );
+            ASSERT_TRUE( bool(knob) ) << c;
+            knob->setValue( channels.find(c) != std::string::npos );
+        }
+        ASSERT_TRUE( roto->connectInput(bg, 0) );
+        ASSERT_TRUE( bool( makePolygon(roto->getRotoContext(), kSquare, 0.) ) );
+        for (bool natron25 : { false, true }) {
+            SCOPED_TRACE( channels + (natron25 ? ", setting checked" : "") );
+            setting->setValue(natron25, ViewSpec::all(), 0, eValueChangedReasonUserEdited, nullptr);
+            const Alpha image( renderFrame( roto, 0, RectI(0, 0, 500, 500) ) );
+            // without A drawn, the alpha of the Bg, opaque (the Bg of the Roto node itself is not converted)
+            EXPECT_NEAR( drawsAlpha ? 0. : 1., image.at(50, 50), 1e-6 ) << "alpha outside the shape";
+            EXPECT_NEAR( 1., image.at(250, 250), 1e-6 ) << "alpha inside the shape";
+            for (int c = 0; c < 3; ++c) {
+                EXPECT_NEAR( plate[c], image.channelAt(50, 50, c), 1e-6 ) << "channel " << c << " outside the shape";
+            }
+        }
+        setting->setValue(false, ViewSpec::all(), 0, eValueChangedReasonUserEdited, nullptr);
+    }
+}
+
 // #2499: an alpha-only image that a node gets as RGB or RGBA has black R, G and B (#2351), but the alpha in R, G and B
 // in a project saved by Natron 2.5 or earlier, as 2.5 rendered it (the "Natron 2.5 Alpha to Color" project setting):
 // - a Merge of an alpha-only A (a Constant) over a plate: the A input of an OpenFX effect, a Merge 2 as a 2.5 project
 //   has (from Merge 3, openfx-misc reads an Alpha input itself, as (0, 0, 0, a), whatever the host's conversion);
 // - a Roto drawing R, G, B and A over the alpha-only Bg: R, G and B outside its shape, also with the Merge 3 nodes of
-//   its tree (RotoContextPrivate.h), which get the Bg as RGBA from Natron with the setting (#3053, EffectInstance's
-//   mapAlphaInputsAsNatron25());
+//   its tree (RotoContextPrivate.h), which get the Bg as RGBA from Natron (#3053, EffectInstance's
+//   mapRotoTreeColorInputsToRGBA());
 // - a Roto drawing only A, without an input: alpha-only in 2.6, RGBA in 2.5; over the alpha-only Bg, its R, G and B
 //   (which it doesn't draw) are 0 either way.
 // A new Merge (Merge 3) reads an Alpha A as (0, 0, 0, a) without the setting.
