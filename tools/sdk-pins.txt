@@ -13,12 +13,21 @@
 # release was built with, which the retention of the SDK releases never deletes, with every SDK
 # that a line pins.
 #
+# Two SDK flavours, each with its own lines (SDK_FLAVOUR of macos_sdk.sh and linux_sdk.sh, by
+# default the branch's: release-ref.sh natron_sdk_flavour): qt5 (Qt 5.15, PySide2, Python 3.11),
+# the SDKs of RB-2.6, whose platform fields are
+# macos-<arch> and linux-<arch>; and qt6 (Qt 6.12, PySide6, Python 3.13), for RB-2.7's Qt 6 builds,
+# whose platform fields are macos-qt6-<arch> and linux-qt6-<arch>, and ids natron-sdk-macos-qt6-...
+# and natron-sdk-linux-qt6-.... Each flavour's key hashes only the files of its own SDK, so a change
+# of one flavour leaves the other's pins fresh. The qt6 lines are RB-2.7's ("RB-2.7 macos-qt6-arm64
+# ..."): added here, on RB-2.6, by a pull request, as every newer branch's lines.
+#
 # macOS: macos_sdk_build.yml (macos_sdk.sh pin ARCH), the asset <id>.tar.zst of the macos-sdk
 # release, or the artifact <id> of the run that built it (the last field of <id>).
-# Linux: linux_sdk.yml (linux_sdk.sh pin ARCH), "<branch> linux-<arch> <SDK id> <image digest>":
-# the image ghcr.io/natrongithub/natron-sdk-rockylinux9@sha256:<image digest> (its tag that is
-# never moved: linux_sdk.sh tag ARCH ID), and, for RB-2.6's lines, the asset <id>.tar.zst of the
-# linux-sdk release.
+# Linux: linux_sdk.yml (linux_sdk.sh pin ARCH), "<branch> linux[-qt6]-<arch> <SDK id> <image
+# digest>": the image ghcr.io/natrongithub/natron-sdk-rockylinux9@sha256:<image digest> (its tag
+# that is never moved: linux_sdk.sh tag ARCH ID), and, for RB-2.6's qt5 lines and every qt6 line,
+# the asset <id>.tar.zst of the linux-sdk release.
 RB-2.6 macos-arm64 natron-sdk-macos-arm64-bd3d3074c7a1190e-20261216-49764419425 7e07232c430624d970c10f5c87b6abf0caa18b30c23ba9f4265a842f9aefcf11
 RB-2.6 macos-x86_64 natron-sdk-macos-x86_64-bd3d3074c7a1190e-20261216-49764419425 fba3caf0c5478b616c60163edff4b95f2f04709949ebbf4ff4020c1c6faa9e8f
 RB-2.6 linux-x86_64 natron-sdk-linux-x86_64-8d9d641b8d4fd8b9-20261215-49491181177 3114187a273db0340d16ab2eedd4d82a4fd9a407308f6231b2d66ff306060b50
