@@ -725,8 +725,10 @@ private:
     // for with a version that is not installed
     std::list<PyPlugVersionNode> loadPythonProjectInternal(const QString & path, const QString & name) WARN_UNUSED_RETURN;
 
-    // The end of both loads: takes the project lock (a lock file), unless an auto-save was loaded, runs the
-    // afterProjectLoad callback and processes the pending events
+    // The end of both loads: takes the project lock (a lock file), unless an auto-save was loaded, and processes the
+    // pending events, while an .ntp project still counts as loading (isLoadingProject()). The afterProjectLoad callback
+    // (ProjectPrivate::runOnProjectLoadCallback()) runs after the load, in loadProjectImpl(), once the project no
+    // longer counts as loading.
     void finishLoad(bool isAutoSave);
 
     QString saveProjectInternal(const QString & path, const QString & name, bool autosave, bool updateProjectProperties, QStringList* warnings,

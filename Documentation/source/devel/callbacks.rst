@@ -368,6 +368,11 @@ The signature is::
 
 - **app** : points to the correct :ref:`application instance<App>` being loaded.
 
+It runs once the project is loaded, for a *.ntp* and a *.py* project alike. The parameter values that it
+sets are edits of the project, as if made by hand: the nodes are told of them and render again, and the
+project is marked as modified and auto-saved, so a callback that sets values on every open leaves the
+project modified.
+
 You can set this callback in the project settings:
 
 .. figure:: projectCallbacks.png

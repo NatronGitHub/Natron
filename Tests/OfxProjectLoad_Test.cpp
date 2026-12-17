@@ -1083,3 +1083,70 @@ TEST(OfxProjectLoad, ProjectPyPlugIsFoundByFileName)
     EXPECT_EQ( 1, (int)project->getNodes().size() ) << output;
     project->resetProject();
 }
+
+// The afterProjectLoad callback runs once the project no longer counts as loading, as after the script of a Python
+// project (#2703, https://github.com/NatronGitHub/Natron/issues/2703): the plug-in is told of a value that the
+// callback sets (one kOfxActionInstanceChanged, kOfxChangeUserEdited, in a bracket), and the node of an .ntp project
+// gets a new knobs age, so that no image cached for the saved value is used. It ran while the .ntp load was still
+// flagged, when Natron calls no action and gives no new age (KnobHolder::endChanges()).
+TEST(OfxProjectLoad, AfterProjectLoadCallbackChangesAreHandled)
+{
+    if ( !pluginsAvailable() ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const NatronTest::ProjectResetScope resetProject; // also when an ASSERT fails; destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    std::string err, output;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("def natronTestAfterLoadSetsFrameRate(app):\n"
+                                                                                  "    app.getNode('natronTestEdited').getParam('frameRate').set(30.)\n",
+                                                                                  &err, &output) ) << err;
+    const struct ProjectFormatCase
+    {
+        const char* file;
+        ProjectFileFormatEnum format;
+    } cases[] = {
+        { "AfterLoad.ntp", eProjectFileFormatText },
+        { "AfterLoad.py", eProjectFileFormatPython },
+    };
+    for (const ProjectFormatCase& c : cases) {
+        project->resetProject();
+        NodePtr node = NatronTestPlugin::createNode(kNatronTestPluginProjectLoad);
+        ASSERT_TRUE( bool(node) ) << c.file;
+        node->setScriptName("natronTestEdited");
+        const U64 savedAge = node->getKnobsAge();
+        node.reset();
+        KnobStringPtr callback = std::dynamic_pointer_cast<KnobString>( project->getKnobByName("afterProjectLoad") );
+        ASSERT_TRUE( bool(callback) );
+        callback->setValue("natronTestAfterLoadSetsFrameRate");
+        callback.reset();
+        QString savedPath;
+        ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8(c.file), &savedPath, c.format ) ) << c.file;
+        project->resetProject();
+
+        const std::map<std::string, int> start = readCounters();
+        testing::internal::CaptureStdout();
+        const bool loaded = project->loadProject( dir, QString::fromUtf8(c.file) );
+        output = testing::internal::GetCapturedStdout();
+        ASSERT_TRUE(loaded) << c.file << ": " << output;
+        EXPECT_EQ( std::string::npos, output.find("onProjectLoaded callback") ) << c.file << ": " << output;
+        std::map<std::string, int> delta = countersSince(start);
+        EXPECT_EQ( 1, delta["ProjectLoad.param." kOfxChangeUserEdited] ) << c.file;
+        EXPECT_EQ( 1, delta["ProjectLoad.begin." kOfxChangeUserEdited] ) << c.file;
+        EXPECT_EQ( 1, delta["ProjectLoad.end." kOfxChangeUserEdited] ) << c.file;
+        EXPECT_EQ( 0, delta["ProjectLoad.error.outsideBracket"] ) << c.file;
+        node = project->getNodeByName("natronTestEdited");
+        ASSERT_TRUE( bool(node) ) << c.file;
+        EXPECT_EQ( 30., knob<KnobDouble>(node, "frameRate")->getValue() ) << c.file;
+        if (c.format == eProjectFileFormatText) {
+            // (a Python project makes its nodes anew: their age is not the saved one)
+            EXPECT_NE( savedAge, node->getKnobsAge() ) << c.file;
+        }
+        node.reset();
+    }
+    project->resetProject();
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("del natronTestAfterLoadSetsFrameRate\n", &err, &output) ) << err;
+}
+
