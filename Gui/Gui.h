@@ -536,7 +536,12 @@ public:
 
     static void fileSequencesFromUrls(const QList<QUrl>& urls, std::vector<SequenceParsing::SequenceFromFilesPtr>* sequences);
 
-    void handleOpenFilesFromUrls(const QList<QUrl>& urls, const QPoint& globalPos);
+    /**
+     * @brief Opens the files: a project opens, an image or a video gets a Read node. A Python script runs in the
+     * Script Editor if runScripts (a drop). Otherwise (a paste, which must not run code: #2784), it only goes into the
+     * Script Editor's input, after its text, for the user to run, and so does a project saved as a Python script.
+     **/
+    void handleOpenFilesFromUrls(const QList<QUrl>& urls, const QPoint& globalPos, bool runScripts);
 
     static void setQMessageBoxAppropriateFont(QMessageBox* widget);
 
