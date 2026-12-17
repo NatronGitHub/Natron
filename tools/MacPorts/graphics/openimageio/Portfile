@@ -50,6 +50,13 @@ if {${port_latest}} {
     # Natron: the JPEG 2000 writer writes images under 32 pixels (fewer resolutions) and
     # reports encoder failures, which it ignored, leaving a broken file
     patchfiles-append   oiio-3.2.3-jpeg2000-small-write.patch
+    # Natron: the JPEG 2000 writer writes a .jph file as JPH (the HTJ2K codestream in JP2
+    # boxes) with OpenJPH; it handed .jph to OpenJPEG, which left an empty file. It also
+    # writes HTJ2K through the caller's IOProxy, returns OpenJPH's errors instead of aborting,
+    # reports a disk that fills when the file is closed and removes the file it failed to
+    # write, writes greyscale HTJ2K, declares no more bits than it stores (32-bit and float
+    # input), and ignores the case of the extension
+    patchfiles-append   oiio-3.2.3-jpeg2000-jph-output.patch
     # Natron: oiiotool keeps the MIP levels when it crops an image to its display window,
     # as it does on output to TIFF and other formats without one (it kept only level 0)
     patchfiles-append   oiio-3.2.3-oiiotool-croptofull-miplevels.patch
