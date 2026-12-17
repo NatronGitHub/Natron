@@ -249,9 +249,21 @@ NodeSettingsPanel::onImportPresetsActionTriggered()
     NodeGuiPtr node = getNode();
     if ( nodeSerialization.front()->getPluginID() != node->getNode()->getPluginID() ) {
         QString err = tr("You cannot load %1 which are presets for the plug-in %2 on the plug-in %3.")
-                      .arg( QString::fromUtf8( filename.c_str() ) )
-                      .arg( QString::fromUtf8( nodeSerialization.front()->getPluginID().c_str() ) )
-                      .arg( QString::fromUtf8( node->getNode()->getPluginID().c_str() ) );
+                      .arg( QString::fromUtf8( filename.c_str() ),
+                            QString::fromUtf8( nodeSerialization.front()->getPluginID().c_str() ),
+                            QString::fromUtf8( node->getNode()->getPluginID().c_str() ) );
+        Dialogs::errorDialog( tr("Presets").toStdString(), err.toStdString() );
+
+        return;
+    }
+    // Another major of the plug-in may give its parameters another meaning (e.g. the Clamp of Tracker 1 and 2): its
+    // presets are refused, as those of another plug-in (#2943). A major of -1 is unknown.
+    const int presetsMajor = nodeSerialization.front()->getPluginMajorVersion();
+    const int nodeMajor = node->getNode()->getMajorVersion();
+    if ( (presetsMajor != -1) && (presetsMajor != nodeMajor) ) {
+        QString err = tr("You cannot load %1 which are presets for version %2 of the plug-in %3 on version %4 of it.")
+                      .arg( QString::fromUtf8( filename.c_str() ), QString::number(presetsMajor),
+                            QString::fromUtf8( node->getNode()->getPluginID().c_str() ), QString::number(nodeMajor) );
         Dialogs::errorDialog( tr("Presets").toStdString(), err.toStdString() );
 
         return;
