@@ -535,10 +535,16 @@ GenericSchedulerThread::run()
                     }
                 }
                 // Active before the task leaves the queue (enqueuedTasksMutex is held), so that hasTaskQueuedOrActive()
-                // never sees an idle thread with an empty queue while a task is starting
-                _imp->setThreadState(eThreadStateActive);
+                // never sees an idle thread with an empty queue while a task is starting. Not when the queue was empty
+                // (its tasks were dropped by clearQueuedTasks() after their start request): the thread would look
+                // active for a moment without a task (#2239)
+                if (args) {
+                    _imp->setThreadState(eThreadStateActive);
+                }
             }
-            Q_EMIT stateChanged( (int)state );
+            if (args) {
+                Q_EMIT stateChanged( (int)state );
+            }
             
             
             if ( args && !args->isNull() ) {
@@ -592,6 +598,9 @@ GenericSchedulerThread::run()
         // Reset the abort requested flag:
         // If a thread A called abortThreadedTask() multiple times and the scheduler thread B was running in the meantime, it could very well
         // stop and wait in the startRequestsCond
+        // Whether tasks are left in the queue: the tasks queued while an abort was pending, moved into the queue below, have
+        // no start request left when the thread woke up for them (an abort that came after the end of the previous task)
+        bool tasksLeft = false;
         {
             QMutexLocker tasksLocker(&_imp->enqueuedTasksMutex);
             QMutexLocker k(&_imp->abortRequestedMutex);
@@ -617,10 +626,13 @@ GenericSchedulerThread::run()
                 _imp->abortRequested = 0;
                 _imp->abortRequestedCond.wakeAll();
             }
+            tasksLeft = !_imp->enqueuedTasks.empty();
         }
 
 
-        {
+        // Don't wait for a start request while tasks are queued: they would stay queued, and hasTaskQueuedOrActive() true,
+        // until the next start request (#2239)
+        if (!tasksLeft) {
             QMutexLocker l(&_imp->startRequestsMutex);
             while (_imp->startRequests <= 0) {
                 _imp->startRequestsCond.wait(l.mutex());
