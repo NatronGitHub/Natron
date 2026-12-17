@@ -48,7 +48,7 @@ Natron is built with MacPorts (as the official builds). Homebrew is not supporte
 The SDK of the release DMGs (`/opt/local` with Natron's ports, OSMesa and LLVM, for macOS 14.0) is published, for each architecture, on the [macos-sdk release](https://github.com/NatronGitHub/Natron/releases/tag/macos-sdk) (see "The SDK releases" and "The macOS SDK" in `Documentation/source/maintainers/github-builds.rst`): the SDKs that the lines of `tools/sdk-pins.txt` (one per branch, platform and architecture) and the release tags' copies of it pin (the SDK of a release is kept for its bug-fix builds), those of the last 30 days, and always the two newest of each architecture. A full SDK is two downloads:
 
 1. OSMesa and LLVM: `osmesa-install-osmesa-mesa-<Mesa>-llvm-<LLVM>-r<N>-macos14-<arch>.tar.xz` (macOS 14 and later) from the [osmesa-install releases](https://github.com/devernay/osmesa-install/releases), checked with its `SHA256SUMS`; Natron pins `osmesa-mesa-25.0.7-llvm-19.1.7-r3`. Link it with its `link-flags.txt`, which includes `-lz` (the macOS SDK's zlib, for Mesa's shader cache, compiled in but off). The Natron SDK archive below has its own OSMesa and LLVM (`/opt/osmesa`, `/opt/llvm`, the same versions, built by section 4), so this download isn't needed with it.
-2. The Natron SDK: the one that your checkout's `tools/sdk-pins.txt` pins for its branch (`RB-2.6` on RB-2.6 and on the branches made from it), `<id>.tar.zst`, `<id>` being `natron-sdk-macos-<arch>-<key>-<YYYYMMDD>-<run>` (the builds use it). It replaces `/opt/local` (and `/opt/osmesa`, `/opt/llvm`, `/opt/MacPorts-Natron`): use it on a Mac without MacPorts, after section 1 (the Command Line Tools) and the MacPorts `.pkg` of section 2 (for its `macports` user). It keeps the MacPorts registry, so `port installed` and `port select` work on it, but not the port archives, which `port` needs to upgrade or uninstall a port: to keep it up to date with `port` (section 11), take `<id>-full.tar.zst` instead, which has them. It is built on macOS 15 (GitHub's runners) for macOS 14.0: it builds Natron on macOS 14 and later, but keeping it up to date with `port` is for macOS 15. On another macOS, MacPorts sees every port as built for another platform, and `port upgrade outdated` rebuilds them all (as after a macOS upgrade).
+2. The Natron SDK: the one that your checkout's `tools/sdk-pins.txt` pins for its branch (`RB-2.6` on RB-2.6 and on the branches made from it), `<id>.tar.zst`, `<id>` being `natron-sdk-macos-<arch>-<key>-<YYYYMMDD>-<run>` (the builds use it; the Qt 6 SDK of RB-2.7's builds, with Qt 6.12, PySide6 and Python 3.13, is `natron-sdk-macos-qt6-<arch>-...`, pinned by the `RB-2.7 macos-qt6-<arch>` line). It replaces `/opt/local` (and `/opt/osmesa`, `/opt/llvm`, `/opt/MacPorts-Natron`): use it on a Mac without MacPorts, after section 1 (the Command Line Tools) and the MacPorts `.pkg` of section 2 (for its `macports` user). It keeps the MacPorts registry, so `port installed` and `port select` work on it, but not the port archives, which `port` needs to upgrade or uninstall a port: to keep it up to date with `port` (section 11), take `<id>-full.tar.zst` instead, which has them. It is built on macOS 15 (GitHub's runners) for macOS 14.0: it builds Natron on macOS 14 and later, but keeping it up to date with `port` is for macOS 15. On another macOS, MacPorts sees every port as built for another platform, and `port upgrade outdated` rebuilds them all (as after a macOS upgrade).
 
 The commands below use `gh`, which needs a token (`gh auth login`). Without one, download `https://github.com/NatronGitHub/Natron/releases/download/macos-sdk/<asset>` for each part, join them with `cat`, and check the result against its `.sha256` with `shasum -a 256 -c`.
 
@@ -390,6 +390,18 @@ sudo pip-3.11 install qtpy==1.11.2
 # links expected by the build scripts
 sudo ln -sfn shiboken2-3.11 /opt/local/bin/shiboken2
 sudo ln -sfn Frameworks /opt/local/Library/lib
+```
+
+**Qt 6 (RB-2.7).** The Qt 6 SDK (`SDK_FLAVOUR=qt6` in `tools/tart/provision.sh`) has Python 3.13, MacPorts' Qt 6 (the `qt6` ports, 6.12) and the overlay's `py313-pyside6`, MacPorts' port with only the PySide6 modules that the packages ship, instead of the commands above:
+
+```Shell
+sudo port -v -N install python313 py313-pip
+sudo port -v -N install py313-sphinx
+sudo port -v -N install py313-pyside6   # with qt6-qtbase and qt6-qttools (and what qttools needs)
+sudo port select --set python python313
+sudo port select --set python3 python313
+sudo port select --set sphinx py313-sphinx
+sudo pip-3.13 install qtpy==2.4.3       # QtPy 1 has no PySide6
 ```
 
 #### 9. Packaging tools (only needed to build the `.dmg`)

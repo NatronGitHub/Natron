@@ -428,6 +428,71 @@ from a checkout of that commit (``gh`` needs a token: ``GH_TOKEN``, or
        rockylinux/rockylinux:9 bash -c '/opt/Natron-sdk/natron-sdk-setup.sh &&
            . /opt/Natron-sdk/natron-sdk-env.sh && scl enable gcc-toolset-14 ./build.sh'   # the plug-in's build
 
+The SDK flavours
+~~~~~~~~~~~~~~~~
+
+RB-2.6 defines the SDKs of both maintained branches, which the forward
+merge keeps identical on RB-2.7. Each SDK comes in two flavours, chosen by
+``SDK_FLAVOUR`` (the ``flavour`` input of ``macos_sdk_build.yml`` and
+``linux_sdk.yml``). Without it, ``macos_sdk.sh`` and ``linux_sdk.sh`` take
+the flavour of the branch (``natron_sdk_flavour`` of
+``tools/jenkins/release-ref.sh``): ``qt5`` on RB-2.6, ``qt6`` on the newer
+branches.
+
+- ``qt5``: Qt 5.15, PySide2 and Python 3.11, the SDKs of RB-2.6's packages
+  and CI. Their ids, pin lines, image tags and assets keep the names of the
+  sections above.
+- ``qt6``: the latest Qt 6.x (6.12 today) and its PySide6, and Python
+  3.13, for RB-2.7's Qt 6 builds. The Python is the VFX Reference Platform CY2027's; the Qt is
+  newer than its Qt 6.8 (the Qt 6 exception of "CI and packages" in
+  :doc:`guidelines`). ``-qt6`` follows the
+  platform in every name: the ids ``natron-sdk-macos-qt6-<arch>-...`` and
+  ``natron-sdk-linux-qt6-<arch>-...``, the pin lines ``<branch>
+  macos-qt6-<arch>`` and ``<branch> linux-qt6-<arch>``, the image tags
+  ``qt6-<key>-...``, and the tart image ``natron-sdk-sonoma-qt6``. A
+  consumer that takes the newest ``natron-sdk-macos-<arch>-`` or
+  ``natron-sdk-linux-<arch>-`` asset (the plug-in repositories) never gets
+  a Qt 6 SDK.
+
+Each flavour's key hashes only the files of its own SDK: the files that
+only the other flavour builds (macOS: the overlay's ``qt5`` and
+``py-pyside2`` ports, or ``py-pyside6``; Linux: ``pkg/qt5.sh``,
+``pkg/pyside2.sh`` and their patches, or ``pkg/qt6.sh`` and
+``pkg/pyside6.sh``) are left out, so that a Qt 5 change leaves the Qt 6
+pins fresh, and the reverse. A file that both use (``provision.sh``,
+``build-Linux-sdk.sh``) changes both keys.
+
+The Qt 6 SDKs have only the Qt modules that the packages ship
+(``tools/jenkins/qt-modules.sh``), as the Qt 5 SDKs do. PySide6 needs no
+other module: it builds without its QML library when Qt has no Qml. On
+Linux, ``pkg/qt6.sh`` builds the ``qtbase`` and ``qttools`` repositories
+(``qttools`` for UiTools) and ``pkg/pyside6.sh`` the PySide6 modules of the
+list. On macOS, MacPorts' ``qt6`` ports and the overlay's ``py-pyside6``,
+MacPorts' port built with only those PySide6 modules and without its addon
+modules; the ``qttools`` dependency brings ``qtdeclarative``, ``qtsvg`` and
+``qtimageformats`` into the SDK, which the packages leave out. Windows has no
+Qt 6 SDK of its own: the package repository serves both flavours
+(``natron-build-deps-qt5`` and ``natron-build-deps-qt6``), with MSYS2's
+Qt 6 and PySide6 (the same 6.12 release) and MSYS2's Python (3.14).
+
+Natron's own Qt 6 builds and CI are on RB-2.7: RB-2.6 builds its qt6 SDKs
+(and no DMG or package with them), and pins them with RB-2.7's lines
+(``RB-2.7 macos-qt6-arm64 ...``), added by a pull request on RB-2.6 like
+every newer branch's lines. The pins of a flavour that is not the branch's
+are those of the flavour's branch (``macos_sdk.sh branch``: a qt6 SDK built
+on RB-2.6 prints, and updates from, RB-2.7's lines), unless ``pins_branch``
+names another. The workflows that build Natron against a pinned SDK
+(``ci.yml``, ``linux_packages.yml``, ``macos_dmg.yml``,
+``build_installer.yml``) take the flavour of their branch, so they are the
+same files on RB-2.6 and RB-2.7; RB-2.6's ``ci.yml`` also checks the pins
+of the other flavour, and only warns when they are stale or missing. The
+monthly refresh of the macOS SDKs updates RB-2.6's qt5 SDKs; the qt6 SDKs
+are updated by hand (``macos_sdk_build.yml``, flavour ``qt6``). A push to
+RB-2.6 that changes ``tools/sdk-pins.txt`` publishes the qt5 SDKs of
+RB-2.6 and the qt6 SDKs of every branch, on macOS and on Linux. The Linux
+``:latest`` tag moves once every archive of that publish is up, of both
+flavours: when one of them fails, it moves when that job is re-run.
+
 Linux packages
 --------------
 
@@ -441,7 +506,8 @@ The SDK image
 
 All of Natron's dependencies are built in the Rocky Linux 9 SDK Docker image
 (``tools/docker/natron-sdk-rockylinux``, with ``ROCKY=9``; GCC 14 from
-``gcc-toolset-14``, Python 3.11, Qt 5.15.19, PySide2 5.15.19; see
+``gcc-toolset-14``, Python 3.11, Qt 5.15.19, PySide2 5.15.19; the qt6
+flavour: Python 3.13, Qt 6.12.1, PySide6 6.12.1, `The SDK flavours`_; see
 ``INSTALL_LINUX.md``), published as
 ``ghcr.io/natrongithub/natron-sdk-rockylinux9``.
 
@@ -472,11 +538,13 @@ All of Natron's dependencies are built in the Rocky Linux 9 SDK Docker image
   never builds or updates it. As for macOS (`The macOS SDK`_), a change of
   the definition and the pin of the SDK built from it go in the same pull
   request. The file is forward-merged as it is: RB-2.7's lines are added by
-  a pull request on RB-2.6, once ``linux_sdk.yml`` has run on the result of
-  the forward merge into RB-2.7 (a branch made from it, with ``pins_branch``
-  ``RB-2.7``: that branch's ``Global/Macros.h`` may still have RB-2.6's
-  version) and printed them; a later change of the definition on RB-2.6
-  makes them stale again at the next forward merge.
+  a pull request on RB-2.6. Its qt6 lines are printed by ``linux_sdk.yml``
+  run on RB-2.6 with flavour ``qt6`` (`The SDK flavours`_); a run on a
+  branch made from the forward merge into RB-2.7 also works, with
+  ``pins_branch`` ``RB-2.7``, whose flavour the default flavour then takes
+  (that branch's ``Global/Macros.h`` may still have RB-2.6's version). A
+  later change of the definition on RB-2.6 makes them stale: RB-2.6's
+  ``ci.yml`` warns at once, and RB-2.7 fails from the next forward merge.
 - **Only linux_sdk.yml builds the image**, by hand on the branch that changes
   its definition (or on any branch, with ``rebuild``). It builds the image of
   the key when the registry has none (``:<key>-amd64`` and ``:<key>-arm64``,
@@ -976,13 +1044,15 @@ against the pin's SHA-256; openfx-gmic names the SDK and its SHA-256 itself,
 in its ``ci.yml``, and is bumped by hand; openfx-io takes the newest SDK.
 For each architecture, ``macos_sdk_build.yml`` builds the SDK
 (``macos_sdk_stages.yml``, which chains up to four stages of
-``macos_sdk.yml``), then a DMG with it and Natron-Tests on that DMG
-(``macos_dmg.yml``), and prints the lines of ``tools/sdk-pins.txt`` that pin
-the new SDKs in its job summary.
+``macos_sdk.yml``), then, for the branch's flavour, a DMG with it and
+Natron-Tests on that DMG (``macos_dmg.yml``; `The SDK flavours`_), and
+prints the lines of ``tools/sdk-pins.txt`` that pin the new SDKs in its job
+summary.
 
 - *What it is.* The MacPorts SDK of ``tools/tart/provision.sh``
   (``/opt/local``, ``/opt/osmesa``, ``/opt/llvm``, the overlay), for macOS
-  14.0. The MacPorts binary archives on macOS 15 are built for macOS 15, so
+  14.0, with the Qt, PySide and Python of its flavour. The MacPorts binary
+  archives on macOS 15 are built for macOS 15, so
   ``provision.sh`` runs with ``BUNDLE_ONLY_REBUILD=1``: the archives are used
   for the build tools, and the ports whose files go into the DMG (and the
   overlay ports) are built from source. From scratch, that is about 8.5
@@ -1010,13 +1080,13 @@ the new SDKs in its job summary.
   ``ci.yml``, which checks both pins: run ``macos_sdk_build.yml`` on that
   branch and commit the lines it prints, in the same pull request as the
   change of the definition. The file is forward-merged as it is: RB-2.7's
-  lines are added by a pull request on RB-2.6, once ``macos_sdk_build.yml``
-  has run on the result of the forward merge into RB-2.7 (with
-  ``pins_branch`` ``RB-2.7``, as for Linux) and printed them. An ``update``
-  on such a branch starts from the SDK of the branch of its
-  ``Global/Macros.h`` (RB-2.6's, while RB-2.7's still has RB-2.6's version),
-  not from ``pins_branch``'s: give it ``from_<arch>`` to start from RB-2.7's,
-  or use mode ``scratch``.
+  lines are added by a pull request on RB-2.6, printed by
+  ``macos_sdk_build.yml`` run on RB-2.6 with flavour ``qt6``, or on a branch
+  made from the forward merge into RB-2.7 with ``pins_branch`` ``RB-2.7``,
+  as for Linux. An ``update`` starts from the SDK that the lines of
+  ``pins_branch`` pin, or, without it, those of the flavour's branch
+  (RB-2.7's for qt6 on RB-2.6); the first SDK of a flavour, which no line
+  pins yet, is built with mode ``scratch`` or from ``from_<arch>``.
 - *Update or scratch.* Mode ``update`` (the default) starts from the pinned
   SDK's full archive (``<id>-full``, with MacPorts' port archives), or from
   ``from_<arch>``, an asset of the ``macos-sdk`` release (for example an SDK
