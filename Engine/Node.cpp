@@ -1883,19 +1883,6 @@ Node::loadKnob(const KnobIPtr & knob,
 
     }
 
-    // A Choice that replaced a Boolean, saved by an older version (filterKnobChoiceReplacedBooleanCompat())
-    const char* replacedBoolean = (isChoice && !loaded) ? filterKnobChoiceReplacedBooleanCompat( knob->getName() ) : nullptr;
-    if (replacedBoolean) {
-        for (NodeSerialization::KnobValues::const_iterator it = knobsValues.begin(); it != knobsValues.end(); ++it) {
-            KnobIPtr serializedKnob = (*it)->getKnob();
-            if ( ( (*it)->getName() == replacedBoolean ) && serializedKnob && ( serializedKnob->typeName() == KnobBool::typeNameStatic() ) ) {
-                loadChoiceFromReplacedBoolean(*isChoice, *serializedKnob);
-                loaded = true;
-                break;
-            }
-        }
-    }
-
     // The output components of a writer of Natron 2.0.0 or 2.0.1, before the writers of openfx-io had this choice
     // (openfx-io b84d15f0, in Natron 2.0.2): they wrote the components of the output layer ("Color.RGB"...)
     if ( isChoice && !loaded && _imp->effect->isWriter() && (knob->getName() == "outputComponents") &&

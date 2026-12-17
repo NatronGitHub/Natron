@@ -1051,7 +1051,7 @@ TEST_F(RotoPaintStrokeRenderTest, CloneWithATransformedSourceExtendsItsEdges)
 }
 
 // https://github.com/NatronGitHub/Natron/issues/2558: a Clone stroke set to Downscale Filtering Rows, its source scaled
-// 0.5 about (50, 50), so that the source is scaled down, renders with Rows: its Transform node gets Rows (index 3) and
+// 0.5 about (50, 50), so that the source is scaled down, renders with Rows: its Transform node gets Rows (by option ID) and
 // reports no "Unknown downscale filtering", and the stroke shows the bright rectangle it clones. Skipped with a
 // Transform plug-in without Rows (openfx-misc before openfx-supportext#349).
 TEST_F(RotoPaintStrokeRenderTest, CloneStrokeWithRowsRenders)
@@ -1064,8 +1064,7 @@ TEST_F(RotoPaintStrokeRenderTest, CloneStrokeWithRowsRenders)
     if (!transformDownscale) {
         GTEST_SKIP() << "the Transform plug-in has no Downscale Filtering choice";
     }
-    const std::vector<ChoiceOption> entries = transformDownscale->getEntries_mt_safe();
-    if ( (entries.size() < 4) || (entries[3].id != "rows") ) {
+    if ( !transformDownscale->hasOption_mt_safe("rows") ) {
         GTEST_SKIP() << "the Transform plug-in has no Rows (openfx-misc before openfx-supportext#349)";
     }
     KnobChoicePtr strokeDownscale = std::dynamic_pointer_cast<KnobChoice>( stroke->getKnobByName("cloneDownscaleFiltering") );
@@ -1074,8 +1073,9 @@ TEST_F(RotoPaintStrokeRenderTest, CloneStrokeWithRowsRenders)
     ASSERT_TRUE(strokeDownscale && scale && center);
     scale->setValues(0.5, 0.5, ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
     center->setValues(50., 50., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
-    strokeDownscale->setValue(3); // Rows
-    EXPECT_EQ( 3, transformDownscale->getValue() ) << "the stroke's Transform";
+    strokeDownscale->setValueFromID("rows", 0);
+    // the option at the index, which the plug-in renders
+    EXPECT_EQ( "rows", transformDownscale->getEntry( transformDownscale->getValue() ).id ) << "the stroke's Transform";
 
     // the tests run in background mode, where Node::setPersistentMessage() prints the message
     testing::internal::CaptureStdout();

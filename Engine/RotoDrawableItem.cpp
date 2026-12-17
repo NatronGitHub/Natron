@@ -36,12 +36,15 @@
 #include <QLineF>
 #include <QDebug>
 
+#include <ofxhImageEffect.h>
+
 #include "Engine/RotoContextPrivate.h"
 
 #include "Engine/AppInstance.h"
 #include "Engine/BezierCP.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/NodeSerialization.h"
+#include "Engine/OfxParamInstance.h" // choiceOptionsFromProperties()
 #include "Engine/CoonsRegularization.h"
 #include "Engine/FeatherPoint.h"
 #include "Engine/Format.h"
@@ -49,6 +52,7 @@
 #include "Engine/Image.h"
 #include "Engine/ImageParams.h"
 #include "Engine/Interpolation.h"
+#include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/ProjectSerialization.h" // ProjectBeingLoadedInfo
 #include "Engine/Curve.h"
@@ -92,8 +96,7 @@
 #define kTransformParamSkewOrder "skewOrder"
 #define kTransformParamCenter "center"
 #define kTransformParamFilter "filter"
-#define kTransformParamDownscaleFiltering "downscaleFiltering" // a Choice: Supersampling, Exact, Feline, Rows, None
-#define kTransformParamPrefilter "prefilter" // the Boolean that older versions of Transform 1.1 have instead (on: Exact)
+#define kTransformParamDownscaleFiltering "downscaleFiltering" // a Choice (kParamFilterDownscale in SupportExt's ofxsFilter.h)
 #define kTransformParamResetCenter "resetCenter"
 #define kTransformParamBlackOutside "black_outside"
 #define kTransformParamExtendEdges "extendEdges"
@@ -241,21 +244,100 @@ setRotoPluginNoClip(Node& rotoNode)
     }
 }
 
-// Copies the Downscale Filtering of a Clone or Reveal stroke to its Transform node: to its Downscale Filtering, or to
-// the Prefilter Downscaling Boolean of the older versions, which is on unless Supersampling (Transform 1.0 has neither)
+// declared in RotoContextPrivate.h
+void
+RotoDrawableItemPrivate::describeCloneDownscaleFiltering(KnobChoice& knob)
+{
+    // the plug-in version that the strokes create (RotoDrawableItem::createNodes(), AppInstance::createNodeInternal())
+    Plugin* plugin = NULL;
+    try {
+        plugin = appPTR->getPluginBinary(QString::fromUtf8(PLUGINID_OFX_TRANSFORM), kRotoPaintTransformMajorVersion, -1, false);
+    } catch (const std::exception&) {
+        return; // no Transform plug-in
+    }
+    OFX::Host::ImageEffect::ImageEffectPlugin* ofxPlugin = plugin ? plugin->getOfxPlugin() : NULL;
+    if ( !ofxPlugin || appPTR->areOFXPluginsUnloaded() ) {
+        return;
+    }
+    ContextEnum ctx;
+    OFX::Host::ImageEffect::Descriptor* desc = plugin->getOfxDesc(&ctx);
+    if (!desc) {
+        try {
+            desc = appPTR->getPluginContextAndDescribe(ofxPlugin, &ctx);
+        } catch (const std::exception& e) {
+            qDebug() << "RotoPaint: the description of" << plugin->getPluginID() << "failed:" << e.what();
+
+            return;
+        }
+        assert(desc);
+        plugin->setOfxDesc(desc, ctx);
+    }
+    const std::map<std::string, OFX::Host::Param::Descriptor*>& params = desc->getParams();
+    const std::map<std::string, OFX::Host::Param::Descriptor*>::const_iterator found = params.find(kTransformParamDownscaleFiltering);
+    // a StrChoice param (OFX 1.5) since openfx-supportext#454, a Choice param before
+    const std::string type = ( found == params.end() || !found->second ) ? std::string() : found->second->getType();
+    const bool isStrChoice = (type == kOfxParamTypeStrChoice);
+    if ( !isStrChoice && (type != kOfxParamTypeChoice) ) {
+        return; // a Transform without it: the choice has no options
+    }
+    const OFX::Host::Property::Set& properties = found->second->getProperties();
+    const std::vector<ChoiceOption> options = choiceOptionsFromProperties(properties);
+    knob.setHintToolTip( QString::fromUtf8( found->second->getHint().c_str() ) );
+    knob.populateChoices( options, choiceDisplayOrderFromProperties(properties) );
+    // the options are the descriptor's for the whole session: a project restores the value and the keyframes by option
+    // ID (RotoDrawableItem::load(), Node::loadKnob()), a Python project sets them by ID, and a saved ID that the
+    // plug-in no longer has gives the default, as for the StrChoice param itself (OfxStrChoiceInstance)
+    knob.setFixedOptions(true);
+    if (isStrChoice) {
+        knob.setOptionRestoration(KnobChoice::eOptionRestorationExactIDOrDefault);
+    }
+    // the default: the option ID of a StrChoice param, the index of a Choice param
+    std::string defaultID;
+    if (isStrChoice) {
+        defaultID = properties.getStringProperty(kOfxParamPropDefault);
+    } else {
+        const int def = properties.getIntProperty(kOfxParamPropDefault);
+        if ( (def >= 0) && ( def < (int)options.size() ) ) {
+            defaultID = options[def].id;
+        }
+    }
+    if ( !defaultID.empty() && knob.hasOption_mt_safe(defaultID) ) {
+        knob.setDefaultValueFromID(defaultID);
+    }
+}
+
+// Copies the Downscale Filtering of a Clone or Reveal stroke to the Downscale Filtering of its Transform node, by
+// option ID (a Transform without it has no options to copy: describeCloneDownscaleFiltering())
 static void
 copyCloneDownscaleFiltering(KnobChoice& cloneDownscaleFiltering,
                             Node& transformNode)
 {
-    KnobIPtr downscaleFiltering = transformNode.getKnobByName(kTransformParamDownscaleFiltering);
-
-    if ( !std::dynamic_pointer_cast<KnobChoice>(downscaleFiltering) ) {
-        downscaleFiltering = std::dynamic_pointer_cast<KnobBool>( transformNode.getKnobByName(kTransformParamPrefilter) );
+    // the value of a selected stroke is its master's, the panel of the node (see copyColorToConstant())
+    const KnobIPtr master = cloneDownscaleFiltering.getMaster(0).second;
+    KnobChoice* from = master ? dynamic_cast<KnobChoice*>( master.get() ) : &cloneDownscaleFiltering;
+    if (!from) {
+        return;
     }
-    if (downscaleFiltering) {
-        // the value of a selected stroke is its master's, the panel of the node (see copyColorToConstant())
-        const KnobIPtr master = cloneDownscaleFiltering.getMaster(0).second;
-        downscaleFiltering->clone( master ? master.get() : &cloneDownscaleFiltering );
+    KnobChoicePtr choice = std::dynamic_pointer_cast<KnobChoice>( transformNode.getKnobByName(kTransformParamDownscaleFiltering) );
+    if (!choice) {
+        return;
+    }
+    std::vector<std::string> fromIDs, toIDs;
+    for (const ChoiceOption& option : from->getEntries_mt_safe()) {
+        fromIDs.push_back(option.id);
+    }
+    for (const ChoiceOption& option : choice->getEntries_mt_safe()) {
+        toIDs.push_back(option.id);
+    }
+    if (fromIDs == toIDs) {
+        // the same options at the same indices (both from the plug-in's descriptor): the copy keeps the
+        // animation and the expression
+        choice->clone(from);
+    } else {
+        const std::string id = from->getActiveEntry().id;
+        if ( choice->hasOption_mt_safe(id) ) {
+            choice->setValueFromID(id, 0);
+        }
     }
 }
 
@@ -1510,17 +1592,13 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
     for (std::list<KnobSerializationPtr>::const_iterator it = s._knobs.begin(); it != s._knobs.end(); ++it) {
         hasNatron25Brush = hasNatron25Brush || ( (*it)->getName() == kRotoBrushNatron25Param );
         for (std::list<KnobIPtr>::const_iterator it2 = _imp->knobs.begin(); it2 != _imp->knobs.end(); ++it2) {
-            // the knob, or a Boolean that it replaced, saved by an older version (filterKnobChoiceReplacedBooleanCompat())
-            KnobChoice* isChoice = dynamic_cast<KnobChoice*>( it2->get() );
-            const char* replacedBoolean = isChoice ? filterKnobChoiceReplacedBooleanCompat( isChoice->getName() ) : nullptr;
-            const bool isReplacedBoolean = replacedBoolean && ( (*it)->getName() == replacedBoolean ) &&
-                                           ( (*it)->getKnob()->typeName() == KnobBool::typeNameStatic() );
-            if ( ( (*it2)->getName() == (*it)->getName() ) || isReplacedBoolean ) {
+            if ( (*it2)->getName() == (*it)->getName() ) {
                 KnobSignalSlotHandlerPtr s = (*it2)->getSignalSlotHandler();
                 s->blockSignals(true);
-                if (isReplacedBoolean) {
-                    loadChoiceFromReplacedBoolean( *isChoice, *(*it)->getKnob() );
-                } else {
+                // a menu by its saved option ID, as Node::loadKnob() restores it: the options of Downscale Filtering
+                // are the Transform plug-in's, whose order may change (describeCloneDownscaleFiltering())
+                KnobChoice* isChoice = dynamic_cast<KnobChoice*>( it2->get() );
+                if ( !isChoice || !restoreChoiceByOptionID(*isChoice, **it) ) {
                     (*it2)->clone( (*it)->getKnob().get() );
                 }
                 // the brush options don't animate: no keyframes saved when a script set them (#2341)

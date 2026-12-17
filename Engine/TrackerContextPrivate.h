@@ -287,8 +287,7 @@ GCC_DIAG_ON(maybe-uninitialized)
 #define kTransformParamClamp "clamp"
 #define kTransformParamDeringing "deringing" // Transform 2.0, CornerPin 2.2: the range clamp, per filtering pass
 #define kTransformParamBlackOutside "black_outside"
-#define kTransformParamDownscaleFiltering "downscaleFiltering" // a Choice: Supersampling, Exact, Feline, Rows, None
-#define kTransformParamPrefilter "prefilter" // the Boolean that older versions have instead (on: Exact)
+#define kTransformParamDownscaleFiltering "downscaleFiltering" // a Choice (kParamFilterDownscale in SupportExt's ofxsFilter.h)
 #define kTransformParamExtendEdges "extendEdges" // Transform 2, CornerPin 2 since openfx-misc 2026-12-06: with Black Outside off, the output also covers the source
 #define kTransformParamMotionBlur "motionBlur"
 #define kTransformParamShutter "shutter"
@@ -422,8 +421,7 @@ public:
     // Deringing: the parameter of the internal Transform, which drives the internal CornerPin's if it has one
     KnobBoolWPtr deringing;
     KnobBoolWPtr blackOutside;
-    // Downscale Filtering, or Prefilter Downscaling: the parameter that the Transform and CornerPin plug-ins have
-    // (NULL if they have neither)
+    // Downscale Filtering: the choice of the Transform and CornerPin plug-ins (NULL if they don't both have it)
     KnobIWPtr downscaleFiltering;
     // Extend Edges: the parameter of the internal Transform, which drives the internal CornerPin's if it has one (NULL
     // if the Transform has none)
