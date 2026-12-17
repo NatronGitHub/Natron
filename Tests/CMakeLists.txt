@@ -265,7 +265,9 @@ set_tests_properties(TestsOfxCache PROPERTIES FIXTURES_REQUIRED OfxPluginCache T
 set(NATRON_TESTS_SKIP_REGEX "\\[  SKIPPED \\];\\[  PARTIAL  \\]")
 # The tests of OpenGL renders (the render locks, #1998; the CPU retry, #1945; the contexts, #1984) on Linux, also with
 # a software renderer (Mesa's llvmpipe on CI, through EGL), which Natron doesn't use for OpenGL rendering otherwise
-# (NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER, #2083): in the Tests test they are skipped there.
+# (NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER, #2083): in the Tests test they are skipped there. The ThreadSanitizer workflow
+# (.github/workflows/tsan.yml) repeats the filters of TestsOpenGLSoftware, TestsOpenCLCPU and TestsCUDAFake:
+# .github/workflows/tsan_filters_test.sh checks that they are the same.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME TestsOpenGLSoftware COMMAND Tests
         "--gtest_filter=OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled*:OpenGLRenderers.*:OfxCPURenderSupport.*")

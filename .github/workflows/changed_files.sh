@@ -37,9 +37,10 @@ set -uo pipefail
 # the "paths:" list of ci.yml's push trigger (changed_files_test.sh checks it).
 IGNORED='^(Documentation/.*|README\.md|INSTALL_[^/]*\.md|BUGS\.md|CONTRIBUTING\.md|CODE_OF_CONDUCT\.md|OpenColorIO-Configs-README\.md|skills/.*|\.github/ISSUE_TEMPLATE/.*|\.github/PULL_REQUEST_TEMPLATE\.md|tools/tart/.*)$'
 KEPT='^tools/tart/(provision|check-minos)\.sh$'
-# C or C++ code for the ci:skip Windows rule: a C, C++ or Objective-C++ source or header, a Windows
-# resource, a CMakeLists.txt or .cmake file, or a file under .github; a submodule pointer (gitlink,
-# mode 160000) is found in the raw diff
+# C or C++ code for the ci:skip Windows rule: a C, C++, Objective-C or Objective-C++ source or header
+# (the included sources .inc, .inl, .ipp, .tcc and .tpp too), a Windows resource or manifest, a
+# CMakeLists.txt or .cmake file, or a file under .github; a submodule pointer (gitlink, mode 160000) is
+# found in the raw diff
 CXX='(\.(c|cc|cpp|cxx|c\+\+|h|hh|hpp|hxx|h\+\+|inc|inl|ipp|tcc|tpp|m|mm|rc|manifest)|(^|/)CMakeLists\.txt|\.cmake)$|(^|/)\.github/'
 
 run_all() {  # run_all REASON: every job runs (fails closed: nothing is skipped)

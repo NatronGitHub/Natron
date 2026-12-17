@@ -6,6 +6,7 @@
 # arrow keys and the wheel don't set a value under it. Fields of plain, animated, two-dimensional, folded and linked
 # parameters, and of a parameter with a Python expression that sets ret. A formula typed in one dimension's field
 # doesn't change another dimension's expression.
+# NatronGuiTest: timeout 300 (about 55 s in a Release build on the Linux CI; a Debug build takes about twice that)
 import NatronGuiTest
 from natrontest import *
 
