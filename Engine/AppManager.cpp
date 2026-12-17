@@ -143,6 +143,7 @@
 #include "Engine/LibraryBinary.h"
 #include "Engine/Log.h"
 #include "Engine/MemoryInfo.h" // getSystemTotalRAM, printAsRAM
+#include "Engine/NatronQSettings.h"
 #include "Engine/Node.h"
 #include "Engine/OfxImageEffectInstance.h"
 #include "Engine/OfxEffectInstance.h"
@@ -415,10 +416,11 @@ AppManager::loadFromArgs(const CLArgs& cl)
     }
 #endif
     if (_imp->testMode) {
-        // The settings written with the default QSettings constructor (e.g. the recent files) go to a
-        // temporary directory of this run, removed at exit, not to the user's preferences. The Natron
-        // settings are not saved with --no-settings, which --test implies, and the other writers of
-        // QSettings(organization, application) skip their writes in test mode.
+        // The settings go to a temporary directory of this run, removed at exit, in the INI format, and are read
+        // from it: those of the default QSettings constructor (e.g. the recent files), and Natron's own
+        // (NatronQSettings, #2974), not the user's preferences. The Natron settings are not saved with
+        // --no-settings, which --test implies, and the other writers of NatronQSettings skip their writes in test
+        // mode.
         _imp->testSettingsDir.reset( new QTemporaryDir( QDir::tempPath() + QString::fromUtf8("/NatronGuiTest-settings-XXXXXX") ) );
         if ( _imp->testSettingsDir->isValid() ) {
             QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -1155,7 +1157,7 @@ AppManager::loadInternalAfterInitGui(const CLArgs& cl)
         // installed Natron would clear the user's caches)
         oldCacheVersion = NATRON_CACHE_VERSION;
     } else {
-        QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        NatronQSettings settings;
 
         if ( settings.contains( QString::fromUtf8(kNatronCacheVersionSettingsKey) ) ) {
             oldCacheVersion = settings.value( QString::fromUtf8(kNatronCacheVersionSettingsKey) ).toInt();

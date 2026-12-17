@@ -42,6 +42,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 
 #include "Engine/AppManager.h" // appPTR
 #include "Engine/Knob.h"
+#include "Engine/NatronQSettings.h"
 #include "Engine/Utils.h" // convertFromPlainText
 
 #include "Gui/DialogButtonBox.h"
@@ -203,7 +204,7 @@ ImportExportCurveDialog::ImportExportCurveDialog(bool isExportDialog,
     QObject::connect( _buttonBox, SIGNAL(accepted()), this, SLOT(accept()) );
     _mainLayout->addWidget(_buttonBox);
 
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
     QByteArray state;
     if (isExportDialog) {
         state = settings.value( QLatin1String("CurveWidgetExportDialog") ).toByteArray();
@@ -220,7 +221,7 @@ ImportExportCurveDialog::~ImportExportCurveDialog()
     if ( appPTR->isTestMode() ) {
         return; // a test does not change the user's dialog state
     }
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
 
     if (_isExportDialog) {
         settings.setValue( QLatin1String("CurveWidgetExportDialog"), saveState() );

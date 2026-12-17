@@ -52,6 +52,7 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/LibraryBinary.h"
 #include "Engine/MemoryInfo.h" // getSystemTotalRAM, isApplication32Bits, printAsRAM
+#include "Engine/NatronQSettings.h"
 #include "Engine/Node.h"
 #include "Engine/GPUContextPool.h"
 #include "Engine/GPURender.h"
@@ -2122,7 +2123,7 @@ Settings::restorePluginSettings()
         return;
     }
     const PluginsMap& plugins = appPTR->getPluginsList();
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
 
     for (PluginsMap::const_iterator it = plugins.begin(); it != plugins.end(); ++it) {
         if ( it->first.empty() ) {
@@ -2184,7 +2185,7 @@ void
 Settings::savePluginsSettings()
 {
     const PluginsMap& plugins = appPTR->getPluginsList();
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
 
     for (PluginsMap::const_iterator it = plugins.begin(); it != plugins.end(); ++it) {
         assert(it->second.size() > 0);
@@ -2235,7 +2236,7 @@ Settings::saveSettings(const std::vector<KnobI*>& knobs,
         savePluginsSettings();
     }
     std::vector<KnobI*> changedKnobs;
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
 
     settings.setValue(QString::fromUtf8(kQSettingsSoftwareMajorVersionSettingName), NATRON_VERSION_MAJOR);
     for (U32 i = 0; i < knobs.size(); ++i) {
@@ -2316,7 +2317,7 @@ Settings::saveSettings(const std::vector<KnobI*>& knobs,
 void
 Settings::restoreKnobsFromSettings(const std::vector<KnobI*>& knobs)
 {
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
 
     for (U32 i = 0; i < knobs.size(); ++i) {
         KnobStringBase* isString = dynamic_cast<KnobStringBase*>(knobs[i]);
@@ -3064,7 +3065,7 @@ Settings::removeSettingsFile()
     // When saving is off (--no-settings, --test which implies it, or --setting), the settings file
     // is not the session's: leave it alone (#1728).
     if ( _saveSettings->getValue() ) {
-        QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        NatronQSettings settings;
 
         if ( !QFile::remove( settings.fileName() ) ) {
             qDebug() << "Failed to remove settings ( " << settings.fileName() << " ).";
@@ -3595,7 +3596,7 @@ Settings::appendPythonGroupsPath(const std::string& path)
     if ( isUsingDefaultSettings() ) {
         return; // --no-settings (and --test): the path is not saved in the user's preferences
     }
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
     settings.setValue( QString::fromUtf8( _templatesPluginPaths->getName().c_str() ), QVariant( QString::fromUtf8( _templatesPluginPaths->getValue(0).c_str() ) ) );
 }
 

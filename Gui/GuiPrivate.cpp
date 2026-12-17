@@ -71,6 +71,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include "Engine/KnobFile.h"
 #include "Engine/KnobSerialization.h"
 #include "Engine/Lut.h"
+#include "Engine/NatronQSettings.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/OutputSchedulerThread.h"
@@ -622,7 +623,7 @@ GuiPrivate::checkProjectLockAndWarn(const QString& projectPath,
 void
 GuiPrivate::restoreGuiGeometry()
 {
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
 
     settings.beginGroup( QString::fromUtf8("MainWindow") );
 
@@ -711,7 +712,7 @@ GuiPrivate::saveGuiGeometry()
     if ( appPTR->isDialogsDisabled() || appPTR->getCurrentSettings()->isUsingDefaultSettings() ) {
         return;
     }
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
 
     settings.beginGroup( QString::fromUtf8("MainWindow") );
     settings.setValue( QString::fromUtf8("pos"), _gui->pos() );

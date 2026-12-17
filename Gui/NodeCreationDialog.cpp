@@ -50,6 +50,7 @@ CLANG_DIAG_ON(uninitialized)
 
 #include "Engine/AppManager.h"
 #include "Global/QtCompat.h"
+#include "Engine/NatronQSettings.h"
 #include "Engine/Plugin.h"
 #include "Gui/GuiTest.h"
 #include "Gui/LineEdit.h"
@@ -388,7 +389,7 @@ incrementPluginWeight(const QString& pluginID,
     if ( appPTR->isTestMode() ) {
         return; // a test does not change the user's Tab completion ranking
     }
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
     QString propName( pluginID + QString::number(majVersion) + QString::fromUtf8("_tab_weight") );
     int curValue = settings.value( propName, QVariant(0) ).toInt();
 
@@ -465,7 +466,7 @@ NodeCreationDialog::NodeCreationDialog(const QString& initialFilter,
     }
 
     CompleterLineEdit::PluginsNamesMap pluginsMap;
-    const QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    const NatronQSettings settings;
     QString initialFilterName;
     for (std::size_t i = 0; i < entries.size(); ++i) {
         const Entry& entry = entries[i];
