@@ -103,11 +103,28 @@ NATRON_REPO_OVERRIDES_REQUIRED="
 qt5-base
 libultrahdr
 "
+# Overrides that only the qt5 flavour installs (SDK_FLAVOUR, default qt5; the repository has the
+# packages of both, natron-build-deps-qt5 and natron-build-deps-qt6): the Qt 6 builds (RB-2.7)
+# use MSYS2's qt6-base, which needs neither fix, and no Qt 5.
+NATRON_REPO_OVERRIDES_QT5="
+qt5-base
+"
+
+# natron_repo_overrides: the NATRON_REPO_OVERRIDES of the flavour, one per line
+natron_repo_overrides() {
+  local name
+  for name in ${NATRON_REPO_OVERRIDES}; do
+    if [[ ${SDK_FLAVOUR:-qt5} != qt5 && " ${NATRON_REPO_OVERRIDES_QT5//$'\n'/ } " == *" ${name} "* ]]; then
+      continue
+    fi
+    echo "${name}"
+  done
+}
 
 natron_repo_install_overrides() {
   local msys_repo="${MSYSTEM,,}"
   local name pkg natron_ver msys_ver
-  for name in ${NATRON_REPO_OVERRIDES}; do
+  for name in $(natron_repo_overrides); do
     pkg="${MINGW_PACKAGE_PREFIX}-${name}"
     natron_ver=$(pacman -Sl natron 2>/dev/null | awk -v p="${pkg}" '$2 == p {print $3}')
     if [[ -z ${natron_ver} ]]; then

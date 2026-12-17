@@ -57,7 +57,7 @@ jobs:
         shell: bash
         run: |
           # RB-2.6 has no Qt 6 CI jobs: the Qt 6 build is verified on RB-2.7 (CLAUDE.md)
-          echo "::error::TODO(Qt6): port the CLANGARM64 job of #1494 to Qt 6 (qt6-base, qt6-5compat, pyside6, shiboken6) on RB-2.7"
+          echo "::error::TODO(Qt6): port the CLANGARM64 job of #1494 to Qt 6 (qt6-base, pyside6, shiboken6) on RB-2.7"
           exit 1
 
       - name: Checkout branch
