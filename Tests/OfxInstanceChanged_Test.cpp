@@ -49,6 +49,7 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/Project.h"
+#include "Engine/PythonUndoGroup.h"
 
 #include "OfxTestPlugin.h"
 
@@ -264,6 +265,53 @@ TEST_F(OfxInstanceChangedTest, RestoreDefaults)
     EXPECT_EQ( 1, delta("Params.begin") );
     EXPECT_EQ( 1, delta("Params.begin." kOfxChangeUserEdited) );
     expectNoError();
+}
+
+// The undo and the redo of a Python undo group (app.undoGroup(), PythonUndoGroupCommand) put the values back with
+// cloneAndUpdateGui(), which tells the plug-in nothing: it got no kOfxActionInstanceChanged for the parameters that
+// changed, and kept the state of the edits that were undone (#2788). They are user edits: one bracket with
+// kOfxChangeUserEdited ("this includes undo/redos", OFX 1.5.1 ofxCore.h, kOfxActionBeginInstanceChanged) around one
+// kOfxActionInstanceChanged per restored parameter.
+TEST_F(OfxInstanceChangedTest, PythonUndoGroupUndoAndRedo)
+{
+    if ( skipped() ) {
+        return;
+    }
+    KnobIntPtr a = intKnob("intFrom");
+    KnobDoublePtr b = std::dynamic_pointer_cast<KnobDouble>( _node->getKnobByName("doubleFrom") );
+    ASSERT_TRUE(a && b);
+    const int a0 = a->getValue();
+    const double b0 = b->getValue();
+    ASSERT_TRUE( (a0 != 3) && (b0 != 2.5) );
+
+    // what "with app.undoGroup('Two values'): a.setValue(3); b.setValue(2.5)" does
+    PythonUndoGroupCommand command("Two values");
+    command.recordKnob(a);
+    command.recordKnob(b);
+    a->setValue(3, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL);
+    b->setValue(2.5, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL);
+    command.finish();
+    ASSERT_FALSE( command.isEmpty() );
+    command.redo(); // the first redo does nothing: the edits are made
+
+    for (int step = 0; step < 2; ++step) {
+        const bool undo = (step == 0);
+        SCOPED_TRACE(undo ? "undo" : "redo");
+        resetCounters();
+        const int icA = NatronTestPlugin::counter("Params.instanceChanged.intFrom");
+        const int icB = NatronTestPlugin::counter("Params.instanceChanged.doubleFrom");
+        if (undo) {
+            command.undo();
+        } else {
+            command.redo();
+        }
+        EXPECT_EQ( undo ? a0 : 3, a->getValue() );
+        EXPECT_DOUBLE_EQ( undo ? b0 : 2.5, b->getValue() );
+        EXPECT_EQ( icA + 1, NatronTestPlugin::counter("Params.instanceChanged.intFrom") );
+        EXPECT_EQ( icB + 1, NatronTestPlugin::counter("Params.instanceChanged.doubleFrom") );
+        EXPECT_EQ( 1, delta("Params.begin." kOfxChangeUserEdited) );
+        expectNoError();
+    }
 }
 
 // Setting or removing an expression from Python (Param.setExpression()) changes the value of the parameter: the

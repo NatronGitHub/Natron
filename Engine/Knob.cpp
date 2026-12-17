@@ -7294,13 +7294,27 @@ KnobHolder::resetKnobsToDefaultValues(const std::list<KnobIPtr>& knobs,
         }
     }
 
-    // Then call the knob changed handlers, in one group of value changes: an OpenFX effect gets a single
+    // Then call the knob changed handlers; the value changes were blocked above, so the listeners (slaves,
+    // expressions) were not refreshed either
+    callKnobsChangedHandlers(knobs, eValueChangedReasonRestoreDefault, time, true, dimension);
+}
+
+void
+KnobHolder::callKnobsChangedHandlers(const std::list<KnobIPtr>& knobs,
+                                     ValueChangedReasonEnum reason,
+                                     double time,
+                                     bool refreshListeners,
+                                     int dimension)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+
+    // In one group of value changes: an OpenFX effect gets a single
     // kOfxActionBeginInstanceChanged/kOfxActionEndInstanceChanged pair around the kOfxActionInstanceChanged actions of
     // its parameters. In a block, declared first and ended last: what the plug-in sets in its
     // kOfxActionEndInstanceChanged is evaluated once the action has returned (#2102).
     KnobChanges_RAII changes(this);
     KnobsValuesChangedGroup_RAII group(this);
-    group.setReason(eValueChangedReasonRestoreDefault);
+    group.setReason(reason);
     for (std::list<KnobIPtr>::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
         const KnobIPtr& knob = *it;
         if (!knob) {
@@ -7308,11 +7322,10 @@ KnobHolder::resetKnobsToDefaultValues(const std::list<KnobIPtr>& knobs,
         }
         KnobHolder* holder = knob->getHolder();
         if (holder) {
-            holder->onKnobValueChanged_public(knob.get(), eValueChangedReasonRestoreDefault, time, ViewIdx(0), true);
+            holder->onKnobValueChanged_public(knob.get(), reason, time, ViewIdx(0), true);
         }
-        // the value changes were blocked above, so the listeners (slaves, expressions) were not refreshed
-        if ( !knob->isListenersNotificationBlocked() ) {
-            knob->refreshListenersAfterValueChange(ViewSpec::all(), eValueChangedReasonRestoreDefault, dimension);
+        if ( refreshListeners && !knob->isListenersNotificationBlocked() ) {
+            knob->refreshListenersAfterValueChange(ViewSpec::all(), reason, dimension);
         }
     }
 }
