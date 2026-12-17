@@ -36,7 +36,6 @@
 #include <QSplitter>
 #include <QHeaderView>
 #include <QUndoStack> // QtWidgets (Qt5), QtGui (Qt6)
-#include <QAction>
 GCC_DIAG_UNUSED_PRIVATE_FIELD_OFF
 // /opt/local/include/QtGui/qmime.h:119:10: warning: private field 'type' is not used [-Wunused-private-field]
 #include <QMouseEvent>
@@ -126,8 +125,6 @@ struct CurveEditorPrivate
     LineEdit* filterEdit;
     QWidget* leftPaneContainer;
     QVBoxLayout* leftPaneLayout;
-    std::unique_ptr<QUndoStack> undoStack;
-    QAction* undoAction, *redoAction;
     QWidget* expressionContainer;
     QHBoxLayout* expressionLayout;
     Label* knobLabel;
@@ -148,9 +145,6 @@ struct CurveEditorPrivate
         , filterEdit(0)
         , leftPaneContainer(0)
         , leftPaneLayout(0)
-        , undoStack(new QUndoStack)
-        , undoAction(0)
-        , redoAction(0)
         , expressionContainer(0)
         , expressionLayout(0)
         , knobLabel(0)
@@ -170,11 +164,6 @@ CurveEditor::CurveEditor(Gui* gui,
     , _imp( new CurveEditorPrivate() )
 {
     setObjectName( QString::fromUtf8("CurveEditor") );
-    _imp->undoAction = _imp->undoStack->createUndoAction( this, tr("&Undo") );
-    _imp->undoAction->setShortcuts(QKeySequence::Undo);
-    _imp->redoAction = _imp->undoStack->createRedoAction( this, tr("&Redo") );
-    _imp->redoAction->setShortcuts(QKeySequence::Redo);
-
     _imp->mainLayout = new QVBoxLayout(this);
     _imp->mainLayout->setContentsMargins(0, 0, 0, 0);
     _imp->mainLayout->setSpacing(0);
@@ -332,11 +321,6 @@ CurveEditor::recursiveSelect(QTreeWidgetItem* cur,
             }
         }
     }
-}
-
-std::pair<QAction*, QAction*> CurveEditor::getUndoRedoActions() const
-{
-    return std::make_pair(_imp->undoAction, _imp->redoAction);
 }
 
 void
