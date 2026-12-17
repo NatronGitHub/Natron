@@ -180,10 +180,10 @@ Reference host: its features, not its bugs
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Where a plug-in matches a reference-host node, it reproduces its features,
-never its bugs (with one exception, below).
+never its bugs (with two exceptions, below).
 
 - **No option or code path that reproduces a defect** of the reference host.
-  One exception: the "Rows (compat)" option of the transform plug-ins'
+  First exception: the "Rows (compat)" option of the transform plug-ins'
   Downscale Filtering (SupportExt's Transform3x3 family) reproduces the
   reference host's Rows filter, its known defects included, within a few ulp
   (see `Code (plug-ins)`_), next to Rows, which keeps the fixed filter. It
@@ -191,6 +191,12 @@ never its bugs (with one exception, below).
   float arithmetic. SupportExt's ``doc/filtering.md`` lists every defect it
   reproduces. The option's parity tests are strict passes at the standard
   tolerance, with no twin; Rows keeps its pairs of tests.
+
+  The second exception: a ScreenKeyer or MatchGrade build with the macro
+  ``SCREENKEYER_KL_COMPAT`` or ``MATCHGRADE_NX_COMPAT`` defined reproduces
+  the reference host's behaviour, its defects included. The macro is off by
+  default, and no build option or parameter sets it; the default build keeps
+  its strict xfails and passing twins for those differences.
 - **No bit-exact parity code:** no ``-ffp-contract=off``, no ``volatile``
   variables or split statements to stop fused multiply-adds, no float-only
   arithmetic to land on the reference's ties ("Rows (compat)" excepted, above).
@@ -1915,6 +1921,12 @@ and the rule each one replaced, so that the rules themselves need no dates:
        Downscale Filtering's "Rows (compat)" reproduces the reference host's
        Rows, its known defects included, within a few ulp, next to Rows,
        which keeps the fixed filter (it replaced "no exception").
+   * - 2026-12-16
+     - A second exception: a ScreenKeyer or MatchGrade build with its
+       compatibility macro defined reproduces the reference host's
+       behaviour, its defects included; the macro is off by default, and the
+       default build keeps its strict xfails and twins for those differences
+       (it replaced "one exception").
    * - 2026-12-17
      - "Rows (compat)" may compute in float where a reproduced defect comes
        from the reference's float arithmetic, an exception to "no bit-exact
