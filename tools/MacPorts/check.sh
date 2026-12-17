@@ -19,8 +19,8 @@
 #   file referenced only through a variable (patch-${version}.diff, a foreach
 #   over a list) is reported too, so read the Portfile before removing it.
 # A port counts as installed if its name or one of its subports is installed.
-# For aqua/qt5, whose subports other than qtbase, qtimageformats, qtsvg and qttools (built here, with
-# KDE's patches) come from MacPorts' binary archives, report a
+# For aqua/qt5, whose subports other than qtbase and qttools (built here, with KDE's patches) come
+# from MacPorts' binary archives, report a
 # Natron patchfile that is neither for qtbase nor listed as build-only (see the Portfile).
 # For the whole overlay, also report port directories without a Portfile
 # (MacPorts ignores them; a directory with a README.md is assumed to be kept
@@ -229,8 +229,7 @@ for d in $(find . -mindepth 2 -maxdepth 2 -type d -not -path './skills*' | sed '
     fi
 done
 
-# aqua/qt5 installs its subports other than qtbase, qtimageformats, qtsvg and qttools from MacPorts'
-# binary archives
+# aqua/qt5 installs its subports other than qtbase and qttools from MacPorts' binary archives
 # (natron_archive_subports in its Portfile): a Natron patch on one of them would be lost. Every
 # patchfile that Portfile.patch adds must be for qtbase (patch-qtbase-*, always built here) or
 # listed in natron_archive_build_only_patches (a patch that only changes the build, not the result).

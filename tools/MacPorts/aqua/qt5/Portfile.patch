@@ -1,5 +1,5 @@
 --- Portfile.orig	2026-12-17 08:29:09
-+++ Portfile	2026-12-17 08:31:00
++++ Portfile	2026-12-17 08:34:29
 @@ -89,6 +89,13 @@
      # Backport fix for bundled libpng
      patchfiles-append   patch-qtwebengine-libpng.diff
@@ -23,24 +23,6 @@
          "License: "
      }
      qtcharts {
-@@ -369,7 +376,7 @@
-         {"Qt Image Formats"}
-         ""
-         "variant overrides: "
--        "revision 0"
-+        "revision 1"
-         "License: "
-     }
-     qtlocation {
-@@ -639,7 +646,7 @@
-         {"Qt SVG"}
-         ""
-         "variant overrides: "
--        "revision 0"
-+        "revision 1"
-         "License: "
-     }
-     qttools {
 @@ -654,7 +661,7 @@
          {"Qt Designer" "Qt Help" "Qt UI Tools"}
          ""
@@ -50,10 +32,13 @@
          "License: "
      }
      qttranslations {
-@@ -988,6 +995,43 @@
-     }
- }
- 
+@@ -985,7 +992,34 @@
+     pre-fetch {
+         ui_error "${subport} requires macOS 10.12 or later"
+         return -code error "incompatible OS version"
++    }
++}
++
 +# Natron: KDE's Qt5 Patch Collection (https://community.kde.org/Qt5PatchCollection): the fixes
 +# that KDE backports from Qt 6 to its kde/5.15 branch of each module, on top of the last
 +# open-source 5.15 release (the v5.15.19-lts-lgpl tag), as in Natron's Linux SDK
@@ -62,39 +47,27 @@
 +# (the "dummy" parameter takes the distfile name that MacPorts appends to the site), or else
 +# from Natron's SDK source mirror on SourceForge, where the Linux SDK also finds it. Each diff
 +# is `git diff --full-index <tag commit> <kde/5.15 commit>` of the module's KDE clone, which can
-+# regenerate or check it. qtxmlpatterns has no KDE commit. Fields: tag commit, kde/5.15 commit,
-+# rmd160, sha256, size (the sha256 is also in tools/jenkins/include/scripts/pkg/qt5.sh).
++# regenerate or check it. Only for the modules that the packages ship: qtsvg and qtimageformats
++# are installed only because py311-pyside2 depends on them, and the packages leave them out
++# (tools/jenkins/qt-modules.sh); qtxmlpatterns has no KDE commit. Fields: tag commit, kde/5.15
++# commit, rmd160, sha256, size (the sha256 is also in tools/jenkins/include/scripts/pkg/qt5.sh).
 +array set kde_patches {
 +    qtbase {
 +        c68297f66533200c9ff626b056d096c78b4b94db 46aa5835798404f6608c9c3b881819ee10c5d351
 +        d301432f8446725222a23932f63a2f6795eaf2e7
 +        cb1eb226c027b628c2f9ed4b9a796666e60129e7f04b2285943cfc78fbbbfd0a
 +        4786541
-+    }
-+    qtsvg {
-+        62c4a8da3114174ea5b2c4ea46d2ab848066d534 d2abfb9cb1f036446e5913fadb0f065dab9f0159
-+        f93c15d8756c67c4815e18f67ec28a1894de70c6
-+        0c42253a3e74905f8bbf6a42f5d39b574f6cd3f7372668d323a8c2d75eb548de
-+        3717
-+    }
-+    qtimageformats {
-+        ba9056b12830318729e88d7444ea6a13e3f38e43 4076e38d68f05f5e1bcdedb79442d9008f18702c
-+        f48d4dea94903449414f0bbc6f1e04eb2a79e4a1
-+        ae6ec96f5e4b700902179f38335bdb576fc85947a07c25102502da48db07186a
-+        3658
-+    }
+     }
 +    qttools {
 +        58e16bdc8e3e05dcf1770475237cb876044abc36 3e3ab58b40734a1b9bbb7e72b2969d1f752351b1
 +        6a6a2c414d81433e347f149d17b1311a714dff97
 +        e0ffe7e10cb5af5477faa8096c9f3b8b8c1fad40af7c14c7ce0d44faf7404238
 +        2845
 +    }
-+}
-+
- foreach {module module_info} [array get modules] {
+ }
  
-     set revision_string [string trim [lindex ${module_info} 7]]
-@@ -1007,7 +1051,32 @@
+ foreach {module module_info} [array get modules] {
+@@ -1007,7 +1041,32 @@
          # see https://bugreports.qt.io/browse/QTBUG-35514
          build.target
  
@@ -128,10 +101,11 @@
              checksums                                        \
                  rmd160  [lindex [lindex ${module_info} 0] 0] \
                  sha256  [lindex [lindex ${module_info} 0] 1] \
-@@ -1088,6 +1157,20 @@
+@@ -1087,6 +1146,20 @@
+             # macOS Tahoe removed AGL.framework
              # https://trac.macports.org/ticket/72729
              patchfiles-append patch-qtbase-tahoe-no-agl-framework.diff
- 
++
 +            # Natron: fix a lost wake-up in the non-futex QMutex on arm64 (NatronGitHub/Natron#1451):
 +            # derefWaiters() must be a release, the waiters CAS in lockInternal() an acquire
 +            # (repro, litmus tests and the Qt dev patch: tools/qt-mutex-repro). No Qt6 counterpart needed:
@@ -145,11 +119,10 @@
 +            # https://github.com/qt/qtbase/commit/4292ad0292e719bf57b2bd1e8b2d1e156264faad.
 +            # No Qt6 counterpart needed: Qt 6 has it.
 +            patchfiles-append patch-qtbase-qmenu-mouse-jitter.diff
-+
+ 
              # find the Rez program
              patchfiles-append patch-find_rez.diff
-             post-patch {
-@@ -1095,6 +1178,13 @@
+@@ -1095,6 +1168,13 @@
                      "s|__MACPORTS_Rez__|[exec -ignorestderr xcrun --find Rez]|g" \
                      mkspecs/common/mac.conf \
                      mkspecs/features/mac/rez.prf
@@ -163,18 +136,19 @@
              }
  
              #-----------------------------------------------------------------------------
-@@ -2365,3 +2455,38 @@
+@@ -2364,4 +2444,39 @@
+             conflicts-delete ${qt_replace_name}-qtbase
          }
      }
- }
++}
 +
 +# Natron: MacPorts only installs a port from a binary archive if the port's own ports tree lists
 +# archive sites, which this overlay doesn't: every qt5 subport would be built from source, and
 +# qt5-qtwebengine needs a full Xcode to build (use_xcode yes), which Natron's macOS 14 SDK image
 +# doesn't have (Command Line Tools only). The subports listed here are unchanged in the overlay,
 +# so they may come from MacPorts' archives (when there is one for this macOS and these variants);
-+# qt5-qtbase, qt5-qtimageformats, qt5-qtsvg and qt5-qttools, which have KDE's patches (kde_patches
-+# above) and, for qtbase, Natron's, are always built here. The only Natron patch outside
++# qt5-qtbase and qt5-qttools, which have KDE's patches (kde_patches above) and, for qtbase,
++# Natron's, are always built here. The only Natron patch outside
 +# qtbase, ${natron_archive_build_only_patches}, only fixes the qtwebengine build with the macOS 27
 +# SDK, not what it installs. A Natron change to one of these subports must bump its revision
 +# (MacPorts then finds no archive for it), or remove it from the list. tools/MacPorts/check.sh
@@ -188,13 +162,13 @@
 +set natron_archive_build_only_patches {patch-qtwebengine-sandbox-kSBXProfile-macos27.diff}
 +set natron_archive_subports {
 +    qt5 qt5-qt3d qt5-qtcharts qt5-qtconnectivity qt5-qtdatavis3d qt5-qtdeclarative qt5-qtgamepad
-+    qt5-qtgraphicaleffects qt5-qtlocation qt5-qtlottie qt5-qtmacextras
++    qt5-qtgraphicaleffects qt5-qtimageformats qt5-qtlocation qt5-qtlottie qt5-qtmacextras
 +    qt5-qtmultimedia qt5-qtnetworkauth qt5-qtquick3d qt5-qtquickcontrols qt5-qtquickcontrols2
 +    qt5-qtquicktimeline qt5-qtremoteobjects qt5-qtscript qt5-qtscxml qt5-qtsensors qt5-qtserialbus
-+    qt5-qtserialport qt5-qtspeech qt5-qttranslations qt5-qtvirtualkeyboard
++    qt5-qtserialport qt5-qtspeech qt5-qtsvg qt5-qttranslations qt5-qtvirtualkeyboard
 +    qt5-qtwebchannel qt5-qtwebengine qt5-qtwebsockets qt5-qtwebview qt5-qtxmlpatterns
 +    qt5-sqlite-plugin
-+}
+ }
 +if {${subport} in ${natron_archive_subports}
 +    && ${prefix} eq "/opt/local"
 +    && ${frameworks_dir} eq "/opt/local/Library/Frameworks"

@@ -363,14 +363,14 @@ check_qt_refs() {
 # imageformats/, which also has qt5-qtwebengine's libqpdf.dylib, linking QtPdf and embedding
 # PDFium, when that port is installed; the SDK no longer has it), and the frameworks that these
 # plug-ins link: leave out the plug-ins that link a Qt framework that is not shipped
-# (qt-modules.sh) and the plug-in directories of NATRON_QT_PLUGIN_DIRS_LEFT_OUT, then these
-# frameworks. Nothing that stays may load them (check_qt_refs).
+# (qt-modules.sh), the plug-in directories of NATRON_QT_PLUGIN_DIRS_LEFT_OUT and the plug-ins of
+# NATRON_QT_PLUGINS_LEFT_OUT, then these frameworks. Nothing that stays may load them (check_qt_refs).
 echo "*** Removing the Qt plug-ins and frameworks that Natron doesn't ship"
 for plugin in "${package}/Contents/PlugIns"/*/*.dylib; do
     [ -f "${plugin}" ] || continue
     # (the Qt frameworks that the plug-in links)
     # shellcheck disable=SC2046 # (one framework name per word)
-    if ! natron_qt_plugin_dir_shipped "$(dirname "${plugin}")" ||
+    if ! natron_qt_plugin_shipped "${plugin}" ||
        ! natron_qt_shipped $(otool -L "${plugin}" | grep -o -E '/Qt[0-9A-Za-z]+\.framework/' | tr -d /); then
         echo "* Leaving out the Qt plug-in ${plugin#"${package}/Contents/PlugIns/"}"
         rm -f "${plugin}"
@@ -518,7 +518,7 @@ if [ ! -d "${package}/Contents/PlugIns" ] && [ -d "${QTDIR}/share/plugins" ]; th
     done
 fi
 # Now, because plugins were not installed (see see https://trac.macports.org/ticket/49344 ),
-# their dependencies were not installed either (e.g. QtSvg and QtXml for imageformats/libqsvg.dylib)
+# their dependencies were not installed either (e.g. QtDBus for platforms/libqcocoa.dylib)
 # Besides, PySide may also load other Qt Frameworks. We have to make sure they are all present
 echo "*** Installing Qt plugins dependencies"
 for qtlib in "${qt_libs[@]}"; do

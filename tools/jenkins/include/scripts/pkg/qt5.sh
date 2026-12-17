@@ -4,11 +4,11 @@
 # see https://www.linuxfromscratch.org/blfs/view/svn/x/qt5.html
 # Only the repositories of the Qt modules that the packages ship (tools/jenkins/qt-modules.sh,
 # #2311): qtbase (Core, Gui, Widgets, Network, Concurrent, DBus, PrintSupport, Xml, the xcb
-# platform plug-in), qtsvg (Svg), qtimageformats (more image format plug-ins), qttools (the UiTools library
-# of PySide2's QtUiTools) and qtxmlpatterns (for the shiboken2 generator, see pkg/pyside2.sh). The
-# others (qtwebengine, qt3d, qtdeclarative, qtmultimedia...) are skipped: without qtdeclarative,
-# PySide2's libpyside2 is built without the QML engine (Qml, in the list for macOS and Windows).
-QT5_REPOSITORIES="qtbase qtsvg qtimageformats qttools qtxmlpatterns"
+# platform plug-in), qttools (the UiTools library of PySide2's QtUiTools) and qtxmlpatterns (for
+# the shiboken2 generator, see pkg/pyside2.sh). The others (qtwebengine, qt3d, qtdeclarative,
+# qtmultimedia, qtsvg, qtimageformats...) are skipped: without qtdeclarative, PySide2's libpyside2
+# is built without the QML engine (Qml, in the list for macOS and Windows).
+QT5_REPOSITORIES="qtbase qttools qtxmlpatterns"
 QT5_VERSION=5.15.19
 QT5_VERSION_SHORT=${QT5_VERSION%.*}
 QT5_TAR="qt-everywhere-opensource-src-${QT5_VERSION}.tar.xz"
@@ -21,15 +21,14 @@ QT5_SITE="https://download.qt.io/archive/qt/${QT5_VERSION_SHORT}/${QT5_VERSION}/
 # downloaded at build time (it is too large for Natron's sources) and checked by its sha256; the
 # SDK source mirror ($THIRD_PARTY_SRC_URL) must have a copy. Each diff is
 # `git diff --full-index <tag commit> <kde/5.15 commit>` of the module's KDE clone.
-# qtxmlpatterns has no KDE commit. Fields: module, tag commit, kde/5.15 commit, sha256 of the diff.
+# Only for the modules of QT5_REPOSITORIES: qtxmlpatterns has no KDE commit.
+# Fields: module, tag commit, kde/5.15 commit, sha256 of the diff.
 # To update: the new kde/5.15 heads from `git ls-remote https://invent.kde.org/qt/qt/<module>.git`,
 # then the sha256 of each downloaded diff, here and with its rmd160 and size in kde_patches of
 # tools/MacPorts/aqua/qt5/Portfile (and the tag commits, if KDE retags); upload the new diffs to
 # the mirror.
 QT5_KDE_PATCHES=(
     "qtbase c68297f66533200c9ff626b056d096c78b4b94db 46aa5835798404f6608c9c3b881819ee10c5d351 cb1eb226c027b628c2f9ed4b9a796666e60129e7f04b2285943cfc78fbbbfd0a"
-    "qtsvg 62c4a8da3114174ea5b2c4ea46d2ab848066d534 d2abfb9cb1f036446e5913fadb0f065dab9f0159 0c42253a3e74905f8bbf6a42f5d39b574f6cd3f7372668d323a8c2d75eb548de"
-    "qtimageformats ba9056b12830318729e88d7444ea6a13e3f38e43 4076e38d68f05f5e1bcdedb79442d9008f18702c ae6ec96f5e4b700902179f38335bdb576fc85947a07c25102502da48db07186a"
     "qttools 58e16bdc8e3e05dcf1770475237cb876044abc36 3e3ab58b40734a1b9bbb7e72b2969d1f752351b1 e0ffe7e10cb5af5477faa8096c9f3b8b8c1fad40af7c14c7ce0d44faf7404238"
 )
 # qt5_kde_patch MODULE KDECOMMIT: the file name of the module's KDE diff in $SRC_PATH
