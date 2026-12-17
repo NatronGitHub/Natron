@@ -180,12 +180,20 @@ Reference host: its features, not its bugs
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Where a plug-in matches a reference-host node, it reproduces its features,
-never its bugs.
+never its bugs (with one exception, below).
 
 - **No option or code path that reproduces a defect** of the reference host.
+  One exception: the "Rows (compat)" option of the transform plug-ins'
+  Downscale Filtering (SupportExt's Transform3x3 family) reproduces the
+  reference host's Rows filter, its known defects included, within a few ulp
+  (see `Code (plug-ins)`_), next to Rows, which keeps the fixed filter. It
+  may compute in float where a reproduced defect comes from the reference's
+  float arithmetic. SupportExt's ``doc/filtering.md`` lists every defect it
+  reproduces. The option's parity tests are strict passes at the standard
+  tolerance, with no twin; Rows keeps its pairs of tests.
 - **No bit-exact parity code:** no ``-ffp-contract=off``, no ``volatile``
   variables or split statements to stop fused multiply-adds, no float-only
-  arithmetic to land on the reference's ties.
+  arithmetic to land on the reference's ties ("Rows (compat)" excepted, above).
 - **Production builds keep all their optimizations, but never**
   ``-ffast-math``: the handling of NaNs and infinities relies on its absence.
 - **Reference-host parity tests allow for rounding:** they compare with a
@@ -1902,3 +1910,12 @@ and the rule each one replaced, so that the rules themselves need no dates:
      - An official release, for the compatibility rule, is a final
        ``vX.Y.Z`` tag; beta and rc tags don't count (it replaced "a
        tag").
+   * - 2026-12-16
+     - One exception to "no option that reproduces a reference-host defect":
+       Downscale Filtering's "Rows (compat)" reproduces the reference host's
+       Rows, its known defects included, within a few ulp, next to Rows,
+       which keeps the fixed filter (it replaced "no exception").
+   * - 2026-12-17
+     - "Rows (compat)" may compute in float where a reproduced defect comes
+       from the reference's float arithmetic, an exception to "no bit-exact
+       parity code" for that option only.
