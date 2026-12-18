@@ -223,7 +223,8 @@ KnobGuiTable::createWidget(QHBoxLayout* layout)
     _imp->table->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     _imp->table->setAttribute(Qt::WA_MacShowFocusRect, 0);
     _imp->table->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    _imp->table->setDragDropMode(QAbstractItemView::InternalMove);
+    // the rows of a single-column table move by drag and drop (createItem()); TableView accepts only its own drags
+    _imp->table->setDragDropMode(QAbstractItemView::DragDrop);
     _imp->table->header()->setStretchLastSection(true);
     _imp->table->setUniformRowHeights(true);
     _imp->table->setItemDelegate( new KnobTableItemDelegate(knob, _imp->table) );
@@ -316,7 +317,8 @@ KnobGuiTablePrivate::createItem(const KnobTablePtr& knob,
             }
 
             if (values.size() == 1) {
-                flags |= Qt::ItemIsDragEnabled | Qt::ItemIsDropEnabled | Qt::ItemIsUserCheckable;
+                // dragged to reorder the rows; a drop goes between the rows, not onto a cell (TableView::dropEvent())
+                flags |= Qt::ItemIsDragEnabled;
             }
         }
         TableItem* cell = new TableItem;
@@ -528,22 +530,35 @@ KnobGuiTable::onItemAboutToDrop()
 void
 KnobGuiTable::onItemDropped()
 {
-    _imp->items.clear();
+    // the rows in their new order
+    const int rowCount = _imp->table->rowCount();
+    const int colCount = _imp->table->columnCount();
 
-    ///Rebuild the mapping
-    int rowCount = _imp->table->rowCount();
-    int colCount = _imp->table->columnCount();
+    _imp->items.assign( rowCount, Row() );
     for (int i = 0; i < rowCount; ++i) {
         Row& r = _imp->items[i];
         r.items.resize(colCount);
         for (int j = 0; j < colCount; ++j) {
             r.items[j] = _imp->table->item(i, j);
+            assert(r.items[j]);
         }
     }
     _imp->dragAndDropping = false;
 
-    //Now refresh the knob balue
-    onItemDataChanged(0);
+    KnobTablePtr knob = std::dynamic_pointer_cast<KnobTable>( getKnob() );
+    assert(knob);
+    if (!knob) {
+        return;
+    }
+    std::string oldTable = knob->getValue();
+    std::string newTable = _imp->encodeTable(knob);
+    if (newTable == oldTable) {
+        return;
+    }
+    // rows moved: their own undo step
+    KnobUndoCommand<std::string>* command = new KnobUndoCommand<std::string>( shared_from_this(), oldTable, newTable);
+    command->setMergeable(false);
+    pushUndoCommand(command);
 }
 
 void
