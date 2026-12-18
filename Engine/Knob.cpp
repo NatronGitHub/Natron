@@ -3272,15 +3272,14 @@ KnobHelperPrivate::parseListenersFromExpression(int dimension)
         throw std::runtime_error("KnobHelperPrivate::parseListenersFromExpression(): cannot copy the global variables of __main__");
     }
     std::string error;
-    bool ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, NULL, globals);
+    // The script can fail where the expression itself, which validateExpression() ran in a function at the current
+    // frame, doesn't: at frame 0 (1 / frame) or at the top level. The expression is valid: it registers what the script
+    // registered before it failed (nothing, when the expression failed), and is not refused. A project load
+    // (KnobSerialization::restoreExpressions()) would skip the expressions of the knob's other dimensions.
+    if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, NULL, globals) ) {
+        qDebug() << "the parameters that an expression reads are not all registered:" << error.c_str();
+    }
     Py_DECREF(globals);
-    if ( !error.empty() ) {
-        qDebug() << error.c_str();
-    }
-    assert(ok);
-    if (!ok) {
-        throw std::runtime_error("KnobHelperPrivate::parseListenersFromExpression(): interpretPythonScript(" + script + ") failed!");
-    }
 } // KnobHelperPrivate::parseListenersFromExpression
 
 std::string

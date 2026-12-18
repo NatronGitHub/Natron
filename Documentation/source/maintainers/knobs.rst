@@ -255,7 +255,10 @@ in the script into calls to ``addAsDependencyOf``, and runs it. Each call lands
 in ``Param::_addAsDependencyOf`` (``Engine/PyParameter.cpp``), which registers
 the expression's knob as a listener of the knob it reads (``addListener`` with
 ``isExpression`` true). Dependencies are therefore found by running the
-script: a knob that is only read in a branch that did not run is missed.
+script: a knob that is only read in a branch that did not run is missed. The
+script can fail where validation doesn't (an expression that raises at frame 0,
+such as ``1 / frame``): the expression is kept, with what the script
+registered before it failed.
 
 When a knob that an expression reads changes,
 ``refreshListenersAfterValueChange`` does not copy anything: it clears the

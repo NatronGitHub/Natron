@@ -381,3 +381,47 @@ TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall
     }
     to->clearExpression(0, true);
 }
+
+// The script that registers the parameters that an expression reads runs the expression at the top level, at frame 0
+// (KnobHelperPrivate::parseListenersFromExpression()), where an expression that validation accepts, at the current
+// frame, can fail: 1 / frame. The expression was refused, and a project load, whose restoreExpressions() catches the
+// error outside its loop over the dimensions, skipped the expressions of the knob's other dimensions (#3121). It is now
+// accepted and restored, with its value. The parameters it reads are not registered (the script fails before it gets
+// to them), as for an expression that Natron 2.5.0 could not parse, such as the second case.
+TEST_F(KnobExpressionCacheTest, AnExpressionThatFailsAtFrame0IsAccepted)
+{
+    if ( skipped() ) {
+        return;
+    }
+    KnobDoublePtr from = knob("doubleFrom");
+    KnobDoublePtr to = knob("doubleTo");
+    ASSERT_TRUE(from && to);
+    // doubleFrom is 10 x the frame, from frame 0 to frame 20
+    from->setValueAtTime(0., 0., ViewSpec::all(), 0);
+    from->setValueAtTime(20., 200., ViewSpec::all(), 0);
+
+    const std::string expressions[] = {
+        "ret = thisNode.doubleFrom.getValueAtTime(frame, 0) / frame",
+        "def target(x): return x\nret = target(thisNode.doubleFrom.getValueAtTime(frame, 0)) / frame",
+    };
+    for (const std::string& expression : expressions) {
+        SCOPED_TRACE(expression);
+        to->clearExpression(0, true);
+        try {
+            to->setExpression(0, expression, true /*hasRetVariable*/, true /*failIfInvalid*/);
+        } catch (const std::exception& e) {
+            ADD_FAILURE() << "refused: " << e.what();
+            continue;
+        }
+        std::string error;
+        EXPECT_TRUE( to->isExpressionValid(0, &error) ) << error;
+        EXPECT_NEAR( 10., to->getValueAtTime(5.), 1e-9 );
+
+        // as a project load restores it
+        to->clearExpression(0, true);
+        EXPECT_NO_THROW( to->restoreExpression(0, expression, true /*hasRetVariable*/) );
+        EXPECT_EQ( expression, to->getExpression(0) );
+        EXPECT_NEAR( 10., to->getValueAtTime(5.), 1e-9 );
+    }
+    to->clearExpression(0, true);
+}
