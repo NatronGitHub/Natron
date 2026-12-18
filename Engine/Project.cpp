@@ -498,9 +498,10 @@ getNodesGuiDataWithoutGui(const NodeCollection& collection)
         }
         std::list<NodeGuiSerializationPtr> children;
         const NodeGroup* isGroup = (*it)->isEffectGroup();
-        // the nodes of a PyPlug instance are placed by the PyPlug when it is loaded, unless they are those that the
-        // project saved for it (#2950)
-        if ( isGroup && ( !(*it)->isPyPlug() || (*it)->isPyPlugFromSavedGroup() ) ) {
+        // the nodes of every Group, those of a PyPlug made by its installed script included, as the GUI saves them
+        // (NodeGuiSerialization::initialize()): a Python project, which makes every PyPlug node from its saved Group,
+        // sets their positions, and saves them (#3036)
+        if (isGroup) {
             children = getNodesGuiDataWithoutGui(*isGroup);
         }
         NodeGuiSerializationPtr data = (*it)->getGuiDataWithoutGui();
