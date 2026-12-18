@@ -600,10 +600,16 @@ are the same in every workflow:
 Each workflow publishes one run at a time (the publish job's ``concurrency``
 group, one per workflow). The runs themselves are grouped per workflow, event
 and ref, so a weekly run and a manual run can build at the same time; the
-second to finish waits for the first to publish. ``gh release upload
---clobber`` deletes an asset and then uploads its replacement, so a publish
-that fails or is cancelled can leave an asset missing until the next run, and
-a download during a publish may fail.
+second to finish waits for the first to publish. Each new file is uploaded
+under a temporary name, ``uploading-<run>-<name>``, and replaces the asset of
+its name only once every file of the publish is up (``sdk_release.sh
+replace``): the old assets are renamed ``replaced-<run>-<name>``, the new ones
+get their names, then the old ones are deleted, and a failed rename puts the
+old ones back. A publish that fails leaves the previous assets in place, with
+the new files as ``uploading-<run>-<name>`` next to them; a run cancelled
+during the few seconds of the swap may leave some names as
+``replaced-<run>-<name>``. The next publish of those names deletes these
+leftovers. Only a download during the swap may fail.
 
 A ``macos_arm64.yml`` run with the ``dmg`` input (a DMG built elsewhere,
 e.g. in a ``tools/tart`` VM) builds nothing and never publishes to

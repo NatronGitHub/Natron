@@ -517,4 +517,5 @@ jobs:
         done
         # first and only line: the Natron commit (the per-arch commits files also have it)
         echo "$GITHUB_SHA" > dist/natron_testing-commit.txt
-        .github/workflows/attach_to_prerelease.sh natron_testing dist/natron_testing-commit.txt
+        # (replaced once the new one is up, as the other stable names: never missing)
+        .github/workflows/sdk_release.sh replace natron_testing dist/natron_testing-commit.txt
