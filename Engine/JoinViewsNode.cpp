@@ -25,6 +25,8 @@
 
 #include "JoinViewsNode.h"
 
+#include <algorithm> // find
+
 #include <QMutex>
 
 #include "Engine/AppInstance.h"
@@ -165,44 +167,53 @@ JoinViewsNode::getRegionOfDefinition(U64 /*hash*/,
 void
 JoinViewsNode::onProjectViewsChanged()
 {
-    std::size_t nInputs, oldNInputs;
+    std::vector<std::string> oldNames, newNames;
     {
         QMutexLocker k(&_imp->inputsMutex);
         const std::vector<std::string>& views = getApp()->getProject()->getProjectViewNames();
 
+        oldNames = _imp->inputs;
         //Reverse names
-        oldNInputs = _imp->inputs.size();
-        nInputs = views.size();
-        _imp->inputs.resize(nInputs);
-        for (std::size_t i = 0; i < nInputs; ++i) {
-            _imp->inputs[i] = views[nInputs - 1 - i];
+        const std::size_t nViews = views.size();
+        _imp->inputs.resize(nViews);
+        for (std::size_t i = 0; i < nViews; ++i) {
+            _imp->inputs[i] = views[nViews - 1 - i];
         }
+        newNames = _imp->inputs;
     }
+    const int oldNInputs = (int)oldNames.size();
+    const int nInputs = (int)newNames.size();
     std::vector<NodePtr> inputs(oldNInputs);
     NodePtr node = getNode();
 
-    for (std::size_t i = 0; i < oldNInputs; ++i) {
+    for (int i = 0; i < oldNInputs; ++i) {
         inputs[i] = node->getInput(i);
     }
     node->initializeInputs();
 
-    //Reconnect the inputs
-    int index = oldNInputs - 1;
-    if (index >= 0) {
-        node->beginInputEdition();
-
-        for (int i = (int)nInputs - 1; i  >= 0; --i, --index) {
-            node->disconnectInput(i);
-            if (index >= 0) {
-                if (inputs[index]) {
-                    node->connectInput(inputs[index], i);
-                }
+    if (oldNInputs == 0) {
+        return;
+    }
+    // Reconnect each input to the node of its view, found by name: the views may have been reordered, or a view
+    // other than the last one removed (#3077). A view whose name is new takes the node of the view that had its
+    // index, if that view's name is gone (a renamed view).
+    node->beginInputEdition();
+    for (int i = 0; i < nInputs; ++i) {
+        int from = (int)( std::find(oldNames.begin(), oldNames.end(), newNames[i]) - oldNames.begin() );
+        if (from == oldNInputs) {
+            const int view = nInputs - 1 - i;
+            from = oldNInputs - 1 - view;
+            if ( (from < 0) || ( std::find(newNames.begin(), newNames.end(), oldNames[from]) != newNames.end() ) ) {
+                from = -1;
             }
         }
-
-        node->endInputEdition(true);
+        node->disconnectInput(i);
+        if ( (from >= 0) && inputs[from] ) {
+            node->connectInput(inputs[from], i);
+        }
     }
-}
+    node->endInputEdition(true);
+} // JoinViewsNode::onProjectViewsChanged
 
 NATRON_NAMESPACE_EXIT
 
