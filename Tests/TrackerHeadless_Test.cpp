@@ -68,6 +68,7 @@
 // From Engine/TrackerContextPrivate.h and Engine/TrackerNodeInteract.h, which need headers that the tests
 // don't have (libmv, QtConcurrent)
 #define kTrackerUIParamTrackNext "trackNext"
+#define kTrackerUIParamTrackFW "trackFW"
 #define kTrackerParamAutoGenerateTransform "autoComputeransform"
 #define kTrackerParamGenerateTransform "computeTransform"
 #define kTrackerParamMotionType "motionType"
@@ -835,5 +836,87 @@ TEST_F(TrackerHeadlessTest, PythonIsTrackingUntilTheEnd)
     EXPECT_EQ( 3, center->getKeyFramesCount(ViewSpec::all(), 0) ) << "isTracking() was False before the end of the tracking";
     EXPECT_FALSE( _context->isTrackingQueuedOrActive() );
     // the events posted by the tracking
+    QCoreApplication::processEvents();
+}
+
+// Tracker.stopTracking() called right after Tracker.startTracking(), before the tracking thread has taken the task,
+// stops the tracking: no frame is tracked. It did nothing when the thread was idle after a previous tracking, and the
+// tracking ran to its end (#2239). The first tracking (frame 2) leaves the thread idle.
+TEST_F(TrackerHeadlessTest, PythonStopTrackingRightAfterStart)
+{
+    if ( skipped() || !NatronTest::requirePlugins({ PLUGINID_OFX_CHECKERBOARD }, "openfx-misc") ) {
+        return;
+    }
+    ASSERT_TRUE(_tracker && _context && _track);
+    NatronTest::NodeScope nodes;
+    NodePtr checkerBoard = nodes.create(PLUGINID_OFX_CHECKERBOARD);
+    ASSERT_TRUE( bool(checkerBoard) );
+    ASSERT_TRUE( _tracker->connectInput(checkerBoard, 0) );
+    // a corner of the checkerboard (64x64 boxes)
+    KnobDoublePtr center = _track->getCenterKnob();
+    center->setValueAtTime(1, 256., ViewSpec::all(), 0);
+    center->setValueAtTime(1, 256., ViewSpec::all(), 1);
+
+    const std::string script =
+        "import time\n"
+        "tracker = " + _tracker->getApp()->getAppIDString() + ".getNode('" + _tracker->getFullyQualifiedName() + "').getTrackerContext()\n"
+        "deadline = time.time() + 60\n"
+        "tracker.startTracking(tracker.getAllTracks(), 1, 3, True)\n"
+        "while tracker.isTracking() and time.time() < deadline:\n"
+        "    time.sleep(0.01)\n"
+        "tracker.startTracking(tracker.getAllTracks(), 3, 50, True)\n"
+        "tracker.stopTracking()\n"
+        "while tracker.isTracking() and time.time() < deadline:\n"
+        "    time.sleep(0.01)\n"
+        "ended = not tracker.isTracking()\n"
+        "del tracker\n"
+        "assert ended, 'the tracking did not end'\n"
+        "del ended, deadline\n";
+    std::string error, output;
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
+    // the keyframes at frames 1 to 3: the first tracking, and none of the second one, or one if the tracking thread took
+    // the task and tracked its first frame before the stop (a loaded machine); without the fix: 49
+    EXPECT_LE( center->getKeyFramesCount(ViewSpec::all(), 0), 4 ) << "stopTracking() did not stop the tracking";
+    EXPECT_FALSE( _context->isTrackingQueuedOrActive() );
+    // the events posted by the tracking
+    QCoreApplication::processEvents();
+}
+
+// The Track Forward button, clicked again right after it started a tracking, stops it before its first frame: it
+// started a second tracking while the first one waited for the tracking thread (#2239)
+TEST_F(TrackerHeadlessTest, TrackForwardClickedTwiceStops)
+{
+    if ( skipped() || !NatronTest::requirePlugins({ PLUGINID_OFX_CHECKERBOARD }, "openfx-misc") ) {
+        return;
+    }
+    ASSERT_TRUE(_tracker && _context && _track);
+    NatronTest::NodeScope nodes;
+    NodePtr checkerBoard = nodes.create(PLUGINID_OFX_CHECKERBOARD);
+    ASSERT_TRUE( bool(checkerBoard) );
+    ASSERT_TRUE( _tracker->connectInput(checkerBoard, 0) );
+    KnobDoublePtr center = _track->getCenterKnob();
+    center->setValueAtTime(1, 256., ViewSpec::all(), 0);
+    center->setValueAtTime(1, 256., ViewSpec::all(), 1);
+    _context->addTrackToSelection(_track, TrackerContext::eTrackSelectionInternal);
+    _tracker->getApp()->getTimeLine()->seekFrame(1, false, 0, eTimelineChangeReasonOtherSeek);
+
+    KnobButtonPtr trackFw = knob<KnobButton>(kTrackerUIParamTrackFW);
+    ASSERT_TRUE( bool(trackFw) );
+    trackFw->trigger(); // as ButtonParam.trigger() in Python
+    ASSERT_TRUE( _context->isTrackingQueuedOrActive() ) << "the Track Forward button did not start a tracking";
+    trackFw->trigger();
+
+    QElapsedTimer timer;
+    timer.start();
+    while ( _context->isTrackingQueuedOrActive() && (timer.elapsed() < 60000) ) {
+        QCoreApplication::processEvents();
+        QThread::msleep(10);
+    }
+    EXPECT_FALSE( _context->isTrackingQueuedOrActive() ) << "the tracking did not end";
+    // the keyframe at frame 1, and one more if the tracking thread tracked its first frame before the second click (a
+    // loaded machine); without the fix: 250
+    EXPECT_LE( center->getKeyFramesCount(ViewSpec::all(), 0), 2 ) << "the second click did not stop the tracking";
+    // a tracking stopped before its first frame doesn't move the timeline (it moved to the frame before the start)
+    EXPECT_EQ( 1, _tracker->getApp()->getTimeLine()->currentFrame() );
     QCoreApplication::processEvents();
 }

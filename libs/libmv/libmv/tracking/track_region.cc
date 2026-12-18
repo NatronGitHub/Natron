@@ -766,8 +766,13 @@ struct TranslationScaleWarp {
 
 // Assumes the given points are already zero-centroid and the same size.
 Mat2 OrthogonalProcrustes(const Mat2& correlation_matrix) {
+#if EIGEN_VERSION_AT_LEAST(3, 4, 90)
+  Eigen::JacobiSVD<Mat2, Eigen::ComputeFullU | Eigen::ComputeFullV> svd(
+      correlation_matrix);
+#else
   Eigen::JacobiSVD<Mat2> svd(correlation_matrix,
                              Eigen::ComputeFullU | Eigen::ComputeFullV);
+#endif
   return svd.matrixV() * svd.matrixU().transpose();
 }
 
