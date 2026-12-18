@@ -1480,12 +1480,17 @@ CurveWidgetPrivate::refreshKeyTangents(KeyPtr & key)
     double x = key->key.getTime();
     double y = key->curve->getKeyFrameDisplayValue(key->key);
     QPointF keyWidgetCoord = zoomCtx.toWidgetCoordinates(x, y);
+    // A neighbour of a key of a Roto shape that is not before it (or after it) is stale: the shape tells its keyframe
+    // changes (RotoItemEditorContext) before the command refreshes the neighbours of the selected keys
+    // (updateSelectionAfterCurveChange()), e.g. in the undo of a drag of two keyframes by their distance (#2720). It
+    // is ignored there; for the curve of a parameter, it would be a bug, which the asserts below catch.
+    const bool shapeKey = dynamic_cast<const BezierCPCurveGui*>( key->curve.get() ) != 0;
     double leftTanX, leftTanY;
     {
         double prevTime = (!key->hasPrevious) ? (x - 1.) : key->prevKey.getTime();
         double leftTan = key->key.getLeftDerivative();
         double leftTanXWidgetDiffMax = w / 8.;
-        if (key->hasPrevious) {
+        if ( key->hasPrevious && ( !shapeKey || (prevTime < x) ) ) {
             double prevKeyXWidgetCoord = zoomCtx.toWidgetCoordinates(prevTime, 0).x();
             //set the left derivative X to be at 1/3 of the interval [prev,k], and clamp it to 1/8 of the widget width.
             leftTanXWidgetDiffMax = std::min(leftTanXWidgetDiffMax, (keyWidgetCoord.x() - prevKeyXWidgetCoord) / 3.);
@@ -1514,7 +1519,7 @@ CurveWidgetPrivate::refreshKeyTangents(KeyPtr & key)
         double nextTime = (!key->hasNext) ? (x + 1.) : key->nextKey.getTime();
         double rightTan = key->key.getRightDerivative();
         double rightTanXWidgetDiffMax = w / 8.;
-        if (key->hasNext) {
+        if ( key->hasNext && ( !shapeKey || (nextTime > x) ) ) { // (a stale neighbour, see above)
             double nextKeyXWidgetCoord = zoomCtx.toWidgetCoordinates(nextTime, 0).x();
             //set the right derivative X to be at 1/3 of the interval [k,next], and clamp it to 1/8 of the widget width.
             rightTanXWidgetDiffMax = std::min(rightTanXWidgetDiffMax, ( nextKeyXWidgetCoord - keyWidgetCoord.x() ) / 3.);

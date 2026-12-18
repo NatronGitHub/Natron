@@ -343,7 +343,6 @@ public:
 
     void centerOn(const std::vector<CurvePtr> & curves);
 
-    std::pair<QAction*, QAction*> getUndoRedoActions() const WARN_UNUSED_RETURN;
     std::list<CurveGuiPtr> findCurve(const KnobGuiPtr& knob, int dimension) const WARN_UNUSED_RETURN;
 
     void hideCurves(const KnobGuiPtr& knob);
