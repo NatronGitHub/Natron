@@ -32,9 +32,12 @@
 
 #include <gtest/gtest.h>
 
+#include <QCoreApplication>
 #include <QThread>
 
 #include "Engine/GenericSchedulerThread.h"
+
+#include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
 
@@ -74,8 +77,10 @@ private:
     }
 };
 
+// the test threads set their member started when their task starts
+template <typename Thread>
 bool
-waitUntilStarted(const SlowAbortThread& thread)
+waitUntilStarted(const Thread& thread)
 {
     for (int i = 0; i < 5000 && !thread.started; ++i) {
         QThread::msleep(1);
@@ -83,6 +88,59 @@ waitUntilStarted(const SlowAbortThread& thread)
 
     return thread.started;
 }
+
+// Once its task is aborted (quitThread() aborts it too), asks the main thread to run executeOnMainThread() and waits for
+// it, as the viewer schedulers do with the frame they display (ViewerCurrentFrameRequestScheduler,
+// ViewerDisplayScheduler)
+class MainThreadRequestThread final
+    : public GenericSchedulerThread
+{
+public:
+    std::atomic<bool> started{false};
+    std::atomic<int>* executed;
+    std::atomic<bool> executedOnMainThread{true};
+    // what requestExecutionOnMainThread() returned: false if the request was dropped
+    std::atomic<bool>* requestRan;
+
+    MainThreadRequestThread(std::atomic<int>* executedCount,
+                            std::atomic<bool>* requestRanFlag)
+        : executed(executedCount)
+        , requestRan(requestRanFlag)
+    {
+    }
+
+    virtual ~MainThreadRequestThread() OVERRIDE FINAL
+    {
+        stopThreadBeforeDestruction();
+    }
+
+private:
+    virtual TaskQueueBehaviorEnum tasksQueueBehaviour() const OVERRIDE FINAL
+    {
+        return eTaskQueueBehaviorProcessInOrder;
+    }
+
+    virtual ThreadStateEnum threadLoopOnce(const GenericThreadStartArgsPtr& /*inArgs*/) OVERRIDE FINAL
+    {
+        started = true;
+        for (int i = 0; i < 5000 && !isBeingAborted(); ++i) {
+            QThread::msleep(1);
+        }
+        // the main thread is then most likely blocked in its wait
+        QThread::msleep(50);
+        *requestRan = requestExecutionOnMainThread( std::make_shared<GenericThreadExecOnMainThreadArgs>() );
+
+        return resolveState();
+    }
+
+    virtual void executeOnMainThread(const GenericThreadExecOnMainThreadArgsPtr& /*inArgs*/) OVERRIDE FINAL
+    {
+        if ( QThread::currentThread() != qApp->thread() ) {
+            executedOnMainThread = false;
+        }
+        ++*executed;
+    }
+};
 
 } // anon namespace
 
@@ -124,4 +182,72 @@ TEST(GenericSchedulerThread, WaitForAbortReturnsWhenThreadQuits)
     EXPECT_TRUE( waited.get() );
     EXPECT_TRUE(thread.finished);
     EXPECT_FALSE( thread.isBeingAborted() );
+}
+
+// The main thread waits for a scheduler thread to quit (Project::reset(), through Node::quitAnyProcessing_blocking())
+// while that thread waits in requestExecutionOnMainThread() for the main thread: the wait runs the request, which the
+// main thread, blocked, would otherwise never run
+TEST(GenericSchedulerThread, WaitForQuitOnMainThreadRunsMainThreadRequest)
+{
+    std::atomic<int> executed{0};
+    std::atomic<bool> requestRan{false};
+    MainThreadRequestThread thread(&executed, &requestRan);
+
+    ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+    ASSERT_TRUE( waitUntilStarted(thread) );
+
+    ASSERT_TRUE( thread.quitThread(false) );
+    {
+        NatronTest::Watchdog watchdog("waitForThreadToQuit_enforce_blocking() on the main thread");
+        EXPECT_TRUE( thread.waitForThreadToQuit_enforce_blocking() );
+    }
+    EXPECT_EQ(executed, 1);
+    EXPECT_TRUE(requestRan);
+    EXPECT_TRUE(thread.executedOnMainThread);
+    // the queued request, delivered now, finds nothing left to run
+    QCoreApplication::sendPostedEvents();
+    EXPECT_EQ(executed, 1);
+}
+
+// The same while the scheduler is destroyed on the main thread (stopThreadBeforeDestruction()): the destructor drops the
+// request, since what it works on may be destroyed too (a viewer scheduler's viewer), and the thread stops
+TEST(GenericSchedulerThread, DestroyOnMainThreadDropsMainThreadRequest)
+{
+    std::atomic<int> executed{0};
+    std::atomic<bool> requestRan{true};
+    std::unique_ptr<MainThreadRequestThread> thread( new MainThreadRequestThread(&executed, &requestRan) );
+
+    ASSERT_TRUE( thread->startTask( std::make_shared<GenericThreadStartArgs>() ) );
+    ASSERT_TRUE( waitUntilStarted(*thread) );
+
+    {
+        NatronTest::Watchdog watchdog("The destructor of a scheduler thread on the main thread");
+        thread.reset();
+    }
+    EXPECT_EQ(executed, 0);
+    EXPECT_FALSE(requestRan);
+    QCoreApplication::sendPostedEvents();
+    EXPECT_EQ(executed, 0);
+}
+
+// The same while the main thread waits for an abort (waitForAbortToComplete_enforce_blocking())
+TEST(GenericSchedulerThread, WaitForAbortOnMainThreadRunsMainThreadRequest)
+{
+    std::atomic<int> executed{0};
+    std::atomic<bool> requestRan{false};
+    MainThreadRequestThread thread(&executed, &requestRan);
+
+    ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+    ASSERT_TRUE( waitUntilStarted(thread) );
+
+    ASSERT_TRUE( thread.abortThreadedTask() );
+    {
+        NatronTest::Watchdog watchdog("waitForAbortToComplete_enforce_blocking() on the main thread");
+        EXPECT_TRUE( thread.waitForAbortToComplete_enforce_blocking() );
+    }
+    EXPECT_EQ(executed, 1);
+    EXPECT_TRUE(requestRan);
+    EXPECT_TRUE(thread.executedOnMainThread);
+    QCoreApplication::sendPostedEvents();
+    EXPECT_EQ(executed, 1);
 }

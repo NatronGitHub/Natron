@@ -31,6 +31,7 @@
 #include "Global/Macros.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -1327,5 +1328,57 @@ TEST(ViewerPlayback, RestartAndTheRange)
         EXPECT_EQ( std::vector<int>({ 4 }), shown ) << "restart before the first frame";
     }
     engine->setPlaybackMode(previousMode);
+    app->getTimeLine()->seekFrame(previousTime, false, NULL, eTimelineChangeReasonOtherSeek);
+}
+
+// A Viewer's render engine destroyed while it plays and renders the current frame, with no quitEngine() first:
+// both of its schedulers run (the playback, ViewerDisplayScheduler, and the current-frame renders,
+// ViewerCurrentFrameRequestScheduler, on the global thread pool and on its backup thread), and each stops its threads
+// in its own destructor, the current-frame threads before either scheduler is deleted (#2754). Their threads wait for
+// the main thread to show their frames while the main thread, in ~RenderEngine(), waits for them: the destructor drops
+// those requests (#3025). The engine is a second engine of the Viewer, destroyed once a frame has been shown, so that
+// its threads run.
+TEST(ViewerPlayback, EngineDestroyedWhilePlayingAndRenderingTheCurrentFrame)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    ASSERT_TRUE( bool(generator) );
+    TestViewer viewer(app, generator);
+    ASSERT_TRUE( viewer.isValid() );
+    viewer.ui().firstFrame = 1;
+    viewer.ui().lastFrame = 100;
+    OutputEffectInstancePtr output = std::dynamic_pointer_cast<OutputEffectInstance>( viewer.viewer()->getNode()->getEffectInstance() );
+    ASSERT_TRUE( bool(output) );
+    const SequenceTime previousTime = app->getTimeLine()->currentFrame();
+    for (int i = 0; i < 5; ++i) {
+        app->getTimeLine()->seekFrame(1, false, NULL, eTimelineChangeReasonOtherSeek);
+        std::unique_ptr<RenderEngine> engine( new ViewerRenderEngine(output) );
+        engine->setPlaybackMode( (int)ePlaybackModeLoop );
+        // emitted by the playback's scheduler thread when it shows a frame: the threads run when it is
+        std::shared_ptr<std::atomic<int> > shown = std::make_shared<std::atomic<int> >(0);
+        QObject::connect( engine.get(), &RenderEngine::frameRendered, [shown](int, double) {
+            ++*shown;
+        } );
+        engine->renderFromCurrentFrame( false, std::vector<ViewIdx>( 1, ViewIdx(0) ), eRenderDirectionForward );
+        engine->renderCurrentFrameNotAsPlayback(false, true);
+        QElapsedTimer timer;
+        timer.start();
+        while ( (*shown == 0) && (timer.elapsed() < 30000) ) {
+            QCoreApplication::processEvents();
+            QThread::msleep(1);
+        }
+        ASSERT_LT( 0, shown->load() ) << "no frame shown (iteration " << i << ")";
+        // current-frame renders on the global thread pool, still running when the engine is destroyed
+        for (int j = 0; j < 4; ++j) {
+            engine->renderCurrentFrameNotAsPlayback(false, true);
+        }
+        NatronTest::Watchdog watchdog("ViewerPlayback.EngineDestroyedWhilePlayingAndRenderingTheCurrentFrame: ~RenderEngine()");
+        engine.reset(); // also disconnects frameRendered
+    }
     app->getTimeLine()->seekFrame(previousTime, false, NULL, eTimelineChangeReasonOtherSeek);
 }
