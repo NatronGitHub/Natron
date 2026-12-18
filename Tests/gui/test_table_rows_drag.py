@@ -4,7 +4,9 @@
 # panel, and the panel's Undo and Redo give the old and the new order back. A row dropped just above or below
 # itself stays where it is. Several selected rows move together, also when dropped next to one of them. The table
 # used to refuse every drop (its model supported no move). The tables of several columns (Default Layers) keep
-# their order.
+# their order. Remove removes the selected rows, also when the selection has gaps or was made out of order (it
+# removed the rows that followed the first selected one). A reorder, then the removal of a view, are undone one
+# after the other, with a JoinViews node and a OneView node that keep their views.
 import NatronGuiTest
 from natrontest import *
 
@@ -145,6 +147,69 @@ selection.select(model.index(0, 0), flags)
 selection.select(model.index(2, 0), flags)
 drag_row(panel_table("viewsList"), 0, 0, "lower")  # not contiguous: Right goes next to Left
 check_views(["Left", "Right", "Center"], "Left and Right dropped on the lower half of Left")
+
+def select_rows(rows):
+    """Select the rows of the Views table, in that order."""
+    table = panel_table("viewsList")
+    selection = table.selectionModel()
+    selection.clearSelection()
+    for row in rows:
+        selection.select(table.model().index(row, 0), flags)
+    wait_idle()
+
+
+def click_remove():
+    project_panel_button("Remove", visible_only=True).click()
+    wait_idle()
+
+
+# Remove of two rows with a gap, selected from the last one: those two rows go, one undo step
+views.setValue(views_list("Left", "Right", "Center"))
+wait_idle()
+select_rows([2, 0])
+click_remove()
+check_views(["Right"], "Remove of Center and Left")
+undo()
+check_views(["Left", "Right", "Center"], "the undo of the Remove of Center and Left")
+
+# a reorder, then a removal, each undone, with nodes on the views
+join = app.createNode("fr.inria.built-in.JoinViews")
+dots = {}
+for i in range(join.getMaxInputCount()):
+    dots[join.getInputLabel(i)] = app.createNode("fr.inria.built-in.Dot")
+    check(join.connectInput(i, dots[join.getInputLabel(i)]), "cannot connect %s" % join.getInputLabel(i))
+one = app.createNode("fr.inria.built-in.OneView")
+one.getParam("view").setValue(0)  # Left
+wait_idle()
+show_project_page("Views")
+
+
+def check_nodes(what):
+    for i in range(join.getMaxInputCount()):
+        label = join.getInputLabel(i)
+        check(same_node(join.getInput(i), dots[label]), "%s: JoinViews' %s input" % (what, label))
+    one_view = one.getParam("view")
+    check(one_view.getOption(one_view.getValue()) == "Left",
+          "%s: OneView is on %r" % (what, one_view.getOption(one_view.getValue())))
+
+
+select_rows([1])
+drag_row(panel_table("viewsList"), 1, 0, "top")
+check_views(["Right", "Left", "Center"], "Right dropped above Left")
+check_nodes("after the reorder")
+select_rows([1])
+click_remove()
+check_views(["Right", "Center"], "Remove of Left after the reorder")
+check(join.getMaxInputCount() == 2, "JoinViews has %d inputs for 2 views" % join.getMaxInputCount())
+one_view = one.getParam("view")
+check(one_view.getOption(one_view.getValue()) == "Right", "OneView after Left was removed: %r"
+      % one_view.getOption(one_view.getValue()))
+undo()
+check_views(["Right", "Left", "Center"], "the undo of the Remove of Left")
+check_nodes("after the undo of the Remove of Left")
+undo()
+check_views(["Left", "Right", "Center"], "the undo of the reorder")
+check_nodes("after the undo of the reorder")
 
 # a table of several columns: its rows don't move
 panel_table("viewsList").viewport().setObjectName("")  # penEvent() targets the viewport of Default Layers

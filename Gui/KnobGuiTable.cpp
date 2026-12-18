@@ -25,6 +25,8 @@
 
 #include "KnobGuiTable.h"
 
+#include <algorithm> // sort
+#include <functional> // greater
 #include <sstream> // stringstream
 
 #include <QHBoxLayout>
@@ -434,20 +436,27 @@ KnobGuiTable::onRemoveButtonClicked()
     }
 
 
-    for (int i = 0; i < selection.size(); ++i) {
+    // the selected rows from the last one, so that the rows before each are still in place: a selection may have
+    // gaps, and selectedRows() is in the order of the selection
+    std::vector<int> rows;
+    rows.reserve( selection.size() );
+    for (QModelIndexList::const_iterator it = selection.begin(); it != selection.end(); ++it) {
+        rows.push_back( it->row() );
+    }
+    std::sort( rows.begin(), rows.end(), std::greater<int>() );
+    for (std::vector<int>::const_iterator it = rows.begin(); it != rows.end(); ++it) {
         QStringList removedRow;
-        if ( (selection[0].row() >= 0) && ( selection[0].row() < (int)_imp->items.size() ) ) {
-            Row& r = _imp->items[selection[0].row()];
+        if ( (*it >= 0) && ( *it < static_cast<int>( _imp->items.size() ) ) ) {
+            Row& r = _imp->items[*it];
             for (std::size_t i = 0; i < r.items.size(); ++i) {
                 removedRow.push_back( r.items[i]->text() );
             }
-            _imp->items.erase( _imp->items.begin() + selection[0].row() );
+            _imp->items.erase( _imp->items.begin() + *it );
+            _imp->model->removeRows(*it);
         }
 
         entryRemoved(removedRow);
     }
-
-    _imp->model->removeRows( selection.front().row(), selection.size() );
 
 
     std::string oldTable = knob->getValue();
