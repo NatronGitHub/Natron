@@ -346,8 +346,8 @@ to frame::
 
     40 * NatronEngine.ExprUtils.snoise((frame * 0.2, 0.0, 0.0))
 
-``snoise`` takes a 3D point and returns a value nominally between -1 and 1, in practice about
--0.5 to 0.5, hence the factor 40 for about 20 pixels; use ``1.0`` instead of ``0.0``
+``snoise`` takes a 3D point and returns a value mostly between -0.5 and 0.5, and at most about
+-0.7 to 0.7, hence the factor 40 for about 20 pixels; use ``1.0`` instead of ``0.0``
 as the second coordinate of the second dimension, so that the two dimensions move differently.
 ``frame * 0.2`` sets the speed: a larger factor shakes faster. From a script::
 

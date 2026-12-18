@@ -40,16 +40,23 @@ Hovering over an entry of the **Output Layer** menu shows in which views that la
 .. image:: _images/multiview11.png
    :width: 30%
 
-When the project has more than one view, each Viewer has a menu to choose the view to display:
-
-.. image:: _images/multiview03.png
-   :width: 40%
-
 If we take a look at our Read node's properties, you can see that we have 2 layers in this file: RGBA and depth. Layers may sometimes not be present in all views in the file, but the Read node will show the union of all layers available across all views:
 
 .. image:: _images/multiview04.png
    :width: 40%
 
+
+Reading separate left and right files
+--------------------------------------
+
+When each view is in its own files, for example ``plate_Left.0001.exr`` and
+``plate_Right.0001.exr``, use one Read node with a view variable in its file
+name: ``plate_%V.####.exr``. In each view, the Read node replaces ``%V`` with
+the name of the view (``Left`` or ``Right``), and ``%v`` with its first letter
+in uppercase (``L`` or ``R``), so ``plate_%v.####.exr`` reads
+``plate_L.0001.exr`` and ``plate_R.0001.exr``. The variables are replaced in
+the folder names too, as in ``shot/%V/plate.####.exr``. The view names are
+those of the project, so set up the project views first.
 
 Joining separate views
 ----------------------
@@ -59,8 +66,72 @@ To join single-view clips into one multi-view stream, use the JoinViews node (**
 .. image:: _images/multiview12.png
    :width: 40%
 
+Viewing stereo images
+---------------------
+
+When the project has more than one view, each Viewer has a menu to choose the
+view to display:
+
+.. image:: _images/multiview03.png
+   :width: 40%
+
+The **Display > Viewer(s) > View** menu does the same for all the Viewers at
+once. With two views, its entries are **Display Left View**
+(:kbd:`Ctrl+1`, :kbd:`Cmd+1` on macOS) and **Display Right View**
+(:kbd:`Ctrl+2`, :kbd:`Cmd+2` on macOS). With more views, they are **Display
+View 1**, **Display View 2**, and so on (:kbd:`Ctrl+Alt+1`,
+:kbd:`Ctrl+Alt+2`, …; :kbd:`Cmd+Option+1`, … on macOS).
+
+A Viewer shows the same view on its A and B inputs. To compare the two views
+with a wipe, connect a OneView node (**Views > OneView**) set to the left view
+to the A input, and another one set to the right view to the B input, then
+choose a wipe mode, such as ``W-Under``, in the menu between **A** and **B**
+(see :doc:`getstarted-environment-viewer`).
+
+Review nodes
+~~~~~~~~~~~~
+
+The nodes of the **Views > Stereo** menu combine two views of their input
+into one image, to check a stereo composite on an ordinary display. By
+default they use the first two views of the project.
+
+- :ref:`SideBySide <net.sf.openfx.sideBySidePlugin>` puts **View 1** on the
+  left and **View 2** on the right, or **View 1** at the top and **View 2**
+  at the bottom when **Vertical** is checked. **Swap** exchanges the two
+  views.
+- :ref:`Anaglyph <net.sf.openfx.anaglyphPlugin>` makes an anaglyph image, to
+  be watched with red and cyan glasses: the first of its **Views** is shown
+  in red and the second in cyan, or the other way round when **(right=red)**
+  is checked. **Color Amount** goes from a grayscale anaglyph (0) to a
+  full-color one (1), which is harder to fuse. **Horizontal Offset** moves
+  the red view to the left and the cyan view to the right, each by half its
+  value, in pixels.
+- :ref:`MixViews <net.sf.openfx.mixViewsPlugin>` blends the two views:
+  **Mix** 0 gives the first of its **Views**, 1 the second.
+
+Correcting one view
+-------------------
+
+Natron has no per-view parameter values: a node does the same thing in every
+view. To correct only one view, split the views, correct one of them, and
+join them again. For example, to grade only the left view:
+
+1. Connect a OneView node, with **View** set to ``Left``, to the stereo
+   stream.
+2. Connect the correction (a Grade or ColorCorrect node, for example) to the
+   OneView node.
+3. Connect a JoinViews node: its ``Left`` input to the correction, and its
+   ``Right`` input to a second OneView node, with **View** set to ``Right``,
+   connected to the same stereo stream.
+
+The output of the JoinViews node is a stereo stream again, with the left view
+corrected. To correct both views differently, put a correction after each
+OneView node.
+
 Exporting stereoscopic sequences
 --------------------------------
+
+The parameters of the Write node are described in :doc:`thenodes-image-write`.
 
 You can write each view to a separate file, or all views to the same file. Only the EXR format can store several views in one file.
 When writing to EXR, the Write node has a **Views** parameter, set to **All** by default:

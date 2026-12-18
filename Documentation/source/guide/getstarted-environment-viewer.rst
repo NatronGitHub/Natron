@@ -21,7 +21,7 @@ upstream of it compute. To write images to disk, use a
 .. note::
 
    The shortcuts on this page are the default ones. They can be changed
-   in the *Shortcut Editor* section of the Preferences
+   in the :ref:`Shortcut Editor <getstarted-environment-shortcut-editor>` section of the Preferences
    (:menuselection:`Edit --> Preferences`, or
    :menuselection:`Natron --> Preferences` on macOS), which also lists the
    ones not shown here. On macOS, :kbd:`Ctrl` means the :kbd:`Command` key

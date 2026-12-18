@@ -21,7 +21,7 @@ This page explains keyframes and links, and how to edit animation in the
 Curve Editor and in the Dope Sheet.
 
 In the shortcuts below, **Ctrl** is the **Cmd** key on macOS.
-Most shortcuts can be changed in the *Shortcut Editor* section of the
+Most shortcuts can be changed in the :ref:`Shortcut Editor <getstarted-environment-shortcut-editor>` section of the
 :doc:`Preferences <../_prefs>`.
 
 

@@ -479,8 +479,8 @@ that they can be reviewed and updated like the rest of the text. For example::
   ``<br/>`` breaks a line.
 
 The pictures come from the Node.js packages of ``Documentation/package.json``
-(versions locked in ``package-lock.json``). Install them once, with Node.js 20
-or later::
+(versions locked in ``package-lock.json``). Install them once, with Node.js
+22.13 or later::
 
     cd Documentation
     npm ci    # node_modules/ is ignored by git
