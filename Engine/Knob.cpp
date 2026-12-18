@@ -2958,15 +2958,20 @@ parseTokenFrom(int fromDim,
        The script runs at the top level, after the expression: a dimension that it can't evaluate there, such as the
        variable of a generator or a comprehension (sum(p.getValue(i) for i in range(2))), registers all the dimensions
        (-1) instead of making the script fail, which would refuse the expression. (The variable of a for statement does
-       exist there, with its last value: only that dimension is registered.)
+       exist there, with its last value: only that dimension is registered.) What is not a parameter there registers
+       nothing: an object whose get() is another method (d.get("k", 0) on a dict), or a name that doesn't exist there,
+       such as the argument of a function of the expression.
      */
     std::stringstream ss;
     ss << ".addAsDependencyOf(" << fromDim << ",thisParam," << dimension << ")\n"
        << "except Exception:\n"
-       << "    ";
+       << "    try:\n"
+       << "        ";
     const std::string toInsertTry = ss.str();
     std::stringstream ssAll;
-    ssAll << ".addAsDependencyOf(" << fromDim << ",thisParam,-1)\n";
+    ssAll << ".addAsDependencyOf(" << fromDim << ",thisParam,-1)\n"
+          << "    except Exception:\n"
+          << "        pass\n";
     const std::string toInsertAll = ssAll.str();
 
     // tokenSize = endingParenthesis - tokenStart + 1;

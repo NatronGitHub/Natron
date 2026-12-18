@@ -281,8 +281,9 @@ TEST_F(KnobExpressionCacheTest, ResultIsClearedOnTheThreadThatSetTheValue)
 // except in the replacement field of an f-string. A dimension given by its keyword is read; one that can't be
 // evaluated outside the expression, such as the variable of a generator or a comprehension, registers all the
 // dimensions. A name that ends with the name of a method (a function target(), or a variable budget at the end of the
-// text) is not a call of it, nor is a method read without a call. Each case must be accepted, give its value at frame 5
-// and register the parameters and dimensions it reads.
+// text) is not a call of it, nor is a method read without a call; the get() of something that isn't a parameter (a
+// dict) registers nothing. Each case must be accepted, give its value at frame 5 and register the parameters and
+// dimensions it reads.
 TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall)
 {
     if ( skipped() ) {
@@ -360,6 +361,10 @@ TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall
         { "a function whose name ends in get", "def target(x): return x\nret = target(thisNode.doubleFrom.getValueAtTime(frame, 0))", { {from, 0} }, 50., true },
         { "a variable whose name ends in get, at the end", "budget = 0\nret = thisNode.doubleFrom.getValueAtTime(frame, 0) + budget", { {from, 0} }, 50., true },
         { "a method read without a call, at the end", "ret = thisNode.doubleFrom.getValueAtTime(frame, 0)\nf = {}.get", { {from, 0} }, 50., true },
+        // the get() of something that isn't a parameter registers nothing: it made the script fail, and the expression
+        // was refused
+        { "the get() of a dict", "d = {\"k\": 1}\nret = d.get(\"k\", 0) * thisNode.doubleFrom.getValueAtTime(frame, 0)", { {from, 0} }, 50., true },
+        { "the get() of a dict, with an index", "d = {\"k\": [0, 1]}\nret = d.get(\"k\")[1] * thisNode.doubleFrom.getValueAtTime(frame, 0)", { {from, 0} }, 50., true },
     };
     for (const Case& c : cases) {
         SCOPED_TRACE(c.id);
@@ -384,6 +389,42 @@ TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall
             EXPECT_TRUE(found) << c.expression << ": " << r.knob->getName() << " dimension " << r.dimension << " is not a dependency";
         }
     }
+    to->clearExpression(0, true);
+}
+
+// A call on a name that exists only inside a function of the expression, such as its argument, can't be registered:
+// the script that registers the dependencies runs at the top level, where the name doesn't exist. It made that script
+// fail, so that the expression was refused (#2848). The expression is accepted, and the other parameters it reads are
+// registered.
+TEST_F(KnobExpressionCacheTest, ACallOnAFunctionArgumentDoesNotRefuseTheExpression)
+{
+    if ( skipped() ) {
+        return;
+    }
+    KnobDoublePtr from = knob("doubleFrom");
+    KnobDoublePtr from2D = knob("double2DFrom");
+    KnobDoublePtr to = knob("doubleTo");
+    ASSERT_TRUE(from && from2D && to);
+    from->setValue(2., ViewSpec::all(), 0);
+    from2D->setValue(3., ViewSpec::all(), 0);
+    from2D->setValue(7., ViewSpec::all(), 1);
+
+    const std::string expression = "def f(p):\n    return p.getValue()\nret = f(thisNode.doubleFrom) + thisNode.double2DFrom.getValue(1)";
+    try {
+        to->setExpression(0, expression, true /*hasRetVariable*/, true /*failIfInvalid*/);
+    } catch (const std::exception& e) {
+        FAIL() << expression << " was refused: " << e.what();
+    }
+    std::string error;
+    EXPECT_TRUE( to->isExpressionValid(0, &error) ) << error;
+    EXPECT_NEAR( 9., to->getValue(), 1e-9 );
+    std::list<std::pair<KnobIWPtr, int> > deps;
+    EXPECT_TRUE( to->getExpressionDependencies(0, deps) );
+    bool found = false;
+    for (std::list<std::pair<KnobIWPtr, int> >::const_iterator it = deps.begin(); it != deps.end(); ++it) {
+        found = found || ( (it->first.lock() == from2D) && (it->second == 1) );
+    }
+    EXPECT_TRUE(found) << "double2DFrom dimension 1 is not a dependency";
     to->clearExpression(0, true);
 }
 
