@@ -61,10 +61,16 @@ ARTIFACT_PREFIX=natron-sdk-macos-
 # the release of the SDKs of RB-2.6, with the same names (+ .tar.zst)
 RELEASE=macos-sdk
 SDK_RELEASE=$(cd "$(dirname "$0")" && pwd)/sdk_release.sh
-# XCODE_APP and SDK_STEPS, part of the SDK's definition key (unlike the rest of this script)
-# shellcheck source=macos_sdk_definition.sh disable=SC1091
-. "$(cd "$(dirname "$0")" && pwd)/macos_sdk_definition.sh"
 PATHS=(opt/local opt/osmesa opt/llvm opt/MacPorts-Natron "${HOME#/}/provision-logs")
+
+# XCODE_APP and SDK_STEPS, part of the SDK's definition key (unlike the rest of this script): read
+# only by the commands that use them, so that the plug-in repositories' jobs, which check out this
+# script with sdk_release.sh and tools/sdk-pins.txt only, can run the others (pin, where, download,
+# restore) without macos_sdk_definition.sh
+definition() {
+    # shellcheck source=macos_sdk_definition.sh disable=SC1091
+    . "$(cd "$(dirname "$0")" && pwd)/macos_sdk_definition.sh"
+}
 
 # the branch of the pins (only here: the jobs that check out this script alone don't need
 # release-ref.sh and Global/Macros.h)
@@ -161,6 +167,7 @@ where)
     fi
     ;;
 select-xcode)
+    definition
     [ -d "$XCODE_APP" ] || { echo "::error::$XCODE_APP is not on this runner image: pick another Xcode in macos_sdk_definition.sh (XCODE_APP)"; ls -d /Applications/Xcode*.app; exit 1; }
     sudo xcode-select -s "$XCODE_APP/Contents/Developer"
     xcodebuild -version
@@ -345,6 +352,7 @@ sources)
     ls -l "$dir"
     ;;
 steps)
+    definition
     echo "$SDK_STEPS"
     ;;
 *)
