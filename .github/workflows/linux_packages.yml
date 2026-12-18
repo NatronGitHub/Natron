@@ -409,8 +409,9 @@ jobs:
   # pre-release tags only: attach the archives and the test results to the GitHub pre-release
   release:
     needs: [package, test]
-    # what was built, even if one arch failed; never the results of a natron_tests_ref under test
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/') && (inputs.natron_tests_ref || 'master') == 'master' && needs.package.result != 'skipped' }}
+    # only when every arch was built and passed Natron-Tests, as on Windows and macOS: a package is published
+    # together with its test results; never the results of a natron_tests_ref under test
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/') && (inputs.natron_tests_ref || 'master') == 'master' && needs.package.result == 'success' && needs.test.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -430,7 +431,7 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         GH_REPO: ${{ github.repository }}
       run: |
-        # no archive at all (both arches failed): no release
+        # the archives of every arch (the job runs only when they were all built and tested)
         ls -l dist/*.tar.xz
         shopt -s nullglob
         .github/workflows/attach_to_prerelease.sh "$GITHUB_REF_NAME" dist/*.tar.xz dist/*-tests.txt dist/*-tests-summary.txt dist/*-unit_tests_failures.zip
