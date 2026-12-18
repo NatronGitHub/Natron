@@ -2,6 +2,8 @@
 # panel: a row added with Add..., a cell edited in the table and a row removed with Remove are each undone by the
 # panel's Undo button and redone by its Redo button. Both parameters don't evaluate on change, which made them
 # not undoable (KnobHelper::getCanUndo()): the panel applied each edit and dropped its undo step.
+# The undo of the removal of a view also gives back the node connected to that view's input of a JoinViews node,
+# and a OneView node on that view.
 import NatronGuiTest
 from natrontest import *
 
@@ -84,6 +86,29 @@ check(views is not None, "no viewsList project parameter")
 
 show_project_page("Views")
 run_checks_on(views.getValue, "viewsList", [])  # a single-column list: Add... adds a row without a dialog
+
+# a view removed and its removal undone: JoinViews and OneView get that view back
+views.setValue("<Name>Left</Name><Name>Right</Name>")
+wait_idle()
+join = app.createNode("fr.inria.built-in.JoinViews")
+dot = app.createNode("fr.inria.built-in.Dot")
+right_input = [i for i in range(join.getMaxInputCount()) if join.getInputLabel(i) == "Right"][0]
+check(join.connectInput(right_input, dot), "cannot connect the Right input of JoinViews")
+one = app.createNode("fr.inria.built-in.OneView")
+one.getParam("view").setValue(1)  # Right
+wait_idle()
+show_project_page("Views")
+select_row("viewsList", 1)
+click_button("Remove")
+check(views.getValue() == "<Name>Left</Name>", "Remove of Right: %r" % views.getValue())
+check(one.getParam("view").getValue() == 0, "OneView after Right was removed: %d" % one.getParam("view").getValue())
+click_button("Undo the last change")
+check(views.getValue() == "<Name>Left</Name><Name>Right</Name>", "the undo of Remove of Right: %r" % views.getValue())
+inputs = dict((join.getInputLabel(i), join.getInput(i)) for i in range(join.getMaxInputCount()))
+check(inputs["Right"] is not None and same_node(inputs["Right"], dot) and inputs["Left"] is None,
+      "JoinViews after the undo of Remove of Right: %r" % inputs)
+check(one.getParam("view").getValue() == 1,
+      "OneView after the undo of Remove of Right: %d" % one.getParam("view").getValue())
 
 # the Default Layers list has no Python parameter (a KnobLayers): its table shows its value
 show_project_page("Layers")

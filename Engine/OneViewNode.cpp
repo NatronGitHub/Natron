@@ -25,20 +25,27 @@
 
 #include "OneViewNode.h"
 
+#include <algorithm> // find
+
 #include "Engine/AppManager.h"
 #include "Engine/AppInstance.h"
+#include "Engine/Curve.h" // KeyFrame
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/Project.h"
+#include "Engine/RemovedViewChoices.h"
 
 NATRON_NAMESPACE_ENTER
 
 struct OneViewNodePrivate
 {
     KnobChoiceWPtr viewKnob;
+    // the chosen views that were removed, chosen again by the undo of their removal; not saved
+    RemovedViewChoices removedViews;
 
     OneViewNodePrivate()
         : viewKnob()
+        , removedViews()
     {
     }
 };
@@ -192,25 +199,42 @@ OneViewNode::onProjectViewsChanged()
 {
     const std::vector<std::string>& views = getApp()->getProject()->getProjectViewNames();
     KnobChoicePtr viewKnob = _imp->viewKnob.lock();
-    ChoiceOption currentView = viewKnob->getActiveEntry();
+    const std::string currentView = viewKnob->getActiveEntry().id;
+    const int currentIndex = viewKnob->getValue();
+    const std::vector<ChoiceOption> oldOptions = viewKnob->getEntries_mt_safe();
+    std::vector<std::string> oldViews( oldOptions.size() );
+    for (std::size_t i = 0; i < oldOptions.size(); ++i) {
+        oldViews[i] = oldOptions[i].id;
+    }
 
     std::vector<ChoiceOption> options(views.size());
     for (std::size_t i = 0; i < views.size(); ++i) {
         options[i].id = views[i];
     }
     viewKnob->populateChoices(options);
+    if ( views.empty() ) {
+        return;
+    }
 
-    bool foundView = false;
-    for (std::size_t i = 0; i < views.size(); ++i) {
-        if (views[i] == currentView.id) {
-            foundView = true;
-            viewKnob->setValue(i);
-            break;
-        }
+    // as the OpenFX view params (OfxParamToKnob::onProjectViewsChanged()): the same view wherever it is now; a
+    // renamed view keeps its index; a removed view is replaced by the main view, and chosen again when it comes back
+    const std::string restored = _imp->removedViews.onViewsChanged(oldViews, views, currentView);
+    const std::vector<std::string>::const_iterator found =
+        std::find( views.begin(), views.end(), restored.empty() ? currentView : restored );
+    int index = 0;
+    if ( found != views.end() ) {
+        index = static_cast<int>( found - views.begin() );
+    } else if ( ( views.size() == oldViews.size() ) && (currentIndex >= 0) &&
+                ( currentIndex < static_cast<int>( views.size() ) ) ) {
+        index = currentIndex;
+    } else {
+        _imp->removedViews.push(currentView, views[0]);
     }
-    if (!foundView) {
-        viewKnob->setValue(0);
-    }
+    // a change even when the index stays (a removed view replaced by the main view at its index): the active entry,
+    // the menu and the render follow the new view
+    KeyFrame key;
+    viewKnob->setValue(index, ViewSpec::all(), 0, eValueChangedReasonNatronInternalEdited, &key,
+                       currentView != views[index]);
 }
 
 NATRON_NAMESPACE_EXIT

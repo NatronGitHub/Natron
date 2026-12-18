@@ -3,6 +3,7 @@
 # its view pair "views" two menus, one per view. Selecting a menu item (ComboBox::setCurrentIndex(), as a click in the
 # menu does) sets the view index of its dimension; the menus get the views that the project settings add, and a
 # chosen view keeps its view when another one is removed (Tests/OfxViewParams_Test.cpp checks the values in detail).
+# The menu of a OneView node shows the main view that replaces its removed view, without a warning.
 import NatronGuiTest
 from natrontest import *
 
@@ -73,5 +74,24 @@ check(views.getValue(1) == 2, "views: the second menu item 2 (Center) selected %
 set_views(["Left", "Center"])
 check(view.getValue() == 1, "view: Center is %d instead of 1" % view.getValue())
 check((views.getValue(0), views.getValue(1)) == (0, 1), "views after Right was removed: %r" % ((views.getValue(0), views.getValue(1)),))
+
+# a OneView node on the view at index 0, which is removed: the main view that replaces it has the same index, and its
+# menu shows it, without the warning that the chosen view no longer exists
+set_views(["Left", "Center"])
+one = app.createNode("fr.inria.built-in.OneView")
+check(one is not None, "no OneView node")
+open_settings_panel(one)
+one_view = one.getParam("view")
+# Left, chosen by a change of the index (0 is the default: setting it changes nothing and leaves the active entry unset)
+one_view.setValue(1)
+wait_idle()
+one_view.setValue(0)
+wait_idle()
+set_views(["Center"])
+wait_idle()
+check((one_view.getValue(), one_view.getOption(one_view.getValue())) == (0, "Center"),
+      "OneView after Left was removed: %r" % ((one_view.getValue(), one_view.getOption(one_view.getValue())),))
+warnings = [w.toolTip() for w in all_widgets() if w.isVisible() and "no longer exist" in w.toolTip()]
+check(not warnings, "a menu warns after Left was removed: %r" % warnings)
 print("view menus OK")
 set_views(["Main"])

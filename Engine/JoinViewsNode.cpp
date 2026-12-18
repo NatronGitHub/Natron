@@ -26,6 +26,8 @@
 #include "JoinViewsNode.h"
 
 #include <algorithm> // find
+#include <map>
+#include <vector>
 
 #include <QMutex>
 
@@ -40,9 +42,15 @@ struct JoinViewsNodePrivate
 {
     QMutex inputsMutex;
     std::vector<std::string> inputs;
+    // the nodes of the removed views (none for a disconnected one), by view name, the last one at the back (a view
+    // renamed to the name of a removed one may be removed too), given back when the views grow and a view of that
+    // name, absent before, is added (the undo of its removal; a rename keeps the number of views and is not one); not
+    // saved
+    std::map<std::string, std::vector<NodeWPtr> > removedInputs;
 
     JoinViewsNodePrivate()
         : inputs()
+        , removedInputs()
     {
     }
 };
@@ -167,7 +175,8 @@ JoinViewsNode::getRegionOfDefinition(U64 /*hash*/,
 void
 JoinViewsNode::onProjectViewsChanged()
 {
-    std::vector<std::string> oldNames, newNames;
+    std::vector<std::string> oldNames;
+    std::vector<std::string> newNames;
     {
         QMutexLocker k(&_imp->inputsMutex);
         const std::vector<std::string>& views = getApp()->getProject()->getProjectViewNames();
@@ -181,8 +190,8 @@ JoinViewsNode::onProjectViewsChanged()
         }
         newNames = _imp->inputs;
     }
-    const int oldNInputs = (int)oldNames.size();
-    const int nInputs = (int)newNames.size();
+    const int oldNInputs = static_cast<int>( oldNames.size() );
+    const int nInputs = static_cast<int>( newNames.size() );
     std::vector<NodePtr> inputs(oldNInputs);
     NodePtr node = getNode();
 
@@ -195,21 +204,65 @@ JoinViewsNode::onProjectViewsChanged()
         return;
     }
     // Reconnect each input to the node of its view, found by name: the views may have been reordered, or a view
-    // other than the last one removed (#3077). A view whose name is new takes the node of the view that had its
-    // index, if that view's name is gone (a renamed view).
-    node->beginInputEdition();
+    // other than the last one removed (#3077). Each old input goes to one new input at most (two views may have
+    // the same name), the one of the same view first. A view whose name is new takes the node it had when it was
+    // removed, if the views are more numerous than before (the undo of its removal, not a rename), else the node of
+    // the view that had its index, if that view's name is gone (a renamed view).
+    std::vector<int> from(nInputs, -1);
+    std::vector<bool> used(oldNInputs, false);
     for (int i = 0; i < nInputs; ++i) {
-        int from = (int)( std::find(oldNames.begin(), oldNames.end(), newNames[i]) - oldNames.begin() );
-        if (from == oldNInputs) {
-            const int view = nInputs - 1 - i;
-            from = oldNInputs - 1 - view;
-            if ( (from < 0) || ( std::find(newNames.begin(), newNames.end(), oldNames[from]) != newNames.end() ) ) {
-                from = -1;
+        // the inputs are in the reverse order of the views (getInputNbOfView()): the old input of the same view
+        const int sameView = oldNInputs - nInputs + i;
+        if ( (sameView >= 0) && (oldNames[sameView] == newNames[i]) ) {
+            from[i] = sameView;
+            used[sameView] = true;
+        }
+    }
+    for (int i = 0; i < nInputs; ++i) {
+        for (int j = 0; (from[i] < 0) && (j < oldNInputs); ++j) {
+            if ( !used[j] && (oldNames[j] == newNames[i]) ) {
+                from[i] = j;
+                used[j] = true;
             }
         }
+    }
+    std::vector<NodePtr> restored(nInputs);
+    for (int i = 0; i < nInputs; ++i) {
+        if (from[i] >= 0) {
+            continue;
+        }
+        std::map<std::string, std::vector<NodeWPtr> >::iterator removed = _imp->removedInputs.find(newNames[i]);
+        if ( (nInputs > oldNInputs) && ( removed != _imp->removedInputs.end() ) &&
+             ( std::find(oldNames.begin(), oldNames.end(), newNames[i]) == oldNames.end() ) ) {
+            NodePtr removedNode = removed->second.back().lock();
+            if ( removedNode && removedNode->isActivated() ) {
+                restored[i] = removedNode;
+            }
+            removed->second.pop_back();
+            if ( removed->second.empty() ) {
+                _imp->removedInputs.erase(removed);
+            }
+            continue;
+        }
+        const int sameView = oldNInputs - nInputs + i;
+        if ( (sameView >= 0) && !used[sameView] &&
+             ( std::find(newNames.begin(), newNames.end(), oldNames[sameView]) == newNames.end() ) ) {
+            from[i] = sameView;
+            used[sameView] = true;
+        }
+    }
+    // the nodes of the views that are gone, for their undo
+    for (int j = 0; j < oldNInputs; ++j) {
+        if ( !used[j] && ( std::find(newNames.begin(), newNames.end(), oldNames[j]) == newNames.end() ) ) {
+            _imp->removedInputs[oldNames[j]].push_back(inputs[j]);
+        }
+    }
+    node->beginInputEdition();
+    for (int i = 0; i < nInputs; ++i) {
         node->disconnectInput(i);
-        if ( (from >= 0) && inputs[from] ) {
-            node->connectInput(inputs[from], i);
+        const NodePtr input = (from[i] >= 0) ? inputs[from[i]] : restored[i];
+        if (input) {
+            node->connectInput(input, i);
         }
     }
     node->endInputEdition(true);
