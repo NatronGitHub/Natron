@@ -280,8 +280,9 @@ TEST_F(KnobExpressionCacheTest, ResultIsClearedOnTheThreadThatSetTheValue)
 // parameter, e.g. in getattr(thisNode, ...), is skipped, and a call in a comment or a string literal is not read,
 // except in the replacement field of an f-string. A dimension given by its keyword is read; one that can't be
 // evaluated outside the expression, such as the variable of a generator or a comprehension, registers all the
-// dimensions. Each case must be accepted, give its value at frame 5 and register the parameters and dimensions it
-// reads.
+// dimensions. A name that ends with the name of a method (a function target(), or a variable budget at the end of the
+// text) is not a call of it, nor is a method read without a call. Each case must be accepted, give its value at frame 5
+// and register the parameters and dimensions it reads.
 TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall)
 {
     if ( skipped() ) {
@@ -355,6 +356,10 @@ TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall
         { "dimension by its keyword", "thisNode.double2DFrom.getValueAtTime(frame, dimension=1)", { {from2D, 1} }, 7. },
         { "loop variable as the dimension of getValue()", "sum(thisNode.double2DFrom.getValue(i) for i in range(2))", { {from2D, -1} }, 10. },
         { "loop variable as the index of get()", "sum([thisNode.double2DFrom.get()[i] for i in range(2)])", { {from2D, -1} }, 10. },
+        // a name that ends with the name of a method is not a call of it: the search gave up and registered nothing
+        { "a function whose name ends in get", "def target(x): return x\nret = target(thisNode.doubleFrom.getValueAtTime(frame, 0))", { {from, 0} }, 50., true },
+        { "a variable whose name ends in get, at the end", "budget = 0\nret = thisNode.doubleFrom.getValueAtTime(frame, 0) + budget", { {from, 0} }, 50., true },
+        { "a method read without a call, at the end", "ret = thisNode.doubleFrom.getValueAtTime(frame, 0)\nf = {}.get", { {from, 0} }, 50., true },
     };
     for (const Case& c : cases) {
         SCOPED_TRACE(c.id);

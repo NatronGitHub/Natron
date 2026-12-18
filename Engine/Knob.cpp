@@ -2860,6 +2860,12 @@ parseTokenFrom(int fromDim,
         if (inStringOrComment) {
             continue;
         }
+        // a method of a parameter: the token comes right after a '.'; the end of a longer name (target(), budget,
+        // thisNode.mygetValue()) is not a call of it
+        if ( (pos == 0) || (str[pos - 1] != '.') ) {
+            inputPos = pos + token.size();
+            continue;
+        }
 
         *tokenStart = pos;
         pos += token.size();
@@ -2876,7 +2882,8 @@ parseTokenFrom(int fromDim,
         }
 
         if ( pos >= str.size() ) {
-            throw std::invalid_argument("Invalid expr");
+            // the method is read, not called, at the end of the expression (f = d.get): no more calls
+            return false;
         }
 
         if (!foundMatchingToken) {
@@ -2963,8 +2970,8 @@ parseTokenFrom(int fromDim,
     const std::string toInsertAll = ssAll.str();
 
     // tokenSize = endingParenthesis - tokenStart + 1;
-    if ( (*tokenStart < 2) || (str[*tokenStart - 1] != '.') ) {
-        throw std::invalid_argument("Invalid expr");
+    if (*tokenStart < 2) {
+        throw std::invalid_argument("Invalid expr"); // nothing before the '.'
     }
 
     // Find the start of the symbol: back to an operator, a space, a comma or an opening parenthesis, bracket or brace
