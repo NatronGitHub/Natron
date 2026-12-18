@@ -1384,12 +1384,14 @@ public:
 };
 
 // A knob that a Python project's script set: a copy of it as the script left it (its serialization refers to the
-// knob), and what the script set in it (AppInstance::KnobSetByScriptEnum bits)
+// knob), what the script set in it (AppInstance::KnobSetByScriptEnum bits), and the active option of a menu, which the
+// copy doesn't have when the menu has fixed options and doesn't have it (KnobChoice::getPendingOptionID())
 struct SavedKnob
 {
     KnobIPtr knob;
     KnobSerializationPtr saved;
     int setByScript;
+    ChoiceOption option;
 };
 
 typedef std::list<std::pair<NodePtr, std::list<SavedKnob> > > SavedKnobs;
@@ -1399,6 +1401,15 @@ KnobSerializationPtr
 copyOfKnob(const KnobIPtr& knob)
 {
     return copyKnobSerializations( std::list<KnobSerializationPtr>( 1, std::make_shared<KnobSerialization>(knob) ) ).front();
+}
+
+// The active option of knob if it is a menu that has one (KnobChoice::getActiveEntryIfSet()), else none
+ChoiceOption
+activeOptionOf(const KnobIPtr& knob)
+{
+    const KnobChoice* isChoice = dynamic_cast<const KnobChoice*>( knob.get() );
+
+    return isChoice ? isChoice->getActiveEntryIfSet() : ChoiceOption();
 }
 
 // Whether the decoder of a Read node is one of a saved project (a Python project that Natron wrote,
@@ -1448,12 +1459,64 @@ saveReadKnobsSetByScript(const NodesList& nodes,
                         // its file, as after an .ntp load (#2408)
                         setBy &= ~AppInstance::eKnobSetByScriptState;
                     }
-                    knobs.push_back( SavedKnob { *k, copyOfKnob(*k), setBy } );
+                    knobs.push_back( SavedKnob { *k, copyOfKnob(*k), setBy, activeOptionOf(*k) } );
                 }
             }
             if ( !knobs.empty() ) {
                 saved.push_back( std::make_pair( node, knobs ) );
             }
+        }
+    }
+
+    return saved;
+}
+
+// The encoder of node, a Write node with a file, and its file parameter; null otherwise. A Write without a file keeps the
+// parameters that its encoder shows for no file, as after an .ntp load (and as a Read whose decoder is the placeholder
+// of no file, which gets no decoder).
+NodePtr
+encoderWithFile(const NodePtr& node,
+                KnobIPtr* fileKnob)
+{
+    const WriteNode* isWrite = dynamic_cast<const WriteNode*>( node->getEffectInstance().get() );
+    const NodePtr encoder = isWrite ? isWrite->getEmbeddedWriter() : NodePtr();
+    *fileKnob = encoder ? encoder->getKnobByName(kOfxImageEffectFileParamName) : KnobIPtr();
+    KnobStringBase* file = dynamic_cast<KnobStringBase*>( fileKnob->get() );
+    if ( !file || file->getValue().empty() ) {
+        fileKnob->reset();
+
+        return NodePtr();
+    }
+
+    return encoder;
+}
+
+// The parameters of the encoders of the Write nodes with a file that a Python project's script set (see
+// runPythonProjectScript()), with what it set in them but their hidden and enabled states, which are the ones that the
+// encoder sets for its file, as after an .ntp load (#2408, #2433)
+SavedKnobs
+saveWriteKnobsSetByScript(const NodesList& nodes,
+                          const KnobsSetByScript& knobsSetByScript)
+{
+    SavedKnobs saved;
+
+    for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        KnobIPtr fileKnob;
+        const NodePtr encoder = encoderWithFile(*it, &fileKnob);
+        if (!encoder) {
+            continue;
+        }
+        std::list<SavedKnob> knobs;
+        const KnobsVec& encoderKnobs = encoder->getKnobs();
+        for (KnobsVec::const_iterator k = encoderKnobs.begin(); k != encoderKnobs.end(); ++k) {
+            const KnobsSetByScript::const_iterator found = knobsSetByScript.find(*k);
+            if ( (found != knobsSetByScript.end() ) && (*k)->isDeclaredByPlugin() && (*k)->getIsPersistent() &&
+                 !dynamic_cast<KnobPage*>( k->get() ) && !dynamic_cast<KnobGroup*>( k->get() ) ) {
+                knobs.push_back( SavedKnob { *k, copyOfKnob(*k), found->second & ~AppInstance::eKnobSetByScriptState, activeOptionOf(*k) } );
+            }
+        }
+        if ( !knobs.empty() ) {
+            saved.push_back( std::make_pair( encoder, knobs ) );
         }
     }
 
@@ -1474,6 +1537,16 @@ restoreSavedKnobs(const SavedKnobs& saved)
             const KnobIPtr readKnob = read->getKnob();
             knob->blockValueChanges();
             it->first->loadKnob( knob, std::list<KnobSerializationPtr>( 1, k->saved ), it->first->getMajorVersion(), it->first->getMinorVersion() );
+            KnobChoice* isChoice = dynamic_cast<KnobChoice*>( knob.get() );
+            if ( isChoice && (k->setByScript & AppInstance::eKnobSetByScriptValue) && !k->option.id.empty() ) {
+                const std::vector<ChoiceOption> options = isChoice->getEntries_mt_safe();
+                if ( std::none_of( options.begin(), options.end(), [k](const ChoiceOption& o) { return o.id == k->option.id; } ) ) {
+                    // the option that the script set, which the menu doesn't have (e.g. the layer of WriteOIIO's
+                    // outputChannels, before the menu gets its options): it stays the active entry, as after an
+                    // .ntp load, and the project saves it (#2433)
+                    isChoice->setActiveEntry(k->option);
+                }
+            }
             if ( !(k->setByScript & AppInstance::eKnobSetByScriptValue) ) {
                 knob->cloneAndUpdateGui( readKnob.get() );
             }
@@ -1601,6 +1674,24 @@ AppInstance::runPythonProjectScript(const QString& filePath,
             }
         }
         restoreSavedKnobs(readKnobsSetByScript);
+        // The same for the encoder of a Write node, which got its file when the script created it, or later, and
+        // handled none of the values that the script set (#2433): it handles its file now, as when a project loads,
+        // and sets the parameters that it shows and enables for it (e.g. WriteOIIO the EXR options), then the
+        // parameters that the script set get back what it set in them, but their states.
+        const SavedKnobs writeKnobsSetByScript = saveWriteKnobsSetByScript(nodes, knobsSetByScript);
+        for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+            KnobIPtr fileKnob;
+            const NodePtr encoder = encoderWithFile(*it, &fileKnob);
+            if (encoder) {
+                // in a begin/end block of the Write node, which holds the knobs of its encoder (see the Reads above)
+                const EffectInstancePtr write = (*it)->getEffectInstance();
+                write->beginChanges();
+                encoder->getEffectInstance()->onKnobValueChanged_public(fileKnob.get(), eValueChangedReasonPluginEdited, getTimeLine()->currentFrame(),
+                                                                        ViewSpec(0), true);
+                write->endChanges();
+            }
+        }
+        restoreSavedKnobs(writeKnobsSetByScript);
         // The OCIO plug-ins (openfx-io) show their colorspace parameters, strings, as menus that are not saved, which
         // they set from the strings when they are created (from an .ntp file: with the saved strings) or when a
         // string changes: let them set the menus from the strings that the script set (not as a user edit, after
@@ -2450,6 +2541,8 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
         if (serialization) {
             if ( !serialization->getPythonModule().empty() ) {
                 setSavedGroupPyPlug( node, serialization->getPythonModule(), serialization->getPluginID(), serialization->getPythonModuleVersion() );
+                // the lock of its graph, which its script hid (#3006)
+                isGrp->setSubGraphEditable( serialization->isSubGraphEditable() );
             }
             onGroupCreationFinished(node, serialization, autoConnect);
         } else if ( createInitialNodes && !serialization  && createGui && !_imp->_creatingGroup && (isGrp->getPluginID() == PLUGINID_NATRON_GROUP) ) {

@@ -107,6 +107,8 @@ public:
         , _pythonModuleVersion(0)
         , _convertedPyPlugID()
         , _convertedPyPlugVersion(0)
+        , _subGraphEditable(true)
+        , _archiveVersion(NODE_SERIALIZATION_CURRENT_VERSION)
     {
     }
 
@@ -203,6 +205,22 @@ public:
     unsigned int getConvertedPyPlugVersion() const
     {
         return _convertedPyPlugVersion;
+    }
+
+    // Whether the graph of a PyPlug node can be edited: false if its script hid the lock of its graph
+    // (NodeGroup::setSubGraphEditable()). Saved for the PyPlug nodes only; true for the other nodes, and in the projects
+    // saved before Natron 2.6.
+    bool isSubGraphEditable() const
+    {
+        return _subGraphEditable;
+    }
+
+    // Whether this node was saved by Natron 2.6 or later (in a project or a copy, the clipboard included), which saves
+    // the whole Group of a PyPlug node: Natron 2.5 saved the PyPlug node's own parameters only (#2993). True for a node
+    // of this Natron.
+    bool isSavedByNatron26OrLater() const
+    {
+        return _archiveVersion >= NODE_SERIALIZATION_INTRODUCES_CONVERTED_PYPLUG;
     }
 
     const std::vector<std::string> & getOldInputs() const
@@ -331,6 +349,8 @@ private:
     unsigned int _pythonModuleVersion;
     std::string _convertedPyPlugID;
     unsigned int _convertedPyPlugVersion;
+    bool _subGraphEditable;
+    unsigned int _archiveVersion; // the version of the class in the archive that load() read (not saved)
     std::string _convertedPyPlugLabel;
     std::string _convertedPyPlugGrouping; // "A/B"
     std::string _convertedPyPlugDescription;
@@ -397,6 +417,9 @@ private:
         ar & ::boost::serialization::make_nvp("ConvertedPyPlugGrouping", _convertedPyPlugGrouping);
         ar & ::boost::serialization::make_nvp("ConvertedPyPlugDescription", _convertedPyPlugDescription);
         ar & ::boost::serialization::make_nvp("ConvertedPyPlugIconFilePath", _convertedPyPlugIconFilePath);
+        if ( !_pythonModule.empty() ) {
+            ar & ::boost::serialization::make_nvp("SubGraphEditable", _subGraphEditable);
+        }
     } // save
 
     template<class Archive>
@@ -407,6 +430,7 @@ private:
             throw std::invalid_argument("The project you're trying to load contains data produced by a more recent "
                                         "version of Natron, which makes it unreadable");
         }
+        _archiveVersion = version;
 
         ar & ::boost::serialization::make_nvp("Plugin_label", _nodeLabel);
         if (version >= NODE_SERIALIZATION_INTRODUCES_SCRIPT_NAME) {
@@ -529,6 +553,10 @@ private:
             ar & ::boost::serialization::make_nvp("ConvertedPyPlugGrouping", _convertedPyPlugGrouping);
             ar & ::boost::serialization::make_nvp("ConvertedPyPlugDescription", _convertedPyPlugDescription);
             ar & ::boost::serialization::make_nvp("ConvertedPyPlugIconFilePath", _convertedPyPlugIconFilePath);
+        }
+        // (in place in version 17, which no release saved)
+        if ( (version >= NODE_SERIALIZATION_TRACKER_TRANSFORM_2) && !_pythonModule.empty() ) {
+            ar & ::boost::serialization::make_nvp("SubGraphEditable", _subGraphEditable);
         }
     } // loadAfterScriptName
 

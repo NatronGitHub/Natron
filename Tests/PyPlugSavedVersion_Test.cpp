@@ -38,11 +38,16 @@
 
 #include <map>
 #include <memory>
+#include <regex>
+#include <sstream>
 #include <string>
 #include <vector>
 
 #include <QtCore/QFile>
 #include <QtCore/QTemporaryDir>
+
+#include <boost/archive/xml_iarchive.hpp>
+#include <boost/archive/xml_oarchive.hpp>
 
 #include <gtest/gtest.h>
 
@@ -64,12 +69,14 @@ namespace {
 // Version `version` of the PyPlug pluginID: an Input, a Dot "madeByV<version>" with an Int parameter "linked", and an
 // Output, and an Int parameter "amount" of default `version`; with innerID, also a node "inner" of that PyPlug. With
 // links, the Dot also has "fromAmount", whose expression reads "amount", and "aliased", an alias of the PyPlug's
-// parameter "shown", as the PyPlugs expose their nodes' parameters.
+// parameter "shown", as the PyPlugs expose their nodes' parameters. With locked, the script hides the lock of its graph
+// (Effect.setSubGraphEditable(False)).
 std::string
 pyPlugScript(const std::string& pluginID,
              int version,
              const std::string& innerID = std::string(),
-             bool links = false)
+             bool links = false,
+             bool locked = false)
 {
     std::string script = "from NatronEngine import *\n"
                          "def getPluginID():\n"
@@ -96,6 +103,9 @@ pyPlugScript(const std::string& pluginID,
         script += "    inner = app.createNode('" + innerID + "', -1, group)\n"
                   "    inner.setScriptName('inner')\n";
     }
+    if (locked) {
+        script += "    group.setSubGraphEditable(False)\n";
+    }
 
     return script;
 }
@@ -119,10 +129,11 @@ protected:
                                const std::string& module,
                                int version,
                                const std::string& innerID = std::string(),
-                               bool links = false)
+                               bool links = false,
+                               bool locked = false)
     {
         if ( !NatronTest::writeFile( _dir + QString::fromUtf8( module.c_str() ) + QString::fromUtf8(".py"),
-                                     QByteArray( pyPlugScript(pluginID, version, innerID, links).c_str() ) ) ||
+                                     QByteArray( pyPlugScript(pluginID, version, innerID, links, locked).c_str() ) ) ||
              !forget(module) ) {
             return false;
         }
@@ -449,6 +460,54 @@ TEST_F(PyPlugSavedVersion, OlderInstalledVersionKeepsSavedVersion)
     expectEditedValues(node, 2);
     const std::string listed = node->getFullyQualifiedName() + " (" + id + "): uses version 2, saved in the project; version 1 is installed.";
     EXPECT_NE( std::string::npos, output.find(listed) ) << output;
+}
+
+// Regression test (#2993): a copy of a PyPlug node made by Natron 2.5 (through the system clipboard, as a version 15
+// NodeSerialization), which didn't save the whole Group of a PyPlug, is pasted as 2.5 pasted it: made by the installed
+// script, here version 2, not as the copied Group of version 1.
+TEST_F(PyPlugSavedVersion, CopyFromNatron25IsMadeByTheInstalledScript)
+{
+    const std::string id = "net.natron.test.SavedVersionCopy25";
+    const std::string module = "NatronTestSavedVersionCopy25";
+    ASSERT_TRUE( install(id, module, 1) );
+    const AppInstancePtr app = appPTR->getTopLevelInstance();
+    const ProjectPtr project = app->getProject();
+    project->resetProject();
+    CreateNodeArgs args( id, project );
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+    const NodePtr node = app->createNode(args);
+    ASSERT_TRUE( bool(node) );
+    std::stringstream saved;
+    {
+        NodeSerialization serialization(node);
+        boost::archive::xml_oarchive archive(saved);
+        archive << boost::serialization::make_nvp("Node", serialization);
+    }
+    // the copy as 2.5 wrote it: version 15, without the fields of the later versions
+    std::string copied = saved.str();
+    const std::string version = "version=\"" + std::to_string(NODE_SERIALIZATION_CURRENT_VERSION) + "\"";
+    const std::string::size_type at = copied.find(version, copied.find("<Node "));
+    ASSERT_NE(std::string::npos, at) << copied;
+    copied.replace( at, version.size(), "version=\"15\"" );
+    copied = std::regex_replace( copied, std::regex("<(ConvertedPyPlug[A-Za-z]*|SubGraphEditable)>[^<]*</\\1>|<(ConvertedPyPlug[A-Za-z]*|SubGraphEditable)/>"), std::string() );
+    ASSERT_EQ(std::string::npos, copied.find("ConvertedPyPlug")) << copied;
+
+    ASSERT_TRUE( install(id, module, 2) );
+    const NodeSerializationPtr serialization = std::make_shared<NodeSerialization>();
+    {
+        std::stringstream in(copied);
+        boost::archive::xml_iarchive archive(in);
+        archive >> boost::serialization::make_nvp("Node", *serialization);
+    }
+    EXPECT_FALSE( serialization->isSavedByNatron26OrLater() );
+    const NodePtr copy = pasteCopy(serialization, project);
+    ASSERT_TRUE( bool(copy) );
+    EXPECT_TRUE( copy->isPyPlug() );
+    EXPECT_FALSE( copy->isPyPlugFromSavedGroup() );
+    EXPECT_EQ( 2, copy->getMajorVersion() );
+    EXPECT_TRUE( bool( child(copy, "madeByV2") ) );
+    EXPECT_FALSE( bool( child(copy, "madeByV1") ) );
 }
 
 // A copy of a PyPlug node loaded from its saved Group, version 1, where version 2 is installed: the copy is that
@@ -1172,4 +1231,52 @@ TEST_F(PyPlugSavedVersion, SetSavedGroupPyPlug)
     EXPECT_TRUE( group->isPyPlugFromSavedGroup() );
     EXPECT_EQ( id, group->getPluginID() );
     EXPECT_EQ( 3, group->getMajorVersion() );
+}
+
+// Regression test (#3006): a PyPlug whose script hides the lock of its graph (Effect.setSubGraphEditable(False)) keeps
+// it hidden when the node is loaded from the Group saved in the project, not made by the script: with "Load PyPlugs in
+// projects from .py if possible" off, with the PyPlug uninstalled, in a copy of such a node, and in a Python project. The
+// project didn't save it, so the lock came back, and clicking it made the node editable.
+TEST_F(PyPlugSavedVersion, SubGraphLockIsKept)
+{
+    const std::string id = "net.natron.test.SavedVersionLocked";
+    const std::string module = "NatronTestSavedVersionLocked";
+    ASSERT_TRUE( install(id, module, 1, std::string(), false, true) );
+    const QString name = QString::fromUtf8("locked.ntp");
+    const QByteArray contents = saveProjectWith(id, name);
+    EXPECT_EQ( 1, contents.count("<SubGraphEditable>0</SubGraphEditable>") ) << contents.constData();
+    const auto expectLocked = [](const NodePtr& node, const std::string& output) {
+        ASSERT_TRUE( bool(node) ) << output;
+        EXPECT_TRUE( node->isPyPlug() ) << output;
+        const NodeGroup* group = node->isEffectGroup();
+        ASSERT_TRUE(group);
+        EXPECT_FALSE( group->isSubGraphEditable() ) << output;
+    };
+
+    std::string output;
+    // made by the script
+    NodePtr node = load(name, &output);
+    ASSERT_TRUE( bool(node) );
+    EXPECT_FALSE( node->isPyPlugFromSavedGroup() );
+    expectLocked(node, output);
+
+    // the preference off: the saved Group
+    _env->setLoadFromPyFile(false);
+    node = load(name, &output);
+    ASSERT_TRUE( bool(node) );
+    EXPECT_TRUE( node->isPyPlugFromSavedGroup() );
+    expectLocked(node, output);
+    _env->setLoadFromPyFile(true);
+
+    // not installed: the saved Group, its copy, and a Python project of it
+    ASSERT_TRUE( uninstall(module) );
+    node = load(name, &output);
+    ASSERT_TRUE( bool(node) );
+    EXPECT_TRUE( node->isPyPlugFromSavedGroup() );
+    expectLocked(node, output);
+    // (the Python project first: the copy is pasted into the project)
+    const QByteArray script = saveAgain(QString::fromUtf8("locked.py"), eProjectFileFormatPython);
+    EXPECT_NE( -1, script.indexOf(".setSubGraphEditable(False)") ) << script.constData();
+    expectLocked(copyOf(node), output);
+    expectLocked(load(QString::fromUtf8("locked.py"), &output), output);
 }

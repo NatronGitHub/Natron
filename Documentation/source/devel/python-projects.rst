@@ -148,7 +148,9 @@ Writing a project by hand:
   created. While the script runs, the nodes don't react to parameter changes, as when a PyPlug creates
   its nodes: each Read reads its file once the script has run, as when the user gives it a file (it
   takes its frame range, frame rate... from the file), and keeps the values and the state that the
-  script gave its parameters, as a Read of a *.ntp* file keeps the saved ones. The Read doesn't
+  script gave its parameters, as a Read of a *.ntp* file keeps the saved ones. The encoder of each
+  Write handles its file then too: it shows and enables its parameters for the file, and keeps the
+  values that the script gave them. The Read doesn't
   update the parameters that depend on the ones that the script sets, as it does when the user sets
   them (setting ``firstFrame`` doesn't move ``startingTime``): set them too, as a saved project does.
   Don't set ``ParamExistingInstance``: a Read whose script sets it is the Read of a saved project, which
@@ -194,7 +196,8 @@ Limitations
   or was edited (it is then a Group) is written in full. The
   installed PyPlug's ``createInstance()`` and ``createInstanceExt()`` don't run, even when it has the
   saved version, where a *.ntp* file runs them: what they set that the node's parameters don't hold
-  is not restored, e.g. ``setSubGraphEditable(False)``, so the node's graph can be edited again. As
+  is not restored, except the lock of the node's graph that ``setSubGraphEditable(False)`` hides,
+  which the script writes after ``setSavedGroupPyPlug()``. As
   when a *.ntp* file loads a node from what it saved, the callbacks of the node are those of the
   installed version of the PyPlug, if one is installed. A script that creates a PyPlug with
   :meth:`App.createNode()<NatronEngine.App.createNode>` and a version that isn't installed gets the

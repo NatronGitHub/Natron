@@ -1388,7 +1388,7 @@ struct NodeGroupPrivate
     NodesWList outputs, guiOutputs;
     bool isDeactivatingGroup;
     bool isActivatingGroup;
-    bool isEditable;
+    std::atomic<bool> isEditable; // setSubGraphEditable() (main thread), read by the project saves too
     KnobButtonPtr exportAsTemplate, convertToGroup;
 
     NodeGroupPrivate()
@@ -1966,8 +1966,6 @@ NodeGroup::setSubGraphEditable(bool editable)
 bool
 NodeGroup::isSubGraphEditable() const
 {
-    assert( QThread::currentThread() == qApp->thread() );
-
     return _imp->isEditable;
 }
 
@@ -2440,11 +2438,19 @@ exportKnobValues(int indentLevel,
                     // a view param: the view index, as the .ntp file saves it
                     writeParamLine( QString::fromUtf8("param.setDefaultValue(") + NUM_INT( isChoice->getDefaultValue(i) ) + QString::fromUtf8(", ") + NUM_INT(i) + QLatin1Char(')') );
                 } else if (isChoice) {
-                    if (isChoice->getOptionRestoration() != KnobChoice::eOptionRestorationExactIDOrDefault) {
+                    const int defaultIndex = isChoice->getDefaultValue(0);
+                    if ( !isProjectKnob && (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationMatch) &&
+                         !isChoice->hasFixedOptions() ) {
+                        // A menu of a node whose options may come later (a layer menu, from its inputs, or a
+                        // menu of a built-in node): by its index, as the .ntp file saves and restores it, and as its
+                        // keyframes (see above). Its option
+                        // at that index may not be there yet when the script runs, and ChoiceParam.setDefaultValue()
+                        // with an option that the menu doesn't have leaves the default as it was (#2538).
+                        writeParamLine( QString::fromUtf8("param.setDefaultValue(") + NUM_INT(defaultIndex) + QString::fromUtf8(", 0)") );
+                    } else if (isChoice->getOptionRestoration() != KnobChoice::eOptionRestorationExactIDOrDefault) {
                         // by the ID of its option, which doesn't depend on the order of the options (e.g. the formats
                         // of the project), as the value (param.set())
                         // (nothing for an index out of range, which the .ntp loader rejects)
-                        const int defaultIndex = isChoice->getDefaultValue(0);
                         const std::vector<ChoiceOption> options = isChoice->getEntries_mt_safe();
                         if ( (defaultIndex >= 0) && ( defaultIndex < (int)options.size() ) ) {
                             writeParamLine( QString::fromUtf8("param.setDefaultValue(") + ESC(options[defaultIndex].id) + QLatin1Char(')') );
@@ -2544,23 +2550,20 @@ exportKnobValues(int indentLevel,
     // The visible and enabled state, as an .ntp file saves and restores it (KnobSerialization, Node::loadKnob()): for
     // every parameter that it saves, also a state equal to the default. A plug-in sets the state of its parameters from
     // their values (in its instanceChanged action), which it doesn't do for the values that the script sets while the
-    // project loads (#2006). The encoder of a Write node, which gets its file name after its creation, does not
-    // update the state of its parameters for it while the script runs (e.g. WriteOIIO hides the EXR options), and
-    // the .ntp loader restores the state of the parameters of the Write node after the encoder is created: every
-    // parameter of the encoder (WriteNode::isEncoderKnob(), not the Write node's own ones) gets its state.
-    // Not the project parameters, whose state comes from Natron (see above). A user parameter gets its default
-    // state, which its creation by the script doesn't set, and the state that differs from it.
+    // project loads (#2006). (The decoder of a Read and the encoder of a Write handle their file once the script has
+    // run, and set the state of their parameters for it, which they keep, as after an .ntp load: see
+    // AppInstance::runPythonProjectScript(), #2408, #2433.) Not the project parameters, whose state comes from Natron
+    // (see above). A user parameter gets its default state, which its creation by the script doesn't set, and the state
+    // that differs from it.
     const bool isSecretByDefault = knob->getDefaultIsSecret();
     const bool isSecret = knob->getIsSecret();
-    const WriteNode* isWriteNode = dynamic_cast<const WriteNode*>( knob->getHolder() );
-    const bool isEncoderKnob = isWriteNode && isWriteNode->isEncoderKnob( knob.get() );
     const bool hasState = knob->isUserKnob() || !isProjectKnob;
     // Also the state that the plug-in set (KnobHelper::isStateSetByPlugin()), the default one too: a plug-in may set
     // it from the values of its parameters when its instance is created (from an .ntp file: with the saved values),
     // which the script sets after creating the node (e.g. ColorLookup shows its Display for its hidden parameter
     // hasBackgroundInteract)
     const bool writeAllState = !knob->isUserKnob() && !isProjectKnob &&
-                               ( knob->hasModificationsForSerialization() || !pendingOption.empty() || isEncoderKnob ||
+                               ( knob->hasModificationsForSerialization() || !pendingOption.empty() ||
                                  ( knobHelper && knobHelper->isStateSetByPlugin() ) );
     if (knob->isUserKnob() && isSecretByDefault) {
         writeParamLine( QString::fromUtf8("param.setVisibleByDefault(False)") );
@@ -3606,6 +3609,16 @@ savedGroupPyPlugCall(const NodePtr& node)
            QString::fromUtf8(", ") + ESC(fileName) + QLatin1Char(')');
 }
 
+// After savedGroupPyPlugCall(), the call that hides the lock of the graph of the PyPlug node node, as its script did
+// (Effect.setSubGraphEditable()), or an empty string if its graph can be edited (#3006)
+static QString
+subGraphLockCall(const NodePtr& node)
+{
+    const NodeGroup* group = node->isEffectGroup();
+
+    return ( group && !group->isSubGraphEditable() ) ? QString::fromUtf8(".setSubGraphEditable(False)") : QString();
+}
+
 // The links of the nodes of a script, which it writes after all the nodes of top (the group that the script or a
 // PyPlug function creates) exist, the nodes named from there (linkNodeName()): a link to a node that the script
 // creates later, e.g. a Roto node, which comes after the other nodes, or to a node in another Group, works
@@ -3963,6 +3976,10 @@ exportGroupInternal(int indentLevel,
                 WRITE_INDENT(indentLevel); WRITE_STRING( function + QString::fromUtf8("(app, lastNode)") );
                 exportUserKnobValues(indentLevel, *it, ts);
                 WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode") + savedGroupPyPlugCall(*it) );
+                const QString lockCall = subGraphLockCall(*it);
+                if ( !lockCall.isEmpty() ) {
+                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode") + lockCall );
+                }
             }
         }
         WRITE_INDENT(indentLevel); WRITE_STRING("del lastNode");
@@ -3996,6 +4013,10 @@ exportGroupInternal(int indentLevel,
             exportGroupInternal(indentLevel, isGrp, depth + 1, exportViewers, ts, false, links);
             if (isPyPlugGroup) {
                 WRITE_INDENT(indentLevel); WRITE_STRING( nodeNameInScript + savedGroupPyPlugCall(*it) );
+                const QString lockCall = subGraphLockCall(*it);
+                if ( !lockCall.isEmpty() ) {
+                    WRITE_INDENT(indentLevel); WRITE_STRING(nodeNameInScript + lockCall);
+                }
             }
             WRITE_STATIC_LINE("");
         }

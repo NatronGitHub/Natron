@@ -425,9 +425,9 @@ TEST(ReadWriteVersion, ProjectLoadKeepsCreateInstanceValues)
 // The hidden and enabled states of the parameters of a decoder (encoder) are the ones that it sets, not the saved ones,
 // which may be stale (e.g. saved by an older version, which showed a parameter that the plug-in now hides for the
 // file) (#2408). The .ntp loader gives the decoder the saved states before its create instance action, and no longer
-// restores them after it; the Python project loader keeps the states that the decoder sets when it reads its file after
-// the script. The test plug-ins hide a parameter in their create instance action and when their file changes; the
-// project saves it shown.
+// restores them after it; the Python project loader keeps the states that the decoder (encoder) sets when it handles its
+// file after the script: the Write node of a Python project had the states that the export wrote (#2433). The test
+// plug-ins hide a parameter in their create instance action and when their file changes; the project saves it shown.
 TEST(ReadWriteVersion, ProjectLoadKeepsCreateInstanceStates)
 {
     if ( !versionsAvailable() ) {
@@ -441,25 +441,19 @@ TEST(ReadWriteVersion, ProjectLoadKeepsCreateInstanceStates)
     const std::string filename = dir.toStdString() + "image.natrontestversion";
     const char* const kParamHidden = "natronTestHiddenOnCreate"; // Tests/OfxTestPlugin/NatronTestPluginVersions.cpp
 
-    // The Write node of a Python project keeps the state that the export wrote: its encoder doesn't handle its file
-    // again after the script, which set the values without telling it (see exportKnobValues() in NodeGroup.cpp)
     const struct
     {
         ProjectFileFormatEnum format;
         const char* name;
-        bool withWrite;
     } formats[] = {
-        { eProjectFileFormatText, "ReadWriteStates.ntp", true },
-        { eProjectFileFormatPython, "ReadWriteStates.py", false },
+        { eProjectFileFormatText, "ReadWriteStates.ntp" },
+        { eProjectFileFormatPython, "ReadWriteStates.py" },
     };
     for (const auto& f : formats) {
         SCOPED_TRACE(f.name);
         project->resetProject();
         std::vector<std::string> names;
         for (const char* pluginID : { PLUGINID_OFX_READCDR, PLUGINID_OFX_WRITEPFM }) {
-            if ( !f.withWrite && (pluginID == std::string(PLUGINID_OFX_WRITEPFM)) ) {
-                continue;
-            }
             NodePtr node = createIONode(pluginID, -1, filename);
             ASSERT_TRUE(node);
             KnobIntPtr knob = std::dynamic_pointer_cast<KnobInt>( node->getKnobByName(kParamHidden) );

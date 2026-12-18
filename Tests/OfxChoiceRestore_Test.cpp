@@ -445,6 +445,60 @@ TEST(OfxChoiceRestore, MenuRebuiltFromItsInputDuringTheLoadFindsTheSavedOption)
 
 }
 
+// Regression test (#2538): the default of a menu whose options the plug-in builds from its input (a layer menu), set
+// to an option that the menu has only once its input is connected (Z, index 2). The .ntp saves and restores the index;
+// the Python project wrote the option, which the menu doesn't have yet when the script runs, so the default was the
+// plug-in's again (the layer menus of Natron-Tests' BayMax and Spaceship projects). It is now written by its index.
+TEST(OfxChoiceRestore, DefaultOfMenuRebuiltFromItsInputIsKept)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginChoiceRestore, kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+
+    for (ProjectFileFormatEnum format : { eProjectFileFormatText, eProjectFileFormatPython }) {
+        const bool python = (format == eProjectFileFormatPython);
+        SCOPED_TRACE(python ? "py" : "ntp");
+        project->resetProject();
+        std::string nodeName;
+        int pluginDefault = -1;
+        {
+            NodePtr node = NatronTest::createNode(kNatronTestPluginChoiceRestore);
+            NodePtr generator = NatronTest::createNode(kNatronTestPluginGenerator);
+            ASSERT_TRUE(node && generator);
+            nodeName = node->getScriptName_mt_safe();
+            ASSERT_TRUE( node->connectInput(generator, 0) );
+            KnobChoicePtr knob = fromInputOf(node);
+            ASSERT_TRUE( bool(knob) );
+            ASSERT_EQ( 3, knob->getNumEntries() );
+            ASSERT_FALSE( knob->hasFixedOptions() );
+            pluginDefault = knob->getDefaultValue(0);
+            ASSERT_NE(2, pluginDefault);
+            knob->setDefaultValueWithoutApplying(2, 0);
+            ASSERT_EQ( std::string("Z"), knob->getEntry(2).id );
+        }
+        const QString name = QString::fromUtf8(python ? "DefaultFromInput.py" : "DefaultFromInput.ntp");
+        QString savedPath;
+        ASSERT_TRUE( project->saveProject(dir, name, &savedPath, format) );
+        if (python) {
+            const QByteArray script = NatronTest::readFile(dir + name);
+            EXPECT_EQ( -1, script.indexOf("param.setDefaultValue(\"Z\")") ) << script.constData();
+        }
+
+        ASSERT_TRUE( project->loadProject(dir, name) );
+        NodePtr node = project->getNodeByName(nodeName);
+        ASSERT_TRUE( bool(node) );
+        KnobChoicePtr knob = fromInputOf(node);
+        ASSERT_TRUE( bool(knob) );
+        EXPECT_EQ( 3, knob->getNumEntries() );
+        EXPECT_EQ( 2, knob->getDefaultValue(0) );
+    }
+}
+
 // Regression test: the keyframes of a menu without option IDs whose options the plug-in builds from its input. A project
 // saves their indices among the options that the menu had then (X, Y, Z: Y at the frame 0, X at the frame 10), and
 // loads them before it connects the inputs, among the options of the describe (Y, X), where those indices are other
