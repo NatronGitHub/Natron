@@ -428,3 +428,37 @@ TEST_F(RenderThreadsTest, CurrentFrameRenderDuringAnAbortedSequentialRenderIsNot
     hold.release();
     ASSERT_TRUE( waitForRenderEnd(30000) );
 }
+
+// A render engine destroyed while it renders, with no quitEngine() first (#2754): its scheduler stops its thread and its
+// render threads in its own destructor (DefaultScheduler), not in ~OutputSchedulerThread() and
+// ~GenericSchedulerThread(), where the threads still running would call the virtual functions of an object that is no
+// longer a DefaultScheduler (a pure virtual call, or a use of destroyed members, which ThreadSanitizer reports). Each
+// engine is destroyed once a frame has rendered, so that its threads run.
+TEST_F(RenderThreadsTest, EngineDestroyedWhileRendering)
+{
+    if ( skipped() ) {
+        return;
+    }
+    ASSERT_TRUE( _output && output() );
+    OutputEffectInstancePtr effect = std::dynamic_pointer_cast<OutputEffectInstance>( _output->getEffectInstance() );
+    ASSERT_TRUE( bool(effect) );
+    for (int i = 0; i < 5; ++i) {
+        std::unique_ptr<RenderEngine> engine( new RenderEngine(effect) );
+        // emitted by the render threads: the threads run when it is
+        std::shared_ptr<std::atomic<int> > rendered = std::make_shared<std::atomic<int> >(0);
+        QObject::connect( engine.get(), &RenderEngine::frameRendered, [rendered](int, double) {
+            ++*rendered;
+        } );
+        engine->renderFrameRange( false /*isBlocking*/, false /*enableRenderStats*/, 1 + i * 100000, (i + 1) * 100000,
+                                  1 /*frameStep*/, std::vector<ViewIdx>( 1, ViewIdx(0) ), eRenderDirectionForward );
+        QElapsedTimer timer;
+        timer.start();
+        while ( (*rendered == 0) && (timer.elapsed() < 30000) ) {
+            QCoreApplication::processEvents();
+            QThread::msleep(1);
+        }
+        ASSERT_LT( 0, rendered->load() ) << "no frame rendered (iteration " << i << ")";
+        engine.reset(); // also disconnects frameRendered
+    }
+    ASSERT_TRUE( waitForRenderEnd(30000) ) << "the destroyed engines left the output node rendering";
+}

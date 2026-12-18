@@ -33,6 +33,7 @@
 #include <sstream> // stringstream
 #include <cctype> // isspace
 #include <set>
+#include <utility>
 #include <cstring> // memcpy
 #include <iostream>
 #include <memory>
@@ -2513,11 +2514,24 @@ bool
 KnobHelper::hasAnimation() const
 {
     for (int i = 0; i < getDimension(); ++i) {
-        if (getKeyFramesCount(ViewIdx(0), i) > 0) {
+        if (getKeyFramesCount(ViewIdx(0), i) > 0) { // a linked dimension has the keys of its master (getCurve())
             return true;
         }
-        if ( !getExpression(i).empty() ) {
-            return true;
+        // the expression of the dimension, else that of the dimension it is linked to (slaveTo()), whose value it has
+        KnobIPtr master; // keeps the knob being looked at alive
+        const KnobI* knob = this;
+        int knobDimension = i;
+        for (;;) {
+            if ( !knob->getExpression(knobDimension).empty() ) {
+                return true;
+            }
+            std::pair<int, KnobIPtr> linkedTo = knob->getMaster(knobDimension);
+            if ( !linkedTo.second || (linkedTo.first < 0) ) {
+                break;
+            }
+            master = linkedTo.second;
+            knob = master.get();
+            knobDimension = linkedTo.first;
         }
     }
 
@@ -3685,11 +3699,42 @@ KnobHelper::clearExpression(int dimension,
     }
 } // KnobHelper::clearExpression
 
+// The holders of the knobs linked to knob (slaveTo(), not by an expression), and of the knobs linked to those, update
+// their animation flag: a linked knob animates with its master (hasAnimation()).
+static void
+updateHasAnimationOfLinkedHolders(const KnobI& knob,
+                                  std::set<const KnobI*>* visited)
+{
+    KnobI::ListenerDimsMap listeners;
+
+    knob.getListeners(listeners);
+    for (KnobI::ListenerDimsMap::const_iterator it = listeners.begin(); it != listeners.end(); ++it) {
+        KnobIPtr listener = it->first.lock();
+        bool linked = false;
+        for (const KnobI::ListenerDim& dim : it->second) {
+            linked |= dim.isListening && !dim.isExpr;
+        }
+        if ( !listener || !linked || !visited->insert( listener.get() ).second ) {
+            continue;
+        }
+        if ( KnobHolder * holder = listener->getHolder() ) {
+            holder->updateHasAnimation();
+        }
+        updateHasAnimationOfLinkedHolders(*listener, visited);
+    }
+}
+
 void
 KnobHelper::expressionChanged(int dimension)
 {
     if (_imp->holder) {
         _imp->holder->updateHasAnimation();
+    }
+    // also when the change evaluates nothing (refreshListenersAfterValueChange() would clone it to the linked knobs)
+    {
+        std::set<const KnobI*> visited;
+        visited.insert(this);
+        updateHasAnimationOfLinkedHolders(*this, &visited);
     }
 
     if (_signalSlotHandler) {
@@ -4397,9 +4442,21 @@ KnobHelper::slaveToInternal(int dimension,
     assert(other.get() != this);
     assert( 0 <= dimension && dimension < (int)_imp->masters.size() );
 
-    if (other->getMaster(otherDimension).second.get() == this) {
-        //avoid recursion
-        return false;
+    // no cycle of links (getValue() and hasAnimation() follow the chain of masters of a dimension): the chain of
+    // other's dimension doesn't reach this dimension of this knob, which used to be checked for its first link only.
+    // It may go through another dimension of this knob, as projects saved by Natron 2.5 may do: that is no cycle.
+    {
+        std::set<std::pair<const KnobI*, int> > visited;
+        KnobIPtr knob = other;
+        int knobDimension = otherDimension;
+        while ( knob && (knobDimension >= 0) && visited.insert( std::make_pair(knob.get(), knobDimension) ).second ) {
+            if ( (knob.get() == this) && (knobDimension == dimension) ) {
+                return false;
+            }
+            std::pair<int, KnobIPtr> master = knob->getMaster(knobDimension);
+            knob = master.second;
+            knobDimension = master.first;
+        }
     }
     if ( areOfDifferentApps( this, other.get() ) ) {
         // a parameter only follows parameters of its own project

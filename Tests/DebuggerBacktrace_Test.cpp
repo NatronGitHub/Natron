@@ -275,18 +275,22 @@ TEST(DebuggerBacktrace, AbortRunsTheCommand)
 }
 
 #ifndef _WIN32
-// A SIGABRT on the thread that is in print() (a corrupted process aborts there too) doesn't deadlock: the command,
-// which sends it while print() waits for it, still ends, print() returns, and the process aborts later. The signal goes
-// to the printing thread when it is the only one able to take it; on another thread, it waits for print() and prints.
+// A SIGABRT sent while a thread is in print() (a corrupted process aborts there too) doesn't deadlock: the command,
+// which sends it while print() waits for it, still ends, and print() ends its backtrace. kill sends it to the process,
+// and any thread may take it. On the printing thread, the handler returns at once: print() returns, and the process
+// aborts later. On another thread, the handler waits until print() has ended its backtrace, then prints its own, whose
+// command sends a second SIGABRT, which kills the process: maybe before the printing thread writes another line.
 TEST(DebuggerBacktrace, AbortDuringPrintDoesNotDeadlock)
 {
+    const char* const kExpected = "NATRON BACKTRACE BEGIN: a test(.|\n)*NATRON BACKTRACE END(.|\n)*"
+                                  "(print\\(\\) returned|NATRON BACKTRACE BEGIN: SIGABRT)";
     const ThreadsafeDeathTests threadsafe;
     EXPECT_EXIT( {
         DebuggerBacktrace::install("kill -ABRT %p; sleep 1");
         DebuggerBacktrace::print("a test");
         std::fprintf(stderr, "print() returned\n");
         std::abort();
-    }, testing::KilledBySignal(SIGABRT), "NATRON BACKTRACE BEGIN: a test(.|\n)*print\\(\\) returned" );
+    }, testing::KilledBySignal(SIGABRT), kExpected );
 }
 #endif
 

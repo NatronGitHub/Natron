@@ -153,6 +153,14 @@ GenericSchedulerThread::~GenericSchedulerThread()
     wait();
 }
 
+void
+GenericSchedulerThread::stopThreadBeforeDestruction()
+{
+    if ( quitThread(false) ) {
+        waitForThreadToQuit_enforce_blocking();
+    }
+}
+
 bool
 GenericSchedulerThread::quitThread(bool allowRestarts)
 {

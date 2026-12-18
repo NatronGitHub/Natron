@@ -184,6 +184,62 @@ TEST(OfxClipPreferences, LinkedAnimationIsSeen)
     EXPECT_TRUE( linkedLater->getEffectInstance()->isFrameVaryingOrAnimated_Recursive() );
 }
 
+// An expression set on the master of a link animates the linked node too, also when it is set without a value change
+// that would refresh the linked parameter (as the parameter editor of Gui/AddKnobDialog.cpp does), and along a chain
+// of links (#2936). Clearing it stops the animation. A link that would close a cycle is refused.
+TEST(OfxClipPreferences, LinkedExpressionIsSeen)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr master = nodes.create(kNatronTestPluginGenerator);
+    NodePtr linked = nodes.create(kNatronTestPluginGenerator);
+    NodePtr linkedToLinked = nodes.create(kNatronTestPluginGenerator);
+    ASSERT_TRUE( master && linked && linkedToLinked );
+    KnobDoublePtr masterPar = std::dynamic_pointer_cast<KnobDouble>( master->getKnobByName("par") );
+    KnobDoublePtr linkedPar = std::dynamic_pointer_cast<KnobDouble>( linked->getKnobByName("par") );
+    KnobDoublePtr linkedToLinkedPar = std::dynamic_pointer_cast<KnobDouble>( linkedToLinked->getKnobByName("par") );
+    ASSERT_TRUE( masterPar && linkedPar && linkedToLinkedPar );
+    ASSERT_TRUE( linkedPar->slaveTo(0, masterPar, 0) );
+    ASSERT_TRUE( linkedToLinkedPar->slaveTo(0, linkedPar, 0) );
+    // no cycle of links, which hasAnimation() would follow forever: only cycles of two were refused
+    EXPECT_FALSE( masterPar->slaveTo(0, linkedToLinkedPar, 0) );
+    EXPECT_FALSE( masterPar->slaveTo(0, linkedPar, 0) );
+    ASSERT_FALSE( masterPar->isSlave(0) );
+    // a chain through another dimension of the same knob is no cycle: point.1 -> b -> a -> point.0
+    {
+        KnobDoublePtr point = AppManager::createKnob<KnobDouble>(master->getEffectInstance().get(), std::string("point"), 2);
+        KnobDoublePtr a = AppManager::createKnob<KnobDouble>(linked->getEffectInstance().get(), std::string("a"), 1);
+        KnobDoublePtr b = AppManager::createKnob<KnobDouble>(linkedToLinked->getEffectInstance().get(), std::string("b"), 1);
+        ASSERT_TRUE( point && a && b );
+        point->setValue(3., ViewSpec::all(), 0);
+        ASSERT_TRUE( a->slaveTo(0, point, 0) );
+        ASSERT_TRUE( b->slaveTo(0, a, 0) );
+        EXPECT_TRUE( point->slaveTo(1, b, 0) );
+        ASSERT_FALSE( point->slaveTo(0, b, 0) );
+        EXPECT_FALSE( point->isSlave(0) );
+        EXPECT_EQ( 3., point->getValue(1) );
+        EXPECT_FALSE( point->hasAnimation() );
+        point->unSlave(1, false);
+        b->unSlave(0, false);
+        a->unSlave(0, false);
+    }
+    EXPECT_FALSE( linked->getEffectInstance()->isFrameVaryingOrAnimated_Recursive() );
+    EXPECT_FALSE( linkedToLinked->getEffectInstance()->isFrameVaryingOrAnimated_Recursive() );
+
+    masterPar->setExpression(0, "frame", false /*hasRetVariable*/, true /*failIfInvalid*/);
+    ASSERT_FALSE( masterPar->getExpression(0).empty() );
+    EXPECT_TRUE( master->getEffectInstance()->isFrameVaryingOrAnimated_Recursive() );
+    EXPECT_TRUE( linked->getEffectInstance()->isFrameVaryingOrAnimated_Recursive() );
+    EXPECT_TRUE( linkedToLinked->getEffectInstance()->isFrameVaryingOrAnimated_Recursive() );
+
+    masterPar->clearExpression(0, true /*clearResults*/);
+    EXPECT_FALSE( master->getEffectInstance()->isFrameVaryingOrAnimated_Recursive() );
+    EXPECT_FALSE( linked->getEffectInstance()->isFrameVaryingOrAnimated_Recursive() );
+    EXPECT_FALSE( linkedToLinked->getEffectInstance()->isFrameVaryingOrAnimated_Recursive() );
+}
+
 // A curve set at once (KnobI::cloneCurve(): pasted animation, an undone curve edit, a tracker solve) animates the
 // node too: the frame-varying default is 0, so the holder's animation flag is the only signal (#1385).
 TEST(OfxClipPreferences, ClonedCurveIsSeen)

@@ -290,24 +290,17 @@ struct FrameViewRequest
     FrameViewRequestGlobalData globalData;
 };
 
+// Orders by time, then by view: a strict weak ordering, as std::map needs.
 struct FrameView_compare_less
 {
     bool operator() (const FrameViewPair & lhs,
                      const FrameViewPair & rhs) const
     {
-        if (lhs.time < rhs.time) {
-            return true;
-        } else if (lhs.time > rhs.time) {
-            return false;
-        } else {
-            if (lhs.view < rhs.view) {
-                return true;
-            } else if (lhs.view > rhs.view) {
-                return true;
-            } else {
-                return false;
-            }
+        if (lhs.time != rhs.time) {
+            return lhs.time < rhs.time;
         }
+
+        return lhs.view < rhs.view;
     }
 };
 

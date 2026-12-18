@@ -573,6 +573,15 @@ OutputSchedulerThread::OutputSchedulerThread(RenderEngine* engine,
     setThreadName("Scheduler thread");
 }
 
+void
+OutputSchedulerThread::stopThreadsBeforeDestruction()
+{
+    // the scheduler thread first: once it has quit, it starts no render thread
+    stopThreadBeforeDestruction();
+    stopRenderThreads(0);
+    _imp->waitForRenderThreadsToQuit();
+}
+
 OutputSchedulerThread::~OutputSchedulerThread()
 {
     ///Wake-up all threads and tell them that they must quit
@@ -2063,6 +2072,7 @@ DefaultScheduler::DefaultScheduler(RenderEngine* engine,
 
 DefaultScheduler::~DefaultScheduler()
 {
+    stopThreadsBeforeDestruction();
 }
 
 class DefaultRenderFrameRunnable
@@ -2636,6 +2646,7 @@ ViewerDisplayScheduler::ViewerDisplayScheduler(RenderEngine* engine,
 
 ViewerDisplayScheduler::~ViewerDisplayScheduler()
 {
+    stopThreadsBeforeDestruction();
 }
 
 /**
@@ -2912,10 +2923,18 @@ RenderEngine::RenderEngine(const OutputEffectInstancePtr& output)
 
 RenderEngine::~RenderEngine()
 {
-    delete _imp->currentFrameScheduler;
-    _imp->currentFrameScheduler = 0;
+    // stop the threads of both schedulers before deleting either: the current-frame renders read scheduler when they
+    // check for abort (isSequentialRenderBeingAborted()), and the sequential threads read currentFrameScheduler when
+    // they abort the renders of the engine (abortRenderingInternal()). The current-frame threads first: the
+    // destructor of the sequential scheduler stops its own threads, which may still abort the stopped current-frame
+    // scheduler, and nothing restarts it, since only the main thread, which runs this destructor, starts its renders.
+    if (_imp->currentFrameScheduler) {
+        _imp->currentFrameScheduler->stopThreadsBeforeDestruction();
+    }
     delete _imp->scheduler;
     _imp->scheduler = 0;
+    delete _imp->currentFrameScheduler;
+    _imp->currentFrameScheduler = 0;
 }
 
 OutputSchedulerThread*
@@ -3605,7 +3624,21 @@ ViewerCurrentFrameRequestScheduler::ViewerCurrentFrameRequestScheduler(ViewerIns
 
 ViewerCurrentFrameRequestScheduler::~ViewerCurrentFrameRequestScheduler()
 {
-    // Should've been stopped before anyway
+    stopThreadsBeforeDestruction();
+}
+
+void
+ViewerCurrentFrameRequestScheduler::stopThreadsBeforeDestruction()
+{
+    // the waits below rely on it: no other thread starts the renders (renderCurrentFrame())
+    assert( QThread::currentThread() == qApp->thread() );
+    // the thread first, which waits for the frames of the renders below
+    stopThreadBeforeDestruction();
+    // then the renders on the global thread pool, which use _imp: the wait for the thread skips them when the thread
+    // had already stopped (onWaitForThreadToQuit()), and the main thread, which runs this function, is the only one
+    // that starts them (renderCurrentFrame())
+    _imp->waitForRunnableTasks();
+    // and the backup thread, which the main thread also gives its tasks to
     if (_imp->backupThread.quitThread(false)) {
         _imp->backupThread.waitForThreadToQuit_enforce_blocking();
     }
@@ -3957,6 +3990,7 @@ ViewerCurrentFrameRequestRendererBackup::ViewerCurrentFrameRequestRendererBackup
 
 ViewerCurrentFrameRequestRendererBackup::~ViewerCurrentFrameRequestRendererBackup()
 {
+    stopThreadBeforeDestruction();
 }
 
 GenericSchedulerThread::ThreadStateEnum

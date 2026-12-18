@@ -8790,6 +8790,22 @@ Node::refreshChannelSelectors()
 // menu (kNatronOfxParamOutputChannels, or Natron's output channel selector). A node that has neither, but has a menu to
 // which the host can add options, gets the plane with no menu set: the plug-in lists it (kNatronOfxExtraCreatedPlanes)
 // in the menus that it chooses.
+KnobChoicePtr
+Node::getOutputPlaneMenu() const
+{
+    KnobIPtr outputLayerKnob = getKnobByName(kNatronOfxParamOutputChannels);
+
+    if (!outputLayerKnob) {
+        // the effect does not have kNatronOfxParamOutputChannels, but maybe the selector provided by Natron
+        std::map<int, ChannelSelector>::const_iterator found = _imp->channelsSelectors.find(-1);
+        if ( found != _imp->channelsSelectors.end() ) {
+            outputLayerKnob = found->second.layer.lock();
+        }
+    }
+
+    return std::dynamic_pointer_cast<KnobChoice>(outputLayerKnob);
+}
+
 bool
 Node::addUserComponents(const ImagePlaneDesc& comps,
                         const KnobChoicePtr& layerMenu)
@@ -8798,15 +8814,7 @@ Node::addUserComponents(const ImagePlaneDesc& comps,
     if ( layerMenu && layerMenu->getHostCanAddOptions() && (layerMenu->getHolder() == _imp->effect.get()) ) {
         targetMenu = layerMenu;
     } else {
-        KnobIPtr outputLayerKnob = getKnobByName(kNatronOfxParamOutputChannels);
-        if (!outputLayerKnob) {
-            // the effect does not have kNatronOfxParamOutputChannels, but maybe the selector provided by Natron
-            std::map<int, ChannelSelector>::iterator found = _imp->channelsSelectors.find(-1);
-            if ( found != _imp->channelsSelectors.end() ) {
-                outputLayerKnob = found->second.layer.lock();
-            }
-        }
-        targetMenu = std::dynamic_pointer_cast<KnobChoice>(outputLayerKnob);
+        targetMenu = getOutputPlaneMenu();
         if (!targetMenu) {
             // no output plane menu: a node can only have the plane if one of its menus may show it
             bool hasHostCanAddMenu = false;

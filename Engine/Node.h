@@ -1621,6 +1621,10 @@ public:
      **/
     bool addUserComponents(const ImagePlaneDesc& comps, const KnobChoicePtr& layerMenu = KnobChoicePtr());
 
+    // The output plane menu, where addUserComponents() selects a new plane by default: kNatronOfxParamOutputChannels,
+    // else the output channel selector; null if the node has neither
+    KnobChoicePtr getOutputPlaneMenu() const;
+
     void getUserCreatedComponents(std::list<ImagePlaneDesc>* comps);
 
     bool hasAtLeastOneChannelToProcess() const;
