@@ -26,6 +26,8 @@
 // - the RoD of a stroke without points, which is empty, is not merged (#2144);
 // - the mix with a Bg input whose RoD starts on an odd pixel, when the node renders at full scale then downscales (#2199);
 // - a blending mode (multiply...) applies inside the shape only, as the reference host does (#2393);
+// - the colour of a blending-mode shape has the shape's bounding box, also outside the project format (#2449) and for
+//   a shape that covers the format, over a smaller image (#2902);
 // - the feather fall-off curves, the fall-off and the bevelled corners against the reference host's renders (#2394);
 // - a negative feather distance, an inward feather (#2397);
 // - the circle of the ellipse tool of Python (#2415);
@@ -955,33 +957,38 @@ TEST_F(RotoRenderTest, BlendingModeInsideShapeOnly)
     }
 }
 
+namespace {
+// The project format, set to format, then given back with its auto-set when the test ends: the next tests render in the
+// default format
+struct ProjectFormatScope
+{
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    Format saved;
+    const bool autoSet = project->isAutoSetProjectFormatEnabled();
+    explicit ProjectFormatScope(const Format& format)
+    {
+        project->getProjectDefaultFormat(&saved);
+        // setOrAddProjectFormat() changes the format only if it may be auto-set, and disables the auto-set
+        project->setAutoSetProjectFormatEnabled(true);
+        project->setOrAddProjectFormat(format);
+    }
+
+    ~ProjectFormatScope()
+    {
+        project->setAutoSetProjectFormatEnabled(true);
+        project->setOrAddProjectFormat(saved);
+        project->setAutoSetProjectFormatEnabled(autoSet);
+    }
+};
+} // anonymous namespace
+
 // #2449: a blending-mode shape that reaches past the project format, over a background that is larger (overscan),
 // blends the image there with its colour too. The colour of the shape (a Constant node, RotoDrawableItem::createBlendNodes())
 // had the project format as its region of definition: outside it, the colour was 0, and a multiply shape turned that
 // part of the image black. A 200x200 project, a 500x500 background and a multiply square from 100 to 400.
 TEST_F(RotoRenderTest, BlendingModeOutsideTheProjectFormat)
 {
-    // the format and its auto-set are given back when the test ends: the next tests render in the default format
-    struct ProjectFormatScope
-    {
-        const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
-        Format format;
-        const bool autoSet = project->isAutoSetProjectFormatEnabled();
-        ProjectFormatScope()
-        {
-            project->getProjectDefaultFormat(&format);
-        }
-
-        ~ProjectFormatScope()
-        {
-            // setOrAddProjectFormat() changes the format only if it may be auto-set, and disables the auto-set
-            project->setAutoSetProjectFormatEnabled(true);
-            project->setOrAddProjectFormat(format);
-            project->setAutoSetProjectFormatEnabled(autoSet);
-        }
-    } projectFormat;
-    projectFormat.project->setAutoSetProjectFormatEnabled(true);
-    projectFormat.project->setOrAddProjectFormat( Format(0, 0, 200, 200, "A1Overscan", 1.) );
+    ProjectFormatScope projectFormat( Format(0, 0, 200, 200, "A1Overscan", 1.) );
     {
         Format f;
         projectFormat.project->getProjectDefaultFormat(&f);
@@ -1025,8 +1032,8 @@ TEST_F(RotoRenderTest, BlendingModeOutsideTheProjectFormat)
         EXPECT_NEAR(bbox.y2, rod.y2, 1.) << node->getScriptName();
     }
 
-    // a multiply shape that covers the project format: its colour has the RoD of the image below it (the background),
-    // not its bounding box (computing the box would cost one more render of the shape and save nothing)
+    // a multiply shape that covers the project format: its colour has its bounding box too, not the RoD of the image
+    // below it (#2902, see BlendingModeShapeCoveringTheFormatOverASmallerImage)
     BezierPtr large = makePolygon(roto->getRotoContext(), { {-50., -50.}, {550., -50.}, {550., 550.}, {-50., 550.} }, 0.);
     ASSERT_TRUE( bool(large) );
     large->setColor(kTime, 0.5, 0.5, 0.5);
@@ -1037,13 +1044,64 @@ TEST_F(RotoRenderTest, BlendingModeOutsideTheProjectFormat)
         RectD rod;
         ASSERT_EQ( eStatusOK, color->getEffectInstance()->getRegionOfDefinition_public(color->getHashValue(), kTime, RenderScale::identity,
                                                                                        ViewIdx(0), &rod, nullptr) );
-        EXPECT_TRUE( (rod.x1 == 0.) && (rod.y1 == 0.) && (rod.x2 == 500.) && (rod.y2 == 500.) )
-                << "the RoD of the background: " << rod.x1 << " " << rod.y1 << " " << rod.x2 << " " << rod.y2;
+        const RectD largeBox = large->getBoundingBox(kTime);
+        EXPECT_NEAR(largeBox.x1, rod.x1, 1.);
+        EXPECT_NEAR(largeBox.y1, rod.y1, 1.);
+        EXPECT_NEAR(largeBox.x2, rod.x2, 1.);
+        EXPECT_NEAR(largeBox.y2, rod.y2, 1.);
     }
     const Alpha both( renderFrame(roto, 0, RectI(0, 0, 500, 500)) );
     for (int c = 0; c < 3; ++c) {
         EXPECT_NEAR(background[c] * shapeColor[c] * 0.5, both.channelAt(300, 300, c), 1e-5) << "channel " << c << " both shapes, outside the format";
         EXPECT_NEAR(background[c] * 0.5, both.channelAt(450, 450, c), 1e-5) << "channel " << c << " the large shape only";
+    }
+}
+
+// #2902: a blending-mode shape that covers the project format takes the region of its colour from its own bounding box,
+// as any other blending-mode shape, not from the image below it: where that image is smaller than the shape, the shape
+// still blends its colour with the transparent background (max: op(0, colour) = colour). Before, the colour of a
+// shape that covered the format had the region of the image below, so the shape rendered 0 outside that image, while a
+// shape just inside the format rendered its colour there. A 200x200 project, a grey 100x100 background, a red max
+// rectangle that covers the format, and one just inside it.
+TEST_F(RotoRenderTest, BlendingModeShapeCoveringTheFormatOverASmallerImage)
+{
+    ProjectFormatScope projectFormat( Format(0, 0, 200, 200, "A1Square", 1.) );
+    const double background[4] = { 0.5, 0.5, 0.5, 1. };
+    const struct
+    {
+        const char* name;
+        double x1, y1, x2, y2;
+    } cases[] = {
+        { "covers the format", -10., -10., 210., 210. },
+        { "inside the format", 1., 1., 199., 199. },
+    };
+    for (const auto& box : cases) {
+        SCOPED_TRACE(box.name);
+        NodePtr roto = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTO, background);
+        ASSERT_TRUE( bool(roto) );
+        NodePtr bg = roto->getInput(0);
+        ASSERT_TRUE( bool(bg) );
+        KnobChoicePtr extent = std::dynamic_pointer_cast<KnobChoice>( bg->getKnobByName("extent") );
+        KnobDoublePtr bottomLeft = std::dynamic_pointer_cast<KnobDouble>( bg->getKnobByName("bottomLeft") );
+        KnobDoublePtr size = std::dynamic_pointer_cast<KnobDouble>( bg->getKnobByName("size") );
+        ASSERT_TRUE(extent && bottomLeft && size);
+        extent->setValueFromID("size", 0);
+        bottomLeft->setValues(0., 0., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        size->setValues(100., 100., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        BezierPtr shape = makePolygon(roto->getRotoContext(),
+                                      { {box.x1, box.y2}, {box.x2, box.y2}, {box.x2, box.y1}, {box.x1, box.y1} }, 0.);
+        ASSERT_TRUE( bool(shape) );
+        shape->setColor(kTime, 1., 0., 0.);
+        shape->getOperatorKnob()->setValue( (int)eMergeMax, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+        ASSERT_TRUE( bool( shape->getBlendNode() ) );
+
+        const Alpha image( renderFrame(roto, 0, RectI(0, 0, 200, 200)) );
+        const double outsideTheBackground[4] = { 1., 0., 0., 1. }; // max(0, colour)
+        const double overTheBackground[4] = { 1., 0.5, 0.5, 1. };  // max(0.5, colour)
+        for (int c = 0; c < 4; ++c) {
+            EXPECT_NEAR(outsideTheBackground[c], image.channelAt(150, 150, c), 1e-5) << "channel " << c << " outside the background";
+            EXPECT_NEAR(overTheBackground[c], image.channelAt(50, 50, c), 1e-5) << "channel " << c << " over the background";
+        }
     }
 }
 

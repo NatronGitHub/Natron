@@ -220,8 +220,6 @@ public:
     virtual void setEnabledDevices(const std::vector<int>& enabled) OVERRIDE;
     /// kOfxImageEffectPropOpenGLRenderSupported is set by OfxHost::setProperties() (it has a cache file per value)
     virtual void setHostProperties(OFX::Host::Property::Set& /*host*/) const OVERRIDE {}
-    virtual GPUSupport pluginSupport(const OFX::Host::ImageEffect::Instance& effect) const OVERRIDE;
-    virtual GPUSupport descriptorSupport(const OFX::Host::Property::Set& descriptor) const OVERRIDE;
 
 private:
     GPUContextPool* const _pool;

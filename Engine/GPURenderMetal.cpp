@@ -29,7 +29,6 @@
 #include <algorithm>
 #include <cstdio>
 #include <memory>
-#include <mutex>
 #include <optional>
 
 #include <QtCore/QCoreApplication>
@@ -89,49 +88,7 @@ metalDetails(const MTL::DeviceInfo& d)
     return text.toStdString();
 }
 
-class MetalQueueLease
-    : public GPUQueueLease
-{
-public:
-    MetalQueueLease(int device,
-                    std::shared_ptr<MTL::Device> mtlDevice,
-                    const std::string& error)
-        : _device(device)
-        , _mtlDevice( std::move(mtlDevice) )
-        , _error(error)
-    {
-        if (_mtlDevice) {
-            _queue.emplace(*_mtlDevice);
-            if ( !_queue->native() ) {
-                _error = _queue->error();
-            }
-        }
-    }
-
-    virtual ~MetalQueueLease()
-    {
-        _queue.reset(); // back to the Device's pool, before the Device may go
-    }
-
-    virtual int device() const OVERRIDE { return _device; }
-
-    virtual bool ok() const OVERRIDE { return _queue && _queue->native(); }
-
-    virtual std::string error() const OVERRIDE { return _error; }
-
-    // no Device: it couldn't be created (mtlDeviceFor())
-    virtual bool deviceLost() const OVERRIDE { return !_mtlDevice; }
-
-    MTL::Queue& queue() { return *_queue; }
-
-    const MTL::DeviceInfo& info() const { return _mtlDevice->info(); }
-
-private:
-    const int _device;
-    std::shared_ptr<MTL::Device> _mtlDevice; // (first: destroyed after the queue)
-    std::string _error;
-    std::optional<MTL::Queue> _queue;
-};
+using MetalQueueLease = GPUDeviceQueueLease<MTL::Device, MTL::Queue>;
 
 class MetalSession
     : public GPURenderSession
@@ -140,7 +97,7 @@ public:
     MetalSession(OFX::Host::ImageEffect::Instance& effect,
                  MetalQueueLease& lease,
                  MTL::RenderMode mode)
-        : GPURenderSession(GPUApi::Metal)
+        : GPURenderSession(GPUApi::Metal, lease)
         , _effect(effect)
         , _lease(lease)
     {
@@ -187,11 +144,9 @@ public:
 
     virtual void* nativeQueue() const OVERRIDE { return _session->ok() ? _lease.queue().native() : nullptr; }
 
-    virtual int device() const OVERRIDE { return _lease.device(); }
-
     virtual std::string deviceName() const OVERRIDE
     {
-        return _lease.info().name + ( (_session->mode() == MTL::RenderMode::Textures) ? ", textures" : ", buffers" );
+        return _lease.apiDevice().info().name + ( (_session->mode() == MTL::RenderMode::Textures) ? ", textures" : ", buffers" );
     }
 
     virtual const OFX::Host::ImageEffect::Instance& effect() const OVERRIDE { return _effect; }
@@ -217,6 +172,12 @@ class MetalBackend
 public:
     MetalBackend()
         : GPUBufferBackend(GPUApi::Metal)
+        , _devices([this](const MTL::DeviceInfo& info, std::string* error) {
+            // by its registryID: the index of MTLCopyAllDevices() changes when a removable GPU comes or goes
+            MTL::AutoreleasePool pool;
+
+            return MTL::createDeviceWithRegistryID(_hooks, info.registryID, error);
+        })
     {
         _hooks.log = [](OFX::Host::LogLevel level, const std::string & message) {
             logGPUMessage(GPUApi::Metal, level, message);
@@ -245,12 +206,7 @@ public:
             log(OFX::Host::LogLevel::Info, i.name + ": found");
         }
         GPUDevices::makeKeysUnique(&devices); // (two devices with the same registryID don't exist: no "#n" in practice)
-        {
-            std::lock_guard<std::mutex> l(_mutex);
-            _infos = infos;
-            _mtlDevices.clear();
-            _mtlDevices.resize( infos.size() );
-        }
+        _devices.reset(infos);
         setDevices(devices);
         if ( hasUsableDevice() ) {
             return true;
@@ -277,29 +233,16 @@ public:
         host.setStringProperty(kOfxImageEffectPropMetalTextureSupported, any);
     }
 
-    virtual GPUSupport pluginSupport(const OFX::Host::ImageEffect::Instance& effect) const OVERRIDE
-    {
-        return bufferApiSupport( GPUApi::Metal, effect.getProps() );
-    }
-
-    virtual GPUSupport descriptorSupport(const OFX::Host::Property::Set& descriptor) const OVERRIDE
-    {
-        return bufferApiSupport(GPUApi::Metal, descriptor);
-    }
-
     virtual void clearCaches() OVERRIDE
     {
         // the Devices and their idle queues: a Device in use by a queue goes when its last lease ends
-        std::lock_guard<std::mutex> l(_mutex);
-        for (std::shared_ptr<MTL::Device>& d : _mtlDevices) {
-            d.reset();
-        }
+        _devices.clearDevices();
     }
 
     virtual std::unique_ptr<GPUQueueLease> takeQueue(int device) OVERRIDE
     {
         std::string error;
-        std::shared_ptr<MTL::Device> mtlDevice = mtlDeviceFor(device, &error);
+        std::shared_ptr<MTL::Device> mtlDevice = _devices.device(device, &error);
 
         return std::unique_ptr<GPUQueueLease>( new MetalQueueLease(device, mtlDevice, error) );
     }
@@ -323,36 +266,14 @@ public:
         return std::unique_ptr<GPURenderSession>( new MetalSession(effect, lease, mode) );
     }
 
-    virtual std::unique_ptr<GPUThreadScope> threadScope(int /*device*/) const OVERRIDE
+    virtual std::unique_ptr<GPUThreadScope> threadScope(const GPUQueueLease& /*queue*/) const OVERRIDE
     {
         return std::unique_ptr<GPUThreadScope>( new MetalThreadScope() );
     }
 
 private:
-    std::shared_ptr<MTL::Device> mtlDeviceFor(int device,
-                                              std::string* error)
-    {
-        std::lock_guard<std::mutex> l(_mutex);
-        if ( (device < 0) || ( device >= (int)_infos.size() ) ) {
-            *error = "no such Metal device";
-
-            return nullptr;
-        }
-        if (!_mtlDevices[device]) {
-            // by its registryID: the index of MTLCopyAllDevices() changes when a removable GPU comes or goes
-            MTL::AutoreleasePool pool;
-            std::unique_ptr<MTL::Device> d = MTL::createDeviceWithRegistryID(_hooks, _infos[device].registryID, error);
-            _mtlDevices[device] = std::shared_ptr<MTL::Device>( std::move(d) );
-        }
-
-        return _mtlDevices[device];
-    }
-
     MTL::Hooks _hooks;
-    mutable std::mutex _mutex;
-    std::vector<MTL::DeviceInfo> _infos;
-    /// the Devices, created on first use, shared with the queues leased on them
-    std::vector<std::shared_ptr<MTL::Device>> _mtlDevices;
+    GPUDeviceTable<MTL::DeviceInfo, MTL::Device> _devices; // (after _hooks, which its Create uses)
 };
 } // anon namespace
 
