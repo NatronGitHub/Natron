@@ -477,6 +477,60 @@ TEST(ReadWriteVersion, ProjectLoadKeepsCreateInstanceStates)
     }
 }
 
+// A Python project whose script sets a menu of a decoder with fixed options and no option IDs to an index that is one
+// of its options, then to an option that it doesn't have: the menu takes the option at the index, as an .ntp load does
+// (KnobChoice::choiceRestorationId()). It kept the missing option, which the project saved after the load with that
+// index, and which an .ntp load of that project then dropped (#3038). Natron's export doesn't write both; a script
+// written by hand may.
+TEST(ReadWriteVersion, PythonProjectMenuTakesTheOptionAtItsIndex)
+{
+    if ( !versionsAvailable() ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const char* const kParamFixedMenu = "natronTestFixedMenu"; // Tests/OfxTestPlugin/NatronTestPluginVersions.cpp
+
+    project->resetProject();
+    NodePtr read = createIONode( PLUGINID_OFX_READCDR, -1, dir.toStdString() + "image.natrontestversion" );
+    ASSERT_TRUE(read);
+    const std::string name = read->getScriptName();
+    {
+        KnobChoicePtr menu = std::dynamic_pointer_cast<KnobChoice>( read->getKnobByName(kParamFixedMenu) );
+        ASSERT_TRUE(menu);
+        ASSERT_EQ( KnobChoice::eOptionRestorationSavedIndex, menu->getOptionRestoration() );
+        menu->setValue(1);
+    }
+    const QString pyName = QString::fromUtf8("FixedMenu.py");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject(dir, pyName, &savedPath, eProjectFileFormatPython) );
+    // the script also sets an option that the menu doesn't have, after the index
+    std::string script = NatronTest::readFile(dir + pyName).toStdString();
+    const std::size_t param = script.find( std::string("getParam(\"") + kParamFixedMenu + "\")" );
+    ASSERT_NE(std::string::npos, param) << script;
+    const std::string setIndex = "param.setValue(1)\n";
+    const std::size_t index = script.find(setIndex, param);
+    ASSERT_NE(std::string::npos, index) << script;
+    const std::size_t lineStart = script.rfind('\n', index) + 1;
+    script.insert( index + setIndex.size(), script.substr(lineStart, index - lineStart) + "param.set(\"missing\")\n" );
+    {
+        QFile file(dir + pyName);
+        ASSERT_TRUE( file.open(QIODevice::WriteOnly | QIODevice::Truncate) );
+        file.write( script.c_str(), static_cast<qint64>( script.size() ) );
+    }
+
+    ASSERT_TRUE( project->loadProject(dir, pyName) );
+    read = project->getNodeByName(name);
+    ASSERT_TRUE(read);
+    KnobChoicePtr menu = std::dynamic_pointer_cast<KnobChoice>( read->getKnobByName(kParamFixedMenu) );
+    ASSERT_TRUE(menu);
+    EXPECT_EQ( 1, menu->getValue() );
+    EXPECT_EQ( std::string("second"), menu->getActiveEntry().id );
+}
+
 namespace {
 template <class K>
 std::shared_ptr<K>

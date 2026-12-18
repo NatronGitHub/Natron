@@ -1273,6 +1273,21 @@ KnobChoice::setActiveEntry(const ChoiceOption& opt)
 }
 
 
+void
+KnobChoice::setMissingOptionFromScript(const ChoiceOption& option)
+{
+    // read the value before locking _entriesMutex (it locks the values)
+    const int index = getValue();
+    QMutexLocker l(&_entriesMutex);
+
+    if ( (_optionRestoration == eOptionRestorationSavedIndex) && isOption_locked(index) ) {
+        _currentEntry = _entries[index];
+        _savedOptionID = option.id;
+    } else {
+        _currentEntry = option;
+    }
+}
+
 ChoiceOption
 KnobChoice::getActiveEntryIfSet() const
 {
@@ -1659,7 +1674,7 @@ KnobChoice::choiceRestorationId(KnobChoice* knob,
         // may set other options when it creates its instance: the saved option is kept until then
         // (restoreSavedOption()).
         _savedOptionID = optionID;
-        if ( ( serializedIndex >= 0) && ( serializedIndex < (int)_entries.size() ) ) {
+        if ( isOption_locked(serializedIndex) ) {
             _currentEntry = _entries[serializedIndex];
 
             return serializedIndex;
@@ -2324,7 +2339,7 @@ KnobChoice::selectOptionAtValueIfUnset()
     // read the value before locking _entriesMutex (it locks the values)
     const int index = getValue();
     QMutexLocker k(&_entriesMutex);
-    if ( _currentEntry.id.empty() && (index >= 0) && ( index < (int)_entries.size() ) ) {
+    if ( _currentEntry.id.empty() && isOption_locked(index) ) {
         _currentEntry = _entries[index];
     }
 }
