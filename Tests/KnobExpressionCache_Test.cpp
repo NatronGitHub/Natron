@@ -282,8 +282,8 @@ TEST_F(KnobExpressionCacheTest, ResultIsClearedOnTheThreadThatSetTheValue)
 // evaluated outside the expression, such as the variable of a generator or a comprehension, registers all the
 // dimensions. A name that ends with the name of a method (a function target(), or a variable budget at the end of the
 // text) is not a call of it, nor is a method read without a call; the get() of something that isn't a parameter (a
-// dict) registers nothing. Each case must be accepted, give its value at frame 5 and register the parameters and
-// dimensions it reads.
+// dict) registers nothing; a negative dimension reads nothing. Each case must be accepted, give its value at frame 5
+// and register the parameters and dimensions it reads.
 TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall)
 {
     if ( skipped() ) {
@@ -365,6 +365,9 @@ TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall
         // was refused
         { "the get() of a dict", "d = {\"k\": 1}\nret = d.get(\"k\", 0) * thisNode.doubleFrom.getValueAtTime(frame, 0)", { {from, 0} }, 50., true },
         { "the get() of a dict, with an index", "d = {\"k\": [0, 1]}\nret = d.get(\"k\")[1] * thisNode.doubleFrom.getValueAtTime(frame, 0)", { {from, 0} }, 50., true },
+        // a negative dimension reads nothing (getValue() returns 0) and registers nothing: it was registered (an
+        // assertion in builds with assertions)
+        { "a negative dimension of getValue()", "thisNode.double2DFrom.getValue(-2) + thisNode.doubleFrom.getValueAtTime(frame, 0)", { {from, 0} }, 50. },
     };
     for (const Case& c : cases) {
         SCOPED_TRACE(c.id);

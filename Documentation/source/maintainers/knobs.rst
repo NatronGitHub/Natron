@@ -256,6 +256,12 @@ in ``Param::_addAsDependencyOf`` (``Engine/PyParameter.cpp``), which registers
 the expression's knob as a listener of the knob it reads (``addListener`` with
 ``isExpression`` true). Dependencies are therefore found by running the
 script: a knob that is only read in a branch that did not run is missed. The
+script runs at the top level, after the expression, at frame 0. Only a call
+that follows a ``.`` is read: a longer name that ends in ``get`` (a function
+``target()``) is not a call of ``get()``. An object that is not a parameter
+there (a dict, whose ``get()`` is another method, or the argument of a
+function of the expression, which doesn't exist at the top level) registers
+nothing, and so does a dimension below -1 (-1 means all the dimensions). The
 script can fail where validation doesn't (an expression that raises at frame 0,
 such as ``1 / frame``): the expression is kept, with what the script
 registered before it failed.
