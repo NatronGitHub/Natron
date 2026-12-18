@@ -26,6 +26,7 @@
 #include "ViewerTab.h"
 #include "ViewerTabPrivate.h"
 
+#include <algorithm> // find
 #include <cassert>
 #include <stdexcept>
 #include <QDebug>
@@ -107,7 +108,8 @@ ViewerTab::onCreateNewRoIPressed()
 void
 ViewerTab::updateViewsMenu(const std::vector<std::string>& viewNames)
 {
-    int currentIndex = _imp->viewsComboBox->activeIndex();
+    const int currentIndex = _imp->viewsComboBox->activeIndex();
+    const std::string currentName = (currentIndex >= 0) ? _imp->viewsComboBox->itemText(currentIndex).toStdString() : std::string();
 
     _imp->viewsComboBox->clear();
     for (std::size_t i = 0; i < viewNames.size(); ++i) {
@@ -120,10 +122,20 @@ ViewerTab::updateViewsMenu(const std::vector<std::string>& viewNames)
     } else {
         _imp->viewsComboBox->show();
     }
-    if ( ( currentIndex < _imp->viewsComboBox->count() ) && (currentIndex != -1) ) {
-        _imp->viewsComboBox->setCurrentIndex(currentIndex);
-    } else {
-        _imp->viewsComboBox->setCurrentIndex(0);
+    // the active view keeps its name when the views are reordered or another one is removed; a renamed view keeps
+    // its index
+    int index = static_cast<int>( std::find(viewNames.begin(), viewNames.end(), currentName) - viewNames.begin() );
+    if ( index >= static_cast<int>( viewNames.size() ) ) {
+        index = ( ( currentIndex < _imp->viewsComboBox->count() ) && (currentIndex != -1) ) ? currentIndex : 0;
+    }
+    // the menu's index may not change (the menu gets back its first item on its own), while the view at that
+    // index does: the viewer's view follows the menu in any case. No render here (onViewsComboboxChanged()): the
+    // caller, Project::onKnobValueChanged(), has already queued a render of every viewer through
+    // AppManager::clearAllCaches(), and that queued render reads the view index set here.
+    _imp->viewsComboBox->setCurrentIndex_no_emit(index);
+    {
+        QMutexLocker l(&_imp->currentViewMutex);
+        _imp->currentViewIndex = ViewIdx(index);
     }
     getGui()->updateViewsActions( viewNames.size() );
 }
