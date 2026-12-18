@@ -117,7 +117,8 @@ DialogParamHolder::onKnobValueChanged(KnobI* k,
         std::vector<std::string> args;
         std::string error;
         try {
-            NATRON_PYTHON_NAMESPACE::getFunctionArguments(callback, &error, &args);
+            // set by the Python API only, never read from a file: it runs as in Natron 2.5
+            NATRON_PYTHON_NAMESPACE::getFunctionArguments(callback, &error, &args, false);
         } catch (const std::exception& e) {
             getApp()->appendToScriptEditor( std::string("Failed to get signature of onParamChanged callback: ")
                                             + e.what() );

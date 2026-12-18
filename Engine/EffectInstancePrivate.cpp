@@ -493,7 +493,8 @@ EffectInstance::Implementation::Implementation(const Implementation& other)
 void
 EffectInstance::Implementation::runChangedParamCallback(KnobI* k,
                                                         bool userEdited,
-                                                        const std::string & callback)
+                                                        const std::string & callback,
+                                                        bool nameOnly)
 {
     std::vector<std::string> args;
     std::string error;
@@ -502,7 +503,7 @@ EffectInstance::Implementation::runChangedParamCallback(KnobI* k,
         return;
     }
     try {
-        NATRON_PYTHON_NAMESPACE::getFunctionArguments(callback, &error, &args);
+        NATRON_PYTHON_NAMESPACE::getFunctionArguments(callback, &error, &args, nameOnly);
     } catch (const std::exception& e) {
         _publicInterface->getApp()->appendToScriptEditor( tr("Failed to get signature of onParamChanged callback: %1").arg( QString::fromUtf8( e.what() ) ).toStdString() );
 

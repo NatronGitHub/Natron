@@ -799,6 +799,11 @@ private:
         _values.resize(_dimension);
         _knob = created;
         _knob->setName(name);
+        KnobString* isCallback = dynamic_cast<KnobString*>( _knob.get() );
+        if (isCallback) {
+            // a callback text that Natron 2.6 or later saved must be a function name, one of Natron 2.5 runs as there
+            isCallback->setCallbackNameOnly(version > KNOB_SERIALIZATION_CHANGE_PLANES_SERIALIZATION);
+        }
 
         bool secret;
         ar & ::boost::serialization::make_nvp("Secret", secret);
@@ -1488,6 +1493,16 @@ std::list<KnobSerializationPtr> copyKnobSerializations(const std::list<KnobSeria
  * the serialization of a menu.
  **/
 bool restoreChoiceByOptionID(KnobChoice& knob, const KnobSerialization& serialization);
+
+/**
+ * @brief KnobString::isCallbackNameOnly() for the knob, just loaded from serialization, whose text was textBefore: that
+ * of the serialization's knob, which is the knob that was saved for a serialization made in memory (an undo, a
+ * duplicate), and for a serialization read from a file, true if Natron 2.6 or later saved it (a version above 14, that
+ * of Natron 2.5: KnobSerialization::load()). The text that the knob already had (a PyPlug's) keeps its own rule,
+ * nameOnlyBefore. The loaders set the stricter rule (true) before the text changes, and this one after it.
+ **/
+bool callbackNameOnlyAfterLoad(KnobString& knob, const KnobSerialization& serialization, const std::string& textBefore,
+                               bool nameOnlyBefore);
 
 NATRON_NAMESPACE_EXIT
 

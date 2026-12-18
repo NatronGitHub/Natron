@@ -314,9 +314,9 @@ public:
 
     void runOnNodeDeleteCB();
 
-    void runOnNodeCreatedCBInternal(const std::string& cb, bool userEdited);
+    void runOnNodeCreatedCBInternal(const std::string& cb, bool userEdited, bool nameOnly);
 
-    void runOnNodeDeleteCBInternal(const std::string& cb);
+    void runOnNodeDeleteCBInternal(const std::string& cb, bool nameOnly);
 
 
     void appendChild(const NodePtr& child);

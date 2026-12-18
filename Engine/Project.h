@@ -612,11 +612,12 @@ public:
     double getProjectFrameRate() const;
 
     KnobPathPtr getEnvVarKnob() const;
-    std::string getOnProjectLoadCB() const;
-    std::string getOnProjectSaveCB() const;
-    std::string getOnProjectCloseCB() const;
-    std::string getOnNodeCreatedCB() const;
-    std::string getOnNodeDeleteCB() const;
+    // the project's callbacks; nameOnly (if not null): KnobString::isCallbackNameOnly()
+    std::string getOnProjectLoadCB(bool* nameOnly = 0) const;
+    std::string getOnProjectSaveCB(bool* nameOnly = 0) const;
+    std::string getOnProjectCloseCB(bool* nameOnly = 0) const;
+    std::string getOnNodeCreatedCB(bool* nameOnly = 0) const;
+    std::string getOnNodeDeleteCB(bool* nameOnly = 0) const;
 
     bool isProjectClosing() const;
 

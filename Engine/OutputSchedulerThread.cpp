@@ -119,10 +119,12 @@ typedef std::multimap<BufferedFrameKey, BufferedFrame, BufferedFrameCompare_less
 /**
  * @brief Checks the parameters of the Python callback cb of a render: returns why it can't be called as
  * callback(expectedArgs...), or an empty string. name is the callback's name in the messages ("Wrong signature of
- * <name> callback"), description its name in the signature help ("The <description> callback supports...").
+ * <name> callback"), description its name in the signature help ("The <description> callback supports..."). nameOnly:
+ * KnobString::isCallbackNameOnly() of the callback's knob.
  **/
 static std::string
 renderCallbackSignatureError(const std::string& cb,
+                             bool nameOnly,
                              const std::string& name,
                              const std::string& description,
                              const std::vector<std::string>& expectedArgs)
@@ -130,7 +132,7 @@ renderCallbackSignatureError(const std::string& cb,
     std::vector<std::string> args;
     std::string error;
     try {
-        NATRON_PYTHON_NAMESPACE::getFunctionArguments(cb, &error, &args);
+        NATRON_PYTHON_NAMESPACE::getFunctionArguments(cb, &error, &args, nameOnly);
     } catch (const std::exception& e) {
         return "Failed to get signature of " + name + " callback: " + e.what();
     }
@@ -1652,9 +1654,10 @@ OutputSchedulerThread::notifyFrameRendered(int frame,
 
     // Call Python after frame ranedered callback
     if ( isLastView && effect->isWriter() ) {
-        std::string cb = effect->getNode()->getAfterFrameRenderCallback();
+        bool nameOnly = false;
+        std::string cb = effect->getNode()->getAfterFrameRenderCallback(&nameOnly);
         if ( !cb.empty() ) {
-            const std::string signatureError = renderCallbackSignatureError( cb, "onFrameRendered", "after frame render", {"frame", "thisNode", "app"} );
+            const std::string signatureError = renderCallbackSignatureError( cb, nameOnly, "onFrameRendered", "after frame render", {"frame", "thisNode", "app"} );
             if ( !signatureError.empty() ) {
                 // a failed callback fails the render, as when it raises (#817)
                 notifyRenderFailure(signatureError);
@@ -2135,9 +2138,10 @@ private:
         ///Though we don't enable render stats for sequential renders (e.g: WriteFFMPEG) since this is 1 file.
         RenderStatsPtr stats = std::make_shared<RenderStats>(enableRenderStats);
         NodePtr outputNode = output->getNode();
-        std::string cb = outputNode->getBeforeFrameRenderCallback();
+        bool nameOnly = false;
+        std::string cb = outputNode->getBeforeFrameRenderCallback(&nameOnly);
         if ( !cb.empty() ) {
-            const std::string signatureError = renderCallbackSignatureError( cb, "beforeFrameRendered", "before frame render", {"frame", "thisNode", "app"} );
+            const std::string signatureError = renderCallbackSignatureError( cb, nameOnly, "beforeFrameRendered", "before frame render", {"frame", "thisNode", "app"} );
             if ( !signatureError.empty() ) {
                 // the frame is not rendered: fail the render, as when the callback raises. It used to wait forever
                 // for that frame (#817)
@@ -2580,9 +2584,10 @@ DefaultScheduler::aboutToStartRender()
         isWriter->onSequenceRenderStarted();
     }
 
-    std::string cb = effect->getNode()->getBeforeRenderCallback();
+    bool nameOnly = false;
+    std::string cb = effect->getNode()->getBeforeRenderCallback(&nameOnly);
     if ( !cb.empty() ) {
-        const std::string signatureError = renderCallbackSignatureError( cb, "beforeRender", "beforeRender", {"thisNode", "app"} );
+        const std::string signatureError = renderCallbackSignatureError( cb, nameOnly, "beforeRender", "beforeRender", {"thisNode", "app"} );
         if ( !signatureError.empty() ) {
             // a failed callback fails the render, as when it raises, and as the per-frame callbacks (#2094, #817)
             effect->getApp()->appendToScriptEditor(signatureError);
@@ -2627,9 +2632,10 @@ DefaultScheduler::onRenderStopped(bool aborted)
 
     effect->notifyRenderFinished();
 
-    std::string cb = effect->getNode()->getAfterRenderCallback();
+    bool nameOnly = false;
+    std::string cb = effect->getNode()->getAfterRenderCallback(&nameOnly);
     if ( !cb.empty() ) {
-        const std::string signatureError = renderCallbackSignatureError( cb, "afterRender", "after render", {"aborted", "thisNode", "app"} );
+        const std::string signatureError = renderCallbackSignatureError( cb, nameOnly, "afterRender", "after render", {"aborted", "thisNode", "app"} );
         if ( !signatureError.empty() ) {
             effect->getApp()->appendToScriptEditor(signatureError);
 

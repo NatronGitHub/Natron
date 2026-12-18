@@ -5169,6 +5169,52 @@ NATRON_PYTHON_NAMESPACE::isKeyword(const std::string& str)
 }
 
 bool
+NATRON_PYTHON_NAMESPACE::isPythonIdentifier(const std::string& str)
+{
+    // PythonGILLocker locks nothing without an interpreter
+    if ( str.empty() || !Py_IsInitialized() || NATRON_PYTHON_NAMESPACE::isKeyword(str) ) {
+        return false;
+    }
+    PythonGILLocker pgl;
+    PyObject* pyStr = PyUnicode_DecodeUTF8( str.data(), (Py_ssize_t)str.size(), NULL );
+    if (!pyStr) {
+        PyErr_Clear();
+
+        return false;
+    }
+    const int isIdentifier = PyUnicode_IsIdentifier(pyStr);
+    Py_DECREF(pyStr);
+    if (isIdentifier != 1) {
+        PyErr_Clear();
+
+        return false;
+    }
+
+    return true;
+}
+
+bool
+NATRON_PYTHON_NAMESPACE::isPythonFunctionName(const std::string& str)
+{
+    const std::size_t first = str.find_first_not_of(" \t");
+    if (first == std::string::npos) {
+        return false;
+    }
+    const std::string name = str.substr( first, str.find_last_not_of(" \t") - first + 1 );
+    std::size_t start = 0;
+    for (;;) {
+        const std::size_t dot = name.find('.', start);
+        if ( !isPythonIdentifier( name.substr( start, (dot == std::string::npos) ? std::string::npos : dot - start ) ) ) {
+            return false;
+        }
+        if (dot == std::string::npos) {
+            return true;
+        }
+        start = dot + 1;
+    }
+}
+
+bool
 NATRON_PYTHON_NAMESPACE::raiseIfNotMainThread(const char* function,
                                                const char* later)
 {
@@ -5566,7 +5612,8 @@ NATRON_PYTHON_NAMESPACE::decodeScriptFile(const QByteArray& contents)
 void
 NATRON_PYTHON_NAMESPACE::getFunctionArguments(const std::string& pyFunc,
                                               std::string* error,
-                                              std::vector<std::string>* args)
+                                              std::vector<std::string>* args,
+                                              bool nameOnly)
 {
 #ifdef NATRON_RUN_WITHOUT_PYTHON
 
@@ -5584,6 +5631,11 @@ NATRON_PYTHON_NAMESPACE::getFunctionArguments(const std::string& pyFunc,
     std::string ownError;
     if (!error) {
         error = &ownError;
+    }
+    // the callers then write pyFunc into Python code too: only once it is a name, for a text from a file of Natron 2.6
+    // or later; any other one runs as in Natron 2.5, which evaluated it here and in the call
+    if ( nameOnly && !NATRON_PYTHON_NAMESPACE::isPythonFunctionName(pyFunc) ) {
+        throw std::runtime_error("the " + pyFunc + " callback: not a function name (such as myCallback or myModule.myCallback)");
     }
     std::stringstream ss;
     ss << "import inspect\n";
