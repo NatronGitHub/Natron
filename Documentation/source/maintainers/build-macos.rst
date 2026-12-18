@@ -561,13 +561,18 @@ Two independent test layers:
   projects with ``NatronRenderer`` and compares each to a reference image with
   ``idiff``.
 
-To run the full suite by hand against a built app::
+To run the full suite by hand against a built app (with the *blender*
+OpenColorIO configuration, whose color space names the tests use: the app
+doesn't bundle it, the OpenColorIO-Configs tag archive has it)::
 
-    git clone https://github.com/NatronGitHub/Natron-Tests.git
-    cd Natron-Tests/integration
+    # in the Natron source tree: the OpenColorIO-Configs tag of the tests
+    configs=$(mktemp -d /tmp/ocio-tests.XXXXXX)/OpenColorIO-Configs
+    .github/workflows/download_test_data.sh ocio 2.6_r1 "$configs"
+    git clone https://github.com/NatronGitHub/Natron-Tests.git /tmp/Natron-Tests
+    cd /tmp/Natron-Tests/integration
     APP=.../Natron.app
     env SRCDIR="$PWD" \
-        OCIO="$APP/Contents/Resources/OpenColorIO-Configs/blender/config.ocio" \
+        OCIO="$configs/blender/config.ocio" \
         FFMPEG="$APP/Contents/MacOS/ffmpeg" COMPARE="$APP/Contents/MacOS/idiff" \
         bash runTests.sh "$APP/Contents/MacOS/NatronRenderer"
 

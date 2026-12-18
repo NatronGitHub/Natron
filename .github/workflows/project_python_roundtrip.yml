@@ -54,6 +54,10 @@ concurrency:
 env:
   # projects at a time (each runs NatronRenderer three times)
   JOBS: '3'
+  # the OpenColorIO-Configs tag whose blender config the tests use (Natron-Tests' OCIO references
+  # name blender's color spaces; Natron no longer bundles blender, the tag archive still has it).
+  # Keep in sync with natron_ocio_configs_revision in tools/jenkins/release-ref.sh
+  OCIO_CONFIG_VERSION: 2.6_r1
 
 jobs:
   roundtrip:
@@ -89,6 +93,10 @@ jobs:
         path: Natron-Tests
         persist-credentials: false
 
+    - name: Download OpenColorIO-Configs
+      # for the blender config of the tests, which the packages don't bundle
+      run: Natron/.github/workflows/download_test_data.sh ocio "$OCIO_CONFIG_VERSION" OpenColorIO-Configs
+
     - uses: actions/setup-python@v7
       with:
         python-version: '3.12'
@@ -114,7 +122,7 @@ jobs:
         tar -xJf "${archive[0]}" -C natron --strip-components=1
         cat dist/*-commits.txt 2> /dev/null || true
         echo "RENDERER=${GITHUB_WORKSPACE}/natron/NatronRenderer" >> "${GITHUB_ENV}"
-        echo "OCIO=${GITHUB_WORKSPACE}/natron/Resources/OpenColorIO-Configs/blender/config.ocio" >> "${GITHUB_ENV}"
+        echo "OCIO=${GITHUB_WORKSPACE}/OpenColorIO-Configs/blender/config.ocio" >> "${GITHUB_ENV}"
         # the system libraries that the archive doesn't bundle (INSTALL_LINUX.md), as
         # tools/docker/natron-test.sh installs them in Rocky Linux; most are on the runner already.
         # Not the xcb extension, xcb-util and xkbcommon libraries, which the archive bundles (#2024).
@@ -148,9 +156,8 @@ jobs:
         done
         RENDERER=$(find dist -name NatronRenderer.exe -path '*/bin/*')
         [ "$(echo "${RENDERER}" | grep -c .)" = 1 ] || { echo "::error::not exactly one NatronRenderer.exe:"; echo "${RENDERER}"; exit 1; }
-        APP=$(dirname "$(dirname "${RENDERER}")")
         echo "RENDERER=$(cygpath -m "${GITHUB_WORKSPACE}/${RENDERER}")" >> "${GITHUB_ENV}"
-        echo "OCIO=$(cygpath -m "${GITHUB_WORKSPACE}/${APP}/Resources/OpenColorIO-Configs/blender/config.ocio")" >> "${GITHUB_ENV}"
+        echo "OCIO=$(cygpath -m "${GITHUB_WORKSPACE}/OpenColorIO-Configs/blender/config.ocio")" >> "${GITHUB_ENV}"
 
     - name: Find the commit of the package
       id: package
