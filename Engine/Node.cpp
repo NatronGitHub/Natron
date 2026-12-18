@@ -120,6 +120,11 @@
 
 NATRON_NAMESPACE_ENTER
 
+// The default entry of a Mask Channel menu, None, Color.R, Color.G, Color.B, Color.A for an RGBA input: Color.A. Entry 0
+// is None.
+static const int kMaskChannelDefaultEntry = 4;
+static const int kMaskChannelNoneEntry = 0;
+
 using std::make_pair;
 using std::cout; using std::endl;
 using std::shared_ptr;
@@ -1688,6 +1693,19 @@ Node::loadKnobs(const NodeSerialization & serialization,
 
     restoreUserKnobs(serialization);
 
+    // A mask channel that a project older than Natron 2.6 left at its default keeps the default of Natron 2.5, the 5th
+    // entry of the menu (refreshChannelSelectors())
+    const AppInstancePtr app = getApp();
+    if ( app && app->getProject()->isLoadingProjectOlderThan26() ) {
+        for (std::map<int, MaskSelector>::iterator it = _imp->maskSelectors.begin(); it != _imp->maskSelectors.end(); ++it) {
+            const KnobChoicePtr channel = it->second.channel.lock();
+            if (channel) {
+                channel->computeHasModifications();
+                it->second.natron25Default = !channel->hasModifications();
+            }
+        }
+    }
+
     setKnobsAge( serialization.getKnobsAge() );
 
 
@@ -3026,7 +3044,7 @@ Node::createMaskSelectors(const std::vector<std::pair<bool, bool> >& hasMaskChan
         KnobChoicePtr channel = AppManager::createKnob<KnobChoice>(_imp->effect.get(), std::string(), 1, false);
         // By default if connected it should be filled with None, Color.R, Color.G, Color.B, Color.A (@see refreshChannelSelectors)
         // (Color.A of an RGBA menu; for other menus, refreshChannelSelectors() selects Color.A by ID, #1685)
-        channel->setDefaultValue(4);
+        channel->setDefaultValue(kMaskChannelDefaultEntry);
         channel->setAnimationEnabled(false);
         channel->setHintToolTip( tr("Use this channel from the original input to mix the output with the original input. "
                                     "Setting this to None is the same as disconnecting the input.") );
@@ -6154,6 +6172,12 @@ Node::onEffectKnobValueChanged(KnobI* what,
     }
     for (std::map<int, MaskSelector >::iterator it = _imp->maskSelectors.begin(); it != _imp->maskSelectors.end(); ++it) {
         if (it->second.channel.lock().get() == what) {
+            // a channel chosen by the user or a script (the changes that refreshChannelSelectors() makes don't come
+            // here); a reset to the default (Reset to default, Restore Defaults) is not a choice: the default of a
+            // project older than Natron 2.6 stays Natron 2.5's, as in Natron 2.5, where the reset changed nothing
+            if (reason != eValueChangedReasonRestoreDefault) {
+                it->second.natron25Default = false;
+            }
             _imp->onMaskSelectorChanged(it->first, it->second);
             break;
         }
@@ -8765,8 +8789,21 @@ Node::refreshChannelSelectors()
         // holder computes the flag (KnobHolder::endChanges()), so that the choice was replaced by Color.A.
         // A channel that a Python project or a PyPlug chose before the mask was connected is kept as the active
         // entry (ChoiceParam.set()), with the default value: it is selected below, as for an .ntp (#2017).
+        // A channel that a project older than Natron 2.6 left at its default, until the user or a script chooses one,
+        // is the 5th entry, as in Natron 2.5, so that the project renders as it did: a menu without a 5th entry, e.g.
+        // of an alpha-only input, selected nothing, which is None with the checkbox checked (which the project then
+        // saves). The first menu that has a 5th entry, e.g. when the input becomes RGBA, or when the project was saved
+        // with an RGBA input, selects it, Color.A, and from then on the mask is an ordinary Color.A at its default,
+        // selected by ID in every later menu, also of an alpha-only input, as in Natron 2.5, where the out-of-range
+        // index resolved to Color.A then. (A 5th entry that is not Color.A, e.g. of an Alpha input with another layer,
+        // gets Color.A at the next refresh, where Natron 2.5 kept that entry.)
         channelKnob->computeHasModifications();
-        if ( !channelKnob->hasModifications() && channelKnob->isActiveEntryPresentInEntries() ) {
+        int natron25Entry = -1;
+        if (it->second.natron25Default) {
+            if ( !availableComponents.empty() ) {
+                natron25Entry = ( (int)choices.size() > kMaskChannelDefaultEntry ) ? kMaskChannelDefaultEntry : kMaskChannelNoneEntry;
+            }
+        } else if ( !channelKnob->hasModifications() && channelKnob->isActiveEntryPresentInEntries() ) {
             const ChoiceOption alpha = ImagePlaneDesc::getRGBAComponents().getChannelOption(3);
             for (std::size_t c = 0; c < choices.size(); ++c) {
                 if (choices[c].id == alpha.id) {
@@ -8777,6 +8814,21 @@ Node::refreshChannelSelectors()
         }
 
         hasChanged |= channelKnob->populateChoices(choices);
+        if ( (natron25Entry >= 0) && (channelKnob->getValue() != natron25Entry) ) {
+            // The checkbox stays checked, as in Natron 2.5: a checked mask without a channel masks the node's effect out
+            // (the plug-in gets a connected mask clip without an image), while an unchecked one would disconnect the
+            // mask (OfxClipInstance::getConnected()) and apply the effect everywhere. No value-change handler runs, as
+            // in Natron 2.5, where the menu kept its value (onMaskSelectorChanged() would uncheck the checkbox, and a
+            // mask connected after the load would call the Python onParamChanged callbacks).
+            channelKnob->blockValueChanges();
+            channelKnob->setValue(natron25Entry, ViewSpec::all(), 0, eValueChangedReasonNatronInternalEdited, nullptr);
+            channelKnob->unblockValueChanges();
+        }
+        if (natron25Entry == kMaskChannelDefaultEntry) {
+            // the 5th entry is selected (also when the value was already the 5th entry, e.g. an RGBA input at the
+            // load): the mask now follows Color.A, as a mask of Natron 2.6 at its default
+            it->second.natron25Default = false;
+        }
 
     }
     //Notify the effect channels have changed (the viewer needs this)
