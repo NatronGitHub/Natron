@@ -568,7 +568,8 @@ TEST(MissingPlugins, PlaceholderKeepsTheStaticValueOfAnimatedParameters)
 
 // A load that fails (here a missing plug-in, as when the user cancels) after it used an auto-save (the user chose to
 // restore it): the project that is left doesn't own that auto-save, which removeLastAutosave() (its next auto-save,
-// discard, quit) must not delete: it may be the user's crash recovery (review of #2134).
+// discard, quit) must not delete: it may be the user's crash recovery (review of #2134). It is renamed
+// <name>.failed, which is no longer offered at every start (#1744) but can be renamed back.
 TEST(MissingPlugins, FailedLoadKeepsTheAutoSave)
 {
     QTemporaryDir tmpDir;
@@ -598,7 +599,12 @@ TEST(MissingPlugins, FailedLoadKeepsTheAutoSave)
     EXPECT_FALSE(loaded) << output;
     EXPECT_TRUE( project->getLastAutoSaveFilePath().isEmpty() ) << project->getLastAutoSaveFilePath().toStdString();
     project->removeLastAutosave();
-    EXPECT_TRUE( QFile::exists(dir + autoSave) );
+    EXPECT_TRUE( QFile::exists(dir + autoSave + QString::fromUtf8(".failed")) ) << "the auto-save is kept, renamed";
+    EXPECT_FALSE( QFile::exists(dir + autoSave) ) << "the auto-save that failed is offered again";
+    QString found;
+    EXPECT_FALSE( project->findAutoSaveForProject(dir, QString::fromUtf8("p.ntp"), &found, true /*includeOlderThanProject*/) )
+            << found.toStdString();
+    EXPECT_NE( std::string::npos, output.find(".failed") ) << "the user is told where it is: " << output;
 }
 
 // A placeholder in a project saved before Natron 2.3 (review of #2174): the load converts the old parameter names and

@@ -557,6 +557,35 @@ Project::forgetLoadedAutoSave()
     _imp->lastAutoSaveFilePath.clear();
 }
 
+// message, followed by setAside on a line of its own if it isn't empty
+static QString
+withSetAside(const QString& message,
+             const QString& setAside)
+{
+    return setAside.isEmpty() ? message : message + QLatin1Char('\n') + setAside;
+}
+
+// An auto-save that failed to restore is renamed <name>.failed (or <name>.failed<n> if that exists), which
+// findAutoSaveSuffix() doesn't recognise: it is no longer offered at every start (#1744), and the user can still
+// rename it back, e.g. after installing the plug-ins it needs. Returns the message for the user, or "" if
+// autoSavePath is empty or doesn't exist.
+static QString
+setAsideFailedAutoSave(const QString& autoSavePath)
+{
+    if ( autoSavePath.isEmpty() || !QFile::exists(autoSavePath) ) {
+        return QString();
+    }
+    QString target = autoSavePath + QString::fromUtf8(".failed");
+    for (int i = 2; QFile::exists(target); ++i) {
+        target = autoSavePath + QString::fromUtf8(".failed%1").arg(i);
+    }
+    if ( !QFile::rename(autoSavePath, target) ) {
+        return Project::tr("The auto-save %1 could not be renamed: it will be offered again.").arg(autoSavePath);
+    }
+
+    return Project::tr("The auto-save %1 was renamed to %2: it is no longer offered for restoration.").arg(autoSavePath, target);
+}
+
 bool
 Project::loadProject(const QString & path,
                      const QString & name,
@@ -586,6 +615,8 @@ Project::loadProjectImpl(const QString & path,
     _imp->autoSaveDisabled = false;
     // read by ProjectPrivate::restoreFromSerialization()
     _imp->missingPluginsAction = missingPluginsAction;
+    // the auto-save being restored, set aside if its load fails (setAsideFailedAutoSave())
+    QString restoredAutoSave;
 
     try {
         QString realPath = path;
@@ -644,6 +675,10 @@ Project::loadProjectImpl(const QString & path,
             }
         }
 
+        if (isAutoSave) {
+            restoredAutoSave = realPath + realName;
+        }
+
         // A load that fails before the inputs are restored leaves the values that the plug-ins of the nodes made by
         // PyPlug scripts saw in their create instance action (Node::recordKnobsSeenByCreateInstance()): forgotten
         // when the load ends, whether it succeeds or fails, before the error handlers below run.
@@ -694,10 +729,12 @@ Project::loadProjectImpl(const QString & path,
         forgetLoadedAutoSave();
         setFileLoadedWithErrors();
         if ( e.isListShown() ) {
-            // the user cancelled the load in the dialog that lists the nodes
+            // the user cancelled the load in the dialog that lists the nodes: the auto-save didn't fail, it stays
+            // where it is and is offered again (e.g. after the user installs the plug-ins)
             std::cerr << tr("Project loader").toStdString() << ": " << e.what() << std::endl;
         } else {
-            Dialogs::errorDialog( tr("Project loader").toStdString(), tr("Error while loading project: %1").arg( QString::fromUtf8( e.what() ) ).toStdString() );
+            const QString setAside = setAsideFailedAutoSave(restoredAutoSave);
+            Dialogs::errorDialog( tr("Project loader").toStdString(), withSetAside( tr("Error while loading project: %1").arg( QString::fromUtf8( e.what() ) ), setAside ).toStdString() );
         }
         if ( !getApp()->isBackground() ) {
             CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
@@ -715,7 +752,7 @@ Project::loadProjectImpl(const QString & path,
         // the nodes loaded so far stay: without the keyframes that the PyPlugs of the load set on other nodes, as
         // after a load that succeeds (loadProjectInternal())
         dropKeyFramesOfNonAnimatingKnobs();
-        Dialogs::errorDialog( tr("Project loader").toStdString(), tr("Error while loading project: %1").arg( QString::fromUtf8( e.what() ) ).toStdString() );
+        Dialogs::errorDialog( tr("Project loader").toStdString(), withSetAside( tr("Error while loading project: %1").arg( QString::fromUtf8( e.what() ) ), setAsideFailedAutoSave(restoredAutoSave) ).toStdString() );
         if ( !getApp()->isBackground() ) {
             CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
             args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
@@ -729,7 +766,7 @@ Project::loadProjectImpl(const QString & path,
         setFileLoadedWithErrors();
         dropKeyFramesOfNonAnimatingKnobs(); // as above
         _imp->showNatron25AlphaToColorIfOn(); // as above
-        Dialogs::errorDialog( tr("Project loader").toStdString(), tr("Unknown error while loading project.").toStdString() );
+        Dialogs::errorDialog( tr("Project loader").toStdString(), withSetAside( tr("Unknown error while loading project."), setAsideFailedAutoSave(restoredAutoSave) ).toStdString() );
         if ( !getApp()->isBackground() ) {
             CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
             args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
@@ -3578,9 +3615,14 @@ Project::canRemoveAutoSave(const QString& filePath) const
 void
 Project::clearAutoSavesDir()
 {
-    /*removing all autosave files*/
-    QDir savesDir( autoSavesDir() );
-    QStringList entries = savesDir.entryList();
+    clearAutoSaves( autoSavesDir() );
+}
+
+void
+Project::clearAutoSaves(const QString& dirPath)
+{
+    QDir savesDir(dirPath);
+    QStringList entries = savesDir.entryList(QDir::Files | QDir::NoDotAndDotDot);
 
     Q_FOREACH(const QString &entry, entries) {
         ///Do not remove the RENDER_SAVE used by the background processes to render because otherwise they may fail to start rendering.
@@ -3588,23 +3630,26 @@ Project::clearAutoSavesDir()
         if ( entry.contains( QString::fromUtf8("RENDER_SAVE") ) ) {
             continue;
         }
-
-        QString searchStr( QLatin1Char('.') );
-        searchStr.append( QString::fromUtf8(NATRON_PROJECT_FILE_EXT) );
-        searchStr.append( QLatin1Char('.') );
-        int suffixPos = entry.indexOf(searchStr);
-        if (suffixPos != -1) {
-            QString dirToRemove = savesDir.path();
-            if ( !dirToRemove.endsWith( QLatin1Char('/') ) ) {
-                dirToRemove += QLatin1Char('/');
-            }
-            dirToRemove += entry;
-            if ( appPTR->keepsOtherSessionsAutoSaves() && !isAutoSaveOfThisSession(dirToRemove) ) {
-                // --no-dialogs: keep the auto-saves of other sessions (the user's crash recovery)
-                continue;
-            }
-            QFile::remove(dirToRemove);
+        // Only the auto-saves (those that findAutoSaveSuffix() recognises and that the question about them offered)
+        // and the temporary files that QSaveFile leaves next to them after a crash (<auto-save>.XXXXXX). Not the
+        // auto-saves that failed to restore (<auto-save>.failed<N>, setAsideFailedAutoSave()): the user keeps them
+        // until they rename or delete them.
+        static const QRegularExpression setAside( QString::fromUtf8("\\.failed[0-9]*$") );
+        if ( setAside.match(entry).hasMatch() ) {
+            continue;
         }
+        const int lastDot = entry.lastIndexOf( QLatin1Char('.') );
+        const bool isSaveFileTemporary = (lastDot != -1) && (entry.size() - lastDot - 1 == 6) &&
+                                         (findAutoSaveSuffix( entry.left(lastDot) ) != -1);
+        if ( (findAutoSaveSuffix(entry) == -1) && !isSaveFileTemporary ) {
+            continue;
+        }
+        const QString filePath = savesDir.filePath(entry);
+        if ( appPTR->keepsOtherSessionsAutoSaves() && !isAutoSaveOfThisSession(filePath) ) {
+            // --no-dialogs: keep the auto-saves of other sessions (the user's crash recovery)
+            continue;
+        }
+        QFile::remove(filePath);
     }
 }
 
