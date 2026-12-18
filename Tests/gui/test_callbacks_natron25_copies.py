@@ -5,8 +5,9 @@ handlers['cb'], was a callback; Natron 2.6 runs only a function name from a file
 official Natron 2.5.0 release (Tests/data/Callbacks-2.5-gui.py): Tests/data/Callbacks-2.5-clipboard.xml, a node
 clipboard (Ctrl+C) with a Group whose afterNodeCreated and onParamChanged are such expressions, and a Tracker with a
 track named "if" (a keyword, which 2.5 allowed), and Tests/data/Callbacks-2.5.nps, the presets of that Group. Pasted
-or imported, the callbacks run; copied and pasted again by this version, they don't. A callback typed in the
-settings panel of the 2.6 copy runs as in 2.5; Ctrl+Z gives the copy's text and rule back, and redo the typed ones.
+or imported, the callbacks run; copied and pasted again by this version, they don't; the track keeps its name. A
+callback typed in the settings panel of the 2.6 copy runs as in 2.5; Ctrl+Z gives the copy's text and rule back, and
+redo the typed ones.
 Built-in nodes only; needs NATRON_TEST_DATA (Tests/data, set by Tests/CMakeLists.txt).
 """
 import __main__
@@ -55,12 +56,14 @@ def paste():
 
 clipboard = QtWidgets.QApplication.clipboard()
 
-# the clipboard of Natron 2.5: its callbacks run
+# the clipboard of Natron 2.5: its callbacks run, its keyword track keeps its name
 with open(os.path.join(data, "Callbacks-2.5-clipboard.xml"), encoding="utf-8") as f:
     clipboard.setText(f.read())
 pasted = paste()
 check(sorted(pasted) == ["CallbackGroup", "Tracker1"], "the paste of the 2.5 clipboard made %r" % sorted(pasted))
 check(exercise(pasted["CallbackGroup"]) == EXPECTED_25, "the callbacks of the 2.5 clipboard did not run")
+tracks = [t.getScriptName() for t in pasted["Tracker1"].getTrackerContext().getAllTracks()]
+check(tracks == ["track1", "if"], "the tracks of the 2.5 clipboard are %r" % tracks)
 
 # copied and pasted by this version: the callbacks are those of a 2.6 file, which are function names only
 app.clearSelection()

@@ -40,6 +40,7 @@ CLANG_DIAG_ON(uninitialized)
 
 
 #include "Engine/AppInstance.h"
+#include "Engine/AppManager.h" // isPythonIdentifier
 #include "Engine/EffectInstance.h"
 #include "Engine/Image.h"
 #include "Engine/Node.h"
@@ -117,11 +118,40 @@ TrackerContext::load(const TrackerContextSerialization& serialization)
         removeMarker(oldMarkers[i]);
     }
 
+    // A track's script name, read from the project, becomes a Python variable
+    // (declareItemAsPythonField()): one that is not a Python identifier, or
+    // that an earlier track has, is replaced with a new name, as for a new
+    // track. Checked before the lock: isPythonIdentifier() takes the GIL.
+    // A keyword is kept: TrackMarker::setScriptName() allows them, in Natron
+    // 2.5 too (makeNameScriptFriendly()), and they are not code (their Python
+    // variable is a SyntaxError).
+    std::set<std::string> savedNames, names;
+    for (std::list<TrackSerialization>::const_iterator it = serialization._tracks.begin(); it != serialization._tracks.end(); ++it) {
+        savedNames.insert( it->getScriptName() );
+    }
+    std::vector<std::string> scriptNames;
+    for (std::list<TrackSerialization>::const_iterator it = serialization._tracks.begin(); it != serialization._tracks.end(); ++it) {
+        std::string scriptName = it->getScriptName();
+        const bool isName = NATRON_PYTHON_NAMESPACE::isPythonIdentifier(scriptName) || NATRON_PYTHON_NAMESPACE::isKeyword(scriptName);
+        if ( !isName || (names.count(scriptName) != 0) ) {
+            int no = 1;
+            do {
+                std::stringstream ss;
+                ss << kTrackBaseName << no;
+                scriptName = ss.str();
+                ++no;
+            } while ( (names.count(scriptName) != 0) || (savedNames.count(scriptName) != 0) );
+        }
+        names.insert(scriptName);
+        scriptNames.push_back(scriptName);
+    }
+
     std::vector<TrackMarkerPtr> newMarkers;
     {
         QMutexLocker k(&_imp->trackerContextMutex);
 
-        for (std::list<TrackSerialization>::const_iterator it = serialization._tracks.begin(); it != serialization._tracks.end(); ++it) {
+        std::vector<std::string>::const_iterator itName = scriptNames.begin();
+        for (std::list<TrackSerialization>::const_iterator it = serialization._tracks.begin(); it != serialization._tracks.end(); ++it, ++itName) {
             TrackMarkerPtr marker;
             if ( it->usePatternMatching() ) {
                 marker = TrackMarkerPM::create(thisShared);
@@ -129,7 +159,7 @@ TrackerContext::load(const TrackerContextSerialization& serialization)
                 marker = TrackMarker::create(thisShared);
             }
             marker->initializeKnobsPublic();
-            marker->load(*it);
+            marker->load(*it, *itName);
             _imp->markers.push_back(marker);
             newMarkers.push_back(marker);
         }
