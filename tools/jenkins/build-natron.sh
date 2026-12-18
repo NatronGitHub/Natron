@@ -120,8 +120,6 @@ if [ "${IO_GIT_HASH:-}" = "" ] || [ "${MISC_GIT_HASH:-}" = "" ] || [ "${ARENA_GI
     echo "PLUGINS GIT COMMIT MISSING, did you call build-plugins.sh first?"
 fi
 
-#Update GitVersion to have the correct hash
-$GSED "s#__BRANCH__#${NATRON_GIT_BRANCH}#;s#__COMMIT__#${NATRON_GIT_COMMIT}#;s#__IO_COMMIT__#${IO_GIT_HASH:-}#;s#__MISC_COMMIT__#${MISC_GIT_HASH:-}#;s#__ARENA_COMMIT__#${ARENA_GIT_HASH:-}#;s#__GMIC_COMMIT__#${GMIC_GIT_HASH:-}#" "$INC_PATH/natron/GitVersion.h" > Global/GitVersion.h
 
 OCIO_CONFIGS=()
 if [ "$OCIO_CONFIGS_VERSION" = "2.0" ]; then
@@ -197,6 +195,14 @@ CMAKE_FLAGS=(
     -DNATRON_OCIO_CONFIGS_DIR="$(cmake_path "$OCIO_CONFIGS_DIR")"
     -DNATRON_OCIO_CONFIGS="${OCIO_CONFIGS_LIST// /;}"
     -DNATRON_BUILD_TESTS=ON
+    # Global/GitVersion.h (Natron -v, the About window): the commits of the package (empty: CMake
+    # takes the checkout's)
+    -DNATRON_GIT_BRANCH="${NATRON_GIT_BRANCH:-}"
+    -DNATRON_GIT_COMMIT="${NATRON_GIT_COMMIT:-}"
+    -DNATRON_IO_GIT_COMMIT="${IO_GIT_HASH:-}"
+    -DNATRON_MISC_GIT_COMMIT="${MISC_GIT_HASH:-}"
+    -DNATRON_ARENA_GIT_COMMIT="${ARENA_GIT_HASH:-}"
+    -DNATRON_GMIC_GIT_COMMIT="${GMIC_GIT_HASH:-}"
 )
 if [ "$QT_VERSION_MAJOR" -ge 6 ]; then
     CMAKE_FLAGS+=(-DNATRON_QT6=ON)

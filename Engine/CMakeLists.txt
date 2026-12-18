@@ -63,6 +63,8 @@ list(APPEND NatronEngine_SOURCES
     ../libs/SequenceParsing/SequenceParsing.cpp
 )
 add_library(NatronEngine STATIC ${NatronEngine_HEADERS} ${NatronEngine_SOURCES})
+# Global/GitVersion.h (see CMakeLists.txt)
+add_dependencies(NatronEngine NatronGitVersion)
 # ThreadSanitizer builds with Qt 5 on Linux: ThreadSanitizer is told about the locks of Qt's mutexes,
 # which it can't see (see Global/QtThreadSanitizer.cpp), in each executable that links the Engine
 # (an INTERFACE source of the executables only: each of them compiles it, and its definitions come

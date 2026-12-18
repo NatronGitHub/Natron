@@ -49,7 +49,6 @@ GCC_DIAG_ON(unused-parameter)
 // clang-format on
 #endif
 
-#include "Global/GitVersion.h"
 #include "Global/GlobalDefines.h"
 
 #include "Engine/AppInstance.h"
@@ -163,6 +162,13 @@ public:
         return _creationDate;
     }
 
+private:
+    // The branch and commit that this build was made from (Global/GitVersion.h, generated at build time).
+    // They are defined in ProjectSerialization.cpp, so that a new commit rebuilds only that file.
+    static std::string gitBranch();
+    static std::string gitCommit();
+
+public:
     friend class ::boost::serialization::access;
     template<class Archive>
     void save(Archive & ar,
@@ -189,10 +195,10 @@ public:
         ar & ::boost::serialization::make_nvp("VersionMajor", vMajor);
         ar & ::boost::serialization::make_nvp("VersionMinor", vMinor);
         ar & ::boost::serialization::make_nvp("VersionRev", vRev);
-        std::string gitBranchStr(GIT_BRANCH);
+        std::string gitBranchStr = gitBranch();
         ar & ::boost::serialization::make_nvp("GitBranch", gitBranchStr);
 
-        std::string gitCommitStr(GIT_COMMIT);
+        std::string gitCommitStr = gitCommit();
         ar & ::boost::serialization::make_nvp("GitCommit", gitCommitStr);
 
         std::string osString;
