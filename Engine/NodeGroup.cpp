@@ -2241,13 +2241,16 @@ exportedByIndex(const KnobChoice* isChoice)
     return isChoice && ( (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationIndex) || (isChoice->getDimension() > 1) );
 }
 
+// inProject: false for a PyPlug written by Export as PyPlug, a template for other inputs, which doesn't get the index of a
+// menu whose options come from the inputs (see below)
 static bool
 exportKnobValues(int indentLevel,
                  const KnobIPtr knob,
                  const QString& paramFullName,
                  bool mustDefineParam,
                  QTextStream& ts,
-                 ExportedValuesEnum exportedValues = eExportedValuesModified)
+                 ExportedValuesEnum exportedValues = eExportedValuesModified,
+                 bool inProject = true)
 {
     bool hasExportedValue = false;
 
@@ -2523,8 +2526,14 @@ exportKnobValues(int indentLevel,
                     // value too, which the .ntp file stores. A menu whose options come from the inputs (layer menus,
                     // Shuffle) keeps the saved option, found again once the inputs are there (#2013).
                     std::string option = isChoice->getActiveEntry().id;
-                    if ( !pendingOption.empty() ) {
-                        // the index too, which the .ntp file keeps until the options have the saved one
+                    if ( !pendingOption.empty() ||
+                         ( inProject && !isChoice->hasFixedOptions() &&
+                           (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationMatch) ) ) {
+                        // the index too, which the .ntp file keeps until the options have the saved one: also when
+                        // the menu of a project has the option now, if its options can change (a layer menu, whose
+                        // options come from the inputs, doesn't have them yet when the script sets it, #3019); not for
+                        // a StrChoice param, which is stored by its option ID only, nor in a PyPlug, whose nodes get
+                        // other inputs, where the index would be another layer
                         WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(") + NUM_INT( isChoice->getValue(i, ViewIdx(0), true) ) + QLatin1Char(')') );
                     }
                     if ( ( isChoice->hasFixedOptions() ||
@@ -3317,11 +3326,13 @@ exportUserKnobValues(int indentLevel,
     exportPagesOrder(indentLevel, node, ts);
 }
 
+// inProject: see exportKnobValues()
 static void
 exportAllNodeKnobs(int indentLevel,
                    const NodePtr& node,
                    QTextStream& ts,
-                   ExportedNodeKnobsEnum exported = eExportedNodeKnobsAll)
+                   ExportedNodeKnobsEnum exported = eExportedNodeKnobsAll,
+                   bool inProject = true)
 {
     const KnobsVec& knobs = node->getKnobs();
     std::list<KnobPage*> userPages;
@@ -3347,7 +3358,7 @@ exportAllNodeKnobs(int indentLevel,
             getParamStr += QString::fromUtf8( paramName.c_str() );
             getParamStr += QString::fromUtf8("\")");
             const ExportedValuesEnum exportedValues = (*it2 == outputPlaneMenu) ? eExportedValuesAll : eExportedValuesModified;
-            if ( exportKnobValues(indentLevel, *it2, getParamStr, true, ts, exportedValues) ) {
+            if ( exportKnobValues(indentLevel, *it2, getParamStr, true, ts, exportedValues, inProject) ) {
                 WRITE_STATIC_LINE("");
             }
         }
@@ -3858,7 +3869,7 @@ exportGroupInternal(int indentLevel,
         // its user parameters, with their defaults: each node sets its values
         WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("# Create the user parameters of the group node");
         WRITE_INDENT(indentLevel); WRITE_STRING(QString::fromUtf8("lastNode = ") + groupName);
-        exportAllNodeKnobs(indentLevel, groupNode, ts, eExportedNodeKnobsUserDefinitions);
+        exportAllNodeKnobs(indentLevel, groupNode, ts, eExportedNodeKnobsUserDefinitions, exportViewers);
         WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("del lastNode");
         WRITE_STATIC_LINE("");
     } else if ( isGroup && (depth == 0) ) {
@@ -3872,7 +3883,7 @@ exportGroupInternal(int indentLevel,
             // as the .ntp keeps it: a float (#2008)
             WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode.setColor(") + NUM_COLOR(r) + QString::fromUtf8(", ") + NUM_COLOR(g) + QString::fromUtf8(", ") + NUM_COLOR(b) +  QString::fromUtf8(")") );
         }
-        exportAllNodeKnobs(indentLevel, groupNode, ts);
+        exportAllNodeKnobs(indentLevel, groupNode, ts, eExportedNodeKnobsAll, exportViewers);
         WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("del lastNode");
         WRITE_STATIC_LINE("");
     }
@@ -4023,10 +4034,10 @@ exportGroupInternal(int indentLevel,
                                                          QString::fromUtf8(", ") + ESC( (*it)->getPyPlugIconFilePath() ) + QLatin1Char(')') );
             }
             if ( function.isEmpty() ) {
-                exportAllNodeKnobs(indentLevel, *it, ts);
+                exportAllNodeKnobs(indentLevel, *it, ts, eExportedNodeKnobsAll, exportViewers);
             } else {
                 // its Group, by its function, then its own values, and its PyPlug
-                exportAllNodeKnobs(indentLevel, *it, ts, eExportedNodeKnobsPluginValues);
+                exportAllNodeKnobs(indentLevel, *it, ts, eExportedNodeKnobsPluginValues, exportViewers);
                 WRITE_INDENT(indentLevel); WRITE_STRING( function + QString::fromUtf8("(app, lastNode)") );
                 exportUserKnobValues(indentLevel, *it, ts);
                 WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode") + savedGroupPyPlugCall(*it) );
@@ -4053,7 +4064,7 @@ exportGroupInternal(int indentLevel,
                                                              ESC( (*it)->getScriptName_mt_safe() ) + QString::fromUtf8(")})") );
                     WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode.setScriptName(\"") + QString::fromUtf8( (*it2)->getScriptName_mt_safe().c_str() ) + QString::fromUtf8("\")") );
                     WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode.setLabel(\"") + QString::fromUtf8( (*it2)->getLabel_mt_safe().c_str() ) + QString::fromUtf8("\")") );
-                    exportAllNodeKnobs(indentLevel, *it2, ts);
+                    exportAllNodeKnobs(indentLevel, *it2, ts, eExportedNodeKnobsAll, exportViewers);
                     // the name that the links below use (exportKnobLinks())
                     WRITE_INDENT(indentLevel); WRITE_STRING( groupName + QString::fromUtf8( (*it2)->getScriptName_mt_safe().c_str() ) + QString::fromUtf8(" = lastNode") );
                     WRITE_INDENT(indentLevel); WRITE_STRING("del lastNode");

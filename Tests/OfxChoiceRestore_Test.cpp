@@ -499,6 +499,67 @@ TEST(OfxChoiceRestore, DefaultOfMenuRebuiltFromItsInputIsKept)
     }
 }
 
+// Regression test (#3019): the value of a menu whose options the plug-in builds from its input (a layer menu), set to
+// an option that the menu has now (Z, index 2). A Python project wrote the option alone, which the menu doesn't have
+// yet when the script sets it (before the inputs are connected): the menu kept its default index until its options
+// came, where the .ntp file keeps the saved index (the A Channels of the Merge nodes of Natron-Tests' gnu.ntp, whose
+// layers come from an image). The script now writes the index too, then the option; a PyPlug written by Export as
+// PyPlug still writes the option alone.
+TEST(OfxChoiceRestore, ValueOfMenuRebuiltFromItsInputIsWrittenWithItsIndex)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginChoiceRestore, kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    std::string nodeName;
+    {
+        NodePtr node = NatronTest::createNode(kNatronTestPluginChoiceRestore);
+        NodePtr generator = NatronTest::createNode(kNatronTestPluginGenerator);
+        ASSERT_TRUE(node && generator);
+        nodeName = node->getScriptName_mt_safe();
+        ASSERT_TRUE( node->connectInput(generator, 0) );
+        KnobChoicePtr knob = fromInputOf(node);
+        ASSERT_TRUE( bool(knob) );
+        ASSERT_FALSE( knob->hasFixedOptions() );
+        knob->setValue(2);
+        ASSERT_EQ( std::string("Z"), knob->getActiveEntry().id );
+    }
+    const QString name = QString::fromUtf8("ValueFromInput.py");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject(dir, name, &savedPath, eProjectFileFormatPython) );
+    const QByteArray script = NatronTest::readFile(dir + name);
+    const int param = script.indexOf("getParam(\"fromInput\")");
+    ASSERT_NE(-1, param) << script.constData();
+    const int index = script.indexOf("param.setValue(2)", param);
+    const int option = script.indexOf("param.set(\"Z\")", param);
+    EXPECT_NE(-1, index) << script.constData();
+    EXPECT_NE(-1, option) << script.constData();
+    EXPECT_LT(index, option) << script.constData();
+    {
+        // a PyPlug (Export as PyPlug) is a template for other inputs, where the index would be another layer: the
+        // option alone, as before
+        QString pyPlug;
+        project->exportGroupToPython( QString::fromUtf8("net.natron.test.LayerIndex"), QString::fromUtf8("LayerIndex"), QString(), QString(),
+                                      QString::fromUtf8("Other"), 1, pyPlug );
+        const int pyPlugParam = pyPlug.indexOf( QString::fromUtf8("getParam(\"fromInput\")") );
+        ASSERT_NE(-1, pyPlugParam) << pyPlug.toStdString();
+        const int pyPlugOption = pyPlug.indexOf(QString::fromUtf8("param.set(\"Z\")"), pyPlugParam);
+        EXPECT_NE(-1, pyPlugOption) << pyPlug.toStdString();
+        EXPECT_EQ( -1, pyPlug.mid(pyPlugParam, pyPlugOption - pyPlugParam).indexOf( QString::fromUtf8("param.setValue(") ) ) << pyPlug.toStdString();
+    }
+
+    ASSERT_TRUE( project->loadProject(dir, name) );
+    KnobChoicePtr knob = fromInputOf( project->getNodeByName(nodeName) );
+    ASSERT_TRUE( bool(knob) );
+    EXPECT_EQ( 2, knob->getValue() );
+    EXPECT_EQ( std::string("Z"), knob->getActiveEntry().id );
+}
+
 // Regression test: the keyframes of a menu without option IDs whose options the plug-in builds from its input. A project
 // saves their indices among the options that the menu had then (X, Y, Z: Y at the frame 0, X at the frame 10), and
 // loads them before it connects the inputs, among the options of the describe (Y, X), where those indices are other
