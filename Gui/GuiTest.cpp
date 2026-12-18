@@ -120,6 +120,7 @@ struct GuiTestState
     std::vector<std::pair<QPointer<QWidget>, QPointer<QWidget> > > deactivated;
     std::vector<QPointer<QWidget> > openedSubmenus; // submenus opened by a menu answer (not answered again)
     QPointer<QDrag> drag; // the drag of GuiTest::execDrag(), until it is dropped
+    Qt::DropActions dragActions; // its supported actions (QDrag::supportedActions() is set by QDrag::exec() only)
     QPointer<QWidget> dragOver; // the widget the drag is over (for DragEnter/DragLeave)
     bool dragAccepted; // whether dragOver accepted the last DragEnter/DragMove (else it gets no Drop)
     int quitHoldMs; // see holdQuitAfterGuiClosing()
@@ -138,6 +139,7 @@ struct GuiTestState
         , deactivated()
         , openedSubmenus()
         , drag()
+        , dragActions(Qt::MoveAction)
         , dragOver()
         , dragAccepted(false)
         , quitHoldMs(0)
@@ -1290,7 +1292,7 @@ sendDragEvent(QWidget* w,
     QPointer<QWidget>& over = state().dragOver;
     bool& accepted = state().dragAccepted;
     const QMimeData* data = drag->mimeData();
-    const Qt::DropActions actions = drag->supportedActions();
+    const Qt::DropActions actions = state().dragActions;
     const Qt::MouseButtons buttons = state().pressedButtons;
 
     while ( w && !w->acceptDrops() && !w->isWindow() ) {
@@ -2549,19 +2551,21 @@ mouseButtons()
 }
 
 void
-execDrag(QDrag* drag)
+execDrag(QDrag* drag,
+         Qt::DropActions supportedActions)
 {
     if ( appPTR && appPTR->isTestMode() ) {
         if ( state().drag && (state().drag != drag) ) {
             state().drag->deleteLater();
         }
         state().drag = drag;
+        state().dragActions = supportedActions;
         state().dragOver.clear();
         state().dragAccepted = false;
 
         return;
     }
-    drag->exec();
+    drag->exec(supportedActions);
 }
 
 void
