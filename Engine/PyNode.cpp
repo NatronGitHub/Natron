@@ -1087,7 +1087,8 @@ Effect::createParamWrapperForKnob(const KnobIPtr& knob)
 
             return new Int3DParam(isInt);
         default:
-            break;
+            // e.g. a rectangle (4 values): its values by dimension (getValue(dimension), setValue(value, dimension))
+            return new IntParam(isInt);
         }
     } else if (isDouble) {
         switch (dims) {
@@ -1101,7 +1102,9 @@ Effect::createParamWrapperForKnob(const KnobIPtr& knob)
 
             return new Double3DParam(isDouble);
         default:
-            break;
+            // e.g. a rectangle (4 values), the Extra Matrix of a Roto node and of its shapes (9 values): its values by
+            // dimension (getValue(dimension), setValue(value, dimension)), as a Python project sets them (#2456)
+            return new DoubleParam(isDouble);
         }
     } else if (isBool) {
         return new BooleanParam(isBool);

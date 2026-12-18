@@ -44,7 +44,10 @@ Detailed Description
 --------------------
 
 
-A double param can have 1 to 3 dimensions. (See :doc:`Double2DParam` and :doc:`Double3DParam`).
+A double param usually has 1 to 3 dimensions (see :doc:`Double2DParam` and :doc:`Double3DParam`).
+A parameter of more dimensions, such as a rectangle (4 values) or the Extra Matrix of a Roto node
+and of its shapes (9 values), is a :doc:`DoubleParam`: its values are read and set by dimension
+(:meth:`getValue(dimension)<NatronEngine.DoubleParam.getValue>`, :meth:`setValue(value, dimension)<NatronEngine.DoubleParam.setValue>`).
 Usually this is used to represent a single floating point value that may animate over time.
 
 The user interface for them varies depending on the number of dimensions.
