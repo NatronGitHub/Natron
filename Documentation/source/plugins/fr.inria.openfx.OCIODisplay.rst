@@ -9,7 +9,7 @@ OCIODisplay node
 
 |pluginIcon| 
 
-*This documentation is for version 1.0 of OCIODisplay (fr.inria.openfx.OCIODisplay).*
+*This documentation is for version 1.3 of OCIODisplay (fr.inria.openfx.OCIODisplay).*
 
 Description
 -----------
@@ -41,7 +41,7 @@ Controls
 +--------------------------------------------+---------+---------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 | Display Device / ``displayIndex``          | Choice  |         | Specifies the display device that will be used to view the sequence.                                                                                                               |
 +--------------------------------------------+---------+---------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
-| View Transform / ``viewIndex``             | Choice  |         | Specifies the display transform to apply to the scene or image.                                                                                                                    |
+| View Transform / ``viewIndex``             | Choice  |         | Specifies the display transform to apply to the scene or image. In Natron, the menu has the views that the viewing rules of the OCIO config allow for the input colorspace.        |
 +--------------------------------------------+---------+---------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 | Gain / ``gain``                            | Double  | 1       | Exposure adjustment, in scene-linear, prior to the display transform.                                                                                                              |
 +--------------------------------------------+---------+---------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
@@ -55,7 +55,7 @@ Controls
 |                                            |         |         | | **A (a)**: Alpha.                                                                                                                                                                |
 |                                            |         |         | | **Luminance (l)**: Luma                                                                                                                                                          |
 +--------------------------------------------+---------+---------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
-| Enable GPU Render / ``enableGPU``          | Boolean | Off     | | Enable GPU-based OpenGL render (only available when “(Un)premult” is not checked).                                                                                               |
+| Enable GPU Render / ``enableGPU``          | Boolean | Off     | | Enable GPU-based OpenGL render (not available when “(Un)premult” is checked; the CPU renders while Mix is not 1 or a Mask is applied).                                           |
 |                                            |         |         | | If the checkbox is checked but is not enabled (i.e. it cannot be unchecked), GPU render can not be enabled or disabled from the plugin and is probably part of the host options. |
 |                                            |         |         | | If the checkbox is not checked and is not enabled (i.e. it cannot be checked), GPU render is not available on this host.                                                         |
 +--------------------------------------------+---------+---------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+

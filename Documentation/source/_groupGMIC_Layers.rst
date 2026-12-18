@@ -21,6 +21,7 @@ The following sections contain documentation about every node in the G'MIC / Lay
     plugins/eu.gmic.MorphLayers.rst
     plugins/eu.gmic.MultiscaleOperator.rst
     plugins/eu.gmic.Pack.rst
+    plugins/eu.gmic.SpatialBlendMultiLayers.rst
     plugins/eu.gmic.Stroke.rst
     plugins/eu.gmic.TilestoLayers.rst
     plugins/eu.gmic.TonestoLayers.rst

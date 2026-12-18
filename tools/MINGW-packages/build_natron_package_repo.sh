@@ -59,6 +59,8 @@ if [[ -z "${MINGW_PACKAGE_PREFIX:-}" ]]; then
 fi
 # makepkg-mingw builds for the architectures in MINGW_ARCH.
 MINGW_ARCH="${MSYSTEM,,}"
+# Natron's makepkg configuration: MSYS2's, with x86-64-v2 on x86-64 (see the file)
+MAKEPKG_CONF_NATRON="${BUILD_SCRIPT_DIR}/makepkg_natron.conf"
 echo "Building the Natron packages for ${MSYSTEM} (${MINGW_PACKAGE_PREFIX})."
 
 # pkg_builds_here <package directory>: whether the mingw_arch of its PKGBUILD lists MINGW_ARCH
@@ -103,13 +105,13 @@ for pkg_dir in ${PKGS}; do
     # ffmpeg.org download has timed out several times. makepkg resumes the
     # partial download. Only the download is retried; a build failure below
     # still fails immediately.
-    if ! MINGW_ARCH="${MINGW_ARCH}" makepkg-mingw --verifysource --noconfirm; then
+    if ! MINGW_ARCH="${MINGW_ARCH}" makepkg-mingw --config "${MAKEPKG_CONF_NATRON}" --verifysource --noconfirm; then
       echo "Downloading the sources of ${PACKAGE_NAME} failed, retrying once ..."
       sleep 30
-      MINGW_ARCH="${MINGW_ARCH}" makepkg-mingw --verifysource --noconfirm
+      MINGW_ARCH="${MINGW_ARCH}" makepkg-mingw --config "${MAKEPKG_CONF_NATRON}" --verifysource --noconfirm
     fi
 
-    time MINGW_ARCH="${MINGW_ARCH}" MAKEFLAGS="-j$(nproc)" makepkg-mingw -LfCcsr --needed --noconfirm
+    time MINGW_ARCH="${MINGW_ARCH}" MAKEFLAGS="-j$(nproc)" makepkg-mingw --config "${MAKEPKG_CONF_NATRON}" -LfCcsr --needed --noconfirm
 
     echo "Build complete."
 

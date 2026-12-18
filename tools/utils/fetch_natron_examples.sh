@@ -19,7 +19,7 @@
 
 # Usage: fetch_natron_examples.sh <directory> <zip>...
 # Downloads example projects (Natron_2.3.12_Spaceship.zip, Natron_2.3.12_BayMax.zip) from SourceForge
-# into <directory>, where Natron-Tests' runTests.sh uses them when they are valid zips (a valid zip
+# into <directory> (Natron-Tests' integration/), where runTests.sh uses them when they are valid zips (a valid zip
 # already there is kept). Used by tools/docker/natron-test.sh (linux_packages.yml),
 # tools/tart/natron-test.sh, macos_dmg_tests.yml (called by macos_x86_64.yml and macos_arm64.yml),
 # project_python_roundtrip.yml and download_baymax.sh (render_soak.yml); not by build_installer.yml's

@@ -25,8 +25,10 @@
 
 #include "DockablePanelTabWidget.h"
 
+#include <algorithm> // std::max
 #include <stdexcept>
 
+#include <QStackedWidget>
 #include <QTabBar>
 GCC_DIAG_UNUSED_PRIVATE_FIELD_OFF
 //// /opt/local/include/QtGui/qmime.h:119:10: warning: private field 'type' is not used [-Wunused-private-field]
@@ -98,16 +100,31 @@ DockablePanelTabWidget::keyPressEvent(QKeyEvent* event)
     }
 }
 
+int
+DockablePanelTabWidget::pagesMargin() const
+{
+    // the height that QTabWidget adds to its pages (the tab bar and the frame, which depend on the style), not a
+    // guess: the settings panel has a fixed height, that of its size hint, and a guess too small squeezes the rows
+    const QStackedWidget* stack = findChild<QStackedWidget*>(QString(), Qt::FindDirectChildrenOnly);
+
+    if (!stack) {
+        return 20;
+    }
+
+    return std::max(0, QTabWidget::sizeHint().height() - stack->sizeHint().height());
+}
+
 QSize
 DockablePanelTabWidget::sizeHint() const
 {
-    return currentWidget() ? currentWidget()->sizeHint() + QSize(0, 20) : QSize(300, 100);
+    // the current page only, not the tallest one as in QTabWidget
+    return currentWidget() ? currentWidget()->sizeHint() + QSize( 0, pagesMargin() ) : QSize(300, 100);
 }
 
 QSize
 DockablePanelTabWidget::minimumSizeHint() const
 {
-    return currentWidget() ? currentWidget()->minimumSizeHint() + QSize(0, 20) : QSize(300, 100);
+    return currentWidget() ? currentWidget()->minimumSizeHint() + QSize( 0, pagesMargin() ) : QSize(300, 100);
 }
 
 NATRON_NAMESPACE_EXIT

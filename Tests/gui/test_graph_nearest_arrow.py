@@ -18,13 +18,6 @@ TOLERANCE = 10.0  # the click tolerance of an arrow, in node graph units (kGraph
 COUNT = 6
 
 
-def input_index(node, label):
-    for i in range(node.getMaxInputCount()):
-        if node.getInputLabel(i) == label:
-            return i
-    raise AssertionError("%s has no input %s" % (node.getScriptName(), label))
-
-
 def distance_to_segment(p, line):
     (x1, y1), (x2, y2) = line
     dx, dy = x2 - x1, y2 - y1

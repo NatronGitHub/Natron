@@ -95,6 +95,16 @@ ProjectGui::~ProjectGui()
 {
 }
 
+// The undo stack of the Project Settings panel outlives the project, whose window keeps the panel: its commands would
+// set the closed project's values in the new one, e.g. "Natron 2.5 Alpha to Color", hidden there (#2812)
+void
+ProjectGui::onProjectReset()
+{
+    if (_panel) {
+        _panel->clearUndoRedoStack();
+    }
+}
+
 void
 ProjectGui::initializeKnobsGui()
 {
@@ -112,6 +122,7 @@ ProjectGui::create(ProjectPtr projectInternal,
 
     QObject::connect( projectInternal.get(), SIGNAL(mustCreateFormat()), this, SLOT(createNewFormat()) );
     QObject::connect( projectInternal.get(), SIGNAL(knobsInitialized()), this, SLOT(initializeKnobsGui()) );
+    QObject::connect( projectInternal.get(), SIGNAL(projectReset()), this, SLOT(onProjectReset()) );
 
     _panel = new DockablePanel(_gui,
                                projectInternal.get(),

@@ -187,10 +187,13 @@ more formats.
        image as linear Rec. 709 without a gamut conversion and shows a
        warning; a Display P3 image then looks slightly desaturated.
    * - JPEG 2000
-     - ``jp2``, ``j2k``
+     - ``jp2``, ``j2k``, ``j2c``, ``jph``
      - ReadOIIO
      - WriteOIIO
-     -
+     - 8 to 16-bit integer; alpha. ReadOIIO also reads High-Throughput
+       JPEG 2000 (HTJ2K) ``.jph`` files. WriteOIIO writes ``jp2``, ``j2k``
+       and ``j2c``, and its ``.j2c`` files are HTJ2K codestreams. Writing
+       ``.jph`` does not work: for HTJ2K, write ``.j2c``.
    * - Targa
      - ``tga``, ``tpic``
      - ReadOIIO

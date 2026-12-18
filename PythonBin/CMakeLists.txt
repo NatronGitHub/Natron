@@ -29,6 +29,7 @@ if(WIN32)
 endif()
 add_executable(NatronPython ${NatronPython_SOURCES})
 natron_set_main_thread_stack_size(NatronPython)
+natron_add_cpu_check(NatronPython)
 set_target_properties(NatronPython PROPERTIES OUTPUT_NAME "natron-python")
 target_link_libraries(NatronPython
     PRIVATE

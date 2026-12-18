@@ -209,7 +209,7 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
 {
     /*1st OFF RESTORE THE PROJECT KNOBS*/
     NodesRestoreStatus status;
-    bool pyPlugsUpdated = false; // the user accepted a newer or older version of a PyPlug of the file
+    bool pyPlugsUpdated = false; // a PyPlug of the file has the installed version, not the saved one
     std::vector<std::string> linksErrors;
     {
         CreatingNodeTreeFlag_RAII creatingNodeTreeFlag( _publicInterface->getApp() );
@@ -323,14 +323,14 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
 
         /// 3) Restore the nodes
 
-        std::map<std::string, bool> processedModules;
         status = NodeCollectionSerialization::restoreFromSerialization(obj.getNodesSerialization().getNodesSerialization(),
-                                                                       _publicInterface->shared_from_this(), true, &processedModules);
-        for (std::map<std::string, bool>::iterator it = processedModules.begin(); it != processedModules.end(); ++it) {
-            if (it->second) {
-                pyPlugsUpdated = true;
-                break;
-            }
+                                                                       _publicInterface->shared_from_this(), true);
+        // the PyPlugs whose installed version is used, not the saved one: projects saved by a Natron older than 2.6
+        pyPlugsUpdated = std::any_of( status.pyPlugVersions.begin(), status.pyPlugVersions.end(),
+                                      [](const PyPlugVersionNode& node) { return !node.loadedFromProject; } );
+        if ( !status.pyPlugVersions.empty() ) {
+            // a message, as for the other changes of the load (see below), not an entry of the error log
+            _publicInterface->getApp()->appendToScriptEditor( PyPlugVersionNode::scriptEditorReport(status.pyPlugVersions).toStdString() );
         }
 
         // restore the Knob links stored in the Knobs during NodeCollectionSerialization::restoreFromSerialization(),
@@ -729,6 +729,20 @@ ProjectPrivate::runOnProjectCloseCallback()
         }
     }
 } // ProjectPrivate::runOnProjectCloseCallback
+
+// "Natron 2.5 Alpha to Color", on in a project that comes from Natron 2.5 (turned on by the load, or saved on by
+// 2.6), shows in the Project Settings panel, so that the user can turn it off to compare the renders. Called before the
+// afterProjectLoad callback (Project::finishLoad()), whose getIsVisible() then tells it, and after a load that failed
+// part-way but keeps the project open (Project::loadProjectImpl()). It stays shown until the project is closed or reset
+// (Project::doResetEnd()), also when its value is reset (Knob<T>::resetToDefaultValue()). Still secret by default: a
+// new project hides it, Restore Defaults keeps it, and a project saves it only while it is on (#2792).
+void
+ProjectPrivate::showNatron25AlphaToColorIfOn()
+{
+    if ( natron25AlphaToColor->getValue() ) {
+        natron25AlphaToColor->setSecret(false);
+    }
+}
 
 void
 ProjectPrivate::runOnProjectLoadCallback()

@@ -83,23 +83,45 @@ class BacktraceCommand(unittest.TestCase):
             self.assertIsNone(soak.backtrace_command(False))
 
 
+class BacktraceWindowWatchdog(soak.Watchdog):
+    """A Watchdog whose stall timeout applies only from the child's BACKTRACE_BEGIN line to its BACKTRACE_END line.
+
+    Before and after them, the child's Python starts and exits, which takes more than the 1 s stall timeout on a
+    loaded machine (ctest -j): those get START_EXIT_GRACE instead, so only the silence inside the backtrace is tested.
+    _follow() reads stall_timeout with the lock held, so self.lines is safe to read here.
+    """
+
+    START_EXIT_GRACE = 60.
+
+    @property
+    def stall_timeout(self):
+        begun = any(line.startswith(soak.BACKTRACE_BEGIN) for line in self.lines)
+        ended = any(line.startswith(soak.BACKTRACE_END) for line in self.lines)
+        return self._stall_timeout if begun and not ended else self.START_EXIT_GRACE
+
+    @stall_timeout.setter
+    def stall_timeout(self, value):
+        self._stall_timeout = value
+
+
 class WatchdogDuringBacktrace(unittest.TestCase):
     """A child that is silent for longer than the stall timeout: a stall, unless it is printing its backtraces."""
 
-    def run_child(self, code):
+    def run_child(self, code, watchdog_class=soak.Watchdog):
         with tempfile.TemporaryDirectory() as work:
             log = os.path.join(work, "log.txt")  # not in out_dir, whose files are the progress of a render
             out_dir = os.path.join(work, "out")
             os.makedirs(out_dir)
-            watchdog = soak.Watchdog([sys.executable, "-c", code], dict(os.environ), out_dir, 1., log, False)
+            watchdog = watchdog_class([sys.executable, "-c", code], dict(os.environ), out_dir, 1., log, False)
             with mock.patch.object(soak, "dump_backtraces", return_value="(backtraces)"):
                 status, stalled, _ = watchdog.run()
             return status, stalled, watchdog.output_lines()
 
     def test_backtrace_is_not_a_stall(self):
+        # 4 s of silence inside the backtrace, past the 1 s stall timeout: only the backtrace's own timeout applies
         code = ("import sys, time; print(%r, flush=True); time.sleep(4); print(%r, flush=True)"
                 % (soak.BACKTRACE_BEGIN + ": test", soak.BACKTRACE_END + " (status 0)"))
-        status, stalled, lines = self.run_child(code)
+        status, stalled, lines = self.run_child(code, BacktraceWindowWatchdog)
         self.assertFalse(stalled)
         self.assertEqual(0, status)
         self.assertEqual(2, len(soak.backtrace_sections(lines)))

@@ -285,9 +285,10 @@ GCC_DIAG_ON(maybe-uninitialized)
 #define kTransformParamInvert "invert"
 #define kTransformParamFilter "filter"
 #define kTransformParamClamp "clamp"
+#define kTransformParamDeringing "deringing" // Transform 2.0, CornerPin 2.2: the range clamp, per filtering pass
 #define kTransformParamBlackOutside "black_outside"
-#define kTransformParamDownscaleFiltering "downscaleFiltering" // a Choice: Off, Exact, Feline, Rows
-#define kTransformParamPrefilter "prefilter" // the Boolean that older versions have instead (on: Exact)
+#define kTransformParamDownscaleFiltering "downscaleFiltering" // a Choice (kParamFilterDownscale in SupportExt's ofxsFilter.h)
+#define kTransformParamExtendEdges "extendEdges" // Transform 2, CornerPin 2 since openfx-misc 2026-12-06: with Black Outside off, the output also covers the source
 #define kTransformParamMotionBlur "motionBlur"
 #define kTransformParamShutter "shutter"
 #define kTransformParamShutterOffset "shutterOffset"
@@ -416,10 +417,15 @@ public:
     KnobBoolWPtr invertTransform;
     KnobChoiceWPtr filter;
     KnobBoolWPtr clamp;
+    // Deringing, Downscale Filtering and Extend Edges: NULL on a Tracker 1 (kTrackerNodeMajorVersion1)
+    // Deringing: the parameter of the internal Transform, which drives the internal CornerPin's if it has one
+    KnobBoolWPtr deringing;
     KnobBoolWPtr blackOutside;
-    // Downscale Filtering, or Prefilter Downscaling: the parameter that the Transform and CornerPin plug-ins have
-    // (NULL if they have neither)
+    // Downscale Filtering: the choice of the Transform and CornerPin plug-ins (NULL if they don't both have it)
     KnobIWPtr downscaleFiltering;
+    // Extend Edges: the parameter of the internal Transform, which drives the internal CornerPin's if it has one (NULL
+    // if the Transform has none)
+    KnobBoolWPtr extendEdges;
     KnobDoubleWPtr motionBlur;
     KnobDoubleWPtr shutter;
     KnobChoiceWPtr shutterOffset;
@@ -554,6 +560,12 @@ public:
 
 
     void refreshVisibilityFromTransformType();
+
+    // Extend Edges is enabled only while Black Outside is unchecked, as in the plug-ins (Transform3x3Plugin::changedParam()
+    // in openfx-supportext): the Tracker's duplicate does not get the enabled state of the internal node's parameter,
+    // and a duplicated parameter does not call TrackerNode::knobChanged() (EffectInstance::onKnobValueChanged_public()
+    // calls it only for the parameters that the node declares), so it follows the valueChanged signal of Black Outside
+    void refreshExtendEdgesEnabled();
     void refreshVisibilityFromTransformTypeInternal(TrackerTransformNodeEnum transformType);
 
     RectD getInputRoDAtTime(double time) const;

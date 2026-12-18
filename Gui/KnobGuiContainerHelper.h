@@ -320,13 +320,18 @@ protected:
      **/
     KnobPageGuiPtr getOrCreateDefaultPage();
 
+public:
+
+    /**
+     * @brief Empties the undo stack of the panel, whose commands no longer apply (e.g. the project was reset, #2812).
+     **/
+    void clearUndoRedoStack();
+
 private:
 
     void initializeKnobVector(const KnobsVec& knobs);
 
     void refreshPagesOrder(const KnobPageGuiPtr& curTabName, bool restorePageIndex);
-
-    void clearUndoRedoStack();
 
     KnobGuiPtr findKnobGuiOrCreate(const KnobIPtr & knob,
                                    bool makeNewLine,

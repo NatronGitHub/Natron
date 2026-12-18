@@ -23,6 +23,7 @@ if(WIN32)
 endif()
 add_executable(NatronRenderer ${NatronRenderer_SOURCES})
 natron_set_main_thread_stack_size(NatronRenderer)
+natron_add_cpu_check(NatronRenderer)
 target_link_libraries(NatronRenderer
     PRIVATE
         NatronEngine

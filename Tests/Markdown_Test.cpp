@@ -129,7 +129,7 @@ TEST(Markdown, AutolinkWithColonInPath)
                md2html("- \"Merge\" by Martin Constable https://web.archive.org/web/20220627015903/http://www.opticalenquiry.com/nuke/index.php?title=Merge\n") );
 }
 
-// LaTeX math spans use the MathJax delimiters \(...\) and \[...\], as with hoedown
+// LaTeX math spans use the \(...\) and \[...\] delimiters, as with hoedown
 TEST(Markdown, Math)
 {
     EXPECT_EQ( QString::fromUtf8("<p>Inline \\(a^2+b^2\\) and display \\[\\sum_i x_i\\].</p>\n"),
@@ -209,6 +209,17 @@ TEST(Markdown, PlainTextToMarkdown)
                Markdown::convert2html( QString::fromUtf8("A | B\n--- | ---\n") + convertFromPlainTextToMarkdown(plain, true, true) + QString::fromUtf8(" | c\n") ) );
 }
 
+// the Markdown for the reST pages (genHTML false, tools/genStaticDocs.sh) escapes ^ ~ $ = as well,
+// so that a formula is not read as a superscript, a subscript, math or a setext header (#2802)
+TEST(Markdown, PlainTextToMarkdownForReST)
+{
+    EXPECT_EQ( QString::fromUtf8("3x\\^2\\-2x\\^3, file\\.\\~1\\~, \\$1 to \\$9, a \\=\\= b"),
+               convertFromPlainTextToMarkdown(QString::fromUtf8("3x^2-2x^3, file.~1~, $1 to $9, a == b"), false, false) );
+    // in a table cell: the same, and | is a character reference
+    EXPECT_EQ( QString::fromUtf8("2\\^\\(\\-\\(2d/D\\)\\^2\\) &#124;x&#124;"),
+               convertFromPlainTextToMarkdown(QString::fromUtf8("2^(-(2d/D)^2) |x|"), false, true) );
+}
+
 TEST(Markdown, Headers)
 {
     EXPECT_EQ( QString::fromUtf8("<h1>Title</h1>\n"
@@ -228,7 +239,7 @@ TEST(Markdown, ParseCustomLinksForHTML)
                Markdown::parseCustomLinksForHTML( QString::fromUtf8("see |html::/plugins/a.html||rst::a| here") ) );
 }
 
-// the Inputs and Controls tables of the node documentation get their class and toggle
+// the Inputs and Controls tables of the node documentation get their class
 TEST(Markdown, FixNodeHTML)
 {
     QString html = Markdown::fixNodeHTML( md2html("Inputs\n"
@@ -244,9 +255,9 @@ TEST(Markdown, FixNodeHTML)
                                                   "Parameter | Function\n"
                                                   "--- | ---\n"
                                                   "Size | The size\n") );
-    EXPECT_TRUE( html.startsWith( QString::fromUtf8("<h2>Inputs <span class=\"showHideTable\">(<a class=\"toggleInputTable\" href=\"#\">+/-</a>)</span></h2>\n"
+    EXPECT_TRUE( html.startsWith( QString::fromUtf8("<h2>Inputs</h2>\n"
                                                     "<table class=\"inputTable\">\n") ) ) << html.toStdString();
-    EXPECT_TRUE( html.contains( QString::fromUtf8("<h2>Controls <span class=\"showHideTable\">(<a class=\"toggleControlTable\" href=\"#\">+/-</a>)</span></h2>\n"
+    EXPECT_TRUE( html.contains( QString::fromUtf8("<h2>Controls</h2>\n"
                                                   "<table class=\"controlTable\">\n") ) ) << html.toStdString();
 }
 
@@ -258,7 +269,7 @@ TEST(Markdown, ExtraMarkdownWithoutFinalNewline)
     const char* inputs = "\nInputs\n------\n\nInput | Description\n--- | ---\nSource | The image\n";
     Q_FOREACH(const QString &extra, QStringList() << QString::fromUtf8("Last line") << QString::fromUtf8("a | b\n--- | ---\n1 | 2")) {
         QString html = Markdown::fixNodeHTML( Markdown::convert2html( extra + QString::fromUtf8("\n\n") + QString::fromUtf8(inputs) ) );
-        EXPECT_TRUE( html.contains( QString::fromUtf8("<h2>Inputs <span class=\"showHideTable\">") ) ) << html.toStdString();
+        EXPECT_TRUE( html.contains( QString::fromUtf8("<h2>Inputs</h2>") ) ) << html.toStdString();
         EXPECT_TRUE( html.contains( QString::fromUtf8("<table class=\"inputTable\">") ) ) << html.toStdString();
         EXPECT_FALSE( html.contains( QString::fromUtf8("<hr") ) ) << html.toStdString();
     }

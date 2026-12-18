@@ -84,6 +84,11 @@ elif [ "$PKGOS" = "Windows" ]; then
     export C_INCLUDE_PATH="${FFMPEG_PATH}/include:${LIBRAW_PATH}/include"
     export CPLUS_INCLUDE_PATH="${C_INCLUDE_PATH}"
     BUILDID="-Wl,--build-id"
+    if [ "$ARCH" = "x86_64" ]; then
+        # Natron 2.6's minimum x86-64 processor, as for Natron (CMakeLists.txt) and the package
+        # repository (tools/MINGW-packages/makepkg_natron.conf): x86-64-v2 (SSE4.2, POPCNT)
+        CXXFLAGS_EXTRA="-march=x86-64-v2 -mtune=generic"
+    fi
 elif [ "$PKGOS" = "OSX" ]; then
     # see https://github.com/Homebrew/homebrew-core/issues/32765
     # xcrun works with the Command Line Tools alone (xcodebuild needs Xcode, and an empty

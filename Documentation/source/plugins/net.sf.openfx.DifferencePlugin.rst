@@ -9,16 +9,14 @@ Difference node
 
 |pluginIcon| 
 
-*This documentation is for version 1.0 of Difference (net.sf.openfx.DifferencePlugin).*
+*This documentation is for version 1.1 of Difference (net.sf.openfx.DifferencePlugin).*
 
 Description
 -----------
 
 Produce a rough matte from the difference of two input images.
 
-A is the background without the subject (clean plate). B is the subject with the background. RGB is copied from B, the difference is output to alpha, after applying offset and gain.
-
-See also: https://web.archive.org/web/20220524000628/http://www.opticalenquiry.com/nuke/index.php?title=The_Keyer_Nodes#Difference and https://web.archive.org/web/20211023071843/http://opticalenquiry.com/nuke/index.php?title=Keying_Tips
+A is the background without the subject (clean plate). B is the subject with the background. The output is RGBA: RGB is copied from B, and the difference of the RGB channels of A and B is output to alpha, after applying offset and gain.
 
 Inputs
 ------

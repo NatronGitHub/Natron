@@ -445,6 +445,12 @@ public:
      **/
     void getNodesEntitledForOverlays(NodesList& nodes) const;
 
+    /**
+     * @brief Overlays may have appeared (a settings panel opened, a node activated or enabled): soon, the viewer that
+     * has the keyboard focus gives them kOfxInteractActionGainFocus (ViewerTab::giveFocusToNewOverlaysNow()).
+     **/
+    void giveFocusToNewOverlaysLater();
+
     bool isLeftToolBarDisplayedOnMouseHoverOnly() const;
 
     void setLeftToolBarDisplayedOnMouseHoverOnly(bool b);

@@ -66,7 +66,11 @@ if [ "$FAIL" = "0" ]; then
     mkdir -p "$UNIT_TMP"
 
     printStatusMessage "Running unit tests ..."
-    pushd "$TMP_PATH/$TESTDIR"
+    if [ ! -f "$TMP_PATH/$TESTDIR/integration/runTests.sh" ]; then
+        printStatusMessage "*** Error: $TMP_PATH/$TESTDIR has no integration/runTests.sh: use a Natron-Tests with the integration/ and parity/ layout"
+        exit 1
+    fi
+    pushd "$TMP_PATH/$TESTDIR/integration"
 
     if [ "$PKGOS" = "Linux" ]; then
         rm -rf ~/.cache/INRIA/Natron || true
@@ -123,7 +127,7 @@ if [ "$FAIL" = "0" ]; then
     printStatusMessage "*** END unit tests -> $FAIL"
 
     # Save unit tests results
-    pushd "$TMP_PATH/$TESTDIR"
+    pushd "$TMP_PATH/$TESTDIR/integration"
     if [ -d "$CACHEDIR" ]; then
         rm -rf "$CACHEDIR"
     fi
@@ -140,7 +144,7 @@ if [ "$FAIL" = "0" ]; then
         printStatusMessage "Moving test results to $BUILD_ARCHIVE_DIRECTORY/${INSTALLER_BASENAME}-tests.txt"
         mv result.txt "$BUILD_ARCHIVE_DIRECTORY/${INSTALLER_BASENAME}-tests.txt"
     fi
-    # the counts and RESULT: PASS or FAIL (Natron-Tests with known_failures/)
+    # the counts and RESULT: PASS or FAIL (Natron-Tests with integration/known_failures/)
     if [ -f "summary.txt" ]; then
         cat summary.txt
         mv summary.txt "$BUILD_ARCHIVE_DIRECTORY/${INSTALLER_BASENAME}-tests-summary.txt"

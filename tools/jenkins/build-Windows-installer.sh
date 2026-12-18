@@ -352,8 +352,10 @@ fi
 # Generate documentation
 bash "$CWD"/gen-natron-doc.sh
 
-# At this point we can run Natron unit tests to check that the deployment is ok.
+# At this point we can run Natron unit tests to check that the deployment is ok. This is their only
+# run in the build (build-natron.sh doesn't run them).
 echo "Running Tests program..."
+rm -rf "$LOCALAPPDATA\\INRIA\\Natron"* &> /dev/null || true
 # With only the bundle's bin/ and the Windows directories on PATH (not $SDK_HOME/bin), so that a
 # DLL missing from bin/ makes it fail to start. A failed test fails the build, as on Linux (#2431).
 # No Python caches (PYTHONDONTWRITEBYTECODE): Tests.exe loads the PyPlugs, and their __pycache__

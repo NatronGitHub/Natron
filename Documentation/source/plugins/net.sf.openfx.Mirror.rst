@@ -9,7 +9,7 @@ Mirror node
 
 |pluginIcon| 
 
-*This documentation is for version 1.0 of Mirror (net.sf.openfx.Mirror).*
+*This documentation is for version 1.1 of Mirror (net.sf.openfx.Mirror).*
 
 Description
 -----------
@@ -34,13 +34,17 @@ Controls
 
 .. cssclass:: longtable
 
-+------------------------------+---------+---------+------------------------------------------------------------------------------+
-| Parameter / script name      | Type    | Default | Function                                                                     |
-+==============================+=========+=========+==============================================================================+
-| Vertical (flip) / ``flip``   | Boolean | Off     | Upside-down (swap top and bottom). Only possible if input is not interlaced. |
-+------------------------------+---------+---------+------------------------------------------------------------------------------+
-| Horizontal (flop) / ``flop`` | Boolean | Off     | Mirror image (swap left and right)                                           |
-+------------------------------+---------+---------+------------------------------------------------------------------------------+
++----------------------------------+---------+----------------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Parameter / script name          | Type    | Default              | Function                                                                                                                                                                  |
++==================================+=========+======================+===========================================================================================================================================================================+
+| Vertical (flip) / ``flip``       | Boolean | Off                  | Upside-down (swap top and bottom). Only possible if input is not interlaced.                                                                                              |
++----------------------------------+---------+----------------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Horizontal (flop) / ``flop``     | Boolean | Off                  | Mirror image (swap left and right)                                                                                                                                        |
++----------------------------------+---------+----------------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Mirror Around / ``mirrorAround`` | Choice  | Region of Definition | | The rectangle whose center the image is mirrored around.                                                                                                                |
+|                                  |         |                      | | **Format (format)**: The format of the input: an element at the left of the frame goes to its right. The region of definition of the input if the host gives no format. |
+|                                  |         |                      | | **Region of Definition (rod)**: The region of definition of the input (Mirror 1.0): an element alone in the input stays in place.                                       |
++----------------------------------+---------+----------------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 
 .. |pluginIcon| image:: net.sf.openfx.Mirror.png
    :width: 10.0%

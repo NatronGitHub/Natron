@@ -33,6 +33,8 @@
 #include <stdexcept>
 #include <sstream> // stringstream
 #include <unordered_set>
+#include <iostream>
+#include <set>
 #include <vector>
 
 #include "Global/Macros.h"
@@ -52,6 +54,7 @@
 #ifdef DEBUG
 #include "Global/FloatingPointExceptions.h"
 #endif
+#include "Global/StrUtils.h"
 
 #include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppInstance.h"
@@ -458,8 +461,16 @@ Node::hasOpenGLContextAttachFailed() const
 QString
 Node::getOpenGLRenderUnavailableMessage() const
 {
-    if ( !_imp->plugin || (_imp->plugin->getPluginOpenGLRenderSupport() != ePluginOpenGLRenderSupportNeeded) ) {
+    if (!_imp->plugin) {
         return QString();
+    }
+    if (_imp->plugin->getPluginOpenGLRenderSupport() != ePluginOpenGLRenderSupportNeeded) {
+        // An instance needs OpenGL although its descriptor doesn't when it sets kOfxImageEffectPropCPURenderSupported
+        // to "false" with OpenGL "true" (OfxHost::applyCPURenderSupport(), cached by refreshDynamicProperties())
+        QMutexLocker k(&_imp->pluginsPropMutex);
+        if (_imp->currentSupportOpenGLRender != ePluginOpenGLRenderSupportNeeded) {
+            return QString();
+        }
     }
     QString missingOpenGLError;
     if ( !appPTR->hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering, &missingOpenGLError) ) {
@@ -472,8 +483,8 @@ Node::getOpenGLRenderUnavailableMessage() const
                .arg( QString::fromUtf8( getLabel_mt_safe().c_str() ) ).arg( QString::fromUtf8(NATRON_APPLICATION_NAME) );
     }
     if ( !_imp->plugin->isOpenGLEnabled() ) {
-        return tr("%1 needs OpenGL rendering, which is disabled in the Preferences for this plug-in: please enable it and restart %2.")
-               .arg( QString::fromUtf8( getLabel_mt_safe().c_str() ) ).arg( QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        return tr("%1 needs OpenGL rendering, which is disabled in the Preferences for this plug-in: please enable it.")
+               .arg( QString::fromUtf8( getLabel_mt_safe().c_str() ) );
     }
 
     return QString();
@@ -1206,6 +1217,309 @@ Node::computeHashAfterInputChange()
 
 
 void
+Node::dropLinksMissingFrom(const NodeSerialization & state)
+{
+    std::unordered_set<std::string> withLinks;
+    for (const KnobSerializationPtr& k : state.getKnobsValues()) {
+        if ( k->hasLinksOrExpressions() ) {
+            withLinks.insert( k->getName() );
+        }
+    }
+    for (const KnobIPtr& knob : getKnobs()) {
+        if ( knob->isUserKnob() || withLinks.count( knob->getName() ) ) {
+            continue;
+        }
+        if ( const KnobIPtr aliasMaster = knob->getAliasMaster() ) {
+            knob->setKnobAsAliasOfThis(aliasMaster, false);
+        }
+        for (int d = 0; d < knob->getDimension(); ++d) {
+            if ( knob->isSlave(d) ) {
+                knob->unSlave(d, false);
+            }
+            if ( !knob->getExpression(d).empty() ) {
+                knob->clearExpression(d, true);
+            }
+        }
+    }
+}
+
+void
+Node::restoreSerializationLinks(const NodeSerialization & serialization)
+{
+    NodesList allNodes;
+    getApp()->getProject()->getActiveNodesExpandGroups(&allNodes);
+    std::map<std::string, std::string> oldNewScriptNames;
+    storeKnobsLinks(serialization, oldNewScriptNames);
+    restoreKnobsLinks(allNodes, oldNewScriptNames, false);
+}
+
+void
+Node::loadPreset(const NodeSerialization & preset,
+                 const std::function<void()>& afterLoad)
+{
+    // A Read (Write) node loads the preset onto its decoder (encoder), which is then told of the values that changed,
+    // as of a user edit, as OpenFX says of presets (#2423)
+    const KnobStates states = getKnobStates();
+    loadKnobs(preset, true);
+    // loadKnobs() may have created user knobs: rebuild the settings panel (#480)
+    _imp->effect->recreateUserKnobs(true);
+    if (afterLoad) {
+        afterLoad();
+    }
+    // A preset is file data: a link that can't be restored (its master node isn't in the project, or a damaged
+    // dimension) is skipped, as for a paste, instead of throwing out of the undo stack (#1612).
+    restoreSerializationLinks(preset);
+    notifyKnobChangesSince(states, &preset);
+}
+
+void
+Node::loadStateBeforePreset(const NodeSerialization & before,
+                            const std::function<void()>& afterLoad)
+{
+    // the decoder (encoder) of a Read (Write) node is told of the values that change, as loadPreset() does, also those
+    // that dropping the preset's expressions and links changes (#2423)
+    const KnobStates states = getKnobStates();
+    // the expressions and links that the preset added, which the old state doesn't have (#2660)
+    dropLinksMissingFrom(before);
+    loadKnobs(before, true);
+    _imp->effect->recreateUserKnobs(true);
+    if (afterLoad) {
+        afterLoad();
+    }
+    // the expressions and links of the old state, as loadPreset() restores the preset's
+    restoreSerializationLinks(before);
+    notifyKnobChangesSince(states, &before);
+}
+
+namespace {
+// whether effect is a Read (Write) node, whose decoder (encoder) is told of the values loaded onto the node (#2423)
+bool
+isReadOrWriteNode(const EffectInstancePtr& effect)
+{
+    return dynamic_cast<const ReadNode*>( effect.get() ) || dynamic_cast<const WriteNode*>( effect.get() );
+}
+
+// the decoder (encoder) of a Read (Write) node, null if it has none yet (no file name) or for another node
+NodePtr
+embeddedPluginNode(const EffectInstancePtr& effect)
+{
+    if ( const ReadNode* isReader = dynamic_cast<const ReadNode*>( effect.get() ) ) {
+        return isReader->getEmbeddedReader();
+    }
+    if ( const WriteNode* isWriter = dynamic_cast<const WriteNode*>( effect.get() ) ) {
+        return isWriter->getEmbeddedWriter();
+    }
+
+    return NodePtr();
+}
+
+// the knobs of a Read (Write) node whose change may replace its decoder (encoder) and reset values of the decoder
+// (ReadNode::knobChanged(), WriteNode::knobChanged()), in the order in which they are told: the file name resets the
+// decoder choice to the default for the file (ReadNodePrivate::setDefaultPluginIDForFile()), then the choice
+bool
+isFileOrDecoderChoice(const std::string& name)
+{
+    return (name == kOfxImageEffectFileParamName) || (name == kNatronReadNodeParamDecodingPluginChoice) ||
+           (name == kNatronWriteNodeParamEncodingPluginChoice);
+}
+
+// the knobs of a Read (Write) node that follow its decoder (encoder): its plug-in ID and version
+bool
+isDecoderIDOrVersion(const std::string& name)
+{
+    return (name == kNatronReadNodeParamDecodingPluginID) || (name == kNatronReadNodeParamDecodingPluginVersion) ||
+           (name == kNatronWriteNodeParamEncodingPluginID) || (name == kNatronWriteNodeParamEncodingPluginVersion);
+}
+} // anonymous namespace
+
+Node::KnobStates
+Node::getKnobStates() const
+{
+    KnobStates states;
+    if ( !isReadOrWriteNode( getEffectInstance() ) ) {
+        return states;
+    }
+    for (const KnobIPtr& knob : getKnobs()) {
+        if ( knob->getIsPersistent() && !dynamic_cast<KnobPage*>( knob.get() ) && !dynamic_cast<KnobGroup*>( knob.get() ) ) {
+            states.push_back( std::make_pair( KnobIWPtr(knob), knobStateString(knob) ) );
+        }
+    }
+
+    return states;
+}
+
+void
+Node::notifyKnobChangesSince(const KnobStates& states,
+                             const NodeSerialization* loaded)
+{
+    std::vector<KnobIPtr> changed;
+    for (const std::pair<KnobIWPtr, std::string>& state : states) {
+        const KnobIPtr knob = state.first.lock();
+        if ( knob && (knobStateString(knob) != state.second) ) {
+            changed.push_back(knob);
+        }
+    }
+    notifyKnobChanges(changed, loaded);
+}
+
+void
+Node::notifyKnobChanges(const std::vector<KnobIPtr>& knobs,
+                        const NodeSerialization* loaded)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    const EffectInstancePtr effect = getEffectInstance();
+    if ( !isReadOrWriteNode(effect) || knobs.empty() ) {
+        return;
+    }
+    // OpenFX, kOfxActionInstanceChanged, kOfxChangeUserEdited: "the user or host changed the instance somehow and
+    // caused a change to something, this includes undo/redos, resets and loading values from files or presets"
+    const double time = getApp()->getTimeLine()->currentFrame();
+    const auto tell = [&effect, time](const KnobIPtr& knob) {
+        effect->onKnobValueChanged_public(knob.get(), eValueChangedReasonUserEdited, time, ViewSpec::all(), true);
+    };
+    // the knobs still of the node: the file name and the decoder choice, in that order, and the others
+    std::vector<KnobIPtr> fileAndChoice, others;
+    for (const KnobIPtr& knob : knobs) {
+        if ( getKnobByName( knob->getName() ) == knob ) {
+            ( isFileOrDecoderChoice( knob->getName() ) ? fileAndChoice : others ).push_back(knob);
+        }
+    }
+    std::stable_sort( fileAndChoice.begin(), fileAndChoice.end(), [](const KnobIPtr& a, const KnobIPtr& b) {
+        return (a->getName() == kOfxImageEffectFileParamName) && (b->getName() != kOfxImageEffectFileParamName);
+    } );
+    if ( !fileAndChoice.empty() ) {
+        // They are told first, as the user's changes of them are: they may replace the decoder (encoder), whose new
+        // instance runs its create instance action, and the file resets the decoder choice
+        // (ReadNodePrivate::refreshPluginSelectorKnob()) and values of the decoder to those of the file (the frame range,
+        // the colorspace). The loaded values are then loaded again, onto the knobs of the same names (those of the new
+        // decoder), without telling the plug-in, which is told of them below: all the values of loaded, else those of
+        // knobs. The decoder is never recreated while the file and the decoder choice stay the same.
+        std::list<KnobSerializationPtr> values;
+        int major = getMajorVersion(), minor = getMinorVersion();
+        if (loaded) {
+            values = loaded->getKnobsValues();
+            major = loaded->getPluginMajorVersion();
+            minor = loaded->getPluginMinorVersion();
+        } else {
+            for (const std::vector<KnobIPtr>* list : { &fileAndChoice, &others }) {
+                for (const KnobIPtr& knob : *list) {
+                    if ( const KnobSerializationPtr copy = makeDetachedKnobSerialization(knob) ) {
+                        values.push_back(copy);
+                    }
+                }
+            }
+            if ( const NodePtr embedded = embeddedPluginNode(effect) ) {
+                major = embedded->getMajorVersion();
+                minor = embedded->getMinorVersion();
+            }
+        }
+        // the file name is not loaded again, and the plug-in ID and version follow the decoder
+        values.remove_if( [](const KnobSerializationPtr& value) {
+            return !value || (value->getName() == kOfxImageEffectFileParamName) || isDecoderIDOrVersion( value->getName() );
+        } );
+        // the file resets the decoder choice: a loaded choice that the file reset to the one it had is loaded again too
+        const std::string choiceName = dynamic_cast<const ReadNode*>( effect.get() ) ?
+                                       kNatronReadNodeParamDecodingPluginChoice : kNatronWriteNodeParamEncodingPluginChoice;
+        const bool choiceChanged = ( std::find_if( fileAndChoice.begin(), fileAndChoice.end(),
+                                                   [&choiceName](const KnobIPtr& knob) {
+            return knob->getName() == choiceName;
+        } ) != fileAndChoice.end() );
+        const bool choiceLoaded = ( std::find_if( values.begin(), values.end(), [&choiceName](const KnobSerializationPtr& value) {
+            return value->getName() == choiceName;
+        } ) != values.end() );
+        if (!choiceChanged && choiceLoaded) {
+            if ( const KnobIPtr choice = getKnobByName(choiceName) ) {
+                fileAndChoice.push_back(choice);
+            }
+        }
+        for (const KnobIPtr& fileOrChoice : fileAndChoice) {
+            const KnobIPtr knob = getKnobByName( fileOrChoice->getName() );
+            if (!knob) {
+                continue;
+            }
+            if ( knob->getName() != kOfxImageEffectFileParamName ) {
+                const std::string choiceBefore = knobStateString(knob);
+                loadKnob(knob, values, major, minor);
+                if ( !choiceChanged && (knobStateString(knob) == choiceBefore) ) {
+                    continue; // the file kept the loaded choice
+                }
+            }
+            tell(knob);
+        }
+        const KnobStates afterFile = getKnobStates();
+        std::vector<std::string> otherNames;
+        for (const KnobIPtr& knob : others) {
+            otherNames.push_back( knob->getName() );
+        }
+        others.clear();
+        for (const KnobSerializationPtr& value : values) {
+            // (or the knob of a parameter renamed by letter case only, as loadKnobs() loaded it, #2935)
+            KnobIPtr knob = getKnobByName( value->getName() );
+            if (!knob) {
+                knob = getKnobOfSavedCaseVariant(value, values);
+            }
+            if ( knob && !isFileOrDecoderChoice( knob->getName() ) ) {
+                // the values only: the hidden and disabled states stay those that the plug-in set for the file, as on
+                // a project load (loadKnobs())
+                const bool secret = knob->getIsSecret();
+                std::vector<bool> enabled;
+                for (int i = 0; i < knob->getDimension(); ++i) {
+                    enabled.push_back( knob->isEnabled(i) );
+                }
+                loadKnob(knob, values, major, minor);
+                knob->setSecret(secret);
+                for (int i = 0; i < (int)enabled.size(); ++i) {
+                    knob->setEnabled(i, enabled[i]);
+                }
+            }
+        }
+        // the knobs that were told, and those that the file changed and the load set back
+        for (const std::string& name : otherNames) {
+            if ( const KnobIPtr knob = getKnobByName(name) ) {
+                others.push_back(knob);
+            }
+        }
+        for (const std::pair<KnobIWPtr, std::string>& state : afterFile) {
+            const KnobIPtr knob = state.first.lock();
+            if ( knob && ( getKnobByName( knob->getName() ) == knob ) && !isFileOrDecoderChoice( knob->getName() ) &&
+                 ( std::find( others.begin(), others.end(), knob ) == others.end() ) && (knobStateString(knob) != state.second) ) {
+                others.push_back(knob);
+            }
+        }
+    }
+    // the decoder is told of its knobs in one bracket (OfxEffectInstance::beginKnobsValuesChanged()); the knobs of the
+    // decoder belong to the node (OfxParamToKnob::getKnobHolder()), whose knobChanged() passes them on to the decoder.
+    // The node is then told of its own knobs.
+    std::unordered_set<const KnobI*> decoderKnobs;
+    const NodePtr embedded = embeddedPluginNode(effect);
+    if (embedded) {
+        for (const KnobIPtr& knob : embedded->getKnobs()) {
+            decoderKnobs.insert( knob.get() );
+        }
+    }
+    std::vector<KnobIPtr> nodeKnobs;
+    if (embedded) {
+        const EffectInstancePtr decoder = embedded->getEffectInstance();
+        KnobsValuesChangedGroup_RAII group( decoder.get() ); // ended also on exceptions
+        group.setReason(eValueChangedReasonUserEdited);
+        for (const KnobIPtr& knob : others) {
+            if ( !decoderKnobs.count( knob.get() ) ) {
+                nodeKnobs.push_back(knob);
+            } else if ( getKnobByName( knob->getName() ) == knob ) {
+                tell(knob);
+            }
+        }
+    } else {
+        nodeKnobs = others;
+    }
+    for (const KnobIPtr& knob : nodeKnobs) {
+        if ( getKnobByName( knob->getName() ) == knob ) {
+            tell(knob);
+        }
+    }
+} // Node::notifyKnobChanges
+
+void
 Node::loadKnobs(const NodeSerialization & serialization,
                 bool updateKnobGui,
                 const NodePtr& loadedEmbeddedNode,
@@ -1235,11 +1549,13 @@ Node::loadKnobs(const NodeSerialization & serialization,
             loadedKnobs.insert( knob.get() );
         }
     }
-    const std::vector<KnobIPtr> & nodeKnobs = getKnobs();
+    // a copy: loading a knob may change the knobs of the node, e.g. the decoder choice of a Read (Write) node, which
+    // replaces its decoder (encoder, ReadNode::knobChanged()); the knobs of a replaced decoder are skipped
+    const std::vector<KnobIPtr> nodeKnobs = getKnobs();
     ///for all knobs of the node
     for (U32 j = 0; j < nodeKnobs.size(); ++j) {
         const KnobIPtr& knob = nodeKnobs[j];
-        if ( loadedKnobs.count( knob.get() ) ) {
+        if ( loadedKnobs.count( knob.get() ) || ( getKnobByName( knob->getName() ) != knob ) ) {
             continue;
         }
         // The knobs that NodeSerialization saves (the user knobs are restored by restoreUserKnobs())
@@ -1318,6 +1634,81 @@ Node::restoreSublabel()
     }
 }
 
+KnobSerializationPtr
+Node::getSavedCaseVariant(const KnobIPtr& knob,
+                          const std::list<KnobSerializationPtr>& knobsValues) const
+{
+    const std::string& name = knob->getName();
+    KnobSerializationPtr caseVariant;
+
+    for (const KnobSerializationPtr& saved : knobsValues) {
+        if (saved->getName() == name) {
+            // the exact name
+
+            return KnobSerializationPtr();
+        }
+        if ( StrUtils::iequals(saved->getName(), name) ) {
+            if (caseVariant) {
+                // two case variants
+
+                return KnobSerializationPtr();
+            }
+            caseVariant = saved;
+        }
+    }
+    if ( !caseVariant || (getKnobByNameUpToCase( caseVariant->getName() ) != knob) ) {
+        // none, or also the case variant of another knob
+
+        return KnobSerializationPtr();
+    }
+    const ProjectBeingLoadedInfo projectInfos = getApp()->getProjectBeingLoadedInfo();
+    for (const KnobSerializationPtr& saved : knobsValues) {
+        std::string compatName = saved->getName();
+        if ( filterKnobNameCompat(getPluginID(), getMajorVersion(), getMinorVersion(), projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, &compatName) &&
+             ( (compatName == name) || (saved == caseVariant) ) ) {
+            // a saved knob that the filters rename to knob, or the case variant renamed to another knob
+
+            return KnobSerializationPtr();
+        }
+    }
+
+    return caseVariant;
+} // Node::getSavedCaseVariant
+
+KnobIPtr
+Node::getKnobOfSavedCaseVariant(const KnobSerializationPtr& saved,
+                                const std::list<KnobSerializationPtr>& knobsValues) const
+{
+    const KnobIPtr knob = getKnobByNameUpToCase( saved->getName() );
+
+    return ( knob && (getSavedCaseVariant(knob, knobsValues) == saved) ) ? knob : KnobIPtr();
+}
+
+KnobIPtr
+Node::getKnobByNameUpToCase(const std::string& name) const
+{
+    KnobIPtr match;
+
+    for (const KnobIPtr& knob : getKnobs()) {
+        if ( StrUtils::iequals(knob->getName(), name) ) {
+            if (match) {
+                return KnobIPtr();
+            }
+            match = knob;
+        }
+    }
+
+    return match;
+}
+
+void
+Node::warnKnobLoadedByCase(const KnobI& knob,
+                           const std::string& savedName) const
+{
+    reportKnobWarning( knob, tr("Warning: parameter \"%1\" loaded as \"%2\".").arg( QString::fromUtf8( savedName.c_str() ),
+                                                                                    QString::fromUtf8( knob.getName().c_str() ) ) );
+}
+
 bool
 Node::loadKnob(const KnobIPtr & knob,
                const NodeSerialization & serialization,
@@ -1359,12 +1750,14 @@ Node::loadKnob(const KnobIPtr & knob,
         }
     }
 
+    const KnobSerializationPtr caseVariant = getSavedCaseVariant(knob, knobsValues);
+
     bool loaded = false;
     for (NodeSerialization::KnobValues::const_iterator it = knobsValues.begin(); it != knobsValues.end(); ++it) {
 
         std::string serializedName = (*it)->getName();
         bool foundMatch = false;
-        if (serializedName == knob->getName()) {
+        if ( (serializedName == knob->getName()) || (*it == caseVariant) ) {
             foundMatch = true;
         } else {
             if (filterKnobNameCompat(getPluginID(), getMajorVersion(), getMinorVersion(), projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, &serializedName)) {
@@ -1424,6 +1817,20 @@ Node::loadKnob(const KnobIPtr & knob,
                         filterKnobChoiceOptionCompat(getPluginID(), pluginMajorVersion, pluginMinorVersion, projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, (*it)->getName(), &optionID);
                         id = isChoice->choiceRestorationId(choiceSerialized, optionID);
                     }
+                    if ( ( (id < 0) || (isChoice->getEntryID_mt_safe(id) != optionID) ) && !optionID.empty() &&
+                         ( (*it)->_version < KNOB_SERIALIZATION_CHANGE_PLANES_SERIALIZATION ) &&
+                         (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) ) {
+                        // Natron 2.2 and older (knob serialization 13 or older) saved the label of the option, also
+                        // when the plug-in gave it an enum (kOfxParamPropChoiceEnum): a StrChoice param, which
+                        // matches enums only, finds it by its label, if only one option has it, before an enum that
+                        // differs from it by letter case only (#2953). Newer files saved the enum: an unknown one gets
+                        // the default ("it is recommended that the host use the default value", OFX 1.5 StrChoice
+                        // params).
+                        const int labelIndex = isChoice->uniqueLabelIndex_mt_safe(optionID);
+                        if (labelIndex >= 0) {
+                            id = labelIndex;
+                        }
+                    }
                     isChoice->choiceRestoration(choiceSerialized, optionID, id, choiceData->_dimensionChoiceStrings, choiceData->_keyframeChoiceStrings);
                     //if (id >= 0) {
                     //    choiceData->_choiceString = isChoice->getEntry(id).id;
@@ -1448,7 +1855,13 @@ Node::loadKnob(const KnobIPtr & knob,
             } else {
                 knob->cloneAndUpdateGui( serializedKnob.get() );
             }
-            knob->restoreSecretAndEnabled(*serializedKnob);
+            // The interface of an OpenFX custom parameter is the plug-in's: hidden without an interact, the
+            // plug-in's kOfxParamPropSecret and kOfxParamPropEnabled with one. Projects saved before custom
+            // parameters with an interact were shown saved them all secret and disabled.
+            const KnobString* isString = dynamic_cast<const KnobString*>( knob.get() );
+            if ( !isString || !isString->isCustomKnob() ) {
+                knob->restoreSecretAndEnabled(*serializedKnob);
+            }
         }
         // after choiceRestoration() too, which also clones the curves
         knob->dropKeyFramesIfNotAnimating();
@@ -1462,22 +1875,12 @@ Node::loadKnob(const KnobIPtr & knob,
         }
 
         //}
+        if (*it == caseVariant) {
+            warnKnobLoadedByCase(*knob, serializedName);
+        }
         loaded = true;
         break;
 
-    }
-
-    // A Choice that replaced a Boolean, saved by an older version (filterKnobChoiceReplacedBooleanCompat())
-    const char* replacedBoolean = (isChoice && !loaded) ? filterKnobChoiceReplacedBooleanCompat( knob->getName() ) : nullptr;
-    if (replacedBoolean) {
-        for (NodeSerialization::KnobValues::const_iterator it = knobsValues.begin(); it != knobsValues.end(); ++it) {
-            KnobIPtr serializedKnob = (*it)->getKnob();
-            if ( ( (*it)->getName() == replacedBoolean ) && serializedKnob && ( serializedKnob->typeName() == KnobBool::typeNameStatic() ) ) {
-                loadChoiceFromReplacedBoolean(*isChoice, *serializedKnob);
-                loaded = true;
-                break;
-            }
-        }
     }
 
     // The output components of a writer of Natron 2.0.0 or 2.0.1, before the writers of openfx-io had this choice
@@ -2893,6 +3296,90 @@ Node::initializeDefaultKnobs(bool loadingSerialization)
     }
 } // Node::initializeDefaultKnobs
 
+namespace {
+// The script names of OFX parameters (KnobI::setPythonName()) that Python can't use fall back to the parameters' names,
+// with one warning per plug-in and parameter in the error log: a name that is not an identifier, a Python keyword, the
+// name or the script name of another knob of the node (or of its Read or Write node, otherKnobs), or an attribute of
+// the Effect class (a method, such as getParam). Called when the knobs are created, and again by
+// declarePythonFields(), after the user knobs of a project are restored or a user knob is added. Returns the script
+// names that it rejected.
+std::vector<std::string>
+checkKnobPythonNames(const KnobsVec& knobs,
+                     const KnobsVec& otherKnobs)
+{
+    std::vector<KnobIPtr> candidates;
+    for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+        if ( (*it)->getPythonName() != (*it)->getName() ) {
+            candidates.push_back(*it);
+        }
+    }
+    std::vector<std::string> rejectedNames;
+    if ( candidates.empty() ) {
+        // most nodes: no Python to call
+
+        return rejectedNames;
+    }
+    std::vector<std::pair<KnobIPtr, const char*> > rejected;
+#ifndef NATRON_RUN_WITHOUT_PYTHON
+    PythonGILLocker pgl;
+    PyObject* module = PyImport_ImportModule(NATRON_ENGINE_PYTHON_MODULE_NAME);
+    PyObject* effectClass = module ? PyObject_GetAttrString(module, "Effect") : NULL;
+    Py_XDECREF(module);
+    if (!effectClass) {
+        PyErr_Clear();
+    }
+#endif
+    for (std::size_t i = 0; i < candidates.size(); ++i) {
+        const KnobIPtr& knob = candidates[i];
+        const std::string& pythonName = knob->getPythonName();
+        const char* reason = NULL;
+        if ( (NATRON_PYTHON_NAMESPACE::makeNameScriptFriendly(pythonName) != pythonName) ||
+             NATRON_PYTHON_NAMESPACE::isKeyword(pythonName) ) {
+            reason = "is not a Python identifier";
+        }
+        for (const KnobsVec * list : { &knobs, &otherKnobs }) {
+            for (KnobsVec::const_iterator other = list->begin(); !reason && other != list->end(); ++other) {
+                if ( (*other != knob) && ( ( (*other)->getName() == pythonName ) || ( (*other)->getPythonName() == pythonName ) ) ) {
+                    reason = "is the name or the script name of another parameter";
+                }
+            }
+        }
+#ifndef NATRON_RUN_WITHOUT_PYTHON
+        if ( !reason && effectClass && PyObject_HasAttrString( effectClass, pythonName.c_str() ) ) {
+            reason = "is an attribute of Effect";
+        }
+#endif
+        if (reason) {
+            rejected.push_back( std::make_pair(knob, reason) );
+        }
+    }
+#ifndef NATRON_RUN_WITHOUT_PYTHON
+    Py_XDECREF(effectClass);
+#endif
+    // once per plug-in and parameter: the knobs of each instance are checked. Only the main thread checks them
+    // (initializeKnobs(), declarePythonFields()).
+    static std::set<std::string> warned;
+    for (std::size_t i = 0; i < rejected.size(); ++i) {
+        const KnobIPtr& knob = rejected[i].first;
+        // the plug-in of the knob: a decoder's or encoder's knobs are also the knobs of its Read or Write node
+        const EffectInstance* effect = dynamic_cast<const EffectInstance*>( knob->getHolder() );
+        const std::string pluginID = effect ? effect->getPluginID() : std::string();
+        if ( warned.insert( pluginID + '/' + knob->getName() ).second ) {
+            const std::string message = "warning: " + pluginID + ": the script name \"" + knob->getPythonName() +
+                                        "\" of the parameter \"" + knob->getName() + "\" " + rejected[i].second +
+                                        " (kOfxParamPropScriptName, ofxParam.h: \"ASCII string unique to all parameters in the plug-in\"): Python uses \"" +
+                                        knob->getName() + "\"";
+            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8("OpenFX"), QDateTime::currentDateTime(),
+                                             QString::fromUtf8( message.c_str() ) );
+        }
+        rejectedNames.push_back( knob->getPythonName() );
+        knob->setPythonName( std::string() );
+    }
+
+    return rejectedNames;
+} // checkKnobPythonNames
+} // anonymous namespace
+
 void
 Node::initializeKnobs(bool loadingSerialization)
 {
@@ -2923,6 +3410,8 @@ Node::initializeKnobs(bool loadingSerialization)
         _imp->effect->initializeKnobsPublic();
     }
     _imp->effect->endChanges();
+
+    checkKnobPythonNames( _imp->effect->getKnobs(), KnobsVec() );
 
     _imp->knobsInitialized = true;
 
@@ -3597,7 +4086,7 @@ Node::activate(const std::list<NodePtr> & outputsToRestore,
             const QString message = tr("Input %1 (%2) was not restored: it is downstream of this node, and connecting it would make a cycle.")
                                     .arg(i)
                                     .arg( QString::fromUtf8( input->getFullyQualifiedName().c_str() ) );
-            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( getFullyQualifiedName().c_str() ), QDateTime::currentDateTime(), message );
+            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( getFullyQualifiedName().c_str() ), QDateTime::currentDateTime(), message, false, LogEntry::LogEntryColor(), true /*printed*/ );
             std::cerr << getFullyQualifiedName() << ": " << message.toStdString() << std::endl;
             droppedInputs.push_back( std::make_pair( (int)i, input ) );
         }
@@ -5292,6 +5781,7 @@ Node::setPluginIDAndVersionForGui(const std::list<std::string>& grouping,
         _imp->pyPlugInfo.pyPlugLabel = pluginLabel;
         _imp->pyPlugInfo.pyPlugGrouping = grouping;
         _imp->pyPlugInfo.pyPlugIconFilePath = pluginIconFilePath;
+        _imp->pyPlugInfo.fromSavedGroup = false;
     }
 
     if (!nodeGui) {
@@ -5335,6 +5825,22 @@ bool
 Node::isPyPlug() const
 {
     return _imp->pyPlugInfo.isPyPlug;
+}
+
+bool
+Node::isPyPlugFromSavedGroup() const
+{
+    QMutexLocker k(&_imp->pyPluginInfoMutex);
+
+    return _imp->pyPlugInfo.isPyPlug && _imp->pyPlugInfo.fromSavedGroup;
+}
+
+void
+Node::setPyPlugFromSavedGroup(bool fromSavedGroup)
+{
+    QMutexLocker k(&_imp->pyPluginInfoMutex);
+
+    _imp->pyPlugInfo.fromSavedGroup = fromSavedGroup;
 }
 
 void
@@ -6198,29 +6704,6 @@ Node::areKeyframesVisibleOnTimeline() const
     return _imp->keyframesDisplayedOnTimeline;
 }
 
-bool
-Node::hasAnimatedKnob() const
-{
-    const KnobsVec & knobs = getKnobs();
-    bool hasAnimation = false;
-
-    for (U32 i = 0; i < knobs.size(); ++i) {
-        if ( knobs[i]->canAnimate() ) {
-            for (int j = 0; j < knobs[i]->getDimension(); ++j) {
-                if ( knobs[i]->isAnimated(j) ) {
-                    hasAnimation = true;
-                    break;
-                }
-            }
-        }
-        if (hasAnimation) {
-            break;
-        }
-    }
-
-    return hasAnimation;
-}
-
 void
 Node::getAllKnobsKeyframes(std::list<SequenceTime>* keyframes)
 {
@@ -7042,14 +7525,15 @@ NATRON_NAMESPACE_ANONYMOUS_ENTER
 void
 notifyGuiDataSet(const Node& node)
 {
-    // the nodes of a PyPlug instance are placed by the PyPlug, not by the file
+    // the nodes of a PyPlug instance are placed by the PyPlug, not by the file, unless they are those that the file
+    // saved for it (#2950)
     for (NodeCollectionPtr collection = node.getGroup(); collection; ) {
         NodeGroup* isGroup = dynamic_cast<NodeGroup*>( collection.get() );
         if (!isGroup) {
             break;
         }
         NodePtr groupNode = isGroup->getNode();
-        if ( !groupNode || groupNode->isPyPlug() ) {
+        if ( !groupNode || ( groupNode->isPyPlug() && !groupNode->isPyPlugFromSavedGroup() ) ) {
             return;
         }
         collection = groupNode->getGroup();
@@ -7544,6 +8028,9 @@ Node::declarePythonFields()
     } else {
         nodeName = getFullyQualifiedName();
     }
+    // the knobs of a Read or Write node and its decoder or encoder share its Python attributes
+    const NodePtr ioContainer = getIOContainer();
+    const std::vector<std::string> rejectedNames = checkKnobPythonNames( getKnobs(), ioContainer ? ioContainer->getKnobs() : KnobsVec() );
     std::string appID = getApp()->getAppIDString();
     bool alreadyDefined = false;
     std::string nodeFullName = appID + "." + nodeName;
@@ -7561,9 +8048,23 @@ Node::declarePythonFields()
     ss << "if not " << nodeFullName << ":\n";
     ss << "    print(\"[BUG]: " << nodeFullName << " is not defined!\")\n";
 #endif
+    // a script name rejected after it was declared (e.g. a user param of that name restored by a preset): its attribute
+    // goes before the knobs are declared, so that the knob that has that name gets it (an attribute of Effect, a class
+    // attribute, stays: deleting it from the node fails)
+    for (std::size_t i = 0; i < rejectedNames.size(); ++i) {
+        if ( PyObject_HasAttrString( nodeObj, rejectedNames[i].c_str() ) && (PyObject_DelAttrString( nodeObj, rejectedNames[i].c_str() ) < 0) ) {
+            PyErr_Clear();
+        }
+    }
     const KnobsVec& knobs = getKnobs();
     for (U32 i = 0; i < knobs.size(); ++i) {
         const std::string& knobName = knobs[i]->getName();
+        // the script name of an OFX parameter (KnobI::getPythonName()), checked by initializeKnobs(), and its name
+        const std::string& pythonName = knobs[i]->getPythonName();
+        if ( (pythonName != knobName) && !PyObject_HasAttrString( nodeObj, pythonName.c_str() ) ) {
+            ss << nodeFullName <<  "." << pythonName << " = ";
+            ss << nodeFullName << ".getParam(\"" << knobName << "\")\n";
+        }
         if ( !knobName.empty() && (knobName.find(" ") == std::string::npos) && !std::isdigit(knobName[0], locale) ) {
             if ( PyObject_HasAttrString( nodeObj, knobName.c_str() ) ) {
                 continue;
@@ -8186,23 +8687,43 @@ Node::refreshChannelSelectors()
     return hasChanged;
 } // Node::refreshChannelSelectors()
 
+// The menu that shows a plane created on the node: layerMenu if it is a menu of the node to which the host can add
+// options (kNatronOfxParamPropChoiceHostCanAddOptions), as the menu where the user picked "New"; else the output plane
+// menu (kNatronOfxParamOutputChannels, or Natron's output channel selector). A node that has neither, but has a menu to
+// which the host can add options, gets the plane with no menu set: the plug-in lists it (kNatronOfxExtraCreatedPlanes)
+// in the menus that it chooses.
 bool
-Node::addUserComponents(const ImagePlaneDesc& comps)
+Node::addUserComponents(const ImagePlaneDesc& comps,
+                        const KnobChoicePtr& layerMenu)
 {
-    ///The node has node channel selector, don't allow adding a custom plane.
-    KnobIPtr outputLayerKnob = getKnobByName(kNatronOfxParamOutputChannels);
-
-    if (_imp->channelsSelectors.empty() && !outputLayerKnob) {
-        return false;
-    }
-
-    if (!outputLayerKnob) {
-        //The effect does not have kNatronOfxParamOutputChannels but maybe the selector provided by Natron
-        std::map<int, ChannelSelector>::iterator found = _imp->channelsSelectors.find(-1);
-        if ( found == _imp->channelsSelectors.end() ) {
-            return false;
+    KnobChoicePtr targetMenu;
+    if ( layerMenu && layerMenu->getHostCanAddOptions() && (layerMenu->getHolder() == _imp->effect.get()) ) {
+        targetMenu = layerMenu;
+    } else {
+        KnobIPtr outputLayerKnob = getKnobByName(kNatronOfxParamOutputChannels);
+        if (!outputLayerKnob) {
+            // the effect does not have kNatronOfxParamOutputChannels, but maybe the selector provided by Natron
+            std::map<int, ChannelSelector>::iterator found = _imp->channelsSelectors.find(-1);
+            if ( found != _imp->channelsSelectors.end() ) {
+                outputLayerKnob = found->second.layer.lock();
+            }
         }
-        outputLayerKnob = found->second.layer.lock();
+        targetMenu = std::dynamic_pointer_cast<KnobChoice>(outputLayerKnob);
+        if (!targetMenu) {
+            // no output plane menu: a node can only have the plane if one of its menus may show it
+            bool hasHostCanAddMenu = false;
+            const KnobsVec& knobs = getKnobs();
+            for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+                const KnobChoice* choice = dynamic_cast<const KnobChoice*>( it->get() );
+                if ( choice && choice->getHostCanAddOptions() ) {
+                    hasHostCanAddMenu = true;
+                    break;
+                }
+            }
+            if (!hasHostCanAddMenu) {
+                return false;
+            }
+        }
     }
 
     {
@@ -8216,19 +8737,34 @@ Node::addUserComponents(const ImagePlaneDesc& comps)
         _imp->createdComponents.push_back(comps);
     }
     if (!_imp->isRefreshingInputRelatedData) {
-        ///Clip preferences have changed
+        ///Clip preferences have changed: the plug-in sets the options of its menus again
         getEffectInstance()->refreshMetadata_public(true);
     }
-    {
-        ///Set the selector to the new channel
-        KnobChoice* layerChoice = dynamic_cast<KnobChoice*>( outputLayerKnob.get() );
-        if (layerChoice) {
-            layerChoice->setValueFromID(comps.getPlaneID(), 0);
+    if (targetMenu) {
+        // select the new plane in the menu: its plane option, or the option of its first channel in a menu of
+        // channels (the IDs of ImagePlaneDesc::getPlaneOption() and getChannelOption(), which the Support library's
+        // plane menus use, without the clip name that they prefix in a menu of several clips). The IDs are compared
+        // exactly: setValueFromID() alone would also match an option by its label or by the ID in another case.
+        const std::string planeID = comps.getPlaneID();
+        const std::string channelID = (comps.getNumComponents() > 0) ? comps.getChannelOption(0).id : std::string();
+        std::string optionID;
+        const std::vector<ChoiceOption> options = targetMenu->getEntries_mt_safe();
+        for (std::size_t i = 0; i < options.size(); ++i) {
+            if (options[i].id == planeID) {
+                optionID = planeID;
+                break;
+            }
+            if ( optionID.empty() && !channelID.empty() && (options[i].id == channelID) ) {
+                optionID = channelID;
+            }
+        }
+        if ( !optionID.empty() ) {
+            targetMenu->setValueFromID(optionID, 0);
         }
     }
 
     return true;
-}
+} // Node::addUserComponents
 
 void
 Node::getUserCreatedComponents(std::list<ImagePlaneDesc>* comps)

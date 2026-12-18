@@ -45,6 +45,7 @@
 
 #include <gtest/gtest.h>
 
+#include <QFileInfo>
 #include <QTemporaryDir>
 
 GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_OFF
@@ -139,33 +140,6 @@ enumOf(OfxParamHandle param)
     return getEnum(param, &value) ? value : std::string("<error>");
 }
 
-// save the node as in a project (XML)
-std::string
-saveNode(const NodePtr& node)
-{
-    std::stringstream ss;
-    {
-        NodeSerialization s(node);
-        boost::archive::xml_oarchive oArchive(ss);
-        oArchive << boost::serialization::make_nvp("Node", s);
-    }
-
-    return ss.str();
-}
-
-NodeSerializationPtr
-loadNode(const std::string& xml)
-{
-    std::stringstream ss(xml);
-    NodeSerializationPtr loaded = std::make_shared<NodeSerialization>();
-    {
-        boost::archive::xml_iarchive iArchive(ss);
-        iArchive >> boost::serialization::make_nvp("Node", *loaded);
-    }
-
-    return loaded;
-}
-
 // the serialization of the knob name in a loaded node
 KnobSerializationPtr
 serializedKnob(const NodeSerializationPtr& node,
@@ -248,7 +222,7 @@ protected:
     // a node created from xml, the saved _node edited by the caller
     NodePtr restore(const std::string& xml)
     {
-        return createStrChoiceNode( loadNode(xml) );
+        return createStrChoiceNode( NatronTest::loadNode(xml) );
     }
 
     NodePtr _node;
@@ -382,7 +356,7 @@ TEST_F(OfxStrChoiceParamTest, ProjectStoresEnum)
 {
     SKIP_IF_NO_PLUGIN();
     ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(_str, "green") );
-    NodeSerializationPtr loaded = loadNode( saveNode(_node) );
+    NodeSerializationPtr loaded = NatronTest::loadNode( NatronTest::saveNode(_node) );
     KnobSerializationPtr saved = serializedKnob(loaded, "str");
     ASSERT_TRUE( bool(saved) );
     const ChoiceExtraData* data = dynamic_cast<const ChoiceExtraData*>( saved->getExtraData() );
@@ -399,16 +373,16 @@ TEST_F(OfxStrChoiceParamTest, ProjectStoresEnum)
 }
 
 // "If a plugin removes enums in later versions and a project is saved with the removed enum, behavior is
-// undefined, but it is recommended that the host use the default value in that case." The enum must match
-// exactly: a different case is another enum.
+// undefined, but it is recommended that the host use the default value in that case." (An enum that differs by
+// letter case only: EnumThatDiffersByCaseRestores.)
 TEST_F(OfxStrChoiceParamTest, RemovedEnumGivesDefault)
 {
     SKIP_IF_NO_PLUGIN();
     ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(_str, "green") );
-    const std::string xml = saveNode(_node);
+    const std::string xml = NatronTest::saveNode(_node);
     ASSERT_NE( std::string::npos, xml.find(">green<") );
-    const char* const removed[] = { "removedInV2", "GREEN", "Green" };
-    for (int i = 0; i < 3; ++i) {
+    const char* const removed[] = { "removedInV2", "gren" };
+    for (int i = 0; i < 2; ++i) {
         NodePtr restored = restore( replaceAll(xml, ">green<", std::string(">") + removed[i] + "<") );
         ASSERT_TRUE( bool(restored) ) << removed[i];
         EXPECT_EQ( std::string("blue"), enumOf( paramHandle(restored, "str") ) ) << removed[i];
@@ -421,13 +395,197 @@ TEST_F(OfxStrChoiceParamTest, RemovedEnumGivesDefault)
     }
 }
 
+// A project saved before its plug-in renamed a param by letter case only (#2935: G'MIC's DepthofField_Type, now
+// DepthOfField_Type) restores the param from the saved knob of the old name. A saved knob of the exact name wins; a
+// name that differs by case from two saved knobs, or from two params of the node (strCase and StrCase: a project saves
+// only strCase if StrCase has its default), restores nothing, nor a saved knob of another type. (Node::loadKnob() is
+// tested here, with the params of the StrChoice test plug-in; no filterKnobNameCompat() entry is about them.)
+TEST_F(OfxStrChoiceParamTest, KnobNameThatDiffersByCaseRestores)
+{
+    SKIP_IF_NO_PLUGIN();
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(_str, "green") );
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(paramHandle(_node, "strCase"), "cd") );
+    const std::string xml = NatronTest::saveNode(_node);
+    ASSERT_NE( std::string::npos, xml.find("<Name>str</Name>") );
+    ASSERT_NE( std::string::npos, xml.find("<Name>strCase</Name>") );
+    NodePtr restored = restore( replaceAll( replaceAll(xml, "<Name>str</Name>", "<Name>STR</Name>"),
+                                            "<Name>strCase</Name>", "<Name>STRCASE</Name>" ) );
+    ASSERT_TRUE( bool(restored) );
+    EXPECT_EQ( std::string("green"), enumOf( paramHandle(restored, "str") ) );
+    EXPECT_EQ( std::string("ef"), enumOf( paramHandle(restored, "strCase") ) );
+    EXPECT_EQ( std::string("ef"), enumOf( paramHandle(restored, "StrCase") ) );
+    destroy(restored);
+    restored = restore(xml);
+    ASSERT_TRUE( bool(restored) );
+    EXPECT_EQ( std::string("cd"), enumOf( paramHandle(restored, "strCase") ) );
+    EXPECT_EQ( std::string("ef"), enumOf( paramHandle(restored, "StrCase") ) );
+    destroy(restored);
+
+    // the saved knob str (green) as the given name, with the value alpha if alpha
+    const auto saved = [&xml](const std::string& name, bool alpha) {
+        const std::string edited = replaceAll( alpha ? replaceAll(xml, ">green<", ">alpha<") : xml, "<Name>str</Name>", "<Name>" + name + "</Name>" );
+
+        return serializedKnob(NatronTest::loadNode(edited), name);
+    };
+    // the saved Boolean disableNode, as STR
+    KnobBoolPtr disable = std::dynamic_pointer_cast<KnobBool>( _node->getKnobByName(kDisableNodeKnobName) );
+    ASSERT_TRUE( bool(disable) );
+    disable->setValue(true);
+    const std::string disabledXml = NatronTest::saveNode(_node);
+    disable->setValue(false);
+    ASSERT_NE( std::string::npos, disabledXml.find("<Name>" kDisableNodeKnobName "</Name>") );
+    const KnobSerializationPtr savedBoolean =
+        serializedKnob(NatronTest::loadNode( replaceAll(disabledXml, "<Name>" kDisableNodeKnobName "</Name>", "<Name>STR</Name>") ), "STR");
+    struct Case
+    {
+        const char* name;
+        std::list<KnobSerializationPtr> knobs;
+        bool loaded;
+        const char* restored;
+        int warnings; // "Warning: parameter "STR" loaded as "str"." (#2964)
+    };
+    const Case cases[] = {
+        { "case variant", { saved("STR", false) }, true, "green", 1 },
+        { "exact name and case variant", { saved("Str", true), saved("str", false) }, true, "green", 0 },
+        { "two case variants", { saved("STR", false), saved("Str", true) }, false, "blue", 0 },
+        { "case variant of another type", { savedBoolean }, false, "blue", 0 },
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        NodePtr node = createStrChoiceNode();
+        ASSERT_TRUE( bool(node) );
+        for (const KnobSerializationPtr& knob : c.knobs) {
+            ASSERT_TRUE( bool(knob) );
+        }
+        appPTR->clearErrorLog_mt_safe();
+        EXPECT_EQ( c.loaded, node->loadKnob(node->getKnobByName("str"), c.knobs, 1, 0) );
+        EXPECT_EQ( std::string(c.restored), enumOf( paramHandle(node, "str") ) );
+        EXPECT_EQ( c.warnings, logCount(node->getFullyQualifiedName(), "Warning: parameter \"STR\" loaded as \"str\".") );
+        EXPECT_EQ( c.warnings, logCount(std::string(), "loaded as") );
+        destroy(node);
+    }
+}
+
+// A project whose param its plug-in renamed by letter case only (#2935) keeps the expression of the param: the
+// expressions and links of a knob are restored after the values (Node::storeKnobsLinks()). The log says that the
+// saved param was loaded as the new one (#2964), and nothing else about it.
+TEST_F(OfxStrChoiceParamTest, KnobNameThatDiffersByCaseKeepsItsExpression)
+{
+    SKIP_IF_NO_PLUGIN();
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    _knob->setExpression(0, "3", false /*hasRetVariable*/, true /*failIfInvalid*/);
+    ASSERT_EQ( std::string("alpha"), enumOf(_str) );
+    const std::string nodeName = _node->getScriptName();
+    _knob.reset();
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const QString name = QString::fromUtf8("KnobNameCase.ntp");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatText ) );
+    destroy(_node);
+    QByteArray contents = NatronTest::readFile(dir + name);
+    ASSERT_EQ( 1, contents.count("<Name>str</Name>") );
+    contents.replace( QByteArray("<Name>str</Name>"), QByteArray("<Name>STR</Name>") );
+    ASSERT_TRUE( NatronTest::writeFile(dir + name, contents) );
+
+    appPTR->clearErrorLog_mt_safe();
+    ASSERT_TRUE( project->loadProject(dir, name) );
+    NodePtr loaded = project->getNodeByName(nodeName);
+    ASSERT_TRUE( bool(loaded) );
+    KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( loaded->getKnobByName("str") );
+    ASSERT_TRUE( bool(knob) );
+    EXPECT_EQ( std::string("3"), knob->getExpression(0) );
+    EXPECT_EQ( std::string("alpha"), enumOf( paramHandle(loaded, "str") ) );
+    EXPECT_EQ( 0, logCount( std::string(), "Could not find a parameter" ) );
+    EXPECT_EQ( 1, logCount(loaded->getFullyQualifiedName(), "Warning: parameter \"STR\" loaded as \"str\".") );
+}
+
+// A Python project that names a param that its plug-in renamed by letter case only (#2964: getParam("DepthofField_Type")
+// for G'MIC 4's DepthOfField_Type) sets the param, as a .ntp project loads it (Node::loadKnob()), and the log says that
+// the param was loaded as the new one. A name that differs by case from two params of the node (STRCASE: strCase and
+// StrCase) finds none, and outside a project or PyPlug script, getParam() finds only the exact name and writes no
+// warning.
+TEST_F(OfxStrChoiceParamTest, PythonProjectParamNameThatDiffersByCase)
+{
+    SKIP_IF_NO_PLUGIN();
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(_str, "green") );
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(paramHandle(_node, "strCase"), "cd") );
+    const std::string nodeName = _node->getScriptName();
+    _knob.reset();
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const QString name = QString::fromUtf8("ParamNameCase.py");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatPython ) );
+    destroy(_node);
+    QByteArray contents = NatronTest::readFile(dir + name);
+    ASSERT_EQ( 1, contents.count("getParam(\"str\")") ) << contents.toStdString();
+    ASSERT_EQ( 1, contents.count("getParam(\"strCase\")") ) << contents.toStdString();
+    contents.replace( QByteArray("getParam(\"str\")"), QByteArray("getParam(\"STR\")") );
+    contents.replace( QByteArray("getParam(\"strCase\")"), QByteArray("getParam(\"STRCASE\")") );
+    ASSERT_TRUE( NatronTest::writeFile(dir + name, contents) );
+
+    appPTR->clearErrorLog_mt_safe();
+    ASSERT_TRUE( project->loadProject(dir, name) );
+    NodePtr loaded = project->getNodeByName(nodeName);
+    ASSERT_TRUE( bool(loaded) );
+    EXPECT_EQ( std::string("green"), enumOf( paramHandle(loaded, "str") ) );
+    EXPECT_EQ( std::string("ef"), enumOf( paramHandle(loaded, "strCase") ) );
+    EXPECT_EQ( std::string("ef"), enumOf( paramHandle(loaded, "StrCase") ) );
+    EXPECT_EQ( 1, logCount(loaded->getFullyQualifiedName(), "Warning: parameter \"STR\" loaded as \"str\".") );
+    EXPECT_EQ( 1, logCount(std::string(), "loaded as") );
+
+    const std::string script = "n = " + loaded->getApp()->getAppIDString() + "." + nodeName + "\n"
+                               "assert n.getParam('str') is not None\n"
+                               "assert n.getParam('STR') is None\n"
+                               "del n\n";
+    std::string error, output;
+    EXPECT_TRUE( ::Natron::Python::interpretPythonScript(script, &error, &output) ) << error << output;
+    EXPECT_EQ( 1, logCount(std::string(), "loaded as") );
+}
+
+// A script with createInstance(), the form of a PyPlug that Natron 2.5 saved, that names a param that its plug-in
+// renamed by letter case only (#2964) sets the param, and the log says that the param was loaded as the new one.
+// AppInstance::loadPythonScript() runs it as AppInstance::createNodeFromPythonModule() runs a PyPlug.
+TEST_F(OfxStrChoiceParamTest, CreateInstanceScriptParamNameThatDiffersByCase)
+{
+    SKIP_IF_NO_PLUGIN();
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString path = tmpDir.path() + QString::fromUtf8("/natronTest2964CreateInstance.py");
+    const std::string script = "def createInstance(app, group):\n"
+                               "    param = app.getNode('" + _node->getScriptName() + "').getParam('STR')\n"
+                               "    param.set('green')\n";
+    ASSERT_TRUE( NatronTest::writeFile( path, QByteArray( script.c_str() ) ) );
+
+    appPTR->clearErrorLog_mt_safe();
+    EXPECT_TRUE( _node->getApp()->loadPythonScript( QFileInfo(path) ) );
+    EXPECT_EQ( std::string("green"), enumOf(_str) );
+    EXPECT_EQ( 1, logCount(_node->getFullyQualifiedName(), "Warning: parameter \"STR\" loaded as \"str\".") );
+    EXPECT_EQ( 1, logCount(std::string(), "loaded as") );
+
+    // what the script left in Python: the directory added to sys.path, the imported module
+    const std::string dir = tmpDir.path().toStdString();
+    const std::string cleanup = "import sys\n"
+                                "while '" + dir + "' in sys.path:\n"
+                                "    sys.path.remove('" + dir + "')\n"
+                                "sys.modules.pop('natronTest2964CreateInstance', None)\n";
+    std::string error, output;
+    EXPECT_TRUE( ::Natron::Python::interpretPythonScript(cleanup, &error, &output) ) << error << output;
+}
+
 // A project whose enum the plug-in removed gives the default, and a warning, printed and in the log, that names the
 // node, the parameter, the saved enum and the default as the menu shows them (the default was used silently, #2072).
 TEST_F(OfxStrChoiceParamTest, RemovedEnumWarns)
 {
     SKIP_IF_NO_PLUGIN();
     ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(_str, "green") );
-    const std::string xml = saveNode(_node);
+    const std::string xml = NatronTest::saveNode(_node);
     appPTR->clearErrorLog_mt_safe();
     NodePtr restored = restore( replaceAll(xml, ">green<", ">removedInV2<") );
     ASSERT_TRUE( bool(restored) );
@@ -450,7 +608,7 @@ TEST_F(OfxStrChoiceParamTest, RemovedEnumAndInvalidDefaultGivesFirstOption)
 {
     SKIP_IF_NO_PLUGIN();
     ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(_str, "green") );
-    NodeSerializationPtr loaded = loadNode( replaceAll(saveNode(_node), ">green<", ">removedInV2<") );
+    NodeSerializationPtr loaded = NatronTest::loadNode( replaceAll(NatronTest::saveNode(_node), ">green<", ">removedInV2<") );
     KnobSerializationPtr saved = serializedKnob(loaded, "str");
     ASSERT_TRUE( bool(saved) );
     KnobChoicePtr savedKnob = std::dynamic_pointer_cast<KnobChoice>( saved->getKnob() );
@@ -471,7 +629,7 @@ TEST_F(OfxStrChoiceParamTest, DefaultIsNotLoaded)
     SKIP_IF_NO_PLUGIN();
     // a knob that has its default value is not saved
     ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(_str, "green") );
-    NodeSerializationPtr loaded = loadNode( saveNode(_node) );
+    NodeSerializationPtr loaded = NatronTest::loadNode( NatronTest::saveNode(_node) );
     KnobSerializationPtr saved = serializedKnob(loaded, "str");
     ASSERT_TRUE( bool(saved) );
     KnobChoicePtr savedKnob = std::dynamic_pointer_cast<KnobChoice>( saved->getKnob() );
@@ -486,20 +644,32 @@ TEST_F(OfxStrChoiceParamTest, DefaultIsNotLoaded)
     destroy(restored);
 }
 
-// ChoiceParam.set() (PyPlugs and Python projects restore choices with it) matches the exact enum too: a removed or
-// differently spelled enum leaves the value unchanged, the default for a new node.
-TEST_F(OfxStrChoiceParamTest, PythonSetMatchesExactEnum)
+// ChoiceParam.set() (PyPlugs and Python projects restore choices with it) matches the enum as a project does: exactly,
+// else the only enum that differs by letter case only (#2953). A removed or misspelled enum, or one that differs by
+// case from two enums, leaves the value unchanged, the default for a new node.
+TEST_F(OfxStrChoiceParamTest, PythonSetMatchesEnum)
 {
     SKIP_IF_NO_PLUGIN();
     ::Natron::Python::ChoiceParam param(_knob);
     param.set( QString::fromUtf8("alpha") );
     EXPECT_EQ( std::string("alpha"), enumOf(_str) );
-    const char* const wrong[] = { "GREEN", "Green", "removedInV2" };
-    for (int i = 0; i < 3; ++i) {
+    const char* const wrong[] = { "removedInV2", "gren" };
+    for (int i = 0; i < 2; ++i) {
         param.set( QString::fromUtf8(wrong[i]) );
         EXPECT_EQ( std::string("alpha"), enumOf(_str) ) << wrong[i];
         EXPECT_TRUE( _knob->isActiveEntryPresentInEntries() ) << wrong[i];
     }
+    param.set( QString::fromUtf8("GREEN") );
+    EXPECT_EQ( std::string("green"), enumOf(_str) );
+
+    KnobChoicePtr strCaseKnob = std::dynamic_pointer_cast<KnobChoice>( _node->getKnobByName("strCase") );
+    ASSERT_TRUE( bool(strCaseKnob) );
+    ::Natron::Python::ChoiceParam strCase(strCaseKnob);
+    const OfxParamHandle strCaseParam = paramHandle(_node, "strCase");
+    strCase.set( QString::fromUtf8("Ab") );
+    EXPECT_EQ( std::string("ef"), enumOf(strCaseParam) );
+    strCase.set( QString::fromUtf8("AB") );
+    EXPECT_EQ( std::string("AB"), enumOf(strCaseParam) );
 }
 
 // ChoiceParam.set() with an enum that the param doesn't have prints a warning and writes it in the log, naming the
@@ -642,23 +812,27 @@ TEST_F(OfxStrChoiceParamTest, Copy)
 }
 
 // The Python ChoiceParam API works as for Choice params: the value is the option index, getOption() gives the
-// enum, setValue() takes an index or an enum.
+// enum, setValue() takes an index or an enum. (The index getters issue a FutureWarning for a StrChoice param, which
+// PythonOptionForms checks: ignored here.)
 TEST_F(OfxStrChoiceParamTest, PythonChoiceParam)
 {
     SKIP_IF_NO_PLUGIN();
     const std::string node = appPTR->getTopLevelInstance()->getAppIDString() + "." + _node->getFullyQualifiedName();
     const std::string script =
-        "p = " + node + ".getParam(\"str\")\n"
-        "assert type(p).__name__ == \"ChoiceParam\", type(p)\n"
-        "assert p.getValue() == 2, p.getValue()\n"
-        "assert p.getDefaultValue() == 2, p.getDefaultValue()\n"
-        "assert p.getNumOptions() == 4, p.getNumOptions()\n"
-        "assert p.getOption(2) == \"blue\", p.getOption(2)\n"
-        "assert list(p.getOptions()) == [\"red\", \"green\", \"blue\", \"alpha\"], p.getOptions()\n"
-        "p.setValue(\"alpha\")\n"
-        "assert p.getValue() == 3, p.getValue()\n"
-        "p.setValue(1)\n"
-        "assert p.getValue() == 1, p.getValue()\n";
+        "import warnings\n"
+        "with warnings.catch_warnings():\n"
+        "    warnings.simplefilter(\"ignore\", FutureWarning)\n"
+        "    p = " + node + ".getParam(\"str\")\n"
+        "    assert type(p).__name__ == \"ChoiceParam\", type(p)\n"
+        "    assert p.getValue() == 2, p.getValue()\n"
+        "    assert p.getDefaultValue() == 2, p.getDefaultValue()\n"
+        "    assert p.getNumOptions() == 4, p.getNumOptions()\n"
+        "    assert p.getOption(2) == \"blue\", p.getOption(2)\n"
+        "    assert list(p.getOptions()) == [\"red\", \"green\", \"blue\", \"alpha\"], p.getOptions()\n"
+        "    p.setValue(\"alpha\")\n"
+        "    assert p.getValue() == 3, p.getValue()\n"
+        "    p.setValue(1)\n"
+        "    assert p.getValue() == 1, p.getValue()\n";
     std::string error, output;
     EXPECT_TRUE( ::Natron::Python::interpretPythonScript(script, &error, &output) ) << error << output;
     EXPECT_EQ( std::string(), error );
@@ -805,7 +979,7 @@ TEST_F(OfxStrChoiceParamTest, KeyframesRoundTrip)
 {
     SKIP_IF_NO_PLUGIN();
     ASSERT_TRUE( setKeyframes( paramHandle(_node, "strAnimates") ) );
-    NodeSerializationPtr loaded = loadNode( saveNode(_node) );
+    NodeSerializationPtr loaded = NatronTest::loadNode( NatronTest::saveNode(_node) );
     KnobSerializationPtr saved = serializedKnob(loaded, "strAnimates");
     ASSERT_TRUE( bool(saved) );
     const ChoiceExtraData* data = dynamic_cast<const ChoiceExtraData*>( saved->getExtraData() );
@@ -872,6 +1046,31 @@ rebuildOptions(OfxParamHandle param,
 
     return ::testing::AssertionSuccess();
 }
+
+// xml, a node saved by this version, as Natron 2.2 saved it: knob serialization 13
+// (KNOB_SERIALIZATION_REMOVE_DEFAULT_VALUES; Natron 2.3 saves 14), without the keyframe IDs of version 16
+std::string
+asNatron22(std::string xml)
+{
+    const std::string version = "<item class_id=\"1\" tracking_level=\"0\" version=\"";
+    const std::string current = version + std::to_string(KNOB_SERIALIZATION_VERSION) + "\">";
+    if (xml.find(current) == std::string::npos) {
+        ADD_FAILURE() << "no knob of serialization version " << KNOB_SERIALIZATION_VERSION;
+    }
+    xml = replaceAll( xml, current, version + "13\">" );
+    const std::string start("<KeyframeStrings>"), end("</KeyframeStrings>");
+    for (std::size_t pos = xml.find(start); pos != std::string::npos; pos = xml.find(start, pos)) {
+        const std::size_t e = xml.find(end, pos);
+        if (e == std::string::npos) {
+            ADD_FAILURE() << "unterminated " << start;
+
+            return xml;
+        }
+        xml.erase( pos, e + end.size() - pos );
+    }
+
+    return xml;
+}
 } // anonymous namespace
 
 // The plug-in resets its options and appends them one at a time, without the enum of a keyframe, then with it: the
@@ -900,6 +1099,35 @@ TEST_F(OfxStrChoiceParamTest, KeyframesFollowOptionsRebuiltOneByOne)
     ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValueAtTime(param, 1., "c") );
     ASSERT_TRUE( rebuildOptions(param, "abc") );
     EXPECT_EQ( std::string("c c c c c"), enumsAtFrames(param) );
+}
+
+// Options rebuilt one at a time where an enum that differs by letter case only from the selected one, or from the
+// enum of a keyframe, comes first: the selected enum and the keyframe's are selected again when they are appended,
+// not the other one (#2953: the case-insensitive match is for the values restored or set from a string).
+TEST_F(OfxStrChoiceParamTest, OptionsRebuiltOneByOneKeepTheExactEnum)
+{
+    SKIP_IF_NO_PLUGIN();
+    const OfxParamHandle strCase = paramHandle(_node, "strCase");
+    ASSERT_TRUE(strCase != 0);
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(strCase, "ab") );
+    OfxPropertySetHandle props = 0;
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetPropertySet(strCase, &props) );
+    const OfxPropertySuiteV1* propSuite = NatronTestPlugin::propertySuite();
+    ASSERT_EQ( kOfxStatOK, propSuite->propReset(props, kOfxParamPropChoiceOption) );
+    ASSERT_EQ( kOfxStatOK, propSuite->propReset(props, kOfxParamPropChoiceEnum) );
+    const char* const enums[] = { "AB", "ab", "cd", "ef" };
+    const char* const options[] = { "Upper", "Lower", "EF", "Default" };
+    for (int i = 0; i < 4; ++i) {
+        ASSERT_EQ( kOfxStatOK, propSuite->propSetString(props, kOfxParamPropChoiceEnum, i, enums[i]) );
+        ASSERT_EQ( kOfxStatOK, propSuite->propSetString(props, kOfxParamPropChoiceOption, i, options[i]) );
+    }
+    EXPECT_EQ( std::string("ab"), enumOf(strCase) );
+
+    // the keyframe c at the frame 5
+    const OfxParamHandle param = paramHandle(_node, "strAnimates");
+    ASSERT_TRUE( setKeyframes(param) );
+    ASSERT_TRUE( rebuildOptions(param, "Cbac") );
+    EXPECT_EQ( std::string("a a a c c"), enumsAtFrames(param) );
 }
 
 // A keyframe that keeps an enum that the plug-in removed (it has the default meanwhile) keeps it when it is moved,
@@ -1024,6 +1252,62 @@ TEST_F(OfxStrChoiceParamTest, PythonProjectKeepsKeyframeEnums)
     EXPECT_EQ( 1, logCount( std::string(), "\"z\" of the keyframe at frame 9 does not exist" ) );
 }
 
+// A PyPlug or a project saved as Python by Natron 2.2 or older sets a choice by its option text
+// (param.set(<label>)), also where the Choice had an enum: a StrChoice param gets the only option of that text
+// (#2849; ofxNatron.h, kNatronOfxParamHostPropRestoresChoiceAsStrChoice), and keeps its value if two options have it,
+// with a warning, as for any option that it doesn't have; ChoiceParam.setValueAtTime() with that text sets no keyframe.
+TEST_F(OfxStrChoiceParamTest, PythonProjectOfNatron22SetsOptionText)
+{
+    SKIP_IF_NO_PLUGIN();
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const OfxParameterSuiteV1* suite = NatronTestPlugin::parameterSuite();
+    ASSERT_EQ( kOfxStatOK, suite->paramSetValue(_str, "green") );
+    ASSERT_EQ( kOfxStatOK, suite->paramSetValue(paramHandle(_node, "strSameLabels"), "one") );
+    ASSERT_EQ( kOfxStatOK, suite->paramSetValue(paramHandle(_node, "strCase"), "cd") );
+    const std::string nodeName = _node->getScriptName();
+    _knob.reset();
+
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const QString name = QString::fromUtf8("StrChoiceOptionText.py");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatPython ) );
+    destroy(_node);
+    QByteArray script = NatronTest::readFile(dir + name);
+    // the option texts, as Natron 2.2 wrote them
+    const QByteArray green("param.set(\"green\")"), one("param.set(\"one\")"), cd("param.set(\"cd\")");
+    ASSERT_EQ( 1, script.count(green) ) << script.constData();
+    ASSERT_EQ( 1, script.count(one) ) << script.constData();
+    ASSERT_EQ( 1, script.count(cd) ) << script.constData();
+    script.replace( green, QByteArray("param.set(\"Green\")") );
+    // the text EF of the option cd, which differs by letter case only from the enum ef of another option (#2953)
+    script.replace( cd, QByteArray("param.set(\"EF\")") );
+    // and a keyframe on a label that two options have, which is not a removed option either: no keyframe, which
+    // would keep the label as its option ID
+    const int oneAt = script.indexOf(one);
+    const int lineStart = script.lastIndexOf('\n', oneAt) + 1;
+    const QByteArray indent = script.mid(lineStart, oneAt - lineStart);
+    script.replace( one, QByteArray("param.set(\"Same\")\n") + indent + QByteArray("param.setValueAtTime(\"Same\", 3)") );
+    ASSERT_TRUE( NatronTest::writeFile(dir + name, script) );
+
+    appPTR->clearErrorLog_mt_safe();
+    ASSERT_TRUE( project->loadProject(dir, name) );
+    NodePtr loaded = project->getNodeByName(nodeName);
+    ASSERT_TRUE( bool(loaded) );
+    EXPECT_EQ( std::string("green"), enumOf( paramHandle(loaded, "str") ) );
+    EXPECT_EQ( std::string("other"), enumOf( paramHandle(loaded, "strSameLabels") ) );
+    EXPECT_EQ( std::string("cd"), enumOf( paramHandle(loaded, "strCase") ) );
+    EXPECT_EQ( 0, logCount( std::string(), "(str): the option" ) );
+    EXPECT_EQ( 0, logCount( std::string(), "(strCase): the option" ) );
+    EXPECT_EQ( 2, logCount( std::string(), "(strSameLabels): the option \"Same\" does not exist" ) );
+    KnobChoicePtr sameLabels = std::dynamic_pointer_cast<KnobChoice>( loaded->getKnobByName("strSameLabels") );
+    ASSERT_TRUE( bool(sameLabels) );
+    EXPECT_EQ( 0, sameLabels->getKeyFramesCount(ViewIdx(0), 0) );
+    EXPECT_TRUE( sameLabels->getKeyframeOptionIDs().empty() );
+}
+
 // paramCopy copies the keyframes by enum, offset by dstOffset, and the value by its enum: the params of two instances,
 // of which one has its options in another order. The plug-in gets one change. A keyframe that keeps an enum that is
 // missing in the other param gets it. A param that doesn't have one of the enums is not changed. ofxParameter.rst,
@@ -1082,35 +1366,67 @@ TEST_F(OfxStrChoiceParamTest, CopyKeyframes)
 // options of a Choice are only appended to: kNatronOfxParamHostPropRestoresChoiceAsStrChoice). An index that is not
 // an option gives the default, with a warning in the load log, as an ID that is not an option does (ofxParameter.rst,
 // String-Valued Choice Parameters: "it is recommended that the host use the default value in that case").
+// Natron 2.2 and older (knob serialization 13) saved the option text even where the Choice had an enum: in such a
+// file, an ID that is no enum gets the only option of that text (#2849; ofxNatron.h,
+// kNatronOfxParamHostPropRestoresChoiceAsStrChoice), or the default if two options have it (strSameLabels); in a
+// newer one, it gets the default.
 TEST_F(OfxStrChoiceParamTest, ChoiceRestoresAsStrChoice)
 {
     SKIP_IF_NO_PLUGIN();
     ASSERT_TRUE( setKeyframes( paramHandle(_node, "strAnimates") ) );
     ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(_str, "green") );
+    // (a project saves only the params that are not at their default)
+    const OfxParamHandle sameLabels = paramHandle(_node, "strSameLabels");
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(sameLabels, "one") );
     const std::string label = std::dynamic_pointer_cast<KnobChoice>( _node->getKnobByName("strAnimates") )->getLabel();
-    const std::string xml = saveNode(_node);
+    const std::string strLabel = _knob->getLabel();
+    const std::string sameLabelsLabel = std::dynamic_pointer_cast<KnobChoice>( _node->getKnobByName("strSameLabels") )->getLabel();
+    const std::string xml = NatronTest::saveNode(_node);
     const std::string old = NatronTest::withoutKeyframeIDs(xml);
+    // the value of str saved as its option text, "Green", as Natron 2.2 saved it
+    const std::string savedText = replaceAll(old, "<ChoiceLabel>green</ChoiceLabel>", "<ChoiceLabel>Green</ChoiceLabel>");
+    ASSERT_NE(old, savedText);
+    const std::string savedText22 = asNatron22(savedText);
+    ASSERT_NE(savedText, savedText22);
+    // strSameLabels saved as "Same", the text of two of its options
+    const std::string sameText22 = asNatron22( replaceAll(old, "<ChoiceLabel>one</ChoiceLabel>", "<ChoiceLabel>Same</ChoiceLabel>") );
 
     struct Case
     {
         const char* name;
         std::string xml;
         int atFrame5; // the saved index of the keyframe at the frame 5
+        const char* str; // the value of str
         const char* enums;
-        const char* warning;
+        const char* warning; // of strAnimates
+        const char* valueParam; // the param whose static value gets the default, with valueWarning
+        const char* valueWarning;
     };
     const Case cases[] = {
-        { "2.5 project", old, -1, "a a a c c", nullptr },
-        {   "2.5 project, index out of range", old, 7, "a a a b b",
-            "the keyframe at frame 5 has the option index 7, which is not an option, using the default \"Option B\"."
+        { "2.5 project", old, -1, "green", "a a a c c", nullptr, nullptr, nullptr },
+        {   "2.5 project, index out of range", old, 7, "green", "a a a b b",
+            "the keyframe at frame 5 has the option index 7, which is not an option, using the default \"Option B\".",
+            nullptr, nullptr
         },
-        {   "unknown ID", replaceAll(xml, "<second>c</second>", "<second>removedInV2</second>"), -1, "a a a b b",
-            "the option \"removedInV2\" of the keyframe at frame 5 does not exist, using the default \"Option B\"."
+        {   "unknown ID", replaceAll(xml, "<second>c</second>", "<second>removedInV2</second>"), -1, "green", "a a a b b",
+            "the option \"removedInV2\" of the keyframe at frame 5 does not exist, using the default \"Option B\".",
+            nullptr, nullptr
         },
+        // the saved text is the option text of str: Natron 2.2 saved it
+        { "2.2 project", savedText22, -1, "green", "a a a c c", nullptr, nullptr, nullptr },
+        // two options have the saved text: neither is selected, strSameLabels gets its default
+        {   "2.2 project, text of two options", sameText22, -1, "green", "a a a c c", nullptr, "strSameLabels",
+            "the option \"Same\" does not exist, using the default \"Other\"."
+        },
+        // a newer project saved the enum: the text of an option is not matched (EnumThatDiffersByCaseRestores), but
+        // this one differs from its enum by letter case only (#2953)
+        { "2.5 project, option text", savedText, -1, "green", "a a a c c", nullptr, nullptr, nullptr },
+        // the enum of a keyframe that differs from the plug-in's by letter case only (#2953)
+        { "keyframe enum that differs by case", replaceAll(xml, "<second>c</second>", "<second>C</second>"), -1, "green", "a a a c c", nullptr, nullptr, nullptr },
     };
     for (const Case& c : cases) {
         SCOPED_TRACE(c.name);
-        NodeSerializationPtr loaded = loadNode(c.xml);
+        NodeSerializationPtr loaded = NatronTest::loadNode(c.xml);
         if (c.atFrame5 >= 0) {
             KnobSerializationPtr saved = serializedKnob(loaded, "strAnimates");
             KnobChoicePtr savedKnob = saved ? std::dynamic_pointer_cast<KnobChoice>( saved->getKnob() ) : KnobChoicePtr();
@@ -1120,7 +1436,9 @@ TEST_F(OfxStrChoiceParamTest, ChoiceRestoresAsStrChoice)
         appPTR->clearErrorLog_mt_safe();
         NodePtr restored = createStrChoiceNode(loaded);
         ASSERT_TRUE( bool(restored) );
-        EXPECT_EQ( std::string("green"), enumOf( paramHandle(restored, "str") ) );
+        EXPECT_EQ( std::string(c.str), enumOf( paramHandle(restored, "str") ) );
+        const bool sameGetsDefault = c.valueParam && (std::string(c.valueParam) == "strSameLabels");
+        EXPECT_EQ( std::string(sameGetsDefault ? "other" : "one"), enumOf( paramHandle(restored, "strSameLabels") ) );
         EXPECT_EQ( std::string(c.enums), enumsAtFrames( paramHandle(restored, "strAnimates") ) );
         KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( restored->getKnobByName("strAnimates") );
         ASSERT_TRUE( bool(knob) );
@@ -1130,6 +1448,58 @@ TEST_F(OfxStrChoiceParamTest, ChoiceRestoresAsStrChoice)
                                     "Warning: parameter \"" + label + "\" (strAnimates): " + c.warning ) );
         }
         EXPECT_EQ( c.warning ? 1 : 0, logCount(std::string(), "keyframe at frame") );
+        if (c.valueWarning) {
+            const std::string param(c.valueParam);
+            EXPECT_EQ( 1, logCount( restored->getFullyQualifiedName(),
+                                    "Warning: parameter \"" + (param == "str" ? strLabel : sameLabelsLabel) + "\" (" + param + "): " +
+                                    c.valueWarning ) );
+        }
+        const char* const valueParams[] = { "str", "strSameLabels" };
+        for (int i = 0; i < 2; ++i) {
+            const std::string param(valueParams[i]);
+            const bool warned = c.valueParam && (param == c.valueParam);
+            EXPECT_EQ( warned ? 1 : 0, logCount(std::string(), " (" + param + "): the option") ) << param;
+        }
+        destroy(restored);
+    }
+}
+
+// A saved enum that the plug-in now has only with another letter case restores that enum (#2953), like the
+// case-insensitive match of a Choice param (KnobChoice::choiceMatch()), but only if one enum matches. strCase has the
+// enums ab, AB, cd and ef (the default): an exact match wins, and a saved enum that differs by case from two enums
+// gives the default, as a removed one. The text of an option (Lower, the option ab), which a newer project doesn't
+// save, is not an enum either. A Natron 2.2 project saved the text: the option whose text it is exactly (EF, the
+// option cd) wins over an enum that differs from it by case only (ef).
+TEST_F(OfxStrChoiceParamTest, EnumThatDiffersByCaseRestores)
+{
+    SKIP_IF_NO_PLUGIN();
+    const OfxParamHandle strCase = paramHandle(_node, "strCase");
+    ASSERT_TRUE(strCase != 0);
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(strCase, "cd") );
+    const std::string xml = NatronTest::saveNode(_node);
+    ASSERT_NE( std::string::npos, xml.find(">cd<") );
+    struct Case
+    {
+        const char* saved;
+        bool natron22;
+        const char* restored;
+    };
+    const Case cases[] = {
+        { "CD", false, "cd" },
+        { "ab", false, "ab" },
+        { "AB", false, "AB" },
+        { "Ab", false, "ef" },
+        { "Lower", false, "ef" },
+        { "EF", false, "ef" },
+        { "EF", true, "cd" },
+        { "Lower", true, "ab" },
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE( std::string(c.saved) + (c.natron22 ? ", Natron 2.2" : "") );
+        const std::string saved = replaceAll(xml, ">cd<", std::string(">") + c.saved + "<");
+        NodePtr restored = restore( c.natron22 ? asNatron22(saved) : saved );
+        ASSERT_TRUE( bool(restored) );
+        EXPECT_EQ( std::string(c.restored), enumOf( paramHandle(restored, "strCase") ) );
         destroy(restored);
     }
 }
@@ -1163,7 +1533,8 @@ TEST_F(OfxStrChoiceParamTest, CascadingAndTooltips)
     destroy(node);
 }
 
-// ChoiceParam.setValue() and setValueAtTime() take an option ID, a label or an index (the option at that index now);
+// ChoiceParam.setValue() and setValueAtTime() take an option ID, a label that only one option has, or an index (the
+// option at that index now);
 // getValueID() and getValueIDAtTime() return the option ID. get(), getValue() and getValueAtTime(), which return the
 // index, issue a FutureWarning for a StrChoice param (shown outside __main__ too, #2635); an expression that reads one
 // gets the index, without a
@@ -1192,6 +1563,15 @@ TEST_F(OfxStrChoiceParamTest, PythonOptionForms)
         "    assert q.getValueID() == \"green\", q.getValueID()\n"
         "    q.setValue(0)\n"
         "    assert q.getValueID() == \"red\", q.getValueID()\n"
+        "    # a label that two options have is not an option, as for set() and the .ntp loader\n"
+        "    s = n.getParam(\"strSameLabels\")\n"
+        "    s.setValue(\"two\")\n"
+        "    s.setValue(\"Same\")\n"
+        "    assert s.getValueID() == \"two\", s.getValueID()\n"
+        "    s.setValueAtTime(\"Same\", 3)\n"
+        "    assert s.getValueIDAtTime(3) == \"two\", s.getValueIDAtTime(3)\n"
+        "    s.setValue(\"Other\")\n"
+        "    assert s.getValueID() == \"other\", s.getValueID()\n"
         "    # an expression gets the index\n"
         "    i = n.createIntParam(\"strIndex\", \"Index\")\n"
         "    i.setExpression(\"thisNode.strAnimates.getValueAtTime(frame)\", False)\n"
@@ -1224,4 +1604,8 @@ TEST_F(OfxStrChoiceParamTest, PythonOptionForms)
     ASSERT_TRUE( bool(knob) );
     EXPECT_EQ( 3, knob->getKeyFramesCount(ViewIdx(0), 0) );
     EXPECT_EQ( 1, logCount( std::string(), "the option \"nope\" does not exist, the value stays" ) );
+    EXPECT_EQ( 2, logCount( std::string(), "(strSameLabels): the option \"Same\" does not exist, the value stays" ) );
+    KnobChoicePtr sameLabels = std::dynamic_pointer_cast<KnobChoice>( _node->getKnobByName("strSameLabels") );
+    ASSERT_TRUE( bool(sameLabels) );
+    EXPECT_EQ( 0, sameLabels->getKeyFramesCount(ViewIdx(0), 0) );
 }

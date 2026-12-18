@@ -25,7 +25,12 @@
 
 #include "NodeCreationDialog.h"
 
+#include <map>
+#include <optional>
+#include <set>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
@@ -350,22 +355,26 @@ struct NodeCreationDialogPrivate
     QVBoxLayout* layout;
     CompleterLineEdit* textEdit;
     PluginsMap items;
+    std::map<QString, Plugin*> pluginsByName; // the plug-in version of each entry of the dialog
     bool isFinished;
 
     NodeCreationDialogPrivate()
         : layout(NULL)
         , textEdit(NULL)
         , items( appPTR->getPluginsList() )
+        , pluginsByName()
         , isFinished(false)
     {
     }
 };
 
+// The Tab completion ranking of a plug-in version. The caller opens the settings once for all the
+// plug-ins: a QSettings per plug-in cost ~75 ms per opening of the dialog with ~1400 plug-ins (#2966).
 static int
-getPluginWeight(const QString& pluginID,
+getPluginWeight(const QSettings& settings,
+                const QString& pluginID,
                 int majVersion)
 {
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
     QString propName( pluginID + QString::number(majVersion) + QString::fromUtf8("_tab_weight") );
     int curValue = settings.value( propName, QVariant(0) ).toInt();
 
@@ -400,61 +409,78 @@ NodeCreationDialog::NodeCreationDialog(const QString& initialFilter,
     _imp->layout->setContentsMargins(0, 0, 0, 0);
 
 
-    CompleterLineEdit::PluginsNamesMap pluginsMap;
-    QString initialFilterName;
-    std::string stdInitialFilter = initialFilter.toStdString();
+    // The entries: "<label>  [<top-level group>]", for the highest version of each plug-in, and
+    // "<label> <major>  [<top-level group>]" for its other major versions (the highest minor of each: getNodeName()
+    // gives the major version, and the node gets the highest minor of it)
+    struct Entry
+    {
+        Plugin* plugin;
+        bool majorEncoded;
+        QString name;
+        bool renamed; // its name is not the usual one (a collision)
+    };
+    std::vector<Entry> entries;
+    std::optional<std::size_t> initialEntry; // the plug-in of initialFilter
+    bool initialIsLabel = false; // a plug-in with a single version shows its label only
+    const std::string stdInitialFilter = initialFilter.toStdString();
     for (PluginsMap::iterator it = _imp->items.begin(); it != _imp->items.end(); ++it) {
-        if ( it->second.empty() ) {
-            continue;
-        }
-
-
-        if (it->second.size() == 1) {
-            std::pair<QString, QString> idNamePair;
-            Plugin* p = ( *it->second.begin() );
-            if ( !p->getIsUserCreatable() ) {
+        std::set<int> majorsListed;
+        for (PluginVersionsOrdered::reverse_iterator it2 = it->second.rbegin(); it2 != it->second.rend(); ++it2) {
+            if ( !(*it2)->getIsUserCreatable() ) {
                 continue;
             }
-
-            idNamePair.second = p->generateUserFriendlyPluginID();
-
-            int indexOfBracket = idNamePair.second.lastIndexOf( QString::fromUtf8("  [") );
-            if (indexOfBracket != -1) {
-                idNamePair.first = idNamePair.second.left(indexOfBracket);
+            const bool best = ( it2 == it->second.rbegin() );
+            if ( !majorsListed.insert( (*it2)->getMajorVersion() ).second ) {
+                continue; // a lower minor of a major version that has an entry: it would create the same node
             }
-
-            int weight = getPluginWeight( p->getPluginID(), p->getMajorVersion() );
-            pluginsMap.insert( std::make_pair(weight, idNamePair) );
-
-            if (it->first == stdInitialFilter) {
-                initialFilterName = idNamePair.first;
+            Entry entry = { *it2, !best, best ? (*it2)->generateUserFriendlyPluginID() : (*it2)->generateUserFriendlyPluginIDMajorEncoded(), false };
+            if ( best && (it->first == stdInitialFilter) ) {
+                initialEntry = entries.size();
+                initialIsLabel = (it->second.size() == 1);
             }
-        } else {
-            QString bestMajorName;
-            for (PluginVersionsOrdered::reverse_iterator it2 = it->second.rbegin(); it2 != it->second.rend(); ++it2) {
-                if ( !(*it2)->getIsUserCreatable() ) {
-                    continue;
-                }
-                std::pair<QString, QString> idNamePair;
-                if ( it2 == it->second.rbegin() ) {
-                    idNamePair.second = (*it2)->generateUserFriendlyPluginID();
-                    bestMajorName = idNamePair.second;
-                } else {
-                    idNamePair.second = (*it2)->generateUserFriendlyPluginIDMajorEncoded();
-                }
-
-
-                int indexOfBracket = idNamePair.second.lastIndexOf( QString::fromUtf8("  [") );
-                if (indexOfBracket != -1) {
-                    idNamePair.first = idNamePair.second.left(indexOfBracket);
-                }
-
-                int weight = getPluginWeight( (*it2)->getPluginID(), (*it2)->getMajorVersion() );
-                pluginsMap.insert( std::make_pair(weight, idNamePair) );
+            entries.push_back(entry);
+        }
+    }
+    // The labels are unique within each grouping (AppManager::onAllPluginsLoaded()), not within each top-level
+    // group: two plug-ins with the same label in subgroups of one group (e.g. G'MIC/Testing/<author>) would have
+    // the same entry, and only the first could be created (#2972). Those show their whole grouping instead, and
+    // their ID if that is still not enough; the other entries keep their names.
+    for (int pass = 0; pass < 2; ++pass) {
+        std::map<QString, int> count;
+        for (const Entry& entry : entries) {
+            ++count[entry.name];
+        }
+        for (Entry& entry : entries) {
+            if (count[entry.name] < 2) {
+                continue;
             }
-            if (it->first == stdInitialFilter) {
-                initialFilterName = bestMajorName;
+            entry.renamed = true;
+            const QString label = entry.majorEncoded ? entry.plugin->getLabelVersionMajorEncoded() : entry.plugin->getLabelWithoutSuffix();
+            if (pass == 0) {
+                entry.name = label + QString::fromUtf8("  [") + entry.plugin->getGrouping().join( QLatin1Char('/') ) + QLatin1Char(']');
+            } else {
+                entry.name = label + QString::fromUtf8("  [") + entry.plugin->getPluginID() + QLatin1Char(']');
             }
+        }
+    }
+
+    CompleterLineEdit::PluginsNamesMap pluginsMap;
+    const QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    QString initialFilterName;
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        const Entry& entry = entries[i];
+        std::pair<QString, QString> idNamePair;
+        idNamePair.second = entry.name;
+        int indexOfBracket = idNamePair.second.lastIndexOf( QString::fromUtf8("  [") );
+        if (indexOfBracket != -1) {
+            idNamePair.first = idNamePair.second.left(indexOfBracket);
+        }
+        int weight = getPluginWeight( settings, entry.plugin->getPluginID(), entry.plugin->getMajorVersion() );
+        pluginsMap.insert( std::make_pair(weight, idNamePair) );
+        _imp->pluginsByName[entry.name] = entry.plugin;
+        if (initialEntry == i) {
+            // a renamed entry: its whole name, which the label alone would not choose
+            initialFilterName = (initialIsLabel && !entry.renamed) ? idNamePair.first : idNamePair.second;
         }
     }
 
@@ -484,40 +510,15 @@ NodeCreationDialog::~NodeCreationDialog()
 QString
 NodeCreationDialog::getNodeName(int *major) const
 {
-    QString name = _imp->textEdit->text();
+    const QString name = _imp->textEdit->text();
+    std::map<QString, Plugin*>::const_iterator found = _imp->pluginsByName.find(name);
 
+    if ( found != _imp->pluginsByName.end() ) {
+        *major = found->second->getMajorVersion();
+        const QString& ret = found->second->getPluginID();
+        incrementPluginWeight(ret, *major);
 
-    for (PluginsMap::iterator it = _imp->items.begin(); it != _imp->items.end(); ++it) {
-        if (it->second.size() == 1) {
-            if ( ( *it->second.begin() )->generateUserFriendlyPluginID() == name ) {
-                Plugin* p = ( *it->second.begin() );
-                *major = p->getMajorVersion();
-                const QString& ret = p->getPluginID();
-                incrementPluginWeight(ret, *major);
-
-                return ret;
-            }
-        } else {
-            for (PluginVersionsOrdered::reverse_iterator it2 = it->second.rbegin(); it2 != it->second.rend(); ++it2) {
-                if ( it2 == it->second.rbegin() ) {
-                    if ( (*it2)->generateUserFriendlyPluginID() == name ) {
-                        *major = (*it2)->getMajorVersion();
-                        const QString& ret = (*it2)->getPluginID();
-                        incrementPluginWeight(ret, *major);
-
-                        return ret;
-                    }
-                } else {
-                    if ( (*it2)->generateUserFriendlyPluginIDMajorEncoded() == name ) {
-                        *major = (*it2)->getMajorVersion();
-                        const QString& ret = (*it2)->getPluginID();
-                        incrementPluginWeight(ret, *major);
-
-                        return ret;
-                    }
-                }
-            }
-        }
+        return ret;
     }
 
     return QString();

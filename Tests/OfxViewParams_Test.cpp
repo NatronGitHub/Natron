@@ -54,7 +54,6 @@
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/KnobFile.h"
 #include "Engine/KnobTypes.h"
-#include "Engine/LogEntry.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
@@ -69,23 +68,6 @@
 NATRON_NAMESPACE_USING
 
 namespace {
-// the number of log entries whose message contains message
-int
-logCount(const std::string& message)
-{
-    std::list<LogEntry> entries;
-    appPTR->getErrorLog_mt_safe(&entries);
-    const QString m = QString::fromUtf8( message.c_str() );
-    int n = 0;
-    for (std::list<LogEntry>::const_iterator it = entries.begin(); it != entries.end(); ++it) {
-        if ( it->message.contains(m) ) {
-            ++n;
-        }
-    }
-
-    return n;
-}
-
 class OfxViewParamsTest
     : public testing::Test
 {
@@ -362,18 +344,18 @@ TEST_F(OfxViewParamsTest, ProjectViewsChange)
     // Right is removed: Center moves to index 1, the pair gets the main view
     const std::string warning("(views): the view \"Right\" does not exist, using the main view \"Left\".");
     const std::string warning2("(view2): the view \"Right\" does not exist, using the main view \"Left\".");
-    const int warnings = logCount(warning);
-    const int warnings2 = logCount(warning2);
+    const int warnings = NatronTest::errorLogCount(warning);
+    const int warnings2 = NatronTest::errorLogCount(warning2);
     setViews({ "Left", "Center" });
     EXPECT_EQ( 2, knob("view")->getNumEntries() );
     EXPECT_EQ( 1, getView("view") );
     EXPECT_EQ( std::string("Center"), knob("view")->getActiveEntry().id );
     EXPECT_EQ( (std::vector<int>{ 0, 0 }), getViews() );
     // one per dimension
-    EXPECT_EQ( warnings + 2, logCount(warning) );
+    EXPECT_EQ( warnings + 2, NatronTest::errorLogCount(warning) );
     // a view chooser on its default (1, Right)
     EXPECT_EQ( 0, getView("view2") );
-    EXPECT_EQ( warnings2 + 1, logCount(warning2) );
+    EXPECT_EQ( warnings2 + 1, NatronTest::errorLogCount(warning2) );
 
     // renamed: the same index
     setViews({ "Left", "Middle" });

@@ -8,33 +8,74 @@ The following sections contain documentation about every node in the G'MIC / Ren
 .. toctree::
     :maxdepth: 1
 
+    plugins/eu.gmic.25DExtrusion.rst
     plugins/eu.gmic.3DBlocks.rst
     plugins/eu.gmic.3DColoredObject.rst
     plugins/eu.gmic.3DElevation.rst
     plugins/eu.gmic.3DExtrusion.rst
     plugins/eu.gmic.3DImageObject.rst
     plugins/eu.gmic.3DLathing.rst
+    plugins/eu.gmic.3DMesh.rst
     plugins/eu.gmic.3DRandomObjects.rst
+    plugins/eu.gmic.ABNFiligrees.rst
+    plugins/eu.gmic.AlgorithmA.rst
     plugins/eu.gmic.Ball.rst
+    plugins/eu.gmic.ChladniFigures.rst
     plugins/eu.gmic.CircleArt.rst
+    plugins/eu.gmic.ColorWheel.rst
+    plugins/eu.gmic.ConstructionMaterialTexture.rst
+    plugins/eu.gmic.CosmicNebula.rst
+    plugins/eu.gmic.Disco.rst
+    plugins/eu.gmic.EquationPlotImplicit.rst
     plugins/eu.gmic.EquationPlotParametric.rst
     plugins/eu.gmic.EquationPlotYfX.rst
+    plugins/eu.gmic.FluffyCloud.rst
+    plugins/eu.gmic.GenerateRandomPortrait.rst
     plugins/eu.gmic.GradientCorners.rst
     plugins/eu.gmic.GradientCustomShape.rst
     plugins/eu.gmic.GradientLinear.rst
+    plugins/eu.gmic.GradientPoles.rst
     plugins/eu.gmic.GradientRadial.rst
     plugins/eu.gmic.GradientRandom.rst
-    plugins/eu.gmic.GradientfromLine.rst
+    plugins/eu.gmic.GradientfromCurve.rst
+    plugins/eu.gmic.HairLocks.rst
+    plugins/eu.gmic.Hypotrochoid.rst
+    plugins/eu.gmic.Iris.rst
+    plugins/eu.gmic.KitaokaSpinIllusion.rst
     plugins/eu.gmic.Lightning.rst
     plugins/eu.gmic.Lissajous.rst
     plugins/eu.gmic.MandelbrotJuliaSets.rst
+    plugins/eu.gmic.Nebulous.rst
+    plugins/eu.gmic.NeonCarpet.rst
     plugins/eu.gmic.NeonLightning.rst
     plugins/eu.gmic.NewtonFractal.rst
+    plugins/eu.gmic.NonscapeGrass.rst
+    plugins/eu.gmic.NonscapeWoods.rst
+    plugins/eu.gmic.PaintBackground.rst
+    plugins/eu.gmic.PerspectiveWaterWaves.rst
+    plugins/eu.gmic.PixelStretch.rst
     plugins/eu.gmic.Plasma.rst
+    plugins/eu.gmic.PopcornFractal.rst
+    plugins/eu.gmic.PseudorandomNoise.rst
     plugins/eu.gmic.QuickCopyright.rst
     plugins/eu.gmic.Rainbow.rst
+    plugins/eu.gmic.RandomSignature.rst
+    plugins/eu.gmic.RectangularTiling.rst
     plugins/eu.gmic.ShadeBobs.rst
+    plugins/eu.gmic.SineCurve.rst
+    plugins/eu.gmic.Snowflake2.rst
+    plugins/eu.gmic.SpeechBubble.rst
+    plugins/eu.gmic.Spiral.rst
+    plugins/eu.gmic.SpiralRGB.rst
+    plugins/eu.gmic.SplineSpirograph.rst
     plugins/eu.gmic.Superformula.rst
     plugins/eu.gmic.Symmetric2DShape.rst
+    plugins/eu.gmic.ThornFractalSecantSea.rst
+    plugins/eu.gmic.Tree.rst
     plugins/eu.gmic.Turbulence.rst
+    plugins/eu.gmic.TwistedRays.rst
+    plugins/eu.gmic.Underwoods.rst
+    plugins/eu.gmic.VariableDensityHilbertCurve.rst
+    plugins/eu.gmic.WaterCaustics.rst
+    plugins/eu.gmic.Wiremap.rst
 

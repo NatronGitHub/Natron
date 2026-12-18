@@ -165,4 +165,6 @@ Image credits
   the public domain (`Public Domain Mark 1.0
   <https://creativecommons.org/publicdomain/mark/1.0/>`_). Resized; the result
   and mask images were rendered from it with Natron.
-- Screenshots of Natron: @blackearth2014, the author of this tutorial.
+- Screenshots of Natron: Omar Brown (`blackearth2014
+  <https://github.com/blackearth2014>`_ on GitHub), the author of this
+  tutorial.

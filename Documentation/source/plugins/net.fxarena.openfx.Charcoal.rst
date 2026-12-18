@@ -9,7 +9,7 @@ Charcoal node
 
 |pluginIcon| 
 
-*This documentation is for version 2.2 of Charcoal (net.fxarena.openfx.Charcoal).*
+*This documentation is for version 3.0 of Charcoal (net.fxarena.openfx.Charcoal).*
 
 Description
 -----------
@@ -34,15 +34,13 @@ Controls
 
 .. cssclass:: longtable
 
-+-------------------------+---------+---------+-------------------------------------------------------------------------------------------------------+
-| Parameter / script name | Type    | Default | Function                                                                                              |
-+=========================+=========+=========+=======================================================================================================+
-| Radius / ``radius``     | Double  | 1       | Adjust radius                                                                                         |
-+-------------------------+---------+---------+-------------------------------------------------------------------------------------------------------+
-| Sigma / ``sigma``       | Double  | 0       | Adjust sigma                                                                                          |
-+-------------------------+---------+---------+-------------------------------------------------------------------------------------------------------+
-| OpenMP / ``openmp``     | Boolean | Off     | Enable/Disable OpenMP support. This will enable the plugin to use as many threads as allowed by host. |
-+-------------------------+---------+---------+-------------------------------------------------------------------------------------------------------+
++-------------------------+--------+---------+---------------+
+| Parameter / script name | Type   | Default | Function      |
++=========================+========+=========+===============+
+| Radius / ``radius``     | Double | 1       | Adjust radius |
++-------------------------+--------+---------+---------------+
+| Sigma / ``sigma``       | Double | 0       | Adjust sigma  |
++-------------------------+--------+---------+---------------+
 
 .. |pluginIcon| image:: net.fxarena.openfx.Charcoal.png
    :width: 10.0%

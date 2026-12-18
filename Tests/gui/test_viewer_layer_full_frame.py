@@ -16,14 +16,6 @@ require_plugin(SHUFFLE)
 require_plugin(GENERATOR)
 
 
-def set_option(node, name, option):
-    param = node.getParam(name)
-    check(param is not None, "%s has no parameter %s" % (node.getScriptName(), name))
-    options = list(param.getOptions())
-    check(option in options, "%s: no option %s in %s" % (name, option, options))
-    param.set(options.index(option))
-
-
 viewer = viewer_node(app)
 v = app.getViewer("Viewer1")
 

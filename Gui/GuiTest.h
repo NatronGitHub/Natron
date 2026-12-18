@@ -31,6 +31,7 @@
 #include <QtCore/QString>
 
 class QDrag;
+class QWidget;
 
 
 NATRON_NAMESPACE_ENTER
@@ -44,11 +45,38 @@ NATRON_NAMESPACE_ENTER
  **/
 namespace GuiTest {
 /**
+ * @brief The mouse gave w the keyboard focus (PanelWidget::enterEventBase(), which called w->setFocus()): in test
+ * mode without the focus (NATRON_TEST_NO_FOCUS), the synthetic focus follows, as the real one does in an active
+ * window. Nothing otherwise.
+ **/
+void focusGivenByMouse(QWidget* w);
+
+/**
  * @brief The global position of the mouse cursor, for the code that places or zooms things at the cursor:
  * QCursor::pos(), or in test mode (Natron --test) the position of the last synthetic pen event
  * (NatronGuiTest.penEvent()), since the real cursor is the user's and the tests must not depend on it.
  **/
 QPoint cursorPos();
+
+/**
+ * @brief The widget that has the keyboard focus: QApplication::focusWidget(), or in test mode without the focus
+ * (NATRON_TEST_NO_FOCUS) the widget of the last synthetic FocusIn (the target of the last NatronGuiTest key event
+ * or press). As in Qt, it is already the new focus widget when the old one gets its FocusOut.
+ **/
+QWidget* focusWidget();
+
+/**
+ * @brief Whether the window of w is the active window: QWidget::isActiveWindow(), or in test mode without the
+ * focus (NATRON_TEST_NO_FOCUS), where no window is really activated, unless NatronGuiTest.setWindowActive()
+ * deactivated it.
+ **/
+bool isActiveWindow(const QWidget* w);
+
+/**
+ * @brief The mouse buttons that are down: QGuiApplication::mouseButtons(), or in test mode those of the
+ * synthetic pen events (NatronGuiTest.penEvent()), which Qt does not count.
+ **/
+Qt::MouseButtons mouseButtons();
 
 /**
  * @brief Starts a drag and drop, as QDrag::exec(), which follows the real mouse. In test mode, it returns at

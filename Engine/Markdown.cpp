@@ -55,9 +55,10 @@ appendToByteArray(const MD_CHAR* text,
 }
 
 // md4c-html writes LaTeX math spans as <x-equation> (inline, $...$) and
-// <x-equation type="display"> ($$...$$) elements. The generated documentation
-// pages load MathJax, which uses the \(...\) and \[...\] delimiters (as
-// hoedown wrote them), so translate the elements to these delimiters.
+// <x-equation type="display"> ($$...$$) elements. Translate them to the
+// \(...\) and \[...\] delimiters (as hoedown wrote them), which MathJax and
+// KaTeX's auto-render recognize. The run-time documentation pages load
+// neither, so a browser shows these delimiters as written.
 QByteArray
 mathElementsToMathJax(const QByteArray& html)
 {
@@ -184,8 +185,8 @@ Markdown::fixNodeHTML(const QString &html)
     QString result = html;
 
     // md4c writes a single newline between the header and the table (hoedown wrote two)
-    result.replace( QRegularExpression( QString::fromUtf8("<h2>Inputs</h2>\\s*<table>") ), QString::fromUtf8("<h2>Inputs <span class=\"showHideTable\">(<a class=\"toggleInputTable\" href=\"#\">+/-</a>)</span></h2>\n<table class=\"inputTable\">") );
-    result.replace( QRegularExpression( QString::fromUtf8("<h2>Controls</h2>\\s*<table>") ), QString::fromUtf8("<h2>Controls <span class=\"showHideTable\">(<a class=\"toggleControlTable\" href=\"#\">+/-</a>)</span></h2>\n<table class=\"controlTable\">") );
+    result.replace( QRegularExpression( QString::fromUtf8("<h2>Inputs</h2>\\s*<table>") ), QString::fromUtf8("<h2>Inputs</h2>\n<table class=\"inputTable\">") );
+    result.replace( QRegularExpression( QString::fromUtf8("<h2>Controls</h2>\\s*<table>") ), QString::fromUtf8("<h2>Controls</h2>\n<table class=\"controlTable\">") );
 
     return result;
 }

@@ -2085,6 +2085,10 @@ NodeGui::activate(bool triggerRender)
             (*it)->renderCurrentFrame(true);
         }
     }
+    if ( !isMultiInstanceChild && _graph->getGui() ) {
+        // its overlay, if it has one, gets GainFocus if a viewer has the keyboard focus
+        _graph->getGui()->giveFocusToNewOverlaysLater();
+    }
 }
 
 void
@@ -2960,6 +2964,10 @@ NodeGui::onDisabledKnobToggled(bool disabled)
     _disabledTopLeftBtmRight->setVisible(!enabled);
     _disabledBtmLeftTopRight->setVisible(!enabled);
     update();
+    if ( !disabled && _graph && _graph->getGui() ) {
+        // its overlay, if it has one, gets GainFocus if a viewer has the keyboard focus
+        _graph->getGui()->giveFocusToNewOverlaysLater();
+    }
 }
 
 void
@@ -3613,7 +3621,7 @@ NodeGui::refreshObjectNames()
     }
 }
 
-void
+bool
 NodeGui::setName(const QString & newName)
 {
     std::string stdName = newName.toStdString();
@@ -3623,14 +3631,15 @@ NodeGui::setName(const QString & newName)
     NodePtr node = getNode();
     assert(node);
     if (!node) {
-        return;
+        return false;
     }
     std::string oldScriptName = node->getScriptName();
     try {
         node->setScriptName(stdName);
     } catch (const std::exception& e) {
         Dialogs::errorDialog(tr("Rename").toStdString(), tr("Could not set node script-name to ").toStdString() + stdName + ": " + e.what());
-        return;
+
+        return false;
     }
 
     _settingNameFromGui = true;
@@ -3638,6 +3647,8 @@ NodeGui::setName(const QString & newName)
     _settingNameFromGui = false;
 
     onInternalNameChanged(newName);
+
+    return true;
 }
 
 void

@@ -1,5 +1,5 @@
---- PKGBUILD.orig	2026-11-20 23:50:02
-+++ PKGBUILD	2026-11-21 00:00:40
+--- PKGBUILD.orig	2026-12-14 08:52:26
++++ PKGBUILD	2026-12-14 08:59:20
 @@ -1,16 +1,24 @@
  # Maintainer: Alexey Pavlov <alexpux@gmail.com>
  # Contributor: Renato Silva <br.renatosilva@gmail.com>
@@ -20,7 +20,7 @@
  pkgver=2.15.0
 -pkgrel=1
 -pkgdesc="TrueType font rendering library (mingw-w64)"
-+pkgrel=1.1
++pkgrel=1.2
 +pkgdesc="TrueType font rendering library (mingw-w64, Natron: ULABS fix 05f343a)"
  arch=('any')
 -mingw_arch=('mingw64' 'ucrt64' 'clang64' 'clangarm64')

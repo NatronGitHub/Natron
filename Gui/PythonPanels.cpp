@@ -572,7 +572,17 @@ PyPanel::leaveEvent(QEvent* e)
 void
 PyPanel::keyPressEvent(QKeyEvent* e)
 {
+    // a key that no parameter of the panel took: to the main window, also from a floating window, as in the
+    // other panels
+    handleUnCaughtKeyPressEvent(e);
     QWidget::keyPressEvent(e);
+}
+
+void
+PyPanel::keyReleaseEvent(QKeyEvent* e)
+{
+    handleUnCaughtKeyUpEvent(e);
+    QWidget::keyReleaseEvent(e);
 }
 
 PyTabWidget::PyTabWidget(TabWidget* pane)

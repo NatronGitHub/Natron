@@ -222,8 +222,8 @@ built on GitHub** (2026-11-28): GitHub has no macOS 14 runners, so the
 arm64 and x86_64 DMGs are built on its pinned ``macos-15`` and
 ``macos-15-intel`` runners with Xcode 16.4 (a build runner is at most one
 macOS release above the deployment target, and moves with it), with a
-MacPorts and OSMesa SDK built for macOS 14.0 (``macos_arm64.yml``,
-``macos_x86_64.yml``, see :doc:`github-builds`). ``tools/tart`` is not part of
+MacPorts and OSMesa SDK built for macOS 14.0 and pinned in
+``tools/sdk-pins.txt`` (``macos_sdk_build.yml``, see :doc:`github-builds`). ``tools/tart`` is not part of
 the release path: its macOS 14 VMs validated the GitHub-built arm64 DMG once,
 on a clean macOS 14, before the switch, and stay a maintainer tool (the SDK
 image ``natron-sdk-sonoma``, made from the stock
@@ -246,11 +246,14 @@ Every Mach-O file in the ``.dmg`` must have a minimum macOS (``minos`` in
   MacPorts. ``macports.conf`` has ``macosx_deployment_target 14.0``. On macOS
   14 that is MacPorts' default, and its binary archives (built for the macOS
   they were made on) are used. On a newer build macOS, ``buildfromsource
-  always`` is needed too (``step_macports_conf`` sets it there), and
-  ``qt5-qtwebengine`` then needs a full Xcode to build. ``macosx_sdk_version``
-  keeps its default (the build OS's SDK). The arm64 and x86_64 DMGs are built
-  on GitHub's macOS 15 runners (``.github/workflows/macos_arm64.yml`` and
-  ``macos_x86_64.yml``, through ``macos_dmg.yml``), where
+  always`` is needed too (``step_macports_conf`` sets it there).
+  ``macosx_sdk_version`` keeps its default (the build OS's SDK).
+  ``rev-upgrade`` only reports (``revupgrade_autorun no``, ``revupgrade_mode
+  report``): ``provision.sh``'s ``rebuild_target`` step runs it, rebuilds
+  every broken port from source, once, and fails if one is still broken. The
+  arm64 and x86_64 DMGs are built on GitHub's macOS 15 runners with the
+  pinned SDKs, which ``.github/workflows/macos_sdk_build.yml`` builds on the
+  same runners, where
   ``provision.sh`` runs with ``BUNDLE_ONLY_REBUILD=1``: the binary archives are
   used, and only the ports whose files go into the ``.dmg`` are rebuilt from
   source (see ``tools/tart/README.md``).
@@ -325,6 +328,10 @@ The upstream ports tree is the one MacPorts downloads with ``port selfupdate``:
 or ``/opt/local/var/macports/sources/distfiles.macports.org/ports`` when the
 default source in ``/opt/local/etc/macports/sources.conf`` is the HTTPS one.
 ``check.sh`` finds it by itself.
+
+``tools/check_overlays.py`` lists the stale ports without ``port
+selfupdate``, from a sparse clone of upstream (:ref:`maint-overlay-check`); a
+weekly workflow keeps its list in an issue.
 
 #. **Update MacPorts and list what changed upstream**::
 
@@ -493,11 +500,17 @@ at all; the linker/``macdeployqt`` apply this automatically. That is enough to
 run locally but **Gatekeeper rejects** ad-hoc/unsigned apps downloaded from the
 internet (they are quarantined).
 
-Ad-hoc (re-)sign an app and DMG cleanly::
+Ad-hoc (re-)sign an app cleanly::
 
     codesign --force --deep --options runtime --sign - Natron.app
     codesign --verify --deep --strict --verbose=2 Natron.app   # expect "valid on disk"
-    codesign --force --sign - Natron.dmg
+
+Leave the DMG unsigned unless it is signed with a Developer ID and notarized.
+Once a browser has quarantined it, macOS refuses to open an ad-hoc signed DMG
+("Apple could not verify … is free of malware"), but mounts an unsigned one and
+checks only the app, which the user then allows with "Open Anyway" in System
+Settings → Privacy & Security. ``build-OSX-installer.sh`` signs the DMG only
+when ``CODE_SIGN_IDENTITY`` is a real identity.
 
 .. note::
 
@@ -516,7 +529,8 @@ Distribution options:
      - Result
    * - Ship ad-hoc + document bypass
      - Free
-     - Runs, but users must clear quarantine:
+     - Runs, but users must allow it once: "Open Anyway" in System Settings →
+       Privacy & Security, or
        ``xattr -dr com.apple.quarantine /Applications/Natron.app``. First-launch
        warning. Common for small OSS.
    * - Developer ID + notarize + staple
@@ -538,8 +552,9 @@ Testing
 
 Two independent test layers:
 
-- **Basic unit tests** — the google-test ``Tests`` binary, run automatically
-  during packaging. Expect ``[ PASSED ] N tests``.
+- **Basic unit tests** — the google-test ``Tests`` binary, run once during
+  packaging, from the app bundle (``build-OSX-installer.sh``). Expect
+  ``[ PASSED ] N tests``; a failed test fails the build.
 - **Full render/regression suite** — ``runTests.sh`` from the
   `Natron-Tests <https://github.com/NatronGitHub/Natron-Tests>`_ repo, invoked
   by ``runUnitTests.sh`` when ``UNIT_TESTS=true``. It renders ~200 ``.ntp``
@@ -549,7 +564,7 @@ Two independent test layers:
 To run the full suite by hand against a built app::
 
     git clone https://github.com/NatronGitHub/Natron-Tests.git
-    cd Natron-Tests
+    cd Natron-Tests/integration
     APP=.../Natron.app
     env SRCDIR="$PWD" \
         OCIO="$APP/Contents/Resources/OpenColorIO-Configs/blender/config.ocio" \
@@ -574,13 +589,14 @@ passes.
 For the DMGs built on GitHub, ``.github/workflows/macos_arm64.yml`` and
 ``macos_x86_64.yml`` run the same script (``tools/tart/run-natron-tests.sh``,
 through ``macos_dmg_tests.yml``) on a fresh macOS 26 runner, with Homebrew
-moved away and no MacPorts, and attach these files and the DMG to the
-release on pre-release tags.
+moved away and no MacPorts (the x86_64 DMG's GUI tests on an arm64 runner,
+under Rosetta), and attach these files and the DMG to the release on
+pre-release tags.
 The known failures are listed in Natron-Tests, shared by the three platforms:
-``known_failures/common.txt``, ``macos.txt``, ``linux.txt``, ``windows.txt``,
-``arm64.txt`` and ``x86_64.txt`` (one test per line, with its issue).
-``runTests.sh`` reports them as ``KNOWN FAIL``, and a listed test that passes as
-``UNEXPECTED PASS``, which fails the run: update the lists then. See
+``integration/known_failures/common.txt``, ``macos.txt``, ``linux.txt``,
+``windows.txt``, ``arm64.txt`` and ``x86_64.txt`` (one test per line, with its
+issue). ``runTests.sh`` reports them as ``KNOWN FAIL``, and a listed test that
+passes as ``UNEXPECTED PASS``, which fails the run: update the lists then. See
 ``tools/tart/README.md``.
 
 Gotchas:
@@ -588,8 +604,8 @@ Gotchas:
 - ``runTests.sh`` runs ``set -e`` and downloads two example assets
   (``Natron_2.3.12_Spaceship.zip``, ``Natron_2.3.12_BayMax.zip``) from
   SourceForge at startup. A transient network/SSL error there aborts the whole
-  suite before any test runs. Pre-download both zips into the ``SRCDIR`` (or the
-  Natron-Tests dir) to skip the flaky fetch.
+  suite before any test runs. Pre-download both zips into the ``SRCDIR`` (or
+  Natron-Tests' ``integration/`` directory) to skip the flaky fetch.
 - ``idiff`` thresholds are strict. After a toolchain bump (ffmpeg, OpenImageIO,
   ImageMagick) many "failures" are **stale reference images**: the output is
   visually identical but not bit-identical (lossy-codec precision, anti-aliased

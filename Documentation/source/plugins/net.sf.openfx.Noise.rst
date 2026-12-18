@@ -9,7 +9,7 @@ Rand node
 
 |pluginIcon| 
 
-*This documentation is for version 1.0 of Rand (net.sf.openfx.Noise).*
+*This documentation is for version 1.1 of Rand (net.sf.openfx.Noise).*
 
 Description
 -----------

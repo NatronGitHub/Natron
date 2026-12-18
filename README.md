@@ -67,9 +67,9 @@ If you are willing to help, please contact the development team on the [pixls.us
 
 Natron 2.6 binaries are 64-bit only:
 
-- Windows 10 or later, 64-bit (x86-64), and Windows 11 on Arm (ARM64, a preview; Windows 10 on Arm is untested).
+- Windows 10 or later, 64-bit, on an [x86-64 processor with SSE4.2](https://natron.readthedocs.io/en/rb-2.6/guide/getstarted-installation.html#checking-the-processor) (most processors since 2009–2011), and Windows 11 on Arm (ARM64, a preview; Windows 10 on Arm is untested).
 - macOS 14 (Sonoma) or later, on Apple Silicon (arm64) or Intel (x86-64).
-- Linux (x86-64 or aarch64) with glibc 2.34 or later, for example RHEL/Rocky Linux/AlmaLinux 9, Debian 12, Ubuntu 22.04 LTS, or later. The binaries are built on Rocky Linux 9, and use the system's C++ runtime, X11 and OpenGL libraries.
+- Linux on an [x86-64 processor with SSE4.2](https://natron.readthedocs.io/en/rb-2.6/guide/getstarted-installation.html#checking-the-processor) (most processors since 2009–2011) or an aarch64 processor, with glibc 2.34 or later, for example RHEL/Rocky Linux/AlmaLinux 9, Debian 12, Ubuntu 22.04 LTS, or later. The binaries are built on Rocky Linux 9, and use the system's C++ runtime, X11 and OpenGL libraries.
 
 The viewer needs OpenGL 2.0 with the `GL_ARB_vertex_buffer_object` and `GL_ARB_pixel_buffer_object` extensions, which almost any graphics card or integrated GPU from the last fifteen years provides. GPU rendering also needs `GL_ARB_texture_float`, `GL_ARB_framebuffer_object` (or `GL_EXT_framebuffer_object`) and `GL_ARB_vertex_array_object` (or `GL_APPLE_vertex_array_object`).
 

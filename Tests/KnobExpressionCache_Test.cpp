@@ -34,6 +34,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -236,4 +237,147 @@ TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughParenthesesAndOperato
         EXPECT_EQ( c.valueFrom3, to->getValueAtTime(1.) ) << c.expression << ": not a dependency";
         to->clearExpression(0, true);
     }
+}
+
+// A value set on another thread than the main one, e.g. by a Python render callback: its listeners are refreshed later
+// on the main thread (KnobHolder::endChanges(), #2698), but an expression that reads it on that thread right after the
+// set does not return its result from before the set
+TEST_F(KnobExpressionCacheTest, ResultIsClearedOnTheThreadThatSetTheValue)
+{
+    if ( skipped() ) {
+        return;
+    }
+    KnobDoublePtr from = knob("doubleFrom");
+    KnobDoublePtr to = knob("doubleTo");
+    ASSERT_TRUE(from && to);
+    from->setValue(3.);
+    to->setExpression(0, "thisNode.doubleFrom.get() * 2", false /*hasRetVariable*/, false /*failIfInvalid*/);
+    ASSERT_FALSE( to->getExpression(0).empty() );
+    EXPECT_EQ( 6., to->getValueAtTime(1.) ); // cached
+
+    double readOnTheThread = 0.;
+    std::thread setter([&] {
+        from->setValue(5.);
+        readOnTheThread = to->getValueAtTime(1.);
+    });
+    setter.join();
+    EXPECT_EQ(10., readOnTheThread) << "the expression returned its result from before the set";
+    KnobHolder::handleChangesPostedToMainThread();
+    EXPECT_EQ( 10., to->getValueAtTime(1.) );
+
+    to->clearExpression(0, true);
+}
+
+// The dimension that a getValue(), getValueAtTime(), getDerivativeAtTime() or getIntegrateFromTimeToTime() call reads
+// is one of its arguments (getValue(): the first, getValueAtTime() and getDerivativeAtTime(): the second,
+// getIntegrateFromTimeToTime(): the third). The arguments are split at the commas that are not inside parentheses,
+// brackets, braces or a string literal. They used to be split at the whitespace too, and a parenthesis that follows an
+// opening one was not counted, so that a time written as an operation, e.g. getValueAtTime(((frame - 1) * 2), 0) or
+// getValueAtTime(frame - 1, 0), gave an operator as the dimension: the expression was refused (#2647). A call without
+// its dimension, getValueAtTime(frame), made the parser give up, so that no parameter of the expression was
+// registered: it reads the dimension 0, the default in Python. A comment inside a call, outside a string, is left out
+// of its arguments, and a triple-quoted string is read whole; a comment inside the parentheses of the name of the
+// parameter, e.g. in getattr(thisNode, ...), is skipped, and a call in a comment or a string literal is not read,
+// except in the replacement field of an f-string. A dimension given by its keyword is read; one that can't be
+// evaluated outside the expression, such as the variable of a generator or a comprehension, registers all the
+// dimensions. Each case must be accepted, give its value at frame 5 and register the parameters and dimensions it
+// reads.
+TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall)
+{
+    if ( skipped() ) {
+        return;
+    }
+    KnobDoublePtr from = knob("doubleFrom");
+    KnobDoublePtr from2D = knob("double2DFrom");
+    KnobDoublePtr to = knob("doubleTo");
+    KnobIPtr intFrom = _node->getKnobByName("intFrom");
+    ASSERT_TRUE(from && from2D && to && intFrom);
+    // doubleFrom is 10 x the frame, from frame 0 to frame 20; double2DFrom is (3, 7); intFrom is 0
+    from->setValueAtTime(0., 0., ViewSpec::all(), 0);
+    from->setValueAtTime(20., 200., ViewSpec::all(), 0);
+    from2D->setValue(3., ViewSpec::all(), 0);
+    from2D->setValue(7., ViewSpec::all(), 1);
+
+    struct Read
+    {
+        KnobIPtr knob;
+        int dimension; // get() reads them all: -1
+    };
+    struct Case
+    {
+        const char* id;
+        std::string expression;
+        std::vector<Read> reads;
+        double valueAt5;
+        bool hasRetVariable = false; // a multi-line expression, that sets ret
+    };
+    const Case cases[] = {
+        { "time that starts with two parentheses", "thisNode.doubleFrom.getValueAtTime(((frame - 1) * 2), 0)", { {from, 0} }, 80. },
+        { "time that reads another parameter, in nested parentheses", "((thisNode.doubleFrom.getValueAtTime((((frame - 1)) * thisNode.intFrom.get()) + 1, 0)) * 2) + 1", { {from, 0}, {intFrom, -1} }, 21. },
+        { "time with spaces and no parentheses", "thisNode.doubleFrom.getValueAtTime(frame - 1, 0)", { {from, 0} }, 40. },
+        { "spaces around the arguments", "thisNode.doubleFrom.getValueAtTime( frame * 2 , 0 )", { {from, 0} }, 100. },
+        { "a comma and a parenthesis in a string, a comma in a call", "thisNode.doubleFrom.getValueAtTime(len(\"a,b)\") + max(frame, 2), 0)", { {from, 0} }, 90. },
+        { "dimension written as a call", "thisNode.double2DFrom.getValueAtTime(max(frame, 2), min(1, 3))", { {from2D, 1} }, 7. },
+        { "getValue() with spaces around its dimension", "thisNode.double2DFrom.getValue( 1 )", { {from2D, 1} }, 7. },
+        { "getDerivativeAtTime(): the dimension is the second argument", "thisNode.doubleFrom.getDerivativeAtTime(frame - 1, 0)", { {from, 0} }, 10. },
+        { "getIntegrateFromTimeToTime(): the dimension is the third argument", "thisNode.doubleFrom.getIntegrateFromTimeToTime(frame - 1, frame, 0)", { {from, 0} }, 45. },
+        // without its dimension, a call reads the dimension 0, the default in Python; it dropped every dependency
+        { "getValueAtTime(frame) without its dimension", "thisNode.doubleFrom.getValueAtTime(frame)", { {from, 0} }, 50. },
+        { "getValueAtTime() without its dimension", "thisNode.doubleFrom.getValueAtTime(frame - 1)", { {from, 0} }, 40. },
+        { "getValueAtTime() without its dimension, after another parameter", "thisNode.intFrom.get() + thisNode.doubleFrom.getValueAtTime(frame - 1)", { {intFrom, -1}, {from, 0} }, 40. },
+        { "getDerivativeAtTime() without its dimension", "thisNode.doubleFrom.getDerivativeAtTime(frame - 1)", { {from, 0} }, 10. },
+        { "getIntegrateFromTimeToTime() without its dimension", "thisNode.doubleFrom.getIntegrateFromTimeToTime(frame - 1, frame)", { {from, 0} }, 45. },
+        // a comment inside a multi-line call is left out of its arguments: it hid the closing parenthesis, or its
+        // apostrophe was taken for a string
+        { "a comment before the closing parenthesis", "ret = thisNode.doubleFrom.getValueAtTime(frame,\n    0  # the dimension\n    )", { {from, 0} }, 50., true },
+        { "a comment with an apostrophe and parentheses", "ret = thisNode.doubleFrom.getValueAtTime(frame - 1,  # don't read frame (the current one), 1\n    0)", { {from, 0} }, 40., true },
+        { "a triple-quoted string that holds a quote", "thisNode.doubleFrom.getValueAtTime(len('''it's''') + frame, 0)", { {from, 0} }, 90. },
+        { "a # in a string is not a comment", "thisNode.doubleFrom.getValueAtTime(len(\"#,)\") + frame, 0)", { {from, 0} }, 80. },
+        // a comment inside the parentheses of the parameter's name: its parenthesis was counted, or its apostrophe was
+        // taken for a string, so that the name was wrong and no dependency was registered
+        { "a comment with a parenthesis in the name of the parameter", "ret = getattr(thisNode,  # see (\n    \"doubleFrom\").getValueAtTime(frame, 0)", { {from, 0} }, 50., true },
+        { "a comment with an apostrophe in the name of the parameter", "x = 1\nret = getattr(thisNode,  # don't\n    \"doubleFrom\").getValueAtTime(frame, 0)", { {from, 0} }, 50., true },
+        // a call in a comment or in a string literal is not read: it registered a parameter that the expression doesn't
+        // read, or gave a name that made the script that registers the dependencies invalid
+        { "an older call kept in a comment", "ret = thisNode.doubleFrom.getValueAtTime(frame, 0)  # was thisNode.double2DFrom.getValue(1)", { {from, 0} }, 50., true },
+        { "a line commented out", "# ret = thisNode.double2DFrom.getValue(1)\nret = thisNode.doubleFrom.getValueAtTime(frame, 0)", { {from, 0} }, 50., true },
+        { "a call in a string literal", "x = \"thisNode.double2DFrom.getValue(1)\"\nret = thisNode.doubleFrom.getValueAtTime(frame, 0)", { {from, 0} }, 50., true },
+        // the replacement fields of an f-string are code, its text is not
+        { "a call in the field of an f-string", "ret = float(f\"{thisNode.doubleFrom.getValueAtTime(frame, 0):.3f}\")", { {from, 0} }, 50., true },
+        { "an f-string in the name of the parameter", "n = \"From\"\nret = getattr(thisNode, f\"double{n}\").getValueAtTime(frame, 0)", { {from, 0} }, 50., true },
+        { "a format spec with a # before a call", "ret = float(f\"{1.5:#.3g}\") * 0 + thisNode.doubleFrom.getValueAtTime(frame, 0)", { {from, 0} }, 50., true },
+        { "a format spec with the = alignment before a call", "ret = float(f\"{1.5:=#8.3g}\") * 0 + thisNode.doubleFrom.getValueAtTime(frame, 0)", { {from, 0} }, 50., true },
+        { "a format spec with a quote fill and a nested field", "w = 4\nret = float(f\"{thisNode.doubleFrom.getValueAtTime(frame, 0):'>{w}}\".strip(\"'\"))", { {from, 0} }, 50., true },
+        { "a call in the braces of the text of an f-string", "x = f\"{{thisNode.double2DFrom.getValue(1)}}\"\nret = thisNode.doubleFrom.getValueAtTime(frame, 0)", { {from, 0} }, 50., true },
+        // a dimension by its keyword; a dimension that the script that registers the dependencies can't evaluate (the
+        // variable of a generator or a comprehension) registers them all: it made the script fail, and the expression
+        // was refused
+        { "dimension by its keyword", "thisNode.double2DFrom.getValueAtTime(frame, dimension=1)", { {from2D, 1} }, 7. },
+        { "loop variable as the dimension of getValue()", "sum(thisNode.double2DFrom.getValue(i) for i in range(2))", { {from2D, -1} }, 10. },
+        { "loop variable as the index of get()", "sum([thisNode.double2DFrom.get()[i] for i in range(2)])", { {from2D, -1} }, 10. },
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.id);
+        to->clearExpression(0, true);
+        try {
+            to->setExpression(0, c.expression, c.hasRetVariable, true /*failIfInvalid*/);
+        } catch (const std::exception& e) {
+            ADD_FAILURE() << c.expression << " was refused: " << e.what();
+            continue;
+        }
+        std::string error;
+        EXPECT_TRUE( to->isExpressionValid(0, &error) ) << c.expression << ": " << error;
+        EXPECT_NEAR( c.valueAt5, to->getValueAtTime(5.), 1e-9 ) << c.expression;
+        std::list<std::pair<KnobIWPtr, int> > deps;
+        EXPECT_TRUE( to->getExpressionDependencies(0, deps) ) << c.expression << ": no dependency";
+        EXPECT_EQ( c.reads.size(), deps.size() ) << c.expression;
+        for (const Read& r : c.reads) {
+            bool found = false;
+            for (std::list<std::pair<KnobIWPtr, int> >::const_iterator it = deps.begin(); it != deps.end(); ++it) {
+                found = found || ( (it->first.lock() == r.knob) && (it->second == r.dimension) );
+            }
+            EXPECT_TRUE(found) << c.expression << ": " << r.knob->getName() << " dimension " << r.dimension << " is not a dependency";
+        }
+    }
+    to->clearExpression(0, true);
 }

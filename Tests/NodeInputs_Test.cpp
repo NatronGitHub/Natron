@@ -36,7 +36,6 @@
 #include "Engine/AppManager.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/KnobTypes.h"
-#include "Engine/LogEntry.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/PythonUndoGroup.h"
@@ -428,18 +427,7 @@ TEST(NodeInputs, DeletedNodeRefusesChanges)
     b->deactivate(std::list<NodePtr>(), true /*disconnectAll*/, false /*reconnect*/, true /*hideGui*/, false /*triggerRender*/);
     ASSERT_TRUE( b->isDeleted() );
     ASSERT_EQ( a, b->getInput(0) );
-    const auto refusals = [&nameOfB]() {
-        std::list<LogEntry> log;
-        appPTR->getErrorLog_mt_safe(&log);
-        int n = 0;
-        for (std::list<LogEntry>::const_iterator it = log.begin(); it != log.end(); ++it) {
-            if ( it->message.contains( QString::fromUtf8( ("Node " + nameOfB + " was deleted").c_str() ) ) ) {
-                ++n;
-            }
-        }
-
-        return n;
-    };
+    const auto refusals = [&nameOfB]() { return NatronTest::errorLogCount("Node " + nameOfB + " was deleted"); };
     const int before = refusals();
 
     EXPECT_FALSE( a->connectInput(b, 0) ) << "a deleted node as an input";

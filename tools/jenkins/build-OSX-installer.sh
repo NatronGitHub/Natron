@@ -172,8 +172,8 @@ cp -a "${TMP_BINARIES_PATH}/PyPlugs" "${package}/Contents/Plugins/"
 # a Python module: Contents/Plugins is on the Python path
 cp "${TMP_BINARIES_PATH}/natron_convert_project.py" "${package}/Contents/Plugins/"
 cp -a "${TMP_BINARIES_PATH}/Resources" "${package}/Contents/"
-# The Tests run of build-natron.sh imported the PyPlugs of PyPlugs/ and of the OFX bundles
-# (Contents/Resources/PyPlugs, #1854): their __pycache__ must not be packaged (#1923)
+# No __pycache__ of the PyPlugs of PyPlugs/ and of the OFX bundles (Contents/Resources/PyPlugs,
+# #1854) may be packaged (#1923)
 find "${package}/Contents/Plugins" -type d -name __pycache__ -prune -exec rm -rf {} +
 
 NATRON_BIN_VERSION="${NATRON_VERSION_SHORT}"
@@ -360,9 +360,10 @@ check_qt_refs() {
 }
 
 # macdeployqt deploys every plug-in of the directories that the binaries need (all of
-# imageformats/, with qt5-qtwebengine's libqpdf.dylib, which links QtPdf and embeds PDFium), and the
-# frameworks that these plug-ins link: leave out the plug-ins that link a Qt framework that is not
-# shipped (qt-modules.sh) and the plug-in directories of NATRON_QT_PLUGIN_DIRS_LEFT_OUT, then these
+# imageformats/, which also has qt5-qtwebengine's libqpdf.dylib, linking QtPdf and embedding
+# PDFium, when that port is installed; the SDK no longer has it), and the frameworks that these
+# plug-ins link: leave out the plug-ins that link a Qt framework that is not shipped
+# (qt-modules.sh) and the plug-in directories of NATRON_QT_PLUGIN_DIRS_LEFT_OUT, then these
 # frameworks. Nothing that stays may load them (check_qt_refs).
 echo "*** Removing the Qt plug-ins and frameworks that Natron doesn't ship"
 for plugin in "${package}/Contents/PlugIns"/*/*.dylib; do
@@ -1202,8 +1203,10 @@ if [ ! -e "${PORTABLE_DIRNAME}.app/Contents/MacOS/Tests" ]; then
     echo "${PORTABLE_DIRNAME}.app/Contents/MacOS/Tests is not present! This is a bug"
     exit 1
 fi
-# Tests segfault on exit on Qt5
-${TIMEOUT} -s KILL 1800 "${PORTABLE_DIRNAME}.app/Contents/MacOS/Tests" || [ "${QT_VERSION_MAJOR}" = 5 ] 
+# The only run of the unit tests in the build (build-natron.sh doesn't run them): a failed test
+# fails the build, with Qt 5 too, as on Linux and Windows
+rm -rf "$HOME/Library/Caches/INRIA/Natron"* &> /dev/null || true
+${TIMEOUT} -s KILL 1800 "${PORTABLE_DIRNAME}.app/Contents/MacOS/Tests"
 rm "${PORTABLE_DIRNAME}.app/Contents/MacOS/Tests"
 
 # Issue with __pycache__ being generated inside the python directories:
@@ -1309,7 +1312,13 @@ rm -f "${DMG_FINAL}"
 dmgbuild -s dmgbuild_settings.py "${APP_NAME}" "${DMG_FINAL}"
 rm -f dmgbuild_settings.py "${DMG_BACK_TMP}"
 
-"${CODESIGN}" "${CODE_SIGN_OPTS[@]}" -i "${BUNDLE_ID}" "${DMG_FINAL}" || echo "Warning: codesign of ${DMG_FINAL} failed (no signing identity?); continuing unsigned."
+# Sign the DMG only with a real identity. Once a browser has quarantined it,
+# macOS refuses to open an ad-hoc signed DMG ("Apple could not verify ... is
+# free of malware"), while it mounts an unsigned one and checks only the app,
+# which "Open Anyway" in System Settings → Privacy & Security then allows.
+if [ "${CODE_SIGN_IDENTITY}" != "-" ]; then
+    "${CODESIGN}" "${CODE_SIGN_OPTS[@]}" -i "${BUNDLE_ID}" "${DMG_FINAL}" || echo "Warning: codesign of ${DMG_FINAL} failed (no signing identity?); continuing unsigned."
+fi
 
 # Rename to the original portable dir name so that the unit tests script can be the same
 # than the one used for other platforms

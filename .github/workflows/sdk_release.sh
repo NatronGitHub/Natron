@@ -38,9 +38,10 @@
 #       (nothing if TAG doesn't exist or can't be read).
 #   sdk_release.sh ids [-u ERE] PREFIX...
 #       Print the IDs of the archives of the file names on stdin (e.g. of the files to upload).
-#   sdk_release.sh download TAG NAME DIR
+#   sdk_release.sh download [-s SHA256] TAG NAME DIR
 #       Download the asset NAME of TAG (joining its parts) into DIR/NAME and check it against
-#       NAME.sha256, with retries.
+#       NAME.sha256, with retries. -s: NAME.sha256 must also be SHA256 (e.g. the one that a pin
+#       records), compared before the download: the archive is still read only once.
 #   sdk_release.sh key [-i INPUTS_FILE] [NAME=VALUE...]
 #       Print the build key: the SHA-256 of the sorted NAME=VALUE lines (the arguments, or else
 #       the lines of stdin), and write those lines to INPUTS_FILE. The NAME=VALUEs are everything
@@ -262,11 +263,21 @@ ids)
     sed 's|.*/||; s|^|1970-01-01T00:00:00Z |' | archives "$ere" "$@" | awk '{print $2}'
     ;;
 download)
+    want=''
+    while getopts s: opt; do
+        case $opt in
+        s) want=$OPTARG ;;
+        *) usage ;;
+        esac
+    done
+    shift $((OPTIND - 1))
     [ $# = 3 ] || usage
     tag=$1 name=$2 dir=$3
     for i in 1 2 3; do
         rm -rf "$dir"; mkdir -p "$dir"
         if gh release download "$tag" -D "$dir" -p "$name.sha256" &&
+            { [ -z "$want" ] || [ "$(cut -d' ' -f1 "$dir/$name.sha256")" = "$want" ] ||
+                { echo "Error: $name.sha256 on the release $tag is $(cut -d' ' -f1 "$dir/$name.sha256"), not $want" >&2; exit 1; }; } &&
             { gh release download "$tag" -D "$dir" -p "$name" 2> /dev/null ||
                 { gh release download "$tag" -D "$dir" -p "$name.part??" &&
                     # joined part by part, to need less disk space

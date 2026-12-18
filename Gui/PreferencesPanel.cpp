@@ -59,7 +59,6 @@ CLANG_DIAG_ON(uninitialized)
 
 #include "Gui/ActionShortcuts.h"
 #include "Gui/GuiDefines.h"
-#include "Gui/AnimatedCheckBox.h"
 #include "Gui/DockablePanel.h"
 #include "Gui/Button.h"
 #include "Gui/DialogButtonBox.h"
@@ -78,6 +77,13 @@ CLANG_DIAG_ON(uninitialized)
 #define COL_MT_ENABLED COL_RS_ENABLED + 1
 // then one column per GPU API (gpuColumnApis()): OpenGL, and the others that this build has on this OS
 #define COL_GPU_FIRST COL_MT_ENABLED + 1
+
+Q_DECLARE_METATYPE(NATRON_NAMESPACE::Plugin*)
+
+// The data of the plug-in rows of the Plug-ins page: the Plugin* of the row (column COL_PLUGIN_LABEL), and whether
+// a checkbox cell can't be toggled (a GPU API that the plug-in does not support)
+constexpr int kPluginRole = Qt::UserRole;
+constexpr int kPluginFlagReadOnlyRole = Qt::UserRole + 1;
 
 NATRON_NAMESPACE_ENTER
 
@@ -213,39 +219,52 @@ struct PluginFlags
     }
 };
 
-// A row of the Plug-ins page: a plug-in, with its checkboxes, or a group (plugin is NULL, no checkboxes)
+// The checkbox cells of the Plug-ins page are checkable items, not a widget each: with ~1400 plug-ins, the
+// ~17,000 widgets took ~1.6 s and ~100 MB to create (#2966). This delegate greys out the read-only cells and keeps
+// the mouse and the keyboard (Space) from toggling them.
+class PluginFlagDelegate
+    : public QStyledItemDelegate
+{
+public:
+    explicit PluginFlagDelegate(QObject* parent)
+        : QStyledItemDelegate(parent)
+    {
+    }
+
+protected:
+    virtual void initStyleOption(QStyleOptionViewItem* option,
+                                 const QModelIndex& index) const OVERRIDE FINAL
+    {
+        QStyledItemDelegate::initStyleOption(option, index);
+        if ( index.data(kPluginFlagReadOnlyRole).toBool() ) {
+            option->state &= ~QStyle::State_Enabled;
+        }
+    }
+
+    virtual bool editorEvent(QEvent* event,
+                             QAbstractItemModel* model,
+                             const QStyleOptionViewItem& option,
+                             const QModelIndex& index) OVERRIDE FINAL
+    {
+        if ( index.data(kPluginFlagReadOnlyRole).toBool() ) {
+            return false;
+        }
+
+        return QStyledItemDelegate::editorEvent(event, model, option, index);
+    }
+};
+
+// A row of the Plug-ins page: a plug-in, with its checkbox cells, or a group (plugin is NULL, no checkboxes)
 struct PluginTreeNode
 {
     PluginTreeNode()
         : item(NULL)
-        , enabledCheckbox(NULL)
-        , rsCheckbox(NULL)
-        , mtCheckbox(NULL)
-        , gpuCheckboxes()
         , plugin(NULL)
         , shownFlags()
     {
     }
 
-    // Check the checkboxes of a plug-in row as the plug-in's flags (setChecked() doesn't emit clicked())
-    void showPluginFlags() const
-    {
-        enabledCheckbox->setChecked( plugin->isActivated() );
-        rsCheckbox->setChecked( plugin->isRenderScaleEnabled() );
-        mtCheckbox->setChecked( plugin->isMultiThreadingEnabled() );
-        // unchecked if the plug-in can't render with the API
-        for (GPUApi api : gpuApis()) {
-            if (AnimatedCheckBox* cb = gpuCheckboxes[static_cast<int>(api)]) {
-                cb->setChecked( plugin->isGPUApiEnabled(api) && (plugin->getGPUSupport(api) != GPUSupport::None) );
-            }
-        }
-    }
-
     QTreeWidgetItem* item;
-    AnimatedCheckBox* enabledCheckbox;
-    AnimatedCheckBox* rsCheckbox;
-    AnimatedCheckBox* mtCheckbox;
-    std::array<AnimatedCheckBox*, kGPUApiCount> gpuCheckboxes; ///< by GPUApi, nullptr if the API has no column
     Plugin* plugin;
     // The plug-in's flags when the panel was shown, restored by Cancel (#1538)
     PluginFlags shownFlags;
@@ -475,6 +494,7 @@ public:
     Label* pluginFilterLabel;
     LineEdit* pluginFilterEdit;
     QTreeWidget* pluginsView;
+    std::vector<GPUApi> pluginsViewGPUApis; // the API of each GPU column, from COL_GPU_FIRST
     PluginTreeNodeList pluginsList;
     QFrame* shortcutsFrame;
     QVBoxLayout* shortcutsLayout;
@@ -518,6 +538,7 @@ public:
         , pluginFilterLabel(0)
         , pluginFilterEdit(0)
         , pluginsView(0)
+        , pluginsViewGPUApis()
         , pluginsList()
         , shortcutsFrame(0)
         , shortcutsLayout(0)
@@ -545,6 +566,8 @@ public:
     void setVisiblePage(int index);
 
     PluginTreeNodeList::iterator buildPluginGroupHierarchy(const QStringList& grouping);
+
+    void showPluginFlags(const PluginTreeNode& node) const;
     BoundAction* getActionForTreeItem(QTreeWidgetItem* item) const
     {
         for (GuiAppShorcuts::const_iterator it = appShortcuts.begin(); it != appShortcuts.end(); ++it) {
@@ -650,9 +673,14 @@ void
 PreferencesPanel::createPluginsView(QGridLayout* pluginsFrameLayout)
 {
     _imp->pluginsView = new QTreeWidget(this);
+    _imp->pluginsView->setObjectName( QString::fromUtf8("PreferencesPluginsView") );
     _imp->pluginsView->setAttribute(Qt::WA_MacShowFocusRect, 0);
 
-    Label* restartWarningLabel = new Label(tr("<i>Changing any plug-in property requires a restart of %1</i>").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ), this);
+    // Enabled builds the menus at launch; render scale is read when a node is created (EffectInstance); multi-threading
+    // and the GPU switches are read at each render (Node::getCurrentRenderThreadSafety(), Node::getGPUApiLevels())
+    Label* restartWarningLabel = new Label(tr("<i>Enabling or disabling a plug-in requires a restart of %1. Render scale "
+                                              "support applies to the nodes created after the change, and the other "
+                                              "switches apply from the next render.</i>").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ), this);
     pluginsFrameLayout->addWidget(restartWarningLabel, pluginsFrameLayout->rowCount(), 0, 1, 2);
 
     _imp->pluginFilterLabel = new Label(tr("Plugin Filter"), this);
@@ -682,7 +710,8 @@ PreferencesPanel::createPluginsView(QGridLayout* pluginsFrameLayout)
     treeHeader->setText( COL_RS_ENABLED, tr("R-S") );
     treeHeader->setToolTip(COL_MT_ENABLED, tr("If unchecked, there can only be a single render issued at a time for a node of this plug-in. This can alter performances a lot."));
     treeHeader->setText( COL_MT_ENABLED, tr("M-T") );
-    const std::vector<GPUApi> columnApis = gpuColumnApis();
+    _imp->pluginsViewGPUApis = gpuColumnApis();
+    const std::vector<GPUApi>& columnApis = _imp->pluginsViewGPUApis;
     for (std::size_t i = 0; i < columnApis.size(); ++i) {
         const QString name = QString::fromUtf8( gpuApiName(columnApis[i]) );
         treeHeader->setToolTip( (int)(COL_GPU_FIRST + i), tr("If unchecked, %1 rendering is disabled for any node with this plug-in. If the checkbox is disabled, the plug-in does not support %1 rendering").arg(name) );
@@ -690,6 +719,9 @@ PreferencesPanel::createPluginsView(QGridLayout* pluginsFrameLayout)
     }
     _imp->pluginsView->setHeaderItem(treeHeader);
     _imp->pluginsView->setSelectionMode(QAbstractItemView::NoSelection);
+    // the arrow keys move between the cells, and Space toggles the checkbox of the current one
+    _imp->pluginsView->setSelectionBehavior(QAbstractItemView::SelectItems);
+    _imp->pluginsView->setItemDelegate( new PluginFlagDelegate(_imp->pluginsView) );
     _imp->pluginsView->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
     _imp->pluginsView->setSortingEnabled(true);
     const PluginsMap& plugins = appPTR->getPluginsList();
@@ -722,64 +754,39 @@ PreferencesPanel::createPluginsView(QGridLayout* pluginsFrameLayout)
             QString versionString = QString::number( plugin->getMajorVersion() ) + QString::fromUtf8(".") + QString::number( plugin->getMinorVersion() );
             node.item->setText(COL_VERSION, versionString);
 
-            {
-                QWidget *checkboxContainer = new QWidget(0);
-                QHBoxLayout* checkboxLayout = new QHBoxLayout(checkboxContainer);
-                AnimatedCheckBox* checkbox = new AnimatedCheckBox(checkboxContainer);
-                checkboxLayout->addWidget(checkbox, Qt::AlignLeft | Qt::AlignVCenter);
-                checkboxLayout->setContentsMargins(0, 0, 0, 0);
-                checkboxLayout->setSpacing(0);
-                checkbox->setFixedSize( TO_DPIX(NATRON_SMALL_BUTTON_SIZE), TO_DPIY(NATRON_SMALL_BUTTON_SIZE) );
-                QObject::connect( checkbox, SIGNAL(clicked(bool)), this, SLOT(onItemEnabledCheckBoxChecked(bool)) );
-                _imp->pluginsView->setItemWidget(node.item, COL_ENABLED, checkbox);
-                node.enabledCheckbox = checkbox;
-            }
-            {
-                QWidget *checkboxContainer = new QWidget(0);
-                QHBoxLayout* checkboxLayout = new QHBoxLayout(checkboxContainer);
-                AnimatedCheckBox* checkbox = new AnimatedCheckBox(checkboxContainer);
-                checkboxLayout->addWidget(checkbox, Qt::AlignLeft | Qt::AlignVCenter);
-                checkboxLayout->setContentsMargins(0, 0, 0, 0);
-                checkboxLayout->setSpacing(0);
-                checkbox->setFixedSize( TO_DPIX(NATRON_SMALL_BUTTON_SIZE), TO_DPIY(NATRON_SMALL_BUTTON_SIZE) );
-                QObject::connect( checkbox, SIGNAL(clicked(bool)), this, SLOT(onRSEnabledCheckBoxChecked(bool)) );
-                _imp->pluginsView->setItemWidget(node.item, COL_RS_ENABLED, checkbox);
-                node.rsCheckbox = checkbox;
-            }
-
-            {
-                QWidget *checkboxContainer = new QWidget(0);
-                QHBoxLayout* checkboxLayout = new QHBoxLayout(checkboxContainer);
-                AnimatedCheckBox* checkbox = new AnimatedCheckBox(checkboxContainer);
-                checkboxLayout->addWidget(checkbox, Qt::AlignLeft | Qt::AlignVCenter);
-                checkboxLayout->setContentsMargins(0, 0, 0, 0);
-                checkboxLayout->setSpacing(0);
-                checkbox->setFixedSize( TO_DPIX(NATRON_SMALL_BUTTON_SIZE), TO_DPIY(NATRON_SMALL_BUTTON_SIZE) );
-                QObject::connect( checkbox, SIGNAL(clicked(bool)), this, SLOT(onMTEnabledCheckBoxChecked(bool)) );
-                _imp->pluginsView->setItemWidget(node.item, COL_MT_ENABLED, checkbox);
-                node.mtCheckbox = checkbox;
-            }
+            node.item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+            node.item->setData( COL_PLUGIN_LABEL, kPluginRole, QVariant::fromValue(plugin) );
             for (std::size_t i = 0; i < columnApis.size(); ++i) {
-                QWidget *checkboxContainer = new QWidget(0);
-                QHBoxLayout* checkboxLayout = new QHBoxLayout(checkboxContainer);
-                AnimatedCheckBox* checkbox = new AnimatedCheckBox(checkboxContainer);
-                checkboxLayout->addWidget(checkbox, Qt::AlignLeft | Qt::AlignVCenter);
-                checkboxLayout->setContentsMargins(0, 0, 0, 0);
-                checkboxLayout->setSpacing(0);
-                checkbox->setFixedSize( TO_DPIX(NATRON_SMALL_BUTTON_SIZE), TO_DPIY(NATRON_SMALL_BUTTON_SIZE) );
-                QObject::connect( checkbox, SIGNAL(clicked(bool)), this, SLOT(onGPUEnabledCheckBoxChecked(bool)) );
-                _imp->pluginsView->setItemWidget(node.item, (int)(COL_GPU_FIRST + i), checkbox);
                 if (plugin->getGPUSupport(columnApis[i]) == GPUSupport::None) {
-                    checkbox->setReadOnly(true);
+                    node.item->setData( (int)(COL_GPU_FIRST + i), kPluginFlagReadOnlyRole, true );
                 }
-                node.gpuCheckboxes[static_cast<int>(columnApis[i])] = checkbox;
             }
-            node.showPluginFlags();
+            _imp->showPluginFlags(node);
 
             _imp->pluginsList.push_back(node);
         }
     }
+    // after the rows are made: their checkboxes, set above, are the plug-ins' flags
+    QObject::connect( _imp->pluginsView, SIGNAL(itemChanged(QTreeWidgetItem*,int)), this, SLOT(onPluginItemChanged(QTreeWidgetItem*,int)) );
 } // PreferencesPanel::createPluginsView
+
+// Check the checkbox cells of a plug-in row as the plug-in's flags (onPluginItemChanged() then changes nothing)
+void
+PreferencesPanelPrivate::showPluginFlags(const PluginTreeNode& node) const
+{
+    const Plugin* plugin = node.plugin;
+    QTreeWidgetItem* item = node.item;
+
+    item->setCheckState(COL_ENABLED, plugin->isActivated() ? Qt::Checked : Qt::Unchecked);
+    item->setCheckState(COL_RS_ENABLED, plugin->isRenderScaleEnabled() ? Qt::Checked : Qt::Unchecked);
+    item->setCheckState(COL_MT_ENABLED, plugin->isMultiThreadingEnabled() ? Qt::Checked : Qt::Unchecked);
+    // unchecked if the plug-in can't render with the API
+    for (std::size_t i = 0; i < pluginsViewGPUApis.size(); ++i) {
+        const GPUApi api = pluginsViewGPUApis[i];
+        const bool checked = plugin->isGPUApiEnabled(api) && (plugin->getGPUSupport(api) != GPUSupport::None);
+        item->setCheckState( (int)(COL_GPU_FIRST + i), checked ? Qt::Checked : Qt::Unchecked );
+    }
+}
 
 void
 PreferencesPanel::createShortcutEditor(QTreeWidgetItem* uiPageTreeItem)
@@ -1019,74 +1026,46 @@ PreferencesPanel::filterPlugins(const QString & txt)
     }
 }
 
+// A checkbox cell of the Plug-ins page was toggled (with the mouse, Space, or showPluginFlags()): set the
+// plug-in's flag, if it differs
 void
-PreferencesPanel::onItemEnabledCheckBoxChecked(bool checked)
+PreferencesPanel::onPluginItemChanged(QTreeWidgetItem* item,
+                                      int column)
 {
-    AnimatedCheckBox* cb = qobject_cast<AnimatedCheckBox*>( sender() );
+    Plugin* plugin = item->data(COL_PLUGIN_LABEL, kPluginRole).value<Plugin*>();
+    const QVariant state = item->data(column, Qt::CheckStateRole);
 
-    if (!cb) {
-        return;
+    if ( !plugin || !state.isValid() || item->data(column, kPluginFlagReadOnlyRole).toBool() ) {
+        return; // a group row, a text cell, or a GPU API that the plug-in does not support
     }
-    for (PluginTreeNodeList::iterator it = _imp->pluginsList.begin(); it != _imp->pluginsList.end(); ++it) {
-        if (it->enabledCheckbox == cb) {
-            it->plugin->setActivated(checked);
-            _imp->pluginSettingsChanged = true;
-            break;
+    const bool checked = (state.toInt() == Qt::Checked);
+    if (column == COL_ENABLED) {
+        if (plugin->isActivated() == checked) {
+            return;
         }
-    }
-}
-
-void
-PreferencesPanel::onRSEnabledCheckBoxChecked(bool checked)
-{
-    AnimatedCheckBox* cb = qobject_cast<AnimatedCheckBox*>( sender() );
-
-    if (!cb) {
-        return;
-    }
-    for (PluginTreeNodeList::iterator it = _imp->pluginsList.begin(); it != _imp->pluginsList.end(); ++it) {
-        if (it->rsCheckbox == cb) {
-            it->plugin->setRenderScaleEnabled(checked);
-            _imp->pluginSettingsChanged = true;
-            break;
+        plugin->setActivated(checked);
+    } else if (column == COL_RS_ENABLED) {
+        if (plugin->isRenderScaleEnabled() == checked) {
+            return;
         }
-    }
-}
-
-void
-PreferencesPanel::onMTEnabledCheckBoxChecked(bool checked)
-{
-    AnimatedCheckBox* cb = qobject_cast<AnimatedCheckBox*>( sender() );
-
-    if (!cb) {
-        return;
-    }
-    for (PluginTreeNodeList::iterator it = _imp->pluginsList.begin(); it != _imp->pluginsList.end(); ++it) {
-        if (it->mtCheckbox == cb) {
-            it->plugin->setMultiThreadingEnabled(checked);
-            _imp->pluginSettingsChanged = true;
-            break;
+        plugin->setRenderScaleEnabled(checked);
+    } else if (column == COL_MT_ENABLED) {
+        if (plugin->isMultiThreadingEnabled() == checked) {
+            return;
         }
-    }
-}
-
-void
-PreferencesPanel::onGPUEnabledCheckBoxChecked(bool checked)
-{
-    AnimatedCheckBox* cb = qobject_cast<AnimatedCheckBox*>(sender());
-    if (!cb) {
-        return;
-    }
-    for (PluginTreeNodeList::iterator it = _imp->pluginsList.begin(); it!=_imp->pluginsList.end(); ++it) {
-        for (GPUApi api : gpuApis()) {
-            if (it->gpuCheckboxes[static_cast<int>(api)] == cb) {
-                it->plugin->setGPUApiEnabled(api, checked);
-                _imp->pluginSettingsChanged = true;
-
-                return;
-            }
+        plugin->setMultiThreadingEnabled(checked);
+    } else {
+        const int gpuColumn = column - (COL_GPU_FIRST);
+        if ( (gpuColumn < 0) || ( gpuColumn >= (int)_imp->pluginsViewGPUApis.size() ) ) {
+            return;
         }
+        const GPUApi api = _imp->pluginsViewGPUApis[gpuColumn];
+        if (plugin->isGPUApiEnabled(api) == checked) {
+            return;
+        }
+        plugin->setGPUApiEnabled(api, checked);
     }
+    _imp->pluginSettingsChanged = true;
 }
 
 void
@@ -1351,7 +1330,7 @@ PreferencesPanel::restoreDefaults()
                 continue; // a group row (see buildPluginGroupHierarchy())
             }
             plugin->restoreDefaultFlags();
-            it->showPluginFlags();
+            _imp->showPluginFlags(*it);
         }
         _imp->pluginSettingsChanged = true;
     }
@@ -1440,7 +1419,7 @@ PreferencesPanel::closeEvent(QCloseEvent*)
                     continue;
                 }
                 it->shownFlags.apply(it->plugin);
-                it->showPluginFlags();
+                _imp->showPluginFlags(*it);
             }
         }
     }

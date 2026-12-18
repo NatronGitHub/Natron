@@ -87,9 +87,12 @@
 #include "Engine/KnobFile.h"
 #include "Engine/LogEntry.h"
 #include "Engine/Node.h"
+#include "Engine/NodeGroup.h"
+#include "Engine/NodeGroupSerialization.h"
 #include "Engine/NodeGuiSerialization.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/OutputSchedulerThread.h"
+#include "Engine/Plugin.h"
 #include "Engine/PortableBinaryArchive.h"
 #include "Engine/ProjectGuiSerialization.h"
 #include "Engine/ProjectPrivate.h"
@@ -475,8 +478,9 @@ getNodesGuiDataWithoutGui(const NodeCollection& collection)
         }
         std::list<NodeGuiSerializationPtr> children;
         const NodeGroup* isGroup = (*it)->isEffectGroup();
-        // the nodes of a PyPlug instance are placed by the PyPlug when it is loaded
-        if ( isGroup && !(*it)->isPyPlug() ) {
+        // the nodes of a PyPlug instance are placed by the PyPlug when it is loaded, unless they are those that the
+        // project saved for it (#2950)
+        if ( isGroup && ( !(*it)->isPyPlug() || (*it)->isPyPlugFromSavedGroup() ) ) {
             children = getNodesGuiDataWithoutGui(*isGroup);
         }
         NodeGuiSerializationPtr data = (*it)->getGuiDataWithoutGui();
@@ -622,15 +626,14 @@ Project::loadProjectImpl(const QString & path,
 
         NodesRestoreStatus status;
         // the messages of the load, also those that don't set showErrorLog, e.g. a menu option that a plug-in no
-        // longer has (#2072): with a GUI, the log is shown when the load wrote one (#2210). Not in background mode,
-        // where showErrorLog() prints the whole log: the knob warnings of the load are printed when they are written
-        // (reportKnobSerializationWarning(), KnobChoice), and would be printed twice.
+        // longer has (#2072): the log is shown when the load wrote one (#2210). In background mode, every entry is
+        // printed when it is written, and showErrorLog() prints only the entries not printed yet (none).
         std::list<LogEntry> log;
         appPTR->getErrorLog_mt_safe(&log);
         const std::size_t logSize = log.size();
         if ( isPythonProjectFile(realPath + realName) ) {
             // a project saved in eProjectFileFormatPython (its auto-saves are binary)
-            loadPythonProjectInternal(realPath, realName);
+            status.pyPlugVersions = loadPythonProjectInternal(realPath, realName);
         } else if ( hasPythonFileExtension(realName) ) {
             // e.g. a script chosen in File > Open, which offers the Python projects
             throw std::invalid_argument( tr("%1 is not a %2 project file: it doesn't start with the \"%3\" header.")
@@ -640,9 +643,12 @@ Project::loadProjectImpl(const QString & path,
         }
         log.clear();
         appPTR->getErrorLog_mt_safe(&log);
-        if ( status.showErrorLog || ( !getApp()->isBackground() && (log.size() > logSize) ) ) {
+        if ( status.showErrorLog || (log.size() > logSize) ) {
             appPTR->showErrorLog();
         }
+        // the nodes that keep an older major of their plug-in than the newest installed one, and the PyPlugs of
+        // another version than the installed one (#2951): named by the project, not by its auto-save
+        getApp()->showPluginVersionsReport(realPath + name, status.pyPlugVersions);
     } catch (const MissingPluginsError & e) {
         // the project does not load: nothing of it is kept
         reset(false, true);
@@ -665,6 +671,8 @@ Project::loadProjectImpl(const QString & path,
     } catch (const std::exception & e) {
         forgetLoadedAutoSave();
         setFileLoadedWithErrors();
+        // the project loaded so far stays open, as after a load that succeeds (finishLoad())
+        _imp->showNatron25AlphaToColorIfOn();
         // the nodes loaded so far stay: without the keyframes that the PyPlugs of the load set on other nodes, as
         // after a load that succeeds (loadProjectInternal())
         dropKeyFramesOfNonAnimatingKnobs();
@@ -681,6 +689,7 @@ Project::loadProjectImpl(const QString & path,
         forgetLoadedAutoSave();
         setFileLoadedWithErrors();
         dropKeyFramesOfNonAnimatingKnobs(); // as above
+        _imp->showNatron25AlphaToColorIfOn(); // as above
         Dialogs::errorDialog( tr("Project loader").toStdString(), tr("Unknown error while loading project.").toStdString() );
         if ( !getApp()->isBackground() ) {
             CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
@@ -929,6 +938,7 @@ Project::finishLoad(bool isAutoSave)
         createLockFile();
     }
 
+    _imp->showNatron25AlphaToColorIfOn(); // which the callback may read
     _imp->runOnProjectLoadCallback();
 
     ///Process all events before flagging that we're no longer loading the project
@@ -943,6 +953,45 @@ Project::finishLoad(bool isAutoSave)
 }
 
 void
+Project::notePyPlugVersionOfPythonProject(const NodePtr& node,
+                                          int askedVersion)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    _imp->pythonProjectPyPlugVersions.push_back( std::make_pair(NodeWPtr(node), askedVersion) );
+}
+
+namespace {
+// The PyPlug nodes of collection (and of the Groups inside it) that the script of a Python project made from their
+// Groups (Effect.setSavedGroupPyPlug()) and whose version is not the installed one, or that are not installed, as a
+// .ntp load lists them (NodeCollectionSerialization::restoreFromSerialization())
+void
+appendSavedGroupPyPlugVersions(const NodeCollection& collection,
+                               std::list<PyPlugVersionNode>& versions)
+{
+    for (const NodePtr& node : collection.getNodes()) {
+        if ( !node->isActivated() ) {
+            continue;
+        }
+        if ( node->isPyPlugFromSavedGroup() ) {
+            const int installed = NodeCollectionSerialization::getInstalledPyPlugVersion( node->getPluginPythonModule(), node->getPluginID() );
+            if ( installed != node->getMajorVersion() ) {
+                PyPlugVersionNode version;
+                version.name = node->getFullyQualifiedName();
+                version.pyPlugID = node->getPluginID();
+                version.savedVersion = node->getMajorVersion();
+                version.installedVersion = installed;
+                version.loadedFromProject = true;
+                versions.push_back(version);
+            }
+        }
+        if ( const NodeGroup* group = node->isEffectGroup() ) {
+            appendSavedGroupPyPlugVersions(*group, versions);
+        }
+    }
+}
+} // anonymous namespace
+
+std::list<PyPlugVersionNode>
 Project::loadPythonProjectInternal(const QString & path,
                                    const QString & name)
 {
@@ -967,6 +1016,7 @@ Project::loadPythonProjectInternal(const QString & path,
     _imp->pythonProjectSetGuiData = false;
     std::string error;
     bool scriptOk;
+    _imp->pythonProjectPyPlugVersions.clear();
     {
         // raised while the script runs, also if it throws: createNodeInternal() exempts its nodes
         // (isRunningPythonProjectScript())
@@ -979,6 +1029,29 @@ Project::loadPythonProjectInternal(const QString & path,
         scriptOk = getApp()->runPythonProjectScript(filePath, &error);
     }
     const bool hasGuiData = _imp->pythonProjectSetGuiData;
+    // the PyPlugs of another version than the script asked for, named as the script left them (a script that Natron
+    // wrote before it wrote every PyPlug node as its Group, or that another program wrote), then those made from
+    // their Groups whose version is not installed, as a .ntp load lists them (ProjectPrivate::restoreFromSerialization())
+    std::list<PyPlugVersionNode> pyPlugVersions;
+    for (const std::pair<NodeWPtr, int>& noted : _imp->pythonProjectPyPlugVersions) {
+        const NodePtr node = noted.first.lock();
+        if ( node && node->isActivated() ) {
+            PyPlugVersionNode version;
+            version.name = node->getFullyQualifiedName();
+            version.pyPlugID = node->getPluginID();
+            version.savedVersion = noted.second;
+            version.installedVersion = node->getMajorVersion();
+            version.askedByPythonScript = true;
+            pyPlugVersions.push_back(version);
+        }
+    }
+    _imp->pythonProjectPyPlugVersions.clear();
+    if (scriptOk) {
+        appendSavedGroupPyPlugVersions(*this, pyPlugVersions);
+    }
+    if ( scriptOk && !pyPlugVersions.empty() ) {
+        getApp()->appendToScriptEditor( PyPlugVersionNode::scriptEditorReport(pyPlugVersions).toStdString() );
+    }
     if (!scriptOk) {
         // the script stopped at the first error: the project is incomplete (loadProjectImpl() sets fileLoadedWithErrors())
         throw std::runtime_error( tr("%1: the Python script failed: %2").arg( filePath, QString::fromUtf8( error.c_str() ) ).toStdString() );
@@ -1009,6 +1082,8 @@ Project::loadPythonProjectInternal(const QString & path,
     Q_EMIT projectNameChanged(filePath, false);
 
     finishLoad(false);
+
+    return pyPlugVersions;
 } // Project::loadPythonProjectInternal
 
 bool
@@ -1037,7 +1112,7 @@ reportSaveProblem(const QString& title,
     } else {
         std::cerr << (isError ? "ERROR: " : "WARNING: ") << title.toStdString() << ": " << message.toStdString() << std::endl;
         if (appPTR) {
-            appPTR->writeToErrorLog_mt_safe( title, QDateTime::currentDateTime(), message );
+            appPTR->writeToErrorLog_mt_safe( title, QDateTime::currentDateTime(), message, false, LogEntry::LogEntryColor(), true /*printed*/ );
         }
     }
 }
@@ -1841,7 +1916,7 @@ Project::findAutoSaveForProject(const QString& projectPath,
             // qDebug() is silenced by QT_NO_DEBUG_OUTPUT: the error log and stderr are always shown
             const QString message = tr("The auto-save %1 is older than the project file: it is not offered.").arg(projectPath + entry);
             std::cerr << message.toStdString() << std::endl;
-            appPTR->writeToErrorLog_mt_safe( tr("Auto-save"), QDateTime::currentDateTime(), message );
+            appPTR->writeToErrorLog_mt_safe( tr("Auto-save"), QDateTime::currentDateTime(), message, false, LogEntry::LogEntryColor(), true /*printed*/ );
             continue;
         }
         candidates.append(entry);
@@ -1995,6 +2070,9 @@ Project::initializeKnobs()
     _imp->natron25AlphaToColor->setDefaultValue(false);
     _imp->natron25AlphaToColor->setAnimationEnabled(false);
     _imp->natron25AlphaToColor->setEvaluateOnChange(false);
+    // shown in a project that comes from Natron 2.5, where the user turns it off and on to compare: its edits are undone
+    // (a knob that doesn't evaluate on change is not undoable by default, KnobHelper::getCanUndo()) (#2792)
+    _imp->natron25AlphaToColor->setCanUndo(true);
     _imp->natron25AlphaToColor->setHintToolTip( tr("Converts alpha-only images to color as Natron 2.5 and earlier did: "
                                                     "an alpha-only image (a matte) that a node gets or renders where it "
                                                     "needs color (RGB or RGBA) has its alpha in red, green and blue, "
@@ -2003,8 +2081,9 @@ Project::initializeKnobs()
                                                     "Natron turns it on when it opens a project saved by Natron 2.5 or "
                                                     "earlier, and the project saves it while it is on; it is off in new "
                                                     "projects.") );
-    // hidden from the panel (a compatibility setting, set by the project load; Python sets it by its name); secret by
-    // default, so that its state isn't a change that a new project saves (KnobHelper::hasModificationsForSerialization())
+    // hidden from the panel (a compatibility setting, set by the project load; Python sets it by its name), except in a
+    // project that comes from Natron 2.5 (ProjectPrivate::showNatron25AlphaToColorIfOn()); secret by default: hidden in
+    // a new project, and Restore Defaults keeps it (DockablePanel::onRestoreDefaultsButtonClicked())
     _imp->natron25AlphaToColor->setSecretByDefault(true);
     page->addKnob(_imp->natron25AlphaToColor);
 
@@ -2963,6 +3042,129 @@ Project::getAlphaToColor() const
     return _imp->natron25AlphaToColor->getValue() ? eAlphaToColorCopyAlpha : eAlphaToColorBlack;
 }
 
+QString
+NewerMajorNode::describe(const std::list<NewerMajorNode>& nodes)
+{
+    QStringList lines;
+
+    for (const NewerMajorNode& node : nodes) {
+        lines.push_back( QCoreApplication::translate("Project", "%1 (%2): version %3; version %4 is installed.")
+                         .arg( QString::fromUtf8( node.name.c_str() ), QString::fromUtf8( node.pluginID.c_str() ) )
+                         .arg(node.major).arg(node.newestMajor) );
+    }
+
+    return lines.join( QLatin1Char('\n') );
+}
+
+namespace {
+// The newest major of the plug-in pluginID that is activated and not deprecated, -1 if none
+int
+newestInstalledMajor(const std::string& pluginID)
+{
+    const PluginsMap& plugins = appPTR->getPluginsList();
+    const PluginsMap::const_iterator found = plugins.find(pluginID);
+    int newest = -1;
+
+    if ( found != plugins.end() ) {
+        for (const Plugin* plugin : found->second) {
+            if ( plugin->isActivated() && !plugin->getIsDeprecated() ) {
+                newest = std::max( newest, plugin->getMajorVersion() );
+            }
+        }
+    }
+
+    return newest;
+}
+
+// If a newer major of the plug-in of node is installed: node, named name, in nodes
+void
+appendIfNewerMajor(const Node& node,
+                   const std::string& name,
+                   std::list<NewerMajorNode>* nodes)
+{
+    const std::string pluginID = node.getPluginID();
+    const int newest = newestInstalledMajor(pluginID);
+
+    if ( newest > node.getMajorVersion() ) {
+        NewerMajorNode older;
+        older.name = name;
+        older.pluginID = pluginID;
+        older.major = node.getMajorVersion();
+        older.newestMajor = newest;
+        nodes->push_back(older);
+    }
+}
+
+void
+appendNodesWithNewerMajors(const NodeCollection& collection,
+                           std::list<NewerMajorNode>* nodes)
+{
+    for (const NodePtr& node : collection.getNodes()) {
+        const std::string name = node->getFullyQualifiedName();
+        appendIfNewerMajor(*node, name, nodes);
+        // the decoder (encoder) of a Read (Write), which keeps its major too (not one of the nodes of the project)
+        NodePtr embedded;
+        if ( const ReadNode* isRead = dynamic_cast<const ReadNode*>( node->getEffectInstance().get() ) ) {
+            embedded = isRead->getEmbeddedReader();
+        } else if ( const WriteNode* isWrite = dynamic_cast<const WriteNode*>( node->getEffectInstance().get() ) ) {
+            embedded = isWrite->getEmbeddedWriter();
+        }
+        if (embedded) {
+            appendIfNewerMajor(*embedded, name, nodes);
+        }
+        // the nodes of a PyPlug are its own
+        NodeGroup* group = node->isEffectGroup();
+        if ( group && !node->isPyPlug() ) {
+            appendNodesWithNewerMajors(*group, nodes);
+        }
+    }
+}
+} // anonymous namespace
+
+std::list<NewerMajorNode>
+Project::getNodesWithNewerMajors() const
+{
+    std::list<NewerMajorNode> nodes;
+
+    appendNodesWithNewerMajors(*this, &nodes);
+
+    return nodes;
+}
+
+QStringList
+Project::getPluginVersionsReport(const std::list<PyPlugVersionNode>& pyPlugVersions) const
+{
+    // a PyPlug line that records a change of version at load (a Python project's script asked for another one, or a
+    // project saved by Natron 2.5 was updated) names its node instead of the newer-major line, which would hide it
+    std::set<std::string> changed;
+    for (const PyPlugVersionNode& node : pyPlugVersions) {
+        if (node.askedByPythonScript || !node.loadedFromProject) {
+            changed.insert(node.name);
+        }
+    }
+    std::list<NewerMajorNode> newer = getNodesWithNewerMajors();
+    newer.remove_if([&changed](const NewerMajorNode& node) { return changed.count(node.name) != 0; });
+    std::set<std::string> named;
+    for (const NewerMajorNode& node : newer) {
+        named.insert(node.name);
+    }
+    std::list<PyPlugVersionNode> others;
+    for (const PyPlugVersionNode& node : pyPlugVersions) {
+        if ( named.find(node.name) == named.end() ) {
+            others.push_back(node);
+        }
+    }
+    QStringList lines;
+    if ( !newer.empty() ) {
+        lines << NewerMajorNode::describe(newer).split( QLatin1Char('\n') );
+    }
+    if ( !others.empty() ) {
+        lines << PyPlugVersionNode::describe(others).split( QLatin1Char('\n') );
+    }
+
+    return lines;
+}
+
 bool
 Project::isLoadingProjectOlderThan26() const
 {
@@ -3568,6 +3770,9 @@ Project::doResetEnd(bool aboutToQuit)
             for (int j = 0; j < knobs[i]->getDimension(); ++j) {
                 knobs[i]->resetToDefaultValue(j);
             }
+            // which the reset of a project parameter keeps (Knob<T>::resetToDefaultValue()): "Natron 2.5 Alpha to
+            // Color", shown in a project that came from Natron 2.5, is hidden in the new project (#2792)
+            knobs[i]->setSecret( knobs[i]->getDefaultIsSecret() );
         }
 
 
@@ -3579,6 +3784,8 @@ Project::doResetEnd(bool aboutToQuit)
         // (#2355). A project being loaded then goes to the frame saved with it (restoreFromSerialization(), the
         // app.timelineSetTime() line of a Python project).
         _imp->timeline->seekFrame(_imp->frameRange->getValue(0), false, nullptr, eTimelineChangeReasonOtherSeek);
+
+        Q_EMIT projectReset();
     }
 
     {

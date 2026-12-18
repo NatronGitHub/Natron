@@ -69,6 +69,7 @@ Functions
 - def :meth:`setSubGraphEditable<NatronEngine.Effect.setSubGraphEditable>` (editable)
 - def :meth:`setPagesOrder<NatronEngine.Effect.setPagesOrder>` (pages)
 - def :meth:`setConvertedPyPlugInfo<NatronEngine.Effect.setConvertedPyPlugInfo>` (pluginID, version[, label=""[, grouping=""[, description=""[, iconFilePath=""]]]])
+- def :meth:`setSavedGroupPyPlug<NatronEngine.Effect.setSavedGroupPyPlug>` (pluginID, version, pythonModule)
 
 .. _Effectdetails:
 
@@ -210,8 +211,10 @@ Member functions description
     :param channels: :class:`sequence`
     :rtype: :class:`bool`
 
-    Adds a new plane to the Channels selector of the node in its settings panel. When selected,
-    the end-user can choose to output the result of the node to this new custom plane.
+    Adds a new plane to the node and selects it in the output layer menu of the node (its Channels
+    selector), so that the node writes its result to this new custom plane. A node without an output
+    layer menu, whose plug-in has layer menus with a *New* entry, also gets the plane: no menu is
+    changed, and the plug-in may list the plane in those menus.
     The *planeName* will identify the plane uniquely and must not contain spaces or non
     python compliant characters.
     The *channels* are a sequence of channel names, e.g.:
@@ -222,7 +225,9 @@ Member functions description
 
         A plane cannot contain more than 4 channels and must at least have 1 channel.
 
-    This function returns *True* if the layer was added successfully, *False* otherwise.
+    This function returns *True* if the layer was added successfully, *False* otherwise: the
+    *planeName* is empty, the number of channels is not between 1 and 4, the node has no menu that
+    can show a new layer, or it already has a layer named *planeName*.
 
 .. method:: Effect.beginChanges()
 
@@ -230,9 +235,16 @@ Member functions description
     :func:`setValue<NatronEngine.IntParam.setValue>` on any parameter of the Effect would start, until
     :func:`endChanges()<NatronEngine.Effect.endChanges>` ends the outermost bracket.
 
-    The bracket does not delay the callbacks: each change of a parameter calls the onParamChanged callback (and,
-    for an OpenFX plug-in, its instance changed action) at once, during the setValue() call, so that a script that
-    reads a parameter after setting another one sees what the callbacks did. A call that sets several dimensions
+    The bracket does not delay the callbacks: on the main thread, each change of a parameter calls the
+    onParamChanged callback (and, for an OpenFX plug-in, its instance changed action) at once, during the
+    setValue() call, so that a script that reads a parameter after setting another one sees what the callbacks did.
+    On another thread, such as a render callback (beforeRender, beforeFrameRender, afterFrameRender) or a Python
+    thread, the value is set at once, and the expressions that read it see the new value, but the callbacks run
+    later, on the main thread, after the outermost bracket on that Effect has ended, whichever thread opened it: the
+    parameters that they set are not updated yet when setValue() returns. During a render that the main thread waits
+    for (NatronRenderer, :func:`app.render()<NatronEngine.App.render>`), the callbacks run while the render goes on,
+    and all of them have run when the render returns, unless the script that started the render has a bracket open
+    on that Effect: then they run when that script ends its bracket. A call that sets several dimensions
     of one parameter, such as :func:`Double2DParam.set(x, y)<NatronEngine.Double2DParam.set>` or
     :func:`ColorParam.set(r, g, b, a)<NatronEngine.ColorParam.set>`, is one change: the callback is called once,
     with all the new values.
@@ -351,7 +363,7 @@ Example::
 
 As :func:`connectInput()<NatronEngine.Effect.connectInput>`, from any thread, also in a render callback: the main
 thread connects the input later (see :ref:`the functions that edit the graph<effectGraphEdits>`). It returns nothing;
-if the edit fails then, its error is printed.
+an edit made at once raises :class:`RuntimeError` if it fails, and a queued edit that fails prints its error.
 
 .. versionadded:: 2.6
 
@@ -592,7 +604,13 @@ of arrows in input.
 
 
 Returns a :doc:`parameter<Param>` by its script-name or None if
-no such parameter exists.
+no such parameter exists. A parameter of an OpenFX plug-in that has a script name of its own is
+found by that script name and by its name (see :ref:`paramScriptName`).
+While a Python project, a PyPlug, a toolset or a script with a ``createInstance()`` function runs,
+a name that no parameter has finds the only parameter whose name differs from it by letter case
+only, and writes a warning in the error log (a plug-in may have renamed the parameter that way
+since the script was saved). If several parameters have that name up to letter case, it returns
+None. Elsewhere, the name must match exactly.
 
 
 
@@ -859,7 +877,7 @@ but using app1.Blur1 would report the following error::
 
 As :func:`setScriptName()<NatronEngine.Effect.setScriptName>`, from any thread, also in a render callback: the main
 thread renames the node later (see :ref:`the functions that edit the graph<effectGraphEdits>`). It returns nothing;
-if the edit fails then, its error is printed.
+an edit made at once raises :class:`RuntimeError` if it fails, and a queued edit that fails prints its error.
 
 .. versionadded:: 2.6
 
@@ -906,5 +924,27 @@ proposes. A project saved as a Python script calls it for such a Group, as a ``.
 keeps them, and so does a PyPlug written by *Export as PyPlug* for such a Group inside it. The Group
 stays a Group. Raises a ValueError if this node is not a Group, or is a PyPlug that was not
 converted to a Group.
+
+
+.. method:: Effect.setSavedGroupPyPlug(pluginID, version, pythonModule)
+
+    :param pluginID: :class:`str`
+    :param version: :class:`int`
+    :param pythonModule: :class:`str`
+
+Makes this Group the PyPlug *pluginID* of version *version*, whose script is *pythonModule* (its
+file name, which is looked for in the PyPlug search paths, or its path), with the nodes that the
+Group has: a script of that file name that is another PyPlug (of another ID) is not used. The
+scripts that Natron writes give the file name only, e.g. ``Glow.py``. It is meant for the scripts
+that Natron writes: a project saved as a Python script, and a PyPlug written by *Export as PyPlug*,
+create each PyPlug node as a Group, create its nodes, then call this function, so that the node
+keeps its version whichever version of the PyPlug is installed, as a ``.ntp`` project keeps it. The
+label, grouping, description and icon of the node are those of the installed PyPlug of that ID, if
+there is one.
+
+Raises a ValueError if this node is not a Group, if it is already a PyPlug, if *pluginID* or
+*pythonModule* is empty, or if *version* is negative. Raises a RuntimeError if the node was
+deleted or belongs to no application, or, as the other functions that edit the graph, if it is
+called from another thread than the main thread.
 
 

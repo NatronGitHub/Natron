@@ -88,7 +88,8 @@ Rules
 - **Never delete a source before its binaries.** The source of a package
   stays on the mirror as long as the package (or an SDK built from the same
   sources) is distributed: no file that the manifest of a kept
-  ``Natron-<commit>`` folder lists may be on a deletion list (see "The
+  ``Natron-<commit>`` or ``<repo>-<commit>`` folder lists may be on a deletion
+  list (the ``git/Natron-<commit>.tar.xz`` of the plug-in bundles included) (see "The
   corresponding source of the packages" below).
 - **No GPL-2.0-only or LGPL-2.1-only library without its source next to the
   binaries.** The source on SourceForge is enough because the packages are
@@ -216,7 +217,7 @@ pre-release of a tag gets "Source code: … ``Natron-<commit>/``" in its notes
 notes of a stable release by hand, keep that line. The SDK archives and the
 Windows package repository zips have theirs next to them on their release:
 ``<archive>.SOURCES.txt``, where ``<archive>`` is the asset's name without
-its extension (``natron-sdk-linux-<arch>-<hash>``,
+its extension (``natron-sdk-linux-<arch>-<id>``,
 ``natron-sdk-macos-<arch>-<key>``, ``natron_package_repo-<version>``), and
 ``<archive>.sources.tar.xz``, the
 output of ``collect -S`` (see below), which ``stage`` reads. They are
@@ -254,7 +255,10 @@ Layout, under ``Third_Party/Sources``:
   (the packages' ``SOURCES.txt``, the manifest of every source, and on macOS
   the Portfile and ``files/`` of every bundled port, with the PortGroups they
   use and the revision of their ports tree) and
-  ``SOURCES-MANIFEST-<platform>.txt``.
+  ``SOURCES-MANIFEST-<platform>.txt``;
+- ``<repo>-<commit>/``: the same, for each commit of a plug-in repository
+  (openfx-io, openfx-arena, openfx-gmic, openfx-misc) that has bundles of
+  its own (see "The plug-in repositories' bundles" below).
 
 ``tools/license/source-archive.sh`` does the work, in three steps:
 
@@ -292,21 +296,20 @@ Layout, under ``Third_Party/Sources``:
 
    For an SDK archive or a package repository zip, download its
    ``<archive>.sources.tar.xz``, extract it into a directory, and give that
-   directory to ``stage``, with the packages of the same commit (the commit
-   in its ``SOURCES.txt``) or alone. For the Linux SDK, it is written once
-   per image, by ``tools/docker/natron-sdk-rockylinux/build.sh``, which puts
-   it in the image (``/opt/Natron-sdk.sources.tar.xz``); the
-   ``sdk_archive`` job of ``linux_packages.yml`` publishes the image's two
-   files with the archive that it makes from that image (and adds them to
-   the archive of the current SDK hash if that one was published without
-   them, but not to the archives of other hashes). The image, and every
-   archive made from it, names the commit that built the image, which can
-   be a commit of a pull request's branch (a run dispatched on that branch,
-   whose image RB-2.6 then reuses): stage it on the day the image is built,
-   after ``git -C <Natron clone> fetch origin <commit>``, while the branch
-   still has it. For an image that has no archive (one built on another
-   branch, or one whose archives were pruned after 30 days), take the
-   manifest from the image, without running it::
+   directory to ``stage``, with the packages of the same commit (the commit in
+   its ``SOURCES.txt``) or alone. For the Linux SDK, it is written once per
+   image, by ``tools/docker/natron-sdk-rockylinux/build.sh``, which puts it in
+   the image (``/opt/Natron-sdk.sources.tar.xz``); the ``publish`` job of
+   ``linux_sdk.yml`` publishes the image's two files with the archive that it
+   makes from each pinned image (and adds them to the archive of a pinned SDK
+   if that one was published without them). The image, and every archive made
+   from it, names the commit that built the image, which can be a commit of a
+   pull request's branch (a run dispatched on that branch, whose image RB-2.6
+   then reuses): stage it on the day the image is built, after ``git -C
+   <Natron clone> fetch origin <commit>``, while the branch still has it. For
+   an image that has no archive (one built on another branch, or one whose
+   archives were pruned after 30 days), take the manifest from the image,
+   without running it::
 
       id=$(docker create --platform linux/<amd64|arm64> <image>)
       docker cp "$id:/opt/Natron-sdk.sources.tar.xz" . && docker rm "$id"
@@ -314,7 +317,7 @@ Layout, under ``Third_Party/Sources``:
 
    ``macos_sdk.yml`` writes it for each
    macOS SDK, on the runner that provisioned it (``macos_sdk.sh sources``),
-   which ``macos_dmg.yml`` publishes with it, and ``build_pacman_repo.yml``
+   which ``macos_sdk_build.yml`` publishes with it, and ``build_pacman_repo.yml``
    for each zip, which the maintainer uploads with the zip
    (``tools/MINGW-packages/README.md``). The tart SDK image keeps the
    directory in ``~admin/natron-sdk-sources`` (``tools/tart/README.md``).
@@ -379,13 +382,45 @@ Layout, under ``Third_Party/Sources``:
               echo "$c"
           done < "$d/image-tags" > "$d/images"
           count "$d/images" "the SDK images"
-          sort -u "$d/weekly" "$d/testing.txt" "$d/tags" "$d/sdk" "$d/images" > "$d/published.txt"
+          # the plug-in repositories' bundles: the commit in each <build>.SOURCES.txt of their
+          # releases, the commit in the name of each dated asset (<YYYYMMDD>-<sha>), and the
+          # commit of each published release's tag (a draft's tag may not exist yet). An archive
+          # that no <build>.SOURCES.txt covers (its name without its extension is <build>, or
+          # <build>-<part> where <part> is not a date) is listed, not an error: every published
+          # bundle needs one, or is deleted from its release
+          for r in openfx-io openfx-arena openfx-gmic openfx-misc; do
+              gh release list -R "NatronGitHub/$r" --limit 1000 --json tagName,isDraft \
+                  --jq '.[] | "\(.tagName) \(.isDraft)"' > "$d/$r.tags"
+              while read -r t draft; do
+                  [ "$draft" = true ] || gh api "repos/NatronGitHub/$r/commits/$t" --jq .sha
+                  gh release view "$t" -R "NatronGitHub/$r" --json assets --jq '.assets[].name' > "$d/$r.assets"
+                  sed -E -n 's/.*-[0-9]{8}-([0-9a-f]{7,40})([.-].*)?$/\1/p' "$d/$r.assets"
+                  sed -n 's/\.SOURCES\.txt$//p' "$d/$r.assets" > "$d/$r.builds"
+                  sed -n -E 's/\.(zip|tar\.gz|tar\.xz|7z|dmg)$//p' "$d/$r.assets" | while read -r a; do
+                      awk -v a="$a" '$0 == a || (index(a, $0 "-") == 1 && substr(a, length($0) + 2) !~ /^[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]/) { found = 1 }
+                          END { exit !found }' "$d/$r.builds" ||
+                          echo "Warning: $r $t: $a has no SOURCES.txt" >&2
+                  done
+                  if [ -s "$d/$r.builds" ]; then
+                      gh release download "$t" -R "NatronGitHub/$r" -p '*.SOURCES.txt' -D "$d/plugin-$r-$t" > /dev/null
+                  fi
+              done < "$d/$r.tags" > "$d/plugins-$r"
+          done
+          for f in "$d"/plugin-*/*.SOURCES.txt; do
+              [ -f "$f" ] || continue
+              c=$(sed -n -E '1s/.*, commit ([0-9a-f]{40}), .*/\1/p' "$f")
+              [ -n "$c" ] || { echo "Error: $f gives no commit" >&2; exit 1; }
+              echo "$c"
+          done | cat - "$d"/plugins-* > "$d/plugins"
+          count "$d/plugins" "the plug-in releases"
+          sort -u "$d/weekly" "$d/testing.txt" "$d/tags" "$d/sdk" "$d/images" "$d/plugins" > "$d/published.txt"
           mv "$d/published.txt" /tmp/published.txt
       )
       tools/license/source-archive.sh prune -u <user> $(cat /tmp/published.txt)
 
-   The images need ``gh`` with the ``read:packages`` scope
-   (``gh auth refresh -s read:packages``) and ``docker login ghcr.io``. On an
+   Listing the images needs ``gh`` with the ``read:packages`` scope
+   (``gh auth refresh -s read:packages``), although the images are public;
+   reading their labels needs no ``docker login``. On an
    error, ``/tmp/published.txt`` is not written, and ``prune`` without
    a commit refuses to run. The block also stops on a published archive that
    has no ``.SOURCES.txt``, and on an SDK image without the label (one
@@ -399,3 +434,93 @@ Layout, under ``Third_Party/Sources``:
    upload its two files with ``sdk_release.sh upload``. Adding them moves the
    archive's date, which is the newest of its assets' upload dates: the
    retention rule then counts it as a new archive.
+
+The plug-in repositories' bundles
+---------------------------------
+
+openfx-io, openfx-arena, openfx-gmic and openfx-misc also publish bundles of
+their own: weekly zips on their ``natron_testing`` release, and openfx-misc
+its releases. They are GPL-2.0-or-later and bundle, or compile in, code
+whose licence requires its source: FFmpeg, LibRaw with its GPL demosaic
+packs and libheif (openfx-io); poppler, SoX, librsvg, Cairo, Pango and GLib
+(openfx-arena); G'MIC and CImg (openfx-gmic, openfx-misc). Their source
+follows the rules of Natron's packages, in a ``<repo>-<commit>/`` folder of
+the same mirror, under GPL-3.0 section 6(d) as well. A repository's bundles
+have their source on the mirror once its bundle jobs do what this section
+describes; until then, they have none.
+
+To give a bundle its source, the job that makes it calls Natron's
+``source-archive.sh`` (never a copy), from the Natron checkout that it
+already has, before it strips and zips the bundle:
+
+- ``collect -i <repo>-<commit> -n <Natron checkout>`` writes the bundle's
+  ``SOURCES.txt`` and its manifest. The manifest lists Natron's tree at that
+  checkout's commit as a git source (its build and licence scripts).
+- A Linux bundle built with the Linux SDK archive gives ``-K <dir>``, the
+  extracted ``<archive>.sources.tar.xz`` of that archive (``collect`` refuses
+  one of another architecture): its list is the SDK's own, and Natron's tree
+  is also listed at the SDK's commit.
+- A macOS bundle built with the macOS SDK, and a Windows bundle built in
+  MSYS2 with Natron's package repository, list the ports and packages that
+  own their libraries, as Natron's packages do. That list is right only if
+  the job collects on the ports of the restored SDK, without syncing or
+  updating them first, and installs the package repository from the same
+  Natron checkout as ``-n``: ``collect`` finds the sources of Natron's own
+  MSYS2 packages through that checkout's ``tools/MINGW-packages``, and takes
+  MSYS2's source package for a package of another version.
+- A bundle built without Natron's SDK (MSVC, a distribution's packages)
+  gives ``-N``: no package is listed, and every bundled library is
+  ``unmapped`` unless an ``-x`` expression matches it (a library whose
+  licence needs no source, such as Microsoft's ``vcomp140.dll``). On Linux,
+  a plug-in bundle needs ``-K`` or ``-N``.
+- A source that the build downloads (G'MIC's tarball, CImg's ``CImg.h``),
+  and the source of a library that it links statically (zlib and libpng in
+  openfx-gmic), are given with ``-f``, a file of
+  ``<name><TAB><sha256><TAB><urls>[<TAB><size>]`` lines; a git tree that it
+  builds from (a vcpkg checkout) with ``-g``. The sha256 is that of the file
+  that the build used. The name is its path on the mirror, whose files never
+  change content, so it carries the version (``gmic_<version>.tar.gz``, or a
+  folder ``<name>/<commit>/``, as ``CImg/<commit>/CImg.h``), and
+  ``collect`` refuses the folders of the other sources (``git/``,
+  ``MacPorts/``, ``MSYS2*``, ``sha256-*``, the packages' folders).
+- ``check-static-lgpl.sh`` runs on the bundle before it is stripped.
+- The bundle's licence notices give the GPL-3.0 text and, for each
+  LGPL-2.1-only library (Cairo, mpg123), the line of
+  ``tools/license/components/README.md`` that conveys it under GPL-3.0, as
+  Natron's packages do (``collect_bundled_licenses.sh`` copies them): the
+  rules above, which allow the source on SourceForge, hold for the bundles
+  only then.
+
+The bundle's archive has ``SOURCES.txt`` at its root and the ``collect -o``
+directory as ``sources/``. Its release has the same ``SOURCES.txt`` next to
+it, as ``<build>.SOURCES.txt``, where ``<build>`` is the archive's name
+without its extension; the other archives of the same build (a debug
+symbols archive, a plug-in packaged alone), named ``<build>-<part>`` where
+``<part>`` doesn't start with a date, share it. The clean-up above reads these files, and lists every archive that none
+covers: a bundle published without its ``SOURCES.txt`` (one built before
+its repository did this, a test bundle of a job that doesn't) is deleted
+from its release, as soon as it is published or by the maintainer. On
+``natron_testing``, ``weekly_release.yml`` uploads it from the same
+artifact as the zip (its ``files`` globs, ``*`` by default, must match it);
+its name, ``<prefix><date>-<sha>.SOURCES.txt``, makes it part of the zip's
+build for the 30-day retention (``sdk_release.sh prune``), so that the two
+are deleted together.
+
+The maintainer stages each repository's bundles with Natron's, on the same
+days: download the archives of a commit, extract their ``sources/``
+directories, and give them to ``stage``, with ``-n`` a clone of that
+plug-in repository that has the commit (one ``stage`` per repository and
+commit; for a run on a branch, ``git -C <clone> fetch origin <commit>``
+first)::
+
+   tools/license/source-archive.sh stage -n <openfx-io clone> -o /tmp/src-stage-io \
+       -u <user> <the sources/ of each openfx-io bundle>...
+
+It makes ``<repo>-<commit>-src.tar.xz`` (the plug-in repository with its
+submodules), and archives Natron's tree as ``git/Natron-<commit>.tar.xz``,
+for the Natron commit of the bundle's scripts and for its SDK's: a copy of
+a tree that a ``Natron-<commit>-src.tar.xz`` may also hold, which ``prune``
+never deletes (it is an upstream file of the mirror, see "Rules"). A
+``<repo>-<commit>/`` folder stays as long as a bundle of that commit is
+published: ``prune`` deletes it otherwise, and never touches a folder
+without a manifest.

@@ -41,11 +41,14 @@
 #       Natron-<commit>-sources-<platform>.tar.xz  each package's SOURCES.txt, its manifest and,
 #                                           on macOS, the Portfile and files/ of every bundled port
 #       SOURCES-MANIFEST-<platform>.txt     the manifest, with the sha256 of every file above
+#   Third_Party/Sources/<repo>-<commit>/    the same, for the bundles that a plug-in repository
+#                                           (openfx-io, ...) publishes itself (collect -i)
 # The upstream files are shared by all the commits; a file name is never given another content.
 #
 # Commands:
-#   source-archive.sh collect [-S] -p linux|macos|windows -a ARCH -n NATRON_SRC [-c COMMIT] -o DIR
-#                             -s SOURCES_TXT [-g GITDIR]... [-x ERE]... [BUNDLED_DIR]...
+#   source-archive.sh collect [-S [-P PREV_SOURCES]] [-N] -p linux|macos|windows -a ARCH -n NATRON_SRC
+#                             [-c COMMIT] [-i ID] [-K SDK_SOURCES] -o DIR -s SOURCES_TXT
+#                             [-g GITDIR]... [-f FILES]... [-x ERE]... [BUNDLED_DIR]...
 #       Run by the package builds (build-*-installer.sh), CI and local: writes DIR/
 #       SOURCES-MANIFEST.txt, the list of the sources of what the package bundles (on macOS, also
 #       DIR/macports/<port>/ with its Portfile and files/), and SOURCES_TXT, which points to the
@@ -55,6 +58,19 @@
 #       Portfiles use). -g: a git checkout bundled too (the plug-ins), recorded at its commit.
 #       -c: the commit of NATRON_SRC, when it is not a git checkout (the copy of tools/ in the
 #       tart VM, natron-sdk.sh).
+#       -i: a plug-in repository's own bundle (openfx-io, ...): ID is <repo>-<commit> of the
+#       plug-in checkout, the folder of its sources, and Natron's tree (NATRON_SRC, whose scripts
+#       list the SDK's sources and build its libraries) is recorded as a git source at its commit;
+#       SOURCE_ARCHIVE_VERSION, if set, is the bundle's version in its SOURCES.txt. -K: the
+#       bundled libraries come from the SDK archive whose "collect -S" output (its
+#       <archive>.sources.tar.xz, extracted) is SDK_SOURCES, a Linux SDK of the same
+#       architecture: its list replaces the one at NATRON_SRC's commit, which could be another
+#       SDK's, and Natron's tree is also recorded at the SDK's commit. With -i, Linux needs -K or
+#       -N (macOS and Windows map the bundled libraries to the ports and packages of the SDK).
+#       -f: more upstream sources (a tarball that a plug-in build downloads, such as G'MIC's),
+#       "<name><TAB><sha256><TAB><urls>[<TAB><size>]" lines (extra_files).
+#       -N: a bundle not built with Natron's SDK (MSVC, a distribution's packages): no SDK, port
+#       or package is listed, and every bundled library is unmapped unless -x matches it.
 #       A bundled library or framework binary that no port or package owns (not under the
 #       prefix, or under it without an owner: a pip module, a file of a removed package) is an
 #       "unmapped" line, which stage refuses, unless it is Natron's own (Natron*, libNatron*) or
@@ -64,12 +80,18 @@
 #       -S: the sources of an SDK archive instead (platform <platform>-sdk): Linux, the same; macOS,
 #       every active port (run it where the SDK was provisioned); Windows, every package of
 #       tools/MINGW-packages (the package repository zip; runs anywhere).
-#   source-archive.sh stage -n NATRON_GIT -o STAGEDIR [-u SF_USER] [-L LISTING] DIR...
+#       -P (macOS, with -S): the "collect -S" output (extracted) of the SDK that this one was
+#       updated from. An update keeps some ports (the build tools) at their installed version,
+#       whose Portfile the ports tree no longer has: such a port's Portfile, files/, PortGroups
+#       and distfiles are taken from PREV_SOURCES when it lists the same version and variants
+#       (else collect fails, as without -P).
+#   source-archive.sh stage -n GIT -o STAGEDIR [-u SF_USER] [-L LISTING] DIR...
 #       Run by the maintainer, after a release, a weekly or an SDK is published, on the DIRs of
 #       the published packages (their docs/sources, or Contents/Resources/sources on macOS),
 #       all of one commit. It downloads every upstream file that the mirror doesn't have yet
 #       (from its own URLs, else the mirror), checks its sha256, archives the git sources and
-#       Natron with its submodules (NATRON_GIT: a clone that has the commit), checks that every
+#       the commit with its submodules (GIT: a clone of Natron, or of the plug-in repository of
+#       an -i ID, that has the commit), checks that every
 #       file is below SourceForge's 10 GB limit, and prints the rsync commands that upload
 #       STAGEDIR. It uploads nothing. LISTING: the mirror's listing, "<size> <path>" lines
 #       (else read, read-only, with rsync --list-only as SF_USER). A file of the mirror is the
@@ -80,10 +102,11 @@
 #       After the upload: fails if a file of the manifests is not on the mirror (or has another
 #       size than the manifest gives).
 #   source-archive.sh prune [-u SF_USER] [-L LISTING] PUBLISHED_COMMIT...
-#       Prints the sftp commands that delete the Natron-<commit> folders whose commit has no
-#       package left on GitHub (PUBLISHED_COMMIT: the commits, or their 7-character prefixes,
-#       of every published release, natron_testing and natron-weekly package and SDK, and of
-#       the packages on SourceForge: sdk-source-mirror.rst lists the read-only commands). It
+#       Prints the sftp commands that delete the Natron-<commit> and <repo>-<commit> folders whose
+#       commit has no package left on GitHub (PUBLISHED_COMMIT: the commits, or their 7-character
+#       prefixes, of every published release, natron_testing and natron-weekly package and SDK,
+#       of the plug-in repositories' bundles, and of the packages on SourceForge:
+#       sdk-source-mirror.rst lists the read-only commands). It
 #       deletes nothing, never prints a published commit's folder, and never deletes an
 #       upstream file: they are shared by the commits and the SDK, and their clean-up is the
 #       approved list of sdk-source-mirror.rst, which must keep every file that a kept
@@ -116,10 +139,14 @@ tab() { local IFS=$'\t'; echo "$*"; }
 is_library() {
     local fw
     case "$1" in
-        *.dylib|*.so|*.so.*|*.dll|*.pyd) return 0 ;;
+        *.dylib|*.so|*.so.*) return 0 ;;
         *.framework/Versions/*/*)
             fw=${1%.framework/Versions/*}
             [ "${1##*/}" = "${fw##*/}" ] && return 0 ;;
+    esac
+    # (Windows file names are not case-sensitive: FOO.DLL)
+    case "$(tr '[:upper:]' '[:lower:]' <<< "${1##*/}")" in
+        *.dll|*.pyd) return 0 ;;
     esac
     return 1
 }
@@ -160,7 +187,7 @@ map_owned() {
 
 # bundled_binaries DIR...: the shared libraries and executables of the DIRs, one per line
 bundled_binaries() {
-    find "$@" -type f \( -name '*.dylib' -o -name '*.so' -o -name '*.so.*' -o -name '*.dll' -o -name '*.pyd' -o -name '*.exe' -o -perm -u+x \) \
+    find "$@" -type f \( -name '*.dylib' -o -name '*.so' -o -name '*.so.*' -o -iname '*.dll' -o -iname '*.pyd' -o -iname '*.exe' -o -perm -u+x \) \
         ! -name '*.py' ! -name '*.sh' ! -name '*.txt' 2> /dev/null | sort -u
 }
 
@@ -186,13 +213,16 @@ pacman_owners() {
 }
 
 # write_sources_txt FILE ID PLATFORM VERSION: the directions to the source of a package or, with -S,
-# of an SDK archive or the Windows package repository zip
+# of an SDK archive or the Windows package repository zip; with -i (an ID that is not Natron's), of
+# a plug-in repository's bundle
 write_sources_txt() {
-    local id="$2" platform="$3" version="$4" what=package libs="bundled library"
+    local id="$2" platform="$3" version="$4" what=package libs="bundled library" name="${2%-*}" src
+    local scripts="" repo=Natron
+    src="Natron at this commit, with its submodules and build scripts (tools/)"
     if [ "$SDK" = 1 ]; then
         what=archive libs=port
         cat > "$1" <<EOF
-Natron's $platform build SDK, commit ${id#Natron-}:
+Natron's $platform build SDK, commit ${id##*-}:
 where to get the source code
 
 This archive contains the libraries and tools that Natron and its plug-ins
@@ -202,9 +232,31 @@ this archive is available, at no charge, from SourceForge (GPL-3.0 section
 6(d); the archive is conveyed under GPL-3.0, which all its GPL-2.0 and LGPL
 code allows):
 EOF
+    elif [ "$name" != Natron ]; then
+        what=bundle repo=$name
+        src="$name at this commit, with its submodules and build scripts"
+        # (-N: Natron built none of its libraries)
+        if [ "$NOSDK" = 1 ]; then
+            scripts="; the scripts of Natron that it was bundled with
+are the git/Natron-<commit>.tar.xz that it lists"
+        else
+            scripts="; the scripts of Natron that built its libraries and
+bundled them are the git/Natron-<commit>.tar.xz that it lists"
+        fi
+        cat > "$1" <<EOF
+$name ${version:-(development build)}, commit ${id##*-}, $platform bundle:
+where to get the source code
+
+This bundle contains OFX plug-ins, and code and libraries under the GNU GPL,
+the GNU LGPL, the MPL 2.0, the CeCILL and other licences (see the licences in
+the bundle). The complete corresponding source code of everything in this
+bundle is available, at no charge, from SourceForge (GPL-3.0 section 6(d);
+the bundle is conveyed under GPL-3.0, which all its GPL-2.0 and LGPL code
+allows):
+EOF
     else
         cat > "$1" <<EOF
-Natron ${version:-(development build)}, commit ${id#Natron-}, $platform package:
+Natron ${version:-(development build)}, commit ${id##*-}, $platform package:
 where to get the source code
 
 This package contains Natron, OFX plug-ins and libraries under the GNU GPL,
@@ -220,7 +272,7 @@ EOF
   $SF_FILES/$id/
 
   $id-src.tar.xz
-      Natron at this commit, with its submodules and build scripts (tools/)
+      $src
   $id-sources-$platform.tar.xz
       this file, SOURCES-MANIFEST.txt (the list of every other source of this
       $what, as the build wrote it) and, for macOS, the MacPorts Portfile
@@ -234,9 +286,9 @@ The upstream source archives that it lists are in
   $SF_FILES/
 
 (SOURCES-MANIFEST-$platform.txt gives the path of each one under
-Third_Party/Sources).
+Third_Party/Sources$scripts).
 The source code stays available there for as long as this $what is
-distributed. Questions: https://github.com/NatronGitHub/Natron/issues
+distributed. Questions: https://github.com/NatronGitHub/$repo/issues
 EOF
 }
 
@@ -311,6 +363,30 @@ negated_defaults() {
         done
 }
 
+# reuse_port PORT VERSION OUTDIR MANIFEST WORK: copy PORT's Portfile, files/, PortGroups and
+# distfiles ("file" lines) from PREV_SOURCES (collect -P) if its manifest lists PORT at VERSION
+# (with its variants); fails otherwise
+reuse_port() {
+    local m="$PREV_SOURCES/SOURCES-MANIFEST.txt"
+    [ -n "$PREV_SOURCES" ] && [ -f "$PREV_SOURCES/macports/$1/Portfile" ] || return 1
+    # the "file" lines that follow the "port PORT VERSION" line
+    awk -F'\t' -v p="$1" -v v="$2" '
+        $1 == "port" { on = ($2 == p && $3 == v); if (on) found = 1; next }
+        $1 != "file" { on = 0 }
+        on { print }
+        END { exit !found }' "$m" > "$5/reused" || return 1
+    rm -rf "${3:?}/macports/$1"
+    mkdir -p "$3/macports"
+    cp -pR "$PREV_SOURCES/macports/$1" "$3/macports/"
+    # (a PortGroup that a port of the current tree already brought, of the same name and version,
+    # is not copied again: the reused port is listed with that one)
+    copy_portgroups "$3/macports/$1/Portfile" "$PREV_SOURCES/macports" "" "$3/macports"
+    cat "$5/reused" >> "$4"
+    # (the earlier SDK's trees, at their revisions then: a tree path may then be listed twice, at
+    # the current revision and at the earlier one, which the reused ports come from)
+    awk -F'\t' '$1 == "portstree"' "$m" >> "$5/prevtrees"
+}
+
 collect_macos() { # collect_macos OUTDIR MANIFEST DIR...
     local out="$1" manifest="$2" work port ver variants dir tree tree_ver inst default name sha urls size
     shift 2
@@ -332,14 +408,23 @@ collect_macos() { # collect_macos OUTDIR MANIFEST DIR...
         variants=$(echo "$ver" | sed -n 's/^@[^+]*//p')
         variants="${variants//+/ +}$(negated_defaults "$port" "$variants")"
         tab port "$port" "${ver#@}" >> "$manifest"
-        dir=$(port dir "$port") || die "port dir $port failed: no ports tree has it"
-        # the Portfile of the ports tree gives the distfiles: it must be the installed version's
-        # (not so for an outdated port, or an overlay port changed since it was installed)
-        tree_ver=$(port -q info --line --version --revision "$port" 2> /dev/null | tr '\t' _ || true)
         inst=${ver#@}
         inst=${inst%%+*}
-        [ "$tree_ver" = "$inst" ] ||
-            die "$port $inst is installed, but its Portfile ($dir) is ${tree_ver:-unreadable}: upgrade or reinstall it, then collect again"
+        # the Portfile of the ports tree gives the distfiles: it must be the installed version's
+        # (not so for an outdated port, or an overlay port changed since it was installed); else
+        # (-P) the earlier SDK's sources may have it
+        if ! dir=$(port dir "$port" 2> /dev/null); then
+            reuse_port "$port" "${ver#@}" "$out" "$manifest" "$work" || die "port dir $port failed: no ports tree has it${PREV_SOURCES:+, nor $PREV_SOURCES at ${ver#@}}"
+            echo "$port ${ver#@}: no ports tree has it: its Portfile, files/ and distfiles are those of $PREV_SOURCES" >&2
+            continue
+        fi
+        tree_ver=$(port -q info --line --version --revision "$port" 2> /dev/null | tr '\t' _ || true)
+        if [ "$tree_ver" != "$inst" ]; then
+            reuse_port "$port" "${ver#@}" "$out" "$manifest" "$work" ||
+                die "$port $inst is installed, but its Portfile ($dir) is ${tree_ver:-unreadable}${PREV_SOURCES:+, and $PREV_SOURCES does not list $port ${ver#@}}: upgrade or reinstall it, then collect again"
+            echo "$port ${ver#@}: the ports tree has ${tree_ver:-no readable Portfile}: its Portfile, files/ and distfiles are those of $PREV_SOURCES" >&2
+            continue
+        fi
         # (<tree>/<category>/<port>)
         tree=$(dirname "$(dirname "$dir")")
         echo "$tree" >> "$work/trees"
@@ -367,6 +452,8 @@ collect_macos() { # collect_macos OUTDIR MANIFEST DIR...
     if [ -s "$work/trees" ]; then
         sort -u "$work/trees" | while IFS= read -r tree; do tab portstree "$tree" "$(tree_revision "$tree")"; done >> "$manifest"
     fi
+    # (and those of the earlier SDK, for the ports taken from it)
+    if [ -s "$work/prevtrees" ]; then sort -u "$work/prevtrees" >> "$manifest"; fi
     rm -rf "$work"
 }
 
@@ -452,25 +539,84 @@ collect_windows() { # collect_windows NATRON_SRC MANIFEST DIR...
     rm -rf "$work"
 }
 
+# extra_files FILES...: the "file" lines of the -f lists, "<name><TAB><sha256><TAB><urls>[<TAB><size>]"
+# lines ("#" starts a comment; urls: separated by spaces). The sha256 is mandatory (the content
+# that the build used), the size optional (stage then checks the mirror's copy, as for MacPorts).
+# A name is a path under Third_Party/Sources that the other files and folders of the mirror don't
+# use: plain characters, not under git/, MacPorts/, MSYS2*/, sha256-*/ or a package's folder
+extra_files() {
+    local f name sha urls size rest top
+    for f; do
+        [ -f "$f" ] || die "collect -f: no file $f"
+        while IFS=$'\t' read -r name sha urls size rest || [ -n "$name" ]; do
+            case "$name" in \#*|"") continue ;; esac
+            [ -z "$rest" ] && [[ "$sha" =~ ^[0-9a-f]{64}$ ]] && [[ "$urls" =~ ^[a-z]+://[^[:space:]]+(\ [a-z]+://[^[:space:]]+)*$ ]] &&
+                [[ "$size" =~ ^[0-9]*$ ]] ||
+                die "collect -f $f: not \"<name><TAB><sha256><TAB><urls>[<TAB><size>]\": $name"
+            top=${name%%/*}
+            if ! [[ "$name" =~ ^[A-Za-z0-9_+-][A-Za-z0-9._+-]*(/[A-Za-z0-9_+-][A-Za-z0-9._+-]*)*$ ]] ||
+                [[ "/$name/" == */../* ]] ||
+                { [ "$top" != "$name" ] && [[ "$top" =~ ^(git|MacPorts|MSYS2.*|sha256-.*|Natron-.*|.*-[0-9a-f]{7,})$ ]]; }; then
+                die "collect -f $f: $name is not a path of its own under Third_Party/Sources"
+            fi
+            tab file "$name" "$sha" "$urls" ${size:+"$size"}
+        done < "$f"
+    done
+}
+
+# sdk_sources DIR PLATFORM: the sources of the SDK whose "collect -S" output is DIR (its sources.tar.xz,
+# extracted), and its "sdk" line; PLATFORM: <platform>-sdk-<arch>, the bundle's
+sdk_sources() {
+    local m="$1/SOURCES-MANIFEST.txt" want="$2"
+    [ -f "$m" ] || die "collect -K: $1 has no SOURCES-MANIFEST.txt"
+    grep -q -x -F "$(tab platform "$want")" "$m" ||
+        die "collect -K: $m is not the $want SDK's (collect -S): $(awk -F'\t' '$1 == "platform" { print $2 }' "$m")"
+    tab sdk "$(awk -F'\t' '$1 == "id" { print $2 }' "$m")" "$(awk -F'\t' '$1 == "platform" { print $2 }' "$m")"
+    awk -F'\t' '$1 ~ /^(file|git|port|portstree|package)$/' "$m"
+}
+
 cmd_collect() {
-    local platform="" arch="" natron="" out="" sources_txt="" gitdirs=() opt g commit="" id manifest
+    local platform="" arch="" natron="" out="" sources_txt="" gitdirs=() files=() opt g commit="" id="" manifest
+    local nosdk=0 sdkdir="" ncommit nurl c sdkcommit version=${NATRON_VERSION:-}
     SDK=0
+    NOSDK=0
     NOSOURCE_RE=""
     OPTIND=1
-    while getopts Sp:a:n:c:o:s:g:x: opt; do
+    PREV_SOURCES=""
+    while getopts SNp:a:n:c:i:o:s:g:f:K:x:P: opt; do
         case "$opt" in
-            S) SDK=1 ;;
+            S) SDK=1 ;; N) nosdk=1 NOSDK=1 ;; K) sdkdir=$OPTARG ;; i) id=$OPTARG ;; P) PREV_SOURCES=$OPTARG ;;
             x) NOSOURCE_RE="${NOSOURCE_RE:+$NOSOURCE_RE|}$OPTARG" ;;
             p) platform=$OPTARG ;; a) arch=$OPTARG ;; n) natron=$OPTARG ;; c) commit=$OPTARG ;; o) out=$OPTARG ;;
-            s) sources_txt=$OPTARG ;; g) gitdirs+=("$OPTARG") ;; *) die "collect: bad option" ;;
+            s) sources_txt=$OPTARG ;; g) gitdirs+=("$OPTARG") ;; f) files+=("$OPTARG") ;; *) die "collect: bad option" ;;
         esac
     done
     shift $((OPTIND - 1))
     [ -n "$platform" ] && [ -n "$arch" ] && [ -d "$natron" ] && [ -n "$out" ] && [ -n "$sources_txt" ] ||
-        die "usage: collect [-S] -p linux|macos|windows -a ARCH -n NATRON_SRC [-c COMMIT] -o DIR -s SOURCES_TXT [-g GITDIR]... [-x ERE]... [DIR]..."
-    commit=${commit:-$(git -C "$natron" rev-parse HEAD)}
-    [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || die "collect: $commit is not a full commit sha"
-    id="Natron-$commit"
+        die "usage: collect [-S] [-N] -p linux|macos|windows -a ARCH -n NATRON_SRC [-c COMMIT] [-i ID] [-K SDK_SOURCES] -o DIR -s SOURCES_TXT [-g GITDIR]... [-f FILES]... [-x ERE]... [DIR]..."
+    case "$platform" in linux|macos|windows) ;; *) die "collect: unknown platform $platform" ;; esac
+    if [ "$SDK" = 1 ] && { [ -n "$id$sdkdir" ] || [ "$nosdk" = 1 ]; }; then die "collect: -S is an SDK's own sources: no -i, -K or -N"; fi
+    if [ "$nosdk" = 1 ] && [ -n "$sdkdir" ]; then die "collect: -N (no SDK) and -K (an SDK's sources) together"; fi
+    if [ -n "$sdkdir" ] && [ "$platform" != linux ]; then die "collect: -K is for the Linux SDK archive (-p linux)"; fi
+    if [ -n "$PREV_SOURCES" ] && { [ "$SDK" != 1 ] || [ "$platform" != macos ]; }; then die "collect: -P is for a macOS SDK archive (-S -p macos)"; fi
+    if [ -n "$PREV_SOURCES" ] && [ ! -f "$PREV_SOURCES/SOURCES-MANIFEST.txt" ]; then die "collect -P: $PREV_SOURCES has no SOURCES-MANIFEST.txt"; fi
+    for g in "$@"; do [ -d "$g" ] || die "collect: no directory $g"; done
+    # (-c: the commit of NATRON_SRC)
+    ncommit=${commit:-$(git -C "$natron" rev-parse HEAD)}
+    [[ "$ncommit" =~ ^[0-9a-f]{40}$ ]] || die "collect: $ncommit is not a full commit sha"
+    if [ -n "$id" ]; then
+        # a plug-in repository's bundle: <repo>-<commit> of the plug-in checkout
+        [[ "$id" =~ ^[A-Za-z][A-Za-z0-9._+-]*-[0-9a-f]{40}$ ]] || die "collect -i: $id is not <repo>-<full commit sha>"
+        [ "${id%-*}" != Natron ] || die "collect -i: is for a plug-in repository's bundle, not Natron's"
+        if [ "$platform" = linux ] && [ -z "$sdkdir" ] && [ "$nosdk" = 0 ]; then
+            die "collect -i -p linux: give the SDK archive's sources (-K) or -N: the list at NATRON_SRC's commit could be another SDK's"
+        fi
+        commit=${id##*-}
+        version=${SOURCE_ARCHIVE_VERSION:-}
+    else
+        commit=$ncommit
+        id="Natron-$commit"
+    fi
     rm -rf "$out"
     mkdir -p "$out"
     manifest="$out/SOURCES-MANIFEST.txt"
@@ -479,20 +625,44 @@ cmd_collect() {
         tab id "$id"
         tab commit "$commit"
         tab platform "$platform$([ "$SDK" = 1 ] && echo -sdk)-$arch"
-        tab version "${NATRON_VERSION:-}"
+        tab version "$version"
     } > "$manifest"
     for g in ${gitdirs[@]+"${gitdirs[@]}"}; do
         [ -d "$g" ] || continue
         tab git "$(basename "$g")" "$(git -C "$g" config --get remote.origin.url)" "$(git -C "$g" rev-parse HEAD)" >> "$manifest"
     done
-    case "$platform" in
-        linux) collect_linux "$natron" "$manifest" ;;
-        macos) collect_macos "$out" "$manifest" "$@" ;;
-        windows) collect_windows "$natron" "$manifest" "$@" ;;
-        *) die "collect: unknown platform $platform" ;;
-    esac
+    if [ "$id" != "Natron-$commit" ]; then
+        # the build scripts of a plug-in bundle's libraries and of its licences: Natron's tree, at
+        # NATRON_SRC's commit and at the SDK's
+        # (the canonical URL, not the checkout's remote: a local run may have an ssh URL or a path)
+        nurl=https://github.com/NatronGitHub/Natron
+        sdkcommit=""
+        if [ -n "$sdkdir" ]; then sdkcommit=$(awk -F'\t' '$1 == "commit" { print $2 }' "$sdkdir/SOURCES-MANIFEST.txt" 2> /dev/null || true); fi
+        for c in "$ncommit" ${sdkcommit:+"$sdkcommit"}; do
+            tab git Natron "$nurl" "$c"
+        done | sort -u >> "$manifest"
+    fi
+    if [ ${#files[@]} -gt 0 ]; then extra_files "${files[@]}" >> "$manifest"; fi
+    if [ -n "$sdkdir" ]; then
+        # the SDK's own list, exact, instead of the platform's listing (the Linux SDK archive)
+        sdk_sources "$sdkdir" "$platform-sdk-$arch" >> "$manifest"
+    elif [ "$nosdk" = 1 ]; then
+        # no SDK: every bundled library is unmapped, unless -x matches it
+        if [ $# -gt 0 ]; then
+            g=$(mktemp)
+            bundled_binaries "$@" | awk '{ print "-\t" $0 }' > "$g"
+            unmapped "$g" >> "$manifest"
+            rm -f "$g"
+        fi
+    else
+        case "$platform" in
+            linux) collect_linux "$natron" "$manifest" ;;
+            macos) collect_macos "$out" "$manifest" "$@" ;;
+            windows) collect_windows "$natron" "$manifest" "$@" ;;
+        esac
+    fi
     if [ "$SDK" = 1 ]; then platform="$platform-sdk"; fi
-    write_sources_txt "$sources_txt" "$id" "$platform-$arch" "${NATRON_VERSION:-}"
+    write_sources_txt "$sources_txt" "$id" "$platform-$arch" "$version"
     [ "$sources_txt" -ef "$out/SOURCES.txt" ] || cp "$sources_txt" "$out/SOURCES.txt"
     if grep -q "^unmapped" "$manifest"; then
         echo "Warning: bundled libraries that no package owns (stage will refuse this manifest):" >&2
@@ -582,7 +752,7 @@ cmd_stage() {
         esac
     done
     shift $((OPTIND - 1))
-    [ -n "$natron" ] && [ -n "$stage" ] && [ $# -gt 0 ] || die "usage: stage -n NATRON_GIT -o STAGEDIR [-u SF_USER] [-L LISTING] DIR..."
+    [ -n "$natron" ] && [ -n "$stage" ] && [ $# -gt 0 ] || die "usage: stage -n GIT -o STAGEDIR [-u SF_USER] [-L LISTING] DIR..."
     for d in "$@"; do
         m="$d/SOURCES-MANIFEST.txt"
         [ -f "$m" ] || die "$d has no SOURCES-MANIFEST.txt"
@@ -656,7 +826,7 @@ cmd_stage() {
         done < "$m"
         (cd "$d" && tar -cf - .) | xz -6 > "$top/$id/$id-sources-$platform.tar.xz"
     done
-    [ -s "$top/$id/$id-src.tar.xz" ] || git_archive "$id" "$natron" "${id#Natron-}" "$top/$id/$id-src.tar.xz"
+    [ -s "$top/$id/$id-src.tar.xz" ] || git_archive "$id" "$natron" "${id##*-}" "$top/$id/$id-src.tar.xz"
     sort -u -o "$stage/upload-upstream.txt" "$stage/upload-upstream.txt"
     while IFS= read -r f; do
         size=$(filesize "$f")
@@ -726,11 +896,15 @@ cmd_prune() {
     [ $# -gt 0 ] || die "usage: prune [-u SF_USER] [-L LISTING] PUBLISHED_COMMIT... (all of them: none means delete everything)"
     work=$(mktemp -d)
     mirror_listing "$user" "$listing" "$work/listing"
-    sed -n 's|^[0-9]* \(Natron-[0-9a-f]*\)/.*|\1|p' "$work/listing" | sort -u > "$work/dirs"
+    # the folders of Natron's commits, and of the plug-in repositories' (<repo>-<commit>, collect -i)
+    # that have a manifest: never another folder of the same form, such as an upstream file's
+    { sed -n 's|^[0-9]* \(Natron-[0-9a-f]*\)/.*|\1|p' "$work/listing"
+      sed -n -E 's|^[0-9]+ ([A-Za-z][A-Za-z0-9._+-]*-[0-9a-f]{40})/SOURCES-MANIFEST-[^/]*\.txt$|\1|p' "$work/listing"; } |
+        sort -u > "$work/dirs"
     : > "$work/kept"
-    echo "# the Natron-<commit> folders without any package left on GitHub (check before running):"
+    echo "# the Natron-<commit> and <repo>-<commit> folders without any package left on GitHub (check before running):"
     while read -r dir; do
-        c=${dir#Natron-}
+        c=${dir##*-}
         keep=0
         for p in "$@"; do
             case "$c" in "$p"*) keep=1 ;; esac
@@ -738,7 +912,8 @@ cmd_prune() {
         if [ "$keep" = 1 ]; then
             echo "$dir" >> "$work/kept"
         else
-            sed -n "s|^[0-9]* \($dir/.*\)|rm $SF_DIR/\1|p" "$work/listing"
+            # (the name as a string, not a regular expression)
+            awk -v d="$dir/" -v top="$SF_DIR/" '{ sub(/^[0-9]+ /, "") } index($0, d) == 1 { print "rm " top $0 }' "$work/listing"
             echo "rmdir $SF_DIR/$dir"
         fi
     done < "$work/dirs"

@@ -39,6 +39,7 @@ DUMP = r'''
 import json
 import os
 import re
+import warnings
 
 import NatronEngine
 from NatronEngine import natron
@@ -58,8 +59,16 @@ def _param_state(param):
                             NatronEngine.ColorParam)):
         state["values"] = [[param.getValueAtTime(t, d) for t in SAMPLE_TIMES]
                            for d in range(dims)]
+    elif isinstance(param, NatronEngine.ChoiceParam):
+        # the option ID, as a project restores it, and the index, whose
+        # getter is deprecated for a StrChoice param (FutureWarning)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", FutureWarning)
+            state["values"] = [[param.getValueIDAtTime(t),
+                                param.getValueAtTime(t)]
+                               for t in SAMPLE_TIMES]
     elif hasattr(param, "getValueAtTime"):
-        # choice, boolean, string: one dimension
+        # boolean, string: one dimension
         state["values"] = [param.getValueAtTime(t) for t in SAMPLE_TIMES]
     elif hasattr(param, "getValue"):
         state["values"] = param.getValue()

@@ -273,8 +273,21 @@ reportKnobSerializationWarning(const std::string& knobName,
     std::cerr << knobName << ": Warning: " << message << std::endl;
     if (appPTR) {
         appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( knobName.c_str() ), QDateTime::currentDateTime(),
-                                         QString::fromUtf8( ( "Warning: " + message ).c_str() ) );
+                                         QString::fromUtf8( ( "Warning: " + message ).c_str() ), false, LogEntry::LogEntryColor(),
+                                         true /*printed*/ );
     }
+}
+
+void
+reportKnobWarning(const KnobI& knob,
+                  const QString& message)
+{
+    const NamedKnobHolder* holder = dynamic_cast<const NamedKnobHolder*>( knob.getHolder() );
+    const QString node = holder ? QString::fromUtf8( holder->getFullyQualifiedName().c_str() ) : QString();
+
+    // printed, e.g. by NatronRenderer, and in the log, as reportKnobSerializationWarning() does
+    std::cerr << node.toStdString() << ": " << message.toStdString() << std::endl;
+    appPTR->writeToErrorLog_mt_safe( node, QDateTime::currentDateTime(), message, false, LogEntry::LogEntryColor(), true /*printed*/ );
 }
 
 void
@@ -1047,54 +1060,22 @@ filterKnobObsoleteCompat(const std::string& pluginID,
     return false;
 }
 
-NATRON_NAMESPACE_ANONYMOUS_ENTER
-
-// The Choice parameters that replaced a Boolean (filterKnobChoiceReplacedBooleanCompat())
-const struct
+// declared in KnobSerialization.h
+bool
+restoreChoiceByOptionID(KnobChoice& knob,
+                        const KnobSerialization& serialization)
 {
-    const char* choice;
-    const char* boolean;
-} choicesReplacingBooleans[] = {
-    { "downscaleFiltering", "prefilter" }, // the Transform plug-ins (SupportExt's ofxsFilter.h) and the Tracker (#2315)
-    { "cloneDownscaleFiltering", "clonePrefilter" }, // RotoPaint and its Clone and Reveal strokes
-};
-
-NATRON_NAMESPACE_ANONYMOUS_EXIT
-
-const char*
-filterKnobChoiceReplacedBooleanCompat(const std::string& choiceName)
-{
-    for (const auto& r : choicesReplacingBooleans) {
-        if (choiceName == r.choice) {
-            return r.boolean;
-        }
+    KnobChoice* choiceSerialized = dynamic_cast<KnobChoice*>( serialization.getKnob().get() );
+    const ChoiceExtraData* choiceData = dynamic_cast<const ChoiceExtraData*>( serialization.getExtraData() );
+    if (!choiceSerialized || !choiceData) {
+        return false;
     }
+    const std::string& optionID = choiceData->_choiceString;
+    // first, try to get the id the easy way ( see choiceMatch() )
+    const int id = knob.choiceRestorationId(choiceSerialized, optionID);
+    knob.choiceRestoration(choiceSerialized, optionID, id, choiceData->_dimensionChoiceStrings, choiceData->_keyframeChoiceStrings);
 
-    return nullptr;
-}
-
-const char*
-filterKnobBooleanReplacedByChoiceCompat(const std::string& booleanName)
-{
-    for (const auto& r : choicesReplacingBooleans) {
-        if (booleanName == r.boolean) {
-            return r.choice;
-        }
-    }
-
-    return nullptr;
-}
-
-void
-loadChoiceFromReplacedBoolean(KnobChoice& choice,
-                              KnobI& savedBoolean)
-{
-    assert( dynamic_cast<KnobBool*>(&savedBoolean) );
-    choice.clone(&savedBoolean); // false and true are the options 0 and 1
-    const int index = choice.getValue();
-    if ( (index >= 0) && ( index < choice.getNumEntries() ) ) {
-        choice.setActiveEntry( choice.getEntry(index) );
-    }
+    return true;
 }
 
 // declared in KnobSerialization.h

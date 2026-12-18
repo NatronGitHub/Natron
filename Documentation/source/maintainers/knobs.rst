@@ -97,9 +97,10 @@ then calls ``KnobHelper::evaluateValueChange``. That brackets the change in
      ``knobChanged`` — for an OpenFX plug-in, the ``kOfxActionInstanceChanged``
      action (``OfxEffectInstance::knobChanged``) — and then
      ``Node::onEffectKnobValueChanged`` and the Python ``onParamChanged``
-     callback. This runs on the calling thread if it is the main thread or if
-     the holder's ``canHandleEvaluateOnChangeInOtherThread()`` returns true;
-     otherwise it is sent to the main thread (``doValueChangeOnMainThread``);
+     callback. This runs on the main thread: on another thread,
+     ``endChanges`` closes the bracket there and posts the changes to the
+     main thread, which handles them later, for every holder (it clears the
+     cached results of the expressions that read the knob at once);
    - the knob's ``valueChanged`` signal, which refreshes its widget;
    - ``refreshListenersAfterValueChange``, which updates the knobs that depend
      on this one (see the next sections).

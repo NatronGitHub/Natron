@@ -35,8 +35,10 @@
 #include <set>
 #include <cstring> // memcpy
 #include <iostream>
+#include <memory>
 
 #include <QDataStream>
+#include <QEvent>
 #include <QDateTime>
 #include <QByteArray>
 #include <QCoreApplication>
@@ -473,6 +475,7 @@ struct KnobHelperPrivate
     std::string name; //< the knob can have a name different than the label displayed on GUI.
     //By default this is the same as label but can be set by calling setName().
     std::string originalName; //< the original name passed to setName() by the user
+    std::string pythonName; //< the name Python gives the knob, if it differs from name (setPythonName())
 
     // Gui related stuff
     bool newLine;
@@ -573,6 +576,7 @@ struct KnobHelperPrivate
         , iconFilePath()
         , name( label_.c_str() )
         , originalName( label_.c_str() )
+        , pythonName()
         , newLine(true)
         , addSeparator(false)
         , itemSpacing(0)
@@ -780,6 +784,9 @@ KnobHelper::deleteKnob()
                 effect->getNode()->removePositionHostOverlay(this);
             }
             effect->getNode()->removeParameterFromPython( getName() );
+            if ( getPythonName() != getName() ) {
+                effect->getNode()->removeParameterFromPython( getPythonName() );
+            }
         }
     }
     _signalSlotHandler.reset();
@@ -1407,6 +1414,10 @@ KnobHelper::cloneCurve(ViewSpec view,
         _signalSlotHandler->s_animationRemoved(view, dimension);
     }
     thisCurve->clone(curve);
+    // the node renders each frame only while its holder knows that it animates (KnobHolder::getHasAnimation())
+    if (_imp->holder) {
+        _imp->holder->updateHasAnimation();
+    }
     // (not animationRemoved_virtual(): the keyframes are replaced, and those that are the same keep their data)
     keyframesCloned_virtual(dimension, curve);
     if (!useGuiCurve) {
@@ -2513,6 +2524,206 @@ KnobHelper::hasAnimation() const
     return false;
 }
 
+// The end of the string literal or of the comment that starts at pos: the position after the closing quote of the
+// string (the closing three quotes of a triple-quoted string), or the position of the newline that ends the comment,
+// or end if it does not end before end; pos if neither starts there. In a string literal, a backslash escapes the next
+// character, as Python reads it, in a raw string too (r"a\"" is not closed by its second quote): "even in a raw
+// literal, quotes can be escaped with a backslash, but the backslash remains in the result" (The Python Language
+// Reference, String and Bytes literals).
+static std::size_t
+skipStringOrComment(const std::string& str,
+                    std::size_t pos,
+                    std::size_t end)
+{
+    assert( (pos < end) && ( end <= str.size() ) );
+    const char c = str[pos];
+
+    if (c == '#') {
+        std::size_t i = pos + 1;
+        while ( (i < end) && (str[i] != '\n') ) {
+            ++i;
+        }
+
+        return i;
+    }
+    if ( (c != '"') && (c != '\'') ) {
+        return pos;
+    }
+    const std::string triple(3, c);
+    const std::string quote = ( (pos + 3 <= end) && (str.compare(pos, 3, triple) == 0) ) ? triple : std::string(1, c);
+    for (std::size_t i = pos + quote.size(); i < end; ++i) {
+        if (str[i] == '\\') {
+            ++i;
+        } else if ( (i + quote.size() <= end) && (str.compare(i, quote.size(), quote) == 0) ) {
+            return i + quote.size();
+        }
+    }
+
+    return end;
+}
+
+typedef std::vector<std::pair<std::size_t, std::size_t> > TextRanges;
+
+// Whether the quote at quotePos starts an f-string: its prefix, the letters right before it, is f or F, alone or with
+// r or R (f, rf, fr, in any case), and is not the end of a longer name
+static bool
+isFStringQuote(const std::string& str,
+               std::size_t quotePos)
+{
+    std::size_t p = quotePos;
+    bool f = false;
+
+    while ( (p > 0) && (quotePos - p < 2) && (str[p - 1] != '\0') && std::strchr("rRfF", str[p - 1]) ) {
+        --p;
+        f = f || (str[p] == 'f') || (str[p] == 'F');
+    }
+
+    return f && ( (p == 0) || !( std::isalnum( (unsigned char)str[p - 1] ) || (str[p - 1] == '_') ) );
+}
+
+static std::size_t addTextRangesOfFString(const std::string& str, std::size_t pos, std::size_t end, TextRanges* ranges);
+static std::size_t addTextRangesOfField(const std::string& str, std::size_t pos, std::size_t end, TextRanges* ranges);
+
+// Adds the [start, end) of each string literal and comment in the code from pos to end, in order, as Python reads them
+// (skipStringOrComment()). In the replacement field of an f-string (inField), it stops at the '}' that ends the field,
+// or at the ':' that starts its format spec, outside the brackets of the field (a walrus is always in parentheses
+// there: f"{x:=10}" is the spec "=10"). Returns where it stopped.
+static std::size_t
+addTextRanges(const std::string& str,
+              std::size_t pos,
+              std::size_t end,
+              bool inField,
+              TextRanges* ranges)
+{
+    int depth = 0; // the parentheses, brackets and braces opened in the field
+    std::size_t i = pos;
+
+    while (i < end) {
+        const char c = str[i];
+        if ( ( (c == '"') || (c == '\'') ) && isFStringQuote(str, i) ) {
+            i = addTextRangesOfFString(str, i, end, ranges);
+            continue;
+        }
+        const std::size_t next = skipStringOrComment(str, i, end);
+        if (next != i) {
+            ranges->push_back( std::make_pair(i, next) );
+            i = next;
+            continue;
+        }
+        if (inField) {
+            if ( (c == '(') || (c == '[') || (c == '{') ) {
+                ++depth;
+            } else if ( (c == ')') || (c == ']') || (c == '}') ) {
+                if (depth == 0) {
+                    return i;
+                }
+                --depth;
+            } else if ( (c == ':') && (depth == 0) ) {
+                return i;
+            }
+        }
+        ++i;
+    }
+
+    return end;
+}
+
+// The replacement field of an f-string whose code starts at pos: its code, then its format spec (after a ':'), which is
+// text, except its nested fields ({...}), e.g. f"{x:#.3g}" or f"{x:>{width}}". Returns the position of the '}' that
+// ends it, or end.
+static std::size_t
+addTextRangesOfField(const std::string& str,
+                     std::size_t pos,
+                     std::size_t end,
+                     TextRanges* ranges)
+{
+    std::size_t i = addTextRanges(str, pos, end, true, ranges);
+
+    if ( (i < end) && (str[i] == ':') ) {
+        std::size_t pieceStart = i;
+        while ( (i < end) && (str[i] != '}') ) {
+            if (str[i] == '{') {
+                ranges->push_back( std::make_pair(pieceStart, i) );
+                i = addTextRangesOfField(str, i + 1, end, ranges);
+                if (i < end) {
+                    ++i; // the '}' is code, as the '{': the backward scan of parseTokenFrom() counts both
+                }
+                pieceStart = i;
+            } else {
+                ++i;
+            }
+        }
+        ranges->push_back( std::make_pair(pieceStart, i) );
+    }
+
+    return i;
+}
+
+// The f-string at pos: its literal parts are text; its replacement fields ({...}, not {{ or }}) are code, which Python
+// runs (e.g. f"{thisNode.a.getValue():.3f}"). Returns the position after its closing quote, or end.
+static std::size_t
+addTextRangesOfFString(const std::string& str,
+                       std::size_t pos,
+                       std::size_t end,
+                       TextRanges* ranges)
+{
+    const char c = str[pos];
+    const std::string triple(3, c);
+    const std::string quote = ( (pos + 3 <= end) && (str.compare(pos, 3, triple) == 0) ) ? triple : std::string(1, c);
+    bool raw = false;
+    for (std::size_t p = pos; (p > 0) && (pos - p < 2) && std::isalpha( (unsigned char)str[p - 1] ); --p) {
+        raw = raw || (str[p - 1] == 'r') || (str[p - 1] == 'R');
+    }
+    std::size_t pieceStart = pos;
+    std::size_t i = pos + quote.size();
+
+    while (i < end) {
+        if (str[i] == '\\') {
+            if ( !raw && (i + 2 < end) && (str[i + 1] == 'N') && (str[i + 2] == '{') ) {
+                // a named escape, \N{...}, is not a field
+                const std::size_t close = str.find('}', i + 2);
+                i = (close == std::string::npos) ? end : close + 1;
+            } else if ( (i + 1 < end) && ( (str[i + 1] == '{') || (str[i + 1] == '}') ) ) {
+                ++i; // a backslash doesn't escape a brace: \{x} is a backslash and a field
+            } else {
+                i += 2;
+            }
+        } else if ( (i + quote.size() <= end) && (str.compare(i, quote.size(), quote) == 0) ) {
+            ranges->push_back( std::make_pair(pieceStart, i + quote.size()) );
+
+            return i + quote.size();
+        } else if ( ( (str[i] == '{') || (str[i] == '}') ) && (i + 1 < end) && (str[i + 1] == str[i]) ) {
+            i += 2; // {{ or }}: a brace of the text
+        } else if (str[i] == '{') {
+            ranges->push_back( std::make_pair(pieceStart, i) );
+            i = addTextRangesOfField(str, i + 1, end, ranges); // at the '}' that ends the field
+            if (i < end) {
+                ++i; // the '}' is code, as the '{': the backward scan of parseTokenFrom() counts both
+            }
+            pieceStart = i;
+        } else {
+            ++i;
+        }
+    }
+    ranges->push_back( std::make_pair( pieceStart, std::min(i, end) ) );
+
+    return end;
+}
+
+// The [start, end) of each string literal and comment of str, in order, as Python reads them: the code of the
+// replacement fields of an f-string is not text
+static TextRanges
+stringAndCommentRanges(const std::string& str)
+{
+    TextRanges ranges;
+
+    addTextRanges(str, 0, str.size(), false, &ranges);
+
+    return ranges;
+}
+
+// The position of the closingChar that matches the openingChar at openingParenthesisPos, outside string literals
+// and comments, or npos
 static std::size_t
 getMatchingParenthesisPosition(std::size_t openingParenthesisPos,
                                char openingChar,
@@ -2521,94 +2732,84 @@ getMatchingParenthesisPosition(std::size_t openingParenthesisPos,
 {
     assert(openingParenthesisPos < str.size() && str.at(openingParenthesisPos) == openingChar);
 
-    int noOpeningParenthesisFound = 0;
-    int i = openingParenthesisPos + 1;
+    const std::size_t size = str.size();
+    int depth = 0;
+    std::size_t i = openingParenthesisPos + 1;
 
-    while ( i < (int)str.size() ) {
-        if (str.at(i) == closingChar) {
-            if (noOpeningParenthesisFound == 0) {
-                break;
-            } else {
-                --noOpeningParenthesisFound;
+    while (i < size) {
+        const std::size_t next = skipStringOrComment(str, i, size);
+        if (next != i) {
+            i = next;
+            continue;
+        }
+        const char c = str[i];
+        if (c == closingChar) {
+            if (depth == 0) {
+                return i;
             }
-        } else if (str.at(i) == openingChar) {
-            ++noOpeningParenthesisFound;
+            --depth;
+        } else if (c == openingChar) {
+            ++depth;
         }
         ++i;
     }
-    if ( i >= (int)str.size() ) {
-        return std::string::npos;
-    }
 
-    return i;
+    return std::string::npos;
 }
 
-// Extract a list of parameters between two parentheses.
-// This code looks very fragile.
-// Whitespace handling was added, but it seems like anything that looks like a more
-// complicated expression with operators would break (see https://github.com/NatronGitHub/Natron/issues/448).
+// Extract the list of arguments between two parentheses: the text between startParenthesis and endParenthesis is
+// split at the commas that are not inside parentheses, brackets, braces, a string literal or a comment, and each
+// argument loses its comments and the whitespace around it. An empty argument is skipped.
 static void
 extractParameters(std::size_t startParenthesis,
                   std::size_t endParenthesis,
                   const std::string& str,
                   std::vector<std::string>* params)
 {
-    std::size_t i = startParenthesis + 1;
-    int insideParenthesis = 0;
+    const std::size_t end = std::min( endParenthesis, str.size() );
+    std::string curParam;
+    int depth = 0;
+    const auto pushParam = [&curParam, params]() {
+        std::size_t first = 0;
+        std::size_t last = curParam.size();
 
-    while ( i < str.size() && (i < endParenthesis || insideParenthesis < 0) ) {
-        std::string curParam;
-        std::size_t prev_i = i;
-        while ( i < str.size() && std::isspace( str.at(i) ) ) {
-            ++i;
+        while ( (first < last) && std::isspace( (unsigned char)curParam[first] ) ) {
+            ++first;
         }
-        if ( i >= str.size() ) {
-            break;
+        while ( (last > first) && std::isspace( (unsigned char)curParam[last - 1] ) ) {
+            --last;
         }
-        if (str.at(i) == '(') {
-            ++insideParenthesis;
-            ++i;
-        } else if (str.at(i) == ')') {
-            --insideParenthesis;
-            ++i;
+        if (last > first) {
+            params->push_back( curParam.substr(first, last - first) );
         }
-        while ( i < str.size() && std::isspace( str.at(i) ) ) {
-            ++i;
-        }
-        if ( i >= str.size() ) {
-            break;
-        }
-        while ( i < str.size() && ((!std::isspace( str.at(i) ) && str.at(i) != ',') || insideParenthesis > 0) ) {
-            curParam.push_back( str.at(i) );
-            ++i;
-            if (str.at(i) == '(') {
-                ++insideParenthesis;
-            } else if (str.at(i) == ')') {
-                if (insideParenthesis > 0) {
-                    --insideParenthesis;
-                } else {
-                    break;
-                }
+        curParam.clear();
+    };
+    std::size_t i = startParenthesis + 1;
+
+    while (i < end) {
+        const char c = str[i];
+        const std::size_t next = skipStringOrComment(str, i, end);
+        if (next != i) {
+            // a string literal is copied whole (its commas and parentheses do not count); a comment is left out
+            if (c != '#') {
+                curParam.append(str, i, next - i);
             }
+            i = next;
+            continue;
         }
-        while ( i < str.size() && std::isspace( str.at(i) ) ) {
+        if ( (c == '(') || (c == '[') || (c == '{') ) {
+            ++depth;
+        } else if ( (c == ')') || (c == ']') || (c == '}') ) {
+            --depth;
+        } else if ( (c == ',') && (depth == 0) ) {
+            pushParam();
             ++i;
+            continue;
         }
-        if ( i >= str.size() ) {
-            break;
-        }
-        if (str.at(i) == ',') {
-            ++i;
-        }
-        if (i == prev_i) {
-            assert(false && "this should not happen");
-            // We didn't move, this is probably a bug.
-            break;
-        }
-        if ( !curParam.empty() ) {
-            params->push_back(curParam);
-        }
+        curParam.push_back(c);
+        ++i;
     }
+    pushParam();
 }
 
 static bool
@@ -2622,6 +2823,9 @@ parseTokenFrom(int fromDim,
                std::string* output)
 {
     std::size_t pos;
+    // the string literals and comments, which Python doesn't run: a token inside one is not a call (e.g. an older
+    // call kept in a comment, "# was thisNode.a.getValue()"), and the backward scan below skips them whole
+    const TextRanges skipped = stringAndCommentRanges(str);
 
 //    std::size_t tokenSize;
     bool foundMatchingToken = false;
@@ -2630,6 +2834,17 @@ parseTokenFrom(int fromDim,
         pos = str.find(token, inputPos);
         if (pos == std::string::npos) {
             return false;
+        }
+        bool inStringOrComment = false;
+        for (std::size_t r = 0; r < skipped.size() && skipped[r].first <= pos; ++r) {
+            if (pos < skipped[r].second) {
+                inStringOrComment = true;
+                inputPos = skipped[r].second;
+                break;
+            }
+        }
+        if (inStringOrComment) {
+            continue;
         }
 
         *tokenStart = pos;
@@ -2680,6 +2895,12 @@ parseTokenFrom(int fromDim,
         }
     }
 
+    // A call that leaves out its last argument, the dimension, as in getValueAtTime(frame - 1), reads the dimension 0:
+    // the default of getValueAtTime(), getDerivativeAtTime() and getIntegrateFromTimeToTime() in Python, and the only
+    // dimension of a parameter whose getValueAtTime() has no dimension argument (BooleanParam, StringParam)
+    if ( !returnsTuple && (dimensionParamPos > 0) && ( (int)params.size() == dimensionParamPos ) ) {
+        params.push_back("0");
+    }
 
     //The get() function does not always returns a tuple
     if ( params.empty() ) {
@@ -2694,14 +2915,38 @@ parseTokenFrom(int fromDim,
         throw std::invalid_argument("Invalid expr");
     }
 
-    std::stringstream ss;
+    // the dimension may be given by its keyword, as in getValueAtTime(frame, dimension=1)
+    std::string dimension = params[dimensionParamPos];
+    {
+        const std::string keyword = "dimension";
+        if (dimension.compare(0, keyword.size(), keyword) == 0) {
+            std::size_t k = keyword.size();
+            while ( (k < dimension.size()) && std::isspace( (unsigned char)dimension[k] ) ) {
+                ++k;
+            }
+            if ( (k < dimension.size()) && (dimension[k] == '=') && ( (k + 1 >= dimension.size()) || (dimension[k + 1] != '=') ) ) {
+                dimension = dimension.substr(k + 1);
+            }
+        }
+    }
+
     /*
        When replacing the getValue() (or similar function) call by addAsDepdendencyOf
-       the parameter prefixing the addAsDepdendencyOf will register itself its dimension params[dimensionParamPos] as a dependency of the expression
-       at the "fromDim" dimension of thisParam
+       the parameter prefixing the addAsDepdendencyOf will register itself its dimension as a dependency of the expression
+       at the "fromDim" dimension of thisParam.
+       The script runs at the top level, after the expression: a dimension that it can't evaluate there, such as the
+       variable of a generator or a comprehension (sum(p.getValue(i) for i in range(2))), registers all the dimensions
+       (-1) instead of making the script fail, which would refuse the expression. (The variable of a for statement does
+       exist there, with its last value: only that dimension is registered.)
      */
-    ss << ".addAsDependencyOf(" << fromDim << ",thisParam," <<  params[dimensionParamPos] << ")\n";
-    std::string toInsert = ss.str();
+    std::stringstream ss;
+    ss << ".addAsDependencyOf(" << fromDim << ",thisParam," << dimension << ")\n"
+       << "except Exception:\n"
+       << "    ";
+    const std::string toInsertTry = ss.str();
+    std::stringstream ssAll;
+    ssAll << ".addAsDependencyOf(" << fromDim << ",thisParam,-1)\n";
+    const std::string toInsertAll = ssAll.str();
 
     // tokenSize = endingParenthesis - tokenStart + 1;
     if ( (*tokenStart < 2) || (str[*tokenStart - 1] != '.') ) {
@@ -2711,33 +2956,25 @@ parseTokenFrom(int fromDim,
     // Find the start of the symbol: back to an operator, a space, a comma or an opening parenthesis, bracket or brace
     // that are not inside the parentheses, brackets or braces of the symbol itself, e.g.
     // getattr(thisGroup, "Blur" + str(n)).size, which stopped at the space and the "+" inside them, so that the script
-    // that registers the dependencies was invalid. A string literal is skipped whole: the characters inside it are
-    // not counted.
-    int i = (int)*tokenStart - 2;
+    // that registers the dependencies was invalid. A string literal or a comment is skipped whole: the characters
+    // inside it are not counted. They are found by the forward scan above (skipped): a comment can't be found from its
+    // end, and "# don't" is not a string.
+    const int symbolEnd = (int)*tokenStart - 1; // the '.' before the token, outside the skipped ranges
+    std::size_t nBefore = 0; // the skipped ranges before the symbol
+    while ( ( nBefore < skipped.size() ) && ( (int)skipped[nBefore].first < symbolEnd ) ) {
+        ++nBefore;
+    }
+    int i = symbolEnd - 1;
     int depth = 0; // the parentheses, brackets and braces closed, from the end of the symbol
     while (i >= 0) {
+        if ( (nBefore > 0) && ( i < (int)skipped[nBefore - 1].second ) ) {
+            // inside a string literal or a comment: back to the character before it
+            --nBefore;
+            i = (int)skipped[nBefore].first - 1;
+            continue;
+        }
         const char c = str[i];
-        if ( (c == '"') || (c == '\'') ) {
-            // back to the opening quote: a quote that an odd number of backslashes precede is escaped ("a\\" ends
-            // with an escaped backslash, not an escaped quote). The same in a raw string (r"..."), as Python reads
-            // it: "even in a raw literal, quotes can be escaped with a backslash, but the backslash remains in the
-            // result" (The Python Language Reference, String and Bytes literals), so r"a\" is not a string.
-            const auto isEscaped = [&str](int pos) {
-                int backslashes = 0;
-                for (int k = pos - 1; (k >= 0) && (str[k] == '\\'); --k) {
-                    ++backslashes;
-                }
-
-                return (backslashes % 2) == 1;
-            };
-            --i;
-            while ( (i >= 0) && !( (str[i] == c) && !isEscaped(i) ) ) {
-                --i;
-            }
-            if (i < 0) {
-                break; // no opening quote: the symbol starts at the start
-            }
-        } else if ( (c == ')') || (c == ']') || (c == '}') ) {
+        if ( (c == ')') || (c == ']') || (c == '}') ) {
             ++depth;
         } else if ( (c == '(') || (c == '[') || (c == '{') ) {
             if (depth == 0) {
@@ -2751,7 +2988,7 @@ parseTokenFrom(int fromDim,
     }
     ++i;
     std::string varName = str.substr(i, *tokenStart - 1 - i);
-    output->append(varName + toInsert);
+    output->append("try:\n    " + varName + toInsertTry + varName + toInsertAll);
 
     //assert(*tokenSize > 0);
     return true;
@@ -3662,7 +3899,7 @@ KnobHelper::setName(const std::string & name,
                 if (throwExceptions) {
                     throw std::runtime_error( message.toStdString() );
                 } else {
-                    appPTR->writeToErrorLog_mt_safe(QString::fromUtf8(getName().c_str()), QDateTime::currentDateTime(), message );
+                    appPTR->writeToErrorLog_mt_safe(QString::fromUtf8(getName().c_str()), QDateTime::currentDateTime(), message, false, LogEntry::LogEntryColor(), true /*printed*/ );
                     std::cerr << message.toStdString() << std::endl;
 
                     return;
@@ -3683,6 +3920,20 @@ const std::string &
 KnobHelper::getOriginalName() const
 {
     return _imp->originalName;
+}
+
+// main thread only, while the node is created or its Python attributes are declared (Node::declarePythonFields());
+// other threads only read it
+void
+KnobHelper::setPythonName(const std::string & name)
+{
+    _imp->pythonName = (name == _imp->name) ? std::string() : name;
+}
+
+const std::string &
+KnobHelper::getPythonName() const
+{
+    return _imp->pythonName.empty() ? _imp->name : _imp->pythonName;
 }
 
 void
@@ -4545,6 +4796,38 @@ KnobHelper::refreshListenersAfterValueChange(ViewSpec view,
 } // KnobHelper::refreshListenersAfterValueChange
 
 void
+KnobHelper::clearListenersExpressionsResults(int dimension)
+{
+    ListenerDimsMap listeners;
+
+    getListeners(listeners);
+    for (ListenerDimsMap::iterator it = listeners.begin(); it != listeners.end(); ++it) {
+        // this runs on another thread than the main one, which may delete the listener meanwhile: keep it alive
+        KnobIPtr slave = it->first.lock();
+        KnobHelper* slaveKnob = dynamic_cast<KnobHelper*>( slave.get() );
+        if (!slaveKnob) {
+            continue;
+        }
+        // the dimensions of the listener that refreshListenersAfterValueChange() would refresh
+        std::set<int> dimensionsToEvaluate;
+        for (std::size_t i = 0; i < it->second.size(); ++i) {
+            if ( it->second[i].isListening && ( (it->second[i].targetDim == dimension) || (it->second[i].targetDim == -1) || (dimension == -1) ) ) {
+                dimensionsToEvaluate.insert(i);
+            }
+        }
+        if ( dimensionsToEvaluate.empty() ) {
+            continue;
+        }
+        for (int i = 0; i < slaveKnob->getDimension(); ++i) {
+            slaveKnob->clearExpressionsResults(i);
+        }
+        if ( !slaveKnob->isListenersNotificationBlocked() ) {
+            slaveKnob->clearListenersExpressionsResults( (dimensionsToEvaluate.size() > 1) ? -1 : *dimensionsToEvaluate.begin() );
+        }
+    }
+}
+
+void
 KnobHelper::cloneExpressions(KnobI* other,
                              int dimension,
                              int otherDimension)
@@ -4994,8 +5277,15 @@ KnobHelper::hasModificationsForSerialization() const
         }
     }
 
-    return hasModifications() ||
-           getIsSecret() != getDefaultIsSecret() || enabledChanged || defValueChanged;
+    // The visible state of a project parameter is Natron's, not project data: not a change to save, and
+    // KnobSerialization saves the default one (a menu's load restores the saved state, KnobChoice::choiceRestoration(),
+    // which is then the default; the other parameters' loads copy the values only, Knob<T>::clone()). E.g. "Natron 2.5
+    // Alpha to Color", shown in a project that comes from Natron 2.5 (ProjectPrivate::showNatron25AlphaToColorIfOn()), is
+    // saved only while it is on (#2792).
+    const KnobHolder* holder = getHolder();
+    const bool secretChanged = ( getIsSecret() != getDefaultIsSecret() ) && !( holder && holder->isProject() );
+
+    return hasModifications() || secretChanged || enabledChanged || defValueChanged;
 }
 
 bool
@@ -5661,22 +5951,12 @@ KnobHolder::KnobHolder(const AppInstancePtr& appInstance)
     : QObject()
     , _imp( new KnobHolderPrivate(appInstance) )
 {
-    QObject::connect( this, SIGNAL(doEndChangesOnMainThread()), this, SLOT(onDoEndChangesOnMainThreadTriggered()) );
-    QObject::connect( this, SIGNAL(doEvaluateOnMainThread(bool,bool)), this,
-                      SLOT(onDoEvaluateOnMainThread(bool,bool)) );
-    QObject::connect( this, SIGNAL(doValueChangeOnMainThread(KnobI*,int,double,ViewSpec,bool)), this,
-                      SLOT(onDoValueChangeOnMainThread(KnobI*,int,double,ViewSpec,bool)) );
 }
 
 KnobHolder::KnobHolder(const KnobHolder& other)
 : QObject()
 , _imp (new KnobHolderPrivate(*other._imp))
 {
-    QObject::connect( this, SIGNAL(doEndChangesOnMainThread()), this, SLOT(onDoEndChangesOnMainThreadTriggered()) );
-    QObject::connect( this, SIGNAL(doEvaluateOnMainThread(bool,bool)), this,
-                     SLOT(onDoEvaluateOnMainThread(bool,bool)) );
-    QObject::connect( this, SIGNAL(doValueChangeOnMainThread(KnobI*,int,double,ViewSpec,bool)), this,
-                     SLOT(onDoValueChangeOnMainThread(KnobI*,int,double,ViewSpec,bool)) );
 }
 
 KnobHolder::~KnobHolder()
@@ -6065,7 +6345,8 @@ createUserKnob(KnobHolder* holder,
                int dimension,
                bool userKnob)
 {
-    KnobIPtr existingKnob = holder->getKnobByName(name);
+    // also the script name of an OFX parameter, which Python gives it
+    KnobIPtr existingKnob = holder->getKnobByPythonName(name);
 
     if (existingKnob) {
         std::shared_ptr<K> ret = std::dynamic_pointer_cast<K>(existingKnob);
@@ -6221,14 +6502,6 @@ KnobHolder::createParametricKnob(const std::string& name,
 }
 
 void
-KnobHolder::onDoEvaluateOnMainThread(bool significant,
-                                     bool refreshMetadata)
-{
-    assert( QThread::currentThread() == qApp->thread() );
-    evaluate(significant, refreshMetadata);
-}
-
-void
 KnobHolder::incrHashAndEvaluate(bool isSignificant,
                                 bool refreshMetadata)
 {
@@ -6236,20 +6509,107 @@ KnobHolder::incrHashAndEvaluate(bool isSignificant,
     evaluate(isSignificant, refreshMetadata);
 }
 
+namespace {
+// What KnobHolder::endChanges() posts to the holder on another thread than the main one: the changes that the outermost
+// bracket collected, and what it counted (KnobHolderPrivate::nbChangesDuringEvaluationBlock and
+// the others), so that the main thread handles them and makes the render request
+class EndChangesEvent
+    : public QEvent
+{
+public:
+    static QEvent::Type eventType()
+    {
+        static const QEvent::Type type = static_cast<QEvent::Type>( QEvent::registerEventType() );
+
+        return type;
+    }
+
+    explicit EndChangesEvent(bool discardRendering_)
+        : QEvent( eventType() )
+        , discardRendering(discardRendering_)
+    {
+    }
+
+    KnobChanges changes;
+    int nbSignificantChanges = 0;
+    int nbChanges = 0;
+    int nbChangesRequiringMetadataRefresh = 0;
+    const bool discardRendering;
+};
+} // anonymous namespace
+
 void
-KnobHolder::onDoEndChangesOnMainThreadTriggered()
+KnobHolder::handleChangesPostedToMainThread()
 {
     assert( QThread::currentThread() == qApp->thread() );
-    endChanges();
+    QCoreApplication::sendPostedEvents( nullptr, EndChangesEvent::eventType() );
+}
+
+bool
+KnobHolder::event(QEvent* e)
+{
+    if ( e->type() != EndChangesEvent::eventType() ) {
+        return QObject::event(e);
+    }
+    assert( QThread::currentThread() == qApp->thread() );
+    EndChangesEvent* changes = static_cast<EndChangesEvent*>(e);
+    // A bracket of this thread, as for a change made on it (beginChanges() reads canSetValue() now): the values that
+    // the handlers set are evaluated with these changes, once.
+    beginChanges();
+    {
+        QMutexLocker l(&_imp->evaluationBlockedMutex);
+        _imp->knobChanged.splice(_imp->knobChanged.end(), changes->changes);
+        _imp->nbSignificantChangesDuringEvaluationBlock += changes->nbSignificantChanges;
+        _imp->nbChangesDuringEvaluationBlock += changes->nbChanges;
+        _imp->nbChangesRequiringMetadataRefresh += changes->nbChangesRequiringMetadataRefresh;
+    }
+    endChanges(changes->discardRendering);
+
+    return true;
+}
+
+// The knob changed handlers run on the main thread, for every holder: an OpenFX effect's are its
+// kOfxActionInstanceChanged, which OFX doesn't list among the actions that "can be called on a render thread"
+// (ofxThreadSafety.rst), and Python callbacks. A value set on another thread, e.g. by a Python render callback or an
+// expression on a node that is not rendering (a node that renders queues it: Node::dequeueActions()), is set at once;
+// its change is handled by an EndChangesEvent (#2698).
+// The bracket closes here, on the thread that opened it: else isSetValueCurrentlyPossible() would answer from the
+// canCurrentlySetValue of its beginChanges() until the main thread runs, and the holder's evaluation would stay
+// blocked. An inner bracket leaves its changes to the outermost one, which posts them all, with what the brackets
+// counted (the main thread's endChanges() counts them as it handles them), and decides whether they request a render
+// (discardRendering), as on one thread. The outermost bracket is that of the holder, whichever thread opened it.
+void
+KnobHolder::endChangesOnAnotherThread(bool discardRendering)
+{
+    std::unique_ptr<EndChangesEvent> posted( new EndChangesEvent(discardRendering) );
+    {
+        QMutexLocker l(&_imp->evaluationBlockedMutex);
+        if (_imp->evaluationBlocked > 0) {
+            --_imp->evaluationBlocked;
+        }
+        if (_imp->evaluationBlocked == 0) {
+            posted->changes.swap(_imp->knobChanged);
+            posted->nbSignificantChanges = _imp->nbSignificantChangesDuringEvaluationBlock;
+            posted->nbChanges = _imp->nbChangesDuringEvaluationBlock;
+            posted->nbChangesRequiringMetadataRefresh = _imp->nbChangesRequiringMetadataRefresh;
+            _imp->nbSignificantChangesDuringEvaluationBlock = 0;
+            _imp->nbChangesDuringEvaluationBlock = 0;
+            _imp->nbChangesRequiringMetadataRefresh = 0;
+        }
+    }
+    if ( posted->changes.empty() && (posted->nbChanges == 0) ) {
+        return;
+    }
+    // The event is handled on the thread of the holder, which must be the main one
+    assert( thread() == qApp->thread() );
+    QCoreApplication::postEvent( this, posted.release() );
 }
 
 bool
 KnobHolder::endChanges(bool discardRendering)
 {
-    bool isMT = QThread::currentThread() == qApp->thread();
-
-    if ( !isMT && !canHandleEvaluateOnChangeInOtherThread() ) {
-        Q_EMIT doEndChangesOnMainThread();
+    if ( QThread::currentThread() != qApp->thread() ) {
+        endChangesOnAnotherThread(discardRendering);
 
         return true;
     }
@@ -6300,7 +6660,7 @@ KnobHolder::endChanges(bool discardRendering)
     bool duringInputChangeAction = false;
     if (isEffect) {
         NodePtr node = isEffect->getNode();
-        if ( isMT && node->duringInputChangedAction() ) {
+        if ( node->duringInputChangedAction() ) {
             duringInputChangeAction = true;
         }
     }
@@ -6314,7 +6674,7 @@ KnobHolder::endChanges(bool discardRendering)
     bool guiFrozen = firstKnobChanged ? getApp() && firstKnobChanged->getKnobGuiPointer() && firstKnobChanged->getKnobGuiPointer()->isGuiFrozenForPlayback() : false;
 
     // Call instanceChanged on each knob.
-    // On the main thread, the consecutive changes with the same reason are a group of value changes
+    // The consecutive changes with the same reason are a group of value changes
     // (beginKnobsValuesChanged()/endKnobsValuesChanged()), e.g. the changes queued by appendValueChange() while the
     // evaluation of the holder is blocked: an OpenFX effect brackets their kOfxActionInstanceChanged actions with a
     // single pair of kOfxActionBeginInstanceChanged and kOfxActionEndInstanceChanged.
@@ -6322,14 +6682,8 @@ KnobHolder::endChanges(bool discardRendering)
     KnobsValuesChangedGroup_RAII group(this);
     for (KnobChanges::iterator it = knobChanged.begin(); it != knobChanged.end(); ++it) {
         if (it->knob && !it->valueChangeBlocked && !isLoadingProject) {
-            if ( !it->originatedFromMainThread && !canHandleEvaluateOnChangeInOtherThread() ) {
-                Q_EMIT doValueChangeOnMainThread(it->knob.get(), it->originalReason, it->time, it->view, it->originatedFromMainThread);
-            } else {
-                if (isMT) {
-                    group.setReason(it->originalReason);
-                }
-                ret |= onKnobValueChanged_public(it->knob.get(), it->originalReason, it->time, it->view, it->originatedFromMainThread);
-            }
+            group.setReason(it->originalReason);
+            ret |= onKnobValueChanged_public(it->knob.get(), it->originalReason, it->time, it->view, it->originatedFromMainThread);
         }
 
         it->knob->computeHasModifications();
@@ -6356,6 +6710,11 @@ KnobHolder::endChanges(bool discardRendering)
     bool hasHadSignificantChange = false;
     bool hasHadAnyChange = false;
     bool mustRefreshMetadata = false;
+    // the changes that another thread made in a bracket that it closed while this one was open, after this one took
+    // its changes (endChangesOnAnotherThread() left them to this bracket): handled by an EndChangesEvent, with the
+    // discardRendering of this bracket, the outermost one, which decides for the brackets nested in it, as it does on
+    // one thread
+    std::unique_ptr<EndChangesEvent> leftOver;
 
     {
         QMutexLocker l(&_imp->evaluationBlockedMutex);
@@ -6376,32 +6735,24 @@ KnobHolder::endChanges(bool discardRendering)
             _imp->nbSignificantChangesDuringEvaluationBlock = 0;
             _imp->nbChangesDuringEvaluationBlock = 0;
             _imp->nbChangesRequiringMetadataRefresh = 0;
+            if ( !_imp->knobChanged.empty() ) {
+                leftOver.reset( new EndChangesEvent(discardRendering) );
+                leftOver->changes.swap(_imp->knobChanged);
+            }
         }
+    }
+    if (leftOver) {
+        QCoreApplication::postEvent( this, leftOver.release() );
     }
 
 
     // Call getClipPreferences & render
     if ( hasHadAnyChange && !discardRendering && !isLoadingProject && !duringInputChangeAction && !isChangeDueToTimeChange && (evaluationBlocked == 0) ) {
-        if (!isMT) {
-            Q_EMIT doEvaluateOnMainThread(hasHadSignificantChange, mustRefreshMetadata);
-        } else {
-            evaluate(hasHadSignificantChange, mustRefreshMetadata);
-        }
+        evaluate(hasHadSignificantChange, mustRefreshMetadata);
     }
 
     return ret;
 } // KnobHolder::endChanges
-
-void
-KnobHolder::onDoValueChangeOnMainThread(KnobI* knob,
-                                        int reason,
-                                        double time,
-                                        ViewSpec view,
-                                        bool originatedFromMT)
-{
-    assert( QThread::currentThread() == qApp->thread() );
-    onKnobValueChanged_public(knob, (ValueChangedReasonEnum)reason, time, view, originatedFromMT);
-}
 
 // see KnobHolder::ValueChangesRecorder
 static thread_local KnobHolder::ValueChanges* gValueChangesRecorded = 0;
@@ -6473,6 +6824,13 @@ KnobHolder::appendValueChange(const KnobIPtr& knob,
         /*if (reason == eValueChangedReasonTimeChanged) {
             return;
            }*/
+    }
+    // On another thread than the main one, the listeners are refreshed later, on the main thread (endChanges(),
+    // refreshListenersAfterValueChange()), but an expression that this thread reads next must not return its result
+    // from before the change (#2698).
+    if ( ( QThread::currentThread() != qApp->thread() ) && !knob->isValueChangesBlocked() && !knob->isListenersNotificationBlocked() &&
+         (reason != eValueChangedReasonTimeChanged) ) {
+        knob->clearListenersExpressionsResults(dimension);
     }
 } // KnobHolder::appendValueChange
 
@@ -6708,6 +7066,24 @@ KnobHolder::getKnobByName(const std::string & name) const
 
     for (U32 i = 0; i < _imp->knobs.size(); ++i) {
         if (_imp->knobs[i]->getName() == name) {
+            return _imp->knobs[i];
+        }
+    }
+
+    return KnobIPtr();
+}
+
+KnobIPtr
+KnobHolder::getKnobByPythonName(const std::string & name) const
+{
+    KnobIPtr knob = getKnobByName(name);
+
+    if (knob) {
+        return knob;
+    }
+    QMutexLocker k(&_imp->knobsMutex);
+    for (U32 i = 0; i < _imp->knobs.size(); ++i) {
+        if (_imp->knobs[i]->getPythonName() == name) {
             return _imp->knobs[i];
         }
     }

@@ -1,0 +1,25 @@
+--- Portfile.orig	2026-12-15 09:07:28
++++ Portfile	2026-12-15 09:07:39
+@@ -5,7 +5,7 @@
+ 
+ name                    py-pyside2
+ version                 5.15.19
+-revision                0
++revision                1
+ 
+ categories-append       devel aqua
+ maintainers             {pmetzger @pmetzger} {mcalhoun @MarcusCalhoun-Lopez} openmaintainer
+@@ -97,9 +97,12 @@
+         qtsvg \
+         qttools \
+         qtwebchannel \
+-        qtwebengine \
+         qtwebsockets
+ 
++    # Natron: no QtWebEngine bindings, so no qt5-qtwebengine (with pulseaudio and FFTW) in the
++    # SDK; skipped explicitly, since the build would use an installed qt5-qtwebengine anyway
++    build.args-append   --skip-modules=WebEngineCore,WebEngine,WebEngineWidgets
++
+     livecheck.type      none
+ } else {
+     livecheck.type      regex

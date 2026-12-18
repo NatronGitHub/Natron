@@ -1,12 +1,13 @@
-# The keyframes of a Roto shape (#2316): a new shape has a keyframe at its frame; with auto-keying (on by default),
-# a point dragged at another frame adds a keyframe there, as do a transform of the points, Add Points and Smooth
-# Points, and the shape is interpolated between its keyframes; the timeline shows the keyframes of the selected
-# shape; the Add Keyframe and Remove Keyframe buttons of the viewer toolbar add and remove the keyframe at the
-# current frame, as do the Remove keyframe and Clear animation buttons of the Roto panel and a deletion in the Curve
-# Editor, where a paste of the keyframes onto themselves keeps them. Add Keyframe at a keyframe and Remove Keyframe
-# where there is none (viewer and panel) are no undo steps. Each edit is undone (Ctrl+Z) and redone, and the
-# rendered alpha follows the shape of the frame; an undo gives the shape back its points and its keyframes (the
-# undo of an edit removes the keyframe it added, from all the points).
+# The keyframes of a Roto shape (#2316): a new shape has a keyframe at its frame; with auto-keying (on by
+# default), a point dragged at another frame adds a keyframe there, as do a transform of the points, Add Points
+# and Smooth Points, and the shape is interpolated between its keyframes; the timeline shows the keyframes of the
+# selected shape; the Add Keyframe and Remove Keyframe buttons of the viewer toolbar add and remove the keyframe
+# at the current frame, as do the Remove keyframe and Clear animation buttons of the Roto panel and a deletion in
+# the Curve Editor, where a paste of the keyframes onto themselves keeps them. Add Keyframe at a keyframe and
+# Remove Keyframe where there is none (viewer and panel), and Clear animation of a shape without keyframes, are no
+# undo steps. Each edit is undone (Ctrl+Z) and redone, and the rendered alpha follows the shape of the frame; an
+# undo gives the shape back its points and its keyframes (the undo of an edit removes the keyframe it added, from
+# all the points).
 import NatronGuiTest
 from natrontest import *
 
@@ -54,13 +55,6 @@ def corner_x(curve, frame):
     return curve.getControlPointPosition(index, frame)[0]
 
 
-def click_at(px, py):
-    NatronGuiTest.penEvent("Viewer1", "move", px, py, "none")
-    NatronGuiTest.penEvent("Viewer1", "press", px, py, "left")
-    NatronGuiTest.penEvent("Viewer1", "release", px, py, "left")
-    wait_idle()
-
-
 def tangent_lengths(curve, i, frame):
     x, y, lx, ly, rx, ry = curve.getControlPointPosition(i, frame)
     return (abs(lx - x) + abs(ly - y), abs(rx - x) + abs(ry - y))
@@ -86,7 +80,7 @@ wait_idle()
 check(len(roto_items(context)) == 1, "the Rectangle drag made %d items" % len(roto_items(context)))
 shape = roto_items(context)[0]
 check(keys(shape) == [1.0], "the keyframes of the new shape: %r" % keys(shape))
-corners = [shape.getControlPointPosition(i, 1)[:2] for i in range(shape.getNumControlPoints())]
+corners = control_points(shape)
 # the bottom right corner
 index = min(range(len(corners)), key=lambda i: (corners[i][0] - (cx + 100)) ** 2 + (corners[i][1] - (cy - 100)) ** 2)
 x1, y1 = corners[index]
@@ -127,7 +121,7 @@ seek(11)
 seek(16)
 NatronGuiTest.sendKey("Viewer1", "Ctrl+A")
 wait_idle()
-pts = [shape.getControlPointPosition(i, 16)[:2] for i in range(shape.getNumControlPoints())]
+pts = control_points(shape, 16)
 margin = 10. / v.getZoom()  # the box is kSelectedCpsBboxMargin = 10 screen pixels larger than the points
 hx, hy = max(p[0] for p in pts) + margin, max(p[1] for p in pts) + margin
 NatronGuiTest.drag("Viewer1", hx, hy, hx + 40, hy + 40, steps=6)
@@ -146,7 +140,7 @@ undo("Viewer1")
 seek(26)
 select_roto_tool("D", "Add Points Tool")
 count = shape.getNumControlPoints()
-click_at(cx, cy + 100)  # the middle of the top side
+click("Viewer1", cx, cy + 100)  # the middle of the top side
 check(shape.getNumControlPoints() == count + 1, "a click with Add Points: %d points" % shape.getNumControlPoints())
 check(keys(shape) == [1.0, 11.0, 26.0], "the keyframes after Add Points at frame 26: %r" % keys(shape))
 undo("Viewer1")
@@ -161,7 +155,7 @@ undo("Viewer1")
 select_roto_tool("D", "Smooth Points Tool")
 corner = min(range(len(corners)), key=lambda i: (corners[i][0] - (cx - 100)) ** 2 + (corners[i][1] - (cy - 100)) ** 2)
 check(tangent_lengths(shape, corner, 26) == (0, 0), "the corner of the rectangle has tangents")
-click_at(*corners[corner])
+click("Viewer1", *corners[corner])
 check(min(tangent_lengths(shape, corner, 26)) > 1, "Smooth Points did not give the corner tangents")
 check(keys(shape) == [1.0, 11.0, 26.0], "the keyframes after Smooth Points at frame 26: %r" % keys(shape))
 undo("Viewer1")
@@ -288,3 +282,11 @@ check(alpha_at(*PROBE) == outside, "the shape of frame 1 is not rendered after t
 redo(panel)
 check(keys(shape) == [], "redo of Clear animation: the keyframes are %r" % keys(shape))
 check_close(corner_x(shape, 1), x1 + 120, TOL, "the corner at frame 1 after the redo of Clear animation")
+
+# Clear animation where the selected shape has no keyframe changes nothing: no undo step (it added one, which the user
+# had to undo too, as Remove keyframe and Add keyframe above)
+steps = undo_index(panel)
+mouse_click(panel_button("Remove all animation"), 3, 3)
+wait_idle()
+check(keys(shape) == [], "Clear animation without keyframes: the keyframes are %r" % keys(shape))
+check(undo_index(panel) == steps, "Clear animation without keyframes made an undo step")

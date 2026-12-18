@@ -41,6 +41,8 @@
 #include <vector>
 
 #include <QCoreApplication>
+#include <QDateTime>
+#include <QString>
 #include <QtCore/QTemporaryDir>
 
 #include <gtest/gtest.h>
@@ -60,6 +62,7 @@
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
+#include "Engine/KnobSerialization.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/LogEntry.h"
 #include "Engine/Node.h"
@@ -300,6 +303,105 @@ TEST_F(OfxSuiteStatusTest, MessageStatus)
     EXPECT_EQ( kOfxStatFailed, suite->message(0, "NotAMessageType", 0, "OfxSuiteStatus: %s", "host unknown") );
 }
 
+namespace {
+// the number of occurrences of what in text
+int
+countOf(const std::string& text,
+        const std::string& what)
+{
+    int n = 0;
+    for (std::string::size_type pos = text.find(what); pos != std::string::npos; pos = text.find(what, pos + what.size())) {
+        ++n;
+    }
+
+    return n;
+}
+} // anonymous namespace
+
+// In background mode (NatronRenderer, and the tests), where nothing shows the error log, a kOfxMessageLog message of
+// an effect, and a host-level (NULL handle) log, warning or error message, which only go to the log, are also printed
+// on stderr, once, under their context (the node's label, "Plug-in"), as every entry of the log is when it is written;
+// and AppManager::showErrorLog(), which prints the log on stdout, doesn't print them again (#2639).
+TEST_F(OfxSuiteStatusTest, LogMessagesPrintedOnceInBackground)
+{
+    if ( skipped() ) {
+        return;
+    }
+    ASSERT_TRUE( appPTR->isBackground() );
+    const OfxMessageSuiteV1* suite = (const OfxMessageSuiteV1*)fetchSuite(kOfxMessageSuite, 1);
+    ASSERT_TRUE(suite != 0);
+    appPTR->clearErrorLog_mt_safe();
+    testing::internal::CaptureStderr();
+    EXPECT_EQ( kOfxStatOK, suite->message(_effect, kOfxMessageLog, 0, "OfxSuiteStatus: %s", "effect log") );
+    EXPECT_EQ( kOfxStatOK, suite->message(0, kOfxMessageLog, 0, "OfxSuiteStatus: %s", "host log") );
+    EXPECT_EQ( kOfxStatOK, suite->message(0, kOfxMessageWarning, 0, "OfxSuiteStatus: %s", "host warning") );
+    EXPECT_EQ( kOfxStatOK, suite->message(0, kOfxMessageError, 0, "OfxSuiteStatus: %s", "host error") );
+    const std::string printed = testing::internal::GetCapturedStderr();
+    EXPECT_EQ( 1, countOf(printed, _node->getLabel() + ": OfxSuiteStatus: effect log") ) << printed;
+    EXPECT_EQ( 1, countOf(printed, "Plug-in: OfxSuiteStatus: host log") ) << printed;
+    EXPECT_EQ( 1, countOf(printed, "Plug-in: OfxSuiteStatus: host warning") ) << printed;
+    EXPECT_EQ( 1, countOf(printed, "Plug-in: OfxSuiteStatus: host error") ) << printed;
+    // they stay in the log
+    std::list<LogEntry> entries;
+    appPTR->getErrorLog_mt_safe(&entries);
+    EXPECT_EQ( 4u, entries.size() );
+
+    // so is any other entry of the log, when it is written (e.g. the OpenGL or auto-save messages), unless the code
+    // that wrote it printed it; and the log, printed later, doesn't print them again
+    testing::internal::CaptureStdout();
+    testing::internal::CaptureStderr();
+    appPTR->writeToErrorLog_mt_safe( QString::fromUtf8("OfxSuiteStatus"), QDateTime::currentDateTime(), QString::fromUtf8("written to the log") );
+    appPTR->writeToErrorLog_mt_safe( QString::fromUtf8("OfxSuiteStatus"), QDateTime::currentDateTime(), QString::fromUtf8("printed by its writer"),
+                                     false, LogEntry::LogEntryColor(), true /*printed*/ );
+    appPTR->showErrorLog();
+    const std::string printedLater = testing::internal::GetCapturedStderr();
+    const std::string shown = testing::internal::GetCapturedStdout();
+    EXPECT_EQ( 1, countOf(printedLater, "OfxSuiteStatus: written to the log") ) << printedLater;
+    EXPECT_EQ( 0, countOf(printedLater, "printed by its writer") ) << printedLater;
+    EXPECT_EQ( 0, countOf(shown, "OfxSuiteStatus") ) << shown;
+    appPTR->getErrorLog_mt_safe(&entries);
+    EXPECT_EQ( 6u, entries.size() );
+    appPTR->clearErrorLog_mt_safe();
+}
+
+// The same for the other messages that go to the log in background mode: an error that a plug-in posts during a render,
+// on a thread other than the main thread (Node::message()), is printed once, and the log is not printed with it (it
+// printed every entry again for each error); a load warning, printed when it is written
+// (reportKnobSerializationWarning()), is not printed again with the log (#2639).
+TEST_F(OfxSuiteStatusTest, ThreadErrorsAndLoadWarningsPrintedOnceInBackground)
+{
+    if ( skipped() ) {
+        return;
+    }
+    ASSERT_TRUE( appPTR->isBackground() );
+    const OfxMessageSuiteV1* suite = (const OfxMessageSuiteV1*)fetchSuite(kOfxMessageSuite, 1);
+    ASSERT_TRUE(suite != 0);
+    appPTR->clearErrorLog_mt_safe();
+    testing::internal::CaptureStdout();
+    testing::internal::CaptureStderr();
+    OfxStatus first = kOfxStatFailed, second = kOfxStatFailed;
+    const OfxImageEffectHandle effect = _effect;
+    std::thread thread([suite, effect, &first, &second]() {
+        first = suite->message(effect, kOfxMessageError, 0, "OfxSuiteStatus: %s", "thread error 1");
+        second = suite->message(effect, kOfxMessageError, 0, "OfxSuiteStatus: %s", "thread error 2");
+    });
+    thread.join();
+    reportKnobSerializationWarning("OfxSuiteStatusKnob", "OfxSuiteStatus: load warning");
+    const std::string printed = testing::internal::GetCapturedStderr();
+    const std::string shownWithMessages = testing::internal::GetCapturedStdout();
+    EXPECT_EQ(kOfxStatOK, first);
+    EXPECT_EQ(kOfxStatOK, second);
+    EXPECT_EQ( 1, countOf(printed, _node->getLabel() + ": OfxSuiteStatus: thread error 1") ) << printed;
+    EXPECT_EQ( 1, countOf(printed, _node->getLabel() + ": OfxSuiteStatus: thread error 2") ) << printed;
+    EXPECT_EQ( 1, countOf(printed, "OfxSuiteStatus: load warning") ) << printed;
+    EXPECT_EQ( 0, countOf(shownWithMessages, "OfxSuiteStatus:") ) << shownWithMessages;
+    testing::internal::CaptureStdout();
+    appPTR->showErrorLog();
+    const std::string shown = testing::internal::GetCapturedStdout();
+    EXPECT_EQ( 0, countOf(shown, "OfxSuiteStatus:") ) << shown;
+    appPTR->clearErrorLog_mt_safe();
+}
+
 // progressUpdate: "kOfxStatErrBadHandle - the progress handle was invalid": there is no progress task to
 // update before progressStart. Natron's progress panel answered kOfxStatReplyNo, which means "abort".
 TEST_F(OfxSuiteStatusTest, ProgressUpdateWithoutStart)
@@ -347,6 +449,48 @@ TEST_F(OfxSuiteStatusTest, GotoTime)
     EXPECT_EQ( -3, timeline->currentFrame() );
 
     timeline->seekFrame(startFrame, false, 0, eTimelineChangeReasonOtherSeek);
+}
+
+// The progress and timeline suites: "kOfxStatErrBadHandle - effectInstance was invalid" (ofxProgress.h), "the effect
+// handle was invalid" (ofxTimeLine.h). A pointer that is not an effect is told by the magic number of
+// ImageEffect::Base (HostSupport's effectBaseFromHandle()); it used to be cast and dynamic_cast.
+TEST_F(OfxSuiteStatusTest, EffectHandleNotAnEffect)
+{
+    if ( skipped() ) {
+        return;
+    }
+    const OfxProgressSuiteV1* progress = (const OfxProgressSuiteV1*)fetchSuite(kOfxProgressSuite, 1);
+    const OfxTimeLineSuiteV1* timeline = (const OfxTimeLineSuiteV1*)fetchSuite(kOfxTimeLineSuite, 1);
+    ASSERT_TRUE(progress && timeline);
+    std::vector<unsigned char> notAnEffect(256, 0);
+    void* bad = &notAnEffect[0];
+
+    EXPECT_EQ( kOfxStatErrBadHandle, progress->progressStart(bad, "OfxSuiteStatus") );
+    EXPECT_EQ( kOfxStatErrBadHandle, progress->progressUpdate(bad, 0.5) );
+    EXPECT_EQ( kOfxStatErrBadHandle, progress->progressEnd(bad) );
+    double time = 0., first = 0., last = 0.;
+    EXPECT_EQ( kOfxStatErrBadHandle, timeline->getTime(bad, &time) );
+    EXPECT_EQ( kOfxStatErrBadHandle, timeline->gotoTime(bad, 1.) );
+    EXPECT_EQ( kOfxStatErrBadHandle, timeline->getTimeBounds(bad, &first, &last) );
+    EXPECT_EQ( kOfxStatOK, timeline->getTime(_effect, &time) );
+}
+
+// kOfxPropType: "kOfxTypeParameterInstance" is the "string value on the kOfxPropType property for all parameter
+// instances" (ofxParam.h); a parameter instance used to keep its descriptor's kOfxTypeParameter
+TEST_F(OfxSuiteStatusTest, ParamInstanceType)
+{
+    if ( skipped() ) {
+        return;
+    }
+    const OfxParameterSuiteV1* params = NatronTestPlugin::parameterSuite();
+    const OfxPropertySuiteV1* props = NatronTestPlugin::propertySuite();
+    OFX::Host::Param::Instance* value = NatronTestPlugin::ofxParam(_node, "doubleFrom");
+    ASSERT_TRUE(params && props && value);
+    OfxPropertySetHandle valueProps = 0;
+    ASSERT_EQ( kOfxStatOK, params->paramGetPropertySet( (OfxParamHandle)value->getHandle(), &valueProps ) );
+    const char* type = 0;
+    ASSERT_EQ( kOfxStatOK, props->propGetString(valueProps, kOfxPropType, 0, &type) );
+    EXPECT_STREQ(kOfxTypeParameterInstance, type);
 }
 
 #ifdef OFX_SUPPORTS_OPENGLRENDER
@@ -408,6 +552,12 @@ TEST_F(OfxSuiteStatusTest, RequestDialog)
 
     // no handle, and no action of an effect running on this thread: no effect to send it to
     EXPECT_EQ( kOfxStatFailed, suite->requestDialog(0, 0, 0) );
+
+    // a handle that is not an effect (the magic number of ImageEffect::Base, effectBaseFromHandle()): ofxDialog.h has
+    // no kOfxStatErrBadHandle, so kOfxStatFailed, and no dialog; without the check, it was cast and dynamic_cast
+    std::vector<unsigned char> notAnEffect(256, 0);
+    EXPECT_EQ( kOfxStatFailed, suite->requestDialog( (OfxImageEffectHandle)&notAnEffect[0], 0, 0 ) );
+    EXPECT_EQ( dialogs + 2, NatronTestPlugin::counter("Params.dialog") );
 }
 
 // A request queued from another thread, then the node is destroyed before the main thread processes it:
@@ -587,6 +737,30 @@ TEST(OfxActionStatus, RenderFailureMessage)
         // the printed message names the node and the type of the message (#2067)
         const std::string line = "Persistent message: " + node->getScriptName_mt_safe() + " error: " + c.message + "\n";
         EXPECT_NE( std::string::npos, output.find(line) ) << c.id << ": " << output;
+    }
+}
+
+// kOfxActionPurgeCaches and kOfxActionSyncPrivateData may return "kOfxStatOK, kOfxStatReplyDefault,
+// kOfxStatErrFatal, kOfxStatFailed" (OFX 1.5.1, ofxCore.h). Natron sends both when it purges the caches of an
+// effect (OfxEffectInstance::purgeCaches(), on "Clear all caches"): each failure is accepted, and the second
+// action is still sent after a failed first one. A build with assertions used to abort on the failures (#1385).
+TEST(OfxActionStatus, PurgeCachesAndSyncPrivateDataFailures)
+{
+    if ( !canRunActionStatusTest() ) {
+        return;
+    }
+    const OfxStatus statuses[] = { kOfxStatOK, kOfxStatFailed, kOfxStatErrFatal };
+    for (OfxStatus status : statuses) {
+        NatronTest::NodeScope nodes;
+        NodePtr node = createActionStatusNode(nodes);
+        ASSERT_TRUE( bool(node) ) << status;
+        CounterScope purgeStatus("ActionStatus.status.purgeCaches", status);
+        CounterScope syncStatus("ActionStatus.status.syncPrivateData", status);
+        const int purges = NatronTestPlugin::counter("ActionStatus.purgeCaches");
+        const int syncs = NatronTestPlugin::counter("ActionStatus.syncPrivateData");
+        node->getEffectInstance()->purgeCaches();
+        EXPECT_EQ( 1, NatronTestPlugin::counter("ActionStatus.purgeCaches") - purges ) << status;
+        EXPECT_EQ( 1, NatronTestPlugin::counter("ActionStatus.syncPrivateData") - syncs ) << status;
     }
 }
 

@@ -37,7 +37,6 @@
 #include "Global/Macros.h"
 
 #include <map>
-#include <sstream>
 #include <string>
 #include <vector>
 
@@ -438,17 +437,7 @@ TEST_F(OfxChoiceOrderTest, ProjectRestoresTheSavedIndex)
 {
     SKIP_IF_NO_PLUGIN();
     _ordered->setValue(2); // OptC
-    NodeSerializationPtr saved = std::make_shared<NodeSerialization>(_node);
-    std::stringstream ss;
-    {
-        boost::archive::xml_oarchive oArchive(ss);
-        oArchive << boost::serialization::make_nvp("Node", *saved);
-    }
-    NodeSerializationPtr loaded = std::make_shared<NodeSerialization>();
-    {
-        boost::archive::xml_iarchive iArchive(ss);
-        iArchive >> boost::serialization::make_nvp("Node", *loaded);
-    }
+    NodeSerializationPtr loaded = NatronTest::loadNode( NatronTest::saveNode(_node) );
     bool found = false;
     for (NodeSerialization::KnobValues::const_iterator it = loaded->getKnobsValues().begin(); it != loaded->getKnobsValues().end(); ++it) {
         if ( (*it)->getName() == "ordered" ) {

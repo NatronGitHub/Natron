@@ -54,7 +54,11 @@
 //   (kNatronOfxParamPropChoiceCascading), with the tooltips (kOfxParamPropChoiceLabelOption) A dark red, A light red
 //   and none;
 // - strLong: enums an.enum.longer.than.the.short.string.buffer.one and ...two, options Long one, Long two (longer than
-//   the short-string buffer of std::string, so a replaced string gets another buffer).
+//   the short-string buffer of std::string, so a replaced string gets another buffer);
+// - strSameLabels: enums one, two, other, options Same, Same, Other, default other (two options with one label);
+// - strCase: enums ab, AB, cd, ef, options Lower, Upper, EF, Default, default ef (two enums that differ by letter
+//   case only, and an option whose label differs from the enum of another by letter case only, #2953);
+// - StrCase: the same as strCase (two params whose names differ by letter case only, #2935).
 // Counters ("StrChoice.*"): defined / defineFailed (paramDefine of the StrChoice params), instanceChanged
 // (of "str") and value.<enum> (the value of "str" that instanceChanged read), getFailed, instanceChanged.strAnimates,
 // restoresChoiceAsStrChoice.<value> / .missing (kNatronOfxParamHostPropRestoresChoiceAsStrChoice, read at the describe),
@@ -265,6 +269,20 @@ describeInContextStrChoice(OfxImageEffectHandle effect)
     const bool cascadingSet = props && (gPropSuite->propSetInt(props, kNatronOfxParamPropChoiceCascading, 0, 1) == kOfxStatOK) &&
                               (gPropSuite->propSetStringN(props, kOfxParamPropChoiceLabelOption, 3, tooltips) == kOfxStatOK);
     natronTestIncrementCounter(cascadingSet ? "StrChoice.cascadingSet" : "StrChoice.cascadingFailed");
+    const char* const sameLabelsEnums[] = { "one", "two", "other" };
+    const char* const sameLabelsOptions[] = { "Same", "Same", "Other" };
+    props = defineStrChoice(paramSet, "strSameLabels", sameLabelsEnums, sameLabelsOptions, 3);
+    if (props) {
+        gPropSuite->propSetString(props, kOfxParamPropDefault, 0, "other");
+    }
+    const char* const caseEnums[] = { "ab", "AB", "cd", "ef" };
+    const char* const caseOptions[] = { "Lower", "Upper", "EF", "Default" };
+    for (const char* name : { "strCase", "StrCase" }) {
+        props = defineStrChoice(paramSet, name, caseEnums, caseOptions, 4);
+        if (props) {
+            gPropSuite->propSetString(props, kOfxParamPropDefault, 0, "ef");
+        }
+    }
     const char* const animatesEnums[] = { "a", "b", "c" };
     const char* const animatesOptions[] = { "Option A", "Option B", "Option C" };
     props = defineStrChoice(paramSet, "strAnimates", animatesEnums, animatesOptions, 3);

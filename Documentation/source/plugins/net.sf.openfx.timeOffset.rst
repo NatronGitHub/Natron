@@ -9,14 +9,12 @@ TimeOffset node
 
 |pluginIcon| 
 
-*This documentation is for version 1.0 of TimeOffset (net.sf.openfx.timeOffset).*
+*This documentation is for version 2.0 of TimeOffset (net.sf.openfx.timeOffset).*
 
 Description
 -----------
 
 Move the input clip forward or backward in time. This can also reverse the order of the input frames so that last one is first.
-
-See also https://web.archive.org/web/20220627025738/http://www.opticalenquiry.com/nuke/index.php?title=TimeOffset
 
 Inputs
 ------
@@ -34,15 +32,19 @@ Controls
 
 .. cssclass:: longtable
 
-+--------------------------------------------+---------+---------+-----------------------------------------------------------------+
-| Parameter / script name                    | Type    | Default | Function                                                        |
-+============================================+=========+=========+=================================================================+
-| Time Offset (Frames) / ``timeOffset``      | Integer | 0       | Offset in frames (frame f from the input will be at f+offset)   |
-+--------------------------------------------+---------+---------+-----------------------------------------------------------------+
-| Reverse Input / ``reverseInput``           | Boolean | Off     | Reverse the order of the input frames so that last one is first |
-+--------------------------------------------+---------+---------+-----------------------------------------------------------------+
-| Clip to Input Range / ``clipToInputRange`` | Boolean | Off     | Never ask for frames outside of the input frame range.          |
-+--------------------------------------------+---------+---------+-----------------------------------------------------------------+
++--------------------------------------------+---------+--------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Parameter / script name                    | Type    | Default      | Function                                                                                                                                                                  |
++============================================+=========+==============+===========================================================================================================================================================================+
+| Mode / ``roundingMode``                    | Choice  | Whole Frames | | How Time Offset is used.                                                                                                                                                |
+|                                            |         |              | | **Whole Frames (whole)**: Truncate Time Offset toward zero to a whole number of frames (e.g. 5.7 gives 5, -5.5 gives -5).                                               |
+|                                            |         |              | | **Fractional Time (fractional)**: Use the exact Time Offset, which may ask the input for times between frames (the frame range is still offset by the truncated value). |
++--------------------------------------------+---------+--------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Time Offset (Frames) / ``timeOffset``      | Double  | 0            | Offset in frames (frame f from the input will be at f+offset)                                                                                                             |
++--------------------------------------------+---------+--------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Reverse Input / ``reverseInput``           | Boolean | Off          | Reverse the order of the input frames so that last one is first                                                                                                           |
++--------------------------------------------+---------+--------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Clip to Input Range / ``clipToInputRange`` | Boolean | Off          | Never ask for frames outside of the input frame range.                                                                                                                    |
++--------------------------------------------+---------+--------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 
 .. |pluginIcon| image:: net.sf.openfx.timeOffset.png
    :width: 10.0%

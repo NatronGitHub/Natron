@@ -9,9 +9,10 @@ This chapter explains how to install, update and uninstall Natron on Windows.
 Requirements
 ------------
 
-Natron needs 64-bit Windows 10 or later on an x86-64 processor, or Windows 11 on
-an ARM64 processor (a preview, see below), and a graphics card with OpenGL 2.0.
-See :ref:`system-requirements` for the details.
+Natron needs Windows 10 or later, 64-bit, on an
+:ref:`x86-64 processor with SSE4.2 <check-processor>` (most processors since
+2009–2011), or Windows 11 on an ARM64 processor (a preview, see below), and a
+graphics card with OpenGL 2.0. See :ref:`system-requirements` for the details.
 
 Download
 --------

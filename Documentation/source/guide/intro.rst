@@ -20,7 +20,7 @@ Theory
 
 The math behind compositing was formalized by Porter & Duff [PorterDuff1984]_ after the preliminary work by Wallace [Wallace1981]_. More information about the theory behind compositing can be found in the works of Jim Blinn [Blinn1994a]_ [Blinn1994b]_ and Alvy Ray Smith [Smith1995]_.
 
-Compositing theory also introduces the notion of "premultiplied" RGB values, or "associated alpha", and there is still a lot of `debate <https://groups.google.com/forum/#!topic/ocio-dev/ZehKhUFqhjc>`_ about `premultiplying or not <https://web.archive.org/web/20161228231715/http://lists.openimageio.org/pipermail/oiio-dev-openimageio.org/2011-December/004709.html>`_.
+Compositing theory also introduces the notion of "premultiplied" RGB values, or "associated alpha", and there is still a lot of `debate <https://groups.google.com/g/ocio-dev/c/ZehKhUFqhjc>`_ about `premultiplying or not <https://web.archive.org/web/20161228231715/http://lists.openimageio.org/pipermail/oiio-dev-openimageio.org/2011-December/004709.html>`_.
 
 Like other modern compositors, Natron uses premultiplied alpha by default, because images are stored internally as floating-point values.
 
@@ -34,7 +34,7 @@ Most of what these books describe also applies to Natron, and it is a good idea 
 Video tutorials for Natron, and for other compositors such as Nuke or Fusion, are available on YouTube and Vimeo.
 
 
-.. [Wikipedia] `Compositing <https://en.wikipedia.org/wiki/Compositing>`_, in Wikipedia, retrieved Sep. 14, 2016 from https://en.wikipedia.org/wiki/Compositing
+.. [Wikipedia] `Compositing <https://en.wikipedia.org/wiki/Compositing>`_, in Wikipedia, retrieved Dec. 16, 2026.
 
 .. [PorterDuff1984] Porter, Thomas; Tom Duff (1984). `"Compositing Digital Images" <https://keithp.com/~keithp/porterduff/p253-porter.pdf>`_. Computer Graphics. 18 (3): 253–259. `doi:10.1145/800031.808606 <https://doi.org/10.1145/800031.808606>`_
 

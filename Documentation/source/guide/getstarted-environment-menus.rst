@@ -4,7 +4,7 @@
 Using the menus
 ===============
 
-Natron has a menu bar, and context menus that open with a right-click in most panels. When a command has a keyboard shortcut, the menu shows it. The shortcuts below are the defaults: you can change them in the *Shortcut Editor* tab of the Preferences.
+Natron has a menu bar, and context menus that open with a right-click in most panels. When a command has a keyboard shortcut, the menu shows it. The shortcuts below are the defaults: you can change them in the :ref:`Shortcut Editor <getstarted-environment-shortcut-editor>` tab of the Preferences.
 
 The menu bar
 ############
@@ -108,7 +108,8 @@ Layout menu
 .. image:: _images/menu_layout_01.png
 
 
-The layout is the arrangement of the panels in the Natron window. This menu lets you save and load layouts.
+The layout is the arrangement of the panels in the Natron window (see
+:doc:`getstarted-environment-panes`). This menu lets you save and load layouts.
 
 Useful for:
 

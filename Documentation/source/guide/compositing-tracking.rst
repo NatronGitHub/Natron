@@ -242,10 +242,30 @@ The transform is computed again at the end of every tracking run. With
 whenever a parameter that affects it changes; when it is off, press
 **Compute** after such changes.
 
-**Filter**, **Clamp**, **Black Outside** and **Downscale Filtering** (see
-:doc:`thenodes-common-properties`) set how the transform filters the image.
-They are shown in the Transform tab when **Motion Type** is not None, and are
-copied to the exported node.
+In the current Tracker, **Filter**, **Clamp**, **Deringing**, **Black
+Outside**, **Downscale Filtering** and **Extend Edges** (see
+:doc:`thenodes-common-properties` and :doc:`compositing-transform-filtering`)
+set how the transform filters the image, with both Transform Types. **Clamp** sets the negative output values to
+0, and keeps the values above 0. **Deringing** limits the ringing of the sharp
+filters (the halos that filters such as Lanczos add at edges) to the range of
+the nearby source values. **Extend Edges** (off by default, and available only
+when **Black Outside** is unchecked) makes the output also cover the area of the
+input image, filled with its repeated edge pixels, so that a stabilized image
+leaves no transparent area where the input was. They are shown in the
+Transform tab when **Motion Type** is not None, and are copied to the exported
+node, which is the same version of Transform or CornerPin as the one the
+Tracker uses, so that they mean the same there.
+
+The Tracker of Natron 2.5 is kept as version 1 of the Tracker node, so that
+the projects and PyPlugs of Natron 2.5 render as before: they open with it,
+since they saved the version of each node. It uses version 1 of Transform and
+CornerPin, inside it and on export, whose **Clamp** limits the ringing of the
+sharp filters to the range of the nearby source values, as in Natron 2.5. It
+has no **Deringing**, **Downscale Filtering** or **Extend Edges**, and filters
+where the image is scaled down as Natron 2.5 did (Supersampling). The
+trackers of Natron 1 projects export to version 1 of CornerPin too. Version 1
+is obsolete: the menus offer only the current Tracker, which is also what a
+Python script gets when it creates a Tracker without a version.
 
 The Tracker can apply the transform to its own input, which is how you
 stabilize the tracked image. You can also export the transform to another

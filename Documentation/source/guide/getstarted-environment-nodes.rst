@@ -53,7 +53,7 @@ There are three ways to create a node:
   :kbd:`.`  Dot
   ========= ============
 
-  You can give a shortcut to any other node in the *Shortcut Editor* tab of
+  You can give a shortcut to any other node in the :ref:`Shortcut Editor <getstarted-environment-shortcut-editor>` tab of
   the Preferences.
 - Choose the node in the :doc:`toolbar <getstarted-environment-toolbar>`.
 

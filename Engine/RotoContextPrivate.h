@@ -65,6 +65,23 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/ViewIdx.h"
 #include "Engine/EngineFwd.h"
 
+// The major versions of the plug-ins of the internal nodes of RotoPaint (RotoDrawableItem::createNodes(),
+// RotoDrawableItem::createBlendNodes(), RotoContext::getOrCreateGlobalMergeNode()), whose parameters Natron reads and
+// sets. A new major breaks the compatibility of a plug-in: the internal nodes would get it, in the items of existing
+// projects too, and Natron would silently ignore the parameters that changed, as FrameHold 2's First Frame, a double
+// where FrameHold 1's is an integer (#2930). A later major is a change of these numbers, with the code that reads its
+// parameters. Without that major, a node gets the closest one above, else the highest
+// (AppManager::findBestPluginVersion()). The nodes are created also when their major is obsolete (openfx-misc marks
+// the older majors obsolete, which deactivates them) or disabled in the Preferences
+// (kCreateNodeArgsPropAllowNonUserCreatablePlugins).
+#define kRotoPaintBlurCImgMajorVersion 5
+#define kRotoPaintConstantMajorVersion 1
+#define kRotoPaintFrameHoldMajorVersion 1
+#define kRotoPaintMergeMajorVersion 3
+#define kRotoPaintRotoMajorVersion 1
+#define kRotoPaintTimeOffsetMajorVersion 2
+#define kRotoPaintTransformMajorVersion 2
+
 #define ROTO_DEFAULT_OPACITY 1.
 #define ROTO_DEFAULT_FEATHER 1.5
 #define ROTO_DEFAULT_FEATHERFALLOFF 1.
@@ -158,7 +175,8 @@ CLANG_DIAG_ON(uninitialized)
 
 #define kRotoBrushSpacingParam "brushSpacing"
 #define kRotoBrushSpacingParamLabel "Brush Spacing"
-#define kRotoBrushSpacingParamHint "Spacing between stamps of the paint brush"
+#define kRotoBrushSpacingParamHint "Spacing between stamps of the paint brush, as a fraction of the brush size: 1 for " \
+    "stamps that touch, more for stamps apart."
 
 #define kRotoBrushHardnessParam "brushHardness"
 #define kRotoBrushHardnessParamLabel "Brush Hardness"
@@ -257,24 +275,8 @@ CLANG_DIAG_ON(uninitialized)
 
 #define kRotoBrushDownscaleFilteringParam "cloneDownscaleFiltering"
 #define kRotoBrushDownscaleFilteringParamLabel "Downscale Filtering"
-#define kRotoBrushDownscaleFilteringParamHint "How the image is filtered where the clone transform scales it down, so that the details too small " \
-    "for the output blur instead of aliasing. Box is not affected, nor is Impulse, except with Rows, where it takes " \
-    "the nearest pixel along the row, then the nearest one in its column. Off in draft renders."
-
-// The options of Downscale Filtering, those of the Transform plug-in (kParamFilterDownscale in SupportExt's ofxsFilter.h)
-#define kDownscaleFilteringOff "Off"
-#define kDownscaleFilteringOffHint "Supersample with the bilinear filter."
-#define kDownscaleFilteringExact "Exact"
-#define kDownscaleFilteringExactHint "Widen the filter by the inverse of the scale (up to 1/16) in each direction of the source image. " \
-    "Slow when the scale is small, and with motion blur, whose cost is multiplied by the number of samples."
-#define kDownscaleFilteringFeline "Feline"
-#define kDownscaleFilteringFelineHint "Filter the footprint of each output pixel in the source, an ellipse, with an elliptical Gaussian " \
-    "(EWA), approximated by Gaussian samples along its long axis (Feline, McCormack et al. 1999): skews, rotations and " \
-    "perspectives are filtered along the directions they stretch and shrink the image. Where the image is not scaled down, " \
-    "the filter interpolates it."
-#define kDownscaleFilteringRows "Rows"
-#define kDownscaleFilteringRowsHint "Filter along the rows of the output: a rotated or skewed image stays sharper than with Exact " \
-    "or Feline. Unlike them, this option changes the image even where it is not scaled down."
+// The hint and the options (IDs, labels, hints) of Downscale Filtering are those of the Transform plug-in
+// (kParamFilterDownscale in SupportExt's ofxsFilter.h): RotoDrawableItemPrivate::describeCloneDownscaleFiltering()
 
 #define kFilterImpulse "Impulse"
 #define kFilterImpulseHint "(nearest neighbor / box) Use original values."
@@ -817,24 +819,12 @@ public:
         return choices;
     }
 
-    // The option of the Clone Downscale Filtering that a new stroke gets, the default of the Transform plug-in
-    static constexpr const char* kCloneDownscaleFilteringDefault = "exact";
-
-    // The options of the Clone Downscale Filtering of a stroke, which its Transform node gets by index: those of the
-    // Transform plug-in's Downscale Filtering (a Transform that has the Prefilter Downscaling Boolean instead gets
-    // on unless Off). The RotoPaint node's Downscale Filtering, which is linked to the selected strokes' by index, has
-    // the same ones.
-    static std::vector<ChoiceOption> cloneDownscaleFilteringOptions()
-    {
-        std::vector<ChoiceOption> choices;
-
-        choices.push_back(ChoiceOption("off", kDownscaleFilteringOff, tr(kDownscaleFilteringOffHint).toStdString()));
-        choices.push_back(ChoiceOption("exact", kDownscaleFilteringExact, tr(kDownscaleFilteringExactHint).toStdString()));
-        choices.push_back(ChoiceOption("feline", kDownscaleFilteringFeline, tr(kDownscaleFilteringFelineHint).toStdString()));
-        choices.push_back(ChoiceOption("rows", kDownscaleFilteringRows, tr(kDownscaleFilteringRowsHint).toStdString()));
-
-        return choices;
-    }
+    // Gives knob, the Clone Downscale Filtering of a stroke or of the RotoPaint node, the hint, the options (IDs,
+    // labels, hints), their display order and the default of the Downscale Filtering of the Transform plug-in of the
+    // strokes (kRotoPaintTransformMajorVersion), as its descriptor has them; no options without the plug-in or the
+    // parameter. The strokes and the RotoPaint node have the same options: the node's is linked to the selected
+    // strokes'. A stroke passes the option to its Transform node by ID (copyCloneDownscaleFiltering()).
+    static void describeCloneDownscaleFiltering(KnobChoice& knob);
 
 public:
     /*
@@ -1149,7 +1139,8 @@ public:
         brushSpacing->populate();
         brushSpacing->setDefaultValue(0.1);
         brushSpacing->setMinimum(0);
-        brushSpacing->setMaximum(1);
+        // above 1, the dabs are apart (a dotted stroke), as in the reference host: only the slider stops at 1
+        brushSpacing->setDisplayMaximum(1);
         knobs.push_back(brushSpacing);
 
         brushHardness = std::make_shared<KnobDouble>((KnobHolder*)NULL, tr(kRotoBrushHardnessParamLabel), 1, true);
@@ -1303,13 +1294,11 @@ public:
         cloneBlackOutside->setDefaultValue(true);
         knobs.push_back(cloneBlackOutside);
 
-        // Exact, as in the Transform plug-in (#2211, #2315)
+        // the options and the default of the Transform plug-in (#2211, #2315, #3030)
         cloneDownscaleFiltering = std::make_shared<KnobChoice>((KnobHolder*)NULL, tr(kRotoBrushDownscaleFilteringParamLabel), 1, true);
         cloneDownscaleFiltering->setName(kRotoBrushDownscaleFilteringParam);
-        cloneDownscaleFiltering->setHintToolTip( tr(kRotoBrushDownscaleFilteringParamHint) );
         cloneDownscaleFiltering->populate();
-        cloneDownscaleFiltering->populateChoices( cloneDownscaleFilteringOptions() );
-        cloneDownscaleFiltering->setDefaultValueFromID(kCloneDownscaleFilteringDefault);
+        describeCloneDownscaleFiltering(*cloneDownscaleFiltering);
         knobs.push_back(cloneDownscaleFiltering);
 
         sourceColor = std::make_shared<KnobChoice>((KnobHolder*)NULL, tr(kRotoBrushSourceColorLabel), 1, true);
@@ -1886,10 +1875,8 @@ public:
 
             KnobChoicePtr downscaleFiltering = AppManager::createKnob<KnobChoice>(effect.get(), tr(kRotoBrushDownscaleFilteringParamLabel), 1, true);
             downscaleFiltering->setName(kRotoBrushDownscaleFilteringParam);
-            downscaleFiltering->setHintToolTip( tr(kRotoBrushDownscaleFilteringParamHint) );
-            // the same options as the strokes' Downscale Filtering: they are linked by index
-            downscaleFiltering->populateChoices( RotoDrawableItemPrivate::cloneDownscaleFilteringOptions() );
-            downscaleFiltering->setDefaultValueFromID(RotoDrawableItemPrivate::kCloneDownscaleFilteringDefault);
+            // the same options as the strokes' Downscale Filtering, which are linked to it
+            RotoDrawableItemPrivate::describeCloneDownscaleFiltering(*downscaleFiltering);
             downscaleFiltering->setDefaultAllDimensionsEnabled(false);
             clonePage->addKnob(downscaleFiltering);
             knobs.push_back(downscaleFiltering);
@@ -1942,7 +1929,8 @@ public:
             brushSpacing->setHintToolTip( tr(kRotoBrushSpacingParamHint) );
             brushSpacing->setDefaultValue(0.1);
             brushSpacing->setMinimum(0.);
-            brushSpacing->setMaximum(1.);
+            // the knob of the selected strokes: no maximum either, as the strokes' own (above)
+            brushSpacing->setDisplayMaximum(1.);
             brushSpacing->setDefaultAllDimensionsEnabled(false);
             brushSpacing->setIsPersistent(false);
             strokePage->addKnob(brushSpacing);

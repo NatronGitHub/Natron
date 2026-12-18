@@ -385,6 +385,8 @@ Gui::addVisibleDockablePanel(DockablePanel* panel)
         QMutexLocker k(&_imp->openedPanelsMutex);
         _imp->openedPanels.push_front(panel);
     }
+    // its overlay, if it has one, gets GainFocus if a viewer has the keyboard focus
+    giveFocusToNewOverlaysLater();
 } // Gui::addVisibleDockablePanel
 
 void

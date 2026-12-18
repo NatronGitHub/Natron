@@ -53,6 +53,9 @@ on:
       drivers:
         description: 'Drivers (comma-separated: cli, python)'
         default: 'cli,python'
+      natron_tests_ref:
+        description: 'Natron-Tests branch, tag or full commit SHA (actions/checkout takes no short SHA) for the baymax graph (default master)'
+        default: 'master'
 
 permissions:
   contents: read
@@ -94,6 +97,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: NatronGitHub/Natron-Tests
+          ref: ${{ inputs.natron_tests_ref || 'master' }}
           path: Natron-Tests
 
       - name: Install Linux system packages
@@ -112,9 +116,7 @@ jobs:
 
       - name: Download OpenColorIO-Configs and BayMax
         run: |
-          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
-          tar xzf Natron-v${OCIO_CONFIG_VERSION}.tar.gz
-          mv OpenColorIO-Configs-Natron-v${OCIO_CONFIG_VERSION} OpenColorIO-Configs
+          soak/.github/workflows/download_test_data.sh ocio "$OCIO_CONFIG_VERSION" OpenColorIO-Configs
           bash soak/tools/utils/download_baymax.sh Natron-Tests
 
       - name: Get Natron (package)
@@ -153,11 +155,7 @@ jobs:
         if: env.NATRON_BUILD == 'source'
         run: |
           git -C natron log -1 --format='Soaking Natron %H (%ci) %s'
-          mkdir Plugins && (cd Plugins
-            wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-ubuntu_24-testing.zip
-            unzip -q openfx-io-build-ubuntu_24-testing.zip
-            wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-rocky9-testing.zip
-            unzip -q openfx-misc-build-rocky9-testing.zip)
+          soak/.github/workflows/download_test_data.sh plugins linux Plugins
           cmake -S natron -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
           cmake --build build -j$(nproc) --target NatronRenderer
           # the test plug-ins (net.natron.test.Sequential); an old commit may not have them
@@ -234,6 +232,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: NatronGitHub/Natron-Tests
+          ref: ${{ inputs.natron_tests_ref || 'master' }}
           path: Natron-Tests
 
       - name: Set up MSYS2
@@ -270,9 +269,7 @@ jobs:
 
       - name: Download OpenColorIO-Configs and BayMax
         run: |
-          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
-          tar xzf Natron-v${OCIO_CONFIG_VERSION}.tar.gz
-          mv OpenColorIO-Configs-Natron-v${OCIO_CONFIG_VERSION} OpenColorIO-Configs
+          soak/.github/workflows/download_test_data.sh ocio "$OCIO_CONFIG_VERSION" OpenColorIO-Configs
           bash soak/tools/utils/download_baymax.sh Natron-Tests
 
       - name: Get Natron (package)
@@ -324,11 +321,7 @@ jobs:
         if: env.NATRON_BUILD == 'source'
         run: |
           git -C natron log -1 --format='Soaking Natron %H (%ci) %s'
-          mkdir ofx-plugins && (cd ofx-plugins
-            wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-windows_ucrt64-testing.zip
-            unzip -q openfx-io-build-windows_ucrt64-testing.zip
-            wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-windows_ucrt64-testing.zip
-            unzip -q openfx-misc-build-windows_ucrt64-testing.zip)
+          soak/.github/workflows/download_test_data.sh plugins windows ofx-plugins
           # _GLIBCXX_ASSERTIONS: libstdc++ checks the return values of the pthread calls of std::shared_mutex,
           # winpthreads' rwlock on Windows only (the thread storage maps, #2124), which it ignores otherwise
           cmake -S natron -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_FLAGS=-D_GLIBCXX_ASSERTIONS

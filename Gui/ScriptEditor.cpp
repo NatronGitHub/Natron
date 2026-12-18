@@ -567,7 +567,7 @@ ScriptEditor::keyPressEvent(QKeyEvent* e)
 void
 ScriptEditor::keyReleaseEvent(QKeyEvent* e)
 {
-    handleUnCaughtKeyPressEvent(e);
+    handleUnCaughtKeyUpEvent(e);
     QWidget::keyReleaseEvent(e);
 }
 

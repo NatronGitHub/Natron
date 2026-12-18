@@ -3,7 +3,8 @@
 # without keyframes; the clip of a Retime is its output range, which follows its speed. Dragging the clip of a
 # Read node moves it (its Starting Time), dragging its left or right end trims it (First and Last Frame);
 # dragging the clip of a TimeOffset changes its offset, and the clip of a FrameRange its range. Each edit is
-# undone and redone.
+# undone and redone. N renames the node of the selected clip, as in the node graph: a click elsewhere keeps the typed
+# name, with one undo step.
 import os
 import shutil
 import tempfile
@@ -146,5 +147,37 @@ try:
     # the TimeOffset clip changes its offset, the FrameRange clip its range
     edit("moving the TimeOffset clip", 5, offset_y, 8, {"offset": 3})
     edit("moving the FrameRange clip", 13, range_y, 11, {"range": (10, 12)})
+
+    # N with the FrameRange clip selected (a click on it) opens the rename dialog; a click elsewhere, which
+    # deactivates the dialog, renames the node, with one undo step on the Dope Sheet's undo stack
+    QtCore, QtGui, QtWidgets = qt_modules()
+
+    label = frame_range.getLabel()
+    click(DS, 13, range_y)
+    NatronGuiTest.sendKey(DS, "N")
+    wait_idle()
+    dialogs = rename_dialogs()
+    check(len(dialogs) == 1, "N in the Dope Sheet did not open the rename dialog: %r" % dialogs)
+    field = dialogs[0].findChild(QtWidgets.QLineEdit)
+    check(field.selectedText() == label,
+          "the rename field opens with %r selected, not %r" % (field.selectedText(), label))
+    type_text(field, "RangeRenamed")
+    n = undo_index(DS)
+    if os.environ.get("NATRON_TEST_NO_FOCUS", "") not in ("", "0"):
+        # no window is active: send the activation change that the click makes
+        QtWidgets.QApplication.sendEvent(dialogs[0], QtCore.QEvent(QtCore.QEvent.ActivationChange))
+    else:
+        dialogs[0].parentWidget().window().activateWindow()
+    wait_until(lambda: not rename_dialogs(), 5.0)
+    check(not rename_dialogs(), "a click elsewhere left the rename dialog open")
+    check(frame_range.getLabel() == "RangeRenamed", "a click elsewhere did not rename the FrameRange: %r"
+          % frame_range.getLabel())
+    check(undo_index(DS) == n + 1, "the rename in the Dope Sheet is not one undo command: %r"
+          % NatronGuiTest.getUndoStack(DS))
+    NatronGuiTest.sendKey(DS, "Ctrl+Z")
+    wait_idle()
+    check(frame_range.getLabel() == label, "undo of the rename in the Dope Sheet: %r" % frame_range.getLabel())
+    redo(DS)
+    check(frame_range.getLabel() == "RangeRenamed", "redo of the rename in the Dope Sheet: %r" % frame_range.getLabel())
 finally:
     shutil.rmtree(tmp, ignore_errors=True)

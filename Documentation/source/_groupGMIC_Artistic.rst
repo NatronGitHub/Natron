@@ -8,37 +8,59 @@ The following sections contain documentation about every node in the G'MIC / Art
 .. toctree::
     :maxdepth: 1
 
+    plugins/eu.gmic.AngoisseAnguish.rst
+    plugins/eu.gmic.Aurora.rst
+    plugins/eu.gmic.BarbouillagePaintDaub.rst
+    plugins/eu.gmic.Blockism.rst
     plugins/eu.gmic.Bokeh.rst
     plugins/eu.gmic.Brushify.rst
     plugins/eu.gmic.Cartoon.rst
+    plugins/eu.gmic.ChalkItUpFr.rst
     plugins/eu.gmic.CircleAbstraction.rst
+    plugins/eu.gmic.ColorAbstractionPaint.rst
+    plugins/eu.gmic.ColoredPencils.rst
+    plugins/eu.gmic.Comicbook.rst
     plugins/eu.gmic.Cubism.rst
     plugins/eu.gmic.Cutout.rst
     plugins/eu.gmic.DiffusionTensors.rst
+    plugins/eu.gmic.Doodle.rst
+    plugins/eu.gmic.DreamSmoothing.rst
+    plugins/eu.gmic.DreamSmoothingEnhancedV2.rst
+    plugins/eu.gmic.DreamyWatercolour.rst
     plugins/eu.gmic.Ellipsionism.rst
     plugins/eu.gmic.FeltPen.rst
+    plugins/eu.gmic.FingerPaint.rst
     plugins/eu.gmic.Fractalize.rst
+    plugins/eu.gmic.Ghost.rst
+    plugins/eu.gmic.GraphicBoost.rst
+    plugins/eu.gmic.GraphicNovel.rst
     plugins/eu.gmic.HardSketch.rst
     plugins/eu.gmic.HighlightBloom.rst
     plugins/eu.gmic.HopePoster.rst
     plugins/eu.gmic.HoughSketch.rst
+    plugins/eu.gmic.IllustrationLook.rst
     plugins/eu.gmic.Kuwahara.rst
     plugins/eu.gmic.Linify.rst
     plugins/eu.gmic.LylejksPainting.rst
+    plugins/eu.gmic.MarkerDrawing.rst
+    plugins/eu.gmic.Marquetry.rst
+    plugins/eu.gmic.MultiMosaic.rst
+    plugins/eu.gmic.PaintWithBrush.rst
     plugins/eu.gmic.Painting.rst
-    plugins/eu.gmic.PenDrawing.rst
     plugins/eu.gmic.PolygonizeDelaunay.rst
     plugins/eu.gmic.PolygonizeEnergy.rst
     plugins/eu.gmic.PosterEdges.rst
     plugins/eu.gmic.Posterize.rst
     plugins/eu.gmic.QuadtreeVariations.rst
+    plugins/eu.gmic.Risograph.rst
     plugins/eu.gmic.Rodilius.rst
     plugins/eu.gmic.Shapeism.rst
     plugins/eu.gmic.SharpAbstract.rst
+    plugins/eu.gmic.Skeletik.rst
     plugins/eu.gmic.Sketch.rst
     plugins/eu.gmic.SmoothAbstract.rst
+    plugins/eu.gmic.Stringify.rst
     plugins/eu.gmic.Stylize.rst
     plugins/eu.gmic.VectorPainting.rst
     plugins/eu.gmic.Warhol.rst
-    plugins/eu.gmic.WhirlDrawing.rst
 

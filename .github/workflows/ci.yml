@@ -1,12 +1,12 @@
 name: Tests
 
 # Build configurations (matrix.config):
-# - Fast: pull requests and pushes to master and RB-*. One build per OS, CMake
+# - Fast: pull requests, merge groups and pushes to master and RB-*. One build per OS, CMake
 #   Debug (assertions, Q_ASSERT and DEBUG on) but compiled with -O1 and no -g,
 #   which compiles and links much faster than -O0 -g or -O2 -g. Linux and
-#   Windows use ccache; its cache is saved only by pushes to master and RB-*
-#   (and by workflow_dispatch runs), so that pull requests restore the base
-#   branch's cache but never evict it with their own.
+#   Windows use ccache; every run restores it, and only pushes to master and
+#   RB-* save it, so that pull requests, merge groups and manual runs restore
+#   the base branch's cache but never evict it with their own.
 # - Debug (-O0 -g) and Release
 #   (-O3 -DNDEBUG): weekly, on tags, and on workflow_dispatch unless
 #   "fast" is chosen. No compiler cache.
@@ -32,15 +32,42 @@ on:
     - 'RB-*'
     tags:
     - 'v*'
-    paths-ignore:
-      - 'Documentation/**'
+    # Only the changes that a job builds or runs start a run (tags always do: GitHub applies no path
+    # filter to tag pushes). Left out: the documentation (Read the Docs builds it, no job reads it), the
+    # root Markdown files (not CHANGELOG.md, which Gui/GuiResources.qrc compiles in), the agent skills,
+    # the issue and pull-request templates, and tools/tart (macOS VM builds) except provision.sh, whose
+    # Mesa version tools/license/check-bundled-licenses_test.sh checks, and check-minos.sh (both are in
+    # the macOS SDK's definition, whose pins unix_test checks). Never leave out a path that a
+    # step reads (tools/MacPorts: the macOS job; tools/docker, tools/jenkins, tools/MINGW-packages: the
+    # licence and package script tests). A later pattern overrides an earlier one. changed_files.sh has
+    # the same list, for pull requests and merge groups (changed_files_test.sh checks it).
+    paths:
+      - '**'
+      - '!Documentation/**'
+      - '!README.md'
+      - '!INSTALL_*.md'
+      - '!BUGS.md'
+      - '!CONTRIBUTING.md'
+      - '!CODE_OF_CONDUCT.md'
+      - '!OpenColorIO-Configs-README.md'
+      - '!skills/**'
+      - '!.github/ISSUE_TEMPLATE/**'
+      - '!.github/PULL_REQUEST_TEMPLATE.md'
+      - '!tools/tart/**'
+      - 'tools/tart/provision.sh'
+      - 'tools/tart/check-minos.sh'
+  # No path filter on pull requests and merge groups: a workflow that a path filter skips reports no
+  # check at all, and a required check that is never reported blocks the pull request and the merge
+  # queue. The changes job ("Changed files") skips the build jobs instead when only the paths that
+  # push leaves out changed.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches:
     - master
     - 'RB-*'
-    paths-ignore:
-      - 'Documentation/**'
+  # the merge queue of the base branch (its test branches gh-readonly-queue/<base>/...)
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
@@ -48,10 +75,12 @@ permissions:
 # One group per event type and pull request (or ref): a group has at most one pending run, and GitHub
 # cancels the older pending run when a newer one arrives, even without cancel-in-progress. With the
 # event in the group, a push to RB-2.6 can no longer replace the weekly (schedule) or a manual run
-# that waits for the push run before it (#2497). Pull requests keep one group each, whose newer run
-# cancels the older one (a draft's skipped run and the "ready" run included).
+# that waits for the push run before it (#2497). A pull request's newer run cancels its older one, but
+# a draft's runs (whose jobs are all skipped) have their own -draft group, so that a push to a draft
+# can't cancel the run that "gh pr ready" starts. A merge group's ref (gh-readonly-queue/<base>/pr-N-<sha>)
+# is its own, so merge groups never cancel or replace each other.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ github.event.pull_request.draft && '-draft' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -63,11 +92,78 @@ jobs:
   # RB-2.7 is the Qt6 branch: its Linux job builds with Qt6 + PySide6 (-DNATRON_QT6=ON, C++20).
   # This is the RB-2.7 Qt6 build log to watch after each forward merge of RB-2.6 (#1469,
   # Documentation/source/maintainers/qt6-migration.rst); the fixes go to RB-2.6.
+  # The changes job ("Changed files"), on pull requests that are not drafts and on merge groups, decides
+  # which build jobs run, from the files that changed (changed_files.sh):
+  # - build: false when only files that the push trigger leaves out changed (documentation, root
+  #   Markdown files, skills, templates, tools/tart): every build job is skipped.
+  # - cxx: false when no C or C++ code changed (a C, C++, Objective-C or Objective-C++ source or header,
+  #   a Windows resource or manifest, a CMakeLists.txt or .cmake file, a submodule pointer, a file under
+  #   .github; changed_files.sh has the list of extensions): only read
+  #   on a pull request labelled ci:skip (the local tier, see "CI and packages" in the Maintainer
+  #   Guide's Project Guidelines), whose Linux and macOS jobs never run and whose Windows job runs only
+  #   then (the MSVC and MinGW headers define macros, such as near, that break code which builds
+  #   elsewhere).
+  # A pull request's files are those of the merge commit that the build jobs build (refs/pull/N/merge)
+  # against its first parent, the base branch's head; a merge group's, those of merge_group.head_sha
+  # against merge_group.base_sha. The ci:skip label is not read on a merge group (it may hold several
+  # pull requests): every Linux and Windows job runs unless build is false, and macOS never runs there.
+  # It fails closed: on any doubt (no merge commit, a commit that can't be fetched, a git or grep error,
+  # a failed step or job) its outputs are true or empty, and every job runs; continue-on-error keeps
+  # such a failure from making the run red. The jobs read the label from the event: a label change
+  # starts no run (no "labeled" type), and a re-run keeps the labels of its event, so label the pull
+  # request before "gh pr ready", or the label takes effect at the next push or ready_for_review (gh pr
+  # ready --undo, then gh pr ready). Pushes, tags, the weekly and manual runs skip this job, and their
+  # build jobs run as before. Draft pull requests run no CI (maintainer, 2026-11-25): a draft still
+  # changes during its review, and the run that counts is that of the head marked ready (then the merge
+  # queue's, which builds it on the latest base). Marking it ready (ready_for_review) runs CI.
+  changes:
+    if: >-
+      github.event_name == 'merge_group' ||
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft)
+    name: Changed files
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      build: ${{ steps.diff.outputs.build }}
+      cxx: ${{ steps.diff.outputs.cxx }}
+    steps:
+      - name: Checkout the merge commit and its parents
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: List the changed files
+        id: diff
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            # the checkout has the group's head (GITHUB_SHA); fetch its base, which it may not have
+            git fetch -q --no-tags --depth=1 origin "$BASE_SHA" || echo "::warning::cannot fetch $BASE_SHA"
+            base=$BASE_SHA
+          elif git rev-parse -q --verify 'HEAD^2^{commit}' > /dev/null; then
+            base=HEAD^1
+          else
+            echo "::warning::HEAD is not a merge commit, so the pull request's changes are unknown"
+            base=
+          fi
+          # its output goes to GITHUB_OUTPUT only once it has all of it (both lines)
+          out=$(.github/workflows/changed_files.sh "$base" HEAD)
+          echo "$out"
+          echo "$out" >> "$GITHUB_OUTPUT"
+
   unix_test:
     timeout-minutes: 180
-    # Draft pull requests run no CI (maintainer, 2026-11-25): a draft is rebased on the latest base before it is
-    # marked ready, so its earlier runs would have to be redone anyway. Marking it ready (ready_for_review) runs CI.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    # no CI on draft pull requests, nor on those labelled ci:skip, nor when only files that no job reads
+    # changed (the changes job: its build is false only then, and empty when it is skipped, on pushes,
+    # tags, the weekly and manual runs, or when it fails). It needs changes, so its if starts with
+    # !cancelled(): without it, the skipped changes job would skip this job on every other event too.
+    needs: changes
+    if: >-
+      !cancelled() && needs.changes.outputs.build != 'false' &&
+      (github.event_name != 'pull_request' || (!github.event.pull_request.draft &&
+      !contains(github.event.pull_request.labels.*.name, 'ci:skip')))
     name: Test ${{ matrix.os }} Qt6 Python ${{ matrix.python-version }} ${{ matrix.config }}
     runs-on: ${{ matrix.os }}
     defaults:
@@ -109,9 +205,12 @@ jobs:
         uses: actions/checkout@v7
         with:
           submodules: recursive
-      - name: Unit tests of the Python tools (tools/utils)
+      - name: Unit tests of the Python tools (tools/utils, tools/md2rst.py, tools/check_overlays.py)
         shell: bash
-        run: python3 -m unittest discover -s tools/utils -p 'test_*.py' -v
+        run: |
+          python3 -m unittest discover -s tools/utils -p 'test_*.py' -v
+          python3 -m unittest discover -s tools -p 'test_md2rst.py' -v
+          python3 -m unittest discover -s tools -p 'test_check_overlays.py' -v
       - name: Check that the SIGNAL()/SLOT() strings are normalized
         # tools/normalize/README.md: normalize.py, the Qt 5 rules (the normalize_tool test checks
         # it against Qt's own); it needs no build, so it runs first (a few seconds), and it
@@ -143,6 +242,8 @@ jobs:
           tools/license/source-archive_test.sh
           .github/workflows/collect_bundled_licenses_test.sh
           .github/workflows/sdk_release_test.sh
+          .github/workflows/macos_sdk_test.sh
+          .github/workflows/linux_sdk_test.sh
           .github/workflows/install_natron_pacman_repo_test.sh
           .github/workflows/publish_weekly_test.sh
           tools/jenkins/release-ref_test.sh
@@ -151,6 +252,14 @@ jobs:
           tools/jenkins/include/scripts/build-Linux-sdk_test.sh
           .github/workflows/check_natron_tests_test.sh
           .github/workflows/natron_commit_test.sh
+          .github/workflows/changed_files_test.sh
+          .github/workflows/download_test_data_test.sh
+          .github/workflows/tsan_filters_test.sh
+          # the SDKs that tools/sdk-pins.txt pins for this branch (the base branch of a pull request;
+          # the other branches' lines are ignored) must be built from this commit's SDK definitions
+          # (macos_sdk.sh key, linux_sdk.sh key): a change of a definition re-pins them in its pull request
+          for a in x86_64 arm64; do .github/workflows/macos_sdk.sh pin "$a" > /dev/null; done
+          for a in x86_64 aarch64; do .github/workflows/linux_sdk.sh pin "$a" > /dev/null; done
       # Since Ubuntu 26.04, apt installs the amd64v3 builds of the packages (-march=x86-64-v3) on the CPUs that
       # support them, the GitHub runners included. The amd64v3 libcairo2 1.18.4-3 rasterizes mesh patterns with
       # holes (most pixels of a patch stay empty), so the Roto feathers render transparent (RotoRenderTest,
@@ -215,10 +324,7 @@ jobs:
           glxinfo -B || echo "::warning::no GLX context under Xvfb: the GUI tests will be skipped"
 
       - name: Download OpenColorIO-Configs
-        run: |
-          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
-          tar xzf Natron-v${OCIO_CONFIG_VERSION}.tar.gz
-          mv OpenColorIO-Configs-Natron-v${OCIO_CONFIG_VERSION} OpenColorIO-Configs
+        run: .github/workflows/download_test_data.sh ocio "$OCIO_CONFIG_VERSION" OpenColorIO-Configs
 
       # ProjectFileFormat.LargeProject (Tests/ProjectFileFormat_Test.cpp, a few seconds) runs only with
       # NATRON_TEST_LARGE_PROJECT, which this step sets in the weekly and manual runs only, not in pull requests,
@@ -232,19 +338,12 @@ jobs:
           echo "$LARGE_PROJECT_SHA256  Spaceship_Natron_23.ntp" | sha256sum -c
           echo "NATRON_TEST_LARGE_PROJECT=$PWD/Spaceship_Natron_23.ntp" >> "$GITHUB_ENV"
 
+      # openfx-io and openfx-misc (Misc, CImg and Shadertoy). Shadertoy loads only with OpenGL:
+      # headless.destroy_gl_node_during_render accepts the runner's software renderer (Tests/CMakeLists.txt)
       - name: Download Plugins
         # The testing bundles (openfx-io's ubuntu_24, openfx-misc's rocky9) carry their libraries
         # but not the system ones (glibc 2.39 or 2.34 or later): they also run on Ubuntu 26.04.
-        run: |
-          mkdir Plugins && cd Plugins
-          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-ubuntu_24-testing.zip
-          unzip openfx-io-build-ubuntu_24-testing.zip
-          # Misc, CImg and Shadertoy (the RotoPaint, Tracker, Shuffle, Merge... tests need them), built on
-          # Rocky Linux 9: openfx-misc no longer updates its ubuntu_24 bundle. Shadertoy loads only with OpenGL:
-          # headless.destroy_gl_node_during_render accepts the runner's software renderer (Tests/CMakeLists.txt)
-          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-rocky9-testing.zip
-          unzip openfx-misc-build-rocky9-testing.zip
-          cd ..
+        run: .github/workflows/download_test_data.sh plugins linux Plugins
 
       - name: Restore ccache
         id: ccache
@@ -284,12 +383,23 @@ jobs:
         run: ccache -s
 
       - name: Save ccache
-        # only from pushes to master and RB-* (and workflow_dispatch), never from pull requests
-        if: matrix.config == 'Fast' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        # only from pushes to master and RB-*, never from pull requests, merge groups or manual runs
+        if: matrix.config == 'Fast' && github.event_name == 'push'
         uses: actions/cache/save@v6
         with:
           path: ${{ env.CCACHE_DIR }}
           key: ${{ steps.ccache.outputs.cache-primary-key }}
+
+      # MemoryFileTest.ReserveFailsWhenTheDiskIsFull (Tests/DiskCache_Test.cpp, #192) runs only on a volume
+      # with less than 512 MB free (NATRON_TEST_SMALL_VOLUME): a 32 MB tmpfs, on which posix_fallocate()
+      # fails with ENOSPC as on a full disk
+      - name: Mount a small volume (NATRON_TEST_SMALL_VOLUME)
+        shell: bash
+        run: |
+          sudo mkdir -p /mnt/natron-small-volume
+          sudo mount -t tmpfs -o size=32m,mode=1777 natron-small-volume /mnt/natron-small-volume
+          df -h /mnt/natron-small-volume
+          echo "NATRON_TEST_SMALL_VOLUME=/mnt/natron-small-volume" >> "$GITHUB_ENV"
 
       - name: Run Unix Tests (${{ matrix.config }})
         id: run-unix-tests
@@ -297,15 +407,13 @@ jobs:
         continue-on-error: true
         run: |
           cd build
-          # the GUI tests (label gui) run in the Fast and Release builds, not twice in the weekly Debug one
-          gui=(); [ "$CI_CONFIG" = Debug ] && gui=(-LE gui)
           # in parallel, which the private cache directories of the tests allow (#1505): TestsOfxCache, which
           # must find the OFX plug-in cache that Tests wrote, runs next to the other tests (the GUI ones still
           # one at a time, RESOURCE_LOCK NatronGui)
           # under a window manager (openbox): a bare Xvfb doesn't reparent, decorate and place the windows as
           # on users' desktops, e.g. the floating Curve Editor of Tests/gui/test_gl_panel_tab_drag.py (#536)
           OFX_PLUGIN_PATH=$PWD/../Plugins OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio \
-            ../.github/workflows/with-window-manager.sh ctest -V --no-tests=error -j$(nproc) "${gui[@]}"
+            ../.github/workflows/with-window-manager.sh ctest -V --no-tests=error -j$(nproc)
           # the OpenGL render tests once more without any display: the render contexts then come from EGL (a device
           # or surfaceless), as in a headless NatronRenderer (#1984)
           if [ "$(uname)" = Linux ]; then
@@ -326,11 +434,18 @@ jobs:
 
   win-test:
     # Disabled on RB-2.7 until it builds with Qt6 (maintainer, 2026-11-20); re-enable it by removing
-    # the next line and uncommenting the draft condition below it (RB-2.6 runs this job except on drafts).
+    # the next line and uncommenting its needs and if below (RB-2.6 runs this job as they say), and
+    # remove the RB-2.7 line of win-result at the same time.
     if: false
     timeout-minutes: 240
-    # no CI on draft pull requests (see unix_test)
-    # if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    # no CI on draft pull requests, nor on those labelled ci:skip that change no C or C++ code, nor when only
+    # files that no job reads changed (the changes job: its build and cxx are false only then, and empty when
+    # it is skipped or fails). It needs changes, so its if starts with !cancelled(), as unix_test's.
+    # needs: changes
+    # if: >-
+    #   !cancelled() && needs.changes.outputs.build != 'false' &&
+    #   (github.event_name != 'pull_request' || (!github.event.pull_request.draft &&
+    #   (!contains(github.event.pull_request.labels.*.name, 'ci:skip') || needs.changes.outputs.cxx != 'false')))
     name: Test ${{ matrix.os }} UCRT64 Python ${{ matrix.python-version }} ${{ matrix.config }}
     runs-on: ${{ matrix.os }}
     defaults:
@@ -407,10 +522,7 @@ jobs:
           python -c 'import shiboken2; import PySide2.QtCore; print("PySide2", PySide2.__version__, "Qt", PySide2.QtCore.qVersion())'
 
       - name: Download OpenColorIO-Configs
-        run: |
-          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
-          tar xzf Natron-v${OCIO_CONFIG_VERSION}.tar.gz
-          mv OpenColorIO-Configs-Natron-v${OCIO_CONFIG_VERSION} OpenColorIO-Configs
+        run: .github/workflows/download_test_data.sh ocio "$OCIO_CONFIG_VERSION" OpenColorIO-Configs
 
       # ProjectFileFormat.LargeProject, in the weekly and manual runs only, not in pull requests, branch pushes or
       # tags: an opt-in test that needs a download runs only there (maintainer decision, 2026-12-04; see unix_test).
@@ -452,8 +564,8 @@ jobs:
         run: ccache -s
 
       - name: Save ccache
-        # only from pushes to master and RB-* (and workflow_dispatch), never from pull requests
-        if: matrix.config == 'Fast' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        # only from pushes to master and RB-*, never from pull requests, merge groups or manual runs
+        if: matrix.config == 'Fast' && github.event_name == 'push'
         uses: actions/cache/save@v6
         with:
           path: ${{ env.CCACHE_DIR }}
@@ -468,17 +580,11 @@ jobs:
 
           # build/Plugins is Natron's own (natron_convert_project.py, #1586): unpack the OFX
           # plug-ins next to it, and fail if a step fails, so that ctest never runs from the
-          # wrong directory and finds no tests (it then exits 0).
-          set -e
-          mkdir -p ofx-plugins && cd ofx-plugins
-          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-windows_ucrt64-testing.zip
-          unzip -q openfx-io-build-windows_ucrt64-testing.zip
-          # Misc, CImg and Shadertoy (the RotoPaint, Tracker, Shuffle, Merge... tests need them). Shadertoy loads
+          # wrong directory and finds no tests (it then exits 0). Shadertoy (openfx-misc) loads
           # only with OpenGL, and this runner has no OpenGL renderer that Natron can use: here
           # headless.destroy_gl_node_during_render skips (it runs on Linux, with the software renderer)
-          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-windows_ucrt64-testing.zip
-          unzip -q openfx-misc-build-windows_ucrt64-testing.zip
-          cd ..
+          set -e
+          ../.github/workflows/download_test_data.sh plugins windows ofx-plugins
 
           # MSYS2's Python (>= 3.11) loads extension modules with
           # LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, which ignores PATH: only the
@@ -487,7 +593,9 @@ jobs:
           # so lib-dynload/binascii.pyd (needed by zipfile, imported by shiboken2)
           # cannot find zlib1.dll (#1147). PYTHONLEGACYWINDOWSDLLLOADING=1
           # (an MSYS2 Python extension) restores the PATH search.
-          PYTHONLEGACYWINDOWSDLLLOADING=1 PYTHONHOME=${MINGW_PREFIX} OFX_PLUGIN_PATH=$PWD/ofx-plugins OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio ctest -V --no-tests=error
+          # In parallel, as on Linux (each test has its own cache directories; RESOURCE_LOCK and RUN_SERIAL in
+          # Tests/CMakeLists.txt keep the tests with shared state apart, and the GUI tests are skipped here)
+          PYTHONLEGACYWINDOWSDLLLOADING=1 PYTHONHOME=${MINGW_PREFIX} OFX_PLUGIN_PATH=$PWD/ofx-plugins OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio ctest -V --no-tests=error -j"$(nproc)"
 
       - name: Upload ${{ matrix.os }} ${{ matrix.config }} Test Log artifacts
         if: always()
@@ -501,17 +609,16 @@ jobs:
         run: exit 1
 
   macos-test:
-    # Built with MacPorts (as the official macOS binaries), never Homebrew.
-    # The Natron-only dependencies come from MacPorts binary archives; the
-    # resulting /opt/local is cached, keyed on the MacPorts version, the
-    # overlay (tools/MacPorts) and MACPORTS_CACHE_VERSION (bump it when the
-    # port list below changes).
+    # Built with MacPorts (as the official macOS binaries), never Homebrew: against the arm64 macOS
+    # SDK that tools/sdk-pins.txt pins (macos_sdk.sh pin: the job fails, with the way out, if the pin
+    # is missing or stale), as the DMG is, with the SDK's Xcode. Nothing is installed or upgraded
+    # (macos_sdk_build.yml is the only workflow that does).
     # macOS arm64 runners are scarce: run only once Linux and Windows have passed (so not on draft
     # pull requests, where they don't run). Merging only requires Linux and Windows; this job is
-    # informative. Weekly, it always runs, whatever the Linux and Windows results.
+    # informative. Weekly, it always runs, whatever the Linux and Windows results. Never on a merge group.
     needs: [unix_test, win-test]
     if: >-
-      false && !cancelled() && (github.event_name == 'schedule' ||
+      false && !cancelled() && github.event_name != 'merge_group' && (github.event_name == 'schedule' ||
       (needs.unix_test.result == 'success' && needs.win-test.result == 'success'))
     name: Test macos-15 arm64 MacPorts Python 3.11 ${{ matrix.config }}
     runs-on: macos-15
@@ -521,6 +628,10 @@ jobs:
         # Fast on pull requests and branch pushes; Debug and Release weekly, on tags and by hand
         config: ${{ fromJSON((github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.build != 'fast')) && '["Debug","Release"]' || '["Fast"]') }}
     timeout-minutes: 360
+    permissions:
+      contents: read
+      # the pinned SDK, while it is still an artifact of the run that built it (macos_sdk.sh where)
+      actions: read
     defaults:
       run:
         # bash -eo pipefail
@@ -528,12 +639,6 @@ jobs:
     env:
       CI: 'True'
       OCIO_CONFIG_VERSION: 2.6
-      MACPORTS_VERSION: 2.12.7
-      # sha256 of MacPorts-${MACPORTS_VERSION}-15-Sequoia.pkg (its SHA2-256 in MacPorts-${MACPORTS_VERSION}.chk.txt)
-      MACPORTS_PKG_SHA256: 87b2e87ed7adc4aca947b42eb7ff991614cc0edfccb486237f2bbc75f28aae63
-      MACPORTS_CACHE_VERSION: 2
-      MACPORTS_PORTS: >-
-        cmake ninja pkgconfig zstd python311 py311-pyside2 py311-qtpy boost expat cairo gtest
       PYVER: '3.11'
       # not CONFIG: MSYS2's pacman scripts read $CONFIG as their configuration file
       CI_CONFIG: ${{ matrix.config }}
@@ -543,29 +648,40 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Restore MacPorts from cache
-        id: macports-cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/macports-cache
-          key: macports-${{ env.MACPORTS_CACHE_VERSION }}-macos15-arm64-${{ env.MACPORTS_VERSION }}-${{ hashFiles('tools/MacPorts/*/*/Portfile', 'tools/MacPorts/*/*/files/**') }}-${{ env.MACPORTS_PORTS }}
-          restore-keys: |
-            macports-${{ env.MACPORTS_CACHE_VERSION }}-macos15-arm64-${{ env.MACPORTS_VERSION }}-
-
-      - name: Hide Homebrew
+      # unix_test runs them on Linux; here they run under macOS's bash 3.2 and BSD tools (before the
+      # SDK, which they don't need)
+      - name: Unit tests of the licence collection and SDK scripts (bash 3.2)
         run: |
-          # GitHub runners come with Homebrew; keep it out of the build so
-          # that only MacPorts dependencies are found.
+          BASH_UNDER_TEST=/bin/bash .github/workflows/collect_bundled_licenses_test.sh
+          BASH_UNDER_TEST=/bin/bash .github/workflows/sdk_release_test.sh
+          .github/workflows/macos_sdk_test.sh
+          BASH_UNDER_TEST=/bin/bash .github/workflows/download_test_data_test.sh
+
+      - name: Download and restore the pinned macOS SDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tool=.github/workflows/macos_sdk.sh
+          line=$("$tool" pin arm64)
+          read -r sdk sum <<< "$line"
+          run=$("$tool" where "$sdk")
+          echo "SDK $sdk ($run)"
+          # with Homebrew's gh and zstd, which hide-homebrew then moves away; checked against the pin
+          "$tool" download "$sdk" "$run" "$RUNNER_TEMP/sdk" "$sum"
+          "$tool" restore "$RUNNER_TEMP/sdk/natron-sdk.tar.zst"
+          rm -rf "$RUNNER_TEMP/sdk"
+          "$tool" select-xcode
+          "$tool" hide-homebrew
+
+      - name: PATH without Homebrew
+        run: |
+          # hide-homebrew (above) moved Homebrew away (/opt/homebrew, and /usr/local's contents):
+          # its directories leave the PATH too, so that only the SDK's tools are found
           newpath=
           IFS=: read -ra entries <<< "$PATH"
           for e in "${entries[@]}"; do
-            skip=0
-            for p in /opt/homebrew /usr/local; do
-              if [ -x "$p/bin/brew" ]; then
-                case "$e" in "$p"/*) skip=1 ;; esac
-              fi
-            done
-            [ $skip = 1 ] || newpath="${newpath:+$newpath:}$e"
+            case "$e" in /opt/homebrew/*|/usr/local/*) continue ;; esac
+            newpath="${newpath:+$newpath:}$e"
           done
           echo "PATH=/opt/local/bin:/opt/local/sbin:$newpath" >> "$GITHUB_ENV"
           for v in $(env | sed -n 's/^\(HOMEBREW_[A-Za-z_]*\)=.*/\1/p'); do
@@ -573,101 +689,17 @@ jobs:
           done
           echo "New PATH: /opt/local/bin:/opt/local/sbin:$newpath"
 
-      # unix_test runs it on Linux; here it runs under macOS's bash 3.2 and BSD tools
-      - name: Unit test of the licence collection script (bash 3.2)
-        shell: bash
-        run: BASH_UNDER_TEST=/bin/bash .github/workflows/collect_bundled_licenses_test.sh
-
-      - name: Install MacPorts
+      - name: Check the SDK
         run: |
-          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o MacPorts.pkg \
-            "https://github.com/macports/macports-base/releases/download/v${MACPORTS_VERSION}/MacPorts-${MACPORTS_VERSION}-15-Sequoia.pkg"
-          echo "${MACPORTS_PKG_SHA256}  MacPorts.pkg" | shasum -a 256 -c -
-          sudo installer -pkg MacPorts.pkg -target /
-          rm MacPorts.pkg
-          if [ -f ~/macports-cache/opt-local.tar ]; then
-            echo "Restoring /opt/local from the cache"
-            sudo tar -xpf ~/macports-cache/opt-local.tar -C /
-            rm -rf ~/macports-cache
-            if [ "${{ steps.macports-cache.outputs.cache-hit }}" != true ]; then
-              # partial hit (restore-keys): the restored ports are brought up to date
-              # once the overlay is in place (its sources.conf already lists it)
-              echo "UPGRADE_OUTDATED=1" >> "$GITHUB_ENV"
-            fi
-          else
-            for i in 1 2 3; do sudo port -N selfupdate && break; [ $i = 3 ] && exit 1; sleep 30; done
-          fi
-          port version
-
-      - name: Add Natron MacPorts overlay
-        run: |
-          # As in INSTALL_MACOS.md, step 3.
-          sudo mkdir -p /opt/MacPorts-Natron
-          sudo chown "$(id -un):staff" /opt/MacPorts-Natron
-          (cd tools/MacPorts && ./sync.sh) | tee portindex.log
-          # Overlay ports that fail to parse are left out of the PortIndex (the
-          # upstream port is used instead). The Natron-only dependencies
-          # installed below don't need the broken ones, so only warn.
-          failed=$(sed -n 's/^Ports failed:[[:space:]]*//p' portindex.log)
-          if [ "${failed:-unknown}" != 0 ]; then
-            echo "::warning::portindex of the Natron MacPorts overlay: ${failed} ports failed to parse"
-          fi
-          grep -q '^file:///opt/MacPorts-Natron' /opt/local/etc/macports/sources.conf ||
-            sudo perl -0pi -e 's|^(rsync://\S+ \[default\])|file:///opt/MacPorts-Natron\n$1|m' /opt/local/etc/macports/sources.conf
-          grep -v '^#' /opt/local/etc/macports/sources.conf
-          grep -q '^file:///opt/MacPorts-Natron' /opt/local/etc/macports/sources.conf || {
-            echo "::error::the Natron overlay could not be added to sources.conf"; exit 1; }
-
-      - name: Install MacPorts dependencies
-        if: steps.macports-cache.outputs.cache-hit != 'true'
-        run: |
-          # -N: non-interactive. Binary archives are used when available
-          # (all of these have one for macOS 15 arm64 with default variants).
-          if [ "${UPGRADE_OUTDATED:-0}" = 1 ]; then
-            for i in 1 2 3; do sudo port -N selfupdate && break; [ $i = 3 ] && exit 1; sleep 30; done
-            sudo port -N upgrade outdated || { echo "::error::port upgrade outdated failed"; exit 1; }
-          fi
-          for i in 1 2 3; do
-            sudo port -N install $MACPORTS_PORTS && break
-            [ $i = 3 ] && exit 1
-            sleep 30
-          done
-          sudo port select --set python3 python311
-          sudo port -N clean --work --dist installed || true
-
-      - name: Save MacPorts to cache
-        if: steps.macports-cache.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p ~/macports-cache
-          sudo tar -cpf ~/macports-cache/opt-local.tar -C / \
-            --exclude opt/local/var/macports/build --exclude opt/local/var/macports/distfiles \
-            opt/local
-          ls -lh ~/macports-cache
-
-      - name: Upload MacPorts cache
-        if: steps.macports-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ~/macports-cache
-          key: ${{ steps.macports-cache.outputs.cache-primary-key }}
-
-      - name: Check MacPorts installation
-        run: |
-          rm -rf ~/macports-cache
-          port installed $MACPORTS_PORTS
           python3 --version
+          python3 -c 'import PySide2.QtCore, qtpy; print("PySide2", PySide2.__version__)'
           command -v python3 pkg-config cmake ninja
           cmake --version
           test -x /opt/local/Library/Frameworks/Python.framework/Versions/$PYVER/lib/python$PYVER/site-packages/shiboken2_generator/shiboken2
           if command -v brew; then echo "::error::Homebrew is still in PATH"; exit 1; fi
 
       - name: Download OpenColorIO-Configs
-        run: |
-          # (to a file: after a failed partial transfer, a retry would append a second copy to a pipe)
-          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o ocio-configs.tar.gz https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
-          tar xzf ocio-configs.tar.gz
-          rm ocio-configs.tar.gz
-          mv OpenColorIO-Configs-Natron-v${OCIO_CONFIG_VERSION} OpenColorIO-Configs
+        run: .github/workflows/download_test_data.sh ocio "$OCIO_CONFIG_VERSION" OpenColorIO-Configs
 
       - name: Build Natron (CMake, ${{ matrix.config }})
         run: |
@@ -694,8 +726,9 @@ jobs:
           # There are no prebuilt openfx-io and openfx-misc bundles for macOS
           # (the Linux and Windows jobs download them), so the tests that need
           # them (BaseTest.*, and those that skip without openfx-misc) don't run.
+          # In parallel, as on Linux and Windows (the GUI tests are skipped here).
           cd build
-          GTEST_FILTER='-BaseTest.*' OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio ctest -V --no-tests=error
+          GTEST_FILTER='-BaseTest.*' OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio ctest -V --no-tests=error -j"$(sysctl -n hw.ncpu)"
 
       - name: Upload macOS Test Log artifacts
         if: always()
@@ -707,3 +740,61 @@ jobs:
       - name: Check for test failures
         if: steps.run-macos-tests.outcome == 'failure'
         run: exit 1
+
+  # The required checks of the base branch's ruleset (pull requests and the merge queue), one per OS:
+  # "Test ubuntu (required)" and "Test windows (required)", whose names don't change with the OS
+  # versions. The build jobs can't be required themselves: they are matrix jobs, and a skipped matrix
+  # job reports its check under its unexpanded name ("Test ${{ matrix.os }} ..."), so a pull request or
+  # merge group whose builds are skipped would never report the required name, and the queue would wait
+  # for it until its timeout. These jobs pass when their build job passed, or when it was skipped on
+  # purpose (only files that no job reads changed; the ci:skip label of a pull request, and for Windows
+  # no C or C++ change); anything else fails (a failed, cancelled or unexpectedly skipped build).
+  # always(), so that a cancelled run reports a failure here, not a skipped job (which counts as passed).
+  # Skipped (and so passed) on drafts, which can't be queued, and on pushes, tags, the weekly and manual
+  # runs, which no ruleset checks.
+  linux-result:
+    needs: [changes, unix_test]
+    if: >-
+      always() && (github.event_name == 'merge_group' ||
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft))
+    name: Test ubuntu (required)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the result of the Linux job
+        env:
+          RESULT: ${{ needs.unix_test.result }}
+          BUILD: ${{ needs.changes.outputs.build }}
+          CI_SKIP: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:skip') }}
+        run: |
+          echo "Linux job: $RESULT (build: ${BUILD:-unknown}, ci:skip: $CI_SKIP)"
+          if [ "$RESULT" = success ]; then exit 0; fi
+          if [ "$RESULT" = skipped ] && [ "$BUILD" = false ]; then echo "Only files that no job reads changed"; exit 0; fi
+          if [ "$RESULT" = skipped ] && [ "$CI_SKIP" = true ]; then echo "ci:skip pull request"; exit 0; fi
+          echo "::error::The Linux job did not pass: $RESULT"
+          exit 1
+
+  win-result:
+    needs: [changes, win-test]
+    if: >-
+      always() && (github.event_name == 'merge_group' ||
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft))
+    name: Test windows (required)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the result of the Windows job
+        env:
+          RESULT: ${{ needs.win-test.result }}
+          BUILD: ${{ needs.changes.outputs.build }}
+          CXX: ${{ needs.changes.outputs.cxx }}
+          CI_SKIP: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:skip') }}
+        run: |
+          echo "Windows job: $RESULT (build: ${BUILD:-unknown}, cxx: ${CXX:-unknown}, ci:skip: $CI_SKIP)"
+          if [ "$RESULT" = success ]; then exit 0; fi
+          # RB-2.7: win-test is disabled (its if: false); remove this line when it is re-enabled
+          if [ "$RESULT" = skipped ]; then echo "The Windows job is disabled on RB-2.7"; exit 0; fi
+          if [ "$RESULT" = skipped ] && [ "$BUILD" = false ]; then echo "Only files that no job reads changed"; exit 0; fi
+          if [ "$RESULT" = skipped ] && [ "$CI_SKIP" = true ] && [ "$CXX" = false ]; then echo "ci:skip pull request without C or C++ change"; exit 0; fi
+          echo "::error::The Windows job did not pass: $RESULT"
+          exit 1

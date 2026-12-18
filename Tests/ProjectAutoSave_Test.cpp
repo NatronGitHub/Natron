@@ -52,8 +52,9 @@
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/KnobTypes.h"
-#include "Engine/LogEntry.h"
 #include "Engine/Project.h"
+
+#include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
 
@@ -237,20 +238,6 @@ public:
         _thread.join();
     }
 };
-
-bool
-errorLogContains(const QString& text)
-{
-    std::list<LogEntry> entries;
-    appPTR->getErrorLog_mt_safe(&entries);
-    for (std::list<LogEntry>::const_iterator it = entries.begin(); it != entries.end(); ++it) {
-        if ( it->message.contains(text) ) {
-            return true;
-        }
-    }
-
-    return false;
-}
 } // anonymous namespace
 
 // Ctrl+S (Gui::saveProject() -> Project::saveProject()) while the auto-save is running
@@ -329,7 +316,7 @@ testNestedSaveInAutoSaveCallback(bool mainThread)
     ASSERT_TRUE( f.open(QIODevice::ReadOnly) );
     EXPECT_EQ( QByteArray("False"), f.readAll() );
     EXPECT_FALSE( QFile::exists(nested) );
-    EXPECT_TRUE( errorLogContains( QString::fromUtf8("being saved") ) );
+    EXPECT_LT( 0, NatronTest::errorLogCount("being saved") );
     project->resetProject();
 }
 

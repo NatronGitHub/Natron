@@ -80,6 +80,14 @@ Shows the keyframes of the nodes over time, without their values, so that
 you can change the timing of an animation. Each small box is a keyframe.
 See :doc:`getstarted-environment-anim`.
 
+Panes and panels
+################
+
+Each panel is a tab of a pane, and the panes can be split, moved and
+floated in their own windows. The Script Editor, the histogram, the Project
+Settings and the Shortcut Editor are presented there too. See
+:doc:`getstarted-environment-panes`.
+
 The File Browser
 ################
 .. image:: _images/compositing-Read_node02.png
@@ -92,6 +100,7 @@ properties of a Read or Write node. See
 .. toctree::
    :maxdepth: 1
 
+   getstarted-environment-panes
    getstarted-environment-menus
    getstarted-environment-toolbar
    getstarted-environment-nodes

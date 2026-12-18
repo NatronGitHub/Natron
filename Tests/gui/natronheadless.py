@@ -64,6 +64,11 @@ def set_option(node, name, option):
     param.set(options.index(option))
 
 
+def near(pixel, expected, tolerance=1e-4):
+    """Whether pixel has the channels of expected, each within tolerance."""
+    return len(pixel) == len(expected) and all(abs(a - b) < tolerance for a, b in zip(pixel, expected))
+
+
 def check_rendered(path):
     """After app.render(): fails if nothing was written to path, or skips without OpenColorIO.
 

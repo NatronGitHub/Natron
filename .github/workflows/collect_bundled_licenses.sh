@@ -101,11 +101,13 @@ done
 # core.autocrlf=true has CRLF lines); keep in step with tools/license/check-bundled-licenses.sh,
 # which reads them the same way
 rules=$(tr -d '\r' < "$rules_file" | sed -e 's/#.*//' -e '/^[[:space:]]*$/d')
-# Natron's Linux SDK: its natron-sdk.txt (its hash is the version)
+# Natron's Linux SDK: its natron-sdk.txt (its id is the version; hash in the SDKs made before
+# tools/sdk-pins.txt pinned them)
 sdk_version=-
 if [ "$platform" = linux ] && [ -n "$sdk" ]; then
     [ -f "$sdk/natron-sdk.txt" ] || { echo "Error: $sdk (the SDK) has no natron-sdk.txt" >&2; exit 2; }
-    sdk_version=$(sed -n 's/^hash //p' "$sdk/natron-sdk.txt")
+    sdk_version=$(sed -n 's/^id //p' "$sdk/natron-sdk.txt")
+    [ -n "$sdk_version" ] || sdk_version=$(sed -n 's/^hash //p' "$sdk/natron-sdk.txt")
     sdk_version=${sdk_version:--}
 fi
 

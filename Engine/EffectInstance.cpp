@@ -80,6 +80,7 @@
 #include "Engine/UndoCommand.h"
 #include "Engine/ViewIdx.h"
 #include "Engine/ViewerInstance.h"
+#include "Engine/WriteNode.h"
 
 //#define NATRON_ALWAYS_ALLOCATE_FULL_IMAGE_BOUNDS
 
@@ -5081,6 +5082,29 @@ EffectInstance::isOverlaySlaveParam(const KnobI* knob) const
     return false;
 }
 
+namespace {
+// Redraw the OpenFX parameter interacts of knobs whose kOfxInteractPropSlaveToParam lists a parameter for which
+// changed(name) is true: "The interact will need to be redrawn if any of those parameters' values change" (OFX 1.5.1,
+// ofxInteract.h). The property is read each time, so that a plug-in that changes it is followed.
+template <typename Changed>
+void
+redrawParamInteractsSlavedTo(const KnobsVec& knobs,
+                             Changed changed)
+{
+    for (const KnobIPtr& other : knobs) {
+        const OfxParamOverlayInteractPtr interact = other ? other->getCustomInteract() : OfxParamOverlayInteractPtr();
+        if (!interact) {
+            continue;
+        }
+        std::vector<std::string> slaves;
+        interact->getSlaveToParam(slaves);
+        if ( std::any_of(slaves.begin(), slaves.end(), changed) ) {
+            ignore_result( interact->redraw() );
+        }
+    }
+}
+} // anonymous namespace
+
 bool
 EffectInstance::onKnobValueChanged_public(KnobI* k,
                                           ValueChangedReasonEnum reason,
@@ -5123,10 +5147,20 @@ EffectInstance::onKnobValueChanged_public(KnobI* k,
     
     // While creating a PyPlug, never handle changes, but call syncPrivateData before any other action,
     // fixes https://github.com/MrKepzie/Natron/issues/1637
-    if (getApp()->isCreatingPythonGroup() && kh && kh->isDeclaredByPlugin() && !wasFormatKnobCaught) {
+    // (except while the plug-ins are told of the values that the scripts set, AppInstance::isNotifyingKnobsSetByScript())
+    if ( getApp()->isCreatingPythonGroup() && !getApp()->isNotifyingKnobsSetByScript() && kh && kh->isDeclaredByPlugin() &&
+         !wasFormatKnobCaught ) {
         // must sync private data in EffectInstance::getPreferredMetadata_public()
-        QMutexLocker l(&_imp->mustSyncPrivateDataMutex);
-        _imp->mustSyncPrivateData = true;
+        {
+            QMutexLocker l(&_imp->mustSyncPrivateDataMutex);
+            _imp->mustSyncPrivateData = true;
+        }
+        // A value that the script set on a knob of a Read (Write) node's decoder (encoder), not the plug-in itself: the
+        // plug-in is told once the script has ended (AppInstance::notifyKnobsSetByPythonGroupScript(), #2423)
+        if ( (reason != eValueChangedReasonPluginEdited) && (reason != eValueChangedReasonTimeChanged) &&
+             ( dynamic_cast<ReadNode*>(this) || dynamic_cast<WriteNode*>(this) ) ) {
+            getApp()->addKnobSetByPythonGroupScript( kh->shared_from_this() );
+        }
     } else if (kh && kh->isDeclaredByPlugin() && !wasFormatKnobCaught) {
         // The render args of the tree, so that if the instance changed action reads its inputs (their region of
         // definition, an image), they are computed with the right parameters. Only this node gets them at once: the
@@ -5173,9 +5207,8 @@ EffectInstance::onKnobValueChanged_public(KnobI* k,
         node->onFileNameParameterChanged(k);
     }
 
-    if ( kh && ( QThread::currentThread() == qApp->thread() ) &&
-         originatedFromMainThread && ( reason != eValueChangedReasonTimeChanged) ) {
-        ///Run the following only in the main-thread
+    // On the main thread, also for a value set on another thread, whose change is handled here (KnobHolder::endChanges())
+    if ( kh && ( QThread::currentThread() == qApp->thread() ) && ( reason != eValueChangedReasonTimeChanged) ) {
         if ( hasOverlay() && node->shouldDrawOverlay() && !node->hasHostOverlayForParam(k) ) {
             // Some plugins (e.g. by digital film tools) forget to set kOfxInteractPropSlaveToParam.
             // Most hosts trigger a redraw if the plugin has an active overlay.
@@ -5188,6 +5221,13 @@ EffectInstance::onKnobValueChanged_public(KnobI* k,
         if (isOverlaySlaveParam(kh)) {
             kh->redraw();
         }
+    }
+    // the parameter interacts slaved to k (on a time change: refreshExtraStateAfterTimeChanged())
+    if ( kh && ( QThread::currentThread() == qApp->thread() ) ) {
+        const std::string& name = k->getOriginalName();
+        redrawParamInteractsSlavedTo( getKnobs(), [&name](const std::string & slave) {
+            return slave == name;
+        } );
     }
 
     ret |= node->onEffectKnobValueChanged(k, reason);
@@ -5748,7 +5788,11 @@ EffectInstance::getDefaultMetadata(NodeMetadata &metadata)
     // set some stuff up
     metadata.setOutputFrameRate(frameRate);
     metadata.setOutputFielding(eImageFieldingOrderNone);
-    metadata.setIsFrameVarying( node->hasAnimatedKnob() );
+    // "kOfxImageEffectFrameVarying ... default is 0" (OFX 1.5.1, ofxImageEffect.h, the outArgs of
+    // kOfxImageEffectActionGetClipPreferences): an effect is frame varying if it "will generate a different image
+    // from frame to frame, even if no parameters or input image changes". Animated parameters are not frame
+    // varying: isFrameVaryingOrAnimated_Recursive() looks at the animation itself.
+    metadata.setIsFrameVarying(false);
     metadata.setIsContinuous(false);
 
     // now find the best depth that the plugin supports
@@ -6066,6 +6110,7 @@ EffectInstance::refreshMetadata_internal()
     NodeMetadata metadata;
 
     getPreferredMetadata_public(metadata);
+    _imp->mapRotoTreeColorInputsToRGBA(metadata);
     _imp->checkMetadata(metadata);
 
     bool ret = setMetadataInternal(metadata);
@@ -6120,6 +6165,27 @@ EffectInstance::refreshMetadata_public(bool recurse)
         }
 
         return ret;
+    }
+}
+
+// declared in EffectInstancePrivate.h
+void
+EffectInstance::Implementation::mapRotoTreeColorInputsToRGBA(NodeMetadata& md)
+{
+    NodePtr node = _publicInterface->getNode();
+
+    // the nodes inside the trees of the Roto and RotoPaint nodes (and the OpenFX Roto nodes), which
+    // Node::usesAlpha0ToConvertFromRGBToRGBA() marks; not the Roto and RotoPaint nodes themselves, also marked, which
+    // copy the channels that they don't draw from their Bg as it is (RotoPaint::render())
+    if ( !node || node->isRotoPaintingNode() || !node->usesAlpha0ToConvertFromRGBToRGBA() || (md.getNComps(-1) != 4) ) {
+        return;
+    }
+    const int nInputs = node->getNInputs();
+    for (int i = 0; i < nInputs; ++i) {
+        const int nComps = md.getNComps(i);
+        if ( !_publicInterface->isInputMask(i) && (md.getComponentsType(i) == kNatronColorPlaneID) && ( (nComps == 1) || (nComps == 3) ) ) {
+            md.setNComps(i, 4);
+        }
     }
 }
 
@@ -6288,6 +6354,25 @@ EffectInstance::refreshExtraStateAfterTimeChanged(bool isPlayback,
                                                   double time)
 {
     KnobHolder::refreshExtraStateAfterTimeChanged(isPlayback, time);
+
+    // the parameter interacts slaved to a parameter whose value changes with the time (animated or with an
+    // expression)
+    // (by their OpenFX names, as onKnobValueChanged_public())
+    const KnobsVec& knobs = getKnobs();
+    redrawParamInteractsSlavedTo( knobs, [&knobs](const std::string & slave) {
+        for (const KnobIPtr& knob : knobs) {
+            if ( !knob || (knob->getOriginalName() != slave) ) {
+                continue;
+            }
+            for (int i = 0; i < knob->getDimension(); ++i) {
+                if ( knob->isAnimated(i) || !knob->getExpression(i).empty() ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    } );
 
     getNode()->refreshIdentityState();
 }

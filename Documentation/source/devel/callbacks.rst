@@ -166,7 +166,14 @@ For the *parameter changed callback* of :ref:`PyPanel<pypanel>` and :ref:`PyModa
        Node->>Py: cb(thisParam, thisNode, thisGroup, app, userEdited)
        Py-->>Node: errors are printed in the Script Editor
 
-A param changed callback runs in the main thread, so it can wait for a render that it started and
+A param changed callback runs in the main thread, also for a value set on another thread, such as a
+render callback or a Python thread: the value is set at once, and the callback runs later, on the main
+thread, after the outermost :meth:`beginChanges()<NatronEngine.Effect.beginChanges>` bracket on that node
+has ended, whichever thread opened it, so the parameters that it sets are not updated yet when the setValue()
+call on the other thread returns. During a render that the main thread waits for (NatronRenderer,
+:meth:`app.render()<NatronEngine.App.render>`), it runs while the render goes on, and all of them have run
+when the render returns, unless the script that started the render has a bracket open on that node: then they
+run when that script ends its bracket. Since it runs in the main thread, it can wait for a render that it started and
 read its result: see :ref:`pyplugWriting-renderReadBack` for
 :meth:`app.waitForRenders()<NatronEngine.App.waitForRenders>` and the viewer functions. The
 *afterFrameRender* callback runs in a render thread: these functions raise :class:`RuntimeError` there.

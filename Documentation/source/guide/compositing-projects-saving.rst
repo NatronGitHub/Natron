@@ -54,9 +54,10 @@ Natron 2.6 opens the projects saved by Natron 2.5 and earlier. Where these
 changed in 2.6, they keep the look they had:
 
 - **Alpha-only images in color inputs** keep the alpha in red, green and
-  blue (the hidden project setting
+  blue (the project setting
   :ref:`Natron 2.5 Alpha to Color <project-natron25-alpha-to-color>`, turned
-  on automatically), also when Natron 2.6 saves the project again.
+  on automatically and shown in the Project Settings panel, where you can
+  turn it off), also when Natron 2.6 saves the project again.
   One-channel layers that are not an alpha, such as a depth pass, have their
   value in red, green, blue and alpha, as in Natron 2.5, in every project.
 - **Roto feathers** keep the Natron 2.5 fall-off curve, and **RotoPaint

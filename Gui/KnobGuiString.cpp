@@ -47,6 +47,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_OFF
 GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include <QDebug>
 #include <QFontComboBox>
+#include <QTextDocument>
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 
@@ -558,7 +559,10 @@ KnobGuiString::onLineChanged()
     std::string newText = _lineEdit->text().toStdString();
 
     if (oldText != newText) {
-        pushUndoCommand( new KnobUndoCommand<std::string>( shared_from_this(), oldText, newText) );
+        // typed text committed by Return or the focus out: its own undo step
+        KnobUndoCommand<std::string>* command = new KnobUndoCommand<std::string>( shared_from_this(), oldText, newText);
+        command->setMergeable(false);
+        pushUndoCommand(command);
     }
 }
 
@@ -603,10 +607,30 @@ KnobGuiString::onTextChanged()
     if (!knob) {
         return;
     }
+    // a key that changed nothing (an arrow, Ctrl+C), or the focus out after Ctrl+Return, which committed the text:
+    // nothing to commit, no undo step. Compare with the text that updateGUI() shows: for a rich text, the value
+    // without the tags that Natron adds, which may differ from those that addHtmlTags() would add (a value set from
+    // Python without them, the empty default).
+    const std::string oldText = knob->getValue(0);
+    QString shown = QString::fromUtf8( oldText.c_str() );
+    if ( knob->usesRichText() ) {
+        shown = removeAutoAddedHtmlTags(shown);
+    }
+    if ( knob->isCustomHTMLText() ) {
+        QTextDocument shownDocument;
+        shownDocument.setHtml(shown);
+        shown = shownDocument.toPlainText();
+    }
+    if (txt == shown) {
+        return;
+    }
     if ( knob->usesRichText() ) {
         txt = addHtmlTags(txt);
     }
-    pushUndoCommand( new KnobUndoCommand<std::string>( shared_from_this(), knob->getValue(0), txt.toStdString() ) );
+    // typed text committed by Ctrl+Return or the focus out: its own undo step
+    KnobUndoCommand<std::string>* command = new KnobUndoCommand<std::string>( shared_from_this(), oldText, txt.toStdString() );
+    command->setMergeable(false);
+    pushUndoCommand(command);
 }
 
 QString

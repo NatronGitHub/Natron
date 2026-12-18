@@ -9,12 +9,12 @@ Anaglyph node
 
 |pluginIcon| 
 
-*This documentation is for version 1.0 of Anaglyph (net.sf.openfx.anaglyphPlugin).*
+*This documentation is for version 1.1 of Anaglyph (net.sf.openfx.anaglyphPlugin).*
 
 Description
 -----------
 
-Make an anaglyph image out of the two views of the input.
+Make an anaglyph image out of two views of the input: by default the first two views.
 
 Inputs
 ------
@@ -32,15 +32,19 @@ Controls
 
 .. cssclass:: longtable
 
-+--------------------------------+---------+---------+--------------------------------------------------------------------------------------------------------------------------------------------------------+
-| Parameter / script name        | Type    | Default | Function                                                                                                                                               |
-+================================+=========+=========+========================================================================================================================================================+
-| Color Amount / ``amtcolor``    | Double  | 0       | Amount of colour in the anaglyph: 0 = grayscale anaglyph, 1 = full-color anaglyph. Fusion is more difficult with full-color anaglyphs.                 |
-+--------------------------------+---------+---------+--------------------------------------------------------------------------------------------------------------------------------------------------------+
-| (right=red) / ``swap``         | Boolean | Off     | Swap left and right views                                                                                                                              |
-+--------------------------------+---------+---------+--------------------------------------------------------------------------------------------------------------------------------------------------------+
-| Horizontal Offset / ``offset`` | Integer | 0       | Horizontal offset. The red view is shifted to the left by half this amount, and the cyan view is shifted to the right by half this amount (in pixels). |
-+--------------------------------+---------+---------+--------------------------------------------------------------------------------------------------------------------------------------------------------+
++--------------------------------+---------+--------------+--------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Parameter / script name        | Type    | Default      | Function                                                                                                                                               |
++================================+=========+==============+========================================================================================================================================================+
+| Views / ``views``              | Choice  | x: Main y:   | | The views used as the left eye (red, unless swapped) and the right eye (cyan, unless swapped). As view indices, the first view of the project is 0.  |
+|                                |         |              | | **Main**                                                                                                                                             |
+|                                |         |              | | **Main**                                                                                                                                             |
++--------------------------------+---------+--------------+--------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Color Amount / ``amtcolor``    | Double  | 0            | Amount of colour in the anaglyph: 0 = grayscale anaglyph, 1 = full-color anaglyph. Fusion is more difficult with full-color anaglyphs.                 |
++--------------------------------+---------+--------------+--------------------------------------------------------------------------------------------------------------------------------------------------------+
+| (right=red) / ``swap``         | Boolean | Off          | Swap left and right views                                                                                                                              |
++--------------------------------+---------+--------------+--------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Horizontal Offset / ``offset`` | Integer | 0            | Horizontal offset. The red view is shifted to the left by half this amount, and the cyan view is shifted to the right by half this amount (in pixels). |
++--------------------------------+---------+--------------+--------------------------------------------------------------------------------------------------------------------------------------------------------+
 
 .. |pluginIcon| image:: net.sf.openfx.anaglyphPlugin.png
    :width: 10.0%

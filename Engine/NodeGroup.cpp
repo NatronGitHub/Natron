@@ -27,6 +27,7 @@
 
 #include <iostream>
 #include <atomic>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <set>
@@ -41,6 +42,7 @@
 #include <sstream> // stringstream
 
 #include <QCoreApplication>
+#include <QHash>
 #include <QPointF>
 #include <QTextStream>
 
@@ -59,6 +61,7 @@
 #include "Engine/Node.h"
 #include "Engine/NodeGraphI.h"
 #include "Engine/NodeGuiI.h"
+#include "Engine/NodeGroupSerialization.h"
 #include "Engine/NodeGuiSerialization.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/OutputSchedulerThread.h"
@@ -1385,7 +1388,7 @@ struct NodeGroupPrivate
     NodesWList outputs, guiOutputs;
     bool isDeactivatingGroup;
     bool isActivatingGroup;
-    bool isEditable;
+    std::atomic<bool> isEditable; // setSubGraphEditable() (main thread), read by the project saves too
     KnobButtonPtr exportAsTemplate, convertToGroup;
 
     NodeGroupPrivate()
@@ -1963,8 +1966,6 @@ NodeGroup::setSubGraphEditable(bool editable)
 bool
 NodeGroup::isSubGraphEditable() const
 {
-    assert( QThread::currentThread() == qApp->thread() );
-
     return _imp->isEditable;
 }
 
@@ -2170,6 +2171,43 @@ hasOwnDerivatives(const KeyFrame& key,
 // stay below KnobBytes::maxExportLength(), for the script to fit in a QString.
 static std::size_t gExportedBytes = 0;
 
+// The functions of a script being exported (main thread), one per PyPlug and version, which create the Group of a
+// node of that PyPlug whose graph is not edited: its user parameters, its nodes and their links (see
+// pyPlugFunction()). Each node of the PyPlug calls it, then sets its own values: the script has each saved version of
+// a PyPlug once.
+struct PyPlugFunctions
+{
+    typedef std::pair<std::string, int> Key; // PyPlug ID, version
+    typedef std::map<Key, QString> Bodies;
+
+    // the names of the functions, kept from pass to pass (see exportWithPyPlugFunctions())
+    std::map<Key, QString> names;
+    std::set<QString> usedNames;
+    // the body that a node must have to call the function: that of most nodes in the previous pass
+    Bodies chosen;
+    // in this pass: the bodies of the nodes, in the order they come, and how many have each
+    struct Count
+    {
+        std::vector<std::pair<QString, int> > bodies;
+        QHash<QString, std::size_t> index; // in bodies
+    };
+    std::map<Key, Count> counts;
+    // in this pass: the body of each function, and the functions in the order the script first calls them
+    Bodies used;
+    std::vector<Key> order;
+    // the PyPlug nodes whose function bodies are being written, and whether a link of the last one names a node
+    // outside it, which its function can't
+    std::vector<NodePtr> roots;
+    bool escapes;
+
+    PyPlugFunctions()
+        : escapes(false)
+    {
+    }
+};
+
+static PyPlugFunctions* gPyPlugFunctions = 0;
+
 // Which values exportKnobValues() writes when a dimension is not animated
 enum ExportedValuesEnum
 {
@@ -2323,12 +2361,17 @@ exportKnobValues(int indentLevel,
                 }
                 KeyFrameSet::const_iterator computedKey = computedKeys.begin();
                 std::list<KeyFrame> derivatives;
-                // the option ID of each keyframe of a StrChoice param, its value, also one that the plug-in removed, which
-                // the keyframe keeps (KnobChoice::getKeyframeOptionIDs()); a newer version of the plug-in may have it at
-                // another index (ChoiceParam.setValueAtTime() takes it)
+                // the option ID of each keyframe, as the .ntp file saves it (KnobChoice::getKeyframeOptionIDs()), also
+                // one that the plug-in removed, which the keyframe keeps: a newer version of the plug-in may have it at
+                // another index (ChoiceParam.setValueAtTime() takes it). For the menus whose options are known when the
+                // script runs: a StrChoice param (its value), and a menu with option IDs and fixed options, as its static
+                // value (param.set()). The keyframes of a menu whose options may come later (from the inputs) keep their
+                // indices, as those of a menu without option IDs. (The same test as KnobChoice::restoreKeyframeOptions()
+                // and ChoiceParam::setValueAtTime().)
                 std::map<double, std::string> keyOptionIDs;
                 if ( isChoice && !exportedByIndex(isChoice) &&
-                     (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) ) {
+                     ( (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) ||
+                       ( (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationMatch) && isChoice->hasFixedOptions() ) ) ) {
                     const KnobChoice::KeyframeOptionIDs ids = isChoice->getKeyframeOptionIDs();
                     if ( i < (int)ids.size() ) {
                         keyOptionIDs = ids[i];
@@ -2395,11 +2438,19 @@ exportKnobValues(int indentLevel,
                     // a view param: the view index, as the .ntp file saves it
                     writeParamLine( QString::fromUtf8("param.setDefaultValue(") + NUM_INT( isChoice->getDefaultValue(i) ) + QString::fromUtf8(", ") + NUM_INT(i) + QLatin1Char(')') );
                 } else if (isChoice) {
-                    if (isChoice->getOptionRestoration() != KnobChoice::eOptionRestorationExactIDOrDefault) {
+                    const int defaultIndex = isChoice->getDefaultValue(0);
+                    if ( !isProjectKnob && (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationMatch) &&
+                         !isChoice->hasFixedOptions() ) {
+                        // A menu of a node whose options may come later (a layer menu, from its inputs, or a
+                        // menu of a built-in node): by its index, as the .ntp file saves and restores it, and as its
+                        // keyframes (see above). Its option
+                        // at that index may not be there yet when the script runs, and ChoiceParam.setDefaultValue()
+                        // with an option that the menu doesn't have leaves the default as it was (#2538).
+                        writeParamLine( QString::fromUtf8("param.setDefaultValue(") + NUM_INT(defaultIndex) + QString::fromUtf8(", 0)") );
+                    } else if (isChoice->getOptionRestoration() != KnobChoice::eOptionRestorationExactIDOrDefault) {
                         // by the ID of its option, which doesn't depend on the order of the options (e.g. the formats
                         // of the project), as the value (param.set())
                         // (nothing for an index out of range, which the .ntp loader rejects)
-                        const int defaultIndex = isChoice->getDefaultValue(0);
                         const std::vector<ChoiceOption> options = isChoice->getEntries_mt_safe();
                         if ( (defaultIndex >= 0) && ( defaultIndex < (int)options.size() ) ) {
                             writeParamLine( QString::fromUtf8("param.setDefaultValue(") + ESC(options[defaultIndex].id) + QLatin1Char(')') );
@@ -2416,7 +2467,14 @@ exportKnobValues(int indentLevel,
                 }
             }
 
-            if ( hasValue && ( !curve || (curve->getKeyFramesCount() == 0) ) && savedInNtp ) {
+            // In the function of a PyPlug (see pyPlugFunction()), the value of a parameter of a node (whose links the
+            // function writes, unlike those of a track or a shape) that an expression, a link or an alias gives, e.g.
+            // from a parameter of the PyPlug node, which each node sets: the function is the same for all its nodes.
+            // (A link to a node outside the PyPlug node writes the node without its function, with its values.)
+            const bool valueFromLink = gPyPlugFunctions && !gPyPlugFunctions->roots.empty() &&
+                                       dynamic_cast<const EffectInstance*>( knob->getHolder() ) &&
+                                       ( !knob->getExpression(i).empty() || knob->getMaster(i).second || knob->getAliasMaster() );
+            if ( hasValue && ( !curve || (curve->getKeyFramesCount() == 0) ) && savedInNtp && !valueFromLink ) {
                 defineParam();
 
                 if (isGrp) {
@@ -2492,23 +2550,20 @@ exportKnobValues(int indentLevel,
     // The visible and enabled state, as an .ntp file saves and restores it (KnobSerialization, Node::loadKnob()): for
     // every parameter that it saves, also a state equal to the default. A plug-in sets the state of its parameters from
     // their values (in its instanceChanged action), which it doesn't do for the values that the script sets while the
-    // project loads (#2006). The encoder of a Write node, which gets its file name after its creation, does not
-    // update the state of its parameters for it while the script runs (e.g. WriteOIIO hides the EXR options), and
-    // the .ntp loader restores the state of the parameters of the Write node after the encoder is created: every
-    // parameter of the encoder (WriteNode::isEncoderKnob(), not the Write node's own ones) gets its state.
-    // Not the project parameters, whose state comes from Natron (see above). A user parameter gets its default
-    // state, which its creation by the script doesn't set, and the state that differs from it.
+    // project loads (#2006). (The decoder of a Read and the encoder of a Write handle their file once the script has
+    // run, and set the state of their parameters for it, which they keep, as after an .ntp load: see
+    // AppInstance::runPythonProjectScript(), #2408, #2433.) Not the project parameters, whose state comes from Natron
+    // (see above). A user parameter gets its default state, which its creation by the script doesn't set, and the state
+    // that differs from it.
     const bool isSecretByDefault = knob->getDefaultIsSecret();
     const bool isSecret = knob->getIsSecret();
-    const WriteNode* isWriteNode = dynamic_cast<const WriteNode*>( knob->getHolder() );
-    const bool isEncoderKnob = isWriteNode && isWriteNode->isEncoderKnob( knob.get() );
     const bool hasState = knob->isUserKnob() || !isProjectKnob;
     // Also the state that the plug-in set (KnobHelper::isStateSetByPlugin()), the default one too: a plug-in may set
     // it from the values of its parameters when its instance is created (from an .ntp file: with the saved values),
     // which the script sets after creating the node (e.g. ColorLookup shows its Display for its hidden parameter
     // hasBackgroundInteract)
     const bool writeAllState = !knob->isUserKnob() && !isProjectKnob &&
-                               ( knob->hasModificationsForSerialization() || !pendingOption.empty() || isEncoderKnob ||
+                               ( knob->hasModificationsForSerialization() || !pendingOption.empty() ||
                                  ( knobHelper && knobHelper->isStateSetByPlugin() ) );
     if (knob->isUserKnob() && isSecretByDefault) {
         writeParamLine( QString::fromUtf8("param.setVisibleByDefault(False)") );
@@ -2533,13 +2588,16 @@ exportKnobValues(int indentLevel,
     return hasExportedValue;
 } // exportKnobValues
 
+// The creation of a user parameter, with its values unless withValues is false (the function of a PyPlug, see
+// pyPlugFunction(), creates them with their defaults; each of its nodes sets its values)
 static void
 exportUserKnob(int indentLevel,
                const KnobIPtr& knob,
                const QString& fullyQualifiedNodeName,
                KnobGroup* group,
                KnobPage* page,
-               QTextStream& ts)
+               QTextStream& ts,
+               bool withValues = true)
 {
     KnobInt* isInt = dynamic_cast<KnobInt*>( knob.get() );
     KnobDouble* isDouble = dynamic_cast<KnobDouble*>( knob.get() );
@@ -2918,7 +2976,9 @@ exportUserKnob(int indentLevel,
         WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setAnimationEnabled(") + animStr + QString::fromUtf8(")") );
     }
 
-    exportKnobValues(indentLevel, knob, QString(), false, ts);
+    if (withValues) {
+        exportKnobValues(indentLevel, knob, QString(), false, ts);
+    }
     WRITE_INDENT(indentLevel); WRITE_STRING( fullyQualifiedNodeName + QString::fromUtf8(".") + QString::fromUtf8( knob->getName().c_str() ) + QString::fromUtf8(" = param") );
     WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("del param");
 
@@ -2927,7 +2987,7 @@ exportUserKnob(int indentLevel,
     if (isGrp) {
         KnobsVec children =  isGrp->getChildren();
         for (KnobsVec::const_iterator it3 = children.begin(); it3 != children.end(); ++it3) {
-            exportUserKnob(indentLevel, *it3, fullyQualifiedNodeName, isGrp, page, ts);
+            exportUserKnob(indentLevel, *it3, fullyQualifiedNodeName, isGrp, page, ts, withValues);
         }
     }
 } // exportUserKnob
@@ -3195,16 +3255,43 @@ exportPagesOrder(int indentLevel,
     }
 }
 
+// Which parameters exportAllNodeKnobs() writes
+enum ExportedNodeKnobsEnum
+{
+    eExportedNodeKnobsAll,
+    eExportedNodeKnobsPluginValues, // the values of the parameters of the plug-in, not the user parameters
+    eExportedNodeKnobsUserDefinitions, // the user parameters with their defaults (the function of a PyPlug)
+};
+
+// The values of the user parameters of node, and the order of its pages: those of a PyPlug node whose function (see
+// pyPlugFunction()) created them with their defaults
+static void
+exportUserKnobValues(int indentLevel,
+                     const NodePtr& node,
+                     QTextStream& ts)
+{
+    const KnobsVec& knobs = node->getKnobs();
+
+    for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+        if ( (*it)->isUserKnob() && !dynamic_cast<KnobPage*>( it->get() ) &&
+             exportKnobValues(indentLevel, *it, QString::fromUtf8("lastNode.getParam(") + ESC( (*it)->getName() ) + QLatin1Char(')'), true, ts) ) {
+            WRITE_STATIC_LINE("");
+        }
+    }
+    exportPagesOrder(indentLevel, node, ts);
+}
+
 static void
 exportAllNodeKnobs(int indentLevel,
                    const NodePtr& node,
-                   QTextStream& ts)
+                   QTextStream& ts,
+                   ExportedNodeKnobsEnum exported = eExportedNodeKnobsAll)
 {
     const KnobsVec& knobs = node->getKnobs();
     std::list<KnobPage*> userPages;
 
     for (KnobsVec::const_iterator it2 = knobs.begin(); it2 != knobs.end(); ++it2) {
-        if ( (*it2)->getIsPersistent() && !(*it2)->isUserKnob() ) {
+        if ( (exported != eExportedNodeKnobsUserDefinitions) && (*it2)->getIsPersistent() && !(*it2)->isUserKnob() ) {
             QString getParamStr  = QString::fromUtf8("lastNode.getParam(\"");
             const std::string& paramName =  (*it2)->getName();
             if ( paramName.empty() ) {
@@ -3217,7 +3304,7 @@ exportAllNodeKnobs(int indentLevel,
             }
         }
 
-        if ( (*it2)->isUserKnob() ) {
+        if ( (exported != eExportedNodeKnobsPluginValues) && (*it2)->isUserKnob() ) {
             KnobPage* isPage = dynamic_cast<KnobPage*>( it2->get() );
             if (isPage) {
                 userPages.push_back(isPage);
@@ -3234,11 +3321,13 @@ exportAllNodeKnobs(int indentLevel,
                                                  ESC( (*it2)->getLabel() ) + QString::fromUtf8(")") );
         KnobsVec children =  (*it2)->getChildren();
         for (KnobsVec::const_iterator it3 = children.begin(); it3 != children.end(); ++it3) {
-            exportUserKnob(indentLevel, *it3, QString::fromUtf8("lastNode"), 0, *it2, ts);
+            exportUserKnob(indentLevel, *it3, QString::fromUtf8("lastNode"), 0, *it2, ts, exported == eExportedNodeKnobsAll);
         }
     }
 
-    exportPagesOrder(indentLevel, node, ts);
+    if (exported == eExportedNodeKnobsAll) {
+        exportPagesOrder(indentLevel, node, ts);
+    }
     if ( !userPages.empty() ) {
         WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("# Refresh the GUI with the newly created parameters");
         WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("lastNode.refreshUserParamsGUI()");
@@ -3302,64 +3391,40 @@ exportAllNodeKnobs(int indentLevel,
     }
 } // exportAllNodeKnobs
 
-// The parameter values of a PyPlug instance. Its PyPlug creates its user parameters and its nodes (see exportGroupInternal()).
-static void
-exportPyPlugKnobValues(int indentLevel,
-                       const NodePtr& node,
-                       QTextStream& ts)
+// The name of node in the links of a script (see exportGroupInternal()), which come after all the nodes of top, the
+// group that the script (or the PyPlug function, see pyPlugFunction()) creates: "group" for the Group node of top (the
+// argument of the function), and group.getNode("<path>") for a node of top or inside a Group of top, by its path from
+// top, which no variable of the script can hide. A node outside top, the target of a link out of the exported Group
+// of Export as PyPlug, is named by its path in the application, app.getNode("<path>"); in a PyPlug function, the
+// PyPlug node is then written without its function.
+static QString
+linkNodeName(const NodeCollection* top,
+             const NodePtr& node)
 {
-    const KnobsVec& knobs = node->getKnobs();
-
-    for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
-        if ( !(*it)->getIsPersistent() || (*it)->getName().empty() ) {
-            continue;
-        }
-        // its user parameters (the ones its PyPlug creates) keep the value that the instance had when it was
-        // saved: the PyPlug may have changed its default value since (e.g. Glow's iterations, in a Natron 2.0 project)
-        const ExportedValuesEnum exportedValues = (*it)->isUserKnob() ? eExportedValuesAll : eExportedValuesModified;
-        if ( exportKnobValues(indentLevel, *it, QString::fromUtf8("lastNode.getParam(") + ESC( (*it)->getName() ) + QString::fromUtf8(")"), true, ts, exportedValues) ) {
-            WRITE_STATIC_LINE("");
-        }
+    const NodeGroup* topGroup = dynamic_cast<const NodeGroup*>(top);
+    if ( topGroup && (topGroup->getNode() == node) ) {
+        return QString::fromUtf8("group");
     }
-    exportPagesOrder(indentLevel, node, ts);
-}
-
-// The parameters of the nodes inside a PyPlug instance, which the PyPlug creates, that differ from their default
-// value. The .ntp loader restores the saved state of these nodes when the PyPlug has the saved version
-// (NodeCollectionSerialization::restoreFromSerialization()); a .py sets these values whatever the version of the
-// PyPlug, and doesn't reset the parameters set back to their default value. A node that the PyPlug no longer has is
-// skipped; the nodes of a Group inside the PyPlug are not exported.
-static void
-exportPyPlugNodesKnobValues(int indentLevel,
-                            const NodeCollection* pyPlug,
-                            const QString& pyPlugName,
-                            QTextStream& ts)
-{
-    assert(pyPlug);
-    const NodesList nodes = pyPlug->getNodes();
-
-    for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
-        if ( !(*it)->isActivated() || !(*it)->isPartOfProject() || (*it)->isEffectViewer() ) {
-            continue;
+    QString path = QString::fromUtf8( node->getScriptName_mt_safe().c_str() );
+    NodeCollectionPtr collection = node->getGroup();
+    while ( collection && (collection.get() != top) ) {
+        const NodeGroup* group = dynamic_cast<const NodeGroup*>( collection.get() );
+        if (!group) {
+            collection.reset();
+            break;
         }
-        QString values;
-        {
-            QTextStream valuesStream(&values);
-            const KnobsVec& knobs = (*it)->getKnobs();
-            for (KnobsVec::const_iterator k = knobs.begin(); k != knobs.end(); ++k) {
-                if ( (*k)->getIsPersistent() && !(*k)->getName().empty() ) {
-                    exportKnobValues(indentLevel + 1, *k, QString::fromUtf8("pyPlugNode.getParam(") + ESC( (*k)->getName() ) + QString::fromUtf8(")"), true, valuesStream);
-                }
-            }
-        }
-        if ( values.isEmpty() ) {
-            continue;
-        }
-        WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("pyPlugNode = ") + pyPlugName + QString::fromUtf8(".getNode(") + ESC( (*it)->getScriptName_mt_safe() ) + QString::fromUtf8(")") );
-        WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("if pyPlugNode is not None:");
-        ts << values;
-        WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("del pyPlugNode");
+        path = QString::fromUtf8( group->getNode()->getScriptName_mt_safe().c_str() ) + QLatin1Char('.') + path;
+        collection = group->getNode()->getGroup();
     }
+    if (!collection) {
+        if ( gPyPlugFunctions && !gPyPlugFunctions->roots.empty() ) {
+            gPyPlugFunctions->escapes = true;
+        }
+
+        return QString::fromUtf8("app.getNode(") + ESC( node->getFullyQualifiedName() ) + QLatin1Char(')');
+    }
+
+    return QString::fromUtf8("group.getNode(") + ESC(path) + QLatin1Char(')');
 }
 
 // The links of the parameters of node. cloneOriginal: the node of which the script makes node a clone
@@ -3367,14 +3432,13 @@ exportPyPlugNodesKnobValues(int indentLevel,
 // KnobHolder::slaveAllKnobs(): only the links that differ from those are written.
 static bool
 exportKnobLinks(int indentLevel,
-                const NodePtr& groupNode,
+                const NodeCollection* top,
                 const NodePtr& node,
-                const QString& groupName,
-                const QString& nodeName,
                 QTextStream& ts,
                 const NodePtr& cloneOriginal = NodePtr())
 {
     bool hasExportedLink = false;
+    const QString nodeName = linkNodeName(top, node);
     const KnobsVec& knobs = node->getKnobs();
 
     for (KnobsVec::const_iterator it2 = knobs.begin(); it2 != knobs.end(); ++it2) {
@@ -3418,12 +3482,7 @@ exportKnobLinks(int indentLevel,
             if (!aliasHolder) {
                 throw std::logic_error("exportKnobLinks");
             }
-            QString aliasName;
-            if ( groupNode && aliasHolder == groupNode->getEffectInstance().get() ) {
-                aliasName = groupName;
-            } else {
-                aliasName = groupName + QString::fromUtf8( aliasHolder->getNode()->getScriptName_mt_safe().c_str() );
-            }
+            QString aliasName = linkNodeName( top, aliasHolder->getNode() );
             aliasName += QString::fromUtf8(".getParam(");
             aliasName += ESC(QString::fromUtf8( alias->getName().c_str() ));
             aliasName += QString::fromUtf8(")");
@@ -3456,12 +3515,7 @@ exportKnobLinks(int indentLevel,
                     if (!masterHolder) {
                         throw std::logic_error("exportKnobLinks");
                     }
-                    QString masterName;
-                    if ( groupNode && masterHolder == groupNode->getEffectInstance().get() ) {
-                        masterName = groupName;
-                    } else {
-                        masterName = groupName + QString::fromUtf8( masterHolder->getNode()->getScriptName_mt_safe().c_str() );
-                    }
+                    QString masterName = linkNodeName( top, masterHolder->getNode() );
                     masterName += QLatin1String(".getParam(");
                     masterName += ESC(QString::fromUtf8( master.second->getName().c_str() ));
                     masterName += QLatin1String(")");
@@ -3543,18 +3597,190 @@ exportViewerSettings(int indentLevel,
     return true;
 }
 
-// exportViewers: false for a PyPlug, true for a project (see Project::exportToPython())
+// The call that makes the Group of the PyPlug node node its PyPlug again, of its version: with the file name of its
+// script, which the load looks for in the PyPlug search paths (NodeCollectionSerialization::findPyPlugScript()), not
+// its path on this computer
+static QString
+savedGroupPyPlugCall(const NodePtr& node)
+{
+    const QString fileName = NodeCollectionSerialization::pyPlugFileName( QString::fromUtf8( node->getPluginPythonModule().c_str() ) );
+
+    return QString::fromUtf8(".setSavedGroupPyPlug(") + ESC( node->getPluginID() ) + QString::fromUtf8(", ") + NUM_INT( node->getMajorVersion() ) +
+           QString::fromUtf8(", ") + ESC(fileName) + QLatin1Char(')');
+}
+
+// After savedGroupPyPlugCall(), the call that hides the lock of the graph of the PyPlug node node, as its script did
+// (Effect.setSubGraphEditable()), or an empty string if its graph can be edited (#3006)
+static QString
+subGraphLockCall(const NodePtr& node)
+{
+    const NodeGroup* group = node->isEffectGroup();
+
+    return ( group && !group->isSubGraphEditable() ) ? QString::fromUtf8(".setSubGraphEditable(False)") : QString();
+}
+
+// The links of the nodes of a script, which it writes after all the nodes of top (the group that the script or a
+// PyPlug function creates) exist, the nodes named from there (linkNodeName()): a link to a node that the script
+// creates later, e.g. a Roto node, which comes after the other nodes, or to a node in another Group, works
+struct ExportedLinks
+{
+    const NodeCollection* top;
+    QString text;
+    QTextStream ts;
+
+    explicit ExportedLinks(const NodeCollection* topCollection)
+        : top(topCollection)
+        , ts(&text)
+    {
+    }
+};
+
+// The links of nodes, the nodes of a group (see ExportedLinks): the clones and the links of their parameters
+static void
+exportNodesLinks(int indentLevel,
+                 const NodeCollection* top,
+                 const NodesList& nodes,
+                 QTextStream& ts)
+{
+    bool hasExported = false;
+
+    for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        if ( (*it)->isEffectViewer() ) {
+            continue; // no settings (see exportGroupInternal())
+        }
+        // A clone (MasterNode in the .ntp), of a node of the same group, which the script names: a clone of a node
+        // elsewhere keeps the links of its parameters only (#2016)
+        NodePtr cloneOriginal = (*it)->getMasterNode();
+        if ( cloneOriginal &&
+             ( ( cloneOriginal->getGroup() != (*it)->getGroup() ) ||
+               ( std::find( nodes.begin(), nodes.end(), cloneOriginal ) == nodes.end() ) ) ) {
+            cloneOriginal.reset();
+        }
+        if (cloneOriginal) {
+            WRITE_INDENT(indentLevel); WRITE_STRING( linkNodeName(top, *it) + QString::fromUtf8(".setCloneOf(") + linkNodeName(top, cloneOriginal) + QLatin1Char(')') );
+            hasExported = true;
+        }
+        if ( exportKnobLinks(indentLevel, top, *it, ts, cloneOriginal) ) {
+            hasExported = true;
+        }
+    }
+    if (hasExported) {
+        WRITE_STATIC_LINE("");
+    }
+}
+
+static void exportGroupInternal(int indentLevel, const NodeCollection* collection, int depth,
+                                bool exportViewers, QTextStream& ts, bool functionBody = false, ExportedLinks* links = nullptr);
+
+// The function that creates the Group of the PyPlug node node (see PyPlugFunctions), whose group is group, or an
+// empty name if node is written without it: its body (its user parameters, with their defaults, its nodes and their
+// links, as written for the Group of Export as PyPlug) differs from that of most nodes of that PyPlug and version (for
+// example, a script changed values in its graph), or a link in it names a node outside it.
+static QString
+pyPlugFunction(const NodePtr& node,
+               const NodeGroup* group,
+               bool exportViewers)
+{
+    PyPlugFunctions& functions = *gPyPlugFunctions;
+    const PyPlugFunctions::Key key( node->getPluginID(), static_cast<int>( node->getMajorVersion() ) );
+    // what writing the body changes, restored if the script doesn't use it
+    const std::size_t exportedBytes = gExportedBytes;
+    const std::map<PyPlugFunctions::Key, PyPlugFunctions::Count> counts = functions.counts;
+    const PyPlugFunctions::Bodies used = functions.used;
+    const std::vector<PyPlugFunctions::Key> order = functions.order;
+
+    QString body;
+    bool escapes = false;
+    {
+        QTextStream bts(&body);
+        functions.roots.push_back(node);
+        const bool outerEscapes = functions.escapes;
+        functions.escapes = false;
+        exportGroupInternal(1, group, 0, exportViewers, bts, true);
+        bts.flush();
+        escapes = functions.escapes;
+        functions.escapes = outerEscapes;
+        functions.roots.pop_back();
+    }
+    // the body of the function: the one chosen in the previous pass, or else the first one of this pass
+    PyPlugFunctions::Bodies::const_iterator chosen = functions.chosen.find(key);
+    PyPlugFunctions::Bodies::iterator usedBody = functions.used.find(key);
+    const QString* functionBody = ( chosen != functions.chosen.end() ) ? &chosen->second :
+                                  ( usedBody != functions.used.end() ) ? &usedBody->second : nullptr;
+    const bool callsFunction = !escapes && ( !functionBody || (*functionBody == body) );
+    if (!callsFunction) {
+        // written without its function: its graph is written again, and counts again
+        gExportedBytes = exportedBytes;
+        functions.counts = counts;
+        functions.used = used;
+        functions.order = order;
+    }
+    if (!escapes) {
+        PyPlugFunctions::Count& count = functions.counts[key];
+        QHash<QString, std::size_t>::const_iterator found = count.index.constFind(body);
+        std::size_t i = count.bodies.size();
+        if ( found == count.index.constEnd() ) {
+            count.index.insert(body, i);
+            count.bodies.push_back( std::make_pair(body, 0) );
+        } else {
+            i = found.value();
+        }
+        ++count.bodies[i].second;
+    }
+    if (!callsFunction) {
+        return QString();
+    }
+    if ( usedBody == functions.used.end() ) {
+        // its first call: the script defines it
+        functions.used[key] = body;
+        functions.order.push_back(key);
+    } else {
+        // defined once
+        gExportedBytes = exportedBytes;
+    }
+    std::map<PyPlugFunctions::Key, QString>::const_iterator name = functions.names.find(key);
+    if ( name != functions.names.end() ) {
+        return name->second;
+    }
+    // a valid Python name, which depends only on the PyPlug and its version, unless another PyPlug has it
+    QString base = QString::fromUtf8("_natronPyPlug_") + QString::fromUtf8( key.first.c_str() ) + QString::fromUtf8("_v") + NUM_INT(key.second);
+    for (int i = 0; i < base.size(); ++i) {
+        const QChar c = base[i];
+        if ( !( ( (c >= QLatin1Char('a')) && (c <= QLatin1Char('z')) ) || ( (c >= QLatin1Char('A')) && (c <= QLatin1Char('Z')) ) ||
+                ( (c >= QLatin1Char('0')) && (c <= QLatin1Char('9')) ) ) ) {
+            base[i] = QLatin1Char('_');
+        }
+    }
+    QString functionName = base;
+    for (int i = 2; functions.usedNames.count(functionName); ++i) {
+        functionName = base + QLatin1Char('_') + NUM_INT(i);
+    }
+    functions.usedNames.insert(functionName);
+    functions.names[key] = functionName;
+
+    return functionName;
+} // pyPlugFunction
+
+// exportViewers: false for a PyPlug, true for a project (see Project::exportToPython()). functionBody: the body of the
+// function of a PyPlug (see pyPlugFunction()), whose argument group is the Group node of collection: its user
+// parameters without their values, and not its own links, which each node sets. links: the links of the script,
+// written at its end (see ExportedLinks), or none for the top level, which writes them.
 static void
 exportGroupInternal(int indentLevel,
                     const NodeCollection* collection,
-                    const NodePtr& upperLevelGroupNode,
-                    const QString& upperLevelGroupName,
+                    int depth,
                     bool exportViewers,
-                    QTextStream& ts)
+                    QTextStream& ts,
+                    bool functionBody,
+                    ExportedLinks* links)
 {
     assert(collection);
     if (!collection) {
         throw std::logic_error(__func__);
+    }
+    ExportedLinks ownLinks(collection);
+    if (!links) {
+        links = &ownLinks;
     }
     WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("# Create all nodes in the group");
     WRITE_STATIC_LINE("");
@@ -3565,12 +3791,23 @@ exportGroupInternal(int indentLevel,
         groupNode = isGroup->getNode();
     }
 
-    QString groupName = upperLevelGroupName + QString::fromUtf8("group");
+    // The variables of the script: group for the group of the top level (depth 0), group<depth> for a Group inside it,
+    // and <that name><script name> for their nodes. A script name never starts with a digit (makeNameScriptFriendly()),
+    // so the variable of a node (groupgroup for a node named group, group1T for T inside a Group) is never that of
+    // another level, or of a node of another level.
+    const QString groupName = (depth == 0) ? QString::fromUtf8("group") : QString::fromUtf8("group") + NUM_INT(depth);
 
     // The group of a PyPlug (the top level, which the script doesn't create). A Group inside it, or in a project,
     // had its parameters exported with the nodes of its parent group: exporting them again created its user
     // parameters and the tracks of a Tracker (a NodeGroup) twice.
-    if ( isGroup && upperLevelGroupName.isEmpty() ) {
+    if (functionBody) {
+        // its user parameters, with their defaults: each node sets its values
+        WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("# Create the user parameters of the group node");
+        WRITE_INDENT(indentLevel); WRITE_STRING(QString::fromUtf8("lastNode = ") + groupName);
+        exportAllNodeKnobs(indentLevel, groupNode, ts, eExportedNodeKnobsUserDefinitions);
+        WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("del lastNode");
+        WRITE_STATIC_LINE("");
+    } else if ( isGroup && (depth == 0) ) {
         WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("# Create the parameters of the group node the same way we did for all internal nodes");
         WRITE_INDENT(indentLevel); WRITE_STRING(QString::fromUtf8("lastNode = ") + groupName);
         double r, g, b;
@@ -3633,7 +3870,18 @@ exportGroupInternal(int indentLevel,
             continue;
         }
 
-        QString nodeName = QString::fromUtf8( (*it)->getPluginID().c_str() );
+        // A PyPlug node, whether its installed script made it or a project or a copy loaded it from its saved Group,
+        // is written as a Group with its parameters and nodes, made that PyPlug once they are created (see below), as
+        // an .ntp saves it: the script renders as saved, whatever version of the PyPlug is installed, or none (#2950,
+        // #2991). Its Group is made by the function of its PyPlug and version, written once, unless it has another
+        // graph than most nodes of that PyPlug.
+        const bool isPyPlugGroup = (*it)->isPyPlug() && (*it)->isEffectGroup();
+        NodeGroup* isGrp = (*it)->isEffectGroup();
+        // the function that creates its Group, if it has the same graph as most nodes of its PyPlug (see
+        // pyPlugFunction()): before anything of the node is written, as its body is written apart
+        const QString function = (isPyPlugGroup && gPyPlugFunctions) ? pyPlugFunction(*it, isGrp, exportViewers) : QString();
+        QString nodeName = QString::fromUtf8( isPyPlugGroup ? PLUGINID_NATRON_GROUP : (*it)->getPluginID().c_str() );
+        const int nodeMajor = isPyPlugGroup ? -1 : (*it)->getMajorVersion();
 
         // A Read (Write) creates its decoder (encoder) when it is created: give it its file and its decoder
         // (encoder), as the .ntp loader does (ReadNode::onKnobsAboutToBeLoaded()). Set later, while the script
@@ -3662,7 +3910,7 @@ exportGroupInternal(int indentLevel,
 
         WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("# Start of node ") + ESC( (*it)->getScriptName_mt_safe() ) );
         WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode = app.createNode(") + ESC(nodeName) + QString::fromUtf8(", ") +
-                                                 NUM_INT( (*it)->getMajorVersion() ) + QString::fromUtf8(", ") + groupName +
+                                                 NUM_INT(nodeMajor) + QString::fromUtf8(", ") + groupName +
                                                  createProperties + QString::fromUtf8(")") );
         if ( !dynamic_cast<GroupOutput*>( (*it)->getEffectInstance().get() ) ) {
             // Do not set script name of Output nodes:
@@ -3709,18 +3957,10 @@ exportGroupInternal(int indentLevel,
         QString nodeNameInScript = groupName + QString::fromUtf8( (*it)->getScriptName_mt_safe().c_str() );
         WRITE_INDENT(indentLevel); WRITE_STRING( nodeNameInScript + QString::fromUtf8(" = lastNode") );
         WRITE_STATIC_LINE("");
-        // A PyPlug instance is created by its PyPlug, with its user parameters and its nodes: only set the
-        // parameters, its own and its nodes'. Nodes added or removed inside it are not exported (Convert to
-        // Group exports them).
-        const bool isPyPlug = (*it)->isPyPlug();
-        if (isPyPlug) {
-            exportPyPlugKnobValues(indentLevel, *it, ts);
-            if ( const NodeGroup* pyPlug = (*it)->isEffectGroup() ) {
-                exportPyPlugNodesKnobValues(indentLevel, pyPlug, nodeNameInScript, ts);
-            }
-        } else {
-            // a Group converted from a PyPlug: the PyPlug it was, as the .ntp saves it (NodeSerialization)
-            const std::string pyPlugID = (*it)->isEffectGroup() ? (*it)->getPyPlugID() : std::string();
+        {
+            // a Group converted from a PyPlug: the PyPlug it was, as the .ntp saves it (NodeSerialization); a PyPlug
+            // node gets its PyPlug once its nodes are created (see below)
+            const std::string pyPlugID = ( (*it)->isEffectGroup() && !isPyPlugGroup ) ? (*it)->getPyPlugID() : std::string();
             if ( !pyPlugID.empty() ) {
                 const std::string groupingStr = (*it)->getPyPlugGroupingString();
                 WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode.setConvertedPyPlugInfo(") + ESC(pyPlugID) + QString::fromUtf8(", ") +
@@ -3728,7 +3968,19 @@ exportGroupInternal(int indentLevel,
                                                          QString::fromUtf8(", ") + ESC(groupingStr) + QString::fromUtf8(", ") + ESC( (*it)->getPyPlugDescription() ) +
                                                          QString::fromUtf8(", ") + ESC( (*it)->getPyPlugIconFilePath() ) + QLatin1Char(')') );
             }
-            exportAllNodeKnobs(indentLevel, *it, ts);
+            if ( function.isEmpty() ) {
+                exportAllNodeKnobs(indentLevel, *it, ts);
+            } else {
+                // its Group, by its function, then its own values, and its PyPlug
+                exportAllNodeKnobs(indentLevel, *it, ts, eExportedNodeKnobsPluginValues);
+                WRITE_INDENT(indentLevel); WRITE_STRING( function + QString::fromUtf8("(app, lastNode)") );
+                exportUserKnobValues(indentLevel, *it, ts);
+                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode") + savedGroupPyPlugCall(*it) );
+                const QString lockCall = subGraphLockCall(*it);
+                if ( !lockCall.isEmpty() ) {
+                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode") + lockCall );
+                }
+            }
         }
         WRITE_INDENT(indentLevel); WRITE_STRING("del lastNode");
         WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("# End of node ") + ESC( (*it)->getScriptName_mt_safe() ) );
@@ -3756,10 +4008,16 @@ exportGroupInternal(int indentLevel,
             WRITE_STATIC_LINE("");
         }
 
-        NodeGroup* isGrp = (*it)->isEffectGroup();
-        if (isGrp && !isPyPlug) {
-            WRITE_INDENT(indentLevel); WRITE_STRING(groupName + QString::fromUtf8("group = ") + nodeNameInScript);
-            exportGroupInternal(indentLevel, isGrp, groupNode, groupName, exportViewers, ts);
+        if ( isGrp && function.isEmpty() ) {
+            WRITE_INDENT(indentLevel); WRITE_STRING(QString::fromUtf8("group") + NUM_INT(depth + 1) + QString::fromUtf8(" = ") + nodeNameInScript);
+            exportGroupInternal(indentLevel, isGrp, depth + 1, exportViewers, ts, false, links);
+            if (isPyPlugGroup) {
+                WRITE_INDENT(indentLevel); WRITE_STRING( nodeNameInScript + savedGroupPyPlugCall(*it) );
+                const QString lockCall = subGraphLockCall(*it);
+                if ( !lockCall.isEmpty() ) {
+                    WRITE_INDENT(indentLevel); WRITE_STRING(nodeNameInScript + lockCall);
+                }
+            }
             WRITE_STATIC_LINE("");
         }
     }
@@ -3863,54 +4121,102 @@ exportGroupInternal(int indentLevel,
         WRITE_STATIC_LINE("");
     }
 
-    bool hasExported = false;
-
-    for (NodesList::iterator it = exportedNodes.begin(); it != exportedNodes.end(); ++it) {
-        if ( (*it)->isEffectViewer() ) {
-            continue; // no settings (see above)
+    exportNodesLinks(indentLevel, links->top, exportedNodes, links->ts);
+    if (links == &ownLinks) {
+        // the links of the exported Group of Export as PyPlug, then all the links, now that all the nodes exist. A
+        // function body doesn't write the links of its Group node: the level that creates each node of that PyPlug
+        // writes them, with the links of its other nodes (exportNodesLinks() above).
+        if (isGroup && !functionBody) {
+            exportKnobLinks(indentLevel, links->top, groupNode, links->ts);
         }
-        QString nodeQualifiedName( groupName + QString::fromUtf8( (*it)->getScriptName_mt_safe().c_str() ) );
-        // A clone (MasterNode in the .ntp), of a node of the same group, which the script names: a clone of a node
-        // elsewhere keeps the links of its parameters only (#2016)
-        NodePtr cloneOriginal = (*it)->getMasterNode();
-        if ( cloneOriginal &&
-             ( ( cloneOriginal->getGroup() != (*it)->getGroup() ) ||
-               ( std::find( exportedNodes.begin(), exportedNodes.end(), cloneOriginal ) == exportedNodes.end() ) ) ) {
-            cloneOriginal.reset();
-        }
-        if (cloneOriginal) {
-            WRITE_INDENT(indentLevel); WRITE_STRING( nodeQualifiedName + QString::fromUtf8(".setCloneOf(") + groupName +
-                                                     QString::fromUtf8( cloneOriginal->getScriptName_mt_safe().c_str() ) + QLatin1Char(')') );
-            hasExported = true;
-        }
-        if ( exportKnobLinks(indentLevel, groupNode, *it, groupName, nodeQualifiedName, ts, cloneOriginal) ) {
-            hasExported = true;
-        }
-    }
-    if (hasExported) {
-        WRITE_STATIC_LINE("");
-    }
-    if (isGroup) {
-        exportKnobLinks(indentLevel, upperLevelGroupNode ? upperLevelGroupNode : groupNode, groupNode,
-                        upperLevelGroupNode ? upperLevelGroupName : groupName, groupName, ts);
+        links->ts.flush();
+        ts << links->text;
     }
 } // exportGroupInternal
 
-void
-NodeCollection::exportGroupToPython(const QString& pluginID,
-                                    const QString& pluginLabel,
-                                    const QString& pluginDescription,
-                                    const QString& pluginIconPath,
-                                    const QString& pluginGrouping,
-                                    int version,
-                                    QString& output)
+// Writes a script with write() (main thread), which defines the functions of its PyPlugs (see PyPlugFunctions) with
+// the code that it appends to definitions, at the top level of the script. The function of a PyPlug has the body of
+// most of its nodes: when one is in the graph of another, the body of the outer one depends on the nodes of the inner
+// one that call its function, and the script is written again, until the bodies are those of most nodes. The script
+// is right whichever pass stops (a node calls the function only if its body is the function's): the limit of 4 passes
+// only bounds the time, and a script stopped there may just write more nodes in full.
+static void
+exportWithPyPlugFunctions(const std::function<void (QTextStream&)>& write,
+                          QString& script,
+                          QString& definitions)
+{
+    PyPlugFunctions functions;
+    struct Scope
+    {
+        explicit Scope(PyPlugFunctions* f)
+        {
+            gPyPlugFunctions = f;
+        }
+
+        ~Scope()
+        {
+            gPyPlugFunctions = 0;
+        }
+    } scope(&functions);
+
+    for (int pass = 0;; ++pass) {
+        functions.counts.clear();
+        functions.used.clear();
+        functions.order.clear();
+        functions.roots.clear();
+        functions.escapes = false;
+        gExportedBytes = 0;
+        script.clear();
+        {
+            QTextStream ts(&script);
+            write(ts);
+        }
+        // the body of most nodes of each PyPlug, the first one if several have as many
+        PyPlugFunctions::Bodies most;
+        for (std::map<PyPlugFunctions::Key, PyPlugFunctions::Count>::const_iterator it = functions.counts.begin(); it != functions.counts.end(); ++it) {
+            const std::vector<std::pair<QString, int> >& bodies = it->second.bodies;
+            std::size_t best = 0;
+            for (std::size_t i = 1; i < bodies.size(); ++i) {
+                if (bodies[i].second > bodies[best].second) {
+                    best = i;
+                }
+            }
+            if ( !bodies.empty() ) {
+                most[it->first] = bodies[best].first;
+            }
+        }
+        if ( (most == functions.used) || (pass >= 3) ) {
+            break;
+        }
+        functions.chosen = most;
+    }
+
+    QTextStream ts(&definitions);
+    for (std::vector<PyPlugFunctions::Key>::const_iterator it = functions.order.begin(); it != functions.order.end(); ++it) {
+        WRITE_STRING( QString::fromUtf8("def ") + functions.names[*it] + QString::fromUtf8("(app, group):") );
+        WRITE_INDENT(1); WRITE_STRING( ESC( QString::fromUtf8("Creates the user parameters and the nodes of a node of the PyPlug %1, version %2, in its Group group.")
+                                            .arg( QString::fromUtf8( it->first.c_str() ) ).arg(it->second) ) );
+        ts << functions.used[*it];
+        WRITE_STATIC_LINE("");
+        WRITE_STATIC_LINE("");
+    }
+} // exportWithPyPlugFunctions
+
+// The script of NodeCollection::exportGroupToPython(), without the functions of its PyPlugs
+static void
+exportGroupToPythonScript(const NodeCollection* collection,
+                          const QString& pluginID,
+                          const QString& pluginLabel,
+                          const QString& pluginDescription,
+                          const QString& pluginIconPath,
+                          const QString& pluginGrouping,
+                          int version,
+                          QTextStream& ts)
 {
     QString extModule(pluginLabel);
 
     extModule.append( QString::fromUtf8("Ext") );
 
-    QTextStream ts(&output);
-    gExportedBytes = 0;
     // coding must be set in first or second line, see https://www.python.org/dev/peps/pep-0263/
     WRITE_STATIC_LINE("# -*- coding: utf-8 -*-");
     WRITE_STATIC_LINE("# DO NOT EDIT THIS FILE");
@@ -3968,7 +4274,7 @@ NodeCollection::exportGroupToPython(const QString& pluginID,
 
     WRITE_STATIC_LINE("def createInstance(app,group):");
 
-    exportGroupInternal(1, this, NodePtr(), QString(), false, ts);
+    exportGroupInternal(1, collection, 0, false, ts);
 
     ///Import user hand-written code
     WRITE_INDENT(1); WRITE_STATIC_LINE("try:");
@@ -3979,6 +4285,29 @@ NodeCollection::exportGroupToPython(const QString& pluginID,
     QString testAttr = QString::fromUtf8("if extModule is not None and hasattr(extModule ,\"createInstanceExt\") and hasattr(extModule.createInstanceExt,\"__call__\"):");
     WRITE_INDENT(1); WRITE_STRING(testAttr);
     WRITE_INDENT(2); WRITE_STRING("extModule.createInstanceExt(app,group)");
+} // exportGroupToPythonScript
+
+void
+NodeCollection::exportGroupToPython(const QString& pluginID,
+                                    const QString& pluginLabel,
+                                    const QString& pluginDescription,
+                                    const QString& pluginIconPath,
+                                    const QString& pluginGrouping,
+                                    int version,
+                                    QString& output)
+{
+    QString script;
+    QString definitions;
+
+    exportWithPyPlugFunctions([&](QTextStream& ts) {
+        exportGroupToPythonScript(this, pluginID, pluginLabel, pluginDescription, pluginIconPath, pluginGrouping, version, ts);
+    }, script, definitions);
+    output.append(script);
+    if ( !definitions.isEmpty() ) {
+        // the functions of the PyPlugs in the graph, at the end
+        output.append( QString::fromUtf8("\n\n") );
+        output.append(definitions);
+    }
 } // NodeCollection::exportGroupToPython
 
 // The project settings, as the .ntp loader restores them (see ProjectPrivate::restoreFromSerialization())
@@ -4038,14 +4367,11 @@ exportProjectSettings(int indentLevel,
     WRITE_STATIC_LINE("");
 } // exportProjectSettings
 
-// Project's member, defined here to use the PyPlug exporter above. Main thread only (gExportedBytes).
-QString
-Project::exportToPython()
+// The script of Project::exportToPython(), without the functions of its PyPlugs and the call of createProject()
+static void
+exportProjectScript(Project* project,
+                    QTextStream& ts)
 {
-    QString output;
-    QTextStream ts(&output);
-
-    gExportedBytes = 0;
     // coding must be set in first or second line, see https://www.python.org/dev/peps/pep-0263/
     WRITE_STATIC_LINE("# -*- coding: utf-8 -*-");
     WRITE_STATIC_LINE(NATRON_PROJECT_PYTHON_MAGIC);
@@ -4059,21 +4385,33 @@ Project::exportToPython()
     WRITE_INDENT(1); WRITE_STATIC_LINE("# the nodes of the project are in app, its top-level group");
     WRITE_INDENT(1); WRITE_STATIC_LINE("group = app");
     WRITE_STATIC_LINE("");
-    exportProjectSettings(1, this, ts);
-    exportGroupInternal(1, this, NodePtr(), QString(), true, ts);
+    exportProjectSettings(1, project, ts);
+    exportGroupInternal(1, project, 0, true, ts);
     // After the nodes, which extend it when they read their file (Node::onFileNameParameterChanged()); the .ntp
     // loader restores it as saved
-    const KnobIPtr frameRange = getKnobByName(kProjectParamFrameRange);
+    const KnobIPtr frameRange = project->getKnobByName(kProjectParamFrameRange);
     if (frameRange) {
         WRITE_INDENT(1); WRITE_STATIC_LINE("# Project frame range");
         exportKnobValues(1, frameRange, QString::fromUtf8("app.getProjectParam(") + ESC( frameRange->getName() ) + QString::fromUtf8(")"), true, ts, eExportedValuesAll);
     }
     WRITE_STATIC_LINE("");
     WRITE_STATIC_LINE("");
+} // exportProjectScript
+
+// Project's member, defined here to use the PyPlug exporter above. Main thread only (gExportedBytes).
+QString
+Project::exportToPython()
+{
+    QString output;
+    QString definitions;
+
+    exportWithPyPlugFunctions([this](QTextStream& ts) {
+        exportProjectScript(this, ts);
+    }, output, definitions);
+    // the functions of the PyPlugs, before they are called
+    output.append(definitions);
     // the loader runs the file with "app" set to the project's app (see AppInstance::runPythonProjectScript())
-    WRITE_STATIC_LINE("if __name__ == \"__main__\":");
-    WRITE_INDENT(1); WRITE_STATIC_LINE("createProject(app)");
-    ts.flush();
+    output.append( QString::fromUtf8("if __name__ == \"__main__\":\n    createProject(app)\n") );
 
     return output;
 } // Project::exportToPython

@@ -39,7 +39,6 @@
 #include <QDebug>
 #include <QThread>
 #include <QCoreApplication>
-#include <QDateTime>
 
 #include "Global/MathUtils.h"
 #include "Engine/AppInstance.h"
@@ -830,7 +829,9 @@ KnobChoice::findAndSetOldChoice()
 
         if ( !_currentEntry.id.empty() ) {
             ChoiceOption matched;
-            found = matchOption_locked(_currentEntry.id, &matched);
+            // exactly: an option that the plug-in appends later, when it rebuilds its options one at a time, is
+            // selected again, not one whose ID differs by case only
+            found = matchOption_locked(_currentEntry.id, &matched, false);
             if (found != -1) {
                 _currentEntry = matched;
             } else if ( (_optionRestoration == eOptionRestorationExactIDOrDefault) &&
@@ -931,7 +932,7 @@ KnobChoice::remapKeyframeOptions(const std::vector<ChoiceOption>& oldEntries,
                     // an index that was not an option keeps it
                     continue;
                 }
-                index = matchOption_locked(optionID, NULL);
+                index = matchOption_locked(optionID, NULL, false); // exactly, as findAndSetOldChoice()
                 if (index >= 0) {
                     eraseMissingKeyframeOption_locked(dim, time);
                 } else {
@@ -1437,12 +1438,17 @@ KnobChoice::setDefaultValueFromID(const std::string & value,
 
 int
 KnobChoice::matchOption_locked(const std::string& optionID,
-                               ChoiceOption* matchedEntry) const
+                               ChoiceOption* matchedEntry,
+                               bool caseInsensitive) const
 {
     if (_optionRestoration != eOptionRestorationExactIDOrDefault) {
         // a view param (eOptionRestorationIndex) finds a view as a choice finds an option
         return choiceMatch(optionID, _entries, matchedEntry);
     }
+    // the exact ID, else the only ID that differs by letter case only: a plug-in that changed the case of an option ID
+    // (#2953), like the case-insensitive step of choiceMatch(), but only if one option matches
+    int caseVariant = -1;
+    bool ambiguous = false;
     for (std::size_t i = 0; i < _entries.size(); ++i) {
         if (_entries[i].id == optionID) {
             if (matchedEntry) {
@@ -1451,9 +1457,19 @@ KnobChoice::matchOption_locked(const std::string& optionID,
 
             return (int)i;
         }
+        if ( caseInsensitive && StrUtils::iequals(_entries[i].id, optionID) ) {
+            ambiguous = ambiguous || (caseVariant >= 0);
+            caseVariant = (int)i;
+        }
+    }
+    if ( (caseVariant < 0) || ambiguous ) {
+        return -1;
+    }
+    if (matchedEntry) {
+        *matchedEntry = _entries[caseVariant];
     }
 
-    return -1;
+    return caseVariant;
 }
 
 std::string
@@ -1653,6 +1669,25 @@ KnobChoice::choiceRestorationId(KnobChoice* knob,
     return restorationIndex_locked(serializedIndex, optionID, &_currentEntry);
 }
 
+int
+KnobChoice::uniqueLabelIndex_mt_safe(const std::string& label) const
+{
+    QMutexLocker k(&_entriesMutex);
+    int found = -1;
+
+    for (std::size_t i = 0; i < _entries.size(); ++i) {
+        if (_entries[i].label == label) {
+            if (found >= 0) {
+                // two options have this label: neither is the saved one for sure
+                return -1;
+            }
+            found = (int)i;
+        }
+    }
+
+    return found;
+}
+
 void
 KnobChoice::restoreSavedOption()
 {
@@ -1739,12 +1774,12 @@ KnobChoice::defaultAtLoadEnd_locked(int dim,
     return ( found != _missingKeyframeOptions[dim].end() ) && found->second.defaultAtLoadEnd;
 }
 
-bool
-KnobChoice::hasOption_mt_safe(const std::string& optionID) const
+int
+KnobChoice::matchOption_mt_safe(const std::string& optionID) const
 {
     QMutexLocker k(&_entriesMutex);
 
-    return matchOption_locked(optionID, 0) >= 0;
+    return matchOption_locked(optionID, 0);
 }
 
 // the text that the menu shows for an option
@@ -1775,10 +1810,10 @@ KnobChoice::warnMissingOption(const std::string& optionID,
         break;
     }
     // one pass: a label or an option that contains "%3" is not substituted again
-    reportWarning( format.arg( QString::fromUtf8( getLabel().c_str() ),
-                               QString::fromUtf8( getName().c_str() ),
-                               QString::fromUtf8( optionID.c_str() ),
-                               optionLabel(used) ) );
+    reportKnobWarning( *this, format.arg( QString::fromUtf8( getLabel().c_str() ),
+                                          QString::fromUtf8( getName().c_str() ),
+                                          QString::fromUtf8( optionID.c_str() ),
+                                          optionLabel(used) ) );
 }
 
 void
@@ -1799,22 +1834,11 @@ KnobChoice::warnMissingKeyframeOption(double time,
                  : tr("Warning: parameter \"%1\" (%2): the option \"%4\" of the keyframe at frame %3 does not exist, using the default \"%5\".");
     }
     // one pass: a label or an option that contains "%4" is not substituted again
-    reportWarning( format.arg( QString::fromUtf8( getLabel().c_str() ),
-                               QString::fromUtf8( getName().c_str() ),
-                               QString::number(time),
-                               optionID.empty() ? QString::number(savedIndex) : QString::fromUtf8( optionID.c_str() ),
-                               optionLabel(used) ) );
-}
-
-void
-KnobChoice::reportWarning(const QString& message) const
-{
-    const NamedKnobHolder* holder = dynamic_cast<const NamedKnobHolder*>( getHolder() );
-    const QString node = holder ? QString::fromUtf8( holder->getFullyQualifiedName().c_str() ) : QString();
-
-    // printed, e.g. by NatronRenderer, and in the log, as reportKnobSerializationWarning() does
-    std::cerr << node.toStdString() << ": " << message.toStdString() << std::endl;
-    appPTR->writeToErrorLog_mt_safe( node, QDateTime::currentDateTime(), message );
+    reportKnobWarning( *this, format.arg( QString::fromUtf8( getLabel().c_str() ),
+                                          QString::fromUtf8( getName().c_str() ),
+                                          QString::number(time),
+                                          optionID.empty() ? QString::number(savedIndex) : QString::fromUtf8( optionID.c_str() ),
+                                          optionLabel(used) ) );
 }
 
 KnobChoice::KeyframeOptionIDs
@@ -2058,7 +2082,9 @@ KnobChoice::setKeyframeOfMissingOption(double time,
 void
 KnobChoice::restoreKeyframeOptions(const KeyframeOptionIDs& keyframeOptionIDs)
 {
-    // the options are there when the project loads: a saved option that is not one of them was removed
+    // the options are there when the project loads: a saved option that is not one of them was removed (the Python
+    // exporter, exportKnobValues(), and ChoiceParam::setValueAtTime() make the same test for the keyframes they
+    // write and set by option ID)
     const bool knownOptions = (_optionRestoration == eOptionRestorationExactIDOrDefault) || _fixedOptions;
     // read the default before locking _entriesMutex (it locks the values)
     const int defaultIndex = getDefaultValue(0);

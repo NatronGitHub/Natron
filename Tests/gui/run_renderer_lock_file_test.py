@@ -24,9 +24,10 @@ and never writes the project file (#2566).
 Usage: run_renderer_lock_file_test.py /path/to/NatronRenderer [--debugger]
 
 A first NatronRenderer -t run saves a project p.ntp (text) with a PyPlug, and the test makes it an older
-project: one that has version 1 of the PyPlug, whose version 2 is on the plug-in path. The load offers to use
-version 2 (the background app answers yes). Before 684206ae45 (#2424), the load then saved the project: a
-command-line render rewrote the project file, with a backup p.ntp.~1~ (#2566). Then each case starts from
+project: one that Natron 2.5 saved with version 1 of the PyPlug, whose version 2 is on the plug-in path. The
+load uses version 2 (a project saved by 2.6 keeps its version, #2950). Before 684206ae45 (#2424), the load then
+saved the project: a command-line render rewrote the project file, with a backup p.ntp.~1~ (#2566). Then each case
+starts from
 that older project, with no backup, and runs
 "NatronRenderer -l <script> p.ntp", whose script checks that p.ntp.lock exists while the project is
 open, and:
@@ -37,7 +38,7 @@ open, and:
 - "foreign": the "raise" case, with a lock that another process wrote before the run (PID 1, on
   another host): NatronRenderer must leave it as it is, the lock of a session that has the project
   open.
-After each run, the PyPlug update must have been offered; except in the foreign case, p.ntp.lock must be gone
+After each run, the PyPlug must have been updated; except in the foreign case, p.ntp.lock must be gone
 (it stayed after the error exits, and the next GUI session asked whether the project was open elsewhere); p.ntp
 must be unchanged, with no backup.
 
@@ -46,6 +47,7 @@ natron-lldb.sh, or set NATRON_TEST_WRAPPER (see natronrunner.py).
 """
 
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -86,8 +88,11 @@ natron.quit(0)
 """
 
 PYPLUG_VERSION = b"<PythonModuleVersion>%d</PythonModuleVersion>"
-# the question of NodeCollectionSerialization::restoreFromSerialization(), printed by the background app
-PYPLUG_UPDATE_OFFERED = "QUESTION ASKED: New PyPlug version"
+# the line of the project load (ProjectPrivate::restoreFromSerialization()) for the updated PyPlug
+PYPLUG_UPDATED = "uses the installed version 2; the project, saved by a Natron older than 2.6, has version 1."
+# the minor Natron version of the saved project (that of the Natron that runs the test), and that of an older project
+SAVED_BY = re.compile(rb"<VersionMinor>\d+</VersionMinor>")
+SAVED_BY_25 = b"<VersionMinor>5</VersionMinor>"
 
 # The first line of each case's -l script: the lock of the loaded project exists
 CHECK_LOCK = """
@@ -140,8 +145,11 @@ def main(argv):
         if saved.count(PYPLUG_VERSION % 2) != 1:
             print("FAILED: the saved project does not have version 2 of the PyPlug once")
             return 1
-        # an older project, with version 1 of the PyPlug
-        saved = saved.replace(PYPLUG_VERSION % 2, PYPLUG_VERSION % 1)
+        if len(SAVED_BY.findall(saved)) != 1:
+            print("FAILED: the saved project does not have its Natron version (%s) once" % SAVED_BY.pattern.decode())
+            return 1
+        # an older project, saved by Natron 2.5 with version 1 of the PyPlug
+        saved = SAVED_BY.sub(SAVED_BY_25, saved.replace(PYPLUG_VERSION % 2, PYPLUG_VERSION % 1))
         with open(project, "wb") as f:
             f.write(saved)
         ok = True
@@ -166,8 +174,8 @@ def main(argv):
                 ok = False
                 continue
             lines = [line.strip() for line in out.splitlines()]
-            if PYPLUG_UPDATE_OFFERED not in out:
-                print("FAILED (%s): the load did not offer the newer version of the PyPlug" % name)
+            if PYPLUG_UPDATED not in out:
+                print("FAILED (%s): the load did not update the PyPlug" % name)
                 ok = False
             if "LOCK present" not in lines:
                 print("FAILED (%s): the script did not see the lock file of the open project" % name)

@@ -1042,11 +1042,24 @@ KnobGuiValue::onSpinBoxValueChanged()
         spinBoxDim = -1;
     }
 
+    if ( changedBox && changedBox->isCommittingTypedValue() &&
+         !_imp->getKnob()->getExpression(spinBoxDim == -1 ? 0 : spinBoxDim).empty() ) {
+        // '=' and an expression typed in a field without one: the validator (NumericKnobValidator) set the
+        // expression, with its undo step; the expression's value is not also set under it, as a second step
+        return;
+    }
+
+    // a typed value (Return, the focus out) is its own undo step; the arrow keys and the wheel merge their steps
+    const bool mergeable = !changedBox || !changedBox->isCommittingTypedValue();
     if (spinBoxDim != -1) {
         if (doubleKnob) {
-            pushUndoCommand( new KnobUndoCommand<double>(shared_from_this(), oldValue[spinBoxDim], newValue[spinBoxDim], spinBoxDim, false) );
+            KnobUndoCommand<double>* command = new KnobUndoCommand<double>(shared_from_this(), oldValue[spinBoxDim], newValue[spinBoxDim], spinBoxDim, false);
+            command->setMergeable(mergeable);
+            pushUndoCommand(command);
         } else {
-            pushUndoCommand( new KnobUndoCommand<int>(shared_from_this(), (int)oldValue[spinBoxDim], (int)newValue[spinBoxDim], spinBoxDim, false) );
+            KnobUndoCommand<int>* command = new KnobUndoCommand<int>(shared_from_this(), (int)oldValue[spinBoxDim], (int)newValue[spinBoxDim], spinBoxDim, false);
+            command->setMergeable(mergeable);
+            pushUndoCommand(command);
         }
     } else {
         if (doubleKnob) {
@@ -1055,14 +1068,18 @@ KnobGuiValue::onSpinBoxValueChanged()
                 newValues.push_back(newValue[i]);
                 oldValues.push_back(oldValue[i]);
             }
-            pushUndoCommand( new KnobUndoCommand<double>(shared_from_this(), oldValues, newValues, false) );
+            KnobUndoCommand<double>* command = new KnobUndoCommand<double>(shared_from_this(), oldValues, newValues, false);
+            command->setMergeable(mergeable);
+            pushUndoCommand(command);
         } else {
             std::list<int> oldValues, newValues;
             for (std::size_t i = 0; i < _imp->spinBoxes.size(); ++i) {
                 newValues.push_back( (int)newValue[i] );
                 oldValues.push_back( (int)oldValue[i] );
             }
-            pushUndoCommand( new KnobUndoCommand<int>(shared_from_this(), oldValues, newValues, false) );
+            KnobUndoCommand<int>* command = new KnobUndoCommand<int>(shared_from_this(), oldValues, newValues, false);
+            command->setMergeable(mergeable);
+            pushUndoCommand(command);
         }
     }
 

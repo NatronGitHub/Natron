@@ -17,7 +17,7 @@
 #
 # TEST=TestFoo or TESTCUSTOM=TestBar in the environment run a single test (see runTests.sh); the
 # results are then named <dmg name>-partial-<test>-*, not as release assets.
-# runTests.sh reports the known failures (Natron-Tests' known_failures/common.txt, macos.txt, arm64.txt
+# runTests.sh reports the known failures (Natron-Tests' integration/known_failures/common.txt, macos.txt, arm64.txt
 # or x86_64.txt) as "KNOWN FAIL" and those that passed as "UNEXPECTED PASS" (the lists must then be
 # updated, through a Natron-Tests pull request); natron-test.sh needs a Natron-Tests with these lists.
 # Exit status: 0 if every test passed or is a known failure, 1 otherwise: a test failed that isn't
@@ -89,14 +89,14 @@ NT=$(mktemp -d "$TART_RUN/natron-tests.XXXXXX")
 rm_export() { rm -rf "$NT"; }
 trap rm_export EXIT   # replaced below
 git -C "$NATRON_TESTS_SRC" archive "$NT_REF" | tar -x -C "$NT"
-[ -f "$NT/known_failures/common.txt" ] ||
-    die "Natron-Tests $NATRON_TESTS_REF has no known_failures/common.txt: use a Natron-Tests with the known-failures lists (NatronGitHub/Natron-Tests#3)"
+[ -f "$NT/integration/known_failures/common.txt" ] ||
+    die "Natron-Tests $NATRON_TESTS_REF has no integration/known_failures/common.txt: use a Natron-Tests with the integration/ and parity/ layout"
 # runTests.sh downloads two example projects from SourceForge, which is sometimes flaky:
 # fetch them on the host, once, into the clone (untracked files there, kept as a cache), and copy
-# them into the export (runTests.sh uses them when they are valid zips)
+# them into the export's integration/ (runTests.sh uses them when they are valid zips)
 "$(dirname "$0")/../utils/fetch_natron_examples.sh" "$NATRON_TESTS_SRC" Natron_2.3.12_Spaceship.zip Natron_2.3.12_BayMax.zip ||
     die "could not download the example projects from SourceForge"
-cp "$NATRON_TESTS_SRC/Natron_2.3.12_Spaceship.zip" "$NATRON_TESTS_SRC/Natron_2.3.12_BayMax.zip" "$NT/"
+cp "$NATRON_TESTS_SRC/Natron_2.3.12_Spaceship.zip" "$NATRON_TESTS_SRC/Natron_2.3.12_BayMax.zip" "$NT/integration/"
 
 tart_lock
 trap 'rm_export; tart_unlock' EXIT   # replaced by cleanup once the clone exists

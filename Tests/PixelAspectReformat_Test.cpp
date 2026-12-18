@@ -54,7 +54,6 @@
 #include "Engine/Format.h"
 #include "Engine/Image.h"
 #include "Engine/KnobTypes.h"
-#include "Engine/LogEntry.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/ParallelRenderArgs.h"
@@ -233,22 +232,6 @@ expectRectangleAtItsPlace(const NodePtr& node,
     for (const auto& p : outside) {
         EXPECT_NEAR(0., alphaAt(image, par, p[0], p[1]), 0.02) << what << ": outside, at (" << p[0] << ", " << p[1] << ")";
     }
-}
-
-std::size_t
-errorLogEntriesMentioning(const std::string& text)
-{
-    std::list<LogEntry> entries;
-
-    appPTR->getErrorLog_mt_safe(&entries);
-    std::size_t count = 0;
-    for (const LogEntry& e : entries) {
-        if ( e.message.contains( QString::fromUtf8( text.c_str() ) ) ) {
-            ++count;
-        }
-    }
-
-    return count;
 }
 } // anon namespace
 
@@ -432,10 +415,10 @@ TEST(PixelAspectReformat, ConnectNodesWarnsOnce)
     ASSERT_TRUE( project->connectNodes(bIndex, rect, merge) );
     const std::string expected = anamorphic->getLabel() + " has a pixel aspect ratio of 2, but the other inputs of " +
                                  merge->getLabel() + " have 1";
-    const std::size_t before = errorLogEntriesMentioning(expected);
+    const int before = NatronTest::errorLogCount(expected);
     ASSERT_TRUE( project->connectNodes(aIndex, anamorphic, merge) );
     EXPECT_EQ( anamorphic, merge->getRealInput(aIndex) );
-    EXPECT_EQ( before + 1, errorLogEntriesMentioning(expected) ) << "one warning, naming the nodes and their PARs: " << expected;
+    EXPECT_EQ( before + 1, NatronTest::errorLogCount(expected) ) << "one warning, naming the nodes and their PARs: " << expected;
 
     // while a node tree is created (a project load, a paste), the PARs are those of the nodes' creation: no check,
     // no warning (the node's own PAR warning is set when the tree is refreshed)
@@ -445,7 +428,7 @@ TEST(PixelAspectReformat, ConnectNodesWarnsOnce)
         ASSERT_TRUE( project->connectNodes(aIndex, anamorphic, merge) );
     }
     EXPECT_EQ( anamorphic, merge->getRealInput(aIndex) );
-    EXPECT_EQ( before + 1, errorLogEntriesMentioning(expected) ) << "a warning while a node tree was created";
+    EXPECT_EQ( before + 1, NatronTest::errorLogCount(expected) ) << "a warning while a node tree was created";
 }
 
 // The PAR warning of a node (eStreamWarningPixelAspectRatio) is for the OpenFX effects only, as the check of the
@@ -529,7 +512,7 @@ TEST(PixelAspectReformat, PythonProjectLoadKeepsTheConnections)
                                             "\n"
                                             "if __name__ == '__main__':\n"
                                             "    createProject(app)\n") ) );
-    const std::size_t before = errorLogEntriesMentioning("has a pixel aspect ratio of");
+    const int before = NatronTest::errorLogCount("has a pixel aspect ratio of");
     const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
     ASSERT_TRUE( project->loadProject(path, name) );
     const NodePtr merge = project->getNodeByName("Merge");
@@ -542,5 +525,5 @@ TEST(PixelAspectReformat, PythonProjectLoadKeepsTheConnections)
     std::map<Node::StreamWarningEnum, QString> warnings;
     merge->getStreamWarnings(&warnings);
     EXPECT_FALSE( warnings[Node::eStreamWarningPixelAspectRatio].isEmpty() ) << "the Merge has no PAR warning";
-    EXPECT_EQ( before, errorLogEntriesMentioning("has a pixel aspect ratio of") ) << "a warning from the PARs of the load";
+    EXPECT_EQ( before, NatronTest::errorLogCount("has a pixel aspect ratio of") ) << "a warning from the PARs of the load";
 }

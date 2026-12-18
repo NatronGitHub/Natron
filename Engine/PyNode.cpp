@@ -43,7 +43,6 @@
 #include "Engine/Node.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/KnobFile.h"
-#include "Engine/KnobSerialization.h"
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/EffectInstance.h"
@@ -518,16 +517,20 @@ runPythonEdit(bool queued,
     return true;
 }
 
-// Prints the error of a queued edit that fails without an exception (e.g. connectInput() returns False)
+// The error of an edit that fails without an exception (e.g. connectInput() returns False): raised as a RuntimeError
+// when the script makes the edit at once, as its other errors; printed when queued, since nobody gets it
 void
-reportQueuedEditFailure(const NodePtr& node,
-                        const QString& message)
+reportEditFailure(bool queued,
+                  const NodePtr& node,
+                  const QString& message)
 {
     const AppInstancePtr app = node->getApp();
     const QString name = QString::fromUtf8( node->getFullyQualifiedName().c_str() );
     const std::string text = QString::fromUtf8("%1: %2").arg(name, message).toStdString();
 
-    if (app) {
+    if (!queued) {
+        PyErr_SetString( PyExc_RuntimeError, text.c_str() );
+    } else if (app) {
         app->appendToScriptEditor(text);
     } else {
         std::cerr << text << std::endl;
@@ -603,8 +606,8 @@ Effect::connectInputLater(int inputNumber,
             Effect effect(node);
             const std::unique_ptr<Effect> inputEffect = inputNode ? std::make_unique<Effect>(inputNode) : nullptr;
             if ( !effect.connectInput( inputNumber, inputEffect.get() ) && !PyErr_Occurred() ) {
-                reportQueuedEditFailure( node, QString::fromUtf8("Effect.connectInputLater(): could not connect "
-                                                                 "input %1").arg(inputNumber) );
+                reportEditFailure( queued, node, QString::fromUtf8("Effect.connectInputLater(): could not connect "
+                                                                   "input %1").arg(inputNumber) );
             }
         });
     });
@@ -640,8 +643,8 @@ Effect::setScriptNameLater(const QString& scriptName)
 
         return nodeGoneOrClosing(node) || runPythonEdit(queued, [&]() {
             if ( !Effect(node).setScriptName(scriptName) && !PyErr_Occurred() ) {
-                reportQueuedEditFailure( node, QString::fromUtf8("Effect.setScriptNameLater(): could not rename the "
-                                                                 "node %1").arg(scriptName) );
+                reportEditFailure( queued, node, QString::fromUtf8("Effect.setScriptNameLater(): could not rename the "
+                                                                   "node %1").arg(scriptName) );
             }
         });
     });
@@ -1168,22 +1171,28 @@ Effect::getParam(const QString& name) const
             fallbackSearchName = name.mid(0, name.size() - str.size());
         }
     }
-    KnobIPtr knob = node->getKnobByName( name.toStdString() );
+    // also the script name of an OFX parameter (KnobI::getPythonName())
+    const EffectInstancePtr effect = node->getEffectInstance();
+    KnobIPtr knob = effect ? effect->getKnobByPythonName( name.toStdString() ) : KnobIPtr();
 
     if (knob) {
         return createParamWrapperForKnob(knob);
     } else {
+        if ( node->getApp()->isCreatingPythonGroup() ) {
+            // A project or PyPlug script that names a parameter that its plug-in renamed by letter case only, as
+            // Node::loadKnob() loads it (#2964): the only parameter whose name equals name up to case. The warning is
+            // written at each call: a script that names the parameter for its value and again for its expression or
+            // links writes it twice (no state records what the current script already reported).
+            const KnobIPtr caseVariant = node->getKnobByNameUpToCase( name.toStdString() );
+            if (caseVariant) {
+                node->warnKnobLoadedByCase( *caseVariant, name.toStdString() );
+
+                return createParamWrapperForKnob(caseVariant);
+            }
+        }
         if (!fallbackSearchName.isEmpty()) {
             return getParam(fallbackSearchName);
         }
-        // A Boolean that a Choice replaced (filterKnobBooleanReplacedByChoiceCompat()): a script setting False or True
-        // sets the option 0 or 1
-        const char* choiceName = node->getApp()->isCreatingPythonGroup() ? filterKnobBooleanReplacedByChoiceCompat( name.toStdString() ) : nullptr;
-        KnobIPtr choice = choiceName ? node->getKnobByName(choiceName) : KnobIPtr();
-        if ( std::dynamic_pointer_cast<KnobChoice>(choice) ) {
-            return createParamWrapperForKnob(choice);
-        }
-
         return NULL;
     }
 }
@@ -1985,6 +1994,44 @@ Effect::setConvertedPyPlugInfo(const QString& pluginID,
     node->setPluginIDAndVersionForGui( groupingList, label.toStdString(), pluginID.toStdString(), description.toStdString(),
                                        iconFilePath.toStdString(), static_cast<unsigned int>( std::max(version, 0) ) );
     node->setPyPlugEdited(true);
+}
+
+void
+Effect::setSavedGroupPyPlug(const QString& pluginID,
+                            int version,
+                            const QString& pythonModule)
+{
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.setSavedGroupPyPlug()") ) {
+        return;
+    }
+    NodePtr node = getInternalNode();
+    if ( raiseIfNodeDeleted( node.get() ) ) {
+        return;
+    }
+    if ( !node || !node->isEffectGroup() ) {
+        PyErr_SetString(PyExc_ValueError, "setSavedGroupPyPlug: the node is not a Group");
+
+        return;
+    }
+    if ( node->isPyPlug() ) {
+        PyErr_SetString(PyExc_ValueError, "setSavedGroupPyPlug: the node is already a PyPlug");
+
+        return;
+    }
+    if ( pluginID.isEmpty() || pythonModule.isEmpty() || (version < 0) ) {
+        PyErr_SetString(PyExc_ValueError, "setSavedGroupPyPlug: the PyPlug ID, version and module must be given");
+
+        return;
+    }
+    const AppInstancePtr app = node->getApp();
+    if (!app) {
+        PyErr_SetString(PyExc_RuntimeError, "setSavedGroupPyPlug: the node has no application");
+
+        return;
+    }
+    // as a .ntp load does (AppInstance::createNodeInternal())
+    app->setSavedGroupPyPlug( node, pythonModule.toStdString(), pluginID.toStdString(), static_cast<unsigned int>(version) );
 }
 
 NATRON_PYTHON_NAMESPACE_EXIT

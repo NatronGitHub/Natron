@@ -29,7 +29,6 @@
 
 #include "Global/Macros.h"
 
-#include <list>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -39,7 +38,6 @@
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/KnobTypes.h"
-#include "Engine/LogEntry.h"
 #include "Engine/Node.h"
 #include "Engine/Project.h"
 
@@ -91,21 +89,6 @@ protected:
     {
         return _node->getEffectInstance().get();
     }
-
-    // the number of messages of the error log about the parameter name
-    static int errorLogMentions(const std::string& name)
-    {
-        std::list<LogEntry> log;
-        appPTR->getErrorLog_mt_safe(&log);
-        int n = 0;
-        for (std::list<LogEntry>::const_iterator it = log.begin(); it != log.end(); ++it) {
-            if ( it->message.contains( QString::fromUtf8( name.c_str() ) ) ) {
-                ++n;
-            }
-        }
-
-        return n;
-    }
 };
 } // anonymous namespace
 
@@ -123,8 +106,8 @@ TEST_F(KnobHolderCreateKnobTest, SameTypeReturnsExisting)
     KnobColorPtr rgba = holder()->createColorKnob("userColor", "userColor", 4);
     ASSERT_TRUE( bool(rgba) );
     EXPECT_EQ( rgba, holder()->createColorKnob("userColor", "userColor", 3) );
-    EXPECT_EQ( 0, errorLogMentions("userDouble") );
-    EXPECT_EQ( 0, errorLogMentions("userColor") );
+    EXPECT_EQ( 0, NatronTest::errorLogCount("userDouble") );
+    EXPECT_EQ( 0, NatronTest::errorLogCount("userColor") );
 }
 
 // another type: NULL, and an error
@@ -136,7 +119,7 @@ TEST_F(KnobHolderCreateKnobTest, OtherTypeIsAnError)
     ASSERT_TRUE( bool( holder()->createDoubleKnob("userParam", "userParam", 1) ) );
     EXPECT_FALSE( bool( holder()->createIntKnob("userParam", "userParam", 1) ) );
     EXPECT_FALSE( bool( holder()->createStringKnob("userParam", "userParam") ) );
-    EXPECT_EQ( 2, errorLogMentions("userParam") );
+    EXPECT_EQ( 2, NatronTest::errorLogCount("userParam") );
 }
 
 // fewer dimensions than requested (e.g. createInt2DParam() with the name of an IntParam): NULL, and an error
@@ -147,5 +130,5 @@ TEST_F(KnobHolderCreateKnobTest, FewerDimensionsIsAnError)
     }
     ASSERT_TRUE( bool( holder()->createIntKnob("userInt", "userInt", 1) ) );
     EXPECT_FALSE( bool( holder()->createIntKnob("userInt", "userInt", 2) ) );
-    EXPECT_EQ( 1, errorLogMentions("userInt") );
+    EXPECT_EQ( 1, NatronTest::errorLogCount("userInt") );
 }

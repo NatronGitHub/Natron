@@ -11,28 +11,47 @@ The following sections contain documentation about every node in the G'MIC / Deg
     plugins/eu.gmic.AddGrain.rst
     plugins/eu.gmic.BlurAngular.rst
     plugins/eu.gmic.BlurBloom.rst
-    plugins/eu.gmic.BlurDepthofField.rst
+    plugins/eu.gmic.BlurDepthOfField.rst
     plugins/eu.gmic.BlurGaussian.rst
     plugins/eu.gmic.BlurGlow.rst
     plugins/eu.gmic.BlurLinear.rst
+    plugins/eu.gmic.BlurMotion.rst
+    plugins/eu.gmic.BlurMultidirectional.rst
     plugins/eu.gmic.BlurRadial.rst
+    plugins/eu.gmic.BlurSplinter.rst
+    plugins/eu.gmic.BufferDestroyer.rst
+    plugins/eu.gmic.CRTPhosphors.rst
+    plugins/eu.gmic.CRTScanlines.rst
+    plugins/eu.gmic.CRTSubPixels.rst
+    plugins/eu.gmic.ChannelShuffle.rst
     plugins/eu.gmic.ChromaticAberrations.rst
     plugins/eu.gmic.Dirty.rst
-    plugins/eu.gmic.FlipRotateBlocs.rst
+    plugins/eu.gmic.FauxQAMGlitch.rst
+    plugins/eu.gmic.FlipRotateBlocks.rst
+    plugins/eu.gmic.FragmentBlur.rst
+    plugins/eu.gmic.HuffmanGlitches.rst
     plugins/eu.gmic.JPEGArtefacts.rst
+    plugins/eu.gmic.LensBlur.rst
     plugins/eu.gmic.Lomo.rst
     plugins/eu.gmic.MesswithBits.rst
     plugins/eu.gmic.NoiseAdditive.rst
+    plugins/eu.gmic.NoiseGradient.rst
     plugins/eu.gmic.NoisePerlin.rst
     plugins/eu.gmic.NoiseSpread.rst
+    plugins/eu.gmic.OffsetStripes.rst
     plugins/eu.gmic.OldMovieStripes.rst
     plugins/eu.gmic.Oldschool8bits.rst
     plugins/eu.gmic.PixelSort.rst
     plugins/eu.gmic.RainSnow.rst
     plugins/eu.gmic.RandomShadeStripes.rst
+    plugins/eu.gmic.RebuildFromSimilarBlocks.rst
     plugins/eu.gmic.Scanlines.rst
     plugins/eu.gmic.SelfGlitching.rst
+    plugins/eu.gmic.Shredder.rst
+    plugins/eu.gmic.SloppyMess.rst
     plugins/eu.gmic.Streak.rst
+    plugins/eu.gmic.UltraWarp.rst
+    plugins/eu.gmic.VHSFilter.rst
     plugins/eu.gmic.VisibleWatermark.rst
     plugins/eu.gmic.WarpbyIntensity.rst
 

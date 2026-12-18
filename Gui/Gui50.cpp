@@ -37,6 +37,7 @@
 #include <QDebug>
 #include <QThread>
 #include <QTimer>
+#include <QPointer>
 
 #include <QApplication> // qApp
 GCC_DIAG_UNUSED_PRIVATE_FIELD_OFF
@@ -87,6 +88,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include "Gui/GuiTest.h"
 #include "Gui/KnobWidgetDnD.h"
 #include "Gui/GuiMacros.h"
+#include "Gui/LineEdit.h"
 #include "Gui/LogWindow.h"
 #include "Gui/NodeGraph.h"
 #include "Gui/NodeGui.h"
@@ -525,7 +527,7 @@ Gui::keyPressEvent(QKeyEvent* e)
         if (panel) {
             const DockablePanel* dock = panel->getPanel();
             if (dock) {
-                const_cast<DockablePanel*>(dock)->closePanel();
+                const_cast<DockablePanel*>(dock)->closePanelOnEscape();
             }
         }
     } else if ( (key == Qt::Key_V) && modCASIsControl(e) ) {
@@ -647,18 +649,20 @@ Gui::keyPressEvent(QKeyEvent* e)
             const std::list<ViewerTab*>& viewers = getViewersList();
             bool viewerTabHasFocus = false;
             for (std::list<ViewerTab*>::const_iterator it = viewers.begin(); it != viewers.end(); ++it) {
-                if ( (*it)->hasFocus() || (_imp->currentPanelFocus == *it) ) {
+                // the focus in the viewer's tree (its OpenGL view, its tab): the viewer got the key itself; the viewer
+                // with the click focus got it too, or gets it below: a second KeyDown would reach its overlays
+                if ( (*it)->hasFocusInTree() || (_imp->currentPanelFocus == *it) ) {
                     viewerTabHasFocus = true;
                     break;
                 }
             }
             //Plug-ins did not yet receive a keyDown event for this modifier, send it
-            if ((!viewers.empty() && (!viewerTabHasFocus || !_imp->keyPressEventHasVisitedFocusWidget))) {
+            if ( !viewers.empty() && !viewerTabHasFocus ) {
                 //Increment a recursion counter because the handler of the focus widget might toss it back to us
                 ++_imp->currentPanelFocusEventRecursion;
                 //If a panel as the click focus, try to send the event to it
-                QKeyEvent* ev = new QKeyEvent(QEvent::KeyPress, key, modifiers);
-                qApp->notify(viewers.front(), ev);
+                QKeyEvent ev(QEvent::KeyPress, key, modifiers); // notify() doesn't take it
+                qApp->notify(viewers.front(), &ev);
                 --_imp->currentPanelFocusEventRecursion;
             }
         }
@@ -669,8 +673,8 @@ Gui::keyPressEvent(QKeyEvent* e)
             //If a panel as the click focus, try to send the event to it
             QWidget* curFocusWidget = _imp->currentPanelFocus->getWidget();
             assert(curFocusWidget);
-            QKeyEvent* ev = new QKeyEvent(QEvent::KeyPress, key, modifiers);
-            qApp->notify(curFocusWidget, ev);
+            QKeyEvent ev(QEvent::KeyPress, key, modifiers); // notify() doesn't take it
+            qApp->notify(curFocusWidget, &ev);
             --_imp->currentPanelFocusEventRecursion;
         } else {
             QMainWindow::keyPressEvent(e);
@@ -697,7 +701,9 @@ Gui::keyReleaseEvent(QKeyEvent* e)
         const std::list<ViewerTab*>& viewers = getViewersList();
         bool viewerTabHasFocus = false;
         for (std::list<ViewerTab*>::const_iterator it = viewers.begin(); it != viewers.end(); ++it) {
-            if ( (*it)->hasFocus() || ( (_imp->currentPanelFocus == *it) && !_imp->keyUpEventHasVisitedFocusWidget ) ) {
+            // the focus in the viewer's tree (its OpenGL view, its tab): the viewer got the key itself; the viewer
+            // with the click focus got it too, or gets it below: a second KeyUp would reach its overlays
+            if ( (*it)->hasFocusInTree() || (_imp->currentPanelFocus == *it) ) {
                 viewerTabHasFocus = true;
                 break;
             }
@@ -707,8 +713,8 @@ Gui::keyReleaseEvent(QKeyEvent* e)
             //Increment a recursion counter because the handler of the focus widget might toss it back to us
             ++_imp->currentPanelFocusEventRecursion;
             //If a panel as the click focus, try to send the event to it
-            QKeyEvent* ev = new QKeyEvent(QEvent::KeyRelease, key, modifiers);
-            qApp->notify(viewers.front(), ev);
+            QKeyEvent ev(QEvent::KeyRelease, key, modifiers); // notify() doesn't take it
+            qApp->notify(viewers.front(), &ev);
             --_imp->currentPanelFocusEventRecursion;
         }
     }
@@ -719,11 +725,11 @@ Gui::keyReleaseEvent(QKeyEvent* e)
         //If a panel as the click focus, try to send the event to it
         QWidget* curFocusWidget = _imp->currentPanelFocus->getWidget();
         assert(curFocusWidget);
-        QKeyEvent* ev = new QKeyEvent(QEvent::KeyRelease, key, modifiers);
-        qApp->notify(curFocusWidget, ev);
+        QKeyEvent ev(QEvent::KeyRelease, key, modifiers); // notify() doesn't take it
+        qApp->notify(curFocusWidget, &ev);
         --_imp->currentPanelFocusEventRecursion;
     } else {
-        QMainWindow::keyPressEvent(e);
+        QMainWindow::keyReleaseEvent(e);
     }
 }
 
@@ -821,6 +827,33 @@ Gui::getNodesEntitledForOverlays(NodesList & nodes) const
             }
         }
     }
+}
+
+void
+Gui::giveFocusToNewOverlaysLater()
+{
+    // queued: after the settings panel is built, and outside the action that showed it. Without it, the overlays
+    // still get GainFocus before their first pen or key action (ViewerTab::giveFocusToNewOverlays(nodes, ...)).
+    if (_imp->_newOverlaysFocusQueued) {
+        // e.g. a project load that opens many panels
+        return;
+    }
+    _imp->_newOverlaysFocusQueued = true;
+    QTimer::singleShot(0, this, [this]() {
+        _imp->_newOverlaysFocusQueued = false;
+        std::list<QPointer<ViewerTab> > viewers;
+        {
+            QMutexLocker k(&_imp->_viewerTabsMutex);
+            for (std::list<ViewerTab*>::const_iterator it = _imp->_viewerTabs.begin(); it != _imp->_viewerTabs.end(); ++it) {
+                viewers.push_back(*it);
+            }
+        }
+        for (std::list<QPointer<ViewerTab> >::const_iterator it = viewers.begin(); it != viewers.end(); ++it) {
+            if (*it) {
+                (*it)->giveFocusToNewOverlaysNow();
+            }
+        }
+    });
 }
 
 void
@@ -1069,7 +1102,16 @@ bool
 Gui::isFocusStealingPossible()
 {
     assert( qApp && qApp->thread() == QThread::currentThread() );
-    QWidget* currentFocus = qApp->focusWidget();
+    // (in the GUI tests, the widget of the synthetic focus: QApplication::focusWidget() otherwise)
+    QWidget* currentFocus = GuiTest::focusWidget();
+    // a Natron text field (a LineEdit: a parameter's field, a filter field, a node's name in its settings panel...)
+    // keeps the focus from the click that gave it until its text is committed with Return, and as soon as text is
+    // typed again: after Return, the mouse gives the focus to the panel or the viewer under it, as when no field has
+    // it (LineEdit::keepsHoverFocus()); a plain QLineEdit and the multi-line text fields (the Script Editor, a
+    // multi-line parameter, where Return commits nothing) always keep it
+    if ( LineEdit* field = qobject_cast<LineEdit*>(currentFocus) ) {
+        return !field->keepsHoverFocus();
+    }
     bool focusStealingNotPossible = ( dynamic_cast<QLineEdit*>(currentFocus) ||
                                       dynamic_cast<QTextEdit*>(currentFocus) );
 

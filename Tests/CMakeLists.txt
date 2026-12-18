@@ -19,14 +19,17 @@
 set(Tests_HEADERS BaseTest.h NaNGuards_FastMath.h OfxTestPlugin.h TestUtils.h)
 set(Tests_SOURCES
     BaseTest.cpp
+    AbortableRenderInfo_Test.cpp
     AppTLS_Test.cpp
     CLArgs_Test.cpp
     CacheHolderID_Test.cpp
+    CpuCheck_Test.cpp
     CUDARender_Test.cpp
     Curve_Test.cpp
     DebuggerBacktrace_Test.cpp
     DeepGraphRender_Test.cpp
     DiskCache_Test.cpp
+    DocumentationPage_Test.cpp
     DocumentationServer_Test.cpp
     ExpressionDepsRenderArgs_Test.cpp
     ExpressionSetError_Test.cpp
@@ -40,6 +43,7 @@ set(Tests_SOURCES
     ImageCache_Test.cpp
     Image_Test.cpp
     InOrderRender_Test.cpp
+    KnobChangeOnAnotherThread_Test.cpp
     KnobCopy_Test.cpp
     KnobDimensionRange_Test.cpp
     KnobDimensionsChange_Test.cpp
@@ -66,6 +70,7 @@ set(Tests_SOURCES
     NaNGuards_FastMath.cpp
     NaNGuards_Test.cpp
     NatronPath_Test.cpp
+    NewerMajorNodes_Test.cpp
     NodeCreatedCallback_Test.cpp
     NodeDestroyed_Test.cpp
     NodeGroup_Test.cpp
@@ -86,12 +91,14 @@ set(Tests_SOURCES
     OfxClipComponentsView_Test.cpp
     OfxClipDepth_Test.cpp
     OfxClipGetImage_Test.cpp
+    OfxClipPreferences_Test.cpp
     OfxClipRoDView_Test.cpp
     OfxClipTLS_Test.cpp
     OfxCustomParamInterp_Test.cpp
     OfxDrawSuite_Test.cpp
     OfxFrameRange_Test.cpp
     OfxGotoTime_Test.cpp
+    OfxHostCanAddPlanes_Test.cpp
     OfxHostOverlayHandle_Test.cpp
     OfxHostProperties_Test.cpp
     OfxImageMemory_Test.cpp
@@ -105,6 +112,8 @@ set(Tests_SOURCES
     OfxParamKeys_Test.cpp
     OfxParamAnimating_Test.cpp
     OfxParamRange_Test.cpp
+    OfxParamUI_Test.cpp
+    OfxParamScriptName_Test.cpp
     OfxStringValues_Test.cpp
     OfxParamCopy_Test.cpp
     OfxOpenGLSupport_Test.cpp
@@ -143,6 +152,7 @@ set(Tests_SOURCES
     ProjectAutoSave_Test.cpp
     ProjectDefaultLayers_Test.cpp
     PyEffectEquality_Test.cpp
+    PyPlugSavedVersion_Test.cpp
     PyPlugToolset_Test.cpp
     PyExprUtilsNoise_Test.cpp
     PyParamDefault_Test.cpp
@@ -177,6 +187,7 @@ set(Tests_SOURCES
     RobustSampling_Test.cpp
     Tracker_Test.cpp
     TrackerHeadless_Test.cpp
+    TrackerTransformClamp_Test.cpp
     TransformDownscaleFiltering_Test.cpp
     UpdateCheck_Test.cpp
     ViewerCache_Test.cpp
@@ -192,6 +203,7 @@ if(WIN32)
 endif()
 add_executable(Tests ${Tests_HEADERS} ${Tests_SOURCES})
 natron_set_main_thread_stack_size(Tests)
+natron_add_cpu_check(Tests)
 # NaNGuards_FastMath.cpp checks that MathUtils::isFinite()/isNaN() still work in code
 # compiled with -ffast-math, which assumes that NaN and infinity never happen.
 if(MSVC) # MSVC and clang-cl
@@ -253,7 +265,9 @@ set_tests_properties(TestsOfxCache PROPERTIES FIXTURES_REQUIRED OfxPluginCache T
 set(NATRON_TESTS_SKIP_REGEX "\\[  SKIPPED \\];\\[  PARTIAL  \\]")
 # The tests of OpenGL renders (the render locks, #1998; the CPU retry, #1945; the contexts, #1984) on Linux, also with
 # a software renderer (Mesa's llvmpipe on CI, through EGL), which Natron doesn't use for OpenGL rendering otherwise
-# (NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER, #2083): in the Tests test they are skipped there.
+# (NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER, #2083): in the Tests test they are skipped there. The ThreadSanitizer workflow
+# (.github/workflows/tsan.yml) repeats the filters of TestsOpenGLSoftware, TestsOpenCLCPU and TestsCUDAFake:
+# .github/workflows/tsan_filters_test.sh checks that they are the same.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME TestsOpenGLSoftware COMMAND Tests
         "--gtest_filter=OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled*:OpenGLRenderers.*:OfxCPURenderSupport.*")
@@ -276,12 +290,13 @@ if(NATRON_TESTS_OPENCL_CPU)
         ENVIRONMENT "NATRON_OPENCL_ALLOW_CPU_DEVICE=1;NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-opencl-cpu")
 endif()
 # The effects deferred to the main thread are destroyed before the plug-ins are unloaded at Python exit (#2133): the
-# test unloads the plug-ins, so it runs alone (in Tests, it only prints a note).
+# test unloads the plug-ins, so it runs alone (in Tests, it only prints a note). Its own caches: it clears the OFX plug-in
+# cache when it starts (no NATRON_TESTS_KEEP_OFX_CACHE), which would remove the one that TestsOfxCache reads and
+# TestsOfxCacheCorrupt copies (or TestsOpenGLSoftware's on Linux) while they run next to it (ctest -j).
 add_test(NAME TestsOpenGLAtExit COMMAND Tests "--gtest_filter=OpenGLRenderAtExit.*")
+set(_natron_tests_at_exit_env "NATRON_TESTS_UNLOAD_PLUGINS=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-opengl-at-exit")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    set(_natron_tests_at_exit_env "NATRON_TESTS_UNLOAD_PLUGINS=1;NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-opengl-software")
-else()
-    set(_natron_tests_at_exit_env "NATRON_TESTS_UNLOAD_PLUGINS=1;NATRON_TESTS_CACHE_DIR=${NATRON_TESTS_CACHE_DIR}")
+    list(APPEND _natron_tests_at_exit_env "NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1")
 endif()
 set_tests_properties(TestsOpenGLAtExit PROPERTIES FIXTURES_REQUIRED OfxPluginCache TIMEOUT 300
     ENVIRONMENT "${_natron_tests_at_exit_env}")
@@ -455,14 +470,19 @@ if(TARGET HostSupportCUDA)
     # (NATRON_TESTS_FAKE_CUDA_AT_STARTUP, Tests/wmain.cpp), so that the scan offers the test plug-ins that can only
     # render with a GPU API (kOfxImageEffectPropCPURenderSupported "false"), which Tests offers only on a machine with
     # one, and the tests that use them run; OfxCPURenderSupport checks what the scan offers. A skipped test or part
-    # fails it. On Linux, Mesa's llvmpipe gives the OpenGL node of the mixed tree a renderer; elsewhere that test, which
-    # needs OpenGL, is left out (Tests runs it). Its own caches: the plug-ins are described with CUDA there.
+    # fails it. On Linux, Mesa's llvmpipe gives the OpenGL node of the mixed tree a renderer; elsewhere that test, and
+    # the OfxCPURenderSupport tests that need an OpenGL renderer, are left out (Tests runs them). Its own caches: the
+    # plug-ins are described with CUDA there.
     set(_natron_tests_cuda_fake_filter "CUDARender.*:GPURender.NodeKeepsTheCheckboxOfAnApiNotBuilt:OfxCPURenderSupport.*")
     set(_natron_tests_cuda_fake_env "NATRON_TESTS_FAKE_CUDA_AT_STARTUP=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-cuda-fake")
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         list(APPEND _natron_tests_cuda_fake_env "NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1")
     else()
-        string(APPEND _natron_tests_cuda_fake_filter "-CUDARender.MixedTreeWithOpenGLAndCPU")
+        string(APPEND _natron_tests_cuda_fake_filter "-CUDARender.MixedTreeWithOpenGLAndCPU"
+            ":OfxCPURenderSupport.NoCPUOnInstanceOpenGLDisabledDoesNotRender"
+            ":OfxCPURenderSupport.NoCPUOnInstanceProjectOpenGLDisabledDoesNotRender"
+            ":OfxCPURenderSupport.NoCPUOnInstancePluginOpenGLDisabledDoesNotRender"
+            ":OfxCPURenderSupport.NoCPUOnInstanceOpenGLAttachFailedDoesNotRender")
     endif()
     add_test(NAME TestsCUDAFake COMMAND Tests "--gtest_filter=${_natron_tests_cuda_fake_filter}")
     set_tests_properties(TestsCUDAFake PROPERTIES FIXTURES_REQUIRED OfxPluginCache TIMEOUT 600
@@ -672,10 +692,10 @@ foreach(_natron_gui_test ${NatronGuiTests_SCRIPTS})
             "OFX_PLUGIN_PATH=${_natron_gui_test_ofx_path}")
     endif()
 endforeach()
-# the PyPlug that test_pyplug_export_version.py exports (#1527), and the one that test_graph_par_reformat.py
-# creates with the Tab dialog
+# the PyPlug that test_pyplug_export_version.py exports (#1527), the one that test_graph_par_reformat.py
+# creates with the Tab dialog, and the one that test_paste_pyplug_inner_edits.py copies (#2541)
 if(TEST gui.pyplug_export_version)
-    set_property(TEST gui.pyplug_export_version gui.graph_par_reformat APPEND PROPERTY ENVIRONMENT
+    set_property(TEST gui.pyplug_export_version gui.graph_par_reformat gui.paste_pyplug_inner_edits APPEND PROPERTY ENVIRONMENT
         "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
 endif()
 # splitting a pane with an OpenGL view in it gives no OpenGL error: an incomplete framebuffer (Qt's warning),
