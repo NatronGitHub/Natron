@@ -38,7 +38,8 @@ Overview
    * - *Linux packages* (``linux_packages.yml``)
      - Sunday 04:47 UTC; by hand; pre-release tags
      - the Linux portable archives (x86_64 and aarch64) in the pinned SDK
-       image, Natron-Tests on them, the ``natron_testing`` pre-release
+       image, Natron-Tests on them, the ``natron_testing`` pre-release, the
+       tutorial projects (`The tutorial projects`_)
    * - *Linux SDK* (``linux_sdk.yml``, ``linux_sdk_stage.yml``)
      - by hand; pushes to RB-2.6 that change ``tools/sdk-pins.txt``
      - the Rocky Linux 9 SDK image and its pin lines; on a pin change, the
@@ -633,6 +634,78 @@ stable names. Each package job publishes to both releases through
 natron-weekly, where it marks the build as complete (on natron_testing it goes
 up with the package). ``publish_weekly_test.sh`` tests it with a fake ``gh``,
 in ``ci.yml``.
+
+The tutorial projects
+~~~~~~~~~~~~~~~~~~~~~
+
+Each tutorial comes with a project that the reader downloads: a zip file with
+the ``.ntp`` files (a start and an end state, or one), the assets that its
+generator makes and empty folders for the footage that the page says where to
+download. A generator is a Python script, ``make_<name>.py``, kept in git next
+to its tutorial, that builds the project under NatronRenderer, headless; no
+``.ntp`` is kept in git. Every file path in a tutorial project is relative to
+it (``[Project]/...``).
+
+The ``tutorials`` job of ``linux_packages.yml`` makes them with the x86_64
+archive's NatronRenderer, so that they are saved in the format of that build.
+``tools/tutorials/make_tutorial_projects.py`` finds the generators of
+Natron's ``Documentation/`` and of the four bundled plug-in repositories (at
+the commits of the build key, or their ``Natron-<version>`` tags on a release
+tag): every ``make_*.py`` whose path has "tutorial" in it, outside hidden
+folders and submodules. It runs each one in a new empty folder (NatronRenderer
+``-t`` passes no argument to the script, so a generator saves its files in the
+current folder). The zip files that the generator writes are its tutorials'
+downloads; a generator that writes none has its whole folder zipped as
+``<name>.zip``. ``tools/tutorials/check_tutorial_project.py`` then checks
+every ``.ntp`` of every zip file: it fails on an absolute path in the file's
+bytes (the folders of the run, the home folder, NatronRenderer's folder, or a
+path under a usual root such as ``/home/`` or ``C:\Users\``), and it loads
+the project with NatronRenderer, from the folder where the zip file is
+extracted, failing if the load fails or reports errors, or if a file
+parameter that is not at its default value holds a path that doesn't start
+with a ``[Variable]``. It loads the project with a new home folder, so that
+the user's settings, ``init.py`` and plug-in paths play no part. The names of
+the zip files may use only letters, digits, ``.``, ``_`` and ``-``, because
+they become release asset names; a run that finds no generator at all fails.
+
+A project saved by a plain ``app.saveProject()`` or ``app.saveProjectAs()``
+fails the byte check today: Natron saves the absolute folders of the
+``[Project]`` and ``[OCIO]`` variables in it (and the install paths of the
+PyPlugs it uses). A generator must remove them: empty ``[OCIO]`` in the
+``projectPaths`` project parameter before saving, then empty the saved
+``[Project]`` value in the file, as openfx-misc's
+``ScreenKeyer/doc/tutorial/make_project.py`` does (``clear_ocio_path`` and
+``clear_project_path``), and load the result again to check it.
+
+Both scripts are tested by ``test_tutorial_projects.py``
+(with a fake NatronRenderer), in ``ci.yml``. Run them locally with a built
+NatronRenderer::
+
+    python3 tools/tutorials/make_tutorial_projects.py run \
+        --renderer /path/to/NatronRenderer --out /tmp/tutorials \
+        Documentation /path/to/openfx-misc
+    python3 tools/tutorials/check_tutorial_project.py \
+        --renderer /path/to/NatronRenderer /tmp/tutorials/<tutorial>.zip
+
+The ``tutorials_publish`` job publishes them when every generator passed,
+and only the zip files that ``tutorials.txt`` lists:
+
+- On RB-2.6's weekly and manual runs, once the natron_testing job has
+  published the packages: each ``<tutorial>.zip`` replaces
+  ``Natron-RB-2.6-tutorials-<tutorial>.zip`` on natron_testing, and goes to
+  natron-weekly as ``Natron-RB-2.6-tutorials-<YYYYMMDD>-<commit>-<tutorial>.zip``,
+  pruned as the packages (30 days, the two newest kept). Each has its
+  ``.sha256``. A tutorial that is no longer made is deleted from
+  natron_testing; its dated copies on natron-weekly age out with the prune.
+- On a ``v<X.Y>.*`` tag (the pre-release tags, and the run by hand on a
+  stable tag): the zip files are attached to the release of the tag, and
+  replace those of the rolling ``tutorials-<X.Y>`` pre-release, under their
+  stable names ``<tutorial>.zip``, which the tutorial pages link
+  (``https://github.com/NatronGitHub/Natron/releases/download/tutorials-2.6/<tutorial>.zip``).
+  A tutorial that is no longer made is deleted from ``tutorials-<X.Y>``. A
+  stable tag doesn't run ``linux_packages.yml`` by itself: its run by hand on
+  the tag (see `Releases`_) is the one that replaces the ``tutorials-<X.Y>``
+  zip files.
 
 The update feeds
 ~~~~~~~~~~~~~~~~
@@ -1424,7 +1497,9 @@ Natron's GitHub releases are made from tags:
 
   ``tools/tart/natron-build.sh -b v2.6.0-rc1`` makes the same release build
   locally. A stable tag (``v2.6.0``) only triggers ``build_installer.yml``:
-  run ``linux_packages.yml`` and the macOS workflows by hand on the tag. ``linux_packages.yml`` attaches
+  run ``linux_packages.yml`` and the macOS workflows by hand on the tag (the
+  ``linux_packages.yml`` run also replaces the tutorial projects of
+  ``tutorials-<X.Y>``, see `The tutorial projects`_). ``linux_packages.yml`` attaches
   every archive it built, with the test results, whatever they are; the
   macOS workflows and ``build_installer.yml`` attach nothing unless their
   Natron-Tests job passed.
