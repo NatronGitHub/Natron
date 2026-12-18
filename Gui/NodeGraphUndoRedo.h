@@ -208,9 +208,11 @@ class ResizeBackdropCommand
 
 public:
 
+    /// drag: the resize drag of the command, whose commands merge into one
     ResizeBackdropCommand(const NodeGuiPtr& bd,
                           int w,
                           int h,
+                          int drag,
                           QUndoCommand *parent = 0);
     virtual ~ResizeBackdropCommand();
 
@@ -228,6 +230,7 @@ private:
     NodeGuiPtr _bd;
     int _w, _h;
     int _oldW, _oldH;
+    int _drag;
 };
 
 

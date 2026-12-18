@@ -226,6 +226,7 @@ public:
     Edge* _hintInputEdge;
     Edge* _hintOutputEdge;
     NodeGuiPtr _backdropResized; //< the backdrop being resized
+    int _backdropResizeDrag; //< the number of backdrop resize drags so far: the steps of one drag make one undo step
     NodesGuiList _selection;
 
     //To avoid calling unsetCursor too much
