@@ -49,8 +49,8 @@ So the normal workflow is:
    the output file.
 
 In the OpenColorIO configuration, the working space is the colorspace with the
-``scene_linear`` role, for example ``Linear`` in the *blender* configuration or
-``linear`` in *nuke-default*.
+``scene_linear`` role, for example ``Linear sRGB / REC.709 D65`` in the
+*natron* configuration or ``linear`` in *nuke-default*.
 
 
 Choosing the OpenColorIO configuration
@@ -64,29 +64,88 @@ configuration is used by every node in the project.
 Configurations bundled with Natron
 ----------------------------------
 
-Natron ships with a set of configurations from the
+Natron ships with two configurations from the
 `NatronGitHub/OpenColorIO-Configs <https://github.com/NatronGitHub/OpenColorIO-Configs>`_
 repository, installed in the ``Resources/OpenColorIO-Configs`` folder of the
 Natron installation:
 
-- **blender** (the default): the configuration of older Blender versions,
-  with ``Linear`` as the working space; sRGB, Rec.709, Cineon and other log
-  (``lg10``, ``lgf``) colorspaces; camera log curves (AlexaV3LogC, SLog3,
-  V-Log, REDLog, CLog...); Filmic colorspaces; the ``sRGB``,
-  ``DCI-P3``, ``Rec709`` and ``XYZ`` displays; and the Filmic and film
-  emulation looks.
-- **natron**: a small configuration with ``Linear sRGB / REC.709 D65`` as
-  the working space (``scene_linear``); sRGB, AdobeRGB, Rec.709, Rec.1886
-  and Rec.2020 curves, Cineon and Josh Pines log curves, V-Log/V-Gamut and
-  XYZ; the ``sRGB / REC.709 Reference`` and ``DCI-P3 Reference`` displays;
-  and no looks.
+- **natron** (the default): a small configuration whose working space
+  (``scene_linear``) is ``Linear sRGB / REC.709 D65``. It has the sRGB,
+  Rec.709, Rec.1886, Gamma 2.2 and Gamma 2.4 encodings, Display P3,
+  AdobeRGB, Cineon and Josh Pines log curves, the common camera log
+  encodings (ARRI LogC3 and LogC4, Sony S-Log3, Panasonic V-Log, RED
+  Log3G10, Canon Log 2 and 3, Blackmagic Film Generation 5), each as a
+  curve alone or with the camera gamut, ACES2065-1, and raw data. Its
+  displays are ``sRGB``, ``Rec.1886 Rec.709`` and ``Display P3``, each with
+  a ``Standard`` and a ``Raw`` view, and it has no looks. It also keeps the
+  ``sRGB / REC.709 Reference`` and ``DCI-P3 Reference`` displays of Natron
+  2.5, with their views, and all the colorspaces of Natron 2.5's *natron*
+  configuration, so that the colorspace and display names of projects made
+  with it still resolve (but see the LUT files that it no longer has, below).
+  It needs OpenColorIO 2.0 or later.
 - **nuke-default**: the colorspaces of Nuke's default configuration
   (``linear``, ``sRGB``, ``rec709``, ``Cineon``, gamma curves and many camera
   log curves: AlexaV3LogC, SLog3, REDLog, CLog...), and no looks. Use it to
   exchange projects and files with a facility that uses Nuke's defaults.
 
-No ACES configuration is bundled. To work in ACES, download an ACES
-configuration and use it as a custom configuration (see below).
+No ACES configuration is bundled. To work in ACES, use a configuration built
+into OpenColorIO, or download one, as a custom configuration (see below).
+
+.. _ocio-blender-config:
+
+The *blender* configuration
+---------------------------
+
+Natron 2.5 and earlier used the **blender** configuration by default: the
+configuration of older Blender versions, with ``Linear`` as the working
+space, the Filmic colorspaces and views, and the Filmic and film emulation
+looks. Natron no longer bundles it, but it is still available, as the
+`OpenColorIO-Configs-blender-Natron-v2.6_r1.zip
+<https://github.com/NatronGitHub/OpenColorIO-Configs/releases/download/Natron-v2.6_r1/OpenColorIO-Configs-blender-Natron-v2.6_r1.zip>`_
+download. Projects made with it name its colorspaces (``sRGB``,
+``Filmic Log Encoding``...) and looks, which the bundled configurations
+don't have: install it to render them as before.
+
+To install it, unzip the download, then select **Custom config** as the
+OpenColorIO configuration in the preferences (see below), and the
+``config.ocio`` file of the unzipped ``blender`` folder as the custom
+configuration file; or set the ``OCIO`` environment variable to that file.
+On Linux and Windows, unzipping it into the ``Resources/OpenColorIO-Configs``
+folder of the Natron installation (``share/OpenColorIO-Configs`` in a Linux
+distribution's package), if you can write to it, also adds it to the menu
+of configurations (not on macOS, where that folder is inside the signed
+application).
+
+The *natron* configuration keeps only the files that its colorspaces use:
+it no longer has the film response curves of Natron 2.5 (``luts/film_response/``)
+or ``luts/rec709_to_linear.spi1d``. The *blender* configuration has the same
+film response curves under the same path, so a project made with *blender*
+whose node (for example an OCIOFileTransform) names
+``[OCIO]/luts/film_response/<file>`` gets them back when *blender* is
+installed (see above). A project made with Natron 2.5's *natron*
+configuration whose node names one of these files under ``[OCIO]/luts/`` has
+two repairs:
+
+- point the node at another copy of the file: for ``rec709_to_linear.spi1d``,
+  ``[OCIO]/luts/rec2020_to_linear.spi1d``, which is the same curve; for a
+  film response curve, unzip the *blender* download and set the node's file to
+  the full path of ``blender/luts/film_response/<file>`` in the unzipped folder
+  (keep *natron*: switching to *blender* would break the project's colorspace
+  names);
+- or use the configuration of Natron 2.5.0: download
+  `OpenColorIO-Configs-Natron-v2.5.zip <https://github.com/NatronGitHub/OpenColorIO-Configs/archive/refs/tags/Natron-v2.5.zip>`__,
+  unzip it, and select its ``natron/config.ocio`` as the **Custom config**
+  file in the preferences, or set the ``OCIO`` environment variable to it.
+
+If your preferences, saved by an earlier version, select *blender* and it is
+not installed, Natron says so when it starts (the command-line renderer writes
+it to its output), uses the default configuration meanwhile, and keeps
+*blender* in the preferences until you select another configuration or restore
+the default preferences: once *blender* is installed in the folder of
+configurations, it is used again. To keep the default configuration instead,
+check **Do Not Show This Again** in that message. Nothing is said when the
+``OCIO`` environment variable is set, since it is used instead of the
+preferences.
 
 Changing the configuration
 --------------------------
@@ -109,10 +168,12 @@ Open **Edit > Preferences** and go to the **Color Management** page:
     restarted after a change.
 
 **Warn on startup if OpenColorIO config is not the default**
-    At startup, offer to go back to the default *blender* configuration when
+    At startup, offer to go back to the default *natron* configuration when
     another bundled configuration is selected, or when **Custom config** is
     selected but its file is not set or does not exist (a built-in
-    ``ocio://`` configuration is accepted).
+    ``ocio://`` configuration is accepted). A configuration that is selected
+    but not installed is reported whether this is checked or not (see
+    above).
 
 .. important::
 
@@ -284,6 +345,13 @@ them use the global configuration.
 :ref:`OCIOLookTransform <fr.inria.openfx.OCIOLookTransform>`
     Applies one or several *looks* defined in the configuration, for example a
     show LUT or a per-shot grade that the configuration references.
+    The bundled configurations have no looks: the Filmic and film emulation
+    looks come with the *blender* configuration, in its zip on the
+    `OpenColorIO-Configs releases page
+    <https://github.com/NatronGitHub/OpenColorIO-Configs/releases>`_. To use
+    them, select it as **Custom config** in the preferences, or set the
+    ``OCIO`` environment variable to its ``config.ocio`` (see
+    :ref:`ocio-blender-config`).
 
 :ref:`OCIOFileTransform <fr.inria.openfx.OCIOFileTransform>`
     Applies a LUT or color transform file (``.cube``, ``.3dl``, ``.csp``,
@@ -297,9 +365,8 @@ them use the global configuration.
 
 :ref:`OCIOLogConvert <fr.inria.openfx.OCIOLogConvert>`
     Converts between the ``scene_linear`` and ``compositing_log`` roles of the
-    configuration. Of the bundled configurations, only *blender* and
-    *nuke-default* define ``compositing_log``: with *natron* this node cannot
-    be used.
+    configuration. Both bundled configurations define ``compositing_log``
+    (Cineon log), as does *blender*.
 
 Most of these nodes have an **OCIO config help...** button that lists the
 colorspaces, displays or looks of the current configuration.
@@ -322,8 +389,8 @@ sRGB stills and graphics
 
 Log camera footage
     Set **File Colorspace** to the log curve of the camera (for example
-    ``AlexaV3LogC`` or ``SLog3`` in *blender* or *nuke-default*, or
-    ``V-Log - V-Gamut`` in *blender* or *natron*). If the configuration does not have the camera's curve, use a
+    ``ARRI LogC3 (EI800)`` or ``S-Log3 S-Gamut3`` in *natron*, or
+    ``AlexaV3LogC`` or ``SLog3`` in *nuke-default*). If the configuration does not have the camera's curve, use a
     configuration that does, or convert with a LUT from the camera vendor in an
     OCIOFileTransform node.
 
