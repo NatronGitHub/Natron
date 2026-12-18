@@ -951,8 +951,11 @@ OutputSchedulerThread::startRender()
             startingFrame = OutputSchedulerThreadPrivate::getNearestInRange(startingFrame, firstFrame, lastFrame);
         } else {
             // A seek during the playback shows the frame sought, in the range or not, then the playback goes on from
-            // it
+            // it, in the direction the playback was going (which a bounce updates at each end, before the frame
+            // there is displayed), not in the one it started with (#3089)
             _imp->playbackStartTimelineFrame = std::numeric_limits<int>::min();
+            args->processTimelineDirection = _imp->playbackDirection;
+            args->pushTimelineDirection = _imp->playbackDirection;
         }
     }
     forward = args->pushTimelineDirection == eRenderDirectionForward;

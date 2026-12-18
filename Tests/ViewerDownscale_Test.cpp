@@ -1184,7 +1184,9 @@ TEST(ViewerPlayback, StartOutOfTheRangeShowsTheRange)
 // does) and the viewer's range (#2856):
 // - a seek out of the range during the playback shows the frame sought (it is not moved into the range, which only a
 //   start does), then the playback goes on as from that frame: past the end in the direction of the playback, in Once
-//   mode, it ends; before it, the playback goes on from that end itself, not one frame past it;
+//   mode, it ends; before it, the playback goes on from that end itself, not one frame past it. A seek goes on in
+//   the direction the playback was going after the frame displayed: a bounce that has turned around goes on the
+//   new way;
 // - after the In or Out point moved during the playback, leaving the frame displayed out of the range, a restart goes
 //   on from the nearest end of the range, as a start does: in Once mode, if that end is the last one in the direction
 //   of the playback, it shows that frame and ends, else it plays the range on;
@@ -1248,6 +1250,9 @@ TEST(ViewerPlayback, RestartAndTheRange)
         { "loop, forward, Out moved before", ePlaybackModeLoop, eRenderDirectionForward, 3, none, 1, 2, { 1, 2, 3, 2, 1, 2 } },
         // the Out point moved to 3 while frame 4 is shown: on from 3, the nearest end, where the bounce turns
         { "bounce, forward, Out moved before", ePlaybackModeBounce, eRenderDirectionForward, 4, none, 1, 3, { 1, 2, 3, 4, 3, 2, 1 } },
+        // a seek to 3 while frame 1 is shown, in a bounce started backward that turns there: on forward from 3, the way
+        // the bounce goes after 1, not backward, the way it started
+        { "bounce, backward, seek, turned", ePlaybackModeBounce, eRenderDirectionBackward, 1, 3, 1, 4, { 4, 3, 2, 1, 3, 4, 3 } },
     };
     for (const auto& c : cases) {
         const bool forward = (c.direction == eRenderDirectionForward);
