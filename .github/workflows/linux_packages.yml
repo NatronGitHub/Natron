@@ -272,9 +272,10 @@ jobs:
 
   test:
     needs: [build_key, package]
-    # each arch whose archive was built, even if the other one failed; on an unchanged week
-    # (package skipped), the natron-weekly build of that key (#2164)
-    if: ${{ !cancelled() && (needs.package.result != 'skipped' || needs.build_key.outputs.skip == 'true') }}
+    # only once both archives are built: after a failed package job, the tests would only add
+    # failures of their own ("Artifact not found"), #2695; on an unchanged week (package skipped),
+    # the natron-weekly build of that key (#2164)
+    if: ${{ !cancelled() && (needs.package.result == 'success' || needs.build_key.outputs.skip == 'true') }}
     name: Natron-Tests ${{ matrix.arch }}
     timeout-minutes: 345
     strategy:
@@ -339,7 +340,7 @@ jobs:
   test_latest:
     needs: [build_key, package]
     # (as test)
-    if: ${{ !cancelled() && (needs.package.result != 'skipped' || needs.build_key.outputs.skip == 'true') }}
+    if: ${{ !cancelled() && (needs.package.result == 'success' || needs.build_key.outputs.skip == 'true') }}
     name: Natron-Tests ${{ matrix.arch }} on ${{ matrix.runner }}
     timeout-minutes: 345
     strategy:

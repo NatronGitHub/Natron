@@ -489,8 +489,9 @@ jobs:
     # The runner: the newest Windows Server image for x86-64, windows-11-arm for CLANGARM64 (#1961).
     name: Natron-Tests (${{ matrix.msystem }}, portable zip)
     needs: [key, win-installer]
-    # each environment whose zip was uploaded, even if a later check of win-installer failed
-    if: ${{ !cancelled() && needs.win-installer.result != 'skipped' }}
+    # only once every environment's zip is built and checked: after a failed win-installer job,
+    # the tests would only add failures of their own (no zip to download), #2695
+    if: ${{ !cancelled() && needs.win-installer.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     strategy:
