@@ -869,10 +869,14 @@ Gui::redrawAllViewers()
 }
 
 void
-Gui::renderAllViewers(bool canAbort)
+Gui::renderAllViewers(bool canAbort,
+                      const ViewerTab* except)
 {
     assert( QThread::currentThread() == qApp->thread() );
     for (std::list<ViewerTab*>::const_iterator it = _imp->_viewerTabs.begin(); it != _imp->_viewerTabs.end(); ++it) {
+        if (*it == except) {
+            continue;
+        }
         ViewerInstance* viewer = (*it)->getInternalNode();
         // no viewer node: it was destroyed (the project was closed at quit)
         if ( viewer && (*it)->isVisible() ) {

@@ -461,7 +461,8 @@ public:
 
     void redrawAllViewers();
 
-    void renderAllViewers(bool canAbort);
+    /// Renders the current frame of the visible viewers, except `except` (a viewer being removed) if given
+    void renderAllViewers(bool canAbort, const ViewerTab* except = nullptr);
 
     void abortAllViewers();
 

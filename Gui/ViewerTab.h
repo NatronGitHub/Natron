@@ -174,9 +174,10 @@ private:
 
     /**
      * @brief Ends a drag whose overlays get no pen up (the viewer goes while a dialog shows, or the drag left only its
-     * draft render on): its overlay undo gesture, and the draft render of its pen motions.
+     * draft render on): its overlay undo gesture, and the draft render of its pen motions. viewerRemoved: this viewer
+     * is being removed, and the render that ends the draft render is that of the other viewers.
      **/
-    void endDragWithoutPenUp();
+    void endDragWithoutPenUp(bool viewerRemoved = false);
 
     /**
      * @brief The pen up of a drag, to the overlays that are shown (notifyOverlaysPenUp(), or the one a dialog took,
