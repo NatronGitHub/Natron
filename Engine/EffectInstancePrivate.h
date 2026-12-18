@@ -454,16 +454,20 @@ private:
                         const EffectInstancePtr& treeRoot)  WARN_UNUSED_RETURN;
 
     /*
-     * @brief The nodes inside the trees of the Roto and RotoPaint nodes (the nodes that
-     * Node::usesAlpha0ToConvertFromRGBToRGBA() marks, the OpenFX Roto nodes included, but not the Roto and RotoPaint
-     * nodes themselves, which copy the channels that they don't draw from their Bg as it is) get their RGB and
-     * alpha-only color inputs as RGBA if their output is RGBA, as Merge 2 asked for its inputs, whatever components
-     * the plug-in asks for (openfx-misc's Merge 3 asks for their own): Natron converts an RGB input with alpha 0 (the
-     * marker), so that a Roto over an RGB image draws its alpha, and an alpha-only input as the project converts it
-     * (Project::getAlphaToColor()), (a, a, a, a) in a project of Natron 2.5 (#3053), (0, 0, 0, a), as Merge 3 reads
-     * it, otherwise. Other nodes are unchanged.
+     * @brief Gives some nodes whose output is RGBA their alpha-only color inputs as RGBA, as Merge 2 asked for its
+     * inputs, whatever components the plug-in asks for (openfx-misc's Merge 3, KeyMix 2 and AddMix ask for their own),
+     * so that they render as in Natron 2.5; Natron converts them as the project does (Project::getAlphaToColor()). Not
+     * the Roto and RotoPaint nodes themselves, which copy the channels that they don't draw from their Bg as it is.
+     * - In a project with "Natron 2.5 Alpha to Color": Merge, KeyMix and AddMix (readsAlphaOnlyInputsItself()),
+     *   (a, a, a, a) (#3059), also the nodes that the project didn't save, the new ones and those inside the bundled
+     *   PyPlugs. The other plug-ins get what they ask for, as in Natron 2.5.
+     * - Inside the trees of the Roto and RotoPaint nodes (the nodes that Node::usesAlpha0ToConvertFromRGBToRGBA()
+     *   marks, the OpenFX Roto nodes included): (a, a, a, a) with the setting (#3053), (0, 0, 0, a), as Merge 3 reads
+     *   it, otherwise; and their RGB inputs, which Natron converts with alpha 0 (the marker), so that a Roto over an RGB
+     *   image draws its alpha.
+     * checkMetadata() then maps them to the components that the plug-in supports on that input.
      */
-    void mapRotoTreeColorInputsToRGBA(NodeMetadata &metadata);
+    void mapColorInputsToRGBA(NodeMetadata &metadata);
 
     void checkMetadata(NodeMetadata &metadata);
 };
