@@ -68,6 +68,7 @@
 #include "Gui/ProjectGui.h"
 #include "Gui/PropertiesBinWrapper.h"
 #include "Gui/SequenceFileDialog.h"
+#include "Gui/SpinBox.h" // KnobSpinBox::endKeptEdits()
 #include "Gui/Splitter.h"
 #include "Gui/TabWidget.h"
 #include "Gui/ToolButton.h"
@@ -1199,6 +1200,7 @@ Gui::openProjectInternal(const std::string & absoluteFileName,
 bool
 Gui::saveProject(ProjectFileFormatEnum format)
 {
+    KnobSpinBox::endKeptEdits(0); // a parameter's edit kept in an inactive window is saved
     ProjectPtr project = getApp()->getProject();
 
     if ( project->hasProjectBeenSavedByUser() ) {
@@ -1240,6 +1242,7 @@ bool
 Gui::saveProjectAs(const std::string& filename,
                    ProjectFileFormatEnum format)
 {
+    KnobSpinBox::endKeptEdits(0); // a parameter's edit kept in an inactive window is saved
     std::string fileCopy = filename;
     ProjectPtr project = getApp()->getProject();
     const QString fileName = QString::fromUtf8( fileCopy.c_str() );
@@ -1359,6 +1362,7 @@ Gui::saveProjectAs(ProjectFileFormatEnum defaultFormat)
 void
 Gui::saveAndIncrVersion()
 {
+    KnobSpinBox::endKeptEdits(0); // a parameter's edit kept in an inactive window is saved
     ProjectPtr project = getApp()->getProject();
     QString path = project->getProjectPath();
     QString name = project->getProjectFilename();

@@ -1103,11 +1103,14 @@ Gui::centerOpenedViewersOn(SequenceTime left,
 }
 
 bool
-Gui::isFocusStealingPossible()
+Gui::isFocusStealingPossible(const QWidget* target)
 {
     assert( qApp && qApp->thread() == QThread::currentThread() );
     // (in the GUI tests, the widget of the synthetic focus: QApplication::focusWidget() otherwise)
     QWidget* currentFocus = GuiTest::focusWidget();
+    if ( isFieldFocusKeptInWindow(target) ) {
+        return false;
+    }
     // a Natron text field (a LineEdit: a parameter's field, a filter field, a node's name in its settings panel...)
     // keeps the focus from the click that gave it until its text is committed with Return, and as soon as text is
     // typed again: after Return, the mouse gives the focus to the panel or the viewer under it, as when no field has
@@ -1120,6 +1123,19 @@ Gui::isFocusStealingPossible()
                                       dynamic_cast<QTextEdit*>(currentFocus) );
 
     return !focusStealingNotPossible;
+}
+
+bool
+Gui::isFieldFocusKeptInWindow(const QWidget* target)
+{
+    if (!target) {
+        return false;
+    }
+    // a field being edited in an inactive window keeps the focus that the window gives back, as it does in the active
+    // window: its edit continues when the window is activated
+    LineEdit* windowField = qobject_cast<LineEdit*>( GuiTest::windowFocusWidget( target->window() ) );
+
+    return windowField && ( windowField != GuiTest::focusWidget() ) && windowField->keepsHoverFocus();
 }
 
 void
@@ -1161,6 +1177,11 @@ void
 Gui::onFocusChanged(QWidget* /*old*/,
                     QWidget* newFocus)
 {
+    if (newFocus) {
+        // the user works elsewhere in Natron: a field's edit kept at a switch to another application ends (not
+        // when the focus goes to no widget, a switch to another application)
+        KnobSpinBox::endKeptEdits(newFocus);
+    }
     PanelWidget* pw = isPaneChild(newFocus, 0);
 
     if (pw) {

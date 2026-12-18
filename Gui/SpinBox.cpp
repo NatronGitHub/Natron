@@ -29,6 +29,7 @@
 #include <algorithm> // min, max
 #include <stdexcept>
 #include <limits>
+#include <vector>
 
 GCC_DIAG_UNUSED_PRIVATE_FIELD_OFF
 // /opt/local/include/QtGui/qmime.h:119:10: warning: private field 'type' is not used [-Wunused-private-field]
@@ -41,15 +42,20 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include <QDebug>
 #include <QMenu>
 #include <QPainter>
+#include <QTimer>
+#include <QPointer>
 
 #include "Engine/Variant.h"
 #include "Engine/Settings.h"
 #include "Engine/AppManager.h"
+#include "Engine/EffectInstance.h"
 #include "Engine/KnobTypes.h"
+#include "Engine/Node.h"
 #include "Engine/Utils.h"
 
 #include "Gui/GuiApplicationManager.h"
 #include "Gui/GuiMacros.h"
+#include "Gui/GuiTest.h"
 #include "Gui/KnobGui.h"
 #include "Gui/KnobUndoCommand.h"
 #include "Gui/KnobWidgetDnD.h"
@@ -59,6 +65,17 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #define SPINBOX_MIN_WIDTH 35
 
 NATRON_NAMESPACE_ENTER
+
+namespace {
+// the KnobSpinBox fields whose FocusOut kept the edit (some may have got the focus back since), for endKeptEdits()
+std::vector<QPointer<KnobSpinBox> >&
+keptEditFields()
+{
+    static std::vector<QPointer<KnobSpinBox> > fields;
+
+    return fields;
+}
+} // anonymous namespace
 
 
 struct SpinBoxPrivate
@@ -730,7 +747,7 @@ SpinBox::focusOutEvent(QFocusEvent* e)
         }
     }
     LineEdit::focusOutEvent(e);
-    if ( (e->reason() != Qt::PopupFocusReason) && (e->reason() != Qt::ActiveWindowFocusReason) ) {
+    if ( !isFocusReturning(e) ) {
         // QLineEdit::setText() puts the cursor at the end, and the field scrolls to show it: a number that
         // doesn't fit (e.g. 32258.06451612903, the result of 100000/3.1) would show its last digits (#174).
         // Show its beginning. Not for a context menu or a window switch, after which editing continues.
@@ -791,6 +808,33 @@ SpinBox::validateWithCustomValidator(const QString& txt)
     setValue_internal(_imp->valueAfterLastValidation, true);
 
     return false;
+}
+
+bool
+SpinBox::isTextExpression() const
+{
+    QString txt = text().trimmed();
+    if ( txt.isEmpty() || !_imp->customValidator ) {
+        return false;
+    }
+    const QValidator* validator = _imp->doubleValidator;
+    if (_imp->type == eSpinBoxTypeInt) {
+        validator = _imp->intValidator;
+    }
+    int pos = 0;
+    if (validator->validate(txt, pos) != QValidator::Invalid) {
+        return false; // a number (1e5 included)
+    }
+    if ( txt.startsWith( QLatin1Char('=') ) ) {
+        return true;
+    }
+    for (const QChar c : txt) {
+        if ( c.isLetter() || ( c == QLatin1Char('_') ) ) {
+            return true;
+        }
+    }
+
+    return false; // a formula of numbers (2*3, or 1.5 in an integer field)
 }
 
 bool
@@ -1029,6 +1073,8 @@ KnobSpinBox::KnobSpinBox(QWidget* parent,
     , shownExpression()
     , expressionEdited(false)
     , editFocused(false)
+    , editAway(false)
+    , editKept(false)
 {
     QObject::connect( this, &QLineEdit::textEdited, this, [this]() {
         if ( !shownExpression.isEmpty() ) {
@@ -1169,6 +1215,22 @@ void
 KnobSpinBox::focusInEvent(QFocusEvent* e)
 {
     _dnd->focusIn();
+    if (editAway) {
+        // the focus comes back after the field's right-click menu or a window switch, which kept the text being
+        // edited (focusOutEvent()), usually with the same reason, or by a click if another widget of the inactive
+        // window took the focus meanwhile: the text stays, unless the parameter's expression changed meanwhile (the
+        // menu's Clear expression, the Edit Expression dialog, Python). Not SpinBox::focusInEvent(): the text it
+        // would take as the unedited one is the edited text.
+        editAway = false;
+        if ( currentExpression() == shownExpression ) {
+            LineEdit::focusInEvent(e);
+
+            return;
+        }
+        // that edit is gone: the field starts afresh, from the parameter's value
+        editKept = false;
+        showCurrentValue();
+    }
     shownExpression.clear();
     expressionEdited = false;
     editFocused = true;
@@ -1232,9 +1294,12 @@ KnobSpinBox::setValue(double d)
         if (expr != shownExpression) {
             showExpression(expr);
         }
+    } else if ( isTextEdited() && isTextExpression() ) {
+        // '=' and an expression typed in the field and not committed yet: the text stays (a refresh while the focus
+        // is away, e.g. the menu's Set Key, or while it is typed; at Return, the validator then shows the result,
+        // and keyPressEvent() the expression it set)
     } else {
-        // text typed in the field and not committed yet, e.g. '=' and an expression, which the validator is setting
-        // at Return (keyPressEvent() then shows that expression)
+        // a number or a formula of numbers typed in the field and not committed yet
         SpinBox::setValue(d);
     }
 }
@@ -1322,6 +1387,26 @@ void
 KnobSpinBox::focusOutEvent(QFocusEvent* e)
 {
     _dnd->focusOut();
+    if ( isEditContinuing(e) && ( !shownExpression.isEmpty() || ( isTextEdited() && isTextExpression() ) ) ) {
+        // the field's right-click menu or a window switch while the field shows the expression, or while '=' and an
+        // expression is typed in it: editing continues when the focus comes back, so the text stays, not committed
+        // (a half-typed expression would be refused, and its text lost, or set before it is finished). Return or a
+        // real focus out commits it. Not SpinBox::focusOutEvent(), which commits the text, and without the
+        // editingFinished() of QLineEdit (Natron's menu is not parented to the field, so QLineEdit emits it): the
+        // edit is not finished (LineEdit would take it as committed and forget its text undo history). QLineEdit
+        // still resets its own "edited" flag, so the real focus out emits editingFinished() itself. editFocused
+        // stays true: a refresh of the value doesn't replace the text.
+        editAway = true;
+        editKept = true;
+        keptEditFields().push_back( QPointer<KnobSpinBox>(this) );
+        const QSignalBlocker blocker(this);
+        LineEdit::focusOutEvent(e);
+
+        return;
+    }
+    const bool kept = editKept;
+    editAway = false;
+    editKept = false;
     editFocused = false;
     if ( !shownExpression.isEmpty() ) {
         // the expression shown while the field had the focus: an edit sets the expression; then, or if it wasn't
@@ -1335,6 +1420,90 @@ KnobSpinBox::focusOutEvent(QFocusEvent* e)
     shownExpression.clear();
     expressionEdited = false;
     SpinBox::focusOutEvent(e);
+    if (kept) {
+        // the FocusOut that kept the edit reset QLineEdit's "edited" flag, so QLineEdit emitted it above only if text
+        // was typed since: emit it in any case (twice then, which LineEdit's slots don't mind)
+        Q_EMIT editingFinished();
+    }
+}
+
+void
+KnobSpinBox::endKeptEdits(const QWidget* newFocus)
+{
+    if ( newFocus && ( QApplication::activePopupWidget() || QApplication::activeModalWidget() ) ) {
+        return;
+    }
+    std::vector<QPointer<KnobSpinBox> > fields;
+    fields.swap( keptEditFields() );
+    for (std::size_t i = 0; i < fields.size(); ++i) {
+        KnobSpinBox* field = fields[i].data();
+        if ( !field || !field->editAway ) {
+            continue; // deleted, or the focus came back to it
+        }
+        if (field == newFocus) {
+            keptEditFields().push_back(fields[i]);
+            continue;
+        }
+        QFocusEvent out(QEvent::FocusOut, Qt::OtherFocusReason);
+        field->focusOutEvent(&out);
+    }
+}
+
+bool
+KnobSpinBox::isEditContinuing(const QFocusEvent* e) const
+{
+    if (e->reason() == Qt::ActiveWindowFocusReason) {
+        // Qt has already activated the next window: none, or a modal dialog, which give the focus back to this
+        // window; another window of Natron is where the user works now, and the edit is committed there
+        return !GuiTest::activeWindow() || QApplication::activeModalWidget();
+    }
+    if (e->reason() != Qt::PopupFocusReason) {
+        return false;
+    }
+    KnobGuiPtr knobUI = knob.lock();
+
+    return knobUI && knobUI->isRightClickMenu( QApplication::activePopupWidget() );
+}
+
+void
+KnobSpinBox::hideEvent(QHideEvent* e)
+{
+    if ( editAway && !e->spontaneous() ) {
+        // the field is hidden (its panel closed) while the focus is away with a kept edit: no FocusIn will come
+        // back to it, and it would show the typed text when it is shown again. The edit ends as at a real focus
+        // out, as Qt ends that of a field that has the focus when its panel is closed; but if the panel closes
+        // because its node is removed (by a script while no window of Natron is active: a user action in Natron
+        // ends the edit first, see endKeptEdits()), the edit is dropped: an expression set then would be evaluated
+        // without its node. The node is deactivated only after its panel is closed (Node::deactivate()), hence the
+        // check once the events are processed.
+        QTimer::singleShot( 0, this, [this]() {
+            if ( !editAway || isVisible() ) {
+                return; // the focus came back, or the field is shown again
+            }
+            KnobGuiPtr knobUI = knob.lock();
+            KnobIPtr internalKnob = knobUI ? knobUI->getKnob() : KnobIPtr();
+            KnobHolder* holder = internalKnob ? internalKnob->getHolder() : 0;
+            EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
+            NodePtr node = effect ? effect->getNode() : NodePtr();
+            if ( !holder || ( effect && ( !node || !node->isActivated() ) ) ) {
+                // no parameter or holder left, or the node is removed: nothing to commit the edit to
+                editAway = false;
+                editKept = false;
+                editFocused = false;
+                shownExpression.clear();
+                expressionEdited = false;
+                // not showCurrentValue(): the value of a removed node's parameter with an expression can't be
+                // evaluated. The number shown before the edit replaces the typed text; the panel, shown again if the
+                // removal is undone, refreshes it (setValue(), which changes nothing if the text reads as the value).
+                setUneditedValue( getLastValidValueBeforeValidation() );
+                Q_EMIT editingFinished();
+            } else {
+                QFocusEvent out(QEvent::FocusOut, Qt::OtherFocusReason);
+                focusOutEvent(&out);
+            }
+        } );
+    }
+    SpinBox::hideEvent(e);
 }
 
 NATRON_NAMESPACE_EXIT

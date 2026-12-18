@@ -461,7 +461,7 @@ KnobWidgetDnD::mouseEnter(QEvent* /*e*/)
         return;
     }
     // Note: prior to fixing https://github.com/NatronGitHub/Natron/issues/167 only enabled nodes could be linked.
-    if (Gui::isFocusStealingPossible()) {
+    if ( Gui::isFocusStealingPossible(_imp->widget) ) {
         _imp->widget->setFocus();
     }
 }

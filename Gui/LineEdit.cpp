@@ -112,13 +112,10 @@ LineEdit::~LineEdit()
 {
 }
 
-namespace {
-// the field gets the focus back after a window deactivation or a popup (its right-click menu): not a new focus
 bool
-isFocusReturning(const QFocusEvent* e)
+LineEdit::isFocusReturning(const QFocusEvent* e)
 {
     return (e->reason() == Qt::ActiveWindowFocusReason) || (e->reason() == Qt::PopupFocusReason);
-}
 }
 
 void

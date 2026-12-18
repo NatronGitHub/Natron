@@ -91,7 +91,7 @@ PanelWidget::enterEventBase()
     if (parentPane) {
         parentPane->setWidgetMouseOverFocus(this, true);
     }
-    if ( _gui && _gui->isFocusStealingPossible() ) {
+    if ( _gui && _gui->isFocusStealingPossible(_thisWidget) ) {
         _thisWidget->setFocus();
 
         //Make this stack the active one

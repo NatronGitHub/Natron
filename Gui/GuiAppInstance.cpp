@@ -77,6 +77,7 @@
 #include "Gui/ProgressPanel.h"
 #include "Gui/ViewerTab.h"
 #include "Gui/SplashScreen.h"
+#include "Gui/SpinBox.h" // KnobSpinBox::endKeptEdits()
 #include "Gui/ScriptEditor.h"
 #include "Gui/ViewerGL.h"
 
@@ -1275,6 +1276,15 @@ bool
 GuiAppInstance::isRenderStatsActionChecked() const
 {
     return _imp->_gui->areRenderStatsEnabled();
+}
+
+bool
+GuiAppInstance::saveTemp(const std::string& filename,
+                         ProjectFileFormatEnum format)
+{
+    KnobSpinBox::endKeptEdits(0);
+
+    return AppInstance::saveTemp(filename, format);
 }
 
 bool

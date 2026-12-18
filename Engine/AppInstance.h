@@ -635,7 +635,7 @@ public:
     virtual bool isRenderStatsActionChecked() const { return false; }
 
     // format: see Project::saveProject(). For saveTemp(), it doesn't change the format of the project.
-    bool saveTemp(const std::string& filename, ProjectFileFormatEnum format = eProjectFileFormatNone);
+    virtual bool saveTemp(const std::string& filename, ProjectFileFormatEnum format = eProjectFileFormatNone);
     virtual bool save(const std::string& filename, ProjectFileFormatEnum format = eProjectFileFormatNone);
     virtual bool saveAs(const std::string& filename, ProjectFileFormatEnum format = eProjectFileFormatNone);
     // Loads filename in place of the current project (with a GUI, see GuiAppInstance::loadProject()).
