@@ -26,7 +26,7 @@
 #include "Knob.h"
 #include "KnobImpl.h"
 
-#include <algorithm> // min, max
+#include <algorithm> // min, max, find
 #include <atomic>
 #include <cassert>
 #include <stdexcept>
@@ -4805,11 +4805,73 @@ KnobHelper::getKeyFrameIndex(ViewSpec view,
     return curve->keyFrameIndex(time);
 }
 
+namespace {
+// The knobs and dimensions that a walk of the listeners goes through on this thread, from the change to the current
+// one. A listener with two or more dimensions that depend on the change is walked for all its dimensions (-1), so that
+// a walk may come back to a knob and dimension that it is on: with scale.y and scale.z linked to s, and s linked to
+// scale.x, it went back and forth between scale and s until the stack overflowed (#3031). A knob and dimension that is
+// on the path is not entered again; a knob reached by two paths is walked by each.
+typedef std::vector<std::pair<const KnobHelper*, int> > ListenerPath;
+thread_local ListenerPath tRefreshPath; // KnobHelper::refreshListenersAfterValueChange()
+thread_local ListenerPath tClearPath; // KnobHelper::clearListenersExpressionsResults()
+
+// Puts (knob, dimension) on the path until the end of the scope, unless it is on it already
+class ListenerPathStep
+{
+public:
+    ListenerPathStep(ListenerPath& path,
+                     const KnobHelper* knob,
+                     int dimension)
+        : _path(path)
+        , _entered( std::find( path.begin(), path.end(), std::make_pair(knob, dimension) ) == path.end() )
+    {
+        if (_entered) {
+            _path.push_back( std::make_pair(knob, dimension) );
+        }
+    }
+
+    ListenerPathStep(const ListenerPathStep&) = delete;
+    ListenerPathStep& operator=(const ListenerPathStep&) = delete;
+
+    ~ListenerPathStep()
+    {
+        if (_entered) {
+            _path.pop_back();
+        }
+    }
+
+    bool entered() const
+    {
+        return _entered;
+    }
+
+private:
+    ListenerPath& _path;
+    const bool _entered;
+};
+}
+
+KnobHolder::NewListenerPath::NewListenerPath()
+{
+    _saved.swap(tRefreshPath);
+}
+
+KnobHolder::NewListenerPath::~NewListenerPath()
+{
+    tRefreshPath.swap(_saved);
+}
+
 void
 KnobHelper::refreshListenersAfterValueChange(ViewSpec view,
                                              ValueChangedReasonEnum reason,
                                              int dimension)
 {
+    // its listeners are being refreshed already, on this thread: the walk has come back to it (ListenerPath)
+    const ListenerPathStep step(tRefreshPath, this, dimension);
+    if ( !step.entered() ) {
+        return;
+    }
+
     ListenerDimsMap listeners;
 
     getListeners(listeners);
@@ -4866,6 +4928,12 @@ KnobHelper::refreshListenersAfterValueChange(ViewSpec view,
 void
 KnobHelper::clearListenersExpressionsResults(int dimension)
 {
+    // as in refreshListenersAfterValueChange()
+    const ListenerPathStep step(tClearPath, this, dimension);
+    if ( !step.entered() ) {
+        return;
+    }
+
     ListenerDimsMap listeners;
 
     getListeners(listeners);
@@ -7280,6 +7348,7 @@ KnobHolder::endKnobsValuesChanged_public(ValueChangedReasonEnum reason)
     assert( QThread::currentThread() == qApp->thread() );
 
     RECURSIVE_ACTION();
+    const NewListenerPath newPath;
     endKnobsValuesChanged(reason);
 }
 
@@ -7296,6 +7365,7 @@ KnobHolder::onKnobValueChanged_public(KnobI* k,
         return false;
     }
     RECURSIVE_ACTION();
+    const NewListenerPath newPath;
 
     return onKnobValueChanged(k, reason, time, view, originatedFromMainThread);
 }

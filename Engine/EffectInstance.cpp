@@ -5120,6 +5120,11 @@ EffectInstance::onKnobValueChanged_public(KnobI* k,
         return false;
     }
 
+    // the plug-in's kOfxActionInstanceChanged and the Python callback start a walk of the listeners of their own, as in
+    // KnobHolder::onKnobValueChanged_public(); declared before the block below, so that the values that they set are
+    // evaluated, at its end, on that walk
+    const NewListenerPath newPath;
+
     // for image readers, image writers, and video writers, frame range must be updated before kOfxActionInstanceChanged is called on kOfxImageEffectFileParamName
     bool mustCallOnFileNameParameterChanged = false;
     if ( (reason != eValueChangedReasonTimeChanged) && ( isReader() || isWriter() ) && k && (k->getName() == kOfxImageEffectFileParamName) ) {

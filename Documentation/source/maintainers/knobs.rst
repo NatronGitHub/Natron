@@ -202,7 +202,20 @@ up to date, so that its curve can be shown and edited:
   the master dimension into each slave dimension that listens to it
   (``clone``), then calls the slave's ``evaluateValueChangeInternal`` with the
   reason ``eValueChangedReasonSlaveRefresh``, and recurses into the slave's own
-  listeners;
+  listeners. A slave with two or more dimensions that listen to the change is
+  passed on for all its dimensions, so the walk can come back to a knob it is
+  going through (two dimensions of a knob linked to a knob that is linked to
+  the third one): it keeps, per thread, the knobs and dimensions on its
+  current path and doesn't enter one of them again, so such a cycle ends. A
+  knob reached by two paths is still refreshed by each. A callback that the
+  walk runs starts a new path (``KnobHolder::NewListenerPath``), so that a
+  value it sets is passed on in full: ``KnobHolder::onKnobValueChanged_public``
+  and ``endKnobsValuesChanged_public`` open one, and so does
+  ``EffectInstance::onKnobValueChanged_public``, which overrides the first and
+  runs a node's OpenFX instanceChanged and Python onParamChanged. On a
+  thread other than the main one, ``clearListenersExpressionsResults`` makes
+  the same walk, with its own path, to clear the cached expression results;
+  the listeners are refreshed later, on the main thread;
 - when a keyframe of the master changes, the ``KnobSignalSlotHandler::onMaster*``
   slots copy it into the slave dimensions that are linked to *that* master
   dimension, and re-emit the signal with the slave's dimension. The mapping
