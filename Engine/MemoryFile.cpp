@@ -74,14 +74,17 @@ struct MemoryFilePrivate
         , file_handle(-1)
 #elif defined(__NATRON_WIN32__)
         , file_handle(INVALID_HANDLE_VALUE)
-        , file_mapping_handle(INVALID_HANDLE_VALUE)
+        , file_mapping_handle(0)
 #endif
     {
     }
 
     void openInternal(MemoryFile::FileOpenModeEnum open_mode);
 
+    // Unmaps the file and closes its handle. Throws if the mapping couldn't be removed (the handle is closed anyway).
     void closeMapping(bool drop_pages);
+
+    bool isOpen() const;
 };
 
 MemoryFile::MemoryFile()
@@ -101,8 +104,19 @@ MemoryFile::MemoryFile(const std::string & filepath,
                        FileOpenModeEnum open_mode)
     : _imp( new MemoryFilePrivate(filepath) )
 {
-    _imp->openInternal(open_mode);
-    resize(size);
+    try {
+        _imp->openInternal(open_mode);
+        resize(size);
+    } catch (...) {
+        if ( _imp->isOpen() ) {
+            try {
+                _imp->closeMapping(false);
+            } catch (const std::exception & e) {
+                std::cerr << e.what() << std::endl;
+            }
+        }
+        throw;
+    }
 }
 
 void
@@ -173,6 +187,8 @@ MemoryFilePrivate::openInternal(MemoryFile::FileOpenModeEnum open_mode)
     if (::fstat(file_handle, &sbuf) == -1) {
         std::stringstream ss;
         ss << "MemoryFile EXC : Failed to get file info \"" << path << "\": " << std::strerror(errno) << " (" << errno << ")";
+        ::close(file_handle);
+        file_handle = -1;
         throw std::runtime_error( ss.str() );
     }
 
@@ -189,6 +205,8 @@ MemoryFilePrivate::openInternal(MemoryFile::FileOpenModeEnum open_mode)
             data = 0;
             std::stringstream ss;
             ss << "MemoryFile EXC : Failed to create mapping for \"" << path << "\": " << std::strerror(errno) << " (" << errno << ")";
+            ::close(file_handle);
+            file_handle = -1;
             throw std::runtime_error( ss.str() );
         } else {
             size = sbuf.st_size;
@@ -267,6 +285,12 @@ MemoryFilePrivate::openInternal(MemoryFile::FileOpenModeEnum open_mode)
         if (data) {
             size = fileSize;
         } else {
+            if (file_mapping_handle) {
+                ::CloseHandle(file_mapping_handle);
+                file_mapping_handle = 0;
+            }
+            ::CloseHandle(file_handle);
+            file_handle = INVALID_HANDLE_VALUE;
             throw std::runtime_error("MemoryFile EXC : Failed to create mapping.");
         }
     }
@@ -302,31 +326,52 @@ MemoryFile::resize(size_t new_size)
             ss << "MemoryFile EXC : Failed to unmap \"" << _imp->path << "\": " << std::strerror(errno) << " (" << errno << ")";
             throw std::runtime_error( ss.str() );
         }
+        _imp->data = 0;
     }
     if (::ftruncate(_imp->file_handle, new_size) < 0) {
+        const int error = errno;
+        // The file kept its size: map it again, so that data() doesn't point at a range that is no longer mapped,
+        // which a later munmap() would remove from under whatever got mapped there since (#3033)
+        if (_imp->size > 0) {
+            void* remapped = ::mmap(0, _imp->size, PROT_READ | PROT_WRITE, MAP_SHARED, _imp->file_handle, 0);
+            if (remapped == MAP_FAILED) {
+                _imp->size = 0;
+            } else {
+                _imp->data = static_cast<char*>(remapped);
+            }
+        }
         std::stringstream ss;
-        ss << "MemoryFile EXC : Failed to truncate the file \"" << _imp->path << "\": " << std::strerror(errno) << " (" << errno << ")";
+        ss << "MemoryFile EXC : Failed to truncate the file \"" << _imp->path << "\": " << std::strerror(error) << " (" << error << ")";
         throw std::runtime_error( ss.str() );
     }
     _imp->data = static_cast<char*>( ::mmap(
                                          0, new_size, PROT_READ | PROT_WRITE, MAP_SHARED, _imp->file_handle, 0) );
     if (_imp->data == MAP_FAILED) {
         _imp->data = 0;
+        _imp->size = 0;
         std::stringstream ss;
         ss << "MemoryFile EXC : Failed to create mapping of \"" << _imp->path << "\": " << std::strerror(errno) << " (" << errno << ")";
         throw std::runtime_error( ss.str() );
     }
 
 #elif defined(__NATRON_WIN32__)
-    ::UnmapViewOfFile(_imp->data);
-    ::CloseHandle(_imp->file_mapping_handle);
+    if (_imp->data) {
+        ::UnmapViewOfFile(_imp->data);
+        _imp->data = 0;
+    }
+    if (_imp->file_mapping_handle) {
+        ::CloseHandle(_imp->file_mapping_handle);
+    }
     _imp->file_mapping_handle = ::CreateFileMapping(
         _imp->file_handle, 0, PAGE_READWRITE, 0, new_size, 0);
-    _imp->data = static_cast<char*>( ::MapViewOfFile(
-                                         _imp->file_mapping_handle, FILE_MAP_WRITE, 0, 0, 0) );
+    if (_imp->file_mapping_handle) {
+        _imp->data = static_cast<char*>( ::MapViewOfFile(
+                                             _imp->file_mapping_handle, FILE_MAP_WRITE, 0, 0, 0) );
+    }
 #endif
 
     if (!_imp->data) {
+        _imp->size = 0;
         throw std::bad_alloc();
     }
     _imp->size = new_size;
@@ -411,7 +456,7 @@ void
 MemoryFilePrivate::closeMapping(bool drop_pages)
 {
 #if defined(__NATRON_UNIX__)
-    if (drop_pages) {
+    if (drop_pages && data) {
         int rc;
 #ifdef MS_KILLPAGES
         // Mac OS X always returns an error with MADV_FREE,
@@ -439,20 +484,45 @@ MemoryFilePrivate::closeMapping(bool drop_pages)
 #endif
         Q_UNUSED(rc);
     }
-    if (::munmap(data, size) != 0) {
+    const int unmapped = data ? ::munmap(data, size) : 0;
+    const int error = errno;
+    data = 0;
+    size = 0;
+    if (file_handle >= 0) {
+        ::close(file_handle);
+        file_handle = -1;
+    }
+    if (unmapped != 0) {
         std::stringstream ss;
-        ss << "MemoryFile EXC : Failed to unmap \"" << path << "\": " << std::strerror(errno) << " (" << errno << ")";
+        ss << "MemoryFile EXC : Failed to unmap \"" << path << "\": " << std::strerror(error) << " (" << error << ")";
         throw std::runtime_error( ss.str() );
     }
-    ::close(file_handle);
-    file_handle = -1;
 #elif defined(__NATRON_WIN32__)
     Q_UNUSED(drop_pages);
-    if (::UnmapViewOfFile(data) == 0) {
+    const bool unmapped = data ? (::UnmapViewOfFile(data) != 0) : true;
+    data = 0;
+    size = 0;
+    if (file_mapping_handle) {
+        ::CloseHandle(file_mapping_handle);
+        file_mapping_handle = 0;
+    }
+    if (file_handle != INVALID_HANDLE_VALUE) {
+        ::CloseHandle(file_handle);
+        file_handle = INVALID_HANDLE_VALUE;
+    }
+    if (!unmapped) {
         throw std::runtime_error("Failed to unmap the mapped file");
     }
-    ::CloseHandle(file_mapping_handle);
-    ::CloseHandle(file_handle);
+#endif
+}
+
+bool
+MemoryFilePrivate::isOpen() const
+{
+#if defined(__NATRON_UNIX__)
+    return file_handle >= 0;
+#elif defined(__NATRON_WIN32__)
+    return file_handle != INVALID_HANDLE_VALUE;
 #endif
 }
 
@@ -493,22 +563,24 @@ MemoryFile::flush(FlushTypeEnum type, void* data, std::size_t size)
 
 MemoryFile::~MemoryFile()
 {
-    if (_imp->data) {
+    // an open file without a mapping (an empty file, or a failed resize()) still has its handle to close
+    if ( _imp->data || _imp->isOpen() ) {
         try {
-            flush(eFlushTypeInvalidate, NULL, 0);
+            if (_imp->data) {
+                flush(eFlushTypeInvalidate, NULL, 0);
+            }
             _imp->closeMapping(false);
         } catch (const std::exception & e) {
             std::cerr << e.what() << std::endl;
         }
     }
-    delete _imp;
 }
 
 void
 MemoryFile::remove()
 {
     if ( !_imp->path.empty() ) {
-        if (_imp->data) {
+        if ( _imp->data || _imp->isOpen() ) {
             _imp->closeMapping(true);
         }
         int ok = ::remove( _imp->path.c_str() );

@@ -56,9 +56,12 @@
 #include <vector>
 
 #ifndef _WIN32
+#include <fcntl.h> // open
 #include <sys/file.h> // flock
+#include <sys/mman.h> // msync
 #include <sys/resource.h> // setrlimit
 #include <sys/stat.h> // stat
+#include <unistd.h> // close
 #endif
 
 #include <gtest/gtest.h>
@@ -783,6 +786,57 @@ TEST(MemoryFileTest, ReserveFailsWhenTheDiskIsFull)
     f.remove();
     EXPECT_FALSE( QFile::exists( QString::fromUtf8( path.c_str() ) ) );
 }
+
+#ifndef _WIN32
+// #3033: a resize() that fails because the file can't grow (a full disk; here the file size limit of the process, as in
+// DiskCacheTest.GrownImageOnAFullDiskKeepsItsBounds) leaves the file mapped at its former size: data() used to point at
+// a range that was no longer mapped, which a later munmap() would remove from under another mapping
+TEST(MemoryFileTest, FailedResizeKeepsTheMapping)
+{
+    const std::string path = ( QDir::tempPath() + QString::fromUtf8("/NatronTest3033-%1").arg( QCoreApplication::applicationPid() ) ).toStdString();
+    const std::size_t size = 16 * 1024;
+    MemoryFile f(path, MemoryFile::eFileOpenModeEnumIfExistsTruncateElseCreate);
+    f.resize(size);
+    ASSERT_TRUE( f.data() != NULL );
+    std::memset(f.data(), 7, size);
+    {
+        FileSizeLimit limit(2 * size);
+        if ( !limit.isSet() ) {
+            f.remove();
+            NatronTest::skip("RLIMIT_FSIZE can't be set: " + limit.error());
+
+            return;
+        }
+        EXPECT_THROW(f.resize(4 * size), std::runtime_error) << "the file can't grow";
+    }
+    EXPECT_EQ( size, f.size() );
+    ASSERT_TRUE( f.data() != NULL );
+    // msync() fails with ENOMEM on a range that is not mapped (an ASSERT: reading it would crash)
+    ASSERT_EQ( 0, ::msync(f.data(), f.size(), MS_ASYNC) ) << "data() is mapped: " << std::strerror(errno);
+    EXPECT_EQ( 7, (int)f.data()[size - 1] ) << "the data is kept";
+    f.remove();
+}
+
+// #3033: the file of a MemoryFile without a mapping (an empty file, or after a failed mapping) is closed by the
+// destructor; it used to stay open
+TEST(MemoryFileTest, FileWithoutMappingIsClosed)
+{
+    const std::string path = ( QDir::tempPath() + QString::fromUtf8("/NatronTest3033-%1").arg( QCoreApplication::applicationPid() ) ).toStdString();
+    // open() gives the lowest free file descriptor: the one that the MemoryFile gets, if no other thread opens a file
+    const int before = ::open("/dev/null", O_RDONLY);
+    ASSERT_GE(before, 0);
+    ::close(before);
+    {
+        MemoryFile f(path, MemoryFile::eFileOpenModeEnumIfExistsTruncateElseCreate);
+        EXPECT_TRUE( f.data() == NULL ) << "an empty file has no mapping";
+    }
+    const int after = ::open("/dev/null", O_RDONLY);
+    ASSERT_GE(after, 0);
+    ::close(after);
+    EXPECT_EQ(before, after) << "the file of the MemoryFile is closed";
+    QFile::remove( QString::fromUtf8( path.c_str() ) );
+}
+#endif // !_WIN32
 
 // #1594: the restore file (the table of contents) used to be truncated and rewritten in place on every project save,
 // so another Natron process restoring it (or a crash during the write) could see an empty or partial file.
