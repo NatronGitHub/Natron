@@ -259,6 +259,17 @@ public:
         _valueIsNormalized[dimension] = state;
     }
 
+    /**
+     * @brief The axis along which a normalised default value of a dimension whose value is not normalised
+     * (setDefaultValuesAreNormalized()) is denormalized: by default X for dimension 0 and Y for dimension 1.
+     * A 1D size or position in Y (kOfxParamDoubleTypeY, kOfxParamDoubleTypeYAbsolute) sets eValueIsNormalizedY.
+     **/
+    void setDefaultValueAxis(int dimension,
+                             Natron::ValueIsNormalizedEnum axis)
+    {
+        _defaultValueAxis[dimension] = axis;
+    }
+
     void setSpatial(bool spatial)
     {
         _spatial = spatial;
@@ -373,6 +384,8 @@ private:
     /// - kOfxParamDoubleTypeNormalisedXY - normalised to the project's X and Y size (2D only),
     /// - kOfxParamDoubleTypeNormalisedXYAbsolute - normalised to the projects X and Y size, and is an absolute position on the image plane,
     std::vector<Natron::ValueIsNormalizedEnum> _valueIsNormalized;
+    // see setDefaultValueAxis()
+    std::vector<Natron::ValueIsNormalizedEnum> _defaultValueAxis;
 
     ///For double params respecting the kOfxParamCoordinatesNormalised
     ///This tells us that only the default value is stored normalized.
