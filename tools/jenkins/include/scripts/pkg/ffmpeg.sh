@@ -111,6 +111,7 @@ if build_step && { force_build || { [ ! -d "$SDK_HOME/ffmpeg-gpl2" ] || [ ! -d "
     env CFLAGS="$BF" CXXFLAGS="$BF" ./configure --prefix="$SDK_HOME/ffmpeg-lgpl" --libdir="$SDK_HOME/ffmpeg-lgpl/lib" --enable-shared --disable-static "${LGPL_SETTINGS[@]}"
     ffmpeg_check_license "LGPL version 2.1 or later"
     ffmpeg_check_hw_encoders
+    make -j${MKJOBS}
     make install
     mkdir -p "$SDK_HOME/share/natron-sdk"
     echo "$FFMPEG_SDK_VERSION" > "$SDK_HOME/share/natron-sdk/ffmpeg.version"
