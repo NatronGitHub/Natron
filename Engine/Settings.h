@@ -286,8 +286,55 @@ public:
      * @brief If the OCIO startup check parameter is set to true, warn the user if the OCIO config is different
      * from the default one, and offer to switch to it. A custom config whose file exists is never questioned.
      * This can only be called once the 1st AppInstance has been loaded otherwise dialogs could not be created.
+     * If the saved preferences select a configuration that is not installed, it shows getMissingOcioConfigMessage()
+     * instead, whether the check is on or not (unless isMissingOcioConfigReported() is false); its "Do Not Show This
+     * Again" calls acceptMissingOcioConfigReplacement().
      **/
     void doOCIOStartupCheckIfNeeded();
+
+    /**
+     * @brief The OpenColorIO configuration that the saved preferences select and that is not installed (for example
+     * "blender", the default of Natron 2.5, which Natron 2.6 no longer bundles), or an empty string. The preferences
+     * keep its name until another configuration is selected (by the user, Python or init.py), and the configuration of
+     * the menu's default is used meanwhile.
+     **/
+    const std::string& getMissingOcioConfig() const
+    {
+        return _missingOcioConfig;
+    }
+
+    /**
+     * @brief The message that tells the user that getMissingOcioConfig() is not installed, which configuration is
+     * used instead, and how to install it; an empty string if there is no missing configuration.
+     **/
+    QString getMissingOcioConfigMessage() const;
+
+    /**
+     * @brief Whether the user is told about getMissingOcioConfig(): not when the OCIO environment variable was set
+     * before Natron started, since it is used instead of the preferences.
+     **/
+    bool isMissingOcioConfigReported() const;
+
+    /**
+     * @brief Whether the OCIO environment variable was set before Natron started (Natron sets it to the configuration
+     * of the preferences otherwise).
+     **/
+    bool isOcioSetByEnvironment() const
+    {
+        return _ocioSetByEnvironment;
+    }
+
+    /**
+     * @brief The user keeps the configuration that is used instead of getMissingOcioConfig(): it replaces the missing
+     * one in the saved preferences.
+     **/
+    void acceptMissingOcioConfigReplacement();
+
+    /**
+     * @brief Sets getMissingOcioConfig() back, after the Preferences panel's Discard has undone the change that
+     * cleared it: the preferences keep that name again. An empty name does nothing.
+     **/
+    void restoreMissingOcioConfig(const std::string& name);
 
     /**
      * @brief Returns true if the QSettings existed prior to loading the settings
@@ -715,10 +762,13 @@ private:
     std::vector<ChoiceOption> _knownHostNames;
     bool _restoringSettings;
     bool _ocioRestored;
+    bool _ocioSetByEnvironment;
     bool _settingsExisted;
     bool _usingDefaultSettings = false;
     // set by an answer that --no-dialogs gave, for this session only: never saved
     std::set<KnobI*> _sessionOnlyKnobs;
+    // the saved OpenColorIO configuration that is not installed (see getMissingOcioConfig())
+    std::string _missingOcioConfig;
     bool _defaultAppearanceOutdated;
 };
 

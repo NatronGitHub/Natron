@@ -238,6 +238,192 @@ TEST(Settings, CustomOcioConfigAcceptsBuiltinConfigUri)
     EXPECT_EQ( QByteArray("ocio://default"), env );
 }
 
+#if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
+namespace {
+// Gives the OpenColorIO configuration menu the bundled entries of a Natron 2.6 installation, with saving on, and when
+// destroyed, also after a failed ASSERT, puts back its entries, its value and the saved name it had, and turns saving
+// off (the Tests binary runs with --no-settings)
+class OcioConfigMenuGuard
+{
+public:
+    OcioConfigMenuGuard(const SettingsPtr& settings,
+                        const KnobChoicePtr& knob)
+        : _settings(settings)
+        , _knob(knob)
+        , _entries( knob->getEntries_mt_safe() )
+        , _value( knob->getValue() )
+    {
+        _settings->setSaveSettings(true);
+    }
+
+    OcioConfigMenuGuard(const OcioConfigMenuGuard&) = delete;
+    OcioConfigMenuGuard& operator=(const OcioConfigMenuGuard&) = delete;
+
+    ~OcioConfigMenuGuard()
+    {
+        _knob->populateChoices(_entries);
+        // an entry of the menu: no configuration is missing any more
+        {
+            QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+            const std::string name = ( (_value >= 0) && ( _value < (int)_entries.size() ) ) ? _entries[_value].id : std::string();
+            qsettings.setValue( QString::fromUtf8("ocioConfig"), QString::fromUtf8( name.c_str() ) );
+        }
+        std::vector<KnobI*> knobs(1, _knob.get());
+        _settings->restoreKnobsFromSettings(knobs);
+        _settings->setSaveSettings(false);
+    }
+
+private:
+    SettingsPtr _settings;
+    KnobChoicePtr _knob;
+    std::vector<ChoiceOption> _entries;
+    int _value;
+};
+
+std::vector<ChoiceOption>
+ocioConfigMenu(const std::vector<std::string>& names)
+{
+    std::vector<ChoiceOption> entries;
+    for (const std::string& name : names) {
+        entries.push_back( ChoiceOption(name) );
+    }
+
+    return entries;
+}
+
+QString
+savedOcioConfig()
+{
+    QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+
+    return qsettings.value( QString::fromUtf8("ocioConfig") ).toString();
+}
+} // anonymous namespace
+#endif
+
+// #3082: the preferences of Natron 2.5 select "blender", its default, which Natron 2.6 no longer bundles. The saved
+// name is kept (a later save doesn't replace it with the default that is used meanwhile), the user is told which
+// configuration is used and how to install blender (unless $OCIO, which is used instead, was set), and once blender is
+// installed, it is selected again; Restore Defaults keeps it, and another choice (by the user, from Python, or "Do Not
+// Show This Again" in the message) replaces it. Before this fix, the name was dropped and the default used silently.
+TEST(Settings, MissingSavedOcioConfigIsKeptAndReported)
+{
+#if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
+    ASSERT_TRUE( appPTR );
+    SettingsPtr settings = appPTR->getCurrentSettings();
+    ASSERT_TRUE( bool(settings) );
+    KnobChoicePtr knob = settings->getKnobByNameAndType<KnobChoice>("ocioConfig");
+    ASSERT_TRUE( bool(knob) );
+
+    // the native settings are a file, in a temporary directory (see RestoreDefaultKeepsSettingsFileWithNoSettings)
+    QTemporaryDir configDir;
+    ASSERT_TRUE( configDir.isValid() );
+    QSettings::setPath( QSettings::NativeFormat, QSettings::UserScope, configDir.path() );
+    NativeSettingsPathRestorer pathRestorer;
+    OcioConfigMenuGuard menuGuard(settings, knob);
+
+    // the menu of a Natron 2.6 installation: natron is the default
+    const std::vector<ChoiceOption> bundled = ocioConfigMenu({"natron", "nuke-default", "Custom config"});
+    knob->populateChoices(bundled);
+    knob->setValue(0);
+    {
+        QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        qsettings.setValue( QString::fromUtf8("ocioConfig"), QString::fromUtf8("blender") ); // saved by Natron 2.5
+    }
+    std::vector<KnobI*> knobs(1, knob.get());
+    settings->restoreKnobsFromSettings(knobs);
+
+    // the default is used, the name is kept and reported
+    EXPECT_EQ( std::string("natron"), knob->getActiveEntry().id );
+    EXPECT_EQ( std::string("blender"), settings->getMissingOcioConfig() );
+    const QString message = settings->getMissingOcioConfigMessage();
+    EXPECT_TRUE( message.contains( QString::fromUtf8("\"blender\"") ) ) << message.toStdString();
+    EXPECT_TRUE( message.contains( QString::fromUtf8("https://github.com/NatronGitHub/OpenColorIO-Configs/releases/download/") ) ) << message.toStdString();
+    EXPECT_TRUE( message.contains( QString::fromUtf8("Custom config") ) ) << message.toStdString();
+    const QString used = QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+    if ( !used.isEmpty() ) {
+        EXPECT_TRUE( message.contains(used) ) << message.toStdString(); // the configuration used meanwhile
+    }
+    EXPECT_EQ( !settings->isOcioSetByEnvironment(), settings->isMissingOcioConfigReported() );
+    // saving it (as Natron does when the preferences are saved) keeps it
+    settings->saveSettings(knobs, false, false);
+    EXPECT_EQ( QString::fromUtf8("blender"), savedOcioConfig() );
+
+    // blender installed (unzipped into the configurations folder): it is in the menu, and selected again
+    knob->populateChoices( ocioConfigMenu({"blender", "natron", "nuke-default", "Custom config"}) );
+    settings->restoreKnobsFromSettings(knobs);
+    EXPECT_EQ( std::string("blender"), knob->getActiveEntry().id );
+    EXPECT_TRUE( settings->getMissingOcioConfig().empty() );
+    EXPECT_TRUE( settings->getMissingOcioConfigMessage().isEmpty() );
+    settings->saveSettings(knobs, false, false);
+    EXPECT_EQ( QString::fromUtf8("blender"), savedOcioConfig() );
+
+    // not installed again: Restore Defaults keeps blender in memory (for Discard; the panel's Save after it removes
+    // the settings file, which resets every preference, blender included)
+    knob->populateChoices(bundled);
+    settings->restoreKnobsFromSettings(knobs);
+    EXPECT_EQ( std::string("blender"), settings->getMissingOcioConfig() );
+    settings->restoreDefault();
+    EXPECT_EQ( std::string("blender"), settings->getMissingOcioConfig() );
+    settings->saveSettings(knobs, false, false);
+    EXPECT_EQ( QString::fromUtf8("blender"), savedOcioConfig() );
+
+    // the user selects another configuration: the choice replaces blender
+    knob->setValue(1, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL); // nuke-default
+    EXPECT_TRUE( settings->getMissingOcioConfig().empty() );
+    EXPECT_FALSE( settings->isMissingOcioConfigReported() );
+    settings->saveSettings(knobs, false, false);
+    EXPECT_EQ( QString::fromUtf8("nuke-default"), savedOcioConfig() );
+
+    // a script (init.py) selects another configuration: the same
+    {
+        QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        qsettings.setValue( QString::fromUtf8("ocioConfig"), QString::fromUtf8("blender") );
+    }
+    knob->setValue(0); // natron, the default, from the restore below
+    settings->restoreKnobsFromSettings(knobs);
+    ASSERT_EQ( std::string("blender"), settings->getMissingOcioConfig() );
+    knob->setValue(1); // nuke-default, not a user edit
+    EXPECT_TRUE( settings->getMissingOcioConfig().empty() );
+    settings->saveSettings(knobs, false, false);
+    EXPECT_EQ( QString::fromUtf8("nuke-default"), savedOcioConfig() );
+
+    // "Do Not Show This Again" in the message: the configuration used now replaces blender
+    {
+        QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        qsettings.setValue( QString::fromUtf8("ocioConfig"), QString::fromUtf8("blender") );
+    }
+    knob->setValue(0);
+    settings->restoreKnobsFromSettings(knobs);
+    ASSERT_EQ( std::string("blender"), settings->getMissingOcioConfig() );
+    settings->acceptMissingOcioConfigReplacement();
+    EXPECT_TRUE( settings->getMissingOcioConfig().empty() );
+    EXPECT_EQ( QString::fromUtf8("natron"), savedOcioConfig() );
+
+    // the user selects another configuration in the Preferences panel, then Discards: blender is kept (what
+    // PreferencesPanel::closeEvent() does: the shown value back, then the missing name)
+    {
+        QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        qsettings.setValue( QString::fromUtf8("ocioConfig"), QString::fromUtf8("blender") );
+    }
+    knob->setValue(0);
+    settings->restoreKnobsFromSettings(knobs);
+    const std::string shownMissing = settings->getMissingOcioConfig();
+    ASSERT_EQ( std::string("blender"), shownMissing );
+    knob->setValue(1, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL); // nuke-default
+    EXPECT_TRUE( settings->getMissingOcioConfig().empty() );
+    knob->setValue(0); // Discard: natron, the shown value
+    settings->restoreMissingOcioConfig(shownMissing);
+    EXPECT_EQ( std::string("blender"), settings->getMissingOcioConfig() );
+    EXPECT_EQ( !settings->isOcioSetByEnvironment(), settings->isMissingOcioConfigReported() );
+    settings->saveSettings(knobs, false, false);
+    EXPECT_EQ( QString::fromUtf8("blender"), savedOcioConfig() );
+#else
+    // On macOS and Windows the native settings are in the system's preferences, which can't be redirected
+    NatronTest::skip("needs file-based native settings (Linux, BSD)");
+#endif
+}
+
 namespace {
 // Sets a path variable of the project ([Project], [OCIO]…), and when destroyed, also after a failed ASSERT, restores
 // all of them
