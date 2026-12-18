@@ -206,6 +206,13 @@ Node::load(const CreateNodeArgs& args)
         _imp->effect = appPTR->createOFXEffect(thisShared, args);
 #endif
         assert(_imp->effect);
+        // Made by the script of a PyPlug while a project loads: the plug-in, which saw the values it was created with
+        // in its create instance action, is told of the values that the script and the project set once the inputs are
+        // restored (#2796). A decoder (encoder) is told of them by its Read (Write) node (#2423).
+        if ( (!serialization || serialization->isNull()) && getApp()->isCreatingPythonGroup() &&
+             getApp()->getProject()->isLoadingProject() && !_imp->effect->isReader() && !_imp->effect->isWriter() ) {
+            recordKnobsSeenByCreateInstance();
+        }
     }
 
     _imp->effect->initializeOverlayInteract();

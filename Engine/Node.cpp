@@ -31,6 +31,7 @@
 #include <bitset>
 #include <cassert>
 #include <stdexcept>
+#include <iomanip> // setprecision
 #include <sstream> // stringstream
 #include <unordered_set>
 #include <iostream>
@@ -1331,6 +1332,103 @@ isDecoderIDOrVersion(const std::string& name)
            (name == kNatronWriteNodeParamEncodingPluginID) || (name == kNatronWriteNodeParamEncodingPluginVersion);
 }
 } // anonymous namespace
+
+namespace {
+// What an OpenFX plug-in sees of the values of a knob that it declared, which its actions read: per dimension, the
+// keyframes of an animated value, else the value at the given time (that of an expression or of a link included), but
+// not the expressions and links themselves, which a load clears and restores later (#2796): a value computed by an
+// expression or a link that varies with time is compared at that time only. Knobs of other types (parametric) compare
+// by their whole state (knobStateString()).
+std::string
+pluginVisibleValues(const KnobIPtr& knob,
+                    double time)
+{
+    Knob<bool>* const isBool = dynamic_cast<Knob<bool>*>( knob.get() );
+    Knob<int>* const isInt = dynamic_cast<Knob<int>*>( knob.get() );
+    Knob<double>* const isDouble = dynamic_cast<Knob<double>*>( knob.get() );
+    Knob<std::string>* const isString = dynamic_cast<Knob<std::string>*>( knob.get() );
+    if (!isBool && !isInt && !isDouble && !isString) {
+        return knobStateString(knob);
+    }
+    std::ostringstream ss;
+    ss << std::setprecision(17);
+    for (int dim = 0; dim < knob->getDimension(); ++dim) {
+        const bool computed = !knob->getExpression(dim).empty() || knob->getMaster(dim).second;
+        const CurvePtr curve = computed ? CurvePtr() : knob->getCurve(ViewIdx(0), dim);
+        if ( curve && curve->isAnimated() ) {
+            const KeyFrameSet keys = curve->getKeyFrames_mt_safe();
+            for (const KeyFrame& key : keys) {
+                ss << 'k' << key.getTime() << ' ';
+                if (isString) {
+                    // the curve of a string knob holds the indices of its strings
+                    ss << isString->getValueAtTime(key.getTime(), dim);
+                } else {
+                    ss << key.getValue();
+                }
+                ss << ' ' << (int)key.getInterpolation() << ' ' << key.getLeftDerivative() << ' '
+                   << key.getRightDerivative() << ';';
+            }
+        } else if (isBool) {
+            ss << isBool->getValueAtTime(time, dim);
+        } else if (isInt) {
+            ss << isInt->getValueAtTime(time, dim);
+        } else if (isDouble) {
+            ss << isDouble->getValueAtTime(time, dim);
+        } else {
+            ss << isString->getValueAtTime(time, dim);
+        }
+        ss << '|';
+    }
+
+    return ss.str();
+}
+} // anonymous namespace
+
+void
+Node::recordKnobsSeenByCreateInstance()
+{
+    _imp->knobsSeenByCreateInstance.clear();
+    const double time = getApp()->getTimeLine()->currentFrame();
+    for (const KnobIPtr& knob : getKnobs()) {
+        const KnobHelper* helper = dynamic_cast<const KnobHelper*>( knob.get() );
+        if ( helper && helper->isDeclaredByPlugin() && knob->getIsPersistent() &&
+             !dynamic_cast<KnobPage * >( knob.get() ) && !dynamic_cast<KnobGroup * >( knob.get() ) ) {
+            _imp->knobsSeenByCreateInstance.push_back( std::make_pair( KnobIWPtr(knob), pluginVisibleValues(knob, time) ) );
+        }
+    }
+}
+
+void
+Node::forgetKnobsSeenByCreateInstance()
+{
+    _imp->knobsSeenByCreateInstance.clear();
+}
+
+void
+Node::notifyKnobsChangedSinceCreateInstance()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    std::vector<std::pair<KnobIWPtr, std::string> > seen;
+    seen.swap(_imp->knobsSeenByCreateInstance);
+    const double time = getApp()->getTimeLine()->currentFrame();
+    std::vector<KnobIPtr> knobs;
+    for (const std::pair<KnobIWPtr, std::string>& state : seen) {
+        const KnobIPtr knob = state.first.lock();
+        if ( knob && ( getKnobByName( knob->getName() ) == knob ) && (pluginVisibleValues(knob, time) != state.second) ) {
+            knobs.push_back(knob);
+        }
+    }
+    if ( knobs.empty() ) {
+        return;
+    }
+    // As the clips of a loaded project (kProjectLoadChangeReason): kOfxChangePluginEdited, not kOfxChangeUserEdited,
+    // on which plug-ins apply the side effects of a user edit (resetting other parameters, for instance)
+    KnobsValuesChangedGroup_RAII group( _imp->effect.get() ); // ended also on exceptions
+    group.setReason(eValueChangedReasonPluginEdited);
+    for (const KnobIPtr& knob : knobs) {
+        _imp->effect->onKnobValueChanged_public(knob.get(), eValueChangedReasonPluginEdited, time, ViewSpec::all(), true);
+    }
+}
 
 Node::KnobStates
 Node::getKnobStates() const

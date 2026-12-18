@@ -61,6 +61,7 @@
 #include <gtest/gtest.h>
 
 #include <QFile>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 
 #include "Engine/AbortableRenderInfo.h"
@@ -1286,6 +1287,75 @@ TEST_F(RotoRenderTest, SavedFallOffCurveIsKept)
         EXPECT_EQ( profile.curve, loadedShape(project)->getFeatherFallOffCurve(kTime) );
         project->resetProject();
     }
+}
+
+// The Life Time of a shape saved by Natron 2.0 to 2.3 loads as saved (#2871,
+// https://github.com/NatronGitHub/Natron/issues/2871). Those versions had the options Single, From start, To end and
+// Custom; 2.4 put All first, so that the saved index of every option is one less than today's. Restored by index, a
+// "Custom" shape loaded as "To end" and a "Single" one as "All": the menus of a shape are now restored by their saved
+// option (RotoDrawableItem::load()). The project is one saved by this version, with the indices and the version of
+// Natron 2.3 (Natron-Tests' integration/TestMergeMatte/issue1648.ntp, by Natron 2.0.5, saves the same Life Time).
+TEST_F(RotoRenderTest, LifeTimeOfNatron23ProjectIsKept)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    // not in _nodes: loading the project below destroys it
+    NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE( bool(roto) );
+    roto->setScriptName("Roto1");
+    const char* const names[] = { "Bezier1", "Bezier2" };
+    const int lifeTimes[] = { 4, 1 }; // Custom, Single (indices of this version)
+    const char* const labels[] = { "Custom", "Single" };
+    for (int i = 0; i < 2; ++i) {
+        BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 10.);
+        ASSERT_TRUE( bool(shape) );
+        shape->setScriptName(names[i]);
+        KnobChoicePtr lifeTime = std::dynamic_pointer_cast<KnobChoice>( shape->getKnobByName("lifeTime") );
+        ASSERT_TRUE( bool(lifeTime) );
+        lifeTime->setValue(lifeTimes[i]);
+        ASSERT_EQ( std::string(labels[i]), lifeTime->getEntry( lifeTime->getValue() ).id );
+    }
+    roto.reset();
+    ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("saved.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    QFile file( dir + QString::fromUtf8("saved.ntp") );
+    ASSERT_TRUE( file.open(QIODevice::ReadOnly) );
+    QString text = QString::fromUtf8( file.readAll() );
+    file.close();
+
+    // as Natron 2.3 saved it: each Life Time one index lower, with its option, and the version 2.3 (the knob of each
+    // shape: no <Name> between its name and its option)
+    for (int i = 0; i < 2; ++i) {
+        const QRegularExpression item( QString::fromUtf8("(<Name>lifeTime</Name>(?:(?!<Name>).)*?<Value>)%1(</Value>(?:(?!<Name>).)*?<ChoiceLabel>%2</ChoiceLabel>)")
+                                       .arg(lifeTimes[i]).arg( QString::fromUtf8(labels[i]) ),
+                                       QRegularExpression::DotMatchesEverythingOption );
+        const QRegularExpressionMatch match = item.match(text);
+        ASSERT_TRUE( match.hasMatch() ) << labels[i] << ": " << text.toStdString();
+        text.replace( match.capturedStart(), match.capturedLength(), match.captured(1) + QString::number(lifeTimes[i] - 1) + match.captured(2) );
+    }
+    const QString minor = QString::fromUtf8("<VersionMinor>%1</VersionMinor>").arg(NATRON_VERSION_MINOR);
+    ASSERT_TRUE( text.contains(minor) );
+    text.replace( minor, QString::fromUtf8("<VersionMinor>3</VersionMinor>") );
+    QFile saved23( dir + QString::fromUtf8("saved-2.3.ntp") );
+    ASSERT_TRUE( saved23.open(QIODevice::WriteOnly) );
+    const QByteArray bytes = text.toUtf8();
+    ASSERT_EQ( bytes.size(), saved23.write(bytes) );
+    saved23.close();
+
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("saved-2.3.ntp") ) );
+    roto = project->getNodeByName("Roto1");
+    ASSERT_TRUE( bool(roto) );
+    for (int i = 0; i < 2; ++i) {
+        RotoDrawableItemPtr shape = std::dynamic_pointer_cast<RotoDrawableItem>( roto->getRotoContext()->getItemByName(names[i]) );
+        ASSERT_TRUE( bool(shape) ) << names[i];
+        KnobChoicePtr lifeTime = std::dynamic_pointer_cast<KnobChoice>( shape->getKnobByName("lifeTime") );
+        ASSERT_TRUE( bool(lifeTime) );
+        EXPECT_EQ( lifeTimes[i], lifeTime->getValue() ) << names[i];
+        EXPECT_EQ( std::string(labels[i]), lifeTime->getEntry( lifeTime->getValue() ).id ) << names[i];
+    }
+    roto.reset();
+    project->resetProject();
 }
 
 // #2397: a negative feather distance puts the feather inside the shape, as in the reference host (case

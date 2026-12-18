@@ -1083,3 +1083,237 @@ TEST(OfxProjectLoad, ProjectPyPlugIsFoundByFileName)
     EXPECT_EQ( 1, (int)project->getNodes().size() ) << output;
     project->resetProject();
 }
+
+// The afterProjectLoad callback runs once the project no longer counts as loading, as after the script of a Python
+// project (#2703, https://github.com/NatronGitHub/Natron/issues/2703): the plug-in is told of a value that the
+// callback sets (one kOfxActionInstanceChanged, kOfxChangeUserEdited, in a bracket), and the node of an .ntp project
+// gets a new knobs age, so that no image cached for the saved value is used. It ran while the .ntp load was still
+// flagged, when Natron calls no action and gives no new age (KnobHolder::endChanges()).
+TEST(OfxProjectLoad, AfterProjectLoadCallbackChangesAreHandled)
+{
+    if ( !pluginsAvailable() ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const NatronTest::ProjectResetScope resetProject; // also when an ASSERT fails; destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    std::string err, output;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("def natronTestAfterLoadSetsFrameRate(app):\n"
+                                                                                  "    app.getNode('natronTestEdited').getParam('frameRate').set(30.)\n",
+                                                                                  &err, &output) ) << err;
+    const struct ProjectFormatCase
+    {
+        const char* file;
+        ProjectFileFormatEnum format;
+    } cases[] = {
+        { "AfterLoad.ntp", eProjectFileFormatText },
+        { "AfterLoad.py", eProjectFileFormatPython },
+    };
+    for (const ProjectFormatCase& c : cases) {
+        project->resetProject();
+        NodePtr node = NatronTestPlugin::createNode(kNatronTestPluginProjectLoad);
+        ASSERT_TRUE( bool(node) ) << c.file;
+        node->setScriptName("natronTestEdited");
+        const U64 savedAge = node->getKnobsAge();
+        node.reset();
+        KnobStringPtr callback = std::dynamic_pointer_cast<KnobString>( project->getKnobByName("afterProjectLoad") );
+        ASSERT_TRUE( bool(callback) );
+        callback->setValue("natronTestAfterLoadSetsFrameRate");
+        callback.reset();
+        QString savedPath;
+        ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8(c.file), &savedPath, c.format ) ) << c.file;
+        project->resetProject();
+
+        const std::map<std::string, int> start = readCounters();
+        testing::internal::CaptureStdout();
+        const bool loaded = project->loadProject( dir, QString::fromUtf8(c.file) );
+        output = testing::internal::GetCapturedStdout();
+        ASSERT_TRUE(loaded) << c.file << ": " << output;
+        EXPECT_EQ( std::string::npos, output.find("onProjectLoaded callback") ) << c.file << ": " << output;
+        std::map<std::string, int> delta = countersSince(start);
+        EXPECT_EQ( 1, delta["ProjectLoad.param." kOfxChangeUserEdited] ) << c.file;
+        EXPECT_EQ( 1, delta["ProjectLoad.begin." kOfxChangeUserEdited] ) << c.file;
+        EXPECT_EQ( 1, delta["ProjectLoad.end." kOfxChangeUserEdited] ) << c.file;
+        EXPECT_EQ( 0, delta["ProjectLoad.error.outsideBracket"] ) << c.file;
+        node = project->getNodeByName("natronTestEdited");
+        ASSERT_TRUE( bool(node) ) << c.file;
+        EXPECT_EQ( 30., knob<KnobDouble>(node, "frameRate")->getValue() ) << c.file;
+        if (c.format == eProjectFileFormatText) {
+            // (a Python project makes its nodes anew: their age is not the saved one)
+            EXPECT_NE( savedAge, node->getKnobsAge() ) << c.file;
+        }
+        node.reset();
+    }
+    project->resetProject();
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("del natronTestAfterLoadSetsFrameRate\n", &err, &output) ) << err;
+}
+
+// The nodes of a PyPlug, which its script makes while a project loads, get the values of the script and then those of
+// the project after their create instance action, and no action followed them (none while a PyPlug is created or a
+// project loads), so that a plug-in that sets up its state from its values in its create instance action kept the
+// state of its defaults (#2796, https://github.com/NatronGitHub/Natron/issues/2796, OFX host conformance row A1). Once
+// the inputs are restored, the plug-in is now told of each parameter whose value differs from what it saw then, a
+// value that the script set and the project kept included: one kOfxActionInstanceChanged each, with
+// kOfxChangePluginEdited as for the clips of a loaded project (not kOfxChangeUserEdited, on which plug-ins apply the
+// side effects of a user edit), in one bracket, before the clips' actions. An expression that the script set and the
+// project kept, whose value is the default, is not a change, although the load clears expressions and restores them
+// later. Nothing of this marks the project as modified.
+TEST(OfxProjectLoad, PyPlugNodesAreToldOfLoadedValues)
+{
+    if ( !pluginsAvailable() ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const char* const pyPlugID = "net.natron.test.LoadedOverScript";
+    const std::string moduleName = "NatronTestLoadedOverScript";
+    // nodes of the plug-in, tagged by "file": the project changes two values of "edited", whose Source is connected,
+    // and keeps the frame rate that the script set on "kept"; "expression" keeps the expression of the script, whose
+    // value is the default
+    const std::string script = std::string("from NatronEngine import *\n"
+                                           "def getPluginID():\n"
+                                           "    return '") + pyPlugID + "'\n"
+                                           "def getLabel():\n"
+                                           "    return 'LoadedOverScript'\n"
+                                           "def getVersion():\n"
+                                           "    return 1\n"
+                                           "def getGrouping():\n"
+                                           "    return 'Other/Test'\n"
+                                           "def createInstance(app, group):\n"
+                                           "    for name in ('edited', 'kept'):\n"
+                                           "        n = app.createNode('" kNatronTestPluginProjectLoad "', -1, group)\n"
+                                           "        n.setScriptName(name)\n"
+                                           "        n.getParam('file').setValue(name)\n"
+                                           "        n.getParam('frameRate').setValue(12.5)\n"
+                                           "        n.getParam('premult').setValue(False)\n"
+                                           "    generator = app.createNode('" kNatronTestPluginGenerator "', -1, group)\n"
+                                           "    group.getNode('edited').connectInput(0, generator)\n"
+                                           "    n = app.createNode('" kNatronTestPluginProjectLoad "', -1, group)\n"
+                                           "    n.setScriptName('expression')\n"
+                                           "    n.getParam('file').setValue('expression')\n"
+                                           "    n.getParam('frameRate').setExpression('24', False)\n"
+                                           "    out = app.createNode('" + PLUGINID_NATRON_OUTPUT + "', -1, group)\n";
+    ASSERT_TRUE( writeFile( dir + QString::fromUtf8( moduleName.c_str() ) + QString::fromUtf8(".py"), QByteArray( script.c_str() ) ) );
+    std::string err, output;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import sys\nsys.path.insert(0, '" + tmpDir.path().toStdString() + "')\n", &err, &output) ) << err;
+    Plugin* plugin = appPTR->registerPlugin( dir, QStringList() << QString::fromUtf8("Other") << QString::fromUtf8("Test"),
+                                             QString::fromUtf8(pyPlugID), QString::fromUtf8("LoadedOverScript"), QString(), QStringList(),
+                                             false, false, 0, false, 1, 0, false );
+    ASSERT_TRUE(plugin);
+    plugin->setPythonModule( dir + QString::fromUtf8( moduleName.c_str() ) );
+    // the PyPlug is made by its script only when the preference "loadFromPyFile" is on
+    KnobBoolPtr loadFromPyFile = std::dynamic_pointer_cast<KnobBool>( appPTR->getCurrentSettings()->getKnobByName("loadFromPyFile") );
+    ASSERT_TRUE( bool(loadFromPyFile) );
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+    // also when an assertion fails: an empty project, the preference back, the plug-in deactivated (there is no way to
+    // unregister a plug-in), its module unloaded and the directory out of sys.path, before the directory is removed
+    struct Cleanup
+    {
+        ProjectPtr project;
+        Plugin* plugin;
+        KnobBoolPtr loadFromPyFile;
+        bool oldLoadFromPyFile;
+        std::string path, module;
+
+        ~Cleanup()
+        {
+            project->resetProject();
+            plugin->setActivated(false);
+            loadFromPyFile->setValue(oldLoadFromPyFile);
+            std::string error;
+            NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import sys\nif '" + path + "' in sys.path:\n    sys.path.remove('" + path + "')\n"
+                                                                             "sys.modules.pop('" + module + "', None)\n", &error, 0);
+        }
+    } cleanup = { project, plugin, loadFromPyFile, loadFromPyFile->getValue(), tmpDir.path().toStdString(), moduleName };
+    loadFromPyFile->setValue(true);
+
+    project->resetProject();
+    CreateNodeArgs args( pyPlugID, project );
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+    NodePtr pyPlug = app->createNode(args);
+    ASSERT_TRUE( bool(pyPlug) );
+    const std::string pyPlugName = pyPlug->getScriptName();
+    NodeGroup* group = pyPlug->isEffectGroup();
+    ASSERT_TRUE(group);
+    NodePtr edited = group->getNodeByName("edited");
+    ASSERT_TRUE( bool(edited) );
+    knob<KnobDouble>(edited, "frameRate")->setValue(30.);
+    knob<KnobBool>(edited, "premult")->setValue(true);
+    edited.reset();
+    pyPlug.reset();
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("LoadedOverScript.ntp"), &savedPath, eProjectFileFormatText ) );
+    project->resetProject();
+
+    const std::map<std::string, int> start = readCounters();
+    // the counters of the tags and of the order, which the other tests don't list (kCounters)
+    const char* const tagged[] = {
+        "ProjectLoad.param@edited", "ProjectLoad.param@edited.file", "ProjectLoad.param@edited.frameRate",
+        "ProjectLoad.param@edited.premult", "ProjectLoad.begin@edited", "ProjectLoad.param@kept",
+        "ProjectLoad.param@kept.file", "ProjectLoad.param@kept.frameRate", "ProjectLoad.param@kept.premult",
+        "ProjectLoad.begin@kept", "ProjectLoad.param@expression", "ProjectLoad.param@expression.file",
+        "ProjectLoad.param@expression.frameRate", "ProjectLoad.clip.afterParam",
+    };
+    std::map<std::string, int> taggedStart;
+    for (const char * name : tagged) {
+        taggedStart[name] = NatronTestPlugin::counter(name);
+    }
+    testing::internal::CaptureStdout();
+    const bool loaded = project->loadProject( dir, QString::fromUtf8("LoadedOverScript.ntp") );
+    output = testing::internal::GetCapturedStdout();
+    ASSERT_TRUE(loaded) << output;
+    std::map<std::string, int> delta = countersSince(start);
+    for (const char * name : tagged) {
+        delta[name] = NatronTestPlugin::counter(name) - taggedStart[name];
+    }
+    EXPECT_EQ( 3, delta["ProjectLoad.created"] );
+    // "edited": the tag, the frame rate and premult, in one bracket, then its Source in another
+    EXPECT_EQ( 3, delta["ProjectLoad.param@edited"] );
+    EXPECT_EQ( 1, delta["ProjectLoad.param@edited.file"] );
+    EXPECT_EQ( 1, delta["ProjectLoad.param@edited.frameRate"] );
+    EXPECT_EQ( 1, delta["ProjectLoad.param@edited.premult"] );
+    EXPECT_EQ( 2, delta["ProjectLoad.begin@edited"] );
+    EXPECT_EQ( 1, delta["ProjectLoad.clip." kOfxImageEffectSimpleSourceClipName "." kOfxChangePluginEdited] );
+    EXPECT_EQ( 1, delta["ProjectLoad.clip.afterParam"] ) << "the parameters before the clips";
+    // "kept": the tag and the frame rate that the script set, not premult, which it set to its default
+    EXPECT_EQ( 2, delta["ProjectLoad.param@kept"] );
+    EXPECT_EQ( 1, delta["ProjectLoad.param@kept.file"] );
+    EXPECT_EQ( 1, delta["ProjectLoad.param@kept.frameRate"] );
+    EXPECT_EQ( 0, delta["ProjectLoad.param@kept.premult"] );
+    EXPECT_EQ( 1, delta["ProjectLoad.begin@kept"] );
+    // "expression": its tag only, not the expression that it kept, whose value is the default
+    EXPECT_EQ( 1, delta["ProjectLoad.param@expression"] );
+    EXPECT_EQ( 1, delta["ProjectLoad.param@expression.file"] );
+    EXPECT_EQ( 0, delta["ProjectLoad.param@expression.frameRate"] );
+    EXPECT_EQ( 6, delta["ProjectLoad.param." kOfxChangePluginEdited] );
+    EXPECT_EQ( 0, delta["ProjectLoad.param." kOfxChangeUserEdited] );
+    EXPECT_EQ( 0, delta["ProjectLoad.begin." kOfxChangeUserEdited] );
+    EXPECT_EQ( 4, delta["ProjectLoad.begin." kOfxChangePluginEdited] );
+    EXPECT_EQ( 4, delta["ProjectLoad.end." kOfxChangePluginEdited] );
+    EXPECT_EQ( 0, delta["ProjectLoad.error.outsideBracket"] );
+    EXPECT_EQ( 0, delta["ProjectLoad.error.reasonMismatch"] );
+    EXPECT_TRUE( project->isSaveUpToDate() ) << "the load changed no saved value";
+    pyPlug = project->getNodeByName(pyPlugName);
+    ASSERT_TRUE( bool(pyPlug) );
+    ASSERT_TRUE( pyPlug->isPyPlug() ) << "made by its script";
+    group = pyPlug->isEffectGroup();
+    ASSERT_TRUE(group);
+    edited = group->getNodeByName("edited");
+    NodePtr kept = group->getNodeByName("kept");
+    ASSERT_TRUE(edited && kept);
+    EXPECT_EQ( 30., knob<KnobDouble>(edited, "frameRate")->getValue() );
+    EXPECT_EQ( 12.5, knob<KnobDouble>(kept, "frameRate")->getValue() );
+    EXPECT_TRUE( knob<KnobBool>(edited, "premult")->getValue() ) << "kept by the clip's action (kOfxChangePluginEdited)";
+    NodePtr expression = group->getNodeByName("expression");
+    ASSERT_TRUE( bool(expression) );
+    EXPECT_EQ( std::string("24"), knob<KnobDouble>(expression, "frameRate")->getExpression(0) );
+    // told once: not again at the next refresh of the project
+    const std::map<std::string, int> afterLoad = readCounters();
+    project->forceComputeInputDependentDataOnAllTrees();
+    EXPECT_EQ( (std::map<std::string, int>()), countersSince(afterLoad) );
+}

@@ -45,12 +45,17 @@
 // - paramRoD, paramRoDWidth: the same for the changes of "readSource" and "chainRead" (2);
 // - sourcePAR100: the sum of 100 times the pixel aspect ratio of Source in those actions (the clip preferences);
 // - sourceFrameRate: the sum of the frame rates of Source in those actions (the metadata of the input);
+// - begin@<file>, param@<file>, param@<file>.<param>: the same, for the instances whose "file" is <file> (a tag that
+//   the tests set, which the plug-in never sets);
+// - clip.afterParam: the clip instanceChanged actions of an instance that got a parameter instanceChanged since it was
+//   created (the order of the actions after a project load);
 // - error.outsideBracket: an instanceChanged that is not between Begin and End;
 // - error.reasonMismatch: an instanceChanged or an End whose reason is not the one of the Begin.
 
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 
 #include <ofxCore.h>
@@ -68,6 +73,8 @@ const OfxParameterSuiteV1* gParamSuite = 0;
 
 std::mutex gMutex;
 std::map<OfxImageEffectHandle, std::string> gBrackets; // reason of the open bracket of each instance
+// the instances that got a parameter instanceChanged since their creation
+std::set<OfxImageEffectHandle> gParamChanged;
 
 const char* const kClipMask = "Mask";
 
@@ -97,6 +104,20 @@ getParam(OfxImageEffectHandle effect,
     }
 
     return param;
+}
+
+// the value of "file", which tags an instance in the per-instance counters ("" if unset)
+std::string
+fileTag(OfxImageEffectHandle effect)
+{
+    OfxParamHandle file = getParam(effect, "file");
+    char* value = 0;
+
+    if ( !file || (gParamSuite->paramGetValue(file, &value) != kOfxStatOK) || !value ) {
+        return std::string();
+    }
+
+    return value;
 }
 
 OfxStatus
@@ -220,6 +241,14 @@ clipChanged(OfxImageEffectHandle effect,
             double time)
 {
     natronTestIncrementCounter("ProjectLoad.clip." + clipName + '.' + reason);
+    bool afterParam;
+    {
+        std::lock_guard<std::mutex> l(gMutex);
+        afterParam = gParamChanged.count(effect) != 0;
+    }
+    if (afterParam) {
+        natronTestIncrementCounter("ProjectLoad.clip.afterParam");
+    }
 
     OfxImageClipHandle clip = 0;
     OfxPropertySetHandle clipProps = 0;
@@ -319,12 +348,15 @@ projectLoadPluginMain(const char* action,
     }
     if (std::strcmp(action, kOfxActionCreateInstance) == 0) {
         natronTestIncrementCounter("ProjectLoad.created");
+        std::lock_guard<std::mutex> l(gMutex);
+        gParamChanged.erase(effect); // a handle of a destroyed instance may be reused
 
         return kOfxStatOK;
     }
     if (std::strcmp(action, kOfxActionDestroyInstance) == 0) {
         std::lock_guard<std::mutex> l(gMutex);
         gBrackets.erase(effect);
+        gParamChanged.erase(effect);
 
         return kOfxStatOK;
     }
@@ -335,6 +367,10 @@ projectLoadPluginMain(const char* action,
             gBrackets[effect] = reason;
         }
         natronTestIncrementCounter("ProjectLoad.begin." + reason);
+        const std::string tag = fileTag(effect);
+        if ( !tag.empty() ) {
+            natronTestIncrementCounter("ProjectLoad.begin@" + tag);
+        }
 
         return kOfxStatOK;
     }
@@ -375,6 +411,15 @@ projectLoadPluginMain(const char* action,
             clipChanged(effect, name, reason, time);
         } else if (type == kOfxTypeParameter) {
             natronTestIncrementCounter("ProjectLoad.param." + reason);
+            const std::string tag = fileTag(effect);
+            if ( !tag.empty() ) {
+                natronTestIncrementCounter("ProjectLoad.param@" + tag);
+                natronTestIncrementCounter("ProjectLoad.param@" + tag + '.' + name);
+            }
+            {
+                std::lock_guard<std::mutex> l(gMutex);
+                gParamChanged.insert(effect);
+            }
             int chainRead = 0;
             if (name == "chainRead") {
                 gParamSuite->paramGetValue(getParam(effect, "chainRead"), &chainRead);
