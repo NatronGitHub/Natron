@@ -88,8 +88,16 @@ else()
 endif()
 set(NATRON_OCIO_CONFIGS_DIR "${NATRON_DEFAULT_OCIO_CONFIGS_DIR}" CACHE PATH
     "directory containing the OpenColorIO-Configs to bundle and install (https://github.com/NatronGitHub/OpenColorIO-Configs); empty: none")
-set(NATRON_OCIO_CONFIGS "blender;natron;nuke-default" CACHE STRING
+# (blender, Natron 2.5's default, is no longer bundled: it is a release asset of OpenColorIO-Configs;
+# a build directory whose cache has the old default list gets the new one)
+set(NATRON_OCIO_CONFIGS "natron;nuke-default" CACHE STRING
     "OpenColorIO configs from NATRON_OCIO_CONFIGS_DIR to bundle and install")
+if(NATRON_OCIO_CONFIGS STREQUAL "blender;natron;nuke-default")
+    # the default of a build directory configured before blender was dropped
+    set(NATRON_OCIO_CONFIGS "natron;nuke-default" CACHE STRING
+        "OpenColorIO configs from NATRON_OCIO_CONFIGS_DIR to bundle and install" FORCE)
+    message(STATUS "NATRON_OCIO_CONFIGS: the old default \"blender;natron;nuke-default\" is now \"natron;nuke-default\"")
+endif()
 
 # Install directories, relative to CMAKE_INSTALL_PREFIX. Defaults depend on the layout;
 # each one can be overridden with -D<name>=<dir>. They are STRING, not PATH: CMake would turn

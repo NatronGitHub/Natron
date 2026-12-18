@@ -72,7 +72,7 @@
 #include <ofxhPluginCache.h>
 #endif
 
-#define NATRON_DEFAULT_OCIO_CONFIG_NAME "blender"
+#define NATRON_DEFAULT_OCIO_CONFIG_NAME "natron"
 
 // Natron 2.5's default OpenColorIO configuration, no longer bundled: a release asset of NatronGitHub/OpenColorIO-Configs
 // (the tag is OCIO_CONFIG_VERSION in .github/workflows/ci.yml and the one of tools/jenkins/build-natron.sh)

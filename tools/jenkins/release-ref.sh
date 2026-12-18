@@ -24,22 +24,36 @@ natron_tree_version() {
 }
 
 # natron_ocio_configs_version REF [DIR]: the OpenColorIO-Configs version (the Natron-v<version> tag
-# of NatronGitHub/OpenColorIO-Configs) for REF: that of a version tag (v2.6.0-rc1: 2.6) or of a
-# release branch (RB-2.6: 2.6); for any other branch (a pull request branch), that of its source
-# tree DIR (natron_tree_version: 2.6 on a branch made from RB-2.6, #2345); 3.0 as the last resort,
+# of NatronGitHub/OpenColorIO-Configs) for REF: that of a version tag (v2.6.0-rc1: 2.6_r1) or of a
+# release branch (RB-2.6: 2.6_r1); for any other branch (a pull request branch), that of its source
+# tree DIR (natron_tree_version: 2.6_r1 on a branch made from RB-2.6, #2345); 3.0 as the last resort,
 # when DIR is not given or has no version. Tag builds take it from the tag on every platform,
-# whatever the build type (#2180).
+# whatever the build type (#2180). A Natron version whose configs were revised after their tag was
+# published uses the revision's tag (natron_ocio_configs_revision: 2.6 uses Natron-v2.6_r1).
 natron_ocio_configs_version() {
-    local ref=${1#refs/}
+    local ref=${1#refs/} v
     ref=${ref#tags/}
     if [[ $ref =~ ^v([0-9]+\.[0-9]+) ]] || [[ $ref =~ RB-([0-9]+\.[0-9]+) ]]; then
-        echo "${BASH_REMATCH[1]}"
+        v=${BASH_REMATCH[1]}
     elif [ -z "${2:-}" ]; then
-        echo 3.0
-    elif ! natron_tree_version "$2"; then
+        v=3.0
+    elif ! v=$(natron_tree_version "$2"); then
         echo "release-ref.sh: no version in $2/Global/Macros.h: OpenColorIO-Configs 3.0" >&2
-        echo 3.0
+        v=3.0
     fi
+    natron_ocio_configs_revision "$v"
+}
+
+# natron_ocio_configs_revision VERSION: the OpenColorIO-Configs tag version of Natron VERSION: VERSION,
+# or its revision when the configs changed after the Natron-v<VERSION> tag was published (a tag is never
+# moved). 2.6: 2.6_r1, the minimal default config "natron", with "blender" as a release asset (#3082).
+# Keep OCIO_CONFIG_VERSION of the workflows (ci.yml, render_soak.yml, tsan.yml, windows_arm64.yml,
+# build_installer.yml, linux_packages.yml, project_python_roundtrip.yml) in sync.
+natron_ocio_configs_revision() {
+    case $1 in
+        2.6) echo 2.6_r1 ;;
+        *) echo "$1" ;;
+    esac
 }
 
 # natron_sdk_branch REF [DIR]: the branch whose lines of tools/sdk-pins.txt (the file has the

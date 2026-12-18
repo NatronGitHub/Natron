@@ -189,22 +189,22 @@ git submodule update --init --recursive
 ### Download OpenColorIO-Configs
 
 In the past, OCIO configs were a submodule, though due to the size of the repository, we have chosen instead
-to make a tarball release and let you download it [here](https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6.tar.gz).
+to make a tarball release and let you download it [here](https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6_r1.tar.gz).
 Place it at the root of Natron repository.
 
-***note:*** *If it is named something like: `OpenColorIO-Configs-Natron-v2.6` rename it to `OpenColorIO-Configs`*
+***note:*** *If it is named something like: `OpenColorIO-Configs-Natron-v2.6_r1` rename it to `OpenColorIO-Configs`*
 
 
 ```
-wget https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6.tar.gz
-tar -xvzf Natron-v2.6.tar.gz
-mv OpenColorIO-Configs-Natron-v2.6 OpenColorIO-Configs
+wget https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6_r1.tar.gz
+tar -xvzf Natron-v2.6_r1.tar.gz
+mv OpenColorIO-Configs-Natron-v2.6_r1 OpenColorIO-Configs
 ```
 
-***note:*** In order to reclaim disk space, you may keep only the following subfolders : blender\*, natron, nuke-default
+***note:*** In order to reclaim disk space, you may keep only the following subfolders: natron and nuke-default, which Natron bundles, and blender, which the tests use (Natron no longer bundles it)
 
 ```
-cd OpenColorIO-Configs && rm -v !("blender"|"blender-cycles"|"natron"|"nuke-default") -R
+cd OpenColorIO-Configs && rm -v !("blender"|"natron"|"nuke-default") -R
 ```
 
 ### Nodes
@@ -361,9 +361,9 @@ Get Natron:
 ```
 git clone https://github.com/NatronGitHub/Natron && cd Natron
 git submodule update --init --recursive
-wget https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6.tar.gz
-tar xzf Natron-v2.6.tar.gz
-mv OpenColorIO-Configs-Natron-v2.6 OpenColorIO-Configs
+wget https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6_r1.tar.gz
+tar xzf Natron-v2.6_r1.tar.gz
+mv OpenColorIO-Configs-Natron-v2.6_r1 OpenColorIO-Configs
 ```
 
 Build:
