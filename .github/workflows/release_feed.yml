@@ -23,7 +23,9 @@ permissions:
 jobs:
   feed:
     name: LATEST_VERSION.txt
-    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.release.prerelease }}
+    # (never the release of a release's sources, sources-vX.Y.Z, a pre-release anyway, should it be
+    # published: tools/license/source-archive.sh GH_SOURCES_OF_TAG)
+    if: ${{ github.event_name == 'workflow_dispatch' || (!github.event.release.prerelease && startsWith(github.event.release.tag_name, 'v')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write

@@ -496,9 +496,12 @@ jobs:
     - uses: actions/checkout@v7
       with:
         persist-credentials: false
+        # (source-archive.sh: the name of the release of the sources, in the notes of a release that
+        # attach_to_prerelease.sh creates)
         sparse-checkout: |
           .github/workflows/attach_to_prerelease.sh
           .github/workflows/sdk_release.sh
+          tools/license/source-archive.sh
         sparse-checkout-cone-mode: false
     - uses: actions/download-artifact@v8
       with:
@@ -558,7 +561,9 @@ jobs:
     - uses: actions/checkout@v7
       with:
         persist-credentials: false
-        sparse-checkout: .github/workflows/attach_to_prerelease.sh
+        sparse-checkout: |
+          .github/workflows/attach_to_prerelease.sh
+          tools/license/source-archive.sh
         sparse-checkout-cone-mode: false
     - uses: actions/download-artifact@v8
       with:
@@ -573,7 +578,15 @@ jobs:
         # the archives of every arch (the job runs only when they were all built and tested)
         ls -l dist/*.tar.xz
         shopt -s nullglob
-        .github/workflows/attach_to_prerelease.sh "$GITHUB_REF_NAME" dist/*.tar.xz dist/*-tests.txt dist/*-tests-summary.txt dist/*-unit_tests_failures.zip
+        # the corresponding source of each archive (its docs/sources) goes to the release sources-<tag> first
+        sources=()
+        for a in dist/*-no-installer.tar.xz; do
+            d=$RUNNER_TEMP/sources/$(basename "$a" .tar.xz)
+            mkdir -p "$d"
+            tar -xJf "$a" -C "$d" --wildcards '*/docs/sources/*'
+            sources+=(-S "$(echo "$d"/*/docs/sources)")
+        done
+        .github/workflows/attach_to_prerelease.sh "${sources[@]}" "$GITHUB_REF_NAME" dist/*.tar.xz dist/*-tests.txt dist/*-tests-summary.txt dist/*-unit_tests_failures.zip
 
   # RB-2.6, weekly and on demand only (never pull requests, tags or other branches): replace the
   # Linux assets of the rolling public pre-release natron_testing, which testers and local runs of
@@ -617,6 +630,7 @@ jobs:
           .github/workflows/publish_weekly.sh
           .github/workflows/version_feed.sh
           Global/Macros.h
+          tools/license/source-archive.sh
         sparse-checkout-cone-mode: false
     - uses: actions/download-artifact@v8
       with:
@@ -638,6 +652,10 @@ jobs:
             # the name of the build, as natron-test.sh names the test results
             build=$(basename "${src[0]}" -no-installer.tar.xz)
             mv "${src[0]}" "dist/$build.tar.xz"
+            # its corresponding source (docs/sources), to GitHub before the package
+            sources=$RUNNER_TEMP/sources/$build
+            mkdir -p "$sources"
+            tar -xJf "dist/$build.tar.xz" -C "$sources" --wildcards '*/docs/sources/*'
             commits=(dist/Natron-Linux-"$arch"/*-commits.txt)
             [ ${#commits[@]} = 1 ] && [ -f "${commits[0]}" ] || { echo "Error: expected one commits file in dist/Natron-Linux-$arch"; ls -l "dist/Natron-Linux-$arch"; exit 1; }
             mv "${commits[0]}" "dist/$build-commits.txt"
@@ -652,7 +670,7 @@ jobs:
             cp build-key/build-inputs.txt "dist/$build-build-inputs.txt"
             key=("dist/$build-build-inputs.txt" "dist/$build-build-key.txt")
             # natron_testing and natron-weekly (Natron-<branch>-Linux-<arch>-<date>-<commit><suffix>)
-            .github/workflows/publish_weekly.sh "$build" "Linux-$arch" \
+            .github/workflows/publish_weekly.sh -S "$(echo "$sources"/*/docs/sources)" "$build" "Linux-$arch" \
                 "dist/$build.tar.xz" "dist/$build-commits.txt" \
                 "$results/$build-tests-summary.txt" "$results/$build-tests.txt" "${failures[@]}" "${key[@]}"
         done

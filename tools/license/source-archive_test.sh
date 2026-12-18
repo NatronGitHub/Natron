@@ -41,6 +41,10 @@ expect "collect linux: a -g checkout" "$out/SOURCES-MANIFEST.txt" "^git	$(basena
 expect "collect linux: a pinned sha256" "$out/SOURCES-MANIFEST.txt" "^file	mesa-25\.0\.7\.tar\.xz	592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6	https://"
 expect "collect linux: SOURCES.txt points to the commit's folder" "$tmp/linux-SOURCES.txt" "https://sourceforge.net/projects/natron/files/Third_Party/Sources/Natron-$commit/"
 if cmp -s "$tmp/linux-SOURCES.txt" "$out/SOURCES.txt"; then pass "collect linux: SOURCES.txt in the sources directory"; else fail "collect linux: SOURCES.txt copy"; fi
+expect "collect linux: SOURCES.txt says which list to use" "$tmp/linux-SOURCES.txt" "^      first build's: use the SOURCES-MANIFEST\.txt that comes with your$"
+expect "collect linux: SOURCES.txt points to the copy on GitHub" "$tmp/linux-SOURCES.txt" "^  https://github\.com/NatronGitHub/Natron/releases/tag/natron-sources$"
+expect "collect linux: and names its assets" "$tmp/linux-SOURCES.txt" "^Natron-$commit-SOURCES-MANIFEST-linux-x86_64\.txt; the upstream source archives on$"
+expect "collect linux: and the release of a release's sources" "$tmp/linux-SOURCES.txt" "^\(for a package of a release vX\.Y\.Z: on the release sources-vX\.Y\.Z,$"
 
 # --- collect, macOS: the ports that own the bundled libraries
 mkdir -p "$tmp/opt/lib" "$tmp/opt/etc/macports" "$tmp/ports/multimedia/x264/files" "$tmp/ports/_resources/port1.0/group" \
@@ -282,6 +286,7 @@ MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64 "$script" collect -S -p windows -a x8
 expect "collect -S windows: Natron's packages, without pacman" "$out/SOURCES-MANIFEST.txt" "^file	MSYS2-natron/$ffbase/$fftar	[0-9a-f]{64}	https://"
 if grep -q "^file	MSYS2/" "$out/SOURCES-MANIFEST.txt"; then fail "collect -S windows: an MSYS2 package"; else pass "collect -S windows: no MSYS2 package"; fi
 expect "collect -S windows: SOURCES.txt is an SDK archive's" "$tmp/wsdk-SOURCES.txt" "^Natron's windows-sdk-x86_64 build SDK, commit $commit:$"
+if grep -q -e natron-sources -e "/releases" "$tmp/wsdk-SOURCES.txt"; then fail "collect -S: an SDK's source on GitHub, which no job uploads"; else pass "collect -S: SourceForge only"; fi
 expect "collect -S windows: a git source's commit" "$out/SOURCES-MANIFEST.txt" "^git	seexpr	https://github\.com/wdas/SeExpr	[0-9a-f]{7,40}$"
 # in an MSYS2 environment, only its packages (mingw_arch): qt5-base is CLANGARM64's only
 for env in UCRT64 CLANGARM64; do
@@ -315,6 +320,7 @@ expect "collect -i: SOURCES.txt points to the plug-in's folder" "$tmp/plugin-lin
 expect "collect -i: the plug-in's source archive" "$tmp/plugin-linux.SOURCES.txt" "^      openfx-io at this commit, with its submodules and build scripts$"
 expect "collect -i: Natron's build scripts" "$tmp/plugin-linux.SOURCES.txt" "^bundled them are the git/Natron-<commit>\.tar\.xz that it lists\)\.$"
 expect "collect -i: Natron's canonical URL" "$out/SOURCES-MANIFEST.txt" "^git	Natron	https://github\.com/NatronGitHub/Natron	$commit$"
+if grep -q "natron-sources" "$tmp/plugin-linux.SOURCES.txt"; then fail "collect -i: a GitHub copy that its repository doesn't upload"; else pass "collect -i: SourceForge only"; fi
 expect "collect -i: questions to the plug-in's repository" "$tmp/plugin-linux.SOURCES.txt" "Questions: https://github\.com/NatronGitHub/openfx-io/issues$"
 SOURCE_ARCHIVE_VERSION=2.6.0 "$script" collect -p linux -a x86_64 -n "$root" -i "openfx-io-$pc" -K "$tmp/sdk-src" -o "$tmp/plugin-v" -s "$tmp/plugin-v.txt" > /dev/null 2>&1 ||
     fail "collect -i SOURCE_ARCHIVE_VERSION"
@@ -568,5 +574,402 @@ if [ "$(grep -c "^rm .*/$p4/SOURCES-MANIFEST-linux-x86_64\.txt$" "$tmp/log2")" =
 if grep -q -e "$p2" -e CImg -e sha256- "$tmp/log"; then fail "prune: a published plug-in folder, or a folder without a manifest" "$(cat "$tmp/log")"; else pass "prune keeps the published plug-in folders and the other folders"; fi
 s=0; "$script" prune -L "$tmp/plist" > /dev/null 2>&1 || s=$?
 [ "$s" = 1 ] && pass "prune needs the published commits" || fail "prune without commits: status $s"
+
+# --- the copy on GitHub, with a fake gh (no network): each release is a directory of $tmp/gh, its
+# assets its files; "gh release upload" of an existing name fails, as without --clobber. Every
+# write is logged in $tmp/gh.log ("<tag> create|upload|delete <name>"). $tmp/gh/<tag>.dates:
+# the dates of the assets (prune), "<name> <date>" lines (default 2026-12-18T00:00:00Z);
+# $tmp/gh/<tag>.starter: the names of its incomplete assets (state "starter", an upload cut
+# short; its updatedAt: its date). GH_FAKE_RACE: the upload of that asset fails after another
+# "job" uploaded it (other bytes with GH_FAKE_RACE_OTHER); GH_FAKE_FINISH: an incomplete asset
+# becomes complete at the second read of its state (another job's upload in progress);
+# GH_FAKE_CORRUPT: that asset is stored truncated, as "uploaded"; GH_FAKE_LIMIT: a release
+# refuses an asset past that number; GH_FAKE_429: the first upload is refused for the rate
+# limits (every upload with GH_FAKE_429_ALL); GH_FAKE_GONE: the deletion of that asset fails, another job having deleted it;
+# GH_FAKE_502: the first upload of that asset fails with an HTTP 502 after leaving it incomplete
+# (complete with GH_FAKE_502_DONE: the server finished it; another job's complete asset with
+# GH_FAKE_502_OTHER). "gh api repos/{owner}/{repo}/commits/TAG": the commit in $tmp/gh.tags/TAG
+# (a tag that exists). "create" also logs its options ("<tag> create-options <options>"); it fails
+# with GH_FAKE_CREATE_FAIL, and with --target when GH_FAKE_403_TARGET is set (GITHUB_TOKEN).
+cat > "$tmp/bin/gh" <<'EOF'
+#!/bin/bash
+r=$GH_FAKE
+if [ "$1" = api ]; then
+    case $2 in "repos/{owner}/{repo}/commits/"*) ;; *) exit 1 ;; esac
+    t=${2##*/}
+    [ -f "$r.tags/$t" ] || { echo "HTTP 404: No commit found for SHA: $t" >&2; exit 1; }
+    cat "$r.tags/$t"; exit 0
+fi
+[ "$1" = release ] || exit 1
+case $2 in
+    list) for d in "$r"/*/; do [ -d "$d" ] && basename "$d"; done; exit 0 ;;
+esac
+cmd=$2 tag=$3
+shift 3
+state() { if grep -qxF -- "$1" "$r/$tag.starter" 2> /dev/null; then echo starter; else echo uploaded; fi; }
+case $cmd in
+    view)
+        [ -d "$r/$tag" ] || exit 1
+        case "$*" in
+            *updatedAt*)
+                if [ -n "${GH_FAKE_FINISH:-}" ]; then
+                    if [ -e "$r.finish" ]; then : > "$r/$tag.starter"; else touch "$r.finish"; fi
+                fi
+                for f in "$r/$tag"/*; do [ -f "$f" ] || continue
+                    d=$(awk -v n="${f##*/}" '$1 == n { print $2 }' "$r/$tag.dates" 2> /dev/null)
+                    echo "$(state "${f##*/}") ${d:-2026-12-18T00:00:00Z} sha256:$(shasum -a 256 "$f" | cut -d' ' -f1) ${f##*/}"; done ;;
+            *digest*) for f in "$r/$tag"/*; do [ -f "$f" ] || continue
+                          printf '%s %s sha256:%s %s\n' "$(state "${f##*/}")" "$(wc -c < "$f" | tr -d ' ')" \
+                              "$(shasum -a 256 "$f" | cut -d' ' -f1)" "${f##*/}"; done ;;
+            *createdAt*) for f in "$r/$tag"/*; do [ -f "$f" ] || continue
+                          d=$(awk -v n="${f##*/}" '$1 == n { print $2 }' "$r/$tag.dates" 2> /dev/null)
+                          echo "${d:-2026-12-18T00:00:00Z} ${f##*/}"; done ;;
+            *--json*) for f in "$r/$tag"/*; do [ -f "$f" ] && echo "${f##*/}"; done ;;
+        esac ;;
+    create)
+        [ ! -d "$r/$tag" ] || exit 1
+        [ -z "${GH_FAKE_CREATE_FAIL:-}" ] || { echo "HTTP 422: Validation Failed" >&2; exit 1; }
+        case " $* " in *" --target "*)
+            [ -z "${GH_FAKE_403_TARGET:-}" ] || { echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; } ;;
+        esac
+        mkdir "$r/$tag"; echo "$tag create" >> "$r.log"
+        o=()
+        while [ $# -gt 0 ]; do case $1 in --title|--notes) shift 2 ;; *) o+=("$1"); shift ;; esac; done
+        echo "$tag create-options ${o[*]}" >> "$r.log" ;;
+    upload)
+        [ -d "$r/$tag" ] || exit 1
+        if [ -n "${GH_FAKE_429_ALL:-}" ] || { [ -n "${GH_FAKE_429:-}" ] && [ ! -e "$r.429" ]; }; then
+            touch "$r.429"; echo "HTTP 403: You have exceeded a secondary rate limit" >&2; exit 1
+        fi
+        for f; do
+            n=${f##*/}
+            if [ "$n" = "${GH_FAKE_502:-}" ] && [ ! -e "$r.502" ]; then
+                touch "$r.502"
+                if [ -n "${GH_FAKE_502_OTHER:-}" ]; then echo "another job's bytes" > "$r/$tag/$n"
+                elif [ -n "${GH_FAKE_502_DONE:-}" ]; then cp "$f" "$r/$tag/$n"; else head -c 1 "$f" > "$r/$tag/$n"; echo "$n" >> "$r/$tag.starter"; fi
+                echo "HTTP 502: Bad Gateway" >&2; exit 1
+            fi
+            if [ "$(find "$r/$tag" -type f | wc -l)" -ge "${GH_FAKE_LIMIT:-1000}" ]; then echo "HTTP 422: Validation Failed" >&2; exit 1; fi
+            if [ "$n" = "${GH_FAKE_RACE:-}" ]; then
+                if [ -n "${GH_FAKE_RACE_OTHER:-}" ]; then echo "another job's bytes" > "$r/$tag/$n"; else cp "$f" "$r/$tag/$n"; fi
+                exit 1
+            fi
+            [ ! -e "$r/$tag/$n" ] || { echo "asset under the same name already exists: $n" >&2; exit 1; }
+            if [ "$n" = "${GH_FAKE_CORRUPT:-}" ]; then head -c 1 "$f" > "$r/$tag/$n"; else cp "$f" "$r/$tag/$n"; fi
+            echo "$tag upload $n" >> "$r.log"
+        done ;;
+    delete-asset)
+        if [ "$1" = "${GH_FAKE_GONE:-}" ]; then rm -f "$r/$tag/$1"; exit 1; fi
+        rm "$r/$tag/$1" && echo "$tag delete $1" >> "$r.log"
+        if [ -f "$r/$tag.starter" ]; then grep -vxF -- "$1" "$r/$tag.starter" > "$r/$tag.s" || true; mv "$r/$tag.s" "$r/$tag.starter"; fi ;;
+    *) exit 1 ;;
+esac
+EOF
+chmod +x "$tmp/bin/gh"
+export GH_FAKE=$tmp/gh SOURCE_ARCHIVE_GH_PACE=0 SOURCE_ARCHIVE_GH_RETRY=0 SOURCE_ARCHIVE_GH_WAIT=0
+mkdir -p "$tmp/gh"
+: > "$tmp/gh.log"
+u=natron-sources-upstream-1
+s=0; "$script" publish -n "$tmp/nat" "$tmp/m1" "$tmp/m2" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && grep -q "every source of the manifests is on GitHub" "$tmp/log"; then pass "publish: staged, uploaded and checked"; else fail "publish: status $s" "$(cat "$tmp/log")"; fi
+expect "publish: the uploads checked against the staged files" "$tmp/log" "^uploaded 11 files to GitHub \(0 already there\), checked$"
+for a in "$u/one.tar.gz" "$u/two.tar.gz" "$u/MSYS2+2Fthree.src.tar.zst" "$u/MacPorts+2Fp+2Ffour.tar.gz" "$u/git+2Fsub-$sc.tar.xz" \
+    "natron-sources/Natron-$c-src.tar.xz" "natron-sources/Natron-$c-sources-windows-x86_64.tar.xz" \
+    "natron-sources/Natron-$c-SOURCES-MANIFEST-linux-x86_64.txt"; do
+    if [ -s "$tmp/gh/$a" ]; then pass "publish: $a"; else fail "publish: no $a" "$(cd "$tmp/gh" && find . -type f)"; fi
+done
+if cmp -s "$tmp/gh/$u/MacPorts+2Fp+2Ffour.tar.gz" "$tmp/up/four.tar.gz"; then pass "publish: an upstream file, as is"; else fail "publish: four.tar.gz differs"; fi
+if [ "$(grep -n "upload Natron-" "$tmp/gh.log" | head -1 | cut -d: -f1)" -gt "$(grep -n "upload .*+2F" "$tmp/gh.log" | tail -1 | cut -d: -f1)" ]; then
+    pass "publish: the package's folder after the upstream files"
+else
+    fail "publish: upload order" "$(cat "$tmp/gh.log")"
+fi
+# again, with the unpinned file gone upstream: nothing is uploaded or downloaded (its digest)
+mv "$tmp/up/three.src.tar.zst" "$tmp/up/three.away"
+: > "$tmp/gh.log"
+s=0; "$script" publish -n "$tmp/nat" "$tmp/m1" "$tmp/m2" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && [ ! -s "$tmp/gh.log" ]; then pass "publish again: nothing replaced, an unpinned file not downloaded"; else fail "publish again: status $s" "$(cat "$tmp/log")" "$(cat "$tmp/gh.log")"; fi
+mv "$tmp/up/three.away" "$tmp/up/three.src.tar.zst"
+# check -G: a missing asset; another content of the same size, which publish then puts at its
+# sha256-<sha256>/ path
+mv "$tmp/gh/$u/one.tar.gz" "$tmp/one.away"
+s=0; "$script" check -G "$tmp/m1" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "missing on GitHub: one.tar.gz" "$tmp/log"; then pass "check -G: a missing asset"; else fail "check -G missing: status $s" "$(cat "$tmp/log")"; fi
+head -c "$(wc -c < "$tmp/one.away")" /dev/zero > "$tmp/gh/$u/one.tar.gz"
+one=$(sha "$tmp/up/one.tar.gz")
+s=0; "$script" check -G "$tmp/m1" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "missing on GitHub: sha256-$one/one.tar.gz" "$tmp/log"; then pass "check -G: another content of the same size"; else fail "check -G sha256: status $s" "$(cat "$tmp/log")"; fi
+s=0; "$script" publish -n "$tmp/nat" "$tmp/m1" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && cmp -s "$tmp/gh/$u/sha256-$one+2Fone.tar.gz" "$tmp/up/one.tar.gz"; then
+    pass "publish: another content of the same size goes to its sha256- path"
+else
+    fail "publish sha256-: status $s" "$(cat "$tmp/log")" "$(ls "$tmp/gh/$u")"
+fi
+rm "$tmp/gh/$u/sha256-$one+2Fone.tar.gz"
+mv "$tmp/one.away" "$tmp/gh/$u/one.tar.gz"
+# an incomplete asset (an upload cut short, older than 30 minutes): missing for check -G, deleted
+# and sent again by publish
+echo t > "$tmp/gh/$u/two.tar.gz"; echo two.tar.gz > "$tmp/gh/$u.starter"; echo "two.tar.gz 2026-12-01T00:00:00Z" > "$tmp/gh/$u.dates"
+s=0; "$script" check -G "$tmp/m1" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "missing on GitHub: two.tar.gz" "$tmp/log"; then pass "check -G: an incomplete asset is missing"; else fail "check -G starter: status $s" "$(cat "$tmp/log")"; fi
+: > "$tmp/gh.log"
+s=0; "$script" publish -n "$tmp/nat" "$tmp/m1" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && cmp -s "$tmp/gh/$u/two.tar.gz" "$tmp/up/two.tar.gz" && grep -qx "$u delete two.tar.gz" "$tmp/gh.log"; then
+    pass "publish: an incomplete asset deleted and uploaded again"
+else
+    fail "publish starter: status $s" "$(cat "$tmp/log")" "$(cat "$tmp/gh.log")"
+fi
+# two jobs at once: the other's upload of two.tar.gz is in progress (incomplete, 10 minutes old),
+# and complete at the next read: left as it is
+cp "$tmp/up/two.tar.gz" "$tmp/gh/$u/two.tar.gz"; echo two.tar.gz > "$tmp/gh/$u.starter"; echo "two.tar.gz 2026-12-19T23:50:00Z" > "$tmp/gh/$u.dates"
+rm -f "$tmp/gh.finish"; : > "$tmp/gh.log"
+s=0; SOURCE_ARCHIVE_NOW=1797724800 GH_FAKE_FINISH=1 "$script" publish -n "$tmp/nat" "$tmp/m1" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && ! grep -q delete "$tmp/gh.log" && grep -q "maybe another job's upload: again in 0 s" "$tmp/log" &&
+    grep -q "^two.tar.gz: already on $u (uploaded meanwhile)$" "$tmp/log"; then
+    pass "publish: another job's upload in progress, waited for, not deleted"
+else
+    fail "publish: an upload in progress: status $s" "$(cat "$tmp/log")" "$(cat "$tmp/gh.log")"
+fi
+# the same, still incomplete after every wait: deleted and sent again
+echo t > "$tmp/gh/$u/two.tar.gz"; echo two.tar.gz > "$tmp/gh/$u.starter"; : > "$tmp/gh.log"
+s=0; SOURCE_ARCHIVE_NOW=1797724800 SOURCE_ARCHIVE_GH_WAIT="0 0" "$script" publish -n "$tmp/nat" "$tmp/m1" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && [ "$(grep -c "maybe another job's upload" "$tmp/log")" = 2 ] && grep -qx "$u delete two.tar.gz" "$tmp/gh.log" &&
+    cmp -s "$tmp/gh/$u/two.tar.gz" "$tmp/up/two.tar.gz"; then
+    pass "publish: an incomplete asset that stays so, deleted after the waits"
+else
+    fail "publish: an incomplete asset after the waits: status $s" "$(cat "$tmp/log")" "$(cat "$tmp/gh.log")"
+fi
+rm -f "$tmp/gh/$u.dates"
+# a release tag: the package's folder on the release of its sources, sources-<tag>, which the
+# maintainer creates when tagging (create-sources-release: a pre-release at the tag's commit, which
+# must exist), never CI; never on the tag's own release; the upstream files shared
+mkdir "$tmp/td" "$tmp/gh.tags"
+: > "$tmp/gh.log"
+s=0; RUNNER_TEMP='' TMPDIR=$tmp/td "$script" publish -t v9.9.9 -n "$tmp/nat" "$tmp/m1" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "no release sources-v9.9.9.*create-sources-release v9.9.9" "$tmp/log" && [ ! -s "$tmp/gh.log" ]; then
+    pass "publish -t: without the release of its sources, fails at once, creating and uploading nothing"
+else
+    fail "publish -t without sources-<tag>: status $s" "$(cat "$tmp/log")" "$(cat "$tmp/gh.log")"
+fi
+# (stage fails in its first step, the listing of GitHub, before any download: its only output)
+if [ "$(wc -l < "$tmp/log" | tr -d ' ')" = 1 ]; then pass "publish -t without sources-<tag>: fails before staging anything"; else fail "publish -t without sources-<tag>: not at once" "$(cat "$tmp/log")"; fi
+if [ -z "$(ls -A "$tmp/td")" ]; then pass "publish: a failed publish leaves no staging directory"; else fail "publish: left behind" "$(ls -A "$tmp/td")"; fi
+s=0; "$script" check -G -t v9.9.9 "$tmp/m1" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "no release sources-v9.9.9" "$tmp/log"; then pass "check -G -t: without the release of its sources, its message"; else fail "check -G -t: status $s" "$(cat "$tmp/log")"; fi
+s=0; "$script" create-sources-release v9.9.9 > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "no tag v9.9.9: tag the release first" "$tmp/log" && [ ! -d "$tmp/gh/sources-v9.9.9" ]; then
+    pass "create-sources-release: not without the tag"
+else
+    fail "create-sources-release without its tag: status $s" "$(cat "$tmp/log")"
+fi
+tc=$(printf '%040d' 9)
+echo "$tc" > "$tmp/gh.tags/v9.9.9"
+# (CI's GITHUB_TOKEN: a tag at an older commit refused, HTTP 403, which gh_retry doesn't retry)
+s=0; GH_FAKE_403_TARGET=1 "$script" create-sources-release v9.9.9 > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "run this with gh logged in as a maintainer" "$tmp/log" && [ ! -d "$tmp/gh/sources-v9.9.9" ]; then
+    pass "create-sources-release: a tag refused (HTTP 403), what to do"
+else
+    fail "create-sources-release 403: status $s" "$(cat "$tmp/log")"
+fi
+: > "$tmp/gh.log"
+s=0; "$script" create-sources-release v9.9.9 > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && [ -d "$tmp/gh/sources-v9.9.9" ]; then pass "create-sources-release"; else fail "create-sources-release: status $s" "$(cat "$tmp/log")"; fi
+expect "create-sources-release: a pre-release (never the latest) at the tag's commit" "$tmp/gh.log" "^sources-v9\.9\.9 create-options --prerelease --target $tc$"
+s=0; "$script" create-sources-release v9.9.9 > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && grep -q "already there" "$tmp/log"; then pass "create-sources-release: again, nothing to do"; else fail "create-sources-release again: status $s" "$(cat "$tmp/log")"; fi
+: > "$tmp/gh.log"
+s=0; "$script" publish -t v9.9.9 -n "$tmp/nat" "$tmp/m1" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && [ -s "$tmp/gh/sources-v9.9.9/Natron-$c-src.tar.xz" ] && [ ! -e "$tmp/gh/v9.9.9" ] && ! grep -q "natron-sources \| create" "$tmp/gh.log"; then
+    pass "publish -t: the folder on sources-<tag>, not on the tag's release, nothing created, the upstream files already there"
+else
+    fail "publish -t: status $s" "$(cat "$tmp/log")" "$(cat "$tmp/gh.log")"
+fi
+: > "$tmp/gh.log"
+s=0; "$script" publish -t v9.9.9 -n "$tmp/nat" "$tmp/m1" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && [ ! -s "$tmp/gh.log" ]; then pass "publish -t: again, nothing to do"; else fail "publish -t again: status $s" "$(cat "$tmp/log")" "$(cat "$tmp/gh.log")"; fi
+# (an upstream release that can't be created: the command to create it by hand, also with
+# /bin/bash 3.2, whose set -u takes an empty array for unset)
+mkdir -p "$tmp/gh-empty" "$tmp/gh-empty-tree/MSYS2"
+echo x > "$tmp/gh-empty-tree/MSYS2/x-1.src.tar.zst"
+s=0; GH_FAKE=$tmp/gh-empty GH_FAKE_CREATE_FAIL=1 /bin/bash "$script" upload "$tmp/gh-empty-tree" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -qF "create it by hand (gh release create natron-sources-upstream-1 --prerelease)" "$tmp/log"; then
+    pass "upload: a release that can't be created, the command to create it (under /bin/bash)"
+else
+    fail "upload, a release that can't be created: status $s" "$(cat "$tmp/log")"
+fi
+rm -rf "$tmp/gh-empty" "$tmp/gh-empty-tree" "$tmp/gh-empty.log"
+for t in natron-sources sources-v9.9.9 natron_testing; do
+    s=0; "$script" publish -t "$t" -n "$tmp/nat" "$tmp/m1" > "$tmp/log" 2>&1 || s=$?
+    if [ "$s" = 1 ] && grep -q "not a release tag" "$tmp/log"; then pass "publish -t $t: refused, not a release tag"; else fail "publish -t $t: status $s" "$(cat "$tmp/log")"; fi
+done
+if [ "$("$script" sources-release v2.6.0)" = sources-v2.6.0 ]; then pass "sources-release: sources-<tag>"; else fail "sources-release v2.6.0: $("$script" sources-release v2.6.0 2>&1)"; fi
+
+# the name of a release's sources is never taken for a Natron release: no workflow's tag filter
+# matches it (a push of its tag, which gh release create makes, would start release builds), and
+# the release-tag parsers refuse it
+# tag_filters NAME: the workflows whose "tags:" filters match the tag NAME (GitHub's * matches
+# every character but /, as the shell's here; no filter is a negation)
+tag_filters() {
+    local wf pat
+    for wf in "$here"/../../.github/workflows/*.yml; do
+        while read -r pat; do
+            # shellcheck disable=SC2053 # a pattern
+            [[ "$1" != $pat ]] || echo "${wf##*/}:$pat"
+        done < <(awk '/^ *tags:/ { on = 1; next } on && /^ *- / { sub(/^ *- */, ""); gsub(/["\047]/, ""); print; next } { on = 0 }' "$wf")
+    done
+}
+# (the filters are read: a release tag and a pre-release tag match them)
+if grep -qx 'ci\.yml:v\*' <<< "$(tag_filters v2.6.0)" && grep -q '^linux_packages\.yml:' <<< "$(tag_filters v2.6.0-rc1)"; then
+    pass "the workflows' tag filters are read"
+else
+    fail "the workflows' tag filters not read" "$(tag_filters v2.6.0-rc1)"
+fi
+for t in v2.6.0 v2.6.0-rc1 v2.6.0-beta.2 v2.6.0-alpha1 v2.6.0-RC1; do
+    srel=$("$script" sources-release "$t")
+    hits=$(tag_filters "$srel")
+    if [ -z "$hits" ]; then pass "$srel: no workflow's tag filter"; else fail "$srel: matched by" "$hits"; fi
+    case $srel in v[0-9]*) fail "$srel: taken for a release tag (v[0-9]*)" ;; *) pass "$srel: not a v[0-9]* tag" ;; esac
+    # shellcheck source=SCRIPTDIR/../jenkins/release-ref.sh
+    if (source "$here/../jenkins/release-ref.sh" && natron_release_tag "$srel") > /dev/null 2>&1; then
+        fail "$srel: natron_release_tag takes it for a release"
+    else
+        pass "$srel: not a release for natron_release_tag"
+    fi
+done
+
+# upload of a tree staged by hand (for instance while SourceForge refuses uploads): names with "+" and a sha256- folder, a new
+# upstream release when one is full, an asset uploaded meanwhile by another job, a request
+# refused for the rate limits
+t=$tmp/tree/Third_Party/Sources
+mkdir -p "$t/MSYS2" "$t/MacPorts/q/sha256-$(printf '%064d' 1)" "$t/Natron-$c" "$t/git"
+echo plus > "$t/MSYS2/qt5-base-5.15+kde+r9-1.src.tar.zst"
+echo seven > "$t/MacPorts/q/sha256-$(printf '%064d' 1)/seven.tar.gz"
+echo snapshot > "$t/git/snap-1.tar.xz"
+echo eight > "$t/eight.tar.gz"
+echo m > "$t/Natron-$c/SOURCES-MANIFEST-macos-arm64.txt"
+rm -rf "$tmp/gh" "$tmp/gh.429"; mkdir "$tmp/gh"; : > "$tmp/gh.log"
+s=0; SOURCE_ARCHIVE_GH_MAX_ASSETS=3 GH_FAKE_RACE=git+2Fsnap-1.tar.xz GH_FAKE_RACE_OTHER=1 GH_FAKE_429=1 "$script" upload "$t" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ]; then pass "upload"; else fail "upload: status $s" "$(cat "$tmp/log")"; fi
+if [ -s "$tmp/gh/natron-sources/Natron-$c-SOURCES-MANIFEST-macos-arm64.txt" ]; then pass "upload: a package's folder on natron-sources"
+else fail "upload: the folder" "$(cd "$tmp/gh" && find . -type f)"; fi
+ls "$tmp/gh"/natron-sources-upstream-*/ > "$tmp/assets" 2> /dev/null || true
+expect "upload: \"+\" and \"/\" written +2B and +2F" "$tmp/assets" "^MSYS2\+2Fqt5-base-5\.15\+2Bkde\+2Br9-1\.src\.tar\.zst$"
+expect "upload: a sha256- folder" "$tmp/assets" "^MacPorts\+2Fq\+2Fsha256-0{63}1\+2Fseven\.tar\.gz$"
+if [ "$(find "$tmp/gh/natron-sources-upstream-1" -type f | wc -l | tr -d ' ')" = 3 ] &&
+    [ "$(find "$tmp/gh/natron-sources-upstream-2" -type f | wc -l | tr -d ' ')" = 1 ]; then
+    pass "upload: a new upstream release when the newest is full"
+else
+    fail "upload: releases" "$(cd "$tmp/gh" && find . -type f)"
+fi
+expect "upload: an asset uploaded meanwhile by another job, other bytes, is left" "$tmp/log" "^git\+2Fsnap-1\.tar\.xz: already on natron-sources-upstream-[0-9]+ \(uploaded meanwhile\)$"
+expect "upload: only what this run uploaded is checked" "$tmp/log" "^uploaded 4 files to GitHub \(1 already there\), checked$"
+expect "upload: a request refused for the rate limits, again" "$tmp/log" "GitHub refused or failed \(above\): again in 0 s$"
+: > "$tmp/gh.log"
+SOURCE_ARCHIVE_GH_MAX_ASSETS=3 "$script" upload "$t" > "$tmp/log" 2>&1 || fail "upload again" "$(cat "$tmp/log")"
+if [ ! -s "$tmp/gh.log" ] && grep -qx "uploaded 0 files to GitHub (5 already there)" "$tmp/log"; then pass "upload again: every file found, new names included"; else fail "upload again" "$(cat "$tmp/log")" "$(cat "$tmp/gh.log")"; fi
+# the default waits of a request that GitHub keeps refusing: 1, 5, 15, then 60 minutes (a
+# rate-limit window), then the job fails (sleep stubbed: it logs its seconds)
+mkdir -p "$tmp/bin-sleep"
+# shellcheck disable=SC2016 # the stub's own $1
+printf '#!/bin/sh\necho "$1" >> "%s/sleeps"\n' "$tmp" > "$tmp/bin-sleep/sleep"
+chmod +x "$tmp/bin-sleep/sleep"
+rm -rf "$tmp/gh" "$tmp/sleeps"; mkdir "$tmp/gh"
+s=0; env -u SOURCE_ARCHIVE_GH_RETRY PATH="$tmp/bin-sleep:$PATH" GH_FAKE_429_ALL=1 "$script" upload "$t" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && [ "$(grep -v '^0$' "$tmp/sleeps" | head -4 | tr '\n' ' ')" = "60 300 900 3600 " ]; then
+    pass "upload: a request refused for the rate limits, again after 1, 5, 15 and 60 minutes, then fails"
+else
+    fail "upload: the default retry waits: status $s" "$(cat "$tmp/sleeps" 2> /dev/null)" "$(tail -5 "$tmp/log")"
+fi
+# this job's own upload cut short by a server error (incomplete, then refused when tried again):
+# repaired at once, without the waits for another job's upload; or completed by the server anyway
+rm -rf "$tmp/gh" "$tmp/gh.502"; mkdir "$tmp/gh"; : > "$tmp/gh.log"
+s=0; SOURCE_ARCHIVE_GH_WAIT=999 GH_FAKE_502=eight.tar.gz "$script" upload "$t" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && ! grep -q "maybe another job" "$tmp/log" && grep -q "^eight.tar.gz: an incomplete asset on .*, this job's): deleting it" "$tmp/log" &&
+    cmp -s "$tmp/gh/$u/eight.tar.gz" "$t/eight.tar.gz" && [ ! -s "$tmp/gh/$u.starter" ]; then
+    pass "upload: its own upload cut short, repaired at once"
+else
+    fail "upload: its own cut short: status $s" "$(cat "$tmp/log")"
+fi
+rm -rf "$tmp/gh" "$tmp/gh.502"; mkdir "$tmp/gh"
+s=0; SOURCE_ARCHIVE_GH_WAIT=999 GH_FAKE_502=eight.tar.gz GH_FAKE_502_DONE=1 "$script" upload "$t" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && grep -q "^eight.tar.gz: uploaded (the server completed it)$" "$tmp/log" &&
+    grep -q "^uploaded 5 files to GitHub (0 already there), checked$" "$tmp/log"; then
+    pass "upload: its own upload that the server completed, counted and checked"
+else
+    fail "upload: completed by the server: status $s" "$(cat "$tmp/log")"
+fi
+rm -rf "$tmp/gh" "$tmp/gh.502"; mkdir "$tmp/gh"
+s=0; SOURCE_ARCHIVE_GH_WAIT=999 GH_FAKE_502=eight.tar.gz GH_FAKE_502_OTHER=1 "$script" upload "$t" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && grep -q "^eight.tar.gz: already on .* (uploaded meanwhile)$" "$tmp/log" &&
+    grep -q "^uploaded 4 files to GitHub (1 already there), checked$" "$tmp/log"; then
+    pass "upload: a retried upload that finds another job's content: not taken for its own"
+else
+    fail "upload: retried, another job's asset: status $s" "$(cat "$tmp/log")"
+fi
+# a release that other jobs filled meanwhile (GitHub's limit): the next one
+echo nine > "$t/nine.tar.gz"; echo ten > "$t/ten.tar.gz"
+rm -rf "$tmp/gh"; mkdir "$tmp/gh"
+s=0; SOURCE_ARCHIVE_GH_RELEASE_LIMIT=2 GH_FAKE_LIMIT=2 "$script" upload "$t" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && [ "$(find "$tmp/gh/natron-sources-upstream-1" -type f | wc -l | tr -d ' ')" = 2 ] &&
+    [ "$(find "$tmp/gh/natron-sources-upstream-3" -type f | wc -l | tr -d ' ')" = 2 ] && grep -q "the release is full" "$tmp/log"; then
+    pass "upload: a release full at GitHub's limit, the next one"
+else
+    fail "upload: a full release: status $s" "$(cat "$tmp/log")" "$(cd "$tmp/gh" && find . -type f)"
+fi
+rm "$t/nine.tar.gz" "$t/ten.tar.gz"
+# natron-sources near GitHub's limit: refused, with what to do
+rm -rf "$tmp/gh"; mkdir -p "$tmp/gh/natron-sources"; for k in 1 2 3; do echo x > "$tmp/gh/natron-sources/Natron-$c-x$k.txt"; done
+s=0; SOURCE_ARCHIVE_GH_MAX_ASSETS=3 "$script" upload "$t" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "the release natron-sources would have 4 assets, near GitHub's limit of 1000" "$tmp/log"; then
+    pass "upload: natron-sources near GitHub's limit"
+else
+    fail "upload: natron-sources full: status $s" "$(cat "$tmp/log")"
+fi
+# (only the files that this run would upload count: a folder already there adds nothing)
+rm "$tmp/gh/natron-sources/Natron-$c-x3.txt"; cp "$t/Natron-$c/SOURCES-MANIFEST-macos-arm64.txt" "$tmp/gh/natron-sources/Natron-$c-SOURCES-MANIFEST-macos-arm64.txt"
+s=0; SOURCE_ARCHIVE_GH_MAX_ASSETS=3 "$script" upload "$t" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && grep -q "::warning::the release natron-sources will have 3 assets" "$tmp/log"; then
+    pass "upload: a folder already there doesn't count; a warning near the limit"
+else
+    fail "upload: natron-sources at the limit: status $s" "$(cat "$tmp/log")"
+fi
+# an asset that GitHub doesn't hold as uploaded: the upload fails; a file over GitHub's limit
+rm -rf "$tmp/gh"; mkdir "$tmp/gh"
+s=0; GH_FAKE_CORRUPT=eight.tar.gz "$script" upload "$t" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "^another size on GitHub: eight.tar.gz (1 bytes, 6 staged)$" "$tmp/log"; then pass "upload: the uploaded assets checked"; else fail "upload: a corrupt asset: status $s" "$(cat "$tmp/log")"; fi
+rm -rf "$tmp/gh"; mkdir "$tmp/gh"
+s=0; SOURCE_ARCHIVE_GH_MAX_BYTES=8 "$script" upload "$t" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "at or over GitHub's 2 GiB limit per asset" "$tmp/log"; then pass "upload: a file over GitHub's limit"; else fail "upload: a big file: status $s" "$(cat "$tmp/log")"; fi
+
+# prune -G (now: 2026-12-20, its cutoff 2026-11-20): the folders of unpublished commits older
+# than 30 days; never a published commit's, a recent one's (the cutoff included), an upstream
+# file or a release's; an asset that another job deleted meanwhile
+rm -rf "$tmp/gh"; mkdir -p "$tmp/gh/natron-sources" "$tmp/gh/$u"; echo x > "$tmp/gh/$u/one.tar.gz"
+old=0123456789abcdef0123456789abcdef01234567 pub=fedcba9876543210fedcba9876543210fedcba98 new=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+edge=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb past=cccccccccccccccccccccccccccccccccccccccc
+for k in "$old" "$pub" "$new" "$edge" "$past"; do
+    echo x > "$tmp/gh/natron-sources/Natron-$k-src.tar.xz"; echo x > "$tmp/gh/natron-sources/Natron-$k-SOURCES-MANIFEST-linux-x86_64.txt"
+done
+printf '%s\n' "Natron-$old-src.tar.xz 2026-10-01T00:00:00Z" "Natron-$old-SOURCES-MANIFEST-linux-x86_64.txt 2026-10-02T00:00:00Z" \
+    "Natron-$pub-src.tar.xz 2026-10-01T00:00:00Z" "Natron-$pub-SOURCES-MANIFEST-linux-x86_64.txt 2026-10-01T00:00:00Z" \
+    "Natron-$edge-src.tar.xz 2026-10-01T00:00:00Z" "Natron-$edge-SOURCES-MANIFEST-linux-x86_64.txt 2026-11-20T00:00:00Z" \
+    "Natron-$past-src.tar.xz 2026-10-01T00:00:00Z" "Natron-$past-SOURCES-MANIFEST-linux-x86_64.txt 2026-11-19T23:59:59Z" > "$tmp/gh/natron-sources.dates"
+: > "$tmp/gh.log"
+# (2026-12-20T00:00:00Z)
+now=1797724800
+SOURCE_ARCHIVE_NOW=$now GH_FAKE_GONE="Natron-$past-src.tar.xz" "$script" prune -G "${pub:0:7}" > "$tmp/log" 2>&1 || fail "prune -G" "$(cat "$tmp/log")"
+expect "prune -G: an old unpublished folder" "$tmp/gh.log" "^natron-sources delete Natron-$old-SOURCES-MANIFEST-linux-x86_64\.txt$"
+expect "prune -G: all its files" "$tmp/gh.log" "^natron-sources delete Natron-$old-src\.tar\.xz$"
+expect "prune -G: a folder just past the cutoff" "$tmp/gh.log" "^natron-sources delete Natron-$past-SOURCES-MANIFEST-linux-x86_64\.txt$"
+expect "prune -G: an asset deleted meanwhile by another job" "$tmp/log" "^Natron-$past-src\.tar\.xz: already deleted$"
+if grep -q -e "$pub" -e "$new" -e "$edge" -e upstream "$tmp/gh.log"; then
+    fail "prune -G: a published or recent folder, or an upstream file" "$(cat "$tmp/gh.log")"
+else
+    pass "prune -G keeps the published and recent (the cutoff included) folders"
+fi
+s=0; "$script" prune -G -t v9.9.9 "${pub:0:7}" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "never deleted" "$tmp/log"; then pass "prune -G: never a release's sources"; else fail "prune -G v9.9.9: status $s" "$(cat "$tmp/log")"; fi
+s=0; "$script" prune -G "not-a-commit" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ]; then pass "prune -G: refuses a bad commit list"; else fail "prune -G bad commit: status $s"; fi
 
 exit "$failed"
