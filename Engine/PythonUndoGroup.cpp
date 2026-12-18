@@ -25,11 +25,15 @@
 #include "PythonUndoGroup.h"
 
 #include <algorithm>
+#include <list>
 #include <optional>
-#include <set>
+#include <utility>
+#include <vector>
 
 #include <QDebug>
+#include <QPointer>
 
+#include "Engine/AppInstance.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/Knob.h"
 #include "Engine/KnobTypes.h"
@@ -398,7 +402,15 @@ PythonUndoGroupCommand::finish(const PythonUndoGroupCommands& later)
 void
 PythonUndoGroupCommand::restoreKnobs(bool after)
 {
-    std::set<KnobHolder*> holders;
+    // the restored knobs of each holder, whose knob changed handlers are called once they all have their values:
+    // cloneAndUpdateGui() calls none, so an OpenFX effect didn't get the kOfxActionInstanceChanged of the parameters
+    // that an undo or a redo changed, and the project didn't rebuild the layer menus of the nodes for its Default
+    // Layers (#2788). An undo or a redo is a user edit (kOfxChangeUserEdited "includes undo/redos", OFX 1.5.1
+    // ofxCore.h, kOfxActionBeginInstanceChanged). The holders are told in the order in which they come, not in the
+    // order of their addresses, so that it is the same in every run. The handlers run Python callbacks, which may
+    // destroy the node of a holder that comes later (Effect.destroy()): it is then skipped.
+    typedef std::pair<QPointer<KnobHolder>, std::list<KnobIPtr> > HolderKnobs;
+    std::vector<HolderKnobs> holders;
 
     for (std::list<KnobRecord>::reverse_iterator it = _knobs.rbegin(); it != _knobs.rend(); ++it) {
         KnobIPtr knob = it->knob.lock();
@@ -419,12 +431,26 @@ PythonUndoGroupCommand::restoreKnobs(bool after)
             // the selected Roto items that kept their own value get it back
             it->items.restore();
         }
-        if ( knob->getHolder() ) {
-            holders.insert( knob->getHolder() );
+        KnobHolder* holder = knob->getHolder();
+        if (holder) {
+            std::vector<HolderKnobs>::iterator found = holders.begin();
+            while ( found != holders.end() && (found->first != holder) ) {
+                ++found;
+            }
+            if ( found == holders.end() ) {
+                found = holders.insert( holders.end(), HolderKnobs( holder, std::list<KnobIPtr>() ) );
+            }
+            found->second.push_back(knob);
         }
     }
-    for (std::set<KnobHolder*>::const_iterator it = holders.begin(); it != holders.end(); ++it) {
-        (*it)->incrHashAndEvaluate(true, true);
+    for (const HolderKnobs& h : holders) {
+        if (!h.first) {
+            continue;
+        }
+        h.first->callKnobsChangedHandlers(h.second, eValueChangedReasonUserEdited, h.first->getCurrentTime(), false);
+        if (h.first) {
+            h.first->incrHashAndEvaluate(true, true);
+        }
     }
 }
 
@@ -489,6 +515,8 @@ PythonUndoGroupCommand::undo()
 {
     // the nodes that the group deleted (or created) are deleted while their inputs are restored
     const Node::DeletedNodeChangesAllowed_RAII restoring;
+    // the Python callbacks that the knob changed handlers run push no undo step while the stack undoes this one
+    const AppInstance::UndoGroupsDisabler noUndoGroups;
     // the reverse of the group: the values, the connections, then the nodes
     restoreKnobs(false);
     restoreInputs(false);
@@ -507,6 +535,7 @@ PythonUndoGroupCommand::redo()
 
         return;
     }
+    const AppInstance::UndoGroupsDisabler noUndoGroups; // as in undo()
     setNodesActivated(true);
     restoreInputs(true);
     restoreKnobs(true);

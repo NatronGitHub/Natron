@@ -2903,8 +2903,9 @@ Project::onKnobValueChanged(KnobI* knob,
 
         std::vector<std::string> viewNames = getProjectViewNames();
         getApp()->setupViewersForViews(viewNames);
-        if (reason == eValueChangedReasonUserEdited) {
-            ///views change, notify all OneView nodes via getClipPreferences
+        // the views changed: the nodes get them in their clip preferences, also after a change that is not a user
+        // edit, Restore Defaults (#2788)
+        if ( !isLoadingProject() ) {
             forceComputeInputDependentDataOnAllTrees();
         }
         Q_EMIT projectViewsChanged();

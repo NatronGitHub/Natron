@@ -21,6 +21,7 @@ set(Tests_SOURCES
     BaseTest.cpp
     AbortableRenderInfo_Test.cpp
     AppTLS_Test.cpp
+    BezierMoveKeyframe_Test.cpp
     CLArgs_Test.cpp
     CacheHolderID_Test.cpp
     CpuCheck_Test.cpp

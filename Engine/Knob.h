@@ -2776,6 +2776,16 @@ public:
      * then call the knob changed handler once per knob, in one group of value changes (Restore Defaults).
      **/
     void resetKnobsToDefaultValues(const std::list<KnobIPtr>& knobs, int dimension, double time);
+
+    /**
+     * @brief Call the knob changed handler of each of the given knobs (of this holder), once per knob, with reason, in
+     * one group of value changes: an OpenFX effect gets one kOfxActionBeginInstanceChanged/kOfxActionEndInstanceChanged
+     * pair around their kOfxActionInstanceChanged actions. For knobs that got their values without it, e.g. from
+     * cloneAndUpdateGui(). If refreshListeners, the listeners of each knob (slaves, expressions) are refreshed too, for
+     * dimension (-1: all).
+     **/
+    void callKnobsChangedHandlers(const std::list<KnobIPtr>& knobs, Natron::ValueChangedReasonEnum reason, double time,
+                                  bool refreshListeners, int dimension = -1);
     virtual void aboutToRestoreDefaultValues()
     {
     }

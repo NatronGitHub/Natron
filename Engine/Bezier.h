@@ -358,6 +358,14 @@ public:
      **/
     void moveKeyframe(double oldTime, double newTime);
 
+    /**
+     * @brief Moves keyframes, each from the first time of its pair to the second, in an order where none lands on a
+     * keyframe of the list that has not moved yet. The moves must keep the order of the times, as a drag or a scale
+     * does: then the keyframes that move later go first, from the last one, then those that move earlier, from the
+     * first one. moveKeyframe() replaces the keyframe at the new time.
+     **/
+    void moveKeyframes(const std::list<std::pair<double, double> >& moves);
+
 
     /**
      * @brief Returns the number of keyframes for this spline.
@@ -626,6 +634,9 @@ private:
     bool canSetInternalPoints() const;
 
     void copyInternalPointsToGuiPoints();
+
+    // moveKeyframe() without the copies for the GUI, the age and the signals
+    void moveKeyframeOfPoints(double oldTime, double newTime);
 
 public:
 

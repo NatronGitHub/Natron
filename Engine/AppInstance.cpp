@@ -247,6 +247,8 @@ public:
         PythonUndoGroupCommands later;
     };
     std::vector<SuspendedUndoGroup> suspendedUndoGroups;
+    // the UndoGroupsDisabler objects alive: while there is one, a group begun records nothing
+    int undoGroupsDisabled;
 
     AppInstancePrivate(int appID,
                        AppInstance* app)
@@ -276,6 +278,7 @@ public:
         , undoGroup()
         , undoGroupLater()
         , suspendedUndoGroups()
+        , undoGroupsDisabled(0)
     {
     }
 
@@ -3484,8 +3487,9 @@ AppInstance::beginUndoGroup(const std::string& text)
     if (_imp->undoGroupDepth++ > 0) {
         return true; // only the outermost group makes an undo step
     }
-    // In background mode, there is no undo stack: nothing is recorded.
-    if ( !isBackground() ) {
+    // In background mode, there is no undo stack: nothing is recorded. Nor while an undo or a redo runs
+    // (UndoGroupsDisabler).
+    if ( !isBackground() && (_imp->undoGroupsDisabled == 0) ) {
         _imp->undoGroup = std::make_shared<PythonUndoGroupCommand>(text);
     }
 
@@ -3606,6 +3610,25 @@ AppInstance::UndoGroupsSuspender::~UndoGroupsSuspender()
     for (auto it = _apps.rbegin(); it != _apps.rend(); ++it) {
         if ( AppInstancePtr app = it->lock() ) {
             app->resumeUndoGroup();
+        }
+    }
+}
+
+AppInstance::UndoGroupsDisabler::UndoGroupsDisabler()
+{
+    assert( isMainThread() );
+    for (const AppInstancePtr& app : appPTR->getAppInstances()) {
+        _apps.push_back(app); // first: if it throws, the destructor, which doesn't run, has nothing to undo
+        ++app->_imp->undoGroupsDisabled;
+    }
+}
+
+AppInstance::UndoGroupsDisabler::~UndoGroupsDisabler()
+{
+    assert( isMainThread() );
+    for (const AppInstanceWPtr& weak : _apps) {
+        if ( AppInstancePtr app = weak.lock() ) {
+            --app->_imp->undoGroupsDisabled;
         }
     }
 }

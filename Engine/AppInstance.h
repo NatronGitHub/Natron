@@ -333,7 +333,8 @@ public:
      * elsewhere they return false and the record functions do nothing. While an UndoGroupsSuspender lives, the
      * groups that were open when it was made stay open but record nothing, and a group begun meanwhile is a new
      * outermost one, whose undo step is pushed after the step of the suspended group, when that group ends.
-     * getUndoGroupDepth() counts the suspended groups too; it returns 0 off the main thread.
+     * getUndoGroupDepth() counts the suspended groups too; it returns 0 off the main thread. While an
+     * UndoGroupsDisabler lives, a group begun records nothing.
      **/
     bool beginUndoGroup(const std::string& text); // false if not called from the main thread
     bool endUndoGroup();
@@ -385,6 +386,24 @@ public:
 
     private:
         std::vector<AppInstanceWPtr> _apps; // the apps whose groups it suspended
+    };
+
+    /**
+     * @brief While an object of this class lives (on the main thread), the undo groups begun in each app record
+     * nothing, as in background mode. The undo and the redo of an undo group call the knob changed handlers, whose
+     * Python callbacks (onParamChanged) may begin a group: its step would be pushed onto the undo stack that is
+     * undoing or redoing, which would drop the steps to redo, and count the callback's edits as undone.
+     **/
+    class UndoGroupsDisabler
+    {
+    public:
+        UndoGroupsDisabler();
+        ~UndoGroupsDisabler();
+        UndoGroupsDisabler(const UndoGroupsDisabler&) = delete;
+        UndoGroupsDisabler& operator=(const UndoGroupsDisabler&) = delete;
+
+    private:
+        std::vector<AppInstanceWPtr> _apps; // the apps whose groups it disabled
     };
 
 protected:
