@@ -19,9 +19,10 @@ name: macOS arm64 DMG
 # a tart VM with tools/tart/natron-build.sh, see tools/tart/README.md), and when it is the arm64
 # DMG asset of a v* release and the tests pass, the test results are attached to that release.
 # Such a run never publishes to natron_testing: only the DMG built here goes there.
-# Never skipped (#2156: only fully pinned jobs skip an unchanged weekly): the SDK is pinned (by its
-# key), but not the runner image, its Xcode, or the MacPorts binary archives that an SDK update
-# installs. The build key is only recorded with the published packages (natron_testing job).
+# Not skipped yet on an unchanged weekly, although its build is pinned (#2156): the SDK of
+# tools/sdk-pins.txt (never updated here, see macos_dmg.yml), Xcode (XCODE_APP) and the sources at
+# their commits; the runner image is not an input. The build key is only recorded with the
+# published packages (natron_testing job).
 on:
   workflow_dispatch:
     inputs:
@@ -29,11 +30,6 @@ on:
         description: 'Natron-Tests branch, tag or full commit SHA (actions/checkout takes no short SHA) to test with (default master), e.g. the branch of a Natron-Tests pull request'
         required: false
         default: master
-      sdk:
-        description: 'SDK: reuse (same definition, < 30 days old; else update the newest), update (the newest), or scratch (rebuild it)'
-        type: choice
-        options: [reuse, update, scratch]
-        default: reuse
       dmg:
         description: 'Only test this DMG, build nothing: TAG (the *-arm64.dmg asset of the GitHub release of TAG), TAG/ASSET, RUN_ID/ARTIFACT (an artifact of a workflow run), or the https:// URL of a .dmg file'
         type: string
@@ -78,14 +74,12 @@ jobs:
     if: ${{ !inputs.dmg }}
     uses: ./.github/workflows/macos_dmg.yml
     permissions:
-      # write: only for macos_dmg.yml's sdk_release job (the SDK on the macos-sdk release, RB-2.6)
-      contents: write
+      contents: read
       actions: read
     with:
       arch: arm64
       build_runner: macos-15
       test_runner: macos-26
-      sdk: ${{ inputs.sdk || 'reuse' }}
       natron_tests_ref: ${{ needs.key.outputs.natron_tests || inputs.natron_tests_ref || 'master' }}
       plugin_commits: ${{ needs.key.outputs.plugin_commits }}
 

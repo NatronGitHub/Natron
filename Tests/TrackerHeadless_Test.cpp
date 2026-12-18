@@ -40,6 +40,7 @@
 #include <list>
 #include <set>
 #include <string>
+#include <utility> // pair
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -146,13 +147,10 @@ protected:
         return std::dynamic_pointer_cast<K>( _tracker->getKnobByName(name) );
     }
 
-    // The Downscale Filtering choice of the Tracker, or the Prefilter Downscaling Boolean that older plug-ins have
-    // instead (NULL if the plug-ins have neither)
-    KnobIPtr downscaleFilteringKnob() const
+    // The Downscale Filtering choice of the Tracker (NULL if the plug-ins don't have it)
+    KnobChoicePtr downscaleFilteringKnob() const
     {
-        KnobIPtr k = knob<KnobChoice>("downscaleFiltering");
-
-        return k ? k : knob<KnobBool>("prefilter");
+        return knob<KnobChoice>("downscaleFiltering");
     }
 
     // A track moving by (+10, 0) per frame from frame 1 to lastFrame, and a match-move transform solve
@@ -176,6 +174,43 @@ protected:
     }
 };
 } // anonymous namespace
+
+// #2930: the internal CornerPin and Transform of a Tracker are created at the majors that Natron pins, also when these
+// are deactivated, as openfx-misc's obsolete majors are and as the Preferences can deactivate a plug-in
+TEST(TrackerInternalNodes, CreatedWithDeactivatedPlugins)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+        return;
+    }
+    // deactivates the plug-ins, and restores them at the end, as the other tests expect them
+    struct Deactivated
+    {
+        std::vector<std::pair<Plugin*, bool> > plugins;
+        Deactivated() = default;
+        Deactivated(const Deactivated&) = delete;
+        Deactivated& operator=(const Deactivated&) = delete;
+        ~Deactivated()
+        {
+            for (const std::pair<Plugin*, bool>& p : plugins) {
+                p.first->setActivated(p.second);
+            }
+        }
+    } deactivated;
+    const std::pair<const char*, int> internalPlugins[] = {
+        { PLUGINID_OFX_CORNERPIN, trackerCornerPinMajorVersion(kTrackerNodeMajorVersion) },
+        { PLUGINID_OFX_TRANSFORM, trackerTransformMajorVersion(kTrackerNodeMajorVersion) },
+    };
+    for (const std::pair<const char*, int>& id : internalPlugins) {
+        Plugin* plugin = appPTR->getPluginBinary(QString::fromUtf8(id.first), id.second, -1, false);
+        ASSERT_TRUE(plugin) << id.first;
+        deactivated.plugins.push_back( std::make_pair( plugin, plugin->isActivated() ) );
+        plugin->setActivated(false);
+    }
+    NodePtr tracker = createNode(PLUGINID_NATRON_TRACKER);
+    ASSERT_TRUE( bool(tracker) );
+    EXPECT_TRUE( bool( tracker->getTrackerContext() ) );
+    tracker->destroyNode(true, false);
+}
 
 // The transform solve sets the solved parameters before it returns, without an event loop
 TEST_F(TrackerHeadlessTest, SolveSetsTheParametersAtOnce)
@@ -641,8 +676,9 @@ TEST_F(TrackerHeadlessTest, TracksAKnownMotionBackwards)
     _context->abortTracking_blocking();
 }
 
-// Filter, Clamp, Black Outside and Downscale Filtering drive the internal Transform and CornerPin: they are shown
-// with a motion type in both modes. They were hidden in CornerPin mode, where the user could not change them.
+// Filter, Clamp, Black Outside, Downscale Filtering and Extend Edges drive the internal Transform and CornerPin: they
+// are shown with a motion type in both modes (Extend Edges in CornerPin mode only if the CornerPin has it, #2917). They
+// were hidden in CornerPin mode, where the user could not change them.
 TEST_F(TrackerHeadlessTest, FilteringParametersShownInCornerPinMode)
 {
     if ( skipped() ) {
@@ -659,28 +695,44 @@ TEST_F(TrackerHeadlessTest, FilteringParametersShownInCornerPinMode)
             filtering.push_back(k);
         }
     }
-    // Downscale Filtering, or Prefilter Downscaling in older plug-ins (none before Transform 1.1 and CornerPin 2.1)
-    KnobIPtr downscale = downscaleFilteringKnob();
+    // Downscale Filtering (none before Transform 1.1 and CornerPin 2.1)
+    KnobChoicePtr downscale = downscaleFilteringKnob();
     if (downscale) {
         filtering.push_back(downscale);
     } else {
-        NatronTest::skipPart("the Transform and CornerPin plug-ins have neither Downscale Filtering nor Prefilter Downscaling");
+        NatronTest::skipPart("the Transform and CornerPin plug-ins have no Downscale Filtering");
     }
+    // Extend Edges: in every Transform 2, and in a CornerPin 2 from openfx-misc 2026-12-06 on
+    KnobBoolPtr extendEdges = knob<KnobBool>("extendEdges");
+    EXPECT_TRUE( bool(extendEdges) ) << "no extendEdges on the Tracker";
     motionType->setValue(kMotionTypeMatchMove);
     for (int type : { kTransformTypeTransform, kTransformTypeCornerPin }) {
         transformType->setValue(type);
+        const char* const mode = (type == kTransformTypeTransform ? "Transform" : "CornerPin");
+        NodePtr internal = _context->getCurrentlySelectedTransformNode();
+        const bool internalHasExtendEdges = internal && internal->getKnobByName("extendEdges");
+        if (!internalHasExtendEdges) {
+            NatronTest::skipPart(std::string("the internal ") + mode + " has no Extend Edges (needs a later openfx-misc)");
+        }
         for (const KnobIPtr& k : filtering) {
-            EXPECT_FALSE( k->getIsSecret() ) << k->getName() << " hidden in " << (type == kTransformTypeTransform ? "Transform" : "CornerPin") << " mode";
+            EXPECT_FALSE( k->getIsSecret() ) << k->getName() << " hidden in " << mode << " mode";
+        }
+        if (extendEdges) {
+            EXPECT_EQ( !internalHasExtendEdges, extendEdges->getIsSecret() ) << "extendEdges in " << mode << " mode";
         }
     }
     motionType->setValue(kMotionTypeNone);
     for (const KnobIPtr& k : filtering) {
         EXPECT_TRUE( k->getIsSecret() ) << k->getName() << " shown without a motion type";
     }
+    if (extendEdges) {
+        EXPECT_TRUE( extendEdges->getIsSecret() ) << "extendEdges shown without a motion type";
+    }
 }
 
 // Export creates a Transform or CornerPin node with the filtering parameters of the Tracker: it rendered with the
-// plug-in defaults (e.g. Downscale Filtering Exact while the Tracker had it Off)
+// plug-in defaults (e.g. Downscale Filtering Exact while the Tracker had it Supersampling). The exported node's Extend
+// Edges (#2917) is enabled, as the plug-in sets it when Black Outside is unchecked.
 TEST_F(TrackerHeadlessTest, ExportCopiesTheFilteringParameters)
 {
     if ( skipped() ) {
@@ -692,20 +744,21 @@ TEST_F(TrackerHeadlessTest, ExportCopiesTheFilteringParameters)
     KnobChoicePtr filter = knob<KnobChoice>("filter");
     KnobBoolPtr clamp = knob<KnobBool>("clamp");
     KnobBoolPtr blackOutside = knob<KnobBool>("black_outside");
-    KnobIPtr downscale = downscaleFilteringKnob(); // Transform 1.1 and CornerPin 2.1
+    KnobChoicePtr downscale = downscaleFilteringKnob(); // Transform 1.1 and CornerPin 2.1
     if (!downscale) {
-        NatronTest::skipPart("the Transform and CornerPin plug-ins have neither Downscale Filtering nor Prefilter Downscaling");
+        NatronTest::skipPart("the Transform and CornerPin plug-ins have no Downscale Filtering");
     }
-    KnobChoicePtr downscaleChoice = std::dynamic_pointer_cast<KnobChoice>(downscale);
-    KnobBoolPtr downscaleBool = std::dynamic_pointer_cast<KnobBool>(downscale);
-    ASSERT_TRUE(filter && clamp && blackOutside);
+    KnobBoolPtr extendEdges = knob<KnobBool>("extendEdges");
+    ASSERT_TRUE(filter && clamp && blackOutside && extendEdges);
+    ASSERT_TRUE( blackOutside->getValue() ) << "Black Outside is not on by default";
     filter->setValue(0); // Impulse
     clamp->setValue( !clamp->getValue() );
-    blackOutside->setValue( !blackOutside->getValue() );
-    if (downscaleChoice) {
-        downscaleChoice->setValue(2); // Feline
-    } else if (downscaleBool) {
-        downscaleBool->setValue( !downscaleBool->getValue() );
+    blackOutside->setValue(false);
+    extendEdges->setValue(true);
+    if (downscale) {
+        // not the default (Exact), by ID: the plug-in may reorder its options
+        ASSERT_TRUE( downscale->hasOption_mt_safe("feline") );
+        downscale->setValueFromID("feline", 0);
     }
     for (int type : { kTransformTypeTransform, kTransformTypeCornerPin }) {
         SCOPED_TRACE(type == kTransformTypeTransform ? "Transform" : "CornerPin");
@@ -728,14 +781,19 @@ TEST_F(TrackerHeadlessTest, ExportCopiesTheFilteringParameters)
         EXPECT_EQ( filter->getValue(), exportedFilter->getValue() ) << "filter";
         EXPECT_EQ( clamp->getValue(), exportedClamp->getValue() ) << "clamp";
         EXPECT_EQ( blackOutside->getValue(), exportedBlackOutside->getValue() ) << "black_outside";
-        if (downscaleChoice) {
+        KnobBoolPtr exportedExtendEdges = std::dynamic_pointer_cast<KnobBool>( exported->getKnobByName("extendEdges") );
+        if ( (type == kTransformTypeCornerPin) && !exportedExtendEdges ) {
+            NatronTest::skipPart("CornerPin 2 has no Extend Edges (needs a later openfx-misc)");
+        } else {
+            ASSERT_TRUE( bool(exportedExtendEdges) ) << "the exported node has no extendEdges";
+            EXPECT_TRUE( exportedExtendEdges->getValue() ) << "extendEdges";
+            EXPECT_TRUE( exportedExtendEdges->isEnabled(0) ) << "extendEdges disabled with Black Outside unchecked";
+        }
+        if (downscale) {
             KnobChoicePtr exportedDownscale = std::dynamic_pointer_cast<KnobChoice>( exported->getKnobByName( downscale->getName() ) );
             ASSERT_TRUE( bool(exportedDownscale) );
-            EXPECT_EQ( downscaleChoice->getValue(), exportedDownscale->getValue() ) << downscale->getName();
-        } else if (downscaleBool) {
-            KnobBoolPtr exportedDownscale = std::dynamic_pointer_cast<KnobBool>( exported->getKnobByName( downscale->getName() ) );
-            ASSERT_TRUE( bool(exportedDownscale) );
-            EXPECT_EQ( downscaleBool->getValue(), exportedDownscale->getValue() ) << downscale->getName();
+            // the option at the index, which the plug-in renders
+            EXPECT_EQ( "feline", exportedDownscale->getEntry( exportedDownscale->getValue() ).id ) << downscale->getName();
         }
     }
 }

@@ -9,12 +9,12 @@ SideBySide node
 
 |pluginIcon| 
 
-*This documentation is for version 1.0 of SideBySide (net.sf.openfx.sideBySidePlugin).*
+*This documentation is for version 1.1 of SideBySide (net.sf.openfx.sideBySidePlugin).*
 
 Description
 -----------
 
-Put the left and right view of the input next to each other.
+Put two views of the input next to each other: by default the first two views.
 
 Inputs
 ------
@@ -32,19 +32,19 @@ Controls
 
 .. cssclass:: longtable
 
-+-------------------------+---------+---------+------------------------------------------------+
-| Parameter / script name | Type    | Default | Function                                       |
-+=========================+=========+=========+================================================+
-| Vertical / ``vertical`` | Boolean | Off     | Stack views vertically instead of horizontally |
-+-------------------------+---------+---------+------------------------------------------------+
-| View 1 / ``view1``      | Choice  | Left    | | First view                                   |
-|                         |         |         | | **Left (left)**: Left view.                  |
-|                         |         |         | | **Right (right)**: Right view.               |
-+-------------------------+---------+---------+------------------------------------------------+
-| View 2 / ``view2``      | Choice  | Right   | | Second view                                  |
-|                         |         |         | | **Left (left)**: Left view.                  |
-|                         |         |         | | **Right (right)**: Right view.               |
-+-------------------------+---------+---------+------------------------------------------------+
++-------------------------+---------+---------+--------------------------------------------------------------------------------------------------------------------------------+
+| Parameter / script name | Type    | Default | Function                                                                                                                       |
++=========================+=========+=========+================================================================================================================================+
+| Vertical / ``vertical`` | Boolean | Off     | Stack views vertically instead of horizontally                                                                                 |
++-------------------------+---------+---------+--------------------------------------------------------------------------------------------------------------------------------+
+| View 1 / ``view1``      | Choice  | Main    | | The first view, on the left, or at the top if Vertical is checked. As a view index, the first view of the project is 0.      |
+|                         |         |         | | **Main**                                                                                                                     |
++-------------------------+---------+---------+--------------------------------------------------------------------------------------------------------------------------------+
+| View 2 / ``view2``      | Choice  |         | | The second view, on the right, or at the bottom if Vertical is checked. As a view index, the first view of the project is 0. |
+|                         |         |         | | **Main**                                                                                                                     |
++-------------------------+---------+---------+--------------------------------------------------------------------------------------------------------------------------------+
+| Swap / ``swap``         | Button  |         | Swap View 1 and View 2.                                                                                                        |
++-------------------------+---------+---------+--------------------------------------------------------------------------------------------------------------------------------+
 
 .. |pluginIcon| image:: net.sf.openfx.sideBySidePlugin.png
    :width: 10.0%

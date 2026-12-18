@@ -105,6 +105,10 @@ public:
 
     double getLastValidValueBeforeValidation() const;
 
+    // True while valueChanged() is emitted for a typed value committed by Return or the focus out (false for the arrow
+    // keys and the wheel)
+    bool isCommittingTypedValue() const;
+
 protected:
 
     void increment(int delta, int shift);
@@ -120,6 +124,12 @@ protected:
 
     bool validateText();
 
+    // Shows the value d as the field's unedited text: the focus out commits nothing while the text stays the same
+    void setUneditedValue(double d);
+
+    // Whether the text differs from the text that the focus out compares with (the last committed or shown value)
+    bool isTextEdited() const;
+
     bool validateInternal();
 
     bool validateWithCustomValidator(const QString& txt);
@@ -130,7 +140,7 @@ Q_SIGNALS:
 
 public Q_SLOTS:
 
-    void setValue(double d);
+    virtual void setValue(double d);
 
     void setValue(int d);
 
@@ -169,6 +179,11 @@ public:
 
     virtual ~KnobSpinBox();
 
+    // A refresh of the parameter (undo, redo, Python, a frame change): while the field has the focus and its text is
+    // not edited, it shows the parameter's current expression, if it has one, else the value
+    virtual void setValue(double d) OVERRIDE FINAL;
+    using SpinBox::setValue;
+
 private:
 
     virtual void wheelEvent(QWheelEvent* e) OVERRIDE FINAL;
@@ -185,10 +200,25 @@ private:
     virtual void focusInEvent(QFocusEvent* e) OVERRIDE FINAL;
     virtual void focusOutEvent(QFocusEvent* e) OVERRIDE FINAL;
 
+    // Return or the focus out after an edit of the shown expression: the edit sets the expression (an implied '=')
+    void commitShownExpression();
+
+    // The parameter's expression of this field's dimension, or an empty string
+    QString currentExpression() const;
+
+    // Shows expr for the user to edit it, the cursor at its end
+    void showExpression(const QString& expr);
+
+    // Shows the parameter's current value, unedited (see setUneditedValue())
+    void showCurrentValue();
+
 private:
     KnobGuiWPtr knob;
     int dimension;
     KnobWidgetDnDPtr _dnd;
+    QString shownExpression; // the expression shown while the field has the focus, for the user to edit it
+    bool expressionEdited; // text typed in the shown expression since the focus in or the last commit
+    bool editFocused; // between the FocusIn and the FocusOut (hasFocus() is false with the GUI tests' synthetic focus)
 };
 
 NATRON_NAMESPACE_EXIT

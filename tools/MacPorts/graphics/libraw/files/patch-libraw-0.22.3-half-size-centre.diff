@@ -1,0 +1,450 @@
+LibRaw half-size output (half_size = 1) with the three colours of each output pixel at the middle of its 2x2 block,
+so that they are aligned (no colour fringes at edges).
+- 2x2 Bayer images: R and B are the block's own sensor pixels, half a full-size pixel off the middle where G is;
+  interpolate them bilinearly at the middle of the block (pre_interpolate()).
+- Fuji X-Trans images: each colour is interpolated linearly at the middle of the block from its nearest sensor pixels
+  of that colour (copy_bayer()): barycentric weights in the Delaunay triangle that contains the middle; when 4 sites
+  are co-circular, or the middle is on an edge of the triangle, the 4 sites of the quad, bilinear if they form a
+  parallelogram, else the mean of the quad's triangulations; pre_interpolate()'s X-Trans fill goes. This also fixes
+  stock LibRaw's OpenMP data race on X-Trans half size (G was whichever thread wrote last).
+Author: Frédéric Devernay <devernay@users.noreply.github.com>
+Upstream status: not submitted yet; Natron's draft for LibRaw is https://github.com/NatronGitHub/openfx-io/issues/702
+
+diff --git src/demosaic/misc_demosaic.cpp src/demosaic/misc_demosaic.cpp
+index 16cc98a..91af33b 100644
+--- src/demosaic/misc_demosaic.cpp
++++ src/demosaic/misc_demosaic.cpp
+@@ -31,36 +31,50 @@ void LibRaw::pre_interpolate()
+       width = iwidth;
+       if (filters == 9)
+       {
+-        /* Find the all-green half-size phase from the CFA layout: scanning
+-           pixel values for R == B == 0 picks a wrong phase when the top-left
+-           corner is dark and noisy. */
+-        int grow = -1, gcol = -1;
+-        for (int r = 0; r < 3 && grow < 0; r++)
+-          for (int k = 0; k < 3 && grow < 0; k++)
+-            if (fcol(2 * r, 2 * k) == 1 && fcol(2 * r, 2 * k + 1) == 1 &&
+-                fcol(2 * r + 1, 2 * k) == 1 && fcol(2 * r + 1, 2 * k + 1) == 1)
+-            {
+-              grow = r;
+-              gcol = k ? k : 3; /* the fill below reads img[-1] */
+-            }
+-        if (grow >= 0)
++        /* X-Trans: copy_bayer() has interpolated all three colours of every
++           half-size pixel */
++      }
++      else if (filters > 1000 && colors == 3 && !fuji_width &&
++               filters == (filters & 0xff) * 0x01010101U)
++      {
++        /* 2x2 Bayer pattern: each pixel is one 2x2 block, whose R and B are
++           its own sensor pixels, half a full-size pixel off the middle of the
++           block (G, the mean of its two greens, is in the middle).
++           Interpolate R and B bilinearly at the middle of the block, with the
++           neighbours on the other side (weights 9/16, 3/16, 3/16, 1/16), the
++           nearest pixel at the edges. */
++        size_t plane = size_t(height) * width;
++        ushort *copy = (ushort *)malloc(plane * 2 * sizeof *copy);
++        for (c = 0; c < 3; c += 2)
+         {
+-          row = grow;
+-          col = gcol;
+-          goto break2;
+-        }
+-        for (row = 0; row < 3; row++)
+-          for (col = 1; col < 4; col++)
+-            if (!(image[row * width + col][0] | image[row * width + col][2]))
+-              goto break2;
+-      break2:
+-        for (; row < height; row += 3)
+-          for (col = (col - 1) % 3 + 1; col < width - 1; col += 3)
++          int site = 0;
++          for (int i = 0; i < 4; i++)
++            if (FC(i >> 1, i & 1) == c)
++              site = i;
++          int dy = (site & 2) ? -1 : 1, dx = (site & 1) ? -1 : 1;
++          int col1 = dx > 0 ? 0 : 1, col2 = dx > 0 ? width - 1 : width;
++          int edge = dx > 0 ? width - 1 : 0;
++          ushort *v = copy + (c >> 1) * plane;
++          for (size_t i = 0; i < plane; i++)
++            v[i] = image[i][c];
++#ifdef LIBRAW_USE_OPENMP
++#pragma omp parallel for default(shared) private(row, col) schedule(static)
++#endif
++          for (row = 0; row < height; row++)
+           {
+-            img = image + row * width + col;
+-            for (c = 0; c < 3; c += 2)
+-              img[0][c] = (img[-1][c] + img[1][c]) >> 1;
++            int row2 = row + dy;
++            if (row2 < 0 || row2 >= height)
++              row2 = row;
++            const ushort *p = v + size_t(row) * width;
++            const ushort *q = v + size_t(row2) * width;
++            ushort(*pix)[4] = image + size_t(row) * width;
++            for (col = col1; col < col2; col++)
++              pix[col][c] = (9 * p[col] + 3 * p[col + dx] + 3 * q[col] +
++                             q[col + dx] + 8) >> 4;
++            pix[edge][c] = (12 * p[edge] + 4 * q[edge] + 8) >> 4;
+           }
++        }
++        free(copy);
+       }
+     }
+     else
+diff --git src/preprocessing/raw2image.cpp src/preprocessing/raw2image.cpp
+index 899aad3..7e59ca6 100644
+--- src/preprocessing/raw2image.cpp
++++ src/preprocessing/raw2image.cpp
+@@ -270,10 +270,351 @@ void LibRaw::copy_fuji_uncropped(unsigned short cblack[4],
+   }
+ }
+ 
++/* Half-size X-Trans: the taps of each half-size pixel, per phase (row % 3,
++   col % 3 of the half-size pixel) and colour, in the 6x6 full-size window
++   centred on its 2x2 block (rows and columns -2 to 3 from the block's top
++   left pixel). Each colour is interpolated linearly at the middle m of the
++   block from its nearest sites: the Delaunay triangle of the colour's sites
++   that contains m, with m's barycentric coordinates as weights (sum 4096).
++   When m lies on an edge of that triangle, or in a cell of 4 co-circular
++   sites (two triangulations equally valid), the 4 sites of the quad are
++   used: bilinear interpolation if they form a parallelogram, else the mean
++   of m's barycentric weights in the triangles of 3 of them that contain m.
++   The weights are >= 0 and the centroid of each colour's taps is exactly
++   m (except in xtrans_half_table's fallback, for layouts unlike Fuji's):
++   the three colours of a pixel are sampled at the same place, the same for
++   all the phases, so edges get no colour fringes from the CFA layout. */
++struct xtrans_half_tap
++{
++  short dy, dx, w;
++};
++struct xtrans_half_taps
++{
++  int n[3][3][3];
++  xtrans_half_tap t[3][3][3][36];
++};
++
++/* Coordinates are doubled, so that m = (1, 1) and the sites are even. */
++static INT64 xtrans_orient(const int *a, const int *b, const int *c)
++{
++  return INT64(b[1] - a[1]) * (c[0] - a[0]) - INT64(b[0] - a[0]) * (c[1] - a[1]);
++}
++
++static INT64 xtrans_incircle(const int *a, const int *b, const int *c,
++                             const int *d)
++{
++  INT64 ax = a[1] - d[1], ay = a[0] - d[0], bx = b[1] - d[1], by = b[0] - d[0],
++        cx = c[1] - d[1], cy = c[0] - d[0];
++  return (ax * ax + ay * ay) * (bx * cy - by * cx) -
++         (bx * bx + by * by) * (ax * cy - ay * cx) +
++         (cx * cx + cy * cy) * (ax * by - ay * bx);
++}
++
++/* Barycentric weights of m in triangle (s[i], s[j], s[k]) added to w[]
++   (times f); false if the triangle is degenerate or does not contain m. */
++static bool xtrans_bary(const int (*s)[2], int i, int j, int k, double f,
++                        double *w)
++{
++  static const int m[2] = {1, 1};
++  INT64 d = xtrans_orient(s[i], s[j], s[k]);
++  if (d == 0)
++    return false;
++  INT64 a = xtrans_orient(m, s[j], s[k]), b = xtrans_orient(s[i], m, s[k]),
++        c = xtrans_orient(s[i], s[j], m);
++  if (d < 0)
++  {
++    d = -d;
++    a = -a;
++    b = -b;
++    c = -c;
++  }
++  if (a < 0 || b < 0 || c < 0)
++    return false;
++  if (w)
++  {
++    w[i] += f * a / d;
++    w[j] += f * b / d;
++    w[k] += f * c / d;
++  }
++  return true;
++}
++
++/* The weights of one phase and colour, from n window sites s[] and the
++   np sites p[] of the colour around the window (for the Delaunay test).
++   False if no Delaunay triangle of the window's sites contains m: a layout
++   unlike Fuji's, e.g. one whose triangle around m needs a site outside the
++   window, even when other window triangles contain m. */
++static bool xtrans_tri_weights(const int (*s)[2], int n, const int (*p)[2],
++                               int np, double *w)
++{
++  int tri[64][3], nt = 0;
++  for (int i = 0; i < n; i++)
++    for (int j = i + 1; j < n; j++)
++      for (int k = j + 1; k < n && nt < 64; k++)
++      {
++        if (!xtrans_bary(s, i, j, k, 0, nullptr))
++          continue;
++        INT64 o = xtrans_orient(s[i], s[j], s[k]);
++        bool empty = true;
++        for (int q = 0; q < np && empty; q++)
++          empty = (o > 0 ? 1 : -1) * xtrans_incircle(s[i], s[j], s[k], p[q]) <= 0 ||
++                  (p[q][0] == s[i][0] && p[q][1] == s[i][1]) ||
++                  (p[q][0] == s[j][0] && p[q][1] == s[j][1]) ||
++                  (p[q][0] == s[k][0] && p[q][1] == s[k][1]);
++        if (empty)
++        {
++          tri[nt][0] = i;
++          tri[nt][1] = j;
++          tri[nt][2] = k;
++          nt++;
++        }
++      }
++  if (nt == 0)
++    return false;
++  /* the sites used by the containing Delaunay triangles, and whether they
++     all give the same weights with 3 non-zero ones (the plain case) */
++  double w0[36] = {0}, w1[36];
++  xtrans_bary(s, tri[0][0], tri[0][1], tri[0][2], 1, w0);
++  int nz = 0;
++  for (int i = 0; i < n; i++)
++    nz += w0[i] > 1e-9;
++  bool plain = nz == 3;
++  int cell[36], nc = 0;
++  for (int t = 0; t < nt; t++)
++  {
++    for (int i = 0; i < n; i++)
++      w1[i] = 0;
++    xtrans_bary(s, tri[t][0], tri[t][1], tri[t][2], 1, w1);
++    for (int i = 0; i < n; i++)
++      if (fabs(w1[i] - w0[i]) > 1e-9)
++        plain = false;
++    for (int v = 0; v < 3; v++)
++    {
++      int c = 0;
++      while (c < nc && cell[c] != tri[t][v])
++        c++;
++      if (c == nc)
++        cell[nc++] = tri[t][v];
++    }
++  }
++  for (int i = 0; i < n; i++)
++    w[i] = 0;
++  if (plain)
++  {
++    for (int i = 0; i < n; i++)
++      w[i] = w0[i];
++    return true;
++  }
++  if (nc == 4)
++  {
++    /* a parallelogram: the diagonals pa-pb and pc-pd share their midpoint;
++       bilinear in its coordinates (origin pa, axes pc - pa and pd - pa) */
++    static const int pair[3][4] = {{0, 1, 2, 3}, {0, 2, 1, 3}, {0, 3, 1, 2}};
++    for (int r = 0; r < 3; r++)
++    {
++      const int *pa = s[cell[pair[r][0]]], *pb = s[cell[pair[r][1]]],
++                *pc = s[cell[pair[r][2]]], *pd = s[cell[pair[r][3]]];
++      if (pa[0] + pb[0] != pc[0] + pd[0] || pa[1] + pb[1] != pc[1] + pd[1])
++        continue;
++      double e1y = pc[0] - pa[0], e1x = pc[1] - pa[1], e2y = pd[0] - pa[0],
++             e2x = pd[1] - pa[1], my = 1 - pa[0], mx = 1 - pa[1];
++      double det = e1y * e2x - e1x * e2y;
++      double u = (my * e2x - mx * e2y) / det, v = (e1y * mx - e1x * my) / det;
++      if (u < -1e-12 || u > 1 + 1e-12 || v < -1e-12 || v > 1 + 1e-12)
++        continue;
++      w[cell[pair[r][0]]] = (1 - u) * (1 - v);
++      w[cell[pair[r][2]]] = u * (1 - v);
++      w[cell[pair[r][1]]] = u * v;
++      w[cell[pair[r][3]]] = (1 - u) * v;
++      return true;
++    }
++  }
++  /* else the mean of the distinct barycentric weightings of m by the
++     triangles of 3 cell sites (of the containing Delaunay triangles if the
++     cell has more than 4 sites) */
++  double vec[64][36];
++  int nv = 0;
++  int ntry = nc == 4 ? 4 : nt;
++  for (int t = 0; t < ntry && nv < 64; t++)
++  {
++    int a, b, c;
++    if (nc == 4)
++    {
++      a = cell[t == 3 ? 1 : 0];
++      b = cell[t >= 2 ? 2 : 1];
++      c = cell[t >= 1 ? 3 : 2];
++    }
++    else
++    {
++      a = tri[t][0];
++      b = tri[t][1];
++      c = tri[t][2];
++    }
++    for (int i = 0; i < n; i++)
++      vec[nv][i] = 0;
++    if (!xtrans_bary(s, a, b, c, 1, vec[nv]))
++      continue;
++    bool dup = false;
++    for (int u = 0; u < nv && !dup; u++)
++    {
++      dup = true;
++      for (int i = 0; i < n; i++)
++        if (fabs(vec[u][i] - vec[nv][i]) > 1e-9)
++          dup = false;
++    }
++    if (!dup)
++      nv++;
++  }
++  for (int u = 0; u < nv; u++)
++    for (int i = 0; i < n; i++)
++      w[i] += vec[u][i] / nv;
++  return nv > 0;
++}
++
++static void xtrans_half_table(const char xtrans[6][6], xtrans_half_taps *k)
++{
++  for (int pi = 0; pi < 3; pi++)
++    for (int pj = 0; pj < 3; pj++)
++      for (int c = 0; c < 3; c++)
++      {
++        int s[36][2], p[324][2], n = 0, np = 0;
++        double w[36];
++        for (int y = -2; y <= 3; y++)
++          for (int x = -2; x <= 3; x++)
++            if (xtrans[(2 * pi + y + 6) % 6][(2 * pj + x + 6) % 6] == c)
++            {
++              s[n][0] = 2 * y;
++              s[n][1] = 2 * x;
++              n++;
++            }
++        for (int y = -8; y <= 9; y++)
++          for (int x = -8; x <= 9; x++)
++            if (xtrans[(2 * pi + y + 12) % 6][(2 * pj + x + 12) % 6] == c)
++            {
++              p[np][0] = 2 * y;
++              p[np][1] = 2 * x;
++              np++;
++            }
++        k->n[pi][pj][c] = 0;
++        if (n == 0)
++          continue; /* no site of this colour: it stays 0, as in stock LibRaw */
++        if (!xtrans_tri_weights(s, n, p, np, w))
++        {
++          /* no Delaunay triangle of the window's sites contains m (a file
++             may give any 6x6 layout; never with Fuji's): the
++             Gaussian-weighted mean of the sites, whose centroid is not
++             exact */
++          double sum = 0;
++          for (int i = 0; i < n; i++)
++          {
++            double oy = 0.5 * s[i][0] - 0.5, ox = 0.5 * s[i][1] - 0.5;
++            w[i] = exp(-(oy * oy + ox * ox) / (2 * 1.5 * 1.5));
++            sum += w[i];
++          }
++          for (int i = 0; i < n; i++)
++            w[i] /= sum;
++        }
++        int total = 0, big = -1, m = 0;
++        for (int i = 0; i < n; i++)
++        {
++          short wi = short(floor(w[i] * 4096 + 0.5));
++          if (wi <= 0)
++            continue;
++          k->t[pi][pj][c][m].dy = s[i][0] / 2;
++          k->t[pi][pj][c][m].dx = s[i][1] / 2;
++          k->t[pi][pj][c][m].w = wi;
++          total += wi;
++          if (big < 0 || wi > k->t[pi][pj][c][big].w)
++            big = m;
++          m++;
++        }
++        k->t[pi][pj][c][big].w += 4096 - total;
++        k->n[pi][pj][c] = m;
++      }
++}
++
+ void LibRaw::copy_bayer(unsigned short cblack[4], unsigned short *dmaxp)
+ {
+   // Both cropped and uncropped
+   int maxHeight = MIN(int(S.height),int(S.raw_height)-int(S.top_margin));
++  if (imgdata.idata.filters == LIBRAW_XTRANS && IO.shrink && O.half_size)
++  {
++    /* Half-size X-Trans: each pixel gets all three colours, interpolated at
++       the middle of its 2x2 block (see xtrans_half_table). Rows and columns
++       past the image edges are read one period (6) inside, where the colours
++       are the same (clamped to the image in images smaller than 6x6). */
++    xtrans_half_taps *k = (xtrans_half_taps *)malloc(sizeof *k);
++    xtrans_half_table(imgdata.idata.xtrans, k);
++    int maxWidth = MIN(int(S.width), int(S.raw_width) - int(S.left_margin));
++    int ih = (maxHeight + 1) >> 1, iw = (maxWidth + 1) >> 1;
++#if defined(LIBRAW_USE_OPENMP)
++#pragma omp parallel for schedule(static) default(shared)
++#endif
++    for (int i = 0; i < ih; i++)
++    {
++      const ushort *rows[6];
++      for (int y = 0; y < 6; y++)
++      {
++        int r = 2 * i - 2 + y;
++        if (r < 0)
++          r += 6;
++        else if (r >= maxHeight)
++          r -= 6;
++        r = MAX(0, MIN(r, maxHeight - 1));
++        rows[y] = imgdata.rawdata.raw_image +
++                  size_t(r + S.top_margin) * S.raw_pitch / 2 + S.left_margin;
++      }
++      unsigned short ldmax = 0;
++      for (int y = 2; y < 4 && 2 * i + y - 2 < maxHeight; y++)
++        for (int col = 0; col < maxWidth; col++)
++        {
++          unsigned short val = rows[y][col];
++          int cc = fcol(2 * i + y - 2, col);
++          if (val > cblack[cc] && val - cblack[cc] > ldmax)
++            ldmax = val - cblack[cc];
++        }
++      for (int j = 0; j < iw; j++)
++      {
++        int pi = i % 3, pj = j % 3;
++        ushort *pix = imgdata.image[size_t(i) * S.iwidth + j];
++        for (int c = 0; c < 3; c++)
++        {
++          const xtrans_half_tap *t = k->t[pi][pj][c];
++          int sum = 0;
++          int n = k->n[pi][pj][c], b = cblack[c];
++          if (j >= 1 && 2 * j + 3 < maxWidth)
++            for (int q = 0; q < n; q++)
++            {
++              int val = rows[t[q].dy + 2][2 * j + t[q].dx] - b;
++              sum += t[q].w * (val > 0 ? val : 0);
++            }
++          else
++            for (int q = 0; q < n; q++)
++            {
++              int x = 2 * j + t[q].dx;
++              if (x < 0)
++                x += 6;
++              else if (x >= maxWidth)
++                x -= 6;
++              x = MAX(0, MIN(x, maxWidth - 1));
++              int val = rows[t[q].dy + 2][x] - b;
++              sum += t[q].w * (val > 0 ? val : 0);
++            }
++          sum = (sum + 2048) >> 12;
++          pix[c] = sum < 0 ? 0 : (sum > 65535 ? 65535 : sum);
++        }
++      }
++#if defined(LIBRAW_USE_OPENMP)
++#pragma omp critical(dataupdate)
++#endif
++      {
++        if (*dmaxp < ldmax)
++          *dmaxp = ldmax;
++      }
++    }
++    free(k);
++    return;
++  }
+ #if defined(LIBRAW_USE_OPENMP)
+ #pragma omp parallel for schedule(dynamic) default(none) shared(dmaxp) firstprivate(cblack, maxHeight)
+ #endif

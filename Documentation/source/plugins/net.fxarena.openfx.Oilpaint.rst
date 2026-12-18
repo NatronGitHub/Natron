@@ -9,7 +9,7 @@ Oilpaint node
 
 |pluginIcon| 
 
-*This documentation is for version 2.1 of Oilpaint (net.fxarena.openfx.Oilpaint).*
+*This documentation is for version 3.0 of Oilpaint (net.fxarena.openfx.Oilpaint).*
 
 Description
 -----------
@@ -34,13 +34,11 @@ Controls
 
 .. cssclass:: longtable
 
-+-------------------------+---------+---------+-------------------------------------------------------------------------------------------------------+
-| Parameter / script name | Type    | Default | Function                                                                                              |
-+=========================+=========+=========+=======================================================================================================+
-| Radius / ``radius``     | Double  | 1       | Adjust radius                                                                                         |
-+-------------------------+---------+---------+-------------------------------------------------------------------------------------------------------+
-| OpenMP / ``openmp``     | Boolean | Off     | Enable/Disable OpenMP support. This will enable the plugin to use as many threads as allowed by host. |
-+-------------------------+---------+---------+-------------------------------------------------------------------------------------------------------+
++-------------------------+--------+---------+---------------+
+| Parameter / script name | Type   | Default | Function      |
++=========================+========+=========+===============+
+| Radius / ``radius``     | Double | 1       | Adjust radius |
++-------------------------+--------+---------+---------------+
 
 .. |pluginIcon| image:: net.fxarena.openfx.Oilpaint.png
    :width: 10.0%

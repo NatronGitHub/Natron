@@ -50,7 +50,6 @@
 #include "Engine/GPURenderMetal.h"
 #include "Engine/Image.h"
 #include "Engine/KnobTypes.h"
-#include "Engine/LogEntry.h"
 #include "Engine/Node.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
@@ -457,16 +456,7 @@ TEST_F(MetalRender, StoredDeviceGone)
     const std::string saved = stored->getValue();
     const std::vector<int> savedEnabled = backend->enabledDevices();
 
-    const auto warnings = [] {
-        std::list<LogEntry> log;
-        appPTR->getErrorLog_mt_safe(&log);
-        int n = 0;
-        for (const LogEntry& e : log) {
-            n += e.message.contains( QString::fromUtf8("metal:deadbeef:") ) ? 1 : 0;
-        }
-
-        return n;
-    };
+    const auto warnings = [] { return NatronTest::errorLogCount("metal:deadbeef:"); };
     const int before = warnings();
     stored->setValue("metal:deadbeef:Missing GPU");
     settings->restoreGPUDevices(GPUApi::Metal);

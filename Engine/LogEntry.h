@@ -65,6 +65,10 @@ public:
     // Color identifying the entry
     LogEntryColor color;
 
+    // Already printed: when it was written (AppManager::writeToErrorLog_mt_safe() in background mode, or by its
+    // caller), or by a showErrorLog() that prints the log. showErrorLog() doesn't print it again
+    bool printed = false;
+
 };
 
 NATRON_NAMESPACE_EXIT

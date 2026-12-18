@@ -77,6 +77,17 @@ public:
 
     void setReadOnly(bool ro);
 
+    /**
+     * @brief Whether the field keeps the keyboard focus when the mouse goes over another panel or a viewer
+     * (Gui::isFocusStealingPossible()): from the click that gave it the focus until its text is committed with
+     * Return, and again as soon as text is typed. When Return commits it with the mouse already over another panel
+     * or a viewer, that one takes the focus at once.
+     **/
+    bool keepsHoverFocus() const
+    {
+        return !committedSinceFocusIn || uncommittedEdit;
+    }
+
 Q_SIGNALS:
 
     void textDropped();
@@ -86,6 +97,9 @@ Q_SIGNALS:
 protected:
 
 
+    virtual bool event(QEvent* e) OVERRIDE;
+    virtual void focusInEvent(QFocusEvent* e) OVERRIDE;
+    virtual void focusOutEvent(QFocusEvent* e) OVERRIDE;
     virtual void paintEvent(QPaintEvent* e) OVERRIDE;
     virtual void keyPressEvent(QKeyEvent* e) OVERRIDE;
     virtual void dropEvent(QDropEvent* e) OVERRIDE;
@@ -95,10 +109,23 @@ protected:
 
 private:
 
+    // A field of the main window or of a floating window (the panels', the viewers' and the editors' fields), as
+    // opposed to a dialog's field
+    bool isInPanelWindow() const;
+
+    // After a commit, a field of the main window or of a floating window forgets the text undo history of the
+    // committed text: Undo and Redo then go to Edit > Undo and Redo (event()), never to the text of an edit that is
+    // already committed
+    void clearTextUndoHistory();
+
+    // after Return, the mouse over another panel or a viewer gives it the focus (keepsHoverFocus())
+    void giveFocusToPanelUnderMouse();
 
     int animation;
     bool dirty;
     bool altered;
+    bool uncommittedEdit; // text typed since the last Return or focus out (editingFinished())
+    bool committedSinceFocusIn; // Return (editingFinished()) since the field got the focus
 };
 
 NATRON_NAMESPACE_EXIT

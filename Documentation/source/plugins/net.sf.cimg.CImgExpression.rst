@@ -1,7 +1,7 @@
 .. _net.sf.cimg.CImgExpression:
 
-GMICExpr node
-=============
+G’MIC Expression node
+=====================
 
 .. raw:: html
 
@@ -9,12 +9,12 @@ GMICExpr node
 
 |pluginIcon| 
 
-*This documentation is for version 2.1 of GMICExpr (net.sf.cimg.CImgExpression).*
+*This documentation is for version 2.2 of G’MIC Expression (net.sf.cimg.CImgExpression).*
 
 Description
 -----------
 
-Quickly generate or process image from mathematical formula evaluated for each pixel. Full documentation for `G’MIC <http://gmic.eu/>`__/`CImg <http://cimg.eu/>`__ expressions is reproduced below and available online from the `G’MIC help <http://gmic.eu/reference.shtml#section9>`__. The only additions of this plugin are the predefined variables ``T`` (current time) and ``K`` (render scale).
+Quickly generate or process image from mathematical formula evaluated for each pixel. Full documentation for `G’MIC <http://gmic.eu/>`__/`CImg <http://cimg.eu/>`__ expressions is reproduced below and available online from the `G’MIC help <http://gmic.eu/reference.shtml#section9>`__. The only additions of this plugin are the predefined variables ``T`` (current time), ``K`` (render scale), and ``X`` and ``Y`` (pixel coordinates in the full-size image). ``x`` and ``y`` are the column and row of the processed buffer: they start at 0 at the lower-left corner of the processed region (the render window within the region of definition), and are at the render scale. Use ``X`` and ``Y`` for an expression that gives the same image at any render scale (e.g. in proxy mode) and wherever the processed region starts.
 
 Uses the ‘fill’ function from the CImg library. CImg is a free, open-source library distributed under the CeCILL-C (close to the GNU LGPL) or CeCILL (compatible with the GNU GPL) licenses. It can be used in commercial applications (see http://cimg.eu).
 
@@ -23,7 +23,7 @@ Sample expressions
 
 -  ‘``j(sin(y/100/K+T/10)*20*K,sin(x/100/K+T/10)*20*K)``’ distorts the image with time-varying waves.
 -  ‘``0.5*(j(1)-j(-1))``’ estimates the X-derivative of an image with a classical finite difference scheme.
--  ‘``if(x%10==0,1,i)``’ draws blank vertical lines on every 10th column of an image.
+-  ‘``if(int(x/10)*10==x,1,i)``’ draws blank vertical lines on every 10th column of an image.
 -  ‘``sqrt(zr=-1.2+2.4*x/w;zi=-1.2+2.4*y/h;for(i=0,zr*zr+zi*zi<=4&&i<256,t=zr*zr-zi*zi+0.4;zi=2*zr*zi+0.2;zr=t; i=i+1))/255``’ draws the Mandelbrot fractal (give it a 1024x1024 image as input).
 
 Expression language
@@ -32,8 +32,21 @@ Expression language
 -  The expression is evaluated for each pixel of the selected images.
 -  The mathematical parser understands the following set of functions, operators and variables:
 
-   -  **Usual operators:** ``||`` (logical or), ``&&`` (logical and), ``|`` (bitwise or), ``&`` (bitwise and), ``!=``, ``==``, ``<=``, ``>=``, ``<``, ``>``, ``<<`` (left bitwise shift), ``>>`` (right bitwise shift), ``-``, ``+``, ``*``, ``/``, ``%`` (modulo), ``^`` (power), ``!`` (logical not), ``~`` (bitwise not), ``++``, ``--``, ``+=``, ``-=``, ``*=``, ``/=``, ``%=``, ``&=``, ``|=``, ``^=``, ``>>=``, ``<<=`` (in-place operators).
-   -  **Usual math functions:** ``abs()``, ``acos()``, ``arg()``, ``argkth()``, ``argmax()``, ``argmin()``, ``asin()``, ``atan()``, ``atan2()``, ``avg()``, ``bool()``, ``cbrt()``, ``ceil()``, ``cos()``, ``cosh()``, ``cut()``, ``exp()``, ``fact()``, ``fibo()``, ``floor()``, ``gauss()``, ``int()``, ``isval()``, ``isnan()``, ``isinf()``, ``isint()``, ``isbool()``, ``isfile()``, ``isdir()``, ``isin()``, ``kth()``, ``log()``, ``log2()``, ``log10()``, ``max()``, ``mean()``, med()\ ``,``\ min()\ ``,``\ narg()\ ``,``\ prod()\ ``,``\ rol()\ ``(left bit rotation),``\ ror()\ ``(right bit rotation),``\ round()\ ``,``\ sign()\ ``,``\ sin()\ ``,``\ sinc()\ ``,``\ sinh()\ ``,``\ sqrt()\ ``,``\ std()\ ``,``\ srand(_seed)\ ``,``\ sum()\ ``,``\ tan()\ ``,``\ tanh()\ ``,``\ variance()\ ``,``\ xor()\ ``.   * '``\ atan2(y,x)\ ``' is the version of '``\ atan()\ ``' with two arguments __'y'__ and __'x'__ (as in C/C\+\+).   * '``\ permut(k,n,with_order)\ ``' computes the number of permutations of __k__ objects from a set of __n__ objects.   * '``\ gauss(x,_sigma)\ ``' returns __'exp(-x\^2/(2\*s\^2))/sqrt(2\*pi\*sigma\^2)'__.   * '``\ cut(value,min,max)\ ``' returns value if it is in range __\[min,max\]__, or __min__ or __max__ otherwise.   * '``\ narg(a_1,…,a_N)\ ``' returns the number of specified arguments (here, __N__).   * '``\ arg(i,a_1,..,a_N)\ ``' returns the __ith__ argument __a_i__.   * '``\ isval()\ ``', '``\ isnan()\ ``', '``\ isinf()\ ``', '``\ isint()\ ``', '``\ isbool()\ ``' test the type of the given number or expression, and return __0 (false)__ or __1 (true)__.   * '``\ isfile()\ ``' (resp. '``\ isdir()\ ``') returns __0 (false)__ or __1 (true)__ whether its argument is a path to an existing file (resp. to a directory) or not.   * '``\ isin(v,a_1,…,a_n)\ ``' returns __0 (false)__ or __1 (true)__ whether the first value __'v'__ appears in the set of other values 'a_i'.   * '``\ argmin()\ ``', '``\ argmax()\ ``', '``\ kth()\ ``', '``\ max()\ ``', '``\ mean()\ ``', '``\ med()\ ``', '``\ min()\ ``', '``\ std()\ ``', '``\ sum()\ ``' and '``\ variance()\ ``' can be called with an arbitrary number of scalar/vector arguments.   * '``\ round(value,rounding_value,direction)`’ returns a rounded value. **‘direction’** can be **{ -1=to-lowest \| 0=to-nearest \| 1=to-highest }**.
+   -  **Usual operators:** ``||`` (logical or), ``&&`` (logical and), ``|`` (bitwise or), ``&`` (bitwise and), ``!=``, ``==``, ``<=``, ``>=``, ``<``, ``>``, ``<<`` (left bitwise shift), ``>>`` (right bitwise shift), ``-``, ``+``, ``*``, ``/``, the percent sign (modulo), ``^`` (power), ``!`` (logical not), ``~`` (bitwise not), ``++``, ``--``, ``+=``, ``-=``, ``*=``, ``/=``, the percent sign followed by ``=``, ``&=``, ``|=``, ``^=``, ``>>=``, ``<<=`` (in-place operators).
+   -  **Usual math functions:** ``abs()``, ``acos()``, ``arg()``, ``argkth()``, ``argmax()``, ``argmin()``, ``asin()``, ``atan()``, ``atan2()``, ``avg()``, ``bool()``, ``cbrt()``, ``ceil()``, ``cos()``, ``cosh()``, ``cut()``, ``exp()``, ``fact()``, ``fibo()``, ``floor()``, ``gauss()``, ``int()``, ``isval()``, ``isnan()``, ``isinf()``, ``isint()``, ``isbool()``, ``isfile()``, ``isdir()``, ``isin()``, ``kth()``, ``log()``, ``log2()``, ``log10()``, ``max()``, ``mean()``, med()\ ``,``\ min()\ ``,``\ narg()\ ``,``\ prod()\ ``,``\ rol()\ ``(left bit rotation),``\ ror()\ ``(right bit rotation),``\ round()\ ``,``\ sign()\ ``,``\ sin()\ ``,``\ sinc()\ ``,``\ sinh()\ ``,``\ sqrt()\ ``,``\ std()\ ``,``\ srand(\_seed)\ ``,``\ sum()\ ``,``\ tan()\ ``,``\ tanh()\ ``,``\ variance()\ ``,``\ xor()\`.
+
+      -  ‘``atan2(y,x)``’ is the version of ‘``atan()``’ with two arguments **‘y’** and **‘x’** (as in C/C++).
+      -  ‘``permut(k,n,with_order)``’ computes the number of permutations of **k** objects from a set of **n** objects.
+      -  ‘``gauss(x,_sigma)``’ returns **‘exp(-x^2/(2*s^2))/sqrt(2*pi*sigma^2)’**.
+      -  ‘``cut(value,min,max)``’ returns value if it is in range **[min,max]**, or **min** or **max** otherwise.
+      -  ‘``narg(a_1,...,a_N)``’ returns the number of specified arguments (here, **N**).
+      -  ‘``arg(i,a_1,..,a_N)``’ returns the **ith** argument **a_i**.
+      -  ‘``isval()``’, ‘``isnan()``’, ‘``isinf()``’, ‘``isint()``’, ‘``isbool()``’ test the type of the given number or expression, and return **0 (false)** or **1 (true)**.
+      -  ‘``isfile()``’ (resp. ‘``isdir()``’) returns **0 (false)** or **1 (true)** whether its argument is a path to an existing file (resp. to a directory) or not.
+      -  ‘``isin(v,a_1,...,a_n)``’ returns **0 (false)** or **1 (true)** whether the first value **‘v’** appears in the set of other values ‘a_i’.
+      -  ‘``argmin()``’, ‘``argmax()``’, ‘``kth()``’, ‘``max()``’, ‘``mean()``’, ‘``med()``’, ‘``min()``’, ‘``std()``’, ‘``sum()``’ and ‘``variance()``’ can be called with an arbitrary number of scalar/vector arguments.
+      -  ‘``round(value,rounding_value,direction)``’ returns a rounded value. **‘direction’** can be **{ -1=to-lowest \| 0=to-nearest \| 1=to-highest }**.
+
    -  **Variable names** below are pre-defined. They can be overridden.
 
       -  ‘``l``’: length of the associated list of images.
@@ -54,13 +67,14 @@ Expression language
       -  ‘``R``’,‘``G``’,‘``B``’ and ‘``A``’ are equivalent to ‘``i0``’, ‘``i1``’, ‘``i2``’ and ‘``i3``’ respectively.
       -  ‘``I``’: current vector-valued processed pixel in the associated image, if any (**0** otherwise). The number of vector components is equal to the number of image channels (e.g. **I = [ R,G,B ]** for a **RGB** image).
       -  You may add ‘``#ind``’ to any of the variable name above to retrieve the information for any numbered image **[ind]** of the list (when this makes sense). For instance ‘``ia#0``’ denotes the average value of the first image of the list).
-      -  ‘``x``’: current processed column of the associated image, if any (**0** otherwise).
-      -  ‘``y``’: current processed row of the associated image, if any (**0** otherwise).
+      -  ‘``x``’: current processed column of the associated image, if any (**0** otherwise). In this plugin, the column in the processed buffer at the render scale, from the left of the processed region (the render window within the region of definition).
+      -  ‘``y``’: current processed row of the associated image, if any (**0** otherwise). In this plugin, the row in the processed buffer at the render scale, from the bottom of the processed region.
       -  ‘``z``’: current processed slice of the associated image, if any (**0** otherwise).
       -  ‘``c``’: current processed channel of the associated image, if any (**0** otherwise).
       -  ‘``t``’: thread id when an expression is evaluated with multiple threads (**0** means ‘master thread’).
       -  ‘``T``’: current time [OpenFX-only].
       -  ‘``K``’: render scale (1 means full scale, 0.5 means half scale) [OpenFX-only].
+      -  ‘``X``’, ‘``Y``’: column and row of the current pixel in the full-size image, i.e. pixel coordinates at render scale 1 (**X=(x+x1+0.5)/K-0.5**, where **x1** is the left of the processed buffer, in pixels at the render scale: pixel centres map to pixel centres); they do not depend on the render scale or on where the processed region starts. An expression that assigns ``X`` or ``Y`` (``X=...``, ``const X=...``) keeps its own [OpenFX-only].
       -  ‘``e``’: value of e, i.e. **2.71828…**
       -  ‘``pi``’: value of pi, i.e. **3.1415926…**
       -  ‘``u``’: a random value between **[0,1]**, following a uniform distribution.
@@ -114,7 +128,7 @@ Expression language
       -  ‘``crop(_#ind,_x,_y,_z,_c,_dx,_dy,_dz,_dc,_boundary_conditions)``’ returns a vector whose values come from the cropped region of image **[ind]** (or from default image selected if ‘``ind``’ is not specified). Cropped region starts from point **(x,y,z,c)** and has a size of **dx x dy x dz x dc**. Arguments for coordinates and sizes can be omitted if they are not ambiguous (e.g. ‘``crop(#ind,x,y,dx,dy)``’ is a valid invocation of this function).
       -  ‘``draw(_#ind,S,x,y,z,c,dx,_dy,_dz,_dc,_opacity,_M,_max_M)``’ draws a sprite **S** in image **[ind]** (or in default image selected if ‘``ind``’ is not specified) at coordinates **(x,y,z,c)**. The size of the sprite **dx x dy x dz x dc** must be specified. You can also specify a corresponding opacity mask **M** if its size matches **S**.
       -  ‘``resize(#ind,w,_h,_d,_s,_interp,_boundary_conditions,cx,_cy,_cz,_cc)``’ resizes an image of the associated list with specified dimension and interpolation method. When using this, function, you should consider retrieving the (non-constant) image dimensions using the dynamic functions ‘``w(_#ind)``’, ‘``h(_#ind)``’, ‘``d(_#ind)``’, ‘``s(_#ind)``’, ‘``wh(_#ind)``’, ‘``whd(_#ind)``’ and ‘``whds(_#ind)``’ instead of the corresponding constant variables.
-      -  ‘``if(condition,expr_then,_expr_else)``’: return value of ‘``expr_then``’ or ‘``expr_else``’, depending on the value of ‘``condition``’ **(0=false, other=true)**. ‘``expr_else``’ can be omitted in which case **0** is returned if the condition does not hold. Using the ternary operator ‘``condition?expr_then[:expr_else]``’ gives an equivalent expression. For instance, expressions ‘``if(x%10==0,255,i)``’ and ‘``x%10?i:255``’ both draw blank vertical lines on every 10th column of an image.
+      -  ‘``if(condition,expr_then,_expr_else)``’: return value of ‘``expr_then``’ or ‘``expr_else``’, depending on the value of ‘``condition``’ **(0=false, other=true)**. ‘``expr_else``’ can be omitted in which case **0** is returned if the condition does not hold. Using the ternary operator ‘``condition?expr_then[:expr_else]``’ gives an equivalent expression. For instance, expressions ‘``if(int(x/10)*10==x,255,i)``’ and ‘``x-int(x/10)*10?i:255``’ both draw blank vertical lines on every 10th column of an image.
       -  ‘``dowhile(expression,_condition)``’ repeats the evaluation of ‘``expression``’ until ‘``condition``’ vanishes (or until ‘``expression``’ vanishes if no ‘``condition``’ is specified). For instance, the expression: ‘``if(N<2,N,n=N-1;F0=0;F1=1;dowhile(F2=F0+F1;F0=F1;F1=F2,n=n-1))``’ returns the Nth value of the Fibonacci sequence, for **N>=0** (e.g., **46368** for **N=24**). ‘``dowhile(expression,condition)``’ always evaluates the specified expression at least once, then check for the loop condition. When done, it returns the last value of ‘``expression``’.
       -  ‘``for(init,condition,_procedure,body)``’ first evaluates the expression ‘``init``’, then iteratively evaluates ‘``body``’ (followed by ‘``procedure``’ if specified) while ‘``condition``’ is verified (i.e. not zero). It may happen that no iteration is done, in which case the function returns **nan**. Otherwise, it returns the last value of ‘``body``’. For instance, the expression: ‘``if(N<2,N,for(n=N;F0=0;F1=1,n=n-1,F2=F0+F1;F0=F1;F1=F2))``’ returns the **Nth** value of the Fibonacci sequence, for **N>=0** (e.g., **46368** for **N=24**).
       -  ‘``whiledo(condition,expression)``’ is exactly the same as ‘``for(init,condition,expression)``’ without the specification of an initializing expression.
@@ -166,19 +180,23 @@ Controls
 
 .. cssclass:: longtable
 
-+------------------------------+---------+---------+------------------------------------------------------------------------------------------------------------------------------------+
-| Parameter / script name      | Type    | Default | Function                                                                                                                           |
-+==============================+=========+=========+====================================================================================================================================+
-| Expression / ``expression``  | String  | i       | G’MIC/CImg expression, see the plugin description/help, or http://gmic.eu/reference.shtml#section9                                 |
-+------------------------------+---------+---------+------------------------------------------------------------------------------------------------------------------------------------+
-| Help... / ``help``           | Button  |         | Display help for writing GMIC expressions.                                                                                         |
-+------------------------------+---------+---------+------------------------------------------------------------------------------------------------------------------------------------+
-| (Un)premult / ``premult``    | Boolean | Off     | Divide the image by the alpha channel before processing, and re-multiply it afterwards. Use if the input images are premultiplied. |
-+------------------------------+---------+---------+------------------------------------------------------------------------------------------------------------------------------------+
-| Invert Mask / ``maskInvert`` | Boolean | Off     | When checked, the effect is fully applied where the mask is 0.                                                                     |
-+------------------------------+---------+---------+------------------------------------------------------------------------------------------------------------------------------------+
-| Mix / ``mix``                | Double  | 1       | Mix factor between the original and the transformed image.                                                                         |
-+------------------------------+---------+---------+------------------------------------------------------------------------------------------------------------------------------------+
++------------------------------+---------+---------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Parameter / script name      | Type    | Default | Function                                                                                                                                                                                                                                                                                                                                                                  |
++==============================+=========+=========+===========================================================================================================================================================================================================================================================================================================================================================================+
+| Expression / ``expression``  | String  | i       | G’MIC/CImg expression, see the plugin description/help, or http://gmic.eu/reference.shtml#section9                                                                                                                                                                                                                                                                        |
++------------------------------+---------+---------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Help... / ``help``           | Button  |         | Display help for writing G’MIC expressions.                                                                                                                                                                                                                                                                                                                               |
++------------------------------+---------+---------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Invert Mask / ``maskInvert`` | Boolean | Off     | When checked, the effect is fully applied where the mask is 0.                                                                                                                                                                                                                                                                                                            |
++------------------------------+---------+---------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Fringe / ``maskFringe``      | Boolean | Off     | When checked, the effect is only applied at the soft edge of the mask: fully where the mask is 0.5, less and less towards 0 and 1, and not where the mask is 0 or 1 (the weight is 4m(1-m), with the mask value m clamped to 0..1). With Invert Mask, the opposite: the effect is applied fully outside and inside the mask, where it is 0 or 1, and not where it is 0.5. |
++------------------------------+---------+---------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| (Un)premult / ``premult``    | Boolean | Off     | Divide the image by the alpha channel before processing, and re-multiply it afterwards. Use if the input images are premultiplied.                                                                                                                                                                                                                                        |
++------------------------------+---------+---------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Invert / ``premultInvert``   | Boolean | Off     | When checked, (un)premult divides by 1 - alpha before processing, and re-multiplies by it afterwards, instead of alpha.                                                                                                                                                                                                                                                   |
++------------------------------+---------+---------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Mix / ``mix``                | Double  | 1       | Mix factor between the original and the transformed image.                                                                                                                                                                                                                                                                                                                |
++------------------------------+---------+---------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 
 .. |pluginIcon| image:: net.sf.cimg.CImgExpression.png
    :width: 10.0%

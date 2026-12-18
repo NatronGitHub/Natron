@@ -1,17 +1,17 @@
 #!/bin/sh
 # Set up a rockylinux/rockylinux:9 container for the Natron Linux SDK archive
-# (natron-sdk-linux-<arch>-<hash>.tar.zst on the linux-sdk release, #2156), the SDK_HOME of the
-# Rocky Linux 9 SDK image (tools/docker/natron-sdk-rockylinux): installs the system packages that
+# (natron-sdk-linux-<arch>-<id>.tar.zst on the linux-sdk release, #2156), the SDK_HOME of the
+# Rocky Linux 9 SDK image (tools/docker/natron-sdk-rockylinux) that tools/sdk-pins.txt pins: installs the system packages that
 # the image has (natron-sdk-rpms.txt, "<name> <name>-<version>-<release>.<arch>" lines: the
 # Rocky 9 toolchain, gcc-toolset, the -devel packages), as root, in the container: the versions
 # of the image if dnf still has them all, else the current ones, with a warning. This route is
 # rolling (the container and its packages move): a job that must be pinned (to skip an
-# unchanged weekly) uses the image ghcr.io/natrongithub/natron-sdk-rockylinux9:<hash> instead.
+# unchanged weekly) uses the pinned image, ghcr.io/natrongithub/natron-sdk-rockylinux9@sha256:<digest>.
 # The archive is unpacked at its own path, /opt/Natron-sdk (its pkg-config files, Qt and Python
 # have that prefix built in), e.g. mounted there. Then ". /opt/Natron-sdk/natron-sdk-env.sh"
 # sets the environment of the image (PATH with the gcc-toolset and the SDK, PKG_CONFIG_PATH,
 # LD_LIBRARY_PATH, ...), and the build runs under "scl enable gcc-toolset-14 --", as in CI.
-# linux_packages.yml copies this script into the archive (its sdk_archive job).
+# linux_sdk.yml copies this script into the archive (its publish job).
 #
 #   /opt/Natron-sdk/natron-sdk-setup.sh
 set -eu

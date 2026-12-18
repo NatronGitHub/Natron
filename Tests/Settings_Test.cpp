@@ -24,6 +24,7 @@
 
 #include "Global/Macros.h"
 
+#include <algorithm>
 #include <iostream>
 #include <list>
 #include <map>
@@ -38,11 +39,14 @@
 #include <QtCore/QStandardPaths>
 #include <QtCore/QString>
 #include <QtCore/QTemporaryDir>
+#include <QtCore/QThread>
+#include <QtCore/QThreadPool>
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/KnobFile.h"
 #include "Engine/KnobTypes.h"
+#include "Engine/MemoryInfo.h"
 #include "Engine/Project.h"
 #include "Engine/Settings.h"
 
@@ -325,4 +329,36 @@ TEST(ProjectPaths, BuiltinOcioConfigKeepsOcioPathVariable)
     env.clear();
     project->getEnvironmentVariables(env);
     EXPECT_EQ("/NatronTest/other", env[NATRON_OCIO_ENV_VAR_NAME]);
+}
+
+// #2885: AppManager::setNThreadsToRender(), which Settings::restoreSettings() calls at launch with the restored
+// value (the default 0 with --no-settings) and which changes no knob, sizes the global thread pool: 0 gives
+// min(hardware threads, RAM / 3.5 GiB), at least 1, -1 gives 1, and a count gives that count. The pool kept Qt's
+// default size until the setting changed.
+TEST(Settings, NumberOfRenderThreadsSizesTheThreadPool)
+{
+    ASSERT_TRUE( appPTR );
+    QThreadPool* pool = QThreadPool::globalInstance();
+    const int maxThreadCount = pool->maxThreadCount();
+    int nThreadsToRender = 0;
+    int nThreadsPerEffect = 0;
+    appPTR->getNThreadsSettings(&nThreadsToRender, &nThreadsPerEffect);
+
+    const unsigned long long ramPerThread = 3584ULL * 1024ULL * 1024ULL; // 3.5 GiB
+    const int guessed = (int)std::min<unsigned long long>( std::max<unsigned long long>(1, getSystemTotalRAM() / ramPerThread),
+                                                           std::max( 1, QThread::idealThreadCount() ) );
+    const int otherSize = (guessed == 1) ? 2 : 1;
+
+    pool->setMaxThreadCount(otherSize);
+    appPTR->setNThreadsToRender(0);
+    EXPECT_EQ( guessed, pool->maxThreadCount() );
+
+    appPTR->setNThreadsToRender(-1);
+    EXPECT_EQ( 1, pool->maxThreadCount() );
+
+    appPTR->setNThreadsToRender(3);
+    EXPECT_EQ( 3, pool->maxThreadCount() );
+
+    appPTR->setNThreadsToRender(nThreadsToRender);
+    pool->setMaxThreadCount(maxThreadCount);
 }

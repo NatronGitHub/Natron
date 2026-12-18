@@ -2138,6 +2138,8 @@ ViewerGL::mousePressEvent(QMouseEvent* e)
     if ( !overlaysCaught &&
          buttonDownIsRight(e) ) {
         _imp->menu->exec( mapToGlobal( e->pos() ) );
+        // the menu took the release: no pen up will come for this pen down (ViewerTab's hasPenDown means that one will)
+        _imp->viewerTab->notifyOverlaysPenCancelled();
         overlaysCaught = true;
     }
     if ( !overlaysCaught &&
@@ -3214,9 +3216,7 @@ ViewerGL::focusInEvent(QFocusEvent* e)
     if ( !_imp->viewerTab->getGui() ) {
         return;
     }
-    if ( _imp->viewerTab->notifyOverlaysFocusGained(RenderScale::fromMipmapLevel(getCurrentMipmapLevel())) ) {
-        update();
-    }
+    // the overlays get GainFocus when the focus comes into the ViewerTab's widget tree (ViewerTab::updateOverlaysFocus())
     QOpenGLWidget::focusInEvent(e);
 }
 
@@ -3230,9 +3230,7 @@ ViewerGL::focusOutEvent(QFocusEvent* e)
         return;
     }
 
-    if ( _imp->viewerTab->notifyOverlaysFocusLost(RenderScale::fromMipmapLevel(getCurrentMipmapLevel())) ) {
-        update();
-    }
+    // the overlays get LoseFocus when the focus leaves the ViewerTab's widget tree (ViewerTab::updateOverlaysFocus())
     QOpenGLWidget::focusOutEvent(e);
 }
 

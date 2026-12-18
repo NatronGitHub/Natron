@@ -7,7 +7,7 @@ provides=("${MINGW_PACKAGE_PREFIX}-natron_${_realname}-lgpl")
 replaces=("${MINGW_PACKAGE_PREFIX}-natron_${_realname}-lgpl")
 conflicts=("${MINGW_PACKAGE_PREFIX}-natron_${_realname}-lgpl" "${MINGW_PACKAGE_PREFIX}-${_realname}-lgpl")
 pkgver=0.22.3
-pkgrel=2
+pkgrel=4
 pkgdesc="Library for reading RAW files obtained from digital photo cameras (mingw-w64)"
 arch=('any')
 mingw_arch=('ucrt64' 'clangarm64')
@@ -25,17 +25,24 @@ options=('staticlibs' 'strip')
 # LGPL build of LibRaw for COMMERCIAL Natron builds (NATRON_LICENSE=COMMERCIAL uses $MINGW_PREFIX/libraw-lgpl).
 # Same tree as natron_libraw-gpl3 (patch-libraw-0.22.3-gpl-demosaic-packs.diff, from
 # https://github.com/devernay/LibRaw/commit/56970694), but with no demosaic pack enabled.
+# patch-libraw-0.22.3-half-size-centre.diff: half-size output with the three colours at the middle of each 2x2 block
+# (R and B interpolated there for 2x2 Bayer images; each colour interpolated linearly there from its nearest sites
+# for X-Trans images),
+# https://github.com/NatronGitHub/openfx-io/issues/702, as on macOS and Linux.
 # The old LibRaw_force-openmp/obsolete-macros/wsock32 patches are no longer needed with 0.22.3.
 source=("https://www.libraw.org/data/${_realname}-${pkgver}.tar.gz"
         "patch-libraw-0.22.3-gpl-demosaic-packs.diff"
+        "patch-libraw-0.22.3-half-size-centre.diff"
 	)
 sha256sums=('789f3c33466210a1a0907f747a97c715d21bbf4af712f257fcbbd90111b227e4'
             '5ef23708e76501d3d63bc47cd6cc25029dc9635204c242c704ff87912c541822'
+            '0e91e111e6c40081d50f236c198e10ef5069f00def33b89e84d5a90d67f60f76'
 	    )
 
 prepare() {
   cd "${srcdir}/${_realname}-${pkgver}"
   patch -Np1 -i "${srcdir}/patch-libraw-0.22.3-gpl-demosaic-packs.diff"
+  patch -Np1 -i "${srcdir}/patch-libraw-0.22.3-half-size-centre.diff"
   autoreconf -ifv
 }
 

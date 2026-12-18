@@ -43,12 +43,12 @@ GCC_DIAG_SUGGEST_OVERRIDE_ON
 
 public:
 
-    static EffectInstance* BuildEffect(NodePtr n)
-    {
-        return new TrackerNode(n);
-    }
+    // A Tracker of the latest major, kTrackerNodeMajorVersion (Engine/TrackerContext.h)
+    static EffectInstance* BuildEffect(NodePtr n);
 
-    TrackerNode(NodePtr node);
+    // majorVersion: kTrackerNodeMajorVersion, or kTrackerNodeMajorVersion1 (the Tracker of Natron 2.5, TrackerNode1)
+    TrackerNode(NodePtr node,
+                int majorVersion);
 
     virtual ~TrackerNode();
 
@@ -59,7 +59,7 @@ public:
 
     virtual int getMajorVersion() const OVERRIDE FINAL WARN_UNUSED_RETURN
     {
-        return 1;
+        return _majorVersion;
     }
 
     virtual int getMinorVersion() const OVERRIDE FINAL WARN_UNUSED_RETURN
@@ -164,7 +164,15 @@ private:
 
 private:
 
+    const int _majorVersion;
     std::unique_ptr<TrackerNodePrivate> _imp;
+};
+
+// The obsolete version 1 of the Tracker, the Tracker of Natron 2.5 (kTrackerNodeMajorVersion1): the builder of its
+// plug-in (AppManager::loadBuiltinNodePlugins())
+struct TrackerNode1
+{
+    static EffectInstance* BuildEffect(NodePtr n);
 };
 
 NATRON_NAMESPACE_EXIT

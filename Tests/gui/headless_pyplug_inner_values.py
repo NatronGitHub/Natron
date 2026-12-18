@@ -2,16 +2,16 @@
 
 Needs Tests/data/pyplugs in NATRON_PLUGIN_PATH (set by Tests/CMakeLists.txt), which has two versions of the PyPlug
 (NatronTestInnerValues.py and NatronTestInnerValuesV2.py) and a PyPlug that makes it (NatronTestInnerValuesOuter.py).
-When a project loads a PyPlug instance from its script ("Load PyPlugs in projects from .py if possible", the
-default), the script makes the nodes inside it, then the values that the project saved for them replace the
-script's: parameters (also set back to their default value), Roto shapes, tracks, expressions (also changed or
-removed), in a Group or a PyPlug inside the PyPlug too, and the aliases that the script made are kept. The version
-of the PyPlug that the project saved is used, although a newer one is installed. An instance that was not edited
-has the script's values. A saved node that the script doesn't make, or makes with another plug-in, keeps the
-script's values, and that is not an error of the load. A project saved with another version of the PyPlug than the
-one found (NatronRenderer answers "yes" to "use the other version?") gets that version's values. In a project saved
-by Natron 2.5 the saved values go over the script's. A Python project (.py) restores the parameters of the nodes
-too.
+When a project loads a PyPlug instance from its script ("Load PyPlugs in projects from .py if possible", the default),
+the script makes the nodes inside it, then the values that the project saved for them replace the script's: parameters
+(also set back to their default value), Roto shapes (also when all of them were removed: the empty base layer is saved),
+tracks, expressions (also changed or removed), in a Group or a PyPlug inside the PyPlug too, and the aliases that the
+script made are kept. The version of the PyPlug that the project saved is used, although a newer one is installed. An
+instance that was not edited has the script's values. A saved node that the script doesn't make, or makes with another
+plug-in, keeps the script's values, and that is not an error of the load. A project saved with another version of the
+PyPlug than the one found loads the instance from the nodes that it saved, with their values. In a project saved by
+Natron 2.5 the saved values go over the script's. A Python project (.py), which writes each PyPlug instance as its
+Group, restores the whole state of its nodes too.
 """
 import os
 import re
@@ -65,9 +65,6 @@ SCRIPT_STATE = {"premultiply": False, "feather": 10., "opacity": ("thisGroup.amo
 EDITED_STATE = {"premultiply": True, "feather": 25., "opacity": ("thisGroup.amount.get() / 2", 0.375),
                 "otherMaskInvert": False, "otherMix": ("", 0.3),
                 "subPremultiply": True, "subOpacity": 0.4, "track": (15., 20.), "shapes": 1}
-# the values of the script, with the parameters of the PyPlug node edited
-SCRIPT_STATE_EDITED_PYPLUG = dict(SCRIPT_STATE, opacity=("thisGroup.amount.get()", 0.75),
-                                  otherMix=("thisGroup.amount.get()", 0.75), subOpacity=0.4)
 
 
 def edit(app, name):
@@ -86,6 +83,13 @@ def edit(app, name):
     center = app.getNode(name + ".Tracker").getTrackerContext().getTrackByName("corner").getParam("centerPoint")
     center.setValue(15., 0)
     check(state(app, name) == EDITED_STATE, "edited %s: %s" % (name, state(app, name)))
+
+
+def shape_count(app, name):
+    """The number of shapes of the Roto node inside the PyPlug instance name."""
+    roto = app.getNode(name + ".Roto")
+    check(roto is not None, "no Roto node in " + name)
+    return len(roto.getRotoContext().getBaseLayer().getChildren())
 
 
 def load(app, path):
@@ -113,6 +117,14 @@ def main(app):
     check(None not in (edited, unedited, outer), "createNode(%s) failed" % PYPLUG)
     edited_name, unedited_name = edited.getScriptName(), unedited.getScriptName()
     nested_name = outer.getScriptName() + ".Inner"
+    # an instance whose Roto node has none of the shapes that the script made: the project keeps it empty (#2540:
+    # its empty base layer is saved and restored)
+    emptied = app.createNode(PYPLUG, 1)
+    check(emptied is not None, "createNode(%s) failed" % PYPLUG)
+    emptied_name = emptied.getScriptName()
+    emptied_roto = app.getNode(emptied_name + ".Roto").getRotoContext()
+    emptied_roto.getBaseLayer().removeItem(emptied_roto.getItemByName("Square"))
+    check(shape_count(app, emptied_name) == 0, "the Square shape of %s is not removed" % emptied_name)
     check(state(app, edited_name) == SCRIPT_STATE, "new instance: %s" % (state(app, edited_name),))
     check(state(app, nested_name) == SCRIPT_STATE, "new nested instance: %s" % (state(app, nested_name),))
     edit(app, edited_name)
@@ -132,6 +144,8 @@ def main(app):
         check(state(app, unedited_name) == SCRIPT_STATE,
               "unedited instance, reloaded (version 1): %s" % (state(app, unedited_name),))
         check(state(app, nested_name) == EDITED_STATE, "nested instance, reloaded: %s" % (state(app, nested_name),))
+        check(shape_count(app, emptied_name) == 0,
+              "emptied Roto, reloaded: %d shapes" % shape_count(app, emptied_name))
         # the alias that the script made is still there
         app.getNode(edited_name).getParam("subOpacity").set(0.6)
         check(app.getNode(edited_name + ".Sub.SubRoto").getParam("opacity").getValue() == 0.6,
@@ -151,7 +165,7 @@ def main(app):
         text_plugin, count = re.subn(r"(<Plugin_script_name>Roto</Plugin_script_name>\s*"
                                      r"<Plugin_id>)fr\.inria\.built-in\.Roto<",
                                      r"\g<1>fr.inria.built-in.RotoPaint<", text)
-        check(count == 3, "%d Roto nodes in the saved project" % count)
+        check(count == 4, "%d Roto nodes in the saved project" % count)
         app = load(app, write(os.path.join(tmp, "plugin.ntp"), text_plugin))
         check(not app.projectLoadedWithErrors(), "a node made with another plug-in is an error of the load")
         expected = dict(EDITED_STATE, premultiply=False, feather=10., opacity=("thisGroup.amount.get()", 0.75))
@@ -161,23 +175,21 @@ def main(app):
         text_major, count = re.subn(r"(<Plugin_script_name>Other</Plugin_script_name>"
                                     r"(?:(?!<Plugin_major_version>).)*<Plugin_major_version>)(\d+)<",
                                     lambda m: "%s%d<" % (m.group(1), int(m.group(2)) + 1), text, flags=re.DOTALL)
-        check(count == 3, "%d Merge nodes in the saved project" % count)
+        check(count == 4, "%d Merge nodes in the saved project" % count)
         app = load(app, write(os.path.join(tmp, "major.ntp"), text_major))
         check(not app.projectLoadedWithErrors(), "a node made with another major version is an error of the load")
         expected = dict(EDITED_STATE, otherMaskInvert=True, otherMix=("thisGroup.amount.get()", 0.75))
         check(state(app, edited_name) == expected,
               "Merge saved with another major version: %s" % (state(app, edited_name),))
 
-        # saved with another version of the PyPlug: the values of the version found
+        # saved with another version of the PyPlug: the instance is loaded from the nodes that the project saved
         text_version, count = re.subn(r"(<PythonModule>[^<]*NatronTestInnerValues\.py</PythonModule>\s*"
                                       r"<PythonModuleVersion>)1(</PythonModuleVersion>)", r"\g<1>0\g<2>", text)
-        check(count == 3, "%d instances of %s in the saved project" % (count, PYPLUG))
+        check(count == 4, "%d instances of %s in the saved project" % (count, PYPLUG))
         app = load(app, write(os.path.join(tmp, "other-version.ntp"), text_version))
-        check(not app.projectLoadedWithErrors(), "the choice of another version is an error of the load")
-        # the parameters of the PyPlug node are the project's, the nodes inside it have the values of version 1
-        check(state(app, edited_name) == SCRIPT_STATE_EDITED_PYPLUG, "other version: %s" % (state(app, edited_name),))
-        check(state(app, nested_name) == SCRIPT_STATE_EDITED_PYPLUG,
-              "nested, other version: %s" % (state(app, nested_name),))
+        check(not app.projectLoadedWithErrors(), "another saved version is an error of the load")
+        check(state(app, edited_name) == EDITED_STATE, "other version: %s" % (state(app, edited_name),))
+        check(state(app, nested_name) == EDITED_STATE, "nested, other version: %s" % (state(app, nested_name),))
 
         # saved by Natron 2.5, which didn't save every parameter with an expression: the saved values go over the
         # script's, which keeps its expression and the value that was set back to its default
@@ -189,11 +201,13 @@ def main(app):
         check(state(app, edited_name) == expected, "Natron 2.5: %s" % (state(app, edited_name),))
         check(state(app, nested_name) == expected, "Natron 2.5, nested: %s" % (state(app, nested_name),))
 
-        # a Python project sets the parameters of the nodes inside a PyPlug (not those of a Group inside it, nor the
-        # Roto shapes)
+        # a Python project writes each PyPlug instance as its Group, with its nodes (also those of a Group inside it,
+        # the Roto shapes and the tracks)
         app = load(app, py)
-        check(app.getNode(edited_name + ".Roto").getParam("premultiply").getValue(), ".py: premultiply not restored")
-        check(state(app, unedited_name)["feather"] == 10., ".py: not version 1")
+        check(state(app, edited_name) == EDITED_STATE, ".py: %s" % (state(app, edited_name),))
+        check(state(app, unedited_name) == SCRIPT_STATE, ".py, unedited instance: %s" % (state(app, unedited_name),))
+        check(state(app, nested_name) == EDITED_STATE, ".py, nested: %s" % (state(app, nested_name),))
+        check(shape_count(app, emptied_name) == 0, ".py, emptied Roto: %d shapes" % shape_count(app, emptied_name))
 
 
 natronheadless.run(main)

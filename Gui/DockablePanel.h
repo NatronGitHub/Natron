@@ -185,6 +185,12 @@ public Q_SLOTS:
     /*Internal slot, not meant to be called externally.*/
     void closePanel();
 
+    /**
+     * @brief Escape in the panel: closes it, unless it has no header (the parameters of a Python panel or dialog,
+     * which only close with it).
+     **/
+    void closePanelOnEscape();
+
     /*Internal slot, not meant to be called externally.*/
     void minimizeOrMaximize(bool toggled);
 

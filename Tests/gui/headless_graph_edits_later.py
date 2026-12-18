@@ -3,9 +3,9 @@
 connectInputLater(), disconnectInputLater(), setScriptNameLater() and setLabelLater() return at once off the main
 thread; the main thread makes the edits once it runs its events and the callback that called them has returned, in
 the order of the calls, as destroyLater() deletes a node. An edit that fails then prints its error and the next ones
-are still made. On the main thread, outside a render callback, they make the edit at once, unless edits queued
-before still wait. They raise RuntimeError at once on a destroyed node or input. The render runs on a
-Python thread, so that the main thread runs its events while the callback runs, as in the GUI.
+are still made. On the main thread, outside a render callback, they make the edit at once and raise its errors,
+unless edits queued before still wait. They raise RuntimeError at once on a destroyed node or input. The render runs
+on a Python thread, so that the main thread runs its events while the callback runs, as in the GUI.
 
 Skipped without openfx-misc's CheckerBoard and openfx-io's WriteOIIO, or without OCIO.
 """
@@ -108,6 +108,19 @@ def main(app):
     natronheadless.check(dot.getInput(0) == first)
     dot.setLabelLater("DirectLabel")
     natronheadless.check(dot.getLabel() == "DirectLabel", dot.getLabel())
+    # an edit made at once raises its error, also one that connectInput() or setScriptName() reports by returning
+    # False: an input that the node doesn't have, a name that another node has
+    for call, error in (
+        (lambda: dot.connectInputLater(5, first), "could not connect input 5"),
+        (lambda: dot.setScriptNameLater(first.getScriptName()), "could not rename the node"),
+    ):
+        try:
+            call()
+        except RuntimeError as e:
+            natronheadless.check(error in str(e), str(e))
+        else:
+            natronheadless.check(False, "a failed *Later() edit made at once did not raise: " + error)
+    natronheadless.check(dot.getInput(0) == first and dot.getScriptName() == "Direct", dot.getScriptName())
 
     # a destroyed node, or input, raises at the call
     gone = app.createNode(DOT)

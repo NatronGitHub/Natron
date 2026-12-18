@@ -20,6 +20,8 @@ The following sections contain documentation about every node in the Color / Tra
     plugins/net.sf.openfx.RGBToHSV.rst
     plugins/net.sf.openfx.RGBToYCbCr601.rst
     plugins/net.sf.openfx.RGBToYCbCr709.rst
+    plugins/net.sf.openfx.RGBToYDbDr.rst
+    plugins/net.sf.openfx.RGBToYIQ.rst
     plugins/net.sf.openfx.RGBToYPbPr601.rst
     plugins/net.sf.openfx.RGBToYPbPr709.rst
     plugins/net.sf.openfx.RGBToYUV601.rst
@@ -29,6 +31,8 @@ The following sections contain documentation about every node in the Color / Tra
     plugins/net.sf.openfx.XYZToxyY.rst
     plugins/net.sf.openfx.YCbCrToRGB601.rst
     plugins/net.sf.openfx.YCbCrToRGB709.rst
+    plugins/net.sf.openfx.YDbDrToRGB.rst
+    plugins/net.sf.openfx.YIQToRGB.rst
     plugins/net.sf.openfx.YPbPrToRGB601.rst
     plugins/net.sf.openfx.YPbPrToRGB709.rst
     plugins/net.sf.openfx.YUVToRGB601.rst

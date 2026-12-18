@@ -5956,6 +5956,8 @@ RotoContext::getOrCreateGlobalMergeNode(int *availableInputIndex)
 
 
     CreateNodeArgs args( PLUGINID_OFX_MERGE,  NodeCollectionPtr() );
+    args.setProperty<int>(kCreateNodeArgsPropPluginVersion, kRotoPaintMergeMajorVersion, 0);
+    args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
     args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
     args.setProperty<bool>(kCreateNodeArgsPropNoNodeGUI, true);
     args.setProperty<std::string>(kCreateNodeArgsPropNodeInitialName, fixedNamePrefix.toStdString());

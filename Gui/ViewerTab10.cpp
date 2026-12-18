@@ -545,6 +545,18 @@ ViewerTab::centerViewer()
 
 ViewerTab::~ViewerTab()
 {
+    // no focus events from the children destroyed with the viewer
+    delete _imp->focusTracker;
+    _imp->focusTracker = NULL;
+    // a viewer destroyed without Gui::removeViewerTab(): its FocusOut never comes
+    try {
+        notifyOverlaysViewerRemoved();
+    } catch (const std::exception& e) {
+        // no exception out of a destructor (the LoseFocus actions run plug-in code)
+        qDebug() << "~ViewerTab: LoseFocus failed:" << e.what();
+    } catch (...) {
+        qDebug() << "~ViewerTab: LoseFocus failed";
+    }
     Gui* gui = getGui();
     if (gui) {
         NodeGraph* graph = nullptr;
@@ -912,7 +924,7 @@ ViewerTab::keyReleaseEvent(QKeyEvent* e)
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
     if ( !getGui() ) {
-        return QWidget::keyPressEvent(e);
+        return QWidget::keyReleaseEvent(e);
     }
     const unsigned int mipmapLevel = _imp->viewer->getCurrentMipmapLevel();
     // X11 and Wayland send a held key as auto-repeat release and press pairs: the overlays get one key up,

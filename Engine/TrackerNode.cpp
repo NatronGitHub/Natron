@@ -45,8 +45,22 @@
 NATRON_NAMESPACE_ENTER
 
 
-TrackerNode::TrackerNode(Natron::NodePtr node)
+EffectInstance*
+TrackerNode::BuildEffect(NodePtr n)
+{
+    return new TrackerNode(n, kTrackerNodeMajorVersion);
+}
+
+EffectInstance*
+TrackerNode1::BuildEffect(NodePtr n)
+{
+    return new TrackerNode(n, kTrackerNodeMajorVersion1);
+}
+
+TrackerNode::TrackerNode(Natron::NodePtr node,
+                         int majorVersion)
     : NodeGroup(node)
+    , _majorVersion(majorVersion)
     , _imp( new TrackerNodePrivate(this) )
 {
 }

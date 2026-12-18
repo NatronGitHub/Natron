@@ -110,6 +110,11 @@ private:
     virtual void initializeGL() OVERRIDE FINAL;
     virtual void resizeGL(int w, int h) OVERRIDE FINAL;
     virtual QSize sizeHint() const OVERRIDE FINAL;
+    virtual QSize minimumSizeHint() const OVERRIDE FINAL;
+    virtual void resizeEvent(QResizeEvent* e) OVERRIDE FINAL;
+    // the height for the width w, with the aspect ratio of kOfxParamPropInteractSizeAspect if it is not 0 (the height
+    // of sizeHint(); the size policy has no height for width, see the constructor)
+    virtual int heightForWidth(int w) const OVERRIDE FINAL;
     virtual void mousePressEvent(QMouseEvent* e) OVERRIDE FINAL;
     virtual void mouseMoveEvent(QMouseEvent* e) OVERRIDE FINAL;
     virtual void mouseReleaseEvent(QMouseEvent* e) OVERRIDE FINAL;

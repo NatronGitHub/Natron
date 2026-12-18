@@ -96,6 +96,20 @@ tooltip displayed when hovering a parameter with the mouse:
 In command-line mode or via the *Script Editor* you can also get the script-name of the parameter
 with the :func:`getScriptName()<>` function of the :doc:`PythonReference/NatronEngine/Param` class.
 
+An OpenFX plug-in may give a parameter a script name that differs from the name of the parameter
+(the ``kOfxParamPropScriptName`` property, "the name of a parameter in [host] scripts"). Natron then
+uses that script name in Python: it is the attribute of the node, the name that
+:func:`getParam()<NatronEngine.Effect.getParam>` finds and that
+:func:`getScriptName()<NatronEngine.Param.getScriptName>` returns, and it is shown in the tooltip.
+The name of the parameter still works everywhere (attribute, ``getParam()`` and expressions), and
+projects save the parameter under its name; so do the expressions that Natron writes for links and
+the scripts of exported PyPlugs, which keep working if the plug-in changes its script name.
+Creating a user parameter with that script name returns the plug-in's parameter. If the script name
+is not a valid Python identifier (a Python keyword included), is the name or the script name of
+another parameter (such as a user parameter of an older project), or is an attribute of
+:doc:`PythonReference/NatronEngine/Effect` (such as ``getParam``), Natron uses the name of the
+parameter and writes a warning to the error log.
+
 
 .. _rotoScriptName:
 

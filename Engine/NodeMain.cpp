@@ -653,27 +653,9 @@ Node::Implementation::restoreUserKnobsRecursive(const std::list<KnobSerializatio
                 continue;
             }
             knob->cloneDefaultValues( sKnob.get() );
-            if (isChoice) {
-                const ChoiceExtraData* choiceData = dynamic_cast<const ChoiceExtraData*>( isRegular->getExtraData() );
-                assert(choiceData);
-                KnobChoice* isChoice = dynamic_cast<KnobChoice*>( knob.get() );
-                assert(isChoice);
-                if (choiceData && isChoice) {
-                    KnobChoice* choiceSerialized = dynamic_cast<KnobChoice*>( sKnob.get() );
-                    if (choiceSerialized) {
-                        std::string optionID = choiceData->_choiceString;
-                        // first, try to get the id the easy way ( see choiceMatch() )
-                        int id = isChoice->choiceRestorationId(choiceSerialized, optionID);
-//#pragma message WARN("TODO: choice id filters")
-                        //if (id < 0) {
-                        //    // no luck, try the filters
-                        //    filterKnobChoiceOptionCompat(getPluginID(), serialization.getPluginMajorVersion(), serialization.getPluginMinorVersion(), projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, serializedName, &optionID);
-                        //    id = isChoice->choiceRestorationId(choiceSerialized, optionID);
-                        //}
-                        isChoice->choiceRestoration(choiceSerialized, optionID, id, std::vector<std::string>(), choiceData->_keyframeChoiceStrings);
-                    }
-                }
-            } else {
+            KnobChoice* isChoiceKnob = isChoice ? dynamic_cast<KnobChoice*>( knob.get() ) : NULL;
+            assert(!isChoice || isChoiceKnob);
+            if ( !isChoiceKnob || !restoreChoiceByOptionID(*isChoiceKnob, *isRegular) ) {
                 knob->clone( sKnob.get() );
             }
             knob->setAsUserKnob(true);
@@ -747,14 +729,9 @@ Node::storeKnobsLinks(const NodeSerialization & serialization,
                 knob = getKnobByName(name);
             }
         }
-        if ( !knob && (*it)->getKnob() && ( (*it)->getKnob()->typeName() == KnobBool::typeNameStatic() ) ) {
-            // a Boolean that a Choice replaced (loadChoiceFromReplacedBoolean() loaded its values): its expressions
-            // and links go to the Choice
-            const char* choiceName = filterKnobBooleanReplacedByChoiceCompat( (*it)->getName() );
-            KnobIPtr choice = choiceName ? getKnobByName(choiceName) : KnobIPtr();
-            if ( std::dynamic_pointer_cast<KnobChoice>(choice) ) {
-                knob = choice;
-            }
+        if (!knob) {
+            // a parameter renamed by letter case only, which loadKnob() loaded (#2935)
+            knob = getKnobOfSavedCaseVariant(*it, knobsValues);
         }
         if (!knob) {
             std::string savedChoiceName;

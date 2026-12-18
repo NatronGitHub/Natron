@@ -1,7 +1,8 @@
 # shellcheck shell=bash # sourced
 # What the Natron branch or tag being built, and its source tree, select, for every platform:
 # sourced by launchBuildMain.sh, build-natron.sh and .github/workflows/natron_key_inputs.sh, so
-# that the packages and the build key agree.
+# that the packages and the build key agree, and by .github/workflows/linux_sdk.sh and
+# macos_sdk.sh (the branch of the SDK pins).
 # A REF is a branch or tag name, as given to launchBuildMain.sh or by GitHub (RB-2.6,
 # origin/RB-2.6, v2.6.0-rc1, tags/v2.6.0-rc1, refs/tags/v2.6.0-rc1).
 # Tested by release-ref_test.sh.
@@ -38,6 +39,31 @@ natron_ocio_configs_version() {
     elif ! natron_tree_version "$2"; then
         echo "release-ref.sh: no version in $2/Global/Macros.h: OpenColorIO-Configs 3.0" >&2
         echo 3.0
+    fi
+}
+
+# natron_sdk_branch REF [DIR]: the branch whose lines of tools/sdk-pins.txt (the file has the
+# pins of every branch, "<branch> <platform>-<arch> <id> <sha256>") a build of REF uses, RB-X.Y:
+# that of a version tag (v2.6.0-rc1: RB-2.6, the branch it was made from), of a release branch
+# (RB-2.6) or of a merge queue's branch (gh-readonly-queue/RB-2.6/pr-...); for any other branch
+# (a pull request branch, a branch of a dispatched run), that of its source tree DIR
+# (natron_tree_version: RB-2.6 on a branch made from RB-2.6; a branch made from a newer release
+# branch whose Global/Macros.h still has the older version gets the older one: set SDK_BRANCH).
+# Returns 1 if there is none. (The workflows pass the base branch of a pull request,
+# GITHUB_BASE_REF, as REF.)
+natron_sdk_branch() {
+    local ref=${1#refs/} v
+    ref=${ref#tags/}
+    ref=${ref#heads/}
+    ref=${ref#origin/}
+    ref=${ref#gh-readonly-queue/}
+    ref=${ref%%/pr-*}
+    if [[ $ref =~ ^v([0-9]+\.[0-9]+)\.[0-9] ]] || [[ $ref =~ ^RB-([0-9]+\.[0-9]+)$ ]]; then
+        echo "RB-${BASH_REMATCH[1]}"
+    elif [ -n "${2:-}" ] && v=$(natron_tree_version "$2"); then
+        echo "RB-$v"
+    else
+        return 1
     fi
 }
 

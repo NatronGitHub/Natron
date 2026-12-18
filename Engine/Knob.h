@@ -727,6 +727,11 @@ protected:
 
     virtual void refreshListenersAfterValueChange(ViewSpec view, Natron::ValueChangedReasonEnum reason, int dimension) = 0;
 
+    // Clears the cached expression results of the knobs that listen to this one, and of their listeners: what
+    // refreshListenersAfterValueChange() clears, without refreshing them. KnobHolder::endChanges() calls it on another
+    // thread than the main one, which refreshes the listeners later (#2698).
+    virtual void clearListenersExpressionsResults(int dimension) = 0;
+
 public:
 
     /**
@@ -1005,6 +1010,14 @@ public:
      * the name passed to setName() was not python compliant.
      **/
     virtual const std::string & getOriginalName() const = 0;
+
+    /**
+     * @brief The name Python gives the knob: the script name of an OFX parameter (kOfxParamPropScriptName) when it
+     * differs from getName(), else getName(). Python attributes, Effect.getParam() and expressions answer to both
+     * names; projects save getName(). An empty name resets it to getName().
+     **/
+    virtual void setPythonName(const std::string & name) = 0;
+    virtual const std::string & getPythonName() const = 0;
 
     /**
      * @brief Set the given knob as the parent of this knob.
@@ -1572,6 +1585,7 @@ protected:
     static T pyObjectToType(PyObject* o);
 
     virtual void refreshListenersAfterValueChange(ViewSpec view, Natron::ValueChangedReasonEnum reason, int dimension) OVERRIDE FINAL;
+    virtual void clearListenersExpressionsResults(int dimension) OVERRIDE FINAL;
 
 public:
 
@@ -1630,6 +1644,8 @@ public:
     virtual void setName(const std::string & name, bool throwExceptions = false) OVERRIDE FINAL;
     virtual const std::string & getName() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual const std::string & getOriginalName() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual void setPythonName(const std::string & name) OVERRIDE FINAL;
+    virtual const std::string & getPythonName() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual void setParentKnob(KnobIPtr knob) OVERRIDE FINAL;
     virtual void resetParent() OVERRIDE FINAL;
     virtual KnobIPtr getParentKnob() const OVERRIDE FINAL WARN_UNUSED_RETURN;
@@ -2666,6 +2682,9 @@ public:
     std::shared_ptr<K> createKnob(const std::string &label, int dimension = 1) const WARN_UNUSED_RETURN;
     AppInstancePtr getApp() const WARN_UNUSED_RETURN;
     KnobIPtr getKnobByName(const std::string & name) const WARN_UNUSED_RETURN;
+    // the knob that Python names name (KnobI::getPythonName()): getKnobByName(name), else the knob whose OFX script name
+    // is name
+    KnobIPtr getKnobByPythonName(const std::string & name) const WARN_UNUSED_RETURN;
     KnobIPtr getOtherKnobByName(const std::string & name, const KnobI* caller) const WARN_UNUSED_RETURN;
 
     template <typename TYPE>
@@ -2823,11 +2842,6 @@ public:
     std::shared_ptr<KnobPage> createPageKnob(const std::string& name, const std::string& label, bool userKnob = true);
     std::shared_ptr<KnobGroup> createGroupKnob(const std::string& name, const std::string& label, bool userKnob = true);
     std::shared_ptr<KnobParametric> createParametricKnob(const std::string& name, const std::string& label, int nbCurves, bool userKnob = true);
-    /**
-     * @brief Returns whether the onKnobValueChanged can be called by a separate thread
-     **/
-    virtual bool canHandleEvaluateOnChangeInOtherThread() const { return false; }
-
     virtual bool isDoingInteractAction() const { return false; }
 
     bool isEvaluationBlocked() const;
@@ -2943,8 +2957,17 @@ public:
      **/
     void beginChanges();
 
-    // Returns true if at least 1 knob changed handler was called
-    bool endChanges(bool discardEverything = false);
+    // Returns true if at least 1 knob changed handler was called. On another thread than the main one, it closes the
+    // bracket there and posts the changes it collected to the main thread, where the knob changed handlers (an OpenFX
+    // effect's kOfxActionInstanceChanged, a main-thread action) and the evaluate() must run, and returns true (#2698).
+    bool endChanges(bool discardRendering = false);
+
+    /**
+     * @brief Handles now, on the main thread, the changes that endChanges() posted to it from other threads. The event
+     * loop handles them; a main thread that waits for something without running its event loop, such as a blocking
+     * render (AppInstance::startWritersRendering()), calls this while it waits.
+     **/
+    static void handleChangesPostedToMainThread();
 
 
     /**
@@ -3105,23 +3128,14 @@ public:
     {
     }
 
-public Q_SLOTS:
+protected:
 
-    void onDoEndChangesOnMainThreadTriggered();
-
-    void onDoEvaluateOnMainThread(bool significant, bool refreshMetadata);
-
-    void onDoValueChangeOnMainThread(KnobI* knob, int reason, double time, ViewSpec view, bool originatedFromMT);
-
-Q_SIGNALS:
-
-    void doEndChangesOnMainThread();
-
-    void doEvaluateOnMainThread(bool significant, bool refreshMetadata);
-
-    void doValueChangeOnMainThread(KnobI* knob, int reason, double time, ViewSpec view, bool originatedFromMT);
+    // handles the changes that endChanges() posted from another thread
+    virtual bool event(QEvent* e) OVERRIDE;
 
 private:
+
+    void endChangesOnAnotherThread(bool discardRendering);
 
 
     /**

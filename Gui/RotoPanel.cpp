@@ -123,6 +123,25 @@ changesShapeKeyframes(const std::list<RotoItemPtr>& items,
     return false;
 }
 
+// Whether a shape of items, or of their layers, has a keyframe (what Clear animation would remove)
+bool
+hasShapeKeyframes(const std::list<RotoItemPtr>& items)
+{
+    for (std::list<RotoItemPtr>::const_iterator it = items.begin(); it != items.end(); ++it) {
+        if ( BezierPtr isBezier = std::dynamic_pointer_cast<Bezier>(*it) ) {
+            if (isBezier->getKeyframesCount() > 0) {
+                return true;
+            }
+        } else if ( RotoLayerPtr isLayer = std::dynamic_pointer_cast<RotoLayer>(*it) ) {
+            if ( hasShapeKeyframes( isLayer->getItems_mt_safe() ) ) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 NATRON_NAMESPACE_ANONYMOUS_EXIT
 
 
@@ -795,6 +814,10 @@ void
 RotoPanel::onRemoveAnimationButtonClicked()
 {
     RotoContextPtr context = _imp->context;
+    // no undo step if no selected shape has a keyframe, as Add and Remove Keyframe
+    if ( !hasShapeKeyframes( context->getSelectedItems() ) ) {
+        return;
+    }
     const RotoContextWPtr weakContext = context;
     const std::function<void()> action = [weakContext]() {
         if ( RotoContextPtr c = weakContext.lock() ) {

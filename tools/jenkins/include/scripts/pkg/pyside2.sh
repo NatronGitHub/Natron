@@ -44,6 +44,11 @@ if build_step && { force_build || [ ! -x "$PYSIDE2_SHIBOKEN2" ] || [ "$("$PYSIDE
         -DCMAKE_BUILD_TYPE="$CMAKE_BUILD_TYPE" -DPYTHON_EXECUTABLE="$PY3_EXE" -DBUILD_TESTS=OFF \
         -DMODULES="Core;Gui;Widgets;PrintSupport;Network;Concurrent;OpenGLFunctions;Svg;Xml;UiTools" \
         -GNinja
+    # The shiboken2 Python module first: the <Module>_pyi targets import it, but depend only on
+    # their module (add_dependencies in sources/pyside2/cmake/Macros/PySideModules.cmake), so a
+    # parallel build may run generate_pyi.py while shiboken2.cpython-*.so is being linked
+    # ("ImportError: ... shiboken2.cpython-311-x86_64-linux-gnu.so: file too short").
+    ninja -j"${MKJOBS}" shibokenmodule
     ninja -j"${MKJOBS}"
     ninja install
     popd

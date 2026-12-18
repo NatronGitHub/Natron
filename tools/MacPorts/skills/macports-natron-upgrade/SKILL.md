@@ -66,7 +66,7 @@ Natron's release builds use Apple clang with MacPorts' `libomp` (`tools/jenkins/
   ```
   Expect `/usr/lib/libc++.1.dylib` and `/opt/local/lib/libomp/libomp.dylib`. If a future clang regresses the libc++ path, pin a known-good `clang-mp-N` by editing the `compiler-common.sh` selection chain.
 - MacPorts' *port-build* default clang is separate: derived in `clang_compilers.tcl` from `${os.major}` + `${compiler.cxx_standard}` (Darwin≥25 → clang-22). That builds the dependency ports; the Natron app build uses `compiler-common.sh`'s choice.
-- `clang_dependency` PortGroup blacklists all `macports-clang-*`, forcing those ports (e.g. `lang/libomp`, `net/curl`) onto the system Apple clang.
+- `clang_dependency` PortGroup excludes all `macports-clang-*` (`compiler.blacklist`), forcing those ports (e.g. upstream's `libomp` and `curl`, which the overlay no longer has) onto the system Apple clang.
 
 ## Privilege note
 `sudo port ...` cannot be run by the agent. For every `sudo` step you **MUST** print the exact command, ask the user to run it, and wait for them to confirm/paste output before continuing.

@@ -54,7 +54,7 @@ public:
 public Q_SLOTS:
     void startServer();
     void stopServer();
-    QString parser(QString html, QString path) const;
+    QString parser(const QString& html) const;
     int serverPort();
 
 private Q_SLOTS:

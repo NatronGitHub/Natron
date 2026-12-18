@@ -117,10 +117,13 @@ struct PyPlugInfo
     std::string pyPlugIconFilePath;
     std::list<std::string> pyPlugGrouping;
     int pyPlugVersion;
+    // a PyPlug made from the nodes that a project or a copy saved for it, not by its script (#2950)
+    bool fromSavedGroup;
 
     PyPlugInfo()
     : isPyPlug(false)
     , pyPlugVersion(0)
+    , fromSavedGroup(false)
     {
 
     }

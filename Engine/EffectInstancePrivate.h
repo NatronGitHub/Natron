@@ -453,6 +453,18 @@ private:
                         const AbortableRenderInfoPtr& abortInfo,
                         const EffectInstancePtr& treeRoot)  WARN_UNUSED_RETURN;
 
+    /*
+     * @brief The nodes inside the trees of the Roto and RotoPaint nodes (the nodes that
+     * Node::usesAlpha0ToConvertFromRGBToRGBA() marks, the OpenFX Roto nodes included, but not the Roto and RotoPaint
+     * nodes themselves, which copy the channels that they don't draw from their Bg as it is) get their RGB and
+     * alpha-only color inputs as RGBA if their output is RGBA, as Merge 2 asked for its inputs, whatever components
+     * the plug-in asks for (openfx-misc's Merge 3 asks for their own): Natron converts an RGB input with alpha 0 (the
+     * marker), so that a Roto over an RGB image draws its alpha, and an alpha-only input as the project converts it
+     * (Project::getAlphaToColor()), (a, a, a, a) in a project of Natron 2.5 (#3053), (0, 0, 0, a), as Merge 3 reads
+     * it, otherwise. Other nodes are unchanged.
+     */
+    void mapRotoTreeColorInputsToRGBA(NodeMetadata &metadata);
+
     void checkMetadata(NodeMetadata &metadata);
 };
 

@@ -224,7 +224,7 @@ def _stage(confdir, ofx, stage):
         os.makedirs(stage)
         _write_placeholders(stage, "Doxygen or breathe.apidoc failed (%s)" % e)
         return None
-    _adapt(stage)
+    _adapt(stage, os.path.relpath(ofx, confdir))
     return xml
 
 
@@ -254,11 +254,29 @@ def _rewrite(path, text):
         f.write(text)
 
 
-def _adapt(dest):
-    """Small fixes to the copy, which Natron's build would otherwise warn about."""
+def _adapt(dest, ofx_rel):
+    """Small fixes to the copy, which Natron's build would otherwise warn about.
+
+    ofx_rel is the path of the OpenFX checkout relative to the Sphinx source
+    directory.
+    """
     index = os.path.join(dest, "Reference", "DoxygenIndex.rst")
     if os.path.isfile(index):
         _rewrite(index, DOXYGEN_INDEX)
+    # The Guide includes the example sources as "../../../HostSupport/...",
+    # relative to Documentation/sources/Guide in OpenFX; in the copy, name
+    # them from the source directory (a leading "/" in Sphinx).
+    guide = os.path.join(dest, "Guide")
+    prefix = "/" + ofx_rel.replace(os.sep, "/") + "/"
+    for name in sorted(os.listdir(guide)):
+        path = os.path.join(guide, name)
+        if not name.endswith(".rst") or not os.path.isfile(path):
+            continue
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        fixed = text.replace("literalinclude:: ../../../", "literalinclude:: " + prefix)
+        if fixed != text:
+            _rewrite(path, fixed)
 
 
 # The warnings that OpenFX's own Documentation/build.sh expects from these

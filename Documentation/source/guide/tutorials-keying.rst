@@ -20,6 +20,14 @@ removing the color spill of the screen from the foreground.
   key the luminance to replace a sky or recolor a white garment, and know
   when to roto instead.
 
+To practise these techniques on more footage, Hollywood Camera Work offers
+`free green screen plates
+<https://www.hollywoodcamerawork.com/green-screen-plates.html>`_ in HD. Their
+terms let you use the clips any way you want and post the results anywhere; if
+you use them to make instructional videos or teach a class, mention Hollywood
+Camera Work, as their terms require. Don't host the clips yourself, and don't
+link to the clip files: link to that page instead.
+
 .. toctree::
    :maxdepth: 2
    :hidden:

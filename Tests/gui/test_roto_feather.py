@@ -24,12 +24,6 @@ cx, cy = rod_center(gen)
 TOL = max(2.0, 2.5 / app.getViewer("Viewer1").getZoom())
 
 
-def alpha_at(px, py):
-    app.getViewer("Viewer1").redraw()
-    wait_idle()
-    return NatronGuiTest.getDisplayedPixel("Viewer1", px, py)[0]
-
-
 def feather_offsets(curve):
     """The offset of each feather point from its control point, at frame 1."""
     offsets = []
@@ -52,7 +46,7 @@ def check_soft(value, what):
 
 NatronGuiTest.sendKey("Viewer1", "A")
 wait_idle()
-outside = alpha_at(cx, cy)
+outside = displayed_red(cx, cy)
 
 # a square of 200 pixels around the centre, with the Rectangle tool
 select_roto_tool("V", "Rectangle Tool")
@@ -60,10 +54,10 @@ NatronGuiTest.drag("Viewer1", cx - 100, cy - 100, cx + 100, cy + 100, steps=6)
 wait_idle()
 check(len(roto_items(context)) == 1, "the Rectangle drag made %d items" % len(roto_items(context)))
 shape = roto_items(context)[0]
-check(alpha_at(cx, cy) == 255, "the inside of the square is not opaque")
+check(displayed_red(cx, cy) == 255, "the inside of the square is not opaque")
 # 15 pixels right of the square's right edge
 EDGE = (cx + 115, cy)
-check(alpha_at(*EDGE) == outside, "right of the square without feather: %d" % alpha_at(*EDGE))
+check(displayed_red(*EDGE) == outside, "right of the square without feather: %d" % displayed_red(*EDGE))
 check_no_feather_points(shape, "the new square")
 
 # the Feather parameter of the selected shape, in the settings panel: 40 pixels of soft edge outside the square
@@ -74,27 +68,24 @@ box = param_widgets("feather", "SpinBox")
 check(len(box) == 1, "the Feather field of the Roto panel: %d widgets" % len(box))
 set_field(box[0], "40")
 check_close(shape.getFeatherDistance(1), 40.0, 1e-9, "the typed feather")
-soft = alpha_at(*EDGE)
+soft = displayed_red(*EDGE)
 print("alpha 15 pixels right of the square with a feather of 40: %d" % soft)
 check_soft(soft, "the feather of 40")
-check(alpha_at(cx + 160, cy) == outside, "the feather of 40 reaches 60 pixels out of the square")
+check(displayed_red(cx + 160, cy) == outside, "the feather of 40 reaches 60 pixels out of the square")
 undo(panel)
 check_close(shape.getFeatherDistance(1), default_feather, 1e-9, "the feather after its undo")
-check(alpha_at(*EDGE) == outside, "the feather is still rendered after its undo")
+check(displayed_red(*EDGE) == outside, "the feather is still rendered after its undo")
 redo(panel)
 check_close(shape.getFeatherDistance(1), 40.0, 1e-9, "the feather after its redo")
-check_soft(alpha_at(*EDGE), "the feather after its redo")
+check_soft(displayed_red(*EDGE), "the feather after its redo")
 undo(panel)
 
 # Q: the Select Feather Points tool; a drag from a corner moves its feather point 40 pixels right, not the corner
 select_roto_tool("Q", "Select Feather Points Tool")
-corners = [shape.getControlPointPosition(i, 1)[:2] for i in range(shape.getNumControlPoints())]
+corners = control_points(shape)
 index = min(range(len(corners)), key=lambda i: (corners[i][0] - (cx + 100)) ** 2 + (corners[i][1] - (cy - 100)) ** 2)
 x1, y1 = corners[index]
-NatronGuiTest.penEvent("Viewer1", "move", x1, y1, "none")
-NatronGuiTest.penEvent("Viewer1", "press", x1, y1, "left")
-NatronGuiTest.penEvent("Viewer1", "release", x1, y1, "left")
-wait_idle()
+click("Viewer1", x1, y1)
 NatronGuiTest.drag("Viewer1", x1, y1, x1 + 40, y1, steps=6)
 wait_idle()
 offsets = feather_offsets(shape)
@@ -109,24 +100,24 @@ for i, c in enumerate(corners):
     check(abs(got[0] - c[0]) < 1e-6 and abs(got[1] - c[1]) < 1e-6, "the drag of a feather point moved point %d" % i)
 # outside the square, 10 pixels right of its edge, next to the corner: inside the feather polygon
 NEAR = (x1 + 10, y1 + 10)
-check_soft(alpha_at(*NEAR), "next to the moved feather point")
-check(alpha_at(*EDGE) == outside or alpha_at(*EDGE) < alpha_at(*NEAR),
+check_soft(displayed_red(*NEAR), "next to the moved feather point")
+check(displayed_red(*EDGE) == outside or displayed_red(*EDGE) < displayed_red(*NEAR),
       "the feather is not softer away from the moved feather point")
 undo("Viewer1")
 check_no_feather_points(shape, "undo of the feather point drag")
-check(alpha_at(*NEAR) == outside, "the feather is still rendered after the undo of the drag")
+check(displayed_red(*NEAR) == outside, "the feather is still rendered after the undo of the drag")
 redo("Viewer1")
 check_close(feather_offsets(shape)[index][0], 40.0, TOL, "the feather point x after redo")
-check_soft(alpha_at(*NEAR), "the feather after the redo of the drag")
+check_soft(displayed_red(*NEAR), "the feather after the redo of the drag")
 
 # Shift+E: Remove Feather, for the selected shape
 NatronGuiTest.sendKey("Viewer1", "Shift+E")
 wait_idle()
 check_no_feather_points(shape, "Remove Feather")
-check(alpha_at(*NEAR) == outside, "the feather is still rendered after Remove Feather")
+check(displayed_red(*NEAR) == outside, "the feather is still rendered after Remove Feather")
 undo("Viewer1")
 check_close(feather_offsets(shape)[index][0], 40.0, TOL, "the feather point x after the undo of Remove Feather")
-check_soft(alpha_at(*NEAR), "the feather after the undo of Remove Feather")
+check_soft(displayed_red(*NEAR), "the feather after the undo of Remove Feather")
 redo("Viewer1")
 check_no_feather_points(shape, "the redo of Remove Feather")
-check(alpha_at(*NEAR) == outside, "the feather is still rendered after the redo of Remove Feather")
+check(displayed_red(*NEAR) == outside, "the feather is still rendered after the redo of Remove Feather")

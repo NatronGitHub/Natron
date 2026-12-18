@@ -210,10 +210,12 @@ class Plugin
        These are shortcuts that the plug-in registered
      */
     std::list<PluginActionShortcut> _shortcuts;
-    bool _renderScaleEnabled;
-    bool _multiThreadingEnabled;
-    /// the Preferences > Plug-ins switch of each GPU API (GPURender.h), by GPUApi
-    std::array<bool, 4> _gpuApiEnabled;
+    /// the Preferences > Plug-ins switches, written on the main thread and read by the render threads: render scale
+    /// (EffectInstance), multi-threading (Node::getCurrentRenderThreadSafety()), and each GPU API (GPURender.h), by
+    /// GPUApi (Node::getCurrentOpenGLRenderSupport(), Node::getGPUApiLevels())
+    std::atomic<bool> _renderScaleEnabled;
+    std::atomic<bool> _multiThreadingEnabled;
+    std::array<std::atomic<bool>, 4> _gpuApiEnabled;
 
     Natron::PluginOpenGLRenderSupport _openglRenderSupport;
     /// the descriptor's support of the buffer APIs (OpenCL, Metal, CUDA), by GPUApi (GPUSupport values)

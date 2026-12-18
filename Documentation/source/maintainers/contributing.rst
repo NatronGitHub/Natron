@@ -183,8 +183,10 @@ version: two test runs at the same time would rewrite each other's.
 
 - ``Tests`` keeps ``NATRON_DISK_CACHE_PATH`` if it is set. Otherwise, it uses
   ``NATRON_TESTS_CACHE_DIR``, which ``ctest`` sets to ``<build>/Tests/tests-cache`` for
-  both *Tests* and *TestsOfxCache*. Without either variable (``Tests`` run by hand), it uses
-  a temporary directory, removed at exit.
+  both *Tests* and *TestsOfxCache* (*TestsOfxCacheCorrupt* copies it, never at the same time
+  as *TestsOfxCache*), and to a directory of its own for every other entry that runs
+  ``Tests``. Without either variable (``Tests`` run by hand), it uses a temporary directory,
+  removed at exit.
 - *TestsOfxCache* runs ``Tests`` with ``NATRON_TESTS_KEEP_OFX_CACHE=1``: it reads the OFX
   plug-in cache that the previous *Tests* run wrote, instead of scanning the plug-ins. By
   hand, set ``NATRON_DISK_CACHE_PATH`` or ``NATRON_TESTS_CACHE_DIR`` to the same directory
@@ -201,7 +203,7 @@ version: two test runs at the same time would rewrite each other's.
   another cache version clear its disk caches.
 
 So ``ctest -j`` can run them in parallel, next to other test runs or a running Natron: the
-Linux CI job does. Only two ``ctest`` runs in the same build tree at the same time
+CI jobs do, on every OS. Only two ``ctest`` runs in the same build tree at the same time
 share ``<build>/Tests/tests-cache``.
 
 OSMesa renders
@@ -235,9 +237,15 @@ the consolidated list (several are referenced from the P0 leads in
   (or ``-DNATRON_SANITIZE=address``) — the fastest way into
   use-after-free and destruction-order bugs such as crashes when a project is
   closed, or opened and closed repeatedly.
-- **Thread sanitizer / stuck-thread backtraces.** For deadlocks and stalls,
-  run under a thread sanitizer or attach a debugger and dump all thread
-  backtraces; the suspects are the scheduler condition variables, cache-entry
+- **Thread sanitizer / stuck-thread backtraces.** For data races, configure
+  with ``-DNATRON_SANITIZE=thread`` and run the tests as the weekly
+  ThreadSanitizer job does (see :doc:`github-builds`), on Linux:
+  ``TSAN_OPTIONS="suppressions=<source>/Tests/tsan.supp
+  ignore_noninstrumented_modules=1 allocator_may_return_null=1"
+  OFX_PLUGIN_PATH=<plug-ins> OCIO=<config.ocio> setarch -R Tests/Tests
+  --gtest_filter=...``. Such a build doesn't detect lock-order inversions of
+  Qt's mutexes. For deadlocks and stalls, attach a debugger and dump all
+  thread backtraces; the suspects are the scheduler condition variables, cache-entry
   locks, and the "being rendered elsewhere" wait (see :ref:`maint-rendering`).
   Check the threads involved against the lock order of :ref:`maint-threading`.
 - **Headless reproduction.** Reproduce render bugs with ``NatronRenderer`` (no
@@ -343,8 +351,8 @@ The procedure, from an up-to-date RB-2.6 checkout with ``gh`` authenticated:
    and one ``Merged-until:`` trailer per repository); it fetches and pushes
    nothing.
 6. Push the branch and open a pull request whose ``### CHANGELOG`` section
-   says ``none``. Merge it with *Rebase and merge* (or a merge commit), not
-   *Squash and merge*, so that the commit keeps its message: the next run
+   says ``none``. It merges through RB-2.6's merge queue, with a merge
+   commit, never squashed, so that the commit keeps its message: the next run
    starts after the merge times in its ``Merged-until:`` trailers, and stops
    with an error if it finds none for Natron (``--since`` overrides them).
 
@@ -408,6 +416,44 @@ Read the Docs builds HTML, PDF and ePub for each push to a release branch
 (see ``.readthedocs.yaml``), but only the HTML for a pull request: check the
 PDF and ePub locally when a change can affect them.
 
+.. _maint-math:
+
+Math
+~~~~
+
+Write math in LaTeX, with the standard ``:math:`` role inline and the
+``.. math::`` directive for a displayed equation, not as images or Unicode
+art. For example::
+
+    A pixel blended with an opacity :math:`\alpha \in [0, 1]`:
+
+    .. math::
+
+       c_{\mathrm{out}} = \alpha\, c_{\mathrm{in}} + (1 - \alpha)\, c_{\mathrm{bg}}
+
+- Use the LaTeX subset that `KaTeX supports
+  <https://katex.org/docs/supported.html>`_, which the PDF build typesets as
+  well; try a formula in the `KaTeX demo <https://katex.org/>`_.
+- Introduce each formula with a sentence and name its symbols: math
+  complements the text, it does not replace it.
+
+The HTML pages draw the math with `KaTeX <https://katex.org/>`_, through
+`sphinxcontrib-katex <https://github.com/hagenw/sphinxcontrib-katex>`_ (in
+``requirements.txt``), which ships KaTeX's JavaScript. KaTeX's style sheet and
+fonts come from the ``katex`` package of ``Documentation/package.json``, which
+``npm ci`` installs (see `Diagrams`_ below) and the build copies to
+``_static/katex/``, so that a local or offline build works without a network
+connection; its version must be the one that sphinxcontrib-katex expects.
+Without ``node_modules``, or with another KaTeX version there, the style sheet
+comes from the jsDelivr CDN. Without sphinxcontrib-katex, as in the
+documentation bundled with Natron, Sphinx's default renderer, MathJax, draws
+the math from its CDN, and an offline reader sees the LaTeX source. The PDF
+typesets the math with LaTeX itself, and the ePub shows the LaTeX source unless
+the e-book reader runs the scripts. ``_ext/natron_katex.py`` makes these
+choices, and the build log says which one it made (look for ``katex:``).
+
+.. _maint-diagrams:
+
 Diagrams
 ~~~~~~~~
 
@@ -433,8 +479,8 @@ that they can be reviewed and updated like the rest of the text. For example::
   ``<br/>`` breaks a line.
 
 The pictures come from the Node.js packages of ``Documentation/package.json``
-(versions locked in ``package-lock.json``). Install them once, with Node.js 20
-or later::
+(versions locked in ``package-lock.json``). Install them once, with Node.js
+22.13 or later::
 
     cd Documentation
     npm ci    # node_modules/ is ignored by git
@@ -450,6 +496,15 @@ headless Chrome; ``_ext/natron_mermaid.py`` checks that it works before the PDF
 or ePub build. Without sphinxcontrib-mermaid or ``node_modules``, or if
 mermaid-cli doesn't work, the diagrams are shown as source, and the build log
 says why (look for ``mermaid:``).
+
+Figures
+~~~~~~~
+
+A figure that math can't express (a plot, a pixel grid) is an SVG file in the
+``_images`` directory of its guide, next to the script that draws it, with an
+``:alt:`` text. The HTML and the ePub show it as it is; for the PDF,
+``_ext/natron_svg.py`` converts it with ``rsvg-convert`` (librsvg), or,
+without it, shows its ``:alt:`` text instead (look for ``svg:``).
 
 Two rules from ``Documentation/README-Natron-documentation.md`` are important:
 

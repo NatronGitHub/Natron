@@ -25,6 +25,7 @@
 
 #include "PyParameter.h"
 
+#include <algorithm>
 #include <cassert>
 #include <iostream>
 #include <stdexcept>
@@ -186,7 +187,7 @@ Param::getScriptName() const
     if (!knob) {
         return QString();
     }
-    return QString::fromUtf8( knob->getName().c_str() );
+    return QString::fromUtf8( knob->getPythonName().c_str() );
 }
 
 QString
@@ -1967,6 +1968,18 @@ ChoiceParam::set(const QString& label,
         filterKnobChoiceOptionCompat(std::string(), -1, -1, -1, -1, -1, knob->getName(), &choiceID);
     }
     recordForUndoGroup(knob);
+    if ( app && app->isCreatingPythonGroup() && (knob->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) &&
+         !choiceID.empty() && ( knob->getEntryID_mt_safe( knob->matchOption_mt_safe(choiceID) ) != choiceID ) ) {
+        // A PyPlug or a Python project of Natron 2.2 or older set the label of the option, not its enum: the only
+        // option with that label, before an enum that differs from it by letter case only, as the .ntp loader does
+        // (Node::loadKnob(), KnobChoice::uniqueLabelIndex_mt_safe())
+        const int index = knob->uniqueLabelIndex_mt_safe(choiceID);
+        if (index >= 0) {
+            knob->setValue(index, ViewSpec::current(), dimension);
+
+            return;
+        }
+    }
     KnobHelper::ValueChangedReturnCodeEnum s = knob->setValueFromID(choiceID, dimension);
 
     Q_UNUSED(s);
@@ -1983,12 +1996,8 @@ ChoiceParam::set(const QString& label,
         knob->setActiveEntry( ChoiceOption(choiceID) );
     }
     if ( (knob->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) && !knob->hasOption_mt_safe(choiceID) ) {
-        // a StrChoice param matches the exact enum: say that an enum that it doesn't have changed nothing, naming
-        // the value (not the active entry, which may be an option that the plug-in removed, #2072)
-        const int value = knob->getValue();
-        const std::vector<ChoiceOption> entries = knob->getEntries_mt_safe(); // (one read: getEntry() throws)
-        const ChoiceOption used = ( (value >= 0) && ( value < (int)entries.size() ) ) ? entries[value] : ChoiceOption();
-        knob->warnMissingOption(choiceID, KnobChoice::eMissingOptionUnchanged, used);
+        // a StrChoice param matches its enums (KnobChoice::matchOption_mt_safe()): say that an enum that it doesn't have changed nothing
+        warnUnknownOption( knob, QString::fromUtf8( choiceID.c_str() ) );
     }
 }
 
@@ -2020,31 +2029,22 @@ ChoiceParam::optionIndex(const KnobChoicePtr& knob,
                          const QString& option)
 {
     const std::string s = option.toStdString();
-    const std::vector<ChoiceOption> entries = knob->getEntries_mt_safe();
-
-    if (knob->getOptionRestoration() != KnobChoice::eOptionRestorationExactIDOrDefault) {
-        return KnobChoice::choiceMatch(s, entries, 0);
-    }
-    // a StrChoice param: the option ID, else the label (which may change in another version of the plug-in), exactly
-    for (std::size_t i = 0; i < entries.size(); ++i) {
-        if (entries[i].id == s) {
-            return (int)i;
-        }
-    }
-    for (std::size_t i = 0; i < entries.size(); ++i) {
-        if (entries[i].label == s) {
-            return (int)i;
-        }
+    // the option as set() and the .ntp loader match it; for a StrChoice param (the option ID, exactly or by letter
+    // case), else the label (which may change in another version of the plug-in), exactly, if only one option has it,
+    // as set() and the .ntp loader find a label (KnobChoice::uniqueLabelIndex_mt_safe())
+    const int index = knob->matchOption_mt_safe(s);
+    if ( (index >= 0) || (knob->getOptionRestoration() != KnobChoice::eOptionRestorationExactIDOrDefault) ) {
+        return index;
     }
 
-    return -1;
+    return knob->uniqueLabelIndex_mt_safe(s);
 }
 
 void
 ChoiceParam::warnUnknownOption(const KnobChoicePtr& knob,
                                const QString& option)
 {
-    // naming the value, as set() does
+    // naming the value (not the active entry, which may be an option that the plug-in removed, #2072)
     const int value = knob->getValue();
     const std::vector<ChoiceOption> entries = knob->getEntries_mt_safe(); // (one read: getEntry() throws)
     const ChoiceOption used = ( (value >= 0) && ( value < (int)entries.size() ) ) ? entries[value] : ChoiceOption();
@@ -2100,12 +2100,24 @@ ChoiceParam::setValueAtTime(const QString& option,
         // the parameters of a Roto shape (Bezier.getCompositingOperatorParam()) have no holder
         KnobHolder* holder = knob->getHolder();
         AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
-        if ( app && (knob->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) &&
-             ( app->isCreatingPythonGroup() || app->getProject()->keepsKeysOfNonAnimatingKnobs() ) ) {
-            // A PyPlug or a Python project file, with an option that the plug-in removed: the keyframe gets the default
-            // and keeps the option, as in a .ntp project (KnobChoice::restoreKeyframeOptions())
+        // the menus whose keyframes the export writes by ID, as restoreKeyframeOptions() (knownOptions) and the
+        // exporter (exportKnobValues()) decide it
+        const bool knownOptions = (knob->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) ||
+                                  ( (knob->getOptionRestoration() == KnobChoice::eOptionRestorationMatch) && knob->hasFixedOptions() );
+        // a label that several options have is not a removed option: refused, as setValue() refuses it (no keyframe
+        // that would keep the label as its option ID)
+        const std::string optionString = option.toStdString();
+        const std::vector<ChoiceOption> entries = knob->getEntries_mt_safe();
+        const bool isLabel = std::any_of( entries.begin(), entries.end(), [&optionString](const ChoiceOption& o) {
+            return o.label == optionString;
+        } );
+        if ( app && knownOptions && !isLabel && ( app->isCreatingPythonGroup() || app->getProject()->keepsKeysOfNonAnimatingKnobs() ) ) {
+            // A PyPlug or a Python project file, with an option that the plug-in removed from a menu whose options it
+            // doesn't change (a StrChoice param, a menu with option IDs and fixed options, whose keyframes the export
+            // writes by ID): the keyframe gets the default and keeps the option, as in a .ntp project
+            // (KnobChoice::restoreKeyframeOptions())
             recordForUndoGroup(knob);
-            knob->setKeyframeOfMissingOption( time, dimension, option.toStdString() );
+            knob->setKeyframeOfMissingOption(time, dimension, optionString);
 
             return;
         }

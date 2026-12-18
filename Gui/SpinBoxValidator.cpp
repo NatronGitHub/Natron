@@ -25,6 +25,7 @@
 
 #include "SpinBoxValidator.h"
 
+#include <algorithm>
 #include <stdexcept>
 
 #include "Engine/KnobTypes.h"
@@ -115,7 +116,10 @@ NumericKnobValidator::validateInput(const QString& userText,
 
     if (!expr.empty() && knob) {
         try {
-            knob->getKnob()->validateExpression(expr, 0, false, &ret);
+            // on the field's dimension: validateExpression() defines the Python function of the dimension's expression
+            // as the one of the text it validates, and that would replace the live function of another dimension's
+            // expression (a folded field validates on the first one)
+            knob->getKnob()->validateExpression(expr, std::max(dimension, 0), false, &ret);
         } catch (...) {
             return false;
         }

@@ -1,0 +1,29 @@
+# The SDKs that the packages and the CI build against, for every maintained branch, one line per
+# branch, platform and architecture: "<branch> <platform>-<arch> <SDK id> <SHA-256>" (macOS: of
+# its archive; Linux: the digest of its image). A build uses the lines of its branch (on a pull
+# request, of its base branch; of a release tag, the branch it was made from: natron_sdk_branch in
+# tools/jenkins/release-ref.sh) and ignores the others: it takes exactly that SDK, checks it
+# against that SHA-256, and installs or upgrades nothing; it fails if the SDK is missing, or stale
+# (its definition key, in its id, is not the one of this commit). Only the SDK workflows build an
+# SDK, and print the line to put here: a change of what defines an SDK and the pin of the SDK built
+# from it go in the same pull request (see "CI and packages" in
+# Documentation/source/maintainers/guidelines.rst). The file is forward-merged as it is: the lines
+# of a newer branch are added by a pull request on the oldest maintained branch, once its SDKs are
+# built on that newer branch. Not part of any SDK key. At a v* tag, it records the SDKs that the
+# release was built with, which the retention of the SDK releases never deletes, with every SDK
+# that a line pins.
+#
+# macOS: macos_sdk_build.yml (macos_sdk.sh pin ARCH), the asset <id>.tar.zst of the macos-sdk
+# release, or the artifact <id> of the run that built it (the last field of <id>).
+# Linux: linux_sdk.yml (linux_sdk.sh pin ARCH), "<branch> linux-<arch> <SDK id> <image digest>":
+# the image ghcr.io/natrongithub/natron-sdk-rockylinux9@sha256:<image digest> (its tag that is
+# never moved: linux_sdk.sh tag ARCH ID), and, for RB-2.6's lines, the asset <id>.tar.zst of the
+# linux-sdk release.
+RB-2.6 macos-arm64 natron-sdk-macos-arm64-bd3d3074c7a1190e-20261216-49764419425 7e07232c430624d970c10f5c87b6abf0caa18b30c23ba9f4265a842f9aefcf11
+RB-2.6 macos-x86_64 natron-sdk-macos-x86_64-bd3d3074c7a1190e-20261216-49764419425 fba3caf0c5478b616c60163edff4b95f2f04709949ebbf4ff4020c1c6faa9e8f
+RB-2.6 linux-x86_64 natron-sdk-linux-x86_64-8d9d641b8d4fd8b9-20261215-49491181177 3114187a273db0340d16ab2eedd4d82a4fd9a407308f6231b2d66ff306060b50
+RB-2.6 linux-aarch64 natron-sdk-linux-aarch64-8d9d641b8d4fd8b9-20261215-49491181177 52407b4236ebcb6719e41eac5ce385c61ef3a2c3119a7dbb83a2c989b16a9d19
+RB-2.7 macos-arm64 natron-sdk-macos-arm64-bd3d3074c7a1190e-20261216-49764419425 7e07232c430624d970c10f5c87b6abf0caa18b30c23ba9f4265a842f9aefcf11
+RB-2.7 macos-x86_64 natron-sdk-macos-x86_64-bd3d3074c7a1190e-20261216-49764419425 fba3caf0c5478b616c60163edff4b95f2f04709949ebbf4ff4020c1c6faa9e8f
+RB-2.7 linux-x86_64 natron-sdk-linux-x86_64-8d9d641b8d4fd8b9-20261215-49491181177 3114187a273db0340d16ab2eedd4d82a4fd9a407308f6231b2d66ff306060b50
+RB-2.7 linux-aarch64 natron-sdk-linux-aarch64-8d9d641b8d4fd8b9-20261215-49491181177 52407b4236ebcb6719e41eac5ce385c61ef3a2c3119a7dbb83a2c989b16a9d19

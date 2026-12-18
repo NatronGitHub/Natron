@@ -657,6 +657,10 @@ MultiInstancePanel::addInstanceInternal(bool useUndoRedoStack)
 {
     NodePtr mainInstance = _imp->getMainInstance();
     CreateNodeArgs args(mainInstance->getPluginID() ,mainInstance->getGroup() );
+    // the major of the main instance, whose parameters the panel reads by name, even if it is obsolete (TrackerPM is)
+    // (#2930)
+    args.setProperty<int>(kCreateNodeArgsPropPluginVersion, mainInstance->getMajorVersion(), 0);
+    args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
     args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
     args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
     args.setProperty<std::string>(kCreateNodeArgsPropMultiInstanceParentName, mainInstance->getScriptName());
@@ -2330,6 +2334,11 @@ TrackerPanelPrivateV1::createCornerPinFromSelection(const std::list<Node*> & sel
     }
     GuiAppInstancePtr app = publicInterface->getGui()->getApp();
     CreateNodeArgs args(PLUGINID_OFX_CORNERPIN, publicInterface->getMainInstance()->getGroup() );
+    // the major whose From and To points are set below: a Natron 1 tracker (a multi-instance TrackerPM node) exports as
+    // a Tracker 1, the Tracker of Natron 2.5, does (TrackerContext::exportTrackDataFromExportOptions()), to an
+    // obsolete major
+    args.setProperty<int>(kCreateNodeArgsPropPluginVersion, trackerCornerPinMajorVersion(kTrackerNodeMajorVersion1), 0);
+    args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
     args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
     args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
     NodePtr cornerPin = app->createNode(args);

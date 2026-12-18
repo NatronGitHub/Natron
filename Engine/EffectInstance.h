@@ -269,12 +269,6 @@ public:
     // dtor
     virtual ~EffectInstance();
 
-
-    virtual bool canHandleEvaluateOnChangeInOtherThread() const OVERRIDE
-    {
-        return true;
-    }
-
     /**
      * @brief Returns true once the effect has been fully initialized and is ready to have its actions called apart from
      * the createInstanceAction

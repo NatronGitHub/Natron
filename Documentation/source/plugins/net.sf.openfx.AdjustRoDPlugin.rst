@@ -9,12 +9,12 @@ AdjustRoD node
 
 |pluginIcon| 
 
-*This documentation is for version 1.1 of AdjustRoD (net.sf.openfx.AdjustRoDPlugin).*
+*This documentation is for version 2.0 of AdjustRoD (net.sf.openfx.AdjustRoDPlugin).*
 
 Description
 -----------
 
-Enlarges the input image by a given amount of black and transparent pixels.
+Enlarges the input image by a given amount, or shrinks it with negative amounts. The added pixels are copies of the closest edge pixel (Border Conditions: Nearest, the default), or black and transparent (Border Conditions: Black). A negative amount removes pixels on each side: the region of definition is the input’s, shrunk by that amount, and the pixels outside it are those of the shrunk image under the same border conditions. The default amount is 25.
 
 Inputs
 ------
@@ -32,15 +32,15 @@ Controls
 
 .. cssclass:: longtable
 
-+----------------------------------+--------+-----------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
-| Parameter / script name          | Type   | Default   | Function                                                                                                                                                                                                                                                                                                              |
-+==================================+========+===========+=======================================================================================================================================================================================================================================================================================================================+
-| Add Pixels / ``addPixels``       | Double | w: 0 h: 0 | How many pixels to add on each side for both dimensions (width/height)                                                                                                                                                                                                                                                |
-+----------------------------------+--------+-----------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
-| Border Conditions / ``boundary`` | Choice | Nearest   | | Specifies how pixel values are computed out of the image domain. This mostly affects values at the boundary of the image. If the image represents intensities, Nearest (Neumann) conditions should be used. If the image represents gradients or derivatives, Black (Dirichlet) boundary conditions should be used. |
-|                                  |        |           | | **Black (black)**: Dirichlet boundary condition: pixel values out of the image domain are zero.                                                                                                                                                                                                                     |
-|                                  |        |           | | **Nearest (nearest)**: Neumann boundary condition: pixel values out of the image domain are those of the closest pixel location in the image domain.                                                                                                                                                                |
-+----------------------------------+--------+-----------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
++----------------------------------+--------+-------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Parameter / script name          | Type   | Default     | Function                                                                                                                                                                                                                                                                                                              |
++==================================+========+=============+=======================================================================================================================================================================================================================================================================================================================+
+| Add Pixels / ``addPixels``       | Double | w: 25 h: 25 | How many pixels to add on each side for both dimensions (width/height), in canonical coordinates, truncated toward zero to whole pixels (in x, the amount is divided by the pixel aspect ratio). Negative values remove pixels: the region of definition shrinks (down to an empty region at its centre).             |
++----------------------------------+--------+-------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Border Conditions / ``boundary`` | Choice | Nearest     | | Specifies how pixel values are computed out of the image domain. This mostly affects values at the boundary of the image. If the image represents intensities, Nearest (Neumann) conditions should be used. If the image represents gradients or derivatives, Black (Dirichlet) boundary conditions should be used. |
+|                                  |        |             | | **Black (black)**: Dirichlet boundary condition: pixel values out of the image domain are zero.                                                                                                                                                                                                                     |
+|                                  |        |             | | **Nearest (nearest)**: Neumann boundary condition: pixel values out of the image domain are those of the closest pixel location in the image domain.                                                                                                                                                                |
++----------------------------------+--------+-------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 
 .. |pluginIcon| image:: net.sf.openfx.AdjustRoDPlugin.png
    :width: 10.0%

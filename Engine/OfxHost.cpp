@@ -153,7 +153,8 @@ logHostSupportMessage(OFX::Host::LogLevel level,
         if ( app && ( (level == OFX::Host::LogLevel::Error) || (level == OFX::Host::LogLevel::Warning) ) ) {
             const std::string prefix("OFX: ");
             const std::string text = (message.compare(0, prefix.size(), prefix) == 0) ? message.substr( prefix.size() ) : message;
-            app->writeToErrorLog_mt_safe( QString::fromUtf8("OpenFX"), QDateTime::currentDateTime(), QString::fromUtf8( text.c_str() ) );
+            app->writeToErrorLog_mt_safe( QString::fromUtf8("OpenFX"), QDateTime::currentDateTime(), QString::fromUtf8( text.c_str() ),
+                                          false, LogEntry::LogEntryColor(), true /*printed*/ );
         }
     } catch (...) {
         // nothing else can be done with the message
@@ -412,7 +413,13 @@ OfxHost::setProperties()
     // Framerate"). This stays 1: the openfx-io readers set their file's frame rate whatever this says,
     // and Deinterlace and NoOp only offer their frame-rate options when it is 1 (#1107).
     _properties.setIntProperty(kOfxImageEffectPropSetableFrameRate, 1);
-    _properties.setIntProperty(kOfxImageEffectPropSetableFielding, 0);
+    // "1 - which means a plugin is able to change the output clip's fielding in the
+    // kOfxImageEffectActionGetClipPreferences action" (ofxImageEffect.h): Natron keeps the fielding that the
+    // plug-in sets, gives it to the output clip and to the input clips that it feeds
+    // (OfxClipInstance::getFieldOrder()), where a writer reads it (WriteFFmpeg encodes interlaced material).
+    // openfx-misc's Deinterlace sets "none" whatever this says, and NoOp offers its field order options only when
+    // it is 1. Natron renders full frames (kOfxImageEffectPropFieldToRender is always kOfxImageFieldNone).
+    _properties.setIntProperty(kOfxImageEffectPropSetableFielding, 1);
     _properties.setIntProperty(kOfxParamHostPropSupportsCustomInteract, 1 );
     _properties.setIntProperty( kOfxParamHostPropSupportsStringAnimation, KnobString::canAnimateStatic() );
     _properties.setIntProperty( kOfxParamHostPropSupportsChoiceAnimation, KnobChoice::canAnimateStatic() );
@@ -698,6 +705,7 @@ OfxHost::vmessage(const char* msgtype,
     std::string message = StrUtils::vformat(format, args);
     std::string type(msgtype);
 
+    // the log, which in background mode, where nothing shows it, also prints them (writeToErrorLog_mt_safe())
     if (type == kOfxMessageLog) {
         appPTR->writeToErrorLog_mt_safe( tr("Plug-in"), QDateTime::currentDateTime(), QString::fromUtf8( message.c_str() ) );
     } else if ( (type == kOfxMessageFatal) || (type == kOfxMessageError) ) {
@@ -722,10 +730,8 @@ OfxHost::vmessage(const char* msgtype,
         if ( appPTR->isBackground() || ( QThread::currentThread() != qApp->thread() ) || !appPTR->getTopLevelInstance() ) {
             // as Node::question(): say which question was not asked
             const QString notAsked = QString::fromUtf8("Question not asked (nobody can answer it): %1").arg( QString::fromUtf8( message.c_str() ) );
+            // (printed on stderr too in background mode, by writeToErrorLog_mt_safe())
             appPTR->writeToErrorLog_mt_safe( QString::fromUtf8(NATRON_APPLICATION_NAME), QDateTime::currentDateTime(), notAsked );
-            if ( appPTR->isBackground() ) {
-                std::cerr << notAsked.toStdString() << std::endl;
-            }
 
             return kOfxStatFailed;
         }
@@ -1182,7 +1188,6 @@ OfxHost::loadOFXPlugins(IOPluginsMap* readersMap,
                 pluginCache->readCache(ifs);
                 qDebug() << "Load OFX Plugins: reading cache file... done!";
             } catch (const std::exception& e) {
-                qDebug() << "Load OFX Plugins: reading cache file... failed!";
                 appPTR->writeToErrorLog_mt_safe( QLatin1String("OpenFX"), QDateTime::currentDateTime(),
                                                  tr("Failure to read OpenFX plug-ins cache: %1").arg( QString::fromUtf8( e.what() ) ) );
             }
@@ -1226,7 +1231,6 @@ OfxHost::loadOFXPlugins(IOPluginsMap* readersMap,
                 QString message = tr("%1 is not loaded: none of its contexts (%2) is supported.")
                                   .arg( QString::fromUtf8( p->getIdentifier().c_str() ) )
                                   .arg( pluginContexts.join( QString::fromUtf8(", ") ) );
-                qDebug() << "Load OFX Plugins:" << message;
                 appPTR->writeToErrorLog_mt_safe( QLatin1String("OpenFX"), QDateTime::currentDateTime(), message );
             }
             continue;
@@ -1350,8 +1354,7 @@ OfxHost::loadOFXPlugins(IOPluginsMap* readersMap,
                 // as HostSupport's scan said ("ignoring plugin"): its nodes still load from projects
                 // the form of the re-probe's messages (AppManager::refreshOfferedPlugins())
                 const QString id = QString::fromUtf8( openfxId.c_str() ) + QString::fromUtf8(" %1.%2").arg( p->getVersionMajor() ).arg( p->getVersionMinor() );
-                QString message = tr("%1 is not offered for new nodes: %2.").arg( id, QString::fromUtf8( reason.c_str() ) );
-                qDebug() << "Load OFX Plugins:" << message;
+                const QString message = tr("%1 is not offered for new nodes: %2.").arg( id, QString::fromUtf8( reason.c_str() ) );
                 appPTR->writeToErrorLog_mt_safe( QLatin1String("OpenFX"), QDateTime::currentDateTime(), message );
             }
         }
@@ -2350,8 +2353,9 @@ OfxHost::requestDialog(OfxImageEffectHandle instance,
     try {
         OfxImageEffectInstance *effectInstance = NULL;
         if (instance) {
-            // the same check as HostSupport's effectHandleToInstance(): ImageEffect::Base has no magic number
-            OFX::Host::ImageEffect::Base *effectBase = reinterpret_cast<OFX::Host::ImageEffect::Base*>(instance);
+            // NULL if the handle is not an effect (its magic number): kOfxStatFailed below, ofxDialog.h has no
+            // kOfxStatErrBadHandle
+            OFX::Host::ImageEffect::Base *effectBase = OFX::Host::ImageEffect::effectBaseFromHandle(instance);
             effectInstance = dynamic_cast<OfxImageEffectInstance*>(effectBase);
         } else {
             // A NULL instance handle (OfxDialogSuiteV2 with a NULL handle; HostSupport also passes NULL for

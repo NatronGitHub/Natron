@@ -1503,17 +1503,72 @@ TEST_F(RotoRenderTest, AnimatedFromBecomesMinusInA25Project)
     project->resetProject();
 }
 
+// A Roto drawing only A (the default), or R, G, B and A, over an RGB image: alpha 0 outside its shape, with or without
+// the "Natron 2.5 Alpha to Color" setting, as in Natron 2.5 and in the reference host. Natron converts the RGB Bg with
+// alpha 0 for the Merge 3 nodes of its tree, which read an RGB input as opaque (openfx-misc#742) and gave alpha 1. A
+// Roto drawing R, G and B without A keeps the opaque alpha of the Bg, which it doesn't draw.
+TEST_F(RotoRenderTest, RGBBgHasNoAlphaOutsideTheShapes)
+{
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const double plate[3] = { 0.2, 0.4, 0.6 };
+    NodePtr bg = _nodes.create(PLUGINID_OFX_CONSTANT);
+    ASSERT_TRUE( bool(bg) );
+    KnobChoicePtr components = std::dynamic_pointer_cast<KnobChoice>( bg->getKnobByName("outputComponents") );
+    ASSERT_TRUE( bool(components) );
+    components->setValueFromID("RGB", 0);
+    KnobColorPtr color = std::dynamic_pointer_cast<KnobColor>( bg->getKnobByName("color") );
+    ASSERT_TRUE( bool(color) );
+    color->setValues(plate[0], plate[1], plate[2], 1., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    ASSERT_EQ( 3, bg->getEffectInstance()->getMetadataNComps(-1) );
+    KnobBoolPtr setting = std::dynamic_pointer_cast<KnobBool>( project->getKnobByName("natron25AlphaToColor") );
+    ASSERT_TRUE( bool(setting) );
+    // the channels drawn: A (the default), R, G, B and A, or R, G and B without A
+    for (const char* draw : { "A", "RGBA", "RGB" }) {
+        const std::string channels(draw);
+        const bool drawsAlpha = (channels != "RGB");
+        NodePtr roto = makeRoto();
+        ASSERT_TRUE( bool(roto) );
+        for (const char* c : { "R", "G", "B", "A" }) {
+            KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName( std::string("NatronOfxParamProcess") + c ) );
+            ASSERT_TRUE( bool(knob) ) << c;
+            knob->setValue( channels.find(c) != std::string::npos );
+        }
+        ASSERT_TRUE( roto->connectInput(bg, 0) );
+        ASSERT_TRUE( bool( makePolygon(roto->getRotoContext(), kSquare, 0.) ) );
+        for (bool natron25 : { false, true }) {
+            SCOPED_TRACE( channels + (natron25 ? ", setting checked" : "") );
+            setting->setValue(natron25, ViewSpec::all(), 0, eValueChangedReasonUserEdited, nullptr);
+            const Alpha image( renderFrame( roto, 0, RectI(0, 0, 500, 500) ) );
+            // without A drawn, the alpha of the Bg, opaque (the Bg of the Roto node itself is not converted)
+            EXPECT_NEAR( drawsAlpha ? 0. : 1., image.at(50, 50), 1e-6 ) << "alpha outside the shape";
+            EXPECT_NEAR( 1., image.at(250, 250), 1e-6 ) << "alpha inside the shape";
+            for (int c = 0; c < 3; ++c) {
+                EXPECT_NEAR( plate[c], image.channelAt(50, 50, c), 1e-6 ) << "channel " << c << " outside the shape";
+            }
+        }
+        setting->setValue(false, ViewSpec::all(), 0, eValueChangedReasonUserEdited, nullptr);
+    }
+}
+
 // #2499: an alpha-only image that a node gets as RGB or RGBA has black R, G and B (#2351), but the alpha in R, G and B
 // in a project saved by Natron 2.5 or earlier, as 2.5 rendered it (the "Natron 2.5 Alpha to Color" project setting):
-// - a Merge of an alpha-only A (a Constant) over a plate: the A input of an OpenFX effect;
-// - a Roto drawing R, G, B and A over the alpha-only Bg: R, G and B outside its shape;
-// - a Roto drawing only A, without an input: alpha-only in 2.6, RGBA in 2.5.
+// - a Merge of an alpha-only A (a Constant) over a plate: the A input of an OpenFX effect, a Merge 2 as a 2.5 project
+//   has (from Merge 3, openfx-misc reads an Alpha input itself, as (0, 0, 0, a), whatever the host's conversion);
+// - a Roto drawing R, G, B and A over the alpha-only Bg: R, G and B outside its shape, also with the Merge 3 nodes of
+//   its tree (RotoContextPrivate.h), which get the Bg as RGBA from Natron (#3053, EffectInstance's
+//   mapRotoTreeColorInputsToRGBA());
+// - a Roto drawing only A, without an input: alpha-only in 2.6, RGBA in 2.5; over the alpha-only Bg, its R, G and B
+//   (which it doesn't draw) are 0 either way.
+// A new Merge (Merge 3) reads an Alpha A as (0, 0, 0, a) without the setting.
 // The setting is saved with the project when it is checked (.ntp or Python), so that the 2.5 project saved again by 2.6
 // keeps it; a new project doesn't have it. A node pasted from one project into the other converts as the project it is
 // pasted into, and changing the setting in an open project renders again (no cached image of the other conversion).
-// The setting is hidden from the Project Settings panel (secret by default), which neither the load nor the save
-// changes; a Python save, which sets it with app.getProjectParam("natron25AlphaToColor"), loads it on and hidden, and so
-// does a project saved while it was visible.
+// The setting is secret by default (#2777): hidden from the Project Settings panel in a new project and in a project
+// that opens with it off, also after it was turned on by a script or the user. A project that opens with it on (saved
+// by 2.5, or by 2.6 with it on, as .ntp or Python, also while it was visible, also when the load fails part-way) shows
+// it, so that the user can turn it off and compare the renders, and it stays shown when turned off or reset to its
+// default value, until another project opens or the project is reset (#2792). Its visible state is not saved: a
+// project saves it only while it is on, with its default state (Secret 1).
 TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
 {
     QTemporaryDir tmpDir;
@@ -1550,11 +1605,28 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
         NodePtr bg = makeConstant("Bg", matte, true);
         NodePtr plateNode = makeConstant("Plate", plate, false);
         ASSERT_TRUE( bg && plateNode );
-        NodePtr merge = NatronTest::createNode(PLUGINID_OFX_MERGE);
+        NodePtr merge;
+        {
+            CreateNodeArgs args( PLUGINID_OFX_MERGE, project );
+            args.setProperty<int>(kCreateNodeArgsPropPluginVersion, 2, 0);
+            args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true); // an obsolete major, as a project loads it
+            args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+            args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+            args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+            merge = project->getApplication()->createNode(args);
+        }
         ASSERT_TRUE( bool(merge) );
+        ASSERT_EQ( 2, merge->getMajorVersion() );
         merge->setScriptName("Merge1");
         ASSERT_TRUE( merge->connectInput(plateNode, 0) ); // B
         ASSERT_TRUE( merge->connectInput(bg, 1) ); // A
+        // a new Merge, which reads an Alpha A itself (Merge 3 and later, openfx-misc#742)
+        NodePtr merge3 = NatronTest::createNode(PLUGINID_OFX_MERGE);
+        ASSERT_TRUE( bool(merge3) );
+        ASSERT_GE( merge3->getMajorVersion(), 3 );
+        merge3->setScriptName("Merge3");
+        ASSERT_TRUE( merge3->connectInput(plateNode, 0) ); // B
+        ASSERT_TRUE( merge3->connectInput(bg, 1) ); // A
         NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
         ASSERT_TRUE( bool(roto) );
         roto->setScriptName("Roto1");
@@ -1565,6 +1637,11 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
         }
         ASSERT_TRUE( roto->connectInput(bg, 0) );
         ASSERT_TRUE( bool( makePolygon(roto->getRotoContext(), kSquare, 0.) ) );
+        NodePtr rotoBgA = NatronTest::createNode(PLUGINID_NATRON_ROTO); // only A (the default), over the alpha-only Bg
+        ASSERT_TRUE( bool(rotoBgA) );
+        rotoBgA->setScriptName("RotoBgA");
+        ASSERT_TRUE( rotoBgA->connectInput(bg, 0) );
+        ASSERT_TRUE( bool( makePolygon(rotoBgA->getRotoContext(), kSquare, 0.) ) );
         NodePtr rotoA = NatronTest::createNode(PLUGINID_NATRON_ROTO); // only A (the default), no input
         ASSERT_TRUE( bool(rotoA) );
         rotoA->setScriptName("RotoA");
@@ -1612,6 +1689,28 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
         ASSERT_TRUE( bool(rotoA) );
         EXPECT_EQ( (expected == eAlphaToColorCopyAlpha) ? 4 : 1, rotoA->getEffectInstance()->getMetadataNComps(-1) );
         check("", expected);
+        {
+            // a Roto drawing only A over the alpha-only Bg: R, G and B, which it doesn't draw, are 0, also with the
+            // setting (the colour channels that a node does not process are 0 over an alpha-only source)
+            NodePtr rotoBgA = project->getNodeByName("RotoBgA");
+            ASSERT_TRUE( bool(rotoBgA) );
+            // alpha-only in 2.6, RGBA in 2.5, as RotoA
+            const int nComps = rotoBgA->getEffectInstance()->getMetadataNComps(-1);
+            EXPECT_EQ( (expected == eAlphaToColorCopyAlpha) ? 4 : 1, nComps );
+            const Alpha image( renderFrame( rotoBgA, 0, RectI(0, 0, 500, 500) ) );
+            for (int c = 0; c < ( (nComps == 4) ? 3 : 0 ); ++c) {
+                EXPECT_NEAR( 0., image.channelAt(outside[0], outside[1], c), 1e-6 ) << "RotoBgA, channel " << c << " outside";
+                EXPECT_NEAR( 0., image.channelAt(250, 250, c), 1e-6 ) << "RotoBgA, channel " << c << " inside";
+            }
+            EXPECT_NEAR( bgAlpha, image.at(outside[0], outside[1]), 1e-6 ) << "RotoBgA";
+        }
+        if (expected == eAlphaToColorBlack) {
+            // the new Merge: an Alpha A is (0, 0, 0, a), as the host converts it without the setting
+            const Alpha image( renderFrame( project->getNodeByName("Merge3"), 0, RectI(0, 0, 500, 500) ) );
+            for (int c = 0; c < 3; ++c) {
+                EXPECT_NEAR( plate[c] * (1. - bgAlpha), image.channelAt(outside[0], outside[1], c), 1e-5 ) << "Merge 3, channel " << c;
+            }
+        }
     };
     // Copies of Bg, Plate, Merge1 and Roto1 of the loaded project, to paste into another project
     const auto copyNodes = [&]() {
@@ -1630,8 +1729,12 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
     const auto pasteAndCheck = [&](const std::list<NodeSerializationPtr>& copies, AlphaToColorEnum expected) {
         SCOPED_TRACE("pasted");
         for (const NodeSerializationPtr& copy : copies) {
+            // with the version of the copy, as a paste creates it (NodeGraphPrivate::pasteNode())
             CreateNodeArgs args( copy->getPluginID(), project );
             args.setProperty<NodeSerializationPtr>(kCreateNodeArgsPropNodeSerialization, copy);
+            args.setProperty<int>(kCreateNodeArgsPropPluginVersion, copy->getPluginMajorVersion(), 0);
+            args.setProperty<int>(kCreateNodeArgsPropPluginVersion, copy->getPluginMinorVersion(), 1);
+            args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
             args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
             args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
             args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
@@ -1662,7 +1765,14 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
         EXPECT_TRUE( setting->getIsSecret() ) << what;
         EXPECT_TRUE( setting->getDefaultIsSecret() ) << what;
     };
+    // shown in the panel, still secret by default (Restore Defaults keeps it, a new project hides it)
+    const auto expectShown = [&](const char* what) {
+        EXPECT_FALSE( setting->getIsSecret() ) << what;
+        EXPECT_TRUE( setting->getDefaultIsSecret() ) << what;
+    };
     expectHidden("saved by 2.6");
+    // its edits in the panel, where a project that comes from Natron 2.5 shows it, are undone
+    EXPECT_TRUE( setting->getCanUndo() );
     setting->setValue(true, ViewSpec::all(), 0, eValueChangedReasonUserEdited, nullptr);
     checkProject("saved by 2.6, setting checked", eAlphaToColorCopyAlpha);
     ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("alpha-checked.ntp"), false, false, 0, 0, eProjectFileFormatText) );
@@ -1672,15 +1782,59 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
         EXPECT_TRUE( saved.readAll().contains("natron25AlphaToColor") );
     }
     EXPECT_TRUE( project->exportToPython().contains( QString::fromUtf8("natron25AlphaToColor") ) );
+    expectHidden("saved by 2.6, setting checked"); // only a load shows it
     setting->setValue(false, ViewSpec::all(), 0, eValueChangedReasonUserEdited, nullptr);
     checkProject("saved by 2.6, setting unchecked again", eAlphaToColorBlack);
+
+    // saved by 2.6 with the setting checked: shown
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("alpha-checked.ntp") ) );
+    checkProject("saved by 2.6 with the setting checked", eAlphaToColorCopyAlpha);
+    expectShown("saved by 2.6 with the setting checked");
 
     // saved by 2.5: the alpha in R, G and B; nodes pasted from the 2.6 project too
     ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("alpha-2.5.ntp") ) );
     checkProject("saved by 2.5", eAlphaToColorCopyAlpha);
-    expectHidden("saved by 2.5");
+    expectShown("saved by 2.5");
     const std::list<NodeSerializationPtr> copiesOf25 = copyNodes();
     pasteAndCheck(copiesOf26, eAlphaToColorCopyAlpha);
+
+    // unchecked by the user, or reset to its default value (as Reset to default in its right-click menu and Restore
+    // Defaults do; Python's restoreDefaultValue() keeps the visible state of any parameter): still shown, and not saved
+    // (.ntp or Python), as in a new project
+    setting->setValue(false, ViewSpec::all(), 0, eValueChangedReasonUserEdited, nullptr);
+    expectShown("saved by 2.5, setting unchecked");
+    setting->setValue(true, ViewSpec::all(), 0, eValueChangedReasonUserEdited, nullptr);
+    setting->resetToDefaultValue(0);
+    EXPECT_FALSE( setting->getValue() );
+    expectShown("saved by 2.5, setting reset to its default value");
+    ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("alpha-2.5-unchecked.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    {
+        QFile saved( dir + QString::fromUtf8("alpha-2.5-unchecked.ntp") );
+        ASSERT_TRUE( saved.open(QIODevice::ReadOnly) );
+        EXPECT_FALSE( saved.readAll().contains("natron25AlphaToColor") ) << "saved while shown and unchecked";
+    }
+    EXPECT_FALSE( project->exportToPython().contains( QString::fromUtf8("natron25AlphaToColor") ) ) << "saved while shown and unchecked";
+    setting->setValue(true, ViewSpec::all(), 0, eValueChangedReasonUserEdited, nullptr);
+    expectShown("saved by 2.5, setting checked again");
+
+    // the afterProjectLoad callback of the loads below already sees it shown
+    std::string err, output;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("def natronTestRecordShown25(app):\n"
+                                                                                  "    global natronTestShown25\n"
+                                                                                  "    natronTestShown25 = app.getProjectParam('natron25AlphaToColor').getIsVisible()\n",
+                                                                                  &err, &output) ) << err;
+    {
+        KnobStringPtr callback = std::dynamic_pointer_cast<KnobString>( project->getKnobByName("afterProjectLoad") );
+        ASSERT_TRUE( bool(callback) );
+        callback->setValue("natronTestRecordShown25");
+    }
+    // (the output of a script is not captured outside of the GUI: the script checks it)
+    const auto expectShownInCallback = [&](const char* what) {
+        EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("natronTestWasShown25, natronTestShown25 = natronTestShown25, None\n"
+                                                                                      "assert natronTestWasShown25 is True, repr(natronTestWasShown25)\n",
+                                                                                      &err, &output) ) << what << ": " << err;
+    };
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("natronTestShown25 = None\n", &err, &output) ) << err;
 
     // the 2.5 project saved by 2.6, as .ntp or Python, with the setting: loaded again, still the alpha in R, G and B
     ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("alpha-2.5-saved.ntp"), false, false, 0, 0, eProjectFileFormatText) );
@@ -1696,12 +1850,29 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
     ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("alpha-2.5-saved.py"), nullptr, eProjectFileFormatPython ) );
     ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("alpha-2.5-saved.ntp") ) );
     checkProject("saved by 2.5, then by 2.6", eAlphaToColorCopyAlpha);
-    expectHidden("saved by 2.5, then by 2.6");
+    expectShown("saved by 2.5, then by 2.6");
+    expectShownInCallback("saved by 2.5, then by 2.6");
     ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("alpha-2.5-saved.py") ) );
     checkProject("saved by 2.5, then by 2.6 as Python", eAlphaToColorCopyAlpha);
-    expectHidden("saved by 2.5, then by 2.6 as Python");
+    expectShown("saved by 2.5, then by 2.6 as Python");
+    expectShownInCallback("saved by 2.5, then by 2.6 as Python");
 
-    // saved by a 2.6 version that showed the setting in the panel (its Secret 0): loaded hidden, still on
+    // the same Python project, whose script fails after it set the setting: the project loaded so far stays open, with
+    // the setting on and shown, as after a load that succeeds
+    {
+        QFile py( dir + QString::fromUtf8("alpha-2.5-saved.py") );
+        ASSERT_TRUE( py.open(QIODevice::ReadOnly) );
+        const QByteArray script = py.readAll() + QByteArray("\nraise RuntimeError(\"a damaged project\")\n");
+        QFile failing( dir + QString::fromUtf8("alpha-2.5-failing.py") );
+        ASSERT_TRUE( failing.open(QIODevice::WriteOnly) );
+        ASSERT_EQ( script.size(), failing.write(script) );
+    }
+    EXPECT_FALSE( project->loadProject( dir, QString::fromUtf8("alpha-2.5-failing.py") ) );
+    EXPECT_EQ( eAlphaToColorCopyAlpha, project->getAlphaToColor() );
+    expectShown("a Python project that fails after it set the setting");
+
+    // saved by a 2.6 version that showed the setting in the panel (its Secret 0), whereas the save above, while it was
+    // shown, has its default state (Secret 1): loaded on, and shown as any project that opens with it on
     {
         const QByteArray name("<Name>natron25AlphaToColor</Name>");
         const QByteArray secret("<Secret>1</Secret>");
@@ -1717,18 +1888,21 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
     }
     ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("alpha-visible.ntp") ) );
     checkProject("saved while the setting was visible", eAlphaToColorCopyAlpha);
-    expectHidden("saved while the setting was visible");
+    expectShown("saved while the setting was visible");
+    expectShownInCallback("saved while the setting was visible");
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("del natronTestRecordShown25, natronTestShown25, natronTestWasShown25\n", &err, &output) ) << err;
 
     // the 2.6 project again: black, and nodes pasted from the 2.5 project too
     ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("alpha.ntp") ) );
     checkProject("saved by 2.6, after the 2.5 project", eAlphaToColorBlack);
+    expectHidden("saved by 2.6, after the 2.5 project");
     pasteAndCheck(copiesOf25, eAlphaToColorBlack);
 
     // the genuine Natron 2.5.0 save of Tests/data
     ASSERT_TRUE( copyFeatherProject(dir, QString::fromUtf8("feather-2.5.ntp"), 5) );
     ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("feather-2.5.ntp") ) );
     EXPECT_EQ( eAlphaToColorCopyAlpha, project->getAlphaToColor() );
-    expectHidden("the genuine 2.5.0 save");
+    expectShown("the genuine 2.5.0 save");
 
     // a new project
     project->resetProject();
@@ -1949,15 +2123,25 @@ TEST_F(RotoRenderTest, PremultiplyByShapesWithOperatorsAndStrokes)
 {
     const double background[4] = { 0.6, 0.4, 0.2, 0.5 };
     const RectI window(0, 0, 500, 500);
-    const auto expectPremultipliedBy = [&](const NodePtr& roto, const KnobBoolPtr& premultiply, double matte, int x, int y) {
+    // a point (x, y) of the render and the matte expected there
+    struct MattePoint
+    {
+        double matte;
+        int x, y;
+    };
+    // one render without Premultiply and one with it, compared at each point
+    const auto expectPremultipliedBy = [&](const NodePtr& roto, const KnobBoolPtr& premultiply, std::initializer_list<MattePoint> points) {
         premultiply->setValue(false);
         const Alpha plain( renderFrame(roto, 0, window) );
         premultiply->setValue(true);
         const Alpha premultiplied( renderFrame(roto, 0, window) );
-        for (int c = 0; c < 3; ++c) {
-            EXPECT_NEAR(plain.channelAt(x, y, c) * matte, premultiplied.channelAt(x, y, c), 1e-4) << "channel " << c;
+        for (const MattePoint& p : points) {
+            SCOPED_TRACE( "at (" + std::to_string(p.x) + ", " + std::to_string(p.y) + ")" );
+            for (int c = 0; c < 3; ++c) {
+                EXPECT_NEAR(plain.channelAt(p.x, p.y, c) * p.matte, premultiplied.channelAt(p.x, p.y, c), 1e-4) << "channel " << c;
+            }
+            EXPECT_NEAR(plain.channelAt(p.x, p.y, 3), premultiplied.channelAt(p.x, p.y, 3), 1e-6) << "the alpha is unchanged";
         }
-        EXPECT_NEAR(plain.channelAt(x, y, 3), premultiplied.channelAt(x, y, 3), 1e-6) << "the alpha is unchanged";
     };
     {
         NodePtr roto = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTO, background);
@@ -1987,9 +2171,8 @@ TEST_F(RotoRenderTest, PremultiplyByShapesWithOperatorsAndStrokes)
         for (const auto& c : cases) {
             SCOPED_TRACE( Merge::getOperatorString(c.op) );
             middle->getOperatorKnob()->setValue( (int)c.op, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
-            expectPremultipliedBy(roto, premultiply, c.matte, 250, 250);
-            expectPremultipliedBy(roto, premultiply, 0.6, 150, 150); // the square only
-            expectPremultipliedBy(roto, premultiply, 0., 50, 50); // outside: black
+            // the middle shape over the square, the square only, and outside (black)
+            expectPremultipliedBy( roto, premultiply, { { c.matte, 250, 250 }, { 0.6, 150, 150 }, { 0., 50, 50 } } );
         }
     }
     {

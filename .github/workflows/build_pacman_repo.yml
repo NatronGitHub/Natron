@@ -72,7 +72,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: natron_repo
-          key: ${{ env.cache-name }}${{ matrix.repo_suffix }}-${{ hashFiles('mingw-package-version-list.txt', 'tools/MINGW-packages/**/PKGBUILD') }}
+          key: ${{ env.cache-name }}${{ matrix.repo_suffix }}-${{ hashFiles('mingw-package-version-list.txt', 'tools/MINGW-packages/**/PKGBUILD', 'tools/MINGW-packages/makepkg_natron.conf') }}
       - name: Build natron package repo
         id: build-package-repo
         # Allow continuing after error so cache gets updated and makes reruns faster.
@@ -102,7 +102,7 @@ jobs:
         if: always()
         with:
           path: natron_repo
-          key: ${{ env.cache-name }}${{ matrix.repo_suffix }}-${{ hashFiles('mingw-package-version-list.txt', 'tools/MINGW-packages/**/PKGBUILD') }}
+          key: ${{ env.cache-name }}${{ matrix.repo_suffix }}-${{ hashFiles('mingw-package-version-list.txt', 'tools/MINGW-packages/**/PKGBUILD', 'tools/MINGW-packages/makepkg_natron.conf') }}
       - name: Upload natron_package_repo artifacts
         uses: actions/upload-artifact@v7
         with:

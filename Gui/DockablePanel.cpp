@@ -475,7 +475,7 @@ DockablePanel::createKnobHorizontalFieldContainer(QWidget* parent) const
 {
     RightClickableWidget* clickableWidget = new RightClickableWidget(this, parent);
     QObject::connect( clickableWidget, SIGNAL(rightClicked(QPoint)), this, SLOT(onRightClickMenuRequested(QPoint)) );
-    QObject::connect( clickableWidget, SIGNAL(escapePressed()), this, SLOT(closePanel()) );
+    QObject::connect( clickableWidget, SIGNAL(escapePressed()), this, SLOT(closePanelOnEscape()) );
     clickableWidget->setFocusPolicy(Qt::NoFocus);
     return clickableWidget;
 }
@@ -495,7 +495,7 @@ DockablePanel::createPageMainWidget(QWidget* parent) const
 {
     RightClickableWidget* clickableWidget = new RightClickableWidget(this, parent);
     QObject::connect( clickableWidget, SIGNAL(rightClicked(QPoint)), this, SLOT(onRightClickMenuRequested(QPoint)) );
-    QObject::connect( clickableWidget, SIGNAL(escapePressed()), this, SLOT(closePanel()) );
+    QObject::connect( clickableWidget, SIGNAL(escapePressed()), this, SLOT(closePanelOnEscape()) );
 
     clickableWidget->setFocusPolicy(Qt::NoFocus);
 
@@ -1248,6 +1248,15 @@ DockablePanel::setClosedInternal(bool c)
 
     Q_EMIT closeChanged(c);
 } // DockablePanel::setClosedInternal
+
+void
+DockablePanel::closePanelOnEscape()
+{
+    // the parameters of a Python panel or dialog (no header) only close with it: Escape hid them for good
+    if (_imp->_mode != eHeaderModeNoHeader) {
+        closePanel();
+    }
+}
 
 void
 DockablePanel::closePanel()

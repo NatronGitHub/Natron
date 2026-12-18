@@ -9,6 +9,7 @@ import time
 
 import NatronGui
 import NatronGuiTest
+from natronheadless import set_option  # noqa: F401 (a GUI test uses it as the headless tests do)
 
 natron = NatronGui.natron
 
@@ -117,6 +118,11 @@ def set_test_plugin_counter(name, value):
     lib.NatronTestPluginSetCounter(name.encode("utf-8"), value)
 
 
+def synthetic_focus():
+    """True with the harness's synthetic keyboard focus, False with the real one (NATRON_TEST_NO_FOCUS=0)."""
+    return NatronGuiTest.syntheticFocus()
+
+
 def wait_idle(timeout=30.0):
     """Wait until no render runs and the events are processed; fail on timeout."""
     check(NatronGuiTest.waitIdle(timeout), "the GUI was not idle after %g s" % timeout)
@@ -194,7 +200,8 @@ def fit_viewer(name="Viewer1"):
 
 
 def displayed_red(x, y, viewer="Viewer1"):
-    """The red value (0-255) that the viewer displays at the widget position (x, y), once redrawn."""
+    """The red value (0-255) that the viewer displays at the widget position (x, y), once redrawn: the alpha when the
+    viewer shows the alpha channel (the A key), in grey."""
     natron.getGuiInstance(0).getViewer(viewer).redraw()
     wait_idle()
     return NatronGuiTest.getDisplayedPixel(viewer, x, y)[0]
@@ -206,6 +213,11 @@ def roto_items(context):
     getChildren() gives ItemBase objects.
     """
     return [context.getItemByName(i.getScriptName()) for i in context.getBaseLayer().getChildren()]
+
+
+def control_points(curve, frame=1):
+    """The (x, y) positions of the control points of a Bezier curve at frame."""
+    return [tuple(curve.getControlPointPosition(i, frame)[:2]) for i in range(curve.getNumControlPoints())]
 
 
 def roto_tool():
@@ -287,6 +299,23 @@ def input_name(node, i):
     return None if inp is None else inp.getScriptName()
 
 
+def input_index(node, label):
+    """The index of the input of node labelled label; fails if node has no such input."""
+    for i in range(node.getMaxInputCount()):
+        if node.getInputLabel(i) == label:
+            return i
+    raise AssertionError("%s has no input %s" % (node.getScriptName(), label))
+
+
+def edge_point(node, input_nb, t):
+    """A point of the arrow of input input_nb of node (-1: its output arrow), at t from its end at the node (0) to
+    its other end (1), in the node graph's widget coordinates."""
+    line = NatronGuiTest.getEdgeLine(node.getScriptName(), input_nb)
+    check(line is not None, "the input %d arrow of %s is hidden" % (input_nb, node.getScriptName()))
+    (x1, y1), (x2, y2) = line
+    return (x1 + (x2 - x1) * t, y1 + (y2 - y1) * t)
+
+
 def dot(name, x, y):
     """Creates a Dot named name (its script name and label) at (x, y) in the project's node graph."""
     n = natron.getGuiInstance(0).createNode(DOT)
@@ -300,6 +329,12 @@ def dot(name, x, y):
 def selected_names():
     """The script names of the selected nodes of the project's node graph, sorted."""
     return sorted(n.getScriptName() for n in natron.getGuiInstance(0).getSelectedNodes())
+
+
+def rename_dialogs():
+    """The rename dialogs (N in the node graph or the dope sheet) that are shown; a closed one is deleted later."""
+    return [w for w in top_level_widgets()
+            if w.metaObject().className() == "Natron::EditNodeNameDialog" and w.isVisible()]
 
 
 def press_key(widget, key, modifiers=0):
@@ -369,6 +404,33 @@ def param_widgets(param_name, class_name=None):
         p = w.mapTo(w.window(), qt_modules()[0].QPoint(0, 0))
         return (p.y(), p.x())
     return sorted(find_widgets(match), key=position)
+
+
+def param_field(param_name, class_name="SpinBox", dimension=0, count=None):
+    """The field (a widget of class_name) of dimension of a parameter in the open settings panels, named
+    f_<param>_<dimension> so that the NatronGuiTest functions can target it. With count, fails unless the parameter
+    has exactly count fields of that class (count=1: the parameter is shown once, with one field)."""
+    widgets = param_widgets(param_name, class_name)
+    if count is None:
+        check(len(widgets) > dimension, "%s: %d %s" % (param_name, len(widgets), class_name))
+    else:
+        check(len(widgets) == count and count > dimension,
+              "%s: %d %s instead of %d" % (param_name, len(widgets), class_name, count))
+    widgets[dimension].setObjectName("f_%s_%d" % (param_name, dimension))
+    return widgets[dimension]
+
+
+def click_param_field(param_name, class_name="SpinBox", dimension=0, count=None):
+    """A click in the middle of a parameter's field (see param_field()), as the user does: it gets the focus."""
+    w = param_field(param_name, class_name, dimension, count)
+    click(w.objectName(), w.width() / 2.0, w.height() / 2.0)
+    return w
+
+
+def field_keys(widget, sequence):
+    """Keys sent to a field named by param_field() (a comma-separated QKeySequence, see NatronGuiTest.sendKey())."""
+    NatronGuiTest.sendKey(widget.objectName(), sequence)
+    wait_idle()
 
 
 def mouse_click(widget, x=5, y=5, button="left", modifiers=None):
@@ -620,3 +682,46 @@ def play_and_stop_before_quit(app):
     # no settle time: the stop is processed (the timer is armed), and the timer has not fired yet
     check(NatronGuiTest.waitIdle(10, 0.0), "the playback did not stop with K")
     print("stopped at frame %d" % v.getCurrentFrame())
+
+
+def preferences_window():
+    """The Preferences window if it is shown, else None."""
+    found = find_widgets(lambda w: w.metaObject().className() == "Natron::PreferencesPanel" and w.isVisible())
+    return found[0] if found else None
+
+
+def open_preferences():
+    """Open the Preferences window with its shortcut (Edit > Preferences...); return it."""
+    QtCore, QtGui, QtWidgets = qt_modules()
+    seq = QtGui.QKeySequence(QtGui.QKeySequence.Preferences).toString(QtGui.QKeySequence.PortableText)
+    NatronGuiTest.sendKey("NodeGraph", seq or "Shift+S")
+    wait_idle()
+    window = preferences_window()
+    check(window is not None, "%s did not open the Preferences window" % (seq or "Shift+S"))
+    return window
+
+
+def show_preferences_page(label):
+    """Click a page (e.g. "Plug-ins") in the list of pages of the Preferences window."""
+    QtCore, QtGui, QtWidgets = qt_modules()
+    window = preferences_window()
+    check(window is not None, "the Preferences window is not shown")
+    for tree in window.findChildren(QtWidgets.QTreeWidget):
+        items = tree.findItems(label, QtCore.Qt.MatchExactly | QtCore.Qt.MatchRecursive) if tree.isVisible() else []
+        if items:
+            tree.scrollToItem(items[0])
+            center = tree.visualItemRect(items[0]).center()
+            mouse_click(tree.viewport(), center.x(), center.y())
+            wait_idle()
+            check(tree.currentItem() is items[0], "the click did not show the %s page" % label)
+            return
+    check(False, "no %s page in the Preferences" % label)
+
+
+def preferences_button(text):
+    """The button of the Preferences window with that text (e.g. "Save", "Discard", "Restore Defaults")."""
+    QtCore, QtGui, QtWidgets = qt_modules()
+    found = find_widgets(lambda w: isinstance(w, QtWidgets.QAbstractButton) and w.text().replace("&", "") == text
+                         and w.isVisible() and w.window().metaObject().className() == "Natron::PreferencesPanel")
+    check(len(found) == 1, "the %s button of the Preferences: %d" % (text, len(found)))
+    return found[0]

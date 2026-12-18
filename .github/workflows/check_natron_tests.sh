@@ -35,7 +35,7 @@ else
         echo "::error::Natron-Tests: $t failed and isn't a known failure"
     done
     sed -n -e 's/ : UNEXPECTED PASS$//p' "$results" | while IFS= read -r t; do
-        echo "::error::Natron-Tests: $t is a known failure that passed (UNEXPECTED PASS): remove it from Natron-Tests' known_failures/"
+        echo "::error::Natron-Tests: $t is a known failure that passed (UNEXPECTED PASS): remove it from Natron-Tests' integration/known_failures/"
     done
 fi
 # the counts, also with a Natron-Tests whose runTests.sh doesn't fail on unexpected passes yet

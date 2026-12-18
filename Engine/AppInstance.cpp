@@ -29,9 +29,11 @@
 #include <algorithm> // std::max
 #include <fstream>
 #include <iostream>
+#include <atomic>
 #include <limits>
 #include <list>
 #include <map>
+#include <unordered_set>
 #include <memory> // owner_less
 #include <set>
 #include <cassert>
@@ -42,6 +44,7 @@
 #include <QAbstractEventDispatcher>
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QFuture>
 #include <QDateTime>
 #include <QDir>
 #include <QTextStream>
@@ -50,9 +53,12 @@
 #include <QFileInfo>
 #include <QEventLoop>
 #include <QSettings>
+#include <QMutex>
 #include <QSysInfo>
 #include <QThread>
+#include <QThreadPool>
 #include <QTimer>
+#include <QWaitCondition>
 #include <QNetworkReply>
 
 // ofxhPropertySuite.h:565:37: warning: 'this' pointer cannot be null in well-defined C++ code; comparison may be assumed to always evaluate to true [-Wtautological-undefined-compare]
@@ -207,6 +213,17 @@ public:
     // The nodes created by a node tree creation outside a project load (a paste, a PyPlug): their load ends when the
     // tree is created and connected (see notifyInputsConnectedInNodeTree()). Protected by creatingGroupMutex.
     std::vector<NodeWPtr> nodesCreatedInTree;
+    // The knobs that the scripts of the PyPlugs or toolsets being created set (addKnobSetByPythonGroupScript()), and
+    // the number of createNodeFromPythonModule() calls running (NotifyKnobsSetByScript_RAII): the knobs are recorded
+    // only in them, not in the other scripts that raise _creatingGroup (a Python project, loadPythonScript()).
+    // Protected by creatingGroupMutex.
+    std::vector<KnobIWPtr> knobsSetByPythonGroupScript;
+    int creatingPythonModule = 0;
+    // While the plug-ins are told of the knobs that the scripts set (NotifyKnobsSetByScript_RAII), main thread: also
+    // within a script that is still running (a PyPlug that a Python project's script creates), whose
+    // isCreatingPythonGroup() would keep them from being told (EffectInstance::onKnobValueChanged_public(), which may
+    // read it on another thread)
+    std::atomic<int> notifyingKnobsSetByScript{0};
     // While a Python project's script runs (runPythonProjectScript(), main thread): the knobs that the script set,
     // with what it set in each (KnobSetByScriptEnum bits)
     KnobsSetByScript* knobsSetByProjectScript;
@@ -282,6 +299,8 @@ public:
     void getSequenceNameFromWriter(const OutputEffectInstance* writer, QString* sequenceName);
 
     void startRenderingFullSequence(bool blocking, const RenderQueueItem& writerWork);
+
+    void renderBlockingOnMainThread(std::list<RenderQueueItem>& items);
 };
 
 AppInstance::AppInstance(int appID)
@@ -1365,12 +1384,14 @@ public:
 };
 
 // A knob that a Python project's script set: a copy of it as the script left it (its serialization refers to the
-// knob), and what the script set in it (AppInstance::KnobSetByScriptEnum bits)
+// knob), what the script set in it (AppInstance::KnobSetByScriptEnum bits), and the active option of a menu, which the
+// copy doesn't have when the menu has fixed options and doesn't have it (KnobChoice::getPendingOptionID())
 struct SavedKnob
 {
     KnobIPtr knob;
     KnobSerializationPtr saved;
     int setByScript;
+    ChoiceOption option;
 };
 
 typedef std::list<std::pair<NodePtr, std::list<SavedKnob> > > SavedKnobs;
@@ -1380,6 +1401,15 @@ KnobSerializationPtr
 copyOfKnob(const KnobIPtr& knob)
 {
     return copyKnobSerializations( std::list<KnobSerializationPtr>( 1, std::make_shared<KnobSerialization>(knob) ) ).front();
+}
+
+// The active option of knob if it is a menu that has one (KnobChoice::getActiveEntryIfSet()), else none
+ChoiceOption
+activeOptionOf(const KnobIPtr& knob)
+{
+    const KnobChoice* isChoice = dynamic_cast<const KnobChoice*>( knob.get() );
+
+    return isChoice ? isChoice->getActiveEntryIfSet() : ChoiceOption();
 }
 
 // Whether the decoder of a Read node is one of a saved project (a Python project that Natron wrote,
@@ -1429,12 +1459,64 @@ saveReadKnobsSetByScript(const NodesList& nodes,
                         // its file, as after an .ntp load (#2408)
                         setBy &= ~AppInstance::eKnobSetByScriptState;
                     }
-                    knobs.push_back( SavedKnob { *k, copyOfKnob(*k), setBy } );
+                    knobs.push_back( SavedKnob { *k, copyOfKnob(*k), setBy, activeOptionOf(*k) } );
                 }
             }
             if ( !knobs.empty() ) {
                 saved.push_back( std::make_pair( node, knobs ) );
             }
+        }
+    }
+
+    return saved;
+}
+
+// The encoder of node, a Write node with a file, and its file parameter; null otherwise. A Write without a file keeps the
+// parameters that its encoder shows for no file, as after an .ntp load (and as a Read whose decoder is the placeholder
+// of no file, which gets no decoder).
+NodePtr
+encoderWithFile(const NodePtr& node,
+                KnobIPtr* fileKnob)
+{
+    const WriteNode* isWrite = dynamic_cast<const WriteNode*>( node->getEffectInstance().get() );
+    const NodePtr encoder = isWrite ? isWrite->getEmbeddedWriter() : NodePtr();
+    *fileKnob = encoder ? encoder->getKnobByName(kOfxImageEffectFileParamName) : KnobIPtr();
+    KnobStringBase* file = dynamic_cast<KnobStringBase*>( fileKnob->get() );
+    if ( !file || file->getValue().empty() ) {
+        fileKnob->reset();
+
+        return NodePtr();
+    }
+
+    return encoder;
+}
+
+// The parameters of the encoders of the Write nodes with a file that a Python project's script set (see
+// runPythonProjectScript()), with what it set in them but their hidden and enabled states, which are the ones that the
+// encoder sets for its file, as after an .ntp load (#2408, #2433)
+SavedKnobs
+saveWriteKnobsSetByScript(const NodesList& nodes,
+                          const KnobsSetByScript& knobsSetByScript)
+{
+    SavedKnobs saved;
+
+    for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        KnobIPtr fileKnob;
+        const NodePtr encoder = encoderWithFile(*it, &fileKnob);
+        if (!encoder) {
+            continue;
+        }
+        std::list<SavedKnob> knobs;
+        const KnobsVec& encoderKnobs = encoder->getKnobs();
+        for (KnobsVec::const_iterator k = encoderKnobs.begin(); k != encoderKnobs.end(); ++k) {
+            const KnobsSetByScript::const_iterator found = knobsSetByScript.find(*k);
+            if ( (found != knobsSetByScript.end() ) && (*k)->isDeclaredByPlugin() && (*k)->getIsPersistent() &&
+                 !dynamic_cast<KnobPage*>( k->get() ) && !dynamic_cast<KnobGroup*>( k->get() ) ) {
+                knobs.push_back( SavedKnob { *k, copyOfKnob(*k), found->second & ~AppInstance::eKnobSetByScriptState, activeOptionOf(*k) } );
+            }
+        }
+        if ( !knobs.empty() ) {
+            saved.push_back( std::make_pair( encoder, knobs ) );
         }
     }
 
@@ -1455,6 +1537,16 @@ restoreSavedKnobs(const SavedKnobs& saved)
             const KnobIPtr readKnob = read->getKnob();
             knob->blockValueChanges();
             it->first->loadKnob( knob, std::list<KnobSerializationPtr>( 1, k->saved ), it->first->getMajorVersion(), it->first->getMinorVersion() );
+            KnobChoice* isChoice = dynamic_cast<KnobChoice*>( knob.get() );
+            if ( isChoice && (k->setByScript & AppInstance::eKnobSetByScriptValue) && !k->option.id.empty() ) {
+                const std::vector<ChoiceOption> options = isChoice->getEntries_mt_safe();
+                if ( std::none_of( options.begin(), options.end(), [k](const ChoiceOption& o) { return o.id == k->option.id; } ) ) {
+                    // the option that the script set, which the menu doesn't have (e.g. the layer of WriteOIIO's
+                    // outputChannels, before the menu gets its options): it stays the active entry, as after an
+                    // .ntp load, and the project saves it (#2433)
+                    isChoice->setActiveEntry(k->option);
+                }
+            }
             if ( !(k->setByScript & AppInstance::eKnobSetByScriptValue) ) {
                 knob->cloneAndUpdateGui( readKnob.get() );
             }
@@ -1582,6 +1674,24 @@ AppInstance::runPythonProjectScript(const QString& filePath,
             }
         }
         restoreSavedKnobs(readKnobsSetByScript);
+        // The same for the encoder of a Write node, which got its file when the script created it, or later, and
+        // handled none of the values that the script set (#2433): it handles its file now, as when a project loads,
+        // and sets the parameters that it shows and enables for it (e.g. WriteOIIO the EXR options), then the
+        // parameters that the script set get back what it set in them, but their states.
+        const SavedKnobs writeKnobsSetByScript = saveWriteKnobsSetByScript(nodes, knobsSetByScript);
+        for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+            KnobIPtr fileKnob;
+            const NodePtr encoder = encoderWithFile(*it, &fileKnob);
+            if (encoder) {
+                // in a begin/end block of the Write node, which holds the knobs of its encoder (see the Reads above)
+                const EffectInstancePtr write = (*it)->getEffectInstance();
+                write->beginChanges();
+                encoder->getEffectInstance()->onKnobValueChanged_public(fileKnob.get(), eValueChangedReasonPluginEdited, getTimeLine()->currentFrame(),
+                                                                        ViewSpec(0), true);
+                write->endChanges();
+            }
+        }
+        restoreSavedKnobs(writeKnobsSetByScript);
         // The OCIO plug-ins (openfx-io) show their colorspace parameters, strings, as menus that are not saved, which
         // they set from the strings when they are created (from an .ntp file: with the saved strings) or when a
         // string changes: let them set the menus from the strings that the script set (not as a user edit, after
@@ -1645,6 +1755,88 @@ public:
     }
 };
 
+namespace {
+// Once the outermost script of a PyPlug or a toolset has ended: tells the decoders (encoders) of the Read (Write) nodes
+// of the values that the scripts set, as a user edit (Node::notifyKnobChanges()), each knob once. The plug-ins got
+// them after their create instance action, which ran when the scripts created the nodes (#2423).
+void
+notifyKnobsSetByPythonGroupScript(const std::vector<KnobIWPtr>& knobs)
+{
+    std::vector<NodePtr> nodes;
+    std::map<NodePtr, std::vector<KnobIPtr> > knobsOfNode;
+    std::unordered_set<const KnobI*> seen;
+    for (const KnobIWPtr& weak : knobs) {
+        const KnobIPtr knob = weak.lock();
+        const EffectInstance* effect = knob ? dynamic_cast<const EffectInstance*>( knob->getHolder() ) : NULL;
+        if ( !effect || !seen.insert( knob.get() ).second ) {
+            continue;
+        }
+        const NodePtr node = effect->getNode();
+        if ( !node || !node->isActivated() ) {
+            continue;
+        }
+        if ( !knobsOfNode.count(node) ) {
+            nodes.push_back(node);
+        }
+        knobsOfNode[node].push_back(knob);
+    }
+    for (const NodePtr& node : nodes) {
+        node->notifyKnobChanges(knobsOfNode[node]);
+    }
+}
+
+// The scope of a createNodeFromPythonModule() call, in which the knobs that the script sets are recorded
+// (AppInstance::addKnobSetByPythonGroupScript()). When the outermost one ends: notifyKnobsSetByPythonGroupScript()
+// for them. Declared before the FlagIncrementer of the script, it ends after it, also on an early return (a script that
+// failed halfway, whose nodes may stay, E.19).
+class NotifyKnobsSetByScript_RAII
+{
+    std::vector<KnobIWPtr>* _knobs; // protected by _mutex
+    int* _count; // protected by _mutex
+    QMutex* _mutex;
+    std::atomic<int>* _notifying;
+
+public:
+    NotifyKnobsSetByScript_RAII(std::vector<KnobIWPtr>* knobs,
+                                int* count,
+                                QMutex* mutex,
+                                std::atomic<int>* notifying)
+        : _knobs(knobs)
+        , _count(count)
+        , _mutex(mutex)
+        , _notifying(notifying)
+    {
+        QMutexLocker k(_mutex);
+        ++*_count;
+    }
+
+    NotifyKnobsSetByScript_RAII(const NotifyKnobsSetByScript_RAII&) = delete;
+    NotifyKnobsSetByScript_RAII& operator=(const NotifyKnobsSetByScript_RAII&) = delete;
+
+    ~NotifyKnobsSetByScript_RAII()
+    {
+        std::vector<KnobIWPtr> knobs;
+        {
+            QMutexLocker k(_mutex);
+            if (--*_count > 0) {
+                return;
+            }
+            knobs.swap(*_knobs);
+        }
+        ++*_notifying;
+        // a destructor doesn't throw (C.36, C.37)
+        try {
+            notifyKnobsSetByPythonGroupScript(knobs);
+        } catch (const std::exception& e) {
+            qDebug() << "notifyKnobsSetByPythonGroupScript():" << e.what();
+        } catch (...) {
+            qDebug() << "notifyKnobsSetByPythonGroupScript(): unknown exception";
+        }
+        --*_notifying;
+    }
+};
+} // anonymous namespace
+
 NodePtr
 AppInstance::createNodeFromPythonModule(Plugin* plugin,
                                         const CreateNodeArgs& args)
@@ -1660,6 +1852,10 @@ AppInstance::createNodeFromPythonModule(Plugin* plugin,
     // nodes created by a toolset) when this function returns, after createNodeTree is destroyed.
     RefreshPreviewsOfCreatedNodes_RAII refreshPreviews(shared_from_this(), group);
     {
+        // the values that the scripts set on the decoders (encoders) of their Read (Write) nodes: the plug-ins are told
+        // of them, as of a user edit, once the outermost script has ended (#2423)
+        const NotifyKnobsSetByScript_RAII notifyKnobsSetByScript(&_imp->knobsSetByPythonGroupScript, &_imp->creatingPythonModule,
+                                                                 &_imp->creatingGroupMutex, &_imp->notifyingKnobsSetByScript);
         FlagIncrementer fs(&_imp->_creatingGroup, &_imp->creatingGroupMutex);
         // the PyPlug's own nodes, not those of a toolset (createNodeInternal())
         std::optional<FlagIncrementer> pyPlugFlag;
@@ -1815,6 +2011,66 @@ AppInstance::setGroupLabelIDAndVersion(const NodePtr& node,
         node->setPluginIDAndVersionForGui(stdGrouping, pluginLabel, pluginID, description, iconFilePath, version);
         node->setPluginPythonModule( QString( pythonModulePath + pythonModule + QString::fromUtf8(".py") ).toStdString() );
     }
+}
+
+// The PyPlug of a Group made from the nodes that a project, a copy or a Python script saved for it, not by its script:
+// a project saved by Natron 2.6 or later, or a copy, has another version of the PyPlug than the installed one, or one
+// that is not installed, or "Load PyPlugs in projects from .py if possible" is off
+// (NodeCollectionSerialization::isMadeByInstalledScript()). The node keeps the saved PyPlug ID and version, so that
+// it is saved back as that PyPlug (#2950), and gets the directory of the installed script, found as when the project
+// is loaded (#1920), even if the project saved only a file name or a path of another machine (its resources, the
+// export dialog). Its label, grouping, description and icon are those of the installed script of the same ID (of any
+// version), or its module name alone.
+void
+AppInstance::setSavedGroupPyPlug(const NodePtr& node,
+                                 const std::string& savedModule,
+                                 const std::string& savedID,
+                                 unsigned int savedVersion)
+{
+    assert(node);
+    QString pythonModulePath = NodeCollectionSerialization::findPyPlugScript(savedModule);
+    if ( pythonModulePath.isEmpty() ) {
+        pythonModulePath = QString::fromUtf8( savedModule.c_str() );
+    }
+    // a file name alone, which was not found, has no path: the module is imported by its name
+    QString moduleName = NodeCollectionSerialization::pyPlugFileName(pythonModulePath);
+    const QString modulePath = pythonModulePath.left( pythonModulePath.size() - moduleName.size() );
+    QtCompat::removeFileExtension(moduleName);
+    if ( savedID.empty() || (savedID == PLUGINID_NATRON_GROUP) ) {
+        // an old project, which saved the Group plug-in ID of a PyPlug (see NodeSerialization::loadAfterScriptName()):
+        // the installed PyPlug, if its script can be imported
+        setGroupLabelIDAndVersion(node, modulePath, moduleName);
+        node->setPyPlugFromSavedGroup(true);
+
+        return;
+    }
+    std::string pluginID, pluginLabel, iconFilePath, pluginGrouping, description;
+    unsigned int version;
+    bool istoolset;
+    const bool hasInfos = NATRON_PYTHON_NAMESPACE::getGroupInfos(modulePath.toStdString(), moduleName.toStdString(), &pluginID, &pluginLabel, &iconFilePath,
+                                                                 &pluginGrouping, &description, &istoolset, &version);
+    if ( !hasInfos || (pluginID != savedID) ) {
+        pluginLabel = moduleName.toStdString();
+        iconFilePath.clear();
+        pluginGrouping.clear();
+        description.clear();
+    }
+    QString module = modulePath + moduleName + QString::fromUtf8(".py");
+    if ( hasInfos && (pluginID != savedID) ) {
+        // the script found is another PyPlug, whose script has the same file name: the node keeps the saved module
+        module = QString::fromUtf8( savedModule.c_str() );
+        if ( !module.endsWith( QString::fromUtf8(".py") ) ) {
+            module.append( QString::fromUtf8(".py") );
+        }
+    }
+    std::list<std::string> grouping;
+    const QStringList groupingSplits = QString::fromUtf8( pluginGrouping.c_str() ).split( QLatin1Char('/'), Qt::SkipEmptyParts );
+    for (const QString& g : groupingSplits) {
+        grouping.push_back( g.toStdString() );
+    }
+    node->setPluginIDAndVersionForGui(grouping, pluginLabel, savedID, description, iconFilePath, savedVersion);
+    node->setPluginPythonModule( module.toStdString() );
+    node->setPyPlugFromSavedGroup(true);
 }
 
 NodePtr
@@ -2106,7 +2362,17 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
         bool disableLoadFromScript = args.getProperty<bool>(kCreateNodeArgsPropDoNotLoadPyPlugFromScript);
         if (!disableLoadFromScript) {
             try {
-                return createNodeFromPythonModule(plugin, args);
+                const NodePtr pyPlug = createNodeFromPythonModule(plugin, args);
+                // the script of a Python project asked for a version of the PyPlug that is not installed: the load
+                // lists it, as an .ntp load lists the PyPlugs of another version (#2950); not the PyPlugs that the
+                // script of another PyPlug creates. Natron now writes every PyPlug node as its Group (#2991): these are
+                // the scripts that earlier builds of Natron, or other programs, wrote
+                if ( pyPlug && (versionMajor != -1) && (pyPlug->getMajorVersion() != versionMajor) &&
+                     getProject()->isRunningPythonProjectScript() && !isCreatingPyPlug() ) {
+                    getProject()->notePyPlugVersionOfPythonProject(pyPlug, versionMajor);
+                }
+
+                return pyPlug;
             } catch (const std::exception& e) {
                 if (!isSilentCreation) {
                     Dialogs::errorDialog(tr("Plugin error").toStdString(),
@@ -2149,7 +2415,7 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
                     std::cerr << tr("Failed to create an instance of %1:").arg(argsPluginID).toStdString() + '\n' + e.what() << std::endl;
                     // e.g. a project load, which then says "see the error log" (PlaceholderNode::getMissingPluginReason())
                     appPTR->writeToErrorLog_mt_safe( tr("Error while creating node"), QDateTime::currentDateTime(),
-                                                     tr("Failed to create an instance of %1:").arg(argsPluginID) + QLatin1Char(' ') + QString::fromUtf8( e.what() ) );
+                                                     tr("Failed to create an instance of %1:").arg(argsPluginID) + QLatin1Char(' ') + QString::fromUtf8( e.what() ), false, LogEntry::LogEntryColor(), true /*printed*/ );
                 }
                 return NodePtr();
             }
@@ -2236,7 +2502,7 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
                 errorDialog(title, message, false);
             } else {
                 // e.g. a project load, which then says "see the error log" (PlaceholderNode::getMissingPluginReason())
-                appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( title.c_str() ), QDateTime::currentDateTime(), QString::fromUtf8( message.c_str() ) );
+                appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( title.c_str() ), QDateTime::currentDateTime(), QString::fromUtf8( message.c_str() ), false, LogEntry::LogEntryColor(), true /*printed*/ );
             }
         }
 
@@ -2273,27 +2539,10 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
         bool autoConnect = args.getProperty<bool>(kCreateNodeArgsPropAutoConnect);
         bool createInitialNodes = !args.getProperty<bool>(kCreateNodeArgsPropNodeGroupDisableCreateInitialNodes);
         if (serialization) {
-            if ( serialization && !serialization->getPythonModule().empty() ) {
-                // the script found as when the project is loaded (#1920), so that the node gets the directory of its
-                // PyPlug (its resources, the export dialog), even if the project saved only a file name or a path of
-                // another machine
-                QString pythonModulePath = NodeCollectionSerialization::findPyPlugScript( serialization->getPythonModule() );
-                if ( pythonModulePath.isEmpty() ) {
-                    pythonModulePath = QString::fromUtf8( serialization->getPythonModule().c_str() );
-                }
-                QString moduleName;
-                QString modulePath;
-                // a path saved on Windows may use backslashes
-                int foundLastSlash = std::max( pythonModulePath.lastIndexOf( QChar::fromLatin1('/') ), pythonModulePath.lastIndexOf( QChar::fromLatin1('\\') ) );
-                if (foundLastSlash != -1) {
-                    modulePath = pythonModulePath.mid(0, foundLastSlash + 1);
-                    moduleName = pythonModulePath.remove(0, foundLastSlash + 1);
-                } else {
-                    // a file name alone, which was not found: the module is imported by its name
-                    moduleName = pythonModulePath;
-                }
-                QtCompat::removeFileExtension(moduleName);
-                setGroupLabelIDAndVersion(node, modulePath, moduleName);
+            if ( !serialization->getPythonModule().empty() ) {
+                setSavedGroupPyPlug( node, serialization->getPythonModule(), serialization->getPluginID(), serialization->getPythonModuleVersion() );
+                // the lock of its graph, which its script hid (#3006)
+                isGrp->setSubGraphEditable( serialization->isSubGraphEditable() );
             }
             onGroupCreationFinished(node, serialization, autoConnect);
         } else if ( createInitialNodes && !serialization  && createGui && !_imp->_creatingGroup && (isGrp->getPluginID() == PLUGINID_NATRON_GROUP) ) {
@@ -2812,9 +3061,13 @@ AppInstance::startWritersRendering(bool doBlockingRender,
         // Python state: the callbacks take the GIL with PythonGILLocker.
         PythonGILUnlocker gilUnlocker; // if this thread holds the GIL
         //blocking call, we don't want this function to return pre-maturely, in which case it would kill the app
-        QtConcurrent::blockingMap( itemsToQueue, [&](RenderQueueItem item) {
-            _imp->startRenderingFullSequence(true, item);
-        });
+        if ( QThread::currentThread() == qApp->thread() ) {
+            _imp->renderBlockingOnMainThread(itemsToQueue);
+        } else {
+            QtConcurrent::blockingMap( itemsToQueue, [&](RenderQueueItem item) {
+                _imp->startRenderingFullSequence(true, item);
+            });
+        }
     } else {
         bool isQueuingEnabled = appPTR->getCurrentSettings()->isRenderQueuingEnabled();
         if (isQueuingEnabled) {
@@ -2923,6 +3176,75 @@ AppInstancePrivate::hasNoInput(const OutputEffectInstance* writer)
     return writer->isWriter() && (node->getNInputs() > 0) && !node->getInput(0);
 }
 
+// The blocking renders of items, started on other threads, while the main thread handles the changes of the values set
+// on other threads during the renders (KnobHolder::endChanges()), e.g. by a beforeFrameRender callback: their knob changed
+// handlers (an OpenFX plug-in's kOfxActionInstanceChanged, the Python callbacks) run while the renders go on, as the
+// event loop runs them in an interactive render, and all of them have run when this returns. A command-line render
+// runs no event loop (#2698).
+void
+AppInstancePrivate::renderBlockingOnMainThread(std::list<RenderQueueItem>& items)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    QMutex finishedMutex;
+    QWaitCondition finishedCond;
+    std::size_t nFinished = 0;
+    // counts a render as finished when it returns, also by an exception
+    struct FinishedCounter
+    {
+        QMutex& mutex;
+        QWaitCondition& cond;
+        std::size_t& n;
+        ~FinishedCounter()
+        {
+            QMutexLocker l(&mutex);
+            ++n;
+            cond.wakeOne();
+        }
+    };
+    // The pool thread that runs an item only waits for the render threads (BlockingBackgroundRender::blockingRender()):
+    // it gives its place in the pool back while it waits (QThreadPool::releaseThread()), so that the render, which
+    // counts the active threads of the global pool (OutputSchedulerThread::adjustNumberOfThreads(), the multi-thread
+    // suite, the tiles), gets as many threads as when the main thread waited for it. With several items, more than
+    // maxThreadCount() + 1 of them (the most that blockingMap() on the main thread started) can then run at once, up to
+    // all of them; with a pool of one thread, they run one after the other.
+    struct PoolThreadReleaser
+    {
+        PoolThreadReleaser() { QThreadPool::globalInstance()->releaseThread(); }
+        ~PoolThreadReleaser() { QThreadPool::globalInstance()->reserveThread(); }
+        PoolThreadReleaser(const PoolThreadReleaser&) = delete;
+        PoolThreadReleaser& operator=(const PoolThreadReleaser&) = delete;
+    };
+    QFuture<void> renders = QtConcurrent::map( items, [&](const RenderQueueItem & item) {
+        FinishedCounter counter{finishedMutex, finishedCond, nFinished};
+        PoolThreadReleaser releaser;
+        startRenderingFullSequence(true, item);
+    });
+    {
+        QMutexLocker l(&finishedMutex);
+        while ( nFinished < items.size() ) {
+            l.unlock();
+            KnobHolder::handleChangesPostedToMainThread();
+            l.relock();
+            // a change posted meanwhile waits at most this long
+            if ( nFinished < items.size() ) {
+                finishedCond.wait(&finishedMutex, 20 /*ms*/);
+            }
+        }
+    }
+    renders.waitForFinished();
+    // the changes posted by the end of the renders
+    KnobHolder::handleChangesPostedToMainThread();
+
+    // The effects released by the render threads during the render (a node deleted meanwhile) are destroyed on the
+    // main thread when its event loop runs (GPUContextPool::EffectDeleter, #2240), which a command-line render may not
+    // run again before exit: destroy them now, so that a plug-in instance (an open file) is not kept until then
+    GPUContextPool* pool = appPTR->getGPUContextPool();
+    if (pool) {
+        while ( pool->destroyDetached() ) {
+        }
+    }
+}
+
 void
 AppInstancePrivate::startRenderingFullSequence(bool blocking,
                                                const RenderQueueItem& w)
@@ -2930,15 +3252,6 @@ AppInstancePrivate::startRenderingFullSequence(bool blocking,
     if (blocking) {
         BlockingBackgroundRender backgroundRender(w.work.writer);
         backgroundRender.blockingRender(w.work.useRenderStats, w.work.firstFrame, w.work.lastFrame, w.work.frameStep); //< doesn't return before rendering is finished
-        // The effects released by the render threads during the render (a node deleted meanwhile) are destroyed on
-        // the main thread when its event loop runs (GPUContextPool::EffectDeleter, #2240), which a command-line render
-        // may not run again before exit: destroy them now, so that a plug-in instance (an open file) is not kept until
-        // then
-        GPUContextPool* pool = appPTR->getGPUContextPool();
-        if ( pool && ( QThread::currentThread() == qApp->thread() ) ) {
-            while ( pool->destroyDetached() ) {
-            }
-        }
 
         return;
     }
@@ -3491,11 +3804,29 @@ AppInstance::wasProjectCreatedWithLowerCaseIDs() const
 }
 
 bool
+AppInstance::isNotifyingKnobsSetByScript() const
+{
+    return _imp->notifyingKnobsSetByScript > 0;
+}
+
+bool
 AppInstance::isCreatingPythonGroup() const
 {
     QMutexLocker k(&_imp->creatingGroupMutex);
 
     return _imp->_creatingGroup;
+}
+
+void
+AppInstance::addKnobSetByPythonGroupScript(const KnobIPtr& knob)
+{
+    QMutexLocker k(&_imp->creatingGroupMutex);
+
+    // not in a Python project's script or in loadPythonScript() outside a PyPlug or a toolset: their values are set
+    // without telling the plug-ins, and nothing would tell them later
+    if (_imp->creatingPythonModule > 0) {
+        _imp->knobsSetByPythonGroupScript.push_back(knob);
+    }
 }
 
 bool

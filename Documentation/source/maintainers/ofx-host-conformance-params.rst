@@ -22,7 +22,7 @@ in ``libs/OpenFX/HostSupport/src/``. Other Natron files are named without their 
 (``Engine/`` or ``Gui/``).
 
 The table rows have their own identifiers (H, T, P, S, L, R); the problems at the end of the page
-are numbered "Problem 1" to "Problem 8", and the verdict column refers to them as "problem N".
+are numbered "Problem 1" to "Problem 7", and the verdict column refers to them as "problem N".
 
 Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but contradicts the spec); **PARTIAL** (partly implemented, or only in some cases); **N/A** (does not apply to Natron); **NEXT** (seen, but out of scope of these pages). The level column gives the strength of the spec statement (MUST, SHOULD, MAY) or DEFAULT for a default value. Spec references link to the upstream ``OFX_Release_1.5.1`` tag. Code references are plain paths. Where they give line numbers, these are those of Natron 7dea437a6 and HostSupport 93c21ed7, and they are not updated when the code moves; references by function name are those of 01c7767d1 and c7ffe369. Items marked **deliberate, won't fix** are known deviations that Natron keeps on purpose.
 
@@ -156,7 +156,7 @@ Table 2: ofxParam.h, parameter types
    * - T10
      - `ofxParameter.rst:264-309 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L264-L309>`__ StrChoice behaviour (store the enum, restore by enum, unknown enum → default)
      - SHOULD
-     - The project saves the enum (the option string of the ``KnobChoice``, T8) and restores it by exact match (``KnobChoice::eOptionRestorationExactIDOrDefault``); an enum that is not found gives the default, which is the plug-in's (not the option index saved in the project). Options and enums changed on an instance keep the selected enum. ChoiceOrder: T9
+     - The project saves the enum (the option string of the ``KnobChoice``, T8) and restores it by exact match, else by the only enum that differs from it by letter case only (``KnobChoice::eOptionRestorationExactIDOrDefault``); an enum that is not found gives the default, which is the plug-in's (not the option index saved in the project). Options and enums changed on an instance keep the selected enum. ChoiceOrder: T9
      - OK
    * - T11
      - `ofxParameter.rst:311-331 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L311-L331>`__, `ofxParameter.rst:798-847 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L798-L847>`__ String modes: SingleLine/MultiLine/FilePath/DirectoryPath/Label/RichText
@@ -176,8 +176,8 @@ Table 2: ofxParam.h, parameter types
    * - T14
      - `ofxParameter.rst:363-394 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L363-L394>`__ Custom: no interface by default; "if they animate, the host's animation sheet should present a keyframe/curve representation"; "if the custom param sets kOfxParamPropInteractV1, this should be used by the host in any normal interface"
      - SHOULD
-     - OIEI.cpp:762-763 forces every Custom param secret and disabled, and OPI.cpp custom setSecret/setEnabled are no-ops (comment: "Always make custom parameters secret"). So a custom param with an InteractV1 is never shown, and an animated custom param shows no key representation
-     - PARTIAL (problem 5)
+     - A custom param with an InteractV1 is shown, its interact as its interface, with the secret and enabled states that the plug-in sets, also in a loaded project, which does not restore them: an ``.ntp`` project keeps no secret or enabled state of a custom param (a Python script or a PyPlug still sets them), as earlier versions saved them all secret and disabled, so a plug-in that changes them sets them again after a load, in CreateInstance or InstanceChanged (``OfxImageEffectInstance::newParam``, ``OfxCustomInstance::setSecret`` and ``setEnabled``, ``Node::loadKnob``; tests ``OfxParamUI.CustomParamWithInteractIsShown`` and ``OfxParamUI.CustomParamStateNotRestored``). A custom param without one stays secret and disabled, as in other hosts (it may hold a very long string). An animated custom param, shown or not, is in the dope sheet, which lists every parameter that animates, hidden or not (``DopeSheet.cpp``, the node's knob GUIs, which exist for hidden parameters too)
+     - OK
    * - T15
      - `ofxParameter.rst:373-379 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L373-L379>`__, `ofxParameter.rst:787-796 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L787-L796>`__, `ofxParameter.rst:879-902 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L879-L902>`__ Custom interp callback: called with ``(OfxParamSetHandle instance, inArgs{Name,Time,CustomValue x2,InterpolationTime x2,InterpolationAmount}, outArgs{CustomValue})``
      - MUST (host calls it as typed)
@@ -225,8 +225,8 @@ Table 3: ofxParam.h, parameter properties
    * - P-Int3
      - `ofxParam.h:209-240 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L209-L240>`__ InteractSizeAspect (default 1), MinimumSize (10,10), PreferedSize (10,10) on the **param descriptor**; "A host should attempt to set ... to be this size"
      - SHOULD
-     - Defaults OK (hP.cpp:531-533). Natron also declares them on the interact descriptor, where the Support library sets them (OIEI.cpp ``getOfxParamOverlayInteractDescProps``). A value the plug-in set on the param wins over the interact descriptor's (``OfxParamOverlayInteract::getMinimumSize``, ``getPreferredSize`` and ``getPixelAspectRatio`` in OfxOverlayInteract.cpp); a param value equal to the default (10x10, aspect 1) counts as unset. The widget takes the minimum and preferred sizes (Gui/CustomParamInteract.cpp); the aspect is read as a double but not applied to the widget
-     - PARTIAL (problem 6)
+     - Defaults OK (hP.cpp:531-533). Natron also declares them on the interact descriptor, where the Support library sets them (OIEI.cpp ``getOfxParamOverlayInteractDescProps``). A value the plug-in set on the param wins over the interact descriptor's (``OfxParamOverlayInteract::getMinimumSize``, ``getPreferredSize`` and ``getPixelAspectRatio`` in OfxOverlayInteract.cpp); a param value equal to the default (10x10, aspect 1) counts as unset. The widget keeps the aspect ratio, and takes the preferred size when the panel has room for it, never less than the minimum size (Gui/CustomParamInteract.cpp; see interacts I29)
+     - OK
    * - P1
      - `ofxParam.h:242-249 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L242-L249>`__ ParamPropType, ro, "set to the type the parameter was created with"
      - MUST
@@ -270,13 +270,13 @@ Table 3: ofxParam.h, parameter properties
    * - P9
      - `ofxParam.h:345-356 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L345-L356>`__ Secret default 0, inst rw; hidden "but should otherwise behave as a normal parameter"
      - MUST
-     - hP.cpp:335; notify hook → setSecret (e.g. OPI.cpp:762). Custom params ignore it (T14). On project load Natron also restores Secret/Enabled from the project (Node.cpp:1216-1222): not a spec requirement, but it keeps plug-in logic that toggles visibility consistent; after the load, the plug-in also gets an instanceChanged with kOfxChangePluginEdited for each input clip with an input node
+     - hP.cpp:335; notify hook → setSecret (e.g. OPI.cpp:762). Custom params without an interact ignore it: they stay hidden (T14). On project load Natron also restores Secret/Enabled from the project (``Node::loadKnob``), except for custom params (T14): not a spec requirement, but it keeps plug-in logic that toggles visibility consistent; after the load, the plug-in also gets an instanceChanged with kOfxChangePluginEdited for each input clip with an input node
      - OK
    * - P10
      - `ofxParam.h:358-367 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L358-L367>`__ ScriptName default = name: "the name of a parameter in [host] scripts"
      - MAY
-     - hP.cpp:337 default; Natron's Python API uses the param name, and ScriptName is never read (``git grep kOfxParamPropScriptName`` in Engine/Gui finds nothing)
-     - PARTIAL (low)
+     - hP.cpp:337 default. A ScriptName that differs from the name is the param's Python name (``KnobI::getPythonName``, set in OIEI.cpp ``newParam``): node attribute, ``Effect.getParam``, ``Param.getScriptName``, tooltip; the name stays an alias, and projects save the name. ``checkKnobPythonNames`` (Node.cpp, from ``Node::initializeKnobs`` and ``Node::declarePythonFields``) falls back to the name, with one error-log warning per plug-in and param, for a ScriptName that is not a Python identifier, is the name or ScriptName of another knob (of the Read or Write node too), or an attribute of ``Effect``; a user param can't take a ScriptName (``KnobHolder::getKnobByPythonName``). Tests ``OfxParamScriptName.*``
+     - OK
    * - P11
      - `ofxParam.h:369-394 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L369-L394>`__ CacheInvalidation default ValueChange
      - MAY
@@ -290,8 +290,8 @@ Table 3: ofxParam.h, parameter properties
    * - P13
      - `ofxParam.h:404-429 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L404-L429>`__ Default per type (0 / "" / nullptr for Bytes; none for Group/Page/PushButton), inst rw
      - DEFAULT
-     - hP.cpp:205-233, 576-582; notify → setDefault (e.g. OPI.cpp:808). On project load, ``cloneDefaultValues`` replaces the plug-in default with the default saved in the project (Node.cpp:1174) for every knob in the project: "reset to default" then gives the old plug-in default (spec `ofxParameter.rst:629-632 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L629-L632>`__ step 4 says the plug-in defaults)
-     - PARTIAL (low)
+     - hP.cpp:205-233, 576-582; notify → setDefault (e.g. OPI.cpp:808). On project load, ``cloneDefaultValues`` replaces the plug-in default with the default saved in the project (Node.cpp:1174) for every knob in the project: "reset to default" then gives the old plug-in default (spec `ofxParameter.rst:629-632 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L629-L632>`__ step 4 says the plug-in defaults). Kept on purpose, as the "should" of that text allows: the defaults set from Python or by a PyPlug survive a save (see :ref:`ofx-host-conformance-ambiguities`)
+     - PARTIAL (deliberate, won't fix)
    * - P14
      - `ofxParam.h:431-487 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L431-L487>`__ DoubleType default Plain; Angle in degrees, Scale, Time/AbsoluteTime in frames, X/Y/XY(Absolute) canonical
      - DEFAULT
@@ -491,7 +491,7 @@ Table 4: OfxParameterSuiteV1 (`ofxParam.h:905-1278 <https://github.com/AcademySo
    * - S16
      - paramEditBegin `ofxParam.h:1240-1258 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1240-L1258>`__ "start of a set of parameter changes that should be considered part of a single undo/redo block"; ``name`` = "label to attach to any undo/redo string"
      - MUST
-     - hP.cpp ``paramEditBeginImpl`` returns kOfxStatErrBadHandle unless the handle is a param set instance, and turns a NULL ``name`` into "" → OIEI.cpp ``editBegin`` → ``setMultipleParamsEditLevel(OnCreateNewCommand, name)``. Plug-in writes in the block → one ``MultipleKnobEditsUndoCommand`` (``Knob<T>::setValue`` in KnobImpl.h). Its text is "Multiple edits of <node> (<name>)", or "Multiple edits of <node>" for an empty name (Gui/KnobUndoCommand.cpp). The block survives nested actions: an unmatched Begin is closed when the outermost main-thread action returns (``MainThreadAction_RAII`` → ``endPluginEditBlocks``, OIEI.cpp). Blocks are supported on the Qt main thread only; a Begin on another thread is ignored with a warning (the changes are then not grouped), although the spec allows edit blocks in kOfxActionInstanceChanged, which Natron runs on other threads for nodes that handle changes there
+     - hP.cpp ``paramEditBeginImpl`` returns kOfxStatErrBadHandle unless the handle is a param set instance, and turns a NULL ``name`` into "" → OIEI.cpp ``editBegin`` → ``setMultipleParamsEditLevel(OnCreateNewCommand, name)``. Plug-in writes in the block → one ``MultipleKnobEditsUndoCommand`` (``Knob<T>::setValue`` in KnobImpl.h). Its text is "Multiple edits of <node> (<name>)", or "Multiple edits of <node>" for an empty name (Gui/KnobUndoCommand.cpp). The block survives nested actions: an unmatched Begin is closed when the outermost main-thread action returns (``MainThreadAction_RAII`` → ``endPluginEditBlocks``, OIEI.cpp). Blocks are supported on the Qt main thread only; a Begin on another thread is ignored with a warning (the changes are then not grouped), although the spec allows edit blocks in kOfxActionInstanceChanged, which Natron runs on another thread only for the TrackerPM plug-in of the tracker's pattern-matching mode
      - PARTIAL (problem 1: edit blocks opened off the main thread are ignored)
    * - S17
      - paramEditEnd `ofxParam.h:1260-1277 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1260-L1277>`__
@@ -548,7 +548,7 @@ Table 5: Parameter persistence / project load (`ofxParameter.rst:612-640 <https:
      - Saved setup → plug-in defaults (step 4)
      - MUST
      - Defaults overwritten by the defaults saved in the project (Node.cpp:1174): see P13
-     - PARTIAL (low)
+     - PARTIAL (deliberate, won't fix)
    * - L6
      - SyncPrivateData before save/copy (`ofxParam.h:283-293 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L283-L293>`__, `ofxParameter.rst:20-25 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L20-L25>`__)
      - MUST
@@ -581,8 +581,8 @@ Table 6: ofxParametricParam.h (+ `ofxParameter.rst:929-1117 <https://github.com/
    * - R2
      - `ofxParametricParam.h:58-71 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParametricParam.h#L58-L71>`__ ParametricUIColour, default unset, 3 doubles per dimension; "**If not set, the host should generally draw these in white**"
      - SHOULD
-     - OPI.cpp:4557-4566 reads 3\*dim values into a zero-filled vector (``Set::getPropertyN`` swallows the BadIndex, hPS.cpp:745-753), so unset colours give **black** (0,0,0) curves, and partly set colours fill the rest with 0. Worse, oPP.cpp:177-187 (the "default colour" code, run for each curve after the constructor) writes its default colour vector **into kOfxParamPropDisplayMax** instead of UIColour, with dim\*3 values (``getDoublePropertyN(kOfxParamPropDisplayMax...)`` / ``setDoublePropertyN(kOfxParamPropDisplayMax, &v[0], dim*3)``). With UIColour unset, DisplayMax becomes [1,0,0,0,1,0,...]: DisplayMax 0 for curves 1 and 2 of a 3D parametric, and the DisplayMax notify hook passes it to the knob (OPI.cpp:4683-4698)
-     - WRONG (problem 3)
+     - The curves whose colour the plug-in doesn't set are white: the ``OfxParametricInstance`` constructor (OPI.cpp) reads the colours that are set and makes the others white, and ``ParametricInstance::defaultInitializeFromDescriptor`` (oPP.cpp) fills kOfxParamPropParametricUIColour with white up to three values per curve, keeping those of the plug-in. Test ``OfxParamUI.ParametricCurveColours``.
+     - OK
    * - R3
      - `ofxParametricParam.h:73-86 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParametricParam.h#L73-L86>`__ ParametricInteractBackground default NULL; host draws the default background; ortho transform in parametric space; no pen/key actions
      - MAY
@@ -648,7 +648,7 @@ or wrong results.
 Undo grouping (no data loss)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Problem 1. Edit blocks opened off the main thread are ignored (PARTIAL).** Spec `ofxParam.h:1240-1258 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1240-L1258>`__. Natron supports edit blocks on the Qt main thread only: ``OfxImageEffectInstance::editBegin`` (OIEI.cpp) ignores a paramEditBegin made on another thread, with a warning, so the changes made there are not grouped into one undo step. The spec allows edit blocks in kOfxActionInstanceChanged, which Natron runs on other threads for nodes that handle changes there. The label, a NULL name and a handle that is not a param set instance are handled as the spec says (S16, S17).
+**Problem 1. Edit blocks opened off the main thread are ignored (PARTIAL).** Spec `ofxParam.h:1240-1258 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1240-L1258>`__. Natron supports edit blocks on the Qt main thread only: ``OfxImageEffectInstance::editBegin`` (OIEI.cpp) ignores a paramEditBegin made on another thread, with a warning, so the changes made there are not grouped into one undo step. The spec allows edit blocks in kOfxActionInstanceChanged, which Natron runs on another thread only for the TrackerPM plug-in of the tracker's pattern-matching mode. The label, a NULL name and a handle that is not a param set instance are handled as the spec says (S16, S17).
 
 *Second check:* ``editBegin`` has one override (OIEI.cpp), and ``editEnd`` only ends a block opened on the main thread.
 
@@ -659,25 +659,17 @@ Undo grouping (no data loss)
 Spec-only / UI / return codes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Problem 3. Parametric UI colour: black when unset, and the default-colour code clobbers DisplayMax (WRONG, UI).** Spec `ofxParametricParam.h:58-71 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParametricParam.h#L58-L71>`__. The ``OfxParametricInstance`` constructor (OPI.cpp) reads the colours into a zero-filled vector, so unset colours give black curves. ofxhParametricParam.cpp:177-187 reads and writes **kOfxParamPropDisplayMax** where it means kOfxParamPropParametricUIColour (dim\*3 values, pattern [1,0,0,0,1,0,...]), which can set a 0 display max for curves 1 and 2 through the DisplayMax notify hook (R2).
-
-*Second check:* no other code sets UIColour. Plug-ins that set UIColour for every curve (most openfx-misc ones) are not affected.
-
 **Problem 4. paramGetNumKeys/KeyTime report 2 fake keys (t=0, t=1) when dimension 0 has an expression (PARTIAL, deliberate).** Spec `ofxParam.h:1134-1164 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1134-L1164>`__. ``getOfxKeyFrames`` (OPI.cpp, a documented workaround so that GeneratorPlugin isIdentity sees animation). The expression on dimension 0 is used for every dimension. **Deliberate, won't fix** (S10).
 
-**Problem 5. Custom params are always hidden and disabled, so their InteractV1 is never shown (PARTIAL).** Spec `ofxParameter.rst:381-394 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L381-L394>`__. OIEI.cpp ``newParam`` makes them secret and disabled; ``OfxCustomInstance::setSecret`` and ``setEnabled`` (OPI.cpp) are no-ops (T14).
+**Problem 6. Project load replaces plug-in defaults with the defaults saved in the project (PARTIAL, deliberate).** Spec `ofxParameter.rst:630 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L630>`__ (step 4). ``cloneDefaultValues`` in Node.cpp; this only affects "reset to default" for knobs saved in the project (P13, L5). **Deliberate, won't fix:** the defaults that Python or a PyPlug set survive a save.
 
-**Problem 6. The param interact aspect is not applied (PARTIAL).** Spec `ofxParam.h:209-240 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L209-L240>`__. Natron reads kOfxParamPropInteractSizeAspect (``OfxParamOverlayInteract::getPixelAspectRatio``), but the widget doesn't keep that aspect (Gui/CustomParamInteract.cpp). Also, a size or aspect set on the param that equals the default (10x10, aspect 1) counts as unset, so the interact descriptor's value is used instead (P-Int3).
-
-**Problem 7. Project load replaces plug-in defaults with the defaults saved in the project (PARTIAL, low).** Spec `ofxParameter.rst:630 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L630>`__ (step 4). ``cloneDefaultValues`` in Node.cpp; this only affects "reset to default" for knobs saved in the project (P13, L5).
-
-**Problem 8. Small ones (PARTIAL, low):** ScriptName is ignored (Python uses the param name, P10); ShowTimeMarker is ignored (P17).
+**Problem 7. Small ones (PARTIAL, low):** ShowTimeMarker is ignored (P17).
 
 NEXT items seen (out of scope): kOfxParamInterpType (HostSupport hP.cpp:676-685). InstanceChanged after project load is sent for clips only: params whose value changes after createInstance (links and expressions restored later) are not notified.
 
 Counts
 ------
 
-Table rows (105): OK 93, PARTIAL 9, WRONG 1, NEXT 2. Some topics appear in more than one row: paramCopy in S15 and R13, custom interpolation in H1, T15 and P32, ChoiceOrder in T9 and P25, the project defaults (problem 7) in P13 and L5.
+Table rows (105): OK 97, PARTIAL 6, NEXT 2. Some topics appear in more than one row: paramCopy in S15 and R13, custom interpolation in H1, T15 and P32, ChoiceOrder in T9 and P25, the project defaults (problem 6) in P13 and L5.
 
-Distinct problems (1-8): 1 WRONG (3), 7 PARTIAL (1; 2 and 4 deliberate; 5, 6, 7, 8).
+Distinct problems (1, 2, 4, 6 and 7): 5 PARTIAL (1; 2, 4 and 6 deliberate; 7).

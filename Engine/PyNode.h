@@ -490,6 +490,13 @@ public:
                                 const QString& description = QString(),
                                 const QString& iconFilePath = QString());
 
+    // A Group with the nodes that a project saved for a PyPlug that its installed script doesn't make (another
+    // version, or not installed): it becomes that PyPlug, of that version (#2950). Python projects call it once its
+    // nodes are created, as .ntp projects save them.
+    void setSavedGroupPyPlug(const QString& pluginID,
+                             int version,
+                             const QString& pythonModule);
+
 private:
 
     // before the inputs change: records them for an undo group (App.beginUndoGroup())

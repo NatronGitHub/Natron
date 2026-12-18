@@ -237,6 +237,10 @@ public Q_SLOTS:
                                                                 const std::list<MissingPluginNode>& nodes,
                                                                 bool* listShown) OVERRIDE FINAL;
 
+    // one dialog that names the nodes of the project that keep another version of their plug-in than the newest (#2951)
+    virtual void showPluginVersionsReport(const QString& projectFile,
+                                          const std::list<PyPlugVersionNode>& pyPlugVersions) OVERRIDE FINAL;
+
     ///Close the current project but keep the window
     virtual bool resetProject()  OVERRIDE FINAL;
 

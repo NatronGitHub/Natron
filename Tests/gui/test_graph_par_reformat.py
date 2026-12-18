@@ -23,29 +23,6 @@ for p in (RECTANGLE, MERGE, REFORMAT, NOOP, PYPLUG):
 QtCore, QtGui, QtWidgets = qt_modules()
 
 
-def edge_point(node, input_nb, t):
-    """A point of the arrow of input input_nb of node (-1: its output arrow), at t from its end at the node (0) to
-    its other end (1)."""
-    line = NatronGuiTest.getEdgeLine(node.getScriptName(), input_nb)
-    check(line is not None, "the input %d arrow of %s is hidden" % (input_nb, node.getScriptName()))
-    (x1, y1), (x2, y2) = line
-    return (x1 + (x2 - x1) * t, y1 + (y2 - y1) * t)
-
-
-def input_index(node, label):
-    for i in range(node.getMaxInputCount()):
-        if node.getInputLabel(i) == label:
-            return i
-    raise AssertionError("%s has no input %s" % (node.getScriptName(), label))
-
-
-def set_option(node, name, option):
-    param = node.getParam(name)
-    options = list(param.getOptions())
-    check(option in options, "%s: no option %s in %r" % (name, option, options))
-    param.set(options.index(option))
-
-
 def anamorphic_reformat(x, y, source):
     """A Reformat of source to PAR 2 (the box keeps its displayed size), at (x, y); source may be None."""
     node = app.createNode(REFORMAT)
@@ -447,6 +424,9 @@ check(all(app.getNode(n) is None for n in names) and input_name(merge2, a2) == x
 redo()
 check(input_name(merge2, a2) == names[1] and input_name(merge3, a3) == names[2] and input_name(app.getNode(names[1]), 0) == names[0],
       "redo of the creation: A is %r and %r" % (input_name(merge2, a2), input_name(merge3, a3)))
+# the redo selects the created node, as the creation did, not the Reformats inserted for it: with them, the next node
+# created from the Tab menu would not be connected
+check(selected_names() == [names[0]], "selected after the redo of the creation: %r" % selected_names())
 undo()
 
 # A PyPlug created with a node selected is connected once the nodes inside it exist, with the PAR of its input:

@@ -112,7 +112,7 @@ mklib() { mkdir -p "$(dirname "$1")"; echo "binary $(basename "$1")" > "$1"; }
 # (its share/licenses), and one that nobody knows
 sdk=$tmp/linux/sdk
 mkdir -p "$sdk"
-printf 'hash 0123abcd\nimage natron-sdk\n' > "$sdk/natron-sdk.txt"
+printf 'id natron-sdk-linux-x86_64-0123abcd\nimage natron-sdk\n' > "$sdk/natron-sdk.txt"
 sys=$tmp/linux/usr
 mklib "$sys/lib64/libfoo.so.1.2.3"
 ln -s libfoo.so.1.2.3 "$sys/lib64/libfoo.so.1"
@@ -140,11 +140,11 @@ done
 collect linux -f "$tmp/linux/sources.txt" linux "$b" "$sdk"
 lic=$b/Contents/Resources/Licenses
 check "linux: status (warnings only)" 0 "$status"
-check "linux: LIBRARIES.txt" "libMagickCore-7.Q32HDRI.so.10 natron-sdk 0123abcd
+check "linux: LIBRARIES.txt" "libMagickCore-7.Q32HDRI.so.10 natron-sdk natron-sdk-linux-x86_64-0123abcd
 libSeExpr2.so SeExpr -
 libfoo.so.1 foo 1.2.3-1.el9
 libmystery.so.2 none -
-libpangocairo-1.0.so.0 natron-sdk 0123abcd
+libpangocairo-1.0.so.0 natron-sdk natron-sdk-linux-x86_64-0123abcd
 libvorbis.so.0 libvorbis 1.3.7-5.el9" "$(LC_ALL=C sort "$lic/LIBRARIES.txt")"
 check "linux: licence files" "LIBRARIES.txt
 SeExpr/LICENSE
@@ -162,6 +162,11 @@ check "linux: the unknown library gets a warning" 1 "$(grep -c '^::warning::no l
 check "linux: Natron's lists don't have it either" 1 "$(grep -c '^::notice::not in Natron.s .* libmystery.so.2$' "$tmp/linux.out")"
 collect linux-strict -s -f "$tmp/linux/sources.txt" -o "$tmp/linux/strict" linux "$b" "$sdk"
 check "linux -s: a warning fails" 1 "$status"
+# an SDK made before the pins: its natron-sdk.txt has a hash line, no id line
+printf 'hash 0123abcd\nimage natron-sdk\n' > "$sdk/natron-sdk.txt"
+collect linux-hash -f "$tmp/linux/sources.txt" -o "$tmp/linux/hash" linux "$b" "$sdk"
+check "linux, an SDK with a hash line: its hash is the version" "libpangocairo-1.0.so.0 natron-sdk 0123abcd" \
+    "$(grep '^libpangocairo' "$tmp/linux/hash/LIBRARIES.txt")"
 # openfx-io's layout: the libraries next to the plug-in binary, in Contents/Linux-x86-64
 b=$tmp/linux/IO.ofx.bundle
 mklib "$b/Contents/Linux-x86-64/IO.ofx"

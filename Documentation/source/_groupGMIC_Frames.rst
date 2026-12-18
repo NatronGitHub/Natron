@@ -16,6 +16,7 @@ The following sections contain documentation about every node in the G'MIC / Fra
     plugins/eu.gmic.FramePainting.rst
     plugins/eu.gmic.FramePattern.rst
     plugins/eu.gmic.FrameRegular.rst
+    plugins/eu.gmic.FrameRelief.rst
     plugins/eu.gmic.FrameRound.rst
     plugins/eu.gmic.FrameSmooth.rst
     plugins/eu.gmic.OldPhotograph.rst

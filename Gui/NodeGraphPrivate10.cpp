@@ -34,6 +34,7 @@
 #include "Engine/NodeSerialization.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
+#include "Engine/NodeGroupSerialization.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/Project.h"
 #include "Engine/RotoLayer.h"
@@ -97,6 +98,8 @@ NodeGraphPrivate::pasteNodesInternal(const NodeClipBoard & clipboard,
         RefreshPreviewsOfCreatedNodes_RAII refreshPreviews( _publicInterface->getGui()->getApp(), group.lock() );
 
         std::set<std::string> missingNodePlugins;
+        // the serializations of the pasted nodes, in the order of newNodes
+        std::list<NodeSerializationPtr> createdSerializations;
 
         ///The script-name of the copy node is different than the one of the original one
         ///We store the mapping so we can restore node links correctly
@@ -114,28 +117,32 @@ NodeGraphPrivate::pasteNodesInternal(const NodeClipBoard & clipboard,
                 NodeGuiPtr node = pasteNode( *itOther, *it, offset, group.lock(), std::string(), false, &oldNewScriptNamesMapping);
 
                 if (!node) {
-                    missingNodePlugins.insert((*itOther)->getPluginID());
+                    // createNode() said why. The plug-in may exist and refuse the node (a second instance of a
+                    // single-instance OpenFX plug-in): only a plug-in that is not found is missing (#2795).
+                    if ( !appPTR->getPluginsList().count( (*itOther)->getPluginID() ) ) {
+                        missingNodePlugins.insert( (*itOther)->getPluginID() );
+                    }
                     continue;
                 }
                 newNodes->push_back( std::make_pair(oldScriptName, node) );
                 newNodesList.push_back(node);
                 newNodesMap.push_back( std::make_pair( *itOther, node->getNode() ) );
+                createdSerializations.push_back(*itOther);
 
                 const std::string& newScriptName = node->getNode()->getScriptName();
                 oldNewScriptNamesMapping[oldScriptName] = newScriptName;
             }
-            if (internalNodesClipBoard.size() != newNodes->size()) {
+            if ( !missingNodePlugins.empty() ) {
                 std::ostringstream message;
-                if (!missingNodePlugins.empty()) {
-                    message << QObject::tr("Following plugins are missing:").toStdString() << std::endl << std::endl << "<ul>";
-                    for (std::set<std::string>::const_iterator it = missingNodePlugins.begin(); it != missingNodePlugins.end(); ++it) {
-                        message << "<li>" << *it << "</li>";
-                    }
-                    message << "</ul>";
-                } else {
-                    message << QObject::tr("Unknown error").toStdString() << std::endl;
+                message << QObject::tr("Following plugins are missing:").toStdString() << std::endl << std::endl << "<ul>";
+                for (std::set<std::string>::const_iterator it = missingNodePlugins.begin(); it != missingNodePlugins.end(); ++it) {
+                    message << "<li>" << *it << "</li>";
                 }
+                message << "</ul>";
                 _publicInterface->getGui()->informationDialog(QObject::tr("Paste error").toStdString(), message.str(), true);
+            }
+            // as a clone, the paste keeps the nodes that were created, connected, in an undo step
+            if ( newNodesList.empty() ) {
                 return;
             }
 
@@ -143,7 +150,7 @@ NodeGraphPrivate::pasteNodesInternal(const NodeClipBoard & clipboard,
             inputsConnected.keep();
 
             ///Now that all nodes have been duplicated, try to restore nodes connections
-            restoreConnections(internalNodesClipBoard, *newNodes, oldNewScriptNamesMapping);
+            restoreConnections(createdSerializations, *newNodes, oldNewScriptNamesMapping);
 
             NodesList allNodes;
             _publicInterface->getGui()->getApp()->getProject()->getActiveNodesExpandGroups(&allNodes);
@@ -201,7 +208,11 @@ NodeGraphPrivate::pasteNode(const NodeSerializationPtr & internalSerialization,
                             bool clone,
                             std::map<std::string, std::string>* oldNewScriptNamesMapping)
 {
-    CreateNodeArgs args(internalSerialization->getPluginID(), grp);
+    // a PyPlug whose installed script doesn't make it with the copied version is a Group with the copied nodes, which
+    // keeps its PyPlug ID and version, as in a project load (#2950)
+    bool madeByScript = false;
+    const std::string pluginID = NodeCollectionSerialization::getPluginIDForCopy(*internalSerialization, &madeByScript);
+    CreateNodeArgs args(pluginID, grp);
     args.setProperty<NodeSerializationPtr>(kCreateNodeArgsPropNodeSerialization, internalSerialization);
     if (!parentName.empty()) {
         args.setProperty<std::string>(kCreateNodeArgsPropMultiInstanceParentName, parentName);
@@ -294,8 +305,30 @@ NodeGraphPrivate::pasteNode(const NodeSerializationPtr & internalSerialization,
         (*oldNewScriptNamesMapping)[internalSerialization->getNodeScriptName()] = n->getScriptName();
     }
 
-    // For PyPlugs, don't recurse otherwise we would recreate all nodes on top of the ones created by the python script
-    if ( !nodes.empty() && n->getPluginPythonModule().empty()) {
+    // For PyPlugs made by their script, don't recurse otherwise we would recreate all nodes on top of the ones created by
+    // the python script. A copy made by Natron 2.6 or later, which has the whole state of the nodes inside it (the
+    // script's version is the copied one, getPluginIDForCopy()), gives them that state, edits included, as a project
+    // load does: the copied values replace the script's, then the links (#2541). (Natron 2.5 copied only the PyPlug's own
+    // parameters.)
+    if ( !nodes.empty() && madeByScript && isGrp && internalSerialization->isSavedByNatron26OrLater() ) {
+        // the error log is shown when the restore wrote to it (e.g. a copied node that the script doesn't make), as
+        // after a project load (Project::loadProject())
+        std::list<LogEntry> log;
+        appPTR->getErrorLog_mt_safe(&log);
+        const std::size_t logSize = log.size();
+        const NodesRestoreStatus status = NodeCollectionSerialization::restoreFromSerialization(nodes, isGrp, false);
+        NodesList innerNodes;
+        isGrp->getNodes_recursive(innerNodes, true);
+        for (NodesList::const_iterator it = innerNodes.begin(); it != innerNodes.end(); ++it) {
+            (*it)->restoreKnobsLinks(allNodes, *oldNewScriptNamesMapping, false); // may fail
+        }
+        log.clear();
+        appPTR->getErrorLog_mt_safe(&log);
+        if ( status.showErrorLog || (log.size() > logSize) ) {
+            appPTR->showErrorLog();
+        }
+    }
+    if ( !nodes.empty() && !madeByScript ) {
         std::string parentName;
         NodeCollectionPtr collection;
         if (isGrp) {
@@ -307,12 +340,16 @@ NodeGraphPrivate::pasteNode(const NodeSerializationPtr & internalSerialization,
         }
         std::list<std::pair<NodeSerializationPtr, NodePtr> > newNodesMap;
         std::list<std::pair<std::string, NodeGuiPtr> > newNodes;
+        // the serializations of newNodes, in the same order: a child that createNode() refused (a single-instance
+        // OpenFX plug-in) has no node (#2702)
+        std::list<NodeSerializationPtr> newNodesSerializations;
         std::list<NodeGuiSerializationPtr>::const_iterator itUi = nodesUi.begin();
         for (std::list<NodeSerializationPtr>::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
             NodeGuiSerializationPtr guiS = nodesUi.empty() ?  NodeGuiSerializationPtr() : *itUi;
             NodeGuiPtr newChild = pasteNode(*it, guiS, QPointF(0, 0), collection, parentName, clone, oldNewScriptNamesMapping);
             if (newChild) {
                 newNodes.push_back( std::make_pair( (*it)->getNodeScriptName(), newChild ) );
+                newNodesSerializations.push_back(*it);
                 if ( (*it)->getNodeScriptName() != newChild->getNode()->getScriptName() ) {
                     (*oldNewScriptNamesMapping)[(*it)->getNodeScriptName()] = newChild->getNode()->getScriptName();
                 }
@@ -323,7 +360,7 @@ NodeGraphPrivate::pasteNode(const NodeSerializationPtr & internalSerialization,
                 ++itUi;
             }
         }
-        restoreConnections(nodes, newNodes, *oldNewScriptNamesMapping);
+        restoreConnections(newNodesSerializations, newNodes, *oldNewScriptNamesMapping);
 
         //Restore links once all children are created for alias knobs/expressions
         for (std::list<std::pair<NodeSerializationPtr, NodePtr> > ::iterator it = newNodesMap.begin(); it != newNodesMap.end(); ++it) {

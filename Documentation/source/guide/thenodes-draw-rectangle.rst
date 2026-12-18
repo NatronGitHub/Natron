@@ -10,6 +10,10 @@ color correction or another effect.
 
 It is faster to set up and to render than a Roto or RotoPaint node.
 
+.. image:: _images/TheNodes-Draw/nodes_draw_rectangle01.jpg
+   :alt: A Rectangle node in the Viewer, with rounded corners and soft
+         edges, and its properties panel
+
 Usage
 --------
 

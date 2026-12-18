@@ -137,7 +137,9 @@ public:
 
     bool areOptionalInputsAutoHidden() const;
 
-    void copyNodesAndCreateInGroup(const NodesGuiList& nodes,
+    // Creates copies of nodes in group, connected as the originals. Returns false, and leaves the copies unconnected,
+    // if a copy could not be created (createNode() said why).
+    bool copyNodesAndCreateInGroup(const NodesGuiList& nodes,
                                    const NodeCollectionPtr& group,
                                    std::list<std::pair<std::string, NodeGuiPtr> >& createdNodes);
 
@@ -391,6 +393,14 @@ public:
     QString getTypedName() const;
 
     NodeGuiPtr getNode() const;
+
+    /**
+     * @brief The undo command of the rename typed in the accepted dialog, to push, or none for no rename: the name
+     * unchanged or empty, or a Python keyword (after an error dialog).
+     **/
+    std::unique_ptr<QUndoCommand> createRenameCommand() const;
+
+    virtual void done(int r) OVERRIDE FINAL;
 
 private:
 

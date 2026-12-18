@@ -1,5 +1,13 @@
+OpenImageIO RAW reader: with the "oiio:ReducedResolutions" open hint, LibRaw's half-size processing
+(as with "raw:half_size") is MIP level 1, only for the files that LibRaw halves (with a colour filter
+array: not LinearRaw DNG, Foveon or sRAW); seeking reopens the file at the other level, and reading
+fails if LibRaw returns another size than the spec. Documented in src/doc/builtinplugins.md.
+Author: Frédéric Devernay <devernay@users.noreply.github.com>
+Upstream status: not submitted yet; Natron's drafts for OpenImageIO are https://github.com/NatronGitHub/Natron/issues/2633
+and https://github.com/NatronGitHub/openfx-io/issues/703
+
 diff --git src/raw.imageio/rawinput.cpp src/raw.imageio/rawinput.cpp
-index bb413b8..2478bb3 100644
+index bb413b8..afa0de6 100644
 --- src/raw.imageio/rawinput.cpp
 +++ src/raw.imageio/rawinput.cpp
 @@ -65,12 +65,15 @@ public:
@@ -18,20 +26,22 @@ index bb413b8..2478bb3 100644
      bool read_native_scanline(int subimage, int miplevel, int y, int z,
                                void* data) override;
      bool get_thumbnail(ImageBuf& thumb, int subimage) override;
-@@ -91,6 +94,12 @@ private:
+@@ -91,6 +94,14 @@ private:
      std::string m_filename;
      ImageSpec m_config;  // save config requests
      std::string m_make;
 +    // With the "oiio:ReducedResolutions" open hint, the image that LibRaw
-+    // processes at half size (as with "raw:half_size") is MIP level 1;
-+    // without it, there is one level. Seeking reopens the file at the
-+    // other level; its pixels are unpacked and processed when first read.
++    // processes at half size (as with "raw:half_size") is MIP level 1, if
++    // LibRaw does halve it (images with a color filter array); otherwise,
++    // and without the hint, there is one level. Seeking reopens the file at
++    // the other level; its pixels are unpacked and processed when first
++    // read.
 +    int m_miplevel   = 0;  // Current MIP level
 +    int m_nmiplevels = 1;  // Number of MIP levels (2 or 1)
  
      bool do_unpack();
      bool do_process();
-@@ -416,6 +425,17 @@ RawInput::open(const std::string& name, ImageSpec& newspec,
+@@ -416,6 +427,17 @@ RawInput::open(const std::string& name, ImageSpec& newspec,
  {
      m_filename = name;
      m_config   = config;
@@ -49,7 +59,7 @@ index bb413b8..2478bb3 100644
  
      bool force_load = config.get_int_attribute("raw:ForceLoad");
  
-@@ -435,6 +455,28 @@ RawInput::open(const std::string& name, ImageSpec& newspec,
+@@ -435,6 +457,28 @@ RawInput::open(const std::string& name, ImageSpec& newspec,
  
  
  
@@ -78,20 +88,81 @@ index bb413b8..2478bb3 100644
  bool
  RawInput::open_raw(bool unpack, bool process, const std::string& name,
                     const ImageSpec& config)
-@@ -531,9 +573,10 @@ RawInput::open_raw(bool unpack, bool process, const std::string& name,
+@@ -467,6 +511,14 @@ RawInput::open_raw(bool unpack, bool process, const std::string& name,
+             = (char*)bad_pixels_attr->get_ustring().c_str();
      }
+ 
++    // Process image at half size if "raw:half_size" is not 0, or for MIP
++    // level 1. Set before opening the file, as LibRaw then makes the size of
++    // a Bayer image even, so that every half-size pixel has a whole 2x2
++    // block (and dcraw_emu -h gives the same size).
++    m_processor->imgdata.params.half_size
++        = m_miplevel == 1 ? 1 : config.get_int_attribute("raw:half_size", 0);
++    const int half_size = m_processor->imgdata.params.half_size;
++
+ #ifdef _WIN32
+     // Convert to wide chars, just on Windows.
+     int ret = m_processor->open_file(
+@@ -529,16 +581,35 @@ RawInput::open_raw(bool unpack, bool process, const std::string& name,
+     case 6: original_flip = 6; break;
+     default: break;
+     }
++    m_processor->imgdata.params.half_size = 0;
++    m_processor->adjust_sizes_info_only();
++    const int full_width  = m_processor->imgdata.sizes.iwidth;
++    const int full_height = m_processor->imgdata.sizes.iheight;
++
++    // LibRaw halves only images with a color filter array: not LinearRaw
++    // DNGs, Foveon, sRAW or other 3- or 4-component images, which it
++    // processes at full size even with half_size. Take the sizes that LibRaw
++    // computes, and expose MIP level 1 only if it is smaller. LibRaw knows
++    // about some 3- and 4-component images only once they are unpacked:
++    // do_unpack() and do_process() check the size again.
++    m_processor->imgdata.params.half_size = 1;
      m_processor->adjust_sizes_info_only();
++    const bool shrinks = m_processor->imgdata.sizes.iwidth < full_width
++                         || m_processor->imgdata.sizes.iheight < full_height;
++    if (m_miplevel == 1 && !shrinks) {
++        errorfmt("LibRaw does not process \"{}\" at half size", m_filename);
++        return false;
++    }
++    if (!shrinks)
++        m_nmiplevels = 1;
  
 -    // Process image at half size if "raw:half_size" is not 0
-+    // Process image at half size if "raw:half_size" is not 0, or for MIP
-+    // level 1
-     m_processor->imgdata.params.half_size
+-    m_processor->imgdata.params.half_size
 -        = config.get_int_attribute("raw:half_size", 0);
-+        = m_miplevel == 1 ? 1 : config.get_int_attribute("raw:half_size", 0);
-     int div = m_processor->imgdata.params.half_size == 0 ? 1 : 2;
+-    int div = m_processor->imgdata.params.half_size == 0 ? 1 : 2;
++    m_processor->imgdata.params.half_size = half_size;
++    if (!half_size)
++        m_processor->adjust_sizes_info_only();
  
      // Set file information
-@@ -1242,6 +1285,13 @@ RawInput::open_raw(bool unpack, bool process, const std::string& name,
+-    m_spec = ImageSpec(m_processor->imgdata.sizes.iwidth / div,
+-                       m_processor->imgdata.sizes.iheight / div,
++    m_spec = ImageSpec(m_processor->imgdata.sizes.iwidth,
++                       m_processor->imgdata.sizes.iheight,
+                        m_processor->imgdata.idata.colors, TypeDesc::UINT16);
+     // Move the exif attribs we already read into the spec we care about
+     m_spec.extra_attribs.swap(exifspec.extra_attribs);
+@@ -924,6 +995,16 @@ RawInput::open_raw(bool unpack, bool process, const std::string& name,
+                 m_spec.full_y      = crop_top;
+                 m_spec.full_width  = crop_width;
+                 m_spec.full_height = crop_height;
++                // The crop is in full-size pixels: at half size, take the
++                // half-size pixels that it covers
++                if (shrinks && half_size) {
++                    m_spec.full_x      = crop_left / 2;
++                    m_spec.full_y      = crop_top / 2;
++                    m_spec.full_width  = (crop_left + crop_width + 1) / 2
++                                         - m_spec.full_x;
++                    m_spec.full_height = (crop_top + crop_height + 1) / 2
++                                         - m_spec.full_y;
++                }
+             }
+         }
+     }
+@@ -1242,6 +1323,13 @@ RawInput::open_raw(bool unpack, bool process, const std::string& name,
      get_colorinfo();
      get_makernotes();
  
@@ -105,22 +176,64 @@ index bb413b8..2478bb3 100644
      return true;
  }
  
+@@ -1722,13 +1810,31 @@ RawInput::do_process()
+             return false;
+         }
+ 
++        // Free a processed image that can't be read: later reads (and
++        // open_raw() with "raw:ForceLoad", which ignores the failure) must
++        // not find it
++        auto fail = [&]() {
++            LibRaw::dcraw_clear_mem(m_image);
++            m_image = nullptr;
++            return false;
++        };
+         if (m_image->type != LIBRAW_IMAGE_BITMAP) {
+             errorfmt("LibRaw did not return expected image type");
+-            return false;
++            return fail();
+         }
+         if (m_image->colors != 1 && m_image->colors != 3) {
+             errorfmt("LibRaw did not return a 1 or 3 channel image");
+-            return false;
++            return fail();
++        }
++        // The caller's buffer is sized from m_spec: never return an image
++        // of another size or another number of channels (shifted rows)
++        if (m_image->width != m_spec.width || m_image->height != m_spec.height
++            || m_image->colors != m_spec.nchannels) {
++            errorfmt(
++                "LibRaw processed \"{}\" as a {}x{}x{} image, not {}x{}x{} as its spec says",
++                m_filename, m_image->width, m_image->height, m_image->colors,
++                m_spec.width, m_spec.height, m_spec.nchannels);
++            return fail();
+         }
+     }
+     return true;
 diff --git src/doc/builtinplugins.md src/doc/builtinplugins.md
-index 50f7d8e..a42c326 100644
+index 50f7d8e..fe4ab0f 100644
 --- src/doc/builtinplugins.md
 +++ src/doc/builtinplugins.md
-@@ -2368,6 +2368,17 @@ options are supported:
+@@ -2367,7 +2367,24 @@ options are supported:
+        very close to 1.0.
     * - ``raw:half_size``
       - int
-      - If nonzero, outputs the image in half size. (Default: 0)
+-     - If nonzero, outputs the image in half size. (Default: 0)
++     - If nonzero, outputs the image in half size. Images without a color
++       filter array (LinearRaw DNG, Foveon, sRAW) are output in full size,
++       as LibRaw processes them. (Default: 0)
 +   * - ``oiio:ReducedResolutions``
 +     - int
 +     - If nonzero, and neither ``raw:half_size`` nor ``raw:Demosaic`` set
-+       to ``none`` is used, the image is read as two MIP levels: level 0 is
-+       the full size image, and level 1 the half size image, the same as
-+       with ``raw:half_size``. The spec of MIP level 0 then has
-+       ``oiio:miplevels`` set to 2 and ``oiio:ReducedResolutions`` set to 1
-+       (the levels are processed, not stored). Seeking to a level opens the
++       to ``none`` is used, an image with a color filter array is read as
++       two MIP levels: level 0 is the full size image, and level 1 the half
++       size image, the same as with ``raw:half_size`` (its display window
++       is the half-size pixels that the full-size one covers). Images that
++       LibRaw does not process at half size (LinearRaw DNG, Foveon, sRAW and
++       other 3- or 4-component images) have one level. The spec of MIP
++       level 0 then has ``oiio:miplevels`` set to 2 and
++       ``oiio:ReducedResolutions`` set to 1 (the levels are processed, not
++       stored). Seeking to a level opens the
 +       file again, and its pixels are processed when they are first read.
 +       The default, 0, reads one level, and sets neither attribute.
 +       (Default: 0)

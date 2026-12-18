@@ -25,12 +25,19 @@
 
 #include "CustomParamInteract.h"
 
+#include <algorithm> // std::max
+#include <cstdlib> // std::abs
+#include <cmath> // std::ceil, std::round
 #include <stdexcept>
 
 #include <QSize>
 #include <QThread>
 #include <QCoreApplication>
 #include <QMouseEvent>
+#include <QResizeEvent>
+#include <QAbstractScrollArea>
+#include <QScrollBar>
+#include <QStyle>
 #include <QByteArray>
 
 #include <QWindow>
@@ -57,6 +64,9 @@ struct CustomParamInteractPrivate
     OFX::Host::Param::Instance* ofxParam;
     OfxParamOverlayInteractPtr entryPoint;
     QSize preferredSize;
+    QSize minimumSize; // kOfxParamPropInteractMinimumSize, rounded up
+    int hintWidth; // the width of the height of the size hint (resizeEvent()), -1 before the first resize
+    int previousHintWidth; // the one before it
     double par;
     GLuint savedTexture;
     bool inPaintGL; // paintGL() is calling kOfxInteractActionDraw
@@ -68,6 +78,9 @@ struct CustomParamInteractPrivate
         , ofxParam(0)
         , entryPoint(entryPoint)
         , preferredSize()
+        , minimumSize()
+        , hintWidth(-1)
+        , previousHintWidth(-1)
         , par(0)
         , savedTexture(0)
         , inPaintGL(false)
@@ -96,6 +109,33 @@ struct CustomParamInteractPrivate
     }
 };
 
+// A minimum size of the plug-in (a double), rounded up, as a widget size: 0 for NaN or a negative value, and at most
+// QWIDGETSIZE_MAX
+static int
+minimumWidgetSize(double v)
+{
+    if ( !(v >= 0.) ) {
+        return 0;
+    }
+
+    return static_cast<int>( std::min( std::ceil(v), static_cast<double>(QWIDGETSIZE_MAX) ) );
+}
+
+// The width of the vertical scroll bar of the scroll area that w is in (the style sheet may set it), else that of the
+// style's scroll bars
+static int
+scrollBarWidth(const QWidget* w)
+{
+    for (const QWidget* p = w->parentWidget(); p; p = p->parentWidget()) {
+        const QAbstractScrollArea* area = qobject_cast<const QAbstractScrollArea*>(p);
+        if (area) {
+            return std::max( area->verticalScrollBar()->sizeHint().width(), area->verticalScrollBar()->width() );
+        }
+    }
+
+    return w->style()->pixelMetric(QStyle::PM_ScrollBarExtent, 0, w);
+}
+
 CustomParamInteract::CustomParamInteract(const KnobGuiPtr& knob,
                                          void* ofxParamHandle,
                                          const OfxParamOverlayInteractPtr & entryPoint,
@@ -106,7 +146,26 @@ CustomParamInteract::CustomParamInteract(const KnobGuiPtr& knob,
     double minW, minH;
 
     entryPoint->getMinimumSize(minW, minH);
-    setMinimumSize(minW, minH);
+    // "Any custom interface will not be less than this size" (kOfxParamPropInteractMinimumSize, a double)
+    _imp->minimumSize = QSize( minimumWidgetSize(minW), minimumWidgetSize(minH) );
+    if ( !(_imp->par > 0.) ) {
+        setMinimumSize(_imp->minimumSize);
+    } else {
+        // the minimum height is that of the size hint, which follows the width (never below the minimum height, see
+        // heightForWidth()): an explicit minimum height would let a layout squeeze the interact below its aspect
+        // ratio, e.g. in a floating settings panel shorter than its contents (minimumSizeHint())
+        setMinimumWidth( _imp->minimumSize.width() );
+        // "If set to anything other than 0.0, the custom interface for this parameter will be of a size with this
+        // aspect ratio (x size/y size)" (kOfxParamPropInteractSizeAspect), and "A host should attempt to set a
+        // parameter's custom interface on a parameter to be this size if possible, otherwise it will be of
+        // kOfxParamPropInteractSizeAspect aspect but larger than kOfxParamPropInteractMinimumSize"
+        // (kOfxParamPropInteractPreferedSize): never wider than the preferred size, and narrower only when the panel
+        // has no room for it, with the height of heightForWidth(). That height is the one of the size hint, for the
+        // width the widget has (sizeHint(), resizeEvent()), not a Qt height for width: the settings panel's tab widget
+        // ignores its width hint, so that a height for width in a page is asked for a width of 0, which squeezes the
+        // whole page.
+        setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+    }
     // The interact gets the keyboard focus when it is clicked (or tabbed into): kOfxInteractActionGainFocus,
     // then the key actions, and kOfxInteractActionLoseFocus when the focus goes ("An interact instance
     // should be issued a gain focus action before any key or pen actions are issued", ofxInteracts.rst).
@@ -197,7 +256,62 @@ CustomParamInteract::resizeGL(int w,
 QSize
 CustomParamInteract::sizeHint() const
 {
+    const int w = (_imp->hintWidth >= 0) ? _imp->hintWidth : width();
+
+    if ( (_imp->par > 0.) && ( w < _imp->preferredSize.width() ) ) {
+        // narrower than the preferred size: the height for its width (see the constructor and resizeEvent())
+        return QSize( _imp->preferredSize.width(), heightForWidth(w) );
+    }
+
     return _imp->preferredSize;
+}
+
+QSize
+CustomParamInteract::minimumSizeHint() const
+{
+    // with an aspect ratio, the layouts take the height of the size hint as the minimum height (a Fixed vertical
+    // policy), never less than this
+    return _imp->minimumSize;
+}
+
+void
+CustomParamInteract::resizeEvent(QResizeEvent* e)
+{
+    QOpenGLWidget::resizeEvent(e);
+    const int w = e->size().width();
+    if ( !(_imp->par > 0.) || (w == _imp->hintWidth) ) {
+        return;
+    }
+    // In a scroll area whose scroll bars take room, the height for the width can loop: near the height where the
+    // vertical scroll bar appears, the bar makes the interact narrower, so shorter, so that the bar goes, and the
+    // interact is wider, so taller, so that the bar comes back. A width that goes back to the previous one, by at
+    // most the width of a scroll bar, keeps the height it has: the layout settles, with an aspect ratio off by at
+    // most a scroll bar's width.
+    if ( (w == _imp->previousHintWidth) && (_imp->hintWidth >= 0) && (std::abs(w - _imp->hintWidth) <= scrollBarWidth(this)) ) {
+        return;
+    }
+    // a new height for the new width (sizeHint()): the layouts ask for the size hint again
+    _imp->previousHintWidth = _imp->hintWidth;
+    _imp->hintWidth = w;
+    updateGeometry();
+}
+
+int
+CustomParamInteract::heightForWidth(int w) const
+{
+    if ( !(_imp->par > 0.) ) {
+        // no aspect ratio (0, or not a number)
+        return QOpenGLWidget::heightForWidth(w);
+    }
+    if ( w >= _imp->preferredSize.width() ) {
+        // room for the preferred size
+        return _imp->preferredSize.height();
+    }
+
+    // the aspect ratio, never below the minimum size, nor above the largest widget height (a tiny aspect)
+    const double h = std::min( std::round(w / _imp->par), static_cast<double>(QWIDGETSIZE_MAX) );
+
+    return std::max( static_cast<int>(h), _imp->minimumSize.height() );
 }
 
 void

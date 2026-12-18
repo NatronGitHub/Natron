@@ -168,7 +168,7 @@ def _check_viewers(files):
                   "same Python project")
             ok = False
     for line in (b'group.setViewerWithoutGui("Viewer1", {0: "Dot1"}, 10, 20)',
-                 b'groupgroup.setViewerWithoutGui("InnerViewer", {1: "Dot2"}, '
+                 b'group1.setViewerWithoutGui("InnerViewer", {1: "Dot2"}, '
                  b'30, 40)'):
         if line not in python:
             print("FAILED: viewers2.py does not have %s" % line.decode())

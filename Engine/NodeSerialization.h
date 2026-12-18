@@ -71,7 +71,11 @@ GCC_DIAG_ON(unused-parameter)
 #define NODE_SERIALIZATION_SERIALIZE_PAGE_INDEX 14
 #define NODE_SERIALIZATION_INTRODUCES_TRACKER_CONTEXT 15
 #define NODE_SERIALIZATION_INTRODUCES_CONVERTED_PYPLUG 16 // the PyPlug ID, version, label... of a PyPlug converted to a Group (#1754)
-#define NODE_SERIALIZATION_CURRENT_VERSION NODE_SERIALIZATION_INTRODUCES_CONVERTED_PYPLUG
+// The 2.6 development builds of 2026-12-13 converted the Clamp of a Tracker saved before it to Deringing (#2865); the
+// Tracker has majors instead (kTrackerNodeMajorVersion1, #2916), and nothing is converted: the version stays, so that
+// their projects load
+#define NODE_SERIALIZATION_TRACKER_TRANSFORM_2 17
+#define NODE_SERIALIZATION_CURRENT_VERSION NODE_SERIALIZATION_TRACKER_TRANSFORM_2
 
 NATRON_NAMESPACE_ENTER
 
@@ -103,6 +107,8 @@ public:
         , _pythonModuleVersion(0)
         , _convertedPyPlugID()
         , _convertedPyPlugVersion(0)
+        , _subGraphEditable(true)
+        , _archiveVersion(NODE_SERIALIZATION_CURRENT_VERSION)
     {
     }
 
@@ -130,6 +136,14 @@ public:
     const KnobValues & getKnobsValues() const
     {
         return _knobsValues;
+    }
+
+    // Adds the values of a knob that the serialization doesn't have (e.g. a knob at its default value, which is not
+    // saved: makeDetachedNodeSerialization())
+    void addKnobValues(const KnobSerializationPtr& knob)
+    {
+        _knobsValues.push_back(knob);
+        _nbKnobs = (int)_knobsValues.size();
     }
 
     // Whether a value of the knob was saved. A knob that has no modifications is not saved, nor
@@ -191,6 +205,22 @@ public:
     unsigned int getConvertedPyPlugVersion() const
     {
         return _convertedPyPlugVersion;
+    }
+
+    // Whether the graph of a PyPlug node can be edited: false if its script hid the lock of its graph
+    // (NodeGroup::setSubGraphEditable()). Saved for the PyPlug nodes only; true for the other nodes, and in the projects
+    // saved before Natron 2.6.
+    bool isSubGraphEditable() const
+    {
+        return _subGraphEditable;
+    }
+
+    // Whether this node was saved by Natron 2.6 or later (in a project or a copy, the clipboard included), which saves
+    // the whole Group of a PyPlug node: Natron 2.5 saved the PyPlug node's own parameters only (#2993). True for a node
+    // of this Natron.
+    bool isSavedByNatron26OrLater() const
+    {
+        return _archiveVersion >= NODE_SERIALIZATION_INTRODUCES_CONVERTED_PYPLUG;
     }
 
     const std::vector<std::string> & getOldInputs() const
@@ -319,6 +349,8 @@ private:
     unsigned int _pythonModuleVersion;
     std::string _convertedPyPlugID;
     unsigned int _convertedPyPlugVersion;
+    bool _subGraphEditable;
+    unsigned int _archiveVersion; // the version of the class in the archive that load() read (not saved)
     std::string _convertedPyPlugLabel;
     std::string _convertedPyPlugGrouping; // "A/B"
     std::string _convertedPyPlugDescription;
@@ -385,6 +417,9 @@ private:
         ar & ::boost::serialization::make_nvp("ConvertedPyPlugGrouping", _convertedPyPlugGrouping);
         ar & ::boost::serialization::make_nvp("ConvertedPyPlugDescription", _convertedPyPlugDescription);
         ar & ::boost::serialization::make_nvp("ConvertedPyPlugIconFilePath", _convertedPyPlugIconFilePath);
+        if ( !_pythonModule.empty() ) {
+            ar & ::boost::serialization::make_nvp("SubGraphEditable", _subGraphEditable);
+        }
     } // save
 
     template<class Archive>
@@ -395,6 +430,7 @@ private:
             throw std::invalid_argument("The project you're trying to load contains data produced by a more recent "
                                         "version of Natron, which makes it unreadable");
         }
+        _archiveVersion = version;
 
         ar & ::boost::serialization::make_nvp("Plugin_label", _nodeLabel);
         if (version >= NODE_SERIALIZATION_INTRODUCES_SCRIPT_NAME) {
@@ -518,10 +554,29 @@ private:
             ar & ::boost::serialization::make_nvp("ConvertedPyPlugDescription", _convertedPyPlugDescription);
             ar & ::boost::serialization::make_nvp("ConvertedPyPlugIconFilePath", _convertedPyPlugIconFilePath);
         }
+        // (in place in version 17, which no release saved)
+        if ( (version >= NODE_SERIALIZATION_TRACKER_TRANSFORM_2) && !_pythonModule.empty() ) {
+            ar & ::boost::serialization::make_nvp("SubGraphEditable", _subGraphEditable);
+        }
     } // loadAfterScriptName
 
     BOOST_SERIALIZATION_SPLIT_MEMBER()
 };
+
+// The state of the node now, as a preset file or a project has it. A NodeSerialization made from a node refers to its
+// knobs and reads their values when it is used, after they may have changed (see copyKnobSerializations()); this copy
+// keeps the values of the time of the call, e.g. the state before a preset, for its Undo. With withDefaultKnobs, it
+// also has the knobs at their default values, which a NodeSerialization doesn't save, so that loading it gives them
+// their defaults back (Node::loadStateBeforePreset()). Null if node is null, or if the copy fails (an archive error,
+// e.g. a value that doesn't read back).
+NodeSerializationPtr makeDetachedNodeSerialization(const NodePtr& node, bool serializeInputs = true, bool withDefaultKnobs = false);
+
+// The values of the knob now (a KnobSerialization of a knob reads them when it is saved), or null if the copy fails
+KnobSerializationPtr makeDetachedKnobSerialization(const KnobIPtr& knob);
+
+// The state of a knob (its values, animation, expressions and links) as a project saves it: equal before and after a
+// load when the load left the knob as it was (Node::notifyKnobChangesSince()). Empty if the archive fails.
+std::string knobStateString(const KnobIPtr& knob);
 
 NATRON_NAMESPACE_EXIT
 

@@ -51,11 +51,6 @@ def pixel(app, node, outdir, name, xy):
     return natronheadless.read_pfm_pixels(path, [xy])[0]
 
 
-def near(got, want, tolerance=1e-4):
-    """got and want are the same colours, within tolerance."""
-    return all(abs(g - w) <= tolerance for g, w in zip(got, want))
-
-
 def set_option(param, option):
     """Sets a choice parameter of a shape or stroke to option."""
     options = list(param.getOptions())
@@ -75,7 +70,8 @@ def check_stroke_parameters(app, outdir):
     stroke.getParam("brushSize").set(20.)
     stroke.getParam("brushHardness").set(1.)
     got = pixel(app, node, outdir, "stroke", (150, 100))
-    check(near(got, (1., 0.5, 0.25)), "the stroke is %r, expected (1, 0.5, 0.25) (background %r)" % (got, BG))
+    check(natronheadless.near(got, (1., 0.5, 0.25)),
+          "the stroke is %r, expected (1, 0.5, 0.25) (background %r)" % (got, BG))
     bezier = roto.createBezier(10., 10., FRAME)
     check(not roto.getSelectedItems(), "createBezier() selected the shape")
     bezier.setCurveFinished(True)
@@ -94,7 +90,7 @@ def check_operator(app, outdir):
     set_option(rect.getCompositingOperatorParam(), "plus")
     got = pixel(app, node, outdir, "plus", (200, 200))
     want = (BG[0] + 0.5, BG[1] + 0.25, BG[2] + 0.125)
-    check(near(got, want), "plus gave %r, expected %r" % (got, want))
+    check(natronheadless.near(got, want), "plus gave %r, expected %r" % (got, want))
 
 
 def check_pressure_opacity(app, outdir):
@@ -111,7 +107,7 @@ def check_pressure_opacity(app, outdir):
     got = pixel(app, node, outdir, "pressure", (150, 100))
     want = tuple(0.25 + 0.75 * b for b in BG)
     # a new stroke has the brush of the reference host, in floating point: the tolerance is only slack
-    check(near(got, want, 2. / 255), "pressure 0.25 gave %r, expected %r" % (got, want))
+    check(natronheadless.near(got, want, 2. / 255), "pressure 0.25 gave %r, expected %r" % (got, want))
 
 
 def check_sharpen(app):

@@ -582,8 +582,10 @@ public:
         // OFX StrChoice params, whose value is the option ID: "finds and selects the option with the
         // corresponding enum". An option that is not found (removed by the plug-in) gives the default
         // value, as the spec recommends. The default is not loaded from the project: it is an option index.
-        // setValueFromID() and the options set again (populateChoices()...) also match the exact ID only;
-        // an option that the plug-in removed from an instance gives the default too.
+        // The saved ID matches exactly, else the only option ID that differs from it by letter case only (#2953), as
+        // setValueFromID() matches it. When the options are set again (populateChoices()...), the selected option
+        // and those of the keyframes match exactly: an option that the plug-in removed from an instance gives the
+        // default too, and gets selected again if the plug-in appends it.
         eOptionRestorationExactIDOrDefault,
         // The value is an index that keeps its meaning when the options change: the view params of the Nuke
         // OFX extension (OfxViewChooserInstance, OfxViewPairInstance), whose options are the project's views
@@ -671,11 +673,19 @@ public:
     /**
      * @brief A keyframe at time whose option optionID is not one of the options, as a loaded project has it (a Python
      * project, ChoiceParam.setValueAtTime()): the keyframe gets the default, or the first option, keeps optionID
-     * (it gets the option if the plug-in adds it), and a warning goes to the load log. For a StrChoice param.
+     * (it gets the option if the plug-in adds it), and a warning goes to the load log. For a menu whose options are
+     * known when the project loads: a StrChoice param, or a menu with option IDs and fixed options (hasFixedOptions()).
      **/
     void setKeyframeOfMissingOption(double time, int dimension, const std::string& optionID);
 
     int choiceRestorationId(KnobChoice* knob, const std::string& optionID);
+    /**
+     * @brief The index of the only option whose label is exactly label; -1 if no option or several options have that
+     * label. Natron 2.2 and older saved the label of a Choice option, not its enum (kOfxParamPropChoiceEnum): a
+     * StrChoice param finds such a saved value by it (kNatronOfxParamHostPropRestoresChoiceAsStrChoice in ofxNatron.h:
+     * "the option whose label equals it exactly, if exactly one option has that label").
+     **/
+    int uniqueLabelIndex_mt_safe(const std::string& label) const;
     // dimensionOptionIDs: the saved option ID of every dimension, for eOptionRestorationIndex (restoreIndices());
     // keyframeOptionIDs: the saved option IDs of the keyframes (restoreKeyframeOptions())
     void choiceRestoration( KnobChoice* knob, const std::string& optionID, int id,
@@ -693,9 +703,17 @@ public:
     void restoreIndices( KnobI* knob, const std::vector<std::string>& optionIDs = std::vector<std::string>() );
 
     /**
+     * @brief The index of the option optionID, as setValueFromID() and the .ntp loader match it, or -1.
+     **/
+    int matchOption_mt_safe(const std::string& optionID) const;
+
+    /**
      * @brief Whether optionID is one of the options, as setValueFromID() matches it.
      **/
-    bool hasOption_mt_safe(const std::string& optionID) const;
+    bool hasOption_mt_safe(const std::string& optionID) const
+    {
+        return matchOption_mt_safe(optionID) >= 0;
+    }
 
     enum MissingOptionEnum
     {
@@ -796,9 +814,10 @@ private:
 
     void findAndSetOldChoice();
 
-    // the index of the entry that matches optionID (choiceMatch(), or the exact ID for
-    // eOptionRestorationExactIDOrDefault), -1 if none; the caller holds _entriesMutex
-    int matchOption_locked(const std::string& optionID, ChoiceOption* matchedEntry) const;
+    // the index of the entry that matches optionID (choiceMatch(), or for eOptionRestorationExactIDOrDefault the exact
+    // ID, else, if caseInsensitive, the only ID that differs by letter case only), -1 if none; the caller holds
+    // _entriesMutex
+    int matchOption_locked(const std::string& optionID, ChoiceOption* matchedEntry, bool caseInsensitive = true) const;
 
     // isActiveEntryPresentInEntries(); the caller holds _entriesMutex
     bool isActiveEntryPresentInEntries_locked() const;
@@ -852,9 +871,6 @@ private:
     // keyframe times shifted by offset, only those in range if not NULL: a copy of the keyframes of other. Whether it
     // changed.
     bool cloneMissingKeyframeOptions(KnobI* other, double offset, const RangeD* range, int dimension, int otherDimension);
-
-    // warnMissingOption(), warnMissingKeyframeOption(): printed, and written in the log
-    void reportWarning(const QString& message) const;
 
     // How a loaded choice finds its option: savedIndex if its option is optionID, else the option that matches
     // optionID (matchOption_locked()), -1 if none; the caller holds _entriesMutex

@@ -36,12 +36,15 @@
 #include <QLineF>
 #include <QDebug>
 
+#include <ofxhImageEffect.h>
+
 #include "Engine/RotoContextPrivate.h"
 
 #include "Engine/AppInstance.h"
 #include "Engine/BezierCP.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/NodeSerialization.h"
+#include "Engine/OfxParamInstance.h" // choiceOptionsFromProperties()
 #include "Engine/CoonsRegularization.h"
 #include "Engine/FeatherPoint.h"
 #include "Engine/Format.h"
@@ -49,6 +52,7 @@
 #include "Engine/Image.h"
 #include "Engine/ImageParams.h"
 #include "Engine/Interpolation.h"
+#include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/ProjectSerialization.h" // ProjectBeingLoadedInfo
 #include "Engine/Curve.h"
@@ -92,8 +96,7 @@
 #define kTransformParamSkewOrder "skewOrder"
 #define kTransformParamCenter "center"
 #define kTransformParamFilter "filter"
-#define kTransformParamDownscaleFiltering "downscaleFiltering" // a Choice: Off, Exact, Feline, Rows
-#define kTransformParamPrefilter "prefilter" // the Boolean that older versions of Transform 1.1 have instead (on: Exact)
+#define kTransformParamDownscaleFiltering "downscaleFiltering" // a Choice (kParamFilterDownscale in SupportExt's ofxsFilter.h)
 #define kTransformParamResetCenter "resetCenter"
 #define kTransformParamBlackOutside "black_outside"
 #define kTransformParamExtendEdges "extendEdges"
@@ -241,21 +244,100 @@ setRotoPluginNoClip(Node& rotoNode)
     }
 }
 
-// Copies the Downscale Filtering of a Clone or Reveal stroke to its Transform node: to its Downscale Filtering, or to
-// the Prefilter Downscaling Boolean of the older versions, which is on unless Off (Transform 1.0 has neither)
+// declared in RotoContextPrivate.h
+void
+RotoDrawableItemPrivate::describeCloneDownscaleFiltering(KnobChoice& knob)
+{
+    // the plug-in version that the strokes create (RotoDrawableItem::createNodes(), AppInstance::createNodeInternal())
+    Plugin* plugin = NULL;
+    try {
+        plugin = appPTR->getPluginBinary(QString::fromUtf8(PLUGINID_OFX_TRANSFORM), kRotoPaintTransformMajorVersion, -1, false);
+    } catch (const std::exception&) {
+        return; // no Transform plug-in
+    }
+    OFX::Host::ImageEffect::ImageEffectPlugin* ofxPlugin = plugin ? plugin->getOfxPlugin() : NULL;
+    if ( !ofxPlugin || appPTR->areOFXPluginsUnloaded() ) {
+        return;
+    }
+    ContextEnum ctx;
+    OFX::Host::ImageEffect::Descriptor* desc = plugin->getOfxDesc(&ctx);
+    if (!desc) {
+        try {
+            desc = appPTR->getPluginContextAndDescribe(ofxPlugin, &ctx);
+        } catch (const std::exception& e) {
+            qDebug() << "RotoPaint: the description of" << plugin->getPluginID() << "failed:" << e.what();
+
+            return;
+        }
+        assert(desc);
+        plugin->setOfxDesc(desc, ctx);
+    }
+    const std::map<std::string, OFX::Host::Param::Descriptor*>& params = desc->getParams();
+    const std::map<std::string, OFX::Host::Param::Descriptor*>::const_iterator found = params.find(kTransformParamDownscaleFiltering);
+    // a StrChoice param (OFX 1.5) since openfx-supportext#454, a Choice param before
+    const std::string type = ( found == params.end() || !found->second ) ? std::string() : found->second->getType();
+    const bool isStrChoice = (type == kOfxParamTypeStrChoice);
+    if ( !isStrChoice && (type != kOfxParamTypeChoice) ) {
+        return; // a Transform without it: the choice has no options
+    }
+    const OFX::Host::Property::Set& properties = found->second->getProperties();
+    const std::vector<ChoiceOption> options = choiceOptionsFromProperties(properties);
+    knob.setHintToolTip( QString::fromUtf8( found->second->getHint().c_str() ) );
+    knob.populateChoices( options, choiceDisplayOrderFromProperties(properties) );
+    // the options are the descriptor's for the whole session: a project restores the value and the keyframes by option
+    // ID (RotoDrawableItem::load(), Node::loadKnob()), a Python project sets them by ID, and a saved ID that the
+    // plug-in no longer has gives the default, as for the StrChoice param itself (OfxStrChoiceInstance)
+    knob.setFixedOptions(true);
+    if (isStrChoice) {
+        knob.setOptionRestoration(KnobChoice::eOptionRestorationExactIDOrDefault);
+    }
+    // the default: the option ID of a StrChoice param, the index of a Choice param
+    std::string defaultID;
+    if (isStrChoice) {
+        defaultID = properties.getStringProperty(kOfxParamPropDefault);
+    } else {
+        const int def = properties.getIntProperty(kOfxParamPropDefault);
+        if ( (def >= 0) && ( def < (int)options.size() ) ) {
+            defaultID = options[def].id;
+        }
+    }
+    if ( !defaultID.empty() && knob.hasOption_mt_safe(defaultID) ) {
+        knob.setDefaultValueFromID(defaultID);
+    }
+}
+
+// Copies the Downscale Filtering of a Clone or Reveal stroke to the Downscale Filtering of its Transform node, by
+// option ID (a Transform without it has no options to copy: describeCloneDownscaleFiltering())
 static void
 copyCloneDownscaleFiltering(KnobChoice& cloneDownscaleFiltering,
                             Node& transformNode)
 {
-    KnobIPtr downscaleFiltering = transformNode.getKnobByName(kTransformParamDownscaleFiltering);
-
-    if ( !std::dynamic_pointer_cast<KnobChoice>(downscaleFiltering) ) {
-        downscaleFiltering = std::dynamic_pointer_cast<KnobBool>( transformNode.getKnobByName(kTransformParamPrefilter) );
+    // the value of a selected stroke is its master's, the panel of the node (see copyColorToConstant())
+    const KnobIPtr master = cloneDownscaleFiltering.getMaster(0).second;
+    KnobChoice* from = master ? dynamic_cast<KnobChoice*>( master.get() ) : &cloneDownscaleFiltering;
+    if (!from) {
+        return;
     }
-    if (downscaleFiltering) {
-        // the value of a selected stroke is its master's, the panel of the node (see copyColorToConstant())
-        const KnobIPtr master = cloneDownscaleFiltering.getMaster(0).second;
-        downscaleFiltering->clone( master ? master.get() : &cloneDownscaleFiltering );
+    KnobChoicePtr choice = std::dynamic_pointer_cast<KnobChoice>( transformNode.getKnobByName(kTransformParamDownscaleFiltering) );
+    if (!choice) {
+        return;
+    }
+    std::vector<std::string> fromIDs, toIDs;
+    for (const ChoiceOption& option : from->getEntries_mt_safe()) {
+        fromIDs.push_back(option.id);
+    }
+    for (const ChoiceOption& option : choice->getEntries_mt_safe()) {
+        toIDs.push_back(option.id);
+    }
+    if (fromIDs == toIDs) {
+        // the same options at the same indices (both from the plug-in's descriptor): the copy keeps the
+        // animation and the expression
+        choice->clone(from);
+    } else {
+        const std::string id = from->getActiveEntry().id;
+        if ( choice->hasOption_mt_safe(id) ) {
+            choice->setValueFromID(id, 0);
+        }
     }
 }
 
@@ -497,24 +579,32 @@ RotoDrawableItem::createBlendNodes()
     AppInstancePtr app = node->getApp();
     const QString prefix = internalNodeNamePrefix();
 
-    const std::pair<NodePtr*, const char*> nodes[] = {
-        { &_imp->colorNode, PLUGINID_OFX_CONSTANT },
-        { &_imp->blendNode, PLUGINID_OFX_MERGE },
+    const struct
+    {
+        NodePtr* node;
+        const char* pluginID;
+        int majorVersion;
+    } nodes[] = {
+        { &_imp->colorNode, PLUGINID_OFX_CONSTANT, kRotoPaintConstantMajorVersion },
+        { &_imp->blendNode, PLUGINID_OFX_MERGE, kRotoPaintMergeMajorVersion },
     };
-    for (const std::pair<NodePtr*, const char*>& n : nodes) {
-        CreateNodeArgs args( n.second, NodeCollectionPtr() );
+    for (const auto& n : nodes) {
+        CreateNodeArgs args( n.pluginID, NodeCollectionPtr() );
+        args.setProperty<int>(kCreateNodeArgsPropPluginVersion, n.majorVersion, 0);
+        // also when that major is obsolete or deactivated (see the kRotoPaint*MajorVersion defines, RotoContextPrivate.h)
+        args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
         args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
         args.setProperty<bool>(kCreateNodeArgsPropNoNodeGUI, true);
         args.setProperty<std::string>( kCreateNodeArgsPropNodeInitialName,
-                                       ( prefix + QString::fromUtf8( (n.first == &_imp->colorNode) ? "Color" : "Blend" ) ).toStdString() );
-        *n.first = app->createNode(args);
-        if (!*n.first) {
-            throw std::runtime_error( std::string("Rotopaint requires the plug-in ") + n.second + " in order to work" );
+                                       ( prefix + QString::fromUtf8( (n.node == &_imp->colorNode) ? "Color" : "Blend" ) ).toStdString() );
+        *n.node = app->createNode(args);
+        if (!*n.node) {
+            throw std::runtime_error( std::string("Rotopaint requires the plug-in ") + n.pluginID + " in order to work" );
         }
-        (*n.first)->attachRotoItem(thisShared);
+        (*n.node)->attachRotoItem(thisShared);
         if ( node->isDuringPaintStrokeCreation() ) {
-            (*n.first)->setWhileCreatingPaintStroke(true);
-            (*n.first)->setRenderThreadSafety(eRenderSafetyInstanceSafe);
+            (*n.node)->setWhileCreatingPaintStroke(true);
+            (*n.node)->setRenderThreadSafety(eRenderSafetyInstanceSafe);
         }
     }
     copyColorToConstant(*_imp->color, *_imp->colorNode);
@@ -547,6 +637,7 @@ RotoDrawableItem::createNodes(bool connectNodes)
     QString fixedNamePrefix = internalNodeNamePrefix();
 
     QString pluginId;
+    int pluginMajorVersion = -1; // the highest, for a built-in plug-in
     RotoStrokeType type;
     RotoDrawableItemPtr thisShared = std::dynamic_pointer_cast<RotoDrawableItem>( shared_from_this() );
     assert(thisShared);
@@ -561,16 +652,20 @@ RotoDrawableItem::createNodes(bool connectNodes)
     switch (type) {
     case eRotoStrokeTypeBlur:
         pluginId = QString::fromUtf8(PLUGINID_OFX_BLURCIMG);
+        pluginMajorVersion = kRotoPaintBlurCImgMajorVersion;
         break;
     case eRotoStrokeTypeEraser:
         pluginId = QString::fromUtf8(PLUGINID_OFX_CONSTANT);
+        pluginMajorVersion = kRotoPaintConstantMajorVersion;
         break;
     case eRotoStrokeTypeSolid:
         pluginId = QString::fromUtf8(PLUGINID_OFX_ROTO);
+        pluginMajorVersion = kRotoPaintRotoMajorVersion;
         break;
     case eRotoStrokeTypeClone:
     case eRotoStrokeTypeReveal:
         pluginId = QString::fromUtf8(PLUGINID_OFX_TRANSFORM);
+        pluginMajorVersion = kRotoPaintTransformMajorVersion;
         break;
     case eRotoStrokeTypeBurn:
     case eRotoStrokeTypeDodge:
@@ -589,6 +684,7 @@ RotoDrawableItem::createNodes(bool connectNodes)
         fixedNamePrefix.append( QString::fromUtf8("Effect") );
 
         CreateNodeArgs args( pluginId.toStdString(), NodeCollectionPtr() );
+        args.setProperty<int>(kCreateNodeArgsPropPluginVersion, pluginMajorVersion, 0);
         args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
         args.setProperty<bool>(kCreateNodeArgsPropNoNodeGUI, true);
         args.setProperty<bool>(kCreateNodeArgsPropTrustPluginID, true);
@@ -612,6 +708,8 @@ RotoDrawableItem::createNodes(bool connectNodes)
                 fixedNamePrefix = baseFixedName;
                 fixedNamePrefix.append( QString::fromUtf8("TimeOffset") );
                 CreateNodeArgs args(PLUGINID_OFX_TIMEOFFSET, NodeCollectionPtr() );
+                args.setProperty<int>(kCreateNodeArgsPropPluginVersion, kRotoPaintTimeOffsetMajorVersion, 0);
+                args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
                 args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
                 args.setProperty<bool>(kCreateNodeArgsPropNoNodeGUI, true);
                 args.setProperty<std::string>(kCreateNodeArgsPropNodeInitialName, fixedNamePrefix.toStdString());
@@ -625,7 +723,10 @@ RotoDrawableItem::createNodes(bool connectNodes)
             {
                 fixedNamePrefix = baseFixedName;
                 fixedNamePrefix.append( QString::fromUtf8("FrameHold") );
+                // its First Frame is an integer in FrameHold 1 (copyCloneTimeOffset()), obsolete since FrameHold 2
                 CreateNodeArgs args( PLUGINID_OFX_FRAMEHOLD, NodeCollectionPtr() );
+                args.setProperty<int>(kCreateNodeArgsPropPluginVersion, kRotoPaintFrameHoldMajorVersion, 0);
+                args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
                 args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
                 args.setProperty<bool>(kCreateNodeArgsPropNoNodeGUI, true);
                 args.setProperty<std::string>(kCreateNodeArgsPropNodeInitialName, fixedNamePrefix.toStdString());
@@ -642,6 +743,8 @@ RotoDrawableItem::createNodes(bool connectNodes)
     fixedNamePrefix.append( QString::fromUtf8("Merge") );
 
     CreateNodeArgs args( PLUGINID_OFX_MERGE, NodeCollectionPtr() );
+    args.setProperty<int>(kCreateNodeArgsPropPluginVersion, kRotoPaintMergeMajorVersion, 0);
+    args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
     args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
     args.setProperty<bool>(kCreateNodeArgsPropNoNodeGUI, true);
     args.setProperty<std::string>(kCreateNodeArgsPropNodeInitialName, fixedNamePrefix.toStdString());
@@ -917,7 +1020,8 @@ makeRelativeCloneFrames(const KeyFrameSet& offsetKeys,
 // when the offset is animated: the current frame plus the offset at that frame, which TimeOffset can't do). TimeOffset
 // shows frame t - offset of its input ("frame f from the input will be at f + offset"), hence the minus sign; its
 // offset is an integer in TimeOffset 1, a double since TimeOffset 2, and does not animate (#2416): it has the offset
-// at the current frame.
+// at the current frame. FrameHold's First Frame is an integer in FrameHold 1 (kRotoPaintFrameHoldMajorVersion), a double
+// since FrameHold 2.
 static void
 copyCloneTimeOffset(KnobInt& timeOffset,
                     KnobChoice& timeOffsetMode,
@@ -933,6 +1037,7 @@ copyCloneTimeOffset(KnobInt& timeOffset,
         isInt->setValue(-value);
     }
     KnobInt* firstFrame = dynamic_cast<KnobInt*>( frameHoldNode.getKnobByName(kFrameHoldParamFirstFrame).get() );
+    assert(firstFrame);
     if (!firstFrame) {
         return;
     }
@@ -1487,17 +1592,13 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
     for (std::list<KnobSerializationPtr>::const_iterator it = s._knobs.begin(); it != s._knobs.end(); ++it) {
         hasNatron25Brush = hasNatron25Brush || ( (*it)->getName() == kRotoBrushNatron25Param );
         for (std::list<KnobIPtr>::const_iterator it2 = _imp->knobs.begin(); it2 != _imp->knobs.end(); ++it2) {
-            // the knob, or a Boolean that it replaced, saved by an older version (filterKnobChoiceReplacedBooleanCompat())
-            KnobChoice* isChoice = dynamic_cast<KnobChoice*>( it2->get() );
-            const char* replacedBoolean = isChoice ? filterKnobChoiceReplacedBooleanCompat( isChoice->getName() ) : nullptr;
-            const bool isReplacedBoolean = replacedBoolean && ( (*it)->getName() == replacedBoolean ) &&
-                                           ( (*it)->getKnob()->typeName() == KnobBool::typeNameStatic() );
-            if ( ( (*it2)->getName() == (*it)->getName() ) || isReplacedBoolean ) {
+            if ( (*it2)->getName() == (*it)->getName() ) {
                 KnobSignalSlotHandlerPtr s = (*it2)->getSignalSlotHandler();
                 s->blockSignals(true);
-                if (isReplacedBoolean) {
-                    loadChoiceFromReplacedBoolean( *isChoice, *(*it)->getKnob() );
-                } else {
+                // a menu by its saved option ID, as Node::loadKnob() restores it: the options of Downscale Filtering
+                // are the Transform plug-in's, whose order may change (describeCloneDownscaleFiltering())
+                KnobChoice* isChoice = dynamic_cast<KnobChoice*>( it2->get() );
+                if ( !isChoice || !restoreChoiceByOptionID(*isChoice, **it) ) {
                     (*it2)->clone( (*it)->getKnob().get() );
                 }
                 // the brush options don't animate: no keyframes saved when a script set them (#2341)

@@ -31,6 +31,7 @@
 #include <vector>
 #include <string>
 #include <map>
+#include <functional>
 #include <list>
 #include <bitset>
 #include <unordered_set>
@@ -139,6 +140,48 @@ public:
     void loadKnobs(const NodeSerialization & serialization, bool updateKnobGui = false,
                    const NodePtr& loadedEmbeddedNode = NodePtr(), bool overScriptValues = false);
 
+    // The Engine part of loading a preset onto this node, and of its Redo (LoadNodePresetsCommand::redo()): loads the
+    // preset's values (loadKnobs()), rebuilds the user knobs, calls afterLoad (the command's multi-instance children),
+    // restores the preset's expressions and links (restoreSerializationLinks()). The decoder (encoder) of a Read (Write)
+    // node is then told of the values that changed (notifyKnobChangesSince(), #2423).
+    void loadPreset(const NodeSerialization & preset, const std::function<void()>& afterLoad = std::function<void()>());
+
+    // The Engine part of the Undo of a preset (LoadNodePresetsCommand::undo()): loads before, the state of the node
+    // before the preset (makeDetachedNodeSerialization() with the knobs at their defaults, so that those get their
+    // defaults back), after removing the expressions and links that before doesn't have (dropLinksMissingFrom()); then
+    // as loadPreset() (#2660).
+    void loadStateBeforePreset(const NodeSerialization & before, const std::function<void()>& afterLoad = std::function<void()>());
+
+    // Before a state of the node is loaded again (the Undo of a preset): removes the expressions and links of the knobs
+    // (user knobs excepted) that the state has none for, which loadKnobs() and restoreSerializationLinks() would leave
+    // (#2660).
+    void dropLinksMissingFrom(const NodeSerialization & state);
+
+    // Once a serialization (a preset, or the state that its Undo restores) is loaded onto this node: restores its
+    // expressions and links (storeKnobsLinks(), restoreKnobsLinks()) to the active nodes of the project; a link that
+    // can't be restored is skipped, as for a paste (#1612).
+    void restoreSerializationLinks(const NodeSerialization & serialization);
+
+    // The state of each knob of a Read (Write) node, those of its decoder (encoder) included (knobStateString()), before
+    // values are loaded onto the node; empty for another node (#2423)
+    typedef std::vector<std::pair<KnobIWPtr, std::string> > KnobStates;
+    KnobStates getKnobStates() const;
+
+    // Once values are loaded onto this Read (Write) node, which exists already (a preset, its Undo and Redo, the values
+    // that a project saved for a node that a PyPlug's script made): notifyKnobChanges() for each knob whose state
+    // changed since states; loaded: the serialization that was loaded (#2423)
+    void notifyKnobChangesSince(const KnobStates& states, const NodeSerialization* loaded = NULL);
+
+    // Tells this Read (Write) node and its decoder (encoder) that knobs got new values, as a user edit. The file name,
+    // then the decoder choice, are told first, as the user's changes of them are: a change of them may replace the
+    // decoder (ReadNode::knobChanged()) and reset the choice and some of the decoder's values, so the loaded values
+    // (those of loaded, else those of knobs) are loaded again after them, the choice before it is told. The decoder is
+    // then told of its knobs, those that the reload set back included: kOfxActionInstanceChanged with
+    // kOfxChangeUserEdited for each, between one kOfxActionBeginInstanceChanged and kOfxActionEndInstanceChanged; then
+    // the node of its other knobs. A knob that is no longer one of the node is skipped. Nothing for another node
+    // (#2423).
+    void notifyKnobChanges(const std::vector<KnobIPtr>& knobs, const NodeSerialization* loaded = NULL);
+
 
     // returns whether the serialization has a value for the knob
     bool loadKnob(const KnobIPtr & knob,
@@ -192,6 +235,16 @@ private:
     // Whether saved is the saved output layer of a writer of Natron 2.0-2.2 ("outputChannelsChoice"), set to the Color
     // plane, the plane that writers write today
     bool isWriterColorLayerHelper(const KnobSerialization& saved) const;
+
+    // The saved knob whose name differs from the name of knob by letter case only, which loadKnob() loads into knob: a
+    // parameter that its plug-in renamed so (#2935). Null if a saved knob has the name of knob (exactly or through
+    // filterKnobNameCompat()), if another saved knob differs from it by case only, if another knob of the node has
+    // the saved name up to case, or if filterKnobNameCompat() renames the saved knob.
+    KnobSerializationPtr getSavedCaseVariant(const KnobIPtr& knob, const std::list<KnobSerializationPtr>& knobsValues) const;
+
+    // The knob of the node that saved, one of knobsValues, is the case variant of (getSavedCaseVariant()), or null
+    KnobIPtr getKnobOfSavedCaseVariant(const KnobSerializationPtr& saved,
+                                       const std::list<KnobSerializationPtr>& knobsValues) const;
 
 public:
 
@@ -523,8 +576,8 @@ public:
     bool hasOpenGLContextAttachFailed() const;
 
     /**
-     * @brief If the plug-in needs OpenGL rendering and this process can't render with OpenGL, the
-     * reason, for the user. Empty otherwise.
+     * @brief If the plug-in, or its instance (CPU "false" with OpenGL "true"), needs OpenGL rendering and this
+     * process can't render with OpenGL, the reason, for the user. Empty otherwise.
      **/
     QString getOpenGLRenderUnavailableMessage() const;
 
@@ -916,6 +969,15 @@ public:
      **/
     KnobIPtr getKnobByName(const std::string & name) const;
 
+    // The only knob of the node whose name (KnobI::getName()) equals name up to letter case, the exact name included;
+    // null if none or several do. A parameter that its plug-in renamed by letter case only (#2935): loadKnob() and
+    // Effect.getParam() find it so.
+    KnobIPtr getKnobByNameUpToCase(const std::string& name) const;
+
+    // Writes "Warning: parameter <savedName> loaded as <the name of knob>." in the error log, and prints it: loadKnob()
+    // or Effect.getParam() mapped the saved parameter savedName to knob by letter case (#2964)
+    void warnKnobLoadedByCase(const KnobI& knob, const std::string& savedName) const;
+
     /*@brief The derived class should query this to abort any long process
        in the engine function.*/
     bool aborted() const;
@@ -1293,8 +1355,6 @@ public:
      **/
     void getAllKnobsKeyframes(std::list<SequenceTime>* keyframes);
 
-    bool hasAnimatedKnob() const;
-
 
     void setNodeIsRendering(std::list<NodeWPtr>& nodes);
     void unsetNodeIsRendering();
@@ -1505,6 +1565,14 @@ public:
 
     bool isPyPlug() const;
 
+    /**
+     * @brief Whether this PyPlug is made of the nodes that a project or a copy saved for it, not by its installed
+     * script: its installed version is another one, or it is not installed (#2950). Its nodes are then saved and
+     * exported with it, as a Group's. setPluginIDAndVersionForGui() clears it.
+     **/
+    bool isPyPlugFromSavedGroup() const;
+    void setPyPlugFromSavedGroup(bool fromSavedGroup);
+
     std::string getPluginPythonModule() const;
 
     //Returns true if changed
@@ -1520,7 +1588,15 @@ public:
 
     bool getSelectedLayer(int inputNb, const std::list<ImagePlaneDesc>& availableLayers, std::bitset<4> *processChannels, bool* isAll, ImagePlaneDesc *layer) const;
 
-    bool addUserComponents(const ImagePlaneDesc& comps);
+    /**
+     * @brief Creates the plane comps on the node, which the plug-in sees in kNatronOfxExtraCreatedPlanes, and selects it
+     * in layerMenu, if it is a menu of the node to which the host can add options (kNatronOfxParamPropChoiceHostCanAddOptions:
+     * the menu where the user picked "New"), else in the output plane menu (kNatronOfxParamOutputChannels or the output
+     * channel selector), if any: the option whose ID is the plane ID, else the one of its first channel
+     * (<planeID>.<channel>); a menu that has neither stays as it is. False if the node has neither such a menu nor an
+     * output plane menu, or already has a plane with the same ID.
+     **/
+    bool addUserComponents(const ImagePlaneDesc& comps, const KnobChoicePtr& layerMenu = KnobChoicePtr());
 
     void getUserCreatedComponents(std::list<ImagePlaneDesc>* comps);
 

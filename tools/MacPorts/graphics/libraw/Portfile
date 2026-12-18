@@ -6,7 +6,7 @@ name                libraw
 # Natron: 0.22.3 with the GPL demosaic packs restored (patch-libraw-0.22.3-gpl-demosaic-packs.diff,
 # variants gpl2/gpl3). Keep this Portfile when reintegrating upstream (only Portfile.orig follows upstream).
 version             0.22.3
-revision            0
+revision            2
 set demosaicversion 0.18.8
 
 description         Library for RAW image manipulation
@@ -72,6 +72,13 @@ configure.cppflags-append -DUSE_X3FTOOLS
 
 # don't hardcode a link against libstc++
 patchfiles-append   patch-libraw-no-libstdcxx.diff
+
+# Natron: half-size output (half_size = 1, OpenImageIO's raw:half_size and RAW MIP level 1) with
+# the three colours at the middle of each 2x2 block, so that the channels are aligned (they were
+# up to half a full-size pixel off, which made colour fringes): R and B interpolated there for
+# 2x2 Bayer images; for Fuji X-Trans images, each colour interpolated linearly there from its
+# nearest sites (the Delaunay triangle around the middle of the block)
+patchfiles-append   patch-libraw-0.22.3-half-size-centre.diff
 
 post-destroot {
     if {${subport} eq "libraw-lgpl"} {

@@ -1,6 +1,11 @@
 # Node Graph (#2316, https://github.com/NatronGitHub/Natron/issues/2316): selecting nodes (click, Shift+click,
-# rubber band, Ctrl+A, upstream/downstream with the arrow keys), moving them with the mouse, renaming (N),
-# disabling (D), deleting (Backspace) and rearranging (L) them, with the undo and redo of each edit.
+# rubber band, Ctrl+A, upstream/downstream with the arrow keys), moving them with the mouse, renaming (N, then Return
+# or a click elsewhere, which rename, or Escape, which cancels, also where the dialog's hide deactivates it: #2789,
+# https://github.com/NatronGitHub/Natron/issues/2789),
+# disabling (D), deleting (Backspace) and rearranging (L) them, with the undo and redo of each edit. A name erased, or
+# refused (the script name of another node), renames nothing and adds no undo step.
+import os
+
 import NatronGuiTest
 from natrontest import *
 
@@ -80,25 +85,160 @@ check_close(d.getPosition()[1] - pos_d[1], -70, 1, "D moved with the selection")
 undo()
 check(a.getPosition() == pos_a and d.getPosition() == pos_d, "undo did not move the selection back")
 
-# N renames the selected node: type the new name in the dialog and Return
-app.selectNode(d, True)
-NatronGuiTest.sendKey("NodeGraph", "N")
+class HideDeactivates(QtCore.QObject):
+    """An event filter that deactivates a dialog when it is hidden, at once, as some window managers do (openbox): the
+    hide of an accepted rename dialog must not reject it (#2789, https://github.com/NatronGitHub/Natron/issues/2789).
+    """
+
+    def eventFilter(self, obj, event):
+        if event.type() == QtCore.QEvent.Hide:
+            QtWidgets.QApplication.sendEvent(obj, QtCore.QEvent(QtCore.QEvent.ActivationChange))
+        return False
+
+
+def rename_dialog(node, label, hide_deactivates):
+    """N with node selected (the node graph has the focus): the field of the rename dialog, showing label; the dialog
+    deactivates itself when it is hidden if hide_deactivates (HideDeactivates)."""
+    app.selectNode(node, True)
+    NatronGuiTest.sendKey("NodeGraph", "N")
+    wait_idle()
+    dialogs = rename_dialogs()
+    check(len(dialogs) == 1, "N did not open the rename dialog: %r" % dialogs)
+    dialog = dialogs[0]
+    # kept until the end: the dialog doesn't own the filter, and a top-level widget whose last Python reference goes
+    # is deleted by PySide
+    _kept.append(dialog)
+    if hide_deactivates:
+        _kept.append(HideDeactivates())
+        dialog.installEventFilter(_kept[-1])
+    # the dialog is accepted or rejected once: its handler runs once (the hide of a closed dialog doesn't close it
+    # again)
+    _finished[:] = []
+    dialog.finished.connect(lambda result: _finished.append(result))
+    field = dialog.findChild(QtWidgets.QLineEdit)
+    check(field is not None and field.text() == label, "the rename field: %r" % (field and field.text()))
+    check(field.selectedText() == label, "the rename field opens with %r selected, not its name" % field.selectedText())
+    return field
+
+
+def check_closed_once(what):
+    """The rename dialog is closed, and was accepted or rejected once (QDialog.finished, the signal of its handler)."""
+    check(not rename_dialogs(), "%s left the rename dialog open" % what)
+    check(len(_finished) == 1, "%s closed the rename dialog %d times: %r" % (what, len(_finished), _finished))
+
+
+_kept = []
+_finished = []
+NO_FOCUS = os.environ.get("NATRON_TEST_NO_FOCUS", "") not in ("", "0")
+
+# N renames the selected node: type the new name in the dialog and Return, also where the dialog's hide deactivates it
+label = "D"
+for hide_deactivates in (False, True):
+    what = " (the hide deactivates the dialog)" if hide_deactivates else ""
+    field = rename_dialog(d, label, hide_deactivates)
+    new_label = "Renamed" + ("2" if hide_deactivates else "")
+    type_text(field, new_label)  # replaces the selected name
+    check(field.text() == new_label, "typed name: %r" % field.text())
+    index = undo_index("NodeGraph")
+    press_key(field, "Return")  # the field ignores Return: the dialog gets it
+    wait_idle()
+    check_closed_once("Return" + what)
+    check(undo_index("NodeGraph") == index + 1, "Return in the rename dialog%s: the undo index went from %d to %d"
+          % (what, index, undo_index("NodeGraph")))
+    check(d.getLabel() == new_label, "N did not rename %s%s: label %r" % (label, what, d.getLabel()))
+    undo()
+    check(d.getLabel() == label, "undo did not restore the name%s: %r" % (what, d.getLabel()))
+    redo()
+    check(d.getLabel() == new_label, "redo did not rename %s again%s: %r" % (label, what, d.getLabel()))
+    label = new_label
+# Escape cancels the rename: the name and the undo history stay
+field = rename_dialog(d, label, True)
+type_text(field, "Cancelled")  # replaces the selected name
+index = undo_index("NodeGraph")
+press_key(field, "Escape")
 wait_idle()
-dialogs = [w for w in top_level_widgets()
-           if w.metaObject().className() == "Natron::EditNodeNameDialog" and w.isVisible()]
-check(len(dialogs) == 1, "N did not open the rename dialog: %r" % dialogs)
-field = dialogs[0].findChild(QtWidgets.QLineEdit)
-check(field is not None and field.text() == "D", "the rename field: %r" % (field and field.text()))
-field.selectAll()
-type_text(field, "Renamed")  # replaces the selected text
-check(field.text() == "Renamed", "typed name: %r" % field.text())
-press_key(field, "Return")  # the field ignores Return: the dialog gets it
-wait_idle()
-check(d.getLabel() == "Renamed", "N did not rename D: label %r" % d.getLabel())
+check_closed_once("Escape")
+check(d.getLabel() == label, "Escape in the rename dialog renamed D: %r" % d.getLabel())
+check(undo_index("NodeGraph") == index, "Escape in the rename dialog: the undo index went from %d to %d"
+      % (index, undo_index("NodeGraph")))
+
+
+def click_elsewhere(dialog):
+    """What a click in another window does to the rename dialog: it deactivates it."""
+    if NO_FOCUS:
+        # no window is active: send the activation change that the click makes
+        QtWidgets.QApplication.sendEvent(dialog, QtCore.QEvent(QtCore.QEvent.ActivationChange))
+    else:
+        dialog.parentWidget().window().activateWindow()
+    wait_until(lambda: not rename_dialogs(), 5.0)
+
+
+# a click elsewhere, which deactivates the dialog, commits the typed name, with one undo step, as Return does
+field = rename_dialog(d, label, True)
+type_text(field, "Elsewhere")
+index = undo_index("NodeGraph")
+click_elsewhere(rename_dialogs()[0])
+check_closed_once("a click elsewhere")
+check(d.getLabel() == "Elsewhere", "a click elsewhere did not rename D: %r" % d.getLabel())
+check(undo_index("NodeGraph") == index + 1, "a click elsewhere in the rename dialog: the undo index went from %d to %d"
+      % (index, undo_index("NodeGraph")))
 undo()
-check(d.getLabel() == "D", "undo did not restore the name: %r" % d.getLabel())
+check(d.getLabel() == label, "undo of the rename by a click elsewhere: %r" % d.getLabel())
 redo()
-check(d.getLabel() == "Renamed", "redo did not rename D again: %r" % d.getLabel())
+label = "Elsewhere"
+# with nothing typed, a click elsewhere, or Return, adds no undo step
+for close in ("click", "Return"):
+    field = rename_dialog(d, label, True)
+    index = undo_index("NodeGraph")
+    if close == "click":
+        click_elsewhere(rename_dialogs()[0])
+    else:
+        press_key(field, "Return")
+        wait_idle()
+    check_closed_once("%s with the name unchanged" % close)
+    # the index, not the text of Edit > Undo: the last step is already a "Rename node"
+    check(d.getLabel() == label and undo_index("NodeGraph") == index,
+          "%s with the name unchanged: the label %r, the undo index went from %d to %d"
+          % (close, d.getLabel(), index, undo_index("NodeGraph")))
+# the name erased (Backspace on the selected name, or spaces typed over it): a click elsewhere, or Return, renames
+# nothing and adds no undo step, without an error dialog
+for close, typed in (("click", None), ("Return", None), ("click", "  ")):
+    what = "%s with the name %s" % (close, "erased" if typed is None else "replaced by spaces")
+    field = rename_dialog(d, label, True)
+    if typed is None:
+        press_key(field, "Backspace")
+    else:
+        type_text(field, typed)
+    check(field.text().strip() == "", "%s: the field shows %r" % (what, field.text()))
+    index = undo_index("NodeGraph")
+    NatronGuiTest.clearDialogLog()
+    if close == "click":
+        click_elsewhere(rename_dialogs()[0])
+    else:
+        press_key(field, "Return")
+        wait_idle()
+    check_closed_once(what)
+    check(d.getLabel() == label and d.getScriptName() == label, "%s renamed D: label %r, script name %r"
+          % (what, d.getLabel(), d.getScriptName()))
+    check(undo_index("NodeGraph") == index, "%s: the undo index went from %d to %d"
+          % (what, index, undo_index("NodeGraph")))
+    check(NatronGuiTest.getDialogLog() == [], "%s showed %r" % (what, NatronGuiTest.getDialogLog()))
+# a name refused by Natron (the script name of another node) shows why, renames nothing and adds no undo step that
+# renames nothing
+field = rename_dialog(d, label, True)
+type_text(field, b.getScriptName())
+index = undo_index("NodeGraph")
+NatronGuiTest.clearDialogLog()
+NatronGuiTest.setDialogAnswers(["ok"])
+press_key(field, "Return")
+wait_idle()
+check_closed_once("Return with the name of B")
+log = NatronGuiTest.getDialogLog()
+check(len(log) == 1 and log[0]["type"] == "dialog", "the name of B: the dialogs shown %r" % (log,))
+check(d.getLabel() == label and d.getScriptName() == label, "the name of B renamed D: label %r, script name %r"
+      % (d.getLabel(), d.getScriptName()))
+check(undo_index("NodeGraph") == index, "the name of B, refused: the undo index went from %d to %d"
+      % (index, undo_index("NodeGraph")))
 
 # D disables the selected nodes; undo enables them again (Dots have no "disable" parameter)
 g1 = app.createNode(GENERATOR)

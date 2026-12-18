@@ -796,12 +796,7 @@ isMainThread()
 static bool
 checkMainThread(const char* function)
 {
-    if ( isMainThread() ) {
-        return true;
-    }
-    PyErr_Format(PyExc_RuntimeError, "%s must be called from the main thread", function);
-
-    return false;
+    return !raiseIfNotMainThread(function);
 }
 
 ViewerGL*

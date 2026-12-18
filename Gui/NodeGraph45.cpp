@@ -482,10 +482,12 @@ struct EditNodeNameDialogPrivate
 {
     LineEdit* field;
     NodeGuiPtr node;
+    bool done; // accepted or rejected: its hide deactivates it, which must not accept or reject it again
 
     EditNodeNameDialogPrivate(const NodeGuiPtr& node)
         : field(0)
         , node(node)
+        , done(false)
     {
     }
 };
@@ -501,6 +503,7 @@ EditNodeNameDialog::EditNodeNameDialog(const NodeGuiPtr& node,
     setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
     _imp->field = new LineEdit(this);
     _imp->field->setText( QString::fromUtf8( node->getNode()->getLabel().c_str() ) );
+    _imp->field->selectAll(); // typing replaces the name
     mainLayout->addWidget(_imp->field);
 }
 
@@ -509,11 +512,21 @@ EditNodeNameDialog::~EditNodeNameDialog()
 }
 
 void
+EditNodeNameDialog::done(int r)
+{
+    _imp->done = true;
+    QDialog::done(r);
+}
+
+void
 EditNodeNameDialog::changeEvent(QEvent* e)
 {
     if (e->type() == QEvent::ActivationChange) {
-        if ( !isActiveWindow() ) {
-            reject();
+        // anything that deactivates the dialog (a click elsewhere, another application, a dialog that opens) commits
+        // the typed name, as Return does; not the deactivation by the hide of a dialog already accepted or
+        // rejected, which would run its handler again
+        if ( !_imp->done && !isActiveWindow() ) {
+            accept();
 
             return;
         }
@@ -545,6 +558,25 @@ EditNodeNameDialog::getNode() const
     return _imp->node;
 }
 
+std::unique_ptr<QUndoCommand>
+EditNodeNameDialog::createRenameCommand() const
+{
+    const QString newName = getTypedName();
+    const QString oldName = QString::fromUtf8( _imp->node->getNode()->getLabel().c_str() );
+
+    // nothing typed, or the name erased (anything that deactivates the dialog commits it): no rename, no undo step
+    if ( (newName == oldName) || newName.trimmed().isEmpty() ) {
+        return std::unique_ptr<QUndoCommand>();
+    }
+    if ( NATRON_PYTHON_NAMESPACE::isKeyword( newName.toStdString() ) ) {
+        Dialogs::errorDialog(_imp->node->getNode()->getLabel(), newName.toStdString() + " is a Python keyword");
+
+        return std::unique_ptr<QUndoCommand>();
+    }
+
+    return std::unique_ptr<QUndoCommand>( new RenameNodeUndoRedoCommand(_imp->node, oldName, newName) );
+}
+
 void
 NodeGraph::onNodeNameEditDialogFinished()
 {
@@ -553,12 +585,9 @@ NodeGraph::onNodeNameEditDialogFinished()
     if (dialog) {
         QDialog::DialogCode code =  (QDialog::DialogCode)dialog->result();
         if (code == QDialog::Accepted) {
-            QString newName = dialog->getTypedName();
-            if ( NATRON_PYTHON_NAMESPACE::isKeyword(newName.toStdString()) ) {
-                Dialogs::errorDialog(dialog->getNode()->getNode()->getLabel(), newName.toStdString() + " is a Python keyword");
-            } else {
-                QString oldName = QString::fromUtf8( dialog->getNode()->getNode()->getLabel().c_str() );
-                pushUndoCommand( new RenameNodeUndoRedoCommand(dialog->getNode(), oldName, newName) );
+            std::unique_ptr<QUndoCommand> command = dialog->createRenameCommand();
+            if (command) {
+                pushUndoCommand( command.release() );
             }
         }
         dialog->deleteLater();
@@ -655,7 +684,7 @@ NodeGraph::onGroupScriptNameChanged(const QString& /*name*/)
     }
 }
 
-void
+bool
 NodeGraph::copyNodesAndCreateInGroup(const NodesGuiList& nodes,
                                      const NodeCollectionPtr& group,
                                      std::list<std::pair<std::string, NodeGuiPtr> >& createdNodes)
@@ -675,15 +704,12 @@ NodeGraph::copyNodesAndCreateInGroup(const NodesGuiList& nodes,
         for (std::list<NodeGuiSerializationPtr>::const_iterator it = clipboard.nodesUI.begin();
              it != clipboard.nodesUI.end(); ++it, ++itOther) {
             NodeGuiPtr node = _imp->pasteNode( *itOther, *it, QPointF(0, 0), group, std::string(), false, &oldNewScriptNamesMapping);
-            assert(node);
-            if (node) {
-                oldNewScriptNamesMapping[(*itOther)->getNodeScriptName()] = node->getNode()->getScriptName();
-                createdNodes.push_back( std::make_pair( (*itOther)->getNodeScriptName(), node ) );
+            if (!node) {
+                // e.g. its create-instance action failed (#2794)
+                return false;
             }
-        }
-        assert( clipboard.nodes.size() == createdNodes.size() );
-        if ( clipboard.nodes.size() != createdNodes.size() ) {
-            return;
+            oldNewScriptNamesMapping[(*itOther)->getNodeScriptName()] = node->getNode()->getScriptName();
+            createdNodes.push_back( std::make_pair( (*itOther)->getNodeScriptName(), node ) );
         }
         inputsConnected.keep(); // told by the refresh below
 
@@ -703,6 +729,8 @@ NodeGraph::copyNodesAndCreateInGroup(const NodesGuiList& nodes,
     }
 
     getGui()->getApp()->getProject()->forceComputeInputDependentDataOnAllTrees();
+
+    return true;
 }
 
 QPointF

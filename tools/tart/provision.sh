@@ -14,7 +14,9 @@
 #   env:       REDO="step..." re-runs steps already marked done; PROXY=socks5h://... for internet access
 #              BUNDLE_ONLY_REBUILD=1: on a macOS newer than the target (GitHub's macos-15 runners),
 #              install from MacPorts' binary archives, and rebuild from source only the ports whose
-#              files go into the DMG (bundled_ports), not the build tools
+#              files go into the DMG (bundled_ports), not the build tools; "update" upgrades only
+#              those (and their namesakes, bundled_ports -n), and a broken build tool is rebuilt
+#              once from source (step_rebuild_target)
 #   others:    sync (re-publish the overlay), update (refresh an existing SDK), cleanup (shrink the image), build (build Natron)
 # Logs:  ~/provision-logs/<step>.log ; done markers in ~/provision-logs/<step>.done
 set -euo pipefail
@@ -92,8 +94,8 @@ PORT="port_retry"
 # large downloads through the SOCKS tunnel are sometimes cancelled: retry port commands.
 # MacPorts fetches binary archives in the background while it installs other ports, and when
 # such a fetch fails it silently builds the port from source (e.g. llvm-18, hours instead of
-# seconds, or qt5-qtwebengine, which can't be built without Xcode): so fetch the archives of the
-# ports to install and of their dependencies first, with retries.
+# seconds): so fetch the archives of the ports to install and of their dependencies first, with
+# retries.
 # The ports keep their variants: archivefetch leaves a work directory whose variants must match
 # the install's (and those of the dependencies are removed afterwards).
 prefetch_archives() { # [-n] install|upgrade [-f] port [+variant -variant]...
@@ -352,11 +354,21 @@ step_macports_conf() {
         set_macports_conf buildfromsource ifneeded
     else
         # UNTESTED: an SDK image on a macOS newer than $macos_target (BASE_IMAGE). Every port is
-        # then built from source, and qt5-qtwebengine needs a full Xcode (see INSTALL_MACOS.md).
+        # then built from source (see INSTALL_MACOS.md).
         set_macports_conf buildfromsource always
     fi
-    grep -E '^(macosx_deployment_target|macosx_sdk_version|buildfromsource)[[:space:]]' /opt/local/etc/macports/macports.conf
+    # MacPorts' rev-upgrade never runs by itself, and only reports: step_rebuild_target runs it,
+    # rebuilds the broken ports that it may rebuild and fails on the others (broken_ports). By
+    # default it runs after every install, upgrade and reclaim, and rebuilds from source the ports
+    # whose files link a missing library when their binary archive doesn't fix them: after each
+    # port that step_rebuild_target rebuilt, an SDK once rebuilt llvm-19, sqlite3 and kerberos5,
+    # and got through about one port per stage, for days.
+    set_macports_conf revupgrade_autorun no
+    set_macports_conf revupgrade_mode report
+    grep -E '^(macosx_deployment_target|macosx_sdk_version|buildfromsource|revupgrade_autorun|revupgrade_mode)[[:space:]]' /opt/local/etc/macports/macports.conf
     grep -q "^macosx_deployment_target[[:space:]]*$macos_target\$" /opt/local/etc/macports/macports.conf
+    grep -q '^revupgrade_autorun[[:space:]]*no$' /opt/local/etc/macports/macports.conf
+    grep -q '^revupgrade_mode[[:space:]]*report$' /opt/local/etc/macports/macports.conf
 }
 
 # Fetch the ports tree over HTTPS (works through the SOCKS proxy; rsync would not).
@@ -501,6 +513,10 @@ step_libs() {
     $PORT install ffmpeg +gpl2 +highbitdepth +natronmini
     # COMMERCIAL builds (NATRON_LICENSE=COMMERCIAL): LGPL FFmpeg, LibRaw and libheif in libexec
     $PORT install ffmpeg-lgpl libraw-lgpl libheif-lgpl
+    # openimageio +python$pyv (and py$pyv-pyside2, step_python_qt) pull NumPy in: install it first,
+    # without gfortran, to keep gcc15 and libgcc out. The VFX Reference Platform CY2027 allows
+    # NumPy 2.4 (https://vfxplatform.com/#reference-platform); nothing here pins the version.
+    $PORT install py$pyv-numpy -gfortran
     $PORT install openimageio +freetype +natron +opencolorio +openjpeg $(oiio_python_variants)
 }
 
@@ -523,9 +539,8 @@ print(u["url"], u["digests"]["sha256"])' < "$d/release.json")
 
 step_python_qt() {
     $PORT install py$pyv-pip
-    $PORT install py$pyv-numpy -gfortran
-    $PORT install py$pyv-sphinx py$pyv-sphinx_rtd_theme
-    $PORT install qt5 qt5-qtwebengine
+    $PORT install py$pyv-sphinx
+    $PORT install qt5
     $PORT install py$pyv-pyside2
     sudo port select --set python python$pyv
     sudo port select --set python3 python$pyv
@@ -551,6 +566,24 @@ step_fixups() {
     sudo ln -sf shiboken2-$pyver /opt/local/bin/shiboken2
     [ -e /opt/local/Library/lib ] || sudo ln -s Frameworks /opt/local/Library/lib
     if [ -x /opt/local/bin/dmgbuild-$pyver ]; then sudo ln -sf dmgbuild-$pyver /opt/local/bin/dmgbuild; fi
+    no_unwanted_ports
+}
+
+# The GCC ports (compilers, their libc++ and runtimes), as an awk regular expression.
+gcc_ports_re='gcc[0-9]+(-libcxx)?|libgcc[0-9]*'
+
+# Ports that the SDK must not have: GCC (its runtime came only with the +gfortran variants of NumPy
+# and FFTW; py$pyv-numpy is installed -gfortran), and qt5-qtwebengine with pulseaudio and FFTW
+# (the overlay's py$pyv-pyside2 doesn't need it). Fail if one is installed, so that a new
+# dependency on it, or a skipped cleanup in step_update, shows.
+no_unwanted_ports() {
+    local ports
+    ports=$(port -q installed 2>/dev/null | awk -v re="^($gcc_ports_re|qt5-qtwebengine|pulseaudio|fftw-3|fftw-3-single)\$" '$1 ~ re {print $1}' | sort -u) || return 1
+    if [ -n "$ports" ]; then
+        ports=$(tr '\n' ' ' <<< "$ports")
+        echo "Error: ports that the SDK must not have are installed: ${ports% } (port -q dependents ${ports% } shows what needs them)"
+        return 1
+    fi
 }
 
 step_dmgtools() {
@@ -631,6 +664,8 @@ step_python_migrate() {
         ! [ -x $site/shiboken2_generator/shiboken2 ] ||
         ! python$pyver -c 'import qtpy, PySide2.QtCore' 2>/dev/null; then
         echo "===== installing the Python $pyver ports"
+        # NumPy without gfortran before py$pyv-pyside2 and openimageio pull it in (see step_libs)
+        $PORT install py$pyv-numpy -gfortran
         step_python_qt
     fi
     if ! [ -x /opt/local/bin/dmgbuild-$pyver ]; then
@@ -647,6 +682,10 @@ step_python_migrate() {
 # step_libs and step_python_qt install, libomp, every qt5 subport, and the ports owning the
 # libraries that their Mach-O files link (otool -L), recursively. When this list misses a port,
 # the minos check of the DMG fails and lists its files: add the port to bundle_roots.
+# bundled_ports -n (for step_update) adds the ports owning a file of the same name as one of their
+# libraries or executables (Mach-O or not), whose sources the licence step of the DMG
+# (source-archive.sh collect) lists too, and which must then be at their Portfile's version; not
+# for step_rebuild_target, which would rebuild them from source (other Pythons, Boosts...).
 bundle_roots() {
     echo dbus glib2 libjpeg-turbo libpng tiff expat libmng boost cairo x264 x265 libvpx libraw \
         openexr minizip-ng pystring opencolorio opencolorio1 seexpr211 librsvg poppler librevenge \
@@ -658,7 +697,7 @@ macho_files() { # NUL-separated paths on stdin: print the Mach-O files
 }
 bundled_ports() {
     { set +x; } 2> /dev/null   # one trace line per file (100k) otherwise; this runs in a subshell
-    local p roots seen todo deps others
+    local p roots seen todo deps others linked linked_all="" names namesakes=""
     roots=$(for p in $(bundle_roots); do port -q installed "$p" 2> /dev/null | grep -q '(active)' && echo "$p"; done | sort -u)
     # shellcheck disable=SC2086
     # symlinks are resolved: e.g. boost's libboost_*.dylib point into boost176's libexec/boost/1.76
@@ -668,24 +707,50 @@ bundled_ports() {
            done | macho_files | sort -u)
     todo=$seen
     while [ -n "$todo" ]; do
-        deps=$(echo "$todo" | while IFS= read -r f; do otool -L "$f" 2> /dev/null | awk 'NR > 1 && $1 ~ "^/opt/local/" {print $1}'; done |
-                   while IFS= read -r f; do realpath "$f" 2> /dev/null || true; done | sort -u)
+        linked=$(echo "$todo" | while IFS= read -r f; do otool -L "$f" 2> /dev/null | awk 'NR > 1 && $1 ~ "^/opt/local/" {print $1}'; done | sort -u)
+        linked_all=$(printf '%s\n%s\n' "$linked_all" "$linked" | sed '/^$/d' | sort -u)
+        deps=$(echo "$linked" | while IFS= read -r f; do [ -z "$f" ] || realpath "$f" 2> /dev/null || true; done | sort -u)
         todo=$(comm -13 <(echo "$seen") <(echo "$deps"))
         seen=$(printf '%s\n%s\n' "$seen" "$todo" | sed '/^$/d' | sort -u)
     done
+    # the files of the same name as those, as the paths they are linked with (which the DMG keeps)
+    # or as the libraries and executables of the root ports: the package's licence step
+    # (source-archive.sh collect) maps a bundled file to every file of its name under the prefix
+    # (index_prefix), e.g. liblzma.5.dylib to xz's and to xz-bootstrap's, and needs all their ports
+    # at their Portfile's version (the directories of index_prefix: keep them the same)
+    if [ "${1:-}" = -n ]; then
+        # the names of the root ports' libraries and executables, Mach-O or not, but not their
+        # symlinks (source-archive.sh's bundled_binaries: e.g. Python's
+        # config-3.11-darwin/install-sh, also automake's)
+        # shellcheck disable=SC2086
+        names=$(port -q contents $roots | sed 's/^[[:space:]]*//' | while IFS= read -r f; do
+                    [ -f "$f" ] && [ ! -L "$f" ] || continue
+                    case "${f##*/}" in
+                    (*.py|*.sh|*.txt) continue ;;
+                    (*.dylib|*.so|*.so.*) ;;
+                    (*) [ -x "$f" ] || continue ;;
+                    esac
+                    echo "${f##*/}"
+                done | sort -u)
+        names=$(printf '%s\n%s\n%s\n' "$seen" "$linked_all" "$names" | awk -F/ 'NF {print $NF}' | sort -u)
+        namesakes=$(for d in /opt/local/lib /opt/local/libexec /opt/local/bin /opt/local/Library/Frameworks /opt/local/share; do
+                        if [ -d "$d" ]; then find "$d" \( -type f -o -type l \) 2> /dev/null; fi
+                    done | awk -F/ 'NR == FNR { n[$0] = 1; next } $NF in n' <(echo "$names") - | sort -u)
+    fi
     # the files outside the root ports: their owners
     # shellcheck disable=SC2086
-    others=$(comm -13 <(port -q contents $roots | sed 's/^[[:space:]]*//' | sort -u) <(echo "$seen"))
+    others=$(comm -13 <(port -q contents $roots | sed 's/^[[:space:]]*//' | sort -u) <(printf '%s\n%s\n' "$seen" "$namesakes" | sed '/^$/d' | sort -u))
     {
         echo "$roots"
-        # shellcheck disable=SC2086
-        [ -z "$others" ] || port provides $others | sed -n 's/.* is provided by: //p'
+        [ -z "$others" ] || echo "$others" | tr '\n' '\0' | xargs -0 port provides | sed -n 's/.* is provided by: //p'
     } | sed '/^$/d' | sort -u
 }
 
 # The active ports that have a Mach-O file built for a macOS newer than $macos_target: installed
 # from MacPorts' binary archives, or built before step_macports_conf set the deployment target.
 # With BUNDLE_ONLY_REBUILD=1, only the ports whose files go into the DMG (bundled_ports).
+# The ports it looks at (those that step_rebuild_target may rebuild) go to REBUILD_CANDIDATES.
+REBUILD_CANDIDATES=$LOGDIR/rebuild_target.candidates
 ports_newer_than_target() {
     local p rc candidates
     if [ "$BUNDLE_ONLY_REBUILD" = 1 ]; then
@@ -694,6 +759,7 @@ ports_newer_than_target() {
     else
         candidates=$(port -q installed active | awk '{print $1}')
     fi
+    echo "$candidates" | sed '/^$/d' | LC_ALL=C sort -u > "$REBUILD_CANDIDATES"
     for p in $candidates; do
         rc=0
         # -N: ports may install files without a minimum version (e.g. archives of non-Mach-O
@@ -722,6 +788,35 @@ deps_order() {
     } | tsort 2>/dev/null
 }
 
+# The ports whose Mach-O files link a library that is missing (e.g. a dependency that changed
+# its install name without a revision bump of its dependents), or the wrong C++ library: those
+# of "port rev-upgrade", which only reports them (revupgrade_mode report, step_macports_conf).
+# Prints their names; its report (with the broken files) goes to stderr.
+broken_ports() {
+    { set +x; } 2> /dev/null   # the report is printed once, below
+    local conf=/opt/local/etc/macports/macports.conf out
+    # in rebuild mode, rev-upgrade would rebuild them, from source the second time
+    grep -q '^revupgrade_mode[[:space:]]*report$' $conf || { echo "broken_ports: revupgrade_mode is not report in $conf" >&2; return 1; }
+    # (-v: the report names the missing libraries)
+    out=$($SUDO port -v -N rev-upgrade 2>&1) || { printf '%s\n' "$out" >&2; echo "broken_ports: port rev-upgrade failed" >&2; return 1; }
+    printf '%s\n' "$out" >&2
+    printf '%s\n' "$out" | revupgrade_report_ports
+}
+# The port names in the report of "port rev-upgrade" (revupgrade_mode report) on stdin: after
+# "--->  Found N broken ports:", one line per port, "     NAME @VERSION_REVISION+VARIANTS",
+# followed by its broken files, indented further.
+revupgrade_report_ports() {
+    awk '/^---> +Found [0-9]+ broken ports?:/ {f = 1; next} f && /^     [^ ]/ {print $1}' | LC_ALL=C sort -u
+}
+# The error message of the broken ports, which BROKEN_PORTS_FILE lists (for macos_sdk.yml's annotation).
+BROKEN_PORTS_FILE=$LOGDIR/broken-ports.txt
+broken_ports_error() { # port...
+    printf '%s\n' "$@" > "$BROKEN_PORTS_FILE"
+    echo "ERROR: ports with broken links (port rev-upgrade, above): $*"
+    echo "MacPorts' rev-upgrade would rebuild them from source (it only reports here, see step_macports_conf)."
+    echo "After an update of the SDK, rebuild it from scratch. If a rebuild from scratch has them too, fix the cause: the ports tree, the overlay, or a port that the SDK no longer needs."
+}
+
 # Rebuild from source, for $macos_target, every installed port built for a newer macOS, in
 # dependency order (so that static libraries and headers come from rebuilt dependencies).
 # Resumable: a port is selected by its files, so the ports already rebuilt are skipped.
@@ -731,9 +826,15 @@ deps_order() {
 # tells whether that matters. E.g. librsvg-2.a (not in the DMG) has the objects of the Rust
 # standard library of MacPorts' rust archive, built for the macOS of its builder; librsvg's
 # dylib has minos $macos_target but links the same objects (ld warns).
+# The links are checked before (broken_ports): every broken port is rebuilt from source, once,
+# with the others: those that it may rebuild (ports_newer_than_target) and the others (a build
+# tool that isn't in the DMG, with BUNDLE_ONLY_REBUILD=1, e.g. one that step_update left at its
+# installed version and whose dependency changed). They are checked again after the rebuilds,
+# where any broken port fails it.
 # Never marked done: run after every update.
 step_rebuild_target() {
     local skip=$LOGDIR/rebuild_target.skip p v bdeps variants vfile out todo=() failed=() n=0
+    rm -f "$BROKEN_PORTS_FILE"
     touch "$skip"
     pango_no_x11   # SDKs made before step_libs had it
     # a rebuild below interrupted between the uninstall and the install: install the port again
@@ -757,13 +858,23 @@ step_rebuild_target() {
         fi
         todo+=("$p")
     done
+    local broken others
+    broken=$(broken_ports)
+    others=$(LC_ALL=C comm -23 <(echo "$broken" | sed '/^$/d') "$REBUILD_CANDIDATES")
+    # the broken ones that are not too new (or were skipped), build tools included: rebuilt too,
+    # from source, once
+    for p in $broken; do
+        case " ${todo[*]:-} " in *" $p "*) ;; *) todo+=("$p") ;; esac
+    done
+    [ -z "$broken" ] || echo "===== broken ports, rebuilt below: $(echo "$broken" | tr '\n' ' ')"
+    [ -z "$others" ] || echo "===== broken build tools, rebuilt once from source: $(echo "$others" | tr '\n' ' ')"
     [ ${#todo[@]} -gt 0 ] || { echo "all installed ports are built for macOS $macos_target or older"; return 0; }
-    echo "===== ${#todo[@]} ports built for a macOS newer than $macos_target: ${todo[*]}"
+    echo "===== ${#todo[@]} ports to rebuild (built for a macOS newer than $macos_target, or broken): ${todo[*]}"
     for p in $(deps_order "${todo[@]}"); do
         n=$((n + 1))
         echo "===== [$n/${#todo[@]}] rebuilding $p for macOS $macos_target $(date '+%F %T')"
         # BUNDLE_ONLY_REBUILD: its build dependencies first, without -s, from the binary archives
-        # (with -s, the missing ones would be built from source, e.g. nodejs for qt5-qtwebengine)
+        # (with -s, the missing ones would be built from source)
         if [ "$BUNDLE_ONLY_REBUILD" = 1 ]; then
             bdeps=$(port -q info --line --depends_fetch --depends_extract --depends_patch --depends_build "$p" | tr '\t,' '  ')
             # shellcheck disable=SC2086
@@ -800,7 +911,9 @@ step_rebuild_target() {
             rm -f "$LOGDIR/rebuild-$p.variants"
         fi
         rm -f "$out"
-        if port -q contents "$p" | "$CHECK_MINOS" -N -t "$macos_target" -l; then :; else
+        # a build tool (not a candidate) may stay built for a newer macOS: it isn't in the DMG
+        if ! grep -qxF "$p" "$REBUILD_CANDIDATES"; then :
+        elif port -q contents "$p" | "$CHECK_MINOS" -N -t "$macos_target" -l; then :; else
             v=$(port -q installed "$p" | awk '/\(active\)/ {print $2}')
             echo "WARNING: $p $v is still built for a macOS newer than $macos_target"
             echo "$p $v" >> "$skip"
@@ -809,6 +922,86 @@ step_rebuild_target() {
     echo "===== ports still built for a macOS newer than $macos_target (see $skip):"
     cat "$skip"
     if [ ${#failed[@]} -gt 0 ]; then echo "===== ports that could not be rebuilt: ${failed[*]}"; return 1; fi
+    broken=$(broken_ports)
+    # shellcheck disable=SC2086 # one word per port
+    [ -z "$broken" ] || { echo "===== ports still broken after the rebuilds"; broken_ports_error $broken; return 1; }
+}
+
+# True if none of the installed ports given (a group, e.g. a library and its runtime) is used by a
+# port outside the group: none of the Mach-O files of their other registered dependents links one
+# of their files (otool -L; an @rpath, @loader_path or @executable_path entry by its file name).
+# The registry is not enough: it keeps the dependencies a port had when it was built, e.g. onetbb
+# for an openimageio built when it depended on it, and later built without. A failed query means
+# "used" (false). A use that is not a link (a run dependency, dlopen) is not seen: the dependents
+# are logged, and step_rebuild_target (rev-upgrade) catches a library removed from under a link.
+group_unused() { # port...
+    local p group="" files deps linked hits=""
+    for p in "$@"; do
+        if [ -n "$(port -q installed "$p" 2>/dev/null)" ]; then group="$group $p"; fi
+    done
+    [ -n "$group" ] || return 1
+    # shellcheck disable=SC2086 # one word per port
+    files=$(port -q contents $group | sed 's/^[[:space:]]*//' | LC_ALL=C sort -u) || return 1
+    # shellcheck disable=SC2086
+    deps=$(port -q dependents $group | LC_ALL=C sort -u |
+               LC_ALL=C comm -23 - <(printf '%s\n' $group | LC_ALL=C sort -u)) || return 1
+    if [ -n "$deps" ]; then
+        # shellcheck disable=SC2086
+        linked=$(port -q contents $deps | sed 's/^[[:space:]]*//' | while IFS= read -r f; do
+                     if [ -f "$f" ]; then printf '%s\0' "$f"; fi
+                 done | macho_files | while IFS= read -r f; do
+                     otool -L "$f" 2> /dev/null | awk 'NR > 1 {print $1}' || true
+                 done | LC_ALL=C sort -u) || return 1
+        hits=$(LC_ALL=C comm -12 <(echo "$linked") <(echo "$files")
+               LC_ALL=C comm -12 <(echo "$linked" | awk -F/ '/^@/ {print $NF}' | LC_ALL=C sort -u) \
+                                 <(echo "$files" | awk -F/ '{print $NF}' | LC_ALL=C sort -u))
+    fi
+    echo "=====$group: registered dependents: $(tr '\n' ' ' <<< "${deps:-none}"); linked: $(tr '\n' ' ' <<< "${hits:-nothing}")"
+    [ -z "$hits" ]
+}
+
+# Uninstall every installed version of the ports given (-f: a stale registry dependent, see
+# group_unused, would make "port uninstall" refuse).
+uninstall_all() { # port...
+    local p v
+    for p in "$@"; do
+        for v in $(port -q installed "$p" 2>/dev/null | awk '{print $2}'); do
+            $PORT -f uninstall "$p" "$v"
+        done
+    done
+}
+
+# Uninstall qt5-qtwebengine, if nothing links it, with the ports that only it needed: the
+# unrequested ports of its library and run dependency closure, and its build dependencies, whose
+# registered dependents are all in that set (added until none is left; the registry, not the
+# linkage, since many of them are used without being linked, e.g. as tools). fftw-3 and
+# fftw-3-single are candidates even if requested: provision.sh installed them before openfx-gmic
+# moved to pocketfft.
+prune_qtwebengine() {
+    local set=qt5-qtwebengine cands c dependents changed=1
+    [ -n "$(port -q installed qt5-qtwebengine 2>/dev/null)" ] || return 0
+    group_unused qt5-qtwebengine || return 0
+    cands=$({ port -q rdeps --no-build qt5-qtwebengine | sed 's/^[[:space:]]*//'
+              port -q info --line --depends_build qt5-qtwebengine | tr -s ', \t' '\n'
+            } | sed '/^$/d' | LC_ALL=C sort -u |
+            LC_ALL=C comm -12 - <({ port -q echo unrequested | awk '{print $1}'; echo fftw-3; echo fftw-3-single; } |
+                                 LC_ALL=C sort -u)) || return 1
+    while [ "$changed" = 1 ]; do
+        changed=0
+        for c in $cands; do
+            case " $set " in *" $c "*) continue ;; esac
+            dependents=$(port -q dependents "$c" | LC_ALL=C sort -u) || return 1
+            # shellcheck disable=SC2086 # one word per port
+            if [ -z "$(LC_ALL=C comm -23 <(echo "$dependents" | sed '/^$/d') <(printf '%s\n' $set | LC_ALL=C sort -u))" ]; then
+                set="$set $c"
+                changed=1
+            fi
+        done
+    done
+    echo "===== uninstalling qt5-qtwebengine and the ports that only it needed: $set"
+    # qt5-qtwebengine last, so that an interrupted run computes the rest again
+    # shellcheck disable=SC2086
+    uninstall_all ${set#qt5-qtwebengine } qt5-qtwebengine
 }
 
 # Update an existing SDK image: refresh MacPorts and the overlay, upgrade outdated ports.
@@ -834,8 +1027,38 @@ step_update() {
             $PORT uninstall ImageMagick "$v"
         done
     fi
-    local outdated
+    # QtWebEngine: upgrade py$pyv-pyside2 to the overlay's (without QtWebEngine), then remove
+    # qt5-qtwebengine with the ports that only it needed, before the outdated ports are listed.
+    # The py$pyv-pyside2 of the SDKs made before links QtWebEngine, so bundled_ports would list
+    # qt5-qtwebengine and its libraries, and they would be upgraded (on x86_64, where its new
+    # revision has no archive, from source, for hours) only to be removed afterwards. The replaced
+    # images go too: they are registered dependents of qt5-qtwebengine.
+    if port -q echo outdated 2>/dev/null | awk '{print $1}' | grep -qx "py$pyv-pyside2"; then
+        echo "===== upgrading py$pyv-pyside2"
+        $PORT upgrade py$pyv-pyside2
+    fi
+    for v in $(port -q installed py$pyv-pyside2 2>/dev/null | awk '!/\(active\)/ {print $2}'); do
+        $PORT -f uninstall py$pyv-pyside2 "$v"
+    done
+    prune_qtwebengine
+    # still there: something else links it (e.g. a py310-pyside2), and the upgrades below would
+    # upgrade it (from source on x86_64) before the fixups step fails on it
+    if [ -n "$(port -q installed qt5-qtwebengine 2>/dev/null)" ]; then
+        echo "Error: qt5-qtwebengine is still installed: a port other than py$pyv-pyside2 links it (see the group_unused line above); remove that port, then run the update again"
+        exit 1
+    fi
+    local outdated bundled v
     outdated=$(port -q echo outdated | awk '{print $1}')
+    # BUNDLE_ONLY_REBUILD=1: only the outdated ports whose files go into the DMG and their
+    # namesakes (bundled_ports -n), with the dependencies that "port upgrade" upgrades with them. The other build tools stay at
+    # their installed version, built from MacPorts' archives: on x86_64, the archives of a newer
+    # version are often missing, and upgrading them all built about ten from source. One that a
+    # changed dependency breaks is rebuilt once from source by step_rebuild_target.
+    if [ "$BUNDLE_ONLY_REBUILD" = 1 ] && [ -n "$outdated" ]; then
+        bundled=$(bundled_ports -n)
+        echo "===== outdated build tools left at their installed version: $(LC_ALL=C comm -23 <(echo "$outdated" | LC_ALL=C sort -u) <(echo "$bundled" | LC_ALL=C sort -u) | tr '\n' ' ')"
+        outdated=$(LC_ALL=C comm -12 <(echo "$outdated" | LC_ALL=C sort -u) <(echo "$bundled" | LC_ALL=C sort -u))
+    fi
     for p in $outdated; do
         echo "===== upgrading $p"
         $PORT upgrade "$p"
@@ -878,6 +1101,38 @@ step_update() {
         fi
     done
     step_python_migrate
+    # The ports that the SDK no longer needs, for the images created before (qt5-qtwebengine went
+    # above): NumPy without gfortran (step_libs; installing the other variant of the same version
+    # activates it), then the GCC runtime that the +gfortran variants pulled in, onetbb and
+    # openvdb (openimageio is built without TBB and OpenVDB), if still installed and unused.
+    local images gcc_ports
+    # NumPy without gfortran (step_libs): installed, and no active image without +gfortran (also
+    # an interrupted reinstall, which left no image active); then the replaced +gfortran images
+    # (inactive; -f: they are registered dependents of libgcc)
+    images=$(port -q installed py$pyv-numpy 2>/dev/null) || images=""
+    if [ -n "$images" ] && ! awk '/\(active\)/ && !/\+gfortran/ {ok = 1} END {exit !ok}' <<< "$images"; then
+        echo "===== reinstalling py$pyv-numpy without gfortran"
+        $PORT install py$pyv-numpy -gfortran
+    fi
+    for v in $(port -q installed py$pyv-numpy 2>/dev/null | awk '!/\(active\)/ && /\+gfortran/ {print $2}'); do
+        $PORT -f uninstall py$pyv-numpy "$v"
+    done
+    gcc_ports=$(port -q installed 2>/dev/null | awk -v re="^($gcc_ports_re)\$" '$1 ~ re {print $1}' | LC_ALL=C sort -u) || gcc_ports=""
+    # shellcheck disable=SC2086 # one word per port
+    if [ -n "$gcc_ports" ] && group_unused $gcc_ports; then
+        echo "===== uninstalling the GCC runtime (unused): $(tr '\n' ' ' <<< "$gcc_ports")"
+        uninstall_all $gcc_ports
+    fi
+    if group_unused openvdb onetbb; then
+        echo "===== uninstalling onetbb and openvdb (unused)"
+        uninstall_all openvdb onetbb
+    fi
+    # giflib 5 from Natron's overlay (before it was dropped): upstream's giflib is the older 4.2.3,
+    # so it is never outdated, and giflib5 replaces it
+    if port -q installed giflib 2>/dev/null | grep -q '@5\.' && group_unused giflib; then
+        echo "===== uninstalling giflib 5 (the overlay's former port, unused)"
+        uninstall_all giflib
+    fi
     # ImageMagick 7 for openfx-arena (Natron 2.6), for the images created before step_libs had it
     if ! port -q installed ImageMagick7 2>/dev/null | grep -q '+natron.*(active)'; then
         echo "===== installing ImageMagick7 +natron"

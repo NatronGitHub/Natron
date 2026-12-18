@@ -289,18 +289,62 @@ values for your content.
 Hardware encoders
 -----------------
 
-The ``ffmpeg`` command-line tool may also offer hardware HEVC encoders, which
-are much faster than x265 but usually make larger files at the same quality:
-``hevc_videotoolbox`` on macOS, ``hevc_nvenc`` with NVIDIA GPUs,
-``hevc_qsv`` with Intel GPUs, and ``hevc_amf`` with AMD GPUs. Run
-``ffmpeg -encoders`` to see which are available. For example, on macOS:
+Hardware encoders use the GPU or the video engine of the computer. They are
+much faster than x265, but they usually make larger files at the same
+quality, and their output differs from one device to another. Natron's
+builds have these HEVC encoders, in WriteFFmpeg and in the ``ffmpeg`` that
+comes with Natron:
+
+- **macOS:** ``hevc_videotoolbox`` (Apple's VideoToolbox).
+- **Linux:** ``hevc_nvenc`` (NVIDIA GPUs, driver 570 or newer),
+  ``hevc_amf`` (AMD GPUs, with AMD's proprietary driver) and ``hevc_qsv``
+  (Intel GPUs from the 11th-generation Core on, with Intel's oneVPL GPU
+  runtime, ``libmfx-gen``). On Linux aarch64, only ``hevc_nvenc`` can open:
+  the AMD and Intel drivers that the other two need are for x86-64.
+- **Windows (x86-64):** ``hevc_mf`` (Media Foundation), ``hevc_nvenc``,
+  ``hevc_amf`` and ``hevc_qsv``.
+- **Windows on Arm:** ``hevc_mf`` only.
+
+Natron bundles no driver: each encoder loads the GPU driver or the runtime
+when it opens, and does not open on a computer without them. Their H.264 and
+AV1 counterparts (``h264_nvenc``, ``av1_qsv``, …) are there too, as well as
+``prores_videotoolbox`` on macOS. Builds made with the ``COMMERCIAL`` license
+option have the same hardware encoders on every platform, so they can write
+HEVC that way, but on a computer without the device their HEVC renders fail:
+these builds have no ``libx265`` for Software Fallback (below) to use.
+
+**In WriteFFmpeg,** the hardware encoders come at the end of the **Codec**
+menu, which is the same on every computer. When the selected one does not
+open on this computer, a warning on the node says so. The **Hardware
+Encoders...** button (next to **FFmpeg Info...**) opens each of them once
+and reports which ones can be used here. **Software Fallback**, checked by
+default and shown only for hardware encoders, makes a render on a computer
+without the device use the software encoder of the same codec instead
+(``libx265`` for HEVC), with the same chroma subsampling and bit depth, and a
+warning names both encoders. Uncheck it to make such a render fail.
+
+The hardware encoders take the **Bitrate**, **Quality** (minimum and maximum
+quantizer), **Keyframe Interval** and **Max B-Frames** parameters, but not
+**Output Quality** and **Encoding Speed**, which are x265's. To encode at a
+constant quality instead of a bitrate, set **Bitrate** to 0 and give the
+encoder's own quality option in **Codec Options**: for example
+``global_quality=65`` (0 to 100, higher is better) for
+``hevc_videotoolbox``, ``cq=23`` (lower is better) for ``hevc_nvenc``, or
+``global_quality=25`` (1 to 51, lower is better) for ``hevc_qsv``. The FFmpeg
+documentation of each encoder lists its options. Hardware encoders only get
+Y'CbCr pixel formats, and ``hevc_videotoolbox`` writes an alpha channel only
+with ``alpha_quality`` above 0 in **Codec Options** (for example
+``alpha_quality=0.5``): with its default, 0, a warning says that the alpha
+channel is dropped.
+
+**With the ffmpeg command-line tool,** run ``ffmpeg -encoders`` to see which
+encoders your ``ffmpeg`` has. For example, on macOS:
 
 .. code-block:: sh
 
    ffmpeg -framerate 24 -i render.%04d.tif -c:v hevc_videotoolbox -profile:v main10 -q:v 65 -pix_fmt p010le -vf "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709" -tag:v hvc1 output.mp4
 
-``-q:v`` sets the quality, from 1 to 100 (higher is better). WriteFFmpeg
-does not use hardware encoders.
+``-q:v`` sets the quality, from 1 to 100 (higher is better).
 
 See also
 --------

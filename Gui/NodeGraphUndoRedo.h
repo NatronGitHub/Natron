@@ -28,6 +28,7 @@
 
 #include "Global/Macros.h"
 
+#include <cstddef>
 #include <list>
 #include <vector>
 #include <map>
@@ -102,7 +103,7 @@ public:
     virtual void redo();
 
     // a node created after the command was done (e.g. a Reformat inserted by an automatic connection), which it
-    // removes and restores with the others
+    // removes and restores with the others; a redo doesn't select it
     void addNode(const NodeGuiPtr& node)
     {
         _nodes.push_back(node);
@@ -110,7 +111,8 @@ public:
 
 private:
 
-    std::list<NodeGuiWPtr> _nodes;
+    std::list<NodeGuiWPtr> _nodes; // the nodes of the command, then those of addNode()
+    std::size_t _selectedCount; // the nodes of the command, which a redo selects: the first ones of _nodes
     NodeGraph* _graph;
     bool _firstRedoCalled;
     bool _isUndone;
@@ -341,7 +343,8 @@ private:
     bool _isUndone;
     NodeGuiWPtr _node;
     std::list<NodeWPtr> _oldChildren, _newChildren; //< children if multi-instance
-    std::list<NodeSerializationPtr> _newSerializations, _oldSerialization;
+    std::list<NodeSerializationPtr> _newSerializations;
+    NodeSerializationPtr _oldSerialization; //< the state before the preset (makeDetachedNodeSerialization())
 };
 
 class RenameNodeUndoRedoCommand
@@ -474,7 +477,12 @@ private:
         std::map<int, NodeToConnect> connections;
     };
 
+    // Pastes the nodes of _groupsToInline next to their groups and fills _groupNodes; when a node can't be pasted,
+    // deletes the nodes it pasted and returns false.
+    bool inlineGroups();
+
     NodeGraph* _graph;
+    std::list<NodeGuiWPtr> _groupsToInline; // the groups to expand, in the first redo()
     std::list<InlinedGroup> _groupNodes;
     bool _firstRedoCalled;
 };

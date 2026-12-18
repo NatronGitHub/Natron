@@ -1,7 +1,8 @@
 #!/bin/bash
-# The hash of the Linux SDK image (linux_packages.yml: build_key, the ghcr.io tag
-# natron-sdk-rockylinux9:<hash>): the first 16 hex digits of the sha256 of the git tree entries
-# (mode, blob sha, path) of the files that build the SDK, at COMMIT (default HEAD). Only those:
+# The hash of the Linux SDK image, its definition key (linux_sdk.sh key: the key in the SDK ids
+# of tools/sdk-pins.txt, and the ghcr.io tag natron-sdk-rockylinux9:<hash>): the first 16 hex
+# digits of the sha256 of the git tree entries (mode, blob sha, path) of the files that build the
+# SDK, at COMMIT (default HEAD). Only those:
 # the Natron build scripts (common.sh, compiler-common.sh, launchBuildMain.sh...) run from the
 # checkout of the package job, not from their copies in the image, so they are not part of it.
 #

@@ -50,6 +50,7 @@
 
 
 
+#include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppManager.h"
 #include "Engine/Cache.h"
 #include "Engine/FrameEntry.h"
@@ -223,6 +224,8 @@ public:
     AppManager::OpenGLContextSaver openGLContextSaver;
 
     std::unique_ptr<GPUContextPool> renderingContextPool;
+    /// reports the renders that still run after their abort; stopped first in ~AppManager
+    std::unique_ptr<AbortedRenderWatchdog> abortedRenderWatchdog;
     /// the GPU APIs of this build (GPURender.h), by GPUApi; OpenGL's is renderingContextPool's
     std::array<std::unique_ptr<GPUApiBackend>, 4> gpuBackends;
     std::unique_ptr<QCoreApplication> _qApp;

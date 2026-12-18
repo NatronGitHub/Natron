@@ -166,6 +166,7 @@ protected:
     virtual void enterEvent(QtCompat::QEnterEvent* e) OVERRIDE;
     virtual void leaveEvent(QEvent* e) OVERRIDE;
     virtual void keyPressEvent(QKeyEvent* e) OVERRIDE;
+    virtual void keyReleaseEvent(QKeyEvent* e) OVERRIDE;
 
 private:
     std::unique_ptr<PyPanelPrivate> _imp;

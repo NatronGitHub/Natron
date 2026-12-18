@@ -209,7 +209,7 @@ logOpenGLMessage(OFX::Host::LogLevel level,
     case OFX::Host::LogLevel::Error:
     case OFX::Host::LogLevel::Warning:
         if (appPTR) {
-            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8("OpenGL"), QDateTime::currentDateTime(), QString::fromUtf8( text.c_str() ) );
+            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8("OpenGL"), QDateTime::currentDateTime(), QString::fromUtf8( text.c_str() ), false, LogEntry::LogEntryColor(), true /*printed*/ );
         }
         std::cerr << prefix << text << std::endl;
         break;
@@ -630,7 +630,7 @@ GPUContextPool::destroyLater(EffectInstance* effect) noexcept
     if ( (thisThread == mainThread) && !GL::heldContext() && !GL::reservedContext() && !OpenGLFrameLease::contextOfThisThread() ) {
         return false;
     }
-    // The events posted to it (queued signals, e.g. doEvaluateOnMainThread() of a parameter set by another thread)
+    // The events posted to it (queued signals, the changes of a parameter set by another thread: KnobHolder::endChanges())
     // would reach it after its node is gone: they are removed now, as its destructor would (QObject::~QObject()).
     QCoreApplication::removePostedEvents(effect);
     // A render clone made on a render thread belongs to it (QObject::thread()), which may have ended when the main

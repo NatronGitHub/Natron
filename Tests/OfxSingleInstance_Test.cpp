@@ -39,7 +39,6 @@
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
-#include "Engine/LogEntry.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/OfxEffectInstance.h"
@@ -50,6 +49,9 @@
 NATRON_NAMESPACE_USING
 
 namespace {
+// the warning of a second instance of a plug-in that allows only one
+const char* const kSingleInstanceWarning = "allows only one instance at a time";
+
 NodePtr
 createSingleInstanceNode(bool outOfProject = false,
                          const NodeCollectionPtr& group = NodeCollectionPtr())
@@ -65,22 +67,6 @@ createSingleInstanceNode(bool outOfProject = false,
     }
 
     return app->createNode(args);
-}
-
-// the number of "allows only one instance" warnings in the log
-int
-countSingleInstanceWarnings()
-{
-    std::list<LogEntry> entries;
-    appPTR->getErrorLog_mt_safe(&entries);
-    int n = 0;
-    for (std::list<LogEntry>::const_iterator it = entries.begin(); it != entries.end(); ++it) {
-        if ( it->message.contains( QString::fromUtf8("allows only one instance at a time") ) ) {
-            ++n;
-        }
-    }
-
-    return n;
 }
 
 void
@@ -257,10 +243,10 @@ TEST_F(OfxSingleInstance, ActivateWithAnotherActiveInstance)
     a->deactivate();
     NodePtr b = createSingleInstanceNode();
     ASSERT_TRUE( bool(b) );
-    const int warnings = countSingleInstanceWarnings();
+    const int warnings = NatronTest::errorLogCount(kSingleInstanceWarning);
     a->activate();
     EXPECT_TRUE( a->isActivated() );
-    EXPECT_EQ( warnings + 1, countSingleInstanceWarnings() );
+    EXPECT_EQ( warnings + 1, NatronTest::errorLogCount(kSingleInstanceWarning) );
     EXPECT_EQ( 2, NatronTestPlugin::counter("SingleInstance.live") );
     // with two active nodes, a third one is refused
     NodePtr c = createSingleInstanceNode();
@@ -340,7 +326,7 @@ TEST_F(OfxSingleInstance, GroupDeactivationSuspendsItsNodes)
     NodePtr copy = createSingleInstanceNode(false, isGroup);
     ASSERT_TRUE( bool(copy) );
     EXPECT_EQ( 1, NatronTestPlugin::counter("SingleInstance.live") );
-    const int warnings = countSingleInstanceWarnings();
+    const int warnings = NatronTest::errorLogCount(kSingleInstanceWarning);
 
     // its undo, in GroupFromSelectionCommand::undo()'s order
     group->deactivate();
@@ -354,7 +340,7 @@ TEST_F(OfxSingleInstance, GroupDeactivationSuspendsItsNodes)
     EXPECT_TRUE( copy->isActivated() );
     EXPECT_EQ( 1, NatronTestPlugin::counter("SingleInstance.live") );
     EXPECT_EQ( 1, NatronTestPlugin::counter("SingleInstance.maxLive") );
-    EXPECT_EQ( warnings, countSingleInstanceWarnings() );
+    EXPECT_EQ( warnings, NatronTest::errorLogCount(kSingleInstanceWarning) );
 
     // Expand Group, then its undo, in InlineGroupCommand::undo()'s order: the expanded node is
     // deactivated before the group is activated again
@@ -366,7 +352,7 @@ TEST_F(OfxSingleInstance, GroupDeactivationSuspendsItsNodes)
     EXPECT_TRUE( copy->isActivated() );
     EXPECT_EQ( 1, NatronTestPlugin::counter("SingleInstance.live") );
     EXPECT_EQ( 1, NatronTestPlugin::counter("SingleInstance.maxLive") );
-    EXPECT_EQ( warnings, countSingleInstanceWarnings() );
+    EXPECT_EQ( warnings, NatronTest::errorLogCount(kSingleInstanceWarning) );
 
     destroy(expanded);
     destroy(original);

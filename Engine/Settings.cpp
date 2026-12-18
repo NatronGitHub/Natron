@@ -35,7 +35,6 @@
 #include <QDebug>
 #include <QDir>
 #include <QSettings>
-#include <QThreadPool>
 #include <QThread>
 #include <QTextStream>
 
@@ -47,6 +46,7 @@
 
 #include "Engine/AppManager.h"
 #include "Engine/AppInstance.h"
+#include "Engine/DocumentationPage.h"
 #include "Engine/KnobFactory.h"
 #include "Engine/KnobFile.h"
 #include "Engine/KnobTypes.h"
@@ -609,7 +609,7 @@ Settings::restoreGPUDevices(GPUApi api)
     for (const std::string& m : missing) {
         const QString message = tr("The %1 device \"%2\" chosen in the Preferences is not available: rendering on the default device.")
                                 .arg( QString::fromUtf8( gpuApiName(api) ) ).arg( QString::fromUtf8( m.c_str() ) );
-        appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( gpuApiName(api) ), QDateTime::currentDateTime(), message );
+        appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( gpuApiName(api) ), QDateTime::currentDateTime(), message, false, LogEntry::LogEntryColor(), true /*printed*/ );
         std::cerr << message.toStdString() << std::endl;
     }
     applyGPUDevices(api, enabled);
@@ -1626,7 +1626,7 @@ Settings::initializeKnobsPlugins()
     _preferBundledPlugins = AppManager::createKnob<KnobBool>( this, tr("Prefer bundled plug-ins over system-wide plug-ins") );
     _preferBundledPlugins->setName("preferBundledPlugins");
     _preferBundledPlugins->setHintToolTip( tr("When checked, and if \"Use bundled plug-ins\" is also checked, plug-ins bundled with the %1 binary distribution will take precedence over system-wide plug-ins "
-                                              "if they have the same internal ID.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) );
+                                              "that have the same ID and version (a higher minor version of the same major version is always used, wherever it is).").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) );
     _pluginsTab->addKnob(_preferBundledPlugins);
 
     _useStdOFXPluginsLocation = AppManager::createKnob<KnobBool>( this, tr("Enable default OpenFX plugins location") );
@@ -1642,9 +1642,13 @@ Settings::initializeKnobsPlugins()
                                           "- plugins bundled with the binary distribution of %1 (if \"Prefer bundled plug-ins over "
                                           "system-wide plug-ins\" is checked)\n"
                                           "- plug-ins found in OFX_PLUGIN_PATH\n"
-                                          "- plug-ins found in %2 (if \"Enable default OpenFX plug-ins location\" is checked)\n"
+                                          "- plug-ins found in %2, then in the %1 and Nuke folders next to it (if \"Enable default OpenFX "
+                                          "plug-ins location\" is checked)\n"
+                                          "- plug-ins found in the search paths of this setting\n"
                                           "- plugins bundled with the binary distribution of %1 (if \"Prefer bundled plug-ins over "
                                           "system-wide plug-ins\" is not checked)\n"
+                                          "Of two copies of a plug-in with the same ID and version, the one with the higher priority is used; "
+                                          "a higher minor version of the same major version is always used, wherever it is.\n"
                                           "Any change will take effect on the next launch of %1.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ).arg( QString::fromUtf8( searchPath.c_str() ) ) );
     _extraPluginPaths->setMultiPath(true);
     _pluginsTab->addKnob(_extraPluginPaths);
@@ -1706,11 +1710,15 @@ Settings::initializeKnobsPython()
     _loadPyPlugsFromPythonScript = AppManager::createKnob<KnobBool>( this, tr("Load PyPlugs in projects from .py if possible") );
     _loadPyPlugsFromPythonScript->setName("loadFromPyFile");
     _loadPyPlugsFromPythonScript->setHintToolTip( tr("When checked, if a project contains a PyPlug, it will try to first load the PyPlug "
-                                                     "from the .py file. If the version of the PyPlug has changed Natron will ask you "
-                                                     "whether you want to upgrade to the new version of the PyPlug in your project. "
-                                                     "If the .py file is not found, it will fallback to the same behavior "
-                                                     "as when this option is unchecked. When unchecked the PyPlug will load as a regular group "
-                                                     "with the information embedded in the project file.") );
+                                                     "from the .py file, if it has the version saved in the project. A project saved by "
+                                                     "%1 2.5 or older uses the version of the .py file. "
+                                                     "If the .py file is not found, or has another version in a project saved by %1 2.6 "
+                                                     "or later, it will fallback to the same behavior "
+                                                     "as when this option is unchecked. When unchecked the PyPlug will load "
+                                                     "with the information embedded in the project file, and keep its saved version. "
+                                                     "A project saved as a Python script always loads each PyPlug "
+                                                     "with the information it saved, regardless of this option.")
+                                                  .arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) );
     _loadPyPlugsFromPythonScript->setDefaultValue(true);
     _pythonPage->addKnob(_loadPyPlugsFromPythonScript);
 
@@ -2590,18 +2598,9 @@ Settings::onKnobValueChanged(KnobI* k,
         }
     } else if ( k == _numberOfThreads.get() ) {
         int nbThreads = getNumberOfThreads();
-        appPTR->setNThreadsToRender(nbThreads);
+        appPTR->setNThreadsToRender(nbThreads); // also sizes the global thread pool
         if (nbThreads == -1) {
-            QThreadPool::globalInstance()->setMaxThreadCount(1);
             appPTR->abortAnyProcessing();
-        } else if (nbThreads == 0) {
-            // See https://github.com/NatronGitHub/Natron/issues/554
-            // min(num_cores, RAM/3.5Gb)
-            int maxThread = getSystemTotalRAM() / ( (3ULL * 1024ULL + 512ULL) * 1024ULL * 1024ULL );
-            maxThread = std::min( std::max(1, maxThread), QThread::idealThreadCount() );
-            QThreadPool::globalInstance()->setMaxThreadCount(maxThread);
-        } else {
-            QThreadPool::globalInstance()->setMaxThreadCount(nbThreads);
         }
     } else if ( k == _nThreadsPerEffect.get() ) {
         appPTR->setNThreadsPerEffect( getNumberOfThreadsPerEffect() );
@@ -2962,143 +2961,12 @@ Settings::makeHTMLDocumentation(bool genHTML) const
     }
 
     if (genHTML) {
-        QString prefs_head =
-        QString::fromUtf8(
-        "<!DOCTYPE html>\n"
-        "<!--[if IE 8]><html class=\"no-js lt-ie9\" lang=\"en\" > <![endif]-->\n"
-        "<!--[if gt IE 8]><!--> <html class=\"no-js\" lang=\"en\" > <!--<![endif]-->\n"
-        "<head>\n"
-        "<meta charset=\"utf-8\">\n"
-        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n"
-        "<title>Preferences &mdash; NATRON_DOCUMENTATION</title>\n"
-        "<script type=\"text/javascript\" src=\"_static/js/modernizr.min.js\"></script>\n"
-        "<script type=\"text/javascript\" id=\"documentation_options\" data-url_root=\"./\" src=\"_static/documentation_options.js\"></script>\n"
-        "<script src=\"_static/jquery.js\"></script>\n"
-        "<script src=\"_static/underscore.js\"></script>\n"
-        "<script src=\"_static/doctools.js\"></script>\n"
-        "<script src=\"_static/language_data.js\"></script>\n"
-        "<script async=\"async\" src=\"https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.5/latest.js?config=TeX-AMS-MML_HTMLorMML\"></script>\n"
-        "<script type=\"text/javascript\" src=\"_static/js/theme.js\"></script>\n"
-        "<link rel=\"stylesheet\" href=\"_static/css/theme.css\" type=\"text/css\" />\n"
-        "<link rel=\"stylesheet\" href=\"_static/pygments.css\" type=\"text/css\" />\n"
-        "<link rel=\"stylesheet\" href=\"_static/theme_overrides.css\" type=\"text/css\" />\n"
-        "<link rel=\"index\" title=\"Index\" href=\"genindex.html\" />\n"
-        "<link rel=\"search\" title=\"Search\" href=\"search.html\" />\n"
-        "<link rel=\"next\" title=\"Environment Variables\" href=\"_environment.html\" />\n"
-        "<link rel=\"prev\" title=\"Reference Guide\" href=\"_group.html\" />\n"
-        "</head>\n"
-        "<body class=\"wy-body-for-nav\">\n"
-        "<div class=\"wy-grid-for-nav\">\n"
-        "<nav data-toggle=\"wy-nav-shift\" class=\"wy-nav-side\">\n"
-        "<div class=\"wy-side-scroll\">\n"
-        "<div class=\"wy-side-nav-search\" >\n"
-        "<a href=\"index.html\" class=\"icon icon-home\"> Natron\n"
-        "<img src=\"_static/logo.png\" class=\"logo\" alt=\"Logo\"/>\n"
-        "</a>\n"
-        "<div class=\"version\">\n"
-        "2.3\n"
-        "</div>\n"
-        "<div role=\"search\">\n"
-        "<form id=\"rtd-search-form\" class=\"wy-form\" action=\"search.html\" method=\"get\">\n"
-        "<input type=\"text\" name=\"q\" placeholder=\"Search docs\" />\n"
-        "<input type=\"hidden\" name=\"check_keywords\" value=\"yes\" />\n"
-        "<input type=\"hidden\" name=\"area\" value=\"default\" />\n"
-        "</form>\n"
-        "</div>\n"
-        "</div>\n"
-        "<div class=\"wy-menu wy-menu-vertical\" data-spy=\"affix\" role=\"navigation\" aria-label=\"main navigation\">\n"
-        "<ul class=\"current\">\n"
-        "<li class=\"toctree-l1\"><a class=\"reference internal\" href=\"guide/index.html\">User Guide</a></li>\n"
-        "<li class=\"toctree-l1 current\"><a class=\"reference internal\" href=\"_group.html\">Reference Guide</a><ul class=\"current\">\n"
-        "<li class=\"toctree-l2 current\"><a class=\"current reference internal\" href=\"#\">Preferences</a><ul>\n"
-        "<li class=\"toctree-l3\"><a class=\"reference internal\" href=\"#general\">General</a></li>\n"
-        "<li class=\"toctree-l3\"><a class=\"reference internal\" href=\"#threading\">Threading</a></li>\n"
-        "<li class=\"toctree-l3\"><a class=\"reference internal\" href=\"#rendering\">Rendering</a></li>\n"
-        "<li class=\"toctree-l3\"><a class=\"reference internal\" href=\"#gpu-rendering\">GPU Rendering</a></li>\n"
-        "<li class=\"toctree-l3\"><a class=\"reference internal\" href=\"#project-setup\">Project Setup</a></li>\n"
-        "<li class=\"toctree-l3\"><a class=\"reference internal\" href=\"#documentation\">Documentation</a></li>\n"
-        "<li class=\"toctree-l3\"><a class=\"reference internal\" href=\"#user-interface\">User Interface</a></li>\n"
-        "<li class=\"toctree-l3\"><a class=\"reference internal\" href=\"#color-management\">Color Management</a></li>\n"
-        "<li class=\"toctree-l3\"><a class=\"reference internal\" href=\"#caching\">Caching</a></li>\n"
-        "<li class=\"toctree-l3\"><a class=\"reference internal\" href=\"#viewer\">Viewer</a></li>\n"
-        "<li class=\"toctree-l3\"><a class=\"reference internal\" href=\"#nodegraph\">Nodegraph</a></li>\n"
-        "<li class=\"toctree-l3\"><a class=\"reference internal\" href=\"#plug-ins\">Plug-ins</a></li>\n"
-        "<li class=\"toctree-l3\"><a class=\"reference internal\" href=\"#python\">Python</a></li>\n"
-        "<li class=\"toctree-l3\"><a class=\"reference internal\" href=\"#appearance\">Appearance</a><ul>\n"
-        "<li class=\"toctree-l4\"><a class=\"reference internal\" href=\"#main-window\">Main Window</a></li>\n"
-        "<li class=\"toctree-l4\"><a class=\"reference internal\" href=\"#curve-editor\">Curve Editor</a></li>\n"
-        "<li class=\"toctree-l4\"><a class=\"reference internal\" href=\"#dope-sheet\">Dope Sheet</a></li>\n"
-        "<li class=\"toctree-l4\"><a class=\"reference internal\" href=\"#node-graph\">Node Graph</a></li>\n"
-        "<li class=\"toctree-l4\"><a class=\"reference internal\" href=\"#script-editor\">Script Editor</a></li>\n"
-        "</ul>\n"
-        "</li>\n"
-        "</ul>\n"
-        "</li>\n"
-        "<li class=\"toctree-l2\"><a class=\"reference internal\" href=\"_environment.html\">Environment Variables</a></li>\n"
-        "<li class=\"toctree-l2\"><a class=\"reference internal\" href=\"_nodes.html\">Nodes</a></li>\n"
-        "</ul>\n"
-        "</li>\n"
-        "<li class=\"toctree-l1\"><a class=\"reference internal\" href=\"devel/index.html\">Developers Guide</a></li>\n"
-        "</ul>\n"
-        "</div>\n"
-        "</div>\n"
-        "</nav>\n"
-        "<section data-toggle=\"wy-nav-shift\" class=\"wy-nav-content-wrap\">\n"
-        "<nav class=\"wy-nav-top\" aria-label=\"top navigation\">\n"
-        "<i data-toggle=\"wy-nav-top\" class=\"fa fa-bars\"></i>\n"
-        "<a href=\"index.html\">Natron</a>\n"
-        "</nav>\n"
-        "<div class=\"wy-nav-content\">\n"
-        "<div class=\"rst-content\">\n"
-        "<div role=\"navigation\" aria-label=\"breadcrumbs navigation\">\n"
-        "<ul class=\"wy-breadcrumbs\">\n"
-        "<li><a href=\"index.html\">Docs</a> &raquo;</li>\n"
-        "<li><a href=\"_group.html\">Reference Guide</a> &raquo;</li>\n"
-        "<li>Preferences</li>\n"
-        "<li class=\"wy-breadcrumbs-aside\">\n"
-        "<a href=\"_sources/_prefs.rst.txt\" rel=\"nofollow\"> View page source</a>\n"
-        "</li>\n"
-        "</ul>\n"
-        "<hr/>\n"
-        "</div>\n"
-        "<div role=\"main\" class=\"document\" itemscope=\"itemscope\" itemtype=\"http://schema.org/Article\">\n"
-        "<div itemprop=\"articleBody\">\n"
-        "<div class=\"section\" id=\"preferences\">\n");
-
-        QString prefs_foot =
-        QString::fromUtf8(
-        "</div>\n"
-        "</div>\n"
-        "</div>\n"
-        "<footer>\n"
-        "<div class=\"rst-footer-buttons\" role=\"navigation\" aria-label=\"footer navigation\">\n"
-        "<a href=\"_environment.html\" class=\"btn btn-neutral float-right\" title=\"Environment Variables\" accesskey=\"n\" rel=\"next\">Next <span class=\"fa fa-arrow-circle-right\"></span></a>\n"
-        "<a href=\"_group.html\" class=\"btn btn-neutral float-left\" title=\"Reference Guide\" accesskey=\"p\" rel=\"prev\"><span class=\"fa fa-arrow-circle-left\"></span> Previous</a>\n"
-        "</div>\n"
-        "<hr/>\n"
-        "<div role=\"contentinfo\">\n"
-        "<p>\n"
-        "&copy; Copyright 2013-2027 The Natron documentation authors, licensed under CC BY-SA 4.0\n"
-        "</p>\n"
-        "</div>\n"
-        "Built with <a href=\"http://sphinx-doc.org/\">Sphinx</a> using a <a href=\"https://github.com/rtfd/sphinx_rtd_theme\">theme</a> provided by <a href=\"https://readthedocs.org\">Read the Docs</a>.\n"
-        "</footer>\n"
-        "</div>\n"
-        "</div>\n"
-        "</section>\n"
-        "</div>\n"
-        "<script type=\"text/javascript\">\n"
-        "jQuery(function () {\n"
-        "SphinxRtdTheme.Navigation.enable(true);\n"
-        "});\n"
-        "</script>\n"
-        "</body>\n"
-        "</html>\n");
-
-        ts << prefs_head;
+        QString title = QString::fromUtf8("Preferences");
+        ts << DocumentationPage::header( QString(), title,
+                                         DocumentationPage::breadcrumb( QString::fromUtf8("_group.html"), QString::fromUtf8("Reference Guide") ) + title );
         QString html = Markdown::convert2html(markdown);
         ts << Markdown::fixSettingsHTML(html);
-        ts << prefs_foot;
+        ts << DocumentationPage::footer();
     } else {
         ts << markdown;
     }

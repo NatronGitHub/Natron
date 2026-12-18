@@ -9,7 +9,7 @@ Texture node
 
 |pluginIcon| 
 
-*This documentation is for version 3.8 of Texture (net.fxarena.openfx.Texture).*
+*This documentation is for version 3.9 of Texture (net.fxarena.openfx.Texture).*
 
 Description
 -----------
@@ -58,8 +58,6 @@ Controls
 | Color from / ``fromColor``   | String  |               | Set start color, you must set a end color for this to work. Valid values are: none (transparent), color name (red, blue etc) or hex colors  |
 +------------------------------+---------+---------------+---------------------------------------------------------------------------------------------------------------------------------------------+
 | Color to / ``toColor``       | String  |               | Set end color, you must set a start color for this to work. Valid values are : none (transparent), color name (red, blue etc) or hex colors |
-+------------------------------+---------+---------------+---------------------------------------------------------------------------------------------------------------------------------------------+
-| OpenMP / ``openmp``          | Boolean | Off           | Enable/Disable OpenMP support. This will enable the plugin to use as many threads as allowed by host.                                       |
 +------------------------------+---------+---------------+---------------------------------------------------------------------------------------------------------------------------------------------+
 | Frame Range / ``frameRange`` | Integer | min: 1 max: 1 | Time domain.                                                                                                                                |
 +------------------------------+---------+---------------+---------------------------------------------------------------------------------------------------------------------------------------------+

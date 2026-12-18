@@ -2,11 +2,12 @@ name: macOS x86_64 DMG
 
 # The macOS x86_64 (Intel) DMG of Natron, built for macOS 14.0 on GitHub's Intel runner
 # (macos-15-intel: at most one macOS release above the deployment target, see macos_dmg.yml), and
-# tested with Natron-Tests on the latest Intel runner (macos-26-intel) and on macOS 15
-# (macos-15-intel). macos_arm64.yml does the same for the arm64 DMG. Runs weekly (Sunday), on
+# tested with Natron-Tests on the latest Intel runner (macos-26-intel; its GUI tests on the latest
+# arm64 runner, macos-26, under Rosetta, see macos_dmg.yml) and on macOS 15 (macos-15-intel).
+# macos_arm64.yml does the same for the arm64 DMG. Runs weekly (Sunday), on
 # demand, and on pre-release tags (v*-alpha*, -beta*, -rc*, -RC*), never on pull requests.
 #
-# build: the SDK, the DMG and the tests (macos_dmg.yml, which describes the steps).
+# build: the SDK, the DMG and the tests, headless and GUI (macos_dmg.yml, which describes the steps).
 # test-macos15, macos15: the tests on macOS 15, which block release and natron_testing when they
 #   fail, but not when they get no runner.
 # release (pre-release tags only): the DMG and the test results attached to the GitHub release.
@@ -14,9 +15,10 @@ name: macOS x86_64 DMG
 #   results replace those of the rolling natron_testing pre-release, and are added, dated, to
 #   the natron-weekly pre-release (30 days, #2156).
 # Weekly and on-demand runs keep the DMG and test results as artifacts for 14 days.
-# Never skipped (#2156: only fully pinned jobs skip an unchanged weekly): the SDK is pinned (by its
-# key), but not the runner image, its Xcode, or the MacPorts binary archives that an SDK update
-# installs. The build key is only recorded with the published packages (natron_testing job).
+# Not skipped yet on an unchanged weekly, although its build is pinned (#2156): the SDK of
+# tools/sdk-pins.txt (never updated here, see macos_dmg.yml), Xcode (XCODE_APP) and the sources at
+# their commits; the runner image is not an input. The build key is only recorded with the
+# published packages (natron_testing job).
 on:
   workflow_dispatch:
     inputs:
@@ -24,11 +26,6 @@ on:
         description: 'Natron-Tests branch, tag or full commit SHA (actions/checkout takes no short SHA) to test with (default master), e.g. the branch of a Natron-Tests pull request'
         required: false
         default: master
-      sdk:
-        description: 'SDK: reuse (same definition, < 30 days old; else update the newest), update (the newest), or scratch (rebuild it, about 8.5 hours)'
-        type: choice
-        options: [reuse, update, scratch]
-        default: reuse
   schedule:
   # Sunday 05:17 UTC (ci.yml runs at 03:17)
   - cron: '17 5 * * 0'
@@ -62,14 +59,14 @@ jobs:
     needs: key
     uses: ./.github/workflows/macos_dmg.yml
     permissions:
-      # write: only for macos_dmg.yml's sdk_release job (the SDK on the macos-sdk release, RB-2.6)
-      contents: write
+      contents: read
       actions: read
     with:
       arch: x86_64
       build_runner: macos-15-intel
       test_runner: macos-26-intel
-      sdk: ${{ inputs.sdk || 'reuse' }}
+      # the GUI tests under Rosetta (macos_dmg.yml)
+      gui_test_runner: macos-26
       natron_tests_ref: ${{ needs.key.outputs.natron_tests || inputs.natron_tests_ref || 'master' }}
       plugin_commits: ${{ needs.key.outputs.plugin_commits }}
 
@@ -156,8 +153,8 @@ jobs:
   natron_testing:
     name: Publish to natron_testing
     needs: [key, build, macos15]
-    # build (macos_dmg.yml) succeeds only if its dmg and test jobs both passed; macos15, if the
-    # macOS 15 tests passed or got no runner
+    # build (macos_dmg.yml) succeeds only if its dmg, test and test-gui jobs passed; macos15, if
+    # the macOS 15 tests passed or got no runner
     if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/RB-2.6' && (inputs.natron_tests_ref || 'master') == 'master' && needs.build.result == 'success' && needs.macos15.result == 'success' }}
     runs-on: ubuntu-latest
     # one natron_testing publish of this workflow at a time (never a group shared with the other

@@ -774,9 +774,12 @@ OfxImageEffectInstance::newParam(const std::string &paramName,
 
            Custom parameters are mandatory, as they are simply ASCII C strings. However, animation of custom parameters an support for an in editor interact is optional.
          */
-        //throw std::runtime_error(std::string("Parameter ") + paramName + " has unsupported OFX type " + paramType);
-        secretByDefault = true;
-        enabledByDefault = false;
+        // A custom parameter with an interact shows its interact (CustomParamInteract), with the plug-in's secret and
+        // enabled states; the others have no interface (they may hold very long strings).
+        if ( !OfxCustomInstance::hasInteract(descriptor) ) {
+            secretByDefault = true;
+            enabledByDefault = false;
+        }
         OfxCustomInstance *ret = new OfxCustomInstance(getOfxEffectInstance(), descriptor);
         knob = ret->getKnob();
         instance = ret;
@@ -885,6 +888,11 @@ OfxImageEffectInstance::newParam(const std::string &paramName,
     }
 
     //knob->setName(paramName);
+    // "the name of a parameter in [host] scripts", whose default is the parameter's name (kOfxParamPropScriptName,
+    // ofxParam.h): Node::initializeKnobs() checks it once all the knobs exist
+    if ( descriptor.getScriptName() != paramName ) {
+        knob->setPythonName( descriptor.getScriptName() );
+    }
     knob->setEvaluateOnChange( descriptor.getEvaluateOnChange() );
 
     bool persistent = descriptor.getIsPersistent();
@@ -1644,18 +1652,6 @@ ofxComponentsOfMetadata(const NodeMetadata& metadata,
     return ImagePlaneDesc::mapPlaneToOFXComponentsTypeString(natronPlane);
 }
 
-// "In all contexts, except for the general context, mandated input clips cannot have their component types remapped,
-// nor can the output" (ofxClipPreferences.rst): in the Filter and Generator contexts, the components of Output and of
-// the mandated inputs are the host's. (The Paint, Retimer and Transition contexts fix all the pixel preferences of these
-// clips: pluginMayNotSetPixelPreferences(). The Reader, Writer and Tracker contexts are not OFX contexts: Natron treats
-// them as General.)
-bool
-pluginMayNotSetComponents(const std::string& context,
-                          const OFX::Host::ImageEffect::ClipInstance& clip)
-{
-    return (context == kOfxImageEffectContextFilter || context == kOfxImageEffectContextGenerator) &&
-           ( clip.isOutput() || !clip.isOptional() );
-}
 } // anonymous namespace
 
 void
@@ -1849,8 +1845,12 @@ OfxImageEffectInstance::getClipPreferences_safe(NodeMetadata& defaultPrefs,
                 bool keepDefaultComponents = (ofxComponentsType == kOfxImageComponentNone) &&
                                              ( clip->isOutput() || clip->getConnected() );
                 if (!keepDefaultComponents) {
-                    const bool fixedComponents = pluginMayNotSetComponents(getContext(), *clip);
-                    if (fixedPixelPreferences || fixedComponents) {
+                    // HostSupport's rule: the clips of pluginMayNotSetPixelPreferences(), and the output and the
+                    // mandated inputs in the Filter and Generator contexts ("In all contexts, except for the general
+                    // context, mandated input clips cannot have their component types remapped, nor can the output",
+                    // ofxClipPreferences.rst). The Reader, Writer and Tracker contexts are not OFX contexts: Natron
+                    // treats them as General.
+                    if ( pluginMayNotSetComponents(*clip) ) {
                         keepDefaultComponents = true;
                         if ( ofxComponentsType != ofxComponentsOfMetadata(defaultPrefs, inputNb) ) {
                             std::string& list = fixedPixelPreferences ? ignored : ignoredComponents;
@@ -1891,8 +1891,14 @@ OfxImageEffectInstance::getClipPreferences_safe(NodeMetadata& defaultPrefs,
                     ignored += " " + parParamName + " " + value.str() + ";";
                 }
             }
-            if ( !ignored.empty() || !ignoredComponents.empty() || !invalidPARs.empty() ) {
-                // once per action call, naming each clip and property, as HostSupport's getClipPreferences()
+            // kOfxImageClipPropFieldOrder "must be one of" kOfxImageFieldNone, kOfxImageFieldLower or
+            // kOfxImageFieldUpper (ofxImageEffect.h): another value (kOfxImageFieldBoth) keeps the default fielding
+            const std::string fieldOrder = outArgs.getStringProperty(kOfxImageClipPropFieldOrder);
+            const bool validFieldOrder = (fieldOrder == kOfxImageFieldNone) || (fieldOrder == kOfxImageFieldLower) ||
+                                         (fieldOrder == kOfxImageFieldUpper);
+            if ( !ignored.empty() || !ignoredComponents.empty() || !invalidPARs.empty() || !validFieldOrder ) {
+                // once per action call, naming each clip and property (HostSupport's getClipPreferences(), which
+                // Natron doesn't call, warns once per plug-in, context and set of ignored requests)
                 std::string message = "OFX: warning: " + getDescriptor().getPlugin()->getIdentifier() + ": " kOfxImageEffectActionGetClipPreferences " in " +
                                       getContext() + ":";
                 if ( !ignored.empty() ) {
@@ -1904,6 +1910,9 @@ OfxImageEffectInstance::getClipPreferences_safe(NodeMetadata& defaultPrefs,
                 if ( !invalidPARs.empty() ) {
                     message += " the pixel aspect ratio \"must be set to a positive non zero double value\" (ofxImageEffect.h), ignored:" + invalidPARs;
                 }
+                if (!validFieldOrder) {
+                    message += " the field order \"must be one of\" " kOfxImageFieldNone ", " kOfxImageFieldLower " or " kOfxImageFieldUpper " (ofxImageEffect.h), ignored: " kOfxImageClipPropFieldOrder " " + fieldOrder + ";";
+                }
                 LogEntry::LogEntryColor c;
                 if ( effect && effect->getNode()->getColor(&c.r, &c.g, &c.b) ) {
                     c.colorSet = true;
@@ -1914,7 +1923,9 @@ OfxImageEffectInstance::getClipPreferences_safe(NodeMetadata& defaultPrefs,
 
 
             defaultPrefs.setOutputFrameRate( outArgs.getDoubleProperty(kOfxImageEffectPropFrameRate) );
-            defaultPrefs.setOutputFielding( OfxClipInstance::ofxFieldingToNatronFielding( outArgs.getStringProperty(kOfxImageClipPropFieldOrder) ) );
+            if (validFieldOrder) {
+                defaultPrefs.setOutputFielding( OfxClipInstance::ofxFieldingToNatronFielding(fieldOrder) );
+            }
             defaultPrefs.setOutputPremult( OfxClipInstance::ofxPremultToNatronPremult( outArgs.getStringProperty(kOfxImageEffectPropPreMultiplication) ) );
             defaultPrefs.setIsContinuous(outArgs.getIntProperty(kOfxImageClipPropContinuousSamples) != 0);
             defaultPrefs.setIsFrameVarying(outArgs.getIntProperty(kOfxImageEffectFrameVarying) != 0);

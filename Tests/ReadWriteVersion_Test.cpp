@@ -21,7 +21,9 @@
 // Tests/OfxTestPlugin/NatronTestPluginVersions.cpp are a reader and a writer in versions 90.0 and 91.0.
 // A project saved without the versions (by a Natron older than 2.6) loads the lowest major.
 // A value that the decoder or encoder sets in its create instance action, on a project load, stays (#2407), and so do
-// the hidden and enabled states that it sets (#2408).
+// the hidden and enabled states that it sets (#2408). When a preset is loaded onto a node, or a PyPlug's or a toolset's
+// script creates the node and sets its values, the decoder or encoder gets the values after that action, and is told of
+// them as of a user edit (#2423).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -31,10 +33,13 @@
 
 #include "Global/Macros.h"
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
+#include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QFileInfo>
 #include <QtCore/QTemporaryDir>
 
 #include <gtest/gtest.h>
@@ -47,12 +52,15 @@
 #include "Engine/EffectInstance.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
+#include "Engine/NodeGroup.h"
+#include "Engine/NodeSerialization.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/ReadNode.h"
 #include "Engine/WriteNode.h"
 
 #include "OfxTestPlugin.h"
+#include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
 
@@ -97,14 +105,16 @@ versionsAvailable()
     return true;
 }
 
-// a Read or Write node of the project, as app.createNode(pluginID, major) creates it (major -1: the newest)
+// a Read or Write node of the project (or of group), as app.createNode(pluginID, major) creates it (major -1: the
+// newest)
 NodePtr
 createIONode(const char* pluginID,
              int major,
-             const std::string& filename)
+             const std::string& filename,
+             const NodeCollectionPtr& group = NodeCollectionPtr())
 {
     AppInstancePtr app = appPTR->getTopLevelInstance();
-    CreateNodeArgs args( pluginID, app->getProject() );
+    CreateNodeArgs args( pluginID, group ? group : NodeCollectionPtr( app->getProject() ) );
 
     args.setProperty<int>(kCreateNodeArgsPropPluginVersion, major, 0);
     args.setProperty<int>(kCreateNodeArgsPropPluginVersion, major == -1 ? -1 : 0, 1);
@@ -415,9 +425,9 @@ TEST(ReadWriteVersion, ProjectLoadKeepsCreateInstanceValues)
 // The hidden and enabled states of the parameters of a decoder (encoder) are the ones that it sets, not the saved ones,
 // which may be stale (e.g. saved by an older version, which showed a parameter that the plug-in now hides for the
 // file) (#2408). The .ntp loader gives the decoder the saved states before its create instance action, and no longer
-// restores them after it; the Python project loader keeps the states that the decoder sets when it reads its file after
-// the script. The test plug-ins hide a parameter in their create instance action and when their file changes; the
-// project saves it shown.
+// restores them after it; the Python project loader keeps the states that the decoder (encoder) sets when it handles its
+// file after the script: the Write node of a Python project had the states that the export wrote (#2433). The test
+// plug-ins hide a parameter in their create instance action and when their file changes; the project saves it shown.
 TEST(ReadWriteVersion, ProjectLoadKeepsCreateInstanceStates)
 {
     if ( !versionsAvailable() ) {
@@ -431,25 +441,19 @@ TEST(ReadWriteVersion, ProjectLoadKeepsCreateInstanceStates)
     const std::string filename = dir.toStdString() + "image.natrontestversion";
     const char* const kParamHidden = "natronTestHiddenOnCreate"; // Tests/OfxTestPlugin/NatronTestPluginVersions.cpp
 
-    // The Write node of a Python project keeps the state that the export wrote: its encoder doesn't handle its file
-    // again after the script, which set the values without telling it (see exportKnobValues() in NodeGroup.cpp)
     const struct
     {
         ProjectFileFormatEnum format;
         const char* name;
-        bool withWrite;
     } formats[] = {
-        { eProjectFileFormatText, "ReadWriteStates.ntp", true },
-        { eProjectFileFormatPython, "ReadWriteStates.py", false },
+        { eProjectFileFormatText, "ReadWriteStates.ntp" },
+        { eProjectFileFormatPython, "ReadWriteStates.py" },
     };
     for (const auto& f : formats) {
         SCOPED_TRACE(f.name);
         project->resetProject();
         std::vector<std::string> names;
         for (const char* pluginID : { PLUGINID_OFX_READCDR, PLUGINID_OFX_WRITEPFM }) {
-            if ( !f.withWrite && (pluginID == std::string(PLUGINID_OFX_WRITEPFM)) ) {
-                continue;
-            }
             NodePtr node = createIONode(pluginID, -1, filename);
             ASSERT_TRUE(node);
             KnobIntPtr knob = std::dynamic_pointer_cast<KnobInt>( node->getKnobByName(kParamHidden) );
@@ -470,5 +474,529 @@ TEST(ReadWriteVersion, ProjectLoadKeepsCreateInstanceStates)
             EXPECT_TRUE( knob->getIsSecret() ) << name;
             EXPECT_EQ( 3, knob->getValue() ) << name;
         }
+    }
+}
+
+namespace {
+template <class K>
+std::shared_ptr<K>
+knobOf(const NodePtr& node,
+       const char* name)
+{
+    return node ? std::dynamic_pointer_cast<K>( node->getKnobByName(name) ) : std::shared_ptr<K>();
+}
+
+// Tests/OfxTestPlugin/NatronTestPluginVersions.cpp: integer parameters (kParamSetByPlugin is set to 1 by the create
+// instance action, to 0 when the file changes), and the record of the user edits that the plug-in is told of ("[" and
+// "]" for the brackets, "name=value;" for each change of an integer parameter)
+const char* const kParamUpdated = "natronTestUpdatedOnCreate";
+const char* const kParamHiddenOnCreate = "natronTestHiddenOnCreate";
+const char* const kParamSetByPlugin = "natronTestSetByPlugin";
+const char* const kParamUserEdits = "natronTestUserEdits";
+
+// what the plug-in of node recorded since the last call with the same from
+std::string
+userEditsSince(const NodePtr& node,
+               std::size_t* from)
+{
+    KnobStringPtr edits = knobOf<KnobString>(node, kParamUserEdits);
+    if (!edits) {
+        return "no " + std::string(kParamUserEdits);
+    }
+    const std::string all = edits->getValue();
+    const std::string since = (*from <= all.size()) ? all.substr(*from) : all;
+    *from = all.size();
+
+    return since;
+}
+
+// the record of one user edit of the integer parameter name
+std::string
+edit(const char* name,
+     int value)
+{
+    return std::string(name) + "=" + std::to_string(value) + ";";
+}
+
+// the value of the integer parameter name of node, or -1000
+int
+intValue(const NodePtr& node,
+         const char* name)
+{
+    const KnobIntPtr knob = knobOf<KnobInt>(node, name);
+
+    return knob ? knob->getValue() : -1000;
+}
+
+// the decoder (encoder) of a Read (Write) node
+NodePtr
+embeddedNode(const NodePtr& node)
+{
+    const EffectInstance* plugin = node ? node->getEffectInstance().get() : NULL;
+    if ( const ReadNode* isRead = dynamic_cast<const ReadNode*>(plugin) ) {
+        return isRead->getEmbeddedReader();
+    }
+    if ( const WriteNode* isWrite = dynamic_cast<const WriteNode*>(plugin) ) {
+        return isWrite->getEmbeddedWriter();
+    }
+
+    return NodePtr();
+}
+} // anonymous namespace
+
+// A preset loaded onto a Read (Write) node that exists already: its decoder (encoder) keeps its instance, gets the
+// preset's values, and is told of those that changed as of a user edit (kOfxActionInstanceChanged with
+// kOfxChangeUserEdited, in one bracket), as OpenFX says of presets; so do the Undo and the Redo of the load (#2423). The
+// test calls the Engine functions of LoadNodePresetsCommand (Node::loadPreset(), Node::loadStateBeforePreset()). A
+// preset saved from a node without a file keeps the node's file. A preset with another file tells the plug-in of the
+// file first, which resets kParamSetByPlugin, and then of the preset's values, which it gets back, also when the node
+// had the preset's value before, and of the preset's decoder choice (that of the same plug-in), which the file reset. The
+// Undo gives kParamHiddenOnCreate, at its default before the preset, its default back (#2660).
+TEST(ReadWriteVersion, PresetLoadTellsThePlugin)
+{
+    if ( !versionsAvailable() ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    appPTR->getTopLevelInstance()->getProject()->resetProject();
+    const std::string filename = tmpDir.path().toStdString() + "/image.natrontestversion";
+    const std::string otherFilename = tmpDir.path().toStdString() + "/other.natrontestversion";
+    // the plug-in is told of a file name in its own bracket
+    const std::string fileEdit = "[" + std::string(kOfxImageEffectFileParamName) + ";]";
+
+    for ( const char* pluginID : { PLUGINID_OFX_READCDR, PLUGINID_OFX_WRITEPFM } ) {
+        for ( const std::string& presetFile : { filename, std::string(), otherFilename } ) {
+            SCOPED_TRACE( std::string(pluginID) + ( presetFile.empty() ? ", preset without a file" : ", preset with " + presetFile ) );
+            NodePtr other = createIONode(pluginID, -1, presetFile);
+            ASSERT_TRUE(other);
+            const std::vector<std::pair<const char*, int> > presetValues = {
+                { kParamUpdated, 7 }, { kParamHiddenOnCreate, 4 }, { kParamSetByPlugin, 4 }
+            };
+            for (const std::pair<const char*, int>& value : presetValues) {
+                KnobIntPtr knob = knobOf<KnobInt>(other, value.first);
+                ASSERT_TRUE(knob) << value.first;
+                knob->setValue(value.second);
+            }
+            const bool otherFile = (presetFile == otherFilename);
+            // with another file, the preset also has the decoder choice: the entry of the plug-in, not "Default"
+            const char* const choiceName = (pluginID == std::string(PLUGINID_OFX_READCDR)) ? kNatronReadNodeParamDecodingPluginChoice :
+                                           kNatronWriteNodeParamEncodingPluginChoice;
+            const auto chooseOwnEntry = [pluginID, choiceName](const NodePtr& n) {
+                KnobChoicePtr choice = knobOf<KnobChoice>(n, choiceName);
+                ASSERT_TRUE(choice);
+                const std::vector<ChoiceOption> entries = choice->getEntries_mt_safe();
+                const auto found = std::find_if( entries.begin(), entries.end(), [pluginID](const ChoiceOption& entry) {
+                    return entry.id == pluginID;
+                } );
+                ASSERT_TRUE( found != entries.end() );
+                choice->setValue( (int)( found - entries.begin() ) );
+                ASSERT_EQ( pluginID, choice->getActiveEntry().id );
+            };
+            if (otherFile) {
+                chooseOwnEntry(other);
+                // shown in the preset, hidden by the plug-in for the new file: the reload keeps the plug-in's state
+                knobOf<KnobInt>(other, kParamHiddenOnCreate)->setSecret(false);
+            }
+
+            const NodeSerializationPtr preset = makeDetachedNodeSerialization(other); // as a preset file has it
+            ASSERT_TRUE(preset);
+            EXPECT_EQ( !presetFile.empty(), preset->hasKnob(kOfxImageEffectFileParamName) );
+
+            NodePtr node = createIONode(pluginID, -1, filename);
+            ASSERT_TRUE(node);
+            KnobIntPtr updated = knobOf<KnobInt>(node, kParamUpdated);
+            ASSERT_TRUE(updated);
+            updated->setValue(5);
+            ASSERT_EQ( 0, intValue(node, kParamHiddenOnCreate) ); // its default
+            if (otherFile) {
+                // the preset's values, which the new file resets and the load must give back although they didn't
+                // change: a parameter and the decoder choice
+                knobOf<KnobInt>(node, kParamSetByPlugin)->setValue(4);
+                chooseOwnEntry(node);
+            }
+            const int setByPluginBefore = intValue(node, kParamSetByPlugin);
+            // the command's undo state
+            const NodeSerializationPtr before = makeDetachedNodeSerialization(node, false, true);
+            ASSERT_TRUE(before);
+            const NodePtr decoder = embeddedNode(node);
+            ASSERT_TRUE(decoder);
+            std::shared_ptr<Knob<std::string> > file = knobOf<Knob<std::string> >(node, kOfxImageEffectFileParamName);
+            ASSERT_TRUE(file);
+            std::size_t from = 0;
+            userEditsSince(node, &from);
+            // loading a preset with the "Default" decoder choice, even without a file or with the same file, already
+            // tells the plug-in of its file, as before (ReadNode::knobChanged() applies the choice); the plug-in's own
+            // entry, the choice that the decoder has, doesn't
+            const std::string loadEdit = otherFile ? std::string() : fileEdit;
+            const std::string changedFile = otherFile ? fileEdit : std::string();
+
+            node->loadPreset(*preset);
+            EXPECT_EQ( 7, updated->getValue() );
+            EXPECT_EQ( 4, intValue(node, kParamHiddenOnCreate) );
+            EXPECT_EQ( 4, intValue(node, kParamSetByPlugin) ); // loaded again after the file
+            EXPECT_EQ( otherFile ? otherFilename : filename, file->getValue() );
+            const std::string bracket = "[" + edit(kParamUpdated, 7) + edit(kParamHiddenOnCreate, 4) + edit(kParamSetByPlugin, 4) + "]";
+            // the record since the last one, exactly
+            const auto expectEdits = [&node, &from](const std::string & first,
+                                                    const std::string & last) {
+                EXPECT_EQ( first + last, userEditsSince(node, &from) );
+            };
+            if (otherFile) {
+                // the decoder choice of the preset, which the file reset, and its decoder (the same one)
+                KnobChoicePtr choice = knobOf<KnobChoice>(node, choiceName);
+                ASSERT_TRUE(choice);
+                EXPECT_EQ( pluginID, choice->getActiveEntry().id );
+                EXPECT_TRUE( knobOf<KnobInt>(node, kParamHiddenOnCreate)->getIsSecret() );
+            }
+            expectEdits(loadEdit + changedFile, bracket);
+            EXPECT_EQ( decoder, embeddedNode(node) ); // not recreated
+
+            node->loadStateBeforePreset(*before); // the Undo
+            EXPECT_EQ( 5, updated->getValue() );
+            EXPECT_EQ( 0, intValue(node, kParamHiddenOnCreate) ); // its default again
+            EXPECT_EQ( setByPluginBefore, intValue(node, kParamSetByPlugin) );
+            EXPECT_EQ( filename, file->getValue() );
+            if (otherFile) {
+                EXPECT_EQ( pluginID, knobOf<KnobChoice>(node, choiceName)->getActiveEntry().id );
+            }
+            expectEdits( loadEdit + changedFile,
+                         "[" + edit(kParamUpdated, 5) + edit(kParamHiddenOnCreate, 0) + edit(kParamSetByPlugin, setByPluginBefore) + "]" );
+
+            node->loadPreset(*preset); // the Redo
+            EXPECT_EQ( 7, updated->getValue() );
+            EXPECT_EQ( 4, intValue(node, kParamSetByPlugin) );
+            expectEdits(loadEdit + changedFile, bracket);
+            EXPECT_EQ( decoder, embeddedNode(node) );
+        }
+    }
+}
+
+// The Undo of a preset that added an expression to a parameter of the decoder, which had the same value before: the
+// plug-in is told of the parameter, whose expression is gone, although loading the old state changes nothing after the
+// expression is dropped (the states are taken before the expression is dropped)
+TEST(ReadWriteVersion, PresetUndoTellsThePluginOfDroppedExpression)
+{
+    if ( !versionsAvailable() ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    appPTR->getTopLevelInstance()->getProject()->resetProject();
+    const std::string filename = tmpDir.path().toStdString() + "/image.natrontestversion";
+
+    NodePtr other = createIONode(PLUGINID_OFX_READCDR, -1, filename);
+    ASSERT_TRUE(other);
+    KnobIntPtr otherUpdated = knobOf<KnobInt>(other, kParamUpdated);
+    ASSERT_TRUE(otherUpdated);
+    otherUpdated->setExpression(0, "8", false, true);
+    const NodeSerializationPtr preset = makeDetachedNodeSerialization(other);
+    ASSERT_TRUE(preset);
+
+    NodePtr node = createIONode(PLUGINID_OFX_READCDR, -1, filename);
+    ASSERT_TRUE(node);
+    KnobIntPtr updated = knobOf<KnobInt>(node, kParamUpdated);
+    ASSERT_TRUE(updated);
+    updated->setValue(8);
+    const NodeSerializationPtr before = makeDetachedNodeSerialization(node, false, true);
+    ASSERT_TRUE(before);
+    node->loadPreset(*preset);
+    ASSERT_EQ( "8", updated->getExpression(0) );
+    ASSERT_EQ( 8, updated->getValue() );
+    std::size_t from = 0;
+    userEditsSince(node, &from);
+
+    node->loadStateBeforePreset(*before);
+    EXPECT_EQ( "", updated->getExpression(0) );
+    EXPECT_EQ( 8, updated->getValue() );
+    const std::string edits = userEditsSince(node, &from);
+    EXPECT_NE( std::string::npos, edits.find( "[" + edit(kParamUpdated, 8) ) ) << edits;
+}
+
+namespace {
+// Writes the PyPlug that exporting group makes (Export as PyPlug) into the directory of env, and registers it
+bool
+exportPyPlug(NodeGroup* group,
+             NatronTest::ScopedPyPlugTestEnv& env,
+             const QString& dir,
+             const std::string& pluginID,
+             const std::string& moduleName)
+{
+    QString script;
+    group->exportGroupToPython( QString::fromUtf8( pluginID.c_str() ), QString::fromUtf8( moduleName.c_str() ), QString(), QString(),
+                                QString::fromUtf8("Other/Test"), 1, script );
+
+    return NatronTest::writeFile( dir + QLatin1Char('/') + QString::fromUtf8( moduleName.c_str() ) + QString::fromUtf8(".py"), script.toUtf8() ) &&
+           env.registerPyPlug(pluginID, moduleName);
+}
+
+NodePtr
+createPyPlugNode(const std::string& pluginID,
+                 const NodeCollectionPtr& group)
+{
+    CreateNodeArgs args(pluginID, group);
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+
+    return appPTR->getTopLevelInstance()->createNode(args);
+}
+} // anonymous namespace
+
+// A PyPlug's script creates its Read (Write) nodes, whose decoders (encoders) run their create instance action then,
+// and then sets their values. Once the script has ended, each decoder is told of the values that the script set, as of
+// a user edit (#2423); so is the decoder of a PyPlug inside a PyPlug, and of a toolset that creates the nodes. When a
+// project restores the values that it saved for the nodes that the script made (#2488), the decoders are told of those
+// that change. Before, the plug-ins were told of none of them.
+TEST(ReadWriteVersion, PyPlugTellsThePlugin)
+{
+    if ( !versionsAvailable() ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const std::string filename = dir.toStdString() + "image.natrontestversion";
+    const std::string pluginID = "net.natron.test.ReadWriteUserEdits";
+    const std::string moduleName = "NatronTestReadWriteUserEdits";
+    NatronTest::ScopedPyPlugTestEnv env( tmpDir.path() ); // destroyed before tmpDir
+    ASSERT_TRUE( env.isValid() );
+    env.setLoadFromPyFile(true); // the default: a project loads its PyPlugs from their scripts
+    const NatronTest::ProjectResetScope resetProject; // destroyed before env
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+
+    // the Group that is exported, with a Read and a Write whose kParamUpdated is 7
+    NodePtr groupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, NodeCollectionPtr(), NatronTest::GroupInitialNodes::eNone);
+    ASSERT_TRUE(groupNode);
+    NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() );
+    ASSERT_TRUE(group);
+    std::vector<std::string> names;
+    for ( const char* id : { PLUGINID_OFX_READCDR, PLUGINID_OFX_WRITEPFM } ) {
+        NodePtr node = createIONode(id, -1, filename, group);
+        ASSERT_TRUE(node) << id;
+        KnobIntPtr updated = knobOf<KnobInt>(node, kParamUpdated);
+        ASSERT_TRUE(updated) << id;
+        updated->setValue(7);
+        names.push_back( node->getScriptName() );
+    }
+    ASSERT_TRUE( exportPyPlug(group.get(), env, tmpDir.path(), pluginID, moduleName) );
+    project->resetProject();
+
+    // the nodes that the script made in instance have value, and their plug-ins were told of it as of a user edit
+    // exact: what a script's values give, one record of the file name (told first), then one bracket with the
+    // value; a project load tells only the values that change from the script's, among which the parameters that the
+    // project resets to their defaults (kParamSetByPlugin)
+    const auto check = [&names](const NodePtr & instance,
+                                int value,
+                                const char* what,
+                                bool exact) {
+        ASSERT_TRUE(instance) << what;
+        NodeGroup* instanceGroup = instance->isEffectGroup();
+        ASSERT_TRUE(instanceGroup) << what;
+        for (const std::string& name : names) {
+            SCOPED_TRACE( std::string(what) + ": " + name );
+            NodePtr node = instanceGroup->getNodeByName(name);
+            ASSERT_TRUE(node);
+            KnobIntPtr updated = knobOf<KnobInt>(node, kParamUpdated);
+            ASSERT_TRUE(updated);
+            EXPECT_EQ( value, updated->getValue() );
+            std::size_t from = 0;
+            const std::string edits = userEditsSince(node, &from);
+            if (exact) {
+                EXPECT_EQ( "[" + std::string(kOfxImageEffectFileParamName) + ";][" + edit(kParamUpdated, value) + "]", edits );
+            } else {
+                EXPECT_NE( std::string::npos, edits.find( "[" + edit(kParamUpdated, value) ) ) << edits;
+            }
+        }
+    };
+    NodePtr instance = createPyPlugNode(pluginID, project);
+    check(instance, 7, "PyPlug", true);
+
+    // the project saves the values of the nodes inside; its load restores them on the nodes that the script makes
+    ASSERT_TRUE(instance);
+    const std::string instanceName = instance->getScriptName();
+    for (const std::string& name : names) {
+        NodePtr node = instance->isEffectGroup()->getNodeByName(name);
+        ASSERT_TRUE(node);
+        knobOf<KnobInt>(node, kParamUpdated)->setValue(9);
+    }
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("PyPlugUserEdits.ntp"), &savedPath, eProjectFileFormatText ) );
+    project->resetProject();
+    testing::internal::CaptureStdout();
+    const bool loaded = project->loadProject( dir, QString::fromUtf8("PyPlugUserEdits.ntp") );
+    const std::string output = testing::internal::GetCapturedStdout();
+    ASSERT_TRUE(loaded) << output;
+    check(project->getNodeByName(instanceName), 9, "project", false);
+    project->resetProject();
+
+    // a PyPlug that a Python project's script creates with app.createNode() (a script written by hand, or by an
+    // earlier build: Natron now writes a PyPlug node as its Group, whose nodes keep their saved values as in a .ntp
+    // load): its decoders are told once its own script has ended, although the project's script still runs
+    {
+        const QString pyName = QString::fromUtf8("PyPlugUserEdits.py");
+        ASSERT_TRUE( NatronTest::writeFile( dir + pyName, QByteArray( ( std::string(NATRON_PROJECT_PYTHON_MAGIC "\n"
+                                                                                    "lastNode = app.createNode('") + pluginID + "')\n"
+                                                                        "lastNode.setScriptName('PyInstance')\n" ).c_str() ) ) );
+        testing::internal::CaptureStdout();
+        const bool pyLoaded = project->loadProject(dir, pyName);
+        const std::string pyOutput = testing::internal::GetCapturedStdout();
+        ASSERT_TRUE(pyLoaded) << pyOutput;
+        check(project->getNodeByName("PyInstance"), 7, "Python project", false);
+        project->resetProject();
+    }
+    // a Python project that Natron saves: the PyPlug node, written as its Group, keeps the values of its nodes
+    {
+        NodePtr pyInstance = createPyPlugNode(pluginID, project);
+        ASSERT_TRUE(pyInstance);
+        const std::string pyInstanceName = pyInstance->getScriptName();
+        pyInstance.reset();
+        ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("PyPlugSaved.py"), &savedPath, eProjectFileFormatPython ) );
+        project->resetProject();
+        testing::internal::CaptureStdout();
+        const bool pyLoaded = project->loadProject( dir, QString::fromUtf8("PyPlugSaved.py") );
+        const std::string pyOutput = testing::internal::GetCapturedStdout();
+        ASSERT_TRUE(pyLoaded) << pyOutput;
+        const NodePtr loaded = project->getNodeByName(pyInstanceName);
+        ASSERT_TRUE(loaded) << pyOutput;
+        EXPECT_TRUE( loaded->isPyPlugFromSavedGroup() ) << pyOutput;
+        for (const std::string& name : names) {
+            const NodePtr node = loaded->isEffectGroup()->getNodeByName(name);
+            ASSERT_TRUE(node) << name;
+            EXPECT_EQ( 7, knobOf<KnobInt>(node, kParamUpdated)->getValue() ) << name;
+        }
+        project->resetProject();
+    }
+
+    // a PyPlug that the createInstance() of a script run by AppInstance::loadPythonScript() creates (with the script
+    // gate raised, as for a PyPlug): told the same way
+    {
+        const QString scriptPath = QDir( dir ).filePath( QString::fromUtf8("natronTest2423Script.py") );
+        QFile script(scriptPath);
+        ASSERT_TRUE( script.open(QIODevice::WriteOnly | QIODevice::Truncate) );
+        script.write( QByteArray( ( "def createInstance(app, group):\n"
+                                    "    app.createNode('" + pluginID + "')\n" ).c_str() ) );
+        script.close();
+        const AppInstancePtr app = appPTR->getTopLevelInstance();
+        ASSERT_TRUE( app->loadPythonScript( QFileInfo(scriptPath) ) );
+        NodePtr scriptInstance;
+        NodesList nodes;
+        project->getNodes_recursive(nodes, false);
+        for (const NodePtr& n : nodes) {
+            if ( n->getPluginID() == pluginID ) {
+                scriptInstance = n;
+            }
+        }
+        check(scriptInstance, 7, "loadPythonScript", true);
+        // loadPythonScript() imported the script and appended its directory to sys.path, where the PyPlug test scope
+        // has it too
+        std::string err;
+        const std::string scriptDir = QFileInfo(scriptPath).path().toStdString();
+        const std::string cleanup = "import sys\n"
+                                    "sys.modules.pop('natronTest2423Script', None)\n"
+                                    "del sys.path[len(sys.path) - 1 - sys.path[::-1].index('" + scriptDir + "')]\n";
+        EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(cleanup, &err, 0) ) << err;
+        project->resetProject();
+    }
+
+    // a PyPlug inside a PyPlug: a Group with an instance of the PyPlug, exported too
+    {
+        NodePtr outerNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, NodeCollectionPtr(), NatronTest::GroupInitialNodes::eNone);
+        ASSERT_TRUE(outerNode);
+        NodeGroupPtr outer = std::dynamic_pointer_cast<NodeGroup>( outerNode->getEffectInstance() );
+        ASSERT_TRUE(outer);
+        NodePtr inner = createPyPlugNode(pluginID, outer);
+        ASSERT_TRUE(inner);
+        ASSERT_NO_THROW( inner->setScriptName("inner") );
+        const std::string outerID = pluginID + "Outer";
+        ASSERT_TRUE( exportPyPlug(outer.get(), env, tmpDir.path(), outerID, moduleName + "Outer") );
+        project->resetProject();
+        NodePtr outerInstance = createPyPlugNode(outerID, project);
+        ASSERT_TRUE(outerInstance);
+        ASSERT_TRUE( outerInstance->isEffectGroup() );
+        check(outerInstance->isEffectGroup()->getNodeByName("inner"), 7, "nested PyPlug", true);
+        project->resetProject();
+    }
+
+    // a toolset (getIsToolset()) whose script creates a Group, and in it the nodes of the PyPlug, with its script
+    {
+        const std::string toolsetID = pluginID + "Toolset";
+        const std::string toolsetModule = moduleName + "Toolset";
+        const std::string script = "import " + moduleName + "\n"
+                                   "def getPluginID():\n"
+                                   "    return '" + toolsetID + "'\n"
+                                   "def getLabel():\n"
+                                   "    return '" + toolsetModule + "'\n"
+                                   "def getIsToolset():\n"
+                                   "    return True\n"
+                                   "def createInstance(app, group):\n"
+                                   "    g = app.createNode('" + std::string(PLUGINID_NATRON_GROUP) + "')\n"
+                                   "    g.setScriptName('toolsetGroup')\n"
+                                   "    " + moduleName + ".createInstance(app, g)\n";
+        ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromUtf8( toolsetModule.c_str() ) + QString::fromUtf8(".py"), QByteArray( script.c_str() ) ) );
+        ASSERT_TRUE( env.registerPyPlug(toolsetID, toolsetModule, true) );
+        EXPECT_FALSE( bool( createPyPlugNode(toolsetID, project) ) ); // a toolset creates no node of its own
+        check(project->getNodeByName("toolsetGroup"), 7, "toolset", true);
+    }
+
+    // a toolset whose script creates a Read with its file (app.createReader()), whose decoder runs its create instance
+    // action in the script and sets kParamSetByPlugin there, which the plug-in isn't told of (not a user edit), and a
+    // Read without a file, which has no decoder until the file that the script sets is told
+    {
+        project->resetProject();
+        const std::string toolsetID = pluginID + "Readers";
+        const std::string toolsetModule = moduleName + "Readers";
+        const std::string script = "def getPluginID():\n"
+                                   "    return '" + toolsetID + "'\n"
+                                   "def getLabel():\n"
+                                   "    return '" + toolsetModule + "'\n"
+                                   "def getIsToolset():\n"
+                                   "    return True\n"
+                                   "def createInstance(app, group):\n"
+                                   "    r = app.createReader('" + filename + "')\n"
+                                   "    r.setScriptName('withFile')\n"
+                                   "    n = app.createNode('" + std::string(PLUGINID_OFX_READCDR) + "')\n"
+                                   "    n.setScriptName('noFile')\n"
+                                   "    n.getParam('" + std::string(kParamUpdated) + "').set(6)\n"
+                                   "    n.getParam('" + std::string(kOfxImageEffectFileParamName) + "').set('" + filename + "')\n";
+        ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromUtf8( toolsetModule.c_str() ) + QString::fromUtf8(".py"), QByteArray( script.c_str() ) ) );
+        ASSERT_TRUE( env.registerPyPlug(toolsetID, toolsetModule, true) );
+        testing::internal::CaptureStdout();
+        EXPECT_FALSE( bool( createPyPlugNode(toolsetID, project) ) );
+        const std::string output = testing::internal::GetCapturedStdout();
+        NodePtr withFile = project->getNodeByName("withFile");
+        NodePtr noFile = project->getNodeByName("noFile");
+        ASSERT_TRUE(withFile && noFile) << output;
+        std::size_t from = 0;
+        const std::string withFileEdits = userEditsSince(withFile, &from);
+        EXPECT_EQ( std::string::npos, withFileEdits.find(kParamSetByPlugin) ) << withFileEdits;
+        EXPECT_TRUE( bool( embeddedNode(noFile) ) );
+        EXPECT_EQ( 6, intValue(noFile, kParamUpdated) );
+        from = 0;
+        const std::string noFileEdits = userEditsSince(noFile, &from);
+        EXPECT_NE( std::string::npos, noFileEdits.find( edit(kParamUpdated, 6) ) ) << noFileEdits;
+    }
+
+    // the values that a Python project's script sets are not told to the plug-ins, then or when a PyPlug is created
+    // later
+    {
+        project->resetProject();
+        NodePtr read = createIONode(PLUGINID_OFX_READCDR, -1, filename);
+        ASSERT_TRUE(read);
+        knobOf<KnobInt>(read, kParamUpdated)->setValue(3);
+        const std::string readName = read->getScriptName();
+        QString savedPath;
+        ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("UserEdits.py"), &savedPath, eProjectFileFormatPython ) );
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("UserEdits.py") ) );
+        read = project->getNodeByName(readName);
+        ASSERT_TRUE(read);
+        EXPECT_EQ( 3, intValue(read, kParamUpdated) );
+        std::size_t from = 0;
+        userEditsSince(read, &from);
+        ASSERT_TRUE( bool( createPyPlugNode(pluginID, project) ) );
+        const std::string edits = userEditsSince(read, &from);
+        EXPECT_EQ( std::string::npos, edits.find(kParamUpdated) ) << edits;
     }
 }

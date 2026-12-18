@@ -32,6 +32,10 @@
 #   drop patches that upstream integrated) as soon as upstream catches up.
 # - "older": our Portfile is held at an older version until the reason is gone.
 #
+# Its twin, ../check_overlays.py, reports the same stale and pinned ports (and the MSYS2
+# packages) without `port selfupdate`, from sparse clones of upstream, and runs weekly in CI: a
+# change to the rules here goes there too.
+#
 # All comparisons are by content, not by date, so the result doesn't depend on
 # when the files were checked out. Nothing is modified. The printed commands
 # are relative to this directory (tools/MacPorts).
@@ -45,7 +49,7 @@ all=no
 for arg in "$@"; do
     case "$arg" in
         -a|--all) all=yes ;;
-        -h|--help) sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "usage: $0 [-a|--all]" >&2; exit 2 ;;
     esac
 done

@@ -351,7 +351,8 @@ KnobGuiChoice::onEntriesPopulated()
     } // for all entries
     _menuEntries.swap(order);
 
-    // the "New" menu is only added to known parameters (e.g. the choice of output channels)
+    // the "New" menu is only added to the menus to which the host can add options (the output channels, and the
+    // plug-in menus with kNatronOfxParamPropChoiceHostCanAddOptions): it creates a plane on the node
     if (knob->getHostCanAddOptions()) {
         for (KnobComboBox* comboBox : _comboBoxes) {
             comboBox->addItemNew();
@@ -386,7 +387,8 @@ KnobGuiChoice::onItemNewSelected()
         assert(effect);
         if (effect) {
             assert( effect->getNode() );
-            if ( !effect->getNode()->addUserComponents(comps) ) {
+            // the new plane is selected in this menu
+            if ( !effect->getNode()->addUserComponents(comps, knob) ) {
                 Dialogs::errorDialog( tr("Layer").toStdString(), tr("A Layer with the same name already exists").toStdString() );
             }
         }

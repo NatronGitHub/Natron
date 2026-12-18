@@ -14,14 +14,6 @@ def visible_widget(name):
     return None
 
 
-def edge_point(node, input_nb, t):
-    """A point of the arrow of input input_nb of node, at t from its end at the node (0) to its other end (1)."""
-    line = NatronGuiTest.getEdgeLine(node.getScriptName(), input_nb)
-    check(line is not None, "the input %d arrow of %s is hidden" % (input_nb, node.getScriptName()))
-    (x1, y1), (x2, y2) = line
-    return (x1 + (x2 - x1) * t, y1 + (y2 - y1) * t)
-
-
 # Tab in the node graph opens the node creation dialog; typing a name and Return creates the node at the cursor
 # (with no node selected: a click on the background deselects the Viewer, next to which it would go otherwise)
 click("NodeGraph", 300, 300)

@@ -204,6 +204,17 @@ public:
     /** @brief Create a new node  in the node graph.
     **/
     NodePtr createNode(CreateNodeArgs & args);
+
+    /**
+     * @brief Makes the Group node the PyPlug savedID of version savedVersion, whose script is savedModule (a path or
+     * a file name, as a project saves it), with the nodes that it has: a project, a copy or a Python script saved them,
+     * and the installed script doesn't make them (#2950). See the definition.
+     **/
+    void setSavedGroupPyPlug(const NodePtr& node,
+                             const std::string& savedModule,
+                             const std::string& savedID,
+                             unsigned int savedVersion);
+
     NodePtr createReader(const std::string& filename,
                          CreateNodeArgs& args);
 
@@ -492,6 +503,16 @@ public:
 
     bool isCreatingPythonGroup() const;
 
+    /// The plug-ins are being told of the knobs that the scripts of PyPlugs or toolsets set
+    /// (addKnobSetByPythonGroupScript()), maybe within a script that still runs (a Python project's): their changes are
+    /// handled, as outside a script (#2423)
+    bool isNotifyingKnobsSetByScript() const;
+
+    /// While a PyPlug's or a toolset's script runs (createNodeFromPythonModule()): a knob of a Read (Write) node or of
+    /// its decoder (encoder) that it set, whose plug-in is not told then (EffectInstance::onKnobValueChanged_public()),
+    /// but once the outermost script has ended. Ignored in the other scripts (a Python project) (#2423)
+    void addKnobSetByPythonGroupScript(const KnobIPtr& knob);
+
     /// the createInstance() of a PyPlug (not a toolset's, nor a script's) is running
     bool isCreatingPyPlug() const;
 
@@ -614,6 +635,15 @@ public:
     virtual MissingPluginsActionEnum chooseMissingPluginsAction(const QString& projectFile,
                                                                 const std::list<MissingPluginNode>& nodes,
                                                                 bool* listShown);
+
+    /**
+     * @brief Called when the project file projectFile is loaded, with the PyPlug nodes whose saved version is not the
+     * installed one (NodesRestoreStatus::pyPlugVersions): the GUI shows Project::getPluginVersionsReport() in one
+     * dialog (#2951); in test mode and with --no-dialogs, it prints it. Nothing in background mode, where the Script
+     * Editor lines of the load (the output) list the PyPlugs, and a render uses the majors that the project saved.
+     **/
+    virtual void showPluginVersionsReport(const QString& /*projectFile*/,
+                                          const std::list<PyPlugVersionNode>& /*pyPlugVersions*/) {}
 
     ///Close the current project but keep the window
     virtual bool resetProject();

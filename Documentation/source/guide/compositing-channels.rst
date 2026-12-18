@@ -136,10 +136,11 @@ nodes below see a grey, opaque image. For a layer of a multi-layer file, to
 get the value in the alpha too, as above, leave the Read node's **Output
 Layer** alone and select the layer in the layer menu of the node that uses it.
 
-In a project saved by Natron 2.5 or earlier, the hidden project setting
+In a project saved by Natron 2.5 or earlier, the project setting
 :ref:`Natron 2.5 Alpha to Color <project-natron25-alpha-to-color>` is on,
 and every one-channel image or layer, alpha or not, is copied into red,
-green, blue and alpha, as Natron 2.5 did.
+green, blue and alpha, as Natron 2.5 did. The Project Settings panel of such
+a project shows the setting, so that you can turn it off and compare.
 
 Moving channels with Shuffle
 ----------------------------

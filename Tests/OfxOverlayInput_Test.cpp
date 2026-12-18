@@ -79,7 +79,12 @@ class MockViewport
 public:
     virtual void swapOpenGLBuffers() OVERRIDE FINAL {}
 
-    virtual void redraw() OVERRIDE FINAL {}
+    virtual void redraw() OVERRIDE FINAL
+    {
+        ++redraws;
+    }
+
+    int redraws = 0; // the redraws that the interacts asked for
 
     virtual void getViewportSize(double &width,
                                  double &height) const OVERRIDE FINAL
@@ -463,6 +468,149 @@ TEST(OfxOverlayInput, ParamInteractKeyModifiers)
     EXPECT_EQ( keyDownShift + 1, counter("param.keyDown." + shiftSym + shift) );
     EXPECT_EQ( keyUpNone + 1, counter("param.keyUp." + shiftSym + none) );
     EXPECT_EQ( drawControlAlt + 1, counter("param.draw" + controlAlt) );
+
+    interact->setCallingViewport(knob.get());
+    interact.reset();
+    node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+}
+
+namespace {
+// the overlay interact or the parameter interact of an OverlayInput node: their draw status (0 is kOfxStatOK) while
+// the scope lives
+class DrawStatusScope
+{
+public:
+    DrawStatusScope(const std::string& prefix,
+                    OfxStatus status)
+        : _name("OverlayInput." + prefix + "draw.status")
+    {
+        NatronTestPlugin::setCounter(_name, status);
+    }
+
+    DrawStatusScope(const DrawStatusScope&) = delete;
+    DrawStatusScope& operator=(const DrawStatusScope&) = delete;
+
+    ~DrawStatusScope()
+    {
+        NatronTestPlugin::setCounter(_name, kOfxStatOK);
+    }
+
+private:
+    const std::string _name;
+};
+} // anonymous namespace
+
+// kOfxInteractActionDraw returns "kOfxStatFailed something went wrong, the host should ignore this interact in future"
+// (OFX 1.5.1, ofxInteract.h). After a failed draw, the overlay and the parameter interact are no longer drawn and get
+// no pen action, but they still get kOfxActionDestroyInstance (#1385: they were drawn and got every action).
+TEST(OfxOverlayInput, IgnoredAfterFailedDraw)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginOverlayInput) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginOverlayInput);
+
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    CreateNodeArgs args( kNatronTestPluginOverlayInput, app->getProject() );
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    NodePtr node = app->createNode(args);
+    ASSERT_TRUE( bool(node) );
+    EffectInstancePtr effect = node->getEffectInstance();
+    ASSERT_TRUE( effect->hasOverlay() );
+    KnobIPtr knob = node->getKnobByName("interact");
+    ASSERT_TRUE( bool(knob) );
+    std::shared_ptr<OfxParamOverlayInteract> interact = knob->getCustomInteract();
+    ASSERT_TRUE( bool(interact) );
+    MockViewport viewport;
+    effect->setCurrentViewportForOverlays_public(&viewport);
+    interact->setCallingViewport(&viewport);
+    const OfxPointD scale = { 1., 1. };
+    const OfxPointD pos = { 10., 20. };
+    const OfxPointI viewportPos = { 10, 20 };
+    const int destroys = counter("destroy.count");
+    const int paramDestroys = counter("param.destroy.count");
+
+    {
+        SCOPED_TRACE("overlay");
+        const int draws = counter("draw.count");
+        const int penDowns = counter("penDown.count");
+        effect->drawOverlay_public( kTime, RenderScale::identity, ViewIdx(0) );
+        EXPECT_EQ( draws + 1, counter("draw.count") );
+        {
+            DrawStatusScope status(std::string(), kOfxStatFailed);
+            effect->drawOverlay_public( kTime, RenderScale::identity, ViewIdx(0) );
+        }
+        EXPECT_EQ( draws + 2, counter("draw.count") );
+        // ignored from now on, although its draw would succeed
+        effect->drawOverlay_public( kTime, RenderScale::identity, ViewIdx(0) );
+        EXPECT_EQ( draws + 2, counter("draw.count") ) << "drawn after a failed draw";
+        EXPECT_FALSE( effect->onOverlayPenDown_public( kTime, RenderScale(), ViewIdx(0), QPointF(10., 20.), QPointF(0., 0.), 1., 0., ePenTypeLMB, KeyboardModifiers() ) );
+        EXPECT_EQ( penDowns, counter("penDown.count") ) << "a pen action after a failed draw";
+    }
+    {
+        SCOPED_TRACE("parameter interact");
+        const int draws = counter("param.draw.count");
+        const int penDowns = counter("param.penDown.count");
+        EXPECT_NE( kOfxStatFailed, interact->drawAction(kTime, scale, 0, 0) );
+        EXPECT_EQ( draws + 1, counter("param.draw.count") );
+        {
+            DrawStatusScope status("param.", kOfxStatFailed);
+            EXPECT_EQ( kOfxStatFailed, interact->drawAction(kTime, scale, 0, 0) );
+        }
+        EXPECT_EQ( kOfxStatFailed, interact->drawAction(kTime, scale, 0, 0) );
+        EXPECT_EQ( draws + 2, counter("param.draw.count") ) << "drawn after a failed draw";
+        EXPECT_EQ( kOfxStatFailed, interact->penDownAction(kTime, scale, 0, 0, pos, viewportPos, 1.) );
+        EXPECT_EQ( penDowns, counter("param.penDown.count") ) << "a pen action after a failed draw";
+    }
+
+    interact->setCallingViewport(knob.get());
+    interact.reset();
+    effect->setCurrentViewportForOverlays_public(NULL);
+    effect.reset();
+    node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+    EXPECT_EQ( destroys + 1, counter("destroy.count") );
+    EXPECT_EQ( paramDestroys + 1, counter("param.destroy.count") );
+}
+
+// "kOfxInteractPropSlaveToParam ... The interact will need to be redrawn if any of those parameters' values change"
+// (OFX 1.5.1, ofxInteract.h). The parameter interact of "interact" lists "slave": a change of "slave" redraws it
+// (#1385: only a change of its own parameter did, in the GUI). A change of its own parameter doesn't go through
+// this rule (the GUI of the parameter redraws it).
+TEST(OfxOverlayInput, ParamInteractSlaveToParam)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginOverlayInput) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginOverlayInput);
+
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    CreateNodeArgs args( kNatronTestPluginOverlayInput, app->getProject() );
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    NodePtr node = app->createNode(args);
+    ASSERT_TRUE( bool(node) );
+    KnobIPtr knob = node->getKnobByName("interact");
+    KnobDoublePtr slave = std::dynamic_pointer_cast<KnobDouble>( node->getKnobByName("slave") );
+    KnobDoublePtr own = std::dynamic_pointer_cast<KnobDouble>(knob);
+    ASSERT_TRUE( knob && slave && own );
+    std::shared_ptr<OfxParamOverlayInteract> interact = knob->getCustomInteract();
+    ASSERT_TRUE( bool(interact) );
+    MockViewport viewport;
+    interact->setCallingViewport(&viewport);
+
+    slave->setValue(2.);
+    EXPECT_EQ( 1, viewport.redraws ) << "a change of a parameter in kOfxInteractPropSlaveToParam";
+    own->setValue(3.);
+    EXPECT_EQ( 1, viewport.redraws );
+
+    // an animated slave parameter changes its value with the time: a time change redraws the interact
+    EffectInstancePtr effect = node->getEffectInstance();
+    effect->refreshAfterTimeChange(false, 5.);
+    EXPECT_EQ( 1, viewport.redraws ) << "no slave parameter is animated";
+    slave->setValueAtTime(1., 1., ViewSpec::all(), 0);
+    slave->setValueAtTime(10., 2., ViewSpec::all(), 0);
+    const int redraws = viewport.redraws;
+    effect->refreshAfterTimeChange(false, 5.);
+    EXPECT_EQ( redraws + 1, viewport.redraws ) << "a time change, with an animated parameter in kOfxInteractPropSlaveToParam";
 
     interact->setCallingViewport(knob.get());
     interact.reset();

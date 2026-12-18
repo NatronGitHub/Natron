@@ -1,12 +1,11 @@
 name: Linux SDK stage
 
 # One stage of the Rocky Linux SDK image (tools/docker/natron-sdk-rockylinux), for x86_64 and
-# aarch64, called by linux_packages.yml. The SDK takes longer than the 6 hours a GitHub-hosted job
+# aarch64, called by linux_sdk.yml. The SDK takes longer than the 6 hours a GitHub-hosted job
 # may run on a 4-CPU runner, so its Dockerfile is split into stages (split-stages.sh), each built by
 # one job and pushed to ghcr.io as <image>:<hash>-<arch>-stage<N>; the last job ("final") makes the
-# SDK image, <image>:<hash>-<arch>. The stages reuse the layers of the earlier builds of the
-# default branch (registry cache <image>:buildcache-<arch>-<stage>), unless the base image
-# (rockylinux/rockylinux:9) changed.
+# SDK image, <image>:<hash>-<arch>. The stages reuse the layers of the earlier builds (registry
+# cache <image>:buildcache-<arch>-<stage>), unless the base image (rockylinux/rockylinux:9) changed.
 on:
   workflow_call:
     inputs:
@@ -25,9 +24,9 @@ on:
         type: boolean
         default: false
       export_cache:
-        # (an SDK built first on another branch is reused by the default branch as is, so its
-        # layers only reach the cache at the next SDK change: that only costs build time)
-        description: 'Update the layer cache (default branch only, so that other branches never replace it)'
+        # (linux_sdk.yml: every build, since the SDK is only built by hand, on the branch that changes
+        # it; a build of a branch that is never merged only costs the next one build time)
+        description: 'Update the layer cache'
         type: boolean
         default: false
 
@@ -76,7 +75,7 @@ jobs:
         cd tools/docker/natron-sdk-rockylinux
         PREPARE_ONLY=1 ./build.sh "$DOCKER_ARCH"
         df -h /
-        # the stages (STAGE_ENDS in split-stages.sh): linux_packages.yml has one sdk_stage<N> job per stage
+        # the stages (STAGE_ENDS in split-stages.sh): linux_sdk.yml has one sdk_stage<N> job per stage
         n=$(./split-stages.sh Dockerfile)
         tag="$IMAGE:$HASH-$DOCKER_ARCH"
         if [ "$STAGE" = final ]; then

@@ -64,7 +64,6 @@
 #include "Gui/Menu.h"
 #include "Gui/NodeGui.h"
 #include "Gui/NodeGraph.h"
-#include "Gui/NodeGraphUndoRedo.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -941,12 +940,9 @@ DopeSheet::onNodeNameEditDialogFinished()
     if (dialog) {
         QDialog::DialogCode code =  (QDialog::DialogCode)dialog->result();
         if (code == QDialog::Accepted) {
-            QString newName = dialog->getTypedName();
-            if ( NATRON_PYTHON_NAMESPACE::isKeyword(newName.toStdString()) ) {
-                Dialogs::errorDialog(dialog->getNode()->getNode()->getLabel(), newName.toStdString() + " is a Python keyword");
-            } else {
-                QString oldName = QString::fromUtf8( dialog->getNode()->getNode()->getLabel().c_str() );
-                _imp->pushUndoCommand( new RenameNodeUndoRedoCommand(dialog->getNode(), oldName, newName) );
+            std::unique_ptr<QUndoCommand> command = dialog->createRenameCommand();
+            if (command) {
+                _imp->pushUndoCommand( command.release() );
             }
         }
         dialog->deleteLater();

@@ -162,10 +162,14 @@ every platform.
 Testing plug-ins with a Natron build
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The CI of a plug-in repository can run its own headless tests (``NatronRenderer -t``) and GUI tests
-(``Natron --test``, under ``xvfb-run``) with a recent Natron build: the public pre-release
+The tests of an OpenFX plug-in that run through Natron, headless (``NatronRenderer -t``) or with the
+user interface (``Natron --test``; under ``xvfb-run`` on Linux), are in
+`Natron-Tests <https://github.com/NatronGitHub/Natron-Tests>`_, in ``plugins/<repository>/``, each
+directory with its own ``run_tests.sh``. The plug-in repositories' CI doesn't run them: Natron's
+package workflows run them on each package, with the plug-ins bundled with it. To run them on a
+plug-in under development, with a recent Natron build, use the public pre-release
 `natron_testing <https://github.com/NatronGitHub/Natron/releases/tag/natron_testing>`_ of Natron,
-which needs no token, has these assets:
+which needs no token and has these assets:
 
 - ``https://github.com/NatronGitHub/Natron/releases/download/natron_testing/Natron-RB-2.6-Linux-x86_64.tar.xz``
 - ``https://github.com/NatronGitHub/Natron/releases/download/natron_testing/Natron-RB-2.6-Linux-aarch64.tar.xz``
@@ -185,8 +189,7 @@ the macOS and Windows packages with their results (see "The natron_testing pre-r
 
 They are the Linux portable archives of the RB-2.6 branch, built in the Rocky Linux 9 SDK: they need
 the system libraries listed in "Runtime requirements of the Linux binaries" in ``INSTALL_LINUX.md``,
-and bundle the official plug-ins in ``Plugins/OFX/Natron`` (remove the bundled copy of the plug-in
-under test, so that Natron loads the one on ``OFX_PLUGIN_PATH``). Each archive has one top-level
+and bundle the official plug-ins in ``Plugins/OFX/Natron``. Each archive has one top-level
 directory (``Natron-RB-2.6-<date>-<commit>-Linux-<arch>-no-installer``), with the ``Natron`` and
 ``NatronRenderer`` launchers.
 
@@ -200,25 +203,31 @@ deletes each asset before uploading its replacement, so during an update (a few 
 download may fail or get files from two builds, and an asset may stay missing until the next run if
 the upload fails: retry the download, and compare ``natron_testing-commit.txt`` before and after.
 
-The test helpers, ``natronheadless.py`` and ``natrontest.py``, are not in the archives: fetch them
-from ``Tests/gui`` at the published commit, so that they match the build::
+Each suite's ``run_tests.sh`` fetches the test helpers, ``natronheadless.py`` and ``natrontest.py``
+(which are not in the archives), from ``Tests/gui`` at ``NATRON_COMMIT``: give it the published
+commit, so that they match the build. Natron loads only the plug-ins of ``OFX_PLUGIN_PATH``, not its
+bundled ones: give it the plug-in under test, and a copy of the bundled plug-ins without it (the
+tests need openfx-misc's Constant, for example). With openfx-gmic::
 
     base=https://github.com/NatronGitHub/Natron/releases/download/natron_testing
     curl -fsSL -o natron.tar.xz "$base/Natron-RB-2.6-Linux-x86_64.tar.xz"
     commit=$(curl -fsSL "$base/natron_testing-commit.txt")
     mkdir natron && tar -xJf natron.tar.xz -C natron --strip-components=1
-    for f in natronheadless.py natrontest.py; do
-        curl -fsSL -o "tests/$f" "https://raw.githubusercontent.com/NatronGitHub/Natron/$commit/Tests/gui/$f"
-    done
-    # the bundled copy would be loaded instead of the one under test ("Prefer bundled plug-ins")
-    rm -rf natron/Plugins/OFX/Natron/MyPlugin.ofx.bundle
-    export OFX_PLUGIN_PATH=$PWD/build/plugins
-    natron/NatronRenderer -t tests/headless_myplugin.py
-    # in CI (CI set, as on GitHub Actions), Natron --test skips unless NATRON_GUI_TESTS=1
-    NATRON_GUI_TESTS=1 xvfb-run -a natron/Natron --test tests/test_myplugin.py
+    cp -R natron/Plugins/OFX/Natron bundled && rm -rf bundled/GMIC*.ofx.bundle
+    # the branch with the new test (that of its Natron-Tests pull request), or master
+    git clone --depth 1 -b master https://github.com/NatronGitHub/Natron-Tests.git
+    NATRON_BIN_DIR=$PWD/natron OFX_PLUGIN_PATH=$PWD/build/plugins:$PWD/bundled NATRON_COMMIT=$commit \
+        NATRON_TESTS_NO_SKIP=1 xvfb-run -a -s "-screen 0 1920x1200x24" \
+        Natron-Tests/plugins/openfx-gmic/run_tests.sh
 
-Both commands exit with status 0 if the test passed, 77 if it was skipped (e.g. a plug-in it needs
-is missing, or no OpenGL context), and another status if it failed (see `Test mode`_).
+Run it on the plug-in built with the fix and on the one built without it: the new test should
+fail without the fix and pass with it (``NATRON_TESTS_NO_SKIP=1``: a test that skips fails, so
+it can't look green). ``run_tests.sh`` prints one ``PASS``, ``FAIL`` or ``SKIP`` line per test,
+and exits with status 1 if a test failed (or, with ``NATRON_TESTS_NO_SKIP=1``, skipped) or the
+plug-in under test is missing, 77 if Natron is missing or no test passed, and 0 otherwise. Each
+test's ``NatronRenderer -t`` or ``Natron --test`` exits with status 0 if it passed, 77 if it was
+skipped (e.g. a plug-in it needs is missing, or no OpenGL context), and another status if it failed
+(see `Test mode`_).
 
 Test mode
 ~~~~~~~~~
@@ -265,6 +274,12 @@ The test mode does not isolate everything:
 - a test that opens a project file, and is ended by the watchdog or a crash, leaves that project's
   ``.lock`` file: give the tests copies of the projects;
 - ``NATRON_TEST_NO_FOCUS=0`` (set explicitly) lets the windows take the focus;
+- the settings that Natron reads with ``QSettings(organization, application)`` (e.g. the Tab dialog's
+  plug-in ranking, the window geometry, the colour palette) come from the user's preferences, in the
+  native format, which the test mode does not redirect: it only stops writing them. A test that depends
+  on them can point ``QSettings.NativeFormat`` at the settings directory of its run
+  (``QtCore.QSettings.setPath()``), which works where the native settings are files (Linux and the other
+  Unix systems), not on macOS or Windows;
 - debug builds do not trap floating point exceptions in test mode: the OpenGL driver's threads (e.g.
   Mesa llvmpipe's, under Xvfb) inherit the trapping, and their shaders raise exceptions.
 
@@ -341,14 +356,19 @@ the rows change (e.g. ``visualRect(index)`` to click a row), and don't keep the 
 are not a ``QObject`` longer than needed.
 
 The helpers of ``natrontest.py`` drive the widgets that have no unique name: ``find_widgets()`` finds
-widgets by a predicate (and keeps their PySide wrappers: with PySide, deleting the wrapper of a widget can
-invalidate the wrappers of its children, which then raise "Internal C++ object already deleted"),
-``param_widgets()`` the fields of a parameter in the open settings panels, ``set_field()`` types in a field
-and presses *Return*, ``context_menu()`` chooses an item of the right-click menu of a widget,
+widgets by a predicate (and keeps their PySide wrappers: with PySide, deleting the wrapper of a widget
+can invalidate the wrappers of its children, which then raise "Internal C++ object already deleted"),
+``param_widgets()`` the fields of a parameter in the open settings panels, ``param_field()`` one of them
+by its class and dimension (with ``count``, it also checks how many such fields the parameter has), which
+``click_param_field()`` clicks and ``field_keys()`` types keys in, ``set_field()`` types in a field and
+presses *Return*, ``context_menu()`` chooses an item of the right-click menu of a widget,
 ``click_page()`` shows a page of a settings panel, and ``undo()`` and ``redo()`` press the shortcuts of
 *Edit > Undo* and *Edit > Redo* in a panel or in the node graph. ``dot()`` creates a named Dot,
-``input_name()`` gives the node connected to an input, ``roto_items()`` the items of a Roto context, and
-``displayed_red()`` the red value that a viewer displays at a point.
+``input_name()`` gives the node connected to an input, ``input_index()`` the input that has a label,
+``edge_point()`` a point of an arrow of the node graph, ``set_option()`` sets a menu parameter by its
+option, ``rename_dialogs()`` lists the rename dialogs shown, ``roto_items()`` gives the items of a Roto
+context, ``control_points()`` the positions of a shape's points, and ``displayed_red()`` the red value
+that a viewer displays at a point (the alpha, when it shows the alpha channel).
 
 The functional tests of the main panels:
 
@@ -359,9 +379,15 @@ The functional tests of the main panels:
   ``test_graph_insert_extract.py`` (dropping a node onto an arrow, extract, *Ctrl+click*, *Ctrl+F*, *Shift+X*);
 - Properties panel: ``test_param_edit.py`` (each parameter type, folding groups, pages),
   ``test_param_animate_link_expr.py`` (keys, links, expressions, reset from the right-click menu),
+  ``test_param_field_commit.py`` (what leaving a numeric field commits, also when it shows an expression),
+  ``test_param_field_undo.py`` (*Ctrl+Z* and the redo keys while typing in a field and after *Return*),
+  ``test_param_field_text.py`` (what leaving a multi-line text field commits),
   ``test_param_drag_link.py`` (*Ctrl+drag* and *Ctrl+Shift+drag* links), ``test_properties_bin.py``
-  (several panels and the buttons of their header);
+  (several panels and the buttons of their header), ``test_hover_focus_committed_field.py`` (a field keeps the
+  keyboard focus until Return, then the viewer under the mouse gets it, unless a modal dialog shows),
+  ``test_param_interact_aspect.py`` (the size and aspect ratio of an OpenFX parameter interact);
 - Script Editor: ``test_script_editor.py``;
+- Python panels: ``test_pypanel_keys.py`` (the keys that a docked or floating Python panel doesn't take, Escape);
 - Project: ``test_project_file.py`` (new, open, save, save as, recent files), ``test_preferences_dialog.py``;
 - Viewer, Roto/RotoPaint and Tracker: the tests listed in `Coverage: Viewer, Roto/RotoPaint and Tracker`_ below.
   They use the helpers of ``natrontest.py`` for the named controls of the viewer: ``find_widget()``,
@@ -419,7 +445,10 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    A press, and a key sent with :func:`sendKey`, first send *FocusOut* to the previous target and
    *FocusIn* to the new one, as a click or typing would: the window is not activated (no focus is
    taken from the user), but the widgets react as usual, e.g. the node graph becomes the last focused
-   graph, which pasting and rendering with *F7* use. A press in a window that is not active also sends
+   graph, which pasting and rendering with *F7* use. An *Enter* that gives the focus (inside Natron, the
+   focus follows the mouse, unless a text field has it) moves the synthetic focus too, before the event
+   itself, except in a window deactivated by :func:`setWindowActive`, whose widget then gets the focus
+   when the window is activated again. A press in a window that is not active also sends
    it a *WindowActivate* event, once, as the activation by a real click would, without activating the
    window: e.g. the node graph's scene becomes active: its items are only active
    (``QGraphicsItem::isActive()``) in an active scene, and the node graph only picks active items.
@@ -454,6 +483,37 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    modifiers already held. The press of a modifier key has its own modifier, its release no longer has it,
    as the window system reports them. Pass the held modifiers to the pen events too, e.g.
    ``drag(..., modifiers="Ctrl")``.
+
+.. function:: hasFocus(target)
+
+   Whether *target* (as for :func:`penEvent`), resolved through its focus proxies, has the keyboard
+   focus (the synthetic one with ``NATRON_TEST_NO_FOCUS``).
+
+.. function:: syntheticFocus()
+
+   ``True`` with the synthetic focus (``NATRON_TEST_NO_FOCUS``, the default in test mode), ``False`` with
+   the real one (``NATRON_TEST_NO_FOCUS=0``); ``natrontest.synthetic_focus()`` returns it.
+
+.. function:: draftRender()
+
+   Whether the viewers render in draft mode, as they do during the drag of an overlay: ``False`` once the
+   drag is over.
+
+.. function:: setFocus(target)
+
+   A programmatic ``QWidget::setFocus()`` on *target* (as for :func:`penEvent`), resolved through its
+   focus proxies: what a Python callback or Natron's own code can do, e.g. during a drag, which no user
+   action can (a pointer held down keeps the focus where the drag started). With the synthetic focus, the
+   synthetic focus moves as the real one would; in a window deactivated by :func:`setWindowActive`, the
+   widget gets it when the window is activated again.
+
+.. function:: setWindowActive(target, active)
+
+   Deactivate the window of *target* (*active* ``False``), as when the user switches to another
+   application: the widget that has the focus in that window gets *FocusOut*, and Natron sees the window
+   as inactive. Activated again (*active* ``True``), the window gives the focus back to that widget
+   (*FocusIn*). A key or a press in a deactivated window activates it, as a click would. No real window is
+   activated or deactivated: it needs the synthetic focus (``NATRON_TEST_NO_FOCUS``, the default).
 
 .. function:: getEdgeLine(node, inputNb)
 
@@ -567,6 +627,14 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    qualified name), or ``None`` if it draws none. *end* is one frame after the last frame shown: the clip of a
    Read node of frames 1 to 10 is ``(1, 11)``.
 
+.. function:: getPluginFlags(pluginID, majorVersion=-1)
+
+   Return the flags of a plug-in that *Preferences > Plug-ins* edits, for the version that a new node of
+   *majorVersion* gets (-1: the highest major version; an offered minor version first), as a dictionary:
+   ``version`` (``"major.minor"``), ``activated`` (the *Enabled* column), ``renderScale`` (*R-S*), ``multiThreading``
+   (*M-T*), ``gpu`` (for each GPU API name, e.g. ``"OpenGL"``, whether it is enabled), ``gpuSupported``
+   (for each GPU API name, whether the plug-in supports it) and ``deprecated``.
+
 .. function:: getUndoStack(target)
 
    Return the undo stack of a node's settings panel (*target*: the :class:`Effect<NatronEngine.Effect>`
@@ -622,6 +690,14 @@ state, the project and the displayed pixels (``Tests/gui``):
   the in and out points and the Bounce mode, a keyframe seek and parameter changes during a playback.
 - ``test_viewer_display_options``: the checkerboard, clip to format (its button and Shift+C).
 - ``test_viewer_overlay_info``: the overlays of the nodes whose settings panel is open, hidden parameters, O.
+- ``test_overlay_focus``: the keyboard focus of the OpenFX interacts: GainFocus before any pen or key action, from
+  the hover, a click or a key, LoseFocus when the focus goes (after the pen up of a drag, once a dialog is gone), with
+  two viewers, a deactivated window and a deleted viewer; no pen motion and no passed key without the focus; the pen
+  up at the last pen position of a drag whose release a dialog took, or that its viewer's deletion ended.
+- ``test_overlay_builtin_hover``: Natron's own overlays (Roto) keep the pen motions of the hover while a text field
+  has the focus.
+- ``test_keys_inactive_window`` (interactive, X11): no key reaches Natron while another application's window has
+  the focus, also with the mouse over the viewer.
 - ``test_viewer_layer_full_frame``: the layer menu (a layer of a Shuffle, then the colour layer again), and Full
   Frame: zoomed in, the viewer renders what it shows, with Full Frame the rest of the image, which a pan then shows
   without rendering again (without Full Frame, the same pan renders).

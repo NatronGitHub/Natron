@@ -221,6 +221,11 @@ public:
     /// highest minor, offered or not, a new node gets its highest offered minor, if one is.
     static Plugin* choosePluginVersion(const PluginVersionsOrdered& versions, int majorVersion, bool offeredFirst) WARN_UNUSED_RETURN;
     Plugin* getPluginBinaryFromOldID(const QString & pluginId, int majorVersion, int minorVersion) const WARN_UNUSED_RETURN;
+    /// Sets the label without suffix (Plugin::getLabelWithoutSuffix()) of every version of plugins: its own label for
+    /// a version that is not listed (isListedPlugin()); for the listed versions of a plug-in, the label of its highest
+    /// version (listed or not) without its suffix (Plugin::makeLabelWithoutSuffix()), or with it if another listed
+    /// plug-in has the same label without suffix and the same grouping
+    static void makePluginLabelsWithoutSuffix(const PluginsMap& plugins);
 
     /*Find a builtin format with the same resolution and aspect ratio*/
     Format findExistingFormat(int w, int h, double par = 1.0) const WARN_UNUSED_RETURN;
@@ -430,7 +435,14 @@ public:
 
     void getErrorLog_mt_safe(std::list<LogEntry>* entries) const;
 
-    void writeToErrorLog_mt_safe(const QString& context, const QDateTime& date, const QString & str, bool isHtml = false, const LogEntry::LogEntryColor& color = LogEntry::LogEntryColor());
+    /// Appends an entry to the error log. In background mode (e.g. NatronRenderer), where nothing shows the log, it
+    /// is also printed on stderr now, as "context: str" (as plain text), unless printed: the caller printed the
+    /// message already. Either way, showErrorLog() doesn't print it again (LogEntry::printed).
+    void writeToErrorLog_mt_safe(const QString& context, const QDateTime& date, const QString & str, bool isHtml = false, const LogEntry::LogEntryColor& color = LogEntry::LogEntryColor(), bool printed = false);
+
+    /// The entries of the error log not printed yet (LogEntry::printed), which are then marked as printed: for the
+    /// showErrorLog() overrides that print the log
+    void takeUnprintedErrorLog_mt_safe(std::list<LogEntry>* entries);
 
     void clearErrorLog_mt_safe();
 
@@ -491,13 +503,16 @@ public:
     void setNumberOfThreads(int threadsNb);
 
     /**
-     * @brief The value held by the Number of render threads settings.
-     * It is stored it for faster access (1 mutex instead of 3 read/write locks)
+     * @brief Applies the value held by the Number of render threads setting.
+     * It is stored for faster access (1 mutex instead of 3 read/write locks), and the
+     * global thread pool is sized from it: 1 thread for -1 (no multi-threading),
+     * min(hardware threads, RAM / 3.5 GiB), at least 1, for 0, and the value itself otherwise.
      *
      * WARNING: This has nothing to do with the setNumberOfThreads function!
-     * This function is just called by the Settings so that the getNThreadsSettings
-     * function is cheap (no need to pass by the Knob API), whereas the
-     * setNumberOfThreads function actually set the value of the Knob in the settings!
+     * This function is just called by the Settings, when they are restored and when the
+     * setting changes, so that the getNThreadsSettings function is cheap (no need to pass
+     * by the Knob API), whereas the setNumberOfThreads function actually set the value of
+     * the Knob in the settings!
      **/
     void setNThreadsToRender(int nThreads);
     void setNThreadsPerEffect(int nThreadsPerEffect);
@@ -658,6 +673,8 @@ public:
     AppTLS* getAppTLS() const;
     const OfxHost* getOFXHost() const;
     GPUContextPool* getGPUContextPool() const;
+    /// reports the renders that still run NATRON_ABORT_TIMEOUT_MS after their abort (AbortableRenderInfo.h)
+    AbortedRenderWatchdog* getAbortedRenderWatchdog() const;
     /// the backend of a GPU API (GPURender.h), nullptr if this build or OS doesn't have the API
     GPUApiBackend* getGPUBackend(GPUApi api) const;
     /// Lists the devices of api again (the tests, e.g. with a fake driver), while no render runs, and updates the

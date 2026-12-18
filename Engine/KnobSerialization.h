@@ -139,6 +139,10 @@ inline constexpr int kKnobSerializationMaxDimension = 4096;
 // a preset, the clipboard, or a node's own saved state.
 void reportKnobSerializationWarning(const std::string& knobName, const std::string& message);
 
+// Reports a problem met while loading the value of knob, which was worked around (e.g. a missing option): on stderr,
+// and in the error log, both under the fully qualified name of the node of knob
+void reportKnobWarning(const KnobI& knob, const QString& message);
+
 // Thrown when the knob data read from a project file (or a preset, or the clipboard) is not
 // valid, e.g. an unknown knob type or an impossible number of dimensions: the file is damaged
 // or was edited by hand. Project::loadProjectInternal() reports it as a damaged project file.
@@ -323,27 +327,6 @@ bool filterKnobChoiceOptionCompat(const std::string& pluginID,
 bool filterKnobObsoleteCompat(const std::string& pluginID,
                               int pluginVersionMajor,
                               const KnobSerialization& saved);
-
-/*
- * @brief The name of the Boolean parameter that the Choice parameter choiceName replaced, or NULL. A saved value of the
- * Boolean loads into the Choice with loadChoiceFromReplacedBoolean(): off as the option 0, on as the option 1.
- * The Prefilter Downscaling of the Transform and CornerPin plug-ins, the Tracker and the RotoPaint strokes, saved by
- * 2.6 development versions, became Downscale Filtering: on is Exact, off is Off.
- */
-const char* filterKnobChoiceReplacedBooleanCompat(const std::string& choiceName);
-
-/*
- * @brief The name of the Choice parameter that replaced the Boolean parameter booleanName, or NULL (the reverse of
- * filterKnobChoiceReplacedBooleanCompat()): the parameter that the expressions and links saved on the Boolean, and the
- * Python scripts that set it, now apply to.
- */
-const char* filterKnobBooleanReplacedByChoiceCompat(const std::string& booleanName);
-
-/*
- * @brief Loads savedBoolean, a saved value of the Boolean that choice replaced (filterKnobChoiceReplacedBooleanCompat()),
- * into choice, with its animation, and makes the loaded option the active one.
- */
-void loadChoiceFromReplacedBoolean(KnobChoice& choice, KnobI& savedBoolean);
 
 class KnobSerializationBase;
 struct ValueSerialization
@@ -703,7 +686,11 @@ private:
         std::string typeName = isBytes ? KnobString::typeNameStatic() : _typeName;
         ar & ::boost::serialization::make_nvp("Type", typeName);
         ar & ::boost::serialization::make_nvp("Dimension", _dimension);
-        bool secret = _knob->getIsSecret();
+        // the default visible state for a project parameter, whose state is Natron's (see
+        // KnobHelper::hasModificationsForSerialization()), e.g. "Natron 2.5 Alpha to Color" shown in a project that
+        // comes from Natron 2.5 (#2792)
+        const KnobHolder* holder = _knob->getHolder();
+        bool secret = (holder && holder->isProject()) ? _knob->getDefaultIsSecret() : _knob->getIsSecret();
         ar & ::boost::serialization::make_nvp("Secret", secret);
         ar & ::boost::serialization::make_nvp("MasterIsAlias", _masterIsAlias);
 
@@ -1493,6 +1480,14 @@ private:
 // themselves, which read them when they are written (ReadNode and WriteNode keep the parameters of their decoder or
 // encoder this way while they replace it)
 std::list<KnobSerializationPtr> copyKnobSerializations(const std::list<KnobSerializationPtr>& serialized);
+
+/**
+ * @brief Restores the loaded menu knob from serialization, the serialization of a menu, by the saved option ID of its
+ * value and of its keyframes (ChoiceExtraData), as KnobChoice::choiceRestorationId() and choiceRestoration() find them,
+ * rather than by the saved index, whose option may have moved. Does nothing and returns false if serialization is not
+ * the serialization of a menu.
+ **/
+bool restoreChoiceByOptionID(KnobChoice& knob, const KnobSerialization& serialization);
 
 NATRON_NAMESPACE_EXIT
 

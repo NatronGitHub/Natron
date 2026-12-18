@@ -364,7 +364,10 @@ KnobGuiFile::onTextEdited()
 //    }
 
 
-    pushUndoCommand( new KnobUndoCommand<std::string>( shared_from_this(), oldValue, str ) );
+    // a path typed and committed by Return or the focus out: its own undo step
+    KnobUndoCommand<std::string>* command = new KnobUndoCommand<std::string>( shared_from_this(), oldValue, str );
+    command->setMergeable(false);
+    pushUndoCommand(command);
 }
 
 void
@@ -667,7 +670,10 @@ KnobGuiOutputFile::onTextEdited()
     if ( refuseUnsetProjectPath(knob, newPattern, _lineEdit) ) {
         return;
     }
-    pushUndoCommand( new KnobUndoCommand<std::string>( shared_from_this(), oldPattern, newPattern ) );
+    // as KnobGuiFile::onTextEdited(): its own undo step
+    KnobUndoCommand<std::string>* command = new KnobUndoCommand<std::string>( shared_from_this(), oldPattern, newPattern );
+    command->setMergeable(false);
+    pushUndoCommand(command);
 }
 
 void
@@ -996,8 +1002,13 @@ KnobGuiPath::onTextEdited()
         return;
     }
     std::string oldValue = knob->getValue();
-
-    pushUndoCommand( new KnobUndoCommand<std::string>( shared_from_this(), oldValue, dirPath ) );
+    // as KnobGuiFile::onTextEdited(): an unchanged path pushes no undo command, a changed one is its own undo step
+    if (dirPath == oldValue) {
+        return;
+    }
+    KnobUndoCommand<std::string>* command = new KnobUndoCommand<std::string>( shared_from_this(), oldValue, dirPath );
+    command->setMergeable(false);
+    pushUndoCommand(command);
 }
 
 void
