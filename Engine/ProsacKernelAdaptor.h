@@ -306,7 +306,8 @@ public:
                 (*isInlier)[j] = true;
 
                 if (RMS) {
-                    *RMS += error * error;
+                    const double f = FittingError( model, (int)j );
+                    *RMS += f * f;
                 }
             } else {
                 (*isInlier)[j] = false;
@@ -320,12 +321,93 @@ public:
         return nbInliers;
     }
 
-    /// The error of model on sample j that the fitting error (RMSError(), RobustRMSError()) reports, in normalized
-    /// units: the solver's error, which splits the distance between the two images (half the distance between
-    /// model(x1) and x2 for a translation). Change it here to report another distance.
+    /// The error of model on sample j that the fitting error (ComputeInliersForModel(), RMSError(),
+    /// RobustRMSError()) reports, in normalized units: the distance between model(x1) and x2
+    /// (Solver::TransferError()). The inliers and the weights come from the solver's error.
     double FittingError(const Model& model, int j) const
     {
-        return Solver::Error(model, _x1.col(j), _x2.col(j));
+        return Solver::TransferError( model, _x1.col(j), _x2.col(j) );
+    }
+
+    /**
+     * @brief The Fitting Error that the Tracker of Natron 2.5.0 reported for these samples, in pixels, which a
+     * Tracker 1 (kTrackerNodeMajorVersion1, created by the projects and PyPlugs of Natron 2.5) reports, so that their
+     * Warn If Error Is Above warns as it did. From v2.5.0's searchModelLS(), searchModelWithMEstimator(),
+     * MEstimatorIterationFromErrors() and ScalarUnormalize() (libs/openMVG/openMVG/robust_estimation/
+     * robust_estimator_Prosac.hpp and robust_estimator_ProsacKernelAdaptator.hpp):
+     * - the errors are the solver's (Solver::Error(), which splits the distance between the two images), of the
+     *   least-squares model on all the samples, or of the minimal model when there are only the minimal samples;
+     * - with robust off, or the minimal samples, it is the RMS over the samples within the inlier threshold of 2.5
+     *   (a noise of 1 pixel, normalized by 2 / w1). Natron 2.5 gave NaN when no sample was within it, and never
+     *   warned: this gives the RMS over all the samples then, the one departure from 2.5. Every error is then at
+     *   least that inlier threshold, about 2.45 pixels once converted, so the frame warns when Warn If Error Is
+     *   Above is at most about 2.45 (its default 1 included), and not above that;
+     * - with robust on, it is the M-estimator RMS of 2.5, sqrt(sum(w e^2) / (n sum(w))) over the n samples, with the
+     *   weights w = sqrt(cost(e)) / e of the Pseudo-Huber cost at the scale sigma_MAD of the errors (1 if e is 0),
+     *   and 0 if sigma_MAD is 0 (2.5 left it at 0);
+     * - 2.5 converted every solver's errors to pixels with w1 / 2 pixels per normalized unit.
+     **/
+    double Natron25FittingError(bool robust) const
+    {
+        const int n = (int)_x1.cols();
+        const double threshold = InlierThreshold<Solver::CODIMENSION>(2. / _w1);
+        Model model;
+        if ( n == (int)MinimumSamples() ) {
+            // the first model with the most inliers (v2.5.0 searchModel_minimalSamples())
+            std::vector<Model> models;
+            Solver::ComputeModelFromMinimumSamples(_x1, _x2, &models);
+            if ( models.empty() ) {
+                return 0.;
+            }
+            int bestCount = 0;
+            model = models[0];
+            for (const Model& m : models) {
+                const int count = Natron25InliersCount(m, threshold);
+                if (count > bestCount) {
+                    bestCount = count;
+                    model = m;
+                }
+            }
+            robust = false;
+        } else if ( ComputeModelFromAllSamples(&model) != 1 ) {
+            return 0.;
+        }
+        double rms = 0.;
+        if (robust) {
+            Vec errors(n);
+            for (int i = 0; i < n; ++i) {
+                errors(i) = Solver::Error( model, _x1.col(i), _x2.col(i) );
+            }
+            const double sigmaMAD = SigmaMAD( errors, InliersVec(n, true) );
+            if (sigmaMAD > 0.) {
+                const double b = InlierThreshold<Solver::CODIMENSION>(sigmaMAD);
+                double sumWE2 = 0.;
+                double sumW = 0.;
+                for (int i = 0; i < n; ++i) {
+                    const double d = std::abs( errors(i) );
+                    const double cost = 2 * (b * b) * (std::sqrt(1 + (d / b) * (d / b) ) - 1.);
+                    const double w = (d == 0. || cost <= 0.) ? 1. : std::sqrt(cost) / d;
+                    sumWE2 += errors(i) * errors(i) * w;
+                    sumW += w;
+                }
+                rms = std::sqrt( sumWE2 / (n * sumW) );
+            }
+        } else {
+            double sumInliers = 0.;
+            double sumAll = 0.;
+            int nInliers = 0;
+            for (int i = 0; i < n; ++i) {
+                const double e = Solver::Error( model, _x1.col(i), _x2.col(i) );
+                sumAll += e * e;
+                if (e < threshold) {
+                    sumInliers += e * e;
+                    ++nInliers;
+                }
+            }
+            rms = (nInliers > 0) ? std::sqrt(sumInliers / nInliers) : std::sqrt(sumAll / n);
+        }
+
+        return rms * (_w1 / 2.);
     }
 
     /// The root mean square of the fitting errors of model on all the samples (normalized units)
@@ -606,6 +688,21 @@ public:
 
     // probability that at least one of the random samples picked up by RANSAC is free of outliers
     double probability;
+
+private:
+    // the number of samples within threshold of model
+    int Natron25InliersCount(const Model& model, double threshold) const
+    {
+        int count = 0;
+
+        for (int i = 0; i < (int)_x1.cols(); ++i) {
+            if (Solver::Error( model, _x1.col(i), _x2.col(i) ) < threshold) {
+                ++count;
+            }
+        }
+
+        return count;
+    }
 };
 
 } // namespace Robust

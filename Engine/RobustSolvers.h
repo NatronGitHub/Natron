@@ -47,6 +47,7 @@
 #include <cassert>
 #include <cmath>
 #include <cfloat>
+#include <limits>
 #include <algorithm>
 
 #include <Eigen/Geometry>
@@ -785,6 +786,16 @@ struct FundamentalSolver {
         return std::sqrt(SampsonError(model, x1, x2));
     }
 
+    /// The distance from x2 to the epipolar line F x1 of x1 in the second image (infinite if F x1 is no line, x1 being
+    /// the epipole)
+    static double TransferError(const Model &model, const Vec2 &x1, const Vec2 &x2)
+    {
+        const Vec3 l = model * Vec3(x1(0), x1(1), 1.);
+        const double norm = l.head<2>().norm();
+
+        return (norm == 0.) ? std::numeric_limits<double>::infinity() : std::abs( l.dot( Vec3(x2(0), x2(1), 1.) ) ) / norm;
+    }
+
     static double NormalizationScale(int w1, int h1)
     {
         return Mat3ModelNormalizer::NormalizationScale(w1, h1);
@@ -1072,6 +1083,14 @@ struct Homography2DSolver {
         return Homography2DSampsonDistance(model, x1, x2);
     }
 
+    /// The distance between model(x1) and x2 (infinite if model sends x1 to infinity)
+    static double TransferError(const Model &model, const Vec2 &x1, const Vec2 &x2)
+    {
+        const Vec3 p = model * Vec3(x1(0), x1(1), 1.);
+
+        return (p(2) == 0.) ? std::numeric_limits<double>::infinity() : (p.head<2>() / p(2) - x2).norm();
+    }
+
     static double NormalizationScale(int w1, int h1)
     {
         return Mat3ModelNormalizer::NormalizationScale(w1, h1);
@@ -1266,15 +1285,23 @@ struct Similarity2DSolver {
      */
     static double Error(const Vec4 &model, const Vec2 &x1, const Vec2 &x2)
     {
-        const double tx = model(0);
-        const double ty = model(1);
         const double csina = model(2);
         const double ccosa = model(3);
         const double c = std::sqrt(csina * csina + ccosa * ccosa);
         const double fac = 1. / (1. + c);
+        return TransferError(model, x1, x2) * fac; // be consistent with image distance in each image
+    }
+
+    /// The distance between model(x1) and x2
+    static double TransferError(const Vec4 &model, const Vec2 &x1, const Vec2 &x2)
+    {
+        const double tx = model(0);
+        const double ty = model(1);
+        const double csina = model(2);
+        const double ccosa = model(3);
         const double dx = (x1(0) * ccosa - x1(1) * csina) + tx - x2(0);
         const double dy = (x1(0) * csina + x1(1) * ccosa) + ty - x2(1);
-        return std::sqrt(dx * dx + dy * dy) * fac; // be consistent with image distance in each image
+        return std::sqrt(dx * dx + dy * dy);
     }
 
     /// normalized units per pixel (Normalize())
@@ -1392,6 +1419,12 @@ struct Translation2DSolver {
     {
         Vec2 tmp = 0.5 * (x1 + model - x2); // be consistent with image distance in each image
         return tmp.norm();
+    }
+
+    /// The distance between model(x1) and x2
+    static double TransferError(const Model &model, const Vec2 &x1, const Vec2 &x2)
+    {
+        return (x1 + model - x2).norm();
     }
 
     /// normalized units per pixel (Normalize())

@@ -260,10 +260,10 @@ were outside the original image are black. Scale the result up a little (for
 example with a :ref:`Transform <net.sf.openfx.TransformPlugin>` node after
 the Tracker), or crop it.
 
-**Fitting Error (px)** shows, at each frame, half the distance in pixels
+**Fitting Error (px)** shows, at each frame, the distance in pixels
 between the tracks and their positions given by the computed transform. If it
 is large at some frames, a track is probably wrong there: fix it, or disable
-it at these frames. When it reaches **Warn If Error Is Above** (1 pixel by
+it at these frames. When it reaches **Warn If Error Is Above** (2 pixels by
 default) at some frames, the Tracker warns that the model is probably not
 suited to the tracks: refine the tracks, add tracks, or try another
 **Transform Type**. In the screenshot, the error at the current frame is over

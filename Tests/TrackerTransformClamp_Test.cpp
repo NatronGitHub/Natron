@@ -41,10 +41,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iomanip>
 #include <list>
 #include <map>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -68,6 +70,7 @@
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/TimeLine.h"
+#include "Engine/TrackMarker.h"
 #include "Engine/TrackerContext.h"
 
 #include "TestUtils.h"
@@ -710,6 +713,194 @@ TEST(TrackerVersions, SavedTrackersKeepTheirMajorAndClamp)
         ASSERT_TRUE( bool(transform) );
         EXPECT_EQ( trackerTransformMajorVersion(c.major), transform->getMajorVersion() ) << "the internal Transform";
         EXPECT_TRUE( boolKnob(transform, kParamClampName)->getValueAtTime(10.) ) << "the internal Transform's Clamp";
+    }
+}
+
+namespace {
+// A track: its position at frames 1 (the reference) and 2
+struct TrackMotion
+{
+    double x1, y1, x2, y2;
+};
+
+// The Fitting Error at frame 2 of a Tracker of the major major, solved for tracks in a 1000x500 image, with Robust
+// Model robust, Warn If Error Is Above warnAbove, and whether it warns (the "Incorrect model" warning). A Tracker 1 is saved
+// and loaded as a project of Natron 2.5 loads it, before the solve.
+void
+solveFittingError(NatronTest::NodeScope& nodes,
+                  int major,
+                  int transformType,
+                  bool robust,
+                  const std::vector<TrackMotion>& tracks,
+                  double warnAbove,
+                  double* fittingErrorAt2,
+                  bool* warns)
+{
+    *fittingErrorAt2 = -1.;
+    *warns = false;
+    NodePtr tracker = createVersion(nodes, PLUGINID_NATRON_TRACKER, major);
+    ASSERT_TRUE( bool(tracker) );
+    setBool(tracker, "autoComputeransform", false); // kTrackerParamAutoGenerateTransform: the test solves
+    setBool(tracker, "robustModel", robust);
+    setDouble(tracker, "fittingErrorWarnAbove", { warnAbove });
+    setChoice(tracker, kTrackerParamMotionType, kMotionTypeStabilize);
+    ASSERT_TRUE( bool( selectTransformType(tracker, transformType) ) );
+    KnobIntPtr referenceFrame = std::dynamic_pointer_cast<KnobInt>( tracker->getKnobByName("referenceFrame") );
+    ASSERT_TRUE( bool(referenceFrame) );
+    referenceFrame->setValue(1);
+    for (const TrackMotion& t : tracks) {
+        KnobDoublePtr center = tracker->getTrackerContext()->createMarker()->getCenterKnob();
+        center->setValueAtTime(1., t.x1, ViewSpec::all(), 0);
+        center->setValueAtTime(1., t.y1, ViewSpec::all(), 1);
+        center->setValueAtTime(2., t.x2, ViewSpec::all(), 0);
+        center->setValueAtTime(2., t.y2, ViewSpec::all(), 1);
+    }
+    NodePtr solved = tracker;
+    if (major == kTrackerNodeMajorVersion1) {
+        solved = loadTracker( nodes, saveAndLoadAsVersion(NodeSerialization(tracker), NODE_SERIALIZATION_INTRODUCES_TRACKER_CONTEXT), tracker->getScriptName() + "_25" );
+        ASSERT_TRUE( bool(solved) );
+        ASSERT_EQ( kTrackerNodeMajorVersion1, solved->getMajorVersion() );
+    }
+    solved->getTrackerContext()->solveTransformParams();
+    KnobDoublePtr fittingError = std::dynamic_pointer_cast<KnobDouble>( solved->getKnobByName("fittingError") );
+    KnobIPtr warning = solved->getKnobByName("fittingErrorWarning");
+    ASSERT_TRUE(fittingError && warning);
+    *fittingErrorAt2 = fittingError->getValueAtTime(2., 0);
+    *warns = !warning->getIsSecret();
+}
+} // anonymous namespace
+
+// The Fitting Error is the distance between the tracks and their reference points moved by the model (the root mean
+// square over the tracks, weighted with Robust Model), and a Tracker 1, which the projects and PyPlugs of Natron 2.5
+// create, reports the one of Natron 2.5.0, so that their Warn If Error Is Above warns as it did (#2579). The values
+// of a Tracker 1 are those that v2.5.0's code gave on the same tracks (ModelSearch.Natron25FittingError, Tracker_Test.cpp);
+// those of a Tracker 2 were measured (the least-squares Transform ones agree with a separate least-squares fit to
+// 1e-15), except the first case:
+// - four tracks around (500, 250), at (+-100, 0) and (0, +-100) from it, move by (+-8, 0) and (0, -+8): the least-squares
+//   similarity is the identity, and each track is 8 pixels from its reference point. Natron 2.5 reported the RMS of the
+//   solver's errors 8 / (1 + 1) = 4 pixels normalized by max(w, h) = 1000 and converted back with w / 2: 2. With Warn If
+//   Error Is Above at 3, a Tracker 1 doesn't warn and a Tracker 2 does;
+// - five Transform tracks moving by (5, 3) with noise, one of them 3.6 pixels off, with Robust Model off and on, and the
+//   same with that track 20 pixels off, which 2.5 left out of the least-squares RMS;
+// - six CornerPin tracks moving by (4, -2) with noise, one of them 2.9 pixels off, with Robust Model off and on;
+// - the minimal tracks, two for a Transform and four for a CornerPin (Robust Model on, which 2.5 ignored there): the
+//   model fits them exactly, and both Trackers report about 0 (v2.5.0's code gave 2e-14 and 4e-14);
+// - the four symmetric tracks moving by 12 pixels instead of 8, with Warn If Error Is Above at 2: each track is
+//   12 pixels from its reference point, or 3 on 2.5's scale, above 2.5's inlier threshold (about 2.45), so that
+//   no track is close to the model. Natron 2.5 reported NaN and didn't warn; a Tracker 1 reports the RMS over all
+//   the tracks, 3, and warns, the one departure from Natron 2.5.
+// Without the fix, both Trackers reported #3055's values: half the distance, over all the tracks.
+TEST(TrackerVersions, FittingErrorIsTheDistanceOrTheOneOfNatron25)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+        return;
+    }
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const NatronTest::ProjectResetScope resetProject;
+    project->reset(false, true);
+    project->setAutoSetProjectFormatEnabled(true);
+    project->setOrAddProjectFormat( Format(0, 0, 1000, 500, "FittingError", 1.) );
+    NatronTest::NodeScope nodes;
+    const std::vector<TrackMotion> symmetric = {
+        { 400., 250., 392., 250. }, { 600., 250., 608., 250. }, { 500., 150., 500., 158. }, { 500., 350., 500., 342. },
+    };
+    const double transformRef[5][2] = { { 300., 200. }, { 700., 220. }, { 500., 400. }, { 450., 100. }, { 600., 300. } };
+    const double transformNoise[5][2] = { { 0.5, -0.3 }, { -0.4, 0.2 }, { 0.3, 0.6 }, { -0.6, -0.1 }, { 3., -2. } };
+    std::vector<TrackMotion> transform, transformOutlier;
+    for (int i = 0; i < 5; ++i) {
+        const double* r = transformRef[i];
+        transform.push_back( { r[0], r[1], r[0] + 5. + transformNoise[i][0], r[1] + 3. + transformNoise[i][1] } );
+        transformOutlier.push_back( { r[0], r[1], r[0] + 5. + (i == 4 ? 20. : transformNoise[i][0]), r[1] + 3. + (i == 4 ? 0. : transformNoise[i][1]) } );
+    }
+    const double cornerPinRef[6][2] = { { 100., 100. }, { 900., 120. }, { 880., 420. }, { 120., 400. }, { 500., 250. }, { 300., 300. } };
+    const double cornerPinNoise[6][2] = { { 0.4, 0.1 }, { -0.3, 0.5 }, { 0.2, -0.4 }, { -0.5, -0.2 }, { 0.1, 0.3 }, { 2.5, 1.5 } };
+    std::vector<TrackMotion> cornerPin;
+    for (int i = 0; i < 6; ++i) {
+        const double* r = cornerPinRef[i];
+        cornerPin.push_back( { r[0], r[1], r[0] + 4. + cornerPinNoise[i][0], r[1] - 2. + cornerPinNoise[i][1] } );
+    }
+    const std::vector<TrackMotion> minimalTransform = { { 300., 200., 305.5, 203.2 }, { 700., 220., 704.6, 223.1 } };
+    const std::vector<TrackMotion> minimalCornerPin(cornerPin.begin(), cornerPin.begin() + 4);
+    const std::vector<TrackMotion> noTrackClose = {
+        { 400., 250., 388., 250. }, { 600., 250., 612., 250. }, { 500., 150., 500., 162. }, { 500., 350., 500., 338. },
+    };
+    const struct
+    {
+        const char* what;
+        int transformType;
+        bool robust;
+        const std::vector<TrackMotion>* tracks;
+        double natron25; // Tracker 1
+        double distance; // Tracker 2
+        double warnAbove;
+    } cases[] = {
+        { "symmetric Transform", kTransformTypeTransform, false, &symmetric, 2., 8., 3. },
+        { "Transform", kTransformTypeTransform, false, &transform, 0.37433671741912561, 1.4980124163542758, 3. },
+        { "Transform, Robust Model", kTransformTypeTransform, true, &transform, 0.16167560744748524, 1.1818292578314145, 3. },
+        { "Transform with an outlier", kTransformTypeTransform, false, &transformOutlier, 1.127001710302884, 7.6407532079764051, 3. },
+        { "Transform with an outlier, Robust Model", kTransformTypeTransform, true, &transformOutlier, 0.8059079906178096, 6.1222823769112855, 3. },
+        { "CornerPin", kTransformTypeCornerPin, false, &cornerPin, 0.50318236975074371, 1.0067360931372857, 3. },
+        { "CornerPin, Robust Model", kTransformTypeCornerPin, true, &cornerPin, 0.20276426243309273, 0.97581106351587721, 3. },
+        { "2 Transform tracks", kTransformTypeTransform, false, &minimalTransform, 0., 0., 3. },
+        { "4 CornerPin tracks, Robust Model", kTransformTypeCornerPin, true, &minimalCornerPin, 0., 0., 3. },
+        { "Transform with no track close to the model", kTransformTypeTransform, false, &noTrackClose, 3., 12., 2. },
+    };
+    for (int major : { kTrackerNodeMajorVersion1, kTrackerNodeMajorVersion }) {
+        SCOPED_TRACE("Tracker " + std::to_string(major));
+        if ( !hasInternalNodes(major) ) {
+            continue;
+        }
+        for (const auto& c : cases) {
+            SCOPED_TRACE(c.what);
+            double fittingError;
+            bool warns;
+            solveFittingError(nodes, major, c.transformType, c.robust, *c.tracks, c.warnAbove, &fittingError, &warns);
+            const double expected = (major == kTrackerNodeMajorVersion1) ? c.natron25 : c.distance;
+            EXPECT_NEAR(expected, fittingError, 1e-6) << "Fitting Error " << std::setprecision(17) << fittingError;
+            EXPECT_EQ(expected >= c.warnAbove, warns) << "the Incorrect model warning";
+        }
+    }
+}
+
+// The default of Warn If Error Is Above depends on the major (#2579): 2 pixels on the distance of a Tracker 2, and 1 on
+// the Fitting Error of Natron 2.5 in a Tracker 1. Projects don't save a parameter at its default, so a Tracker of a
+// project of Natron 2.5 that left it there loads with 1, the default of Natron 2.5.
+TEST(TrackerVersions, WarnIfErrorIsAboveDefaultOfEachMajor)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    NatronTest::NodeScope nodes;
+    const struct { int major; double defaultValue; } cases[] = {
+        { kTrackerNodeMajorVersion1, 1. },
+        { kTrackerNodeMajorVersion, 2. },
+    };
+    for (const auto& c : cases) {
+        SCOPED_TRACE("Tracker " + std::to_string(c.major));
+        if ( !hasInternalNodes(c.major) ) {
+            continue;
+        }
+        NodePtr tracker = createVersion(nodes, PLUGINID_NATRON_TRACKER, c.major);
+        ASSERT_TRUE( bool(tracker) );
+        KnobDoublePtr warnAbove = std::dynamic_pointer_cast<KnobDouble>( tracker->getKnobByName("fittingErrorWarnAbove") );
+        ASSERT_TRUE( bool(warnAbove) );
+        EXPECT_EQ( c.defaultValue, warnAbove->getDefaultValue(0) );
+        EXPECT_EQ( c.defaultValue, warnAbove->getValue() );
+        if (c.major != kTrackerNodeMajorVersion1) {
+            continue;
+        }
+        // saved as Natron 2.5 saves it: without the parameter, at its default
+        const NodeSerializationPtr saved = saveAndLoadAsVersion(NodeSerialization(tracker), NODE_SERIALIZATION_INTRODUCES_TRACKER_CONTEXT);
+        ASSERT_TRUE( bool(saved) );
+        for (const KnobSerializationPtr& k : saved->getKnobsValues()) {
+            EXPECT_NE( "fittingErrorWarnAbove", k->getName() ) << "a parameter at its default is saved";
+        }
+        NodePtr loaded = loadTracker(nodes, saved, "LoadedDefault25");
+        ASSERT_TRUE( bool(loaded) );
+        KnobDoublePtr loadedWarnAbove = std::dynamic_pointer_cast<KnobDouble>( loaded->getKnobByName("fittingErrorWarnAbove") );
+        ASSERT_TRUE( bool(loadedWarnAbove) );
+        EXPECT_EQ( 1., loadedWarnAbove->getValue() ) << "a Tracker of Natron 2.5 at the default";
     }
 }
 

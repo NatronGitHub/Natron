@@ -217,13 +217,20 @@ GCC_DIAG_ON(maybe-uninitialized)
 #define kTrackerParamFittingError "fittingError"
 #define kTrackerParamFittingErrorLabel "Fitting Error (px)"
 #define kTrackerParamFittingErrorHint "This parameter indicates the error for each frame of the fitting of the model (i.e: Transform / CornerPin) to the tracks data. This value is in pixels and represents the root mean square of the errors of the tracks; with Robust Model checked, it is weighted as the robust solver weights the tracks, and a track far from the model counts less. The error of a track is " \
-    "half the distance between the tracked point and its reference point moved by the fitted model (the solvers split the error between the two images). "
+    "the distance between the tracked point and its reference point moved by the fitted model."
+// The hint in a Tracker 1 (kTrackerNodeMajorVersion1), the Tracker of Natron 2.5, which reports the Fitting Error of
+// Natron 2.5.0 (Robust::ProsacKernelAdaptor::Natron25FittingError())
+#define kTrackerParamFittingErrorHintNatron25 "This parameter indicates the error for each frame of the fitting of the model (i.e: Transform / CornerPin) to the tracks data, " \
+    "computed as in Natron 2.5, which this version of the Tracker (the one of the projects and PyPlugs of Natron 2.5) keeps so that Warn If Error Is Above warns as it did. " \
+    "The error of a track is about half the distance in pixels between the tracked point and its reference point moved by the fitted model for a CornerPin, and about a quarter of it " \
+    "for a Transform of a landscape image. The value is their root mean square over the tracks close to the model (over all the tracks when none is close), or, with Robust Model checked, their weighted root mean square " \
+    "over all the tracks divided by the square root of the number of tracks. New Trackers report the root mean square of the distances."
 
 #define kTrackerParamFittingErrorWarnValue "fittingErrorWarnAbove"
 #define kTrackerParamFittingErrorWarnValueLabel "Warn If Error Is Above"
 #define kTrackerParamFittingErrorWarnValueHint "A warning will appear if the model fitting error reaches this value (or higher). The warning indicates that " \
     "the calculated model is probably poorly suited for the stabilization/match-move you want to achieve and you should either refine your tracking data or pick " \
-    "another model"
+    "another model. The default is 2 pixels, or 1 on the Fitting Error of Natron 2.5 in the Trackers of the projects and PyPlugs of Natron 2.5."
 
 #define kTrackerParamFittingErrorWarning "fittingErrorWarning"
 #define kTrackerParamFittingErrorWarningLabel "Incorrect model"
@@ -355,6 +362,20 @@ public:
     mv::KalmanFilterState mvState;
 };
 
+
+// The Fitting Error that a Tracker reports (and compares with Warn If Error Is Above), by its major
+// (trackerFittingErrorOfMajor())
+enum TrackerFittingErrorEnum
+{
+    eTrackerFittingErrorDistance, // the distance between the tracks and the model (a Tracker 2)
+    eTrackerFittingErrorNatron25 // the one of Natron 2.5.0 (a Tracker 1, Robust::ProsacKernelAdaptor::Natron25FittingError())
+};
+
+inline TrackerFittingErrorEnum
+trackerFittingErrorOfMajor(int trackerMajorVersion)
+{
+    return (trackerMajorVersion >= kTrackerNodeMajorVersion) ? eTrackerFittingErrorDistance : eTrackerFittingErrorNatron25;
+}
 
 class TrackerContextPrivate
     : public QObject
@@ -499,6 +520,7 @@ public:
         int jitterPeriod;
         bool jitterAdd;
         bool robustModel;
+        TrackerFittingErrorEnum fittingErrorKind = eTrackerFittingErrorDistance;
         double maxFittingError;
         std::vector<TrackMarkerPtr> allMarkers;
     };
@@ -604,9 +626,11 @@ public:
      * @brief Computes the translation, rotation and scale that best fit the set of correspondences x1 and x2.
      * Requires at least 2 point. x1 and x2 must have the same size.
      * This function throws an exception with an error message upon failure.
+     * RMS: the Fitting Error of the kind fittingError, in pixels (also for computeHomographyFromNPoints()).
      **/
     static void computeSimilarityFromNPoints(const bool dataSetIsManual,
                                              const bool robustModel,
+                                             const TrackerFittingErrorEnum fittingError,
                                              const std::vector<Point>& x1,
                                              const std::vector<Point>& x2,
                                              int w1, int h1, int w2, int h2,
@@ -621,6 +645,7 @@ public:
      **/
     static void computeHomographyFromNPoints(const bool dataSetIsManual,
                                              const bool robustModel,
+                                             const TrackerFittingErrorEnum fittingError,
                                              const std::vector<Point>& x1,
                                              const std::vector<Point>& x2,
                                              int w1, int h1, int w2, int h2,
@@ -664,6 +689,7 @@ public:
                                                          int jitterPeriod,
                                                          bool jitterAdd,
                                                          bool robustModel,
+                                                         TrackerFittingErrorEnum fittingError,
                                                          const std::vector<TrackMarkerPtr>& allMarkers);
 
     CornerPinData computeCornerPinParamsFromTracksAtTime(double refTime,
@@ -671,6 +697,7 @@ public:
                                                          int jitterPeriod,
                                                          bool jitterAdd,
                                                          bool robustModel,
+                                                         TrackerFittingErrorEnum fittingError,
                                                          const std::vector<TrackMarkerPtr>& allMarkers);
 
 
