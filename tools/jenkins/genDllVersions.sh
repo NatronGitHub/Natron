@@ -440,8 +440,7 @@ runtime_qt_root() { # runtime_qt_root <file> <its QT_LEFT_OUT entry>
             names+=("$d")
         fi
     done <<< "${DEPS[$1]}"
-    # A missing Qt import, even of a listed module (e.g. Qt5Svg.dll: MSYS2's qt5-svg is not
-    # installed), leaves the module out: it could not load.
+    # A missing Qt import, even of a listed module, leaves the module out: it could not load.
     while IFS= read -r d; do
         natron_qt_module_of "$d"
         if [ -n "$d" ] && [ -n "$REPLY" ]; then
@@ -461,10 +460,10 @@ for m in "$SDK_HOME"/bin/Qt"${QT_VERSION_MAJOR}"*.dll; do
     fi
 done
 for m in "$QT_PLUGINS_DIR"/*/*.dll; do
-    if natron_qt_plugin_dir_shipped "$(dirname "$m")"; then
+    if natron_qt_plugin_shipped "$m"; then
         runtime_qt_root "$m" "${m#"$QT_PLUGINS_DIR"/}"
     else
-        QT_LEFT_OUT+=("${m#"$QT_PLUGINS_DIR"/}") # (e.g. qmltooling)
+        QT_LEFT_OUT+=("${m#"$QT_PLUGINS_DIR"/}") # (e.g. qmltooling, imageformats/qtiff.dll)
     fi
 done
 for m in "$PY_LIBDIR"/lib-dynload/*.pyd "$PY_LIBDIR"/site-packages/shiboken"${PYSIDE_MAJOR}"/*.pyd; do

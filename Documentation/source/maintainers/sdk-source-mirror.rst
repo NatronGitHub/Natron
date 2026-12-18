@@ -255,7 +255,12 @@ Layout, under ``Third_Party/Sources``:
   (the packages' ``SOURCES.txt``, the manifest of every source, and on macOS
   the Portfile and ``files/`` of every bundled port, with the PortGroups they
   use and the revision of their ports tree) and
-  ``SOURCES-MANIFEST-<platform>.txt``;
+  ``SOURCES-MANIFEST-<platform>.txt``. ``<platform>`` is ``linux-<arch>``,
+  ``macos-<arch>`` or ``windows-<arch>`` for the packages, and
+  ``<platform>-sdk-<arch>`` for an SDK; the qt6 SDKs of Linux and macOS are
+  ``linux-qt6-sdk-<arch>`` and ``macos-qt6-sdk-<arch>``, so that the two
+  SDKs built from one commit keep a manifest each (Windows has one package
+  repository for both flavours);
 - ``<repo>-<commit>/``: the same, for each commit of a plug-in repository
   (openfx-io, openfx-arena, openfx-gmic, openfx-misc) that has bundles of
   its own (see "The plug-in repositories' bundles" below).

@@ -119,4 +119,20 @@ rm -rf "$tmp/serve"
 serve me/Natron good.zip "$(sha "$tmp/zip/good.zip")"
 check "the fork's zip first" 0 "Fetched $zip from https://github.com/me/Natron"
 
+
+# the overrides of each flavour (the real natron_repo_common.sh: definitions only)
+overrides() {
+    # shellcheck source=tools/MINGW-packages/natron_repo_common.sh
+    (export SDK_FLAVOUR=$1; source "$(dirname "$script")/../../tools/MINGW-packages/natron_repo_common.sh"; natron_repo_overrides | paste -sd' ' -)
+}
+for t in "qt5|freetype qt5-base libultrahdr" "|freetype qt5-base libultrahdr" "qt6|freetype libultrahdr"; do
+    f=${t%%|*} want=${t#*|}
+    got=$(overrides "$f")
+    if [ "$got" = "$want" ]; then
+        echo "PASS the overrides of flavour ${f:-(default)}"
+    else
+        echo "FAIL the overrides of flavour ${f:-(default)}: $got, expected $want"; failed=1
+    fi
+done
+
 exit "$failed"

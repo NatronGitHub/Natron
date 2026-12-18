@@ -108,6 +108,17 @@ jobs:
           install: git unzip zip diffutils
           pacboy: wget:p ntldd:p
 
+      - name: SDK flavour
+        # the flavour of this branch's builds (natron_sdk_flavour of release-ref.sh: qt5 on RB-2.6,
+        # qt6 after it), for install_natron_pacman_repo.sh and the natron-build-deps meta package,
+        # so that this file is the same on every branch
+        run: |
+          . tools/jenkins/release-ref.sh
+          b=$(natron_sdk_branch "${GITHUB_BASE_REF:-$GITHUB_REF_NAME}" .) && f=$(natron_sdk_flavour "$b") ||
+            { echo "::error::no SDK flavour for ${GITHUB_BASE_REF:-$GITHUB_REF_NAME} (release-ref.sh natron_sdk_branch, natron_sdk_flavour)"; exit 1; }
+          echo "SDK flavour of $b: $f"
+          echo "SDK_FLAVOUR=$f" >> "$GITHUB_ENV"
+
       - name: Package repository version
         id: repo
         run: |
@@ -129,11 +140,11 @@ jobs:
           NATRON_REPO_NO_LOCAL_BUILD=1 ${GITHUB_WORKSPACE}/.github/workflows/install_natron_pacman_repo.sh ${GITHUB_WORKSPACE} ${GITHUB_WORKSPACE}/natron_pacman_repo
           # gtest (Google Test, for Tests.exe) is a dependency of natron-build-deps-common 2026.11-6, which
           # the package repository zips up to 20261126-2 predate: also install it by name (MSYS2's package)
-          pacman -S --needed --noconfirm --overwrite "*" ${MINGW_PACKAGE_PREFIX}-natron-build-deps-qt5 ${MINGW_PACKAGE_PREFIX}-gtest
+          pacman -S --needed --noconfirm --overwrite "*" ${MINGW_PACKAGE_PREFIX}-natron-build-deps-${SDK_FLAVOUR} ${MINGW_PACKAGE_PREFIX}-gtest
           # With --noconfirm, pacman silently skips a target whose dependencies
           # cannot be resolved and exits 0: check that it was really installed.
-          if ! pacman -Q ${MINGW_PACKAGE_PREFIX}-natron-build-deps-qt5 ${MINGW_PACKAGE_PREFIX}-gtest; then
-            echo "::error::${MINGW_PACKAGE_PREFIX}-natron-build-deps-qt5 or ${MINGW_PACKAGE_PREFIX}-gtest could not be installed (unresolvable dependencies, see above)"
+          if ! pacman -Q ${MINGW_PACKAGE_PREFIX}-natron-build-deps-${SDK_FLAVOUR} ${MINGW_PACKAGE_PREFIX}-gtest; then
+            echo "::error::${MINGW_PACKAGE_PREFIX}-natron-build-deps-${SDK_FLAVOUR} or ${MINGW_PACKAGE_PREFIX}-gtest could not be installed (unresolvable dependencies, see above)"
             exit 1
           fi
 
@@ -264,7 +275,7 @@ jobs:
 
       - name: Uninstall Natron dependencies
         run: |
-          pacman -Rs --noconfirm ${MINGW_PACKAGE_PREFIX}-natron-build-deps-qt5
+          pacman -Rs --noconfirm ${MINGW_PACKAGE_PREFIX}-natron-build-deps-${SDK_FLAVOUR}
 
       - name: Upload the portable zip
         # the zip itself (stored, not compressed again), which natron-tests unzips and tests: the

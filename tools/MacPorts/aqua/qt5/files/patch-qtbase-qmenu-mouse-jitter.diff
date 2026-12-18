@@ -1,0 +1,29 @@
+QMenu: make less sensitive to mouse jitter (QTBUG-57849)
+
+Backport of Qt 6.0 commit 4292ad0292e719bf57b2bd1e8b2d1e156264faad
+(https://github.com/qt/qtbase/commit/4292ad0292e719bf57b2bd1e8b2d1e156264faad),
+by Volker Hilsheimer, to Qt 5.15 (e->globalPos() for Qt 6's
+e->globalPosition().toPoint()):
+
+  On systems where a right-press brings up the menu, the next mouse
+  move will select an action, even if it's just a move by a single pixel.
+  This makes it too easy to activate an action on e.g a context menu
+  accidentially when the button is released.
+
+  Ignore the first couple of mouse moves, using the same logic that
+  prevents accidental tearing off.
+
+Natron: a short right-click in the node graph triggered the first item of
+its context menu (NatronGitHub/Natron#3014).
+
+--- src/widgets/widgets/qmenu.cpp.orig
++++ src/widgets/widgets/qmenu.cpp
+@@ -3473,7 +3473,7 @@
+         return;
+ 
+     d->motions++;
+-    if (d->motions == 0)
++    if (!d->hasMouseMoved(e->globalPos()))
+         return;
+ 
+     d->hasHadMouse = d->hasHadMouse || rect().contains(e->pos());

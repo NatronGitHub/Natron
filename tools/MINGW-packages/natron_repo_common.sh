@@ -85,8 +85,8 @@ natron_repo_add_package() {
 # that an MSYS2 rebuild or update with the fix wins automatically (and the
 # Natron package should then be removed from tools/MINGW-packages).
 # Names without ${MINGW_PACKAGE_PREFIX}-.
-# A package that is not built for the current environment (qt5-base: CLANGARM64 only) is not in
-# its [natron] repository, and is skipped.
+# A package that is not built for the current environment (its mingw_arch) is not in its
+# [natron] repository, and is skipped.
 NATRON_REPO_OVERRIDES="
 freetype
 qt5-base
@@ -95,18 +95,36 @@ libultrahdr
 # Overrides whose fix must not be lost: if MSYS2's package is not older than
 # Natron's, natron_repo_install_overrides fails instead of keeping MSYS2's, until
 # someone has checked that MSYS2's has the fix (and deleted the Natron package).
-# qt5-base: without the QMutex fix of #1453, a render thread can hang on ARM64 (#1451).
+# qt5-base: without the QMutex fix of #1453, a render thread can hang on ARM64 (#1451); without
+# the QMenu fix (QTBUG-57849), a short right-click triggers a menu item (#3014).
 # libultrahdr: MSYS2's is built with OpenGL ES, and would bring ANGLE's libEGL.dll and
 # libGLESv2.dll into the installers; MSYS2 won't change that, so rebase Natron's instead.
 NATRON_REPO_OVERRIDES_REQUIRED="
 qt5-base
 libultrahdr
 "
+# Overrides that only the qt5 flavour installs (SDK_FLAVOUR, default qt5; the repository has the
+# packages of both, natron-build-deps-qt5 and natron-build-deps-qt6): the Qt 6 builds (RB-2.7)
+# use MSYS2's qt6-base, which needs neither fix, and no Qt 5.
+NATRON_REPO_OVERRIDES_QT5="
+qt5-base
+"
+
+# natron_repo_overrides: the NATRON_REPO_OVERRIDES of the flavour, one per line
+natron_repo_overrides() {
+  local name
+  for name in ${NATRON_REPO_OVERRIDES}; do
+    if [[ ${SDK_FLAVOUR:-qt5} != qt5 && " ${NATRON_REPO_OVERRIDES_QT5//$'\n'/ } " == *" ${name} "* ]]; then
+      continue
+    fi
+    echo "${name}"
+  done
+}
 
 natron_repo_install_overrides() {
   local msys_repo="${MSYSTEM,,}"
   local name pkg natron_ver msys_ver
-  for name in ${NATRON_REPO_OVERRIDES}; do
+  for name in $(natron_repo_overrides); do
     pkg="${MINGW_PACKAGE_PREFIX}-${name}"
     natron_ver=$(pacman -Sl natron 2>/dev/null | awk -v p="${pkg}" '$2 == p {print $3}')
     if [[ -z ${natron_ver} ]]; then

@@ -10,7 +10,7 @@ name: macOS SDK stage
 # the pinned SDK (mode update: its full archive, <id>-full.tar.zst, with MacPorts' port archives),
 # from another one (from: an asset of the macos-sdk release), or from nothing (mode scratch). The
 # stage that finishes lists the SDK's sources (macos_sdk.sh sources) and saves the SDK as the
-# artifact <id>, natron-sdk-macos-<arch>-<key>-<YYYYMMDD>-<run> (macos_sdk.sh save): its
+# artifact <id>, natron-sdk-macos[-qt6]-<arch>-<key>-<YYYYMMDD>-<run> (macos_sdk.sh save): its
 # archive for the builds, its full archive, the SHA-256 that a pin records, and the directions to
 # its source. Two bounds make a run that would rebuild for days fail early, with the recovery in
 # its error: an update fails after UPDATE_MAX_STAGES stages, and provision.sh fails on ports whose
@@ -23,6 +23,11 @@ on:
       arch:
         type: string
         required: true
+      # qt5 or qt6 (macos_sdk.sh's and provision.sh's SDK_FLAVOUR); a later stage continues the
+      # flavour of the first
+      flavour:
+        type: string
+        default: qt5
       # the runner that builds it: macOS 15 for the 14.0 target (see macos_dmg.yml)
       runner:
         type: string
@@ -38,6 +43,12 @@ on:
       # <id>-full.tar.zst), or an SDK made before the pins (<from>.tar.zst, which has MacPorts'
       # port archives); empty: the pinned one
       from:
+        type: string
+        default: ''
+      # stage 1, mode update, no from: the branch of the pin line of the SDK to start from
+      # (macos_sdk.sh SDK_BRANCH); empty: macos_sdk.sh branch (for the other flavour than the
+      # branch's, the flavour's branch: a qt6 SDK on RB-2.6 starts from RB-2.7's pin)
+      pins_branch:
         type: string
         default: ''
       # stages > 1: the state artifact of the previous stage, in this run
@@ -65,6 +76,9 @@ permissions:
   # the SDK artifacts of earlier runs
   actions: read
 
+env:
+  SDK_FLAVOUR: ${{ inputs.flavour }}
+
 jobs:
   # stage 1: the id of the new SDK and the SDK to start from, on a Linux runner
   find:
@@ -87,15 +101,17 @@ jobs:
           ARCH: ${{ inputs.arch }}
           MODE: ${{ inputs.mode }}
           FROM: ${{ inputs.from }}
+          SDK_BRANCH: ${{ inputs.pins_branch }}
         run: |
           tool=.github/workflows/macos_sdk.sh
-          # the new SDK: its definition key, the UTC date and this run
-          id=natron-sdk-macos-$ARCH-$("$tool" key)-$(date -u +%Y%m%d)-$GITHUB_RUN_ID
+          # the new SDK: its flavour's prefix, its definition key, the UTC date and this run
+          prefix=$("$tool" prefix "$ARCH")
+          id=$prefix$("$tool" key)-$(date -u +%Y%m%d)-$GITHUB_RUN_ID
           case $MODE in
             scratch) name=- run=- file=- what=scratch ;;
             update)
               what=update
-              if [[ $FROM =~ ^natron-sdk-macos-$ARCH-[0-9a-f]+-[0-9]+-[0-9]+$ ]]; then
+              if [[ $FROM =~ ^${prefix}[0-9a-f]+-[0-9]+-[0-9]+$ ]]; then
                 # an SDK id: its full archive (port needs the port archives to update it)
                 name=$FROM-full run=release file=natron-sdk-full.tar.zst
               elif [ -n "$FROM" ]; then
@@ -110,7 +126,7 @@ jobs:
               fi ;;
             *) echo "::error::mode is update or scratch, not $MODE"; exit 1 ;;
           esac
-          echo "$ARCH SDK $id: $what ${name} (run ${run})"
+          echo "$ARCH $SDK_FLAVOUR SDK $id: $what ${name} (run ${run})"
           { echo "id=$id"; echo "name=$name"; echo "run=$run"; echo "file=$file"; echo "what=$what"; } >> "$GITHUB_OUTPUT"
 
   sdk:

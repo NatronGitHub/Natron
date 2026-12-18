@@ -12,6 +12,8 @@
 #   SDK steps: disk nobrew clt macports macports_conf overlay sync pins osmesa compiler tools libs python_qt
 #              dmgtools rebuild_target fixups
 #   env:       REDO="step..." re-runs steps already marked done; PROXY=socks5h://... for internet access
+#              SDK_FLAVOUR=qt5 (default: Qt 5.15, PySide2, Python 3.11) or qt6 (Qt 6.12, PySide6,
+#              Python 3.13): the flavour of the SDK, which never changes in an existing SDK
 #              BUNDLE_ONLY_REBUILD=1: on a macOS newer than the target (GitHub's macos-15 runners),
 #              install from MacPorts' binary archives, and rebuild from source only the ports whose
 #              files go into the DMG (bundled_ports), not the build tools; "update" upgrades only
@@ -134,9 +136,23 @@ port_retry() {
     return 1
 }
 nopy="-python27 -python38 -python39 -python310 -python311 -python312 -python313 -python314"
-# Python of the Qt5 SDK: 3.11 (Python version policy, see INSTALL_MACOS.md section 8; 3.10 is EOL)
-pyver=3.11
+# The flavour (Python version policy, see INSTALL_MACOS.md section 8; VFX Reference Platform
+# CY2027, except Qt 6): qt5, the overlay's qt5 (Qt 5.15) with py311-pyside2 and Python 3.11 (3.10
+# is EOL), the SDK of RB-2.6's builds; qt6, MacPorts' qt6 ports (the latest Qt 6.x release, 6.12.1 today) with the
+# overlay's py313-pyside6 (MacPorts' PySide6 with only the shipped modules) and Python 3.13, the SDK
+# of RB-2.7's Qt 6 builds. pyside: the
+# PySide port, its Python module and the generator's name; qtports: the prefix of the Qt ports;
+# qtpy: the QtPy wheel (QtPy 2 for PySide6) and its sha256.
+SDK_FLAVOUR=${SDK_FLAVOUR:-qt5}
+case $SDK_FLAVOUR in
+    qt5) pyver=3.11 pyside=pyside2 qtports=qt5- qtpy="1.11.2 83c502973e9fdd7b648d8267a421229ea3d9a0651c22e4c65a4d9228479c39b6" ;;
+    qt6) pyver=3.13 pyside=pyside6 qtports=qt6- qtpy="2.4.3 72095afe13673e017946cc258b8d5da43314197b741ed2890e563cf384b51aa1" ;;
+    *) echo "provision.sh: SDK_FLAVOUR is qt5 or qt6, not $SDK_FLAVOUR" >&2; exit 2 ;;
+esac
 pyv=${pyver/./}
+# PySide2 or PySide6, shiboken2 or shiboken6
+pysidemod=PySide${pyside#pyside}
+shiboken=shiboken${pyside#pyside}
 # openimageio's python variants: only the SDK's (its Portfile defaults to the newest Python)
 oiio_python_variants() {
     local v out=+python$pyv
@@ -513,7 +529,7 @@ step_libs() {
     $PORT install ffmpeg +gpl2 +highbitdepth +natronmini
     # COMMERCIAL builds (NATRON_LICENSE=COMMERCIAL): LGPL FFmpeg, LibRaw and libheif in libexec
     $PORT install ffmpeg-lgpl libraw-lgpl libheif-lgpl
-    # openimageio +python$pyv (and py$pyv-pyside2, step_python_qt) pull NumPy in: install it first,
+    # openimageio +python$pyv (and py$pyv-$pyside, step_python_qt) pull NumPy in: install it first,
     # without gfortran, to keep gcc15 and libgcc out. The VFX Reference Platform CY2027 allows
     # NumPy 2.4 (https://vfxplatform.com/#reference-platform); nothing here pins the version.
     $PORT install py$pyv-numpy -gfortran
@@ -540,17 +556,29 @@ print(u["url"], u["digests"]["sha256"])' < "$d/release.json")
 step_python_qt() {
     $PORT install py$pyv-pip
     $PORT install py$pyv-sphinx
-    $PORT install qt5
-    $PORT install py$pyv-pyside2
+    # qt5: every module of the overlay's qt5 (the ones that the packages ship: tools/jenkins/qt-modules.sh);
+    # qt6: only the qt6 ports that py313-pyside6 depends on (qtbase, and qttools for UiTools, with
+    # what qttools needs: qtdeclarative, qtsvg, qtimageformats, qtshadertools, qtlanguageserver)
+    if [ "$SDK_FLAVOUR" = qt5 ]; then $PORT install qt5; fi
+    $PORT install py$pyv-$pyside
     sudo port select --set python python$pyv
     sudo port select --set python3 python$pyv
     sudo port select --set sphinx py$pyv-sphinx
-    pip_install_wheel QtPy 1.11.2 83c502973e9fdd7b648d8267a421229ea3d9a0651c22e4c65a4d9228479c39b6
+    # shellcheck disable=SC2086 # the version and the sha256
+    pip_install_wheel QtPy $qtpy
     local py=/opt/local/Library/Frameworks/Python.framework/Versions/$pyver
-    sudo ln -sf shiboken2-$pyver /opt/local/bin/shiboken2
+    if [ "$SDK_FLAVOUR" = qt5 ]; then sudo ln -sf shiboken2-$pyver /opt/local/bin/shiboken2; fi
     [ -e /opt/local/Library/lib ] || sudo ln -s Frameworks /opt/local/Library/lib
-    # the generator that Natron's CMake build uses (cmake/PySide2FromPython.cmake)
-    [ -x $py/lib/python$pyver/site-packages/shiboken2_generator/shiboken2 ]
+    # the generator that Natron's CMake build uses (qt5: cmake/PySide2FromPython.cmake; qt6: the
+    # Shiboken6Tools CMake package of py313-pyside6 +extracmakepcfiles, in /opt/local/lib/cmake)
+    [ -x $py/lib/python$pyver/site-packages/${shiboken}_generator/$shiboken ]
+    if [ "$SDK_FLAVOUR" = qt6 ]; then
+        for f in PySide6/PySide6Config.cmake Shiboken6/Shiboken6Config.cmake Shiboken6Tools/Shiboken6ToolsConfig.cmake; do
+            [ -f "/opt/local/lib/cmake/$f" ] || { echo "Error: no /opt/local/lib/cmake/$f (py$pyv-pyside6 +extracmakepcfiles)"; return 1; }
+        done
+    fi
+    # the PySide modules that Natron loads (typesystem_*.xml, AppManager.cpp's qtpy imports)
+    python$pyver -c "import $pysidemod.QtCore, $pysidemod.QtGui, $pysidemod.QtWidgets, $pysidemod.QtUiTools, qtpy.QtCore, qtpy.QtGui; print('$pysidemod', $pysidemod.__version__, 'Qt', $pysidemod.QtCore.qVersion())"
 }
 
 # Idempotent fixes of installed files that a port upgrade may undo, and the port selections
@@ -563,7 +591,7 @@ step_fixups() {
     sudo port select --set python python$pyv
     sudo port select --set python3 python$pyv
     sudo port select --set sphinx py$pyv-sphinx
-    sudo ln -sf shiboken2-$pyver /opt/local/bin/shiboken2
+    if [ "$SDK_FLAVOUR" = qt5 ]; then sudo ln -sf shiboken2-$pyver /opt/local/bin/shiboken2; fi
     [ -e /opt/local/Library/lib ] || sudo ln -s Frameworks /opt/local/Library/lib
     if [ -x /opt/local/bin/dmgbuild-$pyver ]; then sudo ln -sf dmgbuild-$pyver /opt/local/bin/dmgbuild; fi
     no_unwanted_ports
@@ -573,12 +601,12 @@ step_fixups() {
 gcc_ports_re='gcc[0-9]+(-libcxx)?|libgcc[0-9]*'
 
 # Ports that the SDK must not have: GCC (its runtime came only with the +gfortran variants of NumPy
-# and FFTW; py$pyv-numpy is installed -gfortran), and qt5-qtwebengine with pulseaudio and FFTW
-# (the overlay's py$pyv-pyside2 doesn't need it). Fail if one is installed, so that a new
-# dependency on it, or a skipped cleanup in step_update, shows.
+# and FFTW; py$pyv-numpy is installed -gfortran), and QtWebEngine (qt5-qtwebengine,
+# qt6-qtwebengine) with pulseaudio and FFTW (the overlay's py$pyv-$pyside doesn't need it). Fail
+# if one is installed, so that a new dependency on it, or a skipped cleanup in step_update, shows.
 no_unwanted_ports() {
     local ports
-    ports=$(port -q installed 2>/dev/null | awk -v re="^($gcc_ports_re|qt5-qtwebengine|pulseaudio|fftw-3|fftw-3-single)\$" '$1 ~ re {print $1}' | sort -u) || return 1
+    ports=$(port -q installed 2>/dev/null | awk -v re="^($gcc_ports_re|qt5-qtwebengine|qt6[0-9]*-qtwebengine|pulseaudio|fftw-3|fftw-3-single)\$" '$1 ~ re {print $1}' | sort -u) || return 1
     if [ -n "$ports" ]; then
         ports=$(tr '\n' ' ' <<< "$ports")
         echo "Error: ports that the SDK must not have are installed: ${ports% } (port -q dependents ${ports% } shows what needs them)"
@@ -653,18 +681,18 @@ step_pins() {
     done
 }
 
-# An SDK provisioned with an older Python (3.10 until 2026-11-17): install the py$pyv ports
+# An SDK provisioned with an older Python (qt5: 3.10 until 2026-11-17): install the py$pyv ports
 # and switch openimageio's python variant. Each check looks at the result of the step, not at
 # a marker, so that an interrupted migration is completed by the next update (python_qt and
 # dmgtools are idempotent). The fixups step, run after update, then selects python$pyv and
 # re-creates the links. The old pyNNN ports are left installed (see INSTALL_MACOS.md to remove them).
 step_python_migrate() {
     local site=/opt/local/Library/Frameworks/Python.framework/Versions/$pyver/lib/python$pyver/site-packages
-    if ! port -q installed py$pyv-pyside2 2>/dev/null | grep -q '(active)' ||
-        ! [ -x $site/shiboken2_generator/shiboken2 ] ||
-        ! python$pyver -c 'import qtpy, PySide2.QtCore' 2>/dev/null; then
+    if ! port -q installed py$pyv-$pyside 2>/dev/null | grep -q '(active)' ||
+        ! [ -x $site/${shiboken}_generator/$shiboken ] ||
+        ! python$pyver -c "import qtpy, $pysidemod.QtCore" 2>/dev/null; then
         echo "===== installing the Python $pyver ports"
-        # NumPy without gfortran before py$pyv-pyside2 and openimageio pull it in (see step_libs)
+        # NumPy without gfortran before py$pyv-$pyside and openimageio pull it in (see step_libs)
         $PORT install py$pyv-numpy -gfortran
         step_python_qt
     fi
@@ -679,7 +707,7 @@ step_python_migrate() {
 }
 
 # The ports whose files go into the DMG (tools/jenkins/build-OSX-installer.sh): the ports that
-# step_libs and step_python_qt install, libomp, every qt5 subport, and the ports owning the
+# step_libs and step_python_qt install, libomp, every Qt subport (qt5- or qt6-), and the ports owning the
 # libraries that their Mach-O files link (otool -L), recursively. When this list misses a port,
 # the minos check of the DMG fails and lists its files: add the port to bundle_roots.
 # bundled_ports -n (for step_update) adds the ports owning a file of the same name as one of their
@@ -689,8 +717,8 @@ step_python_migrate() {
 bundle_roots() {
     echo dbus glib2 libjpeg-turbo libpng tiff expat libmng boost cairo x264 x265 libvpx libraw \
         openexr minizip-ng pystring opencolorio opencolorio1 seexpr211 librsvg poppler librevenge \
-        libcdr-0.1 sox libzip ImageMagick7 ffmpeg openimageio python$pyv py$pyv-pyside2 libomp
-    port -q installed active | awk '$1 ~ /^qt5-/ {print $1}'
+        libcdr-0.1 sox libzip ImageMagick7 ffmpeg openimageio python$pyv py$pyv-$pyside libomp
+    port -q installed active | awk -v p="$qtports" 'index($1, p) == 1 {print $1}'
 }
 macho_files() { # NUL-separated paths on stdin: print the Mach-O files
     LC_ALL=C xargs -0 file -N -F $'\t' | LC_ALL=C awk -F '\t' '$2 ~ /Mach-O/ && $1 !~ / \(for architecture [^)]*\):?$/ {print $1}'

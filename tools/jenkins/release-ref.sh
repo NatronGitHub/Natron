@@ -67,6 +67,26 @@ natron_sdk_branch() {
     fi
 }
 
+# natron_sdk_flavour BRANCH: the SDK flavour of the builds of the release branch BRANCH (RB-X.Y,
+# natron_sdk_branch): qt5 (Qt 5.15, PySide2, Python 3.11) up to RB-2.6, qt6 (Qt 6, PySide6, Python
+# 3.13) after it. The default of macos_sdk.sh and linux_sdk.sh, so that the workflows that use the
+# pinned SDKs are the same files on every branch. Returns 1 if BRANCH is not RB-X.Y.
+natron_sdk_flavour() {
+    [[ ${1:-} =~ ^RB-([0-9]+)\.([0-9]+)$ ]] || return 1
+    if [ "${BASH_REMATCH[1]}" -lt 2 ] || { [ "${BASH_REMATCH[1]}" = 2 ] && [ "${BASH_REMATCH[2]}" -le 6 ]; }; then
+        echo qt5
+    else
+        echo qt6
+    fi
+}
+
+# natron_flavour_branch FLAVOUR: the release branch whose lines of tools/sdk-pins.txt a build of
+# the SDK flavour FLAVOUR on a branch of the other flavour uses: qt5 RB-2.6 (the last qt5 branch),
+# qt6 RB-2.7 (the first qt6 one). Returns 1 for another flavour.
+natron_flavour_branch() {
+    case ${1:-} in qt5) echo RB-2.6 ;; qt6) echo RB-2.7 ;; *) return 1 ;; esac
+}
+
 # natron_release_tag REF: if REF is a Natron release tag, prints "VERSION STATUS NUMBER", the
 # RELEASE_TAG, NATRON_DEV_STATUS and NATRON_BUILD_NUMBER of launchBuildMain.sh (v2.6.0-rc1:
 # "2.6.0-rc1 RC 1"; -alphaN: ALPHA, -betaN: BETA, -rcN or -RCN: RC, also with a dot, -rc.1; no
