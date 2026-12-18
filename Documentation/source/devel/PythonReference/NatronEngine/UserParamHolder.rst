@@ -30,12 +30,12 @@ Functions
 - def :meth:`createColorParam<NatronEngine.UserParamHolder.createColorParam>` (name, label, useAlpha)
 - def :meth:`createDouble2DParam<NatronEngine.UserParamHolder.createDouble2DParam>` (name, label)
 - def :meth:`createDouble3DParam<NatronEngine.UserParamHolder.createDouble3DParam>` (name, label)
-- def :meth:`createDoubleParam<NatronEngine.UserParamHolder.createDoubleParam>` (name, label)
+- def :meth:`createDoubleParam<NatronEngine.UserParamHolder.createDoubleParam>` (name, label[, dimension=1])
 - def :meth:`createFileParam<NatronEngine.UserParamHolder.createFileParam>` (name, label)
 - def :meth:`createGroupParam<NatronEngine.UserParamHolder.createGroupParam>` (name, label)
 - def :meth:`createInt2DParam<NatronEngine.UserParamHolder.createInt2DParam>` (name, label)
 - def :meth:`createInt3DParam<NatronEngine.UserParamHolder.createInt3DParam>` (name, label)
-- def :meth:`createIntParam<NatronEngine.UserParamHolder.createIntParam>` (name, label)
+- def :meth:`createIntParam<NatronEngine.UserParamHolder.createIntParam>` (name, label[, dimension=1])
 - def :meth:`createOutputFileParam<NatronEngine.UserParamHolder.createOutputFileParam>` (name, label)
 - def :meth:`createPageParam<NatronEngine.UserParamHolder.createPageParam>` (name, label)
 - def :meth:`createSeparatorParam<NatronEngine.UserParamHolder.createSeparatorParam>` (name, label)
@@ -191,18 +191,24 @@ This function will return a new parameter of type double with 3 dimensions.
     be expensive and thus allows you to make multiple changes to user parameters at once
     while keeping the user interface responsive.
 
-.. method:: UserParamHolder.createDoubleParam(name, label)
+.. method:: UserParamHolder.createDoubleParam(name, label[, dimension=1])
 
 
     :param name: :class:`str`
     :param label: :class:`str`
+    :param dimension: :class:`int`
     :rtype: :class:`DoubleParam<NatronEngine.DoubleParam>`
 
 
 Creates a new user :doc:`parameter<Param>` with the given *name* and *label*. See
 :ref:`here<autoVar>` for an explanation of the difference between the *name* and *label*.
-This function will return a new parameter of type double with single dimension.
+This function will return a new parameter of type double with a single dimension by default.
 A double is similar to a floating point value.
+With a *dimension* of 4 or more (e.g. a rectangle: x, y, width and height), it has that many values,
+which are read and set by dimension; 2 and 3 give the same as
+:func:`createDouble2DParam()<NatronEngine.UserParamHolder.createDouble2DParam>` and
+:func:`createDouble3DParam()<NatronEngine.UserParamHolder.createDouble3DParam>`. A *dimension* less than 1 raises
+:class:`ValueError`.
 
 .. warning::
 
@@ -288,16 +294,22 @@ This function will return a new parameter of type integer with 3 dimensions.
     be expensive and thus allows you to make multiple changes to user parameters at once
     while keeping the user interface responsive.
 
-.. method:: UserParamHolder.createIntParam(name, label)
+.. method:: UserParamHolder.createIntParam(name, label[, dimension=1])
 
 
     :param name: :class:`str`
     :param label: :class:`str`
+    :param dimension: :class:`int`
     :rtype: :class:`IntParam<NatronEngine.IntParam>`
 
 Creates a new user :doc:`parameter<Param>` with the given *name* and *label*. See
 :ref:`here<autoVar>` for an explanation of the difference between the *name* and *label*.
-This function will return a new parameter of type integer with a single dimension.
+This function will return a new parameter of type integer with a single dimension by default.
+With a *dimension* of 4 or more (e.g. a rectangle: x, y, width and height), it has that many values,
+which are read and set by dimension; 2 and 3 give the same as
+:func:`createInt2DParam()<NatronEngine.UserParamHolder.createInt2DParam>` and
+:func:`createInt3DParam()<NatronEngine.UserParamHolder.createInt3DParam>`. A *dimension* less than 1 raises
+:class:`ValueError`.
 
 .. warning::
 

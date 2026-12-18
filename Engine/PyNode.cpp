@@ -1315,12 +1315,18 @@ Effect::endChanges()
 
 IntParam*
 UserParamHolder::createIntParam(const QString& name,
-                                const QString& label)
+                                const QString& label,
+                                int dimension)
 {
     if ( raiseIfHolderCantChange(this, "createIntParam()") ) {
         return {};
     }
-    KnobIntPtr knob = _holder->createIntKnob(name.toStdString(), label.toStdString(), 1);
+    if (dimension < 1) {
+        PyErr_SetString(PyExc_ValueError, "createIntParam: the dimension must be 1 or more");
+
+        return nullptr;
+    }
+    KnobIntPtr knob = _holder->createIntKnob(name.toStdString(), label.toStdString(), dimension);
 
     if (knob) {
         KnobPagePtr userPage = _holder->getOrCreateUserPageKnob();
@@ -1328,7 +1334,8 @@ UserParamHolder::createIntParam(const QString& name,
             userPage->addKnob(knob);
         }
 
-        return new IntParam(knob);
+        // a Int2DParam or a Int3DParam for 2 or 3 dimensions, as createInt2DParam() and createInt3DParam()
+        return dynamic_cast<IntParam*>( Effect::createParamWrapperForKnob(knob) );
     } else {
         return 0;
     }
@@ -1378,12 +1385,18 @@ UserParamHolder::createInt3DParam(const QString& name,
 
 DoubleParam*
 UserParamHolder::createDoubleParam(const QString& name,
-                                   const QString& label)
+                                   const QString& label,
+                                   int dimension)
 {
     if ( raiseIfHolderCantChange(this, "createDoubleParam()") ) {
         return {};
     }
-    KnobDoublePtr knob = _holder->createDoubleKnob(name.toStdString(), label.toStdString(), 1);
+    if (dimension < 1) {
+        PyErr_SetString(PyExc_ValueError, "createDoubleParam: the dimension must be 1 or more");
+
+        return nullptr;
+    }
+    KnobDoublePtr knob = _holder->createDoubleKnob(name.toStdString(), label.toStdString(), dimension);
 
     if (knob) {
         KnobPagePtr userPage = _holder->getOrCreateUserPageKnob();
@@ -1391,7 +1404,8 @@ UserParamHolder::createDoubleParam(const QString& name,
             userPage->addKnob(knob);
         }
 
-        return new DoubleParam(knob);
+        // a Double2DParam or a Double3DParam for 2 or 3 dimensions, as createDouble2DParam() and createDouble3DParam()
+        return dynamic_cast<DoubleParam*>( Effect::createParamWrapperForKnob(knob) );
     } else {
         return 0;
     }

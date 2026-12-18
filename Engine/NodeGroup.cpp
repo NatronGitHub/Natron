@@ -44,6 +44,7 @@
 #include <QCoreApplication>
 #include <QHash>
 #include <QPointF>
+#include <QStringList>
 #include <QTextStream>
 
 #include <ofxImageEffect.h> // kOfxImageEffectFileParamName
@@ -2588,6 +2589,27 @@ exportKnobValues(int indentLevel,
     return hasExportedValue;
 } // exportKnobValues
 
+// The definition lines of the dimension guardedDimension of a user parameter (its default, its range...). For a
+// parameter of 4 or more dimensions (guardedDimension > 0), which Natron 2.5 creates with one value (exportUserKnob()),
+// they only run if the parameter has that dimension: Natron 2.5 doesn't check the dimension of these calls.
+static void
+writeDimensionLines(QTextStream& ts,
+                    int indentLevel,
+                    int guardedDimension,
+                    const QStringList& lines)
+{
+    if ( lines.isEmpty() ) {
+        return;
+    }
+    if (guardedDimension > 0) {
+        WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("if param.getNumDimensions() > ") + NUM_INT(guardedDimension) + QString::fromUtf8(":") );
+        ++indentLevel;
+    }
+    for (const QString& line : lines) {
+        WRITE_INDENT(indentLevel); WRITE_STRING(line);
+    }
+}
+
 // The creation of a user parameter, with its values unless withValues is false (the function of a PyPlug, see
 // pyPlugFunction(), creates them with their defaults; each of its nodes sets its values)
 static void
@@ -2637,12 +2659,21 @@ exportUserKnob(int indentLevel,
             createToken = QString::fromUtf8(".createInt3DParam(");
             break;
         default:
-            assert(false);
-            createToken = QString::fromUtf8(".createIntParam(");
             break;
         }
-        WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + createToken + ESC( isInt->getName() ) +
-                                                 QString::fromUtf8(", ") + ESC( isInt->getLabel() ) + QString::fromUtf8(")") );
+        const QString nameAndLabel = ESC( isInt->getName() ) + QString::fromUtf8(", ") + ESC( isInt->getLabel() );
+        if ( createToken.isEmpty() ) {
+            // e.g. a rectangle (4 values, #3048), by its dimension, which Natron 2.5 doesn't take: there, it gets one value,
+            // as the scripts that it wrote did, and only the lines of its first dimension (writeDimensionLines())
+            WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("try:");
+            WRITE_INDENT(indentLevel + 1); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createIntParam(") + nameAndLabel +
+                                                         QString::fromUtf8(", ") + NUM_INT( isInt->getDimension() ) + QString::fromUtf8(")") );
+            WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("except TypeError:");
+            WRITE_INDENT(indentLevel + 1); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createIntParam(") + nameAndLabel +
+                                                         QString::fromUtf8(")") );
+        } else {
+            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + createToken + nameAndLabel + QString::fromUtf8(")") );
+        }
 
 
         std::vector<int> defaultValues = isInt->getDefaultValues_mt_safe();
@@ -2654,24 +2685,22 @@ exportUserKnob(int indentLevel,
             int max = isInt->getMaximum(i);
             int dMin = isInt->getDisplayMinimum(i);
             int dMax = isInt->getDisplayMaximum(i);
+            QStringList lines;
             if (min != std::numeric_limits<int>::min()) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setMinimum(") + NUM_INT(min) + QString::fromUtf8(", ") +
-                                                         NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setMinimum(") + NUM_INT(min) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             }
             if (max != std::numeric_limits<int>::max()) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setMaximum(") + NUM_INT(max) + QString::fromUtf8(", ") +
-                                                         NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setMaximum(") + NUM_INT(max) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             }
             if (dMin != std::numeric_limits<int>::min()) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setDisplayMinimum(") + NUM_INT(dMin) + QString::fromUtf8(", ") +
-                                                         NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setDisplayMinimum(") + NUM_INT(dMin) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             }
             if (dMax != std::numeric_limits<int>::max()) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setDisplayMaximum(") + NUM_INT(dMax) + QString::fromUtf8(", ") +
-                                                         NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setDisplayMaximum(") + NUM_INT(dMax) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             }
-            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setDefaultValue(") + NUM_INT(defaultValues[i]) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")") );
-            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.restoreDefaultValue(") + NUM_INT(i) + QString::fromUtf8(")") );
+            lines << QString::fromUtf8("param.setDefaultValue(") + NUM_INT(defaultValues[i]) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
+            lines << QString::fromUtf8("param.restoreDefaultValue(") + NUM_INT(i) + QString::fromUtf8(")");
+            writeDimensionLines(ts, indentLevel, createToken.isEmpty() ? i : 0, lines);
         }
     } else if (isDouble) {
         QString createToken;
@@ -2686,12 +2715,21 @@ exportUserKnob(int indentLevel,
             createToken = QString::fromUtf8(".createDouble3DParam(");
             break;
         default:
-            assert(false);
-            createToken = QString::fromUtf8(".createDoubleParam(");
             break;
         }
-        WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + createToken + ESC( isDouble->getName() ) +
-                                                 QString::fromUtf8(", ") + ESC( isDouble->getLabel() ) + QString::fromUtf8(")") );
+        const QString nameAndLabel = ESC( isDouble->getName() ) + QString::fromUtf8(", ") + ESC( isDouble->getLabel() );
+        if ( createToken.isEmpty() ) {
+            // e.g. a rectangle (4 values, #3048), by its dimension, which Natron 2.5 doesn't take: there, it gets one value,
+            // as the scripts that it wrote did, and only the lines of its first dimension (writeDimensionLines())
+            WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("try:");
+            WRITE_INDENT(indentLevel + 1); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createDoubleParam(") + nameAndLabel +
+                                                         QString::fromUtf8(", ") + NUM_INT( isDouble->getDimension() ) + QString::fromUtf8(")") );
+            WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("except TypeError:");
+            WRITE_INDENT(indentLevel + 1); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createDoubleParam(") + nameAndLabel +
+                                                         QString::fromUtf8(")") );
+        } else {
+            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + createToken + nameAndLabel + QString::fromUtf8(")") );
+        }
         // "Use Point Interact" of a 2D parameter (#1526)
         if ( (isDouble->getDimension() == 2) && isDouble->getHasHostOverlayHandle() ) {
             WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("param.setUsePointInteract(True)");
@@ -2704,26 +2742,24 @@ exportUserKnob(int indentLevel,
             double max = isDouble->getMaximum(i);
             double dMin = isDouble->getDisplayMinimum(i);
             double dMax = isDouble->getDisplayMaximum(i);
+            QStringList lines;
             if (min != std::numeric_limits<double>::lowest()) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setMinimum(") + NUM_VALUE(min) + QString::fromUtf8(", ") +
-                                                         NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setMinimum(") + NUM_VALUE(min) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             }
             if (max != std::numeric_limits<double>::max()) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setMaximum(") + NUM_VALUE(max) + QString::fromUtf8(", ") +
-                                                         NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setMaximum(") + NUM_VALUE(max) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             }
             if (dMin != std::numeric_limits<double>::lowest()) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setDisplayMinimum(") + NUM_VALUE(dMin) + QString::fromUtf8(", ") +
-                                                         NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setDisplayMinimum(") + NUM_VALUE(dMin) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             }
             if (dMax != std::numeric_limits<double>::max()) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setDisplayMaximum(") + NUM_VALUE(dMax) + QString::fromUtf8(", ") +
-                                                         NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setDisplayMaximum(") + NUM_VALUE(dMax) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             }
             if (defaultValues[i] != 0.) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setDefaultValue(") + NUM_VALUE(defaultValues[i]) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")") );
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.restoreDefaultValue(") + NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setDefaultValue(") + NUM_VALUE(defaultValues[i]) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
+                lines << QString::fromUtf8("param.restoreDefaultValue(") + NUM_INT(i) + QString::fromUtf8(")");
             }
+            writeDimensionLines(ts, indentLevel, createToken.isEmpty() ? i : 0, lines);
         }
     } else if (isBool) {
         WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createBooleanParam(") + ESC( isBool->getName() ) +

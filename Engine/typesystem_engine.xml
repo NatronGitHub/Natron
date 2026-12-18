@@ -976,7 +976,7 @@
     </object-type>
     
     <object-type name="UserParamHolder" copyable="false">
-    	<modify-function signature="createIntParam(QString,QString)">
+    	<modify-function signature="createIntParam(QString,QString,int)">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
@@ -1000,7 +1000,7 @@
                 <insert-template name="ownedResultOrRaise"/>
             </inject-code>
         </modify-function>
-        <modify-function signature="createDoubleParam(QString,QString)">
+        <modify-function signature="createDoubleParam(QString,QString,int)">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
