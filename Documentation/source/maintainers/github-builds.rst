@@ -631,8 +631,12 @@ one ``<date>-<commit>``). natron_testing keeps only the latest, under its
 stable names. Each package job publishes to both releases through
 ``.github/workflows/publish_weekly.sh``, which uploads the build key last on
 natron-weekly, where it marks the build as complete (on natron_testing it goes
-up with the package). ``publish_weekly_test.sh`` tests it with a fake ``gh``,
-in ``ci.yml``.
+up with the package). With ``-S``, it first sends the package's
+corresponding source to the ``natron-sources`` and
+``natron-sources-upstream-<N>`` releases (a failure stops the job before the
+package is uploaded) and, last, deletes the ``natron-sources`` folders of the
+commits that have nothing published any more (:doc:`sdk-source-mirror`).
+``publish_weekly_test.sh`` tests it with a fake ``gh``, in ``ci.yml``.
 
 The update feeds
 ~~~~~~~~~~~~~~~~
@@ -1424,10 +1428,15 @@ Natron's GitHub releases are made from tags:
 
   ``tools/tart/natron-build.sh -b v2.6.0-rc1`` makes the same release build
   locally. A stable tag (``v2.6.0``) only triggers ``build_installer.yml``:
-  run ``linux_packages.yml`` and the macOS workflows by hand on the tag. ``linux_packages.yml`` attaches
-  every archive it built, with the test results, whatever they are; the
-  macOS workflows and ``build_installer.yml`` attach nothing unless their
-  Natron-Tests job passed.
+  run ``linux_packages.yml`` and the macOS workflows by hand on the tag.
+  ``linux_packages.yml`` attaches every archive it built, with the test
+  results, whatever they are, after their source (``attach_to_prerelease.sh
+  -S``). On a pre-release tag, the macOS workflows and
+  ``build_installer.yml`` attach their packages, after their source, only
+  if their Natron-Tests job passed. On a stable tag they attach nothing
+  (their ``release`` jobs run only on a pre-release tag's push): take the
+  DMGs, the Windows zips and ``Setup.exe`` files from the artifacts of the
+  tag's runs, publish their source, then attach them by hand, as below.
 - **Every** ``v*`` **tag** also runs ``ci.yml`` (Debug and Release),
   ``build_pacman_repo.yml`` and ``build_installer.yml`` (whose artifacts
   are then kept 90 days).
@@ -1445,11 +1454,36 @@ Natron's GitHub releases are made from tags:
   with the plug-in branch heads of that moment). If a test fails, withdraw
   the DMGs from the release until it is fixed (see "Test a DMG on a bare
   macOS 14" in ``tools/tart/README.md``).
-- **For each release, before it is announced**, stage and upload the source
-  code of its packages to SourceForge, and keep the "Source code:" line in the
-  release notes (see "The corresponding source of the packages" in
-  :doc:`sdk-source-mirror`); the sources of the packages of the weekly and
-  on-demand runs are uploaded on the day of each run.
+- **For each release, before it is announced**, check that the release has
+  the ``Natron-<commit>-*`` assets of its packages, which the jobs that
+  attach the packages upload before them (``attach_to_prerelease.sh -S``),
+  stage and upload the source code of its packages to SourceForge, and keep
+  the "Source code:" line in the release notes (see "The corresponding
+  source of the packages" in :doc:`sdk-source-mirror`); the sources of the
+  packages of the weekly and on-demand runs go to GitHub with them, and to
+  SourceForge on the day of each run. A package attached by hand (on a
+  stable tag: the Windows packages and the DMGs) has its source published
+  first, on a Mac, with ``gh`` logged in as a maintainer, from a checkout
+  of the tag, once the release exists (the Linux run creates it)::
+
+      export GH_REPO=NatronGitHub/Natron
+      tag=v2.6.0 n=https://github.com/NatronGitHub/Natron
+      sa=tools/license/source-archive.sh
+      # a Windows zip: its docs/sources (the Setup.exe of the same build has the same)
+      unzip -q Natron-<version>-Windows-<arch>.zip 'docs/sources/*' -d win-<arch>
+      "$sa" publish -t "$tag" -n "$n" win-<arch>/docs/sources
+      # a DMG: its Contents/Resources/sources (or the artifact
+      # Natron-macOS-<arch>-sources of the run that built it)
+      m=$(mktemp -d)
+      hdiutil attach -quiet -readonly -nobrowse -mountpoint "$m" Natron-<version>-macOS-<arch>.dmg
+      cp -R "$m"/*.app/Contents/Resources/sources mac-<arch>
+      hdiutil detach -quiet "$m"
+      "$sa" publish -t "$tag" -n "$n" mac-<arch>
+      # then the packages
+      gh release upload "$tag" <the packages and their test results>
+
+  Each ``publish`` ends with ``every source of the manifests is on
+  GitHub``; attach a package only after its own.
 - **To publish a stable release**, once its packages are attached and
   tested, turn its pre-release into the latest release::
 

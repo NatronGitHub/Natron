@@ -185,8 +185,13 @@ CeCILL-C, whose licences require its source to be available to whoever gets
 the binaries: Natron and the plug-ins, x264, x265, Xvid, FFmpeg, LibRaw with
 its demosaic packs, Qt, PySide, Cairo, libheif, the GCC runtime on Windows,
 and the other libraries of ``tools/license/components/README.md``. The
-binaries are downloaded from GitHub; their source is on SourceForge, next to
-the SDK's tarballs, and every package has a ``SOURCES.txt`` that says where.
+binaries are downloaded from GitHub. The source of the packages is on
+GitHub too, as release assets that CI uploads with the packages, and on
+SourceForge, next to the SDK's tarballs, as a second copy that the maintainer
+uploads; every package has a ``SOURCES.txt`` that names both. The source of
+the SDK archives and of the Windows package repository zips is on SourceForge
+only, as is that of the packages published before CI uploaded their source
+to GitHub.
 
 GPL-3.0 section 6(d) allows that: the source may be on "a different server
 (operated by you or a third party) that supports equivalent copying
@@ -211,10 +216,13 @@ stripping it, while the binaries have their symbol tables).
 
 The directions next to the binaries: the ``SOURCES.txt`` of each package
 (inside it), and the notes of the releases that hold the packages. A new
-pre-release of a tag gets "Source code: … ``Natron-<commit>/``" in its notes
-(``attach_to_prerelease.sh``); the notes of ``natron_testing`` and
-``natron-weekly`` point to the ``Natron-<commit>`` folders. When writing the
-notes of a stable release by hand, keep that line. The SDK archives and the
+pre-release of a tag gets "Source code: …" in its notes
+(``attach_to_prerelease.sh``), which names the release's own
+``Natron-<commit>-*`` assets, the ``natron-sources-upstream-<N>`` releases
+and the ``Natron-<commit>/`` folder on SourceForge; the notes of
+``natron_testing`` and ``natron-weekly`` point to the ``Natron-<commit>-*``
+assets of ``natron-sources`` and to the ``Natron-<commit>`` folders. When
+writing the notes of a stable release by hand, keep that line. The SDK archives and the
 Windows package repository zips have theirs next to them on their release:
 ``<archive>.SOURCES.txt``, where ``<archive>`` is the asset's name without
 its extension (``natron-sdk-linux-<arch>-<id>``,
@@ -255,12 +263,51 @@ Layout, under ``Third_Party/Sources``:
   (the packages' ``SOURCES.txt``, the manifest of every source, and on macOS
   the Portfile and ``files/`` of every bundled port, with the PortGroups they
   use and the revision of their ports tree) and
-  ``SOURCES-MANIFEST-<platform>.txt``;
+  ``SOURCES-MANIFEST-<platform>.txt``. A platform's files are those of the
+  first build of the commit for that platform, and are never replaced: a
+  later build of the same commit (a rolling job's weekly rebuild) has its
+  upstream files on the mirror, and its own manifest only in its package's
+  ``SOURCES-MANIFEST.txt``;
 - ``<repo>-<commit>/``: the same, for each commit of a plug-in repository
   (openfx-io, openfx-arena, openfx-gmic, openfx-misc) that has bundles of
   its own (see "The plug-in repositories' bundles" below).
 
-``tools/license/source-archive.sh`` does the work, in three steps:
+The copy on GitHub has the same files, as release assets of
+``NatronGitHub/Natron``. A release asset has a flat name, under 2 GiB, and a
+release holds up to 1000 assets (GitHub's
+`About releases <https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases>`_),
+so:
+
+- the files of a ``Natron-<commit>/`` folder are assets of the release
+  ``natron-sources`` (packages of the weekly and on-demand runs), or of the
+  release ``vX.Y.Z`` of a tag (its packages), named ``Natron-<commit>-src.tar.xz``,
+  ``Natron-<commit>-sources-<platform>.tar.xz`` and
+  ``Natron-<commit>-SOURCES-MANIFEST-<platform>.txt``;
+- every other file is an asset of a release ``natron-sources-upstream-<N>``
+  (1, 2, …: CI starts the next one when the newest has 900 assets), named
+  after its path, with every character other than ``A-Z a-z 0-9 . _ -``
+  written ``+XX``, its hexadecimal code: ``MacPorts/x264/x264-1.tar.bz2`` is
+  ``MacPorts+2Fx264+2Fx264-1.tar.bz2``, ``MSYS2/mingw-w64-qt5-base-5.15.19+kde+r96-3.src.tar.zst``
+  is ``MSYS2+2Fmingw-w64-qt5-base-5.15.19+2Bkde+2Br96-3.src.tar.zst``. The
+  mapping is reversible: the asset names give back the paths of the mirror.
+  The git archives (``git/<name>-<commit>.tar.xz``) are upstream files too:
+  ``git+2F<name>-<commit>.tar.xz``.
+
+GitHub refuses a file of 2 GiB or more, and the scripts refuse to stage one
+(the largest today, the Qt 5 source, is under 700 MB). An upload cut short
+leaves an incomplete asset (its ``state`` is not ``uploaded``): the scripts
+count it as missing, and ``upload`` deletes it and sends the file again
+once it is 30 minutes old (until then, it may be another job's upload in
+progress).
+
+The rules of the mirror hold for both copies: an asset is never replaced
+(one name, one content), and the upstream releases are pruned only from an
+approved list. The two copies may differ in one case only: a distfile that
+MacPorts replaced upstream under the same name goes under
+``sha256-<sha256>/`` on the copy that already had the old content, so each
+copy's ``SOURCES-MANIFEST-<platform>.txt`` gives the paths on that copy.
+
+``tools/license/source-archive.sh`` does the work, in four steps:
 
 #. **Every package build** (CI and local, weekly, release) runs ``collect``
    (from ``build-*-installer.sh``): it writes the package's ``SOURCES.txt``
@@ -273,13 +320,56 @@ Layout, under ``Third_Party/Sources``:
    but doesn't check where each bundled library comes from: a library bundled
    from outside the SDK (a system package of the SDK image) is not detected.
    Today those are all under permissive licences.
-#. **The maintainer stages and uploads the sources** after each weekly or
-   on-demand (``workflow_dispatch``) package run that publishes packages to
-   ``natron_testing`` and ``natron-weekly`` (every Sunday for the weekly
-   runs), and for a release before it is announced; after each SDK archive
-   is published too. These packages are published by CI as before, so their
-   source follows them by a few hours, on the same day. On the extracted
-   packages (their ``docs/sources``)::
+#. **CI publishes the sources of the packages on GitHub**, in the job that
+   publishes the packages, before them: ``publish_weekly.sh -S`` for
+   ``natron_testing`` and ``natron-weekly`` (the weekly and on-demand runs of
+   RB-2.6), and ``attach_to_prerelease.sh -S`` for the release of a tag.
+   These jobs run only on pushes, schedules, tags and ``workflow_dispatch``
+   runs, never on pull requests, and upload with the workflow's
+   ``GITHUB_TOKEN`` (``contents: write``, which they already had). They run
+   ``source-archive.sh publish`` on the package's ``docs/sources`` (the
+   Linux archives and Windows zips are extracted in the job; the macOS build
+   uploads its ``Contents/Resources/sources`` as the artifact
+   ``Natron-macOS-<arch>-sources``): ``stage -G`` downloads what the
+   GitHub releases lack (from the upstream URLs, then SourceForge, then, for
+   a distfile, ``distfiles.macports.org``), ``upload`` sends it, never
+   replacing an asset, then checks the size and the sha256 digest of each
+   asset it sent against the staged file, and ``check -G`` checks that every
+   file of the manifests is a complete asset, with the size and the sha256
+   that the manifest gives. A failure fails the job before the packages are
+   uploaded: re-run the job once the cause is fixed. ``upload`` waits 8
+   seconds before each file, and retries a request that GitHub refuses for
+   its rate limits, or that fails on a server or network error, after 1, 5,
+   15 and 60 minutes (the last wait outlasts an hourly window). GitHub
+   allows 500 content-creating requests an hour, and the jobs'
+   ``GITHUB_TOKEN`` 1,000 requests an hour for the whole repository
+   (`Rate limits for the REST API <https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api>`_);
+   each upload takes at least two requests (the release, then the asset).
+   An incomplete asset (an upload cut short, or another job's upload in
+   progress) is read again for up to 30 minutes, then deleted and sent
+   again; an asset that another job completed meanwhile is left as it is.
+   Each job sends only what its own packages' manifests list and GitHub
+   lacks, so the first run after this copy began sends every upstream file
+   of its packages, and the later runs only the new ones. That first run
+   needs no preparation: the five weekly packages measured (Windows arm64
+   was not; it adds a few files of its own) list about 370 upstream files,
+   4.2 GB in all, and the largest job (Linux, both architectures, the SDK's
+   tarballs) about 130 files and 1.7 GB, so that at 8 seconds a file no job
+   spends more than about 20 minutes on its uploads, within the jobs'
+   6-hour limit, and all of them fit in one upstream release. The source
+   uploads of all the jobs together are about 390, or about 800 requests,
+   plus the packages' own uploads: only jobs that publish in the same hour
+   can reach GitHub's limits, and a throttled request waits and tries
+   again, as above. The SDK archives, the Windows
+   package repository zips and the plug-in repositories' bundles are not on
+   GitHub: their jobs don't run ``publish``, and their ``SOURCES.txt``
+   names SourceForge only.
+#. **The maintainer stages and uploads the sources to SourceForge** after
+   each weekly or on-demand (``workflow_dispatch``) package run that
+   publishes packages to ``natron_testing`` and ``natron-weekly`` (every
+   Sunday for the weekly runs), and for a release before it is announced;
+   after each SDK archive is published too. On the extracted packages (their
+   ``docs/sources``)::
 
       tools/license/source-archive.sh stage -n <Natron clone> -o /tmp/src-stage \
           -u <user> <dir of each package's sources>...
@@ -289,8 +379,8 @@ Layout, under ``Third_Party/Sources``:
    checks that every file is below SourceForge's 10 GB per-file limit (larger
    files are not mirrored and can't be downloaded), and prints the two
    ``rsync --ignore-existing`` commands that upload them. Run them, then the
-   ``check`` command it prints. Nothing is uploaded by CI: the account is the
-   maintainer's. Stage on the day: MacPorts and MSYS2 move on, and an MSYS2
+   ``check`` command it prints. CI never uploads to SourceForge: the account
+   is the maintainer's. Stage on the day: MacPorts and MSYS2 move on, and an MSYS2
    source package that is gone from ``repo.msys2.org`` can't be staged any
    more.
 
@@ -329,7 +419,17 @@ Layout, under ``Third_Party/Sources``:
    (``collect -S -p macos``, every active port). Its ``-o`` directory, as
    ``tar -C <dir> -cJf <archive>.sources.tar.xz .``, and its ``SOURCES.txt``,
    as ``<archive>.SOURCES.txt``, are the two files of the archive.
-#. **Clean-up.** A ``Natron-<commit>`` folder stays as long as any package
+#. **Clean-up.** On GitHub, ``publish_weekly.sh`` runs ``prune -G`` after
+   each publication: it deletes the ``Natron-<commit>-*`` assets of
+   ``natron-sources`` uploaded more than 30 days ago whose commit has no
+   package left on ``natron-weekly`` or ``natron_testing``, so that a folder
+   follows the retention of the packages of its commit (and nothing is
+   pruned when one of those lists can't be read). It never deletes a
+   ``vX.Y.Z`` release's assets or an upstream file. ``upload`` refuses to
+   take ``natron-sources`` past 900 assets (GitHub's limit is 1000), and
+   warns from 800. Two jobs that prune at once are fine: an asset that the
+   other deleted is skipped. On SourceForge, a
+   ``Natron-<commit>`` folder stays as long as any package
    or SDK of that commit is published, on GitHub or on SourceForge: ``prune``
    takes the published commits and prints the ``sftp`` commands that delete
    the other folders. It never prints an upstream file: those are deleted
@@ -434,6 +534,30 @@ Layout, under ``Third_Party/Sources``:
    upload its two files with ``sdk_release.sh upload``. Adding them moves the
    archive's date, which is the newest of its assets' upload dates: the
    retention rule then counts it as a new archive.
+
+**A file that can't be downloaded.** ``stage -G`` takes each file from its
+upstream URLs, then SourceForge, then, for a distfile,
+``distfiles.macports.org``. A file that none of them serves any more
+(SourceForge down, a distfile removed upstream) stops the job's ``publish``
+with ``cannot download <path>``, and the packages that list it are not
+published until it is fixed. Find a copy with the sha256 that the manifest
+gives (MacPorts keeps its distfiles in
+``/opt/local/var/macports/distfiles/<port>/``; an older stage or a
+SourceForge download also does), put it at its path in a tree
+(``<dir>/Third_Party/Sources/<path>``), send it with ``upload`` as below, and
+run the job again.
+
+**A tree staged by hand** (``stage -o <dir>``, for instance while
+SourceForge refuses uploads) goes to GitHub with ``upload``, which sends
+every file that the GitHub releases lack, as ``publish`` does, and nothing
+else. Run it with ``gh`` logged in as a maintainer, then ``check -G`` on the
+same packages' sources::
+
+   export GH_REPO=NatronGitHub/Natron
+   tools/license/source-archive.sh upload <dir>/Third_Party/Sources
+   tools/license/source-archive.sh check -G <dir of each package's sources>...
+
+For a tree of a release's packages, give ``-t vX.Y.Z`` to both commands.
 
 The plug-in repositories' bundles
 ---------------------------------

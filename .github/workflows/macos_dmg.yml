@@ -301,6 +301,27 @@ jobs:
           retention-days: 14
           compression-level: 0
 
+      # its corresponding source (Contents/Resources/sources: SOURCES.txt, the manifest, the
+      # Portfiles), which the publishing jobs, on Linux runners, send to GitHub
+      # (source-archive.sh publish) before they publish the DMG
+      - name: Extract the directions to the DMG's source
+        run: |
+          mnt=$(mktemp -d); hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mnt" "$DMG_DIR/$DMG_NAME.dmg"
+          trap 'hdiutil detach -quiet "$mnt"' EXIT
+          mkdir -p "$RUNNER_TEMP/dmg-sources"
+          cp -R "$mnt"/*.app/Contents/Resources/sources/. "$RUNNER_TEMP/dmg-sources/"
+          test -s "$RUNNER_TEMP/dmg-sources/SOURCES-MANIFEST.txt"
+
+      - name: Upload the directions to the DMG's source
+        uses: actions/upload-artifact@v7
+        with:
+          overwrite: true
+          name: Natron-macOS-${{ inputs.arch }}-sources
+          path: ${{ runner.temp }}/dmg-sources/
+          # (a port's files/ may hold a dotfile: the archive of the sources must have it too)
+          include-hidden-files: true
+          retention-days: 14
+
       - name: Upload the minos list
         # also when the minos check fails: it lists the files (and so the ports) built for a newer macOS
         if: always()
