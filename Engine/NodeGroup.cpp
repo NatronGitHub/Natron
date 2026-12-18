@@ -3647,14 +3647,20 @@ exportViewerSettings(int indentLevel,
 
 // The call that makes the Group of the PyPlug node node its PyPlug again, of its version: with the file name of its
 // script, which the load looks for in the PyPlug search paths (NodeCollectionSerialization::findPyPlugScript()), not
-// its path on this computer
+// its path on this computer. A script that the load would not find at all from its file name (a PyPlug that is not
+// installed here, whose node keeps the module that its project saved) is written as the node has it, as an .ntp file
+// saves it (#3036).
 static QString
 savedGroupPyPlugCall(const NodePtr& node)
 {
-    const QString fileName = NodeCollectionSerialization::pyPlugFileName( QString::fromUtf8( node->getPluginPythonModule().c_str() ) );
+    const std::string& module = node->getPluginPythonModule();
+    QString script = NodeCollectionSerialization::pyPlugFileName( QString::fromUtf8( module.c_str() ) );
+    if ( NodeCollectionSerialization::findPyPlugScript( script.toStdString() ).isEmpty() ) {
+        script = QString::fromUtf8( module.c_str() );
+    }
 
     return QString::fromUtf8(".setSavedGroupPyPlug(") + ESC( node->getPluginID() ) + QString::fromUtf8(", ") + NUM_INT( node->getMajorVersion() ) +
-           QString::fromUtf8(", ") + ESC(fileName) + QLatin1Char(')');
+           QString::fromUtf8(", ") + ESC(script) + QLatin1Char(')');
 }
 
 // After savedGroupPyPlugCall(), the call that hides the lock of the graph of the PyPlug node node, as its script did
