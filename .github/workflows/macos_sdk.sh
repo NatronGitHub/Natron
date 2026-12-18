@@ -33,7 +33,8 @@
 #                                    or the asset NAME.tar.zst of the macos-sdk release (RUN
 #                                    "release"), into DIR/FILE, checked once: against SHA256 if
 #                                    given, else the release's .sha256, else with zstd -t; with
-#                                    retries (needs Homebrew's gh and zstd, and GH_TOKEN)
+#                                    retries (needs Homebrew's gh and zstd, and GH_TOKEN); never
+#                                    from a run of a fork's pull request
 #   macos_sdk.sh restore FILE        extract a saved SDK (needs Homebrew's zstd)
 #   macos_sdk.sh run DEADLINE STEP...  run provision.sh STEPs; stop them at DEADLINE (seconds
 #                                    since the epoch): exit status 0 if all done, 3 if stopped
@@ -217,7 +218,17 @@ download)
     }
     for i in 1 2 3; do
         rm -rf "$dir"; mkdir -p "$dir"
-        if gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$name" -D "$dir" && check; then
+        # only the artifacts of a run of this repository's own branches: a pull request from a fork
+        # runs here too, with its own workflow files, and can make an artifact of any name
+        # (fails closed: no download while the run can't be looked up; gh prints its error on stdout)
+        if ! head=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.head_repository.full_name // "a deleted repository"'); then
+            echo "cannot look up the run $run of $GITHUB_REPOSITORY: no download" >&2
+            head=''
+        elif [ "$head" != "$GITHUB_REPOSITORY" ]; then
+            echo "::error::run $run is a run of $head, not of $GITHUB_REPOSITORY (a pull request from a fork): its artifact $name is not used" >&2
+            exit 1
+        fi
+        if [ -n "$head" ] && gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$name" -D "$dir" && check; then
             ls -l "$dir"
             exit 0
         fi
