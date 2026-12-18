@@ -84,6 +84,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/KnobFile.h"
 #include "Engine/MemoryInfo.h" // printAsRAM
+#include "Engine/NatronQSettings.h"
 #include "Engine/Node.h"
 #include "Engine/Project.h"
 #include "Engine/PyParameter.h" // StringParam
@@ -517,7 +518,7 @@ SequenceFileDialog::SequenceFileDialog( QWidget* parent, // necessary to transmi
     bool hasRestoredDir = false;
     // With --no-settings, the dialog starts with its default state, as with fresh settings
     if ( !appPTR->getCurrentSettings()->isUsingDefaultSettings() ) {
-        QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        NatronQSettings settings;
         restoreState( settings.value( QLatin1String("FileDialog") ).toByteArray(), directoryArgs.empty(), &hasRestoredDir );
     }
 
@@ -567,7 +568,7 @@ SequenceFileDialog::~SequenceFileDialog()
     if ( appPTR->isDialogsDisabled() || appPTR->isTestMode() || appPTR->getCurrentSettings()->isUsingDefaultSettings() ) {
         return;
     }
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
 
     settings.setValue( QLatin1String("FileDialog"), saveState() );
 }
