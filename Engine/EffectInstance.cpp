@@ -6110,7 +6110,7 @@ EffectInstance::refreshMetadata_internal()
     NodeMetadata metadata;
 
     getPreferredMetadata_public(metadata);
-    _imp->mapRotoTreeColorInputsToRGBA(metadata);
+    _imp->mapColorInputsToRGBA(metadata);
     _imp->checkMetadata(metadata);
 
     bool ret = setMetadataInternal(metadata);
@@ -6168,22 +6168,47 @@ EffectInstance::refreshMetadata_public(bool recurse)
     }
 }
 
+// The openfx-misc plug-ins that ask for their inputs' own components and read an Alpha input as (0, 0, 0, a): Merge 3
+// and its variants and KeyMix 2 since https://github.com/NatronGitHub/openfx-misc/pull/742, whereas the versions that
+// Natron 2.5 shipped (Merge 2, KeyMix 1) asked Natron to map their inputs to the output's RGBA, and AddMix, which
+// Natron 2.5 didn't have (it gets them as a Merge does). The other plug-ins get the components that they ask for, which
+// Natron 2.5 gave them too: SeExpr, ContactSheet and LayerContactSheet render an alpha-only input as in Natron 2.5
+// (#3059).
+// mapColorInputsToRGBA() overrides the components that these plug-ins ask for in their clip preferences, which OpenFX
+// leaves to the plug-in ("Specifying Pixel Components", ofxClipPreferences.rst). It is safe: RGBA is among the
+// components that each of their color inputs supports, checkMetadata() still maps each input to a supported one, and
+// the clip reports the components of its images (the metadata, kOfxImageClipPropComponents).
+static bool
+readsAlphaOnlyInputsItself(const std::string& pluginID)
+{
+    static const std::string merge("net.sf.openfx.Merge"); // MergePlugin, MergePlus...
+
+    return (pluginID.compare(0, merge.size(), merge) == 0) || (pluginID == "net.sf.openfx.KeyMix") || (pluginID == "net.sf.openfx.AddMix");
+}
+
 // declared in EffectInstancePrivate.h
 void
-EffectInstance::Implementation::mapRotoTreeColorInputsToRGBA(NodeMetadata& md)
+EffectInstance::Implementation::mapColorInputsToRGBA(NodeMetadata& md)
 {
     NodePtr node = _publicInterface->getNode();
 
+    // not the Roto and RotoPaint nodes themselves, which copy the channels that they don't draw from their Bg as it is
+    // (RotoPaint::render())
+    if ( !node || node->isRotoPaintingNode() || (md.getNComps(-1) != 4) ) {
+        return;
+    }
     // the nodes inside the trees of the Roto and RotoPaint nodes (and the OpenFX Roto nodes), which
-    // Node::usesAlpha0ToConvertFromRGBToRGBA() marks; not the Roto and RotoPaint nodes themselves, also marked, which
-    // copy the channels that they don't draw from their Bg as it is (RotoPaint::render())
-    if ( !node || node->isRotoPaintingNode() || !node->usesAlpha0ToConvertFromRGBToRGBA() || (md.getNComps(-1) != 4) ) {
+    // Node::usesAlpha0ToConvertFromRGBToRGBA() marks, get their RGB and alpha-only inputs as RGBA
+    const bool rotoTree = node->usesAlpha0ToConvertFromRGBToRGBA();
+    if ( !rotoTree &&
+         ( !readsAlphaOnlyInputsItself( node->getPluginID() ) ||
+           (_publicInterface->getApp()->getProject()->getAlphaToColor() != eAlphaToColorCopyAlpha) ) ) {
         return;
     }
     const int nInputs = node->getNInputs();
     for (int i = 0; i < nInputs; ++i) {
         const int nComps = md.getNComps(i);
-        if ( !_publicInterface->isInputMask(i) && (md.getComponentsType(i) == kNatronColorPlaneID) && ( (nComps == 1) || (nComps == 3) ) ) {
+        if ( !_publicInterface->isInputMask(i) && (md.getComponentsType(i) == kNatronColorPlaneID) && ( (nComps == 1) || ( rotoTree && (nComps == 3) ) ) ) {
             md.setNComps(i, 4);
         }
     }
