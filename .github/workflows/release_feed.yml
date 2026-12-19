@@ -34,6 +34,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/workflows/version_feed.sh
+            .github/workflows/sdk_release.sh
             tools/jenkins/release-ref.sh
             Global/Macros.h
           sparse-checkout-cone-mode: false
@@ -59,7 +60,8 @@ jobs:
           cat LATEST_VERSION.txt
           grep -qxF "Software version: $version" LATEST_VERSION.txt ||
             { echo "::error::the version of Global/Macros.h is not the one of $TAG ($version)"; exit 1; }
-          gh release upload "$TAG" LATEST_VERSION.txt --clobber
+          # (not --clobber, which deletes the old feed first: a failed upload would leave none)
+          .github/workflows/sdk_release.sh replace "$TAG" LATEST_VERSION.txt
           if [ "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" != "$TAG" ]; then
             echo "::warning::$TAG is not the latest release:" \
               "releases/latest/download/LATEST_VERSION.txt is still the one of the latest release"

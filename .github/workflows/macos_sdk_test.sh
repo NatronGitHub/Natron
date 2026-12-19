@@ -1,7 +1,10 @@
 #!/bin/bash
 # Unit test of macos_sdk.sh without GitHub: pin (missing, duplicate, malformed, stale and current
-# pins, another branch's), branch, where (the macos-sdk release, or the run of an artifact) and
-# download of an artifact (a fake gh: checked against a SHA-256, or the artifact's own .sha256). Run it after changing macos_sdk.sh:
+# pins, another branch's), branch, where (the macos-sdk release, or the run of an artifact),
+# download of an artifact (a fake gh: checked against a SHA-256, or the artifact's own .sha256;
+# never one of a fork's run), and the commands that run without macos_sdk_definition.sh (the
+# plug-in repositories' sparse checkouts).
+# Run it after changing macos_sdk.sh:
 # .github/workflows/macos_sdk_test.sh
 set -euo pipefail
 
@@ -80,6 +83,12 @@ check "where: only the full archive and the sources are not the SDK" "123456789"
 mkdir -p "$tmp/bin" "$tmp/artifact"
 cat > "$tmp/bin/gh" <<'EOF'
 #!/bin/bash
+# gh api repos/REPO/actions/runs/RUN --jq ...: the head repository of the run, FAKE_HEAD (else REPO);
+# with FAKE_API_FAIL, gh's error JSON on stdout and exit status 1, as gh does for an HTTP error
+if [ "$1" = api ]; then
+    [ -z "${FAKE_API_FAIL:-}" ] || { echo '{"message":"Server Error","status":"500"}'; exit 1; }
+    r=${2#repos/}; echo "${FAKE_HEAD:-${r%%/actions/*}}"; exit 0
+fi
 # gh run download RUN -R REPO -n NAME -D DIR
 [ "$1 $2" = "run download" ] || exit 2
 while [ $# -gt 0 ]; do case $1 in -D) dir=$2; shift ;; esac; shift; done
@@ -92,6 +101,14 @@ dl() { PATH=$tmp/bin:$PATH FAKE_ARTIFACT=$tmp/artifact GITHUB_REPOSITORY=o/r SDK
     "$script" download "$@" > /dev/null 2>&1; echo $?; }
 check "download: the pin's SHA-256" "0" "$(dl "$id" 123 "$tmp/d" "$good")"
 check "download: another SHA-256 fails" "1" "$(dl "$id" 123 "$tmp/d" "$sum")"
+rm -rf "$tmp/d"
+check "download: never from a run of a fork's pull request" "1
+::error::run 123 is a run of fork/r, not of o/r (a pull request from a fork): its artifact $id is not used
+no download" "$(FAKE_HEAD=fork/r dl "$id" 123 "$tmp/d" "$good"; FAKE_HEAD=fork/r PATH=$tmp/bin:$PATH FAKE_ARTIFACT=$tmp/artifact \
+    GITHUB_REPOSITORY=o/r SDK_RETRY_SECONDS=0 "$script" download "$id" 123 "$tmp/d" "$good" 2>&1 > /dev/null
+    [ -e "$tmp/d/natron-sdk.tar.zst" ] || echo no download)"
+check "download: never when the run can't be looked up (gh api fails)" "1
+no download" "$(FAKE_API_FAIL=1 dl "$id" 123 "$tmp/d" "$good"; [ -e "$tmp/d/natron-sdk.tar.zst" ] || echo no download)"
 mv "$tmp/artifact/natron-sdk.tar.zst" "$tmp/artifact/natron-sdk-full.tar.zst"
 echo "$good" > "$tmp/artifact/natron-sdk-full.tar.zst.sha256"
 check "download: a full SDK, with its own .sha256" "0" "$(dl "$id-full" 123 "$tmp/d" "" natron-sdk-full.tar.zst)"
@@ -99,6 +116,22 @@ echo "$sum" > "$tmp/artifact/natron-sdk-full.tar.zst.sha256"
 check "download: a full SDK whose .sha256 differs fails" "1" "$(dl "$id-full" 123 "$tmp/d" "" natron-sdk-full.tar.zst)"
 check "where: an unreadable release (gh fails): the artifact, with a warning" "::warning::cannot read the macos-sdk release of o/r: looking for the SDK $id as an artifact of its run
 123456789" "$(SDK_RELEASE_ASSETS='' PATH=$tmp/bin:$PATH GITHUB_REPOSITORY=o/r "$script" where "$id" 2>&1)"
+
+# the plug-in repositories' jobs check out this script with sdk_release.sh (and tools/sdk-pins.txt)
+# only: the commands that don't need macos_sdk_definition.sh work without it
+mkdir -p "$tmp/sparse/.github/workflows"
+cp "$script" "$(dirname "$script")/sdk_release.sh" "$tmp/sparse/.github/workflows/"
+sparse=$tmp/sparse/.github/workflows/macos_sdk.sh
+echo "RB-2.6 macos-arm64 $id $sum" > "$SDK_PINS"
+check "without macos_sdk_definition.sh: pin any" "$id $sum" "$("$sparse" pin arm64 any 2>&1)"
+check "without macos_sdk_definition.sh: where" "123456789" "$("$sparse" where "$id" 2>&1)"
+printf 'an SDK\n' > "$tmp/artifact/natron-sdk.tar.zst"
+rm -f "$tmp/artifact/natron-sdk-full.tar.zst" "$tmp/artifact/natron-sdk-full.tar.zst.sha256"
+check "without macos_sdk_definition.sh: download" "0" "$(PATH=$tmp/bin:$PATH FAKE_ARTIFACT=$tmp/artifact GITHUB_REPOSITORY=o/r \
+    SDK_RETRY_SECONDS=0 "$sparse" download "$id" 123 "$tmp/d" "$good" > /dev/null 2>&1; echo $?)"
+check "without macos_sdk_definition.sh: steps fails" "1" "$("$sparse" steps > /dev/null 2>&1 || echo 1)"
+# shellcheck disable=SC1091
+check "steps: those of macos_sdk_definition.sh" "$(. "$(dirname "$script")/macos_sdk_definition.sh" && echo "$SDK_STEPS")" "$("$script" steps)"
 
 [ "$failed" = 0 ] && echo "all passed"
 exit "$failed"

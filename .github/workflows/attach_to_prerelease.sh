@@ -18,7 +18,8 @@
 # a package (not a .txt file or the failures zip), NAME-commit.txt is uploaded too: the Natron
 # commit (GITHUB_SHA), BUILD_NAME and the URL of this run, one per line. If no FILE is the
 # failures zip, the NAME-tests-failures.zip of an earlier run is deleted, so that all the NAME
-# assets come from the same run. A missing release is created, with its tag at the head of the
+# assets come from the same run. An asset is replaced only once its new file is up (sdk_release.sh
+# replace, next to this script). A missing release is created, with its tag at the head of the
 # default branch (as in sdk_release.sh upload: a tag at GITHUB_SHA can be refused); an existing
 # one keeps its title and notes (maintained by hand). The notes of a new release say where the
 # source code of its packages is (GPL-3.0 section 6(d): "clear directions next to the object
@@ -98,7 +99,8 @@ if ! gh release view "$tag" > /dev/null 2>&1 &&
     printf '  gh release create %q --prerelease --title %q --notes %q -R %q\n' "$tag" "$title" "$notes" "$repo" >&2
     exit 1
 fi
-gh release upload "$tag" --clobber "${files[@]}"
+# (not --clobber: a failed upload would leave the stable name missing until the next run)
+"$(dirname "$0")/sdk_release.sh" replace "$tag" "${files[@]}"
 if [ "$failures" = false ]; then
     assets=$(gh release view "$tag" --json assets --jq '.assets[].name')
     for asset in "$name-tests-failures.zip" "$name-tests-failures.zip.sha256"; do

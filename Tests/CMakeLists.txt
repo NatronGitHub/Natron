@@ -504,6 +504,15 @@ target_compile_definitions(Tests PRIVATE
     NATRON_TESTS_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data"
     NATRON_MAIN_THREAD_STACK_SIZE=${NATRON_MAIN_THREAD_STACK_SIZE})
 
+# NatronRenderer -v reports the commit and the branch that it was built from (#2746, see
+# RendererVersionCommit.cmake)
+add_test(NAME RendererVersionCommit COMMAND ${CMAKE_COMMAND}
+    "-DRENDERER=$<TARGET_FILE:NatronRenderer>" "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}"
+    "-DNATRON_GIT_COMMIT=${NATRON_GIT_COMMIT}" "-DNATRON_GIT_BRANCH=${NATRON_GIT_BRANCH}"
+    "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/RendererVersionCommit.cmake")
+set_tests_properties(RendererVersionCommit PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP:" TIMEOUT 180)
+
 # GUI smoke test (see gui/run_gui_smoke_test.py): runs the Natron GUI with --no-dialogs.
 # It is skipped (exit status 77) without a display, in CI unless NATRON_GUI_TESTS=1, or
 # without the Read and Transform plug-ins (set OFX_PLUGIN_PATH as for the Tests binary).

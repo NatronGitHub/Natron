@@ -276,9 +276,10 @@ jobs:
 
   test:
     needs: [build_key, package]
-    # each arch whose archive was built, even if the other one failed; on an unchanged week
-    # (package skipped), the natron-weekly build of that key (#2164)
-    if: ${{ !cancelled() && (needs.package.result != 'skipped' || needs.build_key.outputs.skip == 'true') }}
+    # only once both archives are built: after a failed package job, the tests would only add
+    # failures of their own ("Artifact not found"), #2695; on an unchanged week (package skipped),
+    # the natron-weekly build of that key (#2164)
+    if: ${{ !cancelled() && (needs.package.result == 'success' || needs.build_key.outputs.skip == 'true') }}
     name: Natron-Tests ${{ matrix.arch }}
     timeout-minutes: 345
     strategy:
@@ -343,7 +344,7 @@ jobs:
   test_latest:
     needs: [build_key, package]
     # (as test)
-    if: ${{ !cancelled() && (needs.package.result != 'skipped' || needs.build_key.outputs.skip == 'true') }}
+    if: ${{ !cancelled() && (needs.package.result == 'success' || needs.build_key.outputs.skip == 'true') }}
     name: Natron-Tests ${{ matrix.arch }} on ${{ matrix.runner }}
     timeout-minutes: 345
     strategy:
@@ -547,8 +548,9 @@ jobs:
   # pre-release tags only: attach the archives and the test results to the GitHub pre-release
   release:
     needs: [package, test]
-    # what was built, even if one arch failed; never the results of a natron_tests_ref under test
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/') && (inputs.natron_tests_ref || 'master') == 'master' && needs.package.result != 'skipped' }}
+    # only when every arch was built and passed Natron-Tests, as on Windows and macOS: a package is published
+    # together with its test results; never the results of a natron_tests_ref under test
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/') && (inputs.natron_tests_ref || 'master') == 'master' && needs.package.result == 'success' && needs.test.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -568,7 +570,7 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         GH_REPO: ${{ github.repository }}
       run: |
-        # no archive at all (both arches failed): no release
+        # the archives of every arch (the job runs only when they were all built and tested)
         ls -l dist/*.tar.xz
         shopt -s nullglob
         .github/workflows/attach_to_prerelease.sh "$GITHUB_REF_NAME" dist/*.tar.xz dist/*-tests.txt dist/*-tests-summary.txt dist/*-unit_tests_failures.zip
@@ -656,4 +658,5 @@ jobs:
         done
         # first and only line: the Natron commit (the per-arch commits files also have it)
         echo "$GITHUB_SHA" > dist/natron_testing-commit.txt
-        .github/workflows/attach_to_prerelease.sh natron_testing dist/natron_testing-commit.txt
+        # (replaced once the new one is up, as the other stable names: never missing)
+        .github/workflows/sdk_release.sh replace natron_testing dist/natron_testing-commit.txt
