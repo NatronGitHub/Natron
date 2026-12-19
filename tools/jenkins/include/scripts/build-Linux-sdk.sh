@@ -291,6 +291,7 @@ function build_step ()
     # maybe-build cases
     if dobuild && [ -z ${LAST_STEP+x} ]; then # LAST_STEP is not set, so build
         prevstep="$step"
+        builtstep="$step"
         return 0
     fi
     if dobuild && [ "$reachedstep" = "0" ] ; then # build this step
@@ -298,10 +299,12 @@ function build_step ()
             reachedstep=1
         fi
         prevstep="$step"
+        builtstep="$step"
         return 0
     fi
-    if dobuild && [ "$prevstep" = "$step" ]; then
-        # build_step is called a second time on LAST_STEP, this is OK
+    if dobuild && [ "$builtstep" = "$step" ]; then
+        # build_step is called a second time on LAST_STEP, this is OK (but not on a step after
+        # LAST_STEP, whose first call, from download_step, said no: its sources weren't fetched)
         return 0
     fi
     prevstep="$step"
@@ -656,6 +659,7 @@ step="" # the last package built (none yet)
 checkpointstep=""
 prevstep=""
 reachedstep=0 # becomes 1 when LAST_STEP is reached
+builtstep="" # the step for which build_step last said yes
 pkgs=()
 
 checkpoint
