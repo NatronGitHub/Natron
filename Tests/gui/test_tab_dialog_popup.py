@@ -2,7 +2,7 @@
 # with its list of nodes just below the text field. The list used to be a window of its own, placed from a position of
 # the dialog that was not known yet: it opened in the top left corner of the screen. The dialog is now a popup, centred
 # on the cursor, that contains the list: a click in the list creates the node where Tab was pressed, a click outside
-# closes the dialog, and the list is hidden when nothing matches.
+# closes the dialog, the list is hidden when nothing matches, and near an edge of the screen the popup stays on it.
 import NatronGuiTest
 from natrontest import *
 
@@ -75,11 +75,20 @@ wait_idle()
 check(not dialog_shown(), "the click outside did not close the dialog")
 check(new_plugins(before) == [], "the click outside created %r" % new_plugins(before))
 
-# nothing matches: the list is hidden, not left empty below the field
+# nothing matches: the list is hidden, not left empty below the field, and the popup shrinks to the field
 dialog, edit, view = open_and_type("D, O, T")
+height, width = dialog.height(), dialog.width()
 NatronGuiTest.sendKey("NodeCreationDialogLineEdit", "Q, Q, Q, Q, Q, Q")
 wait_idle()
 check(not view.isVisible(), "the list is shown with %d entries for %r" % (view.model().rowCount(), edit.text()))
+check(dialog.height() <= edit.height() + 2 and dialog.width() == width,
+      "the popup is %dx%d with the list hidden, its field %d high, %d wide at first"
+      % (dialog.width(), dialog.height(), edit.height(), width))
+# something matches again: the list is back, at its height
+edit.setText("dot")
+wait_idle()
+check(view.isVisible() and abs(dialog.height() - height) <= 2 and dialog.width() == width,
+      "the popup is %dx%d with the list shown again, %dx%d at first" % (dialog.width(), dialog.height(), width, height))
 NatronGuiTest.sendKey("NodeCreationDialogLineEdit", "Escape")
 wait_idle()
 check(not dialog_shown(), "Escape did not close the dialog")
@@ -103,6 +112,18 @@ rect = QtCore.QRect(dialog.mapToGlobal(QtCore.QPoint(0, 0)), dialog.size())
 view_rect = QtCore.QRect(views[0].mapToGlobal(QtCore.QPoint(0, 0)), views[0].size())
 check(available.contains(rect) and available.contains(view_rect),
       "the dialog %r and its list %r opened at %r are not in the screen %r" % (rect, view_rect, corner, available))
+# the popup fits its list as it hides and shows again, and stays on the screen
+NatronGuiTest.sendKey("NodeCreationDialogLineEdit", "Q, Q, Q, Q, Q, Q")
+wait_idle()
+rect = QtCore.QRect(dialog.mapToGlobal(QtCore.QPoint(0, 0)), dialog.size())
+check(not views[0].isVisible() and available.contains(rect),
+      "with the list hidden, the dialog %r is not in the screen %r" % (rect, available))
+[w for w in dialog.findChildren(QtWidgets.QLineEdit) if w.isVisible()][0].setText("dot")
+wait_idle()
+rect = QtCore.QRect(dialog.mapToGlobal(QtCore.QPoint(0, 0)), dialog.size())
+view_rect = QtCore.QRect(views[0].mapToGlobal(QtCore.QPoint(0, 0)), views[0].size())
+check(views[0].isVisible() and available.contains(rect) and available.contains(view_rect),
+      "with the list back, the dialog %r and its list %r are not in the screen %r" % (rect, view_rect, available))
 NatronGuiTest.sendKey("NodeCreationDialogLineEdit", "Escape")
 wait_idle()
 check(not dialog_shown(), "Escape did not close the dialog")

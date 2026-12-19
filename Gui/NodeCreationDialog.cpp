@@ -208,6 +208,7 @@ CompleterLineEdit::filterText(const QString & txt)
     int rowCount = _imp->model->rowCount();
     if (rowCount == 0) {
         _imp->listView->hide();
+        fitDialogToList();
 
         return;
     }
@@ -226,7 +227,20 @@ CompleterLineEdit::filterText(const QString & txt)
         _imp->listView->move(p);
     }
     _imp->listView->show();
+    fitDialogToList();
 } // CompleterLineEdit::filterText
+
+void
+CompleterLineEdit::fitDialogToList()
+{
+    if ( _imp->listView->isWindow() ) {
+        return;
+    }
+    // the list is inside its dialog (the Tab dialog): the dialog takes the height of the field, and of the list
+    // when it is shown (a window's layout only ever raises its minimum size); its width stays, centred on the pointer
+    QWidget* dialog = window();
+    dialog->resize( dialog->width(), dialog->sizeHint().height() );
+}
 
 void
 CompleterLineEdit::setTextFromIndex(const QModelIndex & index)
