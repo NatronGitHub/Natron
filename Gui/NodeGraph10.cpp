@@ -276,6 +276,7 @@ NodeGraph::mousePressEvent(QMouseEvent* e)
         assert(nearbyNode);
         didSomething = true;
         _imp->_backdropResized = nearbyNode->shared_from_this();
+        ++_imp->_backdropResizeDrag;
         _imp->_evtState = eEventStateResizingBackdrop;
     }
 

@@ -84,6 +84,7 @@ NodeGraphPrivate::NodeGraphPrivate(NodeGraph* p,
     , _hintInputEdge(NULL)
     , _hintOutputEdge(NULL)
     , _backdropResized()
+    , _backdropResizeDrag(0)
     , _selection()
     , cursorSet(false)
     , _nodesWithinBDAtPenDown()

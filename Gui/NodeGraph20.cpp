@@ -477,7 +477,7 @@ NodeGraph::mouseMoveEvent(QMouseEvent* e)
         int h = newPos.y() - p.y();
         checkAndStartAutoScrollTimer(newPos);
         mustUpdate = true;
-        pushUndoCommand( new ResizeBackdropCommand(_imp->_backdropResized, w, h) );
+        pushUndoCommand( new ResizeBackdropCommand(_imp->_backdropResized, w, h, _imp->_backdropResizeDrag) );
         _imp->cursorSet = true;
         setCursor( QCursor(Qt::SizeFDiagCursor) );
         break;

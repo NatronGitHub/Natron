@@ -648,6 +648,7 @@ InsertNodeCommand::redo()
 ResizeBackdropCommand::ResizeBackdropCommand(const NodeGuiPtr& bd,
                                              int w,
                                              int h,
+                                             int drag,
                                              QUndoCommand *parent)
     : QUndoCommand(parent)
     , _bd(bd)
@@ -655,6 +656,7 @@ ResizeBackdropCommand::ResizeBackdropCommand(const NodeGuiPtr& bd,
     , _h(h)
     , _oldW(0)
     , _oldH(0)
+    , _drag(drag)
 {
     // The node rectangle, not boundingRect(), which includes the outline pen width: undo would
     // restore a slightly larger backdrop (#1744, as #1071 for the nodes)
@@ -689,7 +691,8 @@ ResizeBackdropCommand::mergeWith(const QUndoCommand *command)
     if (!rCmd) {
         return false;
     }
-    if (rCmd->_bd != _bd) {
+    // the steps of one drag, not two drags of the same backdrop (#1744)
+    if ( (rCmd->_bd != _bd) || (rCmd->_drag != _drag) ) {
         return false;
     }
     _w = rCmd->_w;

@@ -129,12 +129,10 @@ Moving, splitting and floating panels
 
 - Drop it on the tabs of another pane, or in the middle of that pane, to add
   it there as a new tab.
-- Drop it near the right or bottom edge of a pane to split that pane, and
-  to put the panel in the new half, on that side. A frame shows where the
-  panel will go before you drop it. Dropping it near the left or top edge
-  does not work that way: the pane is split, but the panel joins the pane
-  that was there, and the new pane, on its right or below it, stays
-  empty.
+- Drop it near an edge of a pane to split that pane, and to put the panel
+  in the new half, on that side. A frame shows where the panel will go
+  before you drop it. A pane that has no panel is not split: the panel
+  goes into it wherever you drop it.
 - Drop it outside any pane, even outside the Natron window, to float it in a
   new window.
 
