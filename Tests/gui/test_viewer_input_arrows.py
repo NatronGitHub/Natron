@@ -1,24 +1,23 @@
-# Node Graph: the arrows of the Viewer's inputs that it doesn't show are dashed. The first input connected becomes
-# both A and B, and B is only shown with a compositing operator (wipe...): without one, its arrow must be dashed when
-# another input is shown as A. Checked with three nodes connected one after the other, the number keys, the wipe (W),
-# Shift+number and the A and B menus. The solid arrows are not faded as those of optional inputs.
-# Needs openfx-misc (Constant).
+# Node Graph (#2980, https://github.com/NatronGitHub/Natron/issues/2980): the arrows of the Viewer's inputs that it
+# doesn't show are dashed. The first input connected becomes both A and B, and B is only shown with a compositing
+# operator (wipe...): without one, its arrow must be dashed when another input is shown as A. Checked with three nodes
+# connected one after the other, the number keys, the wipe (W), Shift+number and the A and B menus. The solid arrows are
+# not faded as those of optional inputs.
 import NatronGuiTest
 from natrontest import *
 
-CONSTANT = "net.sf.openfx.ConstantPlugin"
-require_plugin(CONSTANT)
+require_plugin(GENERATOR)
 
 viewer = viewer_node(app)
 v = app.getViewer("Viewer1")
-nodes = [app.createNode(CONSTANT) for _ in range(3)]
+nodes = [app.createNode(GENERATOR) for _ in range(3)]
 x, y = viewer.getPosition()
 for i, node in enumerate(nodes):
     node.setPosition(x + (i - 1) * 200, y - 200)
 
 
 def check_solid(expected, what):
-    """The connected inputs whose arrow is solid."""
+    """Record a failure unless the solid arrows of the connected inputs are those of expected, and none is faded."""
     wait_idle()
     got = [i for i in range(len(nodes))
            if viewer.getInput(i) is not None and not NatronGuiTest.isEdgeDashed("Viewer1", i)]
@@ -45,9 +44,9 @@ for i in (1, 0, 2):
 
 # W: the wipe shows B (the first input connected) too; W again: A only
 NatronGuiTest.sendKey("Viewer1", "W")
-check_solid([0, 2], "W without wipe")
+check_solid([0, 2], "W (turns the wipe on)")
 NatronGuiTest.sendKey("Viewer1", "W")
-check_solid([2], "W with a wipe")
+check_solid([2], "W (turns it off)")
 
 # Shift+2: input 2 as B, with a wipe
 NatronGuiTest.sendKey("Viewer1", "Shift+2")
