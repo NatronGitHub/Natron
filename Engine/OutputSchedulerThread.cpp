@@ -1302,8 +1302,12 @@ OutputSchedulerThread::threadLoopOnce(const GenericThreadStartArgsPtr &inArgs)
 
             if (_imp->mode == eProcessFrameBySchedulerThread) {
                 processFrame(framesToRender->frames);
-            } else {
-                requestExecutionOnMainThread(framesToRender);
+            } else if ( !requestExecutionOnMainThread(framesToRender) ) {
+                // The scheduler is being destroyed (stopThreadBeforeDestruction()), and so may be its viewer: stop at
+                // once, as for a stop
+                _imp->timer.cancelLastFrame();
+                renderFinished = true;
+                break;
             }
 
             expectedTimeToRenderPreviousIteration = expectedTimeToRender;
@@ -2680,6 +2684,9 @@ ViewerDisplayScheduler::processFrame(const BufferedFrames& frames)
 {
     ViewerInstancePtr viewer = _viewer.lock();
 
+    if (!viewer) {
+        return;
+    }
     if ( !frames.empty() ) {
         viewer->aboutToUpdateTextures();
     }
@@ -2712,6 +2719,9 @@ ViewerDisplayScheduler::timelineGoTo(int time)
 {
     ViewerInstancePtr viewer = _viewer.lock();
 
+    if (!viewer) {
+        return;
+    }
     // the playing viewer is the one using the timeline: the timeline change does not make it render the current frame
     // again (Gui::renderViewersAndRefreshKnobsAfterTimelineTimeChange()), which would restart the playback at every
     // frame after a seek that made no viewer the one using the timeline (e.g. Previous Keyframe)
@@ -2877,6 +2887,9 @@ ViewerDisplayScheduler::onRenderStopped(bool /*/aborted*/)
     ///Refresh all previews in the tree
     ViewerInstancePtr viewer = _viewer.lock();
 
+    if (!viewer) {
+        return;
+    }
     viewer->getApp()->refreshAllPreviews();
 
     if ( !viewer->getApp() || viewer->getApp()->isGuiFrozen() ) {
@@ -2887,7 +2900,10 @@ ViewerDisplayScheduler::onRenderStopped(bool /*/aborted*/)
 int
 ViewerDisplayScheduler::getLastRenderedTime() const
 {
-    return _viewer.lock()->getLastRenderedTime();
+    ViewerInstancePtr viewer = _viewer.lock();
+
+    // without a viewer (a scheduler destroyed after it), timelineGoTo() does nothing
+    return viewer ? viewer->getLastRenderedTime() : 0;
 }
 
 ////////////////////////// RenderEngine
@@ -3743,6 +3759,7 @@ ViewerCurrentFrameRequestScheduler::threadLoopOnce(const GenericThreadStartArgsP
         return state;
     }
 
+    // false if the scheduler is being destroyed (the frame is dropped): the quit then stops the thread
     requestExecutionOnMainThread(mtArgs);
 
 #ifdef TRACE_CURRENT_FRAME_SCHEDULER
