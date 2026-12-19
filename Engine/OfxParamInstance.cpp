@@ -4378,7 +4378,11 @@ OfxParamToKnob::onProjectViewsChanged()
     if ( !knob || (knob->getOptionRestoration() != KnobChoice::eOptionRestorationIndex) ) {
         return;
     }
-    const std::vector<ChoiceOption> oldViews = knob->getEntries_mt_safe();
+    const std::vector<ChoiceOption> oldOptions = knob->getEntries_mt_safe();
+    std::vector<std::string> oldViews( oldOptions.size() );
+    for (std::size_t i = 0; i < oldOptions.size(); ++i) {
+        oldViews[i] = oldOptions[i].id;
+    }
     const std::vector<std::string> views = projectViews( knob->getHolder() );
     const int nDims = knob->getDimension();
     // the knob that holds the values: the param of a group that this one is an alias of (a param picked or
@@ -4391,17 +4395,23 @@ OfxParamToKnob::onProjectViewsChanged()
     // the new index of the view chosen in each dimension, -1 if it doesn't change
     std::vector<int> newIndex(nDims, -1);
     std::vector<std::string> removed(nDims);
+    _removedViews.resize(nDims);
     for (int i = 0; i < nDims; ++i) {
         // a dimension driven by keyframes, an expression or another param keeps its indices
         if ( values->isAnimated(i) || !values->getExpression(i).empty() || values->isSlave(i) ) {
+            _removedViews[i].clear();
             continue;
         }
         const int index = values->getValue(i);
         if ( (index < 0) || ( index >= (int)oldViews.size() ) ) {
             // not a view (read as the main view): it may become one
+            _removedViews[i].clear();
             continue;
         }
-        std::vector<std::string>::const_iterator found = std::find(views.begin(), views.end(), oldViews[index].id);
+        // a removed view that comes back (the undo of its removal) is chosen again
+        const std::string restored = _removedViews[i].onViewsChanged(oldViews, views, oldViews[index]);
+        const std::vector<std::string>::const_iterator found =
+            std::find( views.begin(), views.end(), restored.empty() ? oldViews[index] : restored );
         if ( found != views.end() ) {
             // the same view, wherever it is now
             newIndex[i] = (int)( found - views.begin() );
@@ -4410,7 +4420,10 @@ OfxParamToKnob::onProjectViewsChanged()
         } else {
             // removed: the main view
             newIndex[i] = 0;
-            removed[i] = oldViews[index].id;
+            removed[i] = oldViews[index];
+            if ( !views.empty() ) {
+                _removedViews[i].push(oldViews[index], views[0]);
+            }
         }
     }
     knob->populateChoices( viewOptions(views) );

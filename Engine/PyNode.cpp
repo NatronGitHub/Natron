@@ -1074,6 +1074,7 @@ Effect::createParamWrapperForKnob(const KnobIPtr& knob)
     KnobParametricPtr isParametric = std::dynamic_pointer_cast<KnobParametric>(knob);
     KnobSeparatorPtr isSep = std::dynamic_pointer_cast<KnobSeparator>(knob);
     KnobBytesPtr isBytes = std::dynamic_pointer_cast<KnobBytes>(knob);
+    KnobStringBasePtr isStringBase = std::dynamic_pointer_cast<KnobStringBase>(knob);
 
     if (isInt) {
         switch (dims) {
@@ -1132,6 +1133,10 @@ Effect::createParamWrapperForKnob(const KnobIPtr& knob)
         return new SeparatorParam(isSep);
     } else if (isBytes) {
         return new BytesParam(isBytes);
+    } else if (isStringBase) {
+        // A string parameter without a class of its own, the project's Default Layers (KnobLayers): its value is the
+        // encoded table, which a project saved as Python restores
+        return new StringParamBase(isStringBase);
     }
 
     return NULL;

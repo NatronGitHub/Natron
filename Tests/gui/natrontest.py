@@ -446,6 +446,53 @@ def mouse_click(widget, x=5, y=5, button="left", modifiers=None):
     QtCore.QCoreApplication.processEvents()
 
 
+# ---- Project Settings panel
+
+def in_project_panel(w):
+    """Whether w is in the Project Settings panel (a Natron::DockablePanel; node panels are NodeSettingsPanels)."""
+    while w is not None:
+        if w.metaObject().className() == "Natron::DockablePanel":
+            return True
+        w = w.parentWidget()
+    return False
+
+
+def project_panel_widgets(predicate):
+    """The widgets of the Project Settings panel for which predicate(w) is true."""
+    return find_widgets(lambda w: predicate(w) and in_project_panel(w))
+
+
+def project_panel_button(text, visible_only=False):
+    """The button of the Project Settings panel with text in its tooltip, or with that text (Natron::Button has no
+    Q_OBJECT: its metaObject() is the one of QPushButton); only a visible one with visible_only."""
+    buttons = project_panel_widgets(lambda w: w.metaObject().className() == "QPushButton"
+                                    and (text in w.toolTip() or w.text() == text)
+                                    and (w.isVisible() or not visible_only))
+    check(len(buttons) == 1, "%d buttons \"%s\" in the Project Settings panel" % (len(buttons), text))
+    return buttons[0]
+
+
+def show_project_page(label):
+    """Show a page of the Project Settings panel (S in the Node Graph opens the panel)."""
+    NatronGuiTest.sendKey("NodeGraph", "S")
+    wait_idle()
+    bars = project_panel_widgets(lambda w: w.metaObject().className() == "QTabBar" and w.isVisible())
+    check(len(bars) >= 1, "no pages in the Project Settings panel")
+    bar = bars[0]
+    labels = [bar.tabText(i) for i in range(bar.count())]
+    check(label in labels, "no %s page in the Project Settings panel: %r" % (label, labels))
+    center = bar.tabRect(labels.index(label)).center()
+    mouse_click(bar, center.x(), center.y())
+    wait_idle()
+
+
+def project_table(param_name):
+    """The table (a TableView) of a parameter of the Project Settings panel."""
+    tables = [w for w in param_widgets(param_name, "TableView") if in_project_panel(w)]
+    check(len(tables) == 1, "%d tables for %s" % (len(tables), param_name))
+    return tables[0]
+
+
 def context_menu(widget, answer):
     """Open the right-click menu of a PySide widget and trigger its item answer (see setDialogAnswers())."""
     QtCore, QtGui, QtWidgets = qt_modules()

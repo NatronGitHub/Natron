@@ -46,6 +46,7 @@ CLANG_DIAG_ON(deprecated)
 #include <ofxhInteract.h>
 
 #include "Engine/KnobTypes.h"
+#include "Engine/RemovedViewChoices.h"
 #include "Engine/ViewIdx.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/EngineFwd.h"
@@ -108,6 +109,8 @@ class OfxParamToKnob
     int _dynamicPropModified;
     EffectInstanceWPtr _effect;
     AnimationPropertiesHook _animationPropertiesHook;
+    // a view param: for each dimension, the chosen views that were removed (onProjectViewsChanged()); not saved
+    std::vector<RemovedViewChoices> _removedViews;
 
 public:
 
@@ -117,6 +120,7 @@ public:
         , _dynamicPropModified(0)
         , _effect(effect)
         , _animationPropertiesHook(this)
+        , _removedViews()
     {
     }
 

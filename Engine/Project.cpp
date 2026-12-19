@@ -2171,6 +2171,9 @@ Project::initializeKnobs()
     _imp->viewsList->setHintToolTip( tr("The list of the views in the project") );
     _imp->viewsList->setAnimationEnabled(false);
     _imp->viewsList->setEvaluateOnChange(false);
+    // a knob that doesn't evaluate on change is not undoable by default (KnobHelper::getCanUndo()): the rows added,
+    // removed and edited in the panel are its undo steps
+    _imp->viewsList->setCanUndo(true);
     _imp->viewsList->setAsStringList(true);
     std::list<std::string> defaultViews;
     defaultViews.push_back("Main");
@@ -2192,6 +2195,9 @@ Project::initializeKnobs()
     _imp->defaultLayersList->setHintToolTip( tr("The list of the default layers available in layers menus on nodes.") );
     _imp->defaultLayersList->setAnimationEnabled(false);
     _imp->defaultLayersList->setEvaluateOnChange(false);
+    // a knob that doesn't evaluate on change is not undoable by default (KnobHelper::getCanUndo()): the rows added,
+    // removed and edited in the panel are its undo steps
+    _imp->defaultLayersList->setCanUndo(true);
     std::list<std::vector<std::string> > defaultLayers;
     {
         std::vector<ImagePlaneDesc> defaultComponents;

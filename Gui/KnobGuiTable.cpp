@@ -467,6 +467,8 @@ KnobGuiTable::updateGUI(int /*dimension*/)
     knob->getTable(&table);
 
     _imp->model->clear();
+    // clear() keeps the rows: a shorter table (an undone Add..., a value set by a script) kept empty rows at its end
+    _imp->model->setRowCount(0);
     _imp->items.clear();
     int i = 0;
     for (std::list<std::vector<std::string> >::const_iterator it = table.begin(); it != table.end(); ++it, ++i) {
