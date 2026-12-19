@@ -20,13 +20,13 @@ legacysupport.newest_darwin_requires_legacy 10
 # Imagick will run but may behave surprisingly in Unknown on line 0.
 
 name                ImageMagick7
-github.setup        ImageMagick ImageMagick 7.1.2-37
+github.setup        ImageMagick ImageMagick 7.1.2-38
 github.tarball_from releases
 revision            0
 use_xz              yes
-checksums           rmd160  5a7517f6d92ca47e89cdd3cac8976ec475b56e6c \
-                    sha256  c90991757eaff744e6a03be56a6ecbce5d72447f009b1e2e742edaabfab4137f \
-                    size    10368160
+checksums           rmd160  c8df2ca997381ac39a696973aadc7993922fd65f \
+                    sha256  5e0a1e8bee1cf891e543e79c14e2f5debd44a40fe6badf6ae4471fdb20581038 \
+                    size    10448444
 
 categories          graphics devel
 maintainers         nomaintainer
