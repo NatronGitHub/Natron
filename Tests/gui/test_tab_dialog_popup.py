@@ -45,12 +45,20 @@ offset = view.mapToGlobal(QtCore.QPoint(0, 0)) - edit.mapToGlobal(QtCore.QPoint(
 check(abs(offset.x()) <= 2 and abs(offset.y()) <= 2,
       "the list is at (%d, %d) from the bottom left corner of the field" % (offset.x(), offset.y()))
 
-# a click on the first entry of the list creates its node
+# a click on the first entry of the list creates its node, where Tab was pressed (#2979's note): not where the click
+# is, a row or more below (the pointer moves there first, as the real one does)
 center = view.visualRect(view.model().index(0, 0)).center()
+in_list = view.viewport().mapTo(view, center)
+NatronGuiTest.penEvent("NodeCreationDialogList", "move", in_list.x(), in_list.y(), button="none")
 mouse_click(view.viewport(), center.x(), center.y())
 wait_idle()
 check(not dialog_shown(), "the click in the list did not close the dialog")
 check(new_plugins(before) == [DOT], "the click on Dot in the list created %r" % new_plugins(before))
+dots = [n for n in app.getChildren() if n.getScriptName() not in before]
+if dots:
+    nx, ny = dots[0].getPosition()
+    check(abs(nx - 300) <= 3 and abs(ny - 300) <= 3,
+          "Tab at (300, 300) and a click in the list created the Dot at (%g, %g)" % (nx, ny))
 
 # a click outside (Qt sends it to the popup, with a position out of it) closes the dialog without creating a node
 before = set(n.getScriptName() for n in app.getChildren())

@@ -514,6 +514,7 @@ NodeCreationDialog::NodeCreationDialog(const QString& initialFilter,
     QListView* view = _imp->textEdit->getView();
     view->setWindowFlags(Qt::Widget);
     view->setFocusPolicy(Qt::NoFocus);
+    view->setObjectName( QString::fromUtf8("NodeCreationDialogList") );
     _imp->layout->setSpacing(0);
     _imp->layout->addWidget(view);
 

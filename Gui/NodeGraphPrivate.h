@@ -204,6 +204,7 @@ public:
     ///This is set to true on enterEvent and set back to false on leaveEvent
     bool _nodeCreationShortcutEnabled;
     QString _lastNodeCreatedName;
+    QPointF _createNodeDialogScenePos; ///< where the Tab dialog was opened: its node goes there
     QGraphicsItem* _root; ///< this is the parent of all items in the graph
     QGraphicsItem* _nodeRoot; ///< this is the parent of all nodes
     QGraphicsSimpleTextItem* _cacheSizeText;
