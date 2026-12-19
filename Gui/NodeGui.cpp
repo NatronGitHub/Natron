@@ -1314,10 +1314,11 @@ NodeGui::refreshDashedStateOfEdges()
         int nbInputsConnected = 0;
 
         for (U32 i = 0; i < _inputEdges.size(); ++i) {
-            // the inputs that aren't shown are the optional ones: the arrow of an input shown must not stay faded
             const bool shown = ( (int)i == activeInputs[0] ) || ( (int)i == activeInputs[1] );
             _inputEdges[i]->setDashed(!shown);
-            _inputEdges[i]->setOptional(!shown);
+            // the active inputs changed: the arrow of an input shown must not stay faded as an optional one (the
+            // rule of Edge::refreshState())
+            _inputEdges[i]->setOptional( node->getEffectInstance()->isInputOptional(i) );
             if ( _inputEdges[i]->getSource() ) {
                 ++nbInputsConnected;
             }
