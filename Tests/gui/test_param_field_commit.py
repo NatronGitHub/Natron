@@ -143,7 +143,7 @@ context_menu(param_field("tExpr"), "Clear expression")
 check(expr.getExpression(0)[0] == "", "Clear expression: %r" % (expr.getExpression(0)[0],))
 click_param_field("tOther")
 check(expr.getExpression(0)[0] == "", "the focus out after Clear expression: %r" % (expr.getExpression(0)[0],))
-check(undo_action_text() == "Undo Set expression" and undo_index(panel) == index + 1,
+check(undo_action_text() == "Undo Clear expression" and undo_index(panel) == index + 1,
       "the focus out after Clear expression added an undo step: Edit > Undo is %r, the undo index %d (was %d)"
       % (undo_action_text(), undo_index(panel), index))
 undo(panel)
@@ -154,6 +154,7 @@ check_shows("tExpr", src.get() * 10, "undo of Clear expression")
 # sets the edited expression, with one undo step; the '=' is implied, so a number becomes a constant expression.
 # Ctrl+Z right after Return, the field still focused, undoes it.
 SET_EXPR = "Undo Set expression"
+CLEAR_EXPR = "Undo Clear expression"
 
 
 def edit_expression(typed, commit="Return", param_name="tExpr", dimension=0):
@@ -309,7 +310,7 @@ for typed in ("=thisNode.noSuchParam.get()", "thisNode.noSuchParam.get()", "=1+"
 
 # The shown expression erased, then Return: the expression is removed (one undo step); the value stays
 edit_expression("")
-check(expr.getExpression(0)[0] == "" and undo_action_text() == SET_EXPR,
+check(expr.getExpression(0)[0] == "" and undo_action_text() == CLEAR_EXPR,
       "the expression erased: %r, Edit > Undo %r" % (expr.getExpression(0)[0], undo_action_text()))
 click_param_field("tOther")
 undo(panel)

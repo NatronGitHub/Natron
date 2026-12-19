@@ -191,6 +191,7 @@ a0 = values(a)
 check(a0 == [0.25] * len(FRAMES) and values(b) == b0, "the opacities of A and B are %r and %r" % (a0, values(b)))
 opacity_menu("Clear expression")
 check(opacity.getExpression(0)[0] == "", "Clear expression left %r" % (opacity.getExpression(0)[0],))
+check(undo_action_text() == "Undo Clear expression", "the undo step of Clear expression: %r" % undo_action_text())
 check_undo_redo(roto, a, b, a0, b0, panel, "Clear expression")
 close_settings_panel(roto)
 
