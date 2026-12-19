@@ -2,11 +2,11 @@
 
 # Install sqlite (required for the QtSql SQLite module, optional for python3)
 # see http://www.linuxfromscratch.org/blfs/view/svn/server/sqlite.html
-SQLITE_VERSION=3.54.1 # also set SQLITE_VERSION_INT and SQLITE_YEAR below
-SQLITE_VERSION_INT=3540100
+SQLITE_VERSION=3.55.0 # also set SQLITE_VERSION_INT and SQLITE_YEAR below
+SQLITE_VERSION_INT=3550000
 SQLITE_YEAR=2026
 SQLITE_TAR="sqlite-autoconf-${SQLITE_VERSION_INT}.tar.gz"
-SQLITE_SHA256=926ef8d3eab93fbf6e06011901273eec076b25594a4e1cdadd50c987f4f6d64e
+SQLITE_SHA256=1d9c4569215c99f8e8e1c4a8aa405a89105de45bb1ce010a6bfba9dfa74049e8
 SQLITE_SITE="https://sqlite.org/${SQLITE_YEAR}"
 if download_step; then
     download "$SQLITE_SITE" "$SQLITE_TAR" "$SQLITE_SHA256"
