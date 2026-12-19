@@ -112,7 +112,8 @@ fi
 OSMESA_PATH="$SDK_HOME/osmesa"
 PYTHON_HOME=
 if type -P python3 > /dev/null; then
-    PYTHON_HOME="$(python3 -c "import sys; print(sys.prefix)")"
+    # the SDK's python3, when this runs in an SDK image (an update), needs the SDK's libpython
+    PYTHON_HOME="$(LD_LIBRARY_PATH="$SDK_HOME/lib" python3 -c "import sys; print(sys.prefix)")"
 fi
 PATH="$SDK_HOME/bin:$QTDIR/bin:$FFMPEG_PATH/bin:$LIBRAW_PATH/bin:$PATH"
 LIBRARY_PATH="$SDK_HOME/lib:$QTDIR/lib:$FFMPEG_PATH/lib:$LIBRAW_PATH/lib"
