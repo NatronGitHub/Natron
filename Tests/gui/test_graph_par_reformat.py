@@ -474,10 +474,8 @@ ana_out = anamorphic_reformat(850, 100, ana_src)
 out_merge = app.createNode(MERGE)
 out_merge.setPosition(330, 470)  # not under the navigator, at the lower right of the view
 oa, ob = input_index(out_merge, "A"), input_index(out_merge, "B")
-# its B (PAR 1) next to where it is dropped: the outline of the dropped node includes its arrows, which must not
-# enclose the output arrow
+# its B (PAR 1), placed once the drop is known (below)
 b_src = app.createNode(RECTANGLE)
-b_src.setPosition(1000, 150)
 check(out_merge.connectInput(ob, b_src), "could not connect B of the Merge")
 app.selectNode(ana_out, True)
 wait_idle()
@@ -493,22 +491,31 @@ for i in range(out_merge.getMaxInputCount()):
     if i != ob and line is not None:
         merge_top = min(merge_top, line[0][1], line[1][1])
 above = merge_center_y - merge_top
+# the outline of the Merge and its arrows (10 px around them) is dropped so that its top crosses the middle of the
+# output arrow, which goes from its tip (tx, ty) up to the centre of the Reformat
+(tx, ty), (cx, cy) = out_line
+drop_y = (ty + cy) / 2. + 10 + above
+# B next to the drop: connected, so that its arrow is not part of the outline, which must not enclose the output
+# arrow; the Merge snaps to the line of its B input when it comes within 20 px of it, times the DPI ratio
+# (Preferences, "Snap to node"), and the height of the nodes depends on the platform's fonts: the B source is 60 px
+# above the line of the drop, which the drag comes to from below
+b_src.setPosition(1000, drop_y - 60 - b_src.getSize()[1] / 2.)
 app.clearSelection()
 wait_idle()
 start = out_merge.getPosition()
 for answer in ("cancel", "yes"):
     out_merge.setPosition(*start)
     wait_idle()
-    # the output arrow goes from its tip (tx, ty) up to the centre of the Reformat; the outline of the Merge and its
-    # arrows (10 px around them) is dropped so that its top crosses the middle of the output arrow, below the input
-    # arrow of the Reformat, which the Node Graph would take first; pressed left of the centre, away from the arrow
-    # of its B input
-    (tx, ty), (cx, cy) = out_line
+    # below the input arrow of the Reformat, which the Node Graph would take first; pressed left of the centre, away
+    # from the arrow of its B input
     x0, y0 = node_center(out_merge)
     NatronGuiTest.clearDialogLog()
     NatronGuiTest.setDialogAnswers([answer])
-    NatronGuiTest.drag("NodeGraph", x0 - 30, y0 + 5, tx - 30, (ty + cy) / 2. + 10 + above + 5, steps=20, modifiers="Ctrl")
+    NatronGuiTest.drag("NodeGraph", x0 - 30, y0 + 5, tx - 30, drop_y + 5, steps=20, modifiers="Ctrl")
     wait_idle()
+    dropped = node_center(out_merge)
+    check(abs(dropped[0] - tx) <= 1 and abs(dropped[1] - drop_y) <= 1,
+          "the Merge was dropped at %r, not at %r" % (dropped, (tx, drop_y)))
     check(len(NatronGuiTest.getDialogLog()) == 1, "the drop next to the output arrow %r at %r (%g above) asked nothing; A is %r"
           % (out_line, node_center(out_merge), above, input_name(out_merge, oa)))
     check_question(ana_out, out_merge)
