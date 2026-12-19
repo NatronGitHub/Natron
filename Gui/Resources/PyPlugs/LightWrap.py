@@ -31,7 +31,7 @@ def getGrouping():
     return "Draw"
 
 def getPluginDescription():
-    return "LightWrap helps composite objects onto a bright background by simulating reflections from the background light on the foreground, around its edges. Input A is the foreground image and its matte, and input B the the background to use for the wrapping effect.\n\nThe output of LightWrap should then be composited over the background to give the final composite."
+    return "LightWrap helps composite an object over a background by spreading the light of the background over the edges of the object, as if it were reflected there. Input A is the foreground image and its matte, and input B is the background to use for the wrapping effect.\n\nThe background is weighted by its luminance before it is spread: areas with a luminance below Luma Tolerance are used in full, brighter areas less and less, and areas at luminance 1 or more (white, highlights) are not used at all. With the default Luma Tolerance of 0, mid-grey areas of the background give the strongest wrap. Check Disable luminance-Based Wrap to use the whole background.\n\nThe output of LightWrap should then be composited over the background to give the final composite."
 
 def createInstance(app,group):
     # Create all nodes in the group
@@ -87,7 +87,7 @@ def createInstance(app,group):
     lastNode.controlsPage.addParam(param)
 
     # Set param properties
-    param.setHelp("When checked, the LightWrap in generated but is not merged with the foreground object (disables the Highlight Merge).")
+    param.setHelp("When checked, the LightWrap is generated but is not merged with the foreground object (disables the Highlight Merge).")
     param.setAddNewLine(True)
     param.setAnimationEnabled(False)
     lastNode.onlyWrap = param
@@ -99,7 +99,7 @@ def createInstance(app,group):
     lastNode.controlsPage.addParam(param)
 
     # Set param properties
-    param.setHelp("When checked, the LightWrap effect is created uniformly around the edged, rather than being controled by the color of the background.")
+    param.setHelp("When checked, the background is not weighted by its luminance: every area wraps in full whatever its brightness. Luma Tolerance and BGBlur have no effect.")
     param.setAddNewLine(True)
     param.setAnimationEnabled(False)
     lastNode.disableLuma = param
@@ -111,7 +111,7 @@ def createInstance(app,group):
     lastNode.controlsPage.addParam(param)
 
     # Set param properties
-    param.setHelp("When checked, the LightWrap is not masked by the foreground object, so that the objects seems to glow.")
+    param.setHelp("When checked, the LightWrap is not masked by the foreground object, so that the object seems to glow.")
     param.setAddNewLine(True)
     param.setAnimationEnabled(False)
     lastNode.enableGlow = param
@@ -167,7 +167,7 @@ def createInstance(app,group):
     lastNode.controlsPage.addParam(param)
 
     # Set param properties
-    param.setHelp("Size of the blur applied to the background before merging it with the foreground element and applying the Diffuse blur.")
+    param.setHelp("Size of the blur applied to the background before merging it with the foreground element and applying the Diffuse blur. It has no effect when Disable luminance-Based Wrap is checked.")
     param.setAddNewLine(True)
     param.setAnimationEnabled(True)
     lastNode.bgblur = param
@@ -201,7 +201,7 @@ def createInstance(app,group):
     lastNode.controlsPage.addParam(param)
 
     # Set param properties
-    param.setHelp("Luminance threshold of the LightWrap effect. Luminance values below this do not generate a LightWrap.")
+    param.setHelp("Luminance threshold of the LightWrap effect. Background areas with a luminance below this value wrap in full. Above it, the weight of the background decreases linearly with its luminance, down to zero at luminance 1: a background at luminance 1 or more gets no wrap.")
     param.setAddNewLine(True)
     param.setAnimationEnabled(True)
     lastNode.lumaTolerance = param
@@ -227,7 +227,7 @@ def createInstance(app,group):
     lastNode.controlsPage.addParam(param)
 
     # Set param properties
-    param.setHelp("When checked, use a constant color (specified by the Constant parameter) instead of the background for the LightWrap effect.")
+    param.setHelp("When checked, use a constant color (specified by the Constant parameter) instead of the background for the LightWrap effect. Unless Disable luminance-Based Wrap is checked, the color is still weighted by the luminance of the background (see Luma Tolerance), and BGBlur blurs that weight.")
     param.setAddNewLine(True)
     param.setAnimationEnabled(True)
     lastNode.useConstant = param
