@@ -93,11 +93,12 @@ bool isActiveWindow(const QWidget* w);
 Qt::MouseButtons mouseButtons();
 
 /**
- * @brief Starts a drag and drop, as QDrag::exec(), which follows the real mouse. In test mode, it returns at
- * once and keeps the drag: the next synthetic pen events (NatronGuiTest.penEvent()) send drag events to their
- * target (enter, leave and move events, and a drop event on release), with the modifiers of the pen event.
+ * @brief Starts a drag and drop, as QDrag::exec(supportedActions), which follows the real mouse. In test mode, it
+ * returns at once and keeps the drag: the next synthetic pen events (NatronGuiTest.penEvent()) send drag events to
+ * their target (enter, leave and move events, and a drop event on release), with the modifiers of the pen event
+ * and supportedActions.
  **/
-void execDrag(QDrag* drag);
+void execDrag(QDrag* drag, Qt::DropActions supportedActions = Qt::MoveAction);
 
 /**
  * @brief Registers the NatronGuiTest built-in module, and starts watching the modal dialogs (an unexpected
