@@ -3,12 +3,12 @@
 PortSystem          1.0
 
 name                libraw
-version             0.22.2
+version             0.22.3
 revision            0
 
-checksums           rmd160  67d0d08c93eca06d84b401d8ab1698e8b36f2abf \
-                    sha256  de86b035655accff8d4010f1a221fdf50d353cb7b1422ba26f14a0db92612cfa \
-                    size    1682962
+checksums           rmd160  879e786e8aaab140d88e6eb3eb167fd1dacb4764 \
+                    sha256  789f3c33466210a1a0907f747a97c715d21bbf4af712f257fcbbd90111b227e4 \
+                    size    1689119
 
 description         Library for RAW image manipulation
 long_description    A library for reading RAW files obtained from digital photo \
@@ -16,8 +16,7 @@ long_description    A library for reading RAW files obtained from digital photo 
 
 categories          graphics
 license             {LGPL-2.1 CDDL}
-maintainers         {@Dave-Allured noaa.gov:dave.allured} \
-                    openmaintainer
+maintainers         nomaintainer
 
 homepage            https://www.libraw.org
 master_sites        ${homepage}/data/

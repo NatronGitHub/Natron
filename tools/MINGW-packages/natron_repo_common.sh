@@ -99,6 +99,8 @@ libultrahdr
 x265
 natron_boost-libs
 natron_boost
+openjpeg2
+libsndfile
 "
 # Overrides whose fix must not be lost: if MSYS2's package is not older than
 # Natron's, natron_repo_install_overrides fails instead of keeping MSYS2's, until
@@ -108,10 +110,14 @@ natron_boost
 # libGLESv2.dll into the installers; MSYS2 won't change that, so rebase Natron's instead.
 # x265: MSYS2's is built without ENABLE_ALPHA, and FFmpeg's libx265 then can't write HEVC with
 # alpha (#2933): rebase Natron's instead.
+# openjpeg2, libsndfile: CVE fixes that no release has yet; an MSYS2 rebuild of the same release
+# would drop them.
 NATRON_REPO_OVERRIDES_REQUIRED="
 qt5-base
 libultrahdr
 x265
+openjpeg2
+libsndfile
 "
 # Overrides that only the qt5 flavour installs (SDK_FLAVOUR, default qt5; the repository has the
 # packages of both, natron-build-deps-qt5 and natron-build-deps-qt6): the Qt 6 builds (RB-2.7)
