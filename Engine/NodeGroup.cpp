@@ -1238,7 +1238,9 @@ NodeCollection::fixRelativeFilePaths(const std::string& projectPathName,
         if ( (*it)->isActivated() ) {
             (*it)->getEffectInstance()->beginChanges();
 
-            const KnobsVec& knobs = (*it)->getKnobs();
+            // a copy, under its lock: a save may run on another thread (Project::saveProject(), which updates the
+            // project's directory; the values changed here are handled on the main thread, at endChanges()) (#3084)
+            const KnobsVec knobs = (*it)->getEffectInstance()->getKnobs_mt_safe();
             for (U32 j = 0; j < knobs.size(); ++j) {
                 KnobStringBase* isString = dynamic_cast< KnobStringBase* >( knobs[j].get() );
                 KnobString* isStringKnob = dynamic_cast<KnobString*>(isString);
