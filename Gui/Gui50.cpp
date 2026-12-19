@@ -49,6 +49,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include <QToolButton>
 #include <QProgressDialog>
 #include <QClipboard>
+#include <QFile>
 #include <QVBoxLayout>
 #include <QTreeWidget>
 #include <QThread>
@@ -58,6 +59,11 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include <QCursor>
 #include <QCheckBox>
 #include <QTreeView>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QLabel>
+#include <QPlainTextEdit>
+#include <QPushButton>
 #ifdef Q_WS_X11
 #include <QX11Info>
 #endif
@@ -97,6 +103,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include "Gui/QtEnumConvert.h"
 #include "Gui/RightClickableWidget.h"
 #include "Gui/ScriptEditor.h"
+#include "Gui/ScriptTextEdit.h" // setScriptEditorFont
 #include "Gui/SpinBox.h"
 #include "Gui/TabWidget.h"
 #include "Gui/PreferencesPanel.h"
@@ -510,6 +517,46 @@ Gui::handleNativeKeys(int key,
     return key;
 } // Gui::handleNativeKeys
 
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// Shows text, pasted with Ctrl+V outside the Script Editor, or the content of the Python script whose name or URL was
+// pasted (fileName), and asks whether to run it as Python: true for OK (the default button, which Return presses),
+// false for Cancel
+bool
+confirmRunPastedText(QWidget* parent,
+                     const QString& text,
+                     const QString& fileName = QString())
+{
+    QDialog dialog(parent);
+
+    dialog.setWindowTitle( fileName.isEmpty() ? Gui::tr("Run the pasted text?") : Gui::tr("Run the pasted script?") );
+    QVBoxLayout* layout = new QVBoxLayout(&dialog);
+    QLabel* label = new QLabel(fileName.isEmpty() ?
+                               Gui::tr("The clipboard holds this text, which is not a copy of nodes. "
+                                       "OK runs it as Python in the current project.") :
+                               Gui::tr("The clipboard names the Python script %1, which holds this text. "
+                                       "OK runs it in the current project.").arg(fileName), &dialog);
+    label->setWordWrap(true);
+    layout->addWidget(label);
+    QPlainTextEdit* view = new QPlainTextEdit(&dialog);
+    view->setReadOnly(true);
+    setScriptEditorFont(view); // the font of the Script Editor (a fixed-pitch one by default)
+    view->setLineWrapMode(QPlainTextEdit::NoWrap);
+    view->setPlainText(text);
+    layout->addWidget(view);
+    QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    QObject::connect( buttons, SIGNAL(accepted()), &dialog, SLOT(accept()) );
+    QObject::connect( buttons, SIGNAL(rejected()), &dialog, SLOT(reject()) );
+    layout->addWidget(buttons);
+    QPushButton* ok = buttons->button(QDialogButtonBox::Ok);
+    ok->setDefault(true);
+    ok->setFocus();
+
+    return dialog.exec() == QDialog::Accepted;
+}
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
 void
 Gui::keyPressEvent(QKeyEvent* e)
 {
@@ -531,8 +578,11 @@ Gui::keyPressEvent(QKeyEvent* e)
             }
         }
     } else if ( (key == Qt::Key_V) && modCASIsControl(e) ) {
-        // CTRL +V should have been caught by the Nodegraph if it contained a valid Natron graph.
-        // We still try to check if it is a readable Python script
+        // CTRL+V should have been caught by the Nodegraph if it contained a valid Natron graph. A file name
+        // (or URLs) opens the file, as a drop does; a Python script runs, as in Natron 2.5, once the user has seen
+        // it and confirmed (handleOpenFilesFromUrls()). Other text runs as Python, as in Natron 2.5, also only
+        // once the user has seen it and confirmed: text copied from anywhere never runs without a warning (#2784).
+        // A copy of nodes is not Python: it is pasted only in the Node Graph.
         QClipboard* clipboard = QApplication::clipboard();
         const QMimeData* mimedata = clipboard->mimeData();
         if ( mimedata->hasFormat( QLatin1String("text/plain") ) ) {
@@ -541,8 +591,8 @@ Gui::keyPressEvent(QKeyEvent* e)
             if ( QFile::exists(str) ) {
                 QList<QUrl> urls;
                 urls.push_back( QUrl::fromLocalFile(str) );
-                handleOpenFilesFromUrls( urls, GuiTest::cursorPos() );
-            } else {
+                handleOpenFilesFromUrls( urls, GuiTest::cursorPos(), false );
+            } else if ( !str.trimmed().isEmpty() && !NodeGraph::isNodeClipBoardText(str) && confirmRunPastedText(this, str) ) {
                 std::string error, output;
                 if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(str.toStdString(), &error, &output) ) {
                     _imp->_scriptEditor->appendToScriptEditor( QString::fromUtf8( error.c_str() ) );
@@ -553,7 +603,7 @@ Gui::keyPressEvent(QKeyEvent* e)
             }
         } else if ( mimedata->hasUrls() ) {
             QList<QUrl> urls = mimedata->urls();
-            handleOpenFilesFromUrls( urls, GuiTest::cursorPos() );
+            handleOpenFilesFromUrls( urls, GuiTest::cursorPos(), false );
         }
     } else if ( isKeybind(kShortcutGroupPlayer, kShortcutIDActionPlayerPrevious, modifiers, key) ) {
         if ( getNodeGraph()->getLastSelectedViewer() ) {
@@ -1281,7 +1331,8 @@ isNodeGraphChild(QWidget* w)
 
 void
 Gui::handleOpenFilesFromUrls(const QList<QUrl>& urls,
-                             const QPoint& globalPos)
+                             const QPoint& globalPos,
+                             bool runScripts)
 {
     std::vector<SequenceParsing::SequenceFromFilesPtr> sequences;
 
@@ -1312,17 +1363,41 @@ Gui::handleOpenFilesFromUrls(const QList<QUrl>& urls,
         std::string extLower = sequence->fileExtension();
         std::transform(extLower.begin(), extLower.end(), extLower.begin(), [](char c) { return std::tolower(c, std::locale()); });
         const std::map<int, SequenceParsing::FileNameContent>& frames = sequence->getFrameIndexes();
-        // a project saved as a Python script is opened as a project, not run in the Script Editor
-        const bool isProject = !frames.empty() &&
-                               Project::isProjectFile( QString::fromUtf8( frames.begin()->second.absoluteFileName().c_str() ) );
+        // a project saved as a Python script is opened as a project, not run in the Script Editor; on a paste, it is
+        // a Python script like any other. A pasted .py runs, as in Natron 2.5, once the user has seen it and
+        // confirmed; a pasted Python project with another extension (which Natron 2.5 did not run) only goes into the
+        // Script Editor's input (#2784). Opening a project runs it as Python when its content is a Python project,
+        // whatever its extension.
+        const QString firstFile = frames.empty() ? QString() : QString::fromUtf8( frames.begin()->second.absoluteFileName().c_str() );
+        const bool isPastedPythonProject = !runScripts && !frames.empty() && Project::isPythonProjectFile(firstFile);
+        const bool isProject = !frames.empty() && Project::isProjectFile(firstFile) && !isPastedPythonProject;
         if (isProject) {
             assert( !frames.empty() );
             AppInstancePtr appInstance = openProject( frames.begin()->second.absoluteFileName() );
             Q_UNUSED(appInstance);
-        } else if (extLower == NATRON_PYTHON_FILE_EXT) {
+        } else if ( (extLower == NATRON_PYTHON_FILE_EXT) || isPastedPythonProject ) {
             const std::map<int, SequenceParsing::FileNameContent>& content = sequence->getFrameIndexes();
             assert( !content.empty() );
-            _imp->_scriptEditor->sourceScript( QString::fromUtf8( content.begin()->second.absoluteFileName().c_str() ) );
+            const QString script = QString::fromUtf8( content.begin()->second.absoluteFileName().c_str() );
+            if (runScripts) {
+                _imp->_scriptEditor->sourceScript(script);
+            } else if (extLower == NATRON_PYTHON_FILE_EXT) {
+                // read once, as ScriptEditor::loadScript() reads it (UTF-8, without a BOM): what runs is what was shown
+                QFile file(script);
+                if ( !file.open(QIODevice::ReadOnly | QIODevice::Text) ) {
+                    Dialogs::errorDialog( tr("Operation failed").toStdString(), tr("Failed to open ").toStdString() + script.toStdString() );
+                    continue;
+                }
+                const QString text = NATRON_PYTHON_NAMESPACE::decodeScriptFile( file.readAll() );
+                if ( !confirmRunPastedText(this, text, script) ) {
+                    continue;
+                }
+                _imp->_scriptEditor->setInputScript(text);
+                _imp->_scriptEditor->onExecScriptClicked();
+            } else {
+                // after the text that the input has, which the paste must not lose
+                _imp->_scriptEditor->loadScript(script, true);
+            }
             ensureScriptEditorVisible();
         } else {
             std::string readerPluginID = appPTR->getReaderPluginIDForFileType(extLower);
@@ -1361,7 +1436,7 @@ Gui::dropEvent(QDropEvent* e)
 
     QList<QUrl> urls = e->mimeData()->urls();
 
-    handleOpenFilesFromUrls( urls, mapToGlobal( e->pos() ) );
+    handleOpenFilesFromUrls( urls, mapToGlobal( e->pos() ), true );
 } // dropEvent
 
 NATRON_NAMESPACE_EXIT
