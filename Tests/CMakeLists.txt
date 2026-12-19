@@ -698,6 +698,10 @@ foreach(_natron_gui_test ${NatronGuiTests_SCRIPTS})
 endforeach()
 # the PyPlug that test_pyplug_export_version.py exports (#1527), the one that test_graph_par_reformat.py
 # creates with the Tab dialog, and the one that test_paste_pyplug_inner_edits.py copies (#2541)
+# the files of Natron 2.5 that test_callbacks_natron25_copies.py loads
+if(TEST gui.callbacks_natron25_copies)
+    set_property(TEST gui.callbacks_natron25_copies APPEND PROPERTY ENVIRONMENT "NATRON_TEST_DATA=${CMAKE_CURRENT_SOURCE_DIR}/data")
+endif()
 if(TEST gui.pyplug_export_version)
     set_property(TEST gui.pyplug_export_version gui.graph_par_reformat gui.paste_pyplug_inner_edits APPEND PROPERTY ENVIRONMENT
         "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
@@ -748,9 +752,22 @@ set_tests_properties(headless.node_naming headless.layer_passthrough headless.wr
 set_tests_properties(headless.node_creation_linear PROPERTIES RUN_SERIAL TRUE LABELS "headless;perf")
 # the PyPlugs of the tests
 set_property(TEST headless.pyplug_rebound_app headless.unsaved_project_path headless.roto_pyplug_2_5 headless.pyplug_inner_values
-    headless.connect_par_reformat
+    headless.connect_par_reformat headless.callbacks_natron25
     APPEND PROPERTY ENVIRONMENT
     "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
+# a project saved by Natron 2.5.0 (Tests/data/Callbacks-2.5.ntp)
+set_property(TEST headless.callbacks_natron25 headless.track_names_not_code APPEND PROPERTY ENVIRONMENT "NATRON_TEST_DATA=${CMAKE_CURRENT_SOURCE_DIR}/data")
+# a PyPlug whose file name is not a module name, in a directory whose name has an apostrophe (#2785), next to a
+# __pycache__ directory
+set(_natron_test_quoted_pyplugs "${CMAKE_CURRENT_BINARY_DIR}/pyplugs O'Brien")
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/data/pyplug-file-name/natron-test-file-name.py"
+    "${_natron_test_quoted_pyplugs}/natron-test-file-name.py" COPYONLY)
+# a bytecode cache, which is not added to sys.path
+file(MAKE_DIRECTORY "${_natron_test_quoted_pyplugs}/__pycache__")
+set_property(TEST headless.pyplug_file_name APPEND PROPERTY ENVIRONMENT
+    "NATRON_PLUGIN_PATH=${_natron_test_quoted_pyplugs}"
+    "NATRON_TEST_QUOTED_PYPLUG_PATH=${_natron_test_quoted_pyplugs}"
+    "PYTHONDONTWRITEBYTECODE=1")
 # an init.py that adds a directory of PyPlugs with natron.appendToNatronPath() (#1271)
 set_property(TEST headless.append_natron_path APPEND PROPERTY ENVIRONMENT
     "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/append-natron-path/init"

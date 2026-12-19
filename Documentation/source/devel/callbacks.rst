@@ -29,6 +29,19 @@ The callbacks are string parameters that hold the name of a Python function. The
 lists, for each callback, the script name of that parameter, where it is set, and the exact
 signature of the function. The sections below describe each callback.
 
+Write the name of the function, or a dotted name such as ``myModule.myCallback``. Natron
+calls only such a name when the text comes from a file saved by Natron 2.6 or later (a
+project, an auto-save, a copy of nodes or a preset), or when it is set while a Python project
+or a PyPlug exported by Natron 2.6 or later runs (the PyPlug's script, the
+``createInstanceExt`` function of its extension module, and the callbacks that run
+meanwhile): any other text is not run, and the Script Editor reports that it is not a
+function name. Natron 2.5 evaluated the text, so that an expression that gives a function,
+such as ``handlers['cb']``, also worked. The files of Natron 2.5 and older, the PyPlugs
+written by hand, and the texts set in the settings panel or by other Python scripts still
+work that way, also in a duplicated node, until the node is saved by Natron 2.6 or later and
+loaded again (in a project, an auto-save, a copy of the node pasted with Ctrl+V, or a
+preset): give the function a name to keep it working.
+
 .. list-table::
    :header-rows: 1
    :widths: 22 33 45

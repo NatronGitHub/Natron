@@ -295,7 +295,14 @@ following signature in the script::
 
     def createInstance(app,group):
 
-If the function is found, the script is imported as a module and the function is called.
+If the function is found, the script is loaded from its file as a module, whatever its file name, and the
+function is called.
+As after an ``import``, the module is in ``sys.modules`` and in the global variables under the name of the file
+without its extension, and its top-level code runs only the first time that the script is loaded; later loads
+reuse the module and call the function again.
+When that name already belongs to another module (``os.py``, ``sys.py``), the module is not stored under that
+name: it is loaded again, its top-level code included, each time that the script is loaded.
+When it is the name of another global variable (``app.py``), that variable stays.
 The script then only sees the variables passed to *createInstance* and the modules it imports.
 Otherwise, the whole script is run as if it were given to Python, and it can use the
 variables declared by Natron (``app``, ``app1``, the nodes...).

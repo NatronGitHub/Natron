@@ -115,7 +115,10 @@ public:
 
     void clone(const TrackMarker& other);
 
-    void load(const TrackSerialization& serialization);
+    /**
+     * @brief Loads the track, with scriptName as its script name (the caller checks the saved one).
+     **/
+    void load(const TrackSerialization& serialization, const std::string& scriptName);
 
     void save(TrackSerialization* serialization) const;
 

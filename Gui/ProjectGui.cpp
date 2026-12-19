@@ -527,7 +527,27 @@ ProjectGui::load(bool isAutosave,  Archive & archive)
             _gui->getApp()->appendToScriptEditor("ProjectGui::load(): " + err);
         }
     }
+    // a project of Natron 2.5 or older calls the text as Natron 2.5 did, whatever it is
+    const bool functionNameOnly = !getInternalProject()->isLoadingProjectOlderThan26();
     for (std::list<PythonPanelSerializationPtr>::const_iterator it = pythonPanels.begin(); it != pythonPanels.end(); ++it) {
+        // the function that creates the panel, read from the project: a name, never code to run
+        if ( functionNameOnly && !NATRON_PYTHON_NAMESPACE::isPythonFunctionName( (*it)->pythonFunction ) ) {
+            _gui->getApp()->appendToScriptEditor( "The Python panel " + (*it)->name + " is not restored: " + (*it)->pythonFunction +
+                                                  " is not a function name (such as createMyPanel or myModule.createMyPanel)" );
+            continue;
+        }
+        // and a function defined in Python, as registerPythonPanel() asks: no other callable (a built-in function, a
+        // method of the API, such as one that quits Natron or closes the project)
+        if (functionNameOnly) {
+            const std::string check = "if not __import__('inspect').isfunction(" + (*it)->pythonFunction + "):\n"
+                                      "    raise TypeError('not a function defined in Python')\n";
+            std::string err;
+            if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(check, &err, 0) ) {
+                _gui->getApp()->appendToScriptEditor( "The Python panel " + (*it)->name + " is not restored: " + (*it)->pythonFunction +
+                                                      " is not a function defined in Python\n" + err );
+                continue;
+            }
+        }
         std::string script = (*it)->pythonFunction + "()\n";
         std::string err, output;
         if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, &output) ) {

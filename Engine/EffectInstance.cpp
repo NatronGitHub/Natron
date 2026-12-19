@@ -5243,12 +5243,13 @@ EffectInstance::onKnobValueChanged_public(KnobI* k,
     }
 
     ///If there's a knobChanged Python callback, run it
-    std::string pythonCB = getNode()->getKnobChangedCallback();
+    bool nameOnly = false;
+    std::string pythonCB = getNode()->getKnobChangedCallback(&nameOnly);
 
     if ( !pythonCB.empty() ) {
         bool userEdited = reason == eValueChangedReasonNatronGuiEdited ||
                           reason == eValueChangedReasonUserEdited;
-        _imp->runChangedParamCallback(k, userEdited, pythonCB);
+        _imp->runChangedParamCallback(k, userEdited, pythonCB, nameOnly);
     }
 
     ///Refresh the dynamic properties that can be changed during the instanceChanged action
