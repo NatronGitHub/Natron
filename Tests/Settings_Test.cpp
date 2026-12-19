@@ -331,6 +331,185 @@ TEST(ProjectPaths, BuiltinOcioConfigKeepsOcioPathVariable)
     EXPECT_EQ("/NatronTest/other", env[NATRON_OCIO_ENV_VAR_NAME]);
 }
 
+// #3122: a path that is a project path variable alone, such as [Project], is the variable's value (the project's
+// folder); it was kept as it is, and then taken as a relative path named "[Project]". [Name]... still expands as a
+// prefix, and an unknown [Name] stays as it is.
+TEST(ProjectPaths, BareVariableExpands)
+{
+    std::map<std::string, std::string> env;
+    env[NATRON_PROJECT_ENV_VAR_NAME] = "/NatronTest/project";
+    env["Shots"] = "[" NATRON_PROJECT_ENV_VAR_NAME "]/shots";
+    const std::string project("[" NATRON_PROJECT_ENV_VAR_NAME "]");
+    const std::pair<std::string, std::string> cases[] = {
+        { project, "/NatronTest/project" },
+        { project + "/x", "/NatronTest/project/x" },
+        { project + "x", "/NatronTest/projectx" },
+        { project + "shot[1]", "/NatronTest/projectshot[1]" },
+        { "[Shots]", "/NatronTest/project/shots" }, // through another variable
+        { "[Name]", "[Name]" }, // unknown
+        { "[Name]/x", "[Name]/x" },
+        { "[" NATRON_PROJECT_ENV_VAR_NAME "ile]", "[" NATRON_PROJECT_ENV_VAR_NAME "ile]" },
+        { "[" NATRON_PROJECT_ENV_VAR_NAME, "[" NATRON_PROJECT_ENV_VAR_NAME },
+    };
+    for (const std::pair<std::string, std::string>& c : cases) {
+        std::string str = c.first;
+        Project::expandVariable(env, str);
+        EXPECT_EQ(c.second, str) << c.first;
+    }
+
+    // a value with a trailing slash
+    std::string str = project;
+    EXPECT_TRUE( Project::expandVariable(NATRON_PROJECT_ENV_VAR_NAME, "/NatronTest/project/", str) );
+    EXPECT_EQ("/NatronTest/project/", str);
+    str = project + "x";
+    EXPECT_TRUE( Project::expandVariable(NATRON_PROJECT_ENV_VAR_NAME, "/NatronTest/project/", str) );
+    EXPECT_EQ("/NatronTest/project/x", str);
+    str = "[Name]";
+    EXPECT_FALSE( Project::expandVariable(NATRON_PROJECT_ENV_VAR_NAME, "/NatronTest/project/", str) );
+    EXPECT_EQ("[Name]", str);
+}
+
+// #3122: in a saved project, a bare [Project] file path is the project's folder; in an unsaved one, it uses the
+// unset [Project] path, which file parameters refuse, as they refuse [Project]/x.
+TEST(ProjectPaths, BareProjectVariableIsTheProjectFolder)
+{
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    ProjectPathVariablesGuard variables(project);
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const std::string projectDir = tmpDir.path().toStdString();
+    const std::string canonicalDir = QDir( tmpDir.path() ).canonicalPath().toStdString();
+    const std::string bare("[" NATRON_PROJECT_ENV_VAR_NAME "]");
+
+    variables.set(NATRON_PROJECT_ENV_VAR_NAME, projectDir);
+    variables.set("Shots", bare);
+    std::string path = bare;
+    project->canonicalizePath(path);
+    EXPECT_EQ(canonicalDir, path);
+    path = "[Shots]";
+    project->canonicalizePath(path);
+    EXPECT_EQ(canonicalDir, path);
+    EXPECT_FALSE( project->usesUnsetProjectPath(bare) );
+
+    // the project's folder is the bare variable, and back
+    path = projectDir;
+    project->simplifyPath(path);
+    EXPECT_EQ(bare, path);
+    path = projectDir;
+    project->makeRelativeToProject(path);
+    EXPECT_EQ(bare, path);
+    project->canonicalizePath(path);
+    EXPECT_EQ(canonicalDir, path);
+
+    variables.set(NATRON_PROJECT_ENV_VAR_NAME, std::string()); // not saved
+    EXPECT_TRUE( project->usesUnsetProjectPath(bare) );
+    EXPECT_TRUE( project->usesUnsetProjectPath("[Shots]") );
+    EXPECT_TRUE( project->usesUnsetProjectPath(bare + "/x") );
+}
+
+// #3122: making a path relative to a variable, or replacing its folder by the variable, takes only whole folder
+// names: with [Project] = /NatronTest/project, /NatronTest/projectx/a is not in the project's folder. It became
+// [Project]//a, in the project's folder (makeRelativeToVariable() dropped the "x"), and [Project]x/a
+// (findReplaceVariable()).
+TEST(ProjectPaths, RelativeToVariableTakesWholeFolderNames)
+{
+    const std::string bare("[" NATRON_PROJECT_ENV_VAR_NAME "]");
+    const std::pair<std::string, std::string> cases[] = {
+        { "/NatronTest/project", bare },
+        { "/NatronTest/project/", bare },
+        { "/NatronTest/project/a", bare + "/a" },
+        { "/NatronTest/projectx/a", bare + "/../projectx/a" },
+    };
+    for (const std::pair<std::string, std::string>& c : cases) {
+        std::string str = c.first;
+        Project::makeRelativeToVariable(NATRON_PROJECT_ENV_VAR_NAME, "/NatronTest/project", str);
+        EXPECT_EQ(c.second, str) << c.first;
+    }
+    // a value with a trailing slash
+    std::string str = "/NatronTest/project/";
+    Project::makeRelativeToVariable(NATRON_PROJECT_ENV_VAR_NAME, "/NatronTest/project/", str);
+    EXPECT_EQ(bare, str);
+    str = "/NatronTest/project/a";
+    Project::makeRelativeToVariable(NATRON_PROJECT_ENV_VAR_NAME, "/NatronTest/project/", str);
+    EXPECT_EQ(bare + "a", str);
+
+    std::map<std::string, std::string> env;
+    env[NATRON_PROJECT_ENV_VAR_NAME] = "/NatronTest/project";
+    str = "/NatronTest/project";
+    Project::findReplaceVariable(env, str);
+    EXPECT_EQ(bare, str);
+    str = "/NatronTest/project/a";
+    Project::findReplaceVariable(env, str);
+    EXPECT_EQ(bare + "/a", str);
+    str = "/NatronTest/projectx/a";
+    Project::findReplaceVariable(env, str);
+    EXPECT_EQ("/NatronTest/projectx/a", str);
+
+    // a backslash separates folders too (Windows paths, also in a project opened on another system)
+    env[NATRON_PROJECT_ENV_VAR_NAME] = "C:\\proj";
+    str = "C:\\proj\\x";
+    Project::findReplaceVariable(env, str);
+    EXPECT_EQ(bare + "\\x", str);
+    str = "C:\\projx\\a";
+    Project::findReplaceVariable(env, str);
+    EXPECT_EQ("C:\\projx\\a", str);
+    str = "C:\\proj\\x";
+    Project::makeRelativeToVariable(NATRON_PROJECT_ENV_VAR_NAME, "C:\\proj", str);
+    EXPECT_EQ(bare + "/x", str);
+
+    // no folder, or no relative path from it: unchanged
+    str = "/NatronTest/project/a";
+    Project::makeRelativeToVariable(NATRON_PROJECT_ENV_VAR_NAME, std::string(), str);
+    EXPECT_EQ("/NatronTest/project/a", str);
+#ifdef __NATRON_WIN32__
+    const char* const otherRoots[] = { "D:/shots/x.exr", "//server/share/x.exr" };
+    for (const char * other : otherRoots) {
+        str = other;
+        Project::makeRelativeToVariable(NATRON_PROJECT_ENV_VAR_NAME, "C:/proj", str);
+        EXPECT_EQ(other, str);
+    }
+#endif
+}
+
+// #3122: when the project moves to another folder (Save As, with "Auto fix relative file-paths"), fixFilePath() makes
+// a [Project]... path relative to the new folder, through makeRelativeToVariable(): the new folder itself is the bare
+// [Project], which it was not ([Project]/.), and a bare [Project] is the old folder.
+TEST(ProjectPaths, FixFilePathToTheNewProjectFolder)
+{
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    ProjectPathVariablesGuard variables(project);
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString root = QDir( tmpDir.path() ).canonicalPath();
+    ASSERT_TRUE( QDir(root).mkpath( QString::fromUtf8("old") ) );
+    ASSERT_TRUE( QDir(root).mkpath( QString::fromUtf8("new") ) );
+    const std::string rootDir = root.toStdString();
+    const std::string oldDir = rootDir + "/old";
+    const std::string newDir = rootDir + "/new";
+    const std::string bare("[" NATRON_PROJECT_ENV_VAR_NAME "]");
+    variables.set(NATRON_PROJECT_ENV_VAR_NAME, oldDir);
+
+    struct Case
+    {
+        std::string filePath, newProjectPath, expected;
+    };
+    const Case cases[] = {
+        { bare + "/x", rootDir, bare + "/old/x" },
+        { bare, newDir, bare + "/../old" },
+        { bare, oldDir, bare },
+        { bare + "/../new", newDir, bare },
+        { bare + "/../newx/a", newDir, bare + "/../newx/a" }, // not in the new folder
+    };
+    for (const Case& c : cases) {
+        std::string filePath = c.filePath;
+        EXPECT_TRUE( project->fixFilePath(NATRON_PROJECT_ENV_VAR_NAME, c.newProjectPath, filePath) ) << c.filePath;
+        EXPECT_EQ(c.expected, filePath) << c.filePath << " to " << c.newProjectPath;
+    }
+    std::string other("[Name]/x");
+    EXPECT_FALSE( project->fixFilePath(NATRON_PROJECT_ENV_VAR_NAME, newDir, other) );
+    EXPECT_EQ("[Name]/x", other);
+}
+
 // #2885: AppManager::setNThreadsToRender(), which Settings::restoreSettings() calls at launch with the restored
 // value (the default 0 with --no-settings) and which changes no knob, sizes the global thread pool: 0 gives
 // min(hardware threads, RAM / 3.5 GiB), at least 1, -1 gives 1, and a count gives that count. The pool kept Qt's

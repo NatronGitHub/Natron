@@ -541,19 +541,26 @@ public:
     void getEnvironmentVariables(std::map<std::string, std::string>& env) const;
 
     /**
-     * @brief Expands the environment variables in the given string that are found in env
+     * @brief Expands the project path variable of env that str starts with, as long as there is one (a variable's
+     * value may start with another variable, up to NATRON_PROJECT_ENV_VAR_MAX_RECURSION times). "[Name]" alone is the
+     * value of Name, "[Name]rest" is the value followed by rest; an unknown [Name] stays as it is. The second
+     * function expands one variable and returns true if str started with it.
      **/
     static void expandVariable(const std::map<std::string, std::string>& env, std::string& str);
     static bool expandVariable(const std::string& varName, const std::string& varValue, std::string& str);
 
     /**
-     * @brief Try to find in str a variable from env. The longest match is replaced by the variable name.
+     * @brief Replaces the start of str by [Name], for the variable of env with the longest value that is str itself or
+     * a folder that contains it, matched on whole folder names ('/' or '\'): with [Project] = /a/b, /a/b gives
+     * [Project], /a/b/x gives [Project]/x, and /a/bc stays as it is. Values that start with a variable are not
+     * expanded first.
      **/
     static void findReplaceVariable(const std::map<std::string, std::string>& env, std::string& str);
 
     /**
-     * @brief Make the given string relative to the given variable.
-     * If the path indicated by varValue doesn't exist then str will be unchanged.
+     * @brief Makes the path str relative to the folder varValue, as [varName]...: the folder itself gives [varName],
+     * a path in it [varName]/rest, and any other path [varName]/<relative path> (e.g. [varName]/../x). str is
+     * unchanged when varValue is empty or when there is no relative path (another drive or share on Windows).
      **/
     static void makeRelativeToVariable(const std::string& varName, const std::string& varValue, std::string& str);
     static bool isRelative(const std::string& str);

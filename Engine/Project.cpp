@@ -4275,7 +4275,8 @@ Project::expandVariable(const std::string& varName,
                         const std::string& varValue,
                         std::string& str)
 {
-    if ( ( str.size() > (varName.size() + 2) ) && ///can contain the environment variable name
+    // str is "[varName]" or "[varName]..." ("[Project]" alone is the project's folder)
+    if ( ( str.size() >= (varName.size() + 2) ) && ///can contain the environment variable name
          ( str[0] == '[') && /// env var name is bracketed
          ( str.substr( 1, varName.size() ) == varName) && /// starts with the environment variable name
          ( str[varName.size() + 1] == ']') ) { /// env var name is bracketed
@@ -4289,6 +4290,23 @@ Project::expandVariable(const std::string& varName,
     return false;
 }
 
+// true if the path str is the folder dir or a path in it: "/a/bc" is not in "/a/b"
+static bool
+isInFolder(const std::string& str,
+           const std::string& dir)
+{
+    if ( dir.empty() || ( str.compare(0, dir.size(), dir) != 0 ) ) {
+        return false;
+    }
+    if ( str.size() == dir.size() ) {
+        return true;
+    }
+    const char last = dir[dir.size() - 1];
+    const char next = str[dir.size()];
+
+    return last == '/' || last == '\\' || next == '/' || next == '\\';
+}
+
 void
 Project::findReplaceVariable(const std::map<std::string, std::string>& env,
                              std::string& str)
@@ -4297,9 +4315,7 @@ Project::findReplaceVariable(const std::map<std::string, std::string>& env,
     std::string longestVar;
 
     for (std::map<std::string, std::string>::const_iterator it = env.begin(); it != env.end(); ++it) {
-        if ( ( str.size() >= it->second.size() ) &&
-             ( it->second.size() > longestVar.size() ) &&
-             ( str.substr( 0, it->second.size() ) == it->second) ) {
+        if ( ( it->second.size() > longestVar.size() ) && isInFolder(str, it->second) ) {
             longestName = it->first;
             longestVar = it->second;
         }
@@ -4318,22 +4334,35 @@ Project::makeRelativeToVariable(const std::string& varName,
                                 const std::string& varValue,
                                 std::string& str)
 {
-    bool hasTrailingSep = !varValue.empty() && (varValue[varValue.size() - 1] == '/' || varValue[varValue.size() - 1] == '\\');
+    if ( varValue.empty() ) {
+        return; // no folder: QDir would take the working directory
+    }
+    bool hasTrailingSep = varValue[varValue.size() - 1] == '/' || varValue[varValue.size() - 1] == '\\';
+    std::string relative;
 
-    if ( ( str.size() > varValue.size() ) && (str.substr( 0, varValue.size() ) == varValue) ) {
-        if (hasTrailingSep) {
-            str = '[' + varName + ']' + str.substr( varValue.size(), str.size() );
-        } else {
-            str = '[' + varName + "]/" + str.substr( varValue.size() + 1, str.size() );
+    if ( isInFolder(str, varValue) ) {
+        relative = str.substr( varValue.size() );
+        if ( !hasTrailingSep && !relative.empty() ) {
+            relative.erase(0, 1); // the separator
         }
     } else {
         QDir dir( QString::fromUtf8( varValue.c_str() ) );
-        QString relative = dir.relativeFilePath( QString::fromUtf8( str.c_str() ) );
-        if (hasTrailingSep) {
-            str = '[' + varName + ']' + relative.toStdString();
-        } else {
-            str = '[' + varName + "]/" + relative.toStdString();
+        const QString relativePath = dir.relativeFilePath( QString::fromUtf8( str.c_str() ) );
+        if ( QDir::isAbsolutePath(relativePath) ) {
+            return; // another drive or share (Windows): there is no path from the folder
         }
+        relative = relativePath.toStdString();
+        if (relative == ".") {
+            relative.clear();
+        }
+    }
+    // the folder itself is the bare variable
+    str = '[' + varName + ']';
+    if ( !relative.empty() ) {
+        if (!hasTrailingSep) {
+            str += '/';
+        }
+        str += relative;
     }
 }
 
@@ -4359,12 +4388,7 @@ Project::fixFilePath(const std::string& projectPathName,
             return false;
         }
 
-        filePath = dir.relativeFilePath( QString::fromUtf8( filePath.c_str() ) ).toStdString();
-        if (newProjectPath[newProjectPath.size() - 1] == '/') {
-            filePath = '[' + projectPathName + ']' + filePath;
-        } else {
-            filePath = '[' + projectPathName + "]/" + filePath;
-        }
+        makeRelativeToVariable(projectPathName, newProjectPath, filePath);
 
         return true;
     }
