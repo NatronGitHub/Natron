@@ -426,11 +426,12 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
 
         if (!createNodes) {
             // A node inside a PyPlug, which its script made: the project's values replace the script's (loadKnobs()
-            // below). It gets them after the create instance action of its plug-in, which the script ran, and no
-            // instance changed action follows (none while a project loads), as for the PyPlug node itself. A node that
-            // the script doesn't make (the script changed, or a Python script renamed or added the node) is not
-            // created, and a node that the script now makes with another plug-in or another major version of it doesn't
-            // get the saved values: the nodes of a PyPlug and their connections are its script's (#2488).
+            // below). It gets them after the create instance action of its plug-in, which the script ran: an OpenFX
+            // plug-in is told of the values that differ from those of that action once the inputs are restored
+            // (Node::recordKnobsSeenByCreateInstance(), #2796). A node that the script doesn't make (the script
+            // changed, or a Python script renamed or added the node) is not created, and a node that the script now
+            // makes with another plug-in or another major version of it doesn't get the saved values: the nodes of a
+            // PyPlug and their connections are its script's (#2488).
             n = group->getNodeByName( (*it)->getNodeScriptName() );
             const QString groupFullName = QString::fromUtf8( isNodeGroup ? isNodeGroup->getNode()->getFullyQualifiedName().c_str() : "" );
             QString notRestored;
@@ -571,11 +572,9 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
         }
         if (!createNodes) {
             // the values that the project saved, which replace those of the script; the decoder (encoder) of a Read
-            // (Write) node, which ran its create instance action with the script's values, is told of those that
-            // change, as of a user edit (#2423)
-            const Node::KnobStates states = n->getKnobStates();
-            n->loadKnobs(**it, false, NodePtr(), savedBy26);
-            n->notifyKnobChangesSince(states, it->get());
+            // (Write) node, which was told of the script's values, is told of those that change, as of a user edit
+            // (#2423); another OpenFX plug-in once the inputs are restored (Node::recordKnobsSeenByCreateInstance())
+            n->loadSavedValuesOverScript(**it, savedBy26);
         }
         assert(n);
         if (hasVersionNode) {

@@ -771,7 +771,8 @@ Param::_addAsDependencyOf(int fromExprDimension,
     if ( (fromExprDimension < 0) || ( fromExprDimension >= expressionKnob->getDimension() ) ) {
         return;
     }
-    if ( (thisDimension != -1) && (thisDimension != 0) && ( thisDimension >= getValueCallerKnob->getDimension() ) ) {
+    // -1: all the dimensions; a dimension out of range, getValue(-2) or getValue(5), reads nothing
+    if ( (thisDimension < -1) || ( thisDimension >= getValueCallerKnob->getDimension() ) ) {
         return;
     }
     if (getValueCallerKnob == expressionKnob) {
@@ -1990,10 +1991,11 @@ ChoiceParam::set(const QString& label,
            (knob->getOptionRestoration() == KnobChoice::eOptionRestorationSavedIndex) ) &&
          ( KnobChoice::choiceMatch(choiceID, knob->getEntries_mt_safe(), 0) < 0 ) ) {
         // A PyPlug or a Python project file: the option may not exist yet, e.g. a layer of an input that is
-        // connected later. Keep it, as the .ntp loader does (KnobChoice::choiceRestoration()): it is
-        // selected when the options are refreshed (KnobChoice::findAndSetOldChoice()). The options of a
+        // connected later. Keep it, as the .ntp loader does (KnobChoice::choiceRestorationId()): it is
+        // selected when the options are refreshed (KnobChoice::findAndSetOldChoice()); a menu without option IDs
+        // whose options stay those of the describe keeps the option at its index (#3038). The options of a
         // StrChoice param are fixed by the plug-in: an option that it removed leaves the value unchanged.
-        knob->setActiveEntry( ChoiceOption(choiceID) );
+        knob->setMissingOptionFromScript( ChoiceOption(choiceID) );
     }
     if ( (knob->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) && !knob->hasOption_mt_safe(choiceID) ) {
         // a StrChoice param matches its enums (KnobChoice::matchOption_mt_safe()): say that an enum that it doesn't have changed nothing

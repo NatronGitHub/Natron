@@ -353,8 +353,10 @@ namespace {
  * GPU renders (#1998, #1984). The GPU resources come after the render locks in the lock order. A render action of a
  * buffer API (OpenCL, Metal, CUDA) takes a queue of the frame's device after its render locks: taking one never waits
  * (GPUFrameResources), and nobody waits for a queue (HostSupport's sessions never wait for another thread, only for GPU
- * work: their own, or, in CUDA's cuMemFree, that of the device's other streams), so a thread that holds one follows the
- * rules above: the renders upstream of its action may wait, and its plug-in lock is released for them. An OpenGL
+ * work: their own, or, when a CUDA session frees its memory with cuMemFree, that of the device's other streams; it does
+ * so only without a stream or without the device's stream-ordered allocator, else it frees with cuMemFreeAsync on its
+ * own stream), so a thread that holds one follows the rules above: the renders upstream of its action may wait, and
+ * its plug-in lock is released for them. An OpenGL
  * render action takes its context last, after its render locks (and the queues of the actions it is nested in), and
  * the outermost OpenGL action of the thread gives it back (OpenGLActionContext,
  * openfx HostSupport's ContextPool): the thread may wait for a context with its render locks held, but a thread that
@@ -2376,7 +2378,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                 frameQueue.api = *bufferApi;
                 frameQueue.queue = gpuResources->acquire(*bufferApi);
                 if (frameQueue.queue) {
-                    gpuThreadScope = backend->threadScope( frameQueue.queue->device() );
+                    gpuThreadScope = backend->threadScope(*frameQueue.queue);
                     GPURenderGeometry geometry;
                     geometry.renderWindow = { roi.x1, roi.y1, roi.x2, roi.y2 };
                     const RectI& bounds = renderFullScaleThenDownscale ? upscaledImageBounds : downscaledImageBounds;

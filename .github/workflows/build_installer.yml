@@ -60,6 +60,10 @@ env:
   # how long the artifacts are kept: 14 days for the weekly runs (enough to compare two of them), the
   # repository's maximum (90) for the manual and tag runs
   ARTIFACT_RETENTION_DAYS: ${{ github.event_name == 'schedule' && '14' || '90' }}
+  # the OpenColorIO-Configs tag whose blender config the tests use (Natron-Tests' OCIO references
+  # name blender's color spaces; Natron no longer bundles blender, the tag archive still has it).
+  # Keep in sync with natron_ocio_configs_revision in tools/jenkins/release-ref.sh
+  OCIO_CONFIG_VERSION: 2.6_r1
 
 jobs:
   # the inputs of the build key, resolved first: the build and the tests use these commits, and
@@ -489,8 +493,9 @@ jobs:
     # The runner: the newest Windows Server image for x86-64, windows-11-arm for CLANGARM64 (#1961).
     name: Natron-Tests (${{ matrix.msystem }}, portable zip)
     needs: [key, win-installer]
-    # each environment whose zip was uploaded, even if a later check of win-installer failed
-    if: ${{ !cancelled() && needs.win-installer.result != 'skipped' }}
+    # only once every environment's zip is built and checked: after a failed win-installer job,
+    # the tests would only add failures of their own (no zip to download), #2695
+    if: ${{ !cancelled() && needs.win-installer.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     strategy:
@@ -525,6 +530,24 @@ jobs:
           path: Natron-Tests
           persist-credentials: false
 
+      - name: Check out Natron's headless tests
+        # and check_natron_tests.sh, for "Check the Natron-Tests results", run_plugin_suites.sh,
+        # for the plug-in suites, and download_test_data.sh, for the OpenColorIO configs
+        uses: actions/checkout@v7
+        with:
+          path: natron-src
+          sparse-checkout: |
+            Tests/gui
+            .github/workflows/check_natron_tests.sh
+            .github/workflows/download_test_data.sh
+            tools/utils/run_plugin_suites.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Download OpenColorIO-Configs
+        # the blender config of the tests, which the zip doesn't bundle
+        run: natron-src/.github/workflows/download_test_data.sh ocio "$OCIO_CONFIG_VERSION" OpenColorIO-Configs
+
       - name: Unzip the portable zip and run Natron-Tests
         # Fails only if the zip could not be unzipped or Natron-Tests could not start; the results
         # are judged in "Check the Natron-Tests results", after the uploads.
@@ -547,7 +570,7 @@ jobs:
           rm -rf /c/nd
           OUT=${GITHUB_WORKSPACE}/results
           mkdir -p "${OUT}"
-          for f in bin/Natron.exe bin/NatronRenderer.exe bin/ffmpeg.exe bin/idiff.exe Resources/OpenColorIO-Configs/blender/config.ocio; do
+          for f in bin/Natron.exe bin/NatronRenderer.exe bin/ffmpeg.exe bin/idiff.exe Resources/OpenColorIO-Configs/natron/config.ocio Resources/OpenColorIO-Configs/nuke-default/config.ocio; do
             if [ ! -f "${APP}/$f" ]; then echo "::error::the zip has no ${NAME}/$f"; exit 1; fi
           done
           echo "Natron-Tests: $(git -C Natron-Tests log -1 --format='%h %cs %s')"
@@ -582,7 +605,7 @@ jobs:
           # MSYSTEM_CARCH, and may run emulated on ARM64)
           status=0
           (cd Natron-Tests/integration && timeout -s KILL 7200 env PATH="${TESTPATH}" KNOWN_FAILURES_ARCH=${{ matrix.arch }} \
-            OCIO="$(cygpath -m "${APP}/Resources/OpenColorIO-Configs/blender/config.ocio")" \
+            OCIO="$(cygpath -m "${GITHUB_WORKSPACE}/OpenColorIO-Configs/blender/config.ocio")" \
             FFMPEG="${APP}/bin/ffmpeg.exe" COMPARE="${APP}/bin/idiff.exe" \
             bash runTests.sh "${APP}/bin/NatronRenderer.exe" < /dev/null > "${OUT}/${NAME}-tests.log" 2>&1) || status=$?
           echo "runTests.sh exited with status ${status} (its output: ${NAME}-tests.log in the ${NAME}-tests artifact)"
@@ -595,20 +618,6 @@ jobs:
             "${SYS}/tar.exe" -a -cf "$(cygpath -w "${OUT}/${NAME}-unit_tests_failures.zip")" -C "$(cygpath -w failed)" . || echo "::warning::could not zip the failed tests' outputs"
           fi
           if [ ! -f "${OUT}/${NAME}-tests.txt" ]; then tail -n 50 "${OUT}/${NAME}-tests.log"; fi
-
-      - name: Check out Natron's headless tests
-        # and check_natron_tests.sh, for "Check the Natron-Tests results", and
-        # run_plugin_suites.sh, for the plug-in suites
-        if: ${{ !cancelled() && steps.natron_tests.outcome == 'success' }}
-        uses: actions/checkout@v7
-        with:
-          path: natron-src
-          sparse-checkout: |
-            Tests/gui
-            .github/workflows/check_natron_tests.sh
-            tools/utils/run_plugin_suites.sh
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
 
       - name: Set up the Python that runs pytest
         # for openfx-misc's suite, in the next step (not Natron's Python): the same Python on every
@@ -653,7 +662,7 @@ jobs:
           # (KNOWN_FAILURES_ARCH: as for the integration suite above)
           env PATH="/usr/bin:${SYS}:$(cygpath -u -W)" NATRON_COMMIT="${GITHUB_SHA}" PLUGIN_SUITES_ALLOW_SKIP=1 \
             KNOWN_FAILURES_ARCH=${{ matrix.arch }} QT_LOGGING_RULES=qt.qpa.gl=true QT_FORCE_STDERR_LOGGING=1 \
-            PYTEST="${PY} -m pytest" OCIO="$(cygpath -m "${APP}/Resources/OpenColorIO-Configs/blender/config.ocio")" \
+            PYTEST="${PY} -m pytest" OCIO="$(cygpath -m "${GITHUB_WORKSPACE}/OpenColorIO-Configs/blender/config.ocio")" \
             bash natron-src/tools/utils/run_plugin_suites.sh Natron-Tests "${APP}/bin" "${APP}/Plugins/OFX/Natron" results "${NAME}" || status=$?
           taskkill -f -im Natron.exe -t > /dev/null 2>&1 || true
           taskkill -f -im NatronRenderer.exe -t > /dev/null 2>&1 || true
@@ -667,7 +676,7 @@ jobs:
           APP=/c/nt/${NAME}
           timeout -k 10 600 env PATH="$(cygpath -u -S):$(cygpath -u -W)" NATRON_TEST_REQUIRE_JPEGXL=1 \
             NATRON_DISK_CACHE_PATH="$(cygpath -m "${RUNNER_TEMP}/jpegxl-cache")" \
-            OCIO="$(cygpath -m "${APP}/Resources/OpenColorIO-Configs/blender/config.ocio")" \
+            OCIO="$(cygpath -m "${APP}/Resources/OpenColorIO-Configs/natron/config.ocio")" \
             "${APP}/bin/NatronRenderer.exe" -t "$(cygpath -m "${PWD}/natron-src/Tests/gui/headless_jpegxl_roundtrip.py")" < /dev/null
 
       - name: Upload test results

@@ -52,6 +52,7 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/LibraryBinary.h"
 #include "Engine/MemoryInfo.h" // getSystemTotalRAM, isApplication32Bits, printAsRAM
+#include "Engine/NatronQSettings.h"
 #include "Engine/Node.h"
 #include "Engine/GPUContextPool.h"
 #include "Engine/GPURender.h"
@@ -71,7 +72,12 @@
 #include <ofxhPluginCache.h>
 #endif
 
-#define NATRON_DEFAULT_OCIO_CONFIG_NAME "blender"
+#define NATRON_DEFAULT_OCIO_CONFIG_NAME "natron"
+
+// Natron 2.5's default OpenColorIO configuration, no longer bundled: a release asset of NatronGitHub/OpenColorIO-Configs
+// (the tag is OCIO_CONFIG_VERSION in .github/workflows/ci.yml and the one of tools/jenkins/build-natron.sh)
+#define NATRON_OCIO_BLENDER_CONFIG_NAME "blender"
+#define NATRON_OCIO_BLENDER_CONFIG_URL "https://github.com/NatronGitHub/OpenColorIO-Configs/releases/download/Natron-v2.6_r1/OpenColorIO-Configs-blender-Natron-v2.6_r1.zip"
 
 
 #define NATRON_CUSTOM_OCIO_CONFIG_NAME "Custom config"
@@ -82,10 +88,13 @@
 
 NATRON_NAMESPACE_ENTER
 
+// _ocioSetByEnvironment: read before tryLoadOpenColorIOConfig() sets the variable (a render process that Natron
+// starts inherits that value)
 Settings::Settings()
     : KnobHolder( AppInstancePtr() ) // < Settings are process wide and do not belong to a single AppInstance
     , _restoringSettings(false)
     , _ocioRestored(false)
+    , _ocioSetByEnvironment( !qgetenv(NATRON_OCIO_ENV_VAR_NAME).isEmpty() )
     , _settingsExisted(false)
     , _defaultAppearanceOutdated(false)
 {
@@ -955,6 +964,10 @@ Settings::initializeKnobsColorManagement()
                                           "suggested answer is to keep it. A custom config whose file exists is kept without asking. "
                                           "If the default config is not bundled, a warning is shown only when the selected config "
                                           "cannot be used.\n"
+                                          "A config that the saved preferences select but that is not installed (such as blender, "
+                                          "which is no longer bundled) is not replaced: a message says how to install it, also when "
+                                          "this setting is unchecked (its \"Do Not Show This Again\" keeps the configuration used "
+                                          "instead).\n"
                                           "Checking \"Do Not Show This Again\" in the question unchecks this setting.")
                                        .arg( QString::fromUtf8(NATRON_APPLICATION_NAME),
                                              QString::fromUtf8(NATRON_DEFAULT_OCIO_CONFIG_NAME),
@@ -2122,7 +2135,7 @@ Settings::restorePluginSettings()
         return;
     }
     const PluginsMap& plugins = appPTR->getPluginsList();
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
 
     for (PluginsMap::const_iterator it = plugins.begin(); it != plugins.end(); ++it) {
         if ( it->first.empty() ) {
@@ -2184,7 +2197,7 @@ void
 Settings::savePluginsSettings()
 {
     const PluginsMap& plugins = appPTR->getPluginsList();
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
 
     for (PluginsMap::const_iterator it = plugins.begin(); it != plugins.end(); ++it) {
         assert(it->second.size() > 0);
@@ -2235,7 +2248,7 @@ Settings::saveSettings(const std::vector<KnobI*>& knobs,
         savePluginsSettings();
     }
     std::vector<KnobI*> changedKnobs;
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
 
     settings.setValue(QString::fromUtf8(kQSettingsSoftwareMajorVersionSettingName), NATRON_VERSION_MAJOR);
     for (U32 i = 0; i < knobs.size(); ++i) {
@@ -2316,7 +2329,7 @@ Settings::saveSettings(const std::vector<KnobI*>& knobs,
 void
 Settings::restoreKnobsFromSettings(const std::vector<KnobI*>& knobs)
 {
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
 
     for (U32 i = 0; i < knobs.size(); ++i) {
         KnobStringBase* isString = dynamic_cast<KnobStringBase*>(knobs[i]);
@@ -2354,6 +2367,19 @@ Settings::restoreKnobsFromSettings(const std::vector<KnobI*>& knobs)
 
                         if (found >= 0) {
                             isChoice->setValue(found, ViewSpec::all(), j);
+                        }
+                        if ( isChoice == _ocioConfigKnob.get() ) {
+                            // A configuration that is not installed (Natron 2.5's default, blender, which 2.6 no
+                            // longer bundles): the knob keeps its default, the saved name stays in the settings
+                            // (not saved over) until the user selects another configuration, and the user is told
+                            // (doOCIOStartupCheckIfNeeded(), restoreSettings()).
+                            if ( (found < 0) && !value.empty() ) {
+                                _missingOcioConfig = value;
+                                _sessionOnlyKnobs.insert(isChoice);
+                            } else if ( !_missingOcioConfig.empty() ) {
+                                _missingOcioConfig.clear();
+                                _sessionOnlyKnobs.erase(isChoice);
+                            }
                         }
                     } else {
                         isInt->setValue(settings.value(qDimName).toInt(), ViewSpec::all(), j);
@@ -2394,8 +2420,13 @@ Settings::restoreSettings(bool useDefault)
     }
 
     if (!_ocioRestored) {
-        ///Load even though there's no settings!
+        // once, also without settings (onKnobValueChanged() doesn't load it while the settings are restored, so that
+        // a configuration that fails is reported once)
         tryLoadOpenColorIOConfig();
+    }
+    // the user interface tells it in doOCIOStartupCheckIfNeeded(), once its window exists
+    if ( isMissingOcioConfigReported() && appPTR->isBackground() ) {
+        Dialogs::warningDialog( "OpenColorIO", getMissingOcioConfigMessage().toStdString() );
     }
 
     // Restore the OpenGL devices
@@ -2481,7 +2512,15 @@ Settings::tryLoadOpenColorIOConfig()
     }
     if ( !configFile.isEmpty() ) {
         if ( !isOcioBuiltinConfigUri(configFile) && !QFile::exists(configFile) )  {
-            Dialogs::errorDialog( "OpenColorIO", tr("%1: No such file.").arg(configFile).toStdString() );
+            QString error = tr("%1: No such file.").arg(configFile);
+            if ( QDir::fromNativeSeparators(configFile).endsWith( QString::fromUtf8("/" NATRON_OCIO_BLENDER_CONFIG_NAME "/config.ocio") ) ) {
+                // e.g. the blender configuration of an earlier installation, which this version doesn't bundle
+                error += QLatin1Char('\n');
+                error += tr("The blender OpenColorIO configuration is not bundled with this version of %1: "
+                            "download and unzip %2, and select the config.ocio file of its blender folder.")
+                         .arg( QString::fromUtf8(NATRON_APPLICATION_NAME), QString::fromUtf8(NATRON_OCIO_BLENDER_CONFIG_URL) );
+            }
+            Dialogs::errorDialog( "OpenColorIO", error.toStdString() );
 
             return false;
         }
@@ -2570,6 +2609,12 @@ Settings::onKnobValueChanged(KnobI* k,
     if ( (reason == eValueChangedReasonUserEdited) && !isDeviceKnob ) {
         _sessionOnlyKnobs.erase(k); // the user chose this value: save it (the device checkboxes: <api>Devices is)
     }
+    if ( (k == _ocioConfigKnob.get()) && !_missingOcioConfig.empty() ) {
+        // another configuration was chosen (by the user, Python or init.py): it replaces the missing one, and is saved
+        // (restoreKnobsFromSettings() changes the knob only when the saved one is installed, and handles it)
+        _missingOcioConfig.clear();
+        _sessionOnlyKnobs.erase(k);
+    }
 
     if ( k == _maxViewerDiskCacheGB.get() ) {
         if (!_restoringSettings) {
@@ -2610,12 +2655,15 @@ Settings::onKnobValueChanged(KnobI* k,
         } else {
             _customOcioConfigFile->setAllDimensionsEnabled(false);
         }
-        tryLoadOpenColorIOConfig();
+        // while the settings are restored, restoreSettings() loads the configuration once, after both knobs are set
+        if (!_restoringSettings) {
+            tryLoadOpenColorIOConfig();
+        }
     } else if ( k == _useThreadPool.get() ) {
         bool useTP = _useThreadPool->getValue();
         appPTR->setUseThreadPool(useTP);
     } else if ( k == _customOcioConfigFile.get() ) {
-        if ( _customOcioConfigFile->isEnabled(0) ) {
+        if ( _customOcioConfigFile->isEnabled(0) && !_restoringSettings ) {
             tryLoadOpenColorIOConfig();
             // No "requires a restart" warning here: the file is not saved yet, and restarting now
             // would lose it (#841). warnChangedKnobs() gives it when the preferences are saved.
@@ -3064,7 +3112,7 @@ Settings::removeSettingsFile()
     // When saving is off (--no-settings, --test which implies it, or --setting), the settings file
     // is not the session's: leave it alone (#1728).
     if ( _saveSettings->getValue() ) {
-        QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        NatronQSettings settings;
 
         if ( !QFile::remove( settings.fileName() ) ) {
             qDebug() << "Failed to remove settings ( " << settings.fileName() << " ).";
@@ -3453,6 +3501,23 @@ Settings::doOCIOStartupCheckIfNeeded()
         return;
     }
 
+    if ( !_missingOcioConfig.empty() ) {
+        if ( !isMissingOcioConfigReported() ) {
+            return; // $OCIO is used, not the preferences
+        }
+        // not a choice between configurations: the saved one is not installed, tell it whether the check is on or not
+        QString message = getMissingOcioConfigMessage();
+        message += QLatin1Char(' ');
+        message += tr("Check \"Do Not Show This Again\" to keep the configuration that is used now (%1).").arg( QString::fromUtf8( _ocioConfigKnob->getActiveEntry().id.c_str() ) );
+        bool stopAsking = false;
+        Dialogs::warningDialog( "OpenColorIO", message.toStdString(), &stopAsking );
+        if ( stopAsking && !appPTR->isDialogsDisabled() ) {
+            acceptMissingOcioConfigReplacement();
+        }
+
+        return;
+    }
+
     if (docheck && mainInstance) {
         int entry_i = _ocioConfigKnob->getValue();
         std::vector<ChoiceOption> entries = _ocioConfigKnob->getEntries_mt_safe();
@@ -3546,6 +3611,78 @@ Settings::doOCIOStartupCheckIfNeeded()
     }
 } // Settings::doOCIOStartupCheckIfNeeded
 
+QString
+Settings::getMissingOcioConfigMessage() const
+{
+    if ( _missingOcioConfig.empty() ) {
+        return QString();
+    }
+    const QString name = QString::fromUtf8( _missingOcioConfig.c_str() );
+    const QString appName = QString::fromUtf8(NATRON_APPLICATION_NAME);
+    QString used = QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+    if ( used.isEmpty() ) {
+        used = tr("none");
+    }
+    const bool isBlender = (_missingOcioConfig == NATRON_OCIO_BLENDER_CONFIG_NAME);
+    const QString configsDir = QDir::toNativeSeparators( QDir::cleanPath( getDefaultOcioConfigsDir() ) );
+    QString message = tr("The OpenColorIO configuration \"%1\" selected in the preferences is not installed: "
+                         "it is not one of the configurations bundled with this version of %2.\n"
+                         "%2 uses this configuration instead: %3\n"
+                         "The OpenColorIO nodes of projects made with \"%1\" may not find their color spaces "
+                         "until it is installed.").arg( name, appName, used );
+    message += QLatin1String("\n\n");
+    if (isBlender) {
+        message += tr("To install it, download and unzip %1, then select \"%2\" as the OpenColorIO configuration "
+                      "in the Color Management preferences, and the config.ocio file of the unzipped blender "
+                      "folder as the custom OpenColorIO configuration file; or set the OCIO environment "
+                      "variable to that file.").arg( QString::fromUtf8(NATRON_OCIO_BLENDER_CONFIG_URL),
+                                                     QString::fromUtf8(NATRON_CUSTOM_OCIO_CONFIG_NAME) );
+    } else {
+        message += tr("If it was added to the configurations folder of an earlier installation, select its config.ocio "
+                      "file as the custom OpenColorIO configuration file, with \"%1\" as the OpenColorIO "
+                      "configuration in the Color Management preferences; or set the OCIO environment variable to "
+                      "that file.").arg( QString::fromUtf8(NATRON_CUSTOM_OCIO_CONFIG_NAME) );
+    }
+#ifndef __NATRON_OSX__
+    if ( !configsDir.isEmpty() ) {
+        message += QLatin1Char(' ');
+        message += tr("Putting its folder into %1 instead, if you can write to it, adds it to the menu and brings "
+                      "this choice back.").arg(configsDir);
+    }
+#endif
+    message += QLatin1String("\n\n");
+    message += tr("The preferences keep \"%1\" until another configuration is selected.").arg(name);
+
+    return message;
+} // Settings::getMissingOcioConfigMessage
+
+bool
+Settings::isMissingOcioConfigReported() const
+{
+    return !_missingOcioConfig.empty() && !_ocioSetByEnvironment;
+}
+
+void
+Settings::acceptMissingOcioConfigReplacement()
+{
+    if ( _missingOcioConfig.empty() ) {
+        return;
+    }
+    _missingOcioConfig.clear();
+    _sessionOnlyKnobs.erase( _ocioConfigKnob.get() );
+    saveSetting( _ocioConfigKnob.get() );
+}
+
+void
+Settings::restoreMissingOcioConfig(const std::string& name)
+{
+    if ( name.empty() ) {
+        return;
+    }
+    _missingOcioConfig = name;
+    _sessionOnlyKnobs.insert( _ocioConfigKnob.get() );
+}
+
 bool
 Settings::didSettingsExistOnStartup() const
 {
@@ -3595,7 +3732,7 @@ Settings::appendPythonGroupsPath(const std::string& path)
     if ( isUsingDefaultSettings() ) {
         return; // --no-settings (and --test): the path is not saved in the user's preferences
     }
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
     settings.setValue( QString::fromUtf8( _templatesPluginPaths->getName().c_str() ), QVariant( QString::fromUtf8( _templatesPluginPaths->getValue(0).c_str() ) ) );
 }
 

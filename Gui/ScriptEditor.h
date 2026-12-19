@@ -70,6 +70,11 @@ public:
 
     void reloadFont();
 
+    // Puts the script of the file into the input, without running it (an error dialog if the file can't be read):
+    // in place of the input's text, or after it, on a new line, if append
+    bool loadScript(const QString& filename, bool append);
+
+    // loadScript(), then runs it
     void sourceScript(const QString& filename);
 
 public Q_SLOTS:

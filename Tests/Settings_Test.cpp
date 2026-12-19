@@ -238,6 +238,192 @@ TEST(Settings, CustomOcioConfigAcceptsBuiltinConfigUri)
     EXPECT_EQ( QByteArray("ocio://default"), env );
 }
 
+#if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
+namespace {
+// Gives the OpenColorIO configuration menu the bundled entries of a Natron 2.6 installation, with saving on, and when
+// destroyed, also after a failed ASSERT, puts back its entries, its value and the saved name it had, and turns saving
+// off (the Tests binary runs with --no-settings)
+class OcioConfigMenuGuard
+{
+public:
+    OcioConfigMenuGuard(const SettingsPtr& settings,
+                        const KnobChoicePtr& knob)
+        : _settings(settings)
+        , _knob(knob)
+        , _entries( knob->getEntries_mt_safe() )
+        , _value( knob->getValue() )
+    {
+        _settings->setSaveSettings(true);
+    }
+
+    OcioConfigMenuGuard(const OcioConfigMenuGuard&) = delete;
+    OcioConfigMenuGuard& operator=(const OcioConfigMenuGuard&) = delete;
+
+    ~OcioConfigMenuGuard()
+    {
+        _knob->populateChoices(_entries);
+        // an entry of the menu: no configuration is missing any more
+        {
+            QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+            const std::string name = ( (_value >= 0) && ( _value < (int)_entries.size() ) ) ? _entries[_value].id : std::string();
+            qsettings.setValue( QString::fromUtf8("ocioConfig"), QString::fromUtf8( name.c_str() ) );
+        }
+        std::vector<KnobI*> knobs(1, _knob.get());
+        _settings->restoreKnobsFromSettings(knobs);
+        _settings->setSaveSettings(false);
+    }
+
+private:
+    SettingsPtr _settings;
+    KnobChoicePtr _knob;
+    std::vector<ChoiceOption> _entries;
+    int _value;
+};
+
+std::vector<ChoiceOption>
+ocioConfigMenu(const std::vector<std::string>& names)
+{
+    std::vector<ChoiceOption> entries;
+    for (const std::string& name : names) {
+        entries.push_back( ChoiceOption(name) );
+    }
+
+    return entries;
+}
+
+QString
+savedOcioConfig()
+{
+    QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+
+    return qsettings.value( QString::fromUtf8("ocioConfig") ).toString();
+}
+} // anonymous namespace
+#endif
+
+// #3082: the preferences of Natron 2.5 select "blender", its default, which Natron 2.6 no longer bundles. The saved
+// name is kept (a later save doesn't replace it with the default that is used meanwhile), the user is told which
+// configuration is used and how to install blender (unless $OCIO, which is used instead, was set), and once blender is
+// installed, it is selected again; Restore Defaults keeps it, and another choice (by the user, from Python, or "Do Not
+// Show This Again" in the message) replaces it. Before this fix, the name was dropped and the default used silently.
+TEST(Settings, MissingSavedOcioConfigIsKeptAndReported)
+{
+#if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
+    ASSERT_TRUE( appPTR );
+    SettingsPtr settings = appPTR->getCurrentSettings();
+    ASSERT_TRUE( bool(settings) );
+    KnobChoicePtr knob = settings->getKnobByNameAndType<KnobChoice>("ocioConfig");
+    ASSERT_TRUE( bool(knob) );
+
+    // the native settings are a file, in a temporary directory (see RestoreDefaultKeepsSettingsFileWithNoSettings)
+    QTemporaryDir configDir;
+    ASSERT_TRUE( configDir.isValid() );
+    QSettings::setPath( QSettings::NativeFormat, QSettings::UserScope, configDir.path() );
+    NativeSettingsPathRestorer pathRestorer;
+    OcioConfigMenuGuard menuGuard(settings, knob);
+
+    // the menu of a Natron 2.6 installation: natron is the default
+    const std::vector<ChoiceOption> bundled = ocioConfigMenu({"natron", "nuke-default", "Custom config"});
+    knob->populateChoices(bundled);
+    knob->setValue(0);
+    {
+        QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        qsettings.setValue( QString::fromUtf8("ocioConfig"), QString::fromUtf8("blender") ); // saved by Natron 2.5
+    }
+    std::vector<KnobI*> knobs(1, knob.get());
+    settings->restoreKnobsFromSettings(knobs);
+
+    // the default is used, the name is kept and reported
+    EXPECT_EQ( std::string("natron"), knob->getActiveEntry().id );
+    EXPECT_EQ( std::string("blender"), settings->getMissingOcioConfig() );
+    const QString message = settings->getMissingOcioConfigMessage();
+    EXPECT_TRUE( message.contains( QString::fromUtf8("\"blender\"") ) ) << message.toStdString();
+    EXPECT_TRUE( message.contains( QString::fromUtf8("https://github.com/NatronGitHub/OpenColorIO-Configs/releases/download/") ) ) << message.toStdString();
+    EXPECT_TRUE( message.contains( QString::fromUtf8("Custom config") ) ) << message.toStdString();
+    const QString used = QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+    if ( !used.isEmpty() ) {
+        EXPECT_TRUE( message.contains(used) ) << message.toStdString(); // the configuration used meanwhile
+    }
+    EXPECT_EQ( !settings->isOcioSetByEnvironment(), settings->isMissingOcioConfigReported() );
+    // saving it (as Natron does when the preferences are saved) keeps it
+    settings->saveSettings(knobs, false, false);
+    EXPECT_EQ( QString::fromUtf8("blender"), savedOcioConfig() );
+
+    // blender installed (unzipped into the configurations folder): it is in the menu, and selected again
+    knob->populateChoices( ocioConfigMenu({"blender", "natron", "nuke-default", "Custom config"}) );
+    settings->restoreKnobsFromSettings(knobs);
+    EXPECT_EQ( std::string("blender"), knob->getActiveEntry().id );
+    EXPECT_TRUE( settings->getMissingOcioConfig().empty() );
+    EXPECT_TRUE( settings->getMissingOcioConfigMessage().isEmpty() );
+    settings->saveSettings(knobs, false, false);
+    EXPECT_EQ( QString::fromUtf8("blender"), savedOcioConfig() );
+
+    // not installed again: Restore Defaults keeps blender in memory (for Discard; the panel's Save after it removes
+    // the settings file, which resets every preference, blender included)
+    knob->populateChoices(bundled);
+    settings->restoreKnobsFromSettings(knobs);
+    EXPECT_EQ( std::string("blender"), settings->getMissingOcioConfig() );
+    settings->restoreDefault();
+    EXPECT_EQ( std::string("blender"), settings->getMissingOcioConfig() );
+    settings->saveSettings(knobs, false, false);
+    EXPECT_EQ( QString::fromUtf8("blender"), savedOcioConfig() );
+
+    // the user selects another configuration: the choice replaces blender
+    knob->setValue(1, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL); // nuke-default
+    EXPECT_TRUE( settings->getMissingOcioConfig().empty() );
+    EXPECT_FALSE( settings->isMissingOcioConfigReported() );
+    settings->saveSettings(knobs, false, false);
+    EXPECT_EQ( QString::fromUtf8("nuke-default"), savedOcioConfig() );
+
+    // a script (init.py) selects another configuration: the same
+    {
+        QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        qsettings.setValue( QString::fromUtf8("ocioConfig"), QString::fromUtf8("blender") );
+    }
+    knob->setValue(0); // natron, the default, from the restore below
+    settings->restoreKnobsFromSettings(knobs);
+    ASSERT_EQ( std::string("blender"), settings->getMissingOcioConfig() );
+    knob->setValue(1); // nuke-default, not a user edit
+    EXPECT_TRUE( settings->getMissingOcioConfig().empty() );
+    settings->saveSettings(knobs, false, false);
+    EXPECT_EQ( QString::fromUtf8("nuke-default"), savedOcioConfig() );
+
+    // "Do Not Show This Again" in the message: the configuration used now replaces blender
+    {
+        QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        qsettings.setValue( QString::fromUtf8("ocioConfig"), QString::fromUtf8("blender") );
+    }
+    knob->setValue(0);
+    settings->restoreKnobsFromSettings(knobs);
+    ASSERT_EQ( std::string("blender"), settings->getMissingOcioConfig() );
+    settings->acceptMissingOcioConfigReplacement();
+    EXPECT_TRUE( settings->getMissingOcioConfig().empty() );
+    EXPECT_EQ( QString::fromUtf8("natron"), savedOcioConfig() );
+
+    // the user selects another configuration in the Preferences panel, then Discards: blender is kept (what
+    // PreferencesPanel::closeEvent() does: the shown value back, then the missing name)
+    {
+        QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        qsettings.setValue( QString::fromUtf8("ocioConfig"), QString::fromUtf8("blender") );
+    }
+    knob->setValue(0);
+    settings->restoreKnobsFromSettings(knobs);
+    const std::string shownMissing = settings->getMissingOcioConfig();
+    ASSERT_EQ( std::string("blender"), shownMissing );
+    knob->setValue(1, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL); // nuke-default
+    EXPECT_TRUE( settings->getMissingOcioConfig().empty() );
+    knob->setValue(0); // Discard: natron, the shown value
+    settings->restoreMissingOcioConfig(shownMissing);
+    EXPECT_EQ( std::string("blender"), settings->getMissingOcioConfig() );
+    EXPECT_EQ( !settings->isOcioSetByEnvironment(), settings->isMissingOcioConfigReported() );
+    settings->saveSettings(knobs, false, false);
+    EXPECT_EQ( QString::fromUtf8("blender"), savedOcioConfig() );
+#else
+    // On macOS and Windows the native settings are in the system's preferences, which can't be redirected
+    NatronTest::skip("needs file-based native settings (Linux, BSD)");
+#endif
+}
+
 namespace {
 // Sets a path variable of the project ([Project], [OCIO]…), and when destroyed, also after a failed ASSERT, restores
 // all of them
@@ -329,6 +515,185 @@ TEST(ProjectPaths, BuiltinOcioConfigKeepsOcioPathVariable)
     env.clear();
     project->getEnvironmentVariables(env);
     EXPECT_EQ("/NatronTest/other", env[NATRON_OCIO_ENV_VAR_NAME]);
+}
+
+// #3122: a path that is a project path variable alone, such as [Project], is the variable's value (the project's
+// folder); it was kept as it is, and then taken as a relative path named "[Project]". [Name]... still expands as a
+// prefix, and an unknown [Name] stays as it is.
+TEST(ProjectPaths, BareVariableExpands)
+{
+    std::map<std::string, std::string> env;
+    env[NATRON_PROJECT_ENV_VAR_NAME] = "/NatronTest/project";
+    env["Shots"] = "[" NATRON_PROJECT_ENV_VAR_NAME "]/shots";
+    const std::string project("[" NATRON_PROJECT_ENV_VAR_NAME "]");
+    const std::pair<std::string, std::string> cases[] = {
+        { project, "/NatronTest/project" },
+        { project + "/x", "/NatronTest/project/x" },
+        { project + "x", "/NatronTest/projectx" },
+        { project + "shot[1]", "/NatronTest/projectshot[1]" },
+        { "[Shots]", "/NatronTest/project/shots" }, // through another variable
+        { "[Name]", "[Name]" }, // unknown
+        { "[Name]/x", "[Name]/x" },
+        { "[" NATRON_PROJECT_ENV_VAR_NAME "ile]", "[" NATRON_PROJECT_ENV_VAR_NAME "ile]" },
+        { "[" NATRON_PROJECT_ENV_VAR_NAME, "[" NATRON_PROJECT_ENV_VAR_NAME },
+    };
+    for (const std::pair<std::string, std::string>& c : cases) {
+        std::string str = c.first;
+        Project::expandVariable(env, str);
+        EXPECT_EQ(c.second, str) << c.first;
+    }
+
+    // a value with a trailing slash
+    std::string str = project;
+    EXPECT_TRUE( Project::expandVariable(NATRON_PROJECT_ENV_VAR_NAME, "/NatronTest/project/", str) );
+    EXPECT_EQ("/NatronTest/project/", str);
+    str = project + "x";
+    EXPECT_TRUE( Project::expandVariable(NATRON_PROJECT_ENV_VAR_NAME, "/NatronTest/project/", str) );
+    EXPECT_EQ("/NatronTest/project/x", str);
+    str = "[Name]";
+    EXPECT_FALSE( Project::expandVariable(NATRON_PROJECT_ENV_VAR_NAME, "/NatronTest/project/", str) );
+    EXPECT_EQ("[Name]", str);
+}
+
+// #3122: in a saved project, a bare [Project] file path is the project's folder; in an unsaved one, it uses the
+// unset [Project] path, which file parameters refuse, as they refuse [Project]/x.
+TEST(ProjectPaths, BareProjectVariableIsTheProjectFolder)
+{
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    ProjectPathVariablesGuard variables(project);
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const std::string projectDir = tmpDir.path().toStdString();
+    const std::string canonicalDir = QDir( tmpDir.path() ).canonicalPath().toStdString();
+    const std::string bare("[" NATRON_PROJECT_ENV_VAR_NAME "]");
+
+    variables.set(NATRON_PROJECT_ENV_VAR_NAME, projectDir);
+    variables.set("Shots", bare);
+    std::string path = bare;
+    project->canonicalizePath(path);
+    EXPECT_EQ(canonicalDir, path);
+    path = "[Shots]";
+    project->canonicalizePath(path);
+    EXPECT_EQ(canonicalDir, path);
+    EXPECT_FALSE( project->usesUnsetProjectPath(bare) );
+
+    // the project's folder is the bare variable, and back
+    path = projectDir;
+    project->simplifyPath(path);
+    EXPECT_EQ(bare, path);
+    path = projectDir;
+    project->makeRelativeToProject(path);
+    EXPECT_EQ(bare, path);
+    project->canonicalizePath(path);
+    EXPECT_EQ(canonicalDir, path);
+
+    variables.set(NATRON_PROJECT_ENV_VAR_NAME, std::string()); // not saved
+    EXPECT_TRUE( project->usesUnsetProjectPath(bare) );
+    EXPECT_TRUE( project->usesUnsetProjectPath("[Shots]") );
+    EXPECT_TRUE( project->usesUnsetProjectPath(bare + "/x") );
+}
+
+// #3122: making a path relative to a variable, or replacing its folder by the variable, takes only whole folder
+// names: with [Project] = /NatronTest/project, /NatronTest/projectx/a is not in the project's folder. It became
+// [Project]//a, in the project's folder (makeRelativeToVariable() dropped the "x"), and [Project]x/a
+// (findReplaceVariable()).
+TEST(ProjectPaths, RelativeToVariableTakesWholeFolderNames)
+{
+    const std::string bare("[" NATRON_PROJECT_ENV_VAR_NAME "]");
+    const std::pair<std::string, std::string> cases[] = {
+        { "/NatronTest/project", bare },
+        { "/NatronTest/project/", bare },
+        { "/NatronTest/project/a", bare + "/a" },
+        { "/NatronTest/projectx/a", bare + "/../projectx/a" },
+    };
+    for (const std::pair<std::string, std::string>& c : cases) {
+        std::string str = c.first;
+        Project::makeRelativeToVariable(NATRON_PROJECT_ENV_VAR_NAME, "/NatronTest/project", str);
+        EXPECT_EQ(c.second, str) << c.first;
+    }
+    // a value with a trailing slash
+    std::string str = "/NatronTest/project/";
+    Project::makeRelativeToVariable(NATRON_PROJECT_ENV_VAR_NAME, "/NatronTest/project/", str);
+    EXPECT_EQ(bare, str);
+    str = "/NatronTest/project/a";
+    Project::makeRelativeToVariable(NATRON_PROJECT_ENV_VAR_NAME, "/NatronTest/project/", str);
+    EXPECT_EQ(bare + "a", str);
+
+    std::map<std::string, std::string> env;
+    env[NATRON_PROJECT_ENV_VAR_NAME] = "/NatronTest/project";
+    str = "/NatronTest/project";
+    Project::findReplaceVariable(env, str);
+    EXPECT_EQ(bare, str);
+    str = "/NatronTest/project/a";
+    Project::findReplaceVariable(env, str);
+    EXPECT_EQ(bare + "/a", str);
+    str = "/NatronTest/projectx/a";
+    Project::findReplaceVariable(env, str);
+    EXPECT_EQ("/NatronTest/projectx/a", str);
+
+    // a backslash separates folders too (Windows paths, also in a project opened on another system)
+    env[NATRON_PROJECT_ENV_VAR_NAME] = "C:\\proj";
+    str = "C:\\proj\\x";
+    Project::findReplaceVariable(env, str);
+    EXPECT_EQ(bare + "\\x", str);
+    str = "C:\\projx\\a";
+    Project::findReplaceVariable(env, str);
+    EXPECT_EQ("C:\\projx\\a", str);
+    str = "C:\\proj\\x";
+    Project::makeRelativeToVariable(NATRON_PROJECT_ENV_VAR_NAME, "C:\\proj", str);
+    EXPECT_EQ(bare + "/x", str);
+
+    // no folder, or no relative path from it: unchanged
+    str = "/NatronTest/project/a";
+    Project::makeRelativeToVariable(NATRON_PROJECT_ENV_VAR_NAME, std::string(), str);
+    EXPECT_EQ("/NatronTest/project/a", str);
+#ifdef __NATRON_WIN32__
+    const char* const otherRoots[] = { "D:/shots/x.exr", "//server/share/x.exr" };
+    for (const char * other : otherRoots) {
+        str = other;
+        Project::makeRelativeToVariable(NATRON_PROJECT_ENV_VAR_NAME, "C:/proj", str);
+        EXPECT_EQ(other, str);
+    }
+#endif
+}
+
+// #3122: when the project moves to another folder (Save As, with "Auto fix relative file-paths"), fixFilePath() makes
+// a [Project]... path relative to the new folder, through makeRelativeToVariable(): the new folder itself is the bare
+// [Project], which it was not ([Project]/.), and a bare [Project] is the old folder.
+TEST(ProjectPaths, FixFilePathToTheNewProjectFolder)
+{
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    ProjectPathVariablesGuard variables(project);
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString root = QDir( tmpDir.path() ).canonicalPath();
+    ASSERT_TRUE( QDir(root).mkpath( QString::fromUtf8("old") ) );
+    ASSERT_TRUE( QDir(root).mkpath( QString::fromUtf8("new") ) );
+    const std::string rootDir = root.toStdString();
+    const std::string oldDir = rootDir + "/old";
+    const std::string newDir = rootDir + "/new";
+    const std::string bare("[" NATRON_PROJECT_ENV_VAR_NAME "]");
+    variables.set(NATRON_PROJECT_ENV_VAR_NAME, oldDir);
+
+    struct Case
+    {
+        std::string filePath, newProjectPath, expected;
+    };
+    const Case cases[] = {
+        { bare + "/x", rootDir, bare + "/old/x" },
+        { bare, newDir, bare + "/../old" },
+        { bare, oldDir, bare },
+        { bare + "/../new", newDir, bare },
+        { bare + "/../newx/a", newDir, bare + "/../newx/a" }, // not in the new folder
+    };
+    for (const Case& c : cases) {
+        std::string filePath = c.filePath;
+        EXPECT_TRUE( project->fixFilePath(NATRON_PROJECT_ENV_VAR_NAME, c.newProjectPath, filePath) ) << c.filePath;
+        EXPECT_EQ(c.expected, filePath) << c.filePath << " to " << c.newProjectPath;
+    }
+    std::string other("[Name]/x");
+    EXPECT_FALSE( project->fixFilePath(NATRON_PROJECT_ENV_VAR_NAME, newDir, other) );
+    EXPECT_EQ("[Name]/x", other);
 }
 
 // #2885: AppManager::setNThreadsToRender(), which Settings::restoreSettings() calls at launch with the restored

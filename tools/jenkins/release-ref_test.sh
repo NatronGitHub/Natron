@@ -23,9 +23,10 @@ check() {
 
 # the OpenColorIO-Configs version, as launchBuildMain.sh (NATRON_GIT_BRANCH) and
 # natron_key_inputs.sh name the refs, without a source tree
-for t in "tags/v2.6.0-rc1 2.6" "v2.6.0-rc1 2.6" "refs/tags/v2.6.0-beta2 2.6" "v2.6.0 2.6" \
-    "v2.10.1-alpha.1 2.10" "RB-2.6 2.6" "origin/RB-2.6 2.6" "refs/heads/RB-2.7 2.7" \
-    "RB-2.6-fix 2.6" "master 3.0" "release-packaging 3.0" "v-test 3.0" " 3.0"; do
+# (2.6 uses the revised configs, tag Natron-v2.6_r1)
+for t in "tags/v2.6.0-rc1 2.6_r1" "v2.6.0-rc1 2.6_r1" "refs/tags/v2.6.0-beta2 2.6_r1" "v2.6.0 2.6_r1" \
+    "v2.10.1-alpha.1 2.10" "RB-2.6 2.6_r1" "origin/RB-2.6 2.6_r1" "refs/heads/RB-2.7 2.7" \
+    "RB-2.6-fix 2.6_r1" "master 3.0" "release-packaging 3.0" "v-test 3.0" " 3.0"; do
     ref=${t% *}
     check "ocio $ref" "${t##* }" "$(natron_ocio_configs_version "$ref")"
 done
@@ -59,7 +60,7 @@ check "tree of this checkout" ok "$v"
 
 # a branch that is neither a release branch nor a version tag (a pull request branch): the
 # version of its tree, the one of the branch it was made from; 3.0 only when the tree has none
-for t in "feature-x t26 2.6" "master t210 2.10" "origin/fix-1 t26 2.6" "feature-x none 3.0" \
+for t in "feature-x t26 2.6_r1" "master t210 2.10" "origin/fix-1 t26 2.6_r1" "feature-x none 3.0" \
     "feature-x broken 3.0"; do
     read -r ref dir want <<< "$t"
     check "ocio $ref (tree $dir)" "$want" "$(natron_ocio_configs_version "$ref" "$tmp/$dir" 2> /dev/null)"
@@ -69,7 +70,7 @@ err=$(natron_ocio_configs_version feature-x "$tmp/broken" 2>&1 > /dev/null)
 check "ocio feature-x (tree broken) warns" "release-ref.sh: no version in $tmp/broken/Global/Macros.h: OpenColorIO-Configs 3.0" "$err"
 check "ocio feature-x (tree t26) is silent" "" "$(natron_ocio_configs_version feature-x "$tmp/t26" 2>&1 > /dev/null)"
 # tags and release branches: the version of the ref, whatever the tree says
-for t in "v2.6.0-rc1 t210 2.6" "tags/v2.6.0 t210 2.6" "RB-2.7 t26 2.7" "origin/RB-2.6 t210 2.6"; do
+for t in "v2.6.0-rc1 t210 2.6_r1" "tags/v2.6.0 t210 2.6_r1" "RB-2.7 t26 2.7" "origin/RB-2.6 t210 2.6_r1"; do
     read -r ref dir want <<< "$t"
     check "ocio $ref (tree $dir)" "$want" "$(natron_ocio_configs_version "$ref" "$tmp/$dir")"
 done

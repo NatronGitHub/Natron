@@ -66,6 +66,20 @@ QPoint cursorPos();
 QWidget* focusWidget();
 
 /**
+ * @brief The widget of window that has, or gets back when window is activated, the keyboard focus:
+ * QWidget::focusWidget(), or in test mode without the focus (NATRON_TEST_NO_FOCUS) the synthetic one (the focus
+ * widget kept by NatronGuiTest.setWindowActive() for a deactivated window).
+ **/
+QWidget* windowFocusWidget(const QWidget* window);
+
+/**
+ * @brief The active window: QApplication::activeWindow(), or in test mode without the focus (NATRON_TEST_NO_FOCUS)
+ * the window of the synthetic focus widget, or none after NatronGuiTest.setWindowActive() deactivated that window
+ * (a switch to another application).
+ **/
+QWidget* activeWindow();
+
+/**
  * @brief Whether the window of w is the active window: QWidget::isActiveWindow(), or in test mode without the
  * focus (NATRON_TEST_NO_FOCUS), where no window is really activated, unless NatronGuiTest.setWindowActive()
  * deactivated it.

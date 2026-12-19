@@ -25,6 +25,7 @@
 
 #include "AddKnobDialog.h"
 
+#include <algorithm> // find
 #include <cfloat> // floor
 #include <limits>
 #include <stdexcept>
@@ -1709,6 +1710,11 @@ AddKnobDialog::onOkClicked()
     std::vector<std::pair<std::string, bool> > expressions;
     std::map<KnobIPtr, std::vector<std::pair<std::string, bool> > > listenersExpressions;
     KnobPagePtr oldKnobIsPage;
+    // the parameters of an edited group, which go into the group that replaces it, the group that holds it, and
+    // whether the new group goes there too
+    KnobsVec oldGroupChildren;
+    KnobGroupPtr oldParentGroupOfGroup;
+    bool keepInParentGroup = false;
     bool wasNewLineActivated = true;
     if (!_imp->knob) {
         assert(_imp->typeChoice);
@@ -1770,7 +1776,27 @@ AddKnobDialog::onOkClicked()
             listenersExpressions[listener] = exprs;
         }
 
-        if (!oldKnobIsPage) {
+        KnobGroup* oldKnobIsGroup = dynamic_cast<KnobGroup*>( _imp->knob.get() );
+        if (oldKnobIsGroup) {
+            // deleteKnob() deletes the parameters of a group with it: take them out first, they go into the new
+            // group (see restoreGroupChildren below).
+            _imp->panel->deleteKnobGui(_imp->knob); // with the GUI of its parameters, while they are still in it
+            oldGroupChildren = oldKnobIsGroup->getChildren();
+            for (KnobsVec::const_iterator it = oldGroupChildren.begin(); it != oldGroupChildren.end(); ++it) {
+                (*it)->resetParent();
+            }
+            // The dialog has no parent group for a group: one that a script put in a group stays there, at its
+            // place, unless another page is chosen, where it goes last.
+            oldParentGroupOfGroup = std::dynamic_pointer_cast<KnobGroup>(parent);
+            keepInParentGroup = oldParentGroupOfGroup && ( oldParentPage == _imp->getSelectedPage() );
+            if (keepInParentGroup) {
+                KnobsVec siblings = oldParentGroupOfGroup->getChildren();
+                KnobsVec::const_iterator found = std::find(siblings.begin(), siblings.end(), _imp->knob);
+                oldIndexInParent = (found == siblings.end()) ? -1 : (int)(found - siblings.begin());
+            }
+            _imp->panel->getHolder()->deleteKnob(_imp->knob.get(), false);
+            _imp->knob.reset();
+        } else if (!oldKnobIsPage) {
             _imp->panel->getHolder()->deleteKnob(_imp->knob.get(), true);
 
             if (!_imp->isKnobAlias) {
@@ -1778,6 +1804,29 @@ AddKnobDialog::onOkClicked()
             }
         }
     } //if (!_imp->knob) {
+
+    // The parameters of an edited group go into the group that replaces it, newGroup; without one (it could not be
+    // made), back where the group was, so that none is left out of every page.
+    const auto restoreGroupChildren = [&](const KnobGroupPtr & newGroup) {
+        if ( oldGroupChildren.empty() && !newGroup ) {
+            return;
+        }
+        if (newGroup && keepInParentGroup) {
+            oldParentGroupOfGroup->insertKnob(oldIndexInParent, newGroup);
+        }
+        for (KnobsVec::const_iterator it = oldGroupChildren.begin(); it != oldGroupChildren.end(); ++it) {
+            if (newGroup) {
+                newGroup->addKnob(*it);
+            } else if (oldParentGroupOfGroup) {
+                oldParentGroupOfGroup->addKnob(*it);
+            } else if (oldParentPage) {
+                oldParentPage->addKnob(*it);
+            }
+        }
+        if (!newGroup) {
+            _imp->panel->recreateUserKnobs(true);
+        }
+    };
 
 
     if (oldKnobIsPage) {
@@ -1793,13 +1842,13 @@ AddKnobDialog::onOkClicked()
         try {
             _imp->createKnobFromSelection( (int)t, oldIndexInParent );
         }   catch (const std::exception& e) {
+            restoreGroupChildren( KnobGroupPtr() );
             Dialogs::errorDialog( tr("Error while creating parameter").toStdString(), e.what() );
 
             return;
         }
 
         assert(_imp->knob);
-
 
         if (_imp->originalKnobSerialization) {
             _imp->knob->clone( _imp->originalKnobSerialization->getKnob().get() );
@@ -1848,11 +1897,13 @@ AddKnobDialog::onOkClicked()
                                                                     false,
                                                                     true);
         } catch (const std::exception& e) {
+            restoreGroupChildren( KnobGroupPtr() );
             Dialogs::errorDialog( tr("Error while creating parameter").toStdString(), e.what() );
 
             return;
         }
         if (!_imp->knob) {
+            restoreGroupChildren( KnobGroupPtr() );
             // see createDuplicateOnHolder() (#1787)
             Dialogs::errorDialog( tr("Error while creating parameter").toStdString(),
                                   tr("Cannot create the parameter \"%1\".").arg( QString::fromUtf8( stdName.c_str() ) ).toStdString() );
@@ -1898,6 +1949,8 @@ AddKnobDialog::onOkClicked()
             }
         }
     }
+
+    restoreGroupChildren( std::dynamic_pointer_cast<KnobGroup>(_imp->knob) );
 
     //If startsNewLine is false, set the flag on the previous knob
     bool startNewLine = _imp->startNewLineBox->isChecked();

@@ -35,6 +35,7 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QSplitter>
 #include <QTimer>
 #include <QDebug>
+#include <QUndoStack> // QtWidgets (Qt5), QtGui (Qt6)
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 
@@ -57,6 +58,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/CurveEditor.h"
 #include "Gui/DialogButtonBox.h"
 #include "Gui/DockablePanel.h"
+#include "Gui/DopeSheetEditor.h"
 #include "Gui/Gui.h"
 #include "Gui/GuiAppInstance.h"
 #include "Gui/GuiApplicationManager.h"
@@ -95,13 +97,24 @@ ProjectGui::~ProjectGui()
 {
 }
 
-// The undo stack of the Project Settings panel outlives the project, whose window keeps the panel: its commands would
-// set the closed project's values in the new one, e.g. "Natron 2.5 Alpha to Color", hidden there (#2812)
+// The undo stacks of the Project Settings panel, the Curve Editor and the Dope Sheet outlive the project, whose window
+// keeps these panels: the Project Settings' commands would set the closed project's values in the new one, e.g.
+// "Natron 2.5 Alpha to Color", hidden there (#2812), and the editors' commands hold the curves and keyframes of the
+// closed project's nodes (#2823). The Node Graph clears its own stack with its nodes (NodeGraph::onNodesCleared()).
 void
 ProjectGui::onProjectReset()
 {
     if (_panel) {
         _panel->clearUndoRedoStack();
+    }
+    if (_gui) {
+        PanelWidget* editors[2] = { _gui->getCurveEditor(), _gui->getDopeSheetEditor() };
+        for (PanelWidget* editor : editors) {
+            QUndoStack* stack = editor ? editor->getUndoStack() : nullptr;
+            if (stack) {
+                stack->clear();
+            }
+        }
     }
 }
 

@@ -593,7 +593,8 @@ TrackerNode::knobChanged(KnobI* k,
         int last = _imp->ui->trackRangeDialogLastFrame.lock()->getValue();
         int step = _imp->ui->trackRangeDialogStep.lock()->getValue();
         TrackerContextPtr ctx = getNode()->getTrackerContext();
-        if ( ctx->isCurrentlyTracking() ) {
+        // also a tracking that did not start yet (#2239)
+        if ( ctx->isTrackingQueuedOrActive() ) {
             ctx->abortTracking();
         }
 

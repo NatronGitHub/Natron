@@ -53,6 +53,7 @@
 #define snprintf _snprintf
 #elif defined(__NATRON_UNIX__)
 #include <pwd.h> //for getpwuid
+#include <unistd.h> //for getuid
 #endif
 
 
@@ -120,17 +121,23 @@ getUserName()
 {
 #ifdef __NATRON_WIN32__
     wchar_t user_name[UNLEN + 1];
-    DWORD user_name_size = sizeof(user_name);
-    GetUserNameW(user_name, &user_name_size);
+    DWORD user_name_size = UNLEN + 1; // a count of characters, not bytes
+    std::string accountName;
+    if ( GetUserNameW(user_name, &user_name_size) ) {
+        accountName = StrUtils::utf16_to_utf8( std::wstring(user_name) );
+    }
 
-    std::wstring wUserName(user_name);
-    std::string sUserName = StrUtils::utf16_to_utf8(wUserName);
-    return sUserName;
+    // in UTF-16, as the account name: getenv() would give the ANSI code page
+    const wchar_t* envUserName = _wgetenv(L"USERNAME");
+    const std::string envName = envUserName ? StrUtils::utf16_to_utf8( std::wstring(envUserName) ) : std::string();
+
+    return Project::chooseUserName( { accountName.c_str(), envName.c_str() }, "unknown" );
 #elif defined(__NATRON_UNIX__)
-    struct passwd *passwd;
-    passwd = getpwuid( getuid() );
+    const uid_t uid = getuid();
+    const struct passwd* passwd = getpwuid(uid); // null when uid has no entry in the password database
 
-    return passwd->pw_name;
+    return Project::chooseUserName( { passwd ? passwd->pw_name : nullptr, std::getenv("USER"), std::getenv("LOGNAME") },
+                                    std::to_string( static_cast<unsigned long>(uid) ) );
 #endif
 }
 
@@ -298,6 +305,19 @@ Project::isPythonProjectFile(const QString& filePath)
     }
 
     return false;
+}
+
+std::string
+Project::chooseUserName(const std::vector<const char*>& candidates,
+                        const std::string& lastResort)
+{
+    for (const char * name : candidates) {
+        if (name && name[0] != '\0') {
+            return name;
+        }
+    }
+
+    return lastResort;
 }
 
 bool
@@ -478,9 +498,10 @@ getNodesGuiDataWithoutGui(const NodeCollection& collection)
         }
         std::list<NodeGuiSerializationPtr> children;
         const NodeGroup* isGroup = (*it)->isEffectGroup();
-        // the nodes of a PyPlug instance are placed by the PyPlug when it is loaded, unless they are those that the
-        // project saved for it (#2950)
-        if ( isGroup && ( !(*it)->isPyPlug() || (*it)->isPyPlugFromSavedGroup() ) ) {
+        // the nodes of every Group, those of a PyPlug made by its installed script included, as the GUI saves them
+        // (NodeGuiSerialization::initialize()): a Python project, which makes every PyPlug node from its saved Group,
+        // sets their positions, and saves them (#3036)
+        if (isGroup) {
             children = getNodesGuiDataWithoutGui(*isGroup);
         }
         NodeGuiSerializationPtr data = (*it)->getGuiDataWithoutGui();
@@ -537,6 +558,35 @@ Project::forgetLoadedAutoSave()
     _imp->lastAutoSaveFilePath.clear();
 }
 
+// message, followed by setAside on a line of its own if it isn't empty
+static QString
+withSetAside(const QString& message,
+             const QString& setAside)
+{
+    return setAside.isEmpty() ? message : message + QLatin1Char('\n') + setAside;
+}
+
+// An auto-save that failed to restore is renamed <name>.failed (or <name>.failed<n> if that exists), which
+// findAutoSaveSuffix() doesn't recognise: it is no longer offered at every start (#1744), and the user can still
+// rename it back, e.g. after installing the plug-ins it needs. Returns the message for the user, or "" if
+// autoSavePath is empty or doesn't exist.
+static QString
+setAsideFailedAutoSave(const QString& autoSavePath)
+{
+    if ( autoSavePath.isEmpty() || !QFile::exists(autoSavePath) ) {
+        return QString();
+    }
+    QString target = autoSavePath + QString::fromUtf8(".failed");
+    for (int i = 2; QFile::exists(target); ++i) {
+        target = autoSavePath + QString::fromUtf8(".failed%1").arg(i);
+    }
+    if ( !QFile::rename(autoSavePath, target) ) {
+        return Project::tr("The auto-save %1 could not be renamed: it will be offered again.").arg(autoSavePath);
+    }
+
+    return Project::tr("The auto-save %1 was renamed to %2: it is no longer offered for restoration.").arg(autoSavePath, target);
+}
+
 bool
 Project::loadProject(const QString & path,
                      const QString & name,
@@ -566,6 +616,8 @@ Project::loadProjectImpl(const QString & path,
     _imp->autoSaveDisabled = false;
     // read by ProjectPrivate::restoreFromSerialization()
     _imp->missingPluginsAction = missingPluginsAction;
+    // the auto-save being restored, set aside if its load fails (setAsideFailedAutoSave())
+    QString restoredAutoSave;
 
     try {
         QString realPath = path;
@@ -624,6 +676,25 @@ Project::loadProjectImpl(const QString & path,
             }
         }
 
+        if (isAutoSave) {
+            restoredAutoSave = realPath + realName;
+        }
+
+        // A load that fails before the inputs are restored leaves the values that the plug-ins of the nodes made by
+        // PyPlug scripts saw in their create instance action (Node::recordKnobsSeenByCreateInstance()): forgotten
+        // when the load ends, whether it succeeds or fails, before the error handlers below run.
+        struct ForgetKnobsSeenByCreateInstance
+        {
+            const Project* project;
+            ~ForgetKnobsSeenByCreateInstance()
+            {
+                NodesList nodes;
+                project->getNodes_recursive(nodes, false);
+                for (const NodePtr& node : nodes) {
+                    node->forgetKnobsSeenByCreateInstance();
+                }
+            }
+        } forgetKnobsSeen{this};
         NodesRestoreStatus status;
         // the messages of the load, also those that don't set showErrorLog, e.g. a menu option that a plug-in no
         // longer has (#2072): the log is shown when the load wrote one (#2210). In background mode, every entry is
@@ -641,6 +712,10 @@ Project::loadProjectImpl(const QString & path,
         } else {
             status = loadProjectInternal(realPath, realName, isAutoSave, isUntitledAutosave);
         }
+        // Once the project is loaded and no longer counts as loading, for both formats: the plug-ins are told of the
+        // values that the callback sets, which get new ages and render, it may save the project, and the nodes that
+        // it creates are new nodes, not nodes of the file (#2703)
+        _imp->runOnProjectLoadCallback();
         log.clear();
         appPTR->getErrorLog_mt_safe(&log);
         if ( status.showErrorLog || (log.size() > logSize) ) {
@@ -655,10 +730,12 @@ Project::loadProjectImpl(const QString & path,
         forgetLoadedAutoSave();
         setFileLoadedWithErrors();
         if ( e.isListShown() ) {
-            // the user cancelled the load in the dialog that lists the nodes
+            // the user cancelled the load in the dialog that lists the nodes: the auto-save didn't fail, it stays
+            // where it is and is offered again (e.g. after the user installs the plug-ins)
             std::cerr << tr("Project loader").toStdString() << ": " << e.what() << std::endl;
         } else {
-            Dialogs::errorDialog( tr("Project loader").toStdString(), tr("Error while loading project: %1").arg( QString::fromUtf8( e.what() ) ).toStdString() );
+            const QString setAside = setAsideFailedAutoSave(restoredAutoSave);
+            Dialogs::errorDialog( tr("Project loader").toStdString(), withSetAside( tr("Error while loading project: %1").arg( QString::fromUtf8( e.what() ) ), setAside ).toStdString() );
         }
         if ( !getApp()->isBackground() ) {
             CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
@@ -676,7 +753,7 @@ Project::loadProjectImpl(const QString & path,
         // the nodes loaded so far stay: without the keyframes that the PyPlugs of the load set on other nodes, as
         // after a load that succeeds (loadProjectInternal())
         dropKeyFramesOfNonAnimatingKnobs();
-        Dialogs::errorDialog( tr("Project loader").toStdString(), tr("Error while loading project: %1").arg( QString::fromUtf8( e.what() ) ).toStdString() );
+        Dialogs::errorDialog( tr("Project loader").toStdString(), withSetAside( tr("Error while loading project: %1").arg( QString::fromUtf8( e.what() ) ), setAsideFailedAutoSave(restoredAutoSave) ).toStdString() );
         if ( !getApp()->isBackground() ) {
             CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
             args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
@@ -690,7 +767,7 @@ Project::loadProjectImpl(const QString & path,
         setFileLoadedWithErrors();
         dropKeyFramesOfNonAnimatingKnobs(); // as above
         _imp->showNatron25AlphaToColorIfOn(); // as above
-        Dialogs::errorDialog( tr("Project loader").toStdString(), tr("Unknown error while loading project.").toStdString() );
+        Dialogs::errorDialog( tr("Project loader").toStdString(), withSetAside( tr("Unknown error while loading project."), setAsideFailedAutoSave(restoredAutoSave) ).toStdString() );
         if ( !getApp()->isBackground() ) {
             CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
             args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
@@ -712,6 +789,7 @@ Project::loadProjectInternal(const QString & path,
                              bool isAutoSave,
                              bool isUntitledAutosave)
 {
+    // until finishLoad() has returned: the afterProjectLoad callback runs after it (loadProjectImpl())
     FlagSetter loadingProjectRAII(true, &_imp->isLoadingProject, &_imp->isLoadingProjectMutex);
     // the version of the project is read from the file, if it has one: otherwise it is unknown, hence older than 2.6
     // (isLoadingProjectOlderThan26()), not the version of the project loaded before in this instance
@@ -886,7 +964,7 @@ Project::loadProjectInternal(const QString & path,
         }
     }
 
-    // before the afterProjectLoad callback (runOnProjectLoadCallback() below), which may read them
+    // before the afterProjectLoad callback (runOnProjectLoadCallback(), after this function), which may read them
     {
         QMutexLocker l(&_imp->projectLock);
         _imp->fileFormat = projectFormat;
@@ -938,8 +1016,7 @@ Project::finishLoad(bool isAutoSave)
         createLockFile();
     }
 
-    _imp->showNatron25AlphaToColorIfOn(); // which the callback may read
-    _imp->runOnProjectLoadCallback();
+    _imp->showNatron25AlphaToColorIfOn(); // which the afterProjectLoad callback may read
 
     ///Process all events before flagging that we're no longer loading the project
     ///to avoid multiple renders being called because of reshape events of viewers
@@ -2884,8 +2961,9 @@ Project::onKnobValueChanged(KnobI* knob,
 
         std::vector<std::string> viewNames = getProjectViewNames();
         getApp()->setupViewersForViews(viewNames);
-        if (reason == eValueChangedReasonUserEdited) {
-            ///views change, notify all OneView nodes via getClipPreferences
+        // the views changed: the nodes get them in their clip preferences, also after a change that is not a user
+        // edit, Restore Defaults (#2788)
+        if ( !isLoadingProject() ) {
             forceComputeInputDependentDataOnAllTrees();
         }
         Q_EMIT projectViewsChanged();
@@ -3538,9 +3616,14 @@ Project::canRemoveAutoSave(const QString& filePath) const
 void
 Project::clearAutoSavesDir()
 {
-    /*removing all autosave files*/
-    QDir savesDir( autoSavesDir() );
-    QStringList entries = savesDir.entryList();
+    clearAutoSaves( autoSavesDir() );
+}
+
+void
+Project::clearAutoSaves(const QString& dirPath)
+{
+    QDir savesDir(dirPath);
+    QStringList entries = savesDir.entryList(QDir::Files | QDir::NoDotAndDotDot);
 
     Q_FOREACH(const QString &entry, entries) {
         ///Do not remove the RENDER_SAVE used by the background processes to render because otherwise they may fail to start rendering.
@@ -3548,23 +3631,26 @@ Project::clearAutoSavesDir()
         if ( entry.contains( QString::fromUtf8("RENDER_SAVE") ) ) {
             continue;
         }
-
-        QString searchStr( QLatin1Char('.') );
-        searchStr.append( QString::fromUtf8(NATRON_PROJECT_FILE_EXT) );
-        searchStr.append( QLatin1Char('.') );
-        int suffixPos = entry.indexOf(searchStr);
-        if (suffixPos != -1) {
-            QString dirToRemove = savesDir.path();
-            if ( !dirToRemove.endsWith( QLatin1Char('/') ) ) {
-                dirToRemove += QLatin1Char('/');
-            }
-            dirToRemove += entry;
-            if ( appPTR->keepsOtherSessionsAutoSaves() && !isAutoSaveOfThisSession(dirToRemove) ) {
-                // --no-dialogs: keep the auto-saves of other sessions (the user's crash recovery)
-                continue;
-            }
-            QFile::remove(dirToRemove);
+        // Only the auto-saves (those that findAutoSaveSuffix() recognises and that the question about them offered)
+        // and the temporary files that QSaveFile leaves next to them after a crash (<auto-save>.XXXXXX). Not the
+        // auto-saves that failed to restore (<auto-save>.failed<N>, setAsideFailedAutoSave()): the user keeps them
+        // until they rename or delete them.
+        static const QRegularExpression setAside( QString::fromUtf8("\\.failed[0-9]*$") );
+        if ( setAside.match(entry).hasMatch() ) {
+            continue;
         }
+        const int lastDot = entry.lastIndexOf( QLatin1Char('.') );
+        const bool isSaveFileTemporary = (lastDot != -1) && (entry.size() - lastDot - 1 == 6) &&
+                                         (findAutoSaveSuffix( entry.left(lastDot) ) != -1);
+        if ( (findAutoSaveSuffix(entry) == -1) && !isSaveFileTemporary ) {
+            continue;
+        }
+        const QString filePath = savesDir.filePath(entry);
+        if ( appPTR->keepsOtherSessionsAutoSaves() && !isAutoSaveOfThisSession(filePath) ) {
+            // --no-dialogs: keep the auto-saves of other sessions (the user's crash recovery)
+            continue;
+        }
+        QFile::remove(filePath);
     }
 }
 
@@ -4234,7 +4320,8 @@ Project::expandVariable(const std::string& varName,
                         const std::string& varValue,
                         std::string& str)
 {
-    if ( ( str.size() > (varName.size() + 2) ) && ///can contain the environment variable name
+    // str is "[varName]" or "[varName]..." ("[Project]" alone is the project's folder)
+    if ( ( str.size() >= (varName.size() + 2) ) && ///can contain the environment variable name
          ( str[0] == '[') && /// env var name is bracketed
          ( str.substr( 1, varName.size() ) == varName) && /// starts with the environment variable name
          ( str[varName.size() + 1] == ']') ) { /// env var name is bracketed
@@ -4248,6 +4335,23 @@ Project::expandVariable(const std::string& varName,
     return false;
 }
 
+// true if the path str is the folder dir or a path in it: "/a/bc" is not in "/a/b"
+static bool
+isInFolder(const std::string& str,
+           const std::string& dir)
+{
+    if ( dir.empty() || ( str.compare(0, dir.size(), dir) != 0 ) ) {
+        return false;
+    }
+    if ( str.size() == dir.size() ) {
+        return true;
+    }
+    const char last = dir[dir.size() - 1];
+    const char next = str[dir.size()];
+
+    return last == '/' || last == '\\' || next == '/' || next == '\\';
+}
+
 void
 Project::findReplaceVariable(const std::map<std::string, std::string>& env,
                              std::string& str)
@@ -4256,9 +4360,7 @@ Project::findReplaceVariable(const std::map<std::string, std::string>& env,
     std::string longestVar;
 
     for (std::map<std::string, std::string>::const_iterator it = env.begin(); it != env.end(); ++it) {
-        if ( ( str.size() >= it->second.size() ) &&
-             ( it->second.size() > longestVar.size() ) &&
-             ( str.substr( 0, it->second.size() ) == it->second) ) {
+        if ( ( it->second.size() > longestVar.size() ) && isInFolder(str, it->second) ) {
             longestName = it->first;
             longestVar = it->second;
         }
@@ -4277,22 +4379,35 @@ Project::makeRelativeToVariable(const std::string& varName,
                                 const std::string& varValue,
                                 std::string& str)
 {
-    bool hasTrailingSep = !varValue.empty() && (varValue[varValue.size() - 1] == '/' || varValue[varValue.size() - 1] == '\\');
+    if ( varValue.empty() ) {
+        return; // no folder: QDir would take the working directory
+    }
+    bool hasTrailingSep = varValue[varValue.size() - 1] == '/' || varValue[varValue.size() - 1] == '\\';
+    std::string relative;
 
-    if ( ( str.size() > varValue.size() ) && (str.substr( 0, varValue.size() ) == varValue) ) {
-        if (hasTrailingSep) {
-            str = '[' + varName + ']' + str.substr( varValue.size(), str.size() );
-        } else {
-            str = '[' + varName + "]/" + str.substr( varValue.size() + 1, str.size() );
+    if ( isInFolder(str, varValue) ) {
+        relative = str.substr( varValue.size() );
+        if ( !hasTrailingSep && !relative.empty() ) {
+            relative.erase(0, 1); // the separator
         }
     } else {
         QDir dir( QString::fromUtf8( varValue.c_str() ) );
-        QString relative = dir.relativeFilePath( QString::fromUtf8( str.c_str() ) );
-        if (hasTrailingSep) {
-            str = '[' + varName + ']' + relative.toStdString();
-        } else {
-            str = '[' + varName + "]/" + relative.toStdString();
+        const QString relativePath = dir.relativeFilePath( QString::fromUtf8( str.c_str() ) );
+        if ( QDir::isAbsolutePath(relativePath) ) {
+            return; // another drive or share (Windows): there is no path from the folder
         }
+        relative = relativePath.toStdString();
+        if (relative == ".") {
+            relative.clear();
+        }
+    }
+    // the folder itself is the bare variable
+    str = '[' + varName + ']';
+    if ( !relative.empty() ) {
+        if (!hasTrailingSep) {
+            str += '/';
+        }
+        str += relative;
     }
 }
 
@@ -4318,12 +4433,7 @@ Project::fixFilePath(const std::string& projectPathName,
             return false;
         }
 
-        filePath = dir.relativeFilePath( QString::fromUtf8( filePath.c_str() ) ).toStdString();
-        if (newProjectPath[newProjectPath.size() - 1] == '/') {
-            filePath = '[' + projectPathName + ']' + filePath;
-        } else {
-            filePath = '[' + projectPathName + "]/" + filePath;
-        }
+        makeRelativeToVariable(projectPathName, newProjectPath, filePath);
 
         return true;
     }

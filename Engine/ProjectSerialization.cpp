@@ -28,12 +28,26 @@
 #include <cassert>
 #include <stdexcept>
 
+#include "Global/GitVersion.h"
+
 #include "Engine/AppManager.h"
 #include "Engine/Project.h"
 #include "Engine/RotoLayer.h"
 #include "Engine/TimeLine.h"
 
 NATRON_NAMESPACE_ENTER
+
+std::string
+ProjectSerialization::gitBranch()
+{
+    return GIT_BRANCH;
+}
+
+std::string
+ProjectSerialization::gitCommit()
+{
+    return GIT_COMMIT;
+}
 
 void
 ProjectSerialization::initialize(const Project* project)

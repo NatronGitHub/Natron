@@ -260,18 +260,19 @@ were outside the original image are black. Scale the result up a little (for
 example with a :ref:`Transform <net.sf.openfx.TransformPlugin>` node after
 the Tracker), or crop it.
 
-**Fitting Error (px)** shows how far, in pixels, the tracks are from the
-computed transform at each frame. If it is large at some frames, a track is
-probably wrong there: fix it, or disable it at these frames. When it reaches
-**Warn If Error Is Above** (1 pixel by default) at some frames, the Tracker
-warns that the model is probably not suited to the tracks: refine the tracks,
-add tracks, or try another **Transform Type**. In the screenshot, the error is
-about 3.7 pixels at the current frame, over the threshold: the tracks do not
-fit one CornerPin exactly. This is small for a 960-pixel-wide shot, and the
-stabilized frames look still, so you can also raise the threshold. Check
+**Fitting Error (px)** shows, at each frame, the distance in pixels
+between the tracks and their positions given by the computed transform. If it
+is large at some frames, a track is probably wrong there: fix it, or disable
+it at these frames. When it reaches **Warn If Error Is Above** (2 pixels by
+default) at some frames, the Tracker warns that the model is probably not
+suited to the tracks: refine the tracks, add tracks, or try another
+**Transform Type**. In the screenshot, the error at the current frame is over
+the threshold: the tracks do not fit one CornerPin exactly. If the error
+stays small compared with the size of the shot (960 pixels wide here) and the
+stabilized frames look still, you can also raise the threshold. Check
 **Robust Model** (the default) to ignore the tracks that do not agree with the
-others. The section :ref:`tracking-model` of the tracking page explains how the
-transform is computed.
+others. The section :ref:`tracking-model` of the tracking page explains how
+the transform is computed.
 
 To keep the motion of the camera but remove its shake, use **Remove Jitter**
 instead of Stabilize: the transform removes only the fast motion, averaged over

@@ -20,7 +20,9 @@ set(Tests_HEADERS BaseTest.h NaNGuards_FastMath.h OfxTestPlugin.h TestUtils.h)
 set(Tests_SOURCES
     BaseTest.cpp
     AbortableRenderInfo_Test.cpp
+    AlphaToColor25_Test.cpp
     AppTLS_Test.cpp
+    BezierMoveKeyframe_Test.cpp
     CLArgs_Test.cpp
     CacheHolderID_Test.cpp
     CpuCheck_Test.cpp
@@ -111,6 +113,7 @@ set(Tests_SOURCES
     OfxMultiplePAR_Test.cpp
     OfxParamKeys_Test.cpp
     OfxParamAnimating_Test.cpp
+    OfxParamNormalisedDefault_Test.cpp
     OfxParamRange_Test.cpp
     OfxParamUI_Test.cpp
     OfxParamScriptName_Test.cpp
@@ -180,6 +183,7 @@ set(Tests_SOURCES
     SequentialRender_Test.cpp
     Settings_Test.cpp
     ShadertoyOSMesa_Test.cpp
+    SharedMutex_Test.cpp
     ShuffleAutoConnect_Test.cpp
     StrUtilsFormat_Test.cpp
     Timer_Test.cpp
@@ -499,6 +503,15 @@ target_compile_definitions(Tests PRIVATE
     NATRON_TESTS_OFX_PLUGIN_BINARY="$<TARGET_FILE:NatronTestPlugin>"
     NATRON_TESTS_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data"
     NATRON_MAIN_THREAD_STACK_SIZE=${NATRON_MAIN_THREAD_STACK_SIZE})
+
+# NatronRenderer -v reports the commit and the branch that it was built from (#2746, see
+# RendererVersionCommit.cmake)
+add_test(NAME RendererVersionCommit COMMAND ${CMAKE_COMMAND}
+    "-DRENDERER=$<TARGET_FILE:NatronRenderer>" "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}"
+    "-DNATRON_GIT_COMMIT=${NATRON_GIT_COMMIT}" "-DNATRON_GIT_BRANCH=${NATRON_GIT_BRANCH}"
+    "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/RendererVersionCommit.cmake")
+set_tests_properties(RendererVersionCommit PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP:" TIMEOUT 180)
 
 # GUI smoke test (see gui/run_gui_smoke_test.py): runs the Natron GUI with --no-dialogs.
 # It is skipped (exit status 77) without a display, in CI unless NATRON_GUI_TESTS=1, or

@@ -60,6 +60,7 @@ CLANG_DIAG_ON(uninitialized)
 
 #include "Engine/LibraryBinary.h"
 #include "Engine/CreateNodeArgs.h"
+#include "Engine/NatronQSettings.h"
 #include "Engine/Settings.h"
 #include "Engine/Project.h"
 #include "Engine/ViewerInstance.h"
@@ -825,7 +826,7 @@ GuiApplicationManager::matchesMouseShortcut(const std::string & stdgroup,
 void
 GuiApplicationManager::saveShortcuts() const
 {
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
 
     for (AppShortcuts::const_iterator it = _imp->_actionShortcuts.begin(); it != _imp->_actionShortcuts.end(); ++it) {
         settings.beginGroup(it->first);
@@ -859,7 +860,7 @@ void
 GuiApplicationManager::loadShortcuts()
 {
     bool settingsExistd = getCurrentSettings()->didSettingsExistOnStartup();
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
     int settingsVersion = -1;
 
     if ( settings.contains( QString::fromUtf8("NATRON_SHORTCUTS_DEFAULT_VERSION") ) ) {

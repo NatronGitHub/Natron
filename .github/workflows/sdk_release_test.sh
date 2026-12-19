@@ -1,6 +1,6 @@
 #!/bin/bash
 # Unit test of sdk_release.sh without GitHub: the retention rule (prune -n and find on made-up
-# asset lists) and the build keys (key, unchanged). Run it after changing sdk_release.sh:
+# asset lists), the build keys (key, unchanged), and the replacement of assets (replace, upload). Run it after changing sdk_release.sh:
 # .github/workflows/sdk_release_test.sh (BASH_UNDER_TEST=/bin/bash runs sdk_release.sh with
 # another bash, e.g. macOS' bash 3.2).
 set -euo pipefail
@@ -310,6 +310,139 @@ natron-sdk-linux-x86_64-abbfdc6db04b72a3.tar.zst.sha256" "$(deleted "${linux[@]}
 check "linux pins, -k: a pinned SDK kept" "natron-sdk-linux-x86_64-abbfdc6db04b72a3.tar.zst
 natron-sdk-linux-x86_64-abbfdc6db04b72a3.tar.zst.sha256" \
     "$(deleted -k natron-sdk-linux-x86_64-abbfdc6db04b72a3-20260915-111 "${linux[@]}" | LC_ALL=C sort)"
+
+# 13. replace (and upload, which uses it): an asset is replaced only once its new file is up. A
+# fake gh that keeps the assets of one release in $FAKE_REL ("<id> <name> <first line>" lines),
+# logs its calls in $FAKE_REL.log ("upload|delete NAME", "rename OLD NEW"), and fails the upload
+# of a file named FAKE_FAIL_UPLOAD (as gh does with --clobber: after deleting the old asset), the
+# renaming of the assets FAKE_FAIL_RENAME (names separated by spaces), and a renaming to a name that the release has (HTTP 422)
+mkdir -p "$tmp/rbin" "$tmp/new"
+cat > "$tmp/rbin/gh" <<'GH'
+#!/bin/bash
+del() { awk -v n="$1" '$2 != n' "$FAKE_REL" > "$FAKE_REL.tmp"; mv "$FAKE_REL.tmp" "$FAKE_REL"; }
+has() { awk -v n="$1" '$2 == n { f = 1 } END { exit !f }' "$FAKE_REL"; }
+case "$1 $2" in
+"release view") cat "$FAKE_REL" ;;
+"release delete-asset") echo "delete $4" >> "$FAKE_REL.log"; del "$4" ;;
+"release upload")
+    shift 3
+    for f in "$@"; do
+        [ "$f" != --clobber ] || continue
+        n=$(basename "$f")
+        del "$n"
+        [ "$n" != "${FAKE_FAIL_UPLOAD:-}" ] || exit 1
+        echo "upload $n" >> "$FAKE_REL.log"
+        id=$(( $(wc -l < "$FAKE_REL") + 100 + RANDOM ))
+        echo "$id $n $(head -1 "$f")" >> "$FAKE_REL"
+    done ;;
+"api -X")
+    # api -X PATCH repos/{owner}/{repo}/releases/assets/ID -f name=NEW
+    id=${4##*/} new=${6#name=}
+    old=$(awk -v i="$id" '$1 == i { print $2 }' "$FAKE_REL")
+    case " ${FAKE_FAIL_RENAME:-} " in *" $old "*) exit 1 ;; esac
+    { [ -n "$old" ] && ! has "$new"; } || exit 1
+    echo "rename $old $new" >> "$FAKE_REL.log"
+    awk -v i="$id" -v n="$new" '$1 == i { $2 = n } { print }' "$FAKE_REL" > "$FAKE_REL.tmp"; mv "$FAKE_REL.tmp" "$FAKE_REL" ;;
+*) exit 2 ;;
+esac
+GH
+chmod +x "$tmp/rbin/gh"
+rel() { PATH=$tmp/rbin:$PATH SDK_RELEASE_ASSETS='' FAKE_REL=$tmp/rel.txt GITHUB_RUN_ID=7 SDK_RELEASE_RETRY_SECONDS=0 run "$@"; }
+# the "<name> <first line>" of the assets, sorted
+state() { awk '{ print $2, $3 }' "$tmp/rel.txt" | LC_ALL=C sort; }
+echo new > "$tmp/new/pkg.tar.xz"
+echo newsum > "$tmp/new/pkg.tar.xz.sha256"
+echo new > "$tmp/new/other.txt"
+old() { printf '%s\n' "1 pkg.tar.xz old" "2 pkg.tar.xz.sha256 oldsum" "3 kept.txt old" > "$tmp/rel.txt"; : > "$tmp/rel.txt.log"; }
+: > "$tmp/rel.txt"; : > "$tmp/rel.txt.log"
+rel replace natron_testing "$tmp/new/pkg.tar.xz" "$tmp/new/pkg.tar.xz.sha256" > /dev/null
+check "replace: new names uploaded as they are, the .sha256 last" "upload pkg.tar.xz
+upload pkg.tar.xz.sha256" "$(cat "$tmp/rel.txt.log")"
+old
+rel replace natron_testing "$tmp/new/pkg.tar.xz.sha256" "$tmp/new/pkg.tar.xz" "$tmp/new/other.txt" > /dev/null
+check "replace: the new assets, the others kept, nothing left over" "kept.txt old
+other.txt new
+pkg.tar.xz new
+pkg.tar.xz.sha256 newsum" "$(state)"
+check "replace: uploaded under temporary names, the old ones set aside (.sha256 first), the new ones renamed (.sha256 last)" "upload uploading-7-pkg.tar.xz
+upload other.txt
+upload uploading-7-pkg.tar.xz.sha256
+rename pkg.tar.xz.sha256 replaced-7-pkg.tar.xz.sha256
+rename pkg.tar.xz replaced-7-pkg.tar.xz
+rename uploading-7-pkg.tar.xz pkg.tar.xz
+rename uploading-7-pkg.tar.xz.sha256 pkg.tar.xz.sha256
+delete replaced-7-pkg.tar.xz.sha256
+delete replaced-7-pkg.tar.xz" "$(cat "$tmp/rel.txt.log")"
+old
+check "replace: a failed upload fails, and leaves the old assets" "1
+kept.txt old
+pkg.tar.xz old
+pkg.tar.xz.sha256 oldsum" "$(FAKE_FAIL_UPLOAD=uploading-7-pkg.tar.xz rel replace natron_testing "$tmp/new/pkg.tar.xz" "$tmp/new/pkg.tar.xz.sha256" > /dev/null 2>&1; echo $?; state)"
+old
+check "upload: a failed upload fails, and leaves the old archive and its .sha256" "1
+kept.txt old
+pkg.tar.xz old
+pkg.tar.xz.sha256 oldsum" "$(FAKE_FAIL_UPLOAD=uploading-7-pkg.tar.xz rel upload natron_testing "$tmp/new/pkg.tar.xz" > /dev/null 2>&1; echo $?; state)"
+old
+rel upload natron_testing "$tmp/new/pkg.tar.xz" > /dev/null
+check "upload: the archive replaced, with its .sha256" "kept.txt old
+pkg.tar.xz new
+pkg.tar.xz.sha256 $(cd "$tmp/new" && { sha256sum pkg.tar.xz 2> /dev/null || shasum -a 256 pkg.tar.xz; } | cut -d' ' -f1)" "$(state)"
+old
+check "replace: a failed rename into place fails, and puts the old assets back" "1
+kept.txt old
+pkg.tar.xz old
+pkg.tar.xz.sha256 oldsum
+uploading-7-pkg.tar.xz new
+uploading-7-pkg.tar.xz.sha256 newsum" "$(FAKE_FAIL_RENAME=uploading-7-pkg.tar.xz rel replace natron_testing "$tmp/new/pkg.tar.xz" "$tmp/new/pkg.tar.xz.sha256" > /dev/null 2>&1; echo $?; state)"
+old
+check "replace: a failed rename of the .sha256 into place puts the archive back too" "1
+kept.txt old
+pkg.tar.xz old
+pkg.tar.xz.sha256 oldsum
+uploading-7-pkg.tar.xz new
+uploading-7-pkg.tar.xz.sha256 newsum" "$(FAKE_FAIL_RENAME=uploading-7-pkg.tar.xz.sha256 rel replace natron_testing "$tmp/new/pkg.tar.xz" "$tmp/new/pkg.tar.xz.sha256" > /dev/null 2>&1; echo $?; state)"
+old
+check "replace: a failed setting aside changes nothing" "1
+kept.txt old
+pkg.tar.xz old
+pkg.tar.xz.sha256 oldsum
+uploading-7-pkg.tar.xz new
+uploading-7-pkg.tar.xz.sha256 newsum" "$(FAKE_FAIL_RENAME=pkg.tar.xz rel replace natron_testing "$tmp/new/pkg.tar.xz" "$tmp/new/pkg.tar.xz.sha256" > /dev/null 2>&1; echo $?; state)"
+old
+check "replace: an old asset that can't be put back is named in the error" "1
+kept.txt old
+pkg.tar.xz old
+replaced-7-pkg.tar.xz.sha256 oldsum
+uploading-7-pkg.tar.xz new
+uploading-7-pkg.tar.xz.sha256 newsum
+could not put back: pkg.tar.xz.sha256 (now replaced-7-pkg.tar.xz.sha256)" "$(FAKE_FAIL_RENAME='uploading-7-pkg.tar.xz replaced-7-pkg.tar.xz.sha256' rel replace natron_testing "$tmp/new/pkg.tar.xz" "$tmp/new/pkg.tar.xz.sha256" > /dev/null 2> "$tmp/err"; echo $?; state; grep -o 'could not put back:[^;]*' "$tmp/err")"
+PATH=$tmp/rbin:$PATH SDK_RELEASE_ASSETS="" FAKE_REL=$tmp/rel.txt GITHUB_RUN_ID=8 SDK_RELEASE_RETRY_SECONDS=0 run replace natron_testing "$tmp/new/pkg.tar.xz" "$tmp/new/pkg.tar.xz.sha256" > /dev/null 2>&1
+check "replace: the next run fixes it, nothing left over" "kept.txt old
+pkg.tar.xz new
+pkg.tar.xz.sha256 newsum" "$(state)"
+# an archive in parts: a failed rename of its second part puts the first one back too
+echo new > "$tmp/new/a.partaa"; echo new > "$tmp/new/a.partab"; echo newsum > "$tmp/new/a.sha256"
+printf '%s\n' "1 a.partaa old" "2 a.partab old" "3 a.sha256 oldsum" > "$tmp/rel.txt"
+check "replace: a failed rename of a part puts every part back" "1
+a.partaa old
+a.partab old
+a.sha256 oldsum
+uploading-7-a.partaa new
+uploading-7-a.partab new
+uploading-7-a.sha256 newsum" "$(FAKE_FAIL_RENAME=uploading-7-a.partab rel replace natron_testing "$tmp/new/a.partaa" "$tmp/new/a.partab" "$tmp/new/a.sha256" > /dev/null 2>&1; echo $?; state)"
+rel replace natron_testing "$tmp/new/a.partaa" "$tmp/new/a.partab" "$tmp/new/a.sha256" > /dev/null 2>&1
+check "replace: the parts replaced by the next run, nothing left over" "a.partaa new
+a.partab new
+a.sha256 newsum" "$(state)"
+old
+FAKE_FAIL_RENAME=uploading-7-pkg.tar.xz rel replace natron_testing "$tmp/new/pkg.tar.xz" "$tmp/new/pkg.tar.xz.sha256" > /dev/null 2>&1 || true
+# (another run, 8, cleans up what run 7 left)
+check "replace: what an earlier replace left is deleted first" "0
+kept.txt old
+pkg.tar.xz new
+pkg.tar.xz.sha256 newsum" "$(PATH=$tmp/rbin:$PATH SDK_RELEASE_ASSETS='' FAKE_REL=$tmp/rel.txt GITHUB_RUN_ID=8 SDK_RELEASE_RETRY_SECONDS=0 \
+    run replace natron_testing "$tmp/new/pkg.tar.xz" "$tmp/new/pkg.tar.xz.sha256" > /dev/null 2>&1; echo $?; state)"
 
 [ "$failed" = 0 ] && echo "all passed"
 exit "$failed"

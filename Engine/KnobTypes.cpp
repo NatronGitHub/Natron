@@ -195,6 +195,22 @@ KnobBool::typeName() const
 /******************************KnobDouble**************************************/
 
 
+// the axes of the dimensions of a normalised default value whose value is not normalised: X then Y (a 2D position or
+// size); setDefaultValueAxis() sets them for the other knobs (a 1D size or position in Y)
+static std::vector<ValueIsNormalizedEnum>
+defaultValueAxes(int dimension)
+{
+    std::vector<ValueIsNormalizedEnum> axes(dimension, eValueIsNormalizedNone);
+    if (dimension > 0) {
+        axes[0] = eValueIsNormalizedX;
+    }
+    if (dimension > 1) {
+        axes[1] = eValueIsNormalizedY;
+    }
+
+    return axes;
+}
+
 KnobDouble::KnobDouble(KnobHolder* holder,
                        const std::string &label,
                        int dimension,
@@ -207,6 +223,7 @@ KnobDouble::KnobDouble(KnobHolder* holder,
     , _disableSlider(false)
     , _autoFoldEnabled(false)
     , _valueIsNormalized(dimension, eValueIsNormalizedNone)
+    , _defaultValueAxis( defaultValueAxes(dimension) )
     , _defaultValuesAreNormalized(false)
     , _hasHostOverlayHandle(false)
 {
@@ -224,6 +241,7 @@ KnobDouble::KnobDouble(KnobHolder* holder,
     , _disableSlider(false)
     , _autoFoldEnabled(false)
     , _valueIsNormalized(dimension, eValueIsNormalizedNone)
+    , _defaultValueAxis( defaultValueAxes(dimension) )
     , _defaultValuesAreNormalized(false)
     , _hasHostOverlayHandle(false)
 {
@@ -384,10 +402,13 @@ KnobDouble::denormalize(const int dimension,
     RectD rod;
     getInputRoD(effect, time, rod);
     ValueIsNormalizedEnum e = getValueIsNormalized(dimension);
-    // the second expression (with e == eValueIsNormalizedNone) is used when denormalizing default values
-    if ( (e == eValueIsNormalizedX) || ( (e == eValueIsNormalizedNone) && (dimension == 0) ) ) {
+    if (e == eValueIsNormalizedNone) {
+        // a value that is not normalised: a normalised default value, along the axis of its dimension (#3037)
+        e = _defaultValueAxis[dimension];
+    }
+    if (e == eValueIsNormalizedX) {
         return value * rod.width();
-    } else if ( (e == eValueIsNormalizedY) || ( (e == eValueIsNormalizedNone) && (dimension == 1) ) ) {
+    } else if (e == eValueIsNormalizedY) {
         return value * rod.height();
     }
 
@@ -409,10 +430,13 @@ KnobDouble::normalize(const int dimension,
     RectD rod;
     getInputRoD(effect, time, rod);
     ValueIsNormalizedEnum e = getValueIsNormalized(dimension);
-    // the second expression (with e == eValueIsNormalizedNone) is used when normalizing default values
-    if ( (e == eValueIsNormalizedX) || ( (e == eValueIsNormalizedNone) && (dimension == 0) ) ) {
+    if (e == eValueIsNormalizedNone) {
+        // a value that is not normalised: a normalised default value, along the axis of its dimension (#3037)
+        e = _defaultValueAxis[dimension];
+    }
+    if (e == eValueIsNormalizedX) {
         return value / rod.width();
-    } else if ( (e == eValueIsNormalizedY) || ( (e == eValueIsNormalizedNone) && (dimension == 1) ) ) {
+    } else if (e == eValueIsNormalizedY) {
         return value / rod.height();
     }
 
@@ -1273,6 +1297,21 @@ KnobChoice::setActiveEntry(const ChoiceOption& opt)
 }
 
 
+void
+KnobChoice::setMissingOptionFromScript(const ChoiceOption& option)
+{
+    // read the value before locking _entriesMutex (it locks the values)
+    const int index = getValue();
+    QMutexLocker l(&_entriesMutex);
+
+    if ( (_optionRestoration == eOptionRestorationSavedIndex) && isOption_locked(index) ) {
+        _currentEntry = _entries[index];
+        _savedOptionID = option.id;
+    } else {
+        _currentEntry = option;
+    }
+}
+
 ChoiceOption
 KnobChoice::getActiveEntryIfSet() const
 {
@@ -1659,7 +1698,7 @@ KnobChoice::choiceRestorationId(KnobChoice* knob,
         // may set other options when it creates its instance: the saved option is kept until then
         // (restoreSavedOption()).
         _savedOptionID = optionID;
-        if ( ( serializedIndex >= 0) && ( serializedIndex < (int)_entries.size() ) ) {
+        if ( isOption_locked(serializedIndex) ) {
             _currentEntry = _entries[serializedIndex];
 
             return serializedIndex;
@@ -2311,6 +2350,21 @@ KnobChoice::onKnobAboutToAlias(const KnobIPtr &slave)
         }
         populateChoices( isChoice->getEntries_mt_safe(), isChoice->getExplicitDisplayOrder_mt_safe() );
         restoreOptions(optionIDs);
+        selectOptionAtValueIfUnset();
+    }
+}
+
+void
+KnobChoice::selectOptionAtValueIfUnset()
+{
+    if ( isAnimated(0) ) {
+        return;
+    }
+    // read the value before locking _entriesMutex (it locks the values)
+    const int index = getValue();
+    QMutexLocker k(&_entriesMutex);
+    if ( _currentEntry.id.empty() && isOption_locked(index) ) {
+        _currentEntry = _entries[index];
     }
 }
 
@@ -2323,6 +2377,8 @@ KnobChoice::onOriginalKnobPopulated()
         return;
     }
     populateChoices( isChoice->getEntries_mt_safe(), isChoice->getExplicitDisplayOrder_mt_safe() );
+    // the first options of the node's menu, which had none when the alias was made (onKnobAboutToAlias())
+    selectOptionAtValueIfUnset();
 }
 
 void
@@ -2341,6 +2397,7 @@ KnobChoice::onOriginalKnobEntryAppend()
     }
 
     populateChoices( isChoice->getEntries_mt_safe(), isChoice->getExplicitDisplayOrder_mt_safe() );
+    selectOptionAtValueIfUnset();
 }
 
 void

@@ -25,6 +25,7 @@
 
 #include "KnobUndoCommand.h"
 
+#include <optional>
 #include <stdexcept>
 #include <sstream> // stringstream
 #include <QDebug>
@@ -743,6 +744,10 @@ RestoreDefaultsCommand::undo()
         app = holder->getApp();
     }
     assert(app);
+    // one group of changes, which ends also if a handler (a plug-in, a Python callback) throws
+    std::optional<KnobChanges_RAII> changes;
+    changes.emplace(holder);
+    std::list<KnobIPtr> restored;
     std::list<KnobIPtr>::iterator itClone = _clones.begin();
     for (std::list<KnobIWPtr>::const_iterator it = _knobs.begin(); it != _knobs.end(); ++it, ++itClone) {
         KnobIPtr itKnob = it->lock();
@@ -759,8 +764,9 @@ RestoreDefaultsCommand::undo()
             continue;
         }
         itKnob->cloneAndUpdateGui( itClone->get() );
+        restored.push_back(itKnob);
 
-        if ( itKnob->getHolder()->getApp() ) {
+        if ( itKnob->getHolder() && itKnob->getHolder()->getApp() ) {
             int dim = itKnob->getDimension();
             for (int i = 0; i < dim; ++i) {
                 if ( (i == _targetDim) || (_targetDim == -1) ) {
@@ -775,11 +781,21 @@ RestoreDefaultsCommand::undo()
             }
         }
     }
-    app->addMultipleKeyframeIndicatorsAdded(times, true);
+    if (app) {
+        app->addMultipleKeyframeIndicatorsAdded(times, true);
+    }
     // the selected Roto items that kept their own value get it back (#2533)
     _itemStates.restore();
 
-    holder->incrHashAndEvaluate(true, true);
+    if (holder) {
+        // cloneAndUpdateGui() calls no knob changed handler: as the reset did, the holder gets one per knob, in one
+        // group of changes, e.g. an OpenFX effect gets the kOfxActionInstanceChanged of the parameters that come
+        // back, and the project rebuilds the layer menus of the nodes for its Default Layers (#2788). An undo is a
+        // user edit (kOfxChangeUserEdited "includes undo/redos", OFX 1.5.1 ofxCore.h, kOfxActionBeginInstanceChanged).
+        holder->callKnobsChangedHandlers(restored, eValueChangedReasonUserEdited, holder->getCurrentTime(), false);
+        changes.reset();
+        holder->incrHashAndEvaluate(true, true);
+    }
     if ( app ) {
         app->redrawAllViewers();
     }
@@ -796,8 +812,10 @@ RestoreDefaultsCommand::redo()
 
     if (holder) {
         app = holder->getApp();
-        holder->beginChanges();
     }
+    // (as in undo())
+    std::optional<KnobChanges_RAII> changes;
+    changes.emplace(holder);
 
     std::list<KnobIPtr> knobs;
     for (std::list<KnobIWPtr>::iterator it = _knobs.begin(); it != _knobs.end(); ++it) {
@@ -846,9 +864,7 @@ RestoreDefaultsCommand::redo()
     }
 
 
-    if ( holder && holder->getApp() ) {
-        holder->endChanges();
-    }
+    changes.reset();
 
     if (_isNodeReset && isEffect) {
         isEffect->purgeCaches();

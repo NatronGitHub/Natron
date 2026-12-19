@@ -14,7 +14,21 @@
 #       that creates it by hand. A FILE larger than GitHub's 2 GiB asset limit is uploaded in parts,
 #       FILE.partaa, FILE.partab, ... (split), which download joins. With -b and -a, every FILE
 #       is BUILD_NAME<suffix> and is uploaded as NAME<suffix>, where -s replaces the suffix OLD
-#       with NEW (e.g. -s -unit_tests_failures.zip=-tests-failures.zip).
+#       with NEW (e.g. -s -unit_tests_failures.zip=-tests-failures.zip). Each FILE replaces its
+#       asset as replace does, its .sha256 last.
+#   sdk_release.sh replace TAG FILE...
+#       Upload each FILE to the existing release TAG as the asset of its name, replacing it without
+#       ever leaving it missing for the length of an upload (gh release upload --clobber deletes it
+#       first: a failed or cancelled upload left no asset of that name). A FILE whose name TAG
+#       has is uploaded as uploading-<run>-<name> first (<run>: GITHUB_RUN_ID, else the process
+#       id); once all are up, each old asset is renamed replaced-<run>-<name>, each new one gets
+#       its name (REST API: PATCH of the asset), and the old ones are deleted. The FILEs that TAG
+#       doesn't have are uploaded under their names. The .sha256 FILEs are uploaded after the
+#       others, renamed aside first and renamed into place last. If a rename fails, every rename
+#       is undone: the old assets keep their names, the new ones stay uploading-<run>-<name>. The
+#       uploading- and replaced- assets of an earlier replace of the same names (one that failed or
+#       was cancelled) are deleted first: two replaces of the same names must not run at once (the
+#       publishing jobs are serialized by their concurrency groups).
 #   sdk_release.sh prune [-n] [-u ERE] [-d DAYS] [-K KEEP] [-k ID]... TAG PREFIX...
 #       Delete the archives of TAG uploaded more than DAYS (30) days ago, except the KEEP (2)
 #       newest complete archives of each PREFIX (one platform and architecture, e.g.
@@ -72,6 +86,84 @@ usage() { sed -n '2,/^set -e/{/^#/p;}' "$0"; exit 2; }
 assets() {
     if [ -n "${SDK_RELEASE_ASSETS:-}" ]; then cat "$SDK_RELEASE_ASSETS"; return; fi
     gh release view "$1" --json assets --jq '.assets[] | "\(.createdAt) \(.name)"'
+}
+
+# "<id> <name>" of each asset of the release $1 (<id>: the REST API's id of the asset)
+asset_ids() {
+    gh release view "$1" --json assets --jq '.assets[] | "\(.apiUrl | sub(".*/"; "")) \(.name)"'
+}
+
+# rename_asset ID NAME: rename the asset ID (of the repository of gh: GH_REPO), with retries
+rename_asset() {
+    local i
+    for i in 1 2 3; do
+        gh api -X PATCH "repos/{owner}/{repo}/releases/assets/$1" -f "name=$2" > /dev/null && return 0
+        echo "renaming the asset $1 to $2 failed (attempt $i)" >&2
+        # (SDK_RELEASE_RETRY_SECONDS: for the tests)
+        sleep "${SDK_RELEASE_RETRY_SECONDS:-10}"
+    done
+    return 1
+}
+
+# replace TAG FILE...: see replace in the usage above
+replace_assets() {
+    local tag=$1 run=${GITHUB_RUN_ID:-$$} stage list f n a id staged='' failed='' aside='' placed='' sums=() others=()
+    shift
+    list=$(asset_ids "$tag")
+    stage=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/sdk_release_replace.XXXXXX")
+    for f in "$@"; do
+        n=$(basename "$f")
+        # what an earlier replace of this name left
+        awk -v n="$n" '{ s = $2 } sub(/^(uploading|replaced)-[0-9]+-/, "", s) && s == n { print $2 }' <<< "$list" |
+            while read -r a; do echo "deleting $a (left by an earlier replace)"; gh release delete-asset "$tag" "$a" -y; done
+        if awk -v n="$n" '$2 == n { f = 1 } END { exit !f }' <<< "$list"; then
+            # (a hard link: the parts of an SDK are almost 2 GB each)
+            ln "$f" "$stage/uploading-$run-$n" 2> /dev/null || cp "$f" "$stage/uploading-$run-$n"
+            staged="$staged $n"
+            f=$stage/uploading-$run-$n
+        fi
+        case $n in *.sha256) sums+=("$f") ;; *) others+=("$f") ;; esac
+    done
+    # the .sha256 after the files that they check
+    [ ${#others[@]} = 0 ] || gh release upload "$tag" --clobber "${others[@]}"
+    [ ${#sums[@]} = 0 ] || gh release upload "$tag" --clobber "${sums[@]}"
+    rm -rf "$stage"
+    [ -n "$staged" ] || return 0
+    list=$(asset_ids "$tag")
+    id_of() { awk -v n="$1" '$2 == n { print $1; exit }' <<< "$list"; }
+    # the old ones aside, the .sha256 first; then the new ones into place, the .sha256 last (one
+    # name per word: asset names have no spaces). The first failure stops both, and rolls all of
+    # them back: the new ones placed so far go back to uploading-<run>-<name>, and every old one
+    # gets its name again, so that the files of the release (an archive's parts, its .sha256, the
+    # results of a run) all stay those of one upload.
+    # shellcheck disable=SC2086
+    for n in $(printf '%s\n' $staged | awk '{ print ($0 ~ /\.sha256$/ ? 0 : 1), $0 }' | sort -s -k1,1 | cut -d' ' -f2); do
+        if rename_asset "$(id_of "$n")" "replaced-$run-$n"; then aside="$aside $n"; else failed=$n; break; fi
+    done
+    if [ -z "$failed" ]; then
+        # shellcheck disable=SC2086
+        for n in $(printf '%s\n' $staged | awk '{ print ($0 ~ /\.sha256$/ ? 1 : 0), $0 }' | sort -s -k1,1 | cut -d' ' -f2); do
+            id=$(id_of "uploading-$run-$n")
+            if [ -n "$id" ] && rename_asset "$id" "$n"; then placed="$placed $n"; else failed=$n; break; fi
+        done
+    fi
+    if [ -n "$failed" ]; then
+        # (the ids are those of the lists: the new asset's is that of uploading-<run>-<name>, the
+        # old one's that of <name>)
+        local left=''
+        # shellcheck disable=SC2086
+        for n in $placed; do rename_asset "$(id_of "uploading-$run-$n")" "uploading-$run-$n" || left="$left $n (new file)"; done
+        # shellcheck disable=SC2086
+        for n in $aside; do rename_asset "$(id_of "$n")" "$n" || left="$left $n (now replaced-$run-$n)"; done
+        if [ -z "$left" ]; then
+            echo "Error: could not replace $failed on the release $tag${GH_REPO:+ of $GH_REPO}: the old assets were put back; the new ones stay as uploading-$run-<name> until the next replace of these names deletes them" >&2
+        else
+            echo "Error: could not replace $failed on the release $tag${GH_REPO:+ of $GH_REPO}, and could not put back:$left; the other old assets were put back, the new ones stay as uploading-$run-<name>; the next replace of these names fixes them" >&2
+        fi
+        return 1
+    fi
+    # shellcheck disable=SC2086
+    for n in $staged; do gh release delete-asset "$tag" "replaced-$run-$n" -y; done
 }
 
 # the ISO 8601 UTC date $1 seconds since the epoch (GNU date on Linux and MSYS2, BSD date on macOS)
@@ -178,15 +270,10 @@ upload)
         else
             files=$src
         fi
-        # the archive first, its .sha256 last (and an earlier one deleted first): find then sees
-        # only complete archives
-        # (grep without -q reads the whole list: no SIGPIPE under pipefail)
-        if assets "$tag" | awk '{print $2}' | grep -xF -- "$asset.sha256" > /dev/null; then
-            gh release delete-asset "$tag" "$asset.sha256" -y
-        fi
+        # the archive first, its .sha256 last (an earlier one set aside first): find then sees
+        # only complete archives, and an earlier archive of this name stays until this one is up
         # shellcheck disable=SC2086 # one path per line, without spaces (mktemp, asset names)
-        gh release upload "$tag" --clobber $files
-        gh release upload "$tag" --clobber "$out/$asset.sha256"
+        replace_assets "$tag" $files "$out/$asset.sha256"
         # the parts (or the whole file) of an earlier upload of the same name that this one doesn't have
         uploaded=$(for u in $files; do basename "$u"; done)
         assets "$tag" | awk '{print $2}' | while read -r a; do
@@ -198,6 +285,10 @@ upload)
         rm -f "$out/$asset".part?? "$out/$asset.sha256"
         [ "$src" = "$f" ] || rm -f "$src"
     done
+    ;;
+replace)
+    [ $# -ge 2 ] || usage
+    replace_assets "$@"
     ;;
 prune)
     dry=false keep=''

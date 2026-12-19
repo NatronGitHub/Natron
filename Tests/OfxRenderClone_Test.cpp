@@ -46,6 +46,7 @@
 #include <vector>
 
 #include <QtCore/QElapsedTimer>
+#include <QtCore/QTemporaryDir>
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
@@ -55,6 +56,7 @@
 #include "Engine/Project.h"
 
 #include "OfxTestPlugin.h"
+#include "TestUtils.h"
 
 #define kNatronTestPluginRenderClone "net.natron.test.RenderClone"
 
@@ -173,4 +175,49 @@ TEST(OfxRenderClone, NewUserPlaneInExtraPlanes)
 
     node.reset();
     appPTR->getTopLevelInstance()->getProject()->reset(false /*aboutToQuit*/, true /*blocking*/);
+}
+
+// A Python project creates the user planes of a node (lastNode.addUserPlane()), which selects each of them in the
+// output layer menu, before it sets the parameters: the menu set back to its default after the plane was created is
+// written too, and reloads at its default, not with the plane selected (#2873). The .ntp format restores it anyway.
+TEST(OfxRenderClone, PythonProjectKeepsTheOutputLayerAtItsDefault)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginRenderClone) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginRenderClone);
+
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    NodePtr node = NatronTestPlugin::createNode(kNatronTestPluginRenderClone);
+    ASSERT_TRUE( bool(node) );
+    KnobChoicePtr outputLayer = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName(kOutputChannelsKnobName) );
+    ASSERT_TRUE( bool(outputLayer) );
+    EXPECT_EQ( outputLayer, node->getOutputPlaneMenu() );
+    const int colourPlane = outputLayer->getValue();
+    const std::string colourPlaneID = outputLayer->getActiveEntry().id;
+    const std::vector<std::string> channels = { "U", "V" };
+    ASSERT_TRUE( node->addUserComponents( ImagePlaneDesc("RenderCloneUserPlane", "RenderCloneUserPlane", "UV", channels) ) );
+    ASSERT_EQ( "RenderCloneUserPlane", outputLayer->getActiveEntry().id );
+    outputLayer->setValue(colourPlane);
+    ASSERT_EQ( colourPlaneID, outputLayer->getActiveEntry().id );
+    const std::string name = node->getScriptName();
+    outputLayer.reset();
+    node.reset();
+
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject(dir, QString::fromUtf8("OutputLayer.py"), &savedPath, eProjectFileFormatPython) );
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("OutputLayer.py") ) );
+    node = project->getNodeByName(name);
+    ASSERT_TRUE( bool(node) );
+    std::list<ImagePlaneDesc> created;
+    node->getUserCreatedComponents(&created);
+    ASSERT_EQ( 1u, created.size() );
+    outputLayer = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName(kOutputChannelsKnobName) );
+    ASSERT_TRUE( bool(outputLayer) );
+    EXPECT_EQ( colourPlaneID, outputLayer->getActiveEntry().id );
 }

@@ -723,9 +723,12 @@ public:
     virtual std::string validateExpression(const std::string& expression, int dimension, bool hasRetVariable,
                                            std::string* resultAsString) = 0;
 
-protected:
-
+    // Refreshes the listeners of this knob (the knobs linked to it, the expressions that read it), as a change of its
+    // value does, for a change that didn't (KnobHolder::endChanges() skips them for a change made while the value
+    // changes of the knob were blocked, see Node::loadPreset())
     virtual void refreshListenersAfterValueChange(ViewSpec view, Natron::ValueChangedReasonEnum reason, int dimension) = 0;
+
+protected:
 
     // Clears the cached expression results of the knobs that listen to this one, and of their listeners: what
     // refreshListenersAfterValueChange() clears, without refreshing them. KnobHolder::endChanges() calls it on another
@@ -2776,6 +2779,16 @@ public:
      * then call the knob changed handler once per knob, in one group of value changes (Restore Defaults).
      **/
     void resetKnobsToDefaultValues(const std::list<KnobIPtr>& knobs, int dimension, double time);
+
+    /**
+     * @brief Call the knob changed handler of each of the given knobs (of this holder), once per knob, with reason, in
+     * one group of value changes: an OpenFX effect gets one kOfxActionBeginInstanceChanged/kOfxActionEndInstanceChanged
+     * pair around their kOfxActionInstanceChanged actions. For knobs that got their values without it, e.g. from
+     * cloneAndUpdateGui(). If refreshListeners, the listeners of each knob (slaves, expressions) are refreshed too, for
+     * dimension (-1: all).
+     **/
+    void callKnobsChangedHandlers(const std::list<KnobIPtr>& knobs, Natron::ValueChangedReasonEnum reason, double time,
+                                  bool refreshListeners, int dimension = -1);
     virtual void aboutToRestoreDefaultValues()
     {
     }
@@ -2993,6 +3006,27 @@ public:
      **/
     virtual bool onKnobValueChanged_public(KnobI* k, Natron::ValueChangedReasonEnum reason, double time, ViewSpec view,
                                            bool originatedFromMainThread);
+
+protected:
+
+    /**
+     * @brief A callback that a walk of the listeners runs (onKnobValueChanged_public() and its overrides,
+     * endKnobsValuesChanged_public()) starts a walk of its own, on a new path, until the end of the scope: a value that it
+     * sets on a knob of the walk's path is passed on in full (KnobHelper::refreshListenersAfterValueChange()).
+     **/
+    class NewListenerPath
+    {
+    public:
+        NewListenerPath();
+        ~NewListenerPath();
+        NewListenerPath(const NewListenerPath&) = delete;
+        NewListenerPath& operator=(const NewListenerPath&) = delete;
+
+    private:
+        std::vector<std::pair<const KnobHelper*, int> > _saved;
+    };
+
+public:
 
 
     /**

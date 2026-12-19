@@ -340,6 +340,13 @@ Q_SIGNALS:
 
 protected:
 
+    /**
+     * @brief Stops the scheduler thread, then the render threads, and waits for them: the destructor of each
+     * most-derived class calls it first, since these threads call the virtual functions of this object
+     * (stopThreadBeforeDestruction()). ~OutputSchedulerThread() stops the render threads too, too late for them.
+     **/
+    void stopThreadsBeforeDestruction();
+
 
     /**
      * @brief Called whenever there are images available to process in the buffer.
@@ -564,6 +571,13 @@ public:
     ViewerCurrentFrameRequestScheduler(ViewerInstance* viewer);
 
     virtual ~ViewerCurrentFrameRequestScheduler();
+
+    /**
+     * @brief Stops the scheduler thread, waits for the renders on the global thread pool, then stops the backup
+     * thread. The destructor calls it; RenderEngine calls it before it deletes either of its schedulers, since the
+     * renders read the sequential scheduler. A second call does nothing. Main thread only.
+     **/
+    void stopThreadsBeforeDestruction();
 
     void renderCurrentFrame(bool enableRenderStats, bool canAbort);
 

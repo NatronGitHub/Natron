@@ -241,6 +241,8 @@ struct ViewerTabPrivate
     // is true when the focus went during a drag: the overlays get LoseFocus after its pen up, not in the middle of it.
     bool overlaysFocused;
     std::list<NodeWPtr> focusedOverlays;
+    // the application, for ~ViewerTab(): Gui::removeViewerTab() leaves the tab without its Gui before deleting it
+    GuiAppInstanceWPtr app;
     bool loseFocusOnPenUp;
     // the keyboard focus left the viewer's widget tree while a dialog showed (the dialog took it): the overlays get
     // its LoseFocus once the dialog is gone, even if the focus came back meanwhile, then GainFocus

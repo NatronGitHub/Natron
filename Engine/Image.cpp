@@ -1132,18 +1132,19 @@ Image::ensureBounds(const RectI& newBounds,
     resizeInternal(this, _bounds, merge, fillWithBlackAndTransparent, setBitmapTo1, false, &tmpImg);
 
 
-    ///Change the size of the current buffer
+    ///Change the size of the current buffer. An image stored on disk stays there, in its file grown to the new size
+    ///(#2901). First, so that the image keeps its bounds if it throws (std::bad_alloc).
+    swapBuffer(*tmpImg);
     _bounds = merge;
     _params->setBounds(merge);
     assert( _bounds.contains(newBounds) );
-    swapBuffer(*tmpImg);
     if ( usesBitMap() ) {
         const std::size_t oldBitmapSize = _bitmapSize.load();
         _bitmap.swap(tmpImg->_bitmap);
         _bitmapSize.store( _bitmap.getBounds().area() );
         // swapBuffer() reported the new buffer with the old bitmap: the cache subtracts the whole size() when the
-        // image leaves it
-        if (_cache) {
+        // image leaves it. Not for an image whose file the cache counts by its params, without the bitmap (#2901).
+        if ( _cache && !isCountedByParams() ) {
             _cache->notifyEntrySizeChanged( oldBitmapSize, _bitmapSize.load() );
         }
     }

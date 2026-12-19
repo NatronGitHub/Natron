@@ -26,7 +26,7 @@
 
 #include "AppInstance.h"
 
-#include <algorithm> // std::max
+#include <algorithm> // std::max, std::none_of
 #include <fstream>
 #include <iostream>
 #include <atomic>
@@ -247,6 +247,8 @@ public:
         PythonUndoGroupCommands later;
     };
     std::vector<SuspendedUndoGroup> suspendedUndoGroups;
+    // the UndoGroupsDisabler objects alive: while there is one, a group begun records nothing
+    int undoGroupsDisabled;
 
     AppInstancePrivate(int appID,
                        AppInstance* app)
@@ -276,6 +278,7 @@ public:
         , undoGroup()
         , undoGroupLater()
         , suspendedUndoGroups()
+        , undoGroupsDisabled(0)
     {
     }
 
@@ -531,7 +534,7 @@ AppInstance::notifyInputsRestored(const NodesList& nodes,
         appendUpstreamFirst(*root, this, &visited, &tree);
         ParallelRenderArgsSetterPtr renderArgs;
         for (NodesList::const_iterator it = tree.begin(); it != tree.end(); ++it) {
-            if ( !toNotify.count( it->get() ) || !(*it)->getEffectInstance()->wantsInputsRestoredAfterProjectLoad() ) {
+            if ( !toNotify.count( it->get() ) || !(*it)->wantsInputsRestoredAfterProjectLoad() ) {
                 continue;
             }
             if (!renderArgs) {
@@ -1543,8 +1546,9 @@ restoreSavedKnobs(const SavedKnobs& saved)
                 if ( std::none_of( options.begin(), options.end(), [k](const ChoiceOption& o) { return o.id == k->option.id; } ) ) {
                     // the option that the script set, which the menu doesn't have (e.g. the layer of WriteOIIO's
                     // outputChannels, before the menu gets its options): it stays the active entry, as after an
-                    // .ntp load, and the project saves it (#2433)
-                    isChoice->setActiveEntry(k->option);
+                    // .ntp load, and the project saves it (#2433); a menu without option IDs whose options stay
+                    // those of the describe keeps the option at its index (#3038)
+                    isChoice->setMissingOptionFromScript(k->option);
                 }
             }
             if ( !(k->setByScript & AppInstance::eKnobSetByScriptValue) ) {
@@ -1715,6 +1719,15 @@ AppInstance::runPythonProjectScript(const QString& filePath,
         }
         getProject()->setFrameRange( static_cast<int>(savedFirst), static_cast<int>(savedLast) );
         getProject()->forceComputeInputDependentDataOnAllTrees();
+        // The decoders and encoders are loaded, their inputs connected: their menus don't need the saved options that
+        // restoreSavedKnobs() kept (KnobChoice::choiceRestorationId(), setMissingOptionFromScript()) any more, as the
+        // nodes of the tree forget theirs once it is connected (notifyInputsConnectedInNodeTree()). Kept, a
+        // saved option would come back when the plug-in sets other options later (KnobChoice::restoreSavedOption()).
+        for (const SavedKnobs* saved : { &readKnobsSetByScript, &writeKnobsSetByScript }) {
+            for (SavedKnobs::const_iterator it = saved->begin(); it != saved->end(); ++it) {
+                it->first->forgetSavedChoiceOptions();
+            }
+        }
     }
     if ( !output.empty() ) {
         if ( appPTR->isBackground() ) {
@@ -3484,8 +3497,9 @@ AppInstance::beginUndoGroup(const std::string& text)
     if (_imp->undoGroupDepth++ > 0) {
         return true; // only the outermost group makes an undo step
     }
-    // In background mode, there is no undo stack: nothing is recorded.
-    if ( !isBackground() ) {
+    // In background mode, there is no undo stack: nothing is recorded. Nor while an undo or a redo runs
+    // (UndoGroupsDisabler).
+    if ( !isBackground() && (_imp->undoGroupsDisabled == 0) ) {
         _imp->undoGroup = std::make_shared<PythonUndoGroupCommand>(text);
     }
 
@@ -3606,6 +3620,25 @@ AppInstance::UndoGroupsSuspender::~UndoGroupsSuspender()
     for (auto it = _apps.rbegin(); it != _apps.rend(); ++it) {
         if ( AppInstancePtr app = it->lock() ) {
             app->resumeUndoGroup();
+        }
+    }
+}
+
+AppInstance::UndoGroupsDisabler::UndoGroupsDisabler()
+{
+    assert( isMainThread() );
+    for (const AppInstancePtr& app : appPTR->getAppInstances()) {
+        _apps.push_back(app); // first: if it throws, the destructor, which doesn't run, has nothing to undo
+        ++app->_imp->undoGroupsDisabled;
+    }
+}
+
+AppInstance::UndoGroupsDisabler::~UndoGroupsDisabler()
+{
+    assert( isMainThread() );
+    for (const AppInstanceWPtr& weak : _apps) {
+        if ( AppInstancePtr app = weak.lock() ) {
+            --app->_imp->undoGroupsDisabled;
         }
     }
 }

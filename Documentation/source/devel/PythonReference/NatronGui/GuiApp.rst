@@ -315,6 +315,12 @@ Returns a user panel matching the given *scriptName* if there is any.
     Paste copied nodes in the given *group*. You can pass the *app* object to get the top-level
     NodeGraph. If passing None, the last user-selected NodeGraph will be used.
 
+    If the plug-in of a copied node is not available, nothing is pasted, and a "Paste error"
+    dialog lists the missing plug-ins.
+
+    .. versionchanged:: 2.6
+       Nothing is pasted when a plug-in is missing; before 2.6, the other copied nodes were pasted.
+
 .. note::
     The functions that change the selection, :func:`copySelectedNodes()<NatronGui.GuiApp.copySelectedNodes>` and
     *pasteNodes()* must be called from the main thread: in a render callback or a Python thread, they raise

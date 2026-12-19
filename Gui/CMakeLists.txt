@@ -61,6 +61,8 @@ list(APPEND NatronGui_SOURCES
     GuiResources.qrc
 )
 add_library(NatronGui STATIC ${NatronGui_HEADERS} ${NatronGui_SOURCES})
+# Global/GitVersion.h (see CMakeLists.txt)
+add_dependencies(NatronGui NatronGitVersion)
 target_link_libraries(NatronGui
     PUBLIC
         ${SHIBOKEN_LIB}

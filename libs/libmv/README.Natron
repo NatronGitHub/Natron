@@ -75,6 +75,13 @@ off for the bundled libraries, and the astyle pre-commit hook skips libs/.
   the upstream line; the patch is for NATRON_SYSTEM_LIBS, where libmv builds
   with the Eigen of the installed Ceres, often 3.4.0. Drop it when
   NATRON_SYSTEM_LIBS requires Eigen >= 3.4.90.
+- 0007-libmv-eigen5-jacobisvd-options.patch: numeric.h (Nullspace(),
+  Nullspace2()) and track_region.cc (OrthogonalProcrustes()) pass the
+  JacobiSVD options as its template parameter with Eigen >= 3.4.90: Eigen
+  5 deprecates the constructor that takes them, to be removed in its next
+  major version; Eigen 3.4 (NATRON_SYSTEM_LIBS) only has that constructor.
+  Upstream still uses the constructor. Drop the Eigen 3.4 branches with
+  0006.
 
 The numbers are those of the previous bundle. Its 0003-libmv-mingw32.patch
 (no sincos() definition when __MINGW32__ is defined) was dropped: upstream

@@ -803,6 +803,32 @@ paramsDescribeInContext(OfxImageEffectHandle effect)
         }
         gPropSuite->propSetInt(props, kNatronOfxParamPropDoubleTypeMatrix3x3, 0, i);
     }
+    // spatial parameters with a default in normalised coordinates (Tests/OfxParamNormalisedDefault_Test.cpp)
+    const struct
+    {
+        const char* name;
+        const char* paramType;
+        const char* doubleType;
+        double def[2];
+    }
+    normalisedDefaults[] = {
+        { "sizeXNormalisedDefault", kOfxParamTypeDouble, kOfxParamDoubleTypeX, { 0.25, 0. } },
+        { "sizeYNormalisedDefault", kOfxParamTypeDouble, kOfxParamDoubleTypeY, { 0.4, 0. } },
+        { "positionXNormalisedDefault", kOfxParamTypeDouble, kOfxParamDoubleTypeXAbsolute, { 0.5, 0. } },
+        { "positionYNormalisedDefault", kOfxParamTypeDouble, kOfxParamDoubleTypeYAbsolute, { 0.5, 0. } },
+        { "sizeXYNormalisedDefault", kOfxParamTypeDouble2D, kOfxParamDoubleTypeXY, { 0.25, 0.4 } },
+    };
+    for (const auto& param : normalisedDefaults) {
+        if (paramsDefine(paramSet, param.paramType, param.name, &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetString(props, kOfxParamPropDoubleType, 0, param.doubleType);
+        gPropSuite->propSetString(props, kOfxParamPropDefaultCoordinateSystem, 0, kOfxParamCoordinatesNormalised);
+        const int dims = (std::strcmp(param.paramType, kOfxParamTypeDouble2D) == 0) ? 2 : 1;
+        for (int i = 0; i < dims; ++i) {
+            gPropSuite->propSetDouble(props, kOfxParamPropDefault, i, param.def[i]);
+        }
+    }
 
     return kOfxStatOK;
 }

@@ -260,26 +260,30 @@ and work as usual. The test mode also isolates the test from the user's session:
   item triggered), so that the real code runs. A modal dialog or menu that gets no answer is
   **unexpected**: it is printed, closed so that it does not block, and the test fails, even if it is
   skipped afterwards;
-- the settings are not written to the user's preferences: the Natron settings, the plug-in
+- the settings are neither read from nor written to the user's preferences: the Natron settings, the plug-in
   settings (which are not read either: the plug-ins keep their defaults), the shortcuts, the window geometry, the file dialog state, the Tab dialog's plug-in ranking, the colour palette and the
-  cache version are not saved, and the other settings (e.g. the recent files) go to a temporary
-  directory of the run, removed when Natron exits;
+  cache version are not saved, and all the settings (these, and the others, e.g. the recent files) are
+  read from and written to a temporary directory of the run, in the INI format, removed when Natron exits.
+  Natron's own settings (all but the recent files) don't read the system-wide settings files either. A
+  test that sets one of them for Natron to read writes it there:
+  ``QtCore.QSettings(QtCore.QSettings.IniFormat, QtCore.QSettings.UserScope, "INRIA", "Natron")``.
+  The renders in a separate process that a test starts run with :option:`--no-settings`, so they don't
+  save the Natron settings either. The one setting still read from the
+  user's preferences is the Windows option that opens a console window at startup, which Natron reads
+  before it knows that it runs a test;
 - the dialogs are recorded (:func:`NatronGuiTest.getDialogLog`).
 
 The test mode does not isolate everything:
 
 - a test run by hand (not through ``ctest``) uses the user's disk cache and OpenFX plug-in cache,
   unless :option:`--cache-dir` is given or ``NATRON_DISK_CACHE_PATH`` is set (``ctest`` gives a folder
-  of the build tree);
+  of the build tree). Without them, the renders in a separate process that such a test starts, which
+  are not in test mode, also record the cache version of the default cache folder in the user's
+  preferences, as any :option:`--no-settings` render does: run the tests by hand with
+  :option:`--cache-dir`;
 - a test that opens a project file, and is ended by the watchdog or a crash, leaves that project's
   ``.lock`` file: give the tests copies of the projects;
 - ``NATRON_TEST_NO_FOCUS=0`` (set explicitly) lets the windows take the focus;
-- the settings that Natron reads with ``QSettings(organization, application)`` (e.g. the Tab dialog's
-  plug-in ranking, the window geometry, the colour palette) come from the user's preferences, in the
-  native format, which the test mode does not redirect: it only stops writing them. A test that depends
-  on them can point ``QSettings.NativeFormat`` at the settings directory of its run
-  (``QtCore.QSettings.setPath()``), which works where the native settings are files (Linux and the other
-  Unix systems), not on macOS or Windows;
 - debug builds do not trap floating point exceptions in test mode: the OpenGL driver's threads (e.g.
   Mesa llvmpipe's, under Xvfb) inherit the trapping, and their shaders raise exceptions.
 

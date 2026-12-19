@@ -172,6 +172,12 @@ public:
     // changed since states; loaded: the serialization that was loaded (#2423)
     void notifyKnobChangesSince(const KnobStates& states, const NodeSerialization* loaded = NULL);
 
+    // The values that a project saved for this node, which the script of the PyPlug that contains it made, over the
+    // script's values (loadKnobs() with overScriptValues): a Read (Write) node is then told of those that changed
+    // (notifyKnobChangesSince()), with its menus blocked during the load, as loadPreset() does; this also happens
+    // outside a project load (a paste or a duplicate of the PyPlug), where the plug-in handles the changes.
+    void loadSavedValuesOverScript(const NodeSerialization & serialization, bool savedBy26);
+
     // Tells this Read (Write) node and its decoder (encoder) that knobs got new values, as a user edit. The file name,
     // then the decoder choice, are told first, as the user's changes of them are: a change of them may replace the
     // decoder (ReadNode::knobChanged()) and reset the choice and some of the decoder's values, so the loaded values
@@ -226,6 +232,17 @@ public:
                            bool throwOnFailure);
 
 private:
+
+    // A node that the script of a PyPlug makes while a project loads: its OpenFX plug-in saw the values of the knobs
+    // that it declared in its create instance action, and no instance changed action follows the values that the script
+    // and then the project set (none while a PyPlug is created or a project loads). Records those values
+    // (Node::load()).
+    void recordKnobsSeenByCreateInstance();
+
+    // Tells the plug-in of the knobs whose values differ from those that recordKnobsSeenByCreateInstance() recorded,
+    // once the links and expressions are restored, and forgets them (#2796): kOfxActionInstanceChanged with
+    // kOfxChangePluginEdited for each, as for the clips of a loaded project, in one bracket.
+    void notifyKnobsChangedSinceCreateInstance();
 
     // The choice whose value saved is, if saved is the helper string of a multi-plane choice of Natron 2.0-2.2 (the
     // name of the choice in the saved project, which may have been renamed since, plus "Choice"), or null.
@@ -1193,7 +1210,9 @@ public:
 
     /**
      * @brief Called once on each node of a project that was just loaded, when all its nodes, links and input
-     * connections are restored and the clip preferences are computed, before the first render: calls
+     * connections are restored and the clip preferences are computed, before the first render: tells the plug-in of
+     * the knobs that changed since its create instance action, in a node that a PyPlug's script made
+     * (notifyKnobsChangedSinceCreateInstance()), then calls
      * EffectInstance::onInputsRestoredAfterProjectLoad() if EffectInstance::wantsInputsRestoredAfterProjectLoad(), with
      * the render thread storage of the caller if it covers this node (see createRenderArgsForInstanceChanged()).
      * The knob changed handlers aren't called while a project is loading: the caller records the holders whose knob
@@ -1201,6 +1220,16 @@ public:
      * KnobHolder::ValueChangesRecorder, and gives their nodes a new age and refreshes their input related data.
      **/
     void onInputsRestoredAfterProjectLoad();
+
+    /**
+     * @brief Whether onInputsRestoredAfterProjectLoad() does something:
+     * EffectInstance::wantsInputsRestoredAfterProjectLoad(), or the values that the plug-in saw in its create instance
+     * action, in a node that a PyPlug's script made while the project loaded (recordKnobsSeenByCreateInstance()).
+     **/
+    bool wantsInputsRestoredAfterProjectLoad() const WARN_UNUSED_RETURN;
+
+    // Forgets the values recorded by recordKnobsSeenByCreateInstance(): the load ended without telling the plug-in
+    void forgetKnobsSeenByCreateInstance();
 
     /**
      * @brief The load that restored the knobs (a project, a node tree created from a serialization) has finished:
@@ -1597,6 +1626,10 @@ public:
      * output plane menu, or already has a plane with the same ID.
      **/
     bool addUserComponents(const ImagePlaneDesc& comps, const KnobChoicePtr& layerMenu = KnobChoicePtr());
+
+    // The output plane menu, where addUserComponents() selects a new plane by default: kNatronOfxParamOutputChannels,
+    // else the output channel selector; null if the node has neither
+    KnobChoicePtr getOutputPlaneMenu() const;
 
     void getUserCreatedComponents(std::list<ImagePlaneDesc>* comps);
 

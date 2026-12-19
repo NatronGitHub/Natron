@@ -333,7 +333,8 @@ public:
      * elsewhere they return false and the record functions do nothing. While an UndoGroupsSuspender lives, the
      * groups that were open when it was made stay open but record nothing, and a group begun meanwhile is a new
      * outermost one, whose undo step is pushed after the step of the suspended group, when that group ends.
-     * getUndoGroupDepth() counts the suspended groups too; it returns 0 off the main thread.
+     * getUndoGroupDepth() counts the suspended groups too; it returns 0 off the main thread. While an
+     * UndoGroupsDisabler lives, a group begun records nothing.
      **/
     bool beginUndoGroup(const std::string& text); // false if not called from the main thread
     bool endUndoGroup();
@@ -385,6 +386,24 @@ public:
 
     private:
         std::vector<AppInstanceWPtr> _apps; // the apps whose groups it suspended
+    };
+
+    /**
+     * @brief While an object of this class lives (on the main thread), the undo groups begun in each app record
+     * nothing, as in background mode. The undo and the redo of an undo group call the knob changed handlers, whose
+     * Python callbacks (onParamChanged) may begin a group: its step would be pushed onto the undo stack that is
+     * undoing or redoing, which would drop the steps to redo, and count the callback's edits as undone.
+     **/
+    class UndoGroupsDisabler
+    {
+    public:
+        UndoGroupsDisabler();
+        ~UndoGroupsDisabler();
+        UndoGroupsDisabler(const UndoGroupsDisabler&) = delete;
+        UndoGroupsDisabler& operator=(const UndoGroupsDisabler&) = delete;
+
+    private:
+        std::vector<AppInstanceWPtr> _apps; // the apps whose groups it disabled
     };
 
 protected:
@@ -541,7 +560,7 @@ public:
 
     /**
      * @brief Calls notify on each node of nodes that belongs to this app and whose effect wants to be told that its
-     * inputs are connected (EffectInstance::wantsInputsRestoredAfterProjectLoad()): notify calls
+     * inputs are connected (Node::wantsInputsRestoredAfterProjectLoad()): notify calls
      * Node::onInputsRestoredAfterProjectLoad(). Upstream nodes first, so that an effect sees the metadata of its inputs
      * as refreshed after their own action: the nodes upstream of each root (a node of nodes that no node of nodes
      * reads), and the nodes inside a Group before it. The render thread storage that the actions need is set once on
@@ -616,7 +635,7 @@ public:
     virtual bool isRenderStatsActionChecked() const { return false; }
 
     // format: see Project::saveProject(). For saveTemp(), it doesn't change the format of the project.
-    bool saveTemp(const std::string& filename, ProjectFileFormatEnum format = eProjectFileFormatNone);
+    virtual bool saveTemp(const std::string& filename, ProjectFileFormatEnum format = eProjectFileFormatNone);
     virtual bool save(const std::string& filename, ProjectFileFormatEnum format = eProjectFileFormatNone);
     virtual bool saveAs(const std::string& filename, ProjectFileFormatEnum format = eProjectFileFormatNone);
     // Loads filename in place of the current project (with a GUI, see GuiAppInstance::loadProject()).

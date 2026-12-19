@@ -1233,6 +1233,14 @@ public:
     void setCurrentViewportForOverlays_public(OverlaySupport* viewport);
     OverlaySupport* getCurrentViewportForOverlays() const;
 
+    /**
+     * @brief The viewport is being destroyed (its viewer is deleted): if it is the calling viewport of the overlays
+     * (setCurrentViewportForOverlays_public()), they have none any more, instead of a pointer to the destroyed
+     * viewport. The viewers set it before each overlay action, but a plug-in also reads it outside the actions (the
+     * interact properties from a parameter change, or a timer), and so do the built-in overlays (#2753).
+     **/
+    void forgetViewportForOverlays(OverlaySupport* viewport);
+
 protected:
 
     virtual void setCurrentViewportForOverlays(OverlaySupport* /*viewport*/)

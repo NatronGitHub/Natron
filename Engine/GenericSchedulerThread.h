@@ -277,6 +277,15 @@ private Q_SLOTS:
 protected:
 
     /**
+     * @brief Stops the thread and waits for it: the destructor of each most-derived class calls it first. The running
+     * thread calls the virtual functions of this object (tasksQueueBehaviour(), threadLoopOnce()), and in
+     * ~GenericSchedulerThread() the object is no longer of its class, and the members of its class are destroyed.
+     * On the main thread, it drops the request of a thread that waits in requestExecutionOnMainThread() (what
+     * executeOnMainThread() works on may be gone), where waitForThreadToQuit_enforce_blocking() runs it.
+     **/
+    void stopThreadBeforeDestruction();
+
+    /**
      * @brief How to pick the task to process from the consumer thread
      **/
     virtual TaskQueueBehaviorEnum tasksQueueBehaviour() const = 0;
@@ -320,12 +329,14 @@ protected:
     ThreadStateEnum resolveState();
 
     /**
-     * @brief Requests the function executeOnMainThread to be called on the main-thread with the given arguments.
-     * This function is blocking and will return only when the client code in executeOnMainThread has returned.
+     * @brief Requests the function executeOnMainThread to be called on the main-thread with the given (non-null) arguments.
+     * This function is blocking and will return only when the client code in executeOnMainThread has returned (it then
+     * returns true), or when stopThreadBeforeDestruction(), called on the main thread, dropped the request (false: the
+     * object is being destroyed, the thread must stop at once).
      * You may only call this function from this thread, i.e: the thread that is running the run() function.
      * You may only call this function whilst the thread state is eThreadStateActive
      **/
-    void requestExecutionOnMainThread(const GenericThreadExecOnMainThreadArgsPtr& inArgs);
+    bool requestExecutionOnMainThread(const GenericThreadExecOnMainThreadArgsPtr& inArgs);
 
 private:
 

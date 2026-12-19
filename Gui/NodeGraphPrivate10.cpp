@@ -98,6 +98,7 @@ NodeGraphPrivate::pasteNodesInternal(const NodeClipBoard & clipboard,
         RefreshPreviewsOfCreatedNodes_RAII refreshPreviews( _publicInterface->getGui()->getApp(), group.lock() );
 
         std::set<std::string> missingNodePlugins;
+        const std::size_t newNodesSizeBefore = newNodes->size();
         // the serializations of the pasted nodes, in the order of newNodes
         std::list<NodeSerializationPtr> createdSerializations;
 
@@ -133,6 +134,11 @@ NodeGraphPrivate::pasteNodesInternal(const NodeClipBoard & clipboard,
                 oldNewScriptNamesMapping[oldScriptName] = newScriptName;
             }
             if ( !missingNodePlugins.empty() ) {
+                // the paste is cancelled: the nodes pasted before are removed, and it adds no undo step (#2294)
+                for (NodesGuiList::const_iterator it = newNodesList.begin(); it != newNodesList.end(); ++it) {
+                    (*it)->getNode()->destroyNode(false, false);
+                }
+                newNodes->resize(newNodesSizeBefore);
                 std::ostringstream message;
                 message << QObject::tr("Following plugins are missing:").toStdString() << std::endl << std::endl << "<ul>";
                 for (std::set<std::string>::const_iterator it = missingNodePlugins.begin(); it != missingNodePlugins.end(); ++it) {
@@ -140,8 +146,11 @@ NodeGraphPrivate::pasteNodesInternal(const NodeClipBoard & clipboard,
                 }
                 message << "</ul>";
                 _publicInterface->getGui()->informationDialog(QObject::tr("Paste error").toStdString(), message.str(), true);
+
+                return;
             }
-            // as a clone, the paste keeps the nodes that were created, connected, in an undo step
+            // as a clone, the paste keeps the nodes that were created (a node that createNode() refused, e.g. a second
+            // instance of a single-instance plug-in, is left out), connected, in an undo step
             if ( newNodesList.empty() ) {
                 return;
             }

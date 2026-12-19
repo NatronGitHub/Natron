@@ -241,7 +241,8 @@ TrackerNodeInteract::onTrackBwClicked()
     const int startFrame = getCurrentFrame();
     TrackerContextPtr ctx = getContext();
 
-    if ( ctx->isCurrentlyTracking() ) {
+    // also a tracking that did not start yet (#2239)
+    if ( ctx->isTrackingQueuedOrActive() ) {
         ctx->abortTracking();
     } else {
         ctx->trackSelectedMarkers( startFrame, first - 1, -1, _p->publicInterface->getCurrentViewportForOverlays() );
@@ -277,7 +278,8 @@ TrackerNodeInteract::onTrackFwClicked()
     const int startFrame = getCurrentFrame();
     TrackerContextPtr ctx = getContext();
 
-    if ( ctx->isCurrentlyTracking() ) {
+    // also a tracking that did not start yet (#2239)
+    if ( ctx->isTrackingQueuedOrActive() ) {
         ctx->abortTracking();
     } else {
         ctx->trackSelectedMarkers( startFrame, last + 1, 1, _p->publicInterface->getCurrentViewportForOverlays() );

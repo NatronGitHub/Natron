@@ -52,7 +52,8 @@ NATRON_NAMESPACE_ENTER
 QStringList
 ProcessHandler::processArguments(const std::string& writerScriptName,
                                  const QString& ipcPipe,
-                                 const QString& projectPath)
+                                 const QString& projectPath,
+                                 bool testMode)
 {
     QStringList args;
 
@@ -64,6 +65,11 @@ ProcessHandler::processArguments(const std::string& writerScriptName,
     // the project saved for this render has the nodes that this session loaded as placeholders (#2134): load them as
     // placeholders too, so that the nodes that don't need them still render
     args << QString::fromUtf8("--missing-plugins") << QString::fromUtf8("placeholder");
+    if (testMode) {
+        // a GUI test (Natron --test, which implies --no-settings) renders with the default settings in this process
+        // and in its render processes, which neither read nor write the user's settings (#2974)
+        args << QString::fromUtf8("--no-settings");
+    }
     args << projectPath;
 
     return args;
@@ -116,7 +122,7 @@ ProcessHandler::ProcessHandler(const QString & projectPath,
     _ipcServer->listen(tmpFileName);
 
 
-    _processArgs = processArguments(_writerScriptName, tmpFileName, projectPath);
+    _processArgs = processArguments( _writerScriptName, tmpFileName, projectPath, appPTR->isTestMode() );
 
     ///connect the useful slots of the process
     QObject::connect( _process, SIGNAL(readyReadStandardOutput()), this, SLOT(onStandardOutputBytesWritten()) );

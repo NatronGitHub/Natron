@@ -259,6 +259,17 @@ public:
         _valueIsNormalized[dimension] = state;
     }
 
+    /**
+     * @brief The axis along which a normalised default value of a dimension whose value is not normalised
+     * (setDefaultValuesAreNormalized()) is denormalized: by default X for dimension 0 and Y for dimension 1.
+     * A 1D size or position in Y (kOfxParamDoubleTypeY, kOfxParamDoubleTypeYAbsolute) sets eValueIsNormalizedY.
+     **/
+    void setDefaultValueAxis(int dimension,
+                             Natron::ValueIsNormalizedEnum axis)
+    {
+        _defaultValueAxis[dimension] = axis;
+    }
+
     void setSpatial(bool spatial)
     {
         _spatial = spatial;
@@ -373,6 +384,8 @@ private:
     /// - kOfxParamDoubleTypeNormalisedXY - normalised to the project's X and Y size (2D only),
     /// - kOfxParamDoubleTypeNormalisedXYAbsolute - normalised to the projects X and Y size, and is an absolute position on the image plane,
     std::vector<Natron::ValueIsNormalizedEnum> _valueIsNormalized;
+    // see setDefaultValueAxis()
+    std::vector<Natron::ValueIsNormalizedEnum> _defaultValueAxis;
 
     ///For double params respecting the kOfxParamCoordinatesNormalised
     ///This tells us that only the default value is stored normalized.
@@ -551,6 +564,12 @@ public:
     /// the knob gets (the clone functions), so that the copy of a menu that was never set isn't set either.
     ChoiceOption getActiveEntryIfSet() const;
     void setActiveEntry(const ChoiceOption& opt);
+    /// A script (a Python project, a PyPlug) sets option, which the menu doesn't have, as an .ntp load restores a saved
+    /// option (choiceRestorationId()): a menu restored by its saved index (eOptionRestorationSavedIndex) whose value is
+    /// one of its options keeps the option at that index, and gets option back if the plug-in sets other options while
+    /// the node is loaded (restoreSavedOption()); another menu keeps option as its active entry, which the options found
+    /// later select (findAndSetOldChoice()).
+    void setMissingOptionFromScript(const ChoiceOption& option);
     /// Gives the menu back an active entry that a value set has replaced (an undo, a reset: see ChoiceActiveEntryState).
     /// A set queued during a render makes the option of its value the active entry when the render is over: opt then
     /// replaces it again, unless more values were queued after this call (onQueuedValuesDequeued()).
@@ -875,6 +894,18 @@ private:
     // How a loaded choice finds its option: savedIndex if its option is optionID, else the option that matches
     // optionID (matchOption_locked()), -1 if none; the caller holds _entriesMutex
     int restorationIndex_locked(int savedIndex, const std::string& optionID, ChoiceOption* matchedEntry) const;
+    // whether index is the index of an option; the caller holds _entriesMutex
+    bool isOption_locked(int index) const
+    {
+        return (index >= 0) && ( index < (int)_entries.size() );
+    }
+
+    // A menu without an active option whose value is one of its options, and is not animated, gets the option at its
+    // value, which it keeps when its options change: a group param made the alias of a node's menu (the Output Layer of
+    // the ZMask PyPlug, which its script sets before the Invert node inside has its layers), when the alias is made and
+    // when the node's menu first gets its options. Without an active entry, a refresh of the node's layers (an input
+    // connected) kept the index, which then selected another layer (#2542).
+    void selectOptionAtValueIfUnset();
 
     // displayOrder if it is a permutation of 0..nEntries-1 other than the identity, else an empty vector (the
     // natural order)

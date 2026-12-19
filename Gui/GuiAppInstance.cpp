@@ -43,6 +43,7 @@
 #include <QUndoStack>
 
 #include "Engine/CLArgs.h"
+#include "Engine/NatronQSettings.h"
 #include "Engine/Project.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
@@ -76,6 +77,7 @@
 #include "Gui/ProgressPanel.h"
 #include "Gui/ViewerTab.h"
 #include "Gui/SplashScreen.h"
+#include "Gui/SpinBox.h" // KnobSpinBox::endKeptEdits()
 #include "Gui/ScriptEditor.h"
 #include "Gui/ViewerGL.h"
 
@@ -358,7 +360,7 @@ GuiAppInstance::loadInternal(const CLArgs& cl,
     // updates come from the sources it was built from
     const bool develBuild = QString::fromUtf8(NATRON_DEVELOPMENT_STATUS) == QString::fromUtf8(NATRON_DEVELOPMENT_DEVEL);
     if ( !appPTR->isTestMode() && !develBuild ) {
-        QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        NatronQSettings settings;
         if ( !settings.contains( QString::fromUtf8("checkForUpdates") ) ) {
             const std::string title = tr("Updates").toStdString();
             const std::string question = tr("Do you want %1 to check for updates "
@@ -1274,6 +1276,15 @@ bool
 GuiAppInstance::isRenderStatsActionChecked() const
 {
     return _imp->_gui->areRenderStatsEnabled();
+}
+
+bool
+GuiAppInstance::saveTemp(const std::string& filename,
+                         ProjectFileFormatEnum format)
+{
+    KnobSpinBox::endKeptEdits(0);
+
+    return AppInstance::saveTemp(filename, format);
 }
 
 bool

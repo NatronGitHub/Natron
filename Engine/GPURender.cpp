@@ -376,8 +376,10 @@ GPUThreadScope::~GPUThreadScope()
 {
 }
 
-GPURenderSession::GPURenderSession(GPUApi api)
+GPURenderSession::GPURenderSession(GPUApi api,
+                                   GPUQueueLease& queue)
     : _api(api)
+    , _queue(queue)
 {
 }
 
@@ -530,7 +532,7 @@ GPURenderSessionThread::GPURenderSessionThread(GPURenderSession* session,
         // thread sees the render's queue (OpenCL's program suite, ofxhImageEffect.h)
         GPUBufferBackend* backend = appPTR ? dynamic_cast<GPUBufferBackend*>( appPTR->getGPUBackend( session->api() ) ) : nullptr;
         if (backend) {
-            _threadScope = backend->threadScope( session->device() );
+            _threadScope = backend->threadScope( session->queue() );
         }
         _scope.emplace( session->effect(), session->scopeApi(), session->nativeQueue() );
     }

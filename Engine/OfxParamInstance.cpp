@@ -1149,6 +1149,12 @@ OfxDoubleInstance::OfxDoubleInstance(const OfxEffectInstancePtr& node,
                 ( doubleType == kOfxParamDoubleTypeNormalisedYAbsolute) ) {
         dblKnob->setValueIsNormalized(0, eValueIsNormalizedY);
     }
+    // a normalised default of a 1D size or position in Y is a fraction of the height, not of the width (#3037)
+    const bool defaultIsFractionOfHeight = (coordSystem == kOfxParamCoordinatesNormalised) &&
+                                           ( (doubleType == kOfxParamDoubleTypeY) || (doubleType == kOfxParamDoubleTypeYAbsolute) );
+    if (defaultIsFractionOfHeight) {
+        dblKnob->setDefaultValueAxis(0, eValueIsNormalizedY);
+    }
     dblKnob->setDefaultValuesAreNormalized(coordSystem == kOfxParamCoordinatesNormalised ||
                                            doubleType == kOfxParamDoubleTypeNormalisedX ||
                                            doubleType == kOfxParamDoubleTypeNormalisedXAbsolute ||
@@ -1158,6 +1164,14 @@ OfxDoubleInstance::OfxDoubleInstance(const OfxEffectInstancePtr& node,
                                            doubleType ==  kOfxParamDoubleTypeNormalisedXYAbsolute);
     dblKnob->blockValueChanges();
     dblKnob->setDefaultValue(def, 0);
+    const AppInstancePtr app = node->getApp();
+    if ( defaultIsFractionOfHeight && app && app->getProject()->isLoadingProjectOlderThan26() ) {
+        // Natron 2.5 scaled it by the width: a project that it saved, which doesn't save the values left at their
+        // defaults, keeps that value (and the next save writes it, as it is no longer the default)
+        Format f;
+        app->getProject()->getProjectDefaultFormat(&f);
+        ignore_result( dblKnob->setValue(def * f.toCanonicalFormat().width(), ViewSpec::all(), 0, eValueChangedReasonNatronInternalEdited, NULL) );
+    }
     dblKnob->unblockValueChanges();
     std::string dimensionName = properties.getStringProperty(kOfxParamPropDimensionLabel, 0);
     dblKnob->setDimensionName(0, dimensionName);

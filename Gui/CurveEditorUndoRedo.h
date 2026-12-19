@@ -383,9 +383,9 @@ private:
     virtual bool mergeWith(const QUndoCommand * command) OVERRIDE FINAL;
 
 
-    // undo (redo after an undo): the curves of the parameters get back their keyframes before (after) the
-    // transform, as applying the inverse transform (or the merged transforms of a drag) is not exact; the other
-    // curves (Bezier, parametric) get the transform
+    // undo (redo after an undo): the curves of the parameters and the shapes get back their keyframes before
+    // (after) the transform, as applying the inverse transform (or the merged transforms of a drag) is not exact;
+    // the parametric curves get the transform
     void transformKeys(const Transform::Matrix3x3& matrix, bool undo);
 
 private:
@@ -401,6 +401,7 @@ private:
     std::map<CurveGuiPtr, CurvePtr> _newCurves;
     std::list<std::pair<KeyPtr, KeyFrame> > _newKeys;
     ChoiceKeyframeOptionStates _newOptions;
+    BezierShapeStates _oldShapes, _newShapes; // the shapes of the Roto keyframes before and after the transform
 };
 
 NATRON_NAMESPACE_EXIT

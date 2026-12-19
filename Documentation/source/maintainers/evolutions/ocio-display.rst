@@ -289,7 +289,7 @@ The OCIO configuration and the ``OCIO`` variable
 The configuration is a preference, not a project setting. The
 "Color Management" page of the preferences has "OpenColorIO configuration",
 a menu of the configurations bundled in ``Resources/OpenColorIO-Configs``
-(default ``blender``) plus "Custom config", and a custom configuration file
+(default ``natron``) plus "Custom config", and a custom configuration file
 or ``ocio://`` URI (`ocioConfig`_). At startup,
 ``Settings::tryLoadOpenColorIOConfig()`` (`tryLoadOpenColorIOConfig`_)
 picks, in order, the ``OCIO`` environment variable, then the custom file,
@@ -303,7 +303,7 @@ that file paths can be written ``[OCIO]/luts/...``. There is no per-project
 configuration.
 
 One consequence matters for the design: a packaged Natron always has a
-configuration, the bundled ``blender`` one, unless the user's choice fails to
+configuration, the bundled ``natron`` one, unless the user's choice fails to
 load. "Is a configuration set?" is therefore not a usable switch for the
 Viewer: almost every user has one without ever having asked for OCIO.
 

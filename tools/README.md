@@ -17,7 +17,7 @@ This directory contains various tools to help building and maintaining Natron.
   cd <Natron source directory>/Documentation
   natron="/Applications/Natron.app"
   env FONTCONFIG_FILE="$natron/Contents/Resources/etc/fonts/fonts.conf" \
-  OCIO="$natron/Contents/Resources/OpenColorIO-Configs/blender/config.ocio" \
+  OCIO="$natron/Contents/Resources/OpenColorIO-Configs/natron/config.ocio" \
   OFX_PLUGIN_PATH="$natron/Contents/Plugins" \
   NATRON_PLUGIN_PATH="$natron/Contents/Plugins/PyPlugs" \
   bash ../tools/genStaticDocs.sh "$natron/Contents/MacOS/NatronRenderer" /var/tmp/natrondocs .

@@ -461,7 +461,8 @@ public:
 
     void redrawAllViewers();
 
-    void renderAllViewers(bool canAbort);
+    /// Renders the current frame of the visible viewers, except `except` (a viewer being removed) if given
+    void renderAllViewers(bool canAbort, const ViewerTab* except = nullptr);
 
     void abortAllViewers();
 
@@ -515,7 +516,14 @@ public:
      * @brief To be called by "main widgets" such as NodeGraph, Viewer etc... to determine if focus stealing is possible to have
      * mouse position dependent shortcuts without the user actually clicking.
      */
-    static bool isFocusStealingPossible();
+    static bool isFocusStealingPossible(const QWidget* target = 0);
+
+    /**
+     * @brief Whether target's window is not the one with the focus (it is inactive, e.g. after a switch to another
+     * application) and the widget that it gives the focus back to when it is activated is a field being edited
+     * (LineEdit::keepsHoverFocus()): target->setFocus() would take that focus, so the mouse doesn't give it.
+     */
+    static bool isFieldFocusKeptInWindow(const QWidget* target);
     PanelWidget* getCurrentPanelFocus() const;
 
     void setLastKeyPressVisitedClickFocus(bool visited);
@@ -536,7 +544,12 @@ public:
 
     static void fileSequencesFromUrls(const QList<QUrl>& urls, std::vector<SequenceParsing::SequenceFromFilesPtr>* sequences);
 
-    void handleOpenFilesFromUrls(const QList<QUrl>& urls, const QPoint& globalPos);
+    /**
+     * @brief Opens the files: a project opens, an image or a video gets a Read node. A Python script runs in the
+     * Script Editor if runScripts (a drop). Otherwise (a paste, which must not run code: #2784), it only goes into the
+     * Script Editor's input, after its text, for the user to run, and so does a project saved as a Python script.
+     **/
+    void handleOpenFilesFromUrls(const QList<QUrl>& urls, const QPoint& globalPos, bool runScripts);
 
     static void setQMessageBoxAppropriateFont(QMessageBox* widget);
 

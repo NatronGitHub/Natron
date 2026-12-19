@@ -28,6 +28,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <future>
+#include <stdexcept>
 #include <string>
 
 #include "BaseTest.h"
@@ -94,19 +95,20 @@ BaseTest::registerTestPlugins()
     _writeOIIOPluginID = QString::fromUtf8(PLUGINID_OFX_WRITEOIIO);
     _allTestPluginIDs.push_back(_writeOIIOPluginID);
 
-    for (unsigned int i = 0; i < _allTestPluginIDs.size(); ++i) {
-        ///make sure the generic test plugin is present
-        LibraryBinary* bin = NULL;
+    _missingTestPluginIDs.clear();
+    for (const QString& pluginID : _allTestPluginIDs) {
+        Plugin* p = NULL;
         try {
-            Plugin* p = appPTR->getPluginBinary(_allTestPluginIDs[i], -1, -1, false);
-            if (p) {
-                bin = p->getLibraryBinary();
-            }
-        } catch (const std::exception & e) {
-            std::cout << e.what() << std::endl;
+            p = appPTR->getPluginBinary(pluginID, -1, -1, false);
+        } catch (const std::invalid_argument &) {
+            // not in the plug-in bundles on OFX_PLUGIN_PATH
         }
-
-        ASSERT_TRUE(bin != NULL);
+        if (!p) {
+            _missingTestPluginIDs.push_back(pluginID);
+        } else {
+            // a plug-in that is present but has no binary is broken: that is a failure
+            EXPECT_TRUE(p->getLibraryBinary() != NULL) << pluginID.toStdString() << " has no binary";
+        }
     }
 }
 
@@ -121,6 +123,14 @@ BaseTest::SetUp()
 
     _app = appPTR->getTopLevelInstance();
     registerTestPlugins();
+    if ( !_missingTestPluginIDs.empty() ) {
+        // the plug-in bundles on OFX_PLUGIN_PATH lack a plug-in that the tests use: they can't run (not a failure)
+        std::string missing;
+        for (const QString& pluginID : _missingTestPluginIDs) {
+            missing += (missing.empty() ? "" : ", ") + pluginID.toStdString();
+        }
+        GTEST_SKIP() << "missing plug-in(s): " << missing;
+    }
 }
 
 void

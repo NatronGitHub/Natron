@@ -150,11 +150,13 @@ enum ProsacReturnCodeEnum {
 
 };
 
+/// The model with the most inliers among the models of the minimum samples (several for the 7-point fundamental
+/// matrix solver), in the normalized units of the kernel
 template<typename Kernel>
-bool searchModel_minimalSamples(const Kernel &kernel,
-                                typename Kernel::Model* bestModel,
-                                InliersVec *bestInliers = 0,
-                                double *bestRMS = 0)
+bool bestModelOfMinimalSamples(const Kernel &kernel,
+                               typename Kernel::Model* bestModel,
+                               InliersVec *bestInliers = 0,
+                               double *bestRMS = 0)
 {
     assert(kernel.NumSamples() == Kernel::MinimumSamples());
 
@@ -173,6 +175,10 @@ bool searchModel_minimalSamples(const Kernel &kernel,
             if (bestRMS) {
                 *bestRMS = rms;
             }
+            // the inliers of the best model, not of the last one (#2579)
+            if (bestInliers) {
+                *bestInliers = isInlier;
+            }
 
             best_score = model_score;
             *bestModel = possibleModels[i];
@@ -180,12 +186,17 @@ bool searchModel_minimalSamples(const Kernel &kernel,
         }
     }
 
-    if (!bestModelFound) {
-        return false;
-    }
+    return bestModelFound;
+}
 
-    if (bestInliers) {
-        *bestInliers = isInlier;
+template<typename Kernel>
+bool searchModel_minimalSamples(const Kernel &kernel,
+                                typename Kernel::Model* bestModel,
+                                InliersVec *bestInliers = 0,
+                                double *bestRMS = 0)
+{
+    if ( !bestModelOfMinimalSamples(kernel, bestModel, bestInliers, bestRMS) ) {
+        return false;
     }
 
     if (bestRMS) {
@@ -499,6 +510,8 @@ ProsacReturnCodeEnum prosac(const Kernel &kernel,
   This function can be used when the model searched from the samples is likely not to be the correct model.
   This will give an average result that fits all correspondences but that is not necessarily the correct model.
 
+  @param RMS The root mean square of the errors of the model on all the samples, in pixels
+  @returns false if there is no model, or if it is not finite
 */
 template<typename Kernel>
 bool searchModelLS(const Kernel &kernel,
@@ -511,34 +524,35 @@ bool searchModelLS(const Kernel &kernel,
 
     // Test if we have sufficient points for the kernel.
     if (N < m) {
-        return 0;
-    } else if (N == m) {
-        return searchModel_minimalSamples(kernel, bestModel, 0, RMS);
+        return false;
     }
 
-    bool ok = kernel.ComputeModelFromAllSamples(bestModel);
+    const bool ok = (N == m) ? bestModelOfMinimalSamples(kernel, bestModel) : kernel.ComputeModelFromAllSamples(bestModel);
 
-    if (RMS) {
-        InliersVec isInlier(N);
-        int nInliers = kernel.ComputeInliersForModel(*bestModel, &isInlier, RMS);
-        (void)nInliers;
+    // a sample with a NaN or infinite coordinate gives a non-finite model (#2579)
+    if ( !ok || !bestModel->allFinite() ) {
+        return false;
     }
 
+    // all the samples, as searchModelWithMEstimator(): ComputeInliersForModel() only counts the samples within
+    // the inlier threshold, none if the model fits no sample well (#2579)
     if (RMS) {
-        *RMS = kernel.ScalarUnormalize(*RMS);
+        *RMS = kernel.ScalarUnormalize( kernel.RMSError(*bestModel) );
     }
 
     kernel.Unnormalize(bestModel);
-    return ok;
+    return true;
 
-} // searchModelWithMEstimator
+} // searchModelLS
 
 /*
   Computes a model from N correspondences when we know the number of outliers is to be lower than 10%
   This should be used on user input data where we known there is likely no outlier
 
   @param maxNbIterations The number of iterations of the MEstimator
-  @returns The number of successful iterations
+  @param RMS The robust RMS of the errors of the model on all the samples (ProsacKernelAdaptor::RobustRMSError()),
+  in pixels
+  @returns The number of successful iterations, 0 if there is no model, or if it is not finite
 */
 template<typename Kernel>
 int searchModelWithMEstimator(const Kernel &kernel,
@@ -550,25 +564,33 @@ int searchModelWithMEstimator(const Kernel &kernel,
     assert(bestModel);
     const int N = (int)kernel.NumSamples();
     const int m = (int)Kernel::MinimumSamples();
+    InliersVec isInlier(N, true);
+    int nbSuccessfulIterations = 0;
 
     // Test if we have sufficient points for the kernel.
     if (N < m) {
         return 0;
     } else if (N == m) {
-        bool ok = searchModel_minimalSamples(kernel, bestModel, 0, RMS);
-        return ok ? 1 : 0;
+        if ( !bestModelOfMinimalSamples(kernel, bestModel) ) {
+            return 0;
+        }
+        nbSuccessfulIterations = 1;
+        if (RMS) {
+            *RMS = kernel.RobustRMSError(*bestModel, isInlier);
+        }
+    } else {
+        // Compute a first model on all samples with least squares
+        if ( !kernel.ComputeModelFromAllSamples(bestModel) ) {
+            return 0;
+        }
+
+        nbSuccessfulIterations = kernel.MEstimator(*bestModel, isInlier, maxNbIterations, bestModel, RMS, sigmaMAD_p);
     }
 
-    // Compute a first model on all samples with least squares
-    int hasModel = kernel.ComputeModelFromAllSamples(bestModel);
-
-    if (!hasModel) {
+    // a sample with a NaN or infinite coordinate gives a non-finite model (#2579)
+    if ( !bestModel->allFinite() ) {
         return 0;
     }
-
-    InliersVec isInlier(N, true);
-
-    int nbSuccessfulIterations = kernel.MEstimator(*bestModel, isInlier, maxNbIterations, bestModel, RMS, sigmaMAD_p);
 
     if (RMS) {
         *RMS = kernel.ScalarUnormalize(*RMS);

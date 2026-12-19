@@ -172,7 +172,7 @@ jobs:
     env:
       CI: 'True'
       PYTHON_VERSION: ${{ matrix.python-version }}
-      OCIO_CONFIG_VERSION: 2.6
+      OCIO_CONFIG_VERSION: 2.6_r1
       MATRIX_OS: ${{ matrix.os }}
       # not CONFIG: MSYS2's pacman scripts read $CONFIG as their configuration file
       CI_CONFIG: ${{ matrix.config }}
@@ -205,12 +205,13 @@ jobs:
         uses: actions/checkout@v7
         with:
           submodules: recursive
-      - name: Unit tests of the Python tools (tools/utils, tools/md2rst.py, tools/check_overlays.py)
+      - name: Unit tests of the Python tools (tools/utils, tools/md2rst.py, tools/check_overlays.py, tools/tutorials)
         shell: bash
         run: |
           python3 -m unittest discover -s tools/utils -p 'test_*.py' -v
           python3 -m unittest discover -s tools -p 'test_md2rst.py' -v
           python3 -m unittest discover -s tools -p 'test_check_overlays.py' -v
+          python3 -m unittest discover -s tools/tutorials -p 'test_*.py' -v
       - name: Check that the SIGNAL()/SLOT() strings are normalized
         # tools/normalize/README.md: normalize.py, the Qt 5 rules (the normalize_tool test checks
         # it against Qt's own); it needs no build, so it runs first (a few seconds), and it
@@ -454,7 +455,7 @@ jobs:
     env:
       CI: 'True'
       PYTHON_VERSION: ${{ matrix.python-version }}
-      OCIO_CONFIG_VERSION: 2.6
+      OCIO_CONFIG_VERSION: 2.6_r1
       MATRIX_OS: ${{ matrix.os }}
       # not CONFIG: MSYS2's pacman scripts read $CONFIG as their configuration file
       CI_CONFIG: ${{ matrix.config }}
@@ -638,7 +639,7 @@ jobs:
         shell: bash
     env:
       CI: 'True'
-      OCIO_CONFIG_VERSION: 2.6
+      OCIO_CONFIG_VERSION: 2.6_r1
       PYVER: '3.11'
       # not CONFIG: MSYS2's pacman scripts read $CONFIG as their configuration file
       CI_CONFIG: ${{ matrix.config }}

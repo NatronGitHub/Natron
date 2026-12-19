@@ -43,7 +43,10 @@ Detailed Description
 --------------------
 
 
-An int param can have 1 to 3 dimensions. (See :doc:`Int2DParam` and :doc:`Int3DParam`).
+An int param usually has 1 to 3 dimensions (see :doc:`Int2DParam` and :doc:`Int3DParam`).
+A parameter of more dimensions, such as a rectangle (4 values), is an :doc:`IntParam`: its values
+are read and set by dimension (:meth:`getValue(dimension)<NatronEngine.IntParam.getValue>`,
+:meth:`setValue(value, dimension)<NatronEngine.IntParam.setValue>`).
 Usually this is used to represent a single integer value that may animate over time.
 
 The user interface for them varies depending on the number of dimensions.

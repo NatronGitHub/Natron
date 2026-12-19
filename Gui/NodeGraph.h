@@ -197,6 +197,8 @@ public:
 
     void duplicateSelectedNodes(const QPointF& pos);
     bool pasteNodeClipBoards(const QPointF& pos);
+    // whether text is a copy of nodes (the system clipboard's text after copySelectedNodes())
+    static bool isNodeClipBoardText(const QString& text);
     void cloneSelectedNodes(const QPointF& pos);
 
     QPointF getRootPos() const;

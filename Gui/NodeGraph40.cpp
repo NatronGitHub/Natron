@@ -172,6 +172,34 @@ NodeGraph::pasteCliboard(const NodeClipBoard& clipboard,
     _imp->pasteNodesInternal(clipboard, position, false, newNodes);
 }
 
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// Reads a copy of nodes (the system clipboard's text after copySelectedNodes()) into cb: false if text is not one
+bool
+readNodeClipBoard(const QString& text,
+                  NodeClipBoard* cb)
+{
+    try {
+        std::stringstream ss( text.toStdString() );
+        boost::archive::xml_iarchive iArchive(ss);
+        iArchive >> boost::serialization::make_nvp("Clipboard", *cb);
+    } catch (...) {
+        return false;
+    }
+
+    return true;
+}
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+bool
+NodeGraph::isNodeClipBoardText(const QString& text)
+{
+    NodeClipBoard cb;
+
+    return readNodeClipBoard(text, &cb);
+}
+
 bool
 NodeGraph::pasteNodeClipBoards(const QPointF& pos)
 {
@@ -184,12 +212,7 @@ NodeGraph::pasteNodeClipBoards(const QPointF& pos)
     QByteArray data = mimedata->data( QLatin1String("text/plain") );
     std::list<std::pair<std::string, NodeGuiPtr> > newNodes;
     NodeClipBoard& cb = appPTR->getNodeClipBoard();
-    std::string s = QString::fromUtf8(data).toStdString();
-    try {
-        std::stringstream ss(s);
-        boost::archive::xml_iarchive iArchive(ss);
-        iArchive >> boost::serialization::make_nvp("Clipboard", cb);
-    } catch (...) {
+    if ( !readNodeClipBoard(QString::fromUtf8(data), &cb) ) {
         return false;
     }
 

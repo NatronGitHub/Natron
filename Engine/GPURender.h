@@ -189,7 +189,8 @@ public:
     /**
      * @brief Lists the devices (main thread, while no render runs: at startup, or again in the tests). False, with the
      * reason in *why, if none can render: then the API's Preferences are hidden and the host descriptor doesn't
-     * declare it.
+     * declare it. Precondition: no render runs, and none starts until it returns (the backends' tables and driver
+     * hooks are reset without a lock that renders take).
      **/
     virtual bool probe(std::string* why) = 0;
 
@@ -227,14 +228,12 @@ public:
     void queueCreated(int device);
 
     /// the host descriptor properties of the API (OfxHost::setProperties(), before the plug-ins are described):
-    /// "true" when a device can render, independently of the Preferences
+    /// "true" when a device can render, independently of the Preferences. A plug-in's support of a buffer API is
+    /// bufferApiSupport(), of OpenGL OfxEffectInstance::supportsOpenGLRender().
     virtual void setHostProperties(OFX::Host::Property::Set& host) const = 0;
-    /// the instance's support of the API (its properties, which kOfxActionInstanceChanged may change)
-    virtual GPUSupport pluginSupport(const OFX::Host::ImageEffect::Instance& effect) const = 0;
-    /// the plug-in descriptor's support (before an instance exists, e.g. to create the node's knobs)
-    virtual GPUSupport descriptorSupport(const OFX::Host::Property::Set& descriptor) const = 0;
 
-    /// Clear all caches: the API's caches (e.g. OpenCL's program cache), when no render runs
+    /// Clear all caches: the API's caches (e.g. OpenCL's program cache). Renders may run (only the viewers' are
+    /// aborted first, AppManager::clearAllCaches()): a queue leased before keeps its device until it is released.
     virtual void clearCaches() {}
 
 protected:
@@ -292,7 +291,8 @@ struct GPURenderGeometry
 class GPURenderSession
 {
 public:
-    explicit GPURenderSession(GPUApi api);
+    /// a session on queue, which outlives it
+    GPURenderSession(GPUApi api, GPUQueueLease& queue);
     virtual ~GPURenderSession();
     GPURenderSession(const GPURenderSession&) = delete;
     GPURenderSession& operator=(const GPURenderSession&) = delete;
@@ -318,8 +318,10 @@ public:
     /// the HostSupport scope API and native queue, for the threads of the multi-thread suite (GPURenderScope)
     virtual OFX::Host::ImageEffect::GPURenderScope::API scopeApi() const = 0;
     virtual void* nativeQueue() const = 0;
-    /// the device (an index in GPUApiBackend::devices()) and its name, for the logs
-    virtual int device() const = 0;
+    /// the queue of the session, and its device (an index in GPUApiBackend::devices())
+    GPUQueueLease& queue() const { return _queue; }
+    int device() const { return _queue.device(); }
+    /// the name of the device, for the logs
     virtual std::string deviceName() const = 0;
     /// the instance the session renders
     virtual const OFX::Host::ImageEffect::Instance& effect() const = 0;
@@ -332,6 +334,7 @@ protected:
 
 private:
     const GPUApi _api;
+    GPUQueueLease& _queue;
     bool _hasOutput = false;
     OFX::Host::ImageEffect::Image* _output = nullptr; ///< the host's output image
 };
@@ -349,12 +352,174 @@ public:
     virtual std::unique_ptr<GPURenderSession> openSession(OFX::Host::ImageEffect::Instance& effect,
                                                           GPUQueueLease& queue,
                                                           const GPURenderGeometry& geometry) = 0;
-    /// what the API opens on a thread that renders with device: around the session on the render thread (opened
-    /// before it, destroyed after it), and on each thread of its multi-thread suite (Metal: an autorelease pool; CUDA:
-    /// the device's context). Default: nothing.
-    virtual std::unique_ptr<GPUThreadScope> threadScope(int /*device*/) const { return nullptr; }
+    /// what the API opens on a thread that renders on the device of queue (taken from this backend): around the
+    /// session on the render thread (opened before it, destroyed after it), and on each thread of its multi-thread
+    /// suite (Metal: an autorelease pool; CUDA: the device's context). Default: nothing.
+    virtual std::unique_ptr<GPUThreadScope> threadScope(const GPUQueueLease& /*queue*/) const { return nullptr; }
     /// after a session: whether its device must be disabled (e.g. a sticky CUDA error), with why
     virtual bool deviceFailed(const GPUQueueLease& /*queue*/, std::string* /*why*/) const { return false; }
+};
+
+/**
+ * @brief The devices of a buffer API that its probe() lists (Info: HostSupport's DeviceInfo of the API), and their
+ * HostSupport Device, created on first use and shared with the queues leased on it (GPUDeviceLease). Its data mutex
+ * is short: a Device is created and destroyed without it (that calls the driver); creations take another mutex, one
+ * at a time.
+ **/
+template <typename Info, typename Device>
+class GPUDeviceTable
+{
+public:
+    /// creates the Device of a device that probe() listed; nullptr if it can't (then *error)
+    using Create = std::function<std::unique_ptr<Device>(const Info& info, std::string* error)>;
+
+    explicit GPUDeviceTable(Create create)
+        : _create( std::move(create) )
+    {
+    }
+
+    /// the devices of a probe() (no render runs); the Devices of the former ones go when their last lease ends
+    void reset(std::vector<Info> infos)
+    {
+        std::vector<std::shared_ptr<Device> > old;
+        {
+            std::lock_guard<std::mutex> l(_mutex);
+            _infos = std::move(infos);
+            old.swap(_devices);
+            _devices.resize( _infos.size() );
+        }
+    }
+
+    std::vector<Info> infos() const
+    {
+        std::lock_guard<std::mutex> l(_mutex);
+
+        return _infos;
+    }
+
+    /// drops the Devices (Clear all caches, while renders may run): a Device in use goes when its last lease ends
+    void clearDevices()
+    {
+        std::vector<std::shared_ptr<Device> > old;
+        {
+            std::lock_guard<std::mutex> l(_mutex);
+            old.swap(_devices);
+            _devices.resize( _infos.size() );
+        }
+    }
+
+    /// the Device of device if it was created (and not dropped since); nullptr otherwise
+    std::shared_ptr<Device> cached(int device) const
+    {
+        std::lock_guard<std::mutex> l(_mutex);
+
+        return ( (device >= 0) && ( device < static_cast<int>( _devices.size() ) ) ) ? _devices[device] : nullptr;
+    }
+
+    /// the Device of device (an index in infos()), created on first use; nullptr if there is no such device or if it
+    /// can't be created (then *error)
+    std::shared_ptr<Device> device(int device,
+                                   std::string* error)
+    {
+        if ( std::shared_ptr<Device> d = cached(device) ) {
+            return d;
+        }
+        // one creation at a time, checked again once it's our turn: a frame that waited gets the Device that another
+        // one created, and a creator that fails never stands for a device that another one created
+        std::lock_guard<std::mutex> creating(_createMutex);
+        Info info;
+        {
+            std::lock_guard<std::mutex> l(_mutex);
+            if ( (device < 0) || ( device >= static_cast<int>( _devices.size() ) ) ) {
+                *error = "no device " + std::to_string(device);
+
+                return nullptr;
+            }
+            if (_devices[device]) {
+                return _devices[device];
+            }
+            info = _infos[device];
+        }
+        // (without _mutex: the leases of the created Devices and clearDevices() don't wait for the driver)
+        std::shared_ptr<Device> created( _create(info, error) );
+        if (!created) {
+            return nullptr;
+        }
+        std::lock_guard<std::mutex> l(_mutex);
+        if ( device < static_cast<int>( _devices.size() ) ) {
+            _devices[device] = created;
+        }
+
+        return created;
+    }
+
+private:
+    const Create _create;
+    std::mutex _createMutex; // (device() only, before _mutex)
+    mutable std::mutex _mutex;
+    std::vector<Info> _infos;
+    std::vector<std::shared_ptr<Device> > _devices;
+};
+
+/// A queue lease on a Device of a GPUDeviceTable, which lives as long as its leases; the derived class adds the API's
+/// queue (destroyed first)
+template <typename Device>
+class GPUDeviceLease
+    : public GPUQueueLease
+{
+public:
+    virtual int device() const OVERRIDE { return _index; }
+    virtual std::string error() const OVERRIDE { return _error; }
+    /// no Device: it couldn't be created
+    virtual bool deviceLost() const OVERRIDE { return !_device; }
+
+    /// the Device (nullptr if deviceLost()), shared with the table
+    const std::shared_ptr<Device>& sharedDevice() const { return _device; }
+
+protected:
+    GPUDeviceLease(int index,
+                   std::shared_ptr<Device> device,
+                   const std::string& error)
+        : _index(index)
+        , _device( std::move(device) )
+        , _error(error)
+    {
+    }
+
+    void setError(const std::string& error) { _error = error; }
+
+private:
+    const int _index;
+    const std::shared_ptr<Device> _device;
+    std::string _error;
+};
+
+/// The lease of a HostSupport Queue (OpenCL, Metal: created at once, native() is nullptr if that failed) on a Device
+template <typename Device, typename Queue>
+class GPUDeviceQueueLease
+    : public GPUDeviceLease<Device>
+{
+public:
+    GPUDeviceQueueLease(int index,
+                        std::shared_ptr<Device> device,
+                        const std::string& error)
+        : GPUDeviceLease<Device>(index, std::move(device), error)
+    {
+        if ( this->sharedDevice() ) {
+            _queue.emplace( *this->sharedDevice() );
+            if ( !_queue->native() ) {
+                this->setError( _queue->error() );
+            }
+        }
+    }
+
+    virtual bool ok() const OVERRIDE { return _queue && _queue->native(); }
+
+    Queue& queue() { return *_queue; }
+    Device& apiDevice() const { return *this->sharedDevice(); }
+
+private:
+    std::optional<Queue> _queue; // (back to the Device's pool, waiting for its commands, before the Device may go)
 };
 
 /**

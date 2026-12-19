@@ -276,6 +276,10 @@ struct OutputSchedulerThreadPrivate
     // then (startRender() of a playback restart). INT_MIN from a start that doesn't go on after a displayed frame
     // until the playback displays one.
     int playbackTimelineFrame;
+    // Scheduler thread only: the timeline frame that a fresh start of the playback found, until the playback displays
+    // a frame or a seek restarts it (INT_MIN otherwise): a restart from it, before any frame is displayed, starts
+    // where that start did.
+    int playbackStartTimelineFrame;
     RenderDirectionEnum playbackDirection;
     OutputEffectInstanceWPtr outputEffect; //< The effect used as output device
     RenderEngine* engine;
@@ -316,6 +320,7 @@ struct OutputSchedulerThreadPrivate
         , lastFramePushedIndex(0)
         , expectFrameToRender(0)
         , playbackTimelineFrame( std::numeric_limits<int>::min() )
+        , playbackStartTimelineFrame( std::numeric_limits<int>::min() )
         , playbackDirection(eRenderDirectionForward)
         , outputEffect(effect)
         , engine(engine)
@@ -473,11 +478,9 @@ struct OutputSchedulerThreadPrivate
                                        unsigned int frameStep,
                                        int* nextFrame,
                                        RenderDirectionEnum* newDirection);
-    static void getNearestInSequence(RenderDirectionEnum direction,
-                                     int frame,
-                                     int firstFrame,
-                                     int lastFrame,
-                                     int* nextFrame);
+    static int getNearestInRange(int frame,
+                                 int firstFrame,
+                                 int lastFrame);
 
 
     void waitForRenderThreadsToBeDone()
@@ -573,6 +576,15 @@ OutputSchedulerThread::OutputSchedulerThread(RenderEngine* engine,
     setThreadName("Scheduler thread");
 }
 
+void
+OutputSchedulerThread::stopThreadsBeforeDestruction()
+{
+    // the scheduler thread first: once it has quit, it starts no render thread
+    stopThreadBeforeDestruction();
+    stopRenderThreads(0);
+    _imp->waitForRenderThreadsToQuit();
+}
+
 OutputSchedulerThread::~OutputSchedulerThread()
 {
     ///Wake-up all threads and tell them that they must quit
@@ -601,24 +613,28 @@ OutputSchedulerThreadPrivate::getNextFrameInSequence(PlaybackModeEnum pMode,
         return true;
     }
     // At the first frame, a backward loop goes on from the last frame, and a bounce turns forward; a forward playback
-    // just goes on. At the last frame, the same the other way round.
+    // just goes on. At the last frame, the same the other way round. From a frame before the first one or after the
+    // last one (a seek out of the range), the playback goes on in the range from that end itself, not one step past it
+    // (#2856).
+    const int afterFirst = (frame < firstFrame) ? firstFrame : (firstFrame + (int)frameStep);
+    const int beforeLast = (frame > lastFrame) ? lastFrame : (lastFrame - (int)frameStep);
     if (frame <= firstFrame) {
         switch (pMode) {
         case ePlaybackModeLoop:
             if (direction == eRenderDirectionForward) {
-                *nextFrame = firstFrame + frameStep;
+                *nextFrame = afterFirst;
             } else {
                 *nextFrame = lastFrame;
             }
             break;
         case ePlaybackModeBounce:
             *newDirection = eRenderDirectionForward;
-            *nextFrame  = firstFrame + frameStep;
+            *nextFrame = afterFirst;
             break;
         case ePlaybackModeOnce:
         default:
             if (direction == eRenderDirectionForward) {
-                *nextFrame = firstFrame + frameStep;
+                *nextFrame = afterFirst;
                 break;
             } else {
                 return false;
@@ -630,19 +646,19 @@ OutputSchedulerThreadPrivate::getNextFrameInSequence(PlaybackModeEnum pMode,
             if (direction == eRenderDirectionForward) {
                 *nextFrame = firstFrame;
             } else {
-                *nextFrame = lastFrame - frameStep;
+                *nextFrame = beforeLast;
             }
             break;
         case ePlaybackModeBounce:
             *newDirection = eRenderDirectionBackward;
-            *nextFrame = lastFrame - frameStep;
+            *nextFrame = beforeLast;
             break;
         case ePlaybackModeOnce:
         default:
             if (direction == eRenderDirectionForward) {
                 return false;
             } else {
-                *nextFrame = lastFrame - frameStep;
+                *nextFrame = beforeLast;
                 break;
             }
         }
@@ -657,28 +673,15 @@ OutputSchedulerThreadPrivate::getNextFrameInSequence(PlaybackModeEnum pMode,
     return true;
 } // OutputSchedulerThreadPrivate::getNextFrameInSequence
 
-void
-OutputSchedulerThreadPrivate::getNearestInSequence(RenderDirectionEnum direction,
-                                                   int frame,
-                                                   int firstFrame,
-                                                   int lastFrame,
-                                                   int* nextFrame)
+// The frame that a playback started at frame shows first (#2856): frame if it is in the range, else the nearest end of
+// the range (In before it, Out after it), whatever the direction of the playback, which then goes on from that end as
+// its playback mode does there (played once forward from after Out, it shows Out and ends)
+int
+OutputSchedulerThreadPrivate::getNearestInRange(int frame,
+                                                int firstFrame,
+                                                int lastFrame)
 {
-    if ( (frame >= firstFrame) && (frame <= lastFrame) ) {
-        *nextFrame = frame;
-    } else if (frame < firstFrame) {
-        if (direction == eRenderDirectionForward) {
-            *nextFrame = firstFrame;
-        } else {
-            *nextFrame = lastFrame;
-        }
-    } else { // frame > lastFrame
-        if (direction == eRenderDirectionForward) {
-            *nextFrame = lastFrame;
-        } else {
-            *nextFrame = firstFrame;
-        }
-    }
+    return std::max( firstFrame, std::min(frame, lastFrame) );
 }
 
 void
@@ -916,19 +919,44 @@ OutputSchedulerThread::startRender()
     // already displayed, so go on with the next one, in the direction the playback was going. After a seek (the
     // timeline elsewhere), start from the frame sought.
     if ( args->isPlaybackRestart && (startingFrame == _imp->playbackTimelineFrame) ) {
-        int nextFrame;
-        RenderDirectionEnum newDirection;
-        if ( OutputSchedulerThreadPrivate::getNextFrameInSequence(_imp->engine->getPlaybackMode(), _imp->playbackDirection,
-                                                                  startingFrame, firstFrame, lastFrame, frameStep,
-                                                                  &nextFrame, &newDirection) ) {
-            startingFrame = nextFrame;
-            args->processTimelineDirection = newDirection;
-            args->pushTimelineDirection = newDirection;
+        if ( (startingFrame < firstFrame) || (startingFrame > lastFrame) ) {
+            // the frame displayed is out of the range (the In or Out point moved past it, or a seek put it there):
+            // go on from the nearest end of the range, in the direction the playback was going (#2856)
+            args->processTimelineDirection = _imp->playbackDirection;
+            args->pushTimelineDirection = _imp->playbackDirection;
+            startingFrame = OutputSchedulerThreadPrivate::getNearestInRange(startingFrame, firstFrame, lastFrame);
+        } else {
+            int nextFrame;
+            RenderDirectionEnum newDirection;
+            if ( OutputSchedulerThreadPrivate::getNextFrameInSequence(_imp->engine->getPlaybackMode(),
+                                                                      _imp->playbackDirection, startingFrame,
+                                                                      firstFrame, lastFrame, frameStep,
+                                                                      &nextFrame, &newDirection) ) {
+                startingFrame = nextFrame;
+                args->processTimelineDirection = newDirection;
+                args->pushTimelineDirection = newDirection;
+            }
         }
     } else {
         // A fresh start, or a restart after a seek: no frame of this run is displayed yet, so a restart before the
         // first one is displayed (a change right after the start or the seek) starts from the same frame (#2837)
         _imp->playbackTimelineFrame = std::numeric_limits<int>::min();
+        if ( !args->isPlaybackRestart || (startingFrame == _imp->playbackStartTimelineFrame) ) {
+            // The timeline may be out of the range (the viewer's In and Out points): the playback starts at its
+            // nearest end, and the timeline goes there with the first frame shown (#2856). So does a restart before
+            // that frame is shown, the timeline still where the start found it
+            if (!args->isPlaybackRestart) {
+                _imp->playbackStartTimelineFrame = startingFrame;
+            }
+            startingFrame = OutputSchedulerThreadPrivate::getNearestInRange(startingFrame, firstFrame, lastFrame);
+        } else {
+            // A seek during the playback shows the frame sought, in the range or not, then the playback goes on from
+            // it, in the direction the playback was going (which a bounce updates at each end, before the frame
+            // there is displayed), not in the one it started with (#3089)
+            _imp->playbackStartTimelineFrame = std::numeric_limits<int>::min();
+            args->processTimelineDirection = _imp->playbackDirection;
+            args->pushTimelineDirection = _imp->playbackDirection;
+        }
     }
     forward = args->pushTimelineDirection == eRenderDirectionForward;
 
@@ -1274,11 +1302,17 @@ OutputSchedulerThread::threadLoopOnce(const GenericThreadStartArgsPtr &inArgs)
 
             if (_imp->mode == eProcessFrameBySchedulerThread) {
                 processFrame(framesToRender->frames);
-            } else {
-                requestExecutionOnMainThread(framesToRender);
+            } else if ( !requestExecutionOnMainThread(framesToRender) ) {
+                // The scheduler is being destroyed (stopThreadBeforeDestruction()), and so may be its viewer: stop at
+                // once, as for a stop
+                _imp->timer.cancelLastFrame();
+                renderFinished = true;
+                break;
             }
 
             expectedTimeToRenderPreviousIteration = expectedTimeToRender;
+            // a frame is displayed: a restart no longer starts where the start did
+            _imp->playbackStartTimelineFrame = std::numeric_limits<int>::min();
 
             // The timeline shows the frame just displayed (not the next one, which is displayed only after the wait
             // for its time above), unless another thread moved the playhead elsewhere (e.g. to a keyframe, without
@@ -1778,9 +1812,7 @@ OutputSchedulerThread::renderFromCurrentFrame(bool enableRenderStats,
 
     getFrameRangeToRender(firstFrame, lastFrame);
 
-    ///Make sure current frame is in the frame range
-    int currentTime = timelineGetTime();
-    OutputSchedulerThreadPrivate::getNearestInSequence(timelineDirection, currentTime, firstFrame, lastFrame, &currentTime);
+    // startRender() starts from the timeline's frame, moved into the range (#2856)
     OutputSchedulerThreadStartArgsPtr args = std::make_shared<OutputSchedulerThreadStartArgs>(false, enableRenderStats, firstFrame, lastFrame, 1, viewsToRender, timelineDirection);
     args->isPlaybackRestart = isPlaybackRestart;
     startTask(args);
@@ -2063,6 +2095,7 @@ DefaultScheduler::DefaultScheduler(RenderEngine* engine,
 
 DefaultScheduler::~DefaultScheduler()
 {
+    stopThreadsBeforeDestruction();
 }
 
 class DefaultRenderFrameRunnable
@@ -2636,6 +2669,7 @@ ViewerDisplayScheduler::ViewerDisplayScheduler(RenderEngine* engine,
 
 ViewerDisplayScheduler::~ViewerDisplayScheduler()
 {
+    stopThreadsBeforeDestruction();
 }
 
 /**
@@ -2650,6 +2684,9 @@ ViewerDisplayScheduler::processFrame(const BufferedFrames& frames)
 {
     ViewerInstancePtr viewer = _viewer.lock();
 
+    if (!viewer) {
+        return;
+    }
     if ( !frames.empty() ) {
         viewer->aboutToUpdateTextures();
     }
@@ -2682,6 +2719,9 @@ ViewerDisplayScheduler::timelineGoTo(int time)
 {
     ViewerInstancePtr viewer = _viewer.lock();
 
+    if (!viewer) {
+        return;
+    }
     // the playing viewer is the one using the timeline: the timeline change does not make it render the current frame
     // again (Gui::renderViewersAndRefreshKnobsAfterTimelineTimeChange()), which would restart the playback at every
     // frame after a seek that made no viewer the one using the timeline (e.g. Previous Keyframe)
@@ -2847,6 +2887,9 @@ ViewerDisplayScheduler::onRenderStopped(bool /*/aborted*/)
     ///Refresh all previews in the tree
     ViewerInstancePtr viewer = _viewer.lock();
 
+    if (!viewer) {
+        return;
+    }
     viewer->getApp()->refreshAllPreviews();
 
     if ( !viewer->getApp() || viewer->getApp()->isGuiFrozen() ) {
@@ -2857,7 +2900,10 @@ ViewerDisplayScheduler::onRenderStopped(bool /*/aborted*/)
 int
 ViewerDisplayScheduler::getLastRenderedTime() const
 {
-    return _viewer.lock()->getLastRenderedTime();
+    ViewerInstancePtr viewer = _viewer.lock();
+
+    // without a viewer (a scheduler destroyed after it), timelineGoTo() does nothing
+    return viewer ? viewer->getLastRenderedTime() : 0;
 }
 
 ////////////////////////// RenderEngine
@@ -2912,10 +2958,18 @@ RenderEngine::RenderEngine(const OutputEffectInstancePtr& output)
 
 RenderEngine::~RenderEngine()
 {
-    delete _imp->currentFrameScheduler;
-    _imp->currentFrameScheduler = 0;
+    // stop the threads of both schedulers before deleting either: the current-frame renders read scheduler when they
+    // check for abort (isSequentialRenderBeingAborted()), and the sequential threads read currentFrameScheduler when
+    // they abort the renders of the engine (abortRenderingInternal()). The current-frame threads first: the
+    // destructor of the sequential scheduler stops its own threads, which may still abort the stopped current-frame
+    // scheduler, and nothing restarts it, since only the main thread, which runs this destructor, starts its renders.
+    if (_imp->currentFrameScheduler) {
+        _imp->currentFrameScheduler->stopThreadsBeforeDestruction();
+    }
     delete _imp->scheduler;
     _imp->scheduler = 0;
+    delete _imp->currentFrameScheduler;
+    _imp->currentFrameScheduler = 0;
 }
 
 OutputSchedulerThread*
@@ -3605,7 +3659,21 @@ ViewerCurrentFrameRequestScheduler::ViewerCurrentFrameRequestScheduler(ViewerIns
 
 ViewerCurrentFrameRequestScheduler::~ViewerCurrentFrameRequestScheduler()
 {
-    // Should've been stopped before anyway
+    stopThreadsBeforeDestruction();
+}
+
+void
+ViewerCurrentFrameRequestScheduler::stopThreadsBeforeDestruction()
+{
+    // the waits below rely on it: no other thread starts the renders (renderCurrentFrame())
+    assert( QThread::currentThread() == qApp->thread() );
+    // the thread first, which waits for the frames of the renders below
+    stopThreadBeforeDestruction();
+    // then the renders on the global thread pool, which use _imp: the wait for the thread skips them when the thread
+    // had already stopped (onWaitForThreadToQuit()), and the main thread, which runs this function, is the only one
+    // that starts them (renderCurrentFrame())
+    _imp->waitForRunnableTasks();
+    // and the backup thread, which the main thread also gives its tasks to
     if (_imp->backupThread.quitThread(false)) {
         _imp->backupThread.waitForThreadToQuit_enforce_blocking();
     }
@@ -3691,6 +3759,7 @@ ViewerCurrentFrameRequestScheduler::threadLoopOnce(const GenericThreadStartArgsP
         return state;
     }
 
+    // false if the scheduler is being destroyed (the frame is dropped): the quit then stops the thread
     requestExecutionOnMainThread(mtArgs);
 
 #ifdef TRACE_CURRENT_FRAME_SCHEDULER
@@ -3957,6 +4026,7 @@ ViewerCurrentFrameRequestRendererBackup::ViewerCurrentFrameRequestRendererBackup
 
 ViewerCurrentFrameRequestRendererBackup::~ViewerCurrentFrameRequestRendererBackup()
 {
+    stopThreadBeforeDestruction();
 }
 
 GenericSchedulerThread::ThreadStateEnum

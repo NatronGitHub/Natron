@@ -37,9 +37,11 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_OFF
 #include <QTimer>
 GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 
+#include "Engine/EffectInstance.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/OutputSchedulerThread.h" // RenderEngine
+#include "Engine/Project.h"
 #include "Engine/Settings.h"
 #include "Engine/TimeLine.h"
 #include "Engine/ViewIdx.h"
@@ -557,6 +559,9 @@ ViewerTab::~ViewerTab()
     } catch (...) {
         qDebug() << "~ViewerTab: LoseFocus failed";
     }
+    // after the LoseFocus actions, which make this viewer the calling viewport again; while its OpenGL widget, a child,
+    // is still alive
+    forgetViewportOfOverlays();
     Gui* gui = getGui();
     if (gui) {
         NodeGraph* graph = nullptr;
@@ -584,6 +589,29 @@ ViewerTab::~ViewerTab()
         }
     }
     _imp->nodesContext.clear();
+}
+
+void
+ViewerTab::forgetViewportOfOverlays()
+{
+    // The overlays whose calling viewport this viewer is (the last one that called their actions) must not keep a
+    // pointer to its OpenGL widget, which is destroyed with it: a plug-in reads the viewport outside the overlay
+    // actions too (the interact properties, from a parameter change), and so do the built-in overlays (#2753).
+    // The tab is deleted later (deleteLater() in Gui::removeViewerTab()), outside the destruction of the viewer node,
+    // which may happen under the lock of its group's nodes that getNodes_recursive() takes. When the application
+    // closes, no overlay action comes any more, and the project's nodes are gone.
+    GuiAppInstancePtr app = _imp->app.lock();
+    if ( !_imp->viewer || !app || app->isClosing() || !app->getProject() ) {
+        return;
+    }
+    NodesList nodes;
+    app->getProject()->getNodes_recursive(nodes, false); // the deleted nodes too, which an undo brings back
+    for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        EffectInstancePtr effect = (*it)->getEffectInstance();
+        if (effect) {
+            effect->forgetViewportForOverlays(_imp->viewer);
+        }
+    }
 }
 
 void

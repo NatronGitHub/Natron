@@ -32,6 +32,7 @@
 #include <cassert>
 #include <cstdio> // for std::remove
 #include <cstring> // for std::memcpy
+#include <new> // for std::bad_alloc
 #include <stdexcept>
 #include <vector>
 #ifndef _WIN32
@@ -521,11 +522,27 @@ public:
                 _backingFile.swap(other._backingFile);
                 _path = other._path;
             } else {
-                _backingFile->resize( other._buffer->size() * sizeof(DataType) );
+                // The data stays in the file, grown to the size of other (Image::ensureBounds(), #2901), with its disk
+                // space allocated before it is written, as in allocateMMAP() (#192). If that fails (the disk is full),
+                // the file is mapped again at its former size, with its data (the caller keeps its bounds).
+                const std::size_t oldBytes = _backingFile->size();
+                const std::size_t bytes = other._buffer->size() * sizeof(DataType);
+                try {
+                    _backingFile->resize(bytes);
+                    _backingFile->reserve(0, bytes);
+                } catch (const std::exception& e) {
+                    qDebug() << e.what();
+                    try {
+                        _backingFile->resize(oldBytes);
+                    } catch (const std::exception& e2) {
+                        qDebug() << e2.what();
+                    }
+                    throw std::bad_alloc();
+                }
                 assert( _backingFile->data() );
                 const char* src = (const char*)other._buffer->getData();
                 char* dst = (char*)_backingFile->data();
-                std::memcpy( dst, src, other._buffer->size() * sizeof(DataType) );
+                std::memcpy(dst, src, bytes);
             }
         }
     }
@@ -1082,6 +1099,18 @@ public:
 
 protected:
 
+    /// The cache counts this entry by the data size of its params, not by size() (sizeForCacheAccounting()): its
+    /// data is in a file of a non-tiled cache. The bitmap of an Image is then not counted.
+    bool isCountedByParams() const
+    {
+        return isCountedByParams( _data.getStorageMode() );
+    }
+
+    /// the same, for data stored in storage
+    bool isCountedByParams(StorageModeEnum storage) const
+    {
+        return (storage == eStorageModeDisk) && _cache && !_cache->isTileCache();
+    }
 
     void swapBuffer(CacheEntryHelper<DataType, KeyType, ParamsType>& other)
     {
@@ -1112,11 +1141,7 @@ private:
      **/
     std::size_t sizeForCacheAccounting(StorageModeEnum storage) const
     {
-        if ( (storage == eStorageModeDisk) && _cache && !_cache->isTileCache() ) {
-            return getSizeInBytesFromParams();
-        }
-
-        return size();
+        return isCountedByParams(storage) ? getSizeInBytesFromParams() : size();
     }
 
     virtual TileCacheFilePtr allocTile(std::size_t *dataOffset) OVERRIDE FINAL

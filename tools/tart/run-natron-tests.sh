@@ -32,12 +32,16 @@
 #                                   NAME-unit_tests_failures/ directory (only if a test failed)
 #   NAME-tests.log                  runTests.sh's output
 #   NAME-plugins-<repository>.*     with PLUGIN_SUITES=1, each plug-in suite's results
+# The tests use the blender OpenColorIO config (Natron-Tests' OCIO references name its color
+# spaces), which Natron.app doesn't bundle: OCIO_CONFIGS_SRC is an OpenColorIO-Configs folder that
+# has it; by default (this script in a Natron checkout), the tag archive of the checkout's
+# OpenColorIO-Configs version is downloaded.
 # Exit status: 0 if every test passed or is a known failure, 1 otherwise: a test failed that isn't
 # a known failure, a known failure passed (UNEXPECTED PASS), the suite did not run, or (with
 # PLUGIN_SUITES=1) a plug-in suite failed.
 set -euo pipefail
 
-[ $# = 4 ] || { sed -n 2,37p "$0"; exit 2; }
+[ $# = 4 ] || { sed -n 2,41p "$0"; exit 2; }
 SRC=$1
 [ -f "$2/integration/runTests.sh" ] ||
     { echo "$2 has no integration/runTests.sh: use a Natron-Tests with the integration/ and parity/ layout" >&2; exit 2; }
@@ -121,6 +125,18 @@ exit 124 if $timedout;
 exit($st & 127 ? 128 + ($st & 127) : $st >> 8);
 EOF
 chmod +x "$work/bin/gtimeout"
+
+if [ -z "${OCIO_CONFIGS_SRC:-}" ]; then
+    here=$(cd "$(dirname "$0")" && pwd)
+    [ -f "$here/../jenkins/release-ref.sh" ] ||
+        { echo "OCIO_CONFIGS_SRC is not set, and $0 is not in a Natron checkout: set it to an OpenColorIO-Configs folder" >&2; exit 2; }
+    # shellcheck source=../jenkins/release-ref.sh
+    . "$here/../jenkins/release-ref.sh"
+    OCIO_CONFIGS_SRC=$work/OpenColorIO-Configs
+    "$here/../../.github/workflows/download_test_data.sh" ocio "$(natron_ocio_configs_version "" "$here/../..")" "$OCIO_CONFIGS_SRC"
+fi
+OCIO_CONFIGS_SRC=$(cd "$OCIO_CONFIGS_SRC" && pwd)
+[ -f "$OCIO_CONFIGS_SRC/blender/config.ocio" ] || { echo "$OCIO_CONFIGS_SRC has no blender/config.ocio" >&2; exit 2; }
 ln -s gtimeout "$work/bin/timeout"
 
 log "Natron.app: $KNOWN_FAILURES_ARCH; machine: $(uname -m); tests: $TESTS_PART"
@@ -135,7 +151,7 @@ if [ "$TESTS_PART" != gui ]; then
             ${ALL_PROXY:+ALL_PROXY=$ALL_PROXY NO_PROXY=localhost,127.0.0.1} \
             ${TEST:+"TEST=$TEST"} ${TESTCUSTOM:+"TESTCUSTOM=$TESTCUSTOM"} KNOWN_FAILURES_ARCH="$KNOWN_FAILURES_ARCH" \
             NATRON_DISK_CACHE_PATH="$work/NatronTmpCacheDir" \
-            OCIO="$APP/Contents/Resources/OpenColorIO-Configs/blender/config.ocio" \
+            OCIO="$OCIO_CONFIGS_SRC/blender/config.ocio" \
             FFMPEG="$APP/Contents/MacOS/ffmpeg" COMPARE="$APP/Contents/MacOS/idiff" \
             "$work/bin/gtimeout" -s KILL "$TEST_TIMEOUT" /bin/bash runTests.sh "$APP/Contents/MacOS/NatronRenderer" \
             > "$OUT/$NAME-tests.log" 2>&1) || status=$?
@@ -206,7 +222,7 @@ if [ "$PLUGIN_SUITES" = 1 ]; then
     env -i HOME="$HOME" USER="$USER" LOGNAME="$USER" SHELL=/bin/bash TMPDIR="${TMPDIR:-/tmp}" LANG=en_US.UTF-8 \
         PATH="$work/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
         ${ALL_PROXY:+ALL_PROXY=$ALL_PROXY NO_PROXY=localhost,127.0.0.1} ${NATRON_COMMIT:+"NATRON_COMMIT=$NATRON_COMMIT"} \
-        ${PYTEST:+"PYTEST=$PYTEST"} KNOWN_FAILURES_ARCH="$KNOWN_FAILURES_ARCH" OCIO="$APP/Contents/Resources/OpenColorIO-Configs/blender/config.ocio" \
+        ${PYTEST:+"PYTEST=$PYTEST"} KNOWN_FAILURES_ARCH="$KNOWN_FAILURES_ARCH" OCIO="$OCIO_CONFIGS_SRC/blender/config.ocio" \
         PLUGIN_SUITES_ALLOW_SKIP=$allow_skip \
         "$work/bin/gtimeout" -s TERM -k 60 "${PLUGIN_SUITES_TIMEOUT:-3600}" /bin/bash "$SUITES_SCRIPT" "$NT" "$bin" "$APP/Contents/Plugins/OFX/Natron" "$OUT" "$NAME" || pstatus=$?
     log "run_plugin_suites.sh exited with status $pstatus"

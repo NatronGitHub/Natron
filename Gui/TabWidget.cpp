@@ -899,7 +899,8 @@ TabWidget::moveProgressPanelHere()
 
 TabWidget*
 TabWidget::splitInternal(bool autoSave,
-                         Qt::Orientation orientation)
+                         Qt::Orientation orientation,
+                         bool newPaneFirst)
 {
     QWidget* parent = parentWidget();
     FloatingWidget* parentIsFloating = 0;
@@ -944,7 +945,7 @@ TabWidget::splitInternal(bool autoSave,
     TabWidget* newTab = new TabWidget(_imp->gui, newSplitter);
     _imp->gui->registerPane(newTab);
     newTab->setObjectName_mt_safe( _imp->gui->getAvailablePaneName() );
-    newSplitter->insertChild_mt_safe(-1, newTab);
+    newSplitter->insertChild_mt_safe(newPaneFirst ? 0 : -1, newTab);
 
     /*Resize the whole thing so each split gets the same size*/
     QSize splitterSize;
@@ -997,6 +998,30 @@ TabWidget*
 TabWidget::splitVertically(bool autoSave)
 {
     return splitInternal(autoSave, Qt::Vertical);
+}
+
+TabWidget*
+TabWidget::paneForDrop(DropRectType type)
+{
+    switch (type) {
+    case eDropRectLeftSplit:
+
+        return splitInternal(true, Qt::Horizontal, true);
+    case eDropRectRightSplit:
+
+        return splitInternal(true, Qt::Horizontal);
+    case eDropRectTopSplit:
+
+        return splitInternal(true, Qt::Vertical, true);
+    case eDropRectBottomSplit:
+
+        return splitInternal(true, Qt::Vertical);
+    case eDropRectAll:
+    case eDropRectNone:
+    default:
+
+        return this;
+    }
 }
 
 bool
@@ -1379,17 +1404,7 @@ TabWidget::dropEvent(QDropEvent* e)
     ScriptObject* obj;
     _imp->gui->findExistingTab(name.toStdString(), &w, &obj);
     if (w && obj) {
-        TabWidget* where = 0;
-        if (_imp->transparentFloatingWidget->getDropType() == eDropRectLeftSplit) {
-            splitHorizontally();
-            where = this;
-        } else if (_imp->transparentFloatingWidget->getDropType() == eDropRectRightSplit) {
-            where = splitHorizontally();
-        } else {
-            where = this;
-        }
-        assert(where);
-        moveTab(w, obj, where);
+        moveTab( w, obj, paneForDrop( _imp->transparentFloatingWidget->getDropType() ) );
     }
     _imp->drawDropRect = false;
     setFrameShape(QFrame::NoFrame);
@@ -1492,6 +1507,9 @@ getDropRectType(const TabWidget* pane,
 
     if ( (localPos.x() < 0) || (localPos.x() >= w) || (localPos.y() < 0) || (localPos.y() >= h) ) {
         return TabWidget::eDropRectNone;
+    } else if ( pane->count() == 0 ) {
+        // a split of an empty pane would leave an empty pane (e.g. the only tab of a pane dropped back on it)
+        return TabWidget::eDropRectAll;
     } else if ( header && header->geometry().contains( localPos.toPoint() ) ) {
         return TabWidget::eDropRectAll;
     } else if (localPos.x() / (double)w < TAB_DRAG_WIDGET_PERCENT_FOR_SPLITTING) {
@@ -1667,23 +1685,7 @@ TabWidget::stopDragTab(const QPoint & globalPos)
         if (topLvlTabWidget) {
             TabWidget::DropRectType dropType = getDropRectType(topLvlTabWidget, globalPos);
 
-            TabWidget* where = 0;
-            if (dropType == eDropRectLeftSplit) {
-                topLvlTabWidget->splitHorizontally();
-                where = topLvlTabWidget;
-            } else if (dropType == eDropRectRightSplit) {
-                where = topLvlTabWidget->splitHorizontally();
-            } else if (dropType == eDropRectTopSplit) {
-                topLvlTabWidget->splitVertically();
-                where =  topLvlTabWidget;
-            } else if (dropType == eDropRectBottomSplit) {
-                where = topLvlTabWidget->splitVertically();
-            } else {
-                where = topLvlTabWidget;
-            }
-            assert(where);
-
-            where->appendTab(draggedPanel, obj);
+            topLvlTabWidget->paneForDrop(dropType)->appendTab(draggedPanel, obj);
             foundTabWidgetUnderneath = true;
         }
     }

@@ -75,38 +75,28 @@ deviceInfo(const CU::DeviceInfo& d)
 
 /// a frame's stream on one device; the device lives as long as its streams
 class CUDAQueueLease
-    : public GPUQueueLease
+    : public GPUDeviceLease<CU::Device>
 {
 public:
     CUDAQueueLease(int index,
-                   const std::shared_ptr<CU::Device>& device,
+                   std::shared_ptr<CU::Device> device,
                    const std::string& error)
-        : _index(index)
-        , _device(device)
-        , _error(error)
+        : GPUDeviceLease<CU::Device>(index, std::move(device), error)
     {
-        if (_device) {
-            _stream.emplace(*_device);
+        if ( sharedDevice() ) {
+            _stream.emplace( *sharedDevice() );
         }
     }
 
-    // (the stream, waited for and given back, before the device)
-    ~CUDAQueueLease() override = default;
-
-    int device() const override { return _index; }
     bool ok() const override { return _stream.has_value(); }
-    std::string error() const override { return _error; }
-    // no Device (it couldn't be created: cudaDevice() disabled it), or a sticky error on its context
-    bool deviceLost() const override { return !_device || !_device->usable(); }
+    // no Device (it couldn't be created), or a sticky error on its context
+    bool deviceLost() const override { return !sharedDevice() || !sharedDevice()->usable(); }
 
-    CU::Device& cudaDevice() const { return *_device; }
+    CU::Device& cudaDevice() const { return *sharedDevice(); }
     CU::Stream& stream() { return *_stream; }
 
 private:
-    const int _index;
-    const std::shared_ptr<CU::Device> _device; // (first: destroyed last)
-    std::optional<CU::Stream> _stream;
-    const std::string _error;
+    std::optional<CU::Stream> _stream; // (waited for and given back before the Device may go)
 };
 
 /// the device's primary context current on a thread of the multi-thread suite, so that the plug-in's kernels run on
@@ -134,7 +124,7 @@ class CUDARenderSession
 public:
     CUDARenderSession(OFX::Host::ImageEffect::Instance& effect,
                       CUDAQueueLease& queue)
-        : GPURenderSession(GPUApi::CUDA)
+        : GPURenderSession(GPUApi::CUDA, queue)
         , _effect(effect)
         , _queue(queue)
     {
@@ -171,7 +161,6 @@ public:
     OFX::Host::ImageEffect::GPURenderScope::API scopeApi() const override { return OFX::Host::ImageEffect::GPURenderScope::API::CUDA; }
     // the CUstream, nullptr if the plug-in or the host doesn't support streams (then the session opened none)
     void* nativeQueue() const override { return _session->stream().native(); }
-    int device() const override { return _queue.device(); }
     std::string deviceName() const override { return _queue.cudaDevice().info().name; }
     const OFX::Host::ImageEffect::Instance& effect() const override { return _effect; }
 
@@ -187,29 +176,24 @@ class CUDABackend
 public:
     CUDABackend()
         : GPUBufferBackend(GPUApi::CUDA)
+        , _devices([this](const CU::DeviceInfo& info, std::string* error) {
+            // by its UUID (the ordinals change with CUDA_VISIBLE_DEVICES and CUDA_DEVICE_ORDER)
+            return CU::createDeviceWithUUID(_hooks, info.uuid, error);
+        })
     {
     }
 
     bool probe(std::string* why) override
     {
-        std::vector<std::shared_ptr<CU::Device> > old;
-        {
-            std::lock_guard<std::mutex> lock(_mutex);
-            _hooks = makeHooks();
-            old.swap(_devices); // (no render runs: no stream uses them)
-        }
-        old.clear();
+        _devices.reset({}); // (no render runs: no stream uses them)
+        _hooks = makeHooks();
         std::string error;
         const std::vector<CU::DeviceInfo> listed = CU::listDevices(_hooks, &error);
         std::vector<GPUDeviceInfo> devices;
         for (const CU::DeviceInfo& d : listed) {
             devices.push_back( deviceInfo(d) );
         }
-        {
-            std::lock_guard<std::mutex> lock(_mutex);
-            _infos = listed;
-            _devices.assign( listed.size(), std::shared_ptr<CU::Device>() );
-        }
+        _devices.reset(listed);
         setDevices(devices);
         if ( listed.empty() ) {
             if (why) {
@@ -235,22 +219,13 @@ public:
         host.setStringProperty(kOfxImageEffectPropCudaStreamSupported, supported);
     }
 
-    GPUSupport pluginSupport(const OFX::Host::ImageEffect::Instance& effect) const override
-    {
-        return bufferApiSupport( GPUApi::CUDA, effect.getProps() );
-    }
-
-    GPUSupport descriptorSupport(const OFX::Host::Property::Set& descriptor) const override
-    {
-        return bufferApiSupport(GPUApi::CUDA, descriptor);
-    }
-
     std::unique_ptr<GPUQueueLease> takeQueue(int device) override
     {
         std::string error;
-        const std::shared_ptr<CU::Device> d = cudaDevice(device, &error);
+        // (a Device that can't be created disables its device: the lease's deviceLost(), GPUFrameResources::acquire())
+        std::shared_ptr<CU::Device> d = _devices.device(device, &error);
 
-        return std::unique_ptr<GPUQueueLease>( new CUDAQueueLease(device, d, error) );
+        return std::unique_ptr<GPUQueueLease>( new CUDAQueueLease( device, std::move(d), error ) );
     }
 
     std::unique_ptr<GPURenderSession> openSession(OFX::Host::ImageEffect::Instance& effect,
@@ -266,15 +241,10 @@ public:
         return std::unique_ptr<GPURenderSession>( new CUDARenderSession(effect, q) );
     }
 
-    std::unique_ptr<GPUThreadScope> threadScope(int device) const override
+    std::unique_ptr<GPUThreadScope> threadScope(const GPUQueueLease& queue) const override
     {
-        std::shared_ptr<CU::Device> d;
-        {
-            std::lock_guard<std::mutex> lock(_mutex);
-            if ( (device >= 0) && ( device < static_cast<int>( _devices.size() ) ) ) {
-                d = _devices[device];
-            }
-        }
+        // the Device of the queue, which the lease keeps (not looked up again in the table)
+        const std::shared_ptr<CU::Device>& d = static_cast<const CUDAQueueLease&>(queue).sharedDevice();
 
         return d ? std::unique_ptr<GPUThreadScope>( new CUDAThreadScope(d) ) : nullptr;
     }
@@ -320,44 +290,8 @@ private:
         return hooks;
     }
 
-    /// the Device of index device (created on first use, by its UUID), nullptr if it can't be created (then *error)
-    std::shared_ptr<CU::Device> cudaDevice(int device,
-                                           std::string* error)
-    {
-        CU::Hooks hooks;
-        std::string uuid;
-        {
-            std::lock_guard<std::mutex> lock(_mutex);
-            if ( (device < 0) || ( device >= static_cast<int>( _devices.size() ) ) ) {
-                *error = "no CUDA device " + std::to_string(device);
-
-                return nullptr;
-            }
-            if (_devices[device]) {
-                return _devices[device];
-            }
-            hooks = _hooks;
-            uuid = _infos[device].uuid;
-        }
-        // (created without the lock: it calls the driver; two frames may create it at once, the first one is kept)
-        std::shared_ptr<CU::Device> created( CU::createDeviceWithUUID(hooks, uuid, error).release() );
-        if (!created) {
-            disableDevice(device, *error);
-
-            return nullptr;
-        }
-        std::lock_guard<std::mutex> lock(_mutex);
-        if (!_devices[device]) {
-            _devices[device] = created;
-        }
-
-        return _devices[device];
-    }
-
-    mutable std::mutex _mutex;
-    CU::Hooks _hooks;
-    std::vector<CU::DeviceInfo> _infos;                  // the devices listed by probe()
-    std::vector<std::shared_ptr<CU::Device> > _devices;  // their Device, once created
+    CU::Hooks _hooks;  // (set by probe(), while no render runs)
+    GPUDeviceTable<CU::DeviceInfo, CU::Device> _devices; // (after _hooks, which its Create uses)
 };
 
 NATRON_NAMESPACE_ANONYMOUS_EXIT

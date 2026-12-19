@@ -62,6 +62,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include "Gui/ProjectGui.h"
 #include "Gui/ToolButton.h"
 #include "Gui/RenderStatsDialog.h"
+#include "Gui/SpinBox.h" // KnobSpinBox::endKeptEdits()
 #include "Gui/PythonPanels.h"
 #include "Gui/ViewerTab.h"
 
@@ -266,6 +267,10 @@ Gui::abortProject(bool quitApp,
 
         return quitApp;
     }
+
+    // a parameter's edit kept in an inactive window is committed: the question whether to save the project
+    // includes it
+    KnobSpinBox::endKeptEdits(0);
 
     // stop viewers before anything else
     std::list<ViewerTab*> viewers = getViewersList();

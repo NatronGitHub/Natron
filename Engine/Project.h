@@ -32,6 +32,7 @@
 
 #include <map>
 #include <optional>
+#include <string>
 #include <vector>
 
 CLANG_DIAG_OFF(deprecated)
@@ -354,6 +355,13 @@ public:
      **/
     static bool isProjectFile(const QString& filePath) WARN_UNUSED_RETURN;
 
+    /**
+     * @brief The user name written in the project's author fields: the first of candidates that is neither null nor
+     * empty (the account name, then the environment variables that name the user), else lastResort. The account name
+     * is null when the user ID has no entry in the password database (a container run with a numeric --user).
+     **/
+    static std::string chooseUserName(const std::vector<const char*>& candidates, const std::string& lastResort) WARN_UNUSED_RETURN;
+
     // Whether the suffix of filePath is NATRON_PYTHON_FILE_EXT (resp. NATRON_PROJECT_FILE_EXT), case-insensitively
     static bool hasPythonFileExtension(const QString& filePath) WARN_UNUSED_RETURN;
     static bool hasProjectFileExtension(const QString& filePath) WARN_UNUSED_RETURN;
@@ -482,6 +490,12 @@ public:
      * @brief Remove all the autosave files from the disk.
      **/
     static void clearAutoSavesDir();
+
+    /**
+     * @brief Removes the auto-saves of the folder dirPath, as clearAutoSavesDir() does for the auto-saves folder.
+     **/
+    static void clearAutoSaves(const QString& dirPath);
+
     void removeLastAutosave();
 
     /**
@@ -533,19 +547,26 @@ public:
     void getEnvironmentVariables(std::map<std::string, std::string>& env) const;
 
     /**
-     * @brief Expands the environment variables in the given string that are found in env
+     * @brief Expands the project path variable of env that str starts with, as long as there is one (a variable's
+     * value may start with another variable, up to NATRON_PROJECT_ENV_VAR_MAX_RECURSION times). "[Name]" alone is the
+     * value of Name, "[Name]rest" is the value followed by rest; an unknown [Name] stays as it is. The second
+     * function expands one variable and returns true if str started with it.
      **/
     static void expandVariable(const std::map<std::string, std::string>& env, std::string& str);
     static bool expandVariable(const std::string& varName, const std::string& varValue, std::string& str);
 
     /**
-     * @brief Try to find in str a variable from env. The longest match is replaced by the variable name.
+     * @brief Replaces the start of str by [Name], for the variable of env with the longest value that is str itself or
+     * a folder that contains it, matched on whole folder names ('/' or '\'): with [Project] = /a/b, /a/b gives
+     * [Project], /a/b/x gives [Project]/x, and /a/bc stays as it is. Values that start with a variable are not
+     * expanded first.
      **/
     static void findReplaceVariable(const std::map<std::string, std::string>& env, std::string& str);
 
     /**
-     * @brief Make the given string relative to the given variable.
-     * If the path indicated by varValue doesn't exist then str will be unchanged.
+     * @brief Makes the path str relative to the folder varValue, as [varName]...: the folder itself gives [varName],
+     * a path in it [varName]/rest, and any other path [varName]/<relative path> (e.g. [varName]/../x). str is
+     * unchanged when varValue is empty or when there is no relative path (another drive or share on Windows).
      **/
     static void makeRelativeToVariable(const std::string& varName, const std::string& varValue, std::string& str);
     static bool isRelative(const std::string& str);
@@ -725,8 +746,10 @@ private:
     // for with a version that is not installed
     std::list<PyPlugVersionNode> loadPythonProjectInternal(const QString & path, const QString & name) WARN_UNUSED_RETURN;
 
-    // The end of both loads: takes the project lock (a lock file), unless an auto-save was loaded, runs the
-    // afterProjectLoad callback and processes the pending events
+    // The end of both loads: takes the project lock (a lock file), unless an auto-save was loaded, and processes the
+    // pending events, while an .ntp project still counts as loading (isLoadingProject()). The afterProjectLoad callback
+    // (ProjectPrivate::runOnProjectLoadCallback()) runs after the load, in loadProjectImpl(), once the project no
+    // longer counts as loading.
     void finishLoad(bool isAutoSave);
 
     QString saveProjectInternal(const QString & path, const QString & name, bool autosave, bool updateProjectProperties, QStringList* warnings,

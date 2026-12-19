@@ -1335,11 +1335,11 @@ OfxHost::loadOFXPlugins(IOPluginsMap* readersMap,
             if (api == GPUApi::OpenGL) {
                 continue;
             }
-            const GPUApiBackend* backend = appPTR->getGPUBackend(api);
-            if (backend) {
-                natronPlugin->setGPUSupport( api, backend->descriptorSupport( p->getDescriptor().getProps() ) );
+            const GPUSupport support = bufferApiSupport( api, p->getDescriptor().getProps() );
+            if ( appPTR->getGPUBackend(api) ) {
+                natronPlugin->setGPUSupport(api, support);
             }
-            if (bufferApiSupport( api, p->getDescriptor().getProps() ) != GPUSupport::None) {
+            if (support != GPUSupport::None) {
                 declared |= gpuApiBit(api);
             }
         }

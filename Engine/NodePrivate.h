@@ -81,12 +81,20 @@ public:
     mutable QMutex compsMutex;
     //Stores the components available at build time of the choice menu
     std::vector<std::pair<ImagePlaneDesc, NodeWPtr> > compsAvailable;
+    // the channel was left at its default by a project older than Natron 2.6: it is the 5th entry of the menu, as in
+    // Natron 2.5 (None when the menu has none), not Color.A (Node::refreshChannelSelectors()). Not saved: it stays set
+    // during the session, so that an input connected or changed later gets the channel that Natron 2.5 gave it, until
+    // the menu first has a 5th entry (Color.A of an RGBA input, which the mask then keeps, also on an alpha-only input,
+    // as in Natron 2.5) or the user or a script chooses a channel (Node::onEffectKnobValueChanged(); a reset to the
+    // default keeps it).
+    bool natron25Default;
 
     MaskSelector()
         : enabled()
         , channel()
         , compsMutex()
         , compsAvailable()
+        , natron25Default(false)
     {
     }
 
@@ -99,6 +107,7 @@ public:
     {
         enabled = other.enabled;
         channel = other.channel;
+        natron25Default = other.natron25Default;
         QMutexLocker k(&compsMutex);
         compsAvailable = other.compsAvailable;
     }
@@ -329,6 +338,10 @@ public:
     AppInstanceWPtr app; // pointer to the app: needed to access the application's default-project's format
     bool isPartOfProject;
     bool knobsInitialized;
+    // the values of the knobs that the OpenFX plug-in declared, as it saw them in its create instance action, in a node
+    // that a PyPlug's script made while a project loaded: it is told of those that differ once the inputs are restored
+    // (Node::recordKnobsSeenByCreateInstance(), main thread only, #2796)
+    std::vector<std::pair<KnobIWPtr, std::string> > knobsSeenByCreateInstance;
     std::atomic<bool> inputsInitialized; // written by the main thread, read by render threads
     mutable QMutex outputsMutex;
     NodesWList outputs, guiOutputs;

@@ -313,6 +313,9 @@ The other controls of the player are:
 **Playback in and out points**
    The two boxes at the ends of the player set the range that is played.
    The buttons next to them set the in or out point to the current frame.
+   Play from a frame outside the range starts at the nearest end of the
+   range. Played once, from past the end in the direction of play, it shows
+   only that end.
 
 **Current frame**
    The box between the play buttons. Type a frame number to go there.

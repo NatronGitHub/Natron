@@ -227,6 +227,8 @@ public Q_SLOTS:
     virtual bool isDraftRenderEnabled() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual void setDraftRenderEnabled(bool b) OVERRIDE FINAL;
     virtual bool isRenderStatsActionChecked() const OVERRIDE FINAL;
+    // a copy (Python's app.saveProjectCopy()) includes a parameter's edit kept in an inactive window, as save()
+    virtual bool saveTemp(const std::string& filename, ProjectFileFormatEnum format = eProjectFileFormatNone) OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool save(const std::string& filename, ProjectFileFormatEnum format = eProjectFileFormatNone) OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool saveAs(const std::string& filename, ProjectFileFormatEnum format = eProjectFileFormatNone) OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual AppInstancePtr loadProject(const std::string& filename,

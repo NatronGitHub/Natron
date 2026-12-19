@@ -202,13 +202,26 @@ protected:
         return dynamic_cast<OutputEffectInstance*>( _output->getEffectInstance().get() );
     }
 
-    // Waits until the render is not running anymore; returns false after timeoutMs
-    bool waitForRenderEnd(int timeoutMs) const
+    // Waits until the render is not running anymore; returns false after timeoutMs, or, if progress is
+    // given, after timeoutMs without a new frame in it (a stall, not a slow render) or after totalTimeoutMs
+    // (0: no total limit)
+    bool waitForRenderEnd(int timeoutMs,
+                          RenderedFrames* progress = NULL,
+                          int totalTimeoutMs = 0) const
     {
-        QElapsedTimer timer;
+        QElapsedTimer timer, total;
         timer.start();
+        total.start();
+        std::size_t nFrames = 0;
         while ( output()->isDoingSequentialRender() ) {
-            if (timer.elapsed() > timeoutMs) {
+            if (progress) {
+                std::lock_guard<std::mutex> l(progress->mutex);
+                if (progress->frames.size() != nFrames) {
+                    nFrames = progress->frames.size();
+                    timer.restart();
+                }
+            }
+            if ( (timer.elapsed() > timeoutMs) || ( progress && (totalTimeoutMs > 0) && (total.elapsed() > totalTimeoutMs) ) ) {
                 return false;
             }
             QCoreApplication::processEvents();
@@ -246,13 +259,26 @@ TEST_F(RenderThreadsTest, NoFrameIsDropped)
         ASSERT_TRUE( bool(engine) );
         // frameRendered is emitted by the render threads (free-for-all scheduling), and a connection
         // without a context object is direct: the slot runs in those threads, at the same time.
+        // Only the frames of the range count, as progress and in the total.
         std::shared_ptr<RenderedFrames> rendered = std::make_shared<RenderedFrames>();
-        NatronTest::ConnectionGuard c( QObject::connect( engine.get(), &RenderEngine::frameRendered, [rendered](int time, double) {
-            std::lock_guard<std::mutex> l(rendered->mutex);
-            rendered->frames.insert(time);
+        const int first = 1 + i * nFrames, last = (i + 1) * nFrames;
+        NatronTest::ConnectionGuard c( QObject::connect( engine.get(), &RenderEngine::frameRendered, [rendered, first, last](int time, double) {
+            if ( (time >= first) && (time <= last) ) {
+                std::lock_guard<std::mutex> l(rendered->mutex);
+                rendered->frames.insert(time);
+            }
         } ) );
-        startRender(1 + i * nFrames, (i + 1) * nFrames);
-        ASSERT_TRUE( waitForRenderEnd(30000) ) << "the render stalled (iteration " << i << ")";
+        startRender(first, last);
+        // A slow runner may take more than 30 s for the 500 frames: fail when no frame comes for 30 s,
+        // or when the render lasts more than totalTimeoutMs.
+        const int totalTimeoutMs = 300000;
+        QElapsedTimer iteration;
+        iteration.start();
+        const bool ended = waitForRenderEnd(30000, rendered.get(), totalTimeoutMs);
+        if ( !ended && (iteration.elapsed() > totalTimeoutMs) ) {
+            FAIL() << "the render did not end within " << totalTimeoutMs / 1000 << " s (iteration " << i << ")";
+        }
+        ASSERT_TRUE(ended) << "the render stalled: no frame for 30 s (iteration " << i << ")";
         std::size_t nRendered;
         {
             std::lock_guard<std::mutex> l(rendered->mutex);
@@ -427,4 +453,38 @@ TEST_F(RenderThreadsTest, CurrentFrameRenderDuringAnAbortedSequentialRenderIsNot
                                                    "aborted";
     hold.release();
     ASSERT_TRUE( waitForRenderEnd(30000) );
+}
+
+// A render engine destroyed while it renders, with no quitEngine() first (#2754): its scheduler stops its thread and its
+// render threads in its own destructor (DefaultScheduler), not in ~OutputSchedulerThread() and
+// ~GenericSchedulerThread(), where the threads still running would call the virtual functions of an object that is no
+// longer a DefaultScheduler (a pure virtual call, or a use of destroyed members, which ThreadSanitizer reports). Each
+// engine is destroyed once a frame has rendered, so that its threads run.
+TEST_F(RenderThreadsTest, EngineDestroyedWhileRendering)
+{
+    if ( skipped() ) {
+        return;
+    }
+    ASSERT_TRUE( _output && output() );
+    OutputEffectInstancePtr effect = std::dynamic_pointer_cast<OutputEffectInstance>( _output->getEffectInstance() );
+    ASSERT_TRUE( bool(effect) );
+    for (int i = 0; i < 5; ++i) {
+        std::unique_ptr<RenderEngine> engine( new RenderEngine(effect) );
+        // emitted by the render threads: the threads run when it is
+        std::shared_ptr<std::atomic<int> > rendered = std::make_shared<std::atomic<int> >(0);
+        QObject::connect( engine.get(), &RenderEngine::frameRendered, [rendered](int, double) {
+            ++*rendered;
+        } );
+        engine->renderFrameRange( false /*isBlocking*/, false /*enableRenderStats*/, 1 + i * 100000, (i + 1) * 100000,
+                                  1 /*frameStep*/, std::vector<ViewIdx>( 1, ViewIdx(0) ), eRenderDirectionForward );
+        QElapsedTimer timer;
+        timer.start();
+        while ( (*rendered == 0) && (timer.elapsed() < 30000) ) {
+            QCoreApplication::processEvents();
+            QThread::msleep(1);
+        }
+        ASSERT_LT( 0, rendered->load() ) << "no frame rendered (iteration " << i << ")";
+        engine.reset(); // also disconnects frameRendered
+    }
+    ASSERT_TRUE( waitForRenderEnd(30000) ) << "the destroyed engines left the output node rendering";
 }

@@ -279,7 +279,7 @@ ScaleSliderQWidget::zoomRange()
 void
 ScaleSliderQWidget::enterEvent(QtCompat::QEnterEvent* e)
 {
-    if ( Gui::isFocusStealingPossible() ) {
+    if ( Gui::isFocusStealingPossible(this) ) {
         setFocus();
     }
     QWidget::enterEvent(e);

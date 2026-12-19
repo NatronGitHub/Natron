@@ -17,7 +17,11 @@ name: Linux packages
 #    glibc, libstdc++ and X11/GL libraries than Rocky Linux 9's. The runner image has much more
 #    than a desktop, so only the Rocky Linux 9 job (and checkBundle) catches a library missing
 #    from the archive. Job 4 (test_latest) also runs the JPEG XL round trip (Tests/gui/headless_jpegxl_roundtrip.py,
-#    #980) with the archive's NatronRenderer, where it must not skip.
+#    #980) with the archive's NatronRenderer, where it must not skip;
+# 5. the tutorial projects (#3103): the x86_64 archive's NatronRenderer runs every tutorial project generator
+#    (make_*.py, tools/tutorials/make_tutorial_projects.py) of Natron's Documentation/ and of the bundled plug-ins at
+#    their build commits, checks the projects (no absolute path, they load) and zips them, one <tutorial>.zip each
+#    (tutorials job); see the tutorials_publish job for where they are published.
 # Weekly (Sunday), on demand, and on pre-release tags (v2.6.0-rc1, -beta1, -alpha.1, ...), whose release gets the
 # archives and the test results; never on pull requests. The archives and the test results are
 # kept 14 days as workflow artifacts. On RB-2.6, the weekly and on-demand runs whose packages and
@@ -272,9 +276,10 @@ jobs:
 
   test:
     needs: [build_key, package]
-    # each arch whose archive was built, even if the other one failed; on an unchanged week
-    # (package skipped), the natron-weekly build of that key (#2164)
-    if: ${{ !cancelled() && (needs.package.result != 'skipped' || needs.build_key.outputs.skip == 'true') }}
+    # only once both archives are built: after a failed package job, the tests would only add
+    # failures of their own ("Artifact not found"), #2695; on an unchanged week (package skipped),
+    # the natron-weekly build of that key (#2164)
+    if: ${{ !cancelled() && (needs.package.result == 'success' || needs.build_key.outputs.skip == 'true') }}
     name: Natron-Tests ${{ matrix.arch }}
     timeout-minutes: 345
     strategy:
@@ -339,7 +344,7 @@ jobs:
   test_latest:
     needs: [build_key, package]
     # (as test)
-    if: ${{ !cancelled() && (needs.package.result != 'skipped' || needs.build_key.outputs.skip == 'true') }}
+    if: ${{ !cancelled() && (needs.package.result == 'success' || needs.build_key.outputs.skip == 'true') }}
     name: Natron-Tests ${{ matrix.arch }} on ${{ matrix.runner }}
     timeout-minutes: 345
     strategy:
@@ -364,7 +369,8 @@ jobs:
         persist-credentials: false
     - *get_archive
     - *get_published_archive
-    - name: Install the runtime libraries that every desktop has
+    - &desktop_libraries
+      name: Install the runtime libraries that every desktop has
       run: |
         # Ubuntu's names for the system libraries that the archive never bundles (INSTALL_LINUX.md,
         # "Runtime requirements of the Linux binaries"; the dnf list of natron-test.sh): libgomp,
@@ -395,7 +401,7 @@ jobs:
         tar -xJf dist/*.tar.xz -C "$d"
         P=$(echo "$d"/*-no-installer)
         env -i HOME="$d" PATH=/usr/bin:/bin LANG=C.UTF-8 NATRON_DISK_CACHE_PATH="$d/cache" \
-            NATRON_TEST_REQUIRE_JPEGXL=1 OCIO="$P/Resources/OpenColorIO-Configs/blender/config.ocio" \
+            NATRON_TEST_REQUIRE_JPEGXL=1 OCIO="$P/Resources/OpenColorIO-Configs/natron/config.ocio" \
             timeout -k 10 600 "$P/NatronRenderer" -t "$PWD/Tests/gui/headless_jpegxl_roundtrip.py" < /dev/null
     - uses: actions/upload-artifact@v7
       if: always()
@@ -405,11 +411,146 @@ jobs:
         retention-days: 14
         if-no-files-found: warn
 
+  # The tutorial projects (#3103), made with the x86_64 archive's NatronRenderer (the build's own, so that the
+  # projects are saved in its format) from the generators of Natron (Documentation/) and of the four bundled
+  # plug-in repositories, at the commits of the build key (on a release tag, their Natron-<version> tags). A
+  # generator that fails, or a project that holds an absolute path or doesn't load back, fails the job (the other
+  # tutorials are still zipped). On an unchanged week, on the natron-weekly archive, as the tests.
+  tutorials:
+    needs: [build_key, package]
+    if: ${{ !cancelled() && (needs.package.result != 'skipped' || needs.build_key.outputs.skip == 'true') }}
+    name: Tutorial projects
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        # one arch: the projects are the same on both (a matrix, for the archive steps of test)
+        include:
+        - arch: x86_64
+          runner: ubuntu-26.04
+    runs-on: ${{ matrix.runner }}
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+    - name: The plug-in sources at their build commits
+      env:
+        IO: ${{ needs.build_key.outputs.io_commit }}
+        MISC: ${{ needs.build_key.outputs.misc_commit }}
+        ARENA: ${{ needs.build_key.outputs.arena_commit }}
+        GMIC: ${{ needs.build_key.outputs.gmic_commit }}
+      # no submodules: the generators are the repositories' own files
+      run: |
+        for p in io:$IO misc:$MISC arena:$ARENA gmic:$GMIC; do
+            repo=openfx-${p%%:*} commit=${p#*:}
+            [ -n "$commit" ] || { echo "::error::build_key gave no commit for $repo"; exit 1; }
+            git init -q "plugins/$repo"
+            git -C "plugins/$repo" fetch -q --depth 1 "$GITHUB_SERVER_URL/NatronGitHub/$repo.git" "$commit"
+            git -C "plugins/$repo" checkout -q FETCH_HEAD
+            echo "$repo $(git -C "plugins/$repo" log -1 --format='%h %cs %s')" | tee -a "$GITHUB_STEP_SUMMARY"
+        done
+    - *get_archive
+    - *get_published_archive
+    - *desktop_libraries
+    - name: Run the generators, check and zip the projects
+      run: |
+        d=$(mktemp -d)
+        tar -xJf dist/*.tar.xz -C "$d"
+        P=$(echo "$d"/*-no-installer)
+        # a clean environment, with a new empty HOME, as a user would run it (the generators get their own HOME)
+        env -i HOME="$d" PATH=/usr/bin:/bin LANG=C.UTF-8 \
+            OCIO="$P/Resources/OpenColorIO-Configs/blender/config.ocio" \
+            python3 tools/tutorials/make_tutorial_projects.py run --renderer "$P/NatronRenderer" --out tutorials \
+            --forbid "$d" --forbid "$GITHUB_WORKSPACE" Documentation plugins/openfx-io plugins/openfx-misc \
+            plugins/openfx-arena plugins/openfx-gmic && status=0 || status=$?
+        { echo "### Tutorial projects"; echo; echo '```'; cat tutorials/tutorials.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+        exit "$status"
+    - uses: actions/upload-artifact@v7
+      if: ${{ !cancelled() }}
+      with:
+        name: Natron-tutorials
+        path: tutorials/
+        retention-days: 14
+        if-no-files-found: warn
+
+  # Publish the tutorial projects (#3103), only when every generator passed (and only the zips that the runner checked,
+  # those of tutorials.txt), and, on RB-2.6's weekly and manual runs, only once the natron_testing job has published
+  # the packages:
+  # - RB-2.6, weekly and on demand: each <tutorial>.zip replaces Natron-<branch>-tutorials-<tutorial>.zip (with its
+  #   .sha256) on natron_testing, and goes, dated, to natron-weekly as
+  #   Natron-<branch>-tutorials-<YYYYMMDD>-<commit>-<tutorial>.zip, kept 30 days (the two newest are always kept),
+  #   as the packages (publish_weekly.sh). A tutorial that is no longer made is deleted from natron_testing (its dated
+  #   copies on natron-weekly age out with the prune).
+  # - a v<X.Y>.* tag (pre-release tags, and a stable tag run by hand): the zips are attached to the release of the
+  #   tag, and replace those of the rolling tutorials-<X.Y> pre-release (<tutorial>.zip and .sha256: stable names,
+  #   which the tutorial pages link), where a tutorial that is no longer made is deleted.
+  tutorials_publish:
+    needs: [build_key, package, tutorials, natron_testing]
+    if: ${{ !cancelled() && needs.tutorials.result == 'success' && (inputs.natron_tests_ref || 'master') == 'master' && ((startsWith(github.ref, 'refs/tags/v') && needs.package.result != 'skipped') || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/RB-2.6' && needs.natron_testing.result == 'success')) }}
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: tutorials-${{ github.workflow }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+        sparse-checkout: |
+          .github/workflows/attach_to_prerelease.sh
+          .github/workflows/sdk_release.sh
+        sparse-checkout-cone-mode: false
+    - uses: actions/download-artifact@v8
+      with:
+        name: Natron-tutorials
+        path: tutorials
+    - name: Publish the tutorial projects
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        GH_REPO: ${{ github.repository }}
+        BUILD_DATE: ${{ needs.build_key.outputs.date }}
+      run: |
+        # the zips that the runner checked (the first word of each line of tutorials.txt), never another file
+        zips=()
+        while read -r name _; do
+            [ -f "tutorials/$name" ] || { echo "::error::no tutorials/$name"; exit 1; }
+            zips+=("tutorials/$name")
+        done < tutorials/tutorials.txt
+        [ ${#zips[@]} -gt 0 ] || { echo "::error::no tutorial project in tutorials.txt"; exit 1; }
+        tool=.github/workflows/sdk_release.sh
+        # delete_stale TAG PREFIX SUFFIX: the PREFIX<tutorial>SUFFIX assets (and their .sha256) of no tutorial of this run
+        delete_stale() {
+            gh release view "$1" --json assets --jq '.assets[].name' | while read -r a; do
+                case $a in "$2"*"$3" | "$2"*"$3".sha256) ;; *) continue ;; esac
+                t=${a#"$2"}; t=${t%.sha256}; t=${t%"$3"}
+                printf '%s\n' "${zips[@]}" | grep -qxF -- "tutorials/$t.zip" ||
+                    { echo "deleting $a (no longer made)"; gh release delete-asset "$1" "$a" -y; }
+            done
+        }
+        case $GITHUB_REF in
+        refs/tags/v*)
+            series=$(sed -E 's/^v([0-9]+\.[0-9]+).*/\1/' <<< "$GITHUB_REF_NAME")
+            .github/workflows/attach_to_prerelease.sh "$GITHUB_REF_NAME" "${zips[@]}"
+            "$tool" upload -t "Natron $series tutorial projects" \
+                -N "The projects of the Natron $series tutorials, one zip file each, made by the Natron of the latest $series tag ($GITHUB_REF_NAME) and replaced at each $series tag. The tutorial pages of the user guide link them. Not a release." \
+                "tutorials-$series" "${zips[@]}"
+            delete_stale "tutorials-$series" "" .zip ;;
+        *)
+            # natron_testing (stable names) and natron-weekly (dated, pruned), as publish_weekly.sh does for the packages
+            mkdir dist
+            for z in "${zips[@]}"; do cp "$z" "dist/tutorials-$(basename "$z")"; done
+            "$tool" upload -b tutorials -a "Natron-$GITHUB_REF_NAME-tutorials" natron_testing dist/*.zip
+            delete_stale natron_testing "Natron-$GITHUB_REF_NAME-tutorials-" .zip
+            "$tool" upload -b tutorials -a "Natron-$GITHUB_REF_NAME-tutorials-$BUILD_DATE-${GITHUB_SHA:0:7}" natron-weekly dist/*.zip
+            "$tool" prune -u '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]+' natron-weekly "Natron-$GITHUB_REF_NAME-tutorials-" ;;
+        esac
+
   # pre-release tags only: attach the archives and the test results to the GitHub pre-release
   release:
     needs: [package, test]
-    # what was built, even if one arch failed; never the results of a natron_tests_ref under test
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/') && (inputs.natron_tests_ref || 'master') == 'master' && needs.package.result != 'skipped' }}
+    # only when every arch was built and passed Natron-Tests, as on Windows and macOS: a package is published
+    # together with its test results; never the results of a natron_tests_ref under test
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/') && (inputs.natron_tests_ref || 'master') == 'master' && needs.package.result == 'success' && needs.test.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -429,7 +570,7 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         GH_REPO: ${{ github.repository }}
       run: |
-        # no archive at all (both arches failed): no release
+        # the archives of every arch (the job runs only when they were all built and tested)
         ls -l dist/*.tar.xz
         shopt -s nullglob
         .github/workflows/attach_to_prerelease.sh "$GITHUB_REF_NAME" dist/*.tar.xz dist/*-tests.txt dist/*-tests-summary.txt dist/*-unit_tests_failures.zip
@@ -517,4 +658,5 @@ jobs:
         done
         # first and only line: the Natron commit (the per-arch commits files also have it)
         echo "$GITHUB_SHA" > dist/natron_testing-commit.txt
-        .github/workflows/attach_to_prerelease.sh natron_testing dist/natron_testing-commit.txt
+        # (replaced once the new one is up, as the other stable names: never missing)
+        .github/workflows/sdk_release.sh replace natron_testing dist/natron_testing-commit.txt

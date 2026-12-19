@@ -26,13 +26,14 @@
 #include "Knob.h"
 #include "KnobImpl.h"
 
-#include <algorithm> // min, max
+#include <algorithm> // min, max, find
 #include <atomic>
 #include <cassert>
 #include <stdexcept>
 #include <sstream> // stringstream
 #include <cctype> // isspace
 #include <set>
+#include <utility>
 #include <cstring> // memcpy
 #include <iostream>
 #include <memory>
@@ -2513,11 +2514,24 @@ bool
 KnobHelper::hasAnimation() const
 {
     for (int i = 0; i < getDimension(); ++i) {
-        if (getKeyFramesCount(ViewIdx(0), i) > 0) {
+        if (getKeyFramesCount(ViewIdx(0), i) > 0) { // a linked dimension has the keys of its master (getCurve())
             return true;
         }
-        if ( !getExpression(i).empty() ) {
-            return true;
+        // the expression of the dimension, else that of the dimension it is linked to (slaveTo()), whose value it has
+        KnobIPtr master; // keeps the knob being looked at alive
+        const KnobI* knob = this;
+        int knobDimension = i;
+        for (;;) {
+            if ( !knob->getExpression(knobDimension).empty() ) {
+                return true;
+            }
+            std::pair<int, KnobIPtr> linkedTo = knob->getMaster(knobDimension);
+            if ( !linkedTo.second || (linkedTo.first < 0) ) {
+                break;
+            }
+            master = linkedTo.second;
+            knob = master.get();
+            knobDimension = linkedTo.first;
         }
     }
 
@@ -2846,6 +2860,12 @@ parseTokenFrom(int fromDim,
         if (inStringOrComment) {
             continue;
         }
+        // a method of a parameter: the token comes right after a '.'; the end of a longer name (target(), budget,
+        // thisNode.mygetValue()) is not a call of it
+        if ( (pos == 0) || (str[pos - 1] != '.') ) {
+            inputPos = pos + token.size();
+            continue;
+        }
 
         *tokenStart = pos;
         pos += token.size();
@@ -2862,7 +2882,8 @@ parseTokenFrom(int fromDim,
         }
 
         if ( pos >= str.size() ) {
-            throw std::invalid_argument("Invalid expr");
+            // the method is read, not called, at the end of the expression (f = d.get): no more calls
+            return false;
         }
 
         if (!foundMatchingToken) {
@@ -2937,20 +2958,25 @@ parseTokenFrom(int fromDim,
        The script runs at the top level, after the expression: a dimension that it can't evaluate there, such as the
        variable of a generator or a comprehension (sum(p.getValue(i) for i in range(2))), registers all the dimensions
        (-1) instead of making the script fail, which would refuse the expression. (The variable of a for statement does
-       exist there, with its last value: only that dimension is registered.)
+       exist there, with its last value: only that dimension is registered.) What is not a parameter there registers
+       nothing: an object whose get() is another method (d.get("k", 0) on a dict), or a name that doesn't exist there,
+       such as the argument of a function of the expression.
      */
     std::stringstream ss;
     ss << ".addAsDependencyOf(" << fromDim << ",thisParam," << dimension << ")\n"
        << "except Exception:\n"
-       << "    ";
+       << "    try:\n"
+       << "        ";
     const std::string toInsertTry = ss.str();
     std::stringstream ssAll;
-    ssAll << ".addAsDependencyOf(" << fromDim << ",thisParam,-1)\n";
+    ssAll << ".addAsDependencyOf(" << fromDim << ",thisParam,-1)\n"
+          << "    except Exception:\n"
+          << "        pass\n";
     const std::string toInsertAll = ssAll.str();
 
     // tokenSize = endingParenthesis - tokenStart + 1;
-    if ( (*tokenStart < 2) || (str[*tokenStart - 1] != '.') ) {
-        throw std::invalid_argument("Invalid expr");
+    if (*tokenStart < 2) {
+        throw std::invalid_argument("Invalid expr"); // nothing before the '.'
     }
 
     // Find the start of the symbol: back to an operator, a space, a comma or an opening parenthesis, bracket or brace
@@ -3258,15 +3284,14 @@ KnobHelperPrivate::parseListenersFromExpression(int dimension)
         throw std::runtime_error("KnobHelperPrivate::parseListenersFromExpression(): cannot copy the global variables of __main__");
     }
     std::string error;
-    bool ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, NULL, globals);
+    // The script can fail where the expression itself, which validateExpression() ran in a function at the current
+    // frame, doesn't: at frame 0 (1 / frame) or at the top level. The expression is valid: it registers what the script
+    // registered before it failed (nothing, when the expression failed), and is not refused. A project load
+    // (KnobSerialization::restoreExpressions()) would skip the expressions of the knob's other dimensions.
+    if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, NULL, globals) ) {
+        qDebug() << "the parameters that an expression reads are not all registered:" << error.c_str();
+    }
     Py_DECREF(globals);
-    if ( !error.empty() ) {
-        qDebug() << error.c_str();
-    }
-    assert(ok);
-    if (!ok) {
-        throw std::runtime_error("KnobHelperPrivate::parseListenersFromExpression(): interpretPythonScript(" + script + ") failed!");
-    }
 } // KnobHelperPrivate::parseListenersFromExpression
 
 std::string
@@ -3685,11 +3710,42 @@ KnobHelper::clearExpression(int dimension,
     }
 } // KnobHelper::clearExpression
 
+// The holders of the knobs linked to knob (slaveTo(), not by an expression), and of the knobs linked to those, update
+// their animation flag: a linked knob animates with its master (hasAnimation()).
+static void
+updateHasAnimationOfLinkedHolders(const KnobI& knob,
+                                  std::set<const KnobI*>* visited)
+{
+    KnobI::ListenerDimsMap listeners;
+
+    knob.getListeners(listeners);
+    for (KnobI::ListenerDimsMap::const_iterator it = listeners.begin(); it != listeners.end(); ++it) {
+        KnobIPtr listener = it->first.lock();
+        bool linked = false;
+        for (const KnobI::ListenerDim& dim : it->second) {
+            linked |= dim.isListening && !dim.isExpr;
+        }
+        if ( !listener || !linked || !visited->insert( listener.get() ).second ) {
+            continue;
+        }
+        if ( KnobHolder * holder = listener->getHolder() ) {
+            holder->updateHasAnimation();
+        }
+        updateHasAnimationOfLinkedHolders(*listener, visited);
+    }
+}
+
 void
 KnobHelper::expressionChanged(int dimension)
 {
     if (_imp->holder) {
         _imp->holder->updateHasAnimation();
+    }
+    // also when the change evaluates nothing (refreshListenersAfterValueChange() would clone it to the linked knobs)
+    {
+        std::set<const KnobI*> visited;
+        visited.insert(this);
+        updateHasAnimationOfLinkedHolders(*this, &visited);
     }
 
     if (_signalSlotHandler) {
@@ -4397,9 +4453,21 @@ KnobHelper::slaveToInternal(int dimension,
     assert(other.get() != this);
     assert( 0 <= dimension && dimension < (int)_imp->masters.size() );
 
-    if (other->getMaster(otherDimension).second.get() == this) {
-        //avoid recursion
-        return false;
+    // no cycle of links (getValue() and hasAnimation() follow the chain of masters of a dimension): the chain of
+    // other's dimension doesn't reach this dimension of this knob, which used to be checked for its first link only.
+    // It may go through another dimension of this knob, as projects saved by Natron 2.5 may do: that is no cycle.
+    {
+        std::set<std::pair<const KnobI*, int> > visited;
+        KnobIPtr knob = other;
+        int knobDimension = otherDimension;
+        while ( knob && (knobDimension >= 0) && visited.insert( std::make_pair(knob.get(), knobDimension) ).second ) {
+            if ( (knob.get() == this) && (knobDimension == dimension) ) {
+                return false;
+            }
+            std::pair<int, KnobIPtr> master = knob->getMaster(knobDimension);
+            knob = master.second;
+            knobDimension = master.first;
+        }
     }
     if ( areOfDifferentApps( this, other.get() ) ) {
         // a parameter only follows parameters of its own project
@@ -4737,11 +4805,73 @@ KnobHelper::getKeyFrameIndex(ViewSpec view,
     return curve->keyFrameIndex(time);
 }
 
+namespace {
+// The knobs and dimensions that a walk of the listeners goes through on this thread, from the change to the current
+// one. A listener with two or more dimensions that depend on the change is walked for all its dimensions (-1), so that
+// a walk may come back to a knob and dimension that it is on: with scale.y and scale.z linked to s, and s linked to
+// scale.x, it went back and forth between scale and s until the stack overflowed (#3031). A knob and dimension that is
+// on the path is not entered again; a knob reached by two paths is walked by each.
+typedef std::vector<std::pair<const KnobHelper*, int> > ListenerPath;
+thread_local ListenerPath tRefreshPath; // KnobHelper::refreshListenersAfterValueChange()
+thread_local ListenerPath tClearPath; // KnobHelper::clearListenersExpressionsResults()
+
+// Puts (knob, dimension) on the path until the end of the scope, unless it is on it already
+class ListenerPathStep
+{
+public:
+    ListenerPathStep(ListenerPath& path,
+                     const KnobHelper* knob,
+                     int dimension)
+        : _path(path)
+        , _entered( std::find( path.begin(), path.end(), std::make_pair(knob, dimension) ) == path.end() )
+    {
+        if (_entered) {
+            _path.push_back( std::make_pair(knob, dimension) );
+        }
+    }
+
+    ListenerPathStep(const ListenerPathStep&) = delete;
+    ListenerPathStep& operator=(const ListenerPathStep&) = delete;
+
+    ~ListenerPathStep()
+    {
+        if (_entered) {
+            _path.pop_back();
+        }
+    }
+
+    bool entered() const
+    {
+        return _entered;
+    }
+
+private:
+    ListenerPath& _path;
+    const bool _entered;
+};
+}
+
+KnobHolder::NewListenerPath::NewListenerPath()
+{
+    _saved.swap(tRefreshPath);
+}
+
+KnobHolder::NewListenerPath::~NewListenerPath()
+{
+    tRefreshPath.swap(_saved);
+}
+
 void
 KnobHelper::refreshListenersAfterValueChange(ViewSpec view,
                                              ValueChangedReasonEnum reason,
                                              int dimension)
 {
+    // its listeners are being refreshed already, on this thread: the walk has come back to it (ListenerPath)
+    const ListenerPathStep step(tRefreshPath, this, dimension);
+    if ( !step.entered() ) {
+        return;
+    }
+
     ListenerDimsMap listeners;
 
     getListeners(listeners);
@@ -4798,6 +4928,12 @@ KnobHelper::refreshListenersAfterValueChange(ViewSpec view,
 void
 KnobHelper::clearListenersExpressionsResults(int dimension)
 {
+    // as in refreshListenersAfterValueChange()
+    const ListenerPathStep step(tClearPath, this, dimension);
+    if ( !step.entered() ) {
+        return;
+    }
+
     ListenerDimsMap listeners;
 
     getListeners(listeners);
@@ -7212,6 +7348,7 @@ KnobHolder::endKnobsValuesChanged_public(ValueChangedReasonEnum reason)
     assert( QThread::currentThread() == qApp->thread() );
 
     RECURSIVE_ACTION();
+    const NewListenerPath newPath;
     endKnobsValuesChanged(reason);
 }
 
@@ -7228,6 +7365,7 @@ KnobHolder::onKnobValueChanged_public(KnobI* k,
         return false;
     }
     RECURSIVE_ACTION();
+    const NewListenerPath newPath;
 
     return onKnobValueChanged(k, reason, time, view, originatedFromMainThread);
 }
@@ -7294,13 +7432,27 @@ KnobHolder::resetKnobsToDefaultValues(const std::list<KnobIPtr>& knobs,
         }
     }
 
-    // Then call the knob changed handlers, in one group of value changes: an OpenFX effect gets a single
+    // Then call the knob changed handlers; the value changes were blocked above, so the listeners (slaves,
+    // expressions) were not refreshed either
+    callKnobsChangedHandlers(knobs, eValueChangedReasonRestoreDefault, time, true, dimension);
+}
+
+void
+KnobHolder::callKnobsChangedHandlers(const std::list<KnobIPtr>& knobs,
+                                     ValueChangedReasonEnum reason,
+                                     double time,
+                                     bool refreshListeners,
+                                     int dimension)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+
+    // In one group of value changes: an OpenFX effect gets a single
     // kOfxActionBeginInstanceChanged/kOfxActionEndInstanceChanged pair around the kOfxActionInstanceChanged actions of
     // its parameters. In a block, declared first and ended last: what the plug-in sets in its
     // kOfxActionEndInstanceChanged is evaluated once the action has returned (#2102).
     KnobChanges_RAII changes(this);
     KnobsValuesChangedGroup_RAII group(this);
-    group.setReason(eValueChangedReasonRestoreDefault);
+    group.setReason(reason);
     for (std::list<KnobIPtr>::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
         const KnobIPtr& knob = *it;
         if (!knob) {
@@ -7308,11 +7460,10 @@ KnobHolder::resetKnobsToDefaultValues(const std::list<KnobIPtr>& knobs,
         }
         KnobHolder* holder = knob->getHolder();
         if (holder) {
-            holder->onKnobValueChanged_public(knob.get(), eValueChangedReasonRestoreDefault, time, ViewIdx(0), true);
+            holder->onKnobValueChanged_public(knob.get(), reason, time, ViewIdx(0), true);
         }
-        // the value changes were blocked above, so the listeners (slaves, expressions) were not refreshed
-        if ( !knob->isListenersNotificationBlocked() ) {
-            knob->refreshListenersAfterValueChange(ViewSpec::all(), eValueChangedReasonRestoreDefault, dimension);
+        if ( refreshListeners && !knob->isListenersNotificationBlocked() ) {
+            knob->refreshListenersAfterValueChange(ViewSpec::all(), reason, dimension);
         }
     }
 }

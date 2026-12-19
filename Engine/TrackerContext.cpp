@@ -541,13 +541,17 @@ TrackerContext::isTrackingQueuedOrActive() const
 void
 TrackerContext::abortTracking()
 {
+    // a tracking that was asked for and did not start yet is dropped: abortThreadedTask() does nothing while the
+    // thread is idle (#2239). The thread takes a task and becomes active under the same lock, so a task that
+    // clearQueuedTasks() doesn't drop is aborted.
+    _imp->scheduler.clearQueuedTasks();
     _imp->scheduler.abortThreadedTask();
 }
 
 void
 TrackerContext::abortTracking_blocking()
 {
-    _imp->scheduler.abortThreadedTask();
+    abortTracking();
     _imp->scheduler.waitForAbortToComplete_enforce_blocking();
 }
 
@@ -1314,6 +1318,7 @@ TrackerContext::solveTransformParams()
     _imp->lastSolveRequest.allMarkers = markers;
     _imp->lastSolveRequest.keyframes = keyframes;
     _imp->lastSolveRequest.robustModel = robustModel;
+    _imp->lastSolveRequest.fittingErrorKind = trackerFittingErrorOfMajor( node->getEffectInstance()->getMajorVersion() );
     _imp->lastSolveRequest.maxFittingError = maxFittingError;
 
     switch (transformType) {
@@ -1825,9 +1830,7 @@ TrackScheduler::~TrackScheduler()
 {
     // Stop the thread here, not in ~GenericSchedulerThread(): there, this object is no longer a TrackScheduler, while
     // the running thread still calls its virtual functions (GenericSchedulerThread::run())
-    if ( quitThread(false) ) {
-        waitForThreadToQuit_enforce_blocking();
-    }
+    stopThreadBeforeDestruction();
 }
 
 bool
@@ -1945,6 +1948,7 @@ TrackScheduler::threadLoopOnce(const GenericThreadStartArgsPtr& inArgs)
     // than just render the whole viewer RoI
     const bool doPartialUpdates = numTracks < TRACKER_MAX_TRACKS_FOR_PARTIAL_VIEWER_UPDATE;
     int lastValidFrame = frameStep > 0 ? start - 1 : start + 1;
+    const int noFrameTracked = lastValidFrame;
     bool reportProgress = numTracks > 1 || framesCount > 1;
     EffectInstancePtr effect = _imp->getNode()->getEffectInstance();
     timeval lastProgressUpdateTime;
@@ -1965,6 +1969,12 @@ TrackScheduler::threadLoopOnce(const GenericThreadStartArgsPtr& inArgs)
             return TrackSchedulerPrivate::trackStepFunctor(i, *args, cur);
         };
         while (cur != end) {
+            // Check for abortion, also before the first frame: an abort can come before the tracking starts (#2239)
+            state = resolveState();
+            if ( (state == eThreadStateAborted) || (state == eThreadStateStopped) ) {
+                break;
+            }
+
             ///Launch parallel thread for each track using the global thread pool
             QFuture<bool> future = QtConcurrent::mapped( trackIndexes,
                                                          track );
@@ -2038,12 +2048,6 @@ TrackScheduler::threadLoopOnce(const GenericThreadStartArgsPtr& inArgs)
                 ///Notify we progressed of 1 frame
                 Q_EMIT trackingProgress(progress);
             }
-
-            // Check for abortion
-            state = resolveState();
-            if ( (state == eThreadStateAborted) || (state == eThreadStateStopped) ) {
-                break;
-            }
         } // while (cur != end) {
     } // IsTrackingFlagSetter_RAII
     TrackerContext* isContext = dynamic_cast<TrackerContext*>(_imp->paramsProvider);
@@ -2073,7 +2077,9 @@ TrackScheduler::threadLoopOnce(const GenericThreadStartArgsPtr& inArgs)
 
     //Now that tracking is done update viewer once to refresh the whole visible portion
 
-    if ( _imp->paramsProvider && _imp->paramsProvider->getUpdateViewer() ) {
+    // not if no frame was tracked (an abort before the first frame, an empty range): the timeline would move to the frame
+    // before the start
+    if ( _imp->paramsProvider && _imp->paramsProvider->getUpdateViewer() && (lastValidFrame != noFrameTracked) ) {
         //Refresh all viewers to the current frame
         timeline->seekFrame(lastValidFrame, true, 0, eTimelineChangeReasonOtherSeek);
     }

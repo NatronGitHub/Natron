@@ -27,8 +27,6 @@
 #ifdef NATRON_HAVE_OPENCL
 
 #include <cstdlib>
-#include <map>
-#include <mutex>
 #include <optional>
 
 #include <QtCore/QCoreApplication>
@@ -105,49 +103,7 @@ baseKey(const std::string& key)
     return key.substr(0, hash);
 }
 
-class OpenCLQueueLease
-    : public GPUQueueLease
-{
-public:
-    OpenCLQueueLease(int device,
-                     std::shared_ptr<CL::Device> clDevice,
-                     const std::string& error)
-        : _device(device)
-        , _clDevice( std::move(clDevice) )
-        , _error(error)
-    {
-        if (_clDevice) {
-            _queue.emplace(*_clDevice);
-            if ( !_queue->native() ) {
-                _error = _queue->error();
-            }
-        }
-    }
-
-    virtual ~OpenCLQueueLease()
-    {
-        _queue.reset(); // waits for its commands, before the device may go (clearCaches())
-    }
-
-    virtual int device() const OVERRIDE { return _device; }
-
-    virtual bool ok() const OVERRIDE { return _queue && _queue->native(); }
-
-    virtual std::string error() const OVERRIDE { return _error; }
-
-    // no Device: it couldn't be created (clDeviceFor())
-    virtual bool deviceLost() const OVERRIDE { return !_clDevice; }
-
-    CL::Queue& queue() { return *_queue; }
-
-    CL::Device& clDevice() { return *_clDevice; }
-
-private:
-    const int _device;
-    std::shared_ptr<CL::Device> _clDevice; // (first: destroyed after the queue)
-    std::string _error;
-    std::optional<CL::Queue> _queue;
-};
+using OpenCLQueueLease = GPUDeviceQueueLease<CL::Device, CL::Queue>;
 
 class OpenCLSession
     : public GPURenderSession
@@ -157,7 +113,7 @@ public:
                   OpenCLQueueLease& lease,
                   CL::RenderMode mode,
                   const std::string& deviceName)
-        : GPURenderSession(GPUApi::OpenCL)
+        : GPURenderSession(GPUApi::OpenCL, lease)
         , _effect(effect)
         , _lease(lease)
         , _deviceName(deviceName)
@@ -200,8 +156,6 @@ public:
 
     virtual void* nativeQueue() const OVERRIDE { return _session->ok() ? _lease.queue().native() : nullptr; }
 
-    virtual int device() const OVERRIDE { return _lease.device(); }
-
     virtual std::string deviceName() const OVERRIDE { return _deviceName; }
 
     virtual const OFX::Host::ImageEffect::Instance& effect() const OVERRIDE { return _effect; }
@@ -219,6 +173,9 @@ class OpenCLBackend
 public:
     OpenCLBackend()
         : OpenCLBackendBase()
+        , _devices([this](const CL::DeviceInfo& info, std::string* error) {
+            return CL::createDevice(_hooks, info.platform, info.device, error);
+        })
     {
         _hooks.log = [](OFX::Host::LogLevel level, const std::string& message) {
             logGPUMessage(GPUApi::OpenCL, level, message);
@@ -255,12 +212,7 @@ public:
             }
         }
         GPUDevices::makeKeysUnique(&devices);
-        {
-            std::lock_guard<std::mutex> l(_mutex);
-            _infos = infos;
-            _clDevices.clear();
-            _clDevices.resize( infos.size() );
-        }
+        _devices.reset(infos);
         setDevices(devices);
         if ( hasUsableDevice() ) {
             return true;
@@ -300,26 +252,13 @@ public:
     {
         const bool any = hasUsableDevice();
         bool images = false;
-        {
-            std::lock_guard<std::mutex> l(_mutex);
-            for (std::size_t i = 0; i < _infos.size(); ++i) {
-                if ( _infos[i].imageSupport && usableLocked( (int)i ) ) {
-                    images = true;
-                }
+        for (const CL::DeviceInfo& info : _devices.infos()) {
+            if ( info.imageSupport && (info.gpu || softwareAllowed()) ) {
+                images = true;
             }
         }
         host.setStringProperty(kOfxImageEffectPropOpenCLRenderSupported, any ? "true" : "false");
         host.setStringProperty(kOfxImageEffectPropOpenCLSupported, images ? "true" : "false");
-    }
-
-    virtual GPUSupport pluginSupport(const OFX::Host::ImageEffect::Instance& effect) const OVERRIDE
-    {
-        return bufferApiSupport( GPUApi::OpenCL, effect.getProps() );
-    }
-
-    virtual GPUSupport descriptorSupport(const OFX::Host::Property::Set& descriptor) const OVERRIDE
-    {
-        return bufferApiSupport(GPUApi::OpenCL, descriptor);
     }
 
     virtual void clearCaches() OVERRIDE
@@ -333,16 +272,13 @@ public:
             }
         }
         // the Devices' memory caches: a Device in use by a queue goes when its last lease ends
-        std::lock_guard<std::mutex> l(_mutex);
-        for (std::shared_ptr<CL::Device>& d : _clDevices) {
-            d.reset();
-        }
+        _devices.clearDevices();
     }
 
     virtual std::unique_ptr<GPUQueueLease> takeQueue(int device) OVERRIDE
     {
         std::string error;
-        std::shared_ptr<CL::Device> clDevice = clDeviceFor(device, &error);
+        std::shared_ptr<CL::Device> clDevice = _devices.device(device, &error);
 
         return std::unique_ptr<GPUQueueLease>( new OpenCLQueueLease(device, clDevice, error) );
     }
@@ -352,7 +288,7 @@ public:
                                                           const GPURenderGeometry& /*geometry*/) OVERRIDE
     {
         OpenCLQueueLease& lease = static_cast<OpenCLQueueLease&>(queue);
-        const CL::DeviceInfo& info = lease.clDevice().info();
+        const CL::DeviceInfo& info = lease.apiDevice().info();
         // buffers when both are possible: no CL_RGBA restriction
         const CL::RenderMode mode = CL::chooseRenderMode(effect, true, info.imageSupport, false);
         if ( (mode != CL::RenderMode::Buffers) && (mode != CL::RenderMode::Images) ) {
@@ -371,11 +307,7 @@ public:
         GPURenderSession* session = GPURenderSessionThread::current();
         std::shared_ptr<CL::Device> clDevice;
         if ( queue && session && (session->api() == GPUApi::OpenCL) ) {
-            std::lock_guard<std::mutex> l(_mutex);
-            const int dev = session->device();
-            if ( (dev >= 0) && ( dev < (int)_clDevices.size() ) ) {
-                clDevice = _clDevices[dev];
-            }
+            clDevice = _devices.cached( session->device() );
         }
         if (!clDevice) {
             // no OpenCL render on this thread: "if non-zero, host may skip compiling on this call"
@@ -390,34 +322,8 @@ public:
     }
 
 private:
-    bool usableLocked(int device) const
-    {
-        // (setHostProperties(): usable() takes the base class's lock, not this one)
-        return (device >= 0) && ( device < (int)_infos.size() ) && (_infos[device].gpu || softwareAllowed());
-    }
-
-    std::shared_ptr<CL::Device> clDeviceFor(int device,
-                                            std::string* error)
-    {
-        std::lock_guard<std::mutex> l(_mutex);
-        if ( (device < 0) || ( device >= (int)_infos.size() ) ) {
-            *error = "no such OpenCL device";
-
-            return nullptr;
-        }
-        if (!_clDevices[device]) {
-            std::unique_ptr<CL::Device> d = CL::createDevice(_hooks, _infos[device].platform, _infos[device].device, error);
-            _clDevices[device] = std::shared_ptr<CL::Device>( std::move(d) );
-        }
-
-        return _clDevices[device];
-    }
-
     CL::Hooks _hooks;
-    mutable std::mutex _mutex;
-    std::vector<CL::DeviceInfo> _infos;
-    /// the Devices, created on first use (a context per device), shared with the queues leased on them
-    std::vector<std::shared_ptr<CL::Device>> _clDevices;
+    GPUDeviceTable<CL::DeviceInfo, CL::Device> _devices; // (after _hooks, which its Create uses)
 };
 } // anon namespace
 

@@ -31,6 +31,7 @@
 #include <bitset>
 #include <cassert>
 #include <stdexcept>
+#include <iomanip> // setprecision
 #include <sstream> // stringstream
 #include <unordered_set>
 #include <iostream>
@@ -118,6 +119,11 @@
 #define NATRON_RENDER_GRAPHS_HINTS_REFRESH_RATE_SECONDS 1
 
 NATRON_NAMESPACE_ENTER
+
+// The default entry of a Mask Channel menu, None, Color.R, Color.G, Color.B, Color.A for an RGBA input: Color.A. Entry 0
+// is None.
+static const int kMaskChannelDefaultEntry = 4;
+static const int kMaskChannelNoneEntry = 0;
 
 using std::make_pair;
 using std::cout; using std::endl;
@@ -1253,6 +1259,70 @@ Node::restoreSerializationLinks(const NodeSerialization & serialization)
     restoreKnobsLinks(allNodes, oldNewScriptNames, false);
 }
 
+namespace {
+// Blocks, in its scope, the value changes (KnobI::blockValueChanges()) of the menus that the plug-in declared among
+// knobs: their handlers, the instance changed action of the plug-in among them, are not called. A load
+// (Node::loadKnob()) restores a menu with a forced change, even if its value doesn't change
+// (KnobChoice::choiceRestoration(), so that its GUI shows the restored option): the functions that tell the plug-in of
+// the values that a load changed (Node::notifyKnobChangesSince()) would otherwise tell it of every menu. The decoder
+// (encoder) choice of a Read (Write) node keeps its handler, which replaces the decoder; a decoder replaced during the
+// load has new knobs, which are not blocked, and their forced changes still tell the new decoder of its menus.
+// A blocked menu misses the GUI refresh of a restoration that makes no change (a menu that lacks the saved option, a
+// menu restored by its index: Knob::clone() doesn't refresh the GUI of a blocked knob): the destructor refreshes the
+// GUI of every blocked menu. The load's clone of the menu (Knob::clone()) refreshes its listeners (links, expressions
+// that read it) at the saved index; the restoration then sets the index of the saved option, a blocked change, which
+// doesn't refresh them (KnobHolder::endChanges()): the destructor refreshes the listeners of each menu whose state
+// changed. The metadata (clip preferences) that a blocked menu changes is refreshed after the load by what follows
+// it: the preset command evaluates the node with a metadata refresh (LoadNodePresetsCommand:
+// incrHashAndEvaluate(true, true)); a paste, a duplicate or a project load (loadSavedValuesOverScript()) computes the
+// input-dependent data of the node trees once they are connected (Project::forceComputeInputDependentDataOnAllTrees()).
+class BlockedPluginMenuChanges_RAII
+{
+public:
+    explicit BlockedPluginMenuChanges_RAII(const KnobsVec& knobs)
+    {
+        // all recorded before any is blocked: nothing throws once a knob is blocked
+        for (const KnobIPtr& knob : knobs) {
+            if ( knob && knob->isDeclaredByPlugin() && dynamic_cast<const KnobChoice*>( knob.get() ) &&
+                 (knob->getName() != kNatronReadNodeParamDecodingPluginChoice) &&
+                 (knob->getName() != kNatronWriteNodeParamEncodingPluginChoice) ) {
+                _knobs.push_back( std::make_pair( knob, knobStateString(knob) ) );
+            }
+        }
+        for (const std::pair<KnobIPtr, std::string>& knob : _knobs) {
+            knob.first->blockValueChanges();
+        }
+    }
+
+    ~BlockedPluginMenuChanges_RAII()
+    {
+        for (const std::pair<KnobIPtr, std::string>& state : _knobs) {
+            const KnobIPtr& knob = state.first;
+            knob->unblockValueChanges();
+            // (nothing thrown leaves the destructor, and the next knobs are unblocked)
+            try {
+                if ( const KnobSignalSlotHandlerPtr handler = knob->getSignalSlotHandler() ) {
+                    handler->s_valueChanged(ViewSpec::all(), -1, eValueChangedReasonNatronInternalEdited);
+                }
+                if ( !knob->isListenersNotificationBlocked() && (knobStateString(knob) != state.second) ) {
+                    knob->refreshListenersAfterValueChange(ViewSpec::all(), eValueChangedReasonNatronInternalEdited, -1);
+                }
+            } catch (const std::exception& e) {
+                qDebug() << "Node: refreshing" << knob->getName().c_str() << "after a load failed:" << e.what();
+            } catch (...) {
+                qDebug() << "Node: refreshing" << knob->getName().c_str() << "after a load failed";
+            }
+        }
+    }
+
+    BlockedPluginMenuChanges_RAII(const BlockedPluginMenuChanges_RAII&) = delete;
+    BlockedPluginMenuChanges_RAII& operator=(const BlockedPluginMenuChanges_RAII&) = delete;
+
+private:
+    std::vector<std::pair<KnobIPtr, std::string> > _knobs; // and their states before (knobStateString())
+};
+} // anonymous namespace
+
 void
 Node::loadPreset(const NodeSerialization & preset,
                  const std::function<void()>& afterLoad)
@@ -1260,7 +1330,11 @@ Node::loadPreset(const NodeSerialization & preset,
     // A Read (Write) node loads the preset onto its decoder (encoder), which is then told of the values that changed,
     // as of a user edit, as OpenFX says of presets (#2423)
     const KnobStates states = getKnobStates();
-    loadKnobs(preset, true);
+    {
+        // (the plug-in is told below, of the values that changed)
+        const BlockedPluginMenuChanges_RAII blocked( states.empty() ? KnobsVec() : getKnobs() );
+        loadKnobs(preset, true);
+    }
     // loadKnobs() may have created user knobs: rebuild the settings panel (#480)
     _imp->effect->recreateUserKnobs(true);
     if (afterLoad) {
@@ -1273,6 +1347,19 @@ Node::loadPreset(const NodeSerialization & preset,
 }
 
 void
+Node::loadSavedValuesOverScript(const NodeSerialization & serialization,
+                                bool savedBy26)
+{
+    const KnobStates states = getKnobStates();
+    {
+        // (the plug-in is told below, of the values that changed)
+        const BlockedPluginMenuChanges_RAII blocked( states.empty() ? KnobsVec() : getKnobs() );
+        loadKnobs(serialization, false, NodePtr(), savedBy26);
+    }
+    notifyKnobChangesSince(states, &serialization);
+}
+
+void
 Node::loadStateBeforePreset(const NodeSerialization & before,
                             const std::function<void()>& afterLoad)
 {
@@ -1281,7 +1368,11 @@ Node::loadStateBeforePreset(const NodeSerialization & before,
     const KnobStates states = getKnobStates();
     // the expressions and links that the preset added, which the old state doesn't have (#2660)
     dropLinksMissingFrom(before);
-    loadKnobs(before, true);
+    {
+        // (the plug-in is told below, of the values that changed)
+        const BlockedPluginMenuChanges_RAII blocked( states.empty() ? KnobsVec() : getKnobs() );
+        loadKnobs(before, true);
+    }
     _imp->effect->recreateUserKnobs(true);
     if (afterLoad) {
         afterLoad();
@@ -1331,6 +1422,103 @@ isDecoderIDOrVersion(const std::string& name)
            (name == kNatronWriteNodeParamEncodingPluginID) || (name == kNatronWriteNodeParamEncodingPluginVersion);
 }
 } // anonymous namespace
+
+namespace {
+// What an OpenFX plug-in sees of the values of a knob that it declared, which its actions read: per dimension, the
+// keyframes of an animated value, else the value at the given time (that of an expression or of a link included), but
+// not the expressions and links themselves, which a load clears and restores later (#2796): a value computed by an
+// expression or a link that varies with time is compared at that time only. Knobs of other types (parametric) compare
+// by their whole state (knobStateString()).
+std::string
+pluginVisibleValues(const KnobIPtr& knob,
+                    double time)
+{
+    Knob<bool>* const isBool = dynamic_cast<Knob<bool>*>( knob.get() );
+    Knob<int>* const isInt = dynamic_cast<Knob<int>*>( knob.get() );
+    Knob<double>* const isDouble = dynamic_cast<Knob<double>*>( knob.get() );
+    Knob<std::string>* const isString = dynamic_cast<Knob<std::string>*>( knob.get() );
+    if (!isBool && !isInt && !isDouble && !isString) {
+        return knobStateString(knob);
+    }
+    std::ostringstream ss;
+    ss << std::setprecision(17);
+    for (int dim = 0; dim < knob->getDimension(); ++dim) {
+        const bool computed = !knob->getExpression(dim).empty() || knob->getMaster(dim).second;
+        const CurvePtr curve = computed ? CurvePtr() : knob->getCurve(ViewIdx(0), dim);
+        if ( curve && curve->isAnimated() ) {
+            const KeyFrameSet keys = curve->getKeyFrames_mt_safe();
+            for (const KeyFrame& key : keys) {
+                ss << 'k' << key.getTime() << ' ';
+                if (isString) {
+                    // the curve of a string knob holds the indices of its strings
+                    ss << isString->getValueAtTime(key.getTime(), dim);
+                } else {
+                    ss << key.getValue();
+                }
+                ss << ' ' << (int)key.getInterpolation() << ' ' << key.getLeftDerivative() << ' '
+                   << key.getRightDerivative() << ';';
+            }
+        } else if (isBool) {
+            ss << isBool->getValueAtTime(time, dim);
+        } else if (isInt) {
+            ss << isInt->getValueAtTime(time, dim);
+        } else if (isDouble) {
+            ss << isDouble->getValueAtTime(time, dim);
+        } else {
+            ss << isString->getValueAtTime(time, dim);
+        }
+        ss << '|';
+    }
+
+    return ss.str();
+}
+} // anonymous namespace
+
+void
+Node::recordKnobsSeenByCreateInstance()
+{
+    _imp->knobsSeenByCreateInstance.clear();
+    const double time = getApp()->getTimeLine()->currentFrame();
+    for (const KnobIPtr& knob : getKnobs()) {
+        const KnobHelper* helper = dynamic_cast<const KnobHelper*>( knob.get() );
+        if ( helper && helper->isDeclaredByPlugin() && knob->getIsPersistent() &&
+             !dynamic_cast<KnobPage * >( knob.get() ) && !dynamic_cast<KnobGroup * >( knob.get() ) ) {
+            _imp->knobsSeenByCreateInstance.push_back( std::make_pair( KnobIWPtr(knob), pluginVisibleValues(knob, time) ) );
+        }
+    }
+}
+
+void
+Node::forgetKnobsSeenByCreateInstance()
+{
+    _imp->knobsSeenByCreateInstance.clear();
+}
+
+void
+Node::notifyKnobsChangedSinceCreateInstance()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    std::vector<std::pair<KnobIWPtr, std::string> > seen;
+    seen.swap(_imp->knobsSeenByCreateInstance);
+    const double time = getApp()->getTimeLine()->currentFrame();
+    std::vector<KnobIPtr> knobs;
+    for (const std::pair<KnobIWPtr, std::string>& state : seen) {
+        const KnobIPtr knob = state.first.lock();
+        if ( knob && ( getKnobByName( knob->getName() ) == knob ) && (pluginVisibleValues(knob, time) != state.second) ) {
+            knobs.push_back(knob);
+        }
+    }
+    if ( knobs.empty() ) {
+        return;
+    }
+    // As the clips of a loaded project (kProjectLoadChangeReason): kOfxChangePluginEdited, not kOfxChangeUserEdited,
+    // on which plug-ins apply the side effects of a user edit (resetting other parameters, for instance)
+    KnobsValuesChangedGroup_RAII group( _imp->effect.get() ); // ended also on exceptions
+    group.setReason(eValueChangedReasonPluginEdited);
+    for (const KnobIPtr& knob : knobs) {
+        _imp->effect->onKnobValueChanged_public(knob.get(), eValueChangedReasonPluginEdited, time, ViewSpec::all(), true);
+    }
+}
 
 Node::KnobStates
 Node::getKnobStates() const
@@ -1466,7 +1654,10 @@ Node::notifyKnobChanges(const std::vector<KnobIPtr>& knobs,
                 for (int i = 0; i < knob->getDimension(); ++i) {
                     enabled.push_back( knob->isEnabled(i) );
                 }
-                loadKnob(knob, values, major, minor);
+                {
+                    const BlockedPluginMenuChanges_RAII blocked( KnobsVec(1, knob) ); // told below if it changed
+                    loadKnob(knob, values, major, minor);
+                }
                 knob->setSecret(secret);
                 for (int i = 0; i < (int)enabled.size(); ++i) {
                     knob->setEnabled(i, enabled[i]);
@@ -1589,6 +1780,19 @@ Node::loadKnobs(const NodeSerialization & serialization,
     }
 
     restoreUserKnobs(serialization);
+
+    // A mask channel that a project older than Natron 2.6 left at its default keeps the default of Natron 2.5, the 5th
+    // entry of the menu (refreshChannelSelectors())
+    const AppInstancePtr app = getApp();
+    if ( app && app->getProject()->isLoadingProjectOlderThan26() ) {
+        for (std::map<int, MaskSelector>::iterator it = _imp->maskSelectors.begin(); it != _imp->maskSelectors.end(); ++it) {
+            const KnobChoicePtr channel = it->second.channel.lock();
+            if (channel) {
+                channel->computeHasModifications();
+                it->second.natron25Default = !channel->hasModifications();
+            }
+        }
+    }
 
     setKnobsAge( serialization.getKnobsAge() );
 
@@ -2928,7 +3132,7 @@ Node::createMaskSelectors(const std::vector<std::pair<bool, bool> >& hasMaskChan
         KnobChoicePtr channel = AppManager::createKnob<KnobChoice>(_imp->effect.get(), std::string(), 1, false);
         // By default if connected it should be filled with None, Color.R, Color.G, Color.B, Color.A (@see refreshChannelSelectors)
         // (Color.A of an RGBA menu; for other menus, refreshChannelSelectors() selects Color.A by ID, #1685)
-        channel->setDefaultValue(4);
+        channel->setDefaultValue(kMaskChannelDefaultEntry);
         channel->setAnimationEnabled(false);
         channel->setHintToolTip( tr("Use this channel from the original input to mix the output with the original input. "
                                     "Setting this to None is the same as disconnecting the input.") );
@@ -6056,6 +6260,12 @@ Node::onEffectKnobValueChanged(KnobI* what,
     }
     for (std::map<int, MaskSelector >::iterator it = _imp->maskSelectors.begin(); it != _imp->maskSelectors.end(); ++it) {
         if (it->second.channel.lock().get() == what) {
+            // a channel chosen by the user or a script (the changes that refreshChannelSelectors() makes don't come
+            // here); a reset to the default (Reset to default, Restore Defaults) is not a choice: the default of a
+            // project older than Natron 2.6 stays Natron 2.5's, as in Natron 2.5, where the reset changed nothing
+            if (reason != eValueChangedReasonRestoreDefault) {
+                it->second.natron25Default = false;
+            }
             _imp->onMaskSelectorChanged(it->first, it->second);
             break;
         }
@@ -8667,8 +8877,21 @@ Node::refreshChannelSelectors()
         // holder computes the flag (KnobHolder::endChanges()), so that the choice was replaced by Color.A.
         // A channel that a Python project or a PyPlug chose before the mask was connected is kept as the active
         // entry (ChoiceParam.set()), with the default value: it is selected below, as for an .ntp (#2017).
+        // A channel that a project older than Natron 2.6 left at its default, until the user or a script chooses one,
+        // is the 5th entry, as in Natron 2.5, so that the project renders as it did: a menu without a 5th entry, e.g.
+        // of an alpha-only input, selected nothing, which is None with the checkbox checked (which the project then
+        // saves). The first menu that has a 5th entry, e.g. when the input becomes RGBA, or when the project was saved
+        // with an RGBA input, selects it, Color.A, and from then on the mask is an ordinary Color.A at its default,
+        // selected by ID in every later menu, also of an alpha-only input, as in Natron 2.5, where the out-of-range
+        // index resolved to Color.A then. (A 5th entry that is not Color.A, e.g. of an Alpha input with another layer,
+        // gets Color.A at the next refresh, where Natron 2.5 kept that entry.)
         channelKnob->computeHasModifications();
-        if ( !channelKnob->hasModifications() && channelKnob->isActiveEntryPresentInEntries() ) {
+        int natron25Entry = -1;
+        if (it->second.natron25Default) {
+            if ( !availableComponents.empty() ) {
+                natron25Entry = ( (int)choices.size() > kMaskChannelDefaultEntry ) ? kMaskChannelDefaultEntry : kMaskChannelNoneEntry;
+            }
+        } else if ( !channelKnob->hasModifications() && channelKnob->isActiveEntryPresentInEntries() ) {
             const ChoiceOption alpha = ImagePlaneDesc::getRGBAComponents().getChannelOption(3);
             for (std::size_t c = 0; c < choices.size(); ++c) {
                 if (choices[c].id == alpha.id) {
@@ -8679,6 +8902,21 @@ Node::refreshChannelSelectors()
         }
 
         hasChanged |= channelKnob->populateChoices(choices);
+        if ( (natron25Entry >= 0) && (channelKnob->getValue() != natron25Entry) ) {
+            // The checkbox stays checked, as in Natron 2.5: a checked mask without a channel masks the node's effect out
+            // (the plug-in gets a connected mask clip without an image), while an unchecked one would disconnect the
+            // mask (OfxClipInstance::getConnected()) and apply the effect everywhere. No value-change handler runs, as
+            // in Natron 2.5, where the menu kept its value (onMaskSelectorChanged() would uncheck the checkbox, and a
+            // mask connected after the load would call the Python onParamChanged callbacks).
+            channelKnob->blockValueChanges();
+            channelKnob->setValue(natron25Entry, ViewSpec::all(), 0, eValueChangedReasonNatronInternalEdited, nullptr);
+            channelKnob->unblockValueChanges();
+        }
+        if (natron25Entry == kMaskChannelDefaultEntry) {
+            // the 5th entry is selected (also when the value was already the 5th entry, e.g. an RGBA input at the
+            // load): the mask now follows Color.A, as a mask of Natron 2.6 at its default
+            it->second.natron25Default = false;
+        }
 
     }
     //Notify the effect channels have changed (the viewer needs this)
@@ -8692,6 +8930,22 @@ Node::refreshChannelSelectors()
 // menu (kNatronOfxParamOutputChannels, or Natron's output channel selector). A node that has neither, but has a menu to
 // which the host can add options, gets the plane with no menu set: the plug-in lists it (kNatronOfxExtraCreatedPlanes)
 // in the menus that it chooses.
+KnobChoicePtr
+Node::getOutputPlaneMenu() const
+{
+    KnobIPtr outputLayerKnob = getKnobByName(kNatronOfxParamOutputChannels);
+
+    if (!outputLayerKnob) {
+        // the effect does not have kNatronOfxParamOutputChannels, but maybe the selector provided by Natron
+        std::map<int, ChannelSelector>::const_iterator found = _imp->channelsSelectors.find(-1);
+        if ( found != _imp->channelsSelectors.end() ) {
+            outputLayerKnob = found->second.layer.lock();
+        }
+    }
+
+    return std::dynamic_pointer_cast<KnobChoice>(outputLayerKnob);
+}
+
 bool
 Node::addUserComponents(const ImagePlaneDesc& comps,
                         const KnobChoicePtr& layerMenu)
@@ -8700,15 +8954,7 @@ Node::addUserComponents(const ImagePlaneDesc& comps,
     if ( layerMenu && layerMenu->getHostCanAddOptions() && (layerMenu->getHolder() == _imp->effect.get()) ) {
         targetMenu = layerMenu;
     } else {
-        KnobIPtr outputLayerKnob = getKnobByName(kNatronOfxParamOutputChannels);
-        if (!outputLayerKnob) {
-            // the effect does not have kNatronOfxParamOutputChannels, but maybe the selector provided by Natron
-            std::map<int, ChannelSelector>::iterator found = _imp->channelsSelectors.find(-1);
-            if ( found != _imp->channelsSelectors.end() ) {
-                outputLayerKnob = found->second.layer.lock();
-            }
-        }
-        targetMenu = std::dynamic_pointer_cast<KnobChoice>(outputLayerKnob);
+        targetMenu = getOutputPlaneMenu();
         if (!targetMenu) {
             // no output plane menu: a node can only have the plane if one of its menus may show it
             bool hasHostCanAddMenu = false;
