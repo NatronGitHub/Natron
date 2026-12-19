@@ -61,12 +61,14 @@
 #include "Engine/Log.h"
 #include "Engine/MemoryInfo.h" // printAsRAM
 #include "Engine/Node.h"
+#include "Engine/NodeGroup.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/OfxOverlayInteract.h"
 #include "Engine/OfxImageEffectInstance.h"
 #include "Engine/GPUContextPool.h"
 #include "Engine/GPURender.h"
 #include "Engine/GraphDepthGuard.h"
+#include "Engine/GroupOutput.h"
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/PluginMemory.h"
 #include "Engine/Project.h"
@@ -6143,6 +6145,18 @@ EffectInstance::refreshMetadata_internal()
         ImagePlaneDesc plane, pairedPlane;
         getMetadataComponents(-1, &plane, &pairedPlane);
         node->refreshEnabledKnobsLabel(plane);
+    }
+
+    // The Group gets the metadata of its Output node's input (NodeGroup::getPreferredMetadata()), and the refreshes reach
+    // the nodes inside it after the Group (Node::getInputRelatedDataOutputs()): its Output node refreshes it again, before
+    // the outputs of the Group (#2765). Not while the Group is being created (the nodes of a Tracker or a Write are created
+    // with it, before it knows its bit depths): its creation refreshes it once its nodes exist, or, in a node tree (a load,
+    // a paste, a PyPlug), the refresh of the trees, whose roots include the Output node.
+    if ( dynamic_cast<GroupOutput*>(this) ) {
+        const NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( getNode()->getGroup() );
+        if (group) {
+            group->refreshMetadataOfGroup();
+        }
     }
 
     // Auto-set the project format from the first Reader now, on the main thread, rather than
