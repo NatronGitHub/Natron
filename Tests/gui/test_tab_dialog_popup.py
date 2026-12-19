@@ -59,3 +59,26 @@ mouse_click(dialog, -20, -20)
 wait_idle()
 check(not dialog_shown(), "the click outside did not close the dialog")
 check(new_plugins(before) == [], "the click outside created %r" % new_plugins(before))
+
+# near the bottom right corner of the screen, the dialog and its list stay on the screen: the popup is not placed by
+# the window manager, which would have kept a dialog on it
+screen = QtGui.QGuiApplication.screenAt(graph.viewport().mapToGlobal(graph.viewport().rect().center()))
+available = screen.availableGeometry()
+corner = available.bottomRight() - QtCore.QPoint(5, 5)
+# the node graph coordinates of the corner (NodeGraph pen events take the coordinates of the root group)
+x0, y0 = NatronGuiTest.getWidgetPosition("NodeGraph", 0, 0)[:2]
+x1, y1 = NatronGuiTest.getWidgetPosition("NodeGraph", 100, 100)[:2]
+local = graph.viewport().mapFromGlobal(corner)
+click("NodeGraph", (local.x() - x0) * 100. / (x1 - x0), (local.y() - y0) * 100. / (y1 - y0))
+dialog = open_tab_dialog()
+NatronGuiTest.sendKey("NodeCreationDialogLineEdit", "D, O, T")
+wait_idle()
+views = [w for w in dialog.findChildren(QtWidgets.QListView) if w.isVisible()]
+check(len(views) == 1, "the dialog has %d lists" % len(views))
+rect = QtCore.QRect(dialog.mapToGlobal(QtCore.QPoint(0, 0)), dialog.size())
+view_rect = QtCore.QRect(views[0].mapToGlobal(QtCore.QPoint(0, 0)), views[0].size())
+check(available.contains(rect) and available.contains(view_rect),
+      "the dialog %r and its list %r opened at %r are not in the screen %r" % (rect, view_rect, corner, available))
+NatronGuiTest.sendKey("NodeCreationDialogLineEdit", "Escape")
+wait_idle()
+check(not dialog_shown(), "Escape did not close the dialog")
