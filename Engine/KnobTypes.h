@@ -876,6 +876,13 @@ private:
     // optionID (matchOption_locked()), -1 if none; the caller holds _entriesMutex
     int restorationIndex_locked(int savedIndex, const std::string& optionID, ChoiceOption* matchedEntry) const;
 
+    // A menu without an active option whose value is one of its options, and is not animated, gets the option at its
+    // value, which it keeps when its options change: a group param made the alias of a node's menu (the Output Layer of
+    // the ZMask PyPlug, which its script sets before the Invert node inside has its layers), when the alias is made and
+    // when the node's menu first gets its options. Without an active entry, a refresh of the node's layers (an input
+    // connected) kept the index, which then selected another layer (#2542).
+    void selectOptionAtValueIfUnset();
+
     // displayOrder if it is a permutation of 0..nEntries-1 other than the identity, else an empty vector (the
     // natural order)
     static std::vector<int> validDisplayOrder(const std::vector<int>& displayOrder, std::size_t nEntries);

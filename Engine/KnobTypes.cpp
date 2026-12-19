@@ -2311,6 +2311,21 @@ KnobChoice::onKnobAboutToAlias(const KnobIPtr &slave)
         }
         populateChoices( isChoice->getEntries_mt_safe(), isChoice->getExplicitDisplayOrder_mt_safe() );
         restoreOptions(optionIDs);
+        selectOptionAtValueIfUnset();
+    }
+}
+
+void
+KnobChoice::selectOptionAtValueIfUnset()
+{
+    if ( isAnimated(0) ) {
+        return;
+    }
+    // read the value before locking _entriesMutex (it locks the values)
+    const int index = getValue();
+    QMutexLocker k(&_entriesMutex);
+    if ( _currentEntry.id.empty() && (index >= 0) && ( index < (int)_entries.size() ) ) {
+        _currentEntry = _entries[index];
     }
 }
 
@@ -2323,6 +2338,8 @@ KnobChoice::onOriginalKnobPopulated()
         return;
     }
     populateChoices( isChoice->getEntries_mt_safe(), isChoice->getExplicitDisplayOrder_mt_safe() );
+    // the first options of the node's menu, which had none when the alias was made (onKnobAboutToAlias())
+    selectOptionAtValueIfUnset();
 }
 
 void
@@ -2341,6 +2358,7 @@ KnobChoice::onOriginalKnobEntryAppend()
     }
 
     populateChoices( isChoice->getEntries_mt_safe(), isChoice->getExplicitDisplayOrder_mt_safe() );
+    selectOptionAtValueIfUnset();
 }
 
 void
