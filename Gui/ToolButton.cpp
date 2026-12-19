@@ -212,10 +212,10 @@ ToolButton::onTriggered()
     // the node graph's right-click menu has the menus of the tool buttons: the node goes where it was opened, as
     // with the Tab dialog (from the toolbar, it goes to the centre of the view)
     NodeGraph* graph = app->getGui()->getLastSelectedGraph();
-    QPointF pos;
-    if ( graph && graph->getMenuScenePosition(&pos) ) {
-        args.setProperty<double>(kCreateNodeArgsPropNodeInitialPosition, pos.x(), 0);
-        args.setProperty<double>(kCreateNodeArgsPropNodeInitialPosition, pos.y(), 1);
+    const std::optional<QPointF> pos = graph ? graph->getMenuScenePosition() : std::nullopt;
+    if (pos) {
+        args.setProperty<double>(kCreateNodeArgsPropNodeInitialPosition, pos->x(), 0);
+        args.setProperty<double>(kCreateNodeArgsPropNodeInitialPosition, pos->y(), 1);
     }
     app->createNode(args);
 }

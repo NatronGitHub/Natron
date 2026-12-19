@@ -30,6 +30,7 @@
 
 #include <string>
 #include <list>
+#include <optional>
 #include <set>
 #include <utility>
 
@@ -87,9 +88,9 @@ public:
     ///The visible portion of the graph, in scene coordinates.
     QRectF visibleSceneRect() const;
 
-    // While the right-click menu is shown, gives the scene position where it was opened and returns true: a node
-    // created from the menu goes there. Returns false otherwise.
-    bool getMenuScenePosition(QPointF* pos) const;
+    // While the right-click menu is shown, the scene position where it was opened: a node created from the menu goes
+    // there. Empty otherwise.
+    std::optional<QPointF> getMenuScenePosition() const;
     QRect visibleWidgetRect() const;
 
     void deselect();
