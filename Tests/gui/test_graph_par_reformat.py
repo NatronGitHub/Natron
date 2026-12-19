@@ -394,7 +394,6 @@ def check_questions_for(node, merges, pars):
 
 
 def create_reformat_below_x(answer):
-    NatronGuiTest.clearDialogLog()
     created = create_with_tab(x_node, "R, E, F, O, R, M, A, T", answers=[answer, answer])
     check(len(created) >= 1 and created[0].getPluginID() == REFORMAT,
           "Tab created %r" % [(n.getScriptName(), n.getPluginID()) for n in created])
@@ -441,7 +440,6 @@ for m in (merge4, merge5):
           "could not connect %s" % m.getScriptName())
 a4, a5 = input_index(merge4, "A"), input_index(merge5, "A")
 wait_idle()
-NatronGuiTest.clearDialogLog()
 created = create_with_tab(src, text="NatronTestPassThrough", answers=["cancel", "cancel"])
 pyplugs = [n for n in created if n.getPluginID() == PYPLUG]
 check(len(pyplugs) == 1, "Tab created %r" % [(n.getScriptName(), n.getPluginID()) for n in created])
