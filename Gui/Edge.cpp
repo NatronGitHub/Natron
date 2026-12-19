@@ -375,13 +375,31 @@ Edge::refreshState(bool hovered)
 void
 Edge::setOptional(bool optional)
 {
-    _imp->optional = optional;
+    if (_imp->optional != optional) {
+        _imp->optional = optional;
+        update();
+    }
 }
 
 void
 Edge::setDashed(bool dashed)
 {
-    _imp->paintWithDash = dashed;
+    if (_imp->paintWithDash != dashed) {
+        _imp->paintWithDash = dashed;
+        update();
+    }
+}
+
+bool
+Edge::isDashed() const
+{
+    return _imp->paintWithDash;
+}
+
+bool
+Edge::isFaded() const
+{
+    return _imp->optional && !_imp->paintWithDash;
 }
 
 void
@@ -789,7 +807,7 @@ Edge::paint(QPainter *painter,
         color = arrowColor = _imp->renderingColor;
     } else {
         color = arrowColor = _imp->defaultColor;
-        if (_imp->optional && !_imp->paintWithDash) {
+        if ( isFaded() ) {
             color.setAlphaF(0.4);
         }
     }
