@@ -914,7 +914,7 @@ SetExpressionCommand::SetExpressionCommand(const KnobIPtr & knob,
         _oldExprs.push_back( knob->getExpression(i) );
         _hadRetVar.push_back( knob->isExpressionUsingRetVariable(i) );
     }
-    setText( tr("Set expression") );
+    setText( expr.empty() ? tr("Clear expression") : tr("Set expression") );
 }
 
 void
