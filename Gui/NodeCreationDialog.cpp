@@ -207,6 +207,8 @@ CompleterLineEdit::filterText(const QString & txt)
 
     int rowCount = _imp->model->rowCount();
     if (rowCount == 0) {
+        _imp->listView->hide();
+
         return;
     }
 
@@ -500,13 +502,6 @@ NodeCreationDialog::NodeCreationDialog(const QString& initialFilter,
         _imp->textEdit->setText(initialFilterName);
     }
 
-    QPoint global = GuiTest::cursorPos();
-    _imp->cursor = global;
-    QSize sizeH = sizeHint();
-    global.rx() -= sizeH.width() / 2;
-    global.ry() -= sizeH.height() / 2;
-    move( global.x(), global.y() );
-
     _imp->layout->addWidget(_imp->textEdit);
 
     // The list is in the popup, not a window of its own: a popup takes a click on another window as a click
@@ -517,6 +512,11 @@ NodeCreationDialog::NodeCreationDialog(const QString& initialFilter,
     view->setObjectName( QString::fromUtf8("NodeCreationDialogList") );
     _imp->layout->setSpacing(0);
     _imp->layout->addWidget(view);
+
+    // the field is centred on the pointer, with the width of the popup once its list is shown
+    _imp->cursor = GuiTest::cursorPos();
+    const int width = std::max( sizeHint().width(), view->sizeHint().width() );
+    move( _imp->cursor.x() - width / 2, _imp->cursor.y() - _imp->textEdit->sizeHint().height() / 2 );
 
     _imp->textEdit->setFocus();
     _imp->textEdit->selectAll();
@@ -582,7 +582,7 @@ void
 NodeCreationDialog::changeEvent(QEvent* e)
 {
     if (e->type() == QEvent::ActivationChange) {
-        if ( !isActiveWindow() && ( qApp->activeWindow() != _imp->textEdit->getView() ) ) {
+        if ( !isActiveWindow() ) {
             finish(false);
 
             return;

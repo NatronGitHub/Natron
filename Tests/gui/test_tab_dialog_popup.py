@@ -1,7 +1,8 @@
 # Node Graph, Tab dialog (#2979, https://github.com/NatronGitHub/Natron/issues/2979): the dialog opens at the cursor,
 # with its list of nodes just below the text field. The list used to be a window of its own, placed from a position of
-# the dialog that was not known yet: it opened in the top left corner of the screen. The dialog is now a popup that
-# contains the list: a click in the list creates the node, and a click outside closes the dialog.
+# the dialog that was not known yet: it opened in the top left corner of the screen. The dialog is now a popup, centred
+# on the cursor, that contains the list: a click in the list creates the node where Tab was pressed, a click outside
+# closes the dialog, and the list is hidden when nothing matches.
 import NatronGuiTest
 from natrontest import *
 
@@ -38,6 +39,12 @@ cursor = graph.viewport().mapToGlobal(QtCore.QPoint(int(x), int(y)))
 offset = dialog.mapToGlobal(QtCore.QPoint(0, 0)) - cursor
 check(abs(offset.x()) <= edit.width() and abs(offset.y()) <= 2 * edit.height(),
       "the dialog opened at (%d, %d) from the cursor" % (offset.x(), offset.y()))
+# centred on it: the field, with the width of the list
+offset = dialog.mapToGlobal(QtCore.QPoint(dialog.width() // 2, 0)).x() - cursor.x()
+check(abs(offset) <= 2 and dialog.width() >= view.width(),
+      "the dialog, %d wide with a list %d wide, is centred %d from the cursor" % (dialog.width(), view.width(), offset))
+offset = edit.mapToGlobal(QtCore.QPoint(0, edit.height() // 2)).y() - cursor.y()
+check(abs(offset) <= 2, "the field is centred %d below the cursor" % offset)
 
 # the list: in the popup, just below the field
 check(view.window().objectName() == "nodeCreationDialog", "the list is in another window, %r" % view.window())
@@ -67,6 +74,15 @@ mouse_click(dialog, -20, -20)
 wait_idle()
 check(not dialog_shown(), "the click outside did not close the dialog")
 check(new_plugins(before) == [], "the click outside created %r" % new_plugins(before))
+
+# nothing matches: the list is hidden, not left empty below the field
+dialog, edit, view = open_and_type("D, O, T")
+NatronGuiTest.sendKey("NodeCreationDialogLineEdit", "Q, Q, Q, Q, Q, Q")
+wait_idle()
+check(not view.isVisible(), "the list is shown with %d entries for %r" % (view.model().rowCount(), edit.text()))
+NatronGuiTest.sendKey("NodeCreationDialogLineEdit", "Escape")
+wait_idle()
+check(not dialog_shown(), "Escape did not close the dialog")
 
 # near the bottom right corner of the screen, the dialog and its list stay on the screen: the popup is not placed by
 # the window manager, which would have kept a dialog on it
