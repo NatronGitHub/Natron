@@ -1,7 +1,8 @@
 #!/bin/bash
 # Unit test of functions of build-Linux-sdk.sh: the OpenSSL rebuild records (openssl_changed,
-# openssl_record) and the licence installation (install_licenses, untar, #2230), on made-up source
-# archives: run it after changing these functions. It needs no SDK: the functions
+# openssl_record), the licence installation (install_licenses, untar, #2230), on made-up source
+# archives, and build_step's LAST_STEP (no step after it is built): run it after changing these
+# functions. It needs no SDK: the functions
 # are read from build-Linux-sdk.sh (BASH_UNDER_TEST=/bin/bash runs them with another bash).
 # step and dobuild are used by the functions read from build-Linux-sdk.sh
 # shellcheck disable=SC2034,SC2329
@@ -134,5 +135,21 @@ untar "$src/liba-1.0.tar.xz" > /dev/null
 check "a rebuilt step replaces its licences" "./liba/COPYING: GPL3
 ./liba/COPYING.LESSER: LGPL" "$(licenses | grep '^./liba/COPYING')"
 check "a rebuilt step drops its old files" "" "$(licenses | grep -e PATENTS -e helper || true)"
+
+# build_step with LAST_STEP: each step calls it twice (download_step, then its build condition);
+# the steps up to LAST_STEP are built, and no step after it, not even on its second call
+eval "$(sed -n "/^function build_step ()$/,/^}/p" "$here/build-Linux-sdk.sh")"
+(
+    unset GEN_DOCKERFILE LIST_STEPS
+    LAST_STEP=b prevstep="" reachedstep=0 builtstep=""
+    out=""
+    for step in a b c d; do
+        for call in 1 2; do
+            if build_step; then out="$out $step$call:yes"; else out="$out $step$call:no"; fi
+        done
+    done
+    check "LAST_STEP=b builds a and b, not c or d" " a1:yes a2:yes b1:yes b2:yes c1:no c2:no d1:no d2:no" "$out"
+    exit "$failed"
+) || failed=1
 
 exit "$failed"
