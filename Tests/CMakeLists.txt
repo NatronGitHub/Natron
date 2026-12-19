@@ -721,6 +721,12 @@ if(TEST gui.panes_split_close)
     set_property(TEST gui.panes_split_close PROPERTY FAIL_REGULAR_EXPRESSION
         "Framebuffer incomplete" "GL_ERROR" "ERROR [0-9]+(\\([^)]*\\))? in gl")
 endif()
+# fails on the error that Python printed at each evaluation of a selected shape's parameter before #3141: the shape got
+# a copy of the node's expression (0.25), which it ran as a function call
+if(TEST gui.roto_selected_shapes_key_undo)
+    set_property(TEST gui.roto_selected_shapes_key_undo PROPERTY FAIL_REGULAR_EXPRESSION
+        "TypeError: 'float' object is not callable")
+endif()
 
 # Headless tests (Tests/gui/headless_*.py, see gui/natronheadless.py): "NatronRenderer -t script.py" runs each
 # script, which exits with 0 (pass), 77 (skipped, e.g. without a plug-in that the test needs) or 1 (fail). The

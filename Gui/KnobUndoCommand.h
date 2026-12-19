@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <map>
+#include <utility>
 #include <vector>
 
 #include <QDebug>
@@ -475,7 +476,15 @@ private:
     bool _isNodeReset;
     int _targetDim;
     std::list<KnobIWPtr> _knobs;
-    std::list<KnobIPtr> _clones;  // owned by this
+    // the state of each knob of _knobs before the reset: a copy (made with createKnobCopy(), owned by this) holds its
+    // values and animation; the copy has no holder, so no expression: each dimension's expression, and whether it uses
+    // the ret variable, are kept apart, as PythonUndoGroupCommand does
+    struct KnobState
+    {
+        KnobIPtr copy;
+        std::vector<std::pair<std::string, bool> > expressions;
+    };
+    std::list<KnobState> _states;
     RotoItemKnobStates _itemStates; // the selected Roto items that kept their own value before the reset
 };
 

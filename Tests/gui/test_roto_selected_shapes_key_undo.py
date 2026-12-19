@@ -4,6 +4,10 @@
 # drag, its undo and its redo (the steps of https://github.com/NatronGitHub/Natron/issues/2613), and the node's
 # Opacity shows A's moved keyframe at once (https://github.com/NatronGitHub/Natron/issues/3142: it kept the curve
 # from before the drag).
+# A shape's parameter has no holder, so it can't have an expression: when a script sets an expression on the node's
+# Opacity, the selected shapes get its value from the node's parameter, which they follow, and no copy of the
+# expression, which Python ran as a function call at each evaluation, also after the shapes were deselected
+# (https://github.com/NatronGitHub/Natron/issues/3141; Tests/CMakeLists.txt fails this test on its error message).
 import NatronGuiTest
 from natrontest import *
 
@@ -62,10 +66,18 @@ def values(shape):
     return [p.getValueAtTime(t) for t in FRAMES]
 
 
+def check_no_expression(shapes, what):
+    """The parameters of the shapes have no expression (#3141)."""
+    for shape in shapes:
+        expr = shape.getOpacityParam().getExpression(0)[0]
+        check(expr == "", "after %s, the opacity of %s has the expression %r" % (what, shape.getLabel(), expr))
+
+
 def check_values(a, b, a0, b0, what):
-    """After what, the opacities of the shapes A and B are a0 and b0."""
+    """After what, the opacities of the shapes A and B are a0 and b0, and the shapes have no expression."""
     check(values(a) == a0, "after %s, A's opacity is %r, not %r" % (what, values(a), a0))
     check(values(b) == b0, "after %s, B's opacity is %r, not its own %r" % (what, values(b), b0))
+    check_no_expression((a, b), what)
 
 
 roto = app.createNode(ROTO)
@@ -110,4 +122,31 @@ NatronGuiTest.sendKey(CE, "Ctrl+Z")
 wait_idle()
 check_values(a, b, a0, b0, "the second undo of the drag of A's keyframe")
 show_tab("nodeGraph")  # the main node graph again
+close_settings_panel(roto)
+
+# a script sets an expression on the Opacity of a Roto node with two shapes selected: the shapes follow its value
+# without a copy of the expression; deselected, they keep the node's curve, still without an expression (#3141)
+roto = app.createNode(ROTO)
+check(roto is not None, "createNode(%s) failed" % ROTO)
+a, b = make_shapes(roto)
+opacity = roto.getParam("opacity")
+open_settings_panel(roto)
+select(roto, [a, b])
+a0 = values(a)
+opacity.setExpression("0.25", False)
+wait_idle()
+check([opacity.getValueAtTime(t) for t in FRAMES] == [0.25] * len(FRAMES),
+      "the node's Opacity with the expression 0.25 is %r" % ([opacity.getValueAtTime(t) for t in FRAMES],))
+for shape in (a, b):
+    check(values(shape) == [0.25] * len(FRAMES),
+          "with the node's expression, the opacity of %s is %r" % (shape.getLabel(), values(shape)))
+check_no_expression((a, b), "the expression set on the node's Opacity")
+select(roto, [])
+check_no_expression((a, b), "the deselection of the shapes")
+# deselected, each shape keeps the curve that the node's Opacity had under its expression, A's animation (B followed
+# the node), not the expression's value, which a shape can't compute; the reads print no error (see
+# Tests/CMakeLists.txt)
+for shape in (a, b):
+    check(values(shape) == a0, "after the deselection, the opacity of %s is %r, not A's animation %r"
+          % (shape.getLabel(), values(shape), a0))
 close_settings_panel(roto)

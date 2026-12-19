@@ -332,7 +332,9 @@ copyFrom(const OFX::Host::Param::Instance & fromParam,
     if (allDims) {
         nDims = std::min( from->getDimension(), to->getDimension() );
     }
-    // The two halves of a rectangle are one knob, which KnobI::clone() can't copy onto itself: copy from a snapshot
+    // The two halves of a rectangle are one knob, which KnobI::clone() can't copy onto itself: copy from a snapshot.
+    // The snapshot has no holder, so no expression (KnobHelper::setExpressionInternal()): the copied dimensions keep
+    // their own expressions.
     const KnobIPtr source = (from == to) ? createKnobCopy(from) : from;
     if (!source) {
         return kOfxStatFailed;
