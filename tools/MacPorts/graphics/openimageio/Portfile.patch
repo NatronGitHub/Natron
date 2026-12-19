@@ -1,5 +1,5 @@
---- Portfile.orig	2026-12-20 19:19:18
-+++ Portfile	2026-12-20 23:43:12
+--- Portfile.orig	2026-12-24 20:05:23
++++ Portfile	2026-12-24 20:08:25
 @@ -16,13 +16,15 @@
  
  # Keep this condition the same in the opencolorio, openimageio, and osl ports.
@@ -14,7 +14,7 @@
 -                        size    56133013
 +    # Natron: OpenImageIO 3.2 (upstream MacPorts has 3.1.17.0)
 +    github.setup        AcademySoftwareFoundation OpenImageIO 3.2.3.0 v
-+    revision            5
++    revision            6
 +    checksums           rmd160  b29ec2708d5648d16282c64467f24969d1e346e8 \
 +                        sha256  c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e \
 +                        size    58605807
@@ -238,10 +238,10 @@
 -configure.args-append       -DUSE_GIF=OFF
 -# depends_lib-append          port:giflib
 +#configure.args-append       -DUSE_GIF=OFF
-+# Natron: giflib5 (5.2.2, in libexec), which the overlay's webp and upstream's libjxl already use (upstream's
-+# giflib is the older 4.2.3)
-+depends_lib-append          port:giflib5
-+configure.args-append       -DUSE_GIF:BOOL=TRUE -DGIF_ROOT=${prefix}/libexec/giflib5
++# Natron: giflib6 (6.1.3, in libexec), as the overlay's webp, the Linux SDK and MSYS2 (upstream's giflib
++# is the older 4.2.3); OpenImageIO only decodes GIF with giflib, and the SONAME is still libgif.7
++depends_lib-append          port:giflib6
++configure.args-append       -DUSE_GIF:BOOL=TRUE -DGIF_ROOT=${prefix}/libexec/giflib6
  
  #configure.args-append       -DUSE_HEIF=OFF
  depends_lib-append          port:libheif
