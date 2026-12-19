@@ -9,6 +9,8 @@
 #   its pixel scale;
 # - deleting the calling viewport, the last viewer, leaves none: the probe reads the default of the interact inArgs, 1
 #   (HostSupport's ofxhInteract.cpp), not the deleted viewer's.
+# It also checks that deleting the last selected viewer, which the shortcuts of the node graph go to, makes another
+# viewer of the group the last selected one: it used to be none, so these shortcuts did nothing.
 # The RotoPaint overlay without a viewport: test_rotopaint_no_viewport.py.
 import NatronGuiTest
 from natrontest import *
@@ -73,8 +75,8 @@ check(wait_until(lambda: counter("draw") > 0, 30), "the viewer did not draw the 
 scale0 = probe(node, "the first viewer draws the overlay")
 check(scale0 != (1000, 1000), "the pixel scale of the viewer is %r, which can't tell it from the default" % (scale0,))
 
-# a second viewer, in the same pane, zoomed in so that its pixel scale is not the first one's; then the first one
-# draws the overlay again, last
+# a second viewer, in the same pane, which becomes the last selected one; zoomed in, so that its pixel scale is not
+# the first one's; then the first one draws the overlay again, last
 viewer2 = app.createNode("fr.inria.built-in.Viewer")
 check(viewer2 is not None, "no second viewer")
 name2 = viewer2.getScriptName()
@@ -104,6 +106,16 @@ scale = delete_viewer(viewer2, "after the other viewer was deleted")
 # when the pane loses its tab bar: either earlier scale of the first viewer, not the deleted viewer's or the default
 check(scale in (scale0, scale1), "the interact lost the pixel scale of the viewer that is still there: %r, expected %r "
       "or %r" % (scale, scale0, scale1))
+# and the first viewer is now the last selected one: the node graph's Next Frame shortcut goes to it
+# frames 1 to 10 in its timeline, so that Next Frame has a frame to go to (past the last frame, it goes back to
+# the first)
+app.getViewer(name1).setFrameRange(1, 10)
+frame = app.getViewer(name1).getCurrentFrame()
+NatronGuiTest.sendKey("NodeGraph", "Right")
+wait_idle()
+check(app.getViewer(name1).getCurrentFrame() == frame + 1, "Right in the node graph: at frame %d, expected %d (the "
+      "deleted viewer was the last selected one, and no viewer took its place)"
+      % (app.getViewer(name1).getCurrentFrame(), frame + 1))
 
 # the calling viewport deleted
 check(delete_viewer(viewer1, "after its viewer was deleted") == (1000, 1000),
