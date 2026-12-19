@@ -488,7 +488,11 @@ knobOf(const NodePtr& node,
 
 // Tests/OfxTestPlugin/NatronTestPluginVersions.cpp: integer parameters (kParamSetByPlugin is set to 1 by the create
 // instance action, to 0 when the file changes), and the record of the user edits that the plug-in is told of ("[" and
-// "]" for the brackets, "name=value;" for each change of an integer parameter)
+// "]" for the brackets, "name=value;" for each change of an integer parameter, "name;" for another parameter), and a
+// menu with fixed options and no option IDs (first, second, third), and one with option IDs
+const char* const kParamFixedMenuName = "natronTestFixedMenu";
+// a menu with the options A, B, C and the option IDs a, b, c, which a load restores by its saved option
+const char* const kParamIDMenuName = "natronTestIDMenu";
 const char* const kParamUpdated = "natronTestUpdatedOnCreate";
 const char* const kParamHiddenOnCreate = "natronTestHiddenOnCreate";
 const char* const kParamSetByPlugin = "natronTestSetByPlugin";
@@ -579,6 +583,11 @@ TEST(ReadWriteVersion, PresetLoadTellsThePlugin)
                 ASSERT_TRUE(knob) << value.first;
                 knob->setValue(value.second);
             }
+            // a menu that the preset changes, which its load and its Undo tell the plug-in of once, in the bracket
+            // (the plug-in records a menu by its name); a menu that it doesn't change is not told
+            KnobChoicePtr presetMenu = knobOf<KnobChoice>(other, kParamFixedMenuName);
+            ASSERT_TRUE(presetMenu);
+            presetMenu->setValue(2);
             const bool otherFile = (presetFile == otherFilename);
             // with another file, the preset also has the decoder choice: the entry of the plug-in, not "Default"
             const char* const choiceName = (pluginID == std::string(PLUGINID_OFX_READCDR)) ? kNatronReadNodeParamDecodingPluginChoice :
@@ -637,7 +646,15 @@ TEST(ReadWriteVersion, PresetLoadTellsThePlugin)
             EXPECT_EQ( 4, intValue(node, kParamHiddenOnCreate) );
             EXPECT_EQ( 4, intValue(node, kParamSetByPlugin) ); // loaded again after the file
             EXPECT_EQ( otherFile ? otherFilename : filename, file->getValue() );
-            const std::string bracket = "[" + edit(kParamUpdated, 7) + edit(kParamHiddenOnCreate, 4) + edit(kParamSetByPlugin, 4) + "]";
+            EXPECT_EQ( std::string("third"), knobOf<KnobChoice>(node, kParamFixedMenuName)->getActiveEntry().id );
+            // the menu, once: with another file, among the knobs that the preset changed, before kParamSetByPlugin,
+            // which the file reset and the reload set back
+            const std::string menuEdit = std::string(kParamFixedMenuName) + ";";
+            const auto values = [otherFile, &menuEdit](int updatedValue, int hiddenValue, int setByPluginValue) {
+                return "[" + edit(kParamUpdated, updatedValue) + edit(kParamHiddenOnCreate, hiddenValue) +
+                       ( otherFile ? menuEdit + edit(kParamSetByPlugin, setByPluginValue) : edit(kParamSetByPlugin, setByPluginValue) + menuEdit ) + "]";
+            };
+            const std::string bracket = values(7, 4, 4);
             // the record since the last one, exactly
             const auto expectEdits = [&node, &from](const std::string & first,
                                                     const std::string & last) {
@@ -662,7 +679,7 @@ TEST(ReadWriteVersion, PresetLoadTellsThePlugin)
                 EXPECT_EQ( pluginID, knobOf<KnobChoice>(node, choiceName)->getActiveEntry().id );
             }
             expectEdits( loadEdit + changedFile,
-                         "[" + edit(kParamUpdated, 5) + edit(kParamHiddenOnCreate, 0) + edit(kParamSetByPlugin, setByPluginBefore) + "]" );
+                         values(5, 0, setByPluginBefore) );
 
             node->loadPreset(*preset); // the Redo
             EXPECT_EQ( 7, updated->getValue() );
@@ -671,6 +688,155 @@ TEST(ReadWriteVersion, PresetLoadTellsThePlugin)
             EXPECT_EQ( decoder, embeddedNode(node) );
         }
     }
+}
+
+// A parameter whose expression reads a menu of a decoder is refreshed when a preset load, or its Undo, changes the
+// menu, although the loads block the menu's value changes, so as not to tell the menu's plug-in of it twice
+// (BlockedPluginMenuChanges_RAII in Engine/Node.cpp). The parameter's value follows the menu, and its plug-in is told
+// of its change, as when the menu changes outside a load (a slave refresh, a user edit for OpenFX). The menu, without
+// option IDs, is restored at its saved index, at which the load's clone of the menu (Knob::clone()) refreshes the
+// listeners; PresetLoadRefreshesTheExpressionsAtTheRestoredIndex below has another restored index.
+TEST(ReadWriteVersion, PresetLoadRefreshesTheExpressionsThatReadAMenu)
+{
+    if ( !versionsAvailable() ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    appPTR->getTopLevelInstance()->getProject()->resetProject();
+    const std::string filename = tmpDir.path().toStdString() + "/image.natrontestversion";
+
+    NodePtr other = createIONode(PLUGINID_OFX_READCDR, -1, filename);
+    ASSERT_TRUE(other);
+    KnobChoicePtr otherMenu = knobOf<KnobChoice>(other, kParamFixedMenuName);
+    ASSERT_TRUE(otherMenu);
+    otherMenu->setValue(2);
+    const NodeSerializationPtr preset = makeDetachedNodeSerialization(other); // as a preset file has it
+    ASSERT_TRUE(preset);
+
+    NodePtr node = createIONode(PLUGINID_OFX_READCDR, -1, filename);
+    ASSERT_TRUE(node);
+    KnobChoicePtr menu = knobOf<KnobChoice>(node, kParamFixedMenuName);
+    ASSERT_TRUE(menu);
+    ASSERT_EQ( 0, menu->getValue() );
+    // a parameter of a third node reads the menu
+    NodePtr listener = createIONode(PLUGINID_OFX_READCDR, -1, filename);
+    ASSERT_TRUE(listener);
+    KnobIntPtr reader = knobOf<KnobInt>(listener, kParamUpdated);
+    ASSERT_TRUE(reader);
+    reader->setExpression(0, node->getScriptName_mt_safe() + "." + kParamFixedMenuName + ".get()",
+                          false /*hasRetVariable*/, true /*failIfInvalid*/);
+    ASSERT_FALSE( reader->getExpression(0).empty() );
+    EXPECT_EQ( 0, reader->getValue() );
+    // the command's undo state
+    const NodeSerializationPtr before = makeDetachedNodeSerialization(node, false, true);
+    ASSERT_TRUE(before);
+    std::size_t from = 0;
+    userEditsSince(listener, &from);
+
+    node->loadPreset(*preset);
+    EXPECT_EQ( 2, menu->getValue() );
+    EXPECT_EQ( 2, reader->getValue() );
+    std::string edits = userEditsSince(listener, &from);
+    EXPECT_NE( std::string::npos, edits.find( edit(kParamUpdated, 2) ) ) << edits;
+
+    node->loadStateBeforePreset(*before); // the Undo
+    EXPECT_EQ( 0, menu->getValue() );
+    EXPECT_EQ( 0, reader->getValue() );
+    edits = userEditsSince(listener, &from);
+    EXPECT_NE( std::string::npos, edits.find( edit(kParamUpdated, 0) ) ) << edits;
+}
+
+namespace {
+// the saved index of the menu name in serialization, which keeps its saved option: as a node saved it whose menu had
+// that option at index (another file, other layers)
+void
+setSavedIndex(const NodeSerialization& serialization,
+              const char* name,
+              int index)
+{
+    for (const KnobSerializationPtr& value : serialization.getKnobsValues()) {
+        if ( value && (value->getName() == name) ) {
+            KnobChoice* saved = dynamic_cast<KnobChoice*>( value->getKnob().get() );
+            ASSERT_TRUE(saved);
+            saved->setValue(index);
+
+            return;
+        }
+    }
+    FAIL() << name << " is not in the serialization";
+}
+} // anonymous namespace
+
+// A preset whose menu option sits at another index than on the node (the preset was saved from a node whose file gave
+// the menu other options): the load clones the saved index, which refreshes the listeners of the menu, then gives the
+// menu the index of the option, a change that the load blocks (BlockedPluginMenuChanges_RAII in Engine/Node.cpp): the
+// listeners are refreshed again when the block ends. A parameter whose expression reads the menu has the restored index
+// (its node's hash changes, which clears the cached result of its expression), and its plug-in was last told of that
+// value, not of the saved index, after the load and after its Undo.
+TEST(ReadWriteVersion, PresetLoadRefreshesTheExpressionsAtTheRestoredIndex)
+{
+    if ( !versionsAvailable() ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    appPTR->getTopLevelInstance()->getProject()->resetProject();
+    const std::string filename = tmpDir.path().toStdString() + "/image.natrontestversion";
+
+    NodePtr other = createIONode(PLUGINID_OFX_READCDR, -1, filename);
+    ASSERT_TRUE(other);
+    KnobChoicePtr otherMenu = knobOf<KnobChoice>(other, kParamIDMenuName);
+    ASSERT_TRUE(otherMenu);
+    ASSERT_EQ( KnobChoice::eOptionRestorationMatch, otherMenu->getOptionRestoration() );
+    otherMenu->setValue(2); // c
+    const NodeSerializationPtr preset = makeDetachedNodeSerialization(other); // as a preset file has it
+    ASSERT_TRUE(preset);
+    setSavedIndex(*preset, kParamIDMenuName, 1); // c, saved at index 1
+
+    NodePtr node = createIONode(PLUGINID_OFX_READCDR, -1, filename);
+    ASSERT_TRUE(node);
+    KnobChoicePtr menu = knobOf<KnobChoice>(node, kParamIDMenuName);
+    ASSERT_TRUE(menu);
+    ASSERT_EQ( 0, menu->getValue() ); // a
+    NodePtr listener = createIONode(PLUGINID_OFX_READCDR, -1, filename);
+    ASSERT_TRUE(listener);
+    KnobIntPtr reader = knobOf<KnobInt>(listener, kParamUpdated);
+    ASSERT_TRUE(reader);
+    reader->setExpression(0, node->getScriptName_mt_safe() + "." + kParamIDMenuName + ".get()",
+                          false /*hasRetVariable*/, true /*failIfInvalid*/);
+    ASSERT_EQ( 0, reader->getValue() );
+    // the command's undo state: a, saved at index 1 too
+    const NodeSerializationPtr before = makeDetachedNodeSerialization(node, false, true);
+    ASSERT_TRUE(before);
+    setSavedIndex(*before, kParamIDMenuName, 1);
+    std::size_t from = 0;
+    userEditsSince(listener, &from);
+    // the value of the reader that its plug-in was last told of since the last call
+    const auto lastToldValue = [&listener, &from]() {
+        const std::string edits = userEditsSince(listener, &from);
+        const std::string prefix = std::string(kParamUpdated) + "=";
+        const std::size_t last = edits.rfind(prefix);
+        if (last == std::string::npos) {
+            return std::string("none in ") + edits;
+        }
+
+        return edits.substr( last + prefix.size(), edits.find(';', last) - last - prefix.size() );
+    };
+
+    node->loadPreset(*preset);
+    EXPECT_EQ( 2, menu->getValue() );
+    EXPECT_EQ( std::string("c"), menu->getActiveEntry().id );
+    EXPECT_EQ( 2, reader->getValue() );
+    EXPECT_EQ( std::string("2"), lastToldValue() );
+
+    node->loadStateBeforePreset(*before); // the Undo
+    EXPECT_EQ( 0, menu->getValue() );
+    EXPECT_EQ( std::string("a"), menu->getActiveEntry().id );
+    EXPECT_EQ( 0, reader->getValue() );
+    EXPECT_EQ( std::string("0"), lastToldValue() );
 }
 
 // The Undo of a preset that added an expression to a parameter of the decoder, which had the same value before: the

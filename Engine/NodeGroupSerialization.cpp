@@ -574,9 +574,7 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
             // the values that the project saved, which replace those of the script; the decoder (encoder) of a Read
             // (Write) node, which was told of the script's values, is told of those that change, as of a user edit
             // (#2423); another OpenFX plug-in once the inputs are restored (Node::recordKnobsSeenByCreateInstance())
-            const Node::KnobStates states = n->getKnobStates();
-            n->loadKnobs(**it, false, NodePtr(), savedBy26);
-            n->notifyKnobChangesSince(states, it->get());
+            n->loadSavedValuesOverScript(**it, savedBy26);
         }
         assert(n);
         if (hasVersionNode) {
