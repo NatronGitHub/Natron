@@ -279,6 +279,12 @@ if [ "${QT_VERSION_MAJOR}" -lt 5 ]; then
 fi
 QTDIR=${QTDIR:-${SDK_HOME}/libexec/qt${QT_VERSION_MAJOR}}
 PYTHON_HOME=${PYTHON_HOME:-${SDK_HOME}/Library/Frameworks/Python.framework/Versions/${PYVER}}
+# The package ships the SDK's ssl and hashlib modules: with an OpenSSL that its Python wasn't
+# patched for, they build but don't load (the overlay's python311 and python313 carry the patch).
+if ! "${PYTHON_HOME}/bin/python${PYVER}" -c 'import ssl, _hashlib'; then
+    echo "Error: the SDK's Python ${PYVER} can't load its ssl and _hashlib modules"
+    exit 1
+fi
 
 if [ "${QT_VERSION_MAJOR}" = 4 ]; then
     QT_VERSION=$(pkg-config --modversion QtCore)
@@ -574,11 +580,11 @@ for qtlib in "${qt_libs[@]}"; do
         for f in "${qt_libs[@]}"; do
             install_name_tool -change "${qt_frameworks_dir}/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "@executable_path/../Frameworks/${f}.framework/Versions/${QT_VERSION_MAJOR}/${f}" "${binary}"
         done
-        for lib in libcrypto.3.dylib libdbus-1.3.dylib libpng16.16.dylib libssl.3.dylib libz.1.dylib; do
+        for lib in libcrypto.4.dylib libdbus-1.3.dylib libpng16.16.dylib libssl.4.dylib libz.1.dylib; do
             install_name_tool -change "${SDK_HOME}/lib/${lib}" "@executable_path/../Frameworks/${lib}" "${binary}"
         done
-        for lib in libcrypto.3.dylib libssl.3.dylib; do
-            install_name_tool -change "${SDK_HOME}/libexec/openssl3/lib/${lib}" "@executable_path/../Frameworks/${lib}" "${binary}"
+        for lib in libcrypto.4.dylib libssl.4.dylib; do
+            install_name_tool -change "${SDK_HOME}/libexec/openssl4/lib/${lib}" "@executable_path/../Frameworks/${lib}" "${binary}"
         done
     fi
 done
@@ -1277,6 +1283,9 @@ if [ "${NATRON_LICENSE:-}" = "COMMERCIAL" ]; then
     echo "*** Checking that the COMMERCIAL app has no GPL component"
     "${CWD}"/check-commercial-bundle.sh "${package}"
 fi
+
+echo "*** Checking that nothing in the app links OpenSSL 3"
+"${CWD}"/check-openssl3.sh "${package}"
 
 echo "*** Creating the disk image"
 # Make the dmg

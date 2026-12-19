@@ -1,25 +1,25 @@
---- Portfile.orig	2026-12-22 08:25:24
-+++ Portfile	2026-12-22 09:32:31
-@@ -88,6 +88,13 @@
- 
+--- Portfile.orig	2026-12-24 20:05:23
++++ Portfile	2026-12-24 20:10:40
+@@ -89,6 +89,13 @@
      # Backport fix for bundled libpng
      patchfiles-append   patch-qtwebengine-libpng.diff
-+
+ 
 +    # Natron: the macOS 27 SDK no longer declares the kSBXProfile* constants
 +    # in <sandbox.h> (libsystem_sandbox still exports them). Kept next to
 +    # upstream's patch-qtwebengine-seatbelt-macos27.diff, which is applied only
 +    # on a Darwin >= 27 host: this one also covers a macOS 27 SDK on an older
 +    # host. Both apply together.
 +    patchfiles-append   patch-qtwebengine-sandbox-kSBXProfile-macos27.diff
- 
++
      # fixes for newer LLVM/Clang; Sequoia or newer
      if {${os.platform} eq "darwin" && ${os.major} >= 24} {
+         patchfiles-append \
 @@ -249,7 +256,7 @@
          {"Qt Core" "Qt GUI" "Qt Network" "Qt SQL" "Qt Test" "Qt Widgets" "Qt Concurrent" "Qt D-Bus" "Qt OpenGL" "Qt Platform Headers" "Qt Print Support" "Qt XML"}
          ""
          "variant overrides: "
 -        "revision 0"
-+        "revision 2"
++        "revision 3"
          "License: "
      }
      qtcharts {
@@ -32,13 +32,10 @@
          "License: "
      }
      qttranslations {
-@@ -985,7 +992,34 @@
-     pre-fetch {
-         ui_error "${subport} requires macOS 10.12 or later"
-         return -code error "incompatible OS version"
-+    }
-+}
-+
+@@ -988,6 +995,33 @@
+     }
+ }
+ 
 +# Natron: KDE's Qt5 Patch Collection (https://community.kde.org/Qt5PatchCollection): the fixes
 +# that KDE backports from Qt 6 to its kde/5.15 branch of each module, on top of the last
 +# open-source 5.15 release (the v5.15.19-lts-lgpl tag), as in Natron's Linux SDK
@@ -57,16 +54,18 @@
 +        d301432f8446725222a23932f63a2f6795eaf2e7
 +        cb1eb226c027b628c2f9ed4b9a796666e60129e7f04b2285943cfc78fbbbfd0a
 +        4786541
-     }
++    }
 +    qttools {
 +        58e16bdc8e3e05dcf1770475237cb876044abc36 3e3ab58b40734a1b9bbb7e72b2969d1f752351b1
 +        6a6a2c414d81433e347f149d17b1311a714dff97
 +        e0ffe7e10cb5af5477faa8096c9f3b8b8c1fad40af7c14c7ce0d44faf7404238
 +        2845
 +    }
- }
- 
++}
++
  foreach {module module_info} [array get modules] {
+ 
+     set revision_string [string trim [lindex ${module_info} 7]]
 @@ -1007,7 +1041,32 @@
          # see https://bugreports.qt.io/browse/QTBUG-35514
          build.target
@@ -101,7 +100,7 @@
              checksums                                        \
                  rmd160  [lindex [lindex ${module_info} 0] 0] \
                  sha256  [lindex [lindex ${module_info} 0] 1] \
-@@ -1088,6 +1147,13 @@
+@@ -1088,6 +1147,20 @@
              # https://trac.macports.org/ticket/72729
              patchfiles-append patch-qtbase-tahoe-no-agl-framework.diff
  
@@ -112,10 +111,17 @@
 +            # patch in tools/qt-mutex-repro is for upstream.
 +            patchfiles-append patch-qtbase-qmutex-arm64-lost-wakeup.diff
 +
++            # Natron: OpenSSL 4 (the openssl variant links openssl4): Qt's backports of qtbase 0e240204b59c
++            # (ASN.1 times parsed by OpenSSL) and e806630e694d (QTBUG-145221: the const X.509 API and
++            # the opaque ASN1_STRING of OpenSSL 4), the same as MINGW-packages' qt5-base 0101 and 0102
++            # and the Linux SDK's patches/Qt5/qtbase-5.15.19-openssl4-*.patch.
++            patchfiles-append patch-qtbase-openssl4-1-asn1-time.diff \
++                              patch-qtbase-openssl4-2.diff
++
              # find the Rez program
              patchfiles-append patch-find_rez.diff
              post-patch {
-@@ -1097,6 +1163,13 @@
+@@ -1097,6 +1170,13 @@
                      mkspecs/features/mac/rez.prf
              }
  
@@ -129,7 +135,25 @@
              #-----------------------------------------------------------------------------
              # qtbase is used for:
              #    1) building qtbase
-@@ -1550,7 +1623,8 @@
+@@ -1408,9 +1488,14 @@
+                 configure.args-delete -securetransport -no-openssl
+                 configure.args-append -openssl-linked
+ 
+-                # see https://trac.macports.org/ticket/51358
+-                #     for why not a path dependency
+-                depends_lib-append path:lib/libssl.dylib:openssl
++                # Natron: OpenSSL 4.1 (port openssl4, the 4.x series with the longest support): the
++                # headers and libraries of its libexec area, found before ${prefix}/include (CPATH)
++                # and ${prefix}/lib, whose openssl shim links may still point at OpenSSL 3 when the
++                # shim was installed before the overlay's
++                depends_lib-append port:openssl4
++                configure.args-append \
++                    OPENSSL_INCDIR=${prefix}/libexec/openssl4/include \
++                    OPENSSL_LIBDIR=${prefix}/libexec/openssl4/lib
+             }
+             default_variants-append +openssl
+ 
+@@ -1550,7 +1635,8 @@
              if { ${module} eq "qtlocation" } {
                  PortGroup   boost 1.0
  
@@ -139,11 +163,10 @@
                  # remove the includes of headers of vendored version, and since nothing links with boost set it as build dependency
                  patchfiles-append patch-qt5location-boost.diff
                  boost.depends_type build
-@@ -2364,4 +2438,39 @@
-             conflicts-delete ${qt_replace_name}-qtbase
+@@ -2365,3 +2451,38 @@
          }
      }
-+}
+ }
 +
 +# Natron: MacPorts only installs a port from a binary archive if the port's own ports tree lists
 +# archive sites, which this overlay doesn't: every qt5 subport would be built from source, and
@@ -171,7 +194,7 @@
 +    qt5-qtserialport qt5-qtspeech qt5-qtsvg qt5-qttranslations qt5-qtvirtualkeyboard
 +    qt5-qtwebchannel qt5-qtwebengine qt5-qtwebsockets qt5-qtwebview qt5-qtxmlpatterns
 +    qt5-sqlite-plugin
- }
++}
 +if {${subport} in ${natron_archive_subports}
 +    && ${prefix} eq "/opt/local"
 +    && ${frameworks_dir} eq "/opt/local/Library/Frameworks"

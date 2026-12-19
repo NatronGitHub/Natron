@@ -35,6 +35,8 @@ natron-sdk-sources
 check-gpl-libraw.sh
 check-gpl-libraw_test.sh
 check-licenses.sh
+check-openssl3.sh
+check-openssl3_test.sh
 check-plugin-bundles.sh
 check-plugin-bundles_test.sh
 qt-modules.sh

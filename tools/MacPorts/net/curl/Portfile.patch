@@ -1,0 +1,48 @@
+--- Portfile.orig	2026-12-24 22:06:15
++++ Portfile	2026-12-24 22:06:34
+@@ -5,6 +5,11 @@
+ 
+ # Increase the revision of p5-www-curl whenever the version of curl gets updated.
+ 
++# Natron: linked with OpenSSL 4.1 (port openssl4) from its libexec area, as qt5 and python311,
++# rather than through the openssl shim's links: poppler links libcurl, which the DMG bundles
++# (revision 1: rebuild an SDK's curl 8.24.0_0, linked with the shim's OpenSSL 3). Drop this port
++# when upstream's default OpenSSL branch is 4.
++
+ name                            curl
+ version                         8.24.0
+ checksums                       rmd160  d9bc9d3ce0db1a50d0a4e16619edc91e961fd42d \
+@@ -35,7 +40,7 @@
+ if {${name} eq ${subport}} {
+     PortGroup                   muniversal 1.0
+ 
+-    revision                    0
++    revision                    1
+ 
+     depends_build               path:bin/pkg-config:pkgconfig
+ 
+@@ -169,9 +174,9 @@
+     }
+ 
+     variant darwinssl conflicts gnutls mbedtls sectrust ssl wolfssl description {Compatibility variant preserving macOS native trust/keychain behavior via OpenSSL} {
+-        depends_lib-append      path:lib/libssl.dylib:openssl
++        depends_lib-append      port:openssl4
+         configure.args-delete   --without-ssl
+-        configure.args-replace  --without-openssl --with-openssl
++        configure.args-replace  --without-openssl --with-openssl=${prefix}/libexec/openssl4
+         configure.args-append   --with-apple-sectrust --without-ca-bundle
+     }
+ 
+@@ -257,10 +262,10 @@
+     }
+ 
+     variant ssl conflicts darwinssl gnutls mbedtls wolfssl description {Allow secure connections using OpenSSL} {
+-        depends_lib-append      path:lib/libssl.dylib:openssl \
++        depends_lib-append      port:openssl4 \
+                                 path:share/curl/curl-ca-bundle.crt:curl-ca-bundle
+         configure.args-delete   --without-ssl
+-        configure.args-replace  --without-openssl --with-openssl
++        configure.args-replace  --without-openssl --with-openssl=${prefix}/libexec/openssl4
+         if {[variant_isset sectrust]} {
+             # curl tries a CA bundle before SecTrust, so leave it out.
+             configure.args-append   --without-ca-bundle

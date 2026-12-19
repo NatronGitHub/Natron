@@ -119,7 +119,7 @@
 ^libfreetype                                                       ; FreeType ; LICENSE-FreeType.txt
 ^libexpat                                                          ; Expat ; LICENSE-expat.txt
 ^libpixman                                                         ; Pixman ; LICENSE-Pixman.txt
-^lib(ssl|crypto)[.-]                                               ; OpenSSL 3 ; LICENSE-OpenSSL.txt
+^lib(ssl|crypto)[.-]                                               ; OpenSSL 4 ; LICENSE-OpenSSL.txt
 ^libgdk_pixbuf                                                     ; gdk_pixbuf ; LICENSE-LGPL-2.1.txt
 ^lib(glib|gio|gmodule|gobject|gthread)-2                           ; GLib ; LICENSE-LGPL-2.1.txt
 ^libharfbuzz                                                       ; HarfBuzz ; LICENSE-HarfBuzz.txt
