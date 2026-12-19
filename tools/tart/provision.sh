@@ -523,7 +523,6 @@ step_libs() {
     [ -e /opt/local/include/minizip-ng ] || sudo ln -s . /opt/local/include/minizip-ng
     sudo sed -i '' -e 's/^find_dependency(zstd/#find_dependency(zstd/' /opt/local/lib/cmake/minizip-ng/minizip-ng-config.cmake
     $PORT install opencolorio  -quartz $nopy
-    $PORT install opencolorio1 -quartz $nopy
     $PORT install seexpr211
     pango_no_x11
     $PORT install librsvg -quartz
@@ -743,7 +742,7 @@ step_python_migrate() {
 # for step_rebuild_target, which would rebuild them from source (other Pythons, Boosts...).
 bundle_roots() {
     echo dbus glib2 libjpeg-turbo libpng tiff expat boost191 cairo x264 x265 libvpx libraw \
-        openexr minizip-ng pystring opencolorio opencolorio1 seexpr211 librsvg poppler librevenge \
+        openexr minizip-ng pystring opencolorio seexpr211 librsvg poppler librevenge \
         libcdr-0.1 sox libzip ImageMagick7 ffmpeg openimageio python$pyv py$pyv-$pyside libomp
     port -q installed active | awk -v p="$qtports" 'index($1, p) == 1 {print $1}'
 }
@@ -1199,6 +1198,15 @@ step_update() {
     if port -q installed giflib 2>/dev/null | grep -q '@5\.' && group_unused giflib; then
         echo "===== uninstalling giflib 5 (the overlay's former port, unused)"
         uninstall_all giflib
+    fi
+    # OpenColorIO 1, for the images created before step_libs dropped it (nothing links it; it
+    # pulled in tinyxml 2.6.2, which has known CVEs), with tinyxml if nothing else uses it
+    if group_unused opencolorio1 tinyxml; then
+        echo "===== uninstalling opencolorio1 and tinyxml (unused)"
+        uninstall_all opencolorio1 tinyxml
+    elif group_unused opencolorio1; then
+        echo "===== uninstalling opencolorio1 (unused)"
+        uninstall_all opencolorio1
     fi
     # ImageMagick 7 for openfx-arena (Natron 2.6), for the images created before step_libs had it
     if ! port -q installed ImageMagick7 2>/dev/null | grep -q '+natron.*(active)'; then
