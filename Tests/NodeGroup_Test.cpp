@@ -217,6 +217,42 @@ TEST(NodeGroup, ExportedPyPlugLinksToVersionDocumentation)
     groupNode->destroyNode(true, false);
 }
 
+// The PyPlug export writes the plug-in ID and grouping that the user typed as Python string literals (#2785): a
+// double quote made the exported PyPlug a syntax error, which then never loaded, and a backslash changed the string.
+TEST(NodeGroup, ExportedPyPlugEscapesIDAndGrouping)
+{
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+
+    NodePtr groupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, app->getProject(), kNoInitialNodes);
+    ASSERT_TRUE( bool(groupNode) );
+    NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() );
+    ASSERT_TRUE( bool(group) );
+
+    const QString pluginID = QString::fromUtf8("fr.inria.test.Quote\"d\\tID");
+    const QString grouping = QString::fromUtf8("Other/My \"Keyers\"\\new");
+    QString output;
+    group->exportGroupToPython( pluginID, QString::fromUtf8("EscapeTest"), QString(), QString(), grouping, 1, output );
+    // the exported functions return the strings as they were typed
+    const std::string script = output.toStdString() + "\n"
+                               "assert getPluginID() == " + NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::pythonStringLiteral(pluginID).toStdString() + ", getPluginID()\n"
+                               "assert getGrouping() == " + NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::pythonStringLiteral(grouping).toStdString() + ", getGrouping()\n";
+    PyObject* globals;
+    {
+        PythonGILLocker pgl;
+        globals = PyDict_New(); // new reference: the PyPlug's functions must not go into __main__
+    }
+    ASSERT_TRUE(globals != NULL);
+    std::string err;
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, 0, globals, globals) ) << err << "\n" << output.left(1500).toStdString();
+    {
+        PythonGILLocker pgl;
+        Py_DECREF(globals);
+    }
+
+    groupNode->destroyNode(true, false);
+}
+
 // The PyPlug export saves "Use Point Interact" of a 2D user parameter (#1526): before the fix, the exported PyPlug had no point
 // overlay.
 TEST(NodeGroup, ExportedPyPlugKeepsUsePointInteract)

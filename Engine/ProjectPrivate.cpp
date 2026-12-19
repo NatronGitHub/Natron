@@ -285,7 +285,17 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
                             }
                         }
                     } else {
+                        KnobString* isString = dynamic_cast<KnobString*>( projectKnobs[i].get() );
+                        const std::string textBefore = isString ? isString->getValue() : std::string();
+                        // the stricter rule while the text changes (KnobString::isCallbackNameOnly()), the loaded one after
+                        const bool nameOnlyBefore = isString && isString->isCallbackNameOnly();
+                        if (isString) {
+                            isString->setCallbackNameOnly(true);
+                        }
                         projectKnobs[i]->clone( (*it)->getKnob() );
+                        if (isString) {
+                            isString->setCallbackNameOnly( callbackNameOnlyAfterLoad(*isString, **it, textBefore, nameOnlyBefore) );
+                        }
                     }
                     //}
                     break;
@@ -605,13 +615,14 @@ std::string
 ProjectPrivate::runOnProjectSaveCallback(const std::string& filename,
                                          bool autoSave)
 {
-    std::string onProjectSave = _publicInterface->getOnProjectSaveCB();
+    bool nameOnly = false;
+    std::string onProjectSave = _publicInterface->getOnProjectSaveCB(&nameOnly);
 
     if ( !onProjectSave.empty() ) {
         std::vector<std::string> args;
         std::string error;
         try {
-            NATRON_PYTHON_NAMESPACE::getFunctionArguments(onProjectSave, &error, &args);
+            NATRON_PYTHON_NAMESPACE::getFunctionArguments(onProjectSave, &error, &args, nameOnly);
         } catch (const std::exception& e) {
             _publicInterface->getApp()->appendToScriptEditor( std::string("Failed to get signature of onProjectSave callback: ")
                                                               + e.what() );
@@ -635,7 +646,10 @@ ProjectPrivate::runOnProjectSaveCallback(const std::string& filename,
             std::string appID = _publicInterface->getApp()->getAppIDString();
             std::stringstream ss;
             ss << _publicInterface->getApp()->getAppVariableAssignment();
-            ss << "ret = " << onProjectSave << "(\"" << filename << "\"," << appID << ",";
+            // the file name as a literal: quotes and backslashes in it are part of the name, not code (#2785)
+            ss << "ret = " << onProjectSave << "("
+               << NATRON_PYTHON_NAMESPACE::pythonStringLiteral( QString::fromUtf8( filename.c_str() ) ).toStdString() << ","
+               << appID << ",";
             if (autoSave) {
                 ss << "True)\n";
             } else {
@@ -688,13 +702,14 @@ ProjectPrivate::runOnProjectCloseCallback()
     if ( !Py_IsInitialized() ) {
         return;
     }
-    std::string onProjectClose = _publicInterface->getOnProjectCloseCB();
+    bool nameOnly = false;
+    std::string onProjectClose = _publicInterface->getOnProjectCloseCB(&nameOnly);
 
     if ( !onProjectClose.empty() ) {
         std::vector<std::string> args;
         std::string error;
         try {
-            NATRON_PYTHON_NAMESPACE::getFunctionArguments(onProjectClose, &error, &args);
+            NATRON_PYTHON_NAMESPACE::getFunctionArguments(onProjectClose, &error, &args, nameOnly);
         } catch (const std::exception& e) {
             _publicInterface->getApp()->appendToScriptEditor( std::string("Failed to get signature of onProjectClose callback: ")
                                                               + e.what() );
@@ -747,13 +762,14 @@ ProjectPrivate::showNatron25AlphaToColorIfOn()
 void
 ProjectPrivate::runOnProjectLoadCallback()
 {
-    std::string cb = _publicInterface->getOnProjectLoadCB();
+    bool nameOnly = false;
+    std::string cb = _publicInterface->getOnProjectLoadCB(&nameOnly);
 
     if ( !cb.empty() ) {
         std::vector<std::string> args;
         std::string error;
         try {
-            NATRON_PYTHON_NAMESPACE::getFunctionArguments(cb, &error, &args);
+            NATRON_PYTHON_NAMESPACE::getFunctionArguments(cb, &error, &args, nameOnly);
         } catch (const std::exception& e) {
             _publicInterface->getApp()->appendToScriptEditor( std::string("Failed to get signature of onProjectLoaded callback: ")
                                                               + e.what() );

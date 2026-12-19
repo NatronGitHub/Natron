@@ -344,12 +344,13 @@ TrackMarker::clone(const TrackMarker& other)
 }
 
 void
-TrackMarker::load(const TrackSerialization& serialization)
+TrackMarker::load(const TrackSerialization& serialization,
+                  const std::string& scriptName)
 {
     QMutexLocker k(&_imp->trackMutex);
 
     _imp->trackLabel = serialization._label;
-    _imp->trackScriptName = serialization._scriptName;
+    _imp->trackScriptName = scriptName;
     const KnobsVec& knobs = getKnobs();
 
     for (std::list<KnobSerializationPtr>::const_iterator it = serialization._knobs.begin(); it != serialization._knobs.end(); ++it) {

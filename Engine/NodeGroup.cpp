@@ -1973,76 +1973,13 @@ NodeGroup::isSubGraphEditable() const
 static QString
 escapeString(const QString& str)
 {
-    QString ret;
-
-    for (int i = 0; i < str.size(); ++i) {
-        //if ( (i == 0) || ( str[i - 1] != QLatin1Char('\\') ) ) { // does not work eg if a line ends with '\'
-        if ( str[i] == QLatin1Char('\a') ) {
-            ret.append( QLatin1Char('\\') );
-            ret.append( QLatin1Char('a') );
-        } else if ( str[i] == QLatin1Char('\b') ) {
-            ret.append( QLatin1Char('\\') );
-            ret.append( QLatin1Char('b') );
-        } else if ( str[i] == QLatin1Char('\f') ) {
-            ret.append( QLatin1Char('\\') );
-            ret.append( QLatin1Char('f') );
-        } else if ( str[i] == QLatin1Char('\n') ) {
-            ret.append( QLatin1Char('\\') );
-            ret.append( QLatin1Char('n') );
-        } else if ( str[i] == QLatin1Char('\r') ) {
-            ret.append( QLatin1Char('\\') );
-            ret.append( QLatin1Char('r') );
-        } else if ( str[i] == QLatin1Char('\t') ) {
-            ret.append( QLatin1Char('\\') );
-            ret.append( QLatin1Char('t') );
-        } else if ( str[i] == QLatin1Char('\v') ) {
-            ret.append( QLatin1Char('\\') );
-            ret.append( QLatin1Char('v') );
-        } else if ( str[i] == QLatin1Char('\\') ) {
-            ret.append( QLatin1Char('\\') );
-            ret.append( QLatin1Char('\\') );
-        } else if ( str[i] == QLatin1Char('\'') ) {
-            ret.append( QLatin1Char('\\') );
-            ret.append( QLatin1Char('\'') );
-        } else if ( str[i] == QLatin1Char('"') ) {
-            ret.append( QLatin1Char('\\') );
-            ret.append( QLatin1Char('\"') );
-            //} else if ( str[i] == QLatin1Char('?') ) { // no trigraphs in Python
-            //    ret.append( QLatin1Char('\\') );
-            //    ret.append( QLatin1Char('\?') );
-        } else if ( str[i].isHighSurrogate() && ( i + 1 < str.size() ) && str[i + 1].isLowSurrogate() ) {
-            // a character outside the BMP, in two UTF-16 units: as it is (the file is UTF-8), or its code point. A
-            // \u escape of each unit would be a lone surrogate in Python, which loses the character.
-            const uint ucs4 = QChar::surrogateToUcs4(str[i], str[i + 1]);
-            if ( QChar::isPrint(ucs4) ) {
-                ret.append(str[i]);
-                ret.append(str[i + 1]);
-            } else {
-                ret.append( QString::fromUtf8("\\U%1").arg(ucs4, 8, 16, QLatin1Char('0')) );
-            }
-            ++i;
-        } else if (str[i].isPrint()) {
-            ret.append(str[i]);
-        } else {
-            // Python 3 strings are unicode
-            // QChar::unicode() returns char16_t on Qt6, which arg() has no
-            // overload for, and ushort on Qt5, where the cast does nothing.
-            ret.append(QString::fromUtf8("\\u%1").arg(ushort(str[i].unicode()), 4, 16, QLatin1Char('0')));
-        }
-        //}
-    }
-    ret.prepend( QLatin1Char('"') );
-    ret.append( QLatin1Char('"') );
-
-    return ret;
+    return NATRON_PYTHON_NAMESPACE::pythonStringLiteral(str);
 }
 
 static QString
 escapeString(const std::string& str)
 {
-    QString s = QString::fromUtf8( str.c_str() );
-
-    return escapeString(s);
+    return NATRON_PYTHON_NAMESPACE::pythonStringLiteral( QString::fromUtf8( str.c_str() ) );
 }
 
 #define ESC(s) escapeString(s)
@@ -4309,7 +4246,7 @@ exportGroupToPythonScript(const NodeCollection* collection,
     WRITE_STATIC_LINE("");
 
     WRITE_STATIC_LINE("def getPluginID():");
-    WRITE_INDENT(1); WRITE_STRING( QString::fromUtf8("return \"") + pluginID + QString::fromUtf8("\"") );
+    WRITE_INDENT(1); WRITE_STRING( QString::fromUtf8("return ") + ESC(pluginID) );
     WRITE_STATIC_LINE("");
 
     WRITE_STATIC_LINE("def getLabel():");
@@ -4327,7 +4264,7 @@ exportGroupToPythonScript(const NodeCollection* collection,
     }
 
     WRITE_STATIC_LINE("def getGrouping():");
-    WRITE_INDENT(1); WRITE_STRING( QString::fromUtf8("return \"") + pluginGrouping + QString::fromUtf8("\"") );
+    WRITE_INDENT(1); WRITE_STRING( QString::fromUtf8("return ") + ESC(pluginGrouping) );
     WRITE_STATIC_LINE("");
 
     if ( !pluginDescription.isEmpty() ) {

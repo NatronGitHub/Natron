@@ -297,6 +297,14 @@ makeDetachedNodeSerialization(const NodePtr& node,
     } catch (...) {
         return NodeSerializationPtr();
     }
+    // the callbacks keep how they run (KnobString::isCallbackNameOnly()), which the archive doesn't save
+    for (const KnobSerializationPtr& saved : detached->getKnobsValues()) {
+        KnobString* copy = dynamic_cast<KnobString*>( saved->getKnob().get() );
+        const KnobString* live = dynamic_cast<const KnobString*>( node->getKnobByName( saved->getName() ).get() );
+        if (copy && live) {
+            copy->setCallbackNameOnly( live->isCallbackNameOnly() );
+        }
+    }
 
     return detached;
 }
@@ -319,6 +327,12 @@ makeDetachedKnobSerialization(const KnobIPtr& knob)
         iArchive >> boost::serialization::make_nvp("Knob", *detached);
     } catch (...) {
         return KnobSerializationPtr();
+    }
+    // as in makeDetachedNodeSerialization()
+    KnobString* copy = dynamic_cast<KnobString*>( detached->getKnob().get() );
+    const KnobString* live = dynamic_cast<const KnobString*>( knob.get() );
+    if (copy && live) {
+        copy->setCallbackNameOnly( live->isCallbackNameOnly() );
     }
 
     return detached;

@@ -4629,33 +4629,33 @@ Project::getEnvVarKnob() const
 }
 
 std::string
-Project::getOnProjectLoadCB() const
+Project::getOnProjectLoadCB(bool* nameOnly) const
 {
-    return _imp->onProjectLoadCB->getValue();
+    return _imp->onProjectLoadCB->getCallback(nameOnly);
 }
 
 std::string
-Project::getOnProjectSaveCB() const
+Project::getOnProjectSaveCB(bool* nameOnly) const
 {
-    return _imp->onProjectSaveCB->getValue();
+    return _imp->onProjectSaveCB->getCallback(nameOnly);
 }
 
 std::string
-Project::getOnProjectCloseCB() const
+Project::getOnProjectCloseCB(bool* nameOnly) const
 {
-    return _imp->onProjectCloseCB->getValue();
+    return _imp->onProjectCloseCB->getCallback(nameOnly);
 }
 
 std::string
-Project::getOnNodeCreatedCB() const
+Project::getOnNodeCreatedCB(bool* nameOnly) const
 {
-    return _imp->onNodeCreated->getValue();
+    return _imp->onNodeCreated->getCallback(nameOnly);
 }
 
 std::string
-Project::getOnNodeDeleteCB() const
+Project::getOnNodeDeleteCB(bool* nameOnly) const
 {
-    return _imp->onNodeDeleted->getValue();
+    return _imp->onNodeDeleted->getCallback(nameOnly);
 }
 
 bool

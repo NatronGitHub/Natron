@@ -116,9 +116,8 @@ NumericKnobValidator::validateInput(const QString& userText,
 
     if (!expr.empty() && knob) {
         try {
-            // on the field's dimension: validateExpression() defines the Python function of the dimension's expression
-            // as the one of the text it validates, and that would replace the live function of another dimension's
-            // expression (a folded field validates on the first one)
+            // on the field's dimension (a folded field validates on the first one): the expression sees it as
+            // "dimension"
             knob->getKnob()->validateExpression(expr, std::max(dimension, 0), false, &ret);
         } catch (...) {
             return false;

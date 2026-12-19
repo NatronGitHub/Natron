@@ -28,6 +28,7 @@
 
 #include "Global/Macros.h"
 
+#include <atomic>
 #include <vector>
 #include <string>
 #include <map>
@@ -1264,6 +1265,32 @@ public:
         return !_multiLine;
     }
 
+    /**
+     * @brief Whether the text, as a Python callback (onParamChanged...), must be a function name: it was read from a
+     * file that Natron 2.6 or later saved (a project, a node copy, a preset, a PyPlug), and it is then never run
+     * otherwise. Any other text runs as in Natron 2.5, which evaluated any expression: one from a file of Natron 2.5
+     * or older, or set from the GUI or the Python API (NATRON_PYTHON_NAMESPACE::getFunctionArguments()).
+     **/
+    bool isCallbackNameOnly() const
+    {
+        return _callbackNameOnly;
+    }
+
+    void setCallbackNameOnly(bool nameOnly)
+    {
+        _callbackNameOnly = nameOnly;
+    }
+
+    /// The text, as a Python callback, and in nameOnly (if not null) isCallbackNameOnly()
+    std::string getCallback(bool* nameOnly)
+    {
+        if (nameOnly) {
+            *nameOnly = _callbackNameOnly;
+        }
+
+        return getValue();
+    }
+
 private:
 
     virtual bool canAnimate() const OVERRIDE FINAL;
@@ -1276,6 +1303,7 @@ private:
     bool _customHtmlText;
     bool _isLabel;
     bool _isCustom;
+    std::atomic<bool> _callbackNameOnly{false}; // read on render threads (the render callbacks)
 };
 
 /******************************KnobBytes**************************************/

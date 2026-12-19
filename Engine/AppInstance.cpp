@@ -37,6 +37,7 @@
 #include <memory> // owner_less
 #include <set>
 #include <cassert>
+#include <cctype> // std::isdigit
 #include <optional>
 #include <stdexcept>
 #include <sstream> // stringstream
@@ -195,6 +196,7 @@ public:
     //When a pyplug is created
     int _creatingGroup;
     int _creatingPyPlug; // the createInstance() of a PyPlug (not of a toolset) is running: isCreatingPyPlug()
+    std::atomic<bool> runningScriptOfNatron26File; // isRunningScriptOfNatron26File(): set on the main thread, read on any
     // True when a pyplug is being created internally without being shown to the user
     bool _creatingInternalNode;
     bool quitPending; // see AppInstance::setQuitPending()
@@ -260,6 +262,7 @@ public:
         , creatingGroupMutex()
         , _creatingGroup(0)
         , _creatingPyPlug(0)
+        , runningScriptOfNatron26File(false)
         , _creatingInternalNode(false)
         , quitPending(false)
         , _creatingNodeQueue()
@@ -1247,13 +1250,50 @@ AppInstance::loadInternal(const CLArgs& cl,
     }
 } // AppInstance::load
 
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// A new Python dictionary, released with the GIL taken when it goes out of scope, even through an exception
+// (C++ Core Guidelines R.1). get() is NULL if it could not be created.
+class PythonDictionary
+{
+public:
+    PythonDictionary()
+    {
+        PythonGILLocker pgl;
+        _dict = PyDict_New(); // new reference
+        if (!_dict) {
+            PyErr_Clear();
+        }
+    }
+
+    ~PythonDictionary()
+    {
+        if (_dict) {
+            PythonGILLocker pgl;
+            Py_DECREF(_dict);
+        }
+    }
+
+    PythonDictionary(const PythonDictionary&) = delete;
+    PythonDictionary& operator=(const PythonDictionary&) = delete;
+
+    PyObject* get() const
+    {
+        return _dict;
+    }
+
+private:
+    PyObject* _dict;
+};
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
 bool
 AppInstance::loadPythonScript(const QFileInfo& file)
 {
-    std::string addToPythonPath("sys.path.append(\"");
-
-    addToPythonPath += file.path().toStdString();
-    addToPythonPath += "\")\n";
+    // a directory name may contain quotes or backslashes (#2785)
+    const std::string addToPythonPath = "sys.path.append(" +
+                                        NATRON_PYTHON_NAMESPACE::pythonStringLiteral( file.path() ).toStdString() + ")\n";
 
     std::string err;
     bool ok  = NATRON_PYTHON_NAMESPACE::interpretPythonScript(addToPythonPath, &err, 0);
@@ -1302,9 +1342,36 @@ AppInstance::loadPythonScript(const QFileInfo& file)
             moduleName = moduleName.left(lastDotPos);
         }
 
+        // Load the module from this file, not by its name (#2785): the file name need not be a valid module name
+        // (my-script.py), and the first module of that name on sys.path may be another one (from the standard
+        // library, or a PyPlug). As after "import <name>", the module is in sys.modules and in __main__ under that
+        // name, and a later load of the same file reuses it: its top-level code runs once per process. The name is
+        // not taken in sys.modules when it is already another module's (os.py must not replace the os module, nor
+        // sys.py the built-in sys, which has no __file__): such a script runs again at each load. Nor in __main__
+        // when it is another variable there (app.py must not replace app). SourceFileLoader, so that a script whose
+        // name doesn't end with .py loads too. The loader's own variables go into a dictionary of their own.
+        const std::string name = NATRON_PYTHON_NAMESPACE::pythonStringLiteral(moduleName).toStdString();
         std::stringstream ss;
-        ss << "import " << moduleName.toStdString() << '\n';
-        ss << moduleName.toStdString() << ".createInstance(app,app)";
+        ss << "import importlib.machinery, importlib.util, sys\n"
+           << "name = " << name << "\n"
+           << "path = " << NATRON_PYTHON_NAMESPACE::pythonStringLiteral( file.absoluteFilePath() ).toStdString() << "\n"
+           << "module = sys.modules.get(name)\n"
+           << "register = name not in sys.modules or getattr(module, '__file__', None) == path\n"
+           << "if not register or module is None:\n"
+           << "    spec = importlib.util.spec_from_loader(name, importlib.machinery.SourceFileLoader(name, path))\n"
+           << "    module = importlib.util.module_from_spec(spec)\n"
+           << "    if register:\n"
+           << "        sys.modules[name] = module\n"
+           << "    try:\n"
+           << "        spec.loader.exec_module(module)\n"
+           << "    except BaseException:\n"
+           << "        if register:\n"
+           // the name was free: nothing to put back
+           << "            sys.modules.pop(name, None)\n"
+           << "        raise\n"
+           << "if register and (name not in globals() or getattr(globals()[name], '__file__', None) == path):\n"
+           << "    globals()[name] = module\n"
+           << "module.createInstance(app, app)\n";
 
         {
             // Declared before createNodeTree, so that the previews are refreshed once the tree is created.
@@ -1314,7 +1381,12 @@ AppInstance::loadPythonScript(const QFileInfo& file)
                 FlagIncrementer flag(&_imp->_creatingGroup, &_imp->creatingGroupMutex);
                 InputsConnectedInNodeTree_RAII inputsConnected(this);
                 CreatingNodeTreeFlag_RAII createNodeTree( shared_from_this() );
-                if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(ss.str(), &err, &output) ) {
+                const PythonDictionary locals;
+                if ( !locals.get() ) {
+                    return false;
+                }
+                const bool created = NATRON_PYTHON_NAMESPACE::interpretPythonScript(ss.str(), &err, &output, NULL, locals.get() );
+                if (!created) {
                     if ( !err.empty() ) {
                         Dialogs::errorDialog(tr("Python").toStdString(), err);
                     }
@@ -1359,6 +1431,57 @@ AppInstance::loadPythonScript(const QFileInfo& file)
 } // AppInstance::loadPythonScript
 
 NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// Sets *flag to value while it lives, then gives it back the value it had (nested scripts)
+class ScopedFlag
+{
+    std::atomic<bool>* _flag;
+    const bool _saved;
+
+public:
+
+    ScopedFlag(std::atomic<bool>* flag,
+               bool value)
+        : _flag(flag)
+        , _saved(*flag)
+    {
+        *_flag = value;
+    }
+
+    ScopedFlag(const ScopedFlag&) = delete;
+    ScopedFlag& operator=(const ScopedFlag&) = delete;
+
+    ~ScopedFlag()
+    {
+        *_flag = _saved;
+    }
+};
+
+// Whether the PyPlug (or toolset) file was exported by Natron 2.6 or later: its line "# This file was automatically
+// generated by Natron PyPlug exporter version N." has N >= 11 (Natron 2.5 wrote 10). A PyPlug written by hand has none.
+bool
+isPyPlugOfNatron26(const QString& filePath)
+{
+    QFile file(filePath);
+    if ( !file.open(QIODevice::ReadOnly | QIODevice::Text) ) {
+        return false;
+    }
+    const QByteArray prefix(NATRON_PYPLUG_GENERATED NATRON_APPLICATION_NAME " PyPlug exporter version ");
+    // the line follows the coding, the "DO NOT EDIT" and the magic lines (NodeCollection::exportGroupToPython())
+    for (int i = 0; i < 10 && !file.atEnd(); ++i) {
+        const QByteArray line = file.readLine();
+        if ( line.startsWith(prefix) ) {
+            int end = prefix.size();
+            while ( (end < line.size()) && std::isdigit( static_cast<unsigned char>(line[end]) ) ) {
+                ++end;
+            }
+
+            return line.mid( prefix.size(), end - prefix.size() ).toInt() >= 11;
+        }
+    }
+
+    return false;
+}
 
 // Installs the record of the knobs that a Python project's script sets (AppInstance::recordKnobSetByProjectScript())
 // while it exists
@@ -1609,6 +1732,8 @@ AppInstance::runPythonProjectScript(const QString& filePath,
             // keep them while the script runs, then keep the first one by time, as an .ntp load does
             // (Node::loadKnob()), whatever the order of the calls
             Project::KeepKeysOfNonAnimatingKnobs_RAII keepKeys( getProject() );
+            // a Python project is a file of Natron 2.6 or later: its callbacks must be function names
+            const ScopedFlag natron26File(&_imp->runningScriptOfNatron26File, true);
             ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, error, &output);
         }
         // also when the script failed: the nodes that it created stay in the project (Project::loadProject())
@@ -1848,6 +1973,7 @@ public:
         --*_notifying;
     }
 };
+
 } // anonymous namespace
 
 NodePtr
@@ -1923,7 +2049,10 @@ AppInstance::createNodeFromPythonModule(Plugin* plugin,
         // may have rebound to another App object than app1 (#1525).
         const std::string appID = getAppIDString();
         std::stringstream ss;
-        ss << moduleName.toStdString();
+        // the module that getGroupInfos() imported, by its name written as a string literal: a file name need not
+        // be a module name (my-plug.py, #2785)
+        ss << "__import__(\"importlib\").import_module("
+           << NATRON_PYTHON_NAMESPACE::pythonStringLiteral(moduleName).toStdString() << ")";
         ss << ".createInstance(" << appID;
         if (istoolsetScript) {
             ss << ",\"\"";
@@ -1938,6 +2067,9 @@ AppInstance::createNodeFromPythonModule(Plugin* plugin,
             // A PyPlug saved when a param that doesn't animate had keyframes replays them: they are dropped below,
             // keeping the first one by time, as for a Python project (runPythonProjectScript())
             Project::KeepKeysOfNonAnimatingKnobs_RAII keepKeys( getProject() );
+            // the callbacks that a PyPlug exported by Natron 2.6 or later sets must be function names
+            const ScopedFlag natron26File( &_imp->runningScriptOfNatron26File,
+                                           isPyPlugOfNatron26( modulePath + moduleName + QString::fromUtf8(".py") ) );
             ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(ss.str(), &err, &output);
         }
         const ProjectPtr project = getProject();
@@ -3863,6 +3995,12 @@ AppInstance::addKnobSetByPythonGroupScript(const KnobIPtr& knob)
 }
 
 bool
+AppInstance::isRunningScriptOfNatron26File() const
+{
+    return _imp->runningScriptOfNatron26File;
+}
+
+bool
 AppInstance::isCreatingPyPlug() const
 {
     QMutexLocker k(&_imp->creatingGroupMutex);
@@ -3900,7 +4038,8 @@ AppInstance::execOnProjectCreatedCallback()
     std::vector<std::string> args;
     std::string error;
     try {
-        NATRON_PYTHON_NAMESPACE::getFunctionArguments(cb, &error, &args);
+        // a preference, not read from a file of Natron 2.6 or later: it runs as in Natron 2.5
+        NATRON_PYTHON_NAMESPACE::getFunctionArguments(cb, &error, &args, false);
     } catch (const std::exception& e) {
         appendToScriptEditor( std::string("Failed to get signature of onProjectCreated callback: ")
                               + e.what() );

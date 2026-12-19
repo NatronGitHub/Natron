@@ -1582,6 +1582,14 @@ public:
     virtual std::string validateExpression(const std::string& expression, int dimension, bool hasRetVariable,
                                            std::string* resultAsString) OVERRIDE FINAL WARN_UNUSED_RETURN;
 
+private:
+
+    // validateExpression(), and with install, if the expression is valid, makes its function the one that the
+    // dimension's expression calls (setExpressionInternal()). Without install, the expression is only checked: the
+    // function of the expression that the dimension has stays (#2840).
+    std::string validateExpressionInternal(const std::string& expression, int dimension, bool hasRetVariable,
+                                           std::string* resultAsString, bool install) WARN_UNUSED_RETURN;
+
 protected:
 
     template <typename T>
