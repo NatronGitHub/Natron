@@ -52,10 +52,6 @@
 #2455 */RotoDrawableItemSerialization/Item*/#*/Enabled
 #2455 */RotoDrawableItemSerialization/Item*/#*/Default
 
-# Python has no parameter for a Double of 9 dimensions (the Extra Matrix of a Roto node and of its shapes):
-# getParam() returns None, so the exported lines do nothing
-#2456 */{extraMatrix}*
-
 # The ICC profile menus of ReadPSD (openfx-arena): a profile that the machine doesn't have shows as an extra option,
 # "<name> (not installed)", that the plug-in adds and selects when its instance is created with the saved name (an
 # .ntp). A .py creates the decoder first, and the plug-in is not told about the name that the script sets, so the

@@ -37,6 +37,7 @@
 #include <sstream>
 #include <string>
 
+#include <QtCore/QFile>
 #include <QtCore/QTemporaryDir>
 
 #include <gtest/gtest.h>
@@ -347,6 +348,65 @@ TEST(OfxChoiceRestore, StaleOptionRoundTripsThroughPython)
     }
 }
 
+// A Python project whose script sets a menu without option IDs to an index that is one of its options, then to an
+// option that it doesn't have (as a newer version of a plug-in that renamed an option sees the script of an older one):
+// the menu takes the option at the index, as an .ntp load does (KnobChoice::choiceRestorationId()). It kept the missing
+// option, which the project saved after the load with that index, and which an .ntp load of that project then dropped
+// (#3038). Natron's export writes the index alone for such a menu; a script written by hand may write both.
+TEST(OfxChoiceRestore, PythonProjectMenuWithoutIDsTakesTheOptionAtItsIndex)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginChoiceRestore) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginChoiceRestore);
+
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const QString pyName = QString::fromUtf8("NoIDs.py");
+    project->resetProject();
+
+    std::string nodeName;
+    std::string option; // the option at index 1
+    {
+        NodePtr node = createNode();
+        ASSERT_TRUE( bool(node) );
+        nodeName = node->getScriptName_mt_safe();
+        KnobChoicePtr noIDs = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("noIDs") );
+        ASSERT_TRUE( bool(noIDs) );
+        ASSERT_EQ( KnobChoice::eOptionRestorationSavedIndex, noIDs->getOptionRestoration() );
+        noIDs->setValue(1);
+        option = noIDs->getActiveEntry().id;
+        ASSERT_FALSE( option.empty() );
+    }
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject(dir, pyName, &savedPath, eProjectFileFormatPython) );
+    // the script also sets an option that the menu doesn't have, after the index
+    std::string script = NatronTest::readFile(dir + pyName).toStdString();
+    const std::size_t param = script.find("getParam(\"noIDs\")");
+    ASSERT_NE(std::string::npos, param) << script;
+    const std::string setIndex = "param.setValue(1)\n";
+    const std::size_t index = script.find(setIndex, param);
+    ASSERT_NE(std::string::npos, index) << script;
+    const std::size_t lineStart = script.rfind('\n', index) + 1;
+    script.insert( index + setIndex.size(), script.substr(lineStart, index - lineStart) + "param.set(\"missing\")\n" );
+    {
+        QFile file(dir + pyName);
+        ASSERT_TRUE( file.open(QIODevice::WriteOnly | QIODevice::Truncate) );
+        file.write( script.c_str(), static_cast<qint64>( script.size() ) );
+    }
+
+    ASSERT_TRUE( project->loadProject(dir, pyName) );
+    NodePtr node = project->getNodeByName(nodeName);
+    ASSERT_TRUE( bool(node) );
+    KnobChoicePtr noIDs = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("noIDs") );
+    ASSERT_TRUE( bool(noIDs) );
+    EXPECT_EQ( 1, noIDs->getValue() );
+    EXPECT_EQ( option, noIDs->getActiveEntry().id );
+}
+
 namespace {
 KnobChoicePtr
 fromInputOf(const NodePtr& node)
@@ -496,6 +556,124 @@ TEST(OfxChoiceRestore, DefaultOfMenuRebuiltFromItsInputIsKept)
         ASSERT_TRUE( bool(knob) );
         EXPECT_EQ( 3, knob->getNumEntries() );
         EXPECT_EQ( 2, knob->getDefaultValue(0) );
+    }
+}
+
+// Regression test (#3019): the value of a menu whose options the plug-in builds from its input (a layer menu), set to
+// an option that the menu has now (Z, index 2). A Python project wrote the option alone, which the menu doesn't have
+// yet when the script sets it (before the inputs are connected): the menu kept its default index until its options
+// came, where the .ntp file keeps the saved index (the A Channels of the Merge nodes of Natron-Tests' gnu.ntp, whose
+// layers come from an image). The script now writes the index too, then the option; a PyPlug written by Export as
+// PyPlug still writes the option alone.
+TEST(OfxChoiceRestore, ValueOfMenuRebuiltFromItsInputIsWrittenWithItsIndex)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginChoiceRestore, kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    std::string nodeName;
+    {
+        NodePtr node = NatronTest::createNode(kNatronTestPluginChoiceRestore);
+        NodePtr generator = NatronTest::createNode(kNatronTestPluginGenerator);
+        ASSERT_TRUE(node && generator);
+        nodeName = node->getScriptName_mt_safe();
+        ASSERT_TRUE( node->connectInput(generator, 0) );
+        KnobChoicePtr knob = fromInputOf(node);
+        ASSERT_TRUE( bool(knob) );
+        ASSERT_FALSE( knob->hasFixedOptions() );
+        knob->setValue(2);
+        ASSERT_EQ( std::string("Z"), knob->getActiveEntry().id );
+    }
+    const QString name = QString::fromUtf8("ValueFromInput.py");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject(dir, name, &savedPath, eProjectFileFormatPython) );
+    const QByteArray script = NatronTest::readFile(dir + name);
+    const int param = script.indexOf("getParam(\"fromInput\")");
+    ASSERT_NE(-1, param) << script.constData();
+    const int index = script.indexOf("param.setValue(2)", param);
+    const int option = script.indexOf("param.set(\"Z\")", param);
+    EXPECT_NE(-1, index) << script.constData();
+    EXPECT_NE(-1, option) << script.constData();
+    EXPECT_LT(index, option) << script.constData();
+    {
+        // a PyPlug (Export as PyPlug) is a template for other inputs, where the index would be another layer: the
+        // option alone, as before
+        QString pyPlug;
+        project->exportGroupToPython( QString::fromUtf8("net.natron.test.LayerIndex"), QString::fromUtf8("LayerIndex"), QString(), QString(),
+                                      QString::fromUtf8("Other"), 1, pyPlug );
+        const int pyPlugParam = pyPlug.indexOf( QString::fromUtf8("getParam(\"fromInput\")") );
+        ASSERT_NE(-1, pyPlugParam) << pyPlug.toStdString();
+        const int pyPlugOption = pyPlug.indexOf(QString::fromUtf8("param.set(\"Z\")"), pyPlugParam);
+        EXPECT_NE(-1, pyPlugOption) << pyPlug.toStdString();
+        EXPECT_EQ( -1, pyPlug.mid(pyPlugParam, pyPlugOption - pyPlugParam).indexOf( QString::fromUtf8("param.setValue(") ) ) << pyPlug.toStdString();
+    }
+
+    ASSERT_TRUE( project->loadProject(dir, name) );
+    KnobChoicePtr knob = fromInputOf( project->getNodeByName(nodeName) );
+    ASSERT_TRUE( bool(knob) );
+    EXPECT_EQ( 2, knob->getValue() );
+    EXPECT_EQ( std::string("Z"), knob->getActiveEntry().id );
+}
+
+// A Python script that sets a menu whose options the plug-in builds from its input to an option that the menu doesn't
+// have yet (Z), before it connects the input: with the option alone, as Natron 2.5 writes it and as a script written by
+// hand may, and with an index that is an option of the describe (A, B) before the option. The menu, restored by its
+// index while it has the options of the describe, keeps the option, which the options that the plug-in sets when the
+// input is connected select, as after an .ntp load (KnobChoice::choiceRestorationId(), restoreSavedOption()); the
+// option at the index is kept only by a menu whose options stay those of the describe (#3038).
+TEST(OfxChoiceRestore, OptionOfMenuRebuiltFromItsInputIsKeptUntilItsOptionsCome)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginChoiceRestore, kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    std::string nodeName;
+    {
+        NodePtr node = NatronTest::createNode(kNatronTestPluginChoiceRestore);
+        NodePtr generator = NatronTest::createNode(kNatronTestPluginGenerator);
+        ASSERT_TRUE(node && generator);
+        nodeName = node->getScriptName_mt_safe();
+        ASSERT_TRUE( node->connectInput(generator, 0) );
+        KnobChoicePtr knob = fromInputOf(node);
+        ASSERT_TRUE( bool(knob) );
+        knob->setValue(2);
+        ASSERT_EQ( std::string("Z"), knob->getActiveEntry().id );
+    }
+    const QString name = QString::fromUtf8("OptionFromInput.py");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject(dir, name, &savedPath, eProjectFileFormatPython) );
+    const QByteArray saved = NatronTest::readFile(dir + name);
+    const int param = saved.indexOf("getParam(\"fromInput\")");
+    ASSERT_NE(-1, param) << saved.constData();
+    const QByteArray setIndex("param.setValue(2)\n");
+    const int index = saved.indexOf(setIndex, param);
+    ASSERT_NE(-1, index) << saved.constData();
+    const int lineStart = saved.lastIndexOf('\n', index) + 1;
+
+    for (const char* replacement : { "", "param.setValue(1)\n" }) {
+        SCOPED_TRACE( *replacement ? "index 1, then the option" : "the option alone" );
+        QByteArray script = saved;
+        if (*replacement) {
+            script.replace( index, setIndex.size(), QByteArray(replacement) );
+        } else {
+            script.remove( lineStart, index + setIndex.size() - lineStart );
+        }
+        ASSERT_TRUE( NatronTest::writeFile(dir + name, script) );
+        ASSERT_TRUE( project->loadProject(dir, name) );
+        KnobChoicePtr knob = fromInputOf( project->getNodeByName(nodeName) );
+        ASSERT_TRUE( bool(knob) );
+        EXPECT_EQ( 2, knob->getValue() );
+        EXPECT_EQ( std::string("Z"), knob->getActiveEntry().id );
     }
 }
 

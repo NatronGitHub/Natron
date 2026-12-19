@@ -935,7 +935,9 @@ converted to a Group.
 Makes this Group the PyPlug *pluginID* of version *version*, whose script is *pythonModule* (its
 file name, which is looked for in the PyPlug search paths, or its path), with the nodes that the
 Group has: a script of that file name that is another PyPlug (of another ID) is not used. The
-scripts that Natron writes give the file name only, e.g. ``Glow.py``. It is meant for the scripts
+scripts that Natron writes give the file name only, e.g. ``Glow.py``, unless the PyPlug's script
+is not found from it: they then give the path that the node has, as a ``.ntp`` project saves it
+(e.g. a project from another computer, where the PyPlug is not installed). It is meant for the scripts
 that Natron writes: a project saved as a Python script, and a PyPlug written by *Export as PyPlug*,
 create each PyPlug node as a Group, create its nodes, then call this function, so that the node
 keeps its version whichever version of the PyPlug is installed, as a ``.ntp`` project keeps it. The

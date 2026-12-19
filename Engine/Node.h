@@ -172,6 +172,12 @@ public:
     // changed since states; loaded: the serialization that was loaded (#2423)
     void notifyKnobChangesSince(const KnobStates& states, const NodeSerialization* loaded = NULL);
 
+    // The values that a project saved for this node, which the script of the PyPlug that contains it made, over the
+    // script's values (loadKnobs() with overScriptValues): a Read (Write) node is then told of those that changed
+    // (notifyKnobChangesSince()), with its menus blocked during the load, as loadPreset() does; this also happens
+    // outside a project load (a paste or a duplicate of the PyPlug), where the plug-in handles the changes.
+    void loadSavedValuesOverScript(const NodeSerialization & serialization, bool savedBy26);
+
     // Tells this Read (Write) node and its decoder (encoder) that knobs got new values, as a user edit. The file name,
     // then the decoder choice, are told first, as the user's changes of them are: a change of them may replace the
     // decoder (ReadNode::knobChanged()) and reset the choice and some of the decoder's values, so the loaded values

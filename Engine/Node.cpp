@@ -1259,6 +1259,70 @@ Node::restoreSerializationLinks(const NodeSerialization & serialization)
     restoreKnobsLinks(allNodes, oldNewScriptNames, false);
 }
 
+namespace {
+// Blocks, in its scope, the value changes (KnobI::blockValueChanges()) of the menus that the plug-in declared among
+// knobs: their handlers, the instance changed action of the plug-in among them, are not called. A load
+// (Node::loadKnob()) restores a menu with a forced change, even if its value doesn't change
+// (KnobChoice::choiceRestoration(), so that its GUI shows the restored option): the functions that tell the plug-in of
+// the values that a load changed (Node::notifyKnobChangesSince()) would otherwise tell it of every menu. The decoder
+// (encoder) choice of a Read (Write) node keeps its handler, which replaces the decoder; a decoder replaced during the
+// load has new knobs, which are not blocked, and their forced changes still tell the new decoder of its menus.
+// A blocked menu misses the GUI refresh of a restoration that makes no change (a menu that lacks the saved option, a
+// menu restored by its index: Knob::clone() doesn't refresh the GUI of a blocked knob): the destructor refreshes the
+// GUI of every blocked menu. The load's clone of the menu (Knob::clone()) refreshes its listeners (links, expressions
+// that read it) at the saved index; the restoration then sets the index of the saved option, a blocked change, which
+// doesn't refresh them (KnobHolder::endChanges()): the destructor refreshes the listeners of each menu whose state
+// changed. The metadata (clip preferences) that a blocked menu changes is refreshed after the load by what follows
+// it: the preset command evaluates the node with a metadata refresh (LoadNodePresetsCommand:
+// incrHashAndEvaluate(true, true)); a paste, a duplicate or a project load (loadSavedValuesOverScript()) computes the
+// input-dependent data of the node trees once they are connected (Project::forceComputeInputDependentDataOnAllTrees()).
+class BlockedPluginMenuChanges_RAII
+{
+public:
+    explicit BlockedPluginMenuChanges_RAII(const KnobsVec& knobs)
+    {
+        // all recorded before any is blocked: nothing throws once a knob is blocked
+        for (const KnobIPtr& knob : knobs) {
+            if ( knob && knob->isDeclaredByPlugin() && dynamic_cast<const KnobChoice*>( knob.get() ) &&
+                 (knob->getName() != kNatronReadNodeParamDecodingPluginChoice) &&
+                 (knob->getName() != kNatronWriteNodeParamEncodingPluginChoice) ) {
+                _knobs.push_back( std::make_pair( knob, knobStateString(knob) ) );
+            }
+        }
+        for (const std::pair<KnobIPtr, std::string>& knob : _knobs) {
+            knob.first->blockValueChanges();
+        }
+    }
+
+    ~BlockedPluginMenuChanges_RAII()
+    {
+        for (const std::pair<KnobIPtr, std::string>& state : _knobs) {
+            const KnobIPtr& knob = state.first;
+            knob->unblockValueChanges();
+            // (nothing thrown leaves the destructor, and the next knobs are unblocked)
+            try {
+                if ( const KnobSignalSlotHandlerPtr handler = knob->getSignalSlotHandler() ) {
+                    handler->s_valueChanged(ViewSpec::all(), -1, eValueChangedReasonNatronInternalEdited);
+                }
+                if ( !knob->isListenersNotificationBlocked() && (knobStateString(knob) != state.second) ) {
+                    knob->refreshListenersAfterValueChange(ViewSpec::all(), eValueChangedReasonNatronInternalEdited, -1);
+                }
+            } catch (const std::exception& e) {
+                qDebug() << "Node: refreshing" << knob->getName().c_str() << "after a load failed:" << e.what();
+            } catch (...) {
+                qDebug() << "Node: refreshing" << knob->getName().c_str() << "after a load failed";
+            }
+        }
+    }
+
+    BlockedPluginMenuChanges_RAII(const BlockedPluginMenuChanges_RAII&) = delete;
+    BlockedPluginMenuChanges_RAII& operator=(const BlockedPluginMenuChanges_RAII&) = delete;
+
+private:
+    std::vector<std::pair<KnobIPtr, std::string> > _knobs; // and their states before (knobStateString())
+};
+} // anonymous namespace
+
 void
 Node::loadPreset(const NodeSerialization & preset,
                  const std::function<void()>& afterLoad)
@@ -1266,7 +1330,11 @@ Node::loadPreset(const NodeSerialization & preset,
     // A Read (Write) node loads the preset onto its decoder (encoder), which is then told of the values that changed,
     // as of a user edit, as OpenFX says of presets (#2423)
     const KnobStates states = getKnobStates();
-    loadKnobs(preset, true);
+    {
+        // (the plug-in is told below, of the values that changed)
+        const BlockedPluginMenuChanges_RAII blocked( states.empty() ? KnobsVec() : getKnobs() );
+        loadKnobs(preset, true);
+    }
     // loadKnobs() may have created user knobs: rebuild the settings panel (#480)
     _imp->effect->recreateUserKnobs(true);
     if (afterLoad) {
@@ -1279,6 +1347,19 @@ Node::loadPreset(const NodeSerialization & preset,
 }
 
 void
+Node::loadSavedValuesOverScript(const NodeSerialization & serialization,
+                                bool savedBy26)
+{
+    const KnobStates states = getKnobStates();
+    {
+        // (the plug-in is told below, of the values that changed)
+        const BlockedPluginMenuChanges_RAII blocked( states.empty() ? KnobsVec() : getKnobs() );
+        loadKnobs(serialization, false, NodePtr(), savedBy26);
+    }
+    notifyKnobChangesSince(states, &serialization);
+}
+
+void
 Node::loadStateBeforePreset(const NodeSerialization & before,
                             const std::function<void()>& afterLoad)
 {
@@ -1287,7 +1368,11 @@ Node::loadStateBeforePreset(const NodeSerialization & before,
     const KnobStates states = getKnobStates();
     // the expressions and links that the preset added, which the old state doesn't have (#2660)
     dropLinksMissingFrom(before);
-    loadKnobs(before, true);
+    {
+        // (the plug-in is told below, of the values that changed)
+        const BlockedPluginMenuChanges_RAII blocked( states.empty() ? KnobsVec() : getKnobs() );
+        loadKnobs(before, true);
+    }
     _imp->effect->recreateUserKnobs(true);
     if (afterLoad) {
         afterLoad();
@@ -1569,7 +1654,10 @@ Node::notifyKnobChanges(const std::vector<KnobIPtr>& knobs,
                 for (int i = 0; i < knob->getDimension(); ++i) {
                     enabled.push_back( knob->isEnabled(i) );
                 }
-                loadKnob(knob, values, major, minor);
+                {
+                    const BlockedPluginMenuChanges_RAII blocked( KnobsVec(1, knob) ); // told below if it changed
+                    loadKnob(knob, values, major, minor);
+                }
                 knob->setSecret(secret);
                 for (int i = 0; i < (int)enabled.size(); ++i) {
                     knob->setEnabled(i, enabled[i]);

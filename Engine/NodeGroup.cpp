@@ -44,6 +44,7 @@
 #include <QCoreApplication>
 #include <QHash>
 #include <QPointF>
+#include <QStringList>
 #include <QTextStream>
 
 #include <ofxImageEffect.h> // kOfxImageEffectFileParamName
@@ -2240,13 +2241,16 @@ exportedByIndex(const KnobChoice* isChoice)
     return isChoice && ( (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationIndex) || (isChoice->getDimension() > 1) );
 }
 
+// inProject: false for a PyPlug written by Export as PyPlug, a template for other inputs, which doesn't get the index of a
+// menu whose options come from the inputs (see below)
 static bool
 exportKnobValues(int indentLevel,
                  const KnobIPtr knob,
                  const QString& paramFullName,
                  bool mustDefineParam,
                  QTextStream& ts,
-                 ExportedValuesEnum exportedValues = eExportedValuesModified)
+                 ExportedValuesEnum exportedValues = eExportedValuesModified,
+                 bool inProject = true)
 {
     bool hasExportedValue = false;
 
@@ -2522,8 +2526,14 @@ exportKnobValues(int indentLevel,
                     // value too, which the .ntp file stores. A menu whose options come from the inputs (layer menus,
                     // Shuffle) keeps the saved option, found again once the inputs are there (#2013).
                     std::string option = isChoice->getActiveEntry().id;
-                    if ( !pendingOption.empty() ) {
-                        // the index too, which the .ntp file keeps until the options have the saved one
+                    if ( !pendingOption.empty() ||
+                         ( inProject && !isChoice->hasFixedOptions() &&
+                           (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationMatch) ) ) {
+                        // the index too, which the .ntp file keeps until the options have the saved one: also when
+                        // the menu of a project has the option now, if its options can change (a layer menu, whose
+                        // options come from the inputs, doesn't have them yet when the script sets it, #3019); not for
+                        // a StrChoice param, which is stored by its option ID only, nor in a PyPlug, whose nodes get
+                        // other inputs, where the index would be another layer
                         WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(") + NUM_INT( isChoice->getValue(i, ViewIdx(0), true) ) + QLatin1Char(')') );
                     }
                     if ( ( isChoice->hasFixedOptions() ||
@@ -2588,6 +2598,27 @@ exportKnobValues(int indentLevel,
     return hasExportedValue;
 } // exportKnobValues
 
+// The definition lines of the dimension guardedDimension of a user parameter (its default, its range...). For a
+// parameter of 4 or more dimensions (guardedDimension > 0), which Natron 2.5 creates with one value (exportUserKnob()),
+// they only run if the parameter has that dimension: Natron 2.5 doesn't check the dimension of these calls.
+static void
+writeDimensionLines(QTextStream& ts,
+                    int indentLevel,
+                    int guardedDimension,
+                    const QStringList& lines)
+{
+    if ( lines.isEmpty() ) {
+        return;
+    }
+    if (guardedDimension > 0) {
+        WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("if param.getNumDimensions() > ") + NUM_INT(guardedDimension) + QString::fromUtf8(":") );
+        ++indentLevel;
+    }
+    for (const QString& line : lines) {
+        WRITE_INDENT(indentLevel); WRITE_STRING(line);
+    }
+}
+
 // The creation of a user parameter, with its values unless withValues is false (the function of a PyPlug, see
 // pyPlugFunction(), creates them with their defaults; each of its nodes sets its values)
 static void
@@ -2637,12 +2668,21 @@ exportUserKnob(int indentLevel,
             createToken = QString::fromUtf8(".createInt3DParam(");
             break;
         default:
-            assert(false);
-            createToken = QString::fromUtf8(".createIntParam(");
             break;
         }
-        WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + createToken + ESC( isInt->getName() ) +
-                                                 QString::fromUtf8(", ") + ESC( isInt->getLabel() ) + QString::fromUtf8(")") );
+        const QString nameAndLabel = ESC( isInt->getName() ) + QString::fromUtf8(", ") + ESC( isInt->getLabel() );
+        if ( createToken.isEmpty() ) {
+            // e.g. a rectangle (4 values, #3048), by its dimension, which Natron 2.5 doesn't take: there, it gets one value,
+            // as the scripts that it wrote did, and only the lines of its first dimension (writeDimensionLines())
+            WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("try:");
+            WRITE_INDENT(indentLevel + 1); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createIntParam(") + nameAndLabel +
+                                                         QString::fromUtf8(", ") + NUM_INT( isInt->getDimension() ) + QString::fromUtf8(")") );
+            WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("except TypeError:");
+            WRITE_INDENT(indentLevel + 1); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createIntParam(") + nameAndLabel +
+                                                         QString::fromUtf8(")") );
+        } else {
+            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + createToken + nameAndLabel + QString::fromUtf8(")") );
+        }
 
 
         std::vector<int> defaultValues = isInt->getDefaultValues_mt_safe();
@@ -2654,24 +2694,22 @@ exportUserKnob(int indentLevel,
             int max = isInt->getMaximum(i);
             int dMin = isInt->getDisplayMinimum(i);
             int dMax = isInt->getDisplayMaximum(i);
+            QStringList lines;
             if (min != std::numeric_limits<int>::min()) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setMinimum(") + NUM_INT(min) + QString::fromUtf8(", ") +
-                                                         NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setMinimum(") + NUM_INT(min) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             }
             if (max != std::numeric_limits<int>::max()) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setMaximum(") + NUM_INT(max) + QString::fromUtf8(", ") +
-                                                         NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setMaximum(") + NUM_INT(max) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             }
             if (dMin != std::numeric_limits<int>::min()) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setDisplayMinimum(") + NUM_INT(dMin) + QString::fromUtf8(", ") +
-                                                         NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setDisplayMinimum(") + NUM_INT(dMin) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             }
             if (dMax != std::numeric_limits<int>::max()) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setDisplayMaximum(") + NUM_INT(dMax) + QString::fromUtf8(", ") +
-                                                         NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setDisplayMaximum(") + NUM_INT(dMax) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             }
-            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setDefaultValue(") + NUM_INT(defaultValues[i]) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")") );
-            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.restoreDefaultValue(") + NUM_INT(i) + QString::fromUtf8(")") );
+            lines << QString::fromUtf8("param.setDefaultValue(") + NUM_INT(defaultValues[i]) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
+            lines << QString::fromUtf8("param.restoreDefaultValue(") + NUM_INT(i) + QString::fromUtf8(")");
+            writeDimensionLines(ts, indentLevel, createToken.isEmpty() ? i : 0, lines);
         }
     } else if (isDouble) {
         QString createToken;
@@ -2686,12 +2724,21 @@ exportUserKnob(int indentLevel,
             createToken = QString::fromUtf8(".createDouble3DParam(");
             break;
         default:
-            assert(false);
-            createToken = QString::fromUtf8(".createDoubleParam(");
             break;
         }
-        WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + createToken + ESC( isDouble->getName() ) +
-                                                 QString::fromUtf8(", ") + ESC( isDouble->getLabel() ) + QString::fromUtf8(")") );
+        const QString nameAndLabel = ESC( isDouble->getName() ) + QString::fromUtf8(", ") + ESC( isDouble->getLabel() );
+        if ( createToken.isEmpty() ) {
+            // e.g. a rectangle (4 values, #3048), by its dimension, which Natron 2.5 doesn't take: there, it gets one value,
+            // as the scripts that it wrote did, and only the lines of its first dimension (writeDimensionLines())
+            WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("try:");
+            WRITE_INDENT(indentLevel + 1); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createDoubleParam(") + nameAndLabel +
+                                                         QString::fromUtf8(", ") + NUM_INT( isDouble->getDimension() ) + QString::fromUtf8(")") );
+            WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("except TypeError:");
+            WRITE_INDENT(indentLevel + 1); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createDoubleParam(") + nameAndLabel +
+                                                         QString::fromUtf8(")") );
+        } else {
+            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + createToken + nameAndLabel + QString::fromUtf8(")") );
+        }
         // "Use Point Interact" of a 2D parameter (#1526)
         if ( (isDouble->getDimension() == 2) && isDouble->getHasHostOverlayHandle() ) {
             WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("param.setUsePointInteract(True)");
@@ -2704,26 +2751,24 @@ exportUserKnob(int indentLevel,
             double max = isDouble->getMaximum(i);
             double dMin = isDouble->getDisplayMinimum(i);
             double dMax = isDouble->getDisplayMaximum(i);
+            QStringList lines;
             if (min != std::numeric_limits<double>::lowest()) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setMinimum(") + NUM_VALUE(min) + QString::fromUtf8(", ") +
-                                                         NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setMinimum(") + NUM_VALUE(min) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             }
             if (max != std::numeric_limits<double>::max()) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setMaximum(") + NUM_VALUE(max) + QString::fromUtf8(", ") +
-                                                         NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setMaximum(") + NUM_VALUE(max) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             }
             if (dMin != std::numeric_limits<double>::lowest()) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setDisplayMinimum(") + NUM_VALUE(dMin) + QString::fromUtf8(", ") +
-                                                         NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setDisplayMinimum(") + NUM_VALUE(dMin) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             }
             if (dMax != std::numeric_limits<double>::max()) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setDisplayMaximum(") + NUM_VALUE(dMax) + QString::fromUtf8(", ") +
-                                                         NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setDisplayMaximum(") + NUM_VALUE(dMax) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             }
             if (defaultValues[i] != 0.) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setDefaultValue(") + NUM_VALUE(defaultValues[i]) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")") );
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.restoreDefaultValue(") + NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setDefaultValue(") + NUM_VALUE(defaultValues[i]) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
+                lines << QString::fromUtf8("param.restoreDefaultValue(") + NUM_INT(i) + QString::fromUtf8(")");
             }
+            writeDimensionLines(ts, indentLevel, createToken.isEmpty() ? i : 0, lines);
         }
     } else if (isBool) {
         WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createBooleanParam(") + ESC( isBool->getName() ) +
@@ -3281,11 +3326,13 @@ exportUserKnobValues(int indentLevel,
     exportPagesOrder(indentLevel, node, ts);
 }
 
+// inProject: see exportKnobValues()
 static void
 exportAllNodeKnobs(int indentLevel,
                    const NodePtr& node,
                    QTextStream& ts,
-                   ExportedNodeKnobsEnum exported = eExportedNodeKnobsAll)
+                   ExportedNodeKnobsEnum exported = eExportedNodeKnobsAll,
+                   bool inProject = true)
 {
     const KnobsVec& knobs = node->getKnobs();
     std::list<KnobPage*> userPages;
@@ -3311,7 +3358,7 @@ exportAllNodeKnobs(int indentLevel,
             getParamStr += QString::fromUtf8( paramName.c_str() );
             getParamStr += QString::fromUtf8("\")");
             const ExportedValuesEnum exportedValues = (*it2 == outputPlaneMenu) ? eExportedValuesAll : eExportedValuesModified;
-            if ( exportKnobValues(indentLevel, *it2, getParamStr, true, ts, exportedValues) ) {
+            if ( exportKnobValues(indentLevel, *it2, getParamStr, true, ts, exportedValues, inProject) ) {
                 WRITE_STATIC_LINE("");
             }
         }
@@ -3611,14 +3658,20 @@ exportViewerSettings(int indentLevel,
 
 // The call that makes the Group of the PyPlug node node its PyPlug again, of its version: with the file name of its
 // script, which the load looks for in the PyPlug search paths (NodeCollectionSerialization::findPyPlugScript()), not
-// its path on this computer
+// its path on this computer. A script that the load would not find at all from its file name (a PyPlug that is not
+// installed here, whose node keeps the module that its project saved) is written as the node has it, as an .ntp file
+// saves it (#3036).
 static QString
 savedGroupPyPlugCall(const NodePtr& node)
 {
-    const QString fileName = NodeCollectionSerialization::pyPlugFileName( QString::fromUtf8( node->getPluginPythonModule().c_str() ) );
+    const std::string& module = node->getPluginPythonModule();
+    QString script = NodeCollectionSerialization::pyPlugFileName( QString::fromUtf8( module.c_str() ) );
+    if ( NodeCollectionSerialization::findPyPlugScript( script.toStdString() ).isEmpty() ) {
+        script = QString::fromUtf8( module.c_str() );
+    }
 
     return QString::fromUtf8(".setSavedGroupPyPlug(") + ESC( node->getPluginID() ) + QString::fromUtf8(", ") + NUM_INT( node->getMajorVersion() ) +
-           QString::fromUtf8(", ") + ESC(fileName) + QLatin1Char(')');
+           QString::fromUtf8(", ") + ESC(script) + QLatin1Char(')');
 }
 
 // After savedGroupPyPlugCall(), the call that hides the lock of the graph of the PyPlug node node, as its script did
@@ -3816,7 +3869,7 @@ exportGroupInternal(int indentLevel,
         // its user parameters, with their defaults: each node sets its values
         WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("# Create the user parameters of the group node");
         WRITE_INDENT(indentLevel); WRITE_STRING(QString::fromUtf8("lastNode = ") + groupName);
-        exportAllNodeKnobs(indentLevel, groupNode, ts, eExportedNodeKnobsUserDefinitions);
+        exportAllNodeKnobs(indentLevel, groupNode, ts, eExportedNodeKnobsUserDefinitions, exportViewers);
         WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("del lastNode");
         WRITE_STATIC_LINE("");
     } else if ( isGroup && (depth == 0) ) {
@@ -3830,7 +3883,7 @@ exportGroupInternal(int indentLevel,
             // as the .ntp keeps it: a float (#2008)
             WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode.setColor(") + NUM_COLOR(r) + QString::fromUtf8(", ") + NUM_COLOR(g) + QString::fromUtf8(", ") + NUM_COLOR(b) +  QString::fromUtf8(")") );
         }
-        exportAllNodeKnobs(indentLevel, groupNode, ts);
+        exportAllNodeKnobs(indentLevel, groupNode, ts, eExportedNodeKnobsAll, exportViewers);
         WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("del lastNode");
         WRITE_STATIC_LINE("");
     }
@@ -3981,10 +4034,10 @@ exportGroupInternal(int indentLevel,
                                                          QString::fromUtf8(", ") + ESC( (*it)->getPyPlugIconFilePath() ) + QLatin1Char(')') );
             }
             if ( function.isEmpty() ) {
-                exportAllNodeKnobs(indentLevel, *it, ts);
+                exportAllNodeKnobs(indentLevel, *it, ts, eExportedNodeKnobsAll, exportViewers);
             } else {
                 // its Group, by its function, then its own values, and its PyPlug
-                exportAllNodeKnobs(indentLevel, *it, ts, eExportedNodeKnobsPluginValues);
+                exportAllNodeKnobs(indentLevel, *it, ts, eExportedNodeKnobsPluginValues, exportViewers);
                 WRITE_INDENT(indentLevel); WRITE_STRING( function + QString::fromUtf8("(app, lastNode)") );
                 exportUserKnobValues(indentLevel, *it, ts);
                 WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode") + savedGroupPyPlugCall(*it) );
@@ -4011,7 +4064,7 @@ exportGroupInternal(int indentLevel,
                                                              ESC( (*it)->getScriptName_mt_safe() ) + QString::fromUtf8(")})") );
                     WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode.setScriptName(\"") + QString::fromUtf8( (*it2)->getScriptName_mt_safe().c_str() ) + QString::fromUtf8("\")") );
                     WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode.setLabel(\"") + QString::fromUtf8( (*it2)->getLabel_mt_safe().c_str() ) + QString::fromUtf8("\")") );
-                    exportAllNodeKnobs(indentLevel, *it2, ts);
+                    exportAllNodeKnobs(indentLevel, *it2, ts, eExportedNodeKnobsAll, exportViewers);
                     // the name that the links below use (exportKnobLinks())
                     WRITE_INDENT(indentLevel); WRITE_STRING( groupName + QString::fromUtf8( (*it2)->getScriptName_mt_safe().c_str() ) + QString::fromUtf8(" = lastNode") );
                     WRITE_INDENT(indentLevel); WRITE_STRING("del lastNode");

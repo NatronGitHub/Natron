@@ -723,9 +723,12 @@ public:
     virtual std::string validateExpression(const std::string& expression, int dimension, bool hasRetVariable,
                                            std::string* resultAsString) = 0;
 
-protected:
-
+    // Refreshes the listeners of this knob (the knobs linked to it, the expressions that read it), as a change of its
+    // value does, for a change that didn't (KnobHolder::endChanges() skips them for a change made while the value
+    // changes of the knob were blocked, see Node::loadPreset())
     virtual void refreshListenersAfterValueChange(ViewSpec view, Natron::ValueChangedReasonEnum reason, int dimension) = 0;
+
+protected:
 
     // Clears the cached expression results of the knobs that listen to this one, and of their listeners: what
     // refreshListenersAfterValueChange() clears, without refreshing them. KnobHolder::endChanges() calls it on another

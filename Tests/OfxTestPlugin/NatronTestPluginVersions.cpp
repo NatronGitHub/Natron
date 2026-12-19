@@ -32,7 +32,9 @@
 // saved: "[" and "]" for kOfxActionBeginInstanceChanged and kOfxActionEndInstanceChanged, and "name=value;" ("name;" for
 // a parameter that is not an integer) for each kOfxActionInstanceChanged, as a plug-in sees the values loaded from a
 // preset, or set by the script of a PyPlug or a toolset (#2423). They set kParamSetByPlugin to 1 in their create instance
-// action, and to 0 when their file changes, as a reader resets its frame range for a new file.
+// action, and to 0 when their file changes, as a reader resets its frame range for a new file. kParamFixedMenu is a menu
+// with fixed options and no option IDs, which a project restores by its index (#3038); kParamIDMenu a menu with option
+// IDs, which a load restores by its saved option, at the index that the option has.
 
 #include <cstring>
 #include <string>
@@ -56,6 +58,10 @@ const char* const kParamUpdated = "natronTestUpdatedOnCreate";
 const char* const kParamHidden = "natronTestHiddenOnCreate";
 const char* const kParamUserEdits = "natronTestUserEdits";
 const char* const kParamSetByPlugin = "natronTestSetByPlugin";
+// a menu with fixed options and no option IDs (kOfxParamPropChoiceEnum), which a project restores by its index
+const char* const kParamFixedMenu = "natronTestFixedMenu";
+// a menu with option IDs a, b, c (kOfxParamPropChoiceEnum), which a load restores by its saved option
+const char* const kParamIDMenu = "natronTestIDMenu";
 
 // sets the integer parameter name to value
 OfxStatus
@@ -180,6 +186,21 @@ versionPluginMain(bool isReader,
              (gParamSuite->paramDefine(paramSet, kOfxParamTypeInteger, kParamHidden, &props) != kOfxStatOK) ||
              (gParamSuite->paramDefine(paramSet, kOfxParamTypeInteger, kParamSetByPlugin, &props) != kOfxStatOK) ) {
             return kOfxStatFailed;
+        }
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeChoice, kParamFixedMenu, &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetString(props, kOfxParamPropChoiceOption, 0, "first");
+        gPropSuite->propSetString(props, kOfxParamPropChoiceOption, 1, "second");
+        gPropSuite->propSetString(props, kOfxParamPropChoiceOption, 2, "third");
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeChoice, kParamIDMenu, &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        const char* const idOptions[] = { "A", "B", "C" };
+        const char* const ids[] = { "a", "b", "c" };
+        for (int i = 0; i < 3; ++i) {
+            gPropSuite->propSetString(props, kOfxParamPropChoiceOption, i, idOptions[i]);
+            gPropSuite->propSetString(props, kOfxParamPropChoiceEnum, i, ids[i]);
         }
         if (gParamSuite->paramDefine(paramSet, kOfxParamTypeString, kParamUserEdits, &props) != kOfxStatOK) {
             return kOfxStatFailed;
