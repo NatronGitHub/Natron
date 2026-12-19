@@ -1,0 +1,57 @@
+--- PKGBUILD.orig	2026-12-24 21:03:57
++++ PKGBUILD	2026-12-24 22:07:43
+@@ -1,13 +1,24 @@
+ # Maintainer: Alexey Pavlov <alexpux@gmail.com>
+ 
++# Natron: MSYS2's mingw-w64-openjpeg2 (PKGBUILD.orig, msys2/MINGW-packages
++# 1c82a36) with the fix of https://github.com/uclouvain/openjpeg/pull/1674 for
++# CVE-2026-107080 (out-of-bounds read and write in the encoder's
++# opj_dwt_encode_and_deinterleave_v()), which no OpenJPEG release has yet.
++# Same pkgname as MSYS2's, so it replaces the system package (OpenImageIO,
++# FFmpeg and poppler link it). pkgrel is 2.1: above MSYS2's 2.5.4-2, below any
++# MSYS2 rebuild (2.5.4-3) or update, which then stops the repository build (it
++# is in NATRON_REPO_OVERRIDES_REQUIRED). Then check whether MSYS2's has the fix:
++# delete this directory if it has, or rebase this PKGBUILD on MSYS2's (see
++# "Packages that replace MSYS2's" in ../README.md).
++
+ _realname=openjpeg
+ pkgbase=mingw-w64-${_realname}2
+ pkgname="${MINGW_PACKAGE_PREFIX}-${_realname}2"
+ pkgver=2.5.4
+-pkgrel=2
+-pkgdesc="An open source JPEG 2000 codec (mingw-w64)"
++pkgrel=2.1
++pkgdesc="An open source JPEG 2000 codec (mingw-w64, Natron: CVE-2026-107080 fix)"
+ arch=('any')
+-mingw_arch=('mingw64' 'ucrt64' 'clang64' 'clangarm64')
++mingw_arch=('ucrt64' 'clangarm64')
+ url="https://www.openjpeg.org/"
+ msys2_repository_url='https://github.com/uclouvain/openjpeg'
+ msys2_references=(
+@@ -26,11 +37,13 @@
+ source=(https://github.com/uclouvain/openjpeg/archive/v${pkgver}/${_realname}-${pkgver}.tar.gz
+         0004-mingw-disable-java.patch
+         0006-openjpeg-2.1.0-stdcall-for-all-win.patch
+-        https://github.com/uclouvain/openjpeg/commit/1ad9bec2c12ee445ce23e660f5e4fe870b9d5e09.patch)
++        https://github.com/uclouvain/openjpeg/commit/1ad9bec2c12ee445ce23e660f5e4fe870b9d5e09.patch
++        0100-natron-cve-2026-107080.patch)
+ sha256sums=('a695fbe19c0165f295a8531b1e4e855cd94d0875d2f88ec4b61080677e27188a'
+             'adade9b29e4292b642d547644e26fab6e193bbfe31d25f07d89a8c35e4d0993d'
+             '44679801b740ddb75edd4b55031c5f70a02eaf4f8e5eba5f3ad1b397b2ec4aed'
+-            '173965285e2494cc001cf05fbbce815c31af5a3eda65e435f52070462cbad634')
++            '173965285e2494cc001cf05fbbce815c31af5a3eda65e435f52070462cbad634'
++            '0fa4316de38d53e7cc0e615de9d9e692c69b9cabcde1d1a691a7684c66dba832')
+ 
+ # Helper macros to help make tasks easier #
+ apply_patch_with_msg() {
+@@ -62,6 +75,10 @@
+   # https://github.com/uclouvain/openjpeg/issues/1595
+   apply_patch_with_msg \
+     1ad9bec2c12ee445ce23e660f5e4fe870b9d5e09.patch
++
++  # Natron: CVE-2026-107080, https://github.com/uclouvain/openjpeg/pull/1674
++  apply_patch_with_msg \
++    0100-natron-cve-2026-107080.patch
+ }
+ 
+ build() {

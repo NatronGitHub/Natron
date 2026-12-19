@@ -1,0 +1,23 @@
+--- Portfile.orig	2026-12-19 08:47:08
++++ Portfile	2026-12-19 08:47:09
+@@ -6,7 +6,7 @@
+ 
+ github.setup        uclouvain openjpeg 2.5.4 v
+ github.tarball_from archive
+-revision            0
++revision            1
+ 
+ checksums           rmd160  2c3f3117a1b0d4354f03d1798693cc3451563e9d \
+                     sha256  a695fbe19c0165f295a8531b1e4e855cd94d0875d2f88ec4b61080677e27188a \
+@@ -35,6 +35,11 @@
+                     port:zlib \
+                     port:jbigkit
+ 
++# Natron: the fix of https://github.com/uclouvain/openjpeg/pull/1674 for CVE-2026-107080 (out-of-bounds
++# read and write in the encoder's opj_dwt_encode_and_deinterleave_v()), which no release has yet. Drop
++# this port once upstream MacPorts has an OpenJPEG release with the fix.
++patchfiles          patch-openjpeg-2.5.4-cve-2026-107080.diff
++
+ configure.cppflags-replace -I${prefix}/include -isystem${prefix}/include
+ 
+ if {${universal_possible} && [variant_isset universal]} {
