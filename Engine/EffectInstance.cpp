@@ -3327,6 +3327,16 @@ EffectInstance::getCurrentViewportForOverlays() const
 }
 
 void
+EffectInstance::forgetViewportForOverlays(OverlaySupport* viewport)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    if ( viewport && (_imp->overlaysViewport == viewport) ) {
+        // also the OFX interact's and the host overlay's, which are set with it
+        setCurrentViewportForOverlays_public(NULL);
+    }
+}
+
+void
 EffectInstance::setDoingInteractAction(bool doing)
 {
     _imp->setDuringInteractAction(doing);

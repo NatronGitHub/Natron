@@ -688,6 +688,12 @@ public:
     // its crosshair, when the points are aligned (#833)
     QRectF getSelectedCpsBBoxWithMargin() const;
 
+    // The pixel scale and the screen pixel ratio of the calling viewport of the overlay, (1, 1) and 1 without one:
+    // the menu actions (smooth, cusp, nudge) also run outside the overlay actions, from a shortcut or a script,
+    // when there may be no viewport (none drew the overlay yet, or its viewer was deleted, #2753)
+    std::pair<double, double> getOverlayPixelScale() const;
+    double getOverlayScreenPixelRatio() const;
+
     // Whether a click with pen on curve goes to the box of the selected points (its handles, its crosshair, or its
     // inside with Sticky Bounding Box) before the curve: when the curve has selected points, unless the click opens
     // the curve's menu or adds a point to it (Ctrl+Alt) (#833)
