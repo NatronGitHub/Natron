@@ -25,6 +25,7 @@
 
 #include "NodeCreationDialog.h"
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <set>
@@ -37,6 +38,8 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QVBoxLayout>
 #include <QStringList>
 #include <QKeyEvent>
+#include <QResizeEvent>
+#include <QScreen>
 #include <QAbstractItemView>
 #include <QTimer>
 #include <QApplication>
@@ -217,7 +220,9 @@ CompleterLineEdit::filterText(const QString & txt)
     // Position the text edit
     //   _imp->listView->setFixedSize(width(),maxHeight);
 
-    _imp->listView->move(p);
+    if ( _imp->listView->isWindow() ) {
+        _imp->listView->move(p);
+    }
     _imp->listView->show();
 } // CompleterLineEdit::filterText
 
@@ -357,6 +362,7 @@ struct NodeCreationDialogPrivate
     CompleterLineEdit* textEdit;
     PluginsMap items;
     std::map<QString, Plugin*> pluginsByName; // the plug-in version of each entry of the dialog
+    QPoint cursor; // the global position where the dialog was opened
     bool isFinished;
 
     NodeCreationDialogPrivate()
@@ -364,6 +370,7 @@ struct NodeCreationDialogPrivate
         , textEdit(NULL)
         , items( appPTR->getPluginsList() )
         , pluginsByName()
+        , cursor()
         , isFinished(false)
     {
     }
@@ -403,7 +410,8 @@ NodeCreationDialog::NodeCreationDialog(const QString& initialFilter,
     , _imp( new NodeCreationDialogPrivate() )
 {
     setWindowTitle( tr("Node Creation Tool") );
-    setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
+    // A popup, not a dialog: some window managers place the dialogs themselves and ignore move()
+    setWindowFlags(Qt::Popup);
     setObjectName( QString::fromUtf8("nodeCreationDialog") );
     setAttribute(Qt::WA_DeleteOnClose, true);
     _imp->layout = new QVBoxLayout(this);
@@ -493,12 +501,22 @@ NodeCreationDialog::NodeCreationDialog(const QString& initialFilter,
     }
 
     QPoint global = GuiTest::cursorPos();
+    _imp->cursor = global;
     QSize sizeH = sizeHint();
     global.rx() -= sizeH.width() / 2;
     global.ry() -= sizeH.height() / 2;
     move( global.x(), global.y() );
 
     _imp->layout->addWidget(_imp->textEdit);
+
+    // The list is in the popup, not a window of its own: a popup takes a click on another window as a click
+    // outside of it, and closes
+    QListView* view = _imp->textEdit->getView();
+    view->setWindowFlags(Qt::Widget);
+    view->setFocusPolicy(Qt::NoFocus);
+    _imp->layout->setSpacing(0);
+    _imp->layout->addWidget(view);
+
     _imp->textEdit->setFocus();
     _imp->textEdit->selectAll();
     QTimer::singleShot( 20, _imp->textEdit, SLOT(showCompleter()) );
@@ -537,6 +555,28 @@ NodeCreationDialog::keyPressEvent(QKeyEvent* e)
     }
 }
 
+// A popup is not placed by the window manager, which would have kept it on the screen: near an edge of the screen
+// under the cursor, the dialog and its list move inside it, as a menu does
+void
+NodeCreationDialog::resizeEvent(QResizeEvent* e)
+{
+    QDialog::resizeEvent(e);
+    QScreen* screen = QGuiApplication::screenAt(_imp->cursor);
+    if (!screen) {
+        screen = QGuiApplication::primaryScreen();
+    }
+    if (!screen) {
+        return;
+    }
+    const QRect available = screen->availableGeometry();
+    QPoint p = pos();
+    p.setX( std::max( available.left(), std::min(p.x(), available.right() + 1 - width()) ) );
+    p.setY( std::max( available.top(), std::min(p.y(), available.bottom() + 1 - height()) ) );
+    if ( p != pos() ) {
+        move(p);
+    }
+}
+
 void
 NodeCreationDialog::changeEvent(QEvent* e)
 {
@@ -557,6 +597,7 @@ NodeCreationDialog::finish(bool accepted)
         return;
     }
     _imp->isFinished = true;
+    hide(); // the popup grabs the input, and creating the node may open a dialog
     Q_EMIT dialogFinished(accepted);
 }
 

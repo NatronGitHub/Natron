@@ -491,7 +491,10 @@ NodeGraph::showMenu(const QPoint & pos)
         _imp->_menu->addAction( (*it)->getMenu()->menuAction() );
     }
 
+    // the items of the tool buttons create their node before exec() returns
+    _imp->_menuScenePos = mapToScene( mapFromGlobal(pos) );
     QAction* ret = _imp->_menu->exec(pos);
+    _imp->_menuScenePos.reset();
     if (ret == findAction) {
         popFindDialog();
     } else if (ret == createNode) {
@@ -510,5 +513,16 @@ NodeGraph::showMenu(const QPoint & pos)
         pasteNodeClipBoards(scenePos);
     }
 } // NodeGraph::showMenu
+
+bool
+NodeGraph::getMenuScenePosition(QPointF* pos) const
+{
+    if (!_imp->_menuScenePos) {
+        return false;
+    }
+    *pos = *_imp->_menuScenePos;
+
+    return true;
+}
 
 NATRON_NAMESPACE_EXIT

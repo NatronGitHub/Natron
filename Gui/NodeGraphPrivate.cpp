@@ -71,6 +71,7 @@ NodeGraphPrivate::NodeGraphPrivate(NodeGraph* p,
     , _navigator(NULL)
     , _undoStack(NULL)
     , _menu(NULL)
+    , _menuScenePos()
     , _tL(NULL)
     , _tR(NULL)
     , _bR(NULL)

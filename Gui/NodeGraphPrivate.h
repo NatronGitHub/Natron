@@ -53,6 +53,8 @@ CLANG_DIAG_OFF(uninitialized)
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 
+#include <optional>
+
 #include "Gui/NodeGraphUndoRedo.h" // NodeGuiPtr
 #include "Gui/GuiFwd.h"
 
@@ -210,6 +212,7 @@ public:
     Navigator* _navigator;
     QUndoStack* _undoStack;
     QMenu* _menu;
+    std::optional<QPointF> _menuScenePos; ///< where the right-click menu was opened, while it is shown
     QGraphicsItem *_tL, *_tR, *_bR, *_bL;
     bool _refreshOverlays;
     Edge* _highLightedEdge;
