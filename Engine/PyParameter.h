@@ -581,6 +581,35 @@ public:
     double getDisplayMaximum(int dimension) const;
 
     /**
+     * @brief Set the axis (the width or height of the node's input, or of the project format without an input) that
+     * the values of the given dimension are normalised against, as those of a param of a deprecated OpenFX Normalised
+     * type (kOfxParamDoubleTypeNormalisedX...), which a copy of it on a group (an alias, Pick...) keeps: the values are
+     * stored as they are, and shown and dragged in pixels.
+     **/
+    void setValueIsNormalized(Natron::ValueIsNormalizedEnum state, int dimension = 0);
+
+    /**
+     * @brief Get the axis that the values of the given dimension are normalised against, eValueIsNormalizedNone if
+     * they are not normalised.
+     **/
+    Natron::ValueIsNormalizedEnum getValueIsNormalized(int dimension = 0) const;
+
+    /**
+     * @brief Set the axis (as setValueIsNormalized()) that the default value of the given dimension is normalised
+     * against (a param of a deprecated OpenFX Normalised type, or a default in normalised coordinates, which a copy of
+     * it on a group keeps), so that restoreDefaultValue() gives the value in pixels. eValueIsNormalizedNone: the
+     * default values of every dimension are not normalised, unless the dimension has no axis already (then nothing
+     * changes, so that a copy one dimension at a time keeps the states). User params only.
+     **/
+    void setDefaultValueIsNormalized(Natron::ValueIsNormalizedEnum axis, int dimension = 0);
+
+    /**
+     * @brief Get the axis that the default value of the given dimension is normalised against (the axis of the value
+     * if it is normalised), eValueIsNormalizedNone if the default values are not normalised or the dimension has none.
+     **/
+    Natron::ValueIsNormalizedEnum getDefaultValueIsNormalized(int dimension = 0) const;
+
+    /**
      * @brief Adds this Param as a dependency of the given Param. This is used mainly by the GUI to notify the user
      * when a dependency (through expressions) is destroyed (because the holding node has been removed).
      * You should not call this directly.

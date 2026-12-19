@@ -1504,6 +1504,53 @@ DoubleParam::restoreDefaultValue(int dimension)
 }
 
 void
+DoubleParam::setValueIsNormalized(ValueIsNormalizedEnum state,
+                                  int dimension)
+{
+    KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
+    // only a user param, as setMaximum(): the OFX conversion of a plug-in's param relies on its normalisation, and a
+    // project saves it only for user params
+    if ( !hasDimension(knob, dimension) || !knob->isUserKnob() ) {
+        return;
+    }
+    knob->setValueIsNormalized(dimension, state);
+}
+
+ValueIsNormalizedEnum
+DoubleParam::getValueIsNormalized(int dimension) const
+{
+    KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
+    if ( !hasDimension(knob, dimension) ) {
+        return eValueIsNormalizedNone;
+    }
+
+    return knob->getValueIsNormalized(dimension);
+}
+
+void
+DoubleParam::setDefaultValueIsNormalized(ValueIsNormalizedEnum axis,
+                                         int dimension)
+{
+    KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
+    // only a user param, as setValueIsNormalized()
+    if ( !hasDimension(knob, dimension) || !knob->isUserKnob() ) {
+        return;
+    }
+    knob->setDefaultValueIsNormalized(dimension, axis);
+}
+
+ValueIsNormalizedEnum
+DoubleParam::getDefaultValueIsNormalized(int dimension) const
+{
+    KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
+    if ( !hasDimension(knob, dimension) ) {
+        return eValueIsNormalizedNone;
+    }
+
+    return knob->getDefaultValueIsNormalized(dimension);
+}
+
+void
 DoubleParam::setMinimum(double minimum,
                         int dimension)
 {

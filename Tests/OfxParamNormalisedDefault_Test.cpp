@@ -38,12 +38,15 @@
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
+#include "Engine/EffectInstance.h"
 #include "Engine/Format.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
+#include "Engine/NodeGroup.h"
 #include "Engine/Project.h"
 
 #include "OfxTestPlugin.h"
+#include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
 
@@ -206,6 +209,87 @@ TEST_F(OfxParamNormalisedDefaultTest, ProjectOfNatron25KeepsItsValue)
     }
     // the next tests start from an untitled project (the node goes with it)
     _node.reset();
+    _project->resetProject();
+}
+
+// A copy of these parameters on a group ("Create alias on group", "Pick...", KnobI::createDuplicateOnHolder()) resets to
+// the same value as the parameter: it gets the normalisation of the default values (setDefaultValuesAreNormalized())
+// and their axes (setDefaultValueAxis(): Y for a 1D size in Y), which a project saves with the user knob, in .ntp and
+// .py files. Before, the copy had neither: its reset gave the normalised default (0.4) as a value in pixels.
+TEST_F(OfxParamNormalisedDefaultTest, CopyOnAGroupResetsToTheDefaultOfTheParam)
+{
+    if ( skipped() ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const struct
+    {
+        const char* name;
+        int dimension;
+        double expected;
+    }
+    cases[] = {
+        { "sizeYNormalisedDefault", 0, 0.4 * 1080 },
+        { "sizeXYNormalisedDefault", 0, 0.25 * 1920 },
+        { "sizeXYNormalisedDefault", 1, 0.4 * 1080 },
+    };
+    std::string groupName;
+    {
+        NodePtr groupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, _project, NatronTest::GroupInitialNodes::eNone);
+        ASSERT_TRUE( bool(groupNode) );
+        groupName = groupNode->getScriptName_mt_safe();
+        NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() );
+        ASSERT_TRUE( bool(group) );
+        for (const char * name : { "sizeYNormalisedDefault", "sizeXYNormalisedDefault" }) {
+            const std::string copyName = std::string(name) + "Copy";
+            ASSERT_TRUE( knob(name)->createDuplicateOnHolder(group.get(), KnobPagePtr(), KnobGroupPtr(), -1, false /*makeAlias*/,
+                                                             copyName, copyName, std::string(), true /*refreshParams*/, true /*isUserKnob*/) ) << name;
+        }
+        for (const auto& c : cases) {
+            KnobDoublePtr copy = std::dynamic_pointer_cast<KnobDouble>( groupNode->getKnobByName(std::string(c.name) + "Copy") );
+            ASSERT_TRUE( bool(copy) ) << c.name;
+            copy->setValue(1., ViewSpec::all(), c.dimension);
+            copy->resetToDefaultValue(c.dimension);
+            EXPECT_DOUBLE_EQ( c.expected, copy->getValue(c.dimension) ) << c.name << " dimension " << c.dimension;
+            copy->setValue(1., ViewSpec::all(), c.dimension); // (saved, not the default)
+        }
+    }
+    {
+        // a copy that is not a user knob (the Tracker's Transform and CornerPin knobs) keeps defaults that are not
+        // normalised, as before (on the node of the fixture, which no project saves)
+        KnobDoublePtr internalCopy = std::dynamic_pointer_cast<KnobDouble>(
+                                         knob("sizeYNormalisedDefault")->createDuplicateOnHolder(_node->getEffectInstance().get(), KnobPagePtr(),
+                                                                                                 KnobGroupPtr(), -1, false /*makeAlias*/,
+                                                                                                 "internalCopy", "internalCopy", std::string(),
+                                                                                                 true /*refreshParams*/, false /*isUserKnob*/) );
+        ASSERT_TRUE( bool(internalCopy) );
+        EXPECT_FALSE( internalCopy->getDefaultValuesAreNormalized() );
+        EXPECT_EQ( eValueIsNormalizedX, internalCopy->getDefaultValueAxis(0) );
+    }
+    // the node of the fixture goes with the project that the loads replace
+    _node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+    _node.reset();
+    for (ProjectFileFormatEnum format : { eProjectFileFormatText, eProjectFileFormatPython }) {
+        const bool python = (format == eProjectFileFormatPython);
+        SCOPED_TRACE(python ? "py" : "ntp");
+        const QString name = QString::fromUtf8(python ? "NormalisedDefaultCopy.py" : "NormalisedDefaultCopy.ntp");
+        QString savedPath;
+        ASSERT_TRUE( _project->saveProject(dir, name, &savedPath, format) );
+        ASSERT_TRUE( _project->loadProject(dir, name) );
+        NodePtr groupNode = _project->getNodeByName(groupName);
+        ASSERT_TRUE( bool(groupNode) );
+        for (const auto& c : cases) {
+            KnobDoublePtr copy = std::dynamic_pointer_cast<KnobDouble>( groupNode->getKnobByName(std::string(c.name) + "Copy") );
+            ASSERT_TRUE( bool(copy) ) << c.name;
+            EXPECT_DOUBLE_EQ( 1., copy->getValue(c.dimension) ) << c.name << " dimension " << c.dimension << ": the saved value";
+            copy->resetToDefaultValue(c.dimension);
+            EXPECT_DOUBLE_EQ( c.expected, copy->getValue(c.dimension) ) << c.name << " dimension " << c.dimension << " after a reset";
+            copy->setValue(1., ViewSpec::all(), c.dimension);
+        }
+    }
+    // the next tests start from an untitled project
     _project->resetProject();
 }
 } // anonymous namespace

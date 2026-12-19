@@ -187,6 +187,22 @@
 					<Max>1.79769313486231571e+308</Max>
 					<DMin>-1.79769313486231571e+308</DMin>
 					<DMax>1.79769313486231571e+308</DMax>
+					<ValueIsNormalized>
+						<count>4</count>
+						<item_version>0</item_version>
+						<item>0</item>
+						<item>0</item>
+						<item>0</item>
+						<item>0</item>
+					</ValueIsNormalized>
+					<DefaultValueIsNormalized>
+						<count>4</count>
+						<item_version>0</item_version>
+						<item>0</item>
+						<item>0</item>
+						<item>0</item>
+						<item>0</item>
+					</DefaultValueIsNormalized>
 				</item>
 				<Type>Regular</Type>
 				<item>
@@ -261,7 +277,7 @@
 				<Inputs_map>
 					<count>1</count>
 					<item_version>0</item_version>
-					<item class_id="10" tracking_level="0" version="0">
+					<item class_id="11" tracking_level="0" version="0">
 						<first>Source</first>
 						<second>Input1</second>
 					</item>
@@ -277,7 +293,7 @@
 				<name>Settings</name>
 				<name>Info</name>
 				<Children>0</Children>
-				<UserComponents class_id="11" tracking_level="0" version="0">
+				<UserComponents class_id="12" tracking_level="0" version="0">
 					<count>0</count>
 					<item_version>2</item_version>
 				</UserComponents>
@@ -377,7 +393,7 @@
 		</KeyframeStrings>
 		<UserKnob>0</UserKnob>
 	</item>
-	<AdditionalFormats class_id="13" tracking_level="0" version="0">
+	<AdditionalFormats class_id="14" tracking_level="0" version="0">
 		<count>0</count>
 		<item_version>3</item_version>
 	</AdditionalFormats>

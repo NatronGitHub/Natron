@@ -271,6 +271,45 @@ public:
         _defaultValueAxis[dimension] = axis;
     }
 
+    Natron::ValueIsNormalizedEnum getDefaultValueAxis(int dimension) const
+    {
+        return _defaultValueAxis[dimension];
+    }
+
+    /**
+     * @brief The axis that the default value of a dimension is normalised against, eValueIsNormalizedNone if the
+     * default values are not normalised (getDefaultValuesAreNormalized()) or the dimension has no axis: the axis of the
+     * value if it is normalised (getValueIsNormalized(): a param of a deprecated OpenFX Normalised type, whose default
+     * is normalised as its value), else getDefaultValueAxis(). What a project saves for a user knob, a copy of a
+     * plug-in's param (createDuplicateOnHolder()).
+     **/
+    Natron::ValueIsNormalizedEnum getDefaultValueIsNormalized(int dimension) const
+    {
+        if (!_defaultValuesAreNormalized) {
+            return Natron::eValueIsNormalizedNone;
+        }
+        const Natron::ValueIsNormalizedEnum valueAxis = getValueIsNormalized(dimension);
+
+        return (valueAxis != Natron::eValueIsNormalizedNone) ? valueAxis : _defaultValueAxis[dimension];
+    }
+
+    /**
+     * @brief The default values are normalised (setDefaultValuesAreNormalized()), the one of dimension against axis
+     * (setDefaultValueAxis()). eValueIsNormalizedNone makes the default values of every dimension not normalised,
+     * unless dimension has no axis already (getDefaultValueIsNormalized()): then it changes nothing, so that the
+     * states of a knob copied one dimension at a time are kept.
+     **/
+    void setDefaultValueIsNormalized(int dimension,
+                                     Natron::ValueIsNormalizedEnum axis)
+    {
+        if (axis != Natron::eValueIsNormalizedNone) {
+            _defaultValuesAreNormalized = true;
+            _defaultValueAxis[dimension] = axis;
+        } else if (getDefaultValueIsNormalized(dimension) != Natron::eValueIsNormalizedNone) {
+            _defaultValuesAreNormalized = false;
+        }
+    }
+
     void setSpatial(bool spatial)
     {
         _spatial = spatial;

@@ -448,7 +448,9 @@ KnobDouble::computeValuesHaveModifications(int dimension,
                                            const double& value,
                                            const double& defaultValue) const
 {
-    if (_defaultValuesAreNormalized) {
+    // as resetToDefaultValue(): a value that is normalised (a param of a deprecated OpenFX Normalised type, or a copy
+    // of one) is compared with the default as it is stored, a value in pixels with the default in pixels
+    if ( _defaultValuesAreNormalized && (getValueIsNormalized(dimension) == eValueIsNormalizedNone) ) {
         double tmp = denormalize(dimension, 0, defaultValue);
 
         return value != tmp;
