@@ -7,7 +7,7 @@ provides=("${MINGW_PACKAGE_PREFIX}-natron_${_realname}-lgpl")
 replaces=("${MINGW_PACKAGE_PREFIX}-natron_${_realname}-lgpl")
 conflicts=("${MINGW_PACKAGE_PREFIX}-natron_${_realname}-lgpl" "${MINGW_PACKAGE_PREFIX}-${_realname}-lgpl")
 pkgver=0.22.3
-pkgrel=5
+pkgrel=6
 pkgdesc="Library for reading RAW files obtained from digital photo cameras (mingw-w64)"
 arch=('any')
 mingw_arch=('ucrt64' 'clangarm64')
@@ -31,20 +31,28 @@ options=('staticlibs' 'strip')
 # (R and B interpolated there for 2x2 Bayer images; each colour interpolated linearly there from its nearest sites
 # for X-Trans images),
 # https://github.com/NatronGitHub/openfx-io/issues/702, as on macOS and Linux.
+# patch-libraw-0.22.3-cve-2026.diff: upstream fixes for CVE-2026-135167, -135177, -150694 and -150718;
+# patch-libraw-0.22.3-cve-2026-135176.diff: Natron's fix for CVE-2026-135176 (LibRaw issue 894), as on macOS and Linux.
 # The old LibRaw_force-openmp/obsolete-macros/wsock32 patches are no longer needed with 0.22.3.
 source=("https://www.libraw.org/data/${_realname}-${pkgver}.tar.gz"
         "patch-libraw-0.22.3-gpl-demosaic-packs.diff"
         "patch-libraw-0.22.3-half-size-centre.diff"
+        "patch-libraw-0.22.3-cve-2026.diff"
+        "patch-libraw-0.22.3-cve-2026-135176.diff"
 	)
 sha256sums=('789f3c33466210a1a0907f747a97c715d21bbf4af712f257fcbbd90111b227e4'
             '5ef23708e76501d3d63bc47cd6cc25029dc9635204c242c704ff87912c541822'
             '0e91e111e6c40081d50f236c198e10ef5069f00def33b89e84d5a90d67f60f76'
+            '8d23f85dcd0b201857ad722326319f008f933e9393217a547af4a464614369ee'
+            '45c157b77859ad8f0a76ee8cf55fa519deaf2d6183b03f16f0aa688fa3ea3744'
 	    )
 
 prepare() {
   cd "${srcdir}/${_realname}-${pkgver}"
   patch -Np1 -i "${srcdir}/patch-libraw-0.22.3-gpl-demosaic-packs.diff"
   patch -Np1 -i "${srcdir}/patch-libraw-0.22.3-half-size-centre.diff"
+  patch -Np1 -i "${srcdir}/patch-libraw-0.22.3-cve-2026.diff"
+  patch -Np1 -i "${srcdir}/patch-libraw-0.22.3-cve-2026-135176.diff"
   autoreconf -ifv
 }
 
