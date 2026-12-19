@@ -342,13 +342,20 @@ The correspondences used at a frame come from the tracks that are enabled at
 that frame (the **Enabled** parameter, which can be animated) and that have a
 tracked position at that frame.
 
-**Fitting Error (px)** shows, for each frame, half the distance in pixels
+**Fitting Error (px)** shows, for each frame, the distance in pixels
 between the tracked points and the reference points moved by the computed
-model (the solvers split the error between the two images). It is a root mean
+model. It is a root mean
 square over all tracks, weighted as the robust solver weights the tracks when
 **Robust Model** is checked, so that a track far from the model counts less.
 It estimates the quality of the model. A warning
-("Incorrect model") is shown when it reaches **Warn If Error Is Above**.
+("Incorrect model") is shown when it reaches **Warn If Error Is Above**
+(2 pixels by default).
+The Trackers of the projects and PyPlugs of Natron 2.5 compute it as Natron 2.5
+did, so that their **Warn If Error Is Above** (1 by default) warns as it did: the error of a
+track is about half that distance for a CornerPin, and about a quarter of it
+for a Transform of a landscape image; the root mean square is over the tracks
+close to the model (over all the tracks when none is close), or, with **Robust Model** checked, weighted over all the
+tracks and divided by the square root of the number of tracks.
 
 The transform is computed as a second step, after tracking, over all the
 tracked frames at once (at the end of each tracking run, when **Compute** is

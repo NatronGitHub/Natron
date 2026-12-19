@@ -1318,6 +1318,7 @@ TrackerContext::solveTransformParams()
     _imp->lastSolveRequest.allMarkers = markers;
     _imp->lastSolveRequest.keyframes = keyframes;
     _imp->lastSolveRequest.robustModel = robustModel;
+    _imp->lastSolveRequest.fittingErrorKind = trackerFittingErrorOfMajor( node->getEffectInstance()->getMajorVersion() );
     _imp->lastSolveRequest.maxFittingError = maxFittingError;
 
     switch (transformType) {

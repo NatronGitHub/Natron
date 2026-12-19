@@ -935,8 +935,10 @@ TEST(ModelSearch, MEstimatorWeightsOfTheTranslation)
 // The least-squares search (Robust model off) and the M-estimator give the root mean square of the errors of the
 // model on all the tracks, in pixels, finite also when the model fits no track within the inlier threshold: the
 // least-squares RMS was NaN then (0 / 0 inliers), and the RMS of the M-estimator and of the translation and
-// similarity were on other scales (#2579). Two tracks move in opposite directions: the translation is 0, and the
-// error of each track is half of its 20 pixel displacement (Translation2DSolver::Error()), so the RMS is 5 pixels.
+// similarity were on other scales (#2579). The error of each track is the distance between the model of its reference
+// point and the track (Solver::TransferError()); it was the solver's error, half of it for a translation (#2579).
+// Two tracks move in opposite directions: the translation is 0, and each track is 10 pixels from its reference point,
+// so the RMS is 10 pixels.
 TEST(ModelSearch, RMSOfAModelThatFitsNoTrack)
 {
     std::vector<Point> x1, x2;
@@ -955,13 +957,13 @@ TEST(ModelSearch, RMSOfAModelThatFitsNoTrack)
         double rms = -1.;
         ASSERT_TRUE( searchModelLS(kernel, &model, &rms) );
         EXPECT_NEAR(model.norm(), 0., 1e-12);
-        EXPECT_NEAR(rms, 5., 1e-9) << "least squares";
+        EXPECT_NEAR(rms, 10., 1e-9) << "least squares";
         rms = -1.;
         ASSERT_GE( searchModelWithMEstimator(kernel, 3, &model, &rms), 1 );
-        EXPECT_NEAR(rms, 5., 1e-9) << "M-estimator";
+        EXPECT_NEAR(rms, 10., 1e-9) << "M-estimator";
     }
     // a similarity (scaled by 1/2, rotated by 180 degrees) maps the first two tracks, and the third one at 10 pixels
-    // from its image: the error is the distance to the image, divided by 1 + 1/2 (Similarity2DSolver::Error())
+    // from its image: the error is the distance to the image (the solver's error divides it by 1 + 1/2)
     {
         std::vector<Point> y1, y2;
         padd(y1, 100., 100.);
@@ -977,16 +979,129 @@ TEST(ModelSearch, RMSOfAModelThatFitsNoTrack)
         Robust::Vec4 model;
         double rms = -1.;
         ASSERT_TRUE( searchModelLS(kernel, &model, &rms) );
-        const double c = std::sqrt( model(2) * model(2) + model(3) * model(3) );
         double sum = 0.;
         for (int i = 0; i < 3; ++i) {
             Robust::Vec2 p;
             similarityApply(model, Robust::Vec2( y1[i].x, y1[i].y ), &p);
-            const double e = (p - N2.col(i)).norm() / (1. + c);
+            const double e = (p - N2.col(i)).norm();
             sum += e * e;
         }
         EXPECT_GT(sum, 1.);
-        EXPECT_NEAR(rms, std::sqrt(sum / 3.), 1e-9) << "the RMS is not in pixels";
+        EXPECT_NEAR(rms, std::sqrt(sum / 3.), 1e-9) << "the RMS is not the distance in pixels";
+    }
+}
+
+// The fitting error of the CornerPin solve (#2579): a homography maps five tracks, and a sixth one is 6 pixels from
+// its image. The error of each track is the distance between the homography of its reference point and the track
+// (it was the Sampson distance divided by sqrt(2), Homography2DSolver::Error(), about half of it). The RMS of the
+// least-squares solve is over all the tracks.
+TEST(ModelSearch, FittingErrorOfTheHomography)
+{
+    Robust::Mat3 H;
+    H << 1.1, 0.05, -4.,
+        -0.03, 0.95, 5.,
+        1e-4, -5e-5, 1.;
+    const double ref[6][2] = { { 50., 50. }, { 240., 60. }, { 223., 342. }, { 13., 310. }, { 120., 200. }, { 400., 150. } };
+    std::vector<Point> y1, y2;
+    for (int i = 0; i < 6; ++i) {
+        const Robust::Vec3 u = H * Robust::Vec3(ref[i][0], ref[i][1], 1.);
+        padd(y1, ref[i][0], ref[i][1]);
+        padd( y2, u(0) / u(2) + (i == 5 ? 6. : 0.), u(1) / u(2) );
+    }
+    Robust::Mat N1, N2;
+    makeMatFromVectorOfPoints(y1, N1);
+    makeMatFromVectorOfPoints(y2, N2);
+    ProsacKernelAdaptor<Robust::Homography2DSolver> kernel(N1, 500, 400, N2, 500, 400);
+    Robust::Mat3 model;
+    double rms = -1.;
+    ASSERT_TRUE( searchModelLS(kernel, &model, &rms) );
+    double sum = 0.;
+    for (int i = 0; i < 6; ++i) {
+        const Robust::Vec3 u = model * Robust::Vec3(y1[i].x, y1[i].y, 1.);
+        const double e = (u.head<2>() / u(2) - N2.col(i)).norm();
+        sum += e * e;
+    }
+    EXPECT_GT(sum, 1.);
+    EXPECT_NEAR(rms, std::sqrt(sum / 6.), 1e-6 * rms) << "the RMS is not the distance in pixels";
+}
+
+// The distance to the epipolar line of the fundamental matrix: F = [e]x of the epipole e = (1, 0, 0) (a horizontal
+// translation) sends x1 to the horizontal line through it, so the distance is |y2 - y1|; F = diag(1, 1, 0) sends
+// (0, 0) to no line (the epipole), whose distance is infinite (it was 0 / 0)
+TEST(ModelSearch, FundamentalTransferError)
+{
+    Robust::Mat3 F;
+    F << 0., 0., 0.,
+        0., 0., -1.,
+        0., 1., 0.;
+    EXPECT_NEAR( 3., FundamentalSolver::TransferError( F, Robust::Vec2(10., 20.), Robust::Vec2(50., 23.) ), 1e-12 );
+    F << 1., 0., 0.,
+        0., 1., 0.,
+        0., 0., 0.;
+    EXPECT_EQ( std::numeric_limits<double>::infinity(), FundamentalSolver::TransferError( F, Robust::Vec2(0., 0.), Robust::Vec2(1., 1.) ) );
+}
+
+// The Fitting Error of Natron 2.5.0, which a Tracker 1 reports (ProsacKernelAdaptor::Natron25FittingError(), #2579):
+// the values are those that v2.5.0's code (searchForModel() in Engine/TrackerContextPrivate.cpp and the openMVG
+// kernel of libs/openMVG, built apart) gave on the same tracks, in a 1000x500 image (the Transform tracks relative to
+// their mean, as the Tracker gives them). The tracks move by (5, 3) (Transform) or (4, -2) (CornerPin), with noise
+// and one track 3.6 or 2.9 pixels off; the "outlier" case has a track 20 pixels off, which 2.5 left out of the RMS of
+// the least-squares solve (it was beyond 2.5's inlier threshold).
+TEST(ModelSearch, Natron25FittingError)
+{
+    const double transformRef[5][2] = { { 300., 200. }, { 700., 220. }, { 500., 400. }, { 450., 100. }, { 600., 300. } };
+    const double transformNoise[5][2] = { { 0.5, -0.3 }, { -0.4, 0.2 }, { 0.3, 0.6 }, { -0.6, -0.1 }, { 3., -2. } };
+    const double cornerPinRef[6][2] = { { 100., 100. }, { 900., 120. }, { 880., 420. }, { 120., 400. }, { 500., 250. }, { 300., 300. } };
+    const double cornerPinNoise[6][2] = { { 0.4, 0.1 }, { -0.3, 0.5 }, { 0.2, -0.4 }, { -0.5, -0.2 }, { 0.1, 0.3 }, { 2.5, 1.5 } };
+    // the Transform tracks, relative to their mean (510, 244), with the last track outlierX pixels off instead
+    auto transformTracks = [&](double outlierX, Robust::Mat* M1, Robust::Mat* M2) {
+        M1->resize(2, 5);
+        M2->resize(2, 5);
+        for (int i = 0; i < 5; ++i) {
+            const bool outlier = (i == 4) && (outlierX != 0.);
+            (*M1)(0, i) = transformRef[i][0] - 510.;
+            (*M1)(1, i) = transformRef[i][1] - 244.;
+            (*M2)(0, i) = (*M1)(0, i) + 5. + (outlier ? outlierX : transformNoise[i][0]);
+            (*M2)(1, i) = (*M1)(1, i) + 3. + (outlier ? 0. : transformNoise[i][1]);
+        }
+    };
+    Robust::Mat M1, M2;
+    transformTracks(0., &M1, &M2);
+    {
+        ProsacKernelAdaptor<Robust::Similarity2DSolver> kernel(M1, 1000, 500, M2, 1000, 500);
+        EXPECT_NEAR(0.37433671741912561, kernel.Natron25FittingError(false), 1e-9) << "Transform, least squares";
+        EXPECT_NEAR(0.16167560744748524, kernel.Natron25FittingError(true), 1e-9) << "Transform, robust";
+    }
+    transformTracks(20., &M1, &M2);
+    {
+        ProsacKernelAdaptor<Robust::Similarity2DSolver> kernel(M1, 1000, 500, M2, 1000, 500);
+        EXPECT_NEAR(1.127001710302884, kernel.Natron25FittingError(false), 1e-9) << "Transform with an outlier, least squares";
+        EXPECT_NEAR(0.8059079906178096, kernel.Natron25FittingError(true), 1e-9) << "Transform with an outlier, robust";
+    }
+    M1.resize(2, 6);
+    M2.resize(2, 6);
+    for (int i = 0; i < 6; ++i) {
+        M1(0, i) = cornerPinRef[i][0];
+        M1(1, i) = cornerPinRef[i][1];
+        M2(0, i) = cornerPinRef[i][0] + 4. + cornerPinNoise[i][0];
+        M2(1, i) = cornerPinRef[i][1] - 2. + cornerPinNoise[i][1];
+    }
+    {
+        ProsacKernelAdaptor<Robust::Homography2DSolver> kernel(M1, 1000, 500, M2, 1000, 500);
+        EXPECT_NEAR(0.50318236975074371, kernel.Natron25FittingError(false), 1e-9) << "CornerPin, least squares";
+        EXPECT_NEAR(0.20276426243309273, kernel.Natron25FittingError(true), 1e-9) << "CornerPin, robust";
+    }
+    // no track within 2.5's inlier threshold (two tracks 10 pixels from the translation 0, whose solver's errors are
+    // 5 pixels, and the threshold 2.45 * 2 / 500 * 500 = 4.9 pixels): 2.5 gave NaN, and this the RMS of all the
+    // tracks, 5 pixels normalized by 500 and converted with 500 / 2
+    {
+        Robust::Mat T1(2, 2), T2(2, 2);
+        T1 << 100., 300.,
+            100., 100.;
+        T2 << 110., 290.,
+            100., 100.;
+        ProsacKernelAdaptor<Robust::Translation2DSolver> kernel(T1, 500, 400, T2, 500, 400);
+        EXPECT_NEAR(2.5, kernel.Natron25FittingError(false), 1e-9) << "no inlier";
     }
 }
 
