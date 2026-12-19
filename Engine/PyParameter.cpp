@@ -2528,6 +2528,28 @@ checkProjectPathIsSet(const KnobStringBasePtr& knob,
     return false;
 }
 
+// Sets the value of knob. A text that the Python API sets, as a callback (KnobString::isCallbackNameOnly()), runs as in
+// Natron 2.5, unless the script of a file that Natron 2.6 or later saved is running (a PyPlug that it exported, a
+// Python project). The stricter rule is set before the text changes and the looser one only after, so that no thread
+// that reads the callback ever sees a text with a looser rule than its own.
+static void
+setValueFromScript(const KnobStringBasePtr& knob,
+                   const std::string& value)
+{
+    KnobString* isString = dynamic_cast<KnobString*>( knob.get() );
+    KnobHolder* holder = isString ? isString->getHolder() : 0;
+    AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
+    const bool nameOnly = app && app->isRunningScriptOfNatron26File();
+
+    if (isString && nameOnly) {
+        isString->setCallbackNameOnly(true);
+    }
+    knob->setValue(value, ViewSpec::current(), 0);
+    if (isString && !nameOnly) {
+        isString->setCallbackNameOnly(false);
+    }
+}
+
 void
 StringParamBase::set(const QString& x)
 {
@@ -2540,7 +2562,7 @@ StringParamBase::set(const QString& x)
         return;
     }
     recordForUndoGroup(knob);
-    knob->setValue(x.toStdString(), ViewSpec::current(), 0);
+    setValueFromScript( knob, x.toStdString() );
 }
 
 void
@@ -2582,7 +2604,7 @@ StringParamBase::setValue(const QString& value)
         return;
     }
     recordForUndoGroup(knob);
-    knob->setValue(value.toStdString(), ViewSpec::current(), 0);
+    setValueFromScript( knob, value.toStdString() );
 }
 
 QString

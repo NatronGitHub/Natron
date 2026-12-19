@@ -224,7 +224,10 @@ into the layout for the current project and a new entry in the "Panes" sub-menu 
 "Manage layouts" button  (in the top left-hand corner of each tab widget) will appear
 for this panel.
 *pythonFunction* is the name of a python-defined function that takes no argument that should
-be used to re-create the panel.
+be used to re-create the panel: a name, or a dotted name such as ``myModule.makePanel``.
+A project saved by Natron 2.6 or later re-creates the panel only through such a name, of a
+function defined in Python (not a built-in function or a method), and reports any other text
+in the Script Editor; a project of Natron 2.5 or older evaluates the text, as Natron 2.5 did.
 
 .. method:: GuiApp.unregisterPythonPanel(panel)
 

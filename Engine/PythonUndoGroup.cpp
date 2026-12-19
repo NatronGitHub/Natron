@@ -78,6 +78,22 @@ linkOf(const KnobIPtr& knob,
 }
 }
 
+namespace {
+// KnobString::isCallbackNameOnly() of from, given to to, if both are string knobs; with onlyIfStricter, only if it is
+// the stricter rule (true), which is set before the text changes, the looser one only after
+void
+copyCallbackNameOnly(const KnobI& from,
+                     KnobI* to,
+                     bool onlyIfStricter = false)
+{
+    const KnobString* fromString = dynamic_cast<const KnobString*>(&from);
+    KnobString* toString = dynamic_cast<KnobString*>(to);
+    if ( fromString && toString && ( !onlyIfStricter || fromString->isCallbackNameOnly() ) ) {
+        toString->setCallbackNameOnly( fromString->isCallbackNameOnly() );
+    }
+}
+}
+
 bool
 PythonUndoGroupCommand::getKnobState(const KnobIPtr& knob,
                                      KnobState* state)
@@ -86,6 +102,8 @@ PythonUndoGroupCommand::getKnobState(const KnobIPtr& knob,
     if (!state->copy) {
         return false;
     }
+    // how a callback text runs (KnobString::isCallbackNameOnly()), which the copy doesn't take
+    copyCallbackNameOnly(*knob, state->copy.get());
     const int nDims = knob->getDimension();
     state->expressions.resize(nDims);
     state->expressionsHaveRet.resize(nDims);
@@ -183,7 +201,9 @@ PythonUndoGroupCommand::setKnobState(const KnobIPtr& knob,
         }
     }
     // values and animation (cloneAndUpdateGui() does not clear an expression: they are set below)
+    copyCallbackNameOnly(*state.copy, knob.get(), true);
     knob->cloneAndUpdateGui( state.copy.get() );
+    copyCallbackNameOnly(*state.copy, knob.get());
     for (int i = 0; i < nDims; ++i) {
         if ( state.expressions[i].empty() ) {
             if ( !knob->getExpression(i).empty() ) {

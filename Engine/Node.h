@@ -798,8 +798,9 @@ public:
     void setGuiDataWithoutGui(const NodeGuiSerialization& data);
 
 
-    std::string getKnobChangedCallback() const;
-    std::string getInputChangedCallback() const;
+    // the node's callbacks; nameOnly (if not null): KnobString::isCallbackNameOnly()
+    std::string getKnobChangedCallback(bool* nameOnly = 0) const;
+    std::string getInputChangedCallback(bool* nameOnly = 0) const;
 
     /**
      * @brief This is used exclusively by nodes in the underlying graph of the implementation of the RotoPaint.
@@ -1455,12 +1456,13 @@ public:
 
     const std::string& getLabel() const;
     std::string getLabel_mt_safe() const;
-    std::string getBeforeRenderCallback() const;
-    std::string getBeforeFrameRenderCallback() const;
-    std::string getAfterRenderCallback() const;
-    std::string getAfterFrameRenderCallback() const;
-    std::string getAfterNodeCreatedCallback() const;
-    std::string getBeforeNodeRemovalCallback() const;
+    // the node's callbacks; nameOnly (if not null): KnobString::isCallbackNameOnly()
+    std::string getBeforeRenderCallback(bool* nameOnly = 0) const;
+    std::string getBeforeFrameRenderCallback(bool* nameOnly = 0) const;
+    std::string getAfterRenderCallback(bool* nameOnly = 0) const;
+    std::string getAfterFrameRenderCallback(bool* nameOnly = 0) const;
+    std::string getAfterNodeCreatedCallback(bool* nameOnly = 0) const;
+    std::string getBeforeNodeRemovalCallback(bool* nameOnly = 0) const;
 
     void onFileNameParameterChanged(KnobI* fileKnob);
 

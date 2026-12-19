@@ -1341,13 +1341,7 @@ KnobSpinBox::commitShownExpression()
         if ( !isValid(expr, hasRetVariable) ) {
             // over an expression that sets ret, a one-line text that doesn't (a number, a formula) is its value
             if ( !hasRetVariable || typed.contains( QLatin1Char('\n') ) || !isValid(expr, false) ) {
-                // an invalid expression: the expression stays, and the field shows it again. validateExpression()
-                // defines the Python function of the text it validates before it evaluates it, and that function
-                // replaced the one of the expression: define the expression's function again.
-                const std::string kept = internalKnob->getExpression(validatedDimension);
-                if ( !kept.empty() ) {
-                    isValid( kept, internalKnob->isExpressionUsingRetVariable(validatedDimension) );
-                }
+                // an invalid expression: the expression stays, and the field shows it again
                 if ( current.isEmpty() ) {
                     shownExpression.clear();
                     showCurrentValue();

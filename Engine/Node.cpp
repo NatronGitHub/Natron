@@ -2042,6 +2042,13 @@ Node::loadKnob(const KnobIPtr & knob,
                 }
             }
         } else {
+            KnobString* isString = dynamic_cast<KnobString*>( knob.get() );
+            const std::string textBefore = isString ? isString->getValue() : std::string();
+            // the stricter rule while the text changes (KnobString::isCallbackNameOnly()), the loaded one after
+            const bool nameOnlyBefore = isString && isString->isCallbackNameOnly();
+            if (isString) {
+                isString->setCallbackNameOnly(true);
+            }
             // There is a case where the dimension of a parameter might have changed between versions, e.g:
             // the size parameter of the Blur node was previously a Double1D and has become a Double2D to control
             // both dimensions.
@@ -2059,10 +2066,12 @@ Node::loadKnob(const KnobIPtr & knob,
             } else {
                 knob->cloneAndUpdateGui( serializedKnob.get() );
             }
+            if (isString) {
+                isString->setCallbackNameOnly( callbackNameOnlyAfterLoad(*isString, **it, textBefore, nameOnlyBefore) );
+            }
             // The interface of an OpenFX custom parameter is the plug-in's: hidden without an interact, the
             // plug-in's kOfxParamPropSecret and kOfxParamPropEnabled with one. Projects saved before custom
             // parameters with an interact were shown saved them all secret and disabled.
-            const KnobString* isString = dynamic_cast<const KnobString*>( knob.get() );
             if ( !isString || !isString->isCustomKnob() ) {
                 knob->restoreSecretAndEnabled(*serializedKnob);
             }
@@ -8356,25 +8365,39 @@ Node::declareAllPythonAttributes()
     }
 }
 
-std::string
-Node::getKnobChangedCallback() const
+// The text of a callback knob, and in nameOnly (if not null) whether it must be a function name
+// (KnobString::isCallbackNameOnly()): an empty text without the knob
+static std::string
+callbackOf(const KnobStringPtr& knob,
+           bool* nameOnly)
 {
-    KnobStringPtr s = _imp->knobChangedCallback.lock();
+    if (!knob) {
+        if (nameOnly) {
+            *nameOnly = false;
+        }
 
-    return s ? s->getValue() : std::string();
+        return std::string();
+    }
+
+    return knob->getCallback(nameOnly);
 }
 
 std::string
-Node::getInputChangedCallback() const
+Node::getKnobChangedCallback(bool* nameOnly) const
 {
-    KnobStringPtr s = _imp->inputChangedCallback.lock();
+    return callbackOf(_imp->knobChangedCallback.lock(), nameOnly);
+}
 
-    return s ? s->getValue() : std::string();
+std::string
+Node::getInputChangedCallback(bool* nameOnly) const
+{
+    return callbackOf(_imp->inputChangedCallback.lock(), nameOnly);
 }
 
 void
 Node::Implementation::runOnNodeCreatedCBInternal(const std::string& cb,
-                                                 bool userEdited)
+                                                 bool userEdited,
+                                                 bool nameOnly)
 {
     std::vector<std::string> args;
     std::string error;
@@ -8382,7 +8405,7 @@ Node::Implementation::runOnNodeCreatedCBInternal(const std::string& cb,
         return;
     }
     try {
-        NATRON_PYTHON_NAMESPACE::getFunctionArguments(cb, &error, &args);
+        NATRON_PYTHON_NAMESPACE::getFunctionArguments(cb, &error, &args, nameOnly);
     } catch (const std::exception& e) {
         _publicInterface->getApp()->appendToScriptEditor( std::string("Failed to get signature onNodeCreated callback: ")
                                                           + e.what() );
@@ -8435,13 +8458,14 @@ Node::Implementation::runOnNodeCreatedCBInternal(const std::string& cb,
 } // Node::Implementation::runOnNodeCreatedCBInternal
 
 void
-Node::Implementation::runOnNodeDeleteCBInternal(const std::string& cb)
+Node::Implementation::runOnNodeDeleteCBInternal(const std::string& cb,
+                                                bool nameOnly)
 {
     std::vector<std::string> args;
     std::string error;
 
     try {
-        NATRON_PYTHON_NAMESPACE::getFunctionArguments(cb, &error, &args);
+        NATRON_PYTHON_NAMESPACE::getFunctionArguments(cb, &error, &args, nameOnly);
     } catch (const std::exception& e) {
         _publicInterface->getApp()->appendToScriptEditor( std::string("Failed to get signature of onNodeDeletion callback: ")
                                                           + e.what() );
@@ -8490,14 +8514,15 @@ Node::Implementation::runOnNodeCreatedCB(bool userEdited)
     if (!isPartOfProject) {
         return;
     }
-    std::string cb = _publicInterface->getApp()->getProject()->getOnNodeCreatedCB();
+    bool nameOnly = false;
+    std::string cb = _publicInterface->getApp()->getProject()->getOnNodeCreatedCB(&nameOnly);
     NodeCollectionPtr group = _publicInterface->getGroup();
 
     if (!group) {
         return;
     }
     if ( !cb.empty() ) {
-        runOnNodeCreatedCBInternal(cb, userEdited);
+        runOnNodeCreatedCBInternal(cb, userEdited, nameOnly);
     }
 
     // Then the Group's own callback: that of the Group containing this node, or that of this node if it is a Group.
@@ -8505,13 +8530,14 @@ Node::Implementation::runOnNodeCreatedCB(bool userEdited)
     NodeGroup* isGroup = dynamic_cast<NodeGroup*>( group.get() );
     KnobStringPtr nodeCreatedCbKnob = nodeCreatedCallback.lock();
     std::string groupCb;
+    bool groupNameOnly = false;
     if (!nodeCreatedCbKnob && isGroup) {
-        groupCb = isGroup->getNode()->getAfterNodeCreatedCallback();
+        groupCb = isGroup->getNode()->getAfterNodeCreatedCallback(&groupNameOnly);
     } else if (nodeCreatedCbKnob) {
-        groupCb = nodeCreatedCbKnob->getValue();
+        groupCb = nodeCreatedCbKnob->getCallback(&groupNameOnly);
     }
     if ( !groupCb.empty() ) {
-        runOnNodeCreatedCBInternal(groupCb, userEdited);
+        runOnNodeCreatedCBInternal(groupCb, userEdited, groupNameOnly);
     }
 }
 
@@ -8525,14 +8551,15 @@ Node::Implementation::runOnNodeDeleteCB()
     if (_publicInterface->getScriptName_mt_safe().empty()) {
         return;
     }
-    std::string cb = _publicInterface->getApp()->getProject()->getOnNodeDeleteCB();
+    bool nameOnly = false;
+    std::string cb = _publicInterface->getApp()->getProject()->getOnNodeDeleteCB(&nameOnly);
     NodeCollectionPtr group = _publicInterface->getGroup();
 
     if (!group) {
         return;
     }
     if ( !cb.empty() ) {
-        runOnNodeDeleteCBInternal(cb);
+        runOnNodeDeleteCBInternal(cb, nameOnly);
     }
 
 
@@ -8540,65 +8567,54 @@ Node::Implementation::runOnNodeDeleteCB()
     NodeGroup* isGroup = dynamic_cast<NodeGroup*>( group.get() );
     KnobStringPtr nodeDeletedKnob = nodeRemovalCallback.lock();
     std::string groupCb;
+    bool groupNameOnly = false;
     if (!nodeDeletedKnob && isGroup) {
         NodePtr grpNode = isGroup->getNode();
         if (grpNode) {
-            groupCb = grpNode->getBeforeNodeRemovalCallback();
+            groupCb = grpNode->getBeforeNodeRemovalCallback(&groupNameOnly);
         }
     } else if (nodeDeletedKnob) {
-        groupCb = nodeDeletedKnob->getValue();
+        groupCb = nodeDeletedKnob->getCallback(&groupNameOnly);
     }
     if ( !groupCb.empty() ) {
-        runOnNodeDeleteCBInternal(groupCb);
+        runOnNodeDeleteCBInternal(groupCb, groupNameOnly);
     }
 }
 
 std::string
-Node::getBeforeRenderCallback() const
+Node::getBeforeRenderCallback(bool* nameOnly) const
 {
-    KnobStringPtr s = _imp->beforeRender.lock();
-
-    return s ? s->getValue() : std::string();
+    return callbackOf(_imp->beforeRender.lock(), nameOnly);
 }
 
 std::string
-Node::getBeforeFrameRenderCallback() const
+Node::getBeforeFrameRenderCallback(bool* nameOnly) const
 {
-    KnobStringPtr s = _imp->beforeFrameRender.lock();
-
-    return s ? s->getValue() : std::string();
+    return callbackOf(_imp->beforeFrameRender.lock(), nameOnly);
 }
 
 std::string
-Node::getAfterRenderCallback() const
+Node::getAfterRenderCallback(bool* nameOnly) const
 {
-    KnobStringPtr s = _imp->afterRender.lock();
-
-    return s ? s->getValue() : std::string();
+    return callbackOf(_imp->afterRender.lock(), nameOnly);
 }
 
 std::string
-Node::getAfterFrameRenderCallback() const
+Node::getAfterFrameRenderCallback(bool* nameOnly) const
 {
-    KnobStringPtr s = _imp->afterFrameRender.lock();
-
-    return s ? s->getValue() : std::string();
+    return callbackOf(_imp->afterFrameRender.lock(), nameOnly);
 }
 
 std::string
-Node::getAfterNodeCreatedCallback() const
+Node::getAfterNodeCreatedCallback(bool* nameOnly) const
 {
-    KnobStringPtr s = _imp->nodeCreatedCallback.lock();
-
-    return s ? s->getValue() : std::string();
+    return callbackOf(_imp->nodeCreatedCallback.lock(), nameOnly);
 }
 
 std::string
-Node::getBeforeNodeRemovalCallback() const
+Node::getBeforeNodeRemovalCallback(bool* nameOnly) const
 {
-    KnobStringPtr s = _imp->nodeRemovalCallback.lock();
-
-    return s ? s->getValue() : std::string();
+    return callbackOf(_imp->nodeRemovalCallback.lock(), nameOnly);
 }
 
 void
@@ -8617,9 +8633,12 @@ Node::Implementation::runInputChangedCallback(int index,
 {
     std::vector<std::string> args;
     std::string error;
+    // cb is the text of the knob
+    const KnobStringPtr cbKnob = inputChangedCallback.lock();
+    const bool nameOnly = cbKnob && cbKnob->isCallbackNameOnly();
 
     try {
-        NATRON_PYTHON_NAMESPACE::getFunctionArguments(cb, &error, &args);
+        NATRON_PYTHON_NAMESPACE::getFunctionArguments(cb, &error, &args, nameOnly);
     } catch (const std::exception& e) {
         _publicInterface->getApp()->appendToScriptEditor( std::string("Failed to get signature of onInputChanged callback: ")
                                                           + e.what() );

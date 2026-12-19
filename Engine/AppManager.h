@@ -1040,6 +1040,27 @@ std::string makeNameScriptFriendly(const std::string& str);
 bool isKeyword(const std::string& str);
 
 /**
+ * @brief Whether str is one Python identifier that is not a keyword (the rules of str.isidentifier()), e.g. a name
+ * that is written into Python code as a variable or an attribute. Nothing is run. Takes the GIL; false if Python is
+ * not initialized.
+ **/
+bool isPythonIdentifier(const std::string& str);
+
+/**
+ * @brief Whether str names a Python function: identifiers that are not keywords, joined with dots (e.g. "myCallback",
+ * "myModule.myCallback"), with spaces or tabs around them at most. A text that is written into Python code as the
+ * function of a call must pass it: anything else (an expression) would run. Nothing is run. Takes the GIL.
+ **/
+bool isPythonFunctionName(const std::string& str);
+
+/**
+ * @brief Returns str as a Python string literal, in double quotes, with its quotes, backslashes and non-printable
+ * characters escaped, so that the literal evaluates to str. Use it to write a value, such as a file or directory
+ * name, into Python source.
+ **/
+QString pythonStringLiteral(const QString& str);
+
+/**
  * @brief The objects of the Python API (Effect, Param, ItemBase, Track...) refuse every use once their node is deleted
  * (Node::isDeleted(): kept only for undo): this sets RuntimeError("Node <name> was deleted") and returns true if node is
  * deleted, or if it is null and nullIsDestroyed (the Effect of a destroyed node). The caller returns a dummy value,
@@ -1068,8 +1089,10 @@ bool getGroupInfos(const std::string& modulePath,
                    bool* isToolset,
                    unsigned int* version);
 
-// Does not work for functions with var args
-void getFunctionArguments(const std::string& pyFunc, std::string* error, std::vector<std::string>* args);
+// Does not work for functions with var args. With nameOnly (a callback read from a file that Natron 2.6 or later saved,
+// KnobString::isCallbackNameOnly()), pyFunc must be a function name (isPythonFunctionName()), or nothing runs. Otherwise
+// it is evaluated as Natron 2.5 did, and may be any expression that gives a function, such as handlers['cb'].
+void getFunctionArguments(const std::string& pyFunc, std::string* error, std::vector<std::string>* args, bool nameOnly);
 
 // The text of a Python script file: UTF-8, whatever the locale, without the byte order mark that some editors
 // (Windows Notepad) write, which Python would refuse in the middle of a script

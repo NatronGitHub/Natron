@@ -250,7 +250,8 @@ public:
     mutable QMutex mustSyncPrivateDataMutex; //!< protects mustSyncPrivateData
 
 public:
-    void runChangedParamCallback(KnobI* k, bool userEdited, const std::string & callback);
+    // nameOnly: KnobString::isCallbackNameOnly() of the callback's knob
+    void runChangedParamCallback(KnobI* k, bool userEdited, const std::string & callback, bool nameOnly);
 
     void setDuringInteractAction(bool b);
 
