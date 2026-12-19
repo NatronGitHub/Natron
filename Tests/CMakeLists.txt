@@ -182,6 +182,7 @@ set(Tests_SOURCES
     SequentialRender_Test.cpp
     Settings_Test.cpp
     ShadertoyOSMesa_Test.cpp
+    SharedMutex_Test.cpp
     ShuffleAutoConnect_Test.cpp
     StrUtilsFormat_Test.cpp
     Timer_Test.cpp

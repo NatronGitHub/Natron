@@ -34,13 +34,14 @@
 #include <string>
 #include <set>
 #include <mutex>
-#include <shared_mutex>
+#include <shared_mutex> // std::shared_lock
 
 #include "Global/GlobalDefines.h"
 
 #include <QThread>
 
 #include "Engine/EngineFwd.h"
+#include "Engine/SharedMutex.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -138,7 +139,7 @@ public:
 private:
 
     //This is the "TLS" object: it stores a set of all TLSHolder's who used the TLS to clean it up afterwards
-    mutable std::shared_mutex _objectMutex;
+    mutable SharedMutex _objectMutex;
     GlobalTLSObjectPtr _object;
 };
 
@@ -203,7 +204,7 @@ private:
     virtual void copyTLS(const QThread* fromThread, const QThread* toThread) const OVERRIDE FINAL;
 
     //Store a cache on the object to be faster than using the getOrCreate... function from AppTLS
-    mutable std::shared_mutex perThreadDataMutex;
+    mutable SharedMutex perThreadDataMutex;
     mutable ThreadDataMap perThreadData;
 };
 

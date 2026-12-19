@@ -322,8 +322,8 @@ jobs:
         run: |
           git -C natron log -1 --format='Soaking Natron %H (%ci) %s'
           soak/.github/workflows/download_test_data.sh plugins windows ofx-plugins
-          # _GLIBCXX_ASSERTIONS: libstdc++ checks the return values of the pthread calls of std::shared_mutex,
-          # winpthreads' rwlock on Windows only (the thread storage maps, #2124), which it ignores otherwise
+          # _GLIBCXX_ASSERTIONS: libstdc++ checks its preconditions and the return values of its pthread calls,
+          # which it ignores otherwise (winpthreads' std::shared_mutex errors went unnoticed, #2124)
           cmake -S natron -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_FLAGS=-D_GLIBCXX_ASSERTIONS
           cmake --build build -j$(nproc) --target NatronRenderer
           cmake --build build -j$(nproc) --target NatronTestPlugin || echo "::warning::no NatronTestPlugin target"

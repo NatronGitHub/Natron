@@ -56,7 +56,7 @@ void
 TLSHolder<EffectInstance::EffectTLSData>::copyTLS(const QThread* fromThread,
                                                   const QThread* toThread) const
 {
-    std::unique_lock<std::shared_mutex> k(perThreadDataMutex);
+    std::unique_lock<SharedMutex> k(perThreadDataMutex);
     ThreadDataMap::iterator found = perThreadData.find(fromThread);
 
     if ( found == perThreadData.end() ) {
@@ -99,7 +99,7 @@ AppTLS::registerTLSHolder(const TLSHolderBaseConstPtr& holder)
     //This must be the first time for this thread that we reach here since cleanupTLSForThread() was made, otherwise
     //the TLS data should always be available on the TLSHolder
     {
-        std::unique_lock<std::shared_mutex> k(_objectMutex);
+        std::unique_lock<SharedMutex> k(_objectMutex);
         //The insert call might not succeed because another thread inserted this holder in the set already, that's fine
         _object->objects.insert(holder);
     }
@@ -134,7 +134,7 @@ AppTLS::copyTLS(QThread* fromThread,
     // The holders are released after _objectMutex (declared before the lock): one of them may be the last
     // reference to its holder, and destroying a holder may destroy effects (see cleanupTLSForThread()).
     std::vector<TLSHolderBaseConstPtr> holders;
-    std::shared_lock<std::shared_mutex> k(_objectMutex);
+    std::shared_lock<SharedMutex> k(_objectMutex);
     const TLSObjects& objectsCRef = _object->objects; // take a const ref, since it's a read lock
     holders.reserve( objectsCRef.size() );
     for (TLSObjects::const_iterator it = objectsCRef.begin();
@@ -173,7 +173,7 @@ AppTLS::cleanupTLSForThread()
     {
         // the holders that need no cleanup are released after _objectMutex (see copyTLS())
         std::vector<TLSHolderBaseConstPtr> otherHolders;
-        std::shared_lock<std::shared_mutex> k(_objectMutex);
+        std::shared_lock<SharedMutex> k(_objectMutex);
         const TLSObjects& objectsCRef = _object->objects;
         otherHolders.reserve( objectsCRef.size() );
         for (TLSObjects::iterator it = objectsCRef.begin();
@@ -197,7 +197,7 @@ AppTLS::cleanupTLSForThread()
         // thread again (e.g. OfxHost's, with empty stacks): this cleanup doesn't remove it.
         std::vector<std::shared_ptr<const void>> removedData;
         removedData.reserve( objectsToClean.size() );
-        std::unique_lock<std::shared_mutex> k(_objectMutex);
+        std::unique_lock<SharedMutex> k(_objectMutex);
         for (std::list<TLSHolderBaseConstPtr>::iterator it = objectsToClean.begin();
              it != objectsToClean.end();
              ++it) {
