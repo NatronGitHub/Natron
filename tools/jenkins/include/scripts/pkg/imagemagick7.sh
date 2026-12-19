@@ -6,9 +6,9 @@
 # (tools/MacPorts/graphics/ImageMagick7 +natron) and Windows (tools/MINGW-packages/mingw-w64-imagemagick):
 # lcms2 (ICC profiles in ReadPSD), freetype and fontconfig (text), zlib, bzip2 and xz (compressed
 # layers), libpng. Shared, unlike macOS and Windows: build-Linux-installer.sh bundles the libraries.
-MAGICK7_VERSION=7.1.2-37
+MAGICK7_VERSION=7.1.2-38
 # sha256 of the GitHub release tarball (the same file as tools/MINGW-packages/mingw-w64-imagemagick)
-MAGICK7_SHA256=c90991757eaff744e6a03be56a6ecbce5d72447f009b1e2e742edaabfab4137f
+MAGICK7_SHA256=5e0a1e8bee1cf891e543e79c14e2f5debd44a40fe6badf6ae4471fdb20581038
 MAGICK7_TAR="ImageMagick-${MAGICK7_VERSION}.tar.xz"
 #MAGICK7_SITE="https://gitlab.com/ImageMagick/ImageMagick/-/archive/${MAGICK7_VERSION}"
 # (imagemagick.org/archive/releases only keeps the latest releases)
