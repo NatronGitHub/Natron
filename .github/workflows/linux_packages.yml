@@ -401,7 +401,7 @@ jobs:
         tar -xJf dist/*.tar.xz -C "$d"
         P=$(echo "$d"/*-no-installer)
         env -i HOME="$d" PATH=/usr/bin:/bin LANG=C.UTF-8 NATRON_DISK_CACHE_PATH="$d/cache" \
-            NATRON_TEST_REQUIRE_JPEGXL=1 OCIO="$P/Resources/OpenColorIO-Configs/blender/config.ocio" \
+            NATRON_TEST_REQUIRE_JPEGXL=1 OCIO="$P/Resources/OpenColorIO-Configs/natron/config.ocio" \
             timeout -k 10 600 "$P/NatronRenderer" -t "$PWD/Tests/gui/headless_jpegxl_roundtrip.py" < /dev/null
     - uses: actions/upload-artifact@v7
       if: always()
