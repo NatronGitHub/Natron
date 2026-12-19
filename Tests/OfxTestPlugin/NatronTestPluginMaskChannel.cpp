@@ -20,6 +20,8 @@
 // - net.natron.test.AlphaGenerator: a generator whose output is alpha-only;
 // - net.natron.test.RGBGenerator: a generator whose output is RGB;
 // - net.natron.test.Masked: a filter (Source, Output) with an optional Mask input (kOfxImageClipPropIsMask).
+// Both return kOfxStatReplyDefault for kOfxImageEffectActionGetTimeDomain: Tests/OfxFrameRange_Test.cpp relies on it
+// for the host's default frame range (#3010).
 
 #include <cstring>
 
