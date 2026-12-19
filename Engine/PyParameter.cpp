@@ -1991,10 +1991,11 @@ ChoiceParam::set(const QString& label,
            (knob->getOptionRestoration() == KnobChoice::eOptionRestorationSavedIndex) ) &&
          ( KnobChoice::choiceMatch(choiceID, knob->getEntries_mt_safe(), 0) < 0 ) ) {
         // A PyPlug or a Python project file: the option may not exist yet, e.g. a layer of an input that is
-        // connected later. Keep it, as the .ntp loader does (KnobChoice::choiceRestorationId()): it is
-        // selected when the options are refreshed (KnobChoice::findAndSetOldChoice()); a menu without option IDs
-        // whose options stay those of the describe keeps the option at its index (#3038). The options of a
-        // StrChoice param are fixed by the plug-in: an option that it removed leaves the value unchanged.
+        // connected later. Keep it, as the .ntp loader does (KnobChoice::choiceRestoration()), with the default
+        // value meanwhile if the value is not an option: it is selected when the options are refreshed
+        // (KnobChoice::findAndSetOldChoice()); a menu without option IDs whose options stay those of the describe
+        // keeps the option at its index (#3038). The options of a StrChoice param are fixed by the plug-in: an
+        // option that it removed leaves the value unchanged.
         knob->setMissingOptionFromScript( ChoiceOption(choiceID) );
     }
     if ( (knob->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) && !knob->hasOption_mt_safe(choiceID) ) {
