@@ -2,9 +2,9 @@
 
 # Install xz (required to uncompress source tarballs)
 # see http://www.linuxfromscratch.org/lfs/view/development/chapter08/xz.html
-XZ_VERSION=5.8.4
+XZ_VERSION=5.8.5
 XZ_TAR="xz-${XZ_VERSION}.tar.bz2"
-XZ_SHA256=3340ae48f88665abc78d71dc43446fb3f7e70b48fd59844ac0e14958cef6e00b
+XZ_SHA256=68510a9bfaf7ab6b76d2020dcbe1500d8d242b2f5fcb1402e18d31e3b8b58273
 XZ_SITE="https://github.com/tukaani-project/xz/releases/download/v${XZ_VERSION}"
 if download_step; then
     download "$XZ_SITE" "$XZ_TAR" "$XZ_SHA256"
