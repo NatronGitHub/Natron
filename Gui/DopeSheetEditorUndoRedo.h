@@ -41,6 +41,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Global/Enums.h"
 
 #include "Engine/KnobTypes.h"
+#include "Engine/RotoContext.h"
 #include "Engine/Transform.h"
 
 #include "Gui/GuiFwd.h"
@@ -144,6 +145,8 @@ private:
     NodesWList _allDifferentNodes;
     double _dt;
     DopeSheetEditor *_model;
+    // the selected items of the Roto nodes in the moved groups that kept their own value before the move
+    RotoItemKnobStates _itemStates;
 };
 
 

@@ -209,11 +209,27 @@ void
 DSMoveKeysAndNodesCommand::undo()
 {
     moveSelection(-_dt);
+    // the selected Roto items that kept their own value get it back (#2613)
+    _itemStates.restore();
 }
 
 void
 DSMoveKeysAndNodesCommand::redo()
 {
+    // A moved group moves the keyframes of the nodes inside it (moveGroupNode()): the parameters of a Roto node give
+    // their moved keyframes to the selected items, also to those that kept their own value. (Roto nodes have no rows,
+    // so a Roto node in _allDifferentNodes is inside a moved group.)
+    for (const NodeWPtr& n : _allDifferentNodes) {
+        const NodePtr node = n.lock();
+        if ( !node || !node->getRotoContext() ) {
+            continue;
+        }
+        for (const KnobIPtr& knob : node->getKnobs()) {
+            if ( knob->hasAnimation() ) {
+                _itemStates.record(knob);
+            }
+        }
+    }
     moveSelection(_dt);
 }
 
@@ -322,6 +338,7 @@ DSMoveKeysAndNodesCommand::mergeWith(const QUndoCommand *other)
     }
 
     _dt += cmd->_dt;
+    _itemStates.append(cmd->_itemStates);
 
     return true;
 }
