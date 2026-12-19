@@ -122,7 +122,7 @@ Natron binaries include components from the following libraries:
 * GPGME (LGPL 2.1 or later) https://gnupg.org/software/gpgme/ (used by openfx-arena via poppler, for PDF signatures, macOS binaries)
 * libassuan (LGPL 2.1 or later) https://gnupg.org/software/libassuan/ (used by openfx-arena via GPGME, macOS binaries)
 * libgpg-error (LGPL 2.1 or later) https://gnupg.org/software/libgpg-error/ (used by openfx-arena via GPGME, macOS binaries)
-* SoX (libsox: LGPL 2.1 or later, but GPL 2.0 or later when linked with GPL libraries such as libmad and libid3tag, as here) https://sourceforge.net/projects/sox/ (used by openfx-arena's AudioCurve plug-in)
+* sox_ng (libsox_ng: LGPL 2.1 or later, but GPL 2.0 or later when linked with GPL libraries such as libmad and libid3tag, as here; the maintained fork of SoX, built without its Opus reader, src/opus.c, which is GPL 2.0 only) https://codeberg.org/sox_ng/sox_ng (used by openfx-arena's AudioCurve plug-in)
 * libsndfile (LGPL 2.1 or later) https://libsndfile.github.io/libsndfile/ (used by openfx-arena via SoX)
 * FLAC (3-clause BSD) https://xiph.org/flac/ (used by openfx-arena via SoX and libsndfile)
 * mpg123 (LGPL 2.1; these binaries convey it under the GPL 3.0, as LGPL 2.1 section 3 allows) https://www.mpg123.de (used by openfx-arena via SoX, libsndfile and libmp3lame)
@@ -130,13 +130,7 @@ Natron binaries include components from the following libraries:
 * libid3tag (GPL 2.0 or later) https://codeberg.org/tenacityteam/libid3tag (used by openfx-arena via SoX)
 * TwoLAME (LGPL 2.1 or later) https://www.twolame.org (used by openfx-arena via SoX)
 * WavPack (3-clause BSD) https://www.wavpack.com (used by openfx-arena via SoX)
-* opusfile (3-clause BSD) https://opus-codec.org (used by openfx-arena via SoX)
 * libgsm (permissive licence of the TU Berlin) https://www.quut.com/gsm/ (used by openfx-arena via SoX)
-* file (2-clause BSD-like licence) https://www.darwinsys.com/file/ (libmagic, used by openfx-arena via SoX)
-* libltdl (LGPL 2.1 or later) https://www.gnu.org/software/libtool/ (used by openfx-arena via SoX, Windows binaries)
-* opencore-amr (Apache 2.0) https://sourceforge.net/projects/opencore-amr/ (used by openfx-arena via SoX, Windows binaries)
-* vo-amrwbenc (Apache 2.0) https://sourceforge.net/projects/opencore-amr/ (used by openfx-arena via SoX, Windows binaries)
-* libao (GPL 2.0 or later) https://xiph.org/ao/ (used by openfx-arena via SoX, Windows binaries)
 
 ## openfx-gmic
 

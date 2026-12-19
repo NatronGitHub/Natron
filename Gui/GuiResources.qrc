@@ -54,7 +54,6 @@
         <file alias="LICENSE-dav1d.txt">../tools/license/components/LICENSE-dav1d.txt</file>
         <file alias="LICENSE-double-conversion.txt">../tools/license/components/LICENSE-double-conversion.txt</file>
         <file alias="LICENSE-expat.txt">../tools/license/components/LICENSE-expat.txt</file>
-        <file alias="LICENSE-file.txt">../tools/license/components/LICENSE-file.txt</file>
         <file alias="LICENSE-fontconfig.txt">../tools/license/components/LICENSE-fontconfig.txt</file>
         <file alias="LICENSE-kvazaar.txt">../tools/license/components/LICENSE-kvazaar.txt</file>
         <file alias="LICENSE-libaom.txt">../tools/license/components/LICENSE-libaom.txt</file>
@@ -90,14 +89,11 @@
         <file alias="LICENSE-nghttp3.txt">../tools/license/components/LICENSE-nghttp3.txt</file>
         <file alias="LICENSE-ngtcp2.txt">../tools/license/components/LICENSE-ngtcp2.txt</file>
         <file alias="LICENSE-nv-codec-headers.txt">../tools/license/components/LICENSE-nv-codec-headers.txt</file>
-        <file alias="LICENSE-opencore-amr.txt">../tools/license/components/LICENSE-opencore-amr.txt</file>
         <file alias="LICENSE-openfx.txt">../tools/license/components/LICENSE-openfx.txt</file>
         <file alias="LICENSE-openh264.txt">../tools/license/components/LICENSE-openh264.txt</file>
         <file alias="LICENSE-openjpeg.txt">../tools/license/components/LICENSE-openjpeg.txt</file>
-        <file alias="LICENSE-opusfile.txt">../tools/license/components/LICENSE-opusfile.txt</file>
         <file alias="LICENSE-qhttpserver.txt">../tools/license/components/LICENSE-qhttpserver.txt</file>
         <file alias="LICENSE-rav1e.txt">../tools/license/components/LICENSE-rav1e.txt</file>
-        <file alias="LICENSE-vo-amrwbenc.txt">../tools/license/components/LICENSE-vo-amrwbenc.txt</file>
         <file alias="LICENSE-webp.txt">../tools/license/components/LICENSE-webp.txt</file>
         <file alias="LICENSE-winpthreads.txt">../tools/license/components/LICENSE-winpthreads.txt</file>
         <file alias="LICENSE-zlib.txt">../tools/license/components/LICENSE-zlib.txt</file>

@@ -177,7 +177,7 @@ NEVER_BUNDLED="opengl32.dll glu32.dll libgallium_wgl.dll vulkan-1.dll d3dcompile
 # patterns, lower case), as in the hand-written lists of Natron 2.5. Whatever else a plug-in needs
 # goes to bin/, as do these if anything in bin/ needs them too.
 # shellcheck disable=SC2034 # (used through a nameref, plugin_dlls)
-ARENA_PRIVATE_DLLS=('libcdr-*.dll' 'libpoppler-*.dll' 'librevenge-*.dll' 'libzip*.dll' 'libmad-*.dll' 'libsox-*.dll')
+ARENA_PRIVATE_DLLS=('libcdr-*.dll' 'libpoppler-*.dll' 'librevenge-*.dll' 'libzip*.dll' 'libmad-*.dll' 'libsox_ng-*.dll')
 # shellcheck disable=SC2034 # (used through a nameref, plugin_dlls)
 GMIC_PRIVATE_DLLS=('libcurl-*.dll')
 
