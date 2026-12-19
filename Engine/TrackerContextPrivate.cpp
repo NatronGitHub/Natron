@@ -40,6 +40,7 @@
 #include "Engine/TrackMarker.h"
 #include "Engine/TrackerNode.h"
 #include "Engine/TrackerContext.h"
+#include "Engine/ViewerInstance.h"
 
 // clang-format off
 #if ( ( __GNUC__ * 100) + __GNUC_MINOR__) >= 408
@@ -1216,9 +1217,10 @@ TrackerContext::trackMarkers(const std::list<TrackMarkerPtr>& markers,
         return;
     }
 
-    ViewerInstance* viewer = 0;
-    if (overlayInteract) {
-        viewer = overlayInteract->getInternalViewerNode();
+    ViewerInstancePtr viewer;
+    ViewerInstance* viewerNode = overlayInteract ? overlayInteract->getInternalViewerNode() : 0;
+    if (viewerNode) {
+        viewer = std::dynamic_pointer_cast<ViewerInstance>( viewerNode->shared_from_this() );
     }
 
 

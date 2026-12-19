@@ -488,7 +488,7 @@ public:
               int end,
               int step,
               const TimeLinePtr& timeline,
-              ViewerInstance* viewer,
+              const ViewerInstancePtr& viewer,
               const mv::AutoTrackPtr& autoTrack,
               const TrackerFrameAccessorPtr& fa,
               const std::vector<TrackMarkerAndOptionsPtr>& tracks,
@@ -514,7 +514,13 @@ public:
     int getStep() const;
 
     TimeLinePtr getTimeLine() const;
-    ViewerInstance* getViewer() const;
+
+    /**
+     * @brief The viewer that the tracking was started from, if any. It can be deleted during the tracking: lock it on
+     * the main thread only, where the viewer is destroyed (~ViewerInstance()), so that its last reference is never
+     * released elsewhere.
+     **/
+    ViewerInstanceWPtr getViewer() const;
 
     int getNumTracks() const;
     const std::vector<TrackMarkerAndOptionsPtr>& getTracks() const;
@@ -573,11 +579,6 @@ public:
      **/
     static void setFrameStartHookForTesting(const std::function<void()>& hook);
 
-private Q_SLOTS:
-
-    void doRenderCurrentFrameForViewer(ViewerInstance* viewer);
-
-
 Q_SIGNALS:
 
     void trackingStarted(int step);
@@ -585,8 +586,6 @@ Q_SIGNALS:
     void trackingFinished();
 
     void trackingProgress(double progress);
-
-    void renderCurrentFrameForViewer(ViewerInstance* viewer);
 
 private:
 

@@ -1622,7 +1622,7 @@ struct TrackArgsPrivate
     int start, end;
     int step;
     TimeLinePtr timeline;
-    ViewerInstance* viewer;
+    ViewerInstanceWPtr viewer;
     mv::AutoTrackPtr libmvAutotrack;
     TrackerFrameAccessorPtr fa;
     std::vector<TrackMarkerAndOptionsPtr> tracks;
@@ -1638,7 +1638,7 @@ struct TrackArgsPrivate
         , end(0)
         , step(1)
         , timeline()
-        , viewer(0)
+        , viewer()
         , libmvAutotrack()
         , fa()
         , tracks()
@@ -1658,7 +1658,7 @@ TrackArgs::TrackArgs(int start,
                      int end,
                      int step,
                      const TimeLinePtr& timeline,
-                     ViewerInstance* viewer,
+                     const ViewerInstancePtr& viewer,
                      const mv::AutoTrackPtr& autoTrack,
                      const TrackerFrameAccessorPtr& fa,
                      const std::vector<TrackMarkerAndOptionsPtr>& tracks,
@@ -1756,7 +1756,7 @@ TrackArgs::getTimeLine() const
     return _imp->timeline;
 }
 
-ViewerInstance*
+ViewerInstanceWPtr
 TrackArgs::getViewer() const
 {
     return _imp->viewer;
@@ -1852,8 +1852,6 @@ TrackScheduler::TrackScheduler(TrackerParamsProvider* paramsProvider,
     : GenericSchedulerThread()
     , _imp( new TrackSchedulerPrivate(paramsProvider, node) )
 {
-    QObject::connect( this, SIGNAL(renderCurrentFrameForViewer(ViewerInstance*)), this, SLOT(doRenderCurrentFrameForViewer(ViewerInstance*)) );
-
     setThreadName("TrackScheduler");
 }
 
@@ -1925,12 +1923,27 @@ TrackScheduler::setFrameStartHookForTesting(const std::function<void()>& hook)
 
 NATRON_NAMESPACE_ANONYMOUS_ENTER
 
+// Calls f with the viewer on the main thread, if the viewer still exists then. The tracking thread never locks the
+// viewer: the viewer can be deleted during the tracking, and its last reference must be released on the main thread,
+// where it is destroyed (#3133).
+void
+callOnViewerInMainThread(const ViewerInstanceWPtr& viewer,
+                         const std::function<void (ViewerInstance&)>& f)
+{
+    QMetaObject::invokeMethod(qApp, [viewer, f]() {
+        ViewerInstancePtr v = viewer.lock();
+        if (v) {
+            f(*v);
+        }
+    }, Qt::QueuedConnection);
+}
+
 class IsTrackingFlagSetter_RAII
 {
     Q_DECLARE_TR_FUNCTIONS(TrackScheduler)
 
 private:
-    ViewerInstance* _v;
+    ViewerInstanceWPtr _v;
     EffectInstancePtr _effect;
     TrackScheduler* _base;
     bool _reportProgress;
@@ -1942,7 +1955,7 @@ public:
                               TrackScheduler* base,
                               int step,
                               bool reportProgress,
-                              ViewerInstance* viewer,
+                              const ViewerInstanceWPtr& viewer,
                               bool doPartialUpdates)
         : _v(viewer)
         , _effect(effect)
@@ -1954,15 +1967,19 @@ public:
             _base->emit_trackingStarted(step);
         }
 
-        if (viewer && doPartialUpdates) {
-            viewer->setDoingPartialUpdates(doPartialUpdates);
+        if (doPartialUpdates) {
+            callOnViewerInMainThread(viewer, [](ViewerInstance& v) {
+                v.setDoingPartialUpdates(true);
+            });
         }
     }
 
     ~IsTrackingFlagSetter_RAII()
     {
-        if (_v && _doPartialUpdates) {
-            _v->setDoingPartialUpdates(false);
+        if (_doPartialUpdates) {
+            callOnViewerInMainThread(_v, [](ViewerInstance& v) {
+                v.setDoingPartialUpdates(false);
+            });
         }
         if (_effect && _reportProgress) {
             _base->emit_trackingFinished();
@@ -1981,7 +1998,7 @@ TrackScheduler::threadLoopOnce(const GenericThreadStartArgsPtr& inArgs)
 
     ThreadStateEnum state = eThreadStateActive;
     TimeLinePtr timeline = args->getTimeLine();
-    ViewerInstance* viewer =  args->getViewer();
+    const ViewerInstanceWPtr viewer = args->getViewer();
     int end = args->getEnd();
     int start = args->getStart();
     int cur = start;
@@ -2087,20 +2104,24 @@ TrackScheduler::threadLoopOnce(const GenericThreadStartArgsPtr& inArgs)
 
 
             ///Ok all tracks are finished now for this frame, refresh viewer if needed
-            if (isUpdateViewerOnTrackingEnabled && viewer) {
+            if ( isUpdateViewerOnTrackingEnabled && !viewer.expired() ) {
                 //This will not refresh the viewer since when tracking, renderCurrentFrame()
                 //is not called on viewers, see Gui::onTimeChanged
                 timeline->seekFrame(cur, true, 0, eTimelineChangeReasonOtherSeek);
 
                 if (enoughTimePassedToReportProgress) {
+                    std::list<RectD> updateRects;
                     if (doPartialUpdates) {
-                        std::list<RectD> updateRects;
                         args->getRedrawAreasNeeded(cur, &updateRects);
-                        viewer->setPartialUpdateParams(updateRects, isCenterViewerEnabled);
-                    } else {
-                        viewer->clearPartialUpdateParams();
                     }
-                    Q_EMIT renderCurrentFrameForViewer(viewer);
+                    callOnViewerInMainThread(viewer, [doPartialUpdates, updateRects, isCenterViewerEnabled](ViewerInstance& v) {
+                        if (doPartialUpdates) {
+                            v.setPartialUpdateParams(updateRects, isCenterViewerEnabled);
+                        } else {
+                            v.clearPartialUpdateParams();
+                        }
+                        v.renderCurrentFrame(true);
+                    });
                 }
             }
 
@@ -2160,13 +2181,6 @@ TrackScheduler::threadLoopOnce(const GenericThreadStartArgsPtr& inArgs)
 
     return state;
 } // >::threadLoopOnce
-
-void
-TrackScheduler::doRenderCurrentFrameForViewer(ViewerInstance* viewer)
-{
-    assert( QThread::currentThread() == qApp->thread() );
-    viewer->renderCurrentFrame(true);
-}
 
 NATRON_NAMESPACE_EXIT
 

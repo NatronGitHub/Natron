@@ -59,11 +59,14 @@
 #include "Engine/Format.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
+#include "Engine/OverlaySupport.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
+#include "Engine/RectD.h"
 #include "Engine/TimeLine.h"
 #include "Engine/TrackMarker.h"
 #include "Engine/TrackerContext.h"
+#include "Engine/ViewerInstance.h"
 
 #include "TestUtils.h"
 
@@ -1012,4 +1015,205 @@ TEST_F(TrackerHeadlessTest, TrackForwardClickedTwiceStops)
     // a tracking stopped before its first frame doesn't move the timeline (it moved to the frame before the start)
     EXPECT_EQ( 1, _tracker->getApp()->getTimeLine()->currentFrame() );
     QCoreApplication::processEvents();
+}
+
+namespace {
+// The viewport of a Viewer tab, as the Tracker's overlay sees it: only its viewer is used
+class ViewerViewport
+    : public OverlaySupport
+{
+public:
+    explicit ViewerViewport(ViewerInstance* viewer)
+        : _viewer(viewer)
+    {
+    }
+
+    virtual ViewerInstance* getInternalViewerNode() const OVERRIDE FINAL
+    {
+        return _viewer;
+    }
+
+    virtual void swapOpenGLBuffers() OVERRIDE FINAL {}
+
+    virtual void redraw() OVERRIDE FINAL {}
+
+    virtual void getViewportSize(double &width,
+                                 double &height) const OVERRIDE FINAL
+    {
+        width = height = 1000.;
+    }
+
+    virtual void getPixelScale(double & xScale,
+                               double & yScale) const OVERRIDE FINAL
+    {
+        xScale = yScale = 1.;
+    }
+
+#ifdef OFX_EXTENSIONS_NATRON
+    virtual double getScreenPixelRatio() const OVERRIDE FINAL
+    {
+        return 1.;
+    }
+
+#endif
+
+    virtual void getBackgroundColour(double &r,
+                                     double &g,
+                                     double &b) const OVERRIDE FINAL
+    {
+        r = g = b = 0.;
+    }
+
+    virtual void saveOpenGLContext() OVERRIDE FINAL {}
+
+    virtual void restoreOpenGLContext() OVERRIDE FINAL {}
+
+    virtual RectD getViewportRect() const OVERRIDE FINAL
+    {
+        return RectD(0., 0., 1000., 1000.);
+    }
+
+    virtual void getCursorPosition(double& x,
+                                   double& y) const OVERRIDE FINAL
+    {
+        x = y = 0.;
+    }
+
+    virtual void toWidgetCoordinates(double * /*x*/,
+                                     double * /*y*/) const OVERRIDE FINAL {}
+
+    virtual void toCanonicalCoordinates(double * /*x*/,
+                                        double * /*y*/) const OVERRIDE FINAL {}
+
+    virtual int getWidgetFontHeight() const OVERRIDE FINAL
+    {
+        return 10;
+    }
+
+    virtual int getStringWidthForCurrentFont(const std::string& /*string*/) const OVERRIDE FINAL
+    {
+        return 10;
+    }
+
+private:
+    ViewerInstance* const _viewer;
+};
+
+// A CheckerBoard as the input of the tracker, the track on one of its corners, and a headless viewer of the tracker
+// (null if it can't be created), which the tracker updates while it tracks
+NodePtr
+trackFromViewer(const NodePtr& tracker,
+                const TrackerContextPtr& context,
+                const TrackMarkerPtr& track,
+                NatronTest::NodeScope* nodes)
+{
+    NodePtr checkerBoard = nodes->create(PLUGINID_OFX_CHECKERBOARD);
+    if ( !checkerBoard || !tracker->connectInput(checkerBoard, 0) ) {
+        ADD_FAILURE() << "no CheckerBoard input";
+
+        return NodePtr();
+    }
+    // a corner of the checkerboard (64x64 boxes)
+    KnobDoublePtr center = track->getCenterKnob();
+    center->setValueAtTime(1, 256., ViewSpec::all(), 0);
+    center->setValueAtTime(1, 256., ViewSpec::all(), 1);
+    NodePtr viewerNode = NatronTest::createHeadlessViewer( tracker->getApp() );
+    if ( !viewerNode || !viewerNode->isEffectViewer() || !viewerNode->connectInput(tracker, 0) ) {
+        ADD_FAILURE() << "no viewer";
+
+        return NodePtr();
+    }
+    context->setUpdateViewer(true);
+
+    return viewerNode;
+}
+
+// Waits for the end of the tracking, processing the events that it posts
+void
+waitForTheEndOfTracking(const TrackerContextPtr& context)
+{
+    QElapsedTimer timer;
+
+    timer.start();
+    while ( context->isTrackingQueuedOrActive() && (timer.elapsed() < 60000) ) {
+        QCoreApplication::processEvents();
+        QThread::msleep(10);
+    }
+    EXPECT_FALSE( context->isTrackingQueuedOrActive() ) << "the tracking did not end";
+    // the events posted by the tracking, the viewer updates included
+    QCoreApplication::processEvents();
+}
+} // anonymous namespace
+
+// A viewer deleted during a tracking started from it: the tracking goes on without it. The tracking thread kept a raw
+// pointer to the viewer, which it used after each frame and at the end of the tracking, as did the viewer render that
+// it queued on the main thread: a crash, or a hang on a freed mutex (#3133). A gate holds the tracking thread, so that
+// the viewer is deleted between two frames, after the first one has queued a render of the viewer.
+TEST_F(TrackerHeadlessTest, ViewerDeletedWhileTracking)
+{
+    if ( skipped() || !NatronTest::requirePlugins({ PLUGINID_OFX_CHECKERBOARD }, "openfx-misc") ) {
+        return;
+    }
+    ASSERT_TRUE(_tracker && _context && _track);
+    NatronTest::NodeScope nodes;
+    NodePtr viewerNode = trackFromViewer(_tracker, _context, _track, &nodes);
+    ASSERT_TRUE( bool(viewerNode) );
+    ViewerInstanceWPtr viewer = std::dynamic_pointer_cast<ViewerInstance>( viewerNode->getEffectInstance() );
+    // read by trackMarkers() only: the viewer it points to is deleted below
+    ViewerViewport viewport( viewerNode->isEffectViewer() );
+
+    {
+        TrackingGate gate;
+        _context->trackMarkers(std::list<TrackMarkerPtr>(1, _track), 1, 10, 1, &viewport);
+        ASSERT_TRUE( gate.waitForHolds(1) ) << "the tracking did not start";
+        // the viewer is told about the partial updates of the tracking, on the main thread
+        QCoreApplication::processEvents();
+        EXPECT_TRUE( viewerNode->isEffectViewer()->isDoingPartialUpdates() ) << "the viewer doesn't do partial updates";
+        // more than NATRON_TRACKER_REPORT_PROGRESS_DELTA_MS (200 ms) since the start: the first frame updates the viewer
+        QThread::msleep(250);
+        gate.step();
+        // the first frame, the start, is the keyframe at frame 1: it is not tracked, but it updates the viewer
+        ASSERT_TRUE( gate.waitForHolds(2) ) << "the tracking stopped after its first frame";
+        // deleted, as a Viewer node is deleted in the node graph once its undo command is gone
+        viewerNode->disconnectInput(0);
+        viewerNode->destroyNode(true, false);
+        viewerNode.reset();
+        EXPECT_TRUE( viewer.expired() ) << "the viewer was not deleted: the test doesn't check what it should";
+    }
+
+    waitForTheEndOfTracking(_context);
+    // frames 1 to 10: the keyframe at frame 1, and frames 2 to 9 tracked (the end frame is not)
+    EXPECT_EQ( 9, _track->getCenterKnob()->getKeyFramesCount(ViewSpec::all(), 0) ) << "the tracking did not go on without the viewer";
+}
+
+// The twin of ViewerDeletedWhileTracking, with a viewer that stays: it does partial updates while the tracking runs, and
+// full ones again once it has ended. The tracking thread updates the viewer through calls queued on the main thread
+// (#3133): a lost call would leave the viewer doing partial updates, and the Gui would no longer refresh it when the
+// frame changes.
+TEST_F(TrackerHeadlessTest, ViewerKeptWhileTracking)
+{
+    if ( skipped() || !NatronTest::requirePlugins({ PLUGINID_OFX_CHECKERBOARD }, "openfx-misc") ) {
+        return;
+    }
+    ASSERT_TRUE(_tracker && _context && _track);
+    NatronTest::NodeScope nodes;
+    NodePtr viewerNode = trackFromViewer(_tracker, _context, _track, &nodes);
+    ASSERT_TRUE( bool(viewerNode) );
+    nodes.add(viewerNode);
+    ViewerInstance* viewer = viewerNode->isEffectViewer();
+    ViewerViewport viewport(viewer);
+
+    {
+        TrackingGate gate;
+        _context->trackMarkers(std::list<TrackMarkerPtr>(1, _track), 1, 10, 1, &viewport);
+        ASSERT_TRUE( gate.waitForHolds(1) ) << "the tracking did not start";
+        QCoreApplication::processEvents();
+        EXPECT_TRUE( viewer->isDoingPartialUpdates() ) << "the viewer doesn't do partial updates";
+        // more than NATRON_TRACKER_REPORT_PROGRESS_DELTA_MS (200 ms) since the start: the first frame renders the viewer
+        QThread::msleep(250);
+    }
+
+    waitForTheEndOfTracking(_context);
+    EXPECT_FALSE( viewer->isDoingPartialUpdates() ) << "the viewer still does partial updates after the tracking";
+    EXPECT_EQ( 9, _track->getCenterKnob()->getKeyFramesCount(ViewSpec::all(), 0) ) << "the tracking did not track all its frames";
 }
