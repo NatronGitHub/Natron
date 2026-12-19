@@ -8,6 +8,7 @@ Natron is a free, open-source video compositor, similar in functionality to Adob
 
 - Website: https://natrongithub.github.io
 - Source code: https://github.com/NatronGitHub/Natron
+- Source code of the binary packages and of everything they bundle: see `SOURCES.txt` in each package. It is on [SourceForge](https://sourceforge.net/projects/natron/files/Third_Party/Sources/), and, for the weekly and release packages that name GitHub in their `SOURCES.txt`, on GitHub too, as the assets of the [natron-sources](https://github.com/NatronGitHub/Natron/releases/tag/natron-sources) release (for a release, of the release itself) and of the `natron-sources-upstream-<N>` releases.
 - Forum: https://discuss.pixls.us/c/software/natron
 - Discord: https://discord.gg/cpMj5p3Fv5
 - User documentation: https://natron.readthedocs.io/

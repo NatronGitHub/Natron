@@ -45,6 +45,22 @@
 #                                           (openfx-io, ...) publishes itself (collect -i)
 # The upstream files are shared by all the commits; a file name is never given another content.
 #
+# The files of the packages (the weekly, on-demand and release packages of RB-2.6, from the
+# first weekly after this copy began: not the SDK archives, whose source is on SourceForge only)
+# are also on GitHub, as release assets of NatronGitHub/Natron, which CI uploads with the
+# packages (publish; SourceForge is the second copy, which the maintainer uploads):
+#   the files of Natron-<commit>/ on the release natron-sources (pruned with the weekly packages),
+#       or on the release vX.Y.Z of a tag, as Natron-<commit>-src.tar.xz,
+#       Natron-<commit>-sources-<platform>.tar.xz and Natron-<commit>-SOURCES-MANIFEST-<platform>.txt
+#       (<id>/<id>-<rest> is the asset <id>-<rest>, <id>/<file> the asset <id>-<file>);
+#   every other file on the releases natron-sources-upstream-<N> (1, 2, ...: a new one when the
+#       newest has GH_MAX_ASSETS assets, below GitHub's 1000 per release), never deleted, as the
+#       asset named after its path, every byte other than A-Z a-z 0-9 . _ - written +XX (its hex
+#       code): MacPorts/x264/x264-1.tar.bz2 is MacPorts+2Fx264+2Fx264-1.tar.bz2.
+# GitHub takes files under 2 GiB: a larger one is refused (none is above 700 MB today).
+# Only the assets in state "uploaded" count: an upload cut short leaves an incomplete asset,
+# which upload deletes and sends again.
+#
 # Commands:
 #   source-archive.sh collect [-S [-P PREV_SOURCES]] [-N] -p linux|macos|windows -a ARCH -n NATRON_SRC
 #                             [-c COMMIT] [-i ID] [-K SDK_SOURCES] -o DIR -s SOURCES_TXT
@@ -111,6 +127,34 @@
 #       upstream file: they are shared by the commits and the SDK, and their clean-up is the
 #       approved list of sdk-source-mirror.rst, which must keep every file that a kept
 #       manifest lists.
+#   source-archive.sh stage -G [-t TAG] -n GIT -o STAGEDIR DIR...
+#       The same, for the copy on GitHub (gh, read-only): what the GitHub releases lack
+#       (TAG: the release of the package's folder, natron-sources by default, vX.Y.Z for a
+#       release). The sha256 of an unpinned file that GitHub has is its asset's digest.
+#   source-archive.sh upload [-t TAG] TREE
+#       Upload every file of TREE (a Third_Party/Sources tree of stage) that the GitHub releases
+#       don't have yet, never replacing an asset: a package's folder to TAG, the other files to
+#       the newest natron-sources-upstream-<N> with room (created as pre-releases if missing; a
+#       vX.Y.Z release must exist; a full upstream release, one that GitHub refuses at 1000
+#       assets, passes to the next; it refuses to take TAG past GH_MAX_ASSETS). Then it checks
+#       the size and the sha256 digest of every asset it uploaded itself against the file of
+#       TREE (an asset that another job uploaded meanwhile is left as it is). It needs gh with contents: write (GH_TOKEN,
+#       GH_REPO). It paces its uploads (SOURCE_ARCHIVE_GH_PACE seconds before each, 8: below
+#       GitHub's 500 content-creating requests an hour), and retries a request that GitHub
+#       refuses for its rate limits or fails on a server or network error, after 1, 5, 15 and
+#       60 minutes (SOURCE_ARCHIVE_GH_RETRY). Also the one-shot upload of a tree staged by hand.
+#   source-archive.sh publish [-t TAG] -n GIT DIR...
+#       stage -G, upload and check -G: run by CI, on the DIRs of the packages that it is about
+#       to publish (all of one commit), GIT a URL of Natron's repository.
+#   source-archive.sh check -G [-t TAG] DIR...
+#       check, on GitHub: every file of the manifests, the git archives and the folder's files
+#       included, is a complete asset; its size and sha256 are those that the manifest gives,
+#       if it gives them (a pinned file of another content than GitHub's of that name goes to
+#       its sha256-<sha256>/ path, as on SourceForge).
+#   source-archive.sh prune -G [-t TAG] [-d DAYS] PUBLISHED_COMMIT...
+#       Delete, on GitHub, the assets of the package folders of TAG (natron-sources; never a
+#       vX.Y.Z release) uploaded more than DAYS (30) days ago whose commit is not published.
+#       Never an upstream file.
 # Tested by source-archive_test.sh.
 
 set -euo pipefail
@@ -128,6 +172,28 @@ MAX_SIZE=${SOURCE_ARCHIVE_MAX_SIZE:-10000000000}
 MACPORTS_PREFIX=${SOURCE_ARCHIVE_MACPORTS_PREFIX:-/opt/local}
 PACMAN_DB=${SOURCE_ARCHIVE_PACMAN_DB:-/var/lib/pacman/local}
 MSYS2_SOURCES=https://repo.msys2.org/mingw/sources
+# the copy on GitHub: "Up to 1000 release assets may be associated with a single release", "Each
+# file included in a release must be under 2 GiB" (GitHub, About releases); gh reads GH_REPO
+GH_FILES=https://github.com/NatronGitHub/Natron/releases
+GH_SOURCES="natron-sources"
+GH_UPSTREAM="natron-sources-upstream"
+GH_MAX_ASSETS=${SOURCE_ARCHIVE_GH_MAX_ASSETS:-900}
+GH_MAX_BYTES=${SOURCE_ARCHIVE_GH_MAX_BYTES:-$((2 * 1024 * 1024 * 1024))}
+# (tests: a smaller limit)
+GH_RELEASE_LIMIT=${SOURCE_ARCHIVE_GH_RELEASE_LIMIT:-1000}
+# the seconds before each upload, and between the attempts of a request that GitHub refuses
+# for its rate limits ("80 content-generating requests per minute and no more than 500 ... per
+# hour", and GITHUB_TOKEN's 1,000 requests per hour per repository, Rate limits for the REST
+# API) or fails on a server or network error; the last wait, an hour, outlasts a rate-limit
+# window
+GH_PACE=${SOURCE_ARCHIVE_GH_PACE:-8}
+GH_RETRY=${SOURCE_ARCHIVE_GH_RETRY:-60 300 900 3600}
+# an incomplete asset younger than GH_STALE seconds may be another job's upload in progress: it is
+# read again after each wait of GH_WAIT (30 minutes in all), and deleted only once it is older
+GH_STALE=${SOURCE_ARCHIVE_GH_STALE:-1800}
+GH_WAIT=${SOURCE_ARCHIVE_GH_WAIT:-60 120 240 480 900}
+# the releases that exist (gh_listing, gh_ensure)
+GH_SEEN=" "
 
 die() { echo "Error: $*" >&2; exit 1; }
 sha256() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | awk '{ print $1 }'; }
@@ -262,9 +328,9 @@ where to get the source code
 This package contains Natron, OFX plug-ins and libraries under the GNU GPL,
 the GNU LGPL, the MPL 2.0, the CeCILL-C and other licences (see the licences
 in the package). The complete corresponding source code of everything in this
-package is available, at no charge, from SourceForge (GPL-3.0 section 6(d);
-the package is conveyed under GPL-3.0, which all its GPL-2.0 and LGPL code
-allows):
+package is available, at no charge, from SourceForge and from GitHub (GPL-3.0
+section 6(d); the package is conveyed under GPL-3.0, which all its GPL-2.0 and
+LGPL code allows):
 EOF
     fi
     cat >> "$1" <<EOF
@@ -279,7 +345,10 @@ EOF
       and patches of every $libs
   SOURCES-MANIFEST-$platform.txt
       the same list, with the path on this mirror and the sha256 of every
-      file: use this one
+      file, as the first $what of this commit for $platform wrote it (if
+      your $what is a later build of the same commit, this list is the
+      first build's: use the SOURCES-MANIFEST.txt that comes with your
+      $what; every file that it lists is on the mirror too)
 
 The upstream source archives that it lists are in
 
@@ -287,6 +356,27 @@ The upstream source archives that it lists are in
 
 (SOURCES-MANIFEST-$platform.txt gives the path of each one under
 Third_Party/Sources$scripts).
+EOF
+    # (a package's: CI publishes it on GitHub; an SDK's and a plug-in repository's bundle's
+    # are on SourceForge only)
+    if [ "$name" = Natron ] && [ "$SDK" != 1 ]; then
+        cat >> "$1" <<EOF
+
+The same files are on GitHub, as release assets: the three files above on
+
+  $GH_FILES/tag/$GH_SOURCES
+
+(for a package of a release: on that release, vX.Y.Z), named $id-src.tar.xz,
+$id-sources-$platform.tar.xz and
+$id-SOURCES-MANIFEST-$platform.txt; the upstream source archives on
+the releases $GH_UPSTREAM-1, -2, ..., each one named after
+its path, with every character other than A-Z a-z 0-9 . _ - written +XX, its
+hexadecimal code ("/" is +2F: MacPorts/zlib/zlib-1.3.1.tar.xz is the asset
+MacPorts+2Fzlib+2Fzlib-1.3.1.tar.xz).
+EOF
+    fi
+    cat >> "$1" <<EOF
+
 The source code stays available there for as long as this $what is
 distributed. Questions: https://github.com/NatronGitHub/$repo/issues
 EOF
@@ -703,13 +793,16 @@ sha_dest() {
 }
 
 # resolve_dest LISTING DEST SHA SIZE: the path of the file DEST of a manifest on the mirror: DEST,
-# unless the manifest gives its SIZE (MacPorts: the Portfile's checksums) and the mirror's DEST
-# has another size, an older content of the same name (a distfile replaced upstream): then
-# sha_dest
+# unless the manifest pins its SHA and the mirror's DEST has another content, an older one of the
+# same name (a distfile replaced upstream): then sha_dest. Another content: another size than
+# the manifest's SIZE (MacPorts: the Portfile's checksums), or another sha256 than SHA where the
+# listing gives it (GitHub's digests)
 resolve_dest() {
-    local size
+    local size msha
     size=$(mirror_size "$1" "$2")
-    if [ -n "$4" ] && [ -n "$size" ] && [ "$size" != "$4" ] && [ "$3" != - ]; then
+    msha=$(mirror_sha "$1" "$2")
+    if [ "$3" != - ] && { { [ -n "$4" ] && [ -n "$size" ] && [ "$size" != "$4" ]; } ||
+            { [ -n "$msha" ] && [ "$msha" != - ] && [ "$msha" != "$3" ]; }; }; then
         sha_dest "$2" "$3"
     else
         echo "$2"
@@ -722,13 +815,24 @@ fetch() {
     shift
     mkdir -p "$(dirname "$dest")"
     for url in "$@"; do
-        if curl -fsSL --retry 3 -o "$dest.part" "$url"; then
+        # (a stalled server: the next URL)
+        if curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 1024 --speed-time 120 -o "$dest.part" "$url"; then
             mv "$dest.part" "$dest"
             return 0
         fi
     done
     rm -f "$dest.part"
     return 1
+}
+
+# macports_url DEST: MacPorts' own copy of a distfile MacPorts/<port>/[sha256-<sha>/]<file>, the
+# last resort (distfiles.macports.org/<port>/<file>: there if the port's dist_subdir is its name;
+# a lost distfile can still be there); nothing for another file
+macports_url() {
+    local p
+    case "$1" in
+        MacPorts/*/*) p=${1#MacPorts/}; echo "https://distfiles.macports.org/${p%%/*}/${1##*/}" ;;
+    esac
 }
 
 # git_archive NAME URL COMMIT OUT: OUT.tar.xz with the tree of COMMIT and its submodules
@@ -743,16 +847,364 @@ git_archive() {
     rm -rf "$work"
 }
 
+# --- the copy on GitHub (gh: GH_TOKEN, GH_REPO)
+
+# The asset names of the paths of the mirror, and back, in awk (mawk: no {n} intervals). enc PATH:
+# the asset of an upstream file; dec NAME: its path; is_id S: S is <name>-<40 hex digits>, the
+# folder of a package; asset PATH: the asset of any PATH ("" for a subfolder of a package's
+# folder); folder_path NAME: the path of the asset NAME of a package's folder ("" if it is not one)
+GH_AWK='
+function init(  i) { for (i = 1; i < 256; i++) ord[sprintf("%c", i)] = i; hexd = "0123456789ABCDEF" }
+function enc(s,  i, c, o) {
+    o = ""
+    for (i = 1; i <= length(s); i++) { c = substr(s, i, 1); o = o (c ~ /^[A-Za-z0-9._-]$/ ? c : sprintf("+%02X", ord[c])) }
+    return o
+}
+function dec(s,  i, c, o) {
+    o = ""
+    for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        if (c == "+") { o = o sprintf("%c", 16 * (index(hexd, substr(s, i + 1, 1)) - 1) + index(hexd, substr(s, i + 2, 1)) - 1); i += 2 }
+        else o = o c
+    }
+    return o
+}
+function is_id(s,  h) { h = substr(s, length(s) - 39); return length(s) > 41 && substr(s, length(s) - 40, 1) == "-" && length(h) == 40 && h !~ /[^0-9a-f]/ }
+function top(p) { sub(/\/.*/, "", p); return p }
+function asset(p,  t, f) {
+    t = top(p)
+    if (t == p || !is_id(t)) return enc(p)
+    f = substr(p, length(t) + 2)
+    if (index(f, "/")) return ""
+    return index(f, t "-") == 1 ? f : t "-" f
+}
+function folder_path(a,  i, id, rest) {
+    for (i = 2; i + 41 <= length(a); i++)
+        if (substr(a, i + 41, 1) == "-" && is_id(substr(a, 1, i + 40))) {
+            id = substr(a, 1, i + 40); rest = substr(a, i + 42)
+            return id "/" (rest ~ /^SOURCES-MANIFEST-/ ? rest : id "-" rest)
+        }
+    return ""
+}
+'
+
+# gh_retry ARG...: gh ARG..., again after each wait of GH_RETRY when GitHub refuses it for its
+# rate limits or it fails on a server or network error; its output only once it succeeds.
+# GH_RETRIED: 1 if it tried again (an upload that failed part-way may have left its asset)
+GH_RETRIED=0
+gh_retry() {
+    local w out err
+    GH_RETRIED=0
+    out=$(mktemp "${TMPDIR:-/tmp}/source-archive.XXXXXX")
+    err=$(mktemp "${TMPDIR:-/tmp}/source-archive.XXXXXX")
+    for w in $GH_RETRY -; do
+        if gh "$@" > "$out" 2> "$err"; then
+            cat "$out"
+            rm -f "$out" "$err"
+            return 0
+        fi
+        cat "$err" >&2
+        if [ "$w" = - ] || ! grep -qiE 'rate limit|HTTP (429|5[0-9][0-9])|timed? ?out|connection (reset|refused)|TLS handshake|unexpected EOF|deadline exceeded|no such host' "$err"; then
+            break
+        fi
+        echo "gh $1 $2 $3: GitHub refused or failed (above): again in $w s" >&2
+        GH_RETRIED=1
+        sleep "$w"
+    done
+    rm -f "$out" "$err"
+    return 1
+}
+
+# gh_listing TAG OUT: the copy on GitHub as a mirror listing, OUT ("<size> <path>" lines, as
+# mirror_listing), with OUT.map ("<path><TAB><release><TAB><asset>"), OUT.sha ("<path><TAB><sha256>",
+# the asset's digest, "-" if GitHub gives none) and OUT.upstream ("<release> <number of assets>"
+# of each natron-sources-upstream-<N>, in order): the files of the upstream releases, and those
+# of the packages' folders on TAG; only the complete assets (state "uploaded": an upload cut
+# short leaves another). A path on two releases (two jobs that uploaded it at once) is that of
+# the first. OUT.count: the number of assets of TAG. Only reads; adds the releases to GH_SEEN.
+gh_listing() {
+    local tag="$1" out="$2" t q
+    q='.assets[] | "\(.state) \(.size) \(.digest // "-") \(.name)"'
+    : > "$out"; : > "$out.map"; : > "$out.sha"; : > "$out.upstream"; : > "$out.raw"
+    gh_retry release list --limit 1000 --json tagName --jq '.[].tagName' > "$out.tags" || die "cannot list the releases${GH_REPO:+ of $GH_REPO}"
+    GH_SEEN=" $(tr '\n' ' ' < "$out.tags")"
+    grep -E "^$GH_UPSTREAM-[0-9]+\$" "$out.tags" | sort -t- -k4,4n > "$out.utags" || true
+    while read -r t; do
+        gh_retry release view "$t" --json assets --jq "$q" > "$out.one" || die "cannot read the release $t"
+        sed "s|^|u $t |" "$out.one" >> "$out.raw"
+        echo "$t $(wc -l < "$out.one" | tr -d ' ')" >> "$out.upstream"
+    done < "$out.utags"
+    if grep -qxF -- "$tag" "$out.tags"; then
+        gh_retry release view "$tag" --json assets --jq "$q" > "$out.one" || die "cannot read the release $tag"
+        sed "s|^|c $tag |" "$out.one" >> "$out.raw"
+        wc -l < "$out.one" | tr -d ' ' > "$out.count"
+    else
+        echo 0 > "$out.count"
+    fi
+    awk -v out="$out" "$GH_AWK"'
+        BEGIN { init() }
+        $3 == "uploaded" {
+            t = $2; b = $6
+            p = ($1 == "u") ? dec(b) : folder_path(b)
+            if (p == "") next
+            if (!(p in rel)) { rel[p] = t; name[p] = b; order[++k] = p }
+            if (rel[p] != t) next
+            size[p] = $4
+            sha[p] = ($5 ~ /^sha256:/) ? substr($5, 8) : "-"
+        }
+        END {
+            for (i = 1; i <= k; i++) {
+                p = order[i]
+                print size[p] " " p > out; print p "\t" rel[p] "\t" name[p] > (out ".map"); print p "\t" sha[p] > (out ".sha")
+            }
+        }' "$out.raw"
+    rm -f "$out.raw" "$out.one" "$out.tags" "$out.utags"
+}
+
+# mirror_sha LISTING PATH: the sha256 of PATH on the mirror if the listing gives it (GitHub's
+# digests), else empty or "-"
+mirror_sha() { awk -F'\t' -v p="$2" '$1 == p { print $2; exit }' "$1.sha" 2> /dev/null || true; }
+
+# gh_ensure TAG: the release TAG exists, else it is created as a pre-release (never a vX.Y.Z
+# release: the release jobs create it with its packages). Its tag goes to the head of the default
+# branch, as sdk_release.sh's (where it points doesn't matter)
+gh_ensure() {
+    local notes
+    case $GH_SEEN in *" $1 "*) return ;; esac
+    if gh_retry release view "$1" > /dev/null 2>&1; then GH_SEEN="$GH_SEEN$1 "; return; fi
+    case $1 in v[0-9]*) die "no release $1: publish its packages first" ;; esac
+    if [ "$1" = "$GH_SOURCES" ]; then
+        notes="The corresponding source of Natron's weekly and on-demand packages: for each Natron commit, Natron-<commit>-src.tar.xz, and Natron-<commit>-sources-<platform>.tar.xz and Natron-<commit>-SOURCES-MANIFEST-<platform>.txt for each platform, uploaded by CI with the packages, and deleted once no package of that commit is published (and 30 days at least). The upstream files that the manifests list are on the $GH_UPSTREAM-<N> releases. A copy of the folders Natron-<commit>/ of $SF_FILES/. Not releases. See \"The corresponding source of the packages\" in Documentation/source/maintainers/sdk-source-mirror.rst."
+    else
+        notes="Upstream source archives of Natron's packages (the Linux SDK's tarballs, MacPorts distfiles, MSYS2 source packages, git archives), shared by all of them, as on $SF_FILES/: each asset is named after its path there, with every character other than A-Z a-z 0-9 . _ - written +XX, its hexadecimal code (\"/\" is +2F). Uploaded by CI, never replaced; deleted only from a list that the maintainer approves. A new $GH_UPSTREAM-<N> is started when the newest has $GH_MAX_ASSETS assets. Not releases. See \"The corresponding source of the packages\" in Documentation/source/maintainers/sdk-source-mirror.rst."
+    fi
+    gh_retry release create "$1" --prerelease --title "$1" --notes "$notes" > /dev/null ||
+        gh_retry release view "$1" > /dev/null 2>&1 || # (unless another job created it meanwhile)
+        die "cannot create the release $1: create it by hand (gh release create $1 --prerelease), then run this again"
+    GH_SEEN="$GH_SEEN$1 "
+}
+
+# gh_put TAG FILE ASSET: upload FILE to TAG as ASSET, never replacing a complete asset. Returns 0
+# once uploaded; 3 if another job uploaded that name meanwhile (left as it is: its content is
+# that job's, a generated archive is not the same bytes); 2 when TAG is full (GitHub's 1000
+# assets), without uploading. An incomplete asset of that name (an upload cut short, or another
+# job's in progress) is read again after each wait of GH_WAIT, and deleted and sent again once it
+# is older than GH_STALE seconds, or at once when it is this job's own (an upload that failed
+# part-way, then refused when tried again: GH_RETRIED); this job's own upload that the server
+# completed anyway (its digest is this file's) returns 0
+gh_put() {
+    local tag="$1" f="$2" a="$3" work st date dg n w stale own
+    [ "$(filesize "$f")" -lt "$GH_MAX_BYTES" ] ||
+        die "$f is $(filesize "$f") bytes, at or over GitHub's 2 GiB limit per asset: split it"
+    work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/source-archive.XXXXXX")
+    ln "$f" "$work/$a" 2> /dev/null || cp "$f" "$work/$a"
+    sleep "$GH_PACE"
+    for w in $GH_WAIT -; do
+        if gh_retry release upload "$tag" "$work/$a" > /dev/null; then rm -rf "$work"; return 0; fi
+        own=$GH_RETRIED
+        gh_retry release view "$tag" --json assets --jq '.assets[] | "\(.state) \(.updatedAt) \(.digest // "-") \(.name)"' > "$work/assets" ||
+            { rm -rf "$work"; die "cannot upload $a to the release $tag"; }
+        read -r st date dg < <(awk -v a="$a" '$4 == a { print $1, $2, $3; exit }' "$work/assets") || true
+        n=$(wc -l < "$work/assets" | tr -d ' ')
+        case $st in
+            uploaded)
+                rm -rf "$work"
+                # (this job's only if it has this file's content: a retried request may also have
+                # failed before the upload, and another job uploaded that name meanwhile)
+                if [ "$own" = 1 ] && { [ "$dg" = - ] || [ "$dg" = "sha256:$(sha256 "$f")" ]; }; then
+                    echo "$a: uploaded (the server completed it)"; return 0
+                fi
+                echo "$a: already on $tag (uploaded meanwhile)"; return 3 ;;
+            "")
+                if [ "$n" -ge "$GH_RELEASE_LIMIT" ]; then rm -rf "$work"; return 2; fi
+                rm -rf "$work"; die "cannot upload $a to the release $tag" ;;
+        esac
+        stale=$(iso_date $(( ${SOURCE_ARCHIVE_NOW:-$(date +%s)} - GH_STALE )))
+        if [ "$own" = 1 ] || [[ "$date" < "$stale" ]] || [ "$w" = - ]; then
+            echo "$a: an incomplete asset on $tag (state $st, of $date$([ "$own" = 1 ] && echo ", this job's")): deleting it, then uploading again"
+            gh_retry release delete-asset "$tag" "$a" -y ||
+                { rm -rf "$work"; die "cannot delete the incomplete asset $a of the release $tag"; }
+            gh_retry release upload "$tag" "$work/$a" > /dev/null ||
+                { rm -rf "$work"; die "cannot upload $a to the release $tag"; }
+            rm -rf "$work"
+            return 0
+        fi
+        echo "$a: an incomplete asset on $tag (state $st, of $date), maybe another job's upload: again in $w s"
+        sleep "$w"
+    done
+}
+
+# gh_verify LISTING TREE PATHS: the assets of LISTING (gh_listing) of the files PATHS (one path of
+# TREE per line) have the size and the sha256 of TREE's files (the sha256 only if GitHub gives
+# a digest); prints the others
+gh_verify() {
+    local p want got
+    while IFS= read -r p; do
+        if ! on_mirror "$1" "$p"; then echo "not on GitHub: $p"; continue; fi
+        want=$(filesize "$2/$p") got=$(mirror_size "$1" "$p")
+        if [ "$got" != "$want" ]; then echo "another size on GitHub: $p ($got bytes, $want staged)"; continue; fi
+        got=$(mirror_sha "$1" "$p")
+        if [ "$got" != - ] && [ "$got" != "$(sha256 "$2/$p")" ]; then
+            echo "another content on GitHub: $p (sha256 $got, $(sha256 "$2/$p") staged)"
+        fi
+    done < "$3"
+}
+
+cmd_upload() {
+    local tag=$GH_SOURCES opt top work kind p a t cur="" count=0 rc n up=0 skip=0
+    OPTIND=1
+    while getopts t: opt; do
+        case "$opt" in t) tag=$OPTARG ;; *) die "upload: bad option" ;; esac
+    done
+    shift $((OPTIND - 1))
+    [ $# -eq 1 ] && [ -d "$1" ] || die "usage: upload [-t TAG] TREE (a Third_Party/Sources tree, as stage writes it)"
+    top=$1
+    work=$(mktemp -d)
+    gh_listing "$tag" "$work/listing"
+    if [ -s "$work/listing.upstream" ]; then read -r cur count < <(tail -n 1 "$work/listing.upstream"); fi
+    : > "$work/sent"
+    # the upstream files first, the packages' folders last: a folder is there only with its sources
+    (cd "$top" && find . -type f | sed 's|^\./||') |
+        awk "$GH_AWK"'BEGIN { init() } { t = top($0); print ((t != $0 && is_id(t)) ? 2 : 1) "\t" $0 "\t" asset($0) }' |
+        LC_ALL=C sort > "$work/plan"
+    # TAG holds the packages' folders, which prune -G deletes (not a vX.Y.Z release's): far below
+    # GitHub's 1000 assets, unless the retention fails
+    n=$(cat "$work/listing.count")
+    while IFS=$'\t' read -r kind p a; do
+        [ "$kind" != 2 ] || on_mirror "$work/listing" "$p" || n=$((n + 1))
+    done < "$work/plan"
+    if [ "$n" -gt "$GH_MAX_ASSETS" ]; then
+        rm -rf "$work"
+        die "the release $tag would have $n assets, near GitHub's limit of 1000: check that prune -G runs, delete old folders by hand (see \"The corresponding source of the packages\" in Documentation/source/maintainers/sdk-source-mirror.rst), then run this again"
+    elif [ "$n" -ge $((GH_MAX_ASSETS * 8 / 9)) ]; then
+        echo "::warning::the release $tag will have $n assets (GitHub's limit is 1000; upload refuses more than $GH_MAX_ASSETS)"
+    fi
+    while IFS=$'\t' read -r kind p a; do
+        [ -n "$a" ] || die "$p: a package's folder has no subfolder"
+        if on_mirror "$work/listing" "$p"; then skip=$((skip + 1)); continue; fi
+        if [ "$kind" = 2 ]; then
+            t=$tag
+        else
+            # the newest upstream release, or a new one when it is full
+            if [ -z "$cur" ] || [ "$count" -ge "$GH_MAX_ASSETS" ]; then
+                cur=$GH_UPSTREAM-$(( ${cur##*-} + 1 ))
+                count=0
+            fi
+            t=$cur
+            count=$((count + 1))
+        fi
+        gh_ensure "$t"
+        echo "$p: $t/$a"
+        rc=0
+        gh_put "$t" "$top/$p" "$a" || rc=$?
+        # (an upstream release that other jobs filled meanwhile: the next one)
+        while [ "$rc" = 2 ] && [ "$kind" = 1 ]; do
+            cur=$GH_UPSTREAM-$(( ${cur##*-} + 1 )) count=1 t=$cur
+            echo "$p: the release is full: $t/$a"
+            gh_ensure "$t"
+            rc=0
+            gh_put "$t" "$top/$p" "$a" || rc=$?
+        done
+        case $rc in
+            0) echo "$p" >> "$work/sent"; up=$((up + 1)) ;;
+            3) skip=$((skip + 1)) ;;
+            *) die "cannot upload $a: the release $t is full" ;;
+        esac
+    done < "$work/plan"
+    # (what this run uploaded, against the tree: before the tree is deleted)
+    if [ -s "$work/sent" ]; then
+        gh_listing "$tag" "$work/listing"
+        gh_verify "$work/listing" "$top" "$work/sent" > "$work/bad"
+        if [ -s "$work/bad" ]; then
+            cat "$work/bad" >&2
+            rm -rf "$work"
+            die "the GitHub copy of the files above is not what this run uploaded: delete those assets (gh release delete-asset), then run this again"
+        fi
+        rm -rf "$work"
+        echo "uploaded $up files to GitHub ($skip already there), checked"
+    else
+        rm -rf "$work"
+        echo "uploaded 0 files to GitHub ($skip already there)"
+    fi
+}
+
+cmd_publish() {
+    local tag=$GH_SOURCES natron="" opt st
+    OPTIND=1
+    while getopts t:n: opt; do
+        case "$opt" in t) tag=$OPTARG ;; n) natron=$OPTARG ;; *) die "publish: bad option" ;; esac
+    done
+    shift $((OPTIND - 1))
+    [ -n "$natron" ] && [ $# -gt 0 ] || die "usage: publish [-t TAG] -n GIT DIR..."
+    st=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/source-archive.XXXXXX")
+    # the staged files (GBs) also go when stage or upload fails (die exits)
+    trap 'rm -rf "$st"' EXIT
+    cmd_stage -G -t "$tag" -n "$natron" -o "$st" "$@"
+    cmd_upload -t "$tag" "$st/Third_Party/Sources"
+    rm -rf "$st"
+    trap - EXIT
+    cmd_check -G -t "$tag" "$@"
+}
+
+# the ISO 8601 UTC date $1 seconds since the epoch (GNU date, BSD date)
+iso_date() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2> /dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ; }
+
+# gh_prune TAG DAYS PUBLISHED_COMMIT...: prune -G
+gh_prune() {
+    local tag="$1" days="$2" work cutoff c what id names a
+    shift 2
+    case $tag in v[0-9]*) die "prune -G: the sources of a release ($tag) are never deleted" ;; esac
+    for c; do [[ "$c" =~ ^[0-9a-f]{7,40}$ ]] || die "prune -G: $c is not a commit (7 to 40 hex digits)"; done
+    work=$(mktemp -d)
+    gh_retry release view "$tag" --json assets --jq '.assets[] | "\(.createdAt) \(.name)"' > "$work/assets" || die "cannot read the release $tag"
+    cutoff=$(iso_date $(( ${SOURCE_ARCHIVE_NOW:-$(date +%s)} - days * 86400 )))
+    echo "$tag: deleting the package folders uploaded before $cutoff whose commit has no package published"
+    # "keep|delete <id> <asset>..." of each folder (its date: its newest asset's)
+    awk -v cutoff="$cutoff" -v pub="$*" "$GH_AWK"'
+        BEGIN { init(); n = split(pub, k, " ") }
+        {
+            p = folder_path($2)
+            if (p == "") next
+            id = top(p)
+            if ($1 > newest[id]) newest[id] = $1
+            names[id] = names[id] " " $2
+        }
+        END {
+            for (id in newest) {
+                c = substr(id, length(id) - 39); keep = (newest[id] >= cutoff)
+                for (i = 1; i <= n; i++) if (index(c, k[i]) == 1) keep = 1
+                print (keep ? "keep" : "delete") " " id names[id]
+            }
+        }' "$work/assets" | sort -k2 > "$work/plan"
+    rm -rf "$work/assets"
+    while read -r what id names; do
+        echo "$what $id"
+        [ "$what" = delete ] || continue
+        # shellcheck disable=SC2086 # asset names: no spaces
+        for a in $names; do
+            # (another job's prune may have deleted it meanwhile)
+            if ! gh_retry release delete-asset "$tag" "$a" -y; then
+                gh_retry release view "$tag" --json assets --jq '.assets[].name' > "$work/now" || die "cannot read the release $tag"
+                ! grep -qxF -- "$a" "$work/now" || die "cannot delete $a of the release $tag"
+                echo "$a: already deleted"
+            fi
+        done
+    done < "$work/plan"
+    rm -rf "$work"
+}
+
 cmd_stage() {
     local natron="" stage="" user="" listing="" opt d id ids platform m kind dest sha urls fsize name url commit f size bad=0 top r
+    local gh=0 tag=$GH_SOURCES
     OPTIND=1
-    while getopts n:o:u:L: opt; do
+    while getopts Gt:n:o:u:L: opt; do
         case "$opt" in
+            G) gh=1 ;; t) tag=$OPTARG ;;
             n) natron=$OPTARG ;; o) stage=$OPTARG ;; u) user=$OPTARG ;; L) listing=$OPTARG ;; *) die "stage: bad option" ;;
         esac
     done
     shift $((OPTIND - 1))
-    [ -n "$natron" ] && [ -n "$stage" ] && [ $# -gt 0 ] || die "usage: stage -n GIT -o STAGEDIR [-u SF_USER] [-L LISTING] DIR..."
+    [ -n "$natron" ] && [ -n "$stage" ] && [ $# -gt 0 ] || die "usage: stage [-G [-t TAG]] -n GIT -o STAGEDIR [-u SF_USER] [-L LISTING] DIR..."
     for d in "$@"; do
         m="$d/SOURCES-MANIFEST.txt"
         [ -f "$m" ] || die "$d has no SOURCES-MANIFEST.txt"
@@ -767,7 +1219,7 @@ cmd_stage() {
     mkdir -p "$stage"
     top="$stage/Third_Party/Sources"
     mkdir -p "$top/$id"
-    mirror_listing "$user" "$listing" "$stage/.listing"
+    if [ "$gh" = 1 ]; then gh_listing "$tag" "$stage/.listing"; else mirror_listing "$user" "$listing" "$stage/.listing"; fi
     : > "$stage/upload-upstream.txt"
     for d in "$@"; do
         m="$d/SOURCES-MANIFEST.txt"
@@ -784,6 +1236,11 @@ cmd_stage() {
                         echo "$dest: the mirror has another content of that name (replaced upstream): this one goes to $r"
                         dest=$r
                     fi
+                    # (GitHub gives the sha256 of its copies: an unpinned file there is not downloaded)
+                    if [ "$sha" = - ] && on_mirror "$stage/.listing" "$dest"; then
+                        r=$(mirror_sha "$stage/.listing" "$dest")
+                        [ -z "$r" ] || [ "$r" = - ] || sha=$r
+                    fi
                     # the same name with another content in another manifest of this run (e.g. the
                     # two macOS architectures, built from distfiles fetched at different times)
                     if [ "$sha" != - ] && [ -s "$top/$dest" ] && [ "$(sha256 "$top/$dest")" != "$sha" ]; then
@@ -795,11 +1252,11 @@ cmd_stage() {
                         f="$top/$dest"
                         if [ ! -s "$f" ]; then
                             if on_mirror "$stage/.listing" "$dest"; then
-                                # shellcheck disable=SC2086
-                                fetch "$f" "$SF_DOWNLOAD/$dest" $urls
+                                # shellcheck disable=SC2086,SC2046
+                                fetch "$f" "$SF_DOWNLOAD/$dest" $urls $(macports_url "$dest")
                             else
-                                # shellcheck disable=SC2086
-                                fetch "$f" $urls "$SF_DOWNLOAD/$dest"
+                                # shellcheck disable=SC2086,SC2046
+                                fetch "$f" $urls "$SF_DOWNLOAD/$dest" $(macports_url "$dest")
                             fi || { echo "Error: cannot download $dest" >&2; bad=1; continue; }
                         fi
                         if [ "$sha" != - ] && [ "$(sha256 "$f")" != "$sha" ]; then
@@ -826,17 +1283,27 @@ cmd_stage() {
         done < "$m"
         (cd "$d" && tar -cf - .) | xz -6 > "$top/$id/$id-sources-$platform.tar.xz"
     done
-    [ -s "$top/$id/$id-src.tar.xz" ] || git_archive "$id" "$natron" "${id##*-}" "$top/$id/$id-src.tar.xz"
+    # (the tree of a commit that the mirror has already)
+    if [ ! -s "$top/$id/$id-src.tar.xz" ] && ! on_mirror "$stage/.listing" "$id/$id-src.tar.xz"; then
+        git_archive "$id" "$natron" "${id##*-}" "$top/$id/$id-src.tar.xz"
+    fi
     sort -u -o "$stage/upload-upstream.txt" "$stage/upload-upstream.txt"
     while IFS= read -r f; do
         size=$(filesize "$f")
-        if [ "$size" -ge "$MAX_SIZE" ]; then
+        if [ "$gh" = 0 ] && [ "$size" -ge "$MAX_SIZE" ]; then
             echo "Error: $f is $size bytes, at or over SourceForge's 10 GB limit: split it" >&2
+            bad=1
+        elif [ "$gh" = 1 ] && [ "$size" -ge "$GH_MAX_BYTES" ]; then
+            echo "Error: $f is $size bytes, at or over GitHub's 2 GiB limit per asset: split it" >&2
             bad=1
         fi
     done < <(find "$top" -type f)
-    rm -f "$stage/.listing"
+    rm -f "$stage"/.listing*
     [ "$bad" = 0 ] || die "staging failed (see above): nothing to upload"
+    if [ "$gh" = 1 ]; then
+        echo "Staged in $stage what GitHub lacks. Upload it with: $0 upload -t $tag $top"
+        return
+    fi
     cat <<EOT
 Staged in $stage. Upload it (rsync --ignore-existing never replaces a file of the mirror), then
 check it:
@@ -848,52 +1315,57 @@ EOT
 }
 
 cmd_check() {
-    local user="" listing="" opt d dest id platform work kind a b c size
+    local user="" listing="" opt d dest id platform work kind a b c size sha gh=0 tag=$GH_SOURCES where="the mirror"
     OPTIND=1
-    while getopts u:L: opt; do
-        case "$opt" in u) user=$OPTARG ;; L) listing=$OPTARG ;; *) die "check: bad option" ;; esac
+    while getopts Gt:u:L: opt; do
+        case "$opt" in G) gh=1 where=GitHub ;; t) tag=$OPTARG ;; u) user=$OPTARG ;; L) listing=$OPTARG ;; *) die "check: bad option" ;; esac
     done
     shift $((OPTIND - 1))
-    [ $# -gt 0 ] || die "usage: check [-u SF_USER] [-L LISTING] DIR..."
+    [ $# -gt 0 ] || die "usage: check [-G [-t TAG]] [-u SF_USER] [-L LISTING] DIR..."
     work=$(mktemp -d)
-    mirror_listing "$user" "$listing" "$work/listing"
+    if [ "$gh" = 1 ]; then gh_listing "$tag" "$work/listing"; else mirror_listing "$user" "$listing" "$work/listing"; fi
     for d in "$@"; do
         id=$(awk -F'\t' '$1 == "id" { print $2 }' "$d/SOURCES-MANIFEST.txt")
         platform=$(awk -F'\t' '$1 == "platform" { print $2 }' "$d/SOURCES-MANIFEST.txt")
         {
             while IFS=$'\t' read -r kind dest a b size; do
                 case "$kind" in
-                    file) tab "$(resolve_dest "$work/listing" "$dest" "$a" "$size")" "$size" ;;
-                    git) tab "git/$dest-$b.tar.xz" ;;
+                    file) tab "$(resolve_dest "$work/listing" "$dest" "$a" "$size")" "${size:--}" "$a" ;;
+                    git) tab "git/$dest-$b.tar.xz" - - ;;
                 esac
             done < "$d/SOURCES-MANIFEST.txt"
-            echo "$id/$id-src.tar.xz"; echo "$id/$id-sources-$platform.tar.xz"; echo "$id/SOURCES-MANIFEST-$platform.txt"
-        } | while IFS=$'\t' read -r dest size; do
+            for f in "$id/$id-src.tar.xz" "$id/$id-sources-$platform.tar.xz" "$id/SOURCES-MANIFEST-$platform.txt"; do tab "$f" - -; done
+        } | while IFS=$'\t' read -r dest size sha; do
             if ! on_mirror "$work/listing" "$dest"; then
-                echo "missing on the mirror: $dest"
-            elif [ -n "${size:-}" ] && [ "$(mirror_size "$work/listing" "$dest")" != "$size" ]; then
-                echo "another size on the mirror: $dest ($(mirror_size "$work/listing" "$dest") bytes, the manifest gives $size)"
+                echo "missing on $where: $dest"
+            elif [ "$size" != - ] && [ "$(mirror_size "$work/listing" "$dest")" != "$size" ]; then
+                echo "another size on $where: $dest ($(mirror_size "$work/listing" "$dest") bytes, the manifest gives $size)"
+            elif [ "$sha" != - ] && c=$(mirror_sha "$work/listing" "$dest") && [ -n "$c" ] && [ "$c" != - ] && [ "$c" != "$sha" ]; then
+                echo "another content on $where: $dest (sha256 $c, the manifest gives $sha)"
             fi
         done
     done > "$work/missing"
-    rm -rf "$work/listing"
+    rm -rf "$work"/listing*
     if [ -s "$work/missing" ]; then
         cat "$work/missing" >&2
         rm -rf "$work"
         exit 1
     fi
     rm -rf "$work"
-    echo "every source of the manifests is on the mirror"
+    echo "every source of the manifests is on $where"
 }
 
 cmd_prune() {
-    local user="" listing="" opt work dir c p keep
+    local user="" listing="" opt work dir c p keep gh=0 tag=$GH_SOURCES days=30
     OPTIND=1
-    while getopts u:L: opt; do
-        case "$opt" in u) user=$OPTARG ;; L) listing=$OPTARG ;; *) die "prune: bad option" ;; esac
+    while getopts Gt:d:u:L: opt; do
+        case "$opt" in
+            G) gh=1 ;; t) tag=$OPTARG ;; d) days=$OPTARG ;; u) user=$OPTARG ;; L) listing=$OPTARG ;; *) die "prune: bad option" ;;
+        esac
     done
     shift $((OPTIND - 1))
-    [ $# -gt 0 ] || die "usage: prune [-u SF_USER] [-L LISTING] PUBLISHED_COMMIT... (all of them: none means delete everything)"
+    [ $# -gt 0 ] || die "usage: prune [-G [-t TAG] [-d DAYS]] [-u SF_USER] [-L LISTING] PUBLISHED_COMMIT... (all of them: none means delete everything)"
+    if [ "$gh" = 1 ]; then gh_prune "$tag" "$days" "$@"; return; fi
     work=$(mktemp -d)
     mirror_listing "$user" "$listing" "$work/listing"
     # the folders of Natron's commits, and of the plug-in repositories' (<repo>-<commit>, collect -i)
@@ -921,6 +1393,6 @@ cmd_prune() {
 }
 
 case "${1:-}" in
-    collect|stage|check|prune) c=$1; shift; "cmd_$c" "$@" ;;
+    collect|stage|upload|publish|check|prune) c=$1; shift; "cmd_$c" "$@" ;;
     *) sed -n '/^# Commands:/,/^# Tested by/p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac
