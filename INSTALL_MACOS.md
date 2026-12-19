@@ -528,6 +528,15 @@ Do this every few weeks, and before a release build. Each step is safe to stop a
 
    If `port installed giflib` shows a 5.x version, it is the giflib that Natron's overlay used to have: upstream's giflib is the older 4.2.3, so it is never upgraded, and `giflib5` replaces it. Uninstall it if `port dependents giflib` lists nothing, or if none of the ports listed links its `libgif` (`otool -L`), with `sudo port -f uninstall giflib`.
 
+   The overlay's `openssl` shim selects OpenSSL 4 (`openssl4`, the 4.1 series). `upgrade outdated` installs it, and rebuilds the overlay ports that take OpenSSL 4 explicitly (`python311`, `qt5-qtbase`, `curl`, `minizip-ng`, and in the qt6 SDK `python313` and `qt6-qtbase`). The other ports that link OpenSSL through the shim are **not** rebuilt by `rev-upgrade`: they link `/opt/local/libexec/openssl3/lib/libssl.3.dylib`, which stays valid while `openssl3` is installed. Find them and rebuild them:
+
+   ```Shell
+   stale=$(for p in $(port -q dependents openssl); do port -q contents "$p" | grep -E '\.(dylib|so)$|/bin/[^/]+$' | xargs otool -L 2>/dev/null | grep 'libexec/openssl3/' >/dev/null && echo "$p"; done); echo $stale
+   sudo port -n -v upgrade --force $stale
+   ```
+
+   `build-OSX-installer.sh` fails if any binary of the app (Natron, its libraries, the plug-ins) still links `libssl.3.dylib` or `libcrypto.3.dylib`: openfx-arena's `Arena.ofx` links whatever `-L/opt/local/lib` finds, so rebuild the plug-ins after the ports. Uninstall `openssl3` once `port dependents openssl3` lists nothing (a build tool may keep it; the qt6 SDK's `qt6-qtbase` takes OpenSSL 4 from the overlay), and the former OpenColorIO 1 (`opencolorio1`, which the SDK no longer has) with `tinyxml`: `sudo port uninstall opencolorio1 tinyxml`.
+
 7. **Re-apply the install fixups.** An upgrade of the ports concerned can undo them. Re-run the `ln`, `sed`, `port select` and `pip` commands of install sections 7 (the `minizip-ng` link and `sed`, the `libzip.pc` `sed`) and 8 (`port select` for `python`, `python3` and `sphinx`, `pip-3.11 install qtpy==1.11.2`, and the `shiboken2` and `/opt/local/Library/lib` links). They are safe to run again. In tart, the `fixups` step of `tools/tart/provision.sh` re-applies the links, `sed`s and `port select`s after every update (`qtpy` is installed by its `python_qt` step).
 
 8. **Reclaim disk space:**
