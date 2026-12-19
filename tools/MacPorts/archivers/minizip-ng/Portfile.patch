@@ -1,0 +1,16 @@
+--- Portfile.orig	2026-12-19 08:53:18
++++ Portfile	2026-12-19 08:53:25
+@@ -6,7 +6,12 @@
+ PortGroup           openssl 1.0
+ 
+ github.setup        zlib-ng minizip-ng 4.2.2
+-revision            0
++revision            1
++
++# Natron: OpenSSL 4, as the overlay's openssl shim (OpenColorIO links minizip-ng, which the DMG
++# bundles). Drop this port when upstream's default OpenSSL branch is 4.
++openssl.branch      4
++
+ checksums           rmd160  41561c2aa39a12ca68e088c305e2f1251fef0654 \
+                     sha256  71af7b9799856d8b03619df3949e9c1be9703f8de0795af71399ba283cb27aac \
+                     size    611941

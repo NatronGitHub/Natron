@@ -256,7 +256,7 @@ array set modules {
         {"Qt Core" "Qt GUI" "Qt Network" "Qt SQL" "Qt Test" "Qt Widgets" "Qt Concurrent" "Qt D-Bus" "Qt OpenGL" "Qt Platform Headers" "Qt Print Support" "Qt XML"}
         ""
         "variant overrides: "
-        "revision 2"
+        "revision 3"
         "License: "
     }
     qtcharts {
@@ -1154,6 +1154,13 @@ foreach {module module_info} [array get modules] {
             # patch in tools/qt-mutex-repro is for upstream.
             patchfiles-append patch-qtbase-qmutex-arm64-lost-wakeup.diff
 
+            # Natron: OpenSSL 4 (the openssl variant links openssl4): Qt's backports of qtbase 0e240204b59c
+            # (ASN.1 times parsed by OpenSSL) and e806630e694d (QTBUG-145221: the const X.509 API and
+            # the opaque ASN1_STRING of OpenSSL 4), the same as MINGW-packages' qt5-base 0101 and 0102
+            # and the Linux SDK's patches/Qt5/qtbase-5.15.19-openssl4-*.patch.
+            patchfiles-append patch-qtbase-openssl4-1-asn1-time.diff \
+                              patch-qtbase-openssl4-2.diff
+
             # find the Rez program
             patchfiles-append patch-find_rez.diff
             post-patch {
@@ -1481,9 +1488,14 @@ foreach {module module_info} [array get modules] {
                 configure.args-delete -securetransport -no-openssl
                 configure.args-append -openssl-linked
 
-                # see https://trac.macports.org/ticket/51358
-                #     for why not a path dependency
-                depends_lib-append path:lib/libssl.dylib:openssl
+                # Natron: OpenSSL 4.1 (port openssl4, the 4.x series with the longest support): the
+                # headers and libraries of its libexec area, found before ${prefix}/include (CPATH)
+                # and ${prefix}/lib, whose openssl shim links may still point at OpenSSL 3 when the
+                # shim was installed before the overlay's
+                depends_lib-append port:openssl4
+                configure.args-append \
+                    OPENSSL_INCDIR=${prefix}/libexec/openssl4/include \
+                    OPENSSL_LIBDIR=${prefix}/libexec/openssl4/lib
             }
             default_variants-append +openssl
 

@@ -1,0 +1,226 @@
+Python 3.11 with OpenSSL 4: the parts of CPython's OpenSSL 4 support that 3.11 needs to build and
+run (3.11 is security-only and got no backport).
+- the OPENSSL_NO_SSL3* and OPENSSL_NO_TLS1*_METHOD defines and the PROTOCOL_TLSv1* guards, and the
+  const X509_NAME, ASN1_OBJECT and ASN1_STRING arguments, from
+  https://github.com/python/cpython/pull/146217 (gh-146207) as backported to 3.14 in
+  https://github.com/python/cpython/pull/163379;
+- gh-148292, from the same backport: after an unexpected EOF, read(), write() and do_handshake()
+  keep raising SSLEOFError, as with OpenSSL 3 (OpenSSL 4 reports a generic protocol error on the
+  next call); 3.11 has no sendfile() part;
+- ASN1_STRING became opaque in OpenSSL 4: the GEN_IPADD and URI accesses use
+  ASN1_STRING_length() and ASN1_STRING_get0_data(), as CPython's main branch does.
+Not included: the OpenSSL 4 error-code table (_ssl_data_40.h): 3.11 uses _ssl_data_300.h, whose
+entries are all #ifdef-guarded.
+
+--- Modules/_ssl.c.orig
++++ Modules/_ssl.c
+@@ -119,6 +119,16 @@
+ #include "_ssl_data_111.h"
+ #else
+ #include "_ssl_data.h"
++#endif
++
++#if (OPENSSL_VERSION_NUMBER >= 0x40000000L)
++/* OpenSSL 4.0 removed SSLv3 and the version-specific methods,
++ * but TLS 1.0, 1.1 and 1.2 are still available via TLS_method(). */
++#  define OPENSSL_NO_SSL3
++#  define OPENSSL_NO_SSL3_METHOD
++#  define OPENSSL_NO_TLS1_METHOD
++#  define OPENSSL_NO_TLS1_1_METHOD
++#  define OPENSSL_NO_TLS1_2_METHOD
+ #endif
+ 
+ /* OpenSSL API 1.1.0+ does not include version methods */
+@@ -321,6 +331,16 @@
+     PyObject *exc_type;
+     PyObject *exc_value;
+     PyObject *exc_tb;
++    // gh-148292: If non-zero, read(), sendfile(), write() and do_handshake()
++    // methods raise SSLEOFError without calling the underlying OpenSSL
++    // function. Set to 1 on PY_SSL_ERROR_EOF error.
++    //
++    // On OpenSSL 4, if SSL_read_ex() fails with
++    // SSL_R_UNEXPECTED_EOF_WHILE_READING, the following SSL_read_ex() call
++    // fails with a generic protocol error (ERR_peek_last_error() returns 0).
++    // Use got_eof_error to have the same behavior on OpenSSL 4 and newer and
++    // on OpenSSL 3 and older.
++    int got_eof_error;
+ } PySSLSocket;
+ 
+ typedef struct {
+@@ -448,6 +468,10 @@
+     PyObject *verify_obj = NULL, *verify_code_obj = NULL;
+     PyObject *init_value, *msg, *key;
+ 
++    if (ssl_errno == PY_SSL_ERROR_EOF && sslsock != NULL) {
++        sslsock->got_eof_error = 1;
++    }
++
+     if (errcode != 0) {
+         int lib, reason;
+ 
+@@ -576,6 +600,18 @@
+     return -1;
+ }
+ 
++
++static void
++set_eof_error(PySSLSocket *sslsock)
++{
++    _sslmodulestate *state = get_state_sock(sslsock);
++    fill_and_set_sslerror(state, sslsock, state->PySSLEOFErrorObject,
++                          PY_SSL_ERROR_EOF,
++                          "EOF occurred in violation of protocol",
++                          __LINE__, 0);
++}
++
++
+ static PyObject *
+ PySSL_SetError(PySSLSocket *sslsock, int ret, const char *filename, int lineno)
+ {
+@@ -837,6 +873,7 @@
+     self->exc_type = NULL;
+     self->exc_value = NULL;
+     self->exc_tb = NULL;
++    self->got_eof_error = 0;
+ 
+     /* Make sure the SSL error state is initialized */
+     ERR_clear_error();
+@@ -965,6 +1002,11 @@
+         nonblocking = (sock->sock_timeout >= 0);
+         BIO_set_nbio(SSL_get_rbio(self->ssl), nonblocking);
+         BIO_set_nbio(SSL_get_wbio(self->ssl), nonblocking);
++    }
++
++    if (self->got_eof_error) {
++        set_eof_error(self);
++        goto error;
+     }
+ 
+     timeout = GET_SOCKET_TIMEOUT(sock);
+@@ -1071,7 +1113,7 @@
+ 
+ static PyObject *
+ _create_tuple_for_attribute(_sslmodulestate *state,
+-                            ASN1_OBJECT *name, ASN1_STRING *value)
++                            const ASN1_OBJECT *name, const ASN1_STRING *value)
+ {
+     Py_ssize_t buflen;
+     PyObject *pyattr;
+@@ -1100,16 +1142,16 @@
+ }
+ 
+ static PyObject *
+-_create_tuple_for_X509_NAME (_sslmodulestate *state, X509_NAME *xname)
++_create_tuple_for_X509_NAME (_sslmodulestate *state, const X509_NAME *xname)
+ {
+     PyObject *dn = NULL;    /* tuple which represents the "distinguished name" */
+     PyObject *rdn = NULL;   /* tuple to hold a "relative distinguished name" */
+     PyObject *rdnt;
+     PyObject *attr = NULL;   /* tuple to hold an attribute */
+     int entry_count = X509_NAME_entry_count(xname);
+-    X509_NAME_ENTRY *entry;
+-    ASN1_OBJECT *name;
+-    ASN1_STRING *value;
++    const X509_NAME_ENTRY *entry;
++    const ASN1_OBJECT *name;
++    const ASN1_STRING *value;
+     int index_counter;
+     int rdn_level = -1;
+     int retcode;
+@@ -1348,15 +1390,15 @@
+                 }
+                 PyTuple_SET_ITEM(t, 0, v);
+ 
+-                if (name->d.ip->length == 4) {
+-                    unsigned char *p = name->d.ip->data;
++                if (ASN1_STRING_length(name->d.ip) == 4) {
++                    const unsigned char *p = ASN1_STRING_get0_data(name->d.ip);
+                     v = PyUnicode_FromFormat(
+                         "%d.%d.%d.%d",
+                         p[0], p[1], p[2], p[3]
+                     );
+-                } else if (name->d.ip->length == 16) {
++                } else if (ASN1_STRING_length(name->d.ip) == 16) {
+                     /* PyUnicode_FromFormat() does not support %X */
+-                    unsigned char *p = name->d.ip->data;
++                    const unsigned char *p = ASN1_STRING_get0_data(name->d.ip);
+                     len = sprintf(
+                         buf,
+                         "%X:%X:%X:%X:%X:%X:%X:%X",
+@@ -1489,8 +1531,8 @@
+             continue;
+         }
+         uri = ad->location->d.uniformResourceIdentifier;
+-        ostr = PyUnicode_FromStringAndSize((char *)uri->data,
+-                                           uri->length);
++        ostr = PyUnicode_FromStringAndSize((const char *)ASN1_STRING_get0_data(uri),
++                                           ASN1_STRING_length(uri));
+         if (ostr == NULL) {
+             goto fail;
+         }
+@@ -1556,8 +1598,8 @@
+                 continue;
+             }
+             uri = gn->d.uniformResourceIdentifier;
+-            ouri = PyUnicode_FromStringAndSize((char *)uri->data,
+-                                               uri->length);
++            ouri = PyUnicode_FromStringAndSize((const char *)ASN1_STRING_get0_data(uri),
++                                               ASN1_STRING_length(uri));
+             if (ouri == NULL)
+                 goto done;
+ 
+@@ -2375,6 +2417,11 @@
+         nonblocking = (sock->sock_timeout >= 0);
+         BIO_set_nbio(SSL_get_rbio(self->ssl), nonblocking);
+         BIO_set_nbio(SSL_get_wbio(self->ssl), nonblocking);
++    }
++
++    if (self->got_eof_error) {
++        set_eof_error(self);
++        goto error;
+     }
+ 
+     timeout = GET_SOCKET_TIMEOUT(sock);
+@@ -2511,6 +2558,11 @@
+             return NULL;
+         }
+         Py_INCREF(sock);
++    }
++
++    if (self->got_eof_error) {
++        set_eof_error(self);
++        goto error;
+     }
+ 
+     if (!group_right_1) {
+@@ -6068,12 +6120,18 @@
+                             PY_SSL_VERSION_TLS_CLIENT);
+     PyModule_AddIntConstant(m, "PROTOCOL_TLS_SERVER",
+                             PY_SSL_VERSION_TLS_SERVER);
++#if !defined(OPENSSL_NO_TLS1) && !defined(OPENSSL_NO_TLS1_METHOD)
+     PyModule_AddIntConstant(m, "PROTOCOL_TLSv1",
+                             PY_SSL_VERSION_TLS1);
++#endif
++#if !defined(OPENSSL_NO_TLS1_1) && !defined(OPENSSL_NO_TLS1_1_METHOD)
+     PyModule_AddIntConstant(m, "PROTOCOL_TLSv1_1",
+                             PY_SSL_VERSION_TLS1_1);
++#endif
++#if !defined(OPENSSL_NO_TLS1_2) && !defined(OPENSSL_NO_TLS1_2_METHOD)
+     PyModule_AddIntConstant(m, "PROTOCOL_TLSv1_2",
+                             PY_SSL_VERSION_TLS1_2);
++#endif
+ 
+ #define ADD_OPTION(NAME, VALUE) if (sslmodule_add_option(m, NAME, (VALUE)) < 0) return -1
+ 
+--- Modules/_ssl/cert.c.orig
++++ Modules/_ssl/cert.c
+@@ -128,7 +128,7 @@
+ }
+ 
+ static PyObject*
+-_x509name_print(_sslmodulestate *state, X509_NAME *name, int indent, unsigned long flags)
++_x509name_print(_sslmodulestate *state, const X509_NAME *name, int indent, unsigned long flags)
+ {
+     PyObject *res;
+     BIO *biobuf;

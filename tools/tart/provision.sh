@@ -1208,6 +1208,29 @@ step_update() {
         echo "===== uninstalling opencolorio1 (unused)"
         uninstall_all opencolorio1
     fi
+    # OpenSSL 3, for the images created before the overlay's openssl shim selected OpenSSL 4. The
+    # ports that linked it through the shim record libexec/openssl3's install names, which stay
+    # valid while openssl3 is installed, so rev-upgrade doesn't rebuild them: rebuild the shim's
+    # dependents that still link libexec/openssl3 (INSTALL_MACOS.md), then uninstall openssl3 if
+    # nothing uses it. build-OSX-installer.sh fails if the app links OpenSSL 3.
+    local p stale=""
+    for p in $(port -q dependents openssl 2>/dev/null); do
+        # Under pipefail: otool fails on the scripts in bin/, and grep -q would kill it with
+        # SIGPIPE, so the inner pipeline's status is ignored and grep reads all its input.
+        if { port -q contents "$p" | grep -E '\.(dylib|so)$|/bin/[^/]+$' |
+                xargs otool -L 2>/dev/null || true; } | grep 'libexec/openssl3/' >/dev/null; then
+            stale="$stale $p"
+        fi
+    done
+    if [ -n "$stale" ]; then
+        echo "===== rebuilding the ports that still link OpenSSL 3:$stale"
+        # shellcheck disable=SC2086 # one word per port
+        $PORT -n upgrade --force $stale
+    fi
+    if group_unused openssl3; then
+        echo "===== uninstalling openssl3 (unused)"
+        uninstall_all openssl3
+    fi
     # ImageMagick 7 for openfx-arena (Natron 2.6), for the images created before step_libs had it
     if ! port -q installed ImageMagick7 2>/dev/null | grep -q '+natron.*(active)'; then
         echo "===== installing ImageMagick7 +natron"

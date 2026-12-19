@@ -1,0 +1,42 @@
+--- Portfile.orig	2026-12-24 21:23:00
++++ Portfile	2026-12-24 21:23:01
+@@ -1,11 +1,13 @@
+ # -*- coding: utf-8; mode: tcl; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- vim:fenc=utf-8:ft=tcl:et:sw=4:ts=4:sts=4
+ 
+ PortSystem 1.0
++PortGroup  openssl 1.0
+ 
+ name                python313
+ 
+ # Remember to keep py313-tkinter and py313-gdbm's versions sync'd with this
+ version             3.13.18
++revision            1
+ 
+ set branch          [join [lrange [split ${version} .] 0 1] .]
+ categories          lang
+@@ -31,6 +33,13 @@
+                     configure-disable-libuuid.patch \
+                     configure-disable-tkinter.patch \
+                     configure-disable-system-libffi.patch
++
++# Natron: OpenSSL 4 (openssl.branch 4 below): CPython's OpenSSL 4 support
++# (https://github.com/python/cpython/pull/146217), as backported to 3.14 in
++# https://github.com/python/cpython/pull/163379, applied to 3.13 (the Modules part of the Linux
++# SDK's patches/Python/python-3.13-openssl4.patch). Without it, _ssl and _hashlib build but
++# don't load with OpenSSL 4.
++patchfiles-append   patch-openssl4.diff
+ 
+ depends_build       path:bin/pkg-config:pkgconfig
+ depends_lib         port:bzip2 \
+@@ -69,6 +78,11 @@
+                     --with-system-expat \
+                     --with-dbmliborder=ndbm:bdb
+ 
++# Natron: OpenSSL 4.1 (port openssl4), from its libexec area rather than through the openssl
++# shim's links, as the overlay's python311; see patch-openssl4.diff
++openssl.branch      4
++configure.args-append --with-openssl=[openssl::install_area]
++
+ configure.ccache    no
+ # pkg-config removes -I flags for paths in CPATH, which confuses python.
+ configure.env       PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1

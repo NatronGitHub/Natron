@@ -322,6 +322,25 @@ function download_step ()
 }
 
 # is build forced?
+# The OpenSSL users (curl, libarchive, cmake, libzip, git, python3, qt5, qt6) record the OpenSSL major
+# version that they were built with, and are rebuilt when it changes (OpenSSL 3 -> 4: new SONAMEs),
+# also in an SDK update, where their own versions don't change.
+function openssl_major()
+{
+    env PKG_CONFIG_PATH="$SDK_HOME/lib/pkgconfig" pkg-config --modversion openssl 2>/dev/null | cut -d. -f1
+}
+# openssl_changed PKG: PKG was built with another OpenSSL major version, or before this check existed
+function openssl_changed()
+{
+    [ "$(cat "$SDK_HOME/share/natron-sdk/$1.openssl" 2>/dev/null)" != "$(openssl_major)" ]
+}
+# openssl_record PKG: at the end of PKG's build
+function openssl_record()
+{
+    mkdir -p "$SDK_HOME/share/natron-sdk"
+    openssl_major > "$SDK_HOME/share/natron-sdk/$1.openssl"
+}
+
 function force_build()
 {
     # for build if:
