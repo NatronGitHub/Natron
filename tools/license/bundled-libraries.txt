@@ -99,7 +99,7 @@
 ^libgpgme                                                          ; GPGME ; LICENSE-LGPL-2.1.txt
 ^libassuan                                                         ; libassuan ; LICENSE-LGPL-2.1.txt
 ^libgpg-error                                                      ; libgpg-error ; LICENSE-LGPL-2.1.txt
-^libsox                                                            ; SoX ; LICENSE-LGPL-2.1.txt LICENSE-GPL-2.0.txt
+^libsox                                                            ; sox_ng ; LICENSE-LGPL-2.1.txt LICENSE-GPL-2.0.txt
 ^libsndfile                                                        ; libsndfile ; LICENSE-LGPL-2.1.txt
 ^libFLAC                                                           ; FLAC ; LICENSE-FLAC.txt
 ^libmpg123                                                         ; mpg123 ; LICENSE-LGPL-2.1.txt LICENSE-GPL-3.0.txt
@@ -107,13 +107,7 @@
 ^libid3tag                                                         ; libid3tag ; LICENSE-GPL-2.0.txt
 ^libtwolame                                                        ; TwoLAME ; LICENSE-LGPL-2.1.txt
 ^libwavpack                                                        ; WavPack ; LICENSE-WavPack.txt
-^libopusfile                                                       ; opusfile ; LICENSE-opusfile.txt
 ^libgsm                                                            ; libgsm ; LICENSE-libgsm.txt
-^libmagic                                                          ; file ; LICENSE-file.txt
-^libltdl                                                           ; libltdl ; LICENSE-LGPL-2.1.txt
-^libopencore-amr                                                   ; opencore-amr ; LICENSE-Apache-2.0.txt LICENSE-opencore-amr.txt
-^libvo-amrwbenc                                                    ; vo-amrwbenc ; LICENSE-Apache-2.0.txt LICENSE-vo-amrwbenc.txt
-^libao-                                                            ; libao ; LICENSE-GPL-2.0.txt
 
 # Indirect dependencies
 ^libfreetype                                                       ; FreeType ; LICENSE-FreeType.txt

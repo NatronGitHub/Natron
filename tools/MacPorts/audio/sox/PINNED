@@ -1,0 +1,2 @@
+ahead
+sox_ng 14.9.0.1 (upstream sox 14.4.2, unmaintained, with unpatched CVEs), the maintained fork, installed with the SoX names (--enable-replace: sox.h, sox.pc, sox), library libsox_ng.5.dylib; unpin when upstream sox moves to sox_ng 14.9.0.1 or later
