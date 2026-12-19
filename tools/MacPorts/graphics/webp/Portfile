@@ -4,7 +4,7 @@ PortSystem              1.0
 
 name                    webp
 version                 1.6.0
-revision                0
+revision                1
 checksums               rmd160  dbe9eebcc201d67675e7c9da74e502b69d158d96 \
                         sha256  e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564 \
                         size    4296070
@@ -31,7 +31,7 @@ long_description        WebP is a new image format that provides lossy \
 homepage                https://developers.google.com/speed/webp/
 master_sites            http://downloads.webmproject.org/releases/webp/
 
-depends_lib             port:giflib5 \
+depends_lib             port:giflib6 \
                         path:include/turbojpeg.h:libjpeg-turbo \
                         port:libpng \
                         port:tiff
@@ -44,6 +44,8 @@ configure.args-append   --disable-sdl \
                         --disable-silent-rules \
                         --disable-wic \
                         --enable-gif \
+                        --with-gifincludedir=${prefix}/libexec/giflib6/include \
+                        --with-giflibdir=${prefix}/libexec/giflib6/lib \
                         --enable-jpeg \
                         --enable-libwebpdecoder \
                         --enable-libwebpdemux \
