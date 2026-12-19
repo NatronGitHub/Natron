@@ -4,7 +4,7 @@
 Lightwrap Node
 ==============
 
-LightWrap helps composite objects onto a bright background by simulating reflections from the background light on the foreground, around its edges. 
+LightWrap helps composite an object over a background by spreading the light of the background over the edges of the object, as if it were reflected there.
 
 Input A is the foreground image and its matte, and input B is the background to use for the wrapping effect.
 
@@ -34,7 +34,18 @@ foreground: a Merge node with the **plus** operation is often used rather than
 
 Check **Enable Glow** to make the light wrap visible over the background too.
 
+The background is weighted by its luminance before it is spread over the edges.
+Background areas with a luminance below **Luma Tolerance** are used in full;
+brighter areas are used less and less, and areas at luminance 1 or more, such as white areas and
+highlights, are not used at all. With the default **Luma Tolerance** of 0, the
+strongest wrap comes from mid-grey areas of the background. Raise **Luma
+Tolerance** to let brighter areas wrap in full, or check **Disable
+luminance-Based Wrap** to use the whole background, whatever its brightness
+(**Luma Tolerance** and **BGBlur** then have no effect).
+
 To use a single color for the light wrap, check **Use Constant Highlight** and set the **Constant** color.
+Unless **Disable luminance-Based Wrap** is checked, that color is still weighted by
+the luminance of the background, and **BGBlur** blurs that weight.
 
 .. toctree::
     :maxdepth: 2
