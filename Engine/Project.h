@@ -490,6 +490,12 @@ public:
      * @brief Remove all the autosave files from the disk.
      **/
     static void clearAutoSavesDir();
+
+    /**
+     * @brief Removes the auto-saves of the folder dirPath, as clearAutoSavesDir() does for the auto-saves folder.
+     **/
+    static void clearAutoSaves(const QString& dirPath);
+
     void removeLastAutosave();
 
     /**
