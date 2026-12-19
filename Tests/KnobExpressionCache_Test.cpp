@@ -280,8 +280,10 @@ TEST_F(KnobExpressionCacheTest, ResultIsClearedOnTheThreadThatSetTheValue)
 // parameter, e.g. in getattr(thisNode, ...), is skipped, and a call in a comment or a string literal is not read,
 // except in the replacement field of an f-string. A dimension given by its keyword is read; one that can't be
 // evaluated outside the expression, such as the variable of a generator or a comprehension, registers all the
-// dimensions. Each case must be accepted, give its value at frame 5 and register the parameters and dimensions it
-// reads.
+// dimensions. A name that ends with the name of a method (a function target(), or a variable budget at the end of the
+// text) is not a call of it, nor is a method read without a call; the get() of something that isn't a parameter (a
+// dict) registers nothing; a negative dimension reads nothing. Each case must be accepted, give its value at frame 5
+// and register the parameters and dimensions it reads.
 TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall)
 {
     if ( skipped() ) {
@@ -355,6 +357,17 @@ TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall
         { "dimension by its keyword", "thisNode.double2DFrom.getValueAtTime(frame, dimension=1)", { {from2D, 1} }, 7. },
         { "loop variable as the dimension of getValue()", "sum(thisNode.double2DFrom.getValue(i) for i in range(2))", { {from2D, -1} }, 10. },
         { "loop variable as the index of get()", "sum([thisNode.double2DFrom.get()[i] for i in range(2)])", { {from2D, -1} }, 10. },
+        // a name that ends with the name of a method is not a call of it: the search gave up and registered nothing
+        { "a function whose name ends in get", "def target(x): return x\nret = target(thisNode.doubleFrom.getValueAtTime(frame, 0))", { {from, 0} }, 50., true },
+        { "a variable whose name ends in get, at the end", "budget = 0\nret = thisNode.doubleFrom.getValueAtTime(frame, 0) + budget", { {from, 0} }, 50., true },
+        { "a method read without a call, at the end", "ret = thisNode.doubleFrom.getValueAtTime(frame, 0)\nf = {}.get", { {from, 0} }, 50., true },
+        // the get() of something that isn't a parameter registers nothing: it made the script fail, and the expression
+        // was refused
+        { "the get() of a dict", "d = {\"k\": 1}\nret = d.get(\"k\", 0) * thisNode.doubleFrom.getValueAtTime(frame, 0)", { {from, 0} }, 50., true },
+        { "the get() of a dict, with an index", "d = {\"k\": [0, 1]}\nret = d.get(\"k\")[1] * thisNode.doubleFrom.getValueAtTime(frame, 0)", { {from, 0} }, 50., true },
+        // a negative dimension reads nothing (getValue() returns 0) and registers nothing: it was registered (an
+        // assertion in builds with assertions)
+        { "a negative dimension of getValue()", "thisNode.double2DFrom.getValue(-2) + thisNode.doubleFrom.getValueAtTime(frame, 0)", { {from, 0} }, 50. },
     };
     for (const Case& c : cases) {
         SCOPED_TRACE(c.id);
@@ -378,6 +391,86 @@ TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall
             }
             EXPECT_TRUE(found) << c.expression << ": " << r.knob->getName() << " dimension " << r.dimension << " is not a dependency";
         }
+    }
+    to->clearExpression(0, true);
+}
+
+// A call on a name that exists only inside a function of the expression, such as its argument, can't be registered:
+// the script that registers the dependencies runs at the top level, where the name doesn't exist. It made that script
+// fail, so that the expression was refused (#2848). The expression is accepted, and the other parameters it reads are
+// registered.
+TEST_F(KnobExpressionCacheTest, ACallOnAFunctionArgumentDoesNotRefuseTheExpression)
+{
+    if ( skipped() ) {
+        return;
+    }
+    KnobDoublePtr from = knob("doubleFrom");
+    KnobDoublePtr from2D = knob("double2DFrom");
+    KnobDoublePtr to = knob("doubleTo");
+    ASSERT_TRUE(from && from2D && to);
+    from->setValue(2., ViewSpec::all(), 0);
+    from2D->setValue(3., ViewSpec::all(), 0);
+    from2D->setValue(7., ViewSpec::all(), 1);
+
+    const std::string expression = "def f(p):\n    return p.getValue()\nret = f(thisNode.doubleFrom) + thisNode.double2DFrom.getValue(1)";
+    try {
+        to->setExpression(0, expression, true /*hasRetVariable*/, true /*failIfInvalid*/);
+    } catch (const std::exception& e) {
+        FAIL() << expression << " was refused: " << e.what();
+    }
+    std::string error;
+    EXPECT_TRUE( to->isExpressionValid(0, &error) ) << error;
+    EXPECT_NEAR( 9., to->getValue(), 1e-9 );
+    std::list<std::pair<KnobIWPtr, int> > deps;
+    EXPECT_TRUE( to->getExpressionDependencies(0, deps) );
+    bool found = false;
+    for (std::list<std::pair<KnobIWPtr, int> >::const_iterator it = deps.begin(); it != deps.end(); ++it) {
+        found = found || ( (it->first.lock() == from2D) && (it->second == 1) );
+    }
+    EXPECT_TRUE(found) << "double2DFrom dimension 1 is not a dependency";
+    to->clearExpression(0, true);
+}
+
+// The script that registers the parameters that an expression reads runs the expression at the top level, at frame 0
+// (KnobHelperPrivate::parseListenersFromExpression()), where an expression that validation accepts, at the current
+// frame, can fail: 1 / frame. The expression was refused, and a project load, whose restoreExpressions() catches the
+// error outside its loop over the dimensions, skipped the expressions of the knob's other dimensions (#3121). It is now
+// accepted and restored, with its value. The parameters it reads are not registered (the script fails before it gets
+// to them), as for an expression that Natron 2.5.0 could not parse, such as the second case.
+TEST_F(KnobExpressionCacheTest, AnExpressionThatFailsAtFrame0IsAccepted)
+{
+    if ( skipped() ) {
+        return;
+    }
+    KnobDoublePtr from = knob("doubleFrom");
+    KnobDoublePtr to = knob("doubleTo");
+    ASSERT_TRUE(from && to);
+    // doubleFrom is 10 x the frame, from frame 0 to frame 20
+    from->setValueAtTime(0., 0., ViewSpec::all(), 0);
+    from->setValueAtTime(20., 200., ViewSpec::all(), 0);
+
+    const std::string expressions[] = {
+        "ret = thisNode.doubleFrom.getValueAtTime(frame, 0) / frame",
+        "def target(x): return x\nret = target(thisNode.doubleFrom.getValueAtTime(frame, 0)) / frame",
+    };
+    for (const std::string& expression : expressions) {
+        SCOPED_TRACE(expression);
+        to->clearExpression(0, true);
+        try {
+            to->setExpression(0, expression, true /*hasRetVariable*/, true /*failIfInvalid*/);
+        } catch (const std::exception& e) {
+            ADD_FAILURE() << "refused: " << e.what();
+            continue;
+        }
+        std::string error;
+        EXPECT_TRUE( to->isExpressionValid(0, &error) ) << error;
+        EXPECT_NEAR( 10., to->getValueAtTime(5.), 1e-9 );
+
+        // as a project load restores it
+        to->clearExpression(0, true);
+        EXPECT_NO_THROW( to->restoreExpression(0, expression, true /*hasRetVariable*/) );
+        EXPECT_EQ( expression, to->getExpression(0) );
+        EXPECT_NEAR( 10., to->getValueAtTime(5.), 1e-9 );
     }
     to->clearExpression(0, true);
 }

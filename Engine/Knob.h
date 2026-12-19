@@ -3007,6 +3007,27 @@ public:
     virtual bool onKnobValueChanged_public(KnobI* k, Natron::ValueChangedReasonEnum reason, double time, ViewSpec view,
                                            bool originatedFromMainThread);
 
+protected:
+
+    /**
+     * @brief A callback that a walk of the listeners runs (onKnobValueChanged_public() and its overrides,
+     * endKnobsValuesChanged_public()) starts a walk of its own, on a new path, until the end of the scope: a value that it
+     * sets on a knob of the walk's path is passed on in full (KnobHelper::refreshListenersAfterValueChange()).
+     **/
+    class NewListenerPath
+    {
+    public:
+        NewListenerPath();
+        ~NewListenerPath();
+        NewListenerPath(const NewListenerPath&) = delete;
+        NewListenerPath& operator=(const NewListenerPath&) = delete;
+
+    private:
+        std::vector<std::pair<const KnobHelper*, int> > _saved;
+    };
+
+public:
+
 
     /**
      * @brief To be called after each function that modifies actionsRecursionLevel that is not

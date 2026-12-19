@@ -26,7 +26,7 @@
 #include "Knob.h"
 #include "KnobImpl.h"
 
-#include <algorithm> // min, max
+#include <algorithm> // min, max, find
 #include <atomic>
 #include <cassert>
 #include <stdexcept>
@@ -2860,6 +2860,12 @@ parseTokenFrom(int fromDim,
         if (inStringOrComment) {
             continue;
         }
+        // a method of a parameter: the token comes right after a '.'; the end of a longer name (target(), budget,
+        // thisNode.mygetValue()) is not a call of it
+        if ( (pos == 0) || (str[pos - 1] != '.') ) {
+            inputPos = pos + token.size();
+            continue;
+        }
 
         *tokenStart = pos;
         pos += token.size();
@@ -2876,7 +2882,8 @@ parseTokenFrom(int fromDim,
         }
 
         if ( pos >= str.size() ) {
-            throw std::invalid_argument("Invalid expr");
+            // the method is read, not called, at the end of the expression (f = d.get): no more calls
+            return false;
         }
 
         if (!foundMatchingToken) {
@@ -2951,20 +2958,25 @@ parseTokenFrom(int fromDim,
        The script runs at the top level, after the expression: a dimension that it can't evaluate there, such as the
        variable of a generator or a comprehension (sum(p.getValue(i) for i in range(2))), registers all the dimensions
        (-1) instead of making the script fail, which would refuse the expression. (The variable of a for statement does
-       exist there, with its last value: only that dimension is registered.)
+       exist there, with its last value: only that dimension is registered.) What is not a parameter there registers
+       nothing: an object whose get() is another method (d.get("k", 0) on a dict), or a name that doesn't exist there,
+       such as the argument of a function of the expression.
      */
     std::stringstream ss;
     ss << ".addAsDependencyOf(" << fromDim << ",thisParam," << dimension << ")\n"
        << "except Exception:\n"
-       << "    ";
+       << "    try:\n"
+       << "        ";
     const std::string toInsertTry = ss.str();
     std::stringstream ssAll;
-    ssAll << ".addAsDependencyOf(" << fromDim << ",thisParam,-1)\n";
+    ssAll << ".addAsDependencyOf(" << fromDim << ",thisParam,-1)\n"
+          << "    except Exception:\n"
+          << "        pass\n";
     const std::string toInsertAll = ssAll.str();
 
     // tokenSize = endingParenthesis - tokenStart + 1;
-    if ( (*tokenStart < 2) || (str[*tokenStart - 1] != '.') ) {
-        throw std::invalid_argument("Invalid expr");
+    if (*tokenStart < 2) {
+        throw std::invalid_argument("Invalid expr"); // nothing before the '.'
     }
 
     // Find the start of the symbol: back to an operator, a space, a comma or an opening parenthesis, bracket or brace
@@ -3272,15 +3284,14 @@ KnobHelperPrivate::parseListenersFromExpression(int dimension)
         throw std::runtime_error("KnobHelperPrivate::parseListenersFromExpression(): cannot copy the global variables of __main__");
     }
     std::string error;
-    bool ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, NULL, globals);
+    // The script can fail where the expression itself, which validateExpression() ran in a function at the current
+    // frame, doesn't: at frame 0 (1 / frame) or at the top level. The expression is valid: it registers what the script
+    // registered before it failed (nothing, when the expression failed), and is not refused. A project load
+    // (KnobSerialization::restoreExpressions()) would skip the expressions of the knob's other dimensions.
+    if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, NULL, globals) ) {
+        qDebug() << "the parameters that an expression reads are not all registered:" << error.c_str();
+    }
     Py_DECREF(globals);
-    if ( !error.empty() ) {
-        qDebug() << error.c_str();
-    }
-    assert(ok);
-    if (!ok) {
-        throw std::runtime_error("KnobHelperPrivate::parseListenersFromExpression(): interpretPythonScript(" + script + ") failed!");
-    }
 } // KnobHelperPrivate::parseListenersFromExpression
 
 std::string
@@ -4794,11 +4805,73 @@ KnobHelper::getKeyFrameIndex(ViewSpec view,
     return curve->keyFrameIndex(time);
 }
 
+namespace {
+// The knobs and dimensions that a walk of the listeners goes through on this thread, from the change to the current
+// one. A listener with two or more dimensions that depend on the change is walked for all its dimensions (-1), so that
+// a walk may come back to a knob and dimension that it is on: with scale.y and scale.z linked to s, and s linked to
+// scale.x, it went back and forth between scale and s until the stack overflowed (#3031). A knob and dimension that is
+// on the path is not entered again; a knob reached by two paths is walked by each.
+typedef std::vector<std::pair<const KnobHelper*, int> > ListenerPath;
+thread_local ListenerPath tRefreshPath; // KnobHelper::refreshListenersAfterValueChange()
+thread_local ListenerPath tClearPath; // KnobHelper::clearListenersExpressionsResults()
+
+// Puts (knob, dimension) on the path until the end of the scope, unless it is on it already
+class ListenerPathStep
+{
+public:
+    ListenerPathStep(ListenerPath& path,
+                     const KnobHelper* knob,
+                     int dimension)
+        : _path(path)
+        , _entered( std::find( path.begin(), path.end(), std::make_pair(knob, dimension) ) == path.end() )
+    {
+        if (_entered) {
+            _path.push_back( std::make_pair(knob, dimension) );
+        }
+    }
+
+    ListenerPathStep(const ListenerPathStep&) = delete;
+    ListenerPathStep& operator=(const ListenerPathStep&) = delete;
+
+    ~ListenerPathStep()
+    {
+        if (_entered) {
+            _path.pop_back();
+        }
+    }
+
+    bool entered() const
+    {
+        return _entered;
+    }
+
+private:
+    ListenerPath& _path;
+    const bool _entered;
+};
+}
+
+KnobHolder::NewListenerPath::NewListenerPath()
+{
+    _saved.swap(tRefreshPath);
+}
+
+KnobHolder::NewListenerPath::~NewListenerPath()
+{
+    tRefreshPath.swap(_saved);
+}
+
 void
 KnobHelper::refreshListenersAfterValueChange(ViewSpec view,
                                              ValueChangedReasonEnum reason,
                                              int dimension)
 {
+    // its listeners are being refreshed already, on this thread: the walk has come back to it (ListenerPath)
+    const ListenerPathStep step(tRefreshPath, this, dimension);
+    if ( !step.entered() ) {
+        return;
+    }
+
     ListenerDimsMap listeners;
 
     getListeners(listeners);
@@ -4855,6 +4928,12 @@ KnobHelper::refreshListenersAfterValueChange(ViewSpec view,
 void
 KnobHelper::clearListenersExpressionsResults(int dimension)
 {
+    // as in refreshListenersAfterValueChange()
+    const ListenerPathStep step(tClearPath, this, dimension);
+    if ( !step.entered() ) {
+        return;
+    }
+
     ListenerDimsMap listeners;
 
     getListeners(listeners);
@@ -7269,6 +7348,7 @@ KnobHolder::endKnobsValuesChanged_public(ValueChangedReasonEnum reason)
     assert( QThread::currentThread() == qApp->thread() );
 
     RECURSIVE_ACTION();
+    const NewListenerPath newPath;
     endKnobsValuesChanged(reason);
 }
 
@@ -7285,6 +7365,7 @@ KnobHolder::onKnobValueChanged_public(KnobI* k,
         return false;
     }
     RECURSIVE_ACTION();
+    const NewListenerPath newPath;
 
     return onKnobValueChanged(k, reason, time, view, originatedFromMainThread);
 }

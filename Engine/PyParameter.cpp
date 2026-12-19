@@ -771,7 +771,8 @@ Param::_addAsDependencyOf(int fromExprDimension,
     if ( (fromExprDimension < 0) || ( fromExprDimension >= expressionKnob->getDimension() ) ) {
         return;
     }
-    if ( (thisDimension != -1) && (thisDimension != 0) && ( thisDimension >= getValueCallerKnob->getDimension() ) ) {
+    // -1: all the dimensions; a dimension out of range, getValue(-2) or getValue(5), reads nothing
+    if ( (thisDimension < -1) || ( thisDimension >= getValueCallerKnob->getDimension() ) ) {
         return;
     }
     if (getValueCallerKnob == expressionKnob) {
