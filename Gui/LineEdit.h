@@ -96,6 +96,9 @@ Q_SIGNALS:
 
 protected:
 
+    // A focus out or in of a window deactivation and its activation, or of a popup (a right-click menu): the focus
+    // leaves the field for a while and comes back to it, not a new focus
+    static bool isFocusReturning(const QFocusEvent* e);
 
     virtual bool event(QEvent* e) OVERRIDE;
     virtual void focusInEvent(QFocusEvent* e) OVERRIDE;

@@ -318,6 +318,18 @@ KnobGui::enableRightClickMenu(QWidget* widget,
 }
 
 bool
+KnobGui::isRightClickMenu(const QWidget* popup) const
+{
+    for (const QWidget* w = popup; w; w = w->parentWidget()) {
+        if (w == _imp->copyRightClickMenu) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool
 KnobGui::shouldCreateLabel() const
 {
     return true;

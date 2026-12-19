@@ -132,6 +132,10 @@ protected:
 
     bool validateInternal();
 
+    // Whether the text is '=' and an expression, or an expression without the '=' (letters, as in a parameter's
+    // name), which the custom validator evaluates (see setValidator()); not a number, nor a formula of numbers
+    bool isTextExpression() const;
+
     bool validateWithCustomValidator(const QString& txt);
 
 Q_SIGNALS:
@@ -184,6 +188,12 @@ public:
     virtual void setValue(double d) OVERRIDE FINAL;
     using SpinBox::setValue;
 
+    // Ends, as a real focus out, the edits kept by fields (focusOutEvent()) other than newFocus, the widget that gets
+    // the focus: when the user works in another widget or window of Natron, the edit is committed, not left half-done
+    // in a window that is no longer active. Nothing ends while a popup or a modal dialog is open, which give the
+    // focus back. With no newFocus, every kept edit ends, before the project is saved or closed.
+    static void endKeptEdits(const QWidget* newFocus);
+
 private:
 
     virtual void wheelEvent(QWheelEvent* e) OVERRIDE FINAL;
@@ -199,6 +209,12 @@ private:
     virtual void dropEvent(QDropEvent* e) OVERRIDE FINAL;
     virtual void focusInEvent(QFocusEvent* e) OVERRIDE FINAL;
     virtual void focusOutEvent(QFocusEvent* e) OVERRIDE FINAL;
+    virtual void hideEvent(QHideEvent* e) OVERRIDE FINAL;
+
+    // A FocusOut after which editing continues when the focus comes back: a switch to another application or a modal
+    // dialog (not to another window of Natron), or the field's own right-click menu (not another popup, such as a menu
+    // of the menu bar, whose action may need the edit committed)
+    bool isEditContinuing(const QFocusEvent* e) const;
 
     // Return or the focus out after an edit of the shown expression: the edit sets the expression (an implied '=')
     void commitShownExpression();
@@ -219,6 +235,8 @@ private:
     QString shownExpression; // the expression shown while the field has the focus, for the user to edit it
     bool expressionEdited; // text typed in the shown expression since the focus in or the last commit
     bool editFocused; // between the FocusIn and the FocusOut (hasFocus() is false with the GUI tests' synthetic focus)
+    bool editAway; // between a FocusOut that keeps the edit (isEditContinuing()) and the next FocusIn
+    bool editKept; // a FocusOut kept the edit since the FocusIn: the real focus out emits editingFinished()
 };
 
 NATRON_NAMESPACE_EXIT

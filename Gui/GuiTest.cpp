@@ -88,6 +88,7 @@
 #include "Gui/NodeGui.h"
 #include "Gui/TimeLineGui.h"
 #include "Gui/QtEnumConvert.h"
+#include "Gui/SpinBox.h" // KnobSpinBox::endKeptEdits()
 #include "Gui/ViewerGL.h"
 #include "Gui/ViewerTab.h"
 
@@ -1255,6 +1256,8 @@ updateFocused(QWidget* w)
     }
     QFocusEvent in(QEvent::FocusIn, Qt::OtherFocusReason);
     QCoreApplication::sendEvent(w, &in);
+    // as Gui::onFocusChanged() at a real focus change: the edit kept by another field ends
+    KnobSpinBox::endKeptEdits(w);
 }
 
 // A synthetic WindowActivate, once, to the widget of a press in a window that is not active, as the window
@@ -1708,10 +1711,12 @@ py_setWindowActive(PyObject* /*self*/,
     } else if ( it != s.deactivated.end() ) {
         QPointer<QWidget> focus = it->second;
         s.deactivated.erase(it);
-        if (focus && !s.focused) {
+        if ( focus && !s.focused && focus->isVisible() ) {
+            // as QApplication::setActiveWindow(): no FocusIn for a widget hidden meanwhile
             s.focused = focus;
             QFocusEvent in(QEvent::FocusIn, Qt::ActiveWindowFocusReason);
             QCoreApplication::sendEvent(focus.data(), &in);
+            KnobSpinBox::endKeptEdits( focus.data() ); // as Gui::onFocusChanged()
         }
     }
     QCoreApplication::processEvents();
@@ -2410,6 +2415,47 @@ focusWidget()
     }
 
     return QApplication::focusWidget();
+}
+
+QWidget*
+windowFocusWidget(const QWidget* window)
+{
+    if (!window) {
+        return 0;
+    }
+    if ( appPTR && appPTR->isTestMode() && GuiApplicationManager::isGuiTestNoFocus() ) {
+        const GuiTestState& s = state();
+        for (std::size_t i = 0; i < s.deactivated.size(); ++i) {
+            if (s.deactivated[i].first == window) {
+                return s.deactivated[i].second.data();
+            }
+        }
+
+        return ( s.focused && (s.focused->window() == window) ) ? s.focused.data() : 0;
+    }
+
+    return window->focusWidget();
+}
+
+QWidget*
+activeWindow()
+{
+    if ( appPTR && appPTR->isTestMode() && GuiApplicationManager::isGuiTestNoFocus() ) {
+        const GuiTestState& s = state();
+        if (!s.focused) {
+            return 0;
+        }
+        QWidget* window = s.focused->window();
+        for (std::size_t i = 0; i < s.deactivated.size(); ++i) {
+            if (s.deactivated[i].first == window) {
+                return 0;
+            }
+        }
+
+        return window;
+    }
+
+    return QApplication::activeWindow();
 }
 
 bool

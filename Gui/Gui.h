@@ -516,7 +516,14 @@ public:
      * @brief To be called by "main widgets" such as NodeGraph, Viewer etc... to determine if focus stealing is possible to have
      * mouse position dependent shortcuts without the user actually clicking.
      */
-    static bool isFocusStealingPossible();
+    static bool isFocusStealingPossible(const QWidget* target = 0);
+
+    /**
+     * @brief Whether target's window is not the one with the focus (it is inactive, e.g. after a switch to another
+     * application) and the widget that it gives the focus back to when it is activated is a field being edited
+     * (LineEdit::keepsHoverFocus()): target->setFocus() would take that focus, so the mouse doesn't give it.
+     */
+    static bool isFieldFocusKeptInWindow(const QWidget* target);
     PanelWidget* getCurrentPanelFocus() const;
 
     void setLastKeyPressVisitedClickFocus(bool visited);
