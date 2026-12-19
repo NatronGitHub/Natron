@@ -2,7 +2,7 @@
 
 pkgname="${MINGW_PACKAGE_PREFIX}-natron-build-deps-common"
 pkgver=2026.11
-pkgrel=10
+pkgrel=11
 pkgdesc="Minimal package set for building Natron installer for any version of Qt"
 url="https://natrongithub.github.io/"
 arch=("any")
@@ -40,11 +40,11 @@ depends=(
   "${MINGW_PACKAGE_PREFIX}-opencolorio"
   "${MINGW_PACKAGE_PREFIX}-openexr"
   "${MINGW_PACKAGE_PREFIX}-imath"
-  # openfx-arena deps (poppler and SoX are MSYS2's own)
+  # openfx-arena deps (poppler is MSYS2's own; SoX is Natron's sox_ng build)
   "${MINGW_PACKAGE_PREFIX}-natron_imagemagick"
   "${MINGW_PACKAGE_PREFIX}-poppler"
   "${MINGW_PACKAGE_PREFIX}-poppler-data"
-  "${MINGW_PACKAGE_PREFIX}-sox"
+  "${MINGW_PACKAGE_PREFIX}-natron_sox"
   "${MINGW_PACKAGE_PREFIX}-librevenge"
   "${MINGW_PACKAGE_PREFIX}-libzip"
   "${MINGW_PACKAGE_PREFIX}-libcdr"

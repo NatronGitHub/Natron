@@ -538,7 +538,7 @@ if [ "$BUILD_ARENA" = "1" ] && [ -d "$TMP_PATH/openfx-arena" ]; then
     # (OFX_LICENSE: passed by ofx_cmake_build)
     arena_args=(-DOFX_USE_OPENMP="$arena_openmp" -DIM="$arena_im")
     if [ "$NATRON_LICENSE" = "COMMERCIAL" ]; then
-        # no AudioCurve: libsox links GPL libraries (libmad, libid3tag; libao on Windows)
+        # no AudioCurve: libsox links GPL libraries (libmad, libid3tag)
         arena_args+=(-DAUDIO=OFF)
     fi
     ofx_cmake_build ${arena_args[@]+"${arena_args[@]}"}

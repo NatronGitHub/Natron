@@ -868,7 +868,6 @@ build libmodplug
 build libvpx
 build speex # (EOL, use opus)
 build opus
-build opusfile # (for sox)
 build sox
 build x264
 build xvid
