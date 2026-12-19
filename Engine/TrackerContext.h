@@ -28,8 +28,9 @@
 
 #include "Global/Macros.h"
 
-#include <set>
+#include <functional>
 #include <list>
+#include <set>
 
 #include "Global/GlobalDefines.h"
 
@@ -564,6 +565,13 @@ public:
     {
         Q_EMIT trackingFinished();
     }
+
+    /**
+     * @brief Sets a function that the tracking thread calls before each frame, just before it checks whether the
+     * tracking was stopped. A test can hold the thread there until it has asked for the stop, so that the stop arrives
+     * before the frame whatever the speed of the machine. An empty function removes it.
+     **/
+    static void setFrameStartHookForTesting(const std::function<void()>& hook);
 
 private Q_SLOTS:
 

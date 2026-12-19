@@ -26,6 +26,7 @@
 #include "TrackerContext.h"
 
 #include <limits>
+#include <mutex>
 #include <set>
 #include <sstream> // stringstream
 #include <utility> // pair
@@ -1896,6 +1897,34 @@ TrackSchedulerPrivate::trackStepFunctor(int trackIndex,
 
 NATRON_NAMESPACE_ANONYMOUS_ENTER
 
+// See TrackScheduler::setFrameStartHookForTesting()
+std::mutex frameStartHookMutex;
+std::function<void()> frameStartHook;
+
+void
+callFrameStartHookForTesting()
+{
+    std::function<void()> hook;
+    {
+        std::lock_guard<std::mutex> lock(frameStartHookMutex);
+        hook = frameStartHook;
+    }
+    if (hook) {
+        hook();
+    }
+}
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+void
+TrackScheduler::setFrameStartHookForTesting(const std::function<void()>& hook)
+{
+    std::lock_guard<std::mutex> lock(frameStartHookMutex);
+    frameStartHook = hook;
+}
+
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
 class IsTrackingFlagSetter_RAII
 {
     Q_DECLARE_TR_FUNCTIONS(TrackScheduler)
@@ -1999,6 +2028,7 @@ TrackScheduler::threadLoopOnce(const GenericThreadStartArgsPtr& inArgs)
             return TrackSchedulerPrivate::trackStepFunctor(i, *args, cur);
         };
         while (cur != end) {
+            callFrameStartHookForTesting();
             // Check for abortion, also before the first frame: an abort can come before the tracking starts (#2239)
             state = resolveState();
             if ( (state == eThreadStateAborted) || (state == eThreadStateStopped) ) {

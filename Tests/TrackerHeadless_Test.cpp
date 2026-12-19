@@ -34,10 +34,14 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <iostream>
 #include <list>
+#include <memory>
+#include <mutex>
 #include <set>
 #include <string>
 #include <utility> // pair
@@ -173,6 +177,81 @@ protected:
     {
         return knob<KnobDouble>(kTransformParamTranslate)->getValueAtTime(5, 0);
     }
+};
+
+// Holds the tracking thread before its frames (TrackScheduler::setFrameStartHookForTesting()), from the time it is
+// created to the time it is opened or destroyed, so that what the test does in between (a stop, a deleted viewer)
+// happens before the next frame on any machine. The thread checks for a stop just after the hook. Each wait is bounded
+// by a minute, so that a test that fails can't hang.
+class TrackingGate
+{
+public:
+    TrackingGate()
+        : _state( std::make_shared<State>() )
+    {
+        std::shared_ptr<State> state = _state;
+        TrackScheduler::setFrameStartHookForTesting([state]() {
+            std::unique_lock<std::mutex> lock(state->mutex);
+            if ( !state->open && (state->framesLeft == 0) ) {
+                ++state->holds;
+                state->changed.notify_all();
+                state->changed.wait_for( lock, std::chrono::minutes(1), [&state]() {
+                    return state->open || (state->framesLeft > 0);
+                } );
+            }
+            if (state->framesLeft > 0) {
+                --state->framesLeft;
+            }
+        });
+    }
+
+    TrackingGate(const TrackingGate&) = delete;
+    TrackingGate& operator=(const TrackingGate&) = delete;
+
+    ~TrackingGate()
+    {
+        open();
+        TrackScheduler::setFrameStartHookForTesting( std::function<void()>() );
+    }
+
+    // true once the thread has been held count times (false after a minute)
+    bool waitForHolds(int count)
+    {
+        std::unique_lock<std::mutex> lock(_state->mutex);
+
+        return _state->changed.wait_for( lock, std::chrono::minutes(1), [this, count]() {
+            return _state->holds >= count;
+        } );
+    }
+
+    // lets one frame through, and holds the thread before the next one
+    void step()
+    {
+        std::lock_guard<std::mutex> lock(_state->mutex);
+        _state->framesLeft = 1;
+        _state->changed.notify_all();
+    }
+
+    // lets all the frames through
+    void open()
+    {
+        std::lock_guard<std::mutex> lock(_state->mutex);
+        _state->open = true;
+        _state->changed.notify_all();
+    }
+
+private:
+    struct State
+    {
+        std::mutex mutex;
+        std::condition_variable changed;
+        bool open = false;
+        int framesLeft = 0;
+        int holds = 0;
+    };
+
+    // shared with the hook, which the tracking thread may still run when the gate is destroyed
+    std::shared_ptr<State> _state;
 };
 } // anonymous namespace
 
@@ -841,7 +920,10 @@ TEST_F(TrackerHeadlessTest, PythonIsTrackingUntilTheEnd)
 
 // Tracker.stopTracking() called right after Tracker.startTracking(), before the tracking thread has taken the task,
 // stops the tracking: no frame is tracked. It did nothing when the thread was idle after a previous tracking, and the
-// tracking ran to its end (#2239). The first tracking (frame 2) leaves the thread idle.
+// tracking ran to its end (#2239). The first tracking (frame 2) leaves the thread idle. A gate holds the thread before
+// its first frame, so that the stop comes before that frame on any machine: the tracking thread ran frames between
+// the two calls, and the bound of one frame tracked before the stop failed, on Windows CI and on idle and loaded
+// Linux machines (#3127).
 TEST_F(TrackerHeadlessTest, PythonStopTrackingRightAfterStart)
 {
     if ( skipped() || !NatronTest::requirePlugins({ PLUGINID_OFX_CHECKERBOARD }, "openfx-misc") ) {
@@ -857,26 +939,34 @@ TEST_F(TrackerHeadlessTest, PythonStopTrackingRightAfterStart)
     center->setValueAtTime(1, 256., ViewSpec::all(), 0);
     center->setValueAtTime(1, 256., ViewSpec::all(), 1);
 
-    const std::string script =
+    const std::string getTracker =
+        "tracker = " + _tracker->getApp()->getAppIDString() + ".getNode('" + _tracker->getFullyQualifiedName() + "').getTrackerContext()\n";
+    // waits for the end of the tracking
+    const std::string waitForTheEnd =
         "import time\n"
-        "tracker = " + _tracker->getApp()->getAppIDString() + ".getNode('" + _tracker->getFullyQualifiedName() + "').getTrackerContext()\n"
         "deadline = time.time() + 60\n"
-        "tracker.startTracking(tracker.getAllTracks(), 1, 3, True)\n"
-        "while tracker.isTracking() and time.time() < deadline:\n"
-        "    time.sleep(0.01)\n"
-        "tracker.startTracking(tracker.getAllTracks(), 3, 50, True)\n"
-        "tracker.stopTracking()\n"
         "while tracker.isTracking() and time.time() < deadline:\n"
         "    time.sleep(0.01)\n"
         "ended = not tracker.isTracking()\n"
-        "del tracker\n"
+        "del tracker, deadline\n"
         "assert ended, 'the tracking did not end'\n"
-        "del ended, deadline\n";
+        "del ended\n";
     std::string error, output;
-    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
-    // the keyframes at frames 1 to 3: the first tracking, and none of the second one, or one if the tracking thread took
-    // the task and tracked its first frame before the stop (a loaded machine); without the fix: 49
-    EXPECT_LE( center->getKeyFramesCount(ViewSpec::all(), 0), 4 ) << "stopTracking() did not stop the tracking";
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(getTracker + "tracker.startTracking(tracker.getAllTracks(), 1, 3, True)\n" + waitForTheEnd, &error, &output) ) << error << output;
+    // the keyframe at frame 1 and frame 2, tracked
+    ASSERT_EQ( 2, center->getKeyFramesCount(ViewSpec::all(), 0) ) << "the first tracking did not track frame 2";
+    {
+        TrackingGate gate;
+        const std::string startAndStop = getTracker +
+                                         "tracker.startTracking(tracker.getAllTracks(), 3, 50, True)\n"
+                                         "tracker.stopTracking()\n"
+                                         "del tracker\n";
+        EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(startAndStop, &error, &output) ) << error << output;
+    }
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(getTracker + waitForTheEnd, &error, &output) ) << error << output;
+    // the keyframes at frames 1 and 2, and at frame 3, which the second tracking sets before its thread starts; without
+    // the stop: 49
+    EXPECT_EQ( 3, center->getKeyFramesCount(ViewSpec::all(), 0) ) << "stopTracking() did not stop the tracking";
     EXPECT_FALSE( _context->isTrackingQueuedOrActive() );
     // the events posted by the tracking
     QCoreApplication::processEvents();
@@ -902,9 +992,13 @@ TEST_F(TrackerHeadlessTest, TrackForwardClickedTwiceStops)
 
     KnobButtonPtr trackFw = knob<KnobButton>(kTrackerUIParamTrackFW);
     ASSERT_TRUE( bool(trackFw) );
-    trackFw->trigger(); // as ButtonParam.trigger() in Python
-    ASSERT_TRUE( _context->isTrackingQueuedOrActive() ) << "the Track Forward button did not start a tracking";
-    trackFw->trigger();
+    {
+        // holds the tracking thread before its first frame, so that the second click comes before it on any machine
+        TrackingGate gate;
+        trackFw->trigger(); // as ButtonParam.trigger() in Python
+        ASSERT_TRUE( _context->isTrackingQueuedOrActive() ) << "the Track Forward button did not start a tracking";
+        trackFw->trigger();
+    }
 
     QElapsedTimer timer;
     timer.start();
@@ -913,9 +1007,8 @@ TEST_F(TrackerHeadlessTest, TrackForwardClickedTwiceStops)
         QThread::msleep(10);
     }
     EXPECT_FALSE( _context->isTrackingQueuedOrActive() ) << "the tracking did not end";
-    // the keyframe at frame 1, and one more if the tracking thread tracked its first frame before the second click (a
-    // loaded machine); without the fix: 250
-    EXPECT_LE( center->getKeyFramesCount(ViewSpec::all(), 0), 2 ) << "the second click did not stop the tracking";
+    // the keyframe at frame 1; without the fix: 250
+    EXPECT_EQ( 1, center->getKeyFramesCount(ViewSpec::all(), 0) ) << "the second click did not stop the tracking";
     // a tracking stopped before its first frame doesn't move the timeline (it moved to the frame before the start)
     EXPECT_EQ( 1, _tracker->getApp()->getTimeLine()->currentFrame() );
     QCoreApplication::processEvents();
