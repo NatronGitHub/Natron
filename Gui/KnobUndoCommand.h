@@ -511,6 +511,7 @@ private:
     std::string _newExpr;
     bool _hasRetVar;
     int _dimension;
+    RotoItemKnobStates _itemStates; // the selected Roto items that kept their own value before the expression
 };
 
 // Unlink, or Remove Alias link (the right-click menu of a linked parameter or of an alias): its undo links the
