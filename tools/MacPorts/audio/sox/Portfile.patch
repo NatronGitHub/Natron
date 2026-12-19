@@ -1,0 +1,99 @@
+--- Portfile.orig	2026-12-19 16:49:54
++++ Portfile	2026-12-19 22:26:42
+@@ -4,15 +4,19 @@
+ 
+ name             sox
+ conflicts        play
+-version          14.4.2
+-revision            8
+-checksums           rmd160  738ac41a07f74f66e27cd642f786cc5815ca87ff \
+-                    sha256  81a6956d4330e75b5827316e44ae381e6f1e8928003c6aa45896da9041ea149c \
+-                    size    935449
++# Natron: sox_ng, the maintained fork of SoX 14.4.2 (unpatched CVEs, e.g. CVE-2026-111157).
++# --enable-replace installs the compatibility names (sox.h, sox.pc, the sox command), so that
++# openfx-arena's AudioCurve builds unchanged; the library is libsox_ng.5.dylib (was libsox.3.dylib).
++version          14.9.0.1
++revision            0
++distname         sox_ng-${version}
++checksums           rmd160  ece4db890f3b10136935da8a5a1cc0e89bfa26ee \
++                    sha256  0e17171b4a4963f431419c234ea81612bb4c5d2d44d934954abc0e4498d8863b \
++                    size    2525963
+ 
+ categories       audio
+ maintainers      nomaintainer
+-license          GPL-2+
++license          GPL-2+ LGPL-2.1+ GPL-2
+ 
+ description      the Swiss Army knife of audio manipulation
+ long_description \
+@@ -22,15 +26,14 @@
+ 	tools. It doesn't do anything very well, but sooner or later it \
+ 	comes in very handy.
+ 
+-homepage            https://sox.sourceforge.net
+-master_sites     sourceforge:project/sox/sox/${version}
+-use_bzip2        yes
++homepage            https://codeberg.org/sox_ng/sox_ng
++master_sites     https://codeberg.org/sox_ng/sox_ng/releases/download/sox_ng-${version}/
+ 
+ depends_build       path:bin/pkg-config:pkgconfig
+ 
+-patchfiles          curl.patch \
+-                    yosemite-libtool.patch \
+-                    warnings.patch
++# Natron: no patchfiles: warnings.patch comes from sox_ng, curl.patch (sox_ng has --with-curl:
++# run curl instead of wget for URL input) isn't needed, as AudioCurve reads local files, and
++# sox_ng's libtool 2.5.4 has the fix of yosemite-libtool.patch
+ 
+ platform darwin 11 {
+ 	# System grep fails: "grep: Regular expression too big"
+@@ -45,13 +48,10 @@
+ 		port:libiconv		\
+ 		port:libid3tag		\
+ 		port:libmad		\
+-		port:libmagic		\
+ 		port:libogg		\
+-		port:libopus		\
+ 		port:libpng		\
+ 		port:libsndfile		\
+ 		port:libvorbis		\
+-		port:opusfile		\
+ 		port:twolame		\
+ 		port:wavpack		\
+ 		port:zlib
+@@ -62,23 +62,32 @@
+ 		--disable-silent-rules	\
+ 		--disable-openmp	\
+ 		--enable-symlinks	\
++		--enable-replace	\
++		--without-ffmpeg	\
+ 		--without-libltdl	\
+ 		--with-distro=macosx
+ 
+-# additional formats
++
++# additional formats (Natron: no Opus: sox_ng's Opus reader, src/opus.c, is GPL 2.0 only, which
++# the DMGs, GPL 3.0 as a whole, can't include; no libmagic file-type detection and wget, not curl, for
++# URL input, as on Linux and Windows: AudioCurve reads local files)
+ configure.args-append \
+-		--with-magic		\
++		--without-magic		\
+ 		--with-png		\
+ 		--without-ladspa	\
++		--without-fftw	\
++		--without-speexdsp	\
+ 		--with-mad		\
+ 		--with-id3tag		\
+ 		--with-lame		\
+ 		--with-twolame		\
+ 		--with-oggvorbis	\
+-		--with-opus		\
++		--without-opus		\
+ 		--with-flac		\
+ 		--without-amrwb		\
+ 		--without-amrnb		\
++		--without-dolbyb	\
++		--without-ebur128	\
+ 		--with-wavpack		\
+ 		--with-sndfile		\
+ 		--with-mp3		\
