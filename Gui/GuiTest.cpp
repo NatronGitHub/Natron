@@ -1919,6 +1919,20 @@ py_clearMessageLog(PyObject* /*self*/,
 
 // ----------------------------------------------------------------- Node Graph (#2316)
 
+// the node UI of the node named nodeName (its fully qualified name), or NULL with a Python error set
+NodeGuiPtr
+nodeGuiFromName(const char* nodeName)
+{
+    GuiAppInstancePtr app = std::dynamic_pointer_cast<GuiAppInstance>( appPTR->getTopLevelInstance() );
+    NodePtr node = app ? app->getNodeByFullySpecifiedName(nodeName) : NodePtr();
+    NodeGuiPtr nodeUi = node ? std::dynamic_pointer_cast<NodeGui>( node->getNodeGui() ) : NodeGuiPtr();
+    if (!nodeUi) {
+        PyErr_Format(PyExc_ValueError, "no node named %s in a node graph", nodeName);
+    }
+
+    return nodeUi;
+}
+
 // getEdgeLine(node, inputNb): the arrow of an input of a node (inputNb >= 0), or its output arrow (-1), as
 // ((x1, y1), (x2, y2)) in the node graph coordinates of penEvent() (those of Effect.getPosition()): (x1, y1)
 // is the end at the node (the arrow head of an input), (x2, y2) the other end (the source node, or the tail
@@ -1934,15 +1948,11 @@ py_getEdgeLine(PyObject* /*self*/,
     if ( !PyArg_ParseTuple(args, "si", &nodeName, &inputNb) ) {
         return 0;
     }
-    GuiAppInstancePtr app = std::dynamic_pointer_cast<GuiAppInstance>( appPTR->getTopLevelInstance() );
-    NodePtr node = app ? app->getNodeByFullySpecifiedName(nodeName) : NodePtr();
-    NodeGuiPtr nodeUi = node ? std::dynamic_pointer_cast<NodeGui>( node->getNodeGui() ) : NodeGuiPtr();
+    NodeGuiPtr nodeUi = nodeGuiFromName(nodeName);
     if (!nodeUi) {
-        PyErr_Format(PyExc_ValueError, "no node named %s in a node graph", nodeName);
-
         return 0;
     }
-    if ( (inputNb < -1) || ( inputNb >= node->getNInputs() ) ) {
+    if ( (inputNb < -1) || ( inputNb >= nodeUi->getNode()->getNInputs() ) ) {
         PyErr_Format(PyExc_ValueError, "%s has no input %d", nodeName, inputNb);
 
         return 0;
@@ -1969,15 +1979,12 @@ inputArrowFromArgs(PyObject* args)
     if ( !PyArg_ParseTuple(args, "si", &nodeName, &inputNb) ) {
         return 0;
     }
-    GuiAppInstancePtr app = std::dynamic_pointer_cast<GuiAppInstance>( appPTR->getTopLevelInstance() );
-    NodePtr node = app ? app->getNodeByFullySpecifiedName(nodeName) : NodePtr();
-    NodeGuiPtr nodeUi = node ? std::dynamic_pointer_cast<NodeGui>( node->getNodeGui() ) : NodeGuiPtr();
+    NodeGuiPtr nodeUi = nodeGuiFromName(nodeName);
     if (!nodeUi) {
-        PyErr_Format(PyExc_ValueError, "no node named %s in a node graph", nodeName);
-
         return 0;
     }
-    Edge* edge = ( (inputNb >= 0) && ( inputNb < node->getNInputs() ) ) ? nodeUi->getInputArrow(inputNb) : 0;
+    const bool hasInput = (inputNb >= 0) && ( inputNb < nodeUi->getNode()->getNInputs() );
+    Edge* edge = hasInput ? nodeUi->getInputArrow(inputNb) : 0;
     if (!edge) {
         PyErr_Format(PyExc_ValueError, "%s has no input %d", nodeName, inputNb);
     }
