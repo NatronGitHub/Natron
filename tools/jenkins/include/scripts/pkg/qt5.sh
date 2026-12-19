@@ -49,7 +49,7 @@ fi
 if dobuild; then
     export QTDIR="$QT5PREFIX"
 fi
-if build_step && { force_build || { [ ! -s "$QT5PREFIX/lib/pkgconfig/Qt5Core.pc" ] || [ "$(env PKG_CONFIG_PATH=$QT5PREFIX/lib/pkgconfig:$PKG_CONFIG_PATH pkg-config --modversion Qt5Core)" != "$QT5_VERSION" ]; }; }; then
+if build_step && { force_build || { [ ! -s "$QT5PREFIX/lib/pkgconfig/Qt5Core.pc" ] || [ "$(env PKG_CONFIG_PATH=$QT5PREFIX/lib/pkgconfig:$PKG_CONFIG_PATH pkg-config --modversion Qt5Core)" != "$QT5_VERSION" ] || openssl_changed qt5; }; }; then
     start_build
     untar "$SRC_PATH/$QT5_TAR"
     pushd "qt-everywhere-src-${QT5_VERSION}"
@@ -60,6 +60,14 @@ if build_step && { force_build || { [ ! -s "$QT5PREFIX/lib/pkgconfig/Qt5Core.pc"
     for p in "${QT5_KDE_PATCHES[@]}"; do
         read -r m tag kde sha <<< "$p"
         ( cd "$m" && GIT_CEILING_DIRECTORIES="$(dirname "$PWD")" git apply -p1 --exclude='tests/*' "$SRC_PATH/$(qt5_kde_patch "$m" "$kde")" )
+    done
+    # OpenSSL 4 (pkg/openssl.sh), after KDE's patches: Qt's backports of qtbase 0e240204b59c
+    # (ASN.1 times parsed by OpenSSL) and e806630e694d (QTBUG-145221: the const X.509 API and the
+    # opaque ASN1_STRING of OpenSSL 4), the same files as MINGW-packages' qt5-base 0101 and 0102
+    # (from Arch Linux's qt5-base), which it applies on the same KDE commit. They build against
+    # OpenSSL 3 too.
+    for p in qtbase-${QT5_VERSION}-openssl4-1-asn1-time.patch qtbase-${QT5_VERSION}-openssl4-2.patch; do
+        patch -d qtbase -Np1 -i "$INC_PATH/patches/Qt5/$p"
     done
     # configure runs syncqt in a git checkout: the forwarding headers of the release tarball
     # (include/) don't have the ones of the headers that KDE's patches add (QtCore/qtsan_impl.h)
@@ -103,5 +111,6 @@ if build_step && { force_build || { [ ! -s "$QT5PREFIX/lib/pkgconfig/Qt5Core.pc"
     find $QT5PREFIX/ -name \*.prl -exec sed -i -e '/^QMAKE_PRL_BUILD_DIR/d' {} \;
     popd
     rm -rf "qt-everywhere-src-${QT5_VERSION}"
+    openssl_record qt5
     end_build
 fi

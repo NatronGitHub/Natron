@@ -1,6 +1,7 @@
 #!/bin/bash
-# Unit test of the licence installation of build-Linux-sdk.sh (install_licenses, untar, #2230), on
-# made-up source archives: run it after changing these functions. It needs no SDK: the functions
+# Unit test of functions of build-Linux-sdk.sh: the OpenSSL rebuild records (openssl_changed,
+# openssl_record) and the licence installation (install_licenses, untar, #2230), on made-up source
+# archives: run it after changing these functions. It needs no SDK: the functions
 # are read from build-Linux-sdk.sh (BASH_UNDER_TEST=/bin/bash runs them with another bash).
 # step and dobuild are used by the functions read from build-Linux-sdk.sh
 # shellcheck disable=SC2034,SC2329
@@ -34,6 +35,29 @@ check() {
         failed=1
     fi
 }
+
+# openssl_changed and openssl_record (an SDK update rebuilds the OpenSSL users when the OpenSSL
+# major version changes), with a pkg-config stand-in that prints $FAKE_OPENSSL
+for f in openssl_major openssl_changed openssl_record; do
+    eval "$(sed -n "/^function $f()$/,/^}/p" "$here/build-Linux-sdk.sh")"
+done
+mkdir -p "$tmp/fakebin"
+printf '#!/bin/sh\necho "$FAKE_OPENSSL"\n' > "$tmp/fakebin/pkg-config"
+chmod +x "$tmp/fakebin/pkg-config"
+changed() { if PATH="$tmp/fakebin:$PATH" openssl_changed "$1"; then echo yes; else echo no; fi; }
+(
+    export SDK_HOME="$tmp/ossl-sdk" FAKE_OPENSSL=3.6.1
+    check "openssl: a package without a record is rebuilt" yes "$(changed curl)"
+    PATH="$tmp/fakebin:$PATH" openssl_record curl
+    check "openssl: the record is the major version" 3 "$(cat "$SDK_HOME/share/natron-sdk/curl.openssl")"
+    check "openssl: the same major version is not rebuilt" no "$(changed curl)"
+    FAKE_OPENSSL=4.1.1
+    check "openssl: another major version is rebuilt" yes "$(changed curl)"
+    PATH="$tmp/fakebin:$PATH" openssl_record curl
+    check "openssl: after its rebuild, it is not rebuilt again" no "$(changed curl)"
+    check "openssl: each package has its own record" yes "$(changed qt6)"
+    exit "$failed"
+) || failed=1
 
 # the files under $SDK_HOME/share/licenses, with the contents of the regular ones
 licenses() {

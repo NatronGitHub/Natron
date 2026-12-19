@@ -9,7 +9,7 @@ GIT_SITE="https://www.kernel.org/pub/software/scm/git"
 if download_step; then
     download "$GIT_SITE" "$GIT_TAR" "$GIT_SHA256"
 fi
-if build_step && { force_build || { [ ! -s "$SDK_HOME/bin/git" ] || [ "$("${SDK_HOME}/bin/git" --version)" != "git version $GIT_VERSION" ] ; }; }; then
+if build_step && { force_build || { [ ! -s "$SDK_HOME/bin/git" ] || [ "$("${SDK_HOME}/bin/git" --version)" != "git version $GIT_VERSION" ] || openssl_changed git; }; }; then
     start_build
     untar "$SRC_PATH/$GIT_TAR"
     pushd "git-${GIT_VERSION}"
@@ -18,5 +18,6 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/bin/git" ] || [ "$("${SDK_
     make install
     popd
     rm -rf "git-${GIT_VERSION}"
+    openssl_record git
     end_build
 fi

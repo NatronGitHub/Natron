@@ -10,7 +10,7 @@ LIBARCHIVE_SITE="https://github.com/libarchive/libarchive/releases/download/v${L
 if download_step; then
     download "$LIBARCHIVE_SITE" "$LIBARCHIVE_TAR" "$LIBARCHIVE_SHA256"
 fi
-if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/pkgconfig/libarchive.pc" ] || [ "$(pkg-config --modversion libarchive)" != "$LIBARCHIVE_VERSION" ]; }; }; then
+if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/pkgconfig/libarchive.pc" ] || [ "$(pkg-config --modversion libarchive)" != "$LIBARCHIVE_VERSION" ] || openssl_changed libarchive; }; }; then
     start_build
     untar "$SRC_PATH/$LIBARCHIVE_TAR"
     pushd "libarchive-${LIBARCHIVE_VERSION}"
@@ -19,5 +19,6 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/pkgconfig/libarchive.p
     make install
     popd
     rm -rf "libarchive-${LIBARCHIVE_VERSION}"
+    openssl_record libarchive
     end_build
 fi

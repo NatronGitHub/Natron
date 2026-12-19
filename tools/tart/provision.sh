@@ -492,7 +492,11 @@ step_tools() {
         texinfo ncdu1 meson ninja help2man unzip tcl expect
     # Google Test for the Tests binary (Tests/CMakeLists.txt; a static library, not in the DMG)
     $PORT install gtest
-    $PORT install privoxy     # HTTP->SOCKS proxy for pip in VMs without direct internet access
+    # HTTP->SOCKS proxy for pip in VMs without direct internet access (start_http_proxy), which
+    # only forwards: without its default +https_inspection, which links OpenSSL (privoxy 4.2.0's
+    # openssl.c doesn't build against the overlay's OpenSSL 4). Built from source either way (no
+    # binary archive: GPL-2 with OpenSSL, or a non-default variant); without OpenSSL, it builds.
+    $PORT install privoxy -https_inspection
 }
 
 # pango without X11, like cairo and glib2 (its default +x11, which librsvg's binary archive brings
@@ -1113,6 +1117,31 @@ step_update() {
         $PORT -n upgrade --enforce-variants poppler -boost
     fi
     prune_boosts
+    # privoxy without HTTPS inspection (step_tools), for the images created before, before the
+    # outdated ports are upgraded (an older privoxy would be upgraded with its +https_inspection,
+    # and 4.2.0's openssl.c doesn't build against OpenSSL 4) and before the OpenSSL 3 rebuild
+    # below (which would rebuild it the same way): installing the other variant activates it.
+    # Then the replaced image, and the ports that only the inspection variant pulled in, if
+    # unrequested and unused.
+    local pv pleft="" prequested
+    if port -q installed privoxy 2>/dev/null | grep '(active)' | grep -q '+https_inspection'; then
+        echo "===== reinstalling privoxy -https_inspection"
+        $PORT install privoxy -https_inspection
+    fi
+    for pv in $(port -q installed privoxy 2>/dev/null | awk '!/\(active\)/ && /\+https_inspection/ {print $2}'); do
+        $PORT -f uninstall privoxy "$pv"
+    done
+    prequested=$(port -q echo requested 2>/dev/null | awk '{print $1}') || prequested=""
+    for pv in privoxy-pki-bundle apple-pki-bundle sf-pwgen; do
+        if [ -n "$(port -q installed "$pv" 2>/dev/null)" ] && ! grep -qx "$pv" <<< "$prequested"; then
+            pleft="$pleft $pv"
+        fi
+    done
+    # shellcheck disable=SC2086 # one word per port
+    if [ -n "$pleft" ] && group_unused $pleft; then
+        echo "===== uninstalling the ports of privoxy's HTTPS inspection (unused):$pleft"
+        uninstall_all $pleft
+    fi
     local outdated bundled v
     outdated=$(port -q echo outdated | awk '{print $1}')
     # BUNDLE_ONLY_REBUILD=1: only the outdated ports whose files go into the DMG and their
@@ -1207,6 +1236,29 @@ step_update() {
     elif group_unused opencolorio1; then
         echo "===== uninstalling opencolorio1 (unused)"
         uninstall_all opencolorio1
+    fi
+    # OpenSSL 3, for the images created before the overlay's openssl shim selected OpenSSL 4. The
+    # ports that linked it through the shim record libexec/openssl3's install names, which stay
+    # valid while openssl3 is installed, so rev-upgrade doesn't rebuild them: rebuild the shim's
+    # dependents that still link libexec/openssl3 (INSTALL_MACOS.md), then uninstall openssl3 if
+    # nothing uses it. build-OSX-installer.sh fails if the app links OpenSSL 3.
+    local p stale=""
+    for p in $(port -q dependents openssl 2>/dev/null); do
+        # Under pipefail: otool fails on the scripts in bin/, and grep -q would kill it with
+        # SIGPIPE, so the inner pipeline's status is ignored and grep reads all its input.
+        if { port -q contents "$p" | grep -E '\.(dylib|so)$|/bin/[^/]+$' |
+                xargs otool -L 2>/dev/null || true; } | grep 'libexec/openssl3/' >/dev/null; then
+            stale="$stale $p"
+        fi
+    done
+    if [ -n "$stale" ]; then
+        echo "===== rebuilding the ports that still link OpenSSL 3:$stale"
+        # shellcheck disable=SC2086 # one word per port
+        $PORT -n upgrade --force $stale
+    fi
+    if group_unused openssl3; then
+        echo "===== uninstalling openssl3 (unused)"
+        uninstall_all openssl3
     fi
     # ImageMagick 7 for openfx-arena (Natron 2.6), for the images created before step_libs had it
     if ! port -q installed ImageMagick7 2>/dev/null | grep -q '+natron.*(active)'; then

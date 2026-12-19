@@ -35,7 +35,7 @@ if dobuild; then
     export QTDIR="$QT6PREFIX"
 fi
 qt6_config_version() { echo "$QT6PREFIX/lib/cmake/Qt6Core/Qt6CoreConfigVersion.cmake"; }
-if build_step && { force_build || [ ! -s "$(qt6_config_version)" ] || ! grep -qF "set(PACKAGE_VERSION \"$QT6_VERSION\")" "$(qt6_config_version)"; }; then
+if build_step && { force_build || [ ! -s "$(qt6_config_version)" ] || ! grep -qF "set(PACKAGE_VERSION \"$QT6_VERSION\")" "$(qt6_config_version)" || openssl_changed qt6; }; then
     start_build
     for r in $QT6_REPOSITORIES; do
         untar "$SRC_PATH/$(qt6_tar "$r")"
@@ -91,5 +91,6 @@ if build_step && { force_build || [ ! -s "$(qt6_config_version)" ] || ! grep -qF
     for r in $QT6_REPOSITORIES; do
         rm -rf "$r-everywhere-src-${QT6_VERSION}"
     done
+    openssl_record qt6
     end_build
 fi
