@@ -1,0 +1,2 @@
+ahead
+librsvg 2.63.5 (upstream 2.58.5, a series with no fix for CVE-2026-96889), built with meson and cargo-c as upstream librsvg-devel, without AVIF (as the Windows and Linux SDKs); unpin when upstream librsvg reaches 2.63.5 or a later release with the fix
