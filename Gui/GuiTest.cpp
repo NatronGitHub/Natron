@@ -1919,6 +1919,20 @@ py_clearMessageLog(PyObject* /*self*/,
 
 // ----------------------------------------------------------------- Node Graph (#2316)
 
+// the node UI of the node named nodeName (its fully qualified name), or NULL with a Python error set
+NodeGuiPtr
+nodeGuiFromName(const char* nodeName)
+{
+    GuiAppInstancePtr app = std::dynamic_pointer_cast<GuiAppInstance>( appPTR->getTopLevelInstance() );
+    NodePtr node = app ? app->getNodeByFullySpecifiedName(nodeName) : NodePtr();
+    NodeGuiPtr nodeUi = node ? std::dynamic_pointer_cast<NodeGui>( node->getNodeGui() ) : NodeGuiPtr();
+    if (!nodeUi) {
+        PyErr_Format(PyExc_ValueError, "no node named %s in a node graph", nodeName);
+    }
+
+    return nodeUi;
+}
+
 // getEdgeLine(node, inputNb): the arrow of an input of a node (inputNb >= 0), or its output arrow (-1), as
 // ((x1, y1), (x2, y2)) in the node graph coordinates of penEvent() (those of Effect.getPosition()): (x1, y1)
 // is the end at the node (the arrow head of an input), (x2, y2) the other end (the source node, or the tail
@@ -1934,15 +1948,11 @@ py_getEdgeLine(PyObject* /*self*/,
     if ( !PyArg_ParseTuple(args, "si", &nodeName, &inputNb) ) {
         return 0;
     }
-    GuiAppInstancePtr app = std::dynamic_pointer_cast<GuiAppInstance>( appPTR->getTopLevelInstance() );
-    NodePtr node = app ? app->getNodeByFullySpecifiedName(nodeName) : NodePtr();
-    NodeGuiPtr nodeUi = node ? std::dynamic_pointer_cast<NodeGui>( node->getNodeGui() ) : NodeGuiPtr();
+    NodeGuiPtr nodeUi = nodeGuiFromName(nodeName);
     if (!nodeUi) {
-        PyErr_Format(PyExc_ValueError, "no node named %s in a node graph", nodeName);
-
         return 0;
     }
-    if ( (inputNb < -1) || ( inputNb >= node->getNInputs() ) ) {
+    if ( (inputNb < -1) || ( inputNb >= nodeUi->getNode()->getNInputs() ) ) {
         PyErr_Format(PyExc_ValueError, "%s has no input %d", nodeName, inputNb);
 
         return 0;
@@ -1957,6 +1967,49 @@ py_getEdgeLine(PyObject* /*self*/,
     const QPointF p2 = root ? edge->mapToItem( root, edge->line().p2() ) : edge->mapToScene( edge->line().p2() );
 
     return Py_BuildValue( "((dd)(dd))", p1.x(), p1.y(), p2.x(), p2.y() );
+}
+
+// the arrow of an input of a node, from the arguments (node, inputNb), or NULL with a Python error set
+Edge*
+inputArrowFromArgs(PyObject* args)
+{
+    const char* nodeName = 0;
+    int inputNb = 0;
+
+    if ( !PyArg_ParseTuple(args, "si", &nodeName, &inputNb) ) {
+        return 0;
+    }
+    NodeGuiPtr nodeUi = nodeGuiFromName(nodeName);
+    if (!nodeUi) {
+        return 0;
+    }
+    const bool hasInput = (inputNb >= 0) && ( inputNb < nodeUi->getNode()->getNInputs() );
+    Edge* edge = hasInput ? nodeUi->getInputArrow(inputNb) : 0;
+    if (!edge) {
+        PyErr_Format(PyExc_ValueError, "%s has no input %d", nodeName, inputNb);
+    }
+
+    return edge;
+}
+
+// isEdgeDashed(node, inputNb): whether the arrow of an input of a node is drawn dashed.
+PyObject*
+py_isEdgeDashed(PyObject* /*self*/,
+                PyObject* args)
+{
+    Edge* edge = inputArrowFromArgs(args);
+
+    return edge ? PyBool_FromLong( edge->isDashed() ) : 0;
+}
+
+// isEdgeFaded(node, inputNb): whether the arrow of an input of a node is drawn faded (an optional input).
+PyObject*
+py_isEdgeFaded(PyObject* /*self*/,
+               PyObject* args)
+{
+    Edge* edge = inputArrowFromArgs(args);
+
+    return edge ? PyBool_FromLong( edge->isFaded() ) : 0;
 }
 
 // getVisibleRect(graph="NodeGraph"): the part of a node graph shown in its view, as (x, y, width, height) in
@@ -2143,6 +2196,13 @@ PyMethodDef guiTestMethods[] = {
       "The arrow of the input inputNb of node (its fully qualified name), or its output arrow (inputNb -1), in "
       "the node graph coordinates of penEvent(): (x1, y1) is the end at the node, (x2, y2) the other end. "
       "None if the arrow is hidden." },
+    { "isEdgeDashed", py_isEdgeDashed, METH_VARARGS,
+      "isEdgeDashed(node, inputNb) -> bool\n"
+      "Whether the arrow of the input inputNb of node (its fully qualified name) is drawn dashed." },
+    { "isEdgeFaded", py_isEdgeFaded, METH_VARARGS,
+      "isEdgeFaded(node, inputNb) -> bool\n"
+      "Whether the arrow of the input inputNb of node (its fully qualified name) is drawn faded, as that of an "
+      "optional input." },
     { "getVisibleRect", py_getVisibleRect, METH_VARARGS,
       "getVisibleRect(graph='NodeGraph') -> (x, y, width, height)\n"
       "The part of a node graph (as for penEvent()) shown in its view, in the node graph coordinates of "
