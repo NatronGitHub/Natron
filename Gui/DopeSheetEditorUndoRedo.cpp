@@ -106,10 +106,13 @@ moveGroupNode(DopeSheetEditor* model,
     NodeGroup *group = node->isEffectGroup();
 
     assert(group);
-    NodesList nodes;
-    group->getNodes_recursive(nodes, true);
+    // the nodes directly inside the group: a group inside it moves its own (the recursive call below), once
+    const NodesList nodes = group->getNodes();
 
-    for (NodesList::iterator it = nodes.begin(); it != nodes.end(); ++it) {
+    for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        if ( !(*it)->isActivated() ) {
+            continue;
+        }
         NodeGuiPtr nodeGui = std::dynamic_pointer_cast<NodeGui>( (*it)->getNodeGui() );
         assert(nodeGui);
         std::string pluginID = (*it)->getPluginID();
