@@ -561,53 +561,31 @@ Gui::removeViewerTab(ViewerTab* tab,
         _imp->_activeViewer = 0;
     }
     tab->abortRendering();
-    NodeGraph* graph = 0;
-    NodeGroup* isGrp = 0;
-    NodeCollectionPtr collection;
-    if ( tab->getInternalNode() && tab->getInternalNode()->getNode() ) {
-        NodeCollectionPtr collection = tab->getInternalNode()->getNode()->getGroup();
-        isGrp = dynamic_cast<NodeGroup*>( collection.get() );
-    }
-
-
-    if (isGrp) {
-        NodeGraphI* graph_i = isGrp->getNodeGraph();
-        assert(graph_i);
-        graph = dynamic_cast<NodeGraph*>(graph_i);
-    } else {
-        graph = getNodeGraph();
-    }
-    assert(graph);
-    if (!graph) {
-        throw std::logic_error("");
-    }
-
-    ViewerTab* lastSelectedViewer = graph->getLastSelectedViewer();
-
-    if (lastSelectedViewer == tab) {
-        bool foundOne = false;
-        NodesList nodes;
-        if (collection) {
-            nodes = collection->getNodes();
+    // Every node graph (the main one, a group's) whose last selected viewer, the one its player shortcuts go to, is
+    // this tab gets another viewer of its group, or none: it kept the deleted tab. The tab's group is not known here:
+    // on the path that deletes it (ViewerGL::removeGUI(), from ~ViewerInstance), the tab has no viewer node any more.
+    // The viewer tabs are searched, not the groups' nodes: the viewer node may be being destroyed under the lock of
+    // its group's nodes.
+    std::list<NodeGraph*> graphs = _imp->_groups;
+    graphs.push_front( getNodeGraph() );
+    for (NodeGraph * graph : graphs) {
+        if ( !graph || (graph->getLastSelectedViewer() != tab) ) {
+            continue;
         }
-        for (NodesList::iterator it = nodes.begin(); it != nodes.end(); ++it) {
-            ViewerInstance* isViewer = (*it)->isEffectViewer();
-            if ( !isViewer || ( isViewer == tab->getInternalNode() ) || !(*it)->isActivated() ) {
-                continue;
+        ViewerTab* other = 0;
+        NodeCollectionPtr group = graph->getGroup();
+        if (group) {
+            QMutexLocker l(&_imp->_viewerTabsMutex);
+            for (ViewerTab * t : _imp->_viewerTabs) {
+                ViewerInstance* isViewer = t->getInternalNode();
+                NodePtr node = isViewer ? isViewer->getNode() : NodePtr();
+                if ( (t != tab) && node && node->isActivated() && (node->getGroup() == group) ) {
+                    other = t;
+                    break;
+                }
             }
-            OpenGLViewerI* viewerI = isViewer->getUiContext();
-            assert(viewerI);
-            ViewerGL* glViewer = dynamic_cast<ViewerGL*>(viewerI);
-            assert(glViewer);
-            if (glViewer) {
-                graph->setLastSelectedViewer( glViewer->getViewerTab() );
-            }
-            foundOne = true;
-            break;
         }
-        if (!foundOne) {
-            graph->setLastSelectedViewer(0);
-        }
+        graph->setLastSelectedViewer(other);
     }
 
     ViewerInstance* internalViewer = tab->getInternalNode();

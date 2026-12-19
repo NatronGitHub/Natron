@@ -169,6 +169,9 @@ public:
 
 private:
 
+    /// The viewer is destroyed: the effects whose calling viewport for the overlays it is have none any more (#2753)
+    void forgetViewportOfOverlays();
+
     /// Whether a drag started in this viewer is still going on (a mouse button is down)
     bool isDraggingOverlays() const;
 
