@@ -1,5 +1,6 @@
-# A PyPlug for Tests/gui/headless_roto_pyplug_2_5.py (found through NATRON_PLUGIN_PATH): a Roto node with a feathered
-# square whose operator is "from", made by the script when the PyPlug is instantiated, also when a project loads.
+# A PyPlug for Tests/gui/headless_roto_pyplug_2_5.py and Tests/gui/test_roto_pyplug_base_layer_removed.py (found
+# through NATRON_PLUGIN_PATH): a Roto node with a feathered square whose operator is "from", made by the script when the
+# PyPlug is instantiated, also when a project loads.
 
 
 def getPluginID():

@@ -705,14 +705,16 @@ foreach(_natron_gui_test ${NatronGuiTests_SCRIPTS})
             "OFX_PLUGIN_PATH=${_natron_gui_test_ofx_path}")
     endif()
 endforeach()
-# the PyPlug that test_pyplug_export_version.py exports (#1527), the one that test_graph_par_reformat.py
-# creates with the Tab dialog, and the one that test_paste_pyplug_inner_edits.py copies (#2541)
 # the files of Natron 2.5 that test_callbacks_natron25_copies.py loads
 if(TEST gui.callbacks_natron25_copies)
     set_property(TEST gui.callbacks_natron25_copies APPEND PROPERTY ENVIRONMENT "NATRON_TEST_DATA=${CMAKE_CURRENT_SOURCE_DIR}/data")
 endif()
+# the PyPlug that test_pyplug_export_version.py exports (#1527), the one that test_graph_par_reformat.py
+# creates with the Tab dialog, the one that test_paste_pyplug_inner_edits.py copies (#2541), and the ones whose Roto
+# nodes test_roto_pyplug_base_layer_removed.py empties (#2540)
 if(TEST gui.pyplug_export_version)
-    set_property(TEST gui.pyplug_export_version gui.graph_par_reformat gui.paste_pyplug_inner_edits APPEND PROPERTY ENVIRONMENT
+    set_property(TEST gui.pyplug_export_version gui.graph_par_reformat gui.paste_pyplug_inner_edits
+        gui.roto_pyplug_base_layer_removed APPEND PROPERTY ENVIRONMENT
         "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
 endif()
 # splitting a pane with an OpenGL view in it gives no OpenGL error: an incomplete framebuffer (Qt's warning),

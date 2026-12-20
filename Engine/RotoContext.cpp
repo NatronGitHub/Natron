@@ -1170,11 +1170,17 @@ RotoContext::save(RotoContextSerialization* obj) const
     obj->_featherLink = _imp->featherLink;
     obj->_rippleEdit = _imp->rippleEdit;
 
-    ///There must always be the base layer
-    assert( !_imp->layers.empty() );
-
-    ///Serializing this layer will recursively serialize everything
-    _imp->layers.front()->save( dynamic_cast<RotoItemSerialization*>(&obj->_baseLayer) );
+    if ( _imp->layers.empty() ) {
+        // no base layer (it was deleted): an empty one, as a new node has (see NodeSerialization, #2540). The cast
+        // only gives the temporary layer its context, which it keeps as a weak pointer: neither the layer nor its
+        // save() modifies the context.
+        const RotoLayer emptyBaseLayer( std::const_pointer_cast<RotoContext>( shared_from_this() ),
+                                        std::string(kRotoLayerBaseName) + "1", RotoLayerPtr() );
+        emptyBaseLayer.save(&obj->_baseLayer);
+    } else {
+        ///Serializing this layer will recursively serialize everything
+        _imp->layers.front()->save( dynamic_cast<RotoItemSerialization*>(&obj->_baseLayer) );
+    }
 
     ///the age of the context is not serialized as the images are wiped from the cache anyway
 

@@ -45,6 +45,32 @@
 
 NATRON_NAMESPACE_ENTER
 
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// Whether node is inside a PyPlug, or inside a Group or a PyPlug inside one: the nodes that the script of a PyPlug
+// makes. It is also true for a few nodes that the project makes instead (a node that a script added to the PyPlug's
+// graph, the nodes of an edited PyPlug or of one loaded from its saved Group): for those, the empty base layer that
+// they save loads as the one that a new Roto node has, as if they had saved none.
+bool
+hasPyPlugAncestor(const Node& node)
+{
+    NodeCollectionPtr collection = node.getGroup();
+    while (const NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>(collection)) {
+        const NodePtr groupNode = group->getNode();
+        if (!groupNode) {
+            return false;
+        }
+        if ( groupNode->isPyPlug() ) {
+            return true;
+        }
+        collection = groupNode->getGroup();
+    }
+
+    return false;
+}
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
 NodeSerialization::NodeSerialization(const NodePtr & n,
                                      bool serializeInputs)
     : _isNull(true)
@@ -197,7 +223,10 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
         }
 
         RotoContextPtr roto = n->getRotoContext();
-        if ( roto && !roto->isEmpty() ) {
+        // A Roto node without a layer (its base layer was removed) saves no Roto context, except a node that the script
+        // of a PyPlug makes: it saves an empty base layer, which replaces the layer and the shapes that the script makes
+        // when the project loads (#2540). The file format doesn't change: Natron 2.5 reads it.
+        if ( roto && ( !roto->isEmpty() || hasPyPlugAncestor(*n) ) ) {
             _hasRotoContext = true;
             roto->save(&_rotoContext);
         } else {
