@@ -1093,10 +1093,11 @@ TabWidget::insertTab(int index,
         _imp->tabBar->updateGeometry(); //< necessary
         _imp->modifyingTabBar = false;
 
+        // not the current tab: a hidden child of this pane, which makeCurrentTab() shows in its layout when the tab
+        // is selected (shown here, it was a stray widget over its parent)
         QWidget* w = widget->getWidget();
-        if ( !w->isVisible() ) {
-            w->setVisible(true);
-        }
+        w->setParent(this);
+        w->setVisible(false);
 
         l.unlock();
         _imp->declareTabToPython( widget, object->getScriptName() );
@@ -1194,6 +1195,17 @@ TabWidget::removeTab(int index,
             }
         }
         //tab->setParent(_imp->gui);
+    }
+
+    if (isPyPanel) {
+        // A removed Python panel lives on while Python holds a reference to it: hide it and make it a
+        // child of the Gui, as the other tabs below, so that ~Gui() deletes it with the panels in no
+        // pane, before the Gui data that ~PyPanel() updates. Left a child of this pane, it would be
+        // deleted with the pane, after that data, and Natron would hang at exit.
+        w->setVisible(false);
+        if (_imp->gui) {
+            w->setParent(_imp->gui);
+        }
     }
 
     // Note: The tab may get destroyed inside this call if the python variable on the app

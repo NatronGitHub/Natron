@@ -74,9 +74,8 @@ Managing tabs
 To insert tabs in the TabWidget you can call either :func:`appendTab(tab)<NatronGui.PyTabWidget.appendTab>`
 or :func:`insertTab(index,tab)<NatronGui.PyTabWidget.insertTab>`.
 
-.. warning::
-
-    Note that to insert a tab, it must be first removed from the tab into which it was.
+A tab that is in another pane is first removed from it, as with
+:func:`moveTab(tab,pane)<NatronGui.GuiApp.moveTab>`; a tab that is already in this pane stays where it is.
 
 To remove a tab, use the function :func:`removeTab(tab)<NatronGui.PyTabWidget.removeTab>` on the parent :doc:`PyTabWidget`
 
@@ -106,7 +105,8 @@ Member functions description
 
     :param tab: `QWidget <https://doc.qt.io/qtforpython-6/PySide6/QtWidgets/QWidget.html>`_
 
-Appends a new tab to the tab widget and makes it current.
+Appends a new tab to the tab widget and makes it current. A *tab* of another pane is removed from it first.
+Returns False if *tab* is already in this pane, which then does not change.
 
 
 
@@ -189,7 +189,8 @@ Returns the name of the tab at the given *index* if it exists or an empty string
     :param tab: `QWidget <https://doc.qt.io/qtforpython-6/PySide6/QtWidgets/QWidget.html>`_
     :param index: :class:`int`
 
-Inserts the given *tab* at the given *index* in this tab-widget.
+Inserts the given *tab* at the given *index* in this tab-widget. A *tab* of another pane is removed from it
+first; a *tab* already in this pane stays where it is.
 
 
 .. method:: PyTabWidget.removeTab(tab)

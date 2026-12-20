@@ -616,12 +616,44 @@ PyTabWidget::paneOrRaise() const
     return tab;
 }
 
+// The pane of which tab is a tab, or null.
+static TabWidget*
+paneOfTab(const TabWidget* anyPane,
+          const PanelWidget* tab)
+{
+    const std::list<TabWidget*>& panes = anyPane->getGui()->getPanes();
+
+    typedef std::list<TabWidget*>::const_iterator PaneIt;
+    for (PaneIt it = panes.begin(); it != panes.end(); ++it) {
+        for (int i = 0; i < (*it)->count(); ++i) {
+            if ( (*it)->tabAt(i) == tab ) {
+                return *it;
+            }
+        }
+    }
+
+    return 0;
+}
+
+// As GuiApp.moveTab() (TabWidget::moveTab()): a tab of another pane is removed from it first, and a tab of this
+// pane stays where it is (a pane that lists a tab twice shows it in one place only).
 bool
 PyTabWidget::appendTab(PyPanel* tab)
 {
     TabWidget* pane = paneOrRaise();
 
-    return pane ? pane->appendTab(tab, tab) : false;
+    if (!pane || !tab) {
+        return false;
+    }
+    TabWidget* from = paneOfTab(pane, tab);
+    if (from == pane) {
+        return false;
+    }
+    if (from) {
+        from->removeTab(tab, false);
+    }
+
+    return pane->appendTab(tab, tab);
 }
 
 void
@@ -630,9 +662,17 @@ PyTabWidget::insertTab(int index,
 {
     TabWidget* pane = paneOrRaise();
 
-    if (pane) {
-        pane->insertTab(index, QIcon(), tab, tab);
+    if (!pane || !tab) {
+        return;
     }
+    TabWidget* from = paneOfTab(pane, tab);
+    if (from == pane) {
+        return;
+    }
+    if (from) {
+        from->removeTab(tab, false);
+    }
+    pane->insertTab(index, QIcon(), tab, tab);
 }
 
 void
