@@ -503,13 +503,18 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    Whether the viewers render in draft mode, as they do during the drag of an overlay: ``False`` once the
    drag is over.
 
-.. function:: setFocus(target)
+.. function:: setFocus(target, reason='other')
 
    A programmatic ``QWidget::setFocus()`` on *target* (as for :func:`penEvent`), resolved through its
    focus proxies: what a Python callback or Natron's own code can do, e.g. during a drag, which no user
    action can (a pointer held down keeps the focus where the drag started). With the synthetic focus, the
    synthetic focus moves as the real one would; in a window deactivated by :func:`setWindowActive`, the
-   widget gets it when the window is activated again.
+   widget gets it when the window is activated again. With *reason* ``'mouse'``, the focus is the one that
+   Qt gives for a mouse wheel over a widget that takes the wheel focus (``Qt::MouseFocusReason``), which
+   the harness's wheel events don't give, since they are not spontaneous; the reason applies only in an
+   active window. The numeric fields, which refuse the focus of a wheel in their ``focusInEvent()`` through
+   ``GuiTest::clearFocus()``, lose the synthetic focus too; a widget that calls ``QWidget::clearFocus()``
+   keeps it.
 
 .. function:: setWindowActive(target, active)
 

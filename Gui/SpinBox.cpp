@@ -687,7 +687,7 @@ SpinBox::focusInEvent(QFocusEvent* e)
     if (e->reason() == Qt::MouseFocusReason) {
         Qt::MouseButtons buttons = QApplication::mouseButtons();
         if ( !(buttons & Qt::LeftButton) && !(buttons & Qt::RightButton) ) {
-            this->clearFocus();
+            GuiTest::clearFocus(this); // this->clearFocus(), and the synthetic focus of the GUI tests
 
             return;
         }
