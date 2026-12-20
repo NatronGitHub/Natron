@@ -264,10 +264,12 @@ public:
 
     void copyNodesInternal(const NodesGuiList& selection, NodeClipBoard & clipboard);
     // allCreated, if not NULL: whether every node of the clipboard was pasted, with every node inside it (#2822)
+    // insertAfter: a single pasted node is placed and connected after it, as a node created with insertAfter selected
     void pasteNodesInternal(const NodeClipBoard & clipboard, const QPointF& scenPos,
                             bool useUndoCommand,
                             std::list<std::pair<std::string, NodeGuiPtr> > *newNodes,
-                            bool* allCreated = NULL);
+                            bool* allCreated = NULL,
+                            const NodeGuiPtr& insertAfter = NodeGuiPtr());
 
     /**
      * @brief Create a new node given the serialization of another one

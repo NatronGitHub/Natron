@@ -212,7 +212,9 @@ public:
     bool pasteCliboard(const NodeClipBoard& clipboard, std::list<std::pair<std::string, NodeGuiPtr> >* newNodes);
 
     void duplicateSelectedNodes(const QPointF& pos);
-    bool pasteNodeClipBoards(const QPointF& pos);
+    // insertAfterSelection: a single pasted node is placed and connected after the selected node, if one is selected,
+    // as a created node (Edit > Paste and the graph's Paste menu; not GuiApp.pasteNodes())
+    bool pasteNodeClipBoards(const QPointF& pos, bool insertAfterSelection = false);
     // whether text is a copy of nodes (the system clipboard's text after copySelectedNodes())
     static bool isNodeClipBoardText(const QString& text);
     void cloneSelectedNodes(const QPointF& pos);
@@ -268,7 +270,7 @@ public Q_SLOTS:
     void copySelectedNodes();
 
     void cutSelectedNodes();
-    bool pasteNodeClipBoards();
+    bool pasteNodeClipBoards(bool insertAfterSelection = false);
     void duplicateSelectedNodes();
     void cloneSelectedNodes();
     void decloneSelectedNodes();

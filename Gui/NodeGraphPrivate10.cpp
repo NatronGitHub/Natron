@@ -212,7 +212,8 @@ NodeGraphPrivate::pasteNodesInternal(const NodeClipBoard & clipboard,
                                      const QPointF& scenePos,
                                      bool useUndoCommand,
                                      std::list<std::pair<std::string, NodeGuiPtr> > *newNodes,
-                                     bool* allCreated)
+                                     bool* allCreated,
+                                     const NodeGuiPtr& insertAfter)
 {
     if (allCreated) {
         *allCreated = true;
@@ -359,6 +360,30 @@ NodeGraphPrivate::pasteNodesInternal(const NodeClipBoard & clipboard,
             }
         }
 
+        AddMultipleNodesCommand* command = useUndoCommand ? new AddMultipleNodesCommand(_publicInterface, newNodesList) : NULL;
+        if ( insertAfter && (newNodesList.size() == 1) && !dynamic_cast<BackdropGui * >( newNodesList.front().get() ) ) {
+            // A single node pasted with one node selected is placed and connected after it, as a node created then
+            // (#819), and the Reformats that its connections insert go into the paste's undo command. When it is not
+            // connected (it can't be, e.g. a Read pasted after a Read), it stays where it was pasted; as for a created
+            // node, the nodes that moveNodesForIdealPosition() moved to make room for it (the inputs of a selected
+            // output node) stay where they were moved.
+            const NodeGuiPtr pasted = newNodesList.front();
+            const QPointF pastedPos = pasted->getPos_mt_safe();
+            _creationCommand = command;
+            _createdNode = pasted;
+            _publicInterface->moveNodesForIdealPosition(pasted, insertAfter, true);
+            _publicInterface->endNodeCreation(pasted);
+            const NodePtr pastedNode = pasted->getNode();
+            bool connected = !pastedNode->getGuiOutputs().empty();
+            const std::vector<NodeWPtr>& inputs = pastedNode->getGuiInputs();
+            for (std::size_t i = 0; i < inputs.size() && !connected; ++i) {
+                connected = (bool)inputs[i].lock();
+            }
+            if (!connected) {
+                pasted->setPosition( pastedPos.x(), pastedPos.y() );
+            }
+        }
+
         if (newNodesList.size() > 1) {
             ///Only compute datas if we're pasting more than 1 node
             _publicInterface->getGui()->getApp()->getProject()->forceComputeInputDependentDataOnAllTrees();
@@ -377,8 +402,8 @@ NodeGraphPrivate::pasteNodesInternal(const NodeClipBoard & clipboard,
 
         // The previews are computed by refreshPreviews when this function returns, now that meta-datas are refreshed
 
-        if (useUndoCommand) {
-            _publicInterface->pushUndoCommand( new AddMultipleNodesCommand(_publicInterface, newNodesList) );
+        if (command) {
+            _publicInterface->pushUndoCommand(command);
         }
     }
 } // pasteNodesInternal

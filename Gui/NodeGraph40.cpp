@@ -203,7 +203,8 @@ NodeGraph::isNodeClipBoardText(const QString& text)
 }
 
 bool
-NodeGraph::pasteNodeClipBoards(const QPointF& pos)
+NodeGraph::pasteNodeClipBoards(const QPointF& pos,
+                               bool insertAfterSelection)
 {
     QClipboard* clipboard = QApplication::clipboard();
     const QMimeData* mimedata = clipboard->mimeData();
@@ -218,17 +219,22 @@ NodeGraph::pasteNodeClipBoards(const QPointF& pos)
         return false;
     }
 
-    _imp->pasteNodesInternal(cb, _imp->_root->mapFromScene(pos), true, &newNodes);
+    // the node selected before the paste, which selects the pasted nodes
+    NodeGuiPtr insertAfter;
+    if ( insertAfterSelection && (_imp->_selection.size() == 1) && !dynamic_cast<BackdropGui * >( _imp->_selection.front().get() ) ) {
+        insertAfter = _imp->_selection.front();
+    }
+    _imp->pasteNodesInternal(cb, _imp->_root->mapFromScene(pos), true, &newNodes, NULL, insertAfter);
 
     return true;
 }
 
 bool
-NodeGraph::pasteNodeClipBoards()
+NodeGraph::pasteNodeClipBoards(bool insertAfterSelection)
 {
     QPointF position = cursorScenePos();
 
-    return pasteNodeClipBoards(position);
+    return pasteNodeClipBoards(position, insertAfterSelection);
 }
 
 void
