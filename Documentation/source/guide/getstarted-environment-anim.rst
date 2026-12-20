@@ -319,7 +319,12 @@ The Dope Sheet also shows the frame range of some nodes as a bar:
 - for :ref:`Retime <net.sf.openfx.Retime>` nodes, the bar shows the frame
   range that the node produces from its input; for groups, it shows the
   range covered by the nodes inside the group, and dragging it moves the
-  keyframes and clips of the nodes inside.
+  keyframes and clips of the nodes inside. For a Roto or RotoPaint node
+  inside the group, it moves the keyframes of the shapes and strokes that are
+  selected in its properties panel, or of all of them when none is selected
+  (the selection stays while the panel is closed, and is cleared when it
+  opens again): the keyframes of their parameters and those of their points.
+  Each shape keeps its own animation.
 
 
 Linking parameters
