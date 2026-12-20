@@ -4014,8 +4014,8 @@ exportGroupInternal(int indentLevel,
                                                              NUM_INT( (*it2)->getMajorVersion() ) + QString::fromUtf8(", ") + groupName +
                                                              QString::fromUtf8(", {\"" kCreateNodeArgsPropMultiInstanceParentName "\": " NATRON_ENGINE_PYTHON_MODULE_NAME ".StringNodeCreationProperty(") +
                                                              ESC( (*it)->getScriptName_mt_safe() ) + QString::fromUtf8(")})") );
-                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode.setScriptName(\"") + QString::fromUtf8( (*it2)->getScriptName_mt_safe().c_str() ) + QString::fromUtf8("\")") );
-                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode.setLabel(\"") + QString::fromUtf8( (*it2)->getLabel_mt_safe().c_str() ) + QString::fromUtf8("\")") );
+                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode.setScriptName(") + ESC( (*it2)->getScriptName_mt_safe() ) + QString::fromUtf8(")") );
+                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode.setLabel(") + ESC( (*it2)->getLabel_mt_safe() ) + QString::fromUtf8(")") );
                     exportAllNodeKnobs(indentLevel, *it2, ts, eExportedNodeKnobsAll, exportViewers);
                     // the name that the links below use (exportKnobLinks())
                     WRITE_INDENT(indentLevel); WRITE_STRING( groupName + QString::fromUtf8( (*it2)->getScriptName_mt_safe().c_str() ) + QString::fromUtf8(" = lastNode") );

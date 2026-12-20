@@ -253,6 +253,64 @@ TEST(NodeGroup, ExportedPyPlugEscapesIDAndGrouping)
     groupNode->destroyNode(true, false);
 }
 
+// The Python export writes the label of a child of a multi-instance node (the tracks of a tracker of a Natron 1
+// project) as a Python string literal, as it does for the other nodes: a label with a double quote made the exported
+// PyPlug or Python project a syntax error, which then never loaded.
+TEST(NodeGroup, ExportedPyPlugEscapesMultiInstanceChildLabel)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRACKERPM }, "openfx-misc") ) {
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+
+    NodePtr groupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, app->getProject(), kNoInitialNodes);
+    ASSERT_TRUE( bool(groupNode) );
+    NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() );
+    ASSERT_TRUE( bool(group) );
+    // TrackerPM is obsolete: not offered to the users, but created as in TrackMarkerPM
+    const auto createTrackerPM = [&group](const std::string& parentName) {
+        CreateNodeArgs args(PLUGINID_OFX_TRACKERPM, group);
+        args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
+        args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+        args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+        args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+        if ( !parentName.empty() ) {
+            args.setProperty<std::string>(kCreateNodeArgsPropMultiInstanceParentName, parentName);
+        }
+
+        return group->getApp()->createNode(args);
+    };
+    NodePtr tracker = createTrackerPM( std::string() );
+    ASSERT_TRUE( tracker && tracker->isMultiInstance() );
+    NodePtr child = createTrackerPM( tracker->getScriptName() );
+    ASSERT_TRUE(child);
+    ASSERT_EQ( tracker, child->getParentMultiInstance() );
+    const QString label = QString::fromUtf8("Track \"eye\" \\ left");
+    child->setLabel( label.toStdString() );
+
+    QString output;
+    group->exportGroupToPython( QString::fromUtf8("fr.inria.test.ChildLabel"), QString::fromUtf8("ChildLabel"), QString(),
+                                QString(), QString::fromUtf8("Other"), 1, output );
+    const QString setLabel = QString::fromUtf8("lastNode.setLabel(") + NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::pythonStringLiteral(label) +
+                             QString::fromUtf8(")");
+    EXPECT_TRUE( output.contains(setLabel) ) << output.toStdString();
+    // the exported file is valid Python
+    {
+        PythonGILLocker pgl;
+        const QByteArray utf8 = output.toUtf8();
+        PyObject* code = Py_CompileString(utf8.constData(), "ChildLabel.py", Py_file_input);
+        EXPECT_TRUE(code != nullptr) << "the exported PyPlug is not valid Python:\n" << output.toStdString();
+        if (code) {
+            Py_DECREF(code);
+        } else {
+            PyErr_Clear();
+        }
+    }
+
+    groupNode->destroyNode(true, false);
+}
+
 // The PyPlug export saves "Use Point Interact" of a 2D user parameter (#1526): before the fix, the exported PyPlug had no point
 // overlay.
 TEST(NodeGroup, ExportedPyPlugKeepsUsePointInteract)
