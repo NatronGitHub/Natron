@@ -12,7 +12,7 @@ When creating a new project in Natron, by default there is a single view present
 .. image:: _images/multiview01.png
    :width: 50%
 
-You can add, remove and rename views as desired. Clicking the “Setup views for stereo” button will make exactly 2 views named “Left” and “Right”.
+You can add, remove and rename views as desired, and reorder them by dragging a row of the list above or below another one. The first view of the list is the main view: a node or a parameter set to a view that is removed uses the main view instead. Clicking the “Setup views for stereo” button will make exactly 2 views named “Left” and “Right”.
 
 Upon importing an EXR file containing multiple views within the file, Natron will prompt you to create the appropriate views in the project:
 

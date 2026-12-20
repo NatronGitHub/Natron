@@ -359,8 +359,8 @@ Q_SIGNALS:
 private:
 
     virtual void startDrag(Qt::DropActions supportedActions) OVERRIDE FINAL;
-    virtual void dragLeaveEvent(QDragLeaveEvent *e) OVERRIDE FINAL;
     virtual void dragEnterEvent(QDragEnterEvent *e) OVERRIDE FINAL;
+    virtual void dragMoveEvent(QDragMoveEvent *e) OVERRIDE FINAL;
     virtual void dropEvent(QDropEvent* e) OVERRIDE FINAL;
     virtual void mousePressEvent(QMouseEvent* e) OVERRIDE FINAL;
     virtual void mouseReleaseEvent(QMouseEvent* e) OVERRIDE FINAL;
@@ -369,6 +369,7 @@ private:
     virtual bool edit(const QModelIndex & index, QAbstractItemView::EditTrigger trigger, QEvent * event) OVERRIDE FINAL;
 
     void rebuildDraggedItemsFromSelection();
+    bool isOwnDrag(const QDropEvent* e) const;
 
     std::unique_ptr<TableViewPrivate> _imp;
 };
@@ -416,6 +417,9 @@ public:
 
     QModelIndex index(const TableItem *item) const;
     Qt::ItemFlags flags(const QModelIndex &index) const OVERRIDE FINAL WARN_UNUSED_RETURN;
+
+    // the rows are moved inside their view (TableView::dropEvent()), never copied
+    virtual Qt::DropActions supportedDropActions() const OVERRIDE FINAL { return Qt::MoveAction; }
 
     void setHorizontalHeaderItem(int section, TableItem *item);
     TableItem * takeHorizontalHeaderItem(int section);
