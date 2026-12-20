@@ -216,6 +216,27 @@ Auto-declared variables
   variables that Natron declares for the nodes and parameters of the
   project, such as ``app1.Read1``.
 
+.. _paste-python:
+
+Python can also come from the clipboard or from a drop. When you press
+:kbd:`Ctrl+V` (:kbd:`Cmd+V` on macOS) in a Viewer, or in the Node Graph when
+the clipboard holds no copied nodes:
+
+- text that is the name of an existing ``.py`` file shows a dialog with
+  the file's path and its text, and **OK** runs the text shown; **Cancel**
+  runs nothing;
+- text that is the name of a project saved as Python with another
+  extension, such as ``.ntp``, adds the project's text to the input area,
+  after what it already holds, for you to read and run: nothing runs;
+- text that is the name of any other existing file opens it, as a drop
+  would: a project opens, an image gets a Read node;
+- any other text runs as Python in the current project, but only after the
+  same dialog has shown it and you have pressed **OK** (a copy of nodes
+  never runs).
+
+A ``.py`` file dropped onto Natron's window runs at once, without a dialog,
+and a project saved as Python opens as a project.
+
 Every Python script that runs in Natron's interface, not only those of the
 Script Editor, prints to the output area, callbacks and PyPlugs included.
 Natron's other messages go to the terminal that started it, on Linux and
