@@ -375,6 +375,18 @@ NodeSettingsPanel::onImportPresetsActionTriggered()
         return;
     }
 
+    // the presets of a multi-instance node (the trackers of Natron 1) also have those of its instances, which
+    // LoadNodePresetsCommand::redo() creates with the node's multi-instance panel: a file edited by hand may give
+    // instances to a node that has none
+    if ( (nodeSerialization.size() > 1) && !node->getMultiInstancePanel() ) {
+        Dialogs::errorDialog( tr("Presets").toStdString(),
+                              tr("You cannot load %1 on this node: these presets also have the instances of a "
+                                 "multi-instance node, which this node is not.")
+                              .arg( QString::fromUtf8( filename.c_str() ) ).toStdString() );
+
+        return;
+    }
+
     node->restoreInternal(node, nodeSerialization);
 }
 
