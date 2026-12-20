@@ -24,6 +24,7 @@ The following sections contain documentation about every node in the Color group
     plugins/net.sf.openfx.HueShift.rst
     plugins/net.sf.openfx.Invert.rst
     plugins/net.sf.openfx.Log2Lin.rst
+    plugins/net.sf.openfx.MatchGrade.rst
     plugins/net.sf.openfx.PLogLin.rst
     plugins/net.sf.openfx.Quantize.rst
     plugins/net.sf.openfx.SaturationPlugin.rst

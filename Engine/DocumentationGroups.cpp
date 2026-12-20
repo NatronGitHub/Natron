@@ -109,7 +109,7 @@ DocumentationGroups::makeSubGroupTitle(const QStringList& path)
 
 DocumentationGroups::DocumentationGroups()
 {
-    QStringList topLevelIds; // in the order the plug-ins are found
+    std::vector<const Plugin*> plugins;
     std::list<std::string> pluginIDs = appPTR->getPluginIDs();
 
     for (std::list<std::string>::iterator it = pluginIDs.begin(); it != pluginIDs.end(); ++it) {
@@ -117,15 +117,31 @@ DocumentationGroups::DocumentationGroups()
         if ( pluginID.isEmpty() ) {
             continue;
         }
-        Plugin* plugin = 0;
         try {
-            plugin = appPTR->getPluginBinary(pluginID, -1, -1, false);
+            plugins.push_back( appPTR->getPluginBinary(pluginID, -1, -1, false) );
         } catch (const std::exception& e) {
             std::cerr << e.what() << std::endl;
         }
+    }
+    build(plugins);
+}
+
+DocumentationGroups::DocumentationGroups(const std::vector<const Plugin*>& plugins)
+{
+    build(plugins);
+}
+
+void
+DocumentationGroups::build(const std::vector<const Plugin*>& plugins)
+{
+    QStringList topLevelIds; // in the order the plug-ins are found
+
+    for (std::vector<const Plugin*>::const_iterator it = plugins.begin(); it != plugins.end(); ++it) {
+        const Plugin* plugin = *it;
         if ( !isDocumented(plugin) ) {
             continue;
         }
+        const QString& pluginID = plugin->getPluginID();
         const QStringList grouping = normalizeGrouping( plugin->getGrouping() );
         // create the group of each level, and link it to its parent
         QString parentId;
@@ -160,7 +176,14 @@ DocumentationGroups::DocumentationGroups()
             }
             parentId = id;
         }
-        _groups[parentId].pluginsByLabel[Plugin::makeLabelWithoutSuffix( plugin->getPluginLabel() )] = pluginID;
+        // the label of the menus (Plugin::getLabelWithoutSuffix()), which keeps the suffix of a plug-in whose label
+        // without suffix is another one's in the same group (NoiseCImg next to Noise); two plug-ins with the same
+        // label are both listed
+        QString label = plugin->getLabelWithoutSuffix();
+        if ( label.isEmpty() ) {
+            label = Plugin::makeLabelWithoutSuffix( plugin->getPluginLabel() );
+        }
+        _groups[parentId].pluginsByLabel.insert(label, pluginID);
     }
 
     // sort the sub-groups by label

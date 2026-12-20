@@ -14,6 +14,7 @@ The following sections contain documentation about every node in the Filter grou
     plugins/net.sf.cimg.CImgBlur.rst
     plugins/net.sf.cimg.CImgChromaBlur.rst
     plugins/net.sf.cimg.CImgConvolve.rst
+    plugins/net.sf.cimg.CImgDefocus.rst
     plugins/net.sf.openfx.DenoiseSharpen.rst
     plugins/net.sf.cimg.CImgDilate.rst
     plugins/net.sf.openfx.DirBlur.rst
@@ -21,6 +22,7 @@ The following sections contain documentation about every node in the Filter grou
     plugins/fr.inria.DropShadow.rst
     plugins/fr.inria.EdgeBlur.rst
     plugins/eu.cimg.EdgeDetect.rst
+    plugins/eu.cimg.EdgeDetectWrapper.rst
     plugins/eu.cimg.EdgeExtend.rst
     plugins/net.sf.cimg.CImgErode.rst
     plugins/eu.cimg.ErodeBlur.rst
@@ -43,6 +45,7 @@ The following sections contain documentation about every node in the Filter grou
     plugins/net.sf.cimg.CImgDenoise.rst
     plugins/net.sf.cimg.CImgRollingGuidance.rst
     plugins/net.sf.cimg.CImgSoften.rst
+    plugins/net.sf.openfx.VectorBlur.rst
     plugins/net.sf.cimg.CImgZDefocus.rst
     plugins/fr.inria.ZMask.rst
     plugins/fr.inria.ZRemap.rst

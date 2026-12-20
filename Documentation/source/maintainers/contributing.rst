@@ -388,6 +388,7 @@ Docs theme; sources are under ``Documentation/source``. Install the Python
 requirements in a virtual environment, then build the HTML with::
 
     pip install -r Documentation/source/requirements.txt
+    python3 Documentation/source/_ext/natron_plugin_tutorials.py
     cd Documentation
     sphinx-build -b html source html
 
@@ -402,6 +403,17 @@ submodule (``Documentation/source/_ext/natron_openfx.py`` copies it into
 (``git submodule update --init libs/OpenFX``), breathe and Doxygen; without
 them, or with ``NATRON_DOCS_OPENFX=0`` (which the installers set, to keep the
 documentation bundled with Natron small), those pages are placeholders.
+
+The User Guide's tutorials end with those of the openfx-misc plug-ins, the
+``*-tutorial.md`` files of openfx-misc at the commit of
+``Documentation/openfx-misc.commit`` (bumped as a submodule would be).
+``natron_plugin_tutorials.py`` fetches them with git and copies them, with
+their figures, into ``guide/plugin-tutorials/`` (which git ignores); Read the
+Docs runs it before each build. ``--source DIR`` copies them from a checkout
+of openfx-misc instead. MyST (``myst-parser``) reads these Markdown pages.
+Without network access, without ``myst-parser`` (as in the documentation
+bundled with Natron), or before the script is run, a short page that says
+where the tutorials are takes their place.
 
 Use Doxygen 1.17 or earlier (Read the Docs uses the Doxygen of Ubuntu 22.04,
 1.9.1). Doxygen 1.18 writes the suite function pointers in a form that breathe

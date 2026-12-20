@@ -196,3 +196,30 @@ TEST(PluginGrouping,
     EXPECT_EQ( QString::fromUtf8("FadeOFX"), fade2->getLabelWithoutSuffix() );
     EXPECT_EQ( QString::fromUtf8("FadeCImg"), fadeCImg->getLabelWithoutSuffix() );
 }
+
+// The Reference Guide lists every plug-in of a group, under the label of the menus: NoiseCImg, whose label without
+// suffix is Noise's, keeps its suffix and its page, and two plug-ins with the same label are both listed
+TEST(PluginGrouping,
+     DocumentationGroupsListEveryPlugin)
+{
+    PluginsMapFixture f;
+    f.add("a.Noise", "Noise", "Draw");
+    f.add("b.NoiseCImg", "NoiseCImg", "Draw");
+    f.add("c.Ramp", "Ramp", "Draw");
+    f.add("d.Ramp", "Ramp", "Draw");
+    AppManager::makePluginLabelsWithoutSuffix(f.plugins);
+    std::vector<const Plugin*> plugins;
+    for (PluginsMap::const_iterator it = f.plugins.begin(); it != f.plugins.end(); ++it) {
+        plugins.insert( plugins.end(), it->second.begin(), it->second.end() );
+    }
+
+    DocumentationGroups groups(plugins);
+    const DocumentationGroups::Group* draw = groups.getGroup( QString::fromUtf8("Draw") );
+    ASSERT_TRUE(draw != nullptr);
+    QStringList listed;
+    for (QMultiMap<QString, QString>::const_iterator i = draw->pluginsByLabel.constBegin(); i != draw->pluginsByLabel.constEnd(); ++i) {
+        listed << i.key() + QLatin1Char(' ') + i.value();
+    }
+    listed.sort();
+    EXPECT_EQ( std::string("Noise a.Noise|NoiseCImg b.NoiseCImg|Ramp c.Ramp|Ramp d.Ramp"), listed.join( QLatin1Char('|') ).toStdString() );
+}

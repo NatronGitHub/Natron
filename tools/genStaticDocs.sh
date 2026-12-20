@@ -109,10 +109,11 @@ def escaped(path):
 
 start = os.environ['START_DIR']
 dirs = set()
-# Natron finds its bundled plug-ins next to its real executable, which a symlink may hide
+# Natron finds its bundled plug-ins next to its real executable (../Plugins), which a symlink may hide, or which the
+# Linux packages' launcher script, one level above it, runs (Plugins)
 for exe in (os.environ['NATRON_BIN'], os.path.realpath(os.environ['NATRON_BIN'])):
-    bundled = os.path.join(os.path.dirname(exe), os.pardir, 'Plugins')
-    dirs.update((os.path.normpath(bundled), os.path.realpath(bundled)))
+    for bundled in (os.path.join(os.path.dirname(exe), os.pardir, 'Plugins'), os.path.join(os.path.dirname(exe), 'Plugins')):
+        dirs.update((os.path.normpath(bundled), os.path.realpath(bundled)))
 # the export writes an OFX_PLUGIN_PATH entry as given, relative or not
 for d in os.environ.get('OFX_PLUGIN_PATH', '').split(os.pathsep):
     if d:

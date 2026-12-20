@@ -37,7 +37,8 @@ on:
     # root Markdown files (not CHANGELOG.md, which Gui/GuiResources.qrc compiles in), the agent skills,
     # the issue and pull-request templates, and tools/tart (macOS VM builds) except provision.sh, whose
     # Mesa version tools/license/check-bundled-licenses_test.sh checks, and check-minos.sh (both are in
-    # the macOS SDK's definition, whose pins unix_test checks). Never leave out a path that a
+    # the macOS SDK's definition, whose pins unix_test checks); and kept in the documentation, the
+    # script that copies the plug-in tutorials and its unit test, which the Linux job runs. Never leave out a path that a
     # step reads (tools/MacPorts: the macOS job; tools/docker, tools/jenkins, tools/MINGW-packages: the
     # licence and package script tests). A later pattern overrides an earlier one. changed_files.sh has
     # the same list, for pull requests and merge groups (changed_files_test.sh checks it).
@@ -56,6 +57,8 @@ on:
       - '!tools/tart/**'
       - 'tools/tart/provision.sh'
       - 'tools/tart/check-minos.sh'
+      - 'Documentation/source/_ext/natron_plugin_tutorials.py'
+      - 'Documentation/source/_ext/test_natron_plugin_tutorials.py'
   # No path filter on pull requests and merge groups: a workflow that a path filter skips reports no
   # check at all, and a required check that is never reported blocks the pull request and the merge
   # queue. The changes job ("Changed files") skips the build jobs instead when only the paths that
@@ -201,13 +204,14 @@ jobs:
         uses: actions/checkout@v7
         with:
           submodules: recursive
-      - name: Unit tests of the Python tools (tools/utils, tools/md2rst.py, tools/check_overlays.py, tools/tutorials)
+      - name: Unit tests of the Python tools (tools/utils, tools/md2rst.py, tools/check_overlays.py, tools/tutorials, the docs' plug-in tutorials)
         shell: bash
         run: |
           python3 -m unittest discover -s tools/utils -p 'test_*.py' -v
           python3 -m unittest discover -s tools -p 'test_md2rst.py' -v
           python3 -m unittest discover -s tools -p 'test_check_overlays.py' -v
           python3 -m unittest discover -s tools/tutorials -p 'test_*.py' -v
+          python3 -m unittest discover -s Documentation/source/_ext -p 'test_natron_plugin_tutorials.py' -v
       - name: Check that the SIGNAL()/SLOT() strings are normalized
         # tools/normalize/README.md: normalize.py, the Qt 5 rules (the normalize_tool test checks
         # it against Qt's own); it needs no build, so it runs first (a few seconds), and it

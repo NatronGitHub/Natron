@@ -1,6 +1,6 @@
 #!/bin/bash
 # Unit test of changed_files.sh on a local git repository (no network): docs-only, C++, script,
-# CMake, workflow, submodule-pointer, kept tools/tart/provision.sh, rename and mixed changes; the
+# CMake, workflow, submodule-pointer, kept tools/tart/provision.sh and docs tutorial script, rename and mixed changes; the
 # fail-closed cases (an unknown commit, an empty diff, a bad usage); and that its IGNORED and KEPT
 # patterns match the "paths:" list of ci.yml's push trigger. Run it after changing changed_files.sh
 # or that list: .github/workflows/changed_files_test.sh
@@ -54,6 +54,9 @@ check "skills and templates" "$base" "$(change skills/a/SKILL.md .github/ISSUE_T
 check "tools/tart" "$base" "$(change tools/tart/README.md)" "build=false cxx=false"
 check "tools/tart/provision.sh is kept" "$base" "$(change tools/tart/provision.sh)" "build=true cxx=false"
 check "tools/tart/check-minos.sh is kept" "$base" "$(change tools/tart/check-minos.sh)" "build=true cxx=false"
+check "the plug-in tutorials script is kept" "$base" "$(change Documentation/source/_ext/natron_plugin_tutorials.py)" "build=true cxx=false"
+check "its unit test is kept" "$base" "$(change Documentation/source/_ext/test_natron_plugin_tutorials.py)" "build=true cxx=false"
+check "another docs extension is not" "$base" "$(change Documentation/source/_ext/natron_katex.py)" "build=false cxx=false"
 check "C++" "$base" "$(change Engine/Node.cpp)" "build=true cxx=true"
 check "C++ and docs" "$base" "$(change Engine/Node.cpp Documentation/source/index.rst)" "build=true cxx=true"
 check "script" "$base" "$(change tools/utils/a.py)" "build=true cxx=false"

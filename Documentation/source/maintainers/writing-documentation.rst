@@ -39,6 +39,12 @@ and no links to them). Mention the issue in your pull request instead.
    - the documentation of each plug-in, in ``Documentation/source/plugins``
      (see :ref:`writing-plugins-manual`).
 
+   The tutorials of the openfx-misc plug-ins, which the User Guide lists
+   after Natron's own tutorials, are not in this repository either: they
+   are the ``*-tutorial.md`` files of the `openfx-misc repository
+   <https://github.com/NatronGitHub/openfx-misc>`_, next to each plug-in's
+   sources, and are changed there.
+
    Don't edit ``index.rst`` either, except to add a new guide to its table of
    contents.
 
@@ -89,6 +95,31 @@ Open ``Documentation/html/index.html`` in a web browser to check your
 changes. Sphinx prints a warning for each problem it finds, such as a broken
 link or a bad indentation: fix the warnings that come from the pages you
 changed.
+
+The tutorials of the openfx-misc plug-ins come from the openfx-misc commit
+named in ``Documentation/openfx-misc.commit``. Copy them, with their figures,
+into ``Documentation/source/guide/plugin-tutorials`` (which git ignores)
+before building, from the root of the Natron repository:
+
+.. code-block:: bash
+
+   venv/bin/python Documentation/source/_ext/natron_plugin_tutorials.py
+
+This needs git and a network connection; without them, or without running
+it, the build shows a short page in their place that says where they are.
+To check a change to a tutorial before it is committed in openfx-misc, copy
+it from a checkout of openfx-misc instead, as its files are:
+
+.. code-block:: bash
+
+   venv/bin/python Documentation/source/_ext/natron_plugin_tutorials.py --source ../openfx-misc
+
+To show newer tutorials, write the new openfx-misc commit in
+``Documentation/openfx-misc.commit``, as for a submodule bump. It must be a
+commit of openfx-misc's master branch (in openfx-misc,
+``git branch -r --contains <commit>`` lists ``origin/master``): GitHub also
+serves the commits of the forks of openfx-misc by their hash, and the build
+copies whatever that commit holds into the published documentation.
 
 Submitting contributions
 ~~~~~~~~~~~~~~~~~~~~~~~~

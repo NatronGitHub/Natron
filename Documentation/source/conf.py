@@ -39,6 +39,23 @@ extensions = [
     'natron_openfx',
 ]
 
+# -- The tutorials of the openfx-misc plug-ins (User Guide > Tutorials) ---------
+# Markdown pages, copied from openfx-misc into guide/plugin-tutorials/ (not
+# tracked by git) by _ext/natron_plugin_tutorials.py, which Read the Docs runs
+# before the build, and read by MyST (myst-parser). Without them, or without
+# myst-parser, guide/plugin-tutorials/ holds a page that says where they are.
+try:
+    import myst_parser  # noqa: F401
+    extensions.append('myst_parser')
+    # $...$ and $$...$$ math, []{#anchor} anchors, the GitHub anchors of the
+    # headings (#the-title), and the mermaid and math fenced blocks of GitHub
+    myst_enable_extensions = ['dollarmath', 'attrs_inline']
+    myst_heading_anchors = 6
+    myst_fence_as_directive = ['mermaid', 'math']
+    _myst = True
+except ImportError:
+    _myst = False
+
 # -- Mermaid diagrams (see _ext/natron_mermaid.py and the Maintainers Guide,
 # "Contributing" > "Diagrams") ---------------------------------------------------
 # HTML: drawn in the browser by the mermaid.js of Documentation/node_modules
@@ -61,6 +78,11 @@ if breathe_projects:  # only when the OpenFX pages are included
 breathe_default_project = 'ofx_reference'
 breathe_default_members = ('members', 'protected-members', 'private-members', 'undoc-members')
 rst_epilog = _openfx['rst_epilog']
+
+# The tutorials of the openfx-misc plug-ins (see above), after the OpenFX copy:
+# the other Markdown files of the source directory are excluded.
+import natron_plugin_tutorials
+_plugin_tutorials = natron_plugin_tutorials.prepare(os.path.dirname(os.path.abspath(__file__)), _myst)
 
 # Add any paths that contain templates here, relative to this directory.
 #templates_path = ['_templates']
@@ -111,7 +133,8 @@ version = '.'.join(release.split('.')[0:2])
 
 # List of patterns, relative to source directory, that match files and
 # directories to ignore when looking for source files.
-exclude_patterns = [] + _openfx.get('exclude_patterns', [])
+exclude_patterns = (_openfx.get('exclude_patterns', [])
+                    + _plugin_tutorials['exclude_patterns'])
 
 # The reST default role (used for this markup: `text`) to use for all documents.
 #default_role = None
