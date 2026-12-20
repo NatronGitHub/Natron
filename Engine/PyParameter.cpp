@@ -31,6 +31,8 @@
 #include <stdexcept>
 #include <string>
 
+#include <QtCore/QDebug>
+
 #include "Engine/EffectInstance.h"
 #include "Engine/Node.h"
 #include "Engine/Project.h"
@@ -356,6 +358,81 @@ Param::getCanAnimate() const
         return false;
     }
     return knob->canAnimate();
+}
+
+void
+Param::beginCurvesChanges()
+{
+    KnobIPtr knob = knobOrRaise( getInternalKnob() );
+
+    if (!knob) {
+        return;
+    }
+    knob->beginCurvesChanges();
+}
+
+void
+Param::endCurvesChanges()
+{
+    KnobIPtr knob = knobOrRaise( getInternalKnob() );
+
+    if (!knob) {
+        return;
+    }
+    if ( !knob->endCurvesChanges() ) {
+        PyErr_SetString(PyExc_RuntimeError, "Param.endCurvesChanges(): no bracket of beginCurvesChanges() is open");
+    }
+}
+
+CurvesChanges*
+Param::curvesChanges()
+{
+    KnobIPtr knob = knobOrRaise( getInternalKnob() );
+
+    if (!knob) {
+        return nullptr;
+    }
+
+    return new CurvesChanges(knob);
+}
+
+CurvesChanges::CurvesChanges(const KnobIPtr& knob)
+    : _knob(knob)
+    , _open(false)
+{
+}
+
+CurvesChanges::~CurvesChanges()
+{
+    try {
+        end();
+    } catch (const std::exception& e) {
+        qDebug() << "Param.curvesChanges(): exception while ending the bracket:" << e.what();
+    } catch (...) {
+        qDebug() << "Param.curvesChanges(): exception while ending the bracket";
+    }
+}
+
+void
+CurvesChanges::begin()
+{
+    KnobIPtr knob = _knob.lock();
+
+    if (knob && !_open) {
+        knob->beginCurvesChanges();
+        _open = true;
+    }
+}
+
+void
+CurvesChanges::end()
+{
+    KnobIPtr knob = _knob.lock();
+
+    if (knob && _open) {
+        _open = false;
+        ignore_result( knob->endCurvesChanges() );
+    }
 }
 
 bool

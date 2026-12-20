@@ -2260,6 +2260,19 @@ exportKnobValues(int indentLevel,
         WRITE_INDENT(innerIdent); WRITE_STRING(line);
     };
 
+    // the keyframes (or control points) of all the curves of the param in one "with param.curvesChanges():" block:
+    // their derivatives are computed once, after the last one (a run of Cubic keyframes would be solved again at each
+    // of them), the param has one change (see beginCurvesChanges()), and the bracket ends even if a line raises. The
+    // block is never empty: each keyframe, and each dimension of a parametric param, writes a line.
+    bool curvesBracket = false;
+    for (int i = 0; i < knob->getDimension() && !curvesBracket; ++i) {
+        CurvePtr curve = isParametric ? isParametric->getParametricCurve(i) : knob->getCurve(ViewIdx(0), i, true);
+        curvesBracket = curve && (curve->getKeyFramesCount() > 0);
+    }
+    if (curvesBracket) {
+        writeParamLine( QString::fromUtf8("with param.curvesChanges():") );
+        ++innerIdent;
+    }
     for (int i = 0; i < knob->getDimension(); ++i) {
         if (isParametric) {
             defineParam();
@@ -2494,6 +2507,9 @@ exportKnobValues(int indentLevel,
             } // if (hasValue && (!curve || curve->getKeyFramesCount() == 0) && savedInNtp)
         } // if (isParametric) {
     } // for (int i = 0; i < (*it2)->getDimension(); ++i)
+    if (curvesBracket) {
+        --innerIdent;
+    }
 
     // The visible and enabled state, as an .ntp file saves and restores it (KnobSerialization, Node::loadKnob()): for
     // every parameter that it saves, also a state equal to the default. A plug-in sets the state of its parameters from

@@ -857,6 +857,26 @@
         </add-function>
     </object-type>
 
+    <object-type name="CurvesChanges" copyable="false">
+        <modify-function signature="begin()" remove="all"/>
+        <modify-function signature="end()" remove="all"/>
+        <add-function signature="__enter__()" return-type="PyObject*">
+            <inject-code class="target" position="beginning">
+                %CPPSELF.begin();
+                Py_INCREF(%PYSELF);
+                %PYARG_0 = %PYSELF;
+            </inject-code>
+        </add-function>
+        <add-function signature="__exit__(PyObject*,PyObject*,PyObject*)" return-type="PyObject*">
+            <inject-code class="target" position="beginning">
+                %CPPSELF.end();
+                // do not swallow the exception, if any
+                Py_INCREF(Py_False);
+                %PYARG_0 = Py_False;
+            </inject-code>
+        </add-function>
+    </object-type>
+
     <object-type name="App" copyable="false">
         <inject-code class="native" position="beginning">
         #include &lt;limits&gt;
@@ -1464,6 +1484,14 @@
     
     
     <object-type name="Param">
+        <modify-function signature="curvesChanges()">
+            <modify-argument index="return">
+                <define-ownership class="target" owner="target"/>
+            </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
+        </modify-function>
         <modify-function signature="getParent()const">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>

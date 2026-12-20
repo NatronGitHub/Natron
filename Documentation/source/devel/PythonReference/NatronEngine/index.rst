@@ -24,6 +24,7 @@ without importing anything.
     ChoiceParam
     ColorParam
     ColorTuple
+    CurvesChanges
     Double2DParam
     Double2DTuple
     Double3DParam

@@ -266,25 +266,23 @@ KnobGui::setInterpolationForDimensions(QAction* action,
     int dimension = action->data().toInt();
     KnobIPtr knob = getKnob();
 
-
+    // one bracket: the derivatives are refreshed once, not at each keyframe (a run of Cubic keyframes would be solved
+    // again at each of them), and the param has one change, as with the Curve Editor and the Dope Sheet commands
+    knob->beginCurvesChanges();
     for (int i = 0; i < knob->getDimension(); ++i) {
         if ( (dimension == -1) || (dimension == i) ) {
             CurvePtr c = knob->getCurve(ViewIdx(0), i);
-            if (c) {
-                int kfCount = c->getKeyFramesCount();
-                for (int j = 0; j < kfCount; ++j) {
-                    c->setKeyFrameInterpolation(interp, j);
-                }
+            if ( c && (c->getKeyFramesCount() > 0) ) {
+                c->setCurveInterpolation(interp);
                 CurvePtr guiCurve = getCurve(ViewIdx(0), i);
                 if (guiCurve) {
                     guiCurve->clone(*c);
                 }
+                knob->evaluateValueChange(i, knob->getCurrentTime(), ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
             }
         }
     }
-    if ( knob->getHolder() ) {
-        knob->getHolder()->incrHashAndEvaluate(knob->getEvaluateOnChange(), false);
-    }
+    ignore_result( knob->endCurvesChanges() );
     Q_EMIT keyInterpolationChanged();
 }
 

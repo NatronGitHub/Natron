@@ -494,6 +494,19 @@ public:
      * @brief To be called to reactivate evaluation. Internally it maintains a counter, when it reaches 0 the evaluation is unblocked.
      **/
     virtual void endChanges() = 0;
+
+    /**
+     * @brief Starts a bracket of changes of the curves of the knob (Curve::beginChanges()): its animation curves,
+     * and the control point curves of a parametric knob. Until the outermost bracket ends, the automatic derivatives
+     * of their keyframes are refreshed once, when a curve is read or at the end, instead of at each keyframe set,
+     * and the value changes of the knob that the thread that opened the bracket makes are one change, reported at
+     * the end (its knobChanged handler, e.g. the instance changed action of an OpenFX plug-in or a Python callback,
+     * is called once). Every bracket must be ended: a bracket left open defers every later change of the knob by
+     * that thread, user edits included, until it is ended.
+     **/
+    virtual void beginCurvesChanges() = 0;
+    /// returns false if no bracket was open
+    virtual bool endCurvesChanges() = 0;
     virtual void blockValueChanges() = 0;
     virtual void unblockValueChanges() = 0;
     virtual bool isValueChangesBlocked() const = 0;
@@ -1450,6 +1463,8 @@ public:
     virtual void populate() OVERRIDE;
     virtual void beginChanges() OVERRIDE FINAL;
     virtual void endChanges() OVERRIDE FINAL;
+    virtual void beginCurvesChanges() OVERRIDE;
+    virtual bool endCurvesChanges() OVERRIDE;
     virtual void blockValueChanges() OVERRIDE FINAL;
     virtual void unblockValueChanges() OVERRIDE FINAL;
     virtual bool isValueChangesBlocked() const OVERRIDE FINAL WARN_UNUSED_RETURN;
@@ -1484,11 +1499,27 @@ private:
 
     // The value change of the dimensions (-1: all), after onInternalValueChanged(): one entry of the holder's
     // changes, or the refreshes themselves without a holder. Returns true if the knobChanged handler was called.
+    // In a bracket of changes of the curves (beginCurvesChanges()) of the thread that opened it, the change is
+    // reported when the outermost bracket ends.
     bool reportValueChange(const std::set<int>& dimensions,
                            double time,
                            ViewSpec view,
                            Natron::ValueChangedReasonEnum reason,
                            Natron::ValueChangedReasonEnum originalReason);
+
+private:
+    bool reportValueChangeNow(const std::set<int>& dimensions,
+                              double time,
+                              ViewSpec view,
+                              Natron::ValueChangedReasonEnum reason,
+                              Natron::ValueChangedReasonEnum originalReason);
+
+    // collects a value change in a bracket of changes of the curves (see reportValueChange()): false if there is none
+    bool collectCurvesChange(const std::set<int>& dimensions,
+                             double time,
+                             ViewSpec view,
+                             Natron::ValueChangedReasonEnum reason,
+                             Natron::ValueChangedReasonEnum originalReason);
 
 protected:
 

@@ -3164,6 +3164,8 @@ KnobParametric::KnobParametric(KnobHolder* holder,
     , _curves(dimension)
     , _defaultCurves(dimension)
     , _curvesColor(dimension)
+    , _curvesChangesBrackets(0)
+    , _curvesChangedInBrackets()
 {
     for (int i = 0; i < dimension; ++i) {
         RGBAColourD color;
@@ -3183,6 +3185,8 @@ KnobParametric::KnobParametric(KnobHolder* holder,
     , _curves(dimension)
     , _defaultCurves(dimension)
     , _curvesColor(dimension)
+    , _curvesChangesBrackets(0)
+    , _curvesChangedInBrackets()
 {
     for (int i = 0; i < dimension; ++i) {
         RGBAColourD color;
@@ -3314,6 +3318,57 @@ CurvePtr KnobParametric::getParametricCurve(int dimension) const
     }
 }
 
+void
+KnobParametric::notifyCurveChanged(int dimension)
+{
+    {
+        QMutexLocker l(&_curvesMutex);
+        if (_curvesChangesBrackets > 0) {
+            _curvesChangedInBrackets.insert(dimension);
+
+            return;
+        }
+    }
+    Q_EMIT curveChanged(dimension);
+}
+
+void
+KnobParametric::beginCurvesChanges()
+{
+    {
+        QMutexLocker l(&_curvesMutex);
+        ++_curvesChangesBrackets;
+    }
+    KnobDoubleBase::beginCurvesChanges();
+    for (const CurvePtr& curve : _curves) {
+        curve->beginChanges();
+    }
+}
+
+bool
+KnobParametric::endCurvesChanges()
+{
+    std::set<int> changed;
+    {
+        QMutexLocker l(&_curvesMutex);
+        if (_curvesChangesBrackets <= 0) {
+            return false;
+        }
+        if (--_curvesChangesBrackets == 0) {
+            changed.swap(_curvesChangedInBrackets);
+        }
+    }
+    for (const CurvePtr& curve : _curves) {
+        curve->endChanges();
+    }
+    // the curves first, then the value change (KnobHelper::endCurvesChanges()), as for a single control point
+    for (int dimension : changed) {
+        Q_EMIT curveChanged(dimension);
+    }
+
+    return KnobDoubleBase::endCurvesChanges();
+}
+
 StatusEnum
 KnobParametric::addControlPoint(ValueChangedReasonEnum reason,
                                 int dimension,
@@ -3331,7 +3386,7 @@ KnobParametric::addControlPoint(ValueChangedReasonEnum reason,
     KeyFrame k(key, value);
     k.setInterpolation(interpolation);
     _curves[dimension]->addKeyFrame(k);
-    Q_EMIT curveChanged(dimension);
+    notifyCurveChanged(dimension);
     evaluateValueChange(0, getCurrentTime(), ViewSpec::all(), reason);
 
     return eStatusOK;
@@ -3358,7 +3413,7 @@ KnobParametric::addControlPoint(ValueChangedReasonEnum reason,
     KeyFrame k(key, value, leftDerivative, rightDerivative);
     k.setInterpolation(interpolation);
     _curves[dimension]->addKeyFrame(k);
-    Q_EMIT curveChanged(dimension);
+    notifyCurveChanged(dimension);
     evaluateValueChange(0, getCurrentTime(), ViewSpec::all(), reason);
 
     return eStatusOK;
@@ -3457,7 +3512,7 @@ KnobParametric::setNthControlPointInterpolation(ValueChangedReasonEnum reason,
         return eStatusFailed;
     }
 
-    Q_EMIT curveChanged(dimension);
+    notifyCurveChanged(dimension);
     evaluateValueChange(0, getCurrentTime(), ViewSpec::all(), reason);
 
     return eStatusOK;
@@ -3482,7 +3537,7 @@ KnobParametric::setNthControlPoint(ValueChangedReasonEnum reason,
         return eStatusFailed;
     }
 
-    Q_EMIT curveChanged(dimension);
+    notifyCurveChanged(dimension);
     evaluateValueChange(0, getCurrentTime(), ViewSpec::all(), reason);
 
     return eStatusOK;
@@ -3520,7 +3575,7 @@ KnobParametric::setNthControlPoint(ValueChangedReasonEnum reason,
         _curves[dimension]->setKeyFrameInterpolation(eKeyframeTypeFree, newIdx);
     }
     _curves[dimension]->setKeyFrameDerivatives(leftDerivative, rightDerivative, newIdx);
-    Q_EMIT curveChanged(dimension);
+    notifyCurveChanged(dimension);
     evaluateValueChange(0, getCurrentTime(), ViewSpec::all(), reason);
 
     return eStatusOK;
@@ -3540,7 +3595,7 @@ KnobParametric::deleteControlPoint(ValueChangedReasonEnum reason,
     } catch (...) {
         return eStatusFailed;
     }
-    Q_EMIT curveChanged(dimension);
+    notifyCurveChanged(dimension);
     evaluateValueChange(0, getCurrentTime(), ViewSpec::all(), reason);
 
     return eStatusOK;
@@ -3555,7 +3610,7 @@ KnobParametric::deleteAllControlPoints(ValueChangedReasonEnum reason,
         return eStatusFailed;
     }
     _curves[dimension]->clearKeyFrames();
-    Q_EMIT curveChanged(dimension);
+    notifyCurveChanged(dimension);
     evaluateValueChange(0, getCurrentTime(), ViewSpec::all(), reason);
 
     return eStatusOK;
@@ -3651,7 +3706,7 @@ KnobParametric::resetExtraToDefaultValue(int dimension)
 
     Q_UNUSED(s);
     _curves[dimension]->clone(*_defaultCurves[dimension]);
-    Q_EMIT curveChanged(dimension);
+    notifyCurveChanged(dimension);
 }
 
 void
@@ -3670,6 +3725,11 @@ bool
 KnobParametric::hasModificationsVirtual(int dimension) const
 {
     assert( dimension >= 0 && dimension < (int)_curves.size() );
+    // compare the counts first: copying the control points of the curve at each change of one of them would make
+    // setting N control points O(N^2)
+    if ( _defaultCurves[dimension]->getKeyFramesCount() != _curves[dimension]->getKeyFramesCount() ) {
+        return true;
+    }
     KeyFrameSet defKeys = _defaultCurves[dimension]->getKeyFrames_mt_safe();
     KeyFrameSet keys = _curves[dimension]->getKeyFrames_mt_safe();
     if ( defKeys.size() != keys.size() ) {

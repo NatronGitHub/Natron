@@ -28,6 +28,7 @@ set(Tests_SOURCES
     CpuCheck_Test.cpp
     CUDARender_Test.cpp
     Curve_Test.cpp
+    CurveChanges_Test.cpp
     DebuggerBacktrace_Test.cpp
     DeepGraphRender_Test.cpp
     DiskCache_Test.cpp
