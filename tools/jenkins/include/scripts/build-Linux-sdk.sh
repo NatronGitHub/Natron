@@ -730,8 +730,7 @@ build meson # (requires python3, required for building glib > 2.59.0)
 
 checkpoint
 
-build sphinx # (Python documentation generator)
-build sphinx-rtd-theme # (Read the Docs theme for Sphinx)
+build sphinx # (Python documentation generator; the bundled docs use its alabaster theme)
 
 checkpoint
 
