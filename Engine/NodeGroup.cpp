@@ -2369,11 +2369,11 @@ exportKnobValues(int indentLevel,
                 KeyFrameSet::const_iterator computedKey = computedKeys.begin();
                 std::list<KeyFrame> derivatives;
                 // the option ID of each keyframe, as the .ntp file saves it (KnobChoice::getKeyframeOptionIDs()), also
-                // one that the plug-in removed, which the keyframe keeps: a newer version of the plug-in may have it at
-                // another index (ChoiceParam.setValueAtTime() takes it). For the menus whose options are known when the
-                // script runs: a StrChoice param (its value), and a menu with option IDs and fixed options, as its static
-                // value (param.set()). The keyframes of a menu whose options may come later (from the inputs) keep their
-                // indices, as those of a menu without option IDs (KnobChoice::hasKnownOptions()).
+                // one that the plug-in removed from a StrChoice param, which the keyframe keeps: a newer version of the
+                // plug-in may have it at another index (ChoiceParam.setValueAtTime() takes it). For the menus whose
+                // options are known when the script runs: a StrChoice param (its value), and a menu with option IDs and
+                // fixed options, as its static value (param.set()). The keyframes of a menu whose options may come later
+                // (from the inputs) keep their indices, as those of a menu without option IDs (KnobChoice::hasKnownOptions()).
                 std::map<double, std::string> keyOptionIDs;
                 if ( isChoice && !exportedByIndex(isChoice) && isChoice->hasKnownOptions() ) {
                     const KnobChoice::KeyframeOptionIDs ids = isChoice->getKeyframeOptionIDs();
@@ -2398,7 +2398,16 @@ exportKnobValues(int indentLevel,
                                                                 + NUM_TIME( it3->getTime() ) + QString::fromUtf8(", ") + NUM_INT(i) + QLatin1Char(')') );
                     } else if (isChoice) {
                         const std::map<double, std::string>::const_iterator keyOptionID = keyOptionIDs.find( it3->getTime() );
-                        const std::string optionID = ( keyOptionID != keyOptionIDs.end() ) ? keyOptionID->second : std::string();
+                        std::string optionID = ( keyOptionID != keyOptionIDs.end() ) ? keyOptionID->second : std::string();
+                        if ( !optionID.empty() && (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationMatch) &&
+                             isChoice->hasFixedOptions() && !isChoice->hasOption_mt_safe(optionID) ) {
+                            // a keyframe of a menu with option IDs and fixed options whose option the menu doesn't
+                            // have (the plug-in removed it, or a layer menu has the options of its describe while its
+                            // input is not connected): by its index, the index that the .ntp load keeps
+                            // (restoreKeyframeOptions()), as Natron 2.5 wrote every keyframe of a menu; a keyframe of a
+                            // StrChoice param keeps its option ID
+                            optionID.clear();
+                        }
                         const QString value = optionID.empty() ? NUM_INT( (int)it3->getValue() ) : ESC(optionID);
                         WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValueAtTime(") + value + QString::fromUtf8(", ")
                                                                 + NUM_TIME( it3->getTime() ) + QLatin1Char(')') );

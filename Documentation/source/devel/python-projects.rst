@@ -236,8 +236,10 @@ Limitations
 - The keyframes of a menu are written by their option index, except those of the OpenFX menus whose
   options the plug-in fixes (StrChoice parameters, and Choice parameters with option IDs), which are
   written by option ID: a layer menu, for instance, doesn't have its options yet when the script sets
-  them. A *.ntp* file also saves the option of each keyframe of a menu whose options have IDs, which
-  the keyframe gets back when the options change.
+  them. A keyframe of a Choice parameter whose options have IDs and don't change, and whose option the
+  menu doesn't have, is written by its index, as Natron 2.5 writes it. A *.ntp* file also saves the
+  option of each keyframe of a menu whose options have IDs, which the keyframe gets back when the
+  options change.
 - A missing plug-in stops the load, where a *.ntp* file would load the rest of the project.
 - Saving a reloaded project again writes the same file.
 
@@ -245,6 +247,14 @@ These losses are known:
 
 - The layer choices (e.g. *A Channels*) of older projects, when the images of their inputs are
   missing.
+- The option that the plug-in removed from a Choice parameter whose options have IDs and don't
+  change, kept by the value at its index: the script writes the option at that index, so the value
+  doesn't get the option back if a later version of the plug-in adds it again. The same for a
+  keyframe, which the script writes by its index.
+- The layer that the value or a keyframe of a layer menu selects, when the project is saved while
+  the input of the node is not connected (e.g. after a load without the image of the input): the
+  menu has the options that the plug-in gives it without an input then, and the script writes the
+  option at the index of the layer among them.
 
 Compatibility
 -------------

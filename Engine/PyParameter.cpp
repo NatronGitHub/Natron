@@ -2268,8 +2268,9 @@ ChoiceParam::setValueAtTime(const QString& option,
         if ( app && knownOptions && !isLabel && ( app->isCreatingPythonGroup() || app->getProject()->keepsKeysOfNonAnimatingKnobs() ) ) {
             // A PyPlug or a Python project file, with an option that the plug-in removed from a menu whose options it
             // doesn't change (a StrChoice param, a menu with option IDs and fixed options, whose keyframes the export
-            // writes by ID): the keyframe gets the default and keeps the option, as in a .ntp project
-            // (KnobChoice::restoreKeyframeOptions())
+            // writes by ID): the keyframe gets the default and keeps the option, as in a .ntp project whose saved
+            // index is not an option (KnobChoice::restoreKeyframeOptions(); a script gives no saved index, and Natron's
+            // export writes a keyframe of a menu with fixed options whose option is missing by its index)
             recordForUndoGroup(knob);
             knob->setKeyframeOfMissingOption(time, dimension, optionString);
 

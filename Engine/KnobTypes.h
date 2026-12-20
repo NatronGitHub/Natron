@@ -971,11 +971,12 @@ private:
     void restoreOptions(const std::vector<std::string>& optionIDs);
 
     // choiceRestoration(): each keyframe gets the option of its saved ID (keyframeOptionIDs), as the static value does
-    // (choiceRestorationId()). A saved ID that is not an option is kept by the keyframe (_missingKeyframeOptions):
-    // if the options are known when the project loads (a StrChoice param, or hasFixedOptions()), the keyframe gets the
-    // default, with a warning; otherwise (the options may come later, e.g. from the inputs) it keeps the saved index
-    // until they come (remapKeyframeOptions()), or gets the default if that index is not an option, as the static
-    // value. A keyframe without a saved ID (an older file) keeps its index,
+    // (choiceRestorationId()). A saved ID that is not an option is kept by the keyframe (_missingKeyframeOptions),
+    // which, as the static value (choiceRestoration()), keeps the saved index if it is an option and gets the default
+    // otherwise; a keyframe of a StrChoice param, whose value is its option ID, gets the default. If the options are
+    // known when the project loads (a StrChoice param, or hasFixedOptions()), the default comes with a warning;
+    // otherwise (the options may come later, e.g. from the inputs) the keyframe gets its option when they come
+    // (remapKeyframeOptions()). A keyframe without a saved ID (an older file) keeps its index,
     // except in a StrChoice param, where an index that is not an option gives the default, with a warning. The
     // plug-in may set other options while the node loads (restoreSavedOption()): until the load has finished
     // (forgetSavedOption()), those indices are kept, and the keyframe of a menu restored by its saved index

@@ -2426,13 +2426,15 @@ KnobChoice::setKeyframeOfMissingOption(double time,
 void
 KnobChoice::restoreKeyframeOptions(const KeyframeOptionIDs& keyframeOptionIDs)
 {
+    // the value of a StrChoice param is its option ID: a removed one gives the default, whatever the saved index
+    const bool strChoice = (_optionRestoration == eOptionRestorationExactIDOrDefault);
     // the options are there when the project loads: a saved option that is not one of them was removed
     const bool knownOptions = hasKnownOptions();
     // the options of a menu that the plug-in described may still change when the inputs are connected (a layer menu
     // whose options the plug-in sets only when a clip changes, #3152): while an input is not connected (during a
     // project load, until the load has finished), its warning comes when the load has finished (forgetSavedOption()),
     // if the option is still missing then
-    const bool warnAtLoadEnd = (_optionRestoration != eOptionRestorationExactIDOrDefault) && hasUnconnectedInput();
+    const bool warnAtLoadEnd = !strChoice && hasUnconnectedInput();
     // read the default before locking _entriesMutex (it locks the values)
     const int defaultIndex = getDefaultValue(0);
     const int nDims = getDimension();
@@ -2478,12 +2480,14 @@ KnobChoice::restoreKeyframeOptions(const KeyframeOptionIDs& keyframeOptionIDs)
                             // the default if it is still missing when the load has finished (forgetSavedOption())
                             setMissingKeyframeOption_locked(dim, it->getTime(), optionID, saved, true, true);
                         } else {
-                            // the options are known (the plug-in removed the option, a warning), or the saved index
-                            // is not an option (#2486): the default, as for the static value (choiceRestoration());
-                            // otherwise the saved index, as in Natron 2.5. The options may come later (e.g. from the
-                            // inputs): the keyframe keeps its option, which it gets then (remapKeyframeOptions()).
-                            replaced = knownOptions || !savedIsOption;
-                            warn = knownOptions;
+                            // As for the static value (choiceRestoration()): the default if the saved index is not
+                            // an option (#2486), or if the param is a StrChoice param; otherwise the saved index, as
+                            // in Natron 2.5 ("the host should only store the index", also for a menu with fixed
+                            // options, #3151). A warning if the options are known (the plug-in removed the option).
+                            // The options may come later (e.g. from the inputs): the keyframe keeps its option, which
+                            // it gets then (remapKeyframeOptions()).
+                            replaced = strChoice || !savedIsOption;
+                            warn = replaced && knownOptions;
                             if ( !replaced || _entries.empty() ) {
                                 setMissingKeyframeOption_locked(dim, it->getTime(), optionID, saved);
                             }

@@ -692,8 +692,8 @@ TEST(OfxChoiceRestore, DefaultOfMenuRebuiltFromItsInputIsKept)
 // image, X, Y, W without), set to its third option (Z). When the input goes, the plug-in rebuilds the options without
 // Z, and W is at its index: the plug-in read W. It now reads the default (Y, index 1), as for a StrChoice param, and Z
 // stays the active entry, which the menu shows as missing; when the input comes back, Z is selected again. The same
-// for the keyframes: a keyframe of Z gets the default while Z is missing, and Z again when it comes back, as does a
-// keyframe in a project that the plug-in loads without the input.
+// for the keyframes: a keyframe of Z gets the default while Z is missing, and Z again when it comes back. (A node loaded
+// without its input: LayerMenuLoadedWithoutItsInputKeepsTheSavedIndex.)
 TEST(OfxChoiceRestore, MenuRebuiltWithoutTheSelectedOptionGivesTheDefault)
 {
     if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginChoiceRestore, kNatronTestPluginGenerator }) ) {
@@ -742,23 +742,92 @@ TEST(OfxChoiceRestore, MenuRebuiltWithoutTheSelectedOptionGivesTheDefault)
     ASSERT_TRUE( node->connectInput(generator, 0) );
     EXPECT_EQ( 2, knob->getValueAtTime(1.) );
     EXPECT_EQ( 0, knob->getValueAtTime(5.) );
+}
 
-    // the node loaded without its input: the keyframe of Z gets the default too, and Z when the input is connected
-    // (a guard: the load already did so before the fix). Z is not said not to exist (#3152): it may come with the input,
-    // which is not connected.
-    NodeSerializationPtr loaded = NatronTest::loadNode( NatronTest::saveNode(node) );
-    appPTR->clearErrorLog_mt_safe();
-    NodePtr restored = nodes.add( createNode(loaded) );
-    KnobChoicePtr restoredKnob = restored ? std::dynamic_pointer_cast<KnobChoice>( restored->getKnobByName("layers") ) : KnobChoicePtr();
-    ASSERT_TRUE( bool(restoredKnob) );
-    ASSERT_FALSE( restored->getInput(0) );
-    EXPECT_EQ( 0, NatronTest::errorLogCount("does not exist") );
-    EXPECT_EQ( 1, NatronTest::errorLogCount("the option \"z\" of the keyframe at frame 1 is not available while an input is not connected, using the default") );
-    EXPECT_EQ( 1, restoredKnob->getValueAtTime(1.) );
-    EXPECT_EQ( 0, restoredKnob->getValueAtTime(5.) );
-    ASSERT_TRUE( restored->connectInput(generator, 0) );
-    EXPECT_EQ( 2, restoredKnob->getValueAtTime(1.) );
-    EXPECT_EQ( 0, restoredKnob->getValueAtTime(5.) );
+// Regression test (#3151): the layer menu of MenuRebuiltWithoutTheSelectedOptionGivesTheDefault (X, Y, Z with an
+// image, X, Y, W without, default Y), its value or a keyframe saved on Z, loaded without the input. The plug-in sets
+// the options only when its input changes: the loaded menu keeps the options of its describe (X, Y, W), which it has
+// fixed then, and the saved option Z is missing. The value and the keyframe keep their saved index while it is an
+// option ("the host should only store the index", ofxParameter.rst), without a warning, and keep the option Z, which
+// they get when the input is connected. A saved index other than the index of Z with the input (0, X) tells "gets Z"
+// from "keeps its index". The regression check is the keyframe at the load (kept index, no warning): it got the
+// default, with a warning, before. The value (the behaviour that the keyframe follows) and the connection are guards.
+TEST(OfxChoiceRestore, LayerMenuLoadedWithoutItsInputKeepsTheSavedIndex)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginChoiceRestore, kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.add( NatronTest::createNode(kNatronTestPluginGenerator) );
+    ASSERT_TRUE( bool(generator) );
+    // the node with its input, its menu on Z: the value (animated false), or a keyframe at the frame 1, next to one on X
+    // at the frame 5, whose option is there (a guard: the options set when the input is connected leave it)
+    std::string xml[2];
+    for (int animated = 0; animated < 2; ++animated) {
+        NodePtr node = nodes.add( NatronTest::createNode(kNatronTestPluginChoiceRestore) );
+        ASSERT_TRUE( bool(node) );
+        ASSERT_TRUE( node->connectInput(generator, 0) );
+        KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("layers") );
+        ASSERT_TRUE( bool(knob) );
+        ASSERT_EQ( std::string("z"), knob->getEntry(2).id );
+        if (animated) {
+            knob->setValueAtTime(1., 2, ViewSpec::all(), 0);
+            knob->setValueAtTime(5., 0, ViewSpec::all(), 0);
+        } else {
+            knob->setValue(2);
+        }
+        xml[animated] = NatronTest::saveNode(node);
+    }
+
+    struct Case
+    {
+        const char* name;
+        int saved; // the saved index of Z
+    };
+    const Case cases[] = {
+        { "saved index 2 (W without the input, Z with it)", 2 },
+        { "saved index 0 (X)", 0 },
+    };
+    for (const Case& c : cases) {
+        for (int animated = 0; animated < 2; ++animated) {
+            SCOPED_TRACE( std::string(c.name) + (animated ? ", keyframe" : ", value") );
+            NodeSerializationPtr loaded = NatronTest::loadNode(xml[animated]);
+            KnobChoicePtr saved = savedChoice(loaded, "layers");
+            ASSERT_TRUE( bool(saved) );
+            if (animated) {
+                saved->setValueAtTime(1., c.saved, ViewSpec::all(), 0);
+            } else {
+                saved->setValue(c.saved);
+            }
+            saved.reset();
+            appPTR->clearErrorLog_mt_safe();
+            NodePtr restored = nodes.add( createNode(loaded) );
+            KnobChoicePtr knob = restored ? std::dynamic_pointer_cast<KnobChoice>( restored->getKnobByName("layers") ) : KnobChoicePtr();
+            ASSERT_TRUE( bool(knob) );
+            ASSERT_FALSE( restored->getInput(0) );
+            ASSERT_TRUE( knob->hasFixedOptions() );
+            ASSERT_EQ( std::string("w"), knob->getEntry(2).id );
+            // the saved index, and the option Z, without a warning
+            EXPECT_EQ( c.saved, knob->getValueAtTime(1.) );
+            EXPECT_EQ( 0, NatronTest::errorLogCount("does not exist") );
+            EXPECT_EQ( 0, NatronTest::errorLogCount("is not available") );
+            if (animated) {
+                ASSERT_EQ( 1u, knob->getKeyframeOptionIDs().size() );
+                EXPECT_EQ( std::string("z"), knob->getKeyframeOptionIDs()[0][1.] );
+                EXPECT_EQ( 0, knob->getValueAtTime(5.) );
+            } else {
+                EXPECT_EQ( std::string("z"), knob->getActiveEntry().id );
+                EXPECT_FALSE( knob->isActiveEntryPresentInEntries() );
+            }
+            // Z when the input is connected
+            ASSERT_TRUE( restored->connectInput(generator, 0) );
+            EXPECT_EQ( 2, knob->getValueAtTime(1.) );
+            EXPECT_EQ( std::string("z"), knob->getEntry( knob->getValueAtTime(1.) ).id );
+            if (animated) {
+                EXPECT_EQ( 0, knob->getValueAtTime(5.) );
+            }
+        }
+    }
 }
 
 // Regression test (https://github.com/NatronGitHub/openfx-misc/pull/834, whose layer menus kept a missing layer only
@@ -1619,8 +1688,9 @@ TEST(OfxChoiceRestore, KeyframesRoundTrip)
 
 // The keyframes of a Choice param get the options of their saved IDs, wherever they are now: the project was saved by
 // a version of the plug-in whose options were C, A, B (the keyframes at the indices 0 and 1). A keyframe whose option
-// the plug-in removed gets the default, with a warning in the log. A menu without option IDs keeps its saved indices,
-// as its static value does ("the host should only store the index", ofxParameter.rst).
+// the plug-in removed keeps its saved index, which is an option, as the static value does (#3151; the default, with a
+// warning, if the index is not an option: KeyframeOfMenuWithFixedOptionsRestoresAsTheValue). A menu without option
+// IDs keeps its saved indices, as its static value does ("the host should only store the index", ofxParameter.rst).
 TEST(OfxChoiceRestore, KeyframesFollowTheirOptionIDs)
 {
     if ( !NatronTestPlugin::isAvailable(kNatronTestPluginChoiceRestore) ) {
@@ -1649,8 +1719,7 @@ TEST(OfxChoiceRestore, KeyframesFollowTheirOptionIDs)
     const std::string removed = xml.substr(0, withIDs) + replaceFirst(xml.substr(withIDs), "<second>a</second>", "<second>removedInV2</second>");
     const Case cases[] = {
         { "reordered options", xml, 2, 0, nullptr },
-        // (the restored node has no input: the option may come with it, #3152)
-        { "removed option", removed, 2, 0, "the option \"removedInV2\" of the keyframe at frame 5 is not available while an input is not connected, using the default \"A\"" },
+        { "removed option", removed, 2, 1, nullptr },
     };
     for (const Case& c : cases) {
         SCOPED_TRACE(c.name);
@@ -1681,12 +1750,125 @@ TEST(OfxChoiceRestore, KeyframesFollowTheirOptionIDs)
     }
 }
 
+// Regression test (#3151): a keyframe of a menu with option IDs and fixed options whose saved option the plug-in
+// removed is restored as the static value of that menu is (choiceRestoration(), #2486): it keeps a saved index that is
+// an option, without a warning ("the host should only store the index", ofxParameter.rst), and gets the default, with a
+// warning, if the index is not an option. A Python project writes it by that index, as Natron 2.5 writes the keyframes
+// of a menu, and loads the same index. Before, the keyframe got the default,
+// with a warning, also when its saved index was an option.
+TEST(OfxChoiceRestore, KeyframeOfMenuWithFixedOptionsRestoresAsTheValue)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginChoiceRestore) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginChoiceRestore);
+
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    project->resetProject();
+
+    // withIDs (options A, B, C, default A) with the keyframes c at the frame 1 and, at the frame 5, an option that the
+    // plug-in removed
+    std::string removed, label;
+    {
+        NodePtr node = createNode();
+        KnobChoicePtr original = keyframed(node, "withIDs");
+        ASSERT_TRUE( bool(original) );
+        ASSERT_TRUE( original->hasFixedOptions() );
+        ASSERT_EQ( KnobChoice::eOptionRestorationMatch, original->getOptionRestoration() );
+        ASSERT_EQ( 0, original->getDefaultValue(0) );
+        label = original->getLabel();
+        original.reset();
+        const std::string xml = NatronTest::saveNode(node);
+        node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+        // (after the name of withIDs, the first "a" is the saved ID of its keyframe at the frame 5)
+        const std::size_t withIDs = xml.find("<Name>withIDs</Name>");
+        ASSERT_NE(std::string::npos, withIDs);
+        removed = xml.substr(0, withIDs) + replaceFirst(xml.substr(withIDs), "<second>a</second>", "<second>removedInV2</second>");
+        ASSERT_NE(xml, removed);
+    }
+    // (the warnings say that the option is not available while an input is not connected: the Source input of the
+    // node is not connected, and the options that the plug-in sets may still change, #3152)
+    const std::string notAvailable = " is not available while an input is not connected, using the default \"A\".";
+    const std::string keyframeWarning = "Warning: parameter \"" + label + "\" (withIDs): the option \"removedInV2\" of the keyframe at frame 5" +
+                                        notAvailable;
+    const std::string valueWarning = "Warning: parameter \"" + label + "\" (withIDs): the option \"removedInV2\"" + notAvailable;
+
+    struct Case
+    {
+        const char* name;
+        int saved; // the saved index of the removed option
+        int restored;
+        int warnings;
+    };
+    const Case cases[] = {
+        { "saved index is an option", 1, 1, 0 },
+        { "saved index is not an option", 5, 0, 1 },
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        // the static value of the same menu, saved with the same option and index
+        appPTR->clearErrorLog_mt_safe();
+        EXPECT_EQ( c.restored, restoredIndex("withIDs", c.saved, "removedInV2") );
+        EXPECT_EQ( c.warnings, NatronTest::errorLogCount(valueWarning) );
+        EXPECT_EQ( c.warnings, NatronTest::errorLogCount("using the default") );
+
+        // the keyframe
+        project->resetProject();
+        NodeSerializationPtr loaded = NatronTest::loadNode(removed);
+        KnobChoicePtr saved = savedChoice(loaded, "withIDs");
+        ASSERT_TRUE( bool(saved) );
+        saved->setValueAtTime(5., c.saved, ViewSpec::all(), 0);
+        saved.reset();
+        appPTR->clearErrorLog_mt_safe();
+        std::string nodeName;
+        {
+            NodePtr restored = createNode(loaded);
+            ASSERT_TRUE( bool(restored) );
+            nodeName = restored->getScriptName_mt_safe();
+            KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( restored->getKnobByName("withIDs") );
+            ASSERT_TRUE( bool(knob) );
+            EXPECT_EQ( 2, knob->getKeyFramesCount(ViewIdx(0), 0) );
+            EXPECT_EQ( 2, knob->getValueAtTime(1.) );
+            EXPECT_EQ( c.restored, knob->getValueAtTime(5.) );
+            // the keyframe keeps its option, which it gets if the plug-in adds it
+            ASSERT_EQ( 1u, knob->getKeyframeOptionIDs().size() );
+            const std::map<double, std::string> ids = { { 1., "c" }, { 5., "removedInV2" } };
+            EXPECT_EQ( ids, knob->getKeyframeOptionIDs()[0] );
+        }
+        EXPECT_EQ( c.warnings, NatronTest::errorLogCount(keyframeWarning) );
+        EXPECT_EQ( c.warnings, NatronTest::errorLogCount("using the default") );
+
+        // a Python project writes the keyframe by its index, as Natron 2.5 writes the keyframes of a menu, and loads
+        // that index without a warning
+        QString savedPath;
+        ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("Removed.py"), &savedPath, eProjectFileFormatPython ) );
+        const std::string script = NatronTest::readFile( dir + QString::fromUtf8("Removed.py") ).toStdString();
+        const std::size_t withIDsLines = script.find("getParam(\"withIDs\")");
+        ASSERT_NE(std::string::npos, withIDsLines) << script;
+        const std::string written = "param.setValueAtTime(" + std::to_string(c.restored) + ", 5)";
+        EXPECT_NE( std::string::npos, script.find(written, withIDsLines) ) << script;
+        EXPECT_EQ( std::string::npos, script.find("removedInV2") ) << script;
+        appPTR->clearErrorLog_mt_safe();
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("Removed.py") ) );
+        NodePtr node = project->getNodeByName(nodeName);
+        ASSERT_TRUE( bool(node) );
+        KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("withIDs") );
+        ASSERT_TRUE( bool(knob) );
+        EXPECT_EQ( 2, knob->getValueAtTime(1.) );
+        EXPECT_EQ( c.restored, knob->getValueAtTime(5.) );
+        EXPECT_EQ( 0, NatronTest::errorLogCount("using the default") );
+    }
+}
+
 // A Python project writes the keyframes of a Choice param with option IDs and fixed options by their option IDs, as the
 // .ntp saves them and as it writes the static value (param.set()), so that a newer version of the plug-in that
-// reorders its options gives each keyframe its option. A keyframe whose option the plug-in removed gets the default and
-// keeps its option, with the warning of the .ntp (KeyframesFollowTheirOptionIDs) when the script has ended, which says
-// that the option is not available while an input is not connected, as the node has no input (#3152). Before, the
-// warning came when the script set the keyframe, and said that the option does not exist. A menu without option IDs is
+// reorders its options gives each keyframe its option. A script that sets a keyframe on an option that the plug-in
+// removed gives no index: the keyframe gets the default and keeps its option, with a warning, as an .ntp keyframe whose
+// saved index is not an option (KeyframeOfMenuWithFixedOptionsRestoresAsTheValue). A menu without option IDs is
 // written by its indices. Before, the keyframes of withIDs were written by their indices.
 TEST(OfxChoiceRestore, KeyframesRoundTripThroughPython)
 {
@@ -1771,6 +1953,128 @@ TEST(OfxChoiceRestore, KeyframesRoundTripThroughPython)
         EXPECT_EQ( 2, noIDs->getValueAtTime(1.) );
         EXPECT_EQ( 0, noIDs->getValueAtTime(5.) );
     }
+}
+
+// A Python project whose script sets the value of a menu with option IDs and fixed options to an option that the
+// plug-in removed (a script written by hand, or by a version of Natron that wrote it): the value keeps its index if it
+// is an option, without a warning, as an .ntp load keeps it (KeyframeOfMenuWithFixedOptionsRestoresAsTheValue); an
+// index that is not an option gets the default, with one warning when the load has finished, as in an .ntp load.
+// (ChoiceParam.setValueAtTime() warns for a keyframe because it replaces it by the default: a script gives no index.)
+TEST(OfxChoiceRestore, PythonValueOfARemovedOptionKeepsAnIndexThatIsAnOption)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginChoiceRestore) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginChoiceRestore);
+
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    project->resetProject();
+
+    std::string nodeName, label;
+    {
+        NodePtr node = createNode();
+        ASSERT_TRUE( bool(node) );
+        nodeName = node->getScriptName_mt_safe();
+        KnobChoicePtr withIDs = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("withIDs") );
+        ASSERT_TRUE( bool(withIDs) );
+        ASSERT_EQ( 0, withIDs->getDefaultValue(0) );
+        withIDs->setValue(2); // (not the default, so that the script sets it)
+        label = withIDs->getLabel();
+    }
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("Value.py"), &savedPath, eProjectFileFormatPython ) );
+    const std::string script = NatronTest::readFile( dir + QString::fromUtf8("Value.py") ).toStdString();
+    const std::string set("param.set(\"c\")");
+    const std::size_t at = script.find( set, script.find("getParam(\"withIDs\")") );
+    ASSERT_NE(std::string::npos, at) << script;
+
+    // the indentation of the line
+    const std::size_t lineStart = script.rfind('\n', at) + 1;
+    const std::string indent = script.substr(lineStart, at - lineStart);
+
+    struct Case
+    {
+        const char* fileName;
+        const char* index; // the index that the script sets first, if any
+        int value;
+        const char* warning;
+    };
+    const Case cases[] = {
+        { "Removed.py", nullptr, 0, nullptr }, // (the default)
+        { "RemovedAtAnIndex.py", "1", 1, nullptr }, // (not the default: kept, not replaced)
+        { "RemovedAtAnIndexBeyond.py", "5", 0, "is not available while an input is not connected, using the default \"A\"." },
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.fileName);
+        std::string edited = script;
+        edited.replace( at, set.size(), (c.index ? "param.setValue(" + std::string(c.index) + ")\n" + indent : std::string()) + "param.set(\"removedInV2\")" );
+        ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromUtf8(c.fileName), QByteArray::fromStdString(edited) ) );
+        appPTR->clearErrorLog_mt_safe();
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(c.fileName) ) );
+        NodePtr node = project->getNodeByName(nodeName);
+        ASSERT_TRUE( bool(node) );
+        KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("withIDs") );
+        ASSERT_TRUE( bool(knob) );
+        EXPECT_EQ( c.value, knob->getValue() );
+        EXPECT_EQ( std::string("removedInV2"), knob->getActiveEntry().id );
+        if (c.warning) {
+            EXPECT_EQ( 1, NatronTest::errorLogCount("Warning: parameter \"" + label + "\" (withIDs): the option \"removedInV2\" " + c.warning) );
+        }
+        EXPECT_EQ( c.warning ? 1 : 0, NatronTest::errorLogCount("using the default") );
+    }
+}
+
+// Guard (#3151): the layer menu of LayerMenuLoadedWithoutItsInputKeepsTheSavedIndex, set to Z with its input, saved as
+// a Python project. The script writes the index, then the option (ValueOfMenuRebuiltFromItsInputIsWrittenWithItsIndex),
+// and sets them before it connects the input: the menu has the options of its describe (X, Y, W) then, which it has
+// fixed, and Z is missing. The value keeps the index, without a warning, as an .ntp load keeps it, and gets Z when the
+// script connects the input. (A warning there would be false: Z comes with the input.)
+TEST(OfxChoiceRestore, PythonProjectOfLayerMenuGivesNoWarningBeforeItsInput)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginChoiceRestore, kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    std::string nodeName;
+    {
+        NodePtr node = NatronTest::createNode(kNatronTestPluginChoiceRestore);
+        NodePtr generator = NatronTest::createNode(kNatronTestPluginGenerator);
+        ASSERT_TRUE(node && generator);
+        nodeName = node->getScriptName_mt_safe();
+        ASSERT_TRUE( node->connectInput(generator, 0) );
+        KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("layers") );
+        ASSERT_TRUE( bool(knob) );
+        knob->setValue(2);
+        ASSERT_EQ( std::string("z"), knob->getActiveEntry().id );
+    }
+    const QString name = QString::fromUtf8("Layers.py");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject(dir, name, &savedPath, eProjectFileFormatPython) );
+    const std::string script = NatronTest::readFile(dir + name).toStdString();
+    const std::size_t param = script.find("getParam(\"layers\")");
+    ASSERT_NE(std::string::npos, param) << script;
+    EXPECT_NE( std::string::npos, script.find("param.set(\"z\")", param) ) << script;
+
+    appPTR->clearErrorLog_mt_safe();
+    ASSERT_TRUE( project->loadProject(dir, name) );
+    NodePtr node = project->getNodeByName(nodeName);
+    ASSERT_TRUE( bool(node) );
+    ASSERT_TRUE( node->getInput(0) );
+    KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("layers") );
+    ASSERT_TRUE( bool(knob) );
+    EXPECT_EQ( 0, NatronTest::errorLogCount("does not exist") );
+    EXPECT_EQ( 2, knob->getValue() );
+    EXPECT_EQ( std::string("z"), knob->getActiveEntry().id );
+    EXPECT_TRUE( knob->isActiveEntryPresentInEntries() );
 }
 
 // Keyframes copied from a Choice param in the Curve Editor or the Dope Sheet and pasted at other times onto another one
