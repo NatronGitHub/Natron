@@ -1,6 +1,6 @@
---- PKGBUILD.orig	2026-12-14 16:07:48
-+++ PKGBUILD	2026-12-14 16:07:49
-@@ -1,5 +1,20 @@
+--- PKGBUILD.orig	2026-12-20 11:22:33
++++ PKGBUILD	2026-12-20 19:29:02
+@@ -1,5 +1,23 @@
  # Contributor: Mehdi Chinoune <mehdi.chinoune@hotmail.com>
  
 +# Natron: MSYS2's mingw-w64-qt5-base (PKGBUILD.orig, msys2/MINGW-packages
@@ -17,11 +17,14 @@
 +# #1546), or rebase this package on MSYS2's new PKGBUILD. Delete this
 +# directory as soon as MSYS2's qt5-base has the fix (see "Packages that replace
 +# MSYS2's" in ../README.md).
++# Also adds the msys perl to makedepends: configure runs syncqt.pl on this git
++# checkout. MSYS2's PKGBUILD doesn't list it; git used to pull it in, until MSYS2's
++# git 2.56.1-2 moved its Perl modules to git-perl.
 +
  # Use the right mkspecs file
  if [[ ${MINGW_PACKAGE_PREFIX} == *-clang-* ]]; then
    _platform=win32-clang-g++
-@@ -13,10 +28,10 @@
+@@ -13,10 +31,10 @@
           "${MINGW_PACKAGE_PREFIX}-${_realname}-debug")
  _qtver=5.15.19
  pkgver=5.15.19+kde+r96
@@ -35,7 +38,15 @@
  url='https://www.qt.io/'
  msys2_repository_url='https://github.com/qt/qttools'
  msys2_references=(
-@@ -87,7 +102,8 @@
+@@ -52,6 +70,7 @@
+              "${MINGW_PACKAGE_PREFIX}-libmariadbclient" \
+              "${MINGW_PACKAGE_PREFIX}-postgresql")
+              "git"
++             "perl"
+              "rsync")
+ _pkgfn="${_realname/5-/}"
+ _commit=fbed962c3195ab3952fa54d40e012ad1a4fdc42b
+@@ -87,7 +106,8 @@
          0029-fix-conflict-with-qt6.patch
          0030-fix-std-terminate-without-exceptions.patch
          0101-QSslCertificate-remove-manual-parsing-code-for-ASN.1.patch
@@ -45,7 +56,7 @@
  sha256sums=('4b781e4bb7d5497606da0f7bee8357d3f92cb5e39e9f6e39db1f3b136c840061'
              'a74eec5be1aee1bd3a37af0955b7c5f3d36d54bc64c07e4c2edd5526cdc3cad5'
              'e0a535278057f42e43952405e567c23cc493ef6badeeb3bbce0154953cd545a5'
-@@ -120,7 +136,8 @@
+@@ -120,7 +140,8 @@
              'f276f74fc4585b1f2d01d4bc1391d3e86f69ac1efb4e297f9898fa4cc0d14fbb'
              '217457594144fd5bf9bc454080fd05332d1f96f3063c3bc03503234122fe771d'
              'f061ea5385769613f71adff67e5bb30e704577d4bdf503c197d46e7c5f131313'
@@ -55,7 +66,7 @@
  
  # Helper macros to help make tasks easier #
  apply_patch_with_msg() {
-@@ -192,6 +209,10 @@
+@@ -192,6 +213,10 @@
    apply_patch_with_msg \
      0028-work-around-pyside2-brokenness.patch
  

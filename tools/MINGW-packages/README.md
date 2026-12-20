@@ -191,7 +191,6 @@ Native ARM64 Natron (#1494) uses MSYS2's CLANGARM64 environment: clang, libc++, 
 
 What is built differently there:
 - `qt5-base`: Natron's, with the QMutex fix (see the table above).
-- `natron_libraw-*`: `-lomp` is added to the link with clang, as MSYS2's libraw does.
 - `natron_libtiff-lgpl`: `prepare()` runs `autoreconf -fiv` with clang, as MSYS2's libtiff does (libtool's clang support).
 - `build-Windows-installer.sh`: Setup.exe is compiled with `/DNatronArch=arm64`.
 
