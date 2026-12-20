@@ -50,6 +50,7 @@
 #define kReformatParamResize "resize"
 #define kReformatParamCenter "reformatCentered"
 #define kReformatParamPreserveBBox "preserveBB"
+#define kReformatParamKeepOrigin "keepOrigin" // Reformat 3 (openfx-misc#807)
 
 NATRON_NAMESPACE_ENTER
 
@@ -219,6 +220,13 @@ configure(const NodePtr& reformat,
     KnobBoolPtr preserveBBox = std::dynamic_pointer_cast<KnobBool>( reformat->getKnobByName(kReformatParamPreserveBBox) );
     if (preserveBBox) {
         ignore_result( preserveBBox->setValue(true) );
+    }
+    // keep the place of an input whose format doesn't start at (0, 0), e.g. an EXR display window with an offset: a
+    // PAR change only relabels the pixels, and Reformat maps the input format onto a box at (0, 0) otherwise (Keep
+    // Origin starts the box at the input format's lower-left corner). Older builds of the plug-in don't have it.
+    KnobBoolPtr keepOrigin = std::dynamic_pointer_cast<KnobBool>( reformat->getKnobByName(kReformatParamKeepOrigin) );
+    if (keepOrigin) {
+        ignore_result( keepOrigin->setValue(true) );
     }
 
     return true;
