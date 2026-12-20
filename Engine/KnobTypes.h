@@ -741,7 +741,7 @@ public:
      * @brief A keyframe at time whose option optionID is not one of the options, as a loaded project has it (a Python
      * project, ChoiceParam.setValueAtTime()): the keyframe gets the default, or the first option, keeps optionID
      * (it gets the option if the plug-in adds it), and a warning goes to the load log. For a menu whose options are
-     * known when the project loads: a StrChoice param, or a menu with option IDs and fixed options (hasFixedOptions()).
+     * known when the project loads (hasKnownOptions()).
      **/
     void setKeyframeOfMissingOption(double time, int dimension, const std::string& optionID);
 
@@ -836,6 +836,19 @@ public:
     bool hasFixedOptions() const
     {
         return _fixedOptions;
+    }
+
+    /**
+     * @brief Whether the options are known when a project loads: a StrChoice param
+     * (eOptionRestorationExactIDOrDefault), or a menu with option IDs and fixed options (eOptionRestorationMatch,
+     * hasFixedOptions()). A saved option that is not one of them was removed. The loader (restoreKeyframeOptions()),
+     * the Python exporter (which writes the keyframes of such a menu by option ID) and ChoiceParam.setValueAtTime()
+     * (which then calls setKeyframeOfMissingOption()) decide it here.
+     **/
+    bool hasKnownOptions() const
+    {
+        return (_optionRestoration == eOptionRestorationExactIDOrDefault) ||
+               ( (_optionRestoration == eOptionRestorationMatch) && _fixedOptions );
     }
 
     /**

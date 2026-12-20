@@ -2308,12 +2308,9 @@ exportKnobValues(int indentLevel,
                 // another index (ChoiceParam.setValueAtTime() takes it). For the menus whose options are known when the
                 // script runs: a StrChoice param (its value), and a menu with option IDs and fixed options, as its static
                 // value (param.set()). The keyframes of a menu whose options may come later (from the inputs) keep their
-                // indices, as those of a menu without option IDs. (The same test as KnobChoice::restoreKeyframeOptions()
-                // and ChoiceParam::setValueAtTime().)
+                // indices, as those of a menu without option IDs (KnobChoice::hasKnownOptions()).
                 std::map<double, std::string> keyOptionIDs;
-                if ( isChoice && !exportedByIndex(isChoice) &&
-                     ( (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) ||
-                       ( (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationMatch) && isChoice->hasFixedOptions() ) ) ) {
+                if ( isChoice && !exportedByIndex(isChoice) && isChoice->hasKnownOptions() ) {
                     const KnobChoice::KeyframeOptionIDs ids = isChoice->getKeyframeOptionIDs();
                     if ( i < (int)ids.size() ) {
                         keyOptionIDs = ids[i];

@@ -2157,10 +2157,8 @@ ChoiceParam::setValueAtTime(const QString& option,
         // the parameters of a Roto shape (Bezier.getCompositingOperatorParam()) have no holder
         KnobHolder* holder = knob->getHolder();
         AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
-        // the menus whose keyframes the export writes by ID, as restoreKeyframeOptions() (knownOptions) and the
-        // exporter (exportKnobValues()) decide it
-        const bool knownOptions = (knob->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) ||
-                                  ( (knob->getOptionRestoration() == KnobChoice::eOptionRestorationMatch) && knob->hasFixedOptions() );
+        // the menus whose keyframes the export writes by ID
+        const bool knownOptions = knob->hasKnownOptions();
         // a label that several options have is not a removed option: refused, as setValue() refuses it (no keyframe
         // that would keep the label as its option ID)
         const std::string optionString = option.toStdString();
