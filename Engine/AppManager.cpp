@@ -5168,6 +5168,41 @@ NATRON_PYTHON_NAMESPACE::isKeyword(const std::string& str)
     return false;
 }
 
+// name is quoted only when it is a keyword, which has only letters: no escaping
+std::string
+NATRON_PYTHON_NAMESPACE::pythonGetAttr(const std::string& object,
+                                       const std::string& name)
+{
+    if ( NATRON_PYTHON_NAMESPACE::isKeyword(name) ) {
+        return "getattr(" + object + ", \"" + name + "\")";
+    }
+
+    return object + "." + name;
+}
+
+std::string
+NATRON_PYTHON_NAMESPACE::pythonSetAttr(const std::string& object,
+                                       const std::string& name,
+                                       const std::string& value)
+{
+    if ( NATRON_PYTHON_NAMESPACE::isKeyword(name) ) {
+        return "setattr(" + object + ", \"" + name + "\", " + value + ")";
+    }
+
+    return object + "." + name + " = " + value;
+}
+
+std::string
+NATRON_PYTHON_NAMESPACE::pythonDelAttr(const std::string& object,
+                                       const std::string& name)
+{
+    if ( NATRON_PYTHON_NAMESPACE::isKeyword(name) ) {
+        return "delattr(" + object + ", \"" + name + "\")";
+    }
+
+    return "del " + object + "." + name;
+}
+
 bool
 NATRON_PYTHON_NAMESPACE::isPythonIdentifier(const std::string& str)
 {
