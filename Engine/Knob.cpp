@@ -3585,6 +3585,17 @@ KnobHelper::setExpressionInternal(int dimension,
     if ( expression.empty() ) {
         return;
     }
+    // A parameter without a holder, such as a Roto shape's or a copy made by createKnobCopy(), has no Python variable:
+    // validateExpression() always fails, and an expression kept as invalid would be run as a function at each
+    // evaluation. A selected shape follows the node's parameter, and gets its expression's value from it without a copy
+    // of the expression (#3141); the undo commands that keep a copy record the expressions apart.
+    if ( !getHolder() ) {
+        if (failIfInvalid) {
+            throw std::runtime_error("This parameter cannot have an expression");
+        }
+
+        return;
+    }
 
     std::string exprResult;
     std::string exprCpy;
@@ -5000,6 +5011,9 @@ KnobHelper::cloneExpressions(KnobI* other,
 {
     assert( (int)_imp->expressions.size() == getDimension() );
     assert( (dimension == otherDimension) || (dimension != -1) );
+    if ( !getHolder() ) {
+        return; // no expression without a holder (see setExpressionInternal())
+    }
     try {
         if (dimension == -1) {
             int dims = std::min( getDimension(), other->getDimension() );
@@ -5038,6 +5052,9 @@ KnobHelper::cloneExpressionsAndCheckIfChanged(KnobI* other,
     assert( (dimension == otherDimension) || (dimension != -1) );
     assert(other);
     bool ret = false;
+    if ( !getHolder() ) {
+        return ret; // no expression without a holder (see setExpressionInternal())
+    }
     try {
         int dims = std::min( getDimension(), other->getDimension() );
         for (int i = 0; i < dims; ++i) {
@@ -5078,8 +5095,10 @@ KnobHelper::cloneOneCurve(KnobI* other,
             thisCurve->clone(*otherCurve, offset, range);
         }
     }
-    CurvePtr guiCurve = getGuiCurve(ViewIdx(0), dimension);
-    CurvePtr otherGuiCurve = other->getGuiCurve(ViewIdx(0), otherDimension);
+    // the knobs' own GUI curves, as for the curves above: a slave's getGuiCurve() is its master's, so a selected Roto
+    // shape cloned into the Roto node's parameter would give it the node's former GUI curve (#3142)
+    CurvePtr guiCurve = getGuiCurve(ViewIdx(0), dimension, true);
+    CurvePtr otherGuiCurve = other->getGuiCurve(ViewIdx(0), otherDimension, true);
     if (guiCurve) {
         if (otherGuiCurve) {
             if (plainClone) {
@@ -5141,12 +5160,13 @@ KnobHelper::cloneOneCurveAndCheckIfChanged(KnobI* other,
         cloningCurveChanged |= thisCurve->cloneAndCheckIfChanged(*otherCurve);
     }
 
-    CurvePtr guiCurve = getGuiCurve(ViewIdx(0), dimension);
-    CurvePtr otherGuiCurve = other->getGuiCurve(ViewIdx(0), otherDimension);
+    // the knobs' own GUI curves (see cloneOneCurve())
+    CurvePtr guiCurve = getGuiCurve(ViewIdx(0), dimension, true);
+    CurvePtr otherGuiCurve = other->getGuiCurve(ViewIdx(0), otherDimension, true);
     if (guiCurve) {
         if (otherGuiCurve) {
             cloningCurveChanged |= guiCurve->cloneAndCheckIfChanged(*otherGuiCurve);
-        } else {
+        } else if (otherCurve) {
             cloningCurveChanged |= guiCurve->cloneAndCheckIfChanged(*otherCurve);
         }
     }

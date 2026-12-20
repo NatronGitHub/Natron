@@ -114,10 +114,8 @@ PythonUndoGroupCommand::getKnobState(const KnobIPtr& knob,
         const std::pair<int, KnobIPtr> master = linkOf(knob, i);
         state->masters[i] = std::make_pair( master.first, KnobIWPtr(master.second) );
         // The copy keeps the values and the animation; the expressions are recorded above, and set back on the
-        // knob itself (setKnobState()). The copy has no holder: setExpression() can't make the function of the
-        // expression there and keeps its text, which a getValue() of the copy (knobHasState()) ran as a function:
-        // "2 * 3(time, view)", 'int' object is not callable (#1899).
-        state->copy->clearExpression(i, true);
+        // knob itself (setKnobState()). The copy has no holder, so no expression (KnobHelper::setExpressionInternal()):
+        // a getValue() of the copy (knobHasState()) reads its values.
     }
 
     return true;

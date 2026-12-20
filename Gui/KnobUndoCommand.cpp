@@ -25,6 +25,7 @@
 
 #include "KnobUndoCommand.h"
 
+#include <algorithm> // min
 #include <optional>
 #include <stdexcept>
 #include <sstream> // stringstream
@@ -713,7 +714,12 @@ RestoreDefaultsCommand::RestoreDefaultsCommand(bool isNodeReset,
 {
     for (std::list<KnobIPtr>::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
         _knobs.push_back(*it);
-        _clones.push_back( MultipleKnobEditsUndoCommand::createCopyForKnob(*it) );
+        KnobState state;
+        state.copy = MultipleKnobEditsUndoCommand::createCopyForKnob(*it);
+        for (int i = 0; i < (*it)->getDimension(); ++i) {
+            state.expressions.emplace_back( (*it)->getExpression(i), (*it)->isExpressionUsingRetVariable(i) );
+        }
+        _states.push_back( std::move(state) );
     }
 
     KnobIPtr first = _knobs.front().lock();
@@ -734,7 +740,7 @@ RestoreDefaultsCommand::RestoreDefaultsCommand(bool isNodeReset,
 void
 RestoreDefaultsCommand::undo()
 {
-    assert( _clones.size() == _knobs.size() );
+    assert( _states.size() == _knobs.size() );
 
     std::list<SequenceTime> times;
     KnobIPtr first = _knobs.front().lock();
@@ -748,22 +754,35 @@ RestoreDefaultsCommand::undo()
     std::optional<KnobChanges_RAII> changes;
     changes.emplace(holder);
     std::list<KnobIPtr> restored;
-    std::list<KnobIPtr>::iterator itClone = _clones.begin();
-    for (std::list<KnobIWPtr>::const_iterator it = _knobs.begin(); it != _knobs.end(); ++it, ++itClone) {
+    std::list<KnobState>::iterator itState = _states.begin();
+    for (std::list<KnobIWPtr>::const_iterator it = _knobs.begin(); it != _knobs.end(); ++it, ++itState) {
         KnobIPtr itKnob = it->lock();
         if (!itKnob) {
             // The Knob probably doesn't exist anymore.
             // We won't need the clone, so we may as well release it (we own it).
-            itClone->reset();
+            itState->copy.reset();
 
             continue;
         }
-        if (!*itClone) {
+        if (!itState->copy) {
             assert(false); // We own the clone, so it should always be valid
 
             continue;
         }
-        itKnob->cloneAndUpdateGui( itClone->get() );
+        itKnob->cloneAndUpdateGui( itState->copy.get() );
+        // the expressions that the reset cleared (the copy has none, see KnobState)
+        const int nDims = std::min( static_cast<int>( itState->expressions.size() ), itKnob->getDimension() );
+        for (int i = 0; i < nDims; ++i) {
+            const std::pair<std::string, bool>& expr = itState->expressions[i];
+            if ( !expr.first.empty() && ( (itKnob->getExpression(i) != expr.first) ||
+                                          (itKnob->isExpressionUsingRetVariable(i) != expr.second) ) ) {
+                try {
+                    itKnob->setExpression(i, expr.first, expr.second, false);
+                } catch (const std::exception& e) {
+                    qDebug() << "Reset to default: the undo could not restore an expression:" << e.what();
+                }
+            }
+        }
         restored.push_back(itKnob);
 
         if ( itKnob->getHolder() && itKnob->getHolder()->getApp() ) {
