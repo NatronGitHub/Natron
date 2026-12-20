@@ -24,7 +24,7 @@ def srgb(v):
 
 
 def rec709(v):
-    return 4.5 * v if v < 0.018 else 1.099 * v ** 0.45 - 0.099
+    return 4.5 * v if v < 0.0181 else 1.0993 * v ** 0.45 - 0.0993
 
 
 def bt1886(v):

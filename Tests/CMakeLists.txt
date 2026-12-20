@@ -201,6 +201,8 @@ set(Tests_SOURCES
     WriteNodeViews_Test.cpp
     wmain.cpp
 )
+# the viewer's shader sources (only strings, no Gui dependency): Lut_Test.cpp checks the shader's curves against the CPU's
+list(APPEND Tests_SOURCES ../Gui/Shaders.cpp)
 if(WIN32)
     # the application manifest: long paths (#2039)
     list(APPEND Tests_SOURCES ../NatronManifest.rc)

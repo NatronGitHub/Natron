@@ -25,9 +25,17 @@
 
 #include "Global/Macros.h"
 
+#include <algorithm>
+#include <cmath>
+#include <functional>
 #include <cstdlib>
+#include <regex>
+#include <string>
+
 #include <gtest/gtest.h>
+
 #include "Engine/Lut.h"
+#include "Gui/Shaders.h"
 
 NATRON_NAMESPACE_USING
 using namespace NATRON_NAMESPACE::Color;
@@ -51,4 +59,94 @@ TEST(Lut, IntConversions) {
         EXPECT_EQ( charToUint8xx(i), floatToInt<0xff01>( intToFloat<256>(i) ) );
         EXPECT_EQ( i, uint8xxToChar( charToUint8xx(i) ) );
     }
+}
+
+namespace {
+// Whether fragRGB makes the values 0 after the gain and the offset, before the display curve and the gamma
+bool
+shaderClampsAfterGain()
+{
+    const std::string source(fragRGB);
+    const std::regex clamp("color_tmp\\.rgb = max\\(\\(color_tmp\\.rgb \\* gain\\) \\+ offset, 0\\.0\\);");
+    std::smatch match;
+
+    return std::regex_search(source, match, clamp) && ( (std::size_t)match.position(0) < source.find("if (lut == 0)") );
+}
+
+// linear_to_rec709() of fragRGB, read from its source and computed in float
+struct ShaderRec709
+{
+    float threshold, slope, scale, exponent, offset;
+
+    float operator()(float c) const
+    {
+        return (c < threshold) ? (slope * c) : (scale * std::pow(c, exponent) - offset);
+    }
+};
+
+ShaderRec709
+shaderRec709()
+{
+    const std::regex formula("float linear_to_rec709\\(float c\\) \\{\\s*return \\(c<([0-9.]+)\\) \\? \\(([0-9.]+)\\*c\\) : "
+                             "\\(([0-9.]+)\\*pow\\(c,([0-9.]+)\\) - ([0-9.]+)\\);");
+    const std::string source(fragRGB);
+    std::smatch match;
+
+    if ( !std::regex_search(source, match, formula) ) {
+        ADD_FAILURE() << "linear_to_rec709() not found in fragRGB";
+
+        return ShaderRec709 {0.f, 0.f, 0.f, 0.f, 0.f};
+    }
+
+    return ShaderRec709 { std::stof(match[1]), std::stof(match[2]), std::stof(match[3]), std::stof(match[4]), std::stof(match[5]) };
+}
+} // anon namespace
+
+// The viewer's Rec.709 curve is the same with 8-bit textures, which the CPU converts (Color::LutManager::Rec709Lut()),
+// and with float textures, which the shader converts (linear_to_rec709() of fragRGB): the shader used the Rec.709
+// constants 1.099 and 0.018, the CPU the more precise ones of Rec.2020, 1.0993 and 0.0181 (#2821). Negative values
+// are 0 on both (the shader makes them 0 before the curve).
+TEST(Lut, Rec709ShaderMatchesTheCPU)
+{
+    const ShaderRec709 rec709 = shaderRec709();
+    const bool clamps = shaderClampsAfterGain();
+    const Color::Lut* lut = Color::LutManager::Rec709Lut();
+    // negative, around the threshold of both sets of constants, and above
+    const float values[] = {
+        -1.f, -0.01f, 0.f, 0.001f, 0.01f, 0.0179f, 0.018f, 0.01805f, 0.0181f, 0.0182f, 0.05f, 0.1f, 0.18f, 0.5f, 0.9f, 1.f
+    };
+    for (float c : values) {
+        const float shader = rec709( clamps ? std::max(c, 0.f) : c );
+        const float cpu = lut->toColorSpaceFloatFromLinearFloat(c);
+        EXPECT_NEAR(cpu, shader, 1e-6f) << "at " << c;
+    }
+}
+
+// A negative value (after the gain and the offset) shows as 0 with every display curve, Linear included, and every
+// gamma, with float textures (the shader) as with 8-bit ones (the CPU: the curves, GammaLut and floatToInt() make it
+// 0): the shader gave pow() of a negative value, undefined in GLSL
+TEST(Lut, ShaderMakesNegativeValuesZero)
+{
+    const bool clamps = shaderClampsAfterGain();
+    EXPECT_TRUE(clamps) << "fragRGB doesn't make the values 0 after the gain and the offset";
+    const ShaderRec709 rec709 = shaderRec709();
+    // the display curves of fragRGB, as main() applies them for each value of lut
+    const std::function<float(float)> curves[] = {
+        [](float c) { return (c <= 0.0031308f) ? (12.92f * c) : ( ( (1.f + 0.055f) * std::pow(c, 1.f / 2.4f) ) - 0.055f ); }, // sRGB
+        [](float c) { return c; }, // Linear
+        rec709,
+        [](float c) { return std::pow(c, 1.f / 2.4f); }, // BT.1886
+    };
+    for (int lut = 0; lut < 4; ++lut) {
+        for (float gamma : { 1.f, 2.2f }) {
+            for (float c : { -1.f, -0.01f }) {
+                const float shader = std::pow( curves[lut]( clamps ? std::max(c, 0.f) : c ), 1.f / gamma );
+                EXPECT_EQ(0.f, shader) << "lut " << lut << ", gamma " << gamma << ", at " << c;
+            }
+        }
+    }
+    for (const Color::Lut * lut : { Color::LutManager::sRGBLut(), Color::LutManager::Rec709Lut(), Color::LutManager::BT1886Lut() }) {
+        EXPECT_EQ( 0.f, lut->toColorSpaceFloatFromLinearFloat(-0.5f) );
+    }
+    EXPECT_EQ( 0, Color::floatToInt<256>(-0.5f) ); // Linear
 }
