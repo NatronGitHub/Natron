@@ -507,7 +507,15 @@ The workflows are described in :doc:`github-builds`; the rules are:
 - **macOS is informative.** macOS runners are scarce: the macOS job runs only
   after Linux and Windows pass, and it is never a required check. Don't re-run
   a macOS job that was cancelled or got no runner (the package runs'
-  exception: `Runner shortages`_ below).
+  exception: `Runner shortages`_ below). Informative doesn't mean ignored: a
+  macOS job that ran and failed is read before the merge, and its failure is
+  fixed or explained in the final reconciled review of its cycle. Since the
+  macOS job runs only once the pull request is ready, its failure usually
+  comes after that cycle's review: it is then a later finding, and the new
+  cycle ends with its own final reconciled review. A red macOS job alone
+  isn't step 5's "CI fails" (see `Pull requests`_): the pull request stays
+  ready when the failure is only explained (one post, no push), and goes back
+  to draft as in step 5 only when it needs a fix.
 - **Green CI means Linux and Windows passed**, judged by the latest run of
   each job on the pull request's head. On a base branch with a merge queue,
   green is the branch's required checks (one Linux and one Windows check, see
@@ -883,15 +891,16 @@ The process, for every pull request, code or documentation:
    approval relayed by someone else doesn't count. A condition ("merge when CI
    passes") is fine, for the pull requests it names. It is merged only when
    the reviewers say "merge" on the final head, every finding they raised is
-   fixed or answered, and CI passes on that head. Where there is no merge
-   queue, documentation and SDK pull requests don't wait for CI: they merge
-   once the reviewers say "merge" and the maintainer's approval names them,
-   and the run on the base branch after the merge catches a breakage, which is
-   repaired at once. **On a base branch with a merge queue,** merging is
-   adding the pull request to the queue, which tests it again and merges it,
-   documentation and SDK pull requests included (see `Merge queue`_); nothing
-   below about rebases, or about merging one pull request after another,
-   applies there.
+   fixed or answered, CI passes on that head, and a red macOS job on it has
+   been read and fixed or explained (see `CI and packages`_). Where there is
+   no merge queue, documentation and SDK pull requests don't wait for CI: they
+   merge once the reviewers say "merge" and the maintainer's approval names
+   them, and the run on the base branch after the merge catches a breakage,
+   which is repaired at once. **On a base branch with a merge queue,** merging
+   is adding the pull request to the queue, which tests it again and merges
+   it, documentation and SDK pull requests included (see `Merge queue`_);
+   nothing below about rebases, or about merging one pull request after
+   another, applies there.
    **Where there is no queue,** it must also be rebased on the latest base
    branch or need no rebase. **It needs no rebase** when GitHub reports
    it mergeable and none of the base's commits since its merge base touches a
@@ -918,7 +927,8 @@ The process, for every pull request, code or documentation:
    approving review that the maintainer's own account can't give (GitHub
    doesn't let an author approve their own pull request), only where there is
    no merge queue, and never to bypass a queue.
-5. **CI fails** (or, in the local tier, a local or EC2 test, or the merge
+5. **CI fails** (a red macOS job alone doesn't count, see `CI and
+   packages`_; or, in the local tier, a local or EC2 test, or the merge
    queue removes the pull request, except when a Windows job got no runner:
    see `Merge queue`_): put it back to draft (``gh pr ready N --undo``) and
    cancel its run if it is still going (``gh run cancel <run>``). Going back
@@ -990,10 +1000,12 @@ change of the base.*
   base branch's push run after the merge, and a red one there is repaired at
   once.
 - **When a pull request is queued:** with the maintainer's approval that names
-  it (step 4 of `Pull requests`_), the reviewers' "merge" on its head, and its
-  required checks green on that head, from a run whose ``Changed files`` job
-  ran. *Why: a draft run's skipped jobs report success under the required
-  names, so a pull request whose "ready" run was lost looks green.* A
+  it (step 4 of `Pull requests`_), the reviewers' "merge" on its head, a red
+  macOS job on its head read and fixed or explained (see `CI and
+  packages`_), and its required checks green on that head, from a run whose
+  ``Changed files`` job ran. *Why: a draft run's skipped jobs report success
+  under the required names, so a pull request whose "ready" run was lost
+  looks green.* A
   pull request whose files no job reads (documentation) is queued too: its
   builds are skipped and its required checks pass within minutes, but it
   merges in queue order, after the pull requests ahead of it. An SDK pull
@@ -1975,3 +1987,9 @@ and the rule each one replaced, so that the rules themselves need no dates:
        replaced the exception for "Rows (compat)" alone). ``<XX>`` in
        ``<PLUGIN>_<XX>_COMPAT`` is a short code of the reference host's
        plug-in.
+   * - 2026-12-20
+     - macOS pull-request jobs stay informative, but a macOS job that ran and
+       failed is read before the merge, and its failure fixed or explained in
+       the final reconciled review of its cycle; a red macOS job alone doesn't
+       send the pull request back to draft unless it needs a fix (it replaced
+       "macOS is informative" alone).
