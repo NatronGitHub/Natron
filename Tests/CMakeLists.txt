@@ -620,6 +620,11 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME RendererSettingsTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_settings_test.py $<TARGET_FILE:NatronRenderer>)
     set_tests_properties(RendererSettingsTest PROPERTIES TIMEOUT 360)
+    # preferences that select an OpenColorIO configuration that is not installed (blender, saved by Natron 2.5):
+    # NatronRenderer prints one warning line at each start, not the full message of the user interface (#3165)
+    add_test(NAME RendererOcioWarningTest
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_ocio_warning_test.py $<TARGET_FILE:NatronRenderer>)
+    set_tests_properties(RendererOcioWarningTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 660)
     # App.projectFileHasGuiData() and App.projectLoadedWithErrors() in NatronRenderer
     add_test(NAME ProjectLoadInfoTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_project_load_info_test.py $<TARGET_FILE:NatronRenderer>)

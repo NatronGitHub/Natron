@@ -353,6 +353,37 @@ TEST(Settings, MissingSavedOcioConfigIsKeptAndReported)
         EXPECT_TRUE( message.contains(used) ) << message.toStdString(); // the configuration used meanwhile
     }
     EXPECT_EQ( !settings->isOcioSetByEnvironment(), settings->isMissingOcioConfigReported() );
+    // the one line that NatronRenderer prints at each start (#3165): the same facts, without a newline
+    {
+        const QString line = settings->getMissingOcioConfigLine();
+        EXPECT_FALSE( line.contains( QLatin1Char('\n') ) ) << line.toStdString();
+        EXPECT_TRUE( line.contains( QString::fromUtf8("\"blender\"") ) ) << line.toStdString();
+        EXPECT_TRUE( line.contains( QString::fromUtf8("https://github.com/NatronGitHub/OpenColorIO-Configs/releases/download/") ) ) << line.toStdString();
+        EXPECT_TRUE( line.contains( QString::fromUtf8("OCIO environment variable") ) ) << line.toStdString();
+        EXPECT_TRUE( line.contains( QString::fromUtf8("\"Custom config\"") ) ) << line.toStdString();
+        EXPECT_TRUE( line.contains( used.isEmpty() ? QString::fromUtf8("no configuration is used") : used ) ) << line.toStdString();
+    }
+    // another configuration that is not installed: no download address
+    {
+        QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        qsettings.setValue( QString::fromUtf8("ocioConfig"), QString::fromUtf8("aces_1.0.3") );
+    }
+    settings->restoreKnobsFromSettings(knobs);
+    ASSERT_EQ( std::string("aces_1.0.3"), settings->getMissingOcioConfig() );
+    {
+        const QString line = settings->getMissingOcioConfigLine();
+        EXPECT_FALSE( line.contains( QLatin1Char('\n') ) ) << line.toStdString();
+        EXPECT_TRUE( line.contains( QString::fromUtf8("\"aces_1.0.3\"") ) ) << line.toStdString();
+        EXPECT_FALSE( line.contains( QString::fromUtf8("https://") ) ) << line.toStdString();
+        EXPECT_TRUE( line.contains( QString::fromUtf8("OCIO environment variable") ) ) << line.toStdString();
+        EXPECT_TRUE( line.contains( QString::fromUtf8("\"Custom config\"") ) ) << line.toStdString();
+    }
+    {
+        QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        qsettings.setValue( QString::fromUtf8("ocioConfig"), QString::fromUtf8("blender") );
+    }
+    settings->restoreKnobsFromSettings(knobs);
+    ASSERT_EQ( std::string("blender"), settings->getMissingOcioConfig() );
     // saving it (as Natron does when the preferences are saved) keeps it
     settings->saveSettings(knobs, false, false);
     EXPECT_EQ( QString::fromUtf8("blender"), savedOcioConfig() );

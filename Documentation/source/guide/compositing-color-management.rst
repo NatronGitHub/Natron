@@ -218,13 +218,13 @@ may save a role name again, that of the configuration in use.
 
 If your preferences, saved by an earlier version, select *blender* and it is
 not installed, Natron says so when it starts (the command-line renderer writes
-it to its output), uses the default configuration meanwhile, and keeps
-*blender* in the preferences until you select another configuration or restore
-the default preferences: once *blender* is installed in the folder of
-configurations, it is used again. To keep the default configuration instead,
-check **Do Not Show This Again** in that message. Nothing is said when the
-``OCIO`` environment variable is set, since it is used instead of the
-preferences.
+a one-line version of the message to its output at each start), uses the
+default configuration meanwhile, and keeps *blender* in the preferences until
+you select another configuration or restore the default preferences: once
+*blender* is installed in the folder of configurations, it is used again. To
+keep the default configuration instead, check **Do Not Show This Again** in
+that message. Nothing is said when the ``OCIO`` environment variable is set,
+since it is used instead of the preferences.
 
 Changing the configuration
 --------------------------

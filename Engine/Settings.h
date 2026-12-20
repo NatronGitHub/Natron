@@ -320,6 +320,14 @@ public:
     QString getMissingOcioConfigMessage() const;
 
     /**
+     * @brief The same as getMissingOcioConfigMessage(), in one line, for the standard error of a background process
+     * (NatronRenderer), which prints it at every start: the missing configuration, the one used instead, how to
+     * install it (the OCIO environment variable, which also silences it, or the preferences), and until when it is
+     * printed.
+     **/
+    QString getMissingOcioConfigLine() const;
+
+    /**
      * @brief Whether the user is told about getMissingOcioConfig(): not when the OCIO environment variable was set
      * before Natron started, since it is used instead of the preferences.
      **/
