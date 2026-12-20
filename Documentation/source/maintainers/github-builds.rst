@@ -641,6 +641,8 @@ natron-weekly, where it marks the build as complete (on natron_testing it goes
 up with the package). ``publish_weekly_test.sh`` tests it with a fake ``gh``,
 in ``ci.yml``.
 
+.. _maint-tutorial-projects:
+
 The tutorial projects
 ~~~~~~~~~~~~~~~~~~~~~
 

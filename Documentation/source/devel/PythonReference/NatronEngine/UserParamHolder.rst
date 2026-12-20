@@ -210,6 +210,9 @@ which are read and set by dimension; 2 and 3 give the same as
 :func:`createDouble3DParam()<NatronEngine.UserParamHolder.createDouble3DParam>`. A *dimension* less than 1 raises
 :class:`ValueError`.
 
+.. versionchanged:: 2.6
+   Added the *dimension* argument.
+
 .. warning::
 
     After calling this function you should call :func:`refreshUserParamsGUI()<NatronEngine.UserParamHolder.refreshUserParamsGUI>`
@@ -310,6 +313,9 @@ which are read and set by dimension; 2 and 3 give the same as
 :func:`createInt2DParam()<NatronEngine.UserParamHolder.createInt2DParam>` and
 :func:`createInt3DParam()<NatronEngine.UserParamHolder.createInt3DParam>`. A *dimension* less than 1 raises
 :class:`ValueError`.
+
+.. versionchanged:: 2.6
+   Added the *dimension* argument.
 
 .. warning::
 

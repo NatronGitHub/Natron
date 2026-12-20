@@ -69,7 +69,9 @@ Duplicating Nodes
 
 To copy nodes, select them and press :kbd:`Ctrl+C`, then :kbd:`Ctrl+V` to
 paste them, or press :kbd:`Alt+C` (*Duplicate*). The copies are independent of
-the original nodes.
+the original nodes. :kbd:`Ctrl+V` in the Node Graph pastes the copied nodes;
+when the clipboard holds text instead, see
+:ref:`pasting Python and file names <paste-python>` for what it does with it.
 
 To process different images with the same parameters, clone the node instead
 (:kbd:`Alt+K`): the parameters of the clone follow those of the original node,
@@ -95,8 +97,16 @@ that should feed it.
 To insert a node C in an existing connection from A to B, hold :kbd:`Ctrl`
 (:kbd:`Cmd` on macOS) while you drag C onto the connection: the connection is
 highlighted, and when you release the mouse button you get A → C → B.
+Where C crosses several connections, it goes into the one nearest to its
+center.
 
 .. image:: _images/TheNodes-Image/node_insert.gif
+
+To merge a node C with another node D, hold :kbd:`Ctrl+Shift`
+(:kbd:`Cmd+Shift` on macOS) while you drag C onto D: Natron adds a Merge
+with C on its A input and D on its B input. Where C covers several nodes,
+it merges with the one whose center is nearest to its own. D is never an
+output node, such as a Viewer or a Write.
 
 To take a node out of the graph and keep its upstream and downstream nodes
 connected, select it and press :kbd:`Ctrl+Shift+X` (*Extract*).

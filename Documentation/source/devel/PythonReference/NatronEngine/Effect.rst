@@ -353,6 +353,8 @@ Example::
     if reformat is not None:
         print("inserted " + reformat.getScriptName())
 
+.. versionadded:: 2.6
+
 
 
 
@@ -495,6 +497,8 @@ if the edit fails then, its error is printed.
     Returns the node of which this node is a clone (see :func:`setCloneOf()<NatronEngine.Effect.setCloneOf>`),
     or None if it is not a clone.
 
+    .. versionadded:: 2.6
+
 .. method:: Effect.getColor()
 
     :rtype: :class:`tuple`
@@ -531,6 +535,8 @@ thread.
     frame range of its inputs, and an infinite range (the minimum and maximum 32-bit integers)
     if it has no input. The frame range of this node is computed at each call.
 
+    .. versionadded:: 2.6
+
 .. method:: Effect.getFrameRate()
 
     :rtype: :class:`float`
@@ -546,6 +552,8 @@ thread.
     of the project. It can be passed as the *group* of :func:`App.createNode()<NatronEngine.App.createNode>`
     to create a node next to this one. In the GUI, the App is an :class:`App<NatronEngine.App>`, not a
     :class:`GuiApp<NatronGui.GuiApp>`: use ``natron.getGuiInstance()`` for the GUI functions.
+
+    .. versionadded:: 2.6
 
 .. method:: Effect.getInput(inputNumber)
 
@@ -642,6 +650,8 @@ Returns the ID of the plug-in that this node instantiate.
     connections), even if it is connected through several of its inputs. Use
     :func:`getInput(inputNumber)<NatronEngine.Effect.getInput>` on each of them to know through which
     inputs it is connected.
+
+    .. versionadded:: 2.6
 
 .. method:: Effect.getPosition()
 
@@ -792,6 +802,8 @@ Convenience function to return the user page parameter if this Effect has one.
     A project saved as Python keeps the clones of the nodes of the same group; a clone of a node in
     another group is saved with the links of its parameters only.
 
+    .. versionadded:: 2.6
+
 .. method:: Effect.setColor(r, g, b)
 
 
@@ -925,6 +937,8 @@ keeps them, and so does a PyPlug written by *Export as PyPlug* for such a Group 
 stays a Group. Raises a ValueError if this node is not a Group, or is a PyPlug that was not
 converted to a Group.
 
+.. versionadded:: 2.6
+
 
 .. method:: Effect.setSavedGroupPyPlug(pluginID, version, pythonModule)
 
@@ -948,5 +962,7 @@ Raises a ValueError if this node is not a Group, if it is already a PyPlug, if *
 *pythonModule* is empty, or if *version* is negative. Raises a RuntimeError if the node was
 deleted or belongs to no application, or, as the other functions that edit the graph, if it is
 called from another thread than the main thread.
+
+.. versionadded:: 2.6
 
 

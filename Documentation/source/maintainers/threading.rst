@@ -573,10 +573,20 @@ Moving work to the main thread
   are used when a node is destroyed with ``blockingDestroy``, when a project
   is reset with ``blocking``, at exit (``Node::quitAnyProcessing_blocking()``,
   ``abortAnyProcessing_blocking()``) and for the current-frame backup thread.
-  **Known not to work**: they can deadlock with the Viewer's schedulers. A
-  scheduler checks its state, then calls ``requestExecutionOnMainThread()``,
-  which neither a quit nor an abort wakes; if the main thread starts an
-  ``_enforce_blocking`` wait between the two, each waits for the other.
+  A scheduler may ask for the main thread while the main thread waits for it
+  there: ``requestExecutionOnMainThread()`` keeps its arguments as the
+  thread's pending request and wakes the quit and abort waits, which check for
+  a pending request with their own mutex held. A main thread in
+  ``waitForThreadToQuit_enforce_blocking()`` or
+  ``waitForAbortToComplete_enforce_blocking()`` runs the pending request
+  itself, and the queued signal, when it comes, finds nothing to do. The wait
+  in ``stopThreadBeforeDestruction()`` drops the request instead, since the
+  object it works on (the viewer, for a Viewer's scheduler) may be the one
+  being destroyed: ``requestExecutionOnMainThread()`` then returns false, and
+  the scheduler stops (a playback ends; the current-frame renderer drops its
+  frame). **Known not to work**: a wait for a scheduler thread from inside
+  that thread's own ``executeOnMainThread()`` still deadlocks; no caller does
+  it.
 - **Python graph edits.** The Python functions that edit the graph
   (``app.createNode()``, ``Effect.destroy()``, ``connectInput()``,
   ``setScriptName()``, ``setLabel()``, the selection and copy and paste of

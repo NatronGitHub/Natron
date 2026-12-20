@@ -47,8 +47,13 @@ natron_ocio_configs_version() {
 # natron_ocio_configs_revision VERSION: the OpenColorIO-Configs tag version of Natron VERSION: VERSION,
 # or its revision when the configs changed after the Natron-v<VERSION> tag was published (a tag is never
 # moved). 2.6: 2.6_r1, the minimal default config "natron", with "blender" as a release asset (#3082).
-# Keep OCIO_CONFIG_VERSION of the workflows (ci.yml, render_soak.yml, tsan.yml, windows_arm64.yml,
-# build_installer.yml, linux_packages.yml, project_python_roundtrip.yml) in sync.
+# Keep in sync: OCIO_CONFIG_VERSION of the workflows (ci.yml, render_soak.yml, tsan.yml, windows_arm64.yml,
+# build_installer.yml, project_python_roundtrip.yml), the configs' sha256 and the bundled configs list in
+# tools/jenkins/build-natron.sh, the expected values of tools/jenkins/release-ref_test.sh, and the tag in the
+# blender config's URL (NATRON_OCIO_BLENDER_CONFIG_URL in Engine/Settings.cpp,
+# Documentation/source/guide/compositing-color-management.rst) and in the install notes (INSTALL_*.md,
+# OpenColorIO-Configs-README.md, tools/MINGW-packages/README.md,
+# Documentation/source/maintainers/build-macos.rst).
 natron_ocio_configs_revision() {
     case $1 in
         2.6) echo 2.6_r1 ;;

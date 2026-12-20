@@ -151,6 +151,21 @@ Code (Natron)
   ``index.rst`` (except to add a guide to its table of contents), and don't
   cite issues or pull requests, here or in the user-facing files at each
   repository's root (see `Descriptions and the CHANGELOG`_).
+- **Tutorial projects:** every Natron tutorial (the User Guide's tutorial
+  pages, and the tutorials that Natron includes from the plug-in
+  repositories) comes with a downloadable project saved in the Natron 2.6.0
+  format, one ``.ntp`` file or two (a start and an end state), and with its
+  assets: shipped with it, or fetched from their origin (the Tears of Steel
+  footage, for example), with instructions on where to put them. Every file
+  path in a tutorial project is relative to the project (``[Project]/…``),
+  never absolute. The projects are generated, for every tutorial where it can
+  be done: a headless ``make_*.py`` generator in git next to the tutorial
+  builds them under NatronRenderer, and no ``.ntp`` is kept in git. A Natron
+  workflow runs the generators at each release and every week, and publishes
+  one zip file per tutorial on a GitHub release, which the pages link (see
+  :ref:`maint-tutorial-projects`). *Why: the reader starts from the
+  tutorial's own state instead of rebuilding it from the pictures, and a
+  generated project keeps up with the nodes of each release.*
 - **OpenFX:** see `OpenFX specification and ABI`_.
 
 Code (plug-ins)
@@ -173,6 +188,8 @@ Code (plug-ins)
   between the repositories`_). *Why: compilers and instruction sets fuse
   multiply-adds differently, so the same code doesn't give the same bits on
   every platform, and differences of a few ulp are invisible in a render.*
+- **Tutorials:** a plug-in's tutorial that Natron includes follows the
+  tutorial-projects rule of `Code (Natron)`_.
 
 .. _maint-reference-host-parity:
 
@@ -1928,3 +1945,9 @@ and the rule each one replaced, so that the rules themselves need no dates:
      - "Rows (compat)" may compute in float where a reproduced defect comes
        from the reference's float arithmetic, an exception to "no bit-exact
        parity code" for that option only.
+   * - 2026-12-18
+     - Every Natron tutorial comes with a downloadable project in the Natron
+       2.6.0 format (a start and an end state, or one) and its assets, with
+       paths relative to the project only, generated where it can be by a
+       headless ``make_*.py`` generator in git next to the tutorial, and
+       published by a Natron workflow at each release and every week.
