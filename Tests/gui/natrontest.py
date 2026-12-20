@@ -474,6 +474,24 @@ def settings_panel(node):
     return panels[0]
 
 
+def group_graph(path):
+    """The node graph of the group whose path is path (Group1.Group2)."""
+    graphs = find_widgets(lambda w: w.metaObject().className() == "Natron::NodeGraph"
+                          and w.objectName() in (path, path.replace(".", "_")))
+    check(len(graphs) == 1, "the node graph of %s: %r" % (path, graphs))
+    return graphs[0]
+
+
+def open_panel_in_group(path, node):
+    """Open the panel of node from the graph of the group whose path is path (Return), as the user does; the group's
+    panel must be open."""
+    app = natron.getGuiInstance(0)
+    app.clearSelection()
+    app.selectNode(node, True)
+    press_key(group_graph(path), "Return")
+    wait_idle()
+
+
 def click_page(node, label):
     """Click the tab of the page label of the settings panel of node."""
     panel = settings_panel(node)
