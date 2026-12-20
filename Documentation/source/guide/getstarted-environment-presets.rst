@@ -39,6 +39,12 @@ The node gets the settings from the file. A preset can only be loaded on a
 node made by the same plug-in: loading a Blur preset on a Grade node shows an
 error and changes nothing.
 
+A preset saved from another version of the plug-in is not loaded either, since
+the parameters of another version may mean something else: Natron shows an
+error that says which version the preset needs. For example, the Tracker
+presets saved by Natron 2.5 are for version 1 of the Tracker, and a new Tracker
+is version 2: load them on a Tracker of a project saved by Natron 2.5.
+
 Loading a preset is a single step in the undo history of the properties
 panel, so you can usually undo it (see :doc:`getstarted-environment-undoredo`).
 For Roto, RotoPaint and Tracker nodes, see the warning below.

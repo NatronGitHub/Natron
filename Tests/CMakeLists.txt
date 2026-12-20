@@ -708,9 +708,10 @@ foreach(_natron_gui_test ${NatronGuiTests_SCRIPTS})
             "OFX_PLUGIN_PATH=${_natron_gui_test_ofx_path}")
     endif()
 endforeach()
-# the files of Natron 2.5 that test_callbacks_natron25_copies.py loads
+# the files of Natron 2.5 that test_callbacks_natron25_copies.py and test_preset_import_major.py load
 if(TEST gui.callbacks_natron25_copies)
-    set_property(TEST gui.callbacks_natron25_copies APPEND PROPERTY ENVIRONMENT "NATRON_TEST_DATA=${CMAKE_CURRENT_SOURCE_DIR}/data")
+    set_property(TEST gui.callbacks_natron25_copies gui.preset_import_major APPEND PROPERTY ENVIRONMENT
+        "NATRON_TEST_DATA=${CMAKE_CURRENT_SOURCE_DIR}/data")
 endif()
 # the PyPlug that test_pyplug_export_version.py exports (#1527), the one that test_graph_par_reformat.py
 # creates with the Tab dialog, the one that test_paste_pyplug_inner_edits.py copies (#2541), the ones whose Roto

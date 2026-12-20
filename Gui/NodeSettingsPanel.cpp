@@ -261,9 +261,21 @@ NodeSettingsPanel::onImportPresetsActionTriggered()
     const int presetsMajor = nodeSerialization.front()->getPluginMajorVersion();
     const int nodeMajor = node->getNode()->getMajorVersion();
     if ( (presetsMajor != -1) && (presetsMajor != nodeMajor) ) {
-        QString err = tr("You cannot load %1 which are presets for version %2 of the plug-in %3 on version %4 of it.")
-                      .arg( QString::fromUtf8( filename.c_str() ), QString::number(presetsMajor),
-                            QString::fromUtf8( node->getNode()->getPluginID().c_str() ), QString::number(nodeMajor) );
+        const QString pluginID = QString::fromUtf8( node->getNode()->getPluginID().c_str() );
+        QString err = tr("You cannot load %1, which are presets for version %2 of the plug-in %3, on this node, which is "
+                         "version %4 of it: the parameters of another version may mean something else.")
+                      .arg( QString::fromUtf8( filename.c_str() ), QString::number(presetsMajor), pluginID,
+                            QString::number(nodeMajor) );
+        // where a node of the presets' version is: e.g. the Tracker presets of Natron 2.5 are of version 1, which only
+        // the Trackers of the projects that Natron 2.5 saved have (#3162)
+        err += QLatin1Char(' ');
+        if (presetsMajor < nodeMajor) {
+            err += tr("Load them on a node of version %1 of %2: the projects saved by an older Natron, such as Natron "
+                      "2.5, have one.").arg( QString::number(presetsMajor), pluginID );
+        } else {
+            err += tr("Load them on a node of version %1 of %2, which a newer version of the plug-in has.")
+                   .arg( QString::number(presetsMajor), pluginID );
+        }
         Dialogs::errorDialog( tr("Presets").toStdString(), err.toStdString() );
 
         return;
