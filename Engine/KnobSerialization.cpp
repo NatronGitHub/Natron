@@ -44,6 +44,7 @@
 #include "Engine/Curve.h"
 #include "Engine/Node.h"
 #include "Engine/EffectInstance.h"
+#include "Engine/ExpressionNodeNames.h"
 #include "Engine/AppInstance.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/TrackMarker.h"
@@ -326,14 +327,9 @@ KnobSerialization::restoreExpressions(const KnobIPtr & knob,
     try {
         for (int i = 0; i < dims; ++i) {
             if ( !_expressions[i].first.empty() ) {
-                QString expr( QString::fromUtf8( _expressions[i].first.c_str() ) );
-
-                //Replace all occurrences of script-names that we know have changed
-                for (std::map<std::string, std::string>::const_iterator it = oldNewScriptNamesMapping.begin();
-                     it != oldNewScriptNamesMapping.end(); ++it) {
-                    expr.replace( QString::fromUtf8( it->first.c_str() ), QString::fromUtf8( it->second.c_str() ) );
-                }
-                knob->restoreExpression(i, expr.toStdString(), _expressions[i].second);
+                // the script-names that we know have changed, where they are whole names (Merge1, not in Merge10)
+                const std::string expr = renameNodesInExpression(_expressions[i].first, oldNewScriptNamesMapping, eExpressionNodeNamesTopLevel);
+                knob->restoreExpression(i, expr, _expressions[i].second);
             }
         }
     } catch (const std::exception& e) {

@@ -46,6 +46,8 @@
 #include <QThread>
 #include <QDebug>
 #include <QPointer>
+#include <QRegularExpression>
+#include <QStringList>
 
 #include "Global/GlobalDefines.h"
 
@@ -60,6 +62,7 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/LibraryBinary.h"
 #include "Engine/EffectInstance.h"
+#include "Engine/ExpressionNodeNames.h"
 #include "Engine/Node.h"
 #include "Engine/ParallelRenderArgs.h"
 #include "Engine/Project.h"
@@ -3641,6 +3644,51 @@ KnobHelper::setExpressionInternal(int dimension,
     //Notify the expr. has changed
     expressionChanged(dimension);
 } // KnobHelper::setExpressionInternal
+
+std::string
+renameNodesInExpression(const std::string& expr,
+                        const std::map<std::string, std::string>& oldNewNames,
+                        ExpressionNodeNamesEnum which)
+{
+    QStringList oldNames;
+    for (std::map<std::string, std::string>::const_iterator it = oldNewNames.begin(); it != oldNewNames.end(); ++it) {
+        if ( !it->first.empty() && (it->first != it->second) ) {
+            oldNames.push_back( QRegularExpression::escape( QString::fromUtf8( it->first.c_str() ) ) );
+        }
+    }
+    if ( oldNames.isEmpty() || expr.empty() ) {
+        return expr;
+    }
+    // (1) what comes before the name, which is kept; (2) the name
+    QString pattern;
+    switch (which) {
+    case eExpressionNodeNamesAll:
+        pattern = QString::fromUtf8("(?<!\\w)()(%1)(?!\\w)");
+        break;
+    case eExpressionNodeNamesTopLevel:
+        pattern = QString::fromUtf8("(?<![\\w.])((?:(?:app\\d*|thisApp|thisGroup)\\.)?)(%1)(?!\\w)");
+        break;
+    case eExpressionNodeNamesQualified:
+        pattern = QString::fromUtf8("(?<![\\w.])((?:app\\d*|thisApp)\\.)(%1)(?!\\w)");
+        break;
+    }
+    const QRegularExpression re( pattern.arg( oldNames.join( QLatin1Char('|') ) ) );
+    const QString in = QString::fromUtf8( expr.c_str() );
+    QString out;
+    int last = 0; // (QString positions are int in Qt 5)
+    QRegularExpressionMatchIterator it = re.globalMatch(in);
+    while ( it.hasNext() ) {
+        const QRegularExpressionMatch m = it.next();
+        std::map<std::string, std::string>::const_iterator found = oldNewNames.find( m.captured(2).toStdString() );
+        assert( found != oldNewNames.end() );
+        out += in.mid( last, static_cast<int>( m.capturedStart(2) ) - last );
+        out += QString::fromUtf8( found->second.c_str() );
+        last = static_cast<int>( m.capturedEnd(2) );
+    }
+    out += in.mid(last);
+
+    return out.toStdString();
+}
 
 void
 KnobHelper::replaceNodeNameInExpression(int dimension,
