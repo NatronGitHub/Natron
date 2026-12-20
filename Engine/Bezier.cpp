@@ -2564,24 +2564,6 @@ Bezier::removeAnimation()
 }
 
 void
-Bezier::moveKeyframe(double oldTime,
-                     double newTime)
-{
-    assert( QThread::currentThread() == qApp->thread() );
-    if (oldTime == newTime) {
-        return;
-    }
-    moveKeyframeOfPoints(oldTime, newTime);
-    {
-        QMutexLocker k(&itemMutex);
-        copyInternalPointsToGuiPoints();
-    }
-    incrementNodesAge();
-    Q_EMIT keyframeRemoved(oldTime);
-    Q_EMIT keyframeSet(newTime);
-}
-
-void
 Bezier::moveKeyframeOfPoints(double oldTime,
                              double newTime)
 {
