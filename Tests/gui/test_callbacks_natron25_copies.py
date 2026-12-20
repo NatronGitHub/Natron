@@ -8,7 +8,8 @@ track named "if" (a keyword, which 2.5 allowed), and Tests/data/Callbacks-2.5.np
 or imported, the callbacks run; copied and pasted again by this version, they don't; the track keeps its name. A
 callback typed in the settings panel of the 2.6 copy runs as in 2.5; Ctrl+Z gives the copy's text and rule back, and
 redo the typed ones.
-Built-in nodes only; needs NATRON_TEST_DATA (Tests/data, set by Tests/CMakeLists.txt).
+Skipped without openfx-misc's Transform and CornerPin, which the Tracker creates inside it; needs NATRON_TEST_DATA
+(Tests/data, set by Tests/CMakeLists.txt).
 """
 import __main__
 import os
@@ -30,6 +31,8 @@ EXPECTED_25 = ["groupAfterNodeCreated", "onParamChanged"]
 data = os.environ.get("NATRON_TEST_DATA")
 if not data:
     NatronGuiTest.skip("NATRON_TEST_DATA is not set")
+for plugin in ("net.sf.openfx.TransformPlugin", "net.sf.openfx.CornerPinPlugin"):  # inside the pasted Tracker
+    require_plugin(plugin)
 
 
 def exercise(group):

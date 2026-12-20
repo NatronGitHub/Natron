@@ -27,7 +27,8 @@
 #   pen motion while the field has the focus (with the synthetic focus only);
 # - the overlays that have the focus from a viewer get LoseFocus when the viewer is deleted;
 # - a viewer deleted during a drag, from a dialog's callback or during a drag of a Tracker's track, ends the draft
-#   render of the drag (#2875; both regression guards).
+#   render of the drag (#2875; both regression guards; the Tracker case needs openfx-misc's Transform and CornerPin,
+#   which the Tracker creates inside it).
 import NatronGuiTest
 from natrontest import *
 
@@ -533,31 +534,35 @@ check(not NatronGuiTest.draftRender(), "draft render after the release that foll
 # Tracker has it (GainFocus) and the pen up that the deletion sends ends the draft render. The path that the fix changes
 # (a drag while no overlay has the focus from the viewer) can't be reached from a test: every press gives the focus,
 # and a focus that goes during a drag is taken from the overlays only after its pen up
-tracker = app.createNode("fr.inria.built-in.Tracker")
-check(tracker is not None, "createNode(Tracker) failed")
-check(tracker.connectInput(0, gen), "could not connect the Tracker")
-# a track under the press, which the Tracker's overlay catches (elsewhere the press starts a selection rectangle,
-# whose motions go to no overlay)
-track = tracker.getTrackerContext().createTrack(False)
-check(track is not None, "createTrack() failed")
-track.getParam("centerPoint").setValue(cx, 0)
-track.getParam("centerPoint").setValue(cy, 1)
-viewer3 = app.createNode("fr.inria.built-in.Viewer")
-check(viewer3 is not None, "no third viewer")
-viewer3.disconnectInput(0)
-check(viewer3.connectInput(0, tracker), "could not connect the third viewer")
-wait_idle()
-name3 = viewer3.getScriptName()
-for n in (first, second, third):
-    close_settings_panel(n)
-open_settings_panel(tracker)
-show_tab(name3)
-fit_viewer(name3)
-pen(name3, "press", cx, cy)
-pen(name3, "move", cx + 20, cy)
-pen(name3, "move", cx + 30, cy)
-check(NatronGuiTest.draftRender(), "no draft render during a drag of the Tracker's track")
-viewer3.destroy()
-wait_idle()
-check(not NatronGuiTest.draftRender(), "the draft render of a drag stayed on after its viewer was deleted")
-pen("NodeGraph", "release", 0, 0)  # the button held since the press
+TRACKER_PLUGINS = ("net.sf.openfx.TransformPlugin", "net.sf.openfx.CornerPinPlugin")  # inside every Tracker
+if not all(p in natron.getPluginIDs() for p in TRACKER_PLUGINS):
+    print("no Transform or CornerPin plug-in (openfx-misc), which the Tracker needs: the Tracker case is left out")
+else:
+    tracker = app.createNode("fr.inria.built-in.Tracker")
+    check(tracker is not None, "createNode(Tracker) failed")
+    check(tracker.connectInput(0, gen), "could not connect the Tracker")
+    # a track under the press, which the Tracker's overlay catches (elsewhere the press starts a selection rectangle,
+    # whose motions go to no overlay)
+    track = tracker.getTrackerContext().createTrack(False)
+    check(track is not None, "createTrack() failed")
+    track.getParam("centerPoint").setValue(cx, 0)
+    track.getParam("centerPoint").setValue(cy, 1)
+    viewer3 = app.createNode("fr.inria.built-in.Viewer")
+    check(viewer3 is not None, "no third viewer")
+    viewer3.disconnectInput(0)
+    check(viewer3.connectInput(0, tracker), "could not connect the third viewer")
+    wait_idle()
+    name3 = viewer3.getScriptName()
+    for n in (first, second, third):
+        close_settings_panel(n)
+    open_settings_panel(tracker)
+    show_tab(name3)
+    fit_viewer(name3)
+    pen(name3, "press", cx, cy)
+    pen(name3, "move", cx + 20, cy)
+    pen(name3, "move", cx + 30, cy)
+    check(NatronGuiTest.draftRender(), "no draft render during a drag of the Tracker's track")
+    viewer3.destroy()
+    wait_idle()
+    check(not NatronGuiTest.draftRender(), "the draft render of a drag stayed on after its viewer was deleted")
+    pen("NodeGraph", "release", 0, 0)  # the button held since the press
