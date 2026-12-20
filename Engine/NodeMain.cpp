@@ -473,6 +473,20 @@ Node::Implementation::restoreUserKnobsRecursive(const std::list<KnobSerializatio
                     }
                     k->setMinimumsAndMaximums(minimums, maximums);
                     k->setDisplayMinimumsAndMaximums(dminimums, dmaximums);
+                    // a copy of a param of a deprecated OpenFX Normalised type (#3043); none in older files
+                    for (int i = 0; i < std::min( k->getDimension(), static_cast<int>( data->valueIsNormalized.size() ) ); ++i) {
+                        const int state = data->valueIsNormalized[i];
+                        if ( (state == eValueIsNormalizedX) || (state == eValueIsNormalizedY) ) {
+                            k->setValueIsNormalized( i, static_cast<ValueIsNormalizedEnum>(state) );
+                        }
+                    }
+                    // and of its default values, which a reset reads
+                    for (int i = 0; i < std::min( k->getDimension(), static_cast<int>( data->defaultValueIsNormalized.size() ) ); ++i) {
+                        const int axis = data->defaultValueIsNormalized[i];
+                        if ( (axis == eValueIsNormalizedX) || (axis == eValueIsNormalizedY) ) {
+                            k->setDefaultValueIsNormalized( i, static_cast<ValueIsNormalizedEnum>(axis) );
+                        }
+                    }
                 }
                 knob = k;
 

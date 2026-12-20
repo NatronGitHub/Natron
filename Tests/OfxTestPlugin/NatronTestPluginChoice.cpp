@@ -40,9 +40,14 @@
 //   an image (a non-empty region of definition), as a menu built from the inputs, which a project only connects after
 //   it has loaded the values;
 // - fromInputReordered: as fromInput, with the options Y, X when described, and it animates: the options that it had
-//   when the project was saved are not those of the describe, which has some of them at other indices.
+//   when the project was saved are not those of the describe, which has some of them at other indices;
+// - layers: a layer menu with option IDs (as the Support library's appendOption() gives them), default 1 (Y): the
+//   options X, Y, W (IDs x, y, w) when described and when its Source clip has no image, X, Y, Z (x, y, z) when it has
+//   one, set one at a time as the Support library's resetOptions() and appendOption() do; it animates. The layer z,
+//   the third option, is missing without an image, where another option (w) has its index.
 // Counters ("ChoiceRestore.*"): instanceChanged.withIDs.<index> (the value of "withIDs" at the time of the change, which
-// instanceChanged read).
+// instanceChanged read); layers.read.<index> (the value of "layers" that the plug-in reads at the time of the change,
+// once it has set its options).
 //
 // net.natron.test.StrChoice (Tests/OfxStrChoiceParam_Test.cpp): OFX 1.5 StrChoice params
 // (kOfxParamTypeStrChoice). Params:
@@ -360,6 +365,28 @@ strChoicePluginMain(const char* action,
     return kOfxStatReplyDefault;
 }
 
+// the options of "layers" (props), with an image or not, one at a time, each enum before its option, as the Support
+// library's ChoiceParam::resetOptions() and appendOption() set them
+OfxStatus
+setLayers(OfxPropertySetHandle props,
+          bool hasImage)
+{
+    if ( (gPropSuite->propReset(props, kOfxParamPropChoiceOption) != kOfxStatOK) ||
+         (gPropSuite->propReset(props, kOfxParamPropChoiceEnum) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+    const char* const options[] = { "X", "Y", hasImage ? "Z" : "W" };
+    const char* const enums[] = { "x", "y", hasImage ? "z" : "w" };
+    for (int i = 0; i < 3; ++i) {
+        if ( (gPropSuite->propSetString(props, kOfxParamPropChoiceEnum, i, enums[i]) != kOfxStatOK) ||
+             (gPropSuite->propSetString(props, kOfxParamPropChoiceOption, i, options[i]) != kOfxStatOK) ) {
+            return kOfxStatFailed;
+        }
+    }
+
+    return kOfxStatOK;
+}
+
 OfxStatus
 describeInContextChoiceRestore(OfxImageEffectHandle effect)
 {
@@ -397,6 +424,32 @@ describeInContextChoiceRestore(OfxImageEffectHandle effect)
     if ( !props || (gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 1) != kOfxStatOK) ) {
         return kOfxStatFailed;
     }
+    if ( !( props = defineChoice(paramSet, "layers", 0, 0, 0, 0) ) || (gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 1) != kOfxStatOK) ||
+         (gPropSuite->propSetInt(props, kOfxParamPropDefault, 0, 1) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+
+    return setLayers(props, false);
+}
+
+// the instance sets the options of "layers" for its Source clip, which has an image or not, then counts the value that
+// it reads at time
+OfxStatus
+setInstanceLayers(OfxImageEffectHandle effect,
+                  bool hasImage,
+                  double time)
+{
+    OfxParamSetHandle paramSet;
+    OfxParamHandle param;
+    OfxPropertySetHandle props;
+    int value = -1;
+    if ( (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ||
+         (gParamSuite->paramGetHandle(paramSet, "layers", &param, &props) != kOfxStatOK) ||
+         (setLayers(props, hasImage) != kOfxStatOK) ||
+         (gParamSuite->paramGetValueAtTime(param, time, &value) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+    natronTestIncrementCounter( "ChoiceRestore.layers.read." + std::to_string(value) );
 
     return kOfxStatOK;
 }
@@ -445,8 +498,8 @@ instanceChangedWithIDs(OfxImageEffectHandle effect,
     return kOfxStatOK;
 }
 
-// a change of the Source clip, which has an image: the options of "fromInput" and "fromInputReordered" follow it; a
-// change of "withIDs" is counted
+// a change of the Source clip: the options of "layers" follow it, and, if it has an image, those of "fromInput" and
+// "fromInputReordered"; a change of "withIDs" is counted
 OfxStatus
 instanceChangedChoiceRestore(OfxImageEffectHandle effect,
                              OfxPropertySetHandle inArgs)
@@ -473,8 +526,9 @@ instanceChangedChoiceRestore(OfxImageEffectHandle effect,
     gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time);
     OfxImageClipHandle clip = 0;
     OfxRectD rod = { 0., 0., 0., 0. };
-    if ( (gEffectSuite->clipGetHandle(effect, kOfxImageEffectSimpleSourceClipName, &clip, 0) != kOfxStatOK) ||
-         (gEffectSuite->clipGetRegionOfDefinition(clip, time, &rod) != kOfxStatOK) || (rod.x2 <= rod.x1) || (rod.y2 <= rod.y1) ) {
+    const bool hasImage = (gEffectSuite->clipGetHandle(effect, kOfxImageEffectSimpleSourceClipName, &clip, 0) == kOfxStatOK) &&
+                          (gEffectSuite->clipGetRegionOfDefinition(clip, time, &rod) == kOfxStatOK) && (rod.x2 > rod.x1) && (rod.y2 > rod.y1);
+    if ( (setInstanceLayers(effect, hasImage, time) != kOfxStatOK) || !hasImage ) {
         return kOfxStatOK;
     }
 

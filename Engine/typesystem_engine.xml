@@ -356,6 +356,7 @@
     <enum-type name="MissingPluginsActionEnum"/>
     <enum-type name="DisplayChannelsEnum"/>
     <enum-type name="RotoStrokeType"/>
+    <enum-type name="ValueIsNormalizedEnum"/>
     </namespace-type>
     
    

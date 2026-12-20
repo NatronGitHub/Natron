@@ -271,6 +271,45 @@ public:
         _defaultValueAxis[dimension] = axis;
     }
 
+    Natron::ValueIsNormalizedEnum getDefaultValueAxis(int dimension) const
+    {
+        return _defaultValueAxis[dimension];
+    }
+
+    /**
+     * @brief The axis that the default value of a dimension is normalised against, eValueIsNormalizedNone if the
+     * default values are not normalised (getDefaultValuesAreNormalized()) or the dimension has no axis: the axis of the
+     * value if it is normalised (getValueIsNormalized(): a param of a deprecated OpenFX Normalised type, whose default
+     * is normalised as its value), else getDefaultValueAxis(). What a project saves for a user knob, a copy of a
+     * plug-in's param (createDuplicateOnHolder()).
+     **/
+    Natron::ValueIsNormalizedEnum getDefaultValueIsNormalized(int dimension) const
+    {
+        if (!_defaultValuesAreNormalized) {
+            return Natron::eValueIsNormalizedNone;
+        }
+        const Natron::ValueIsNormalizedEnum valueAxis = getValueIsNormalized(dimension);
+
+        return (valueAxis != Natron::eValueIsNormalizedNone) ? valueAxis : _defaultValueAxis[dimension];
+    }
+
+    /**
+     * @brief The default values are normalised (setDefaultValuesAreNormalized()), the one of dimension against axis
+     * (setDefaultValueAxis()). eValueIsNormalizedNone makes the default values of every dimension not normalised,
+     * unless dimension has no axis already (getDefaultValueIsNormalized()): then it changes nothing, so that the
+     * states of a knob copied one dimension at a time are kept.
+     **/
+    void setDefaultValueIsNormalized(int dimension,
+                                     Natron::ValueIsNormalizedEnum axis)
+    {
+        if (axis != Natron::eValueIsNormalizedNone) {
+            _defaultValuesAreNormalized = true;
+            _defaultValueAxis[dimension] = axis;
+        } else if (getDefaultValueIsNormalized(dimension) != Natron::eValueIsNormalizedNone) {
+            _defaultValuesAreNormalized = false;
+        }
+    }
+
     void setSpatial(bool spatial)
     {
         _spatial = spatial;
@@ -569,7 +608,8 @@ public:
     /// option (choiceRestorationId()): a menu restored by its saved index (eOptionRestorationSavedIndex) whose value is
     /// one of its options keeps the option at that index, and gets option back if the plug-in sets other options while
     /// the node is loaded (restoreSavedOption()); another menu keeps option as its active entry, which the options found
-    /// later select (findAndSetOldChoice()).
+    /// later select (findAndSetOldChoice()), and gets the default value (or the first option) if its value is not one of
+    /// its options.
     void setMissingOptionFromScript(const ChoiceOption& option);
     /// Gives the menu back an active entry that a value set has replaced (an undo, a reset: see ChoiceActiveEntryState).
     /// A set queued during a render makes the option of its value the active entry when the render is over: opt then
@@ -596,8 +636,14 @@ public:
      **/
     enum OptionRestorationEnum
     {
-        // choiceMatch(): the option ID, else a similar ID or label. An option that is not found stays the
-        // active entry (shown as missing in the menu) until the options are refreshed.
+        // choiceMatch(): the option ID, else a similar ID or label. An option that is not found stays the active
+        // entry (shown as missing in the menu), which the options set later select (e.g. a layer menu, whose options
+        // come from the inputs). A missing option gives the default value (or the first option, if the default is
+        // not one), as for a StrChoice param, so that the plug-in reads neither another option nor an index that is
+        // not an option: when the plug-in or Natron sets options that don't have the selected one
+        // (findAndSetOldChoice()), and at the load if the saved index is not an option. A load keeps a saved index
+        // that is an option, as Natron 2.5, but only until the options are set again (the instance, the inputs):
+        // then the missing option gives the default too.
         eOptionRestorationMatch = 0,
         // OFX StrChoice params, whose value is the option ID: "finds and selects the option with the
         // corresponding enum". An option that is not found (removed by the plug-in) gives the default
@@ -619,7 +665,8 @@ public:
         // (hasFixedOptions()): "plugins can change the *text* of options strings in new versions with no
         // compatibility impact, since the host should only store the index" (ofxParameter.rst). A loaded project
         // restores the saved index, whatever the text of its option now (#1876); a saved index that is not an option
-        // falls back to the match of the saved option, as eOptionRestorationMatch. The knobs are loaded before the
+        // falls back to the match of the saved option, as eOptionRestorationMatch, and to the default if that option
+        // is missing (the plug-in removed options). The knobs are loaded before the
         // plug-in creates its instance and before the inputs are connected, and the plug-in may then set other
         // options: the saved option is kept (restoreSavedOption()) until the load has finished
         // (forgetSavedOption()), or until a value that the load didn't set. Setting the options again follows the
@@ -803,7 +850,8 @@ public:
      * of eOptionRestorationSavedIndex is not needed any more (Node::forgetSavedChoiceOptions()), nor are the saved
      * options of the keyframes that the load kept for the options that the plug-in sets (restoreKeyframeOptions()).
      * A keyframe whose saved option is still missing then gets the default, with a warning in the load log
-     * (MissingKeyframeOption::defaultAtLoadEnd).
+     * (MissingKeyframeOption::defaultAtLoadEnd). A menu with fixed options whose active entry is still missing (the
+     * load gave it the default, choiceRestoration()) gets a warning too.
      **/
     void forgetSavedOption();
 
@@ -850,11 +898,13 @@ private:
     // (choiceRestorationId()). A saved ID that is not an option is kept by the keyframe (_missingKeyframeOptions):
     // if the options are known when the project loads (a StrChoice param, or hasFixedOptions()), the keyframe gets the
     // default, with a warning; otherwise (the options may come later, e.g. from the inputs) it keeps the saved index
-    // until they come (remapKeyframeOptions()). A keyframe without a saved ID (an older file) keeps its index,
+    // until they come (remapKeyframeOptions()), or gets the default if that index is not an option, as the static
+    // value. A keyframe without a saved ID (an older file) keeps its index,
     // except in a StrChoice param, where an index that is not an option gives the default, with a warning. The
     // plug-in may set other options while the node loads (restoreSavedOption()): until the load has finished
     // (forgetSavedOption()), those indices are kept, and the keyframe of a menu restored by its saved index
-    // (eOptionRestorationSavedIndex) finds its saved option, as the static value does.
+    // (eOptionRestorationSavedIndex) finds its saved option, as the static value does; a kept index of an older file
+    // that is still not an option then gets the default, with a warning (#2486).
     void restoreKeyframeOptions(const KeyframeOptionIDs& keyframeOptionIDs);
 
     // Whether the keyframes follow their option IDs when the options change (remapKeyframeOptions()): a menu whose
@@ -866,8 +916,8 @@ private:
     // populateChoices() and resetChoices() of a menu whose keyframes follow their option IDs, whose options were
     // oldEntries: each keyframe gets the option of its ID (keyframeOptionID_locked()). If the new options don't have
     // it, the keyframe keeps its ID (_missingKeyframeOptions), so that it gets the option again when the plug-in adds
-    // it back; meanwhile it has the default (eOptionRestorationExactIDOrDefault, as the value: findAndSetOldChoice()),
-    // or keeps its index. A keyframe whose index was not an option keeps it. The curves get the new indices at once,
+    // it back; meanwhile it has the default, as the value (findAndSetOldChoice()), or the first option, or keeps its
+    // index while there are no options. A keyframe whose index was not an option keeps it. The curves get the new indices at once,
     // also during a render, where a set would be queued (the next change of the options must read them).
     // A restoration (the options changed, a load) changes the param silently; an edit (setKeyframeOptionIDs())
     // changes it as a set does: the plug-in, the callbacks and the expressions that read it get the new options.
@@ -900,6 +950,10 @@ private:
     {
         return (index >= 0) && ( index < (int)_entries.size() );
     }
+    // The option that replaces a missing one, as for an OFX StrChoice param ("it is recommended that the host use the
+    // default value"): defaultIndex if it is an option, else the first option (what, if not NULL, says which one); -1
+    // if there are no options. The caller holds _entriesMutex.
+    int replacementIndex_locked(int defaultIndex, MissingOptionEnum* what) const;
 
     // A menu without an active option whose value is one of its options, and is not animated, gets the option at its
     // value, which it keeps when its options change: a group param made the alias of a node's menu (the Output Layer of
@@ -947,6 +1001,10 @@ private:
     bool _isCascading;
     bool _fixedOptions; // setFixedOptions()
     std::string _savedOptionID; // restoreSavedOption(), protected by _entriesMutex
+    // the load replaced the missing active entry by the default (choiceRestoration(), setMissingOptionFromScript()):
+    // a warning when the load has finished if it is still missing in fixed options (forgetSavedOption()); protected by
+    // _entriesMutex
+    bool _missingAtLoad = false;
     bool _restoringValue; // the value is set by a restoration (RestoringValueScope), main thread only
 
     // A keyframe whose option is missing (the plug-in removed it, or a loaded project has an option that the menu

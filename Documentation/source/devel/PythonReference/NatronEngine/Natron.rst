@@ -249,3 +249,17 @@ that are more complicated than a simple boolean value.
    - eDisplayChannelsA,
    - eDisplayChannelsY,
    - eDisplayChannelsMatte
+
+.. attribute:: Natron.ValueIsNormalizedEnum
+
+   The axis that the values of a dimension of a
+   :class:`DoubleParam<NatronEngine.DoubleParam>` are normalised against
+   (:func:`DoubleParam.setValueIsNormalized()<NatronEngine.DoubleParam.setValueIsNormalized>`):
+   the width or the height of the image at the node's input, or of the project format if the
+   node has no input. Can have the following values:
+
+   - eValueIsNormalizedNone = 0, (the values are not normalised)
+   - eValueIsNormalizedX = 1, (normalised against the width)
+   - eValueIsNormalizedY = 2 (normalised against the height)
+
+   .. versionadded:: 2.6

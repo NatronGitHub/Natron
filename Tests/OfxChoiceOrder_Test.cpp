@@ -571,8 +571,8 @@ TEST_F(OfxChoiceOrderTest, AnimatedOptionsChangeAddsNoKeyframe)
 }
 
 // A Choice param whose options have IDs (as an OFX Choice with kOfxParamPropChoiceEnum, or a menu of layers): its
-// keyframes follow their options when the options change. A keyframe whose option is not there keeps its index, and
-// its option (a project saves it), which it gets when the option comes back.
+// keyframes follow their options when the options change. A keyframe whose option is not there gets the default (as
+// the value, #2624), and keeps its option (a project saves it), which it gets when the option comes back.
 TEST_F(OfxChoiceOrderTest, KeyframesFollowOptionIDs)
 {
     SKIP_IF_NO_PLUGIN();
@@ -587,7 +587,7 @@ TEST_F(OfxChoiceOrderTest, KeyframesFollowOptionIDs)
     knob->setValueAtTime(20., 0, ViewSpec::all(), 0); // a
     // a, b: c is missing
     knob->populateChoices( std::vector<ChoiceOption>( entries.begin(), entries.begin() + 2 ) );
-    EXPECT_EQ( 2, knob->getValueAtTime(10.) );
+    EXPECT_EQ( 0, knob->getValueAtTime(10.) ); // the default, a
     EXPECT_EQ( 0, knob->getValueAtTime(20.) );
     const std::map<double, std::string> saved = { { 10., "c" }, { 20., "a" } };
     ASSERT_EQ( 1u, knob->getKeyframeOptionIDs().size() );
@@ -638,7 +638,7 @@ TEST_F(OfxChoiceOrderTest, UndoKeepsMissingKeyframeOptions)
         ASSERT_TRUE( curve->getKeyFrameWithTime(10., &deleted) );
         static_cast<KnobI*>( knob.get() )->deleteValueAtTime(eCurveChangeReasonInternal, 10., ViewSpec::all(), 0, true);
         ASSERT_TRUE( knob->setKeyFrame(deleted, ViewSpec::all(), 0, eValueChangedReasonUserEdited) );
-        EXPECT_EQ( std::string(), knob->getKeyframeOptionIDs()[0][10.] ); // set: index 2 is no option
+        EXPECT_EQ( std::string("a"), knob->getKeyframeOptionIDs()[0][10.] ); // set: the keyframe has the default, a
         states.restore();
         EXPECT_EQ( saved, knob->getKeyframeOptionIDs()[0] );
     }
@@ -654,7 +654,7 @@ TEST_F(OfxChoiceOrderTest, UndoKeepsMissingKeyframeOptions)
         const std::map<double, std::string> transformed = { { 15., "c" }, { 20., "a" }, { 30., "b" } };
         EXPECT_EQ( transformed, knob->getKeyframeOptionIDs()[0] );
         knob->cloneCurve(ViewSpec::all(), 0, old);
-        EXPECT_EQ( std::string(), knob->getKeyframeOptionIDs()[0][10.] ); // no keyframe at the frame 15 now
+        EXPECT_EQ( std::string("a"), knob->getKeyframeOptionIDs()[0][10.] ); // the cloned keyframe, at the default a
         states.restore();
         EXPECT_EQ( saved, knob->getKeyframeOptionIDs()[0] );
     }

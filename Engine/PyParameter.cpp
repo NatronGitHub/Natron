@@ -1504,6 +1504,53 @@ DoubleParam::restoreDefaultValue(int dimension)
 }
 
 void
+DoubleParam::setValueIsNormalized(ValueIsNormalizedEnum state,
+                                  int dimension)
+{
+    KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
+    // only a user param, as setMaximum(): the OFX conversion of a plug-in's param relies on its normalisation, and a
+    // project saves it only for user params
+    if ( !hasDimension(knob, dimension) || !knob->isUserKnob() ) {
+        return;
+    }
+    knob->setValueIsNormalized(dimension, state);
+}
+
+ValueIsNormalizedEnum
+DoubleParam::getValueIsNormalized(int dimension) const
+{
+    KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
+    if ( !hasDimension(knob, dimension) ) {
+        return eValueIsNormalizedNone;
+    }
+
+    return knob->getValueIsNormalized(dimension);
+}
+
+void
+DoubleParam::setDefaultValueIsNormalized(ValueIsNormalizedEnum axis,
+                                         int dimension)
+{
+    KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
+    // only a user param, as setValueIsNormalized()
+    if ( !hasDimension(knob, dimension) || !knob->isUserKnob() ) {
+        return;
+    }
+    knob->setDefaultValueIsNormalized(dimension, axis);
+}
+
+ValueIsNormalizedEnum
+DoubleParam::getDefaultValueIsNormalized(int dimension) const
+{
+    KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
+    if ( !hasDimension(knob, dimension) ) {
+        return eValueIsNormalizedNone;
+    }
+
+    return knob->getDefaultValueIsNormalized(dimension);
+}
+
+void
 DoubleParam::setMinimum(double minimum,
                         int dimension)
 {
@@ -1991,10 +2038,11 @@ ChoiceParam::set(const QString& label,
            (knob->getOptionRestoration() == KnobChoice::eOptionRestorationSavedIndex) ) &&
          ( KnobChoice::choiceMatch(choiceID, knob->getEntries_mt_safe(), 0) < 0 ) ) {
         // A PyPlug or a Python project file: the option may not exist yet, e.g. a layer of an input that is
-        // connected later. Keep it, as the .ntp loader does (KnobChoice::choiceRestorationId()): it is
-        // selected when the options are refreshed (KnobChoice::findAndSetOldChoice()); a menu without option IDs
-        // whose options stay those of the describe keeps the option at its index (#3038). The options of a
-        // StrChoice param are fixed by the plug-in: an option that it removed leaves the value unchanged.
+        // connected later. Keep it, as the .ntp loader does (KnobChoice::choiceRestoration()), with the default
+        // value meanwhile if the value is not an option: it is selected when the options are refreshed
+        // (KnobChoice::findAndSetOldChoice()); a menu without option IDs whose options stay those of the describe
+        // keeps the option at its index (#3038). The options of a StrChoice param are fixed by the plug-in: an
+        // option that it removed leaves the value unchanged.
         knob->setMissingOptionFromScript( ChoiceOption(choiceID) );
     }
     if ( (knob->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) && !knob->hasOption_mt_safe(choiceID) ) {

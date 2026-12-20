@@ -2689,6 +2689,19 @@ exportUserKnob(int indentLevel,
             double dMin = isDouble->getDisplayMinimum(i);
             double dMax = isDouble->getDisplayMaximum(i);
             QStringList lines;
+            // a copy of a param of a deprecated OpenFX Normalised type (an alias, Pick...), as the .ntp file saves it
+            // (#3043): the normalisation of the value, then of the default value, before setDefaultValue() and
+            // restoreDefaultValue(), which reads it
+            const auto writeNormalization = [&lines, i](const char* setter, ValueIsNormalizedEnum axis) {
+                if ( (axis == eValueIsNormalizedX) || (axis == eValueIsNormalizedY) ) {
+                    lines << QString::fromUtf8("param.") + QString::fromUtf8(setter) +
+                          QString::fromUtf8("(" NATRON_ENGINE_PYTHON_MODULE_NAME ".Natron.ValueIsNormalizedEnum.") +
+                          QString::fromUtf8( (axis == eValueIsNormalizedX) ? "eValueIsNormalizedX" : "eValueIsNormalizedY" ) +
+                          QString::fromUtf8(", ") + NUM_INT(i) + QLatin1Char(')');
+                }
+            };
+            writeNormalization( "setValueIsNormalized", isDouble->getValueIsNormalized(i) );
+            writeNormalization( "setDefaultValueIsNormalized", isDouble->getDefaultValueIsNormalized(i) );
             if (min != std::numeric_limits<double>::lowest()) {
                 lines << QString::fromUtf8("param.setMinimum(") + NUM_VALUE(min) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             }

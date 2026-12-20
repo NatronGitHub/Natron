@@ -5595,8 +5595,18 @@ KnobHelper::createDuplicateOnHolder(KnobHolder* otherHolder,
         if ( isDbl->isRectangle() ) {
             newKnob->setAsRectangle();
         }
+        // the normalisation of the values and, for a user knob (a copy on a group, which a project saves with it), of
+        // the default values (cloneDefaultValues(), below, copies them as they are stored), so that a reset gives the
+        // same value as the param's (a param of a deprecated OpenFX Normalised type, or a default in normalised
+        // coordinates). The other copies (the Tracker's Transform and CornerPin knobs) keep their defaults as values.
+        if (isUserKnob) {
+            newKnob->setDefaultValuesAreNormalized( isDbl->getDefaultValuesAreNormalized() );
+        }
         for (int i = 0; i < getDimension(); ++i) {
             newKnob->setValueIsNormalized( i, isDbl->getValueIsNormalized(i) );
+            if (isUserKnob) {
+                newKnob->setDefaultValueAxis( i, isDbl->getDefaultValueAxis(i) );
+            }
         }
         if ( isDbl->isSliderDisabled() ) {
             newKnob->disableSlider();

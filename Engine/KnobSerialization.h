@@ -90,7 +90,11 @@ GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_ON
 // the string of every keyframe, by keyframe time, one map per dimension ("KeyframeStrings", after the values): the option
 // ID of each keyframe of a choice, next to the index curve, which stays as before (a loaded keyframe gets the option of
 // its ID: KnobChoice::restoreKeyframeOptions()); the string of each keyframe of a String knob at its exact time, which
-// older versions saved by integer time, of the first dimension only ("StringsAnimation")
+// older versions saved by integer time, of the first dimension only ("StringsAnimation"); the axis that each dimension of
+// a Double user knob is normalised against ("ValueIsNormalized", after its display range: a copy of a param of a
+// deprecated OpenFX Normalised type, KnobDouble::getValueIsNormalized()), and the axis that its default value is
+// normalised against ("DefaultValueIsNormalized", KnobDouble::getDefaultValueIsNormalized()), added to this version,
+// which no release saved
 #define KNOB_SERIALIZATION_INTRODUCES_KEYFRAME_STRINGS 16
 #define KNOB_SERIALIZATION_VERSION KNOB_SERIALIZATION_INTRODUCES_KEYFRAME_STRINGS
 
@@ -287,6 +291,10 @@ public:
     double max;
     double dmin;
     double dmax;
+    // the ValueIsNormalizedEnum of each dimension of a KnobDouble; empty for the other knobs and the older files
+    std::vector<int> valueIsNormalized;
+    // the same for the default values (KnobDouble::getDefaultValueIsNormalized())
+    std::vector<int> defaultValueIsNormalized;
 };
 
 /*
@@ -754,6 +762,10 @@ private:
                     ar & ::boost::serialization::make_nvp("Max", vdata->max);
                     ar & ::boost::serialization::make_nvp("DMin", vdata->dmin);
                     ar & ::boost::serialization::make_nvp("DMax", vdata->dmax);
+                    if (isDouble) {
+                        ar & ::boost::serialization::make_nvp("ValueIsNormalized", vdata->valueIsNormalized);
+                        ar & ::boost::serialization::make_nvp("DefaultValueIsNormalized", vdata->defaultValueIsNormalized);
+                    }
                 } else if (fdata) {
                     ar & ::boost::serialization::make_nvp("Sequences", fdata->useSequences);
                 } else if (pdata) {
@@ -964,6 +976,10 @@ private:
                         ar & ::boost::serialization::make_nvp("DMin", extraData->dmin);
                         ar & ::boost::serialization::make_nvp("DMax", extraData->dmax);
                     }
+                    if ( isDbl && (version >= KNOB_SERIALIZATION_INTRODUCES_KEYFRAME_STRINGS) ) {
+                        ar & ::boost::serialization::make_nvp("ValueIsNormalized", extraData->valueIsNormalized);
+                        ar & ::boost::serialization::make_nvp("DefaultValueIsNormalized", extraData->defaultValueIsNormalized);
+                    }
                     _extraData = extraData;
                 }
 
@@ -1119,6 +1135,10 @@ public:
                     extraData->max = isDbl->getMaximum();
                     extraData->dmin = isDbl->getDisplayMinimum();
                     extraData->dmax = isDbl->getDisplayMaximum();
+                    for (int i = 0; i < isDbl->getDimension(); ++i) {
+                        extraData->valueIsNormalized.push_back( static_cast<int>( isDbl->getValueIsNormalized(i) ) );
+                        extraData->defaultValueIsNormalized.push_back( static_cast<int>( isDbl->getDefaultValueIsNormalized(i) ) );
+                    }
                 } else if (isInt) {
                     extraData->min = isInt->getMinimum();
                     extraData->max = isInt->getMaximum();
