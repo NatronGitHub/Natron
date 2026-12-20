@@ -24,7 +24,9 @@
 // created, which disables its device only when the device is lost or after several failures in a row; the names
 // and values of the OpenGL settings and node parameters, which the shared settings keep; and the node checkbox of an
 // API that this build doesn't have, which a project keeps; the device table of the buffer APIs and its queue leases, with
-// dummy types (one creation per device, also for concurrent frames; failed creations and queues; Clear all caches).
+// dummy types (one creation per device, also for concurrent frames; failed creations and queues; Clear all caches); and
+// the queues of a frame, whose other threads don't wait while one of them takes a new one, and whose concurrent failures
+// count once.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -37,7 +39,9 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -527,6 +531,191 @@ TEST(GPURender, DeviceTableAndLease)
         EXPECT_EQ( "no device " + std::to_string(device), none->error() );
     }
     EXPECT_EQ(3, created);
+}
+
+namespace {
+class TestQueue
+    : public GPUQueueLease
+{
+public:
+    virtual int device() const OVERRIDE { return 0; }
+    virtual bool ok() const OVERRIDE { return true; }
+    virtual std::string error() const OVERRIDE { return std::string(); }
+};
+
+// a buffer API with one device, whose second takeQueue() waits (for at most kWait) until the test lets it return
+class WaitingQueueBackend
+    : public GPUBufferBackend
+{
+public:
+    static constexpr std::chrono::seconds kWait{5};
+
+    WaitingQueueBackend()
+        : GPUBufferBackend(GPUApi::OpenCL)
+    {
+        GPUDeviceInfo d;
+        d.key = "test:0";
+        d.label = "test device 0";
+        setDevices({ d });
+        setEnabledDevices({ 0 });
+    }
+
+    virtual bool probe(std::string* /*why*/) OVERRIDE { return true; }
+    virtual void setHostProperties(OFX::Host::Property::Set& /*host*/) const OVERRIDE {}
+    virtual std::unique_ptr<GPURenderSession> openSession(OFX::Host::ImageEffect::Instance& /*effect*/,
+                                                          GPUQueueLease& /*queue*/,
+                                                          const GPURenderGeometry& /*geometry*/) OVERRIDE
+    {
+        return nullptr;
+    }
+
+    virtual std::unique_ptr<GPUQueueLease> takeQueue(int /*device*/) OVERRIDE
+    {
+        std::unique_lock<std::mutex> l(mutex);
+        if (++taken == 2) {
+            changed.notify_all();
+            waitTimedOut = !changed.wait_for(l, kWait, [this] { return mayReturn; });
+        }
+
+        return std::unique_ptr<GPUQueueLease>( new TestQueue() );
+    }
+
+    std::mutex mutex;
+    std::condition_variable changed;
+    int taken = 0;
+    bool mayReturn = false;
+    bool waitTimedOut = false;
+};
+} // anon namespace
+
+// A thread of a frame that takes a new queue (which calls the driver) doesn't hold the frame's mutex meanwhile: another
+// thread of the frame releases its queue at once. The queue taken then is the frame's, and goes with its release.
+// Before, the release waited for the new queue (a backend whose queue waits for that release waited for kWait).
+TEST(GPURender, FrameQueueTakenWithoutTheFrameMutex)
+{
+    WaitingQueueBackend backend;
+    GPUFrameResources frame([&backend](GPUApi api) -> GPUApiBackend* {
+        return (api == GPUApi::OpenCL) ? &backend : nullptr;
+    });
+    GPUQueueLease* first = frame.acquire(GPUApi::OpenCL);
+    ASSERT_TRUE(first);
+    EXPECT_EQ( 1, frame.queueCount(GPUApi::OpenCL) );
+
+    GPUQueueLease* second = nullptr;
+    std::thread other([&] { second = frame.acquire(GPUApi::OpenCL); });
+    {
+        std::unique_lock<std::mutex> l(backend.mutex);
+        // (no ASSERT before the join)
+        EXPECT_TRUE( backend.changed.wait_for(l, WaitingQueueBackend::kWait, [&backend] { return backend.taken == 2; }) );
+    }
+    const auto start = std::chrono::steady_clock::now();
+    frame.release(GPUApi::OpenCL, first);
+    const auto released = std::chrono::steady_clock::now() - start;
+    {
+        std::lock_guard<std::mutex> l(backend.mutex);
+        backend.mayReturn = true;
+    }
+    backend.changed.notify_all();
+    other.join();
+
+    EXPECT_FALSE(backend.waitTimedOut) << "the release waited for the queue that the other thread took";
+    EXPECT_LT( released, std::chrono::seconds(2) );
+    ASSERT_TRUE(second);
+    EXPECT_EQ( 1, frame.queueCount(GPUApi::OpenCL) ) << "the first queue was given back, the second one is the frame's";
+    frame.release(GPUApi::OpenCL, second);
+    EXPECT_EQ( 0, frame.queueCount(GPUApi::OpenCL) );
+}
+
+namespace {
+class FailedQueue
+    : public GPUQueueLease
+{
+public:
+    virtual int device() const OVERRIDE { return 0; }
+    virtual bool ok() const OVERRIDE { return false; }
+    virtual std::string error() const OVERRIDE { return std::string("CL_OUT_OF_RESOURCES"); }
+};
+
+// a buffer API with one device, whose queues all fail, and whose takeQueue() returns only when two threads are in it
+// (or after kWait)
+class FailingQueueBackend
+    : public GPUBufferBackend
+{
+public:
+    static constexpr std::chrono::seconds kWait{5};
+
+    FailingQueueBackend()
+        : GPUBufferBackend(GPUApi::OpenCL)
+    {
+        GPUDeviceInfo d;
+        d.key = "test:0";
+        d.label = "test device 0";
+        setDevices({ d });
+        setEnabledDevices({ 0 });
+    }
+
+    virtual bool probe(std::string* /*why*/) OVERRIDE { return true; }
+    virtual void setHostProperties(OFX::Host::Property::Set& /*host*/) const OVERRIDE {}
+    virtual std::unique_ptr<GPURenderSession> openSession(OFX::Host::ImageEffect::Instance& /*effect*/,
+                                                          GPUQueueLease& /*queue*/,
+                                                          const GPURenderGeometry& /*geometry*/) OVERRIDE
+    {
+        return nullptr;
+    }
+
+    virtual std::unique_ptr<GPUQueueLease> takeQueue(int /*device*/) OVERRIDE
+    {
+        std::unique_lock<std::mutex> l(mutex);
+        ++inside;
+        changed.notify_all();
+        if ( !changed.wait_for(l, kWait, [this] { return inside >= together; }) ) {
+            waitTimedOut = true;
+        }
+
+        return std::unique_ptr<GPUQueueLease>( new FailedQueue() );
+    }
+
+    std::mutex mutex;
+    std::condition_variable changed;
+    int inside = 0;
+    int together = 2;
+    bool waitTimedOut = false;
+};
+} // anon namespace
+
+// A frame whose threads fail to take a queue at the same time counts one failure of its device, as a frame doesn't try
+// the API again (GPUApiBackend::kMaxQueueFailures): two such frames leave the device enabled, a third one disables it.
+// Before, each thread counted a failure, and the second frame disabled the device.
+TEST(GPURender, ConcurrentQueueFailuresOfAFrameCountOnce)
+{
+    FailingQueueBackend backend;
+    for (int frameIndex = 0; frameIndex < 2; ++frameIndex) {
+        {
+            std::lock_guard<std::mutex> l(backend.mutex);
+            backend.inside = 0;
+        }
+        GPUFrameResources frame([&backend](GPUApi api) -> GPUApiBackend* {
+            return (api == GPUApi::OpenCL) ? &backend : nullptr;
+        });
+        GPUQueueLease* leases[2] = { nullptr, nullptr };
+        std::thread a([&] { leases[0] = frame.acquire(GPUApi::OpenCL); });
+        std::thread b([&] { leases[1] = frame.acquire(GPUApi::OpenCL); });
+        a.join();
+        b.join();
+        EXPECT_FALSE(leases[0]);
+        EXPECT_FALSE(leases[1]);
+        EXPECT_FALSE(backend.waitTimedOut) << "frame " << frameIndex << ": the two threads didn't take a queue together";
+        EXPECT_FALSE( backend.isDisabled(0) ) << "after frame " << frameIndex;
+    }
+    {
+        std::lock_guard<std::mutex> l(backend.mutex);
+        backend.together = 1;
+    }
+    GPUFrameResources frame([&backend](GPUApi api) -> GPUApiBackend* {
+        return (api == GPUApi::OpenCL) ? &backend : nullptr;
+    });
+    EXPECT_FALSE( frame.acquire(GPUApi::OpenCL) );
+    EXPECT_TRUE( backend.isDisabled(0) ) << GPUApiBackend::kMaxQueueFailures << " frames failed in a row";
 }
 
 // A node with a GPU API has the checkbox of each API that this build doesn't have too (CUDA on macOS, Metal on the

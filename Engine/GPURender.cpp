@@ -412,6 +412,11 @@ GPURenderSession::releaseOutput()
     }
 }
 
+GPUFrameResources::GPUFrameResources(Backends backends)
+    : _backends( std::move(backends) )
+{
+}
+
 GPUFrameResources::~GPUFrameResources()
 {
 #ifndef NDEBUG
@@ -421,14 +426,24 @@ GPUFrameResources::~GPUFrameResources()
 #endif
 }
 
+GPUApiBackend*
+GPUFrameResources::backend(GPUApi api) const
+{
+    if (_backends) {
+        return _backends(api);
+    }
+
+    return appPTR ? appPTR->getGPUBackend(api) : nullptr;
+}
+
 int
 GPUFrameResources::device(GPUApi api)
 {
     std::lock_guard<std::mutex> l(_mutex);
     Slot& s = _slots[static_cast<int>(api)];
     if (s.device == -2) {
-        GPUApiBackend* backend = appPTR ? appPTR->getGPUBackend(api) : nullptr;
-        s.device = backend ? backend->nextFrameDevice() : -1;
+        GPUApiBackend* b = backend(api);
+        s.device = b ? b->nextFrameDevice() : -1;
     }
 
     return s.device;
@@ -441,36 +456,65 @@ GPUFrameResources::acquire(GPUApi api)
     if (dev < 0) {
         return nullptr;
     }
-    std::lock_guard<std::mutex> l(_mutex);
-    Slot& s = _slots[static_cast<int>(api)];
-    for (Lease& lease : s.leases) {
-        if (!lease.busy) {
-            lease.busy = true;
-            ++s.busy;
+    {
+        std::lock_guard<std::mutex> l(_mutex);
+        Slot& s = _slots[static_cast<int>(api)];
+        if (s.device < 0) {
+            // another thread of the frame couldn't get a queue meanwhile
+            return nullptr;
+        }
+        for (Lease& lease : s.leases) {
+            if (!lease.busy) {
+                lease.busy = true;
+                ++s.busy;
 
-            return lease.queue.get();
+                return lease.queue.get();
+            }
         }
     }
-    GPUBufferBackend* backend = appPTR ? dynamic_cast<GPUBufferBackend*>( appPTR->getGPUBackend(api) ) : nullptr;
-    if (!backend) {
+    GPUBufferBackend* buffers = dynamic_cast<GPUBufferBackend*>( backend(api) );
+    if (!buffers) {
         return nullptr;
     }
-    // an unbounded pool: never waits. A second queue only for an action nested in an open one of the same API.
-    std::unique_ptr<GPUQueueLease> queue = backend->takeQueue(dev);
+    // An unbounded pool: never waits. A second queue only for an action nested in an open one of the same API, or for
+    // another thread of the frame. Without the mutex: the lease may create the device's HostSupport Device and creates
+    // the queue (driver calls), and the backend logs; the frame's other threads acquire and release meanwhile (C++ Core
+    // Guidelines CP.22). The frame's leases may then all have been given back (release()): this one starts a new set.
+    std::unique_ptr<GPUQueueLease> queue = buffers->takeQueue(dev);
     if ( !queue || !queue->ok() ) {
         // this render without the API (the next one, or the CPU), and so are the frame's next actions: the failures
-        // are counted per frame. The device is disabled only if it is lost, or after several frames in a row failed.
-        const std::string why = queue ? queue->error() : std::string("no queue");
-        backend->queueFailed(dev, why, !queue || queue->deviceLost() );
-        s.device = -1;
+        // are counted per frame, by the thread that ends the frame's use of the device (other threads of the frame
+        // may fail at the same time). The device is disabled only if it is lost, or after several frames in a row
+        // failed.
+        bool first;
+        {
+            std::lock_guard<std::mutex> l(_mutex);
+            Slot& s = _slots[static_cast<int>(api)];
+            first = (s.device >= 0);
+            s.device = -1;
+        }
+        if (first) {
+            const std::string why = queue ? queue->error() : std::string("no queue");
+            buffers->queueFailed(dev, why, !queue || queue->deviceLost() );
+        }
 
         return nullptr;
     }
-    backend->queueCreated(dev);
-    s.leases.push_back( Lease{std::move(queue), true} );
-    ++s.busy;
+    buffers->queueCreated(dev);
+    {
+        std::lock_guard<std::mutex> l(_mutex);
+        Slot& s = _slots[static_cast<int>(api)];
+        if (s.device >= 0) {
+            s.leases.push_back( Lease{std::move(queue), true} );
+            ++s.busy;
 
-    return s.leases.back().queue.get();
+            return s.leases.back().queue.get();
+        }
+    }
+
+    // another thread of the frame couldn't get a queue meanwhile: the frame renders without the API, and this queue
+    // is given back here, without the mutex
+    return nullptr;
 }
 
 void
@@ -499,11 +543,11 @@ GPUFrameResources::release(GPUApi api,
     if ( released.empty() ) {
         return;
     }
-    GPUBufferBackend* backend = appPTR ? dynamic_cast<GPUBufferBackend*>( appPTR->getGPUBackend(api) ) : nullptr;
+    GPUBufferBackend* buffers = dynamic_cast<GPUBufferBackend*>( backend(api) );
     for (Lease& lease : released) {
         std::string why;
-        if ( backend && backend->deviceFailed(*lease.queue, &why) ) {
-            backend->disableDevice(lease.queue->device(), why);
+        if ( buffers && buffers->deviceFailed(*lease.queue, &why) ) {
+            buffers->disableDevice(lease.queue->device(), why);
         }
     }
 }

@@ -535,7 +535,10 @@ private:
 class GPUFrameResources
 {
 public:
-    GPUFrameResources() = default;
+    /// the backend of each API (for the tests); by default, appPTR's
+    using Backends = std::function<GPUApiBackend*(GPUApi api)>;
+
+    explicit GPUFrameResources(Backends backends = Backends());
     ~GPUFrameResources();
     GPUFrameResources(const GPUFrameResources&) = delete;
     GPUFrameResources& operator=(const GPUFrameResources&) = delete;
@@ -546,7 +549,8 @@ public:
     /**
      * @brief A queue of api for a GPU render action of the frame (frame's thread), on the frame's device: an idle
      * queue of the frame, else a new lease. nullptr if none (then the device is disabled). Each non-null result needs
-     * a release(api, queue) when the action ends.
+     * a release(api, queue) when the action ends. A new lease is taken without the mutex (it calls the driver), so that
+     * the frame's other threads don't wait for it.
      **/
     GPUQueueLease* acquire(GPUApi api);
     /// the action that acquired queue ended; when no action of the frame uses a queue of api, they are given back
@@ -555,6 +559,8 @@ public:
     int queueCount(GPUApi api);
 
 private:
+    GPUApiBackend* backend(GPUApi api) const;
+
     struct Lease
     {
         std::unique_ptr<GPUQueueLease> queue;
@@ -567,6 +573,7 @@ private:
         int busy = 0;
     };
 
+    const Backends _backends;
     std::mutex _mutex;
     std::array<Slot, kGPUApiCount> _slots;
 };
