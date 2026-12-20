@@ -186,14 +186,16 @@ Limitations
   included, then makes it that PyPlug again with
   :meth:`Effect.setSavedGroupPyPlug()<NatronEngine.Effect.setSavedGroupPyPlug>`, as a *.ntp* file
   saves it: the project renders as it was saved, whether the saved version of the PyPlug, another
-  one or none is installed, and the load lists the PyPlug nodes whose version is not installed. The
-  Group of each PyPlug and version is written once, in a function near the end of the script (named
-  after the PyPlug ID and the version, e.g. ``_natronPyPlug_fr_inria_Glow_v2``), which each node
-  of that PyPlug calls once it is created, before it sets its own parameter values and links. The
+  one or none is installed, and the load lists the PyPlug nodes whose version is not installed. Each
+  graph of each PyPlug and version is written once, in a function near the end of the script, which
+  each node with that graph calls once it is created, before it sets its own parameter values and
+  links. The function is named after the PyPlug ID and the version: the first graph that the script
+  meets gets ``_natronPyPlug_fr_inria_Glow_v2``, and the graphs with other values in their nodes,
+  in the order the script meets them, get ``_natronPyPlug_fr_inria_Glow_v2_2``, and so on. The
   function doesn't write the value of a parameter that an expression, a link or an alias gives,
   such as the parameters of its nodes that a PyPlug shows as its own: the node's own parameter
-  gives it. A node whose graph has other values than that function's, links to a node outside its Group,
-  or was edited (it is then a Group) is written in full. The
+  gives it. A node whose graph links to a node outside its Group,
+  or that was edited (it is then a Group), is written in full. The
   installed PyPlug's ``createInstance()`` and ``createInstanceExt()`` don't run, even when it has the
   saved version, where a *.ntp* file runs them: what they set that the node's parameters don't hold
   is not restored, except the lock of the node's graph that ``setSubGraphEditable(False)`` hides,
