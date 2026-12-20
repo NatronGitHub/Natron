@@ -11,21 +11,13 @@ newer OFX API version. Natron advertises OFX API 1.5
 
 .. note::
 
-   These pages describe Natron RB-2.6 at commit 01c7767d1 (2026-12-03), with
-   HostSupport at commit c7ffe369. They come from an audit of Natron 7dea437a6
-   and HostSupport 93c21ed7 (2026-11-19). The rows of the deviations fixed
-   after the audit were checked again at 01c7767d1. The Natron line numbers of
-   the interacts, GPU and packaging page are those of 01c7767d1; on the other
-   pages, those of the rows not checked again are the audit's. On every page,
-   the HostSupport line numbers are those of HostSupport 2bddf052, and image
-   effects rows 6 and 8.3 and colour management row C4 describe HostSupport
-   2bddf052. The rows of the :ref:`spec ambiguities <ofx-host-conformance-ambiguities>`, image
-   effects 4.2 and the interacts rows I19, I23 and I29 were checked again at 4ff1d0c1fc,
-   with the changes that come with these rows; their code references are by function name.
-   So were core A14, image effects 1.14, 2.11, 3.10, 3.13, 4.9, 4.10 and 7.5, parameters T14
-   and R2, and interacts I1 and I16, at 1f63198177, with the changes that come with these rows.
-   Core P2, S2, L4, D2 and D3, and packaging K4 and K14, were checked again with HostSupport
-   38108492; their HostSupport line numbers are those of 38108492.
+   These pages describe Natron RB-2.6 and its HostSupport (the ``libs/OpenFX``
+   submodule). They come from an audit of Natron 7dea437a6 and HostSupport
+   93c21ed7 (2026-11-19); the rows of the deviations fixed since then were
+   checked again with their fixes. Code references name the file and the
+   function, method or variable, not line numbers, so that they stay valid when
+   the code moves. Every name they give was checked against Natron RB-2.6 at
+   70773e0132 (2026-12-20), with HostSupport at b405a80f.
 
    Verdict counts per area, over the table rows. A row with a mixed verdict is
    counted by its first word. The image-effect page has one row without a
@@ -102,7 +94,7 @@ Scope
   Reference and Guide pages in ``Documentation/sources/``.
 - **Code:** Natron RB-2.6, HostSupport (the ``libs/OpenFX`` submodule, from
   NatronGitHub/openfx) and Natron's own extensions in
-  ``libs/OpenFX_extensions``, at the commits of the note at the top.
+  ``libs/OpenFX_extensions``, as described in the note at the top.
 
 The pages are split into four areas:
 
@@ -149,10 +141,10 @@ Keeping these pages up to date
   the table at the top of this page, and the area page's own counts section
   ("Verdict counts", or "Counts" on the parameters page; the core page has
   none).
-- **Line numbers** in the code references are those of the commit at which
-  the row was written or last checked (see the note at the top); they are not
-  updated when the code moves. When you re-check a row, update its code
-  references, and the commit in the note.
+- **Code references** name a file and a function, method or variable (a
+  property table such as ``effectDescriptorStuff``, for instance), never a line
+  number, which goes stale as soon as the code moves. When you re-check a row,
+  check that the names it gives still exist and still do what the row says.
 - **Deliberate deviations** are marked "deliberate, won't fix". If one of them
   is changed after all, update its row like a fixed issue.
 - **New spec versions:** when Natron moves to a newer OFX API, add rows
