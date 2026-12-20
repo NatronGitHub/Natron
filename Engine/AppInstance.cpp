@@ -2903,7 +2903,7 @@ AppInstance::exportDocs(const QString path)
                 plugMD.append( QString::fromUtf8("    ") + DocumentationGroups::makeSubGroupTitle(subGroup->path) +
                                QString::fromUtf8(" <_group") + subGroupId + QString::fromUtf8(".rst>\n") );
             }
-            for (QMap<QString, QString>::const_iterator i = group->pluginsByLabel.constBegin();
+            for (QMultiMap<QString, QString>::const_iterator i = group->pluginsByLabel.constBegin();
                  i != group->pluginsByLabel.constEnd();
                  ++i) {
                 plugMD.append( QString::fromUtf8("    plugins/") + i.value() + QString::fromUtf8(".rst\n") );

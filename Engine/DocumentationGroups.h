@@ -28,7 +28,10 @@
 
 #include "Global/Macros.h"
 
+#include <vector>
+
 #include <QMap>
+#include <QMultiMap>
 #include <QString>
 #include <QStringList>
 
@@ -63,11 +66,14 @@ public:
     {
         QStringList path; // e.g. ("GMIC", "Colors")
         QStringList subGroupIds; // sorted by label
-        QMap<QString, QString> pluginsByLabel; // plug-in label -> plug-in ID, sorted by label
+        QMultiMap<QString, QString> pluginsByLabel; // plug-in label -> plug-in ID, sorted by label
     };
 
     /// Scan the plug-ins loaded by appPTR.
     DocumentationGroups();
+
+    /// Group these plug-ins (the tests).
+    explicit DocumentationGroups(const std::vector<const Plugin*>& plugins);
 
     /// Does the Reference Guide document this plug-in?
     static bool isDocumented(const Plugin* plugin);
@@ -113,6 +119,8 @@ public:
     QStringList getGroupIdsForGrouping(const QStringList& grouping) const;
 
 private:
+    void build(const std::vector<const Plugin*>& plugins);
+
     QMap<QString, Group> _groups; // by id
     QMap<QString, QString> _idsByKey; // makeGroupId(path) -> id
     QStringList _topLevelIds;

@@ -446,7 +446,7 @@ DocumentationManager::handler(QHttpRequest *req,
                     assert(subGroup);
                     items.append( listItem.arg( QString::fromUtf8("/_group.html?id=") + subGroupId, DocumentationGroups::makeSubGroupTitle(subGroup->path).toHtmlEscaped() ) );
                 }
-                for (QMap<QString, QString>::const_iterator i = group->pluginsByLabel.constBegin();
+                for (QMultiMap<QString, QString>::const_iterator i = group->pluginsByLabel.constBegin();
                      i != group->pluginsByLabel.constEnd();
                      ++i) {
                     const QString& plugID = i.value();
