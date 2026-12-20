@@ -35,6 +35,7 @@
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QSettings>
 #include <QtCore/QStandardPaths>
 #include <QtCore/QString>
@@ -44,11 +45,13 @@
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/GPURender.h"
 #include "Engine/KnobFile.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/MemoryInfo.h"
 #include "Engine/Project.h"
 #include "Engine/Settings.h"
+#include "Engine/StandardPaths.h"
 
 #include "TestUtils.h"
 
@@ -726,4 +729,112 @@ TEST(Settings, NumberOfRenderThreadsSizesTheThreadPool)
 
     appPTR->setNThreadsToRender(nThreadsToRender);
     pool->setMaxThreadCount(maxThreadCount);
+}
+
+// #2801: the Preferences page of the documentation (the markdown export of tools/genStaticDocs.sh, _prefs.rst)
+// describes no machine: neither this machine's thread count, RAM size, cache path and OpenFX plug-in location, nor
+// its GPU devices. The live page (HTML, the documentation server of this Natron) keeps them.
+TEST(Settings, DocumentationExportHasNoValuesOfThisMachine)
+{
+    ASSERT_TRUE( appPTR );
+    SettingsPtr settings = appPTR->getCurrentSettings();
+    ASSERT_TRUE( bool(settings) );
+    const QString doc = settings->makeHTMLDocumentation(false);
+    const QString live = settings->makeHTMLDocumentation(true);
+
+    // the hints are still there, without the values
+    EXPECT_TRUE( doc.contains( QString::fromUtf8("Guess the thread count from the number of cores") ) );
+    EXPECT_TRUE( doc.contains( QString::fromUtf8("percentage of the total RAM") ) );
+    EXPECT_TRUE( doc.contains( QString::fromUtf8("The default location is the cache folder of the user") ) );
+    const QString threads = QString::fromUtf8("The ideal threads count for this hardware is");
+    const QString ram = QString::fromUtf8("This system has");
+    EXPECT_FALSE( doc.contains(threads) );
+    EXPECT_FALSE( doc.contains(ram) );
+    EXPECT_TRUE( live.contains(threads) );
+    EXPECT_TRUE( live.contains(ram) );
+    const QString cachePath = StandardPaths::writableLocation(StandardPaths::eStandardLocationCache);
+    ASSERT_FALSE( cachePath.isEmpty() );
+    EXPECT_FALSE( doc.contains(cachePath) ) << cachePath.toStdString();
+    // the home folder of this user (a check that means nothing where it is the root folder)
+    const QString home = QDir::homePath();
+    if (home.size() > 1) {
+        EXPECT_FALSE( doc.contains(home) ) << home.toStdString();
+    }
+
+    // the default location of the OpenFX plug-ins is given for each OS, not for this one only
+    EXPECT_TRUE( doc.contains( QString::fromUtf8("/usr/OFX/Plugins on Linux and FreeBSD, /Library/OFX/Plugins on macOS") ) );
+    EXPECT_FALSE( doc.contains( QString::fromUtf8("default location (/") ) );
+
+    // the same page on every OS: the Windows-only preference is there too
+    EXPECT_TRUE( doc.contains( QString::fromUtf8("Enable console window") ) );
+
+    // no GPU device: the checkbox of each device, labelled with its name, and its hint; nor the hidden list of the
+    // devices that these checkboxes set (in the live page neither: it is never shown)
+    EXPECT_FALSE( doc.contains( QString::fromUtf8("on this device") ) );
+    EXPECT_FALSE( doc.contains( QString::fromUtf8("Set by the device checkboxes below") ) );
+    EXPECT_FALSE( live.contains( QString::fromUtf8("Set by the device checkboxes below") ) );
+    for (GPUApi api : gpuApis()) {
+        const GPUApiBackend* backend = appPTR->getGPUBackend(api);
+        if (!backend) {
+            continue;
+        }
+        for (const GPUDeviceInfo& d : backend->devices()) {
+            EXPECT_FALSE( doc.contains( QString::fromStdString(d.key) ) ) << gpuApiName(api) << " device " << d.key;
+            EXPECT_FALSE( doc.contains( QString::fromUtf8("**") + QString::fromStdString(d.label) + QString::fromUtf8("**") ) )
+                    << gpuApiName(api) << " device " << d.label;
+        }
+    }
+}
+
+// Preferences > Restore Defaults resets the values, and keeps the hidden and enabled states of every preference: the
+// Windows-only preferences stay disabled on the other OSes, and the states that this machine's GPUs give stay (the GPU
+// settings of an API without device hidden, a device that can't render greyed, the checkbox of a single device
+// hidden), although these are not defaults, which would make the documentation page depend on the machine.
+TEST(Settings, PreferenceStatesSurviveRestoreDefaults)
+{
+    ASSERT_TRUE( appPTR );
+    SettingsPtr settings = appPTR->getCurrentSettings();
+    ASSERT_TRUE( bool(settings) );
+    ASSERT_FALSE( settings->getSaveSettings() ); // Restore Defaults below changes the settings in memory only
+
+    // The default values first, since the states of some preferences follow the values of others (the custom OCIO
+    // file follows the OCIO configuration, which earlier tests change), then the states that this machine's GPUs give,
+    // as at startup (AppManager::loadInternal()), which that Restore Defaults must not have changed, nor the next one.
+    settings->restoreDefault();
+    settings->populateOpenGLRenderers( appPTR->hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering, 0) ?
+                                       appPTR->getOpenGLRenderers() : std::vector<OpenGLRendererInfo>() );
+    for (GPUApi api : gpuApis()) {
+        if (api != GPUApi::OpenGL) {
+            settings->populateGPUDevices(api);
+        }
+    }
+    settings->refreshTexturesModeVisibility();
+
+    // every preference, with its hidden and enabled states; the GPU device checkboxes (populateGPUDevices():
+    // metalDevice0, openGLDevice1, ...) are counted, since there are none on a machine without GPU devices
+    const QRegularExpression deviceName( QString::fromUtf8("^(metal|cuda|openCL|openGL)Device[0-9]+$") );
+    std::vector<std::pair<KnobIPtr, std::pair<bool, bool> > > states;
+    int deviceCheckboxes = 0;
+    for (const KnobIPtr& k : settings->getKnobs_mt_safe()) {
+        states.push_back( std::make_pair( k, std::make_pair( k->getIsSecret(), (k->getDimension() > 0) && k->isEnabled(0) ) ) );
+        if ( deviceName.match( QString::fromStdString( k->getName() ) ).hasMatch() ) {
+            ++deviceCheckboxes;
+        }
+    }
+    std::cout << deviceCheckboxes << " GPU device checkboxes" << std::endl;
+
+    settings->restoreDefault();
+    for (const auto& st : states) {
+        EXPECT_EQ( st.second.first, st.first->getIsSecret() ) << st.first->getName() << " hidden";
+        EXPECT_EQ( st.second.second, (st.first->getDimension() > 0) && st.first->isEnabled(0) ) << st.first->getName() << " enabled";
+    }
+    for (const char * name : {"useDriveLetters", "enableConsoleWindow"}) {
+        const KnobIPtr knob = settings->getKnobByName(name);
+        ASSERT_TRUE( bool(knob) ) << name;
+#ifdef __NATRON_WIN32__
+        EXPECT_TRUE( knob->isEnabled(0) ) << name;
+#else
+        EXPECT_FALSE( knob->isEnabled(0) ) << name;
+#endif
+    }
 }
