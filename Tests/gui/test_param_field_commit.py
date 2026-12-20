@@ -116,20 +116,22 @@ for param, text, has_ret, value in ((expr, EXPR, False, lambda: src.get() * 10),
 
 # The focus of a wheel over a field that doesn't have it (Qt::MouseFocusReason with no button down) is refused, and
 # the field keeps showing the value. The harness's wheel events are not spontaneous, so Qt gives them no focus: the
-# focus is given as Qt does, when the window is active (with a real window manager).
+# focus is given as Qt does (NatronGuiTest.setFocus() with reason "mouse"); the real focus only when the window is
+# active (with a real window manager), the synthetic one always.
 w = param_field("tExpr")
-if w.window().isActiveWindow():
-    # the field must not have the focus first: once the text of a field is committed with Return, the mouse over a
-    # field gives it the focus, and with the real focus (NATRON_TEST_NO_FOCUS=0) the harness's clicks don't take it
-    # back (as in the steps above)
-    w.clearFocus()
+if synthetic_focus() or w.window().isActiveWindow():
+    # the field must not have the focus first: the focus is given to another field through the harness, which moves
+    # the synthetic focus as well as the real one (QWidget.clearFocus() would clear only the real one), whatever the
+    # steps above left
+    NatronGuiTest.setFocus(param_field("tOther").objectName())
     wait_idle()
-    w.setFocus(QtCore.Qt.MouseFocusReason)
+    check(not NatronGuiTest.hasFocus(w.objectName()), "the field has the focus before the wheel")
+    NatronGuiTest.setFocus(w.objectName(), "mouse")
     wait_idle()
-    check(not w.hasFocus(), "the field kept the focus of a wheel")
+    check(not NatronGuiTest.hasFocus(w.objectName()), "the field kept the focus of a wheel")
     check(expr.getExpression(0)[0] == EXPR, "a wheel over the field: the expression %r" % (expr.getExpression(0)[0],))
     check_shows("tExpr", src.get() * 10, "a wheel over the field without the focus")
-    print("the main window is active: the wheel focus case ran (the field refused the focus, shows %r)" % w.text())
+    print("the wheel focus case ran (the field refused the focus, shows %r)" % w.text())
 else:
     print("the main window is not active: the wheel focus case is not run")
 

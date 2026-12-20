@@ -26,6 +26,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <algorithm>
 #include <iostream>
 #include <list>
@@ -1229,9 +1230,10 @@ updateHovered(QWidget* w,
 // FocusOut and FocusIn events, as when the user clicks or types in another widget. They are synthetic: the
 // window is not activated and QApplication::focusWidget() does not change (NATRON_TEST_NO_FOCUS), but the
 // widgets react as usual, e.g. the node graph becomes the "last focused graph" (paste, render with F7) and a
-// panel's undo stack becomes active.
+// panel's undo stack becomes active. reason is that of the FocusIn (Qt::MouseFocusReason for the focus of a wheel).
 void
-updateFocused(QWidget* w)
+updateFocused(QWidget* w,
+              Qt::FocusReason reason = Qt::OtherFocusReason)
 {
     QPointer<QWidget>& focused = state().focused;
 
@@ -1256,10 +1258,35 @@ updateFocused(QWidget* w)
         QFocusEvent out(QEvent::FocusOut, Qt::OtherFocusReason);
         QCoreApplication::sendEvent(old.data(), &out);
     }
-    QFocusEvent in(QEvent::FocusIn, Qt::OtherFocusReason);
+    QFocusEvent in(QEvent::FocusIn, reason);
     QCoreApplication::sendEvent(w, &in);
+    if (focused != w) {
+        // w refused the focus in its FocusIn (GuiTest::clearFocus()), as a field does for the focus of a wheel
+        return;
+    }
     // as Gui::onFocusChanged() at a real focus change: the edit kept by another field ends
     KnobSpinBox::endKeptEdits(w);
+}
+
+// The synthetic focus given to w (with a FocusIn of reason), as the real focus in an active window. In a window
+// deactivated by setWindowActive(), the widget gets it only when the window is activated again (setFocus() in an
+// inactive window activates nothing).
+void
+giveSyntheticFocus(QWidget* w,
+                   Qt::FocusReason reason)
+{
+    QWidget* window = w->window();
+    bool inDeactivated = false;
+    std::vector<std::pair<QPointer<QWidget>, QPointer<QWidget> > >& deactivated = state().deactivated;
+    for (std::size_t i = 0; i < deactivated.size(); ++i) {
+        if ( deactivated[i].first == window ) {
+            deactivated[i].second = w;
+            inDeactivated = true;
+        }
+    }
+    if (!inDeactivated) {
+        updateFocused(w, reason);
+    }
 }
 
 // A synthetic WindowActivate, once, to the widget of a press in a window that is not active, as the window
@@ -1641,17 +1668,29 @@ py_draftRender(PyObject* /*self*/,
     return PyBool_FromLong( gui && gui->isDraftRenderEnabled() );
 }
 
-// setFocus(target): a programmatic QWidget::setFocus() on target (as for penEvent()), resolved through its focus
-// proxies: what a Python callback or Natron's code can do during a drag, which no user action can. With the synthetic
-// focus, the synthetic focus moves as the real one would (in a window deactivated by setWindowActive(), only when it
-// is activated again).
+// setFocus(target, reason='other'): a programmatic QWidget::setFocus() on target (as for penEvent()), resolved through
+// its focus proxies: what a Python callback or Natron's code can do during a drag, which no user action can. With
+// reason 'mouse', the focus that Qt gives for a mouse wheel over a widget that accepts it (Qt::WheelFocus), which the
+// harness's wheel events don't give (they are not spontaneous). With the synthetic focus, the synthetic focus moves as
+// the real one would (in a window deactivated by setWindowActive(), only when it is activated again).
 PyObject*
 py_setFocus(PyObject* /*self*/,
             PyObject* args)
 {
     const char* targetName = 0;
+    const char* reasonName = "other";
 
-    if ( !PyArg_ParseTuple(args, "s", &targetName) ) {
+    if ( !PyArg_ParseTuple(args, "s|s", &targetName, &reasonName) ) {
+        return 0;
+    }
+    Qt::FocusReason reason;
+    if (std::strcmp(reasonName, "other") == 0) {
+        reason = Qt::OtherFocusReason;
+    } else if (std::strcmp(reasonName, "mouse") == 0) {
+        reason = Qt::MouseFocusReason;
+    } else {
+        PyErr_Format(PyExc_ValueError, "setFocus(): unknown reason %s (other, mouse)", reasonName);
+
         return 0;
     }
     QWidget* w = findTarget(targetName);
@@ -1662,9 +1701,9 @@ py_setFocus(PyObject* /*self*/,
         w = w->focusProxy();
     }
     if ( GuiApplicationManager::isGuiTestNoFocus() ) {
-        GuiTest::focusGivenByMouse(w); // the same rule as the focus that the mouse gives
+        giveSyntheticFocus(w, reason); // the same rule as the focus that the mouse gives
     } else {
-        w->setFocus(Qt::OtherFocusReason);
+        w->setFocus(reason);
     }
     QCoreApplication::processEvents();
 
@@ -2158,9 +2197,10 @@ PyMethodDef guiTestMethods[] = {
       "draftRender() -> bool\n"
       "Whether the viewers render in draft mode, as during a drag of an overlay." },
     { "setFocus", py_setFocus, METH_VARARGS,
-      "setFocus(target)\n"
+      "setFocus(target, reason='other')\n"
       "A programmatic setFocus() on target (as for penEvent()), as a Python callback or Natron's code can do during a "
-      "drag, which no user action can; the synthetic focus follows." },
+      "drag, which no user action can; the synthetic focus follows. reason 'mouse' gives the focus that Qt gives for a "
+      "mouse wheel (Qt::MouseFocusReason)." },
     { "setWindowActive", py_setWindowActive, METH_VARARGS,
       "setWindowActive(target, active)\n"
       "Deactivate the window of target (active False), as when the user switches to another application: its focus "
@@ -2434,19 +2474,22 @@ focusGivenByMouse(QWidget* w)
     if ( !w || !appPTR || !appPTR->isTestMode() || !GuiApplicationManager::isGuiTestNoFocus() ) {
         return;
     }
-    // as the real focus in an active window. In a window deactivated by setWindowActive(), the widget gets it only
-    // when the window is activated again (setFocus() in an inactive window activates nothing).
-    QWidget* window = w->window();
-    bool inDeactivated = false;
-    std::vector<std::pair<QPointer<QWidget>, QPointer<QWidget> > >& deactivated = state().deactivated;
-    for (std::size_t i = 0; i < deactivated.size(); ++i) {
-        if ( deactivated[i].first == window ) {
-            deactivated[i].second = w;
-            inDeactivated = true;
-        }
+    giveSyntheticFocus(w, Qt::OtherFocusReason);
+}
+
+void
+clearFocus(QWidget* w)
+{
+    w->clearFocus();
+    if ( !appPTR || !appPTR->isTestMode() || !GuiApplicationManager::isGuiTestNoFocus() ) {
+        return;
     }
-    if (!inDeactivated) {
-        updateFocused(w);
+    // with the synthetic focus, w has no real focus, and its clearFocus() sends nothing: the FocusOut that Qt sends
+    QPointer<QWidget>& focused = state().focused;
+    if (focused == w) {
+        focused.clear();
+        QFocusEvent out(QEvent::FocusOut, Qt::OtherFocusReason);
+        QCoreApplication::sendEvent(w, &out);
     }
 }
 

@@ -52,6 +52,13 @@ namespace GuiTest {
 void focusGivenByMouse(QWidget* w);
 
 /**
+ * @brief w->clearFocus(), for a widget that refuses the focus in its focusInEvent(): in test mode without the focus
+ * (NATRON_TEST_NO_FOCUS), where w has no real focus and clearFocus() sends nothing, the synthetic focus leaves w too,
+ * with the FocusOut that Qt sends.
+ **/
+void clearFocus(QWidget* w);
+
+/**
  * @brief The global position of the mouse cursor, for the code that places or zooms things at the cursor:
  * QCursor::pos(), or in test mode (Natron --test) the position of the last synthetic pen event
  * (NatronGuiTest.penEvent()), since the real cursor is the user's and the tests must not depend on it.

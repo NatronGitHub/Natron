@@ -482,15 +482,24 @@ app.selectNode(ana_out, True)
 wait_idle()
 out_line = NatronGuiTest.getEdgeLine(ana_out.getScriptName(), -1)
 check(out_line is not None, "the output arrow of %s is hidden" % ana_out.getScriptName())
+
+
+def merge_arrow_lines():
+    """The lines of the unconnected input arrows of the Merge (B excluded), which show while it is selected, as while
+    it is dragged."""
+    lines = []
+    for i in range(out_merge.getMaxInputCount()):
+        line = NatronGuiTest.getEdgeLine(out_merge.getScriptName(), i)
+        if i != ob and line is not None:
+            lines.append(line)
+    return lines
+
+
 # the top of the arrows of the Merge (the unconnected inputs show while it is dragged), above its centre
 app.selectNode(out_merge, True)
 wait_idle()
 merge_center_y = node_center(out_merge)[1]
-merge_top = merge_center_y - out_merge.getSize()[1] / 2.
-for i in range(out_merge.getMaxInputCount()):
-    line = NatronGuiTest.getEdgeLine(out_merge.getScriptName(), i)
-    if i != ob and line is not None:
-        merge_top = min(merge_top, line[0][1], line[1][1])
+merge_top = min([merge_center_y - out_merge.getSize()[1] / 2.] + [p[1] for line in merge_arrow_lines() for p in line])
 above = merge_center_y - merge_top
 # the outline of the Merge and its arrows (10 px around them) is dropped so that its top crosses the middle of the
 # output arrow, which goes from its tip (tx, ty) up to the centre of the Reformat
@@ -501,6 +510,65 @@ drop_y = (ty + cy) / 2. + 10 + above
 # (Preferences, "Snap to node"), and the height of the nodes depends on the platform's fonts: the B source is 60 px
 # above the line of the drop, which the drag comes to from below
 b_src.setPosition(1000, drop_y - 60 - b_src.getSize()[1] / 2.)
+# The Node Graph takes the arrow that crosses the outline of the dropped node nearest to its centre, an input arrow
+# before an output arrow: no other arrow may cross that outline (the Merge, its unconnected arrows and 10 px around
+# them), or the drop may go to it. The B arrows from the first anamorphic Reformat down to the Merges of the PyPlug
+# step (above) cross the place of the drop, nearer to its centre than the output arrow or not, depending on the size
+# of the nodes (the platform's fonts): those Merges are removed first. The unconnected arrows of the Merge show while
+# it is selected, as while it is dragged.
+for m in (merge4, merge5):
+    m.destroy()
+app.selectNode(out_merge, True)
+wait_idle()
+# The outline, from the end points of the arrows, is a little smaller than the one of the Node Graph, which unites the
+# bounding rectangles of the arrows (their heads and the width of their pens, a few pixels): the check uses 15 px
+# around it instead of the Node Graph's 10, so that it is at least as strict as the Node Graph.
+(mx, my), (mw, mh) = node_center(out_merge), out_merge.getSize()
+arrow_points = [p for line in merge_arrow_lines() for p in line]
+xs = [mx - mw / 2., mx + mw / 2.] + [p[0] for p in arrow_points]
+ys = [my - mh / 2., my + mh / 2.] + [p[1] for p in arrow_points]
+margin = 15
+drop_rect = (min(xs) - mx + tx - margin, min(ys) - my + drop_y - margin,
+             max(xs) - mx + tx + margin, max(ys) - my + drop_y + margin)
+
+
+def segment_crosses_rect(p, q, rect):
+    """Whether the segment pq crosses or touches the rectangle (x1, y1, x2, y2) (Liang-Barsky clipping)."""
+    t0, t1 = 0., 1.
+    dx, dy = q[0] - p[0], q[1] - p[1]
+    for pk, qk in ((-dx, p[0] - rect[0]), (dx, rect[2] - p[0]), (-dy, p[1] - rect[1]), (dy, rect[3] - p[1])):
+        if pk == 0:
+            if qk < 0:
+                return False
+        else:
+            t = qk / pk
+            if pk < 0:
+                t0 = max(t0, t)
+            else:
+                t1 = min(t1, t)
+            if t0 > t1:
+                return False
+    return True
+
+
+def arrows_across_drop():
+    """The visible arrows, other than the output arrow of ana_out and the arrows of the Merge, that cross the outline
+    of the Merge at the drop."""
+    found = []
+    for n in app.getChildren():
+        if n.getScriptName() in (out_merge.getScriptName(), b_src.getScriptName()):
+            continue
+        for i in range(-1, n.getMaxInputCount()):
+            if n.getScriptName() == ana_out.getScriptName() and i == -1:
+                continue
+            line = NatronGuiTest.getEdgeLine(n.getScriptName(), i)
+            if line is not None and segment_crosses_rect(line[0], line[1], drop_rect):
+                found.append((n.getScriptName(), i, line, input_name(n, i) if i >= 0 else None))
+    return found
+
+
+crossing = arrows_across_drop()
+check(not crossing, "other arrows cross the outline %r of the drop next to the output arrow: %r" % (drop_rect, crossing))
 app.clearSelection()
 wait_idle()
 start = out_merge.getPosition()
