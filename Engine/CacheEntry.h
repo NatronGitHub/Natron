@@ -568,14 +568,13 @@ public:
         }
     }
 
-    void restoreBufferFromFile(const std::string & path, std::size_t dataOffset, AbstractCacheEntryBase* entry, bool isTileCache)
+    // tileCacheFile: the file of the tile cache that holds the data at dataOffset, null if the cache is not tiled
+    void restoreBufferFromFile(const std::string & path, std::size_t dataOffset, AbstractCacheEntryBase* entry,
+                               const TileCacheFilePtr& tileCacheFile)
     {
         _entry = entry;
-        if (isTileCache) {
-            _cacheFile = entry->getTileCacheFile(path, dataOffset);
-            if (!_cacheFile) {
-                throw std::runtime_error("Unexisting file " + path);
-            }
+        if (tileCacheFile) {
+            _cacheFile = tileCacheFile;
             _cacheFileDataOffset = dataOffset;
         }
         _path = path;
@@ -1233,7 +1232,18 @@ private:
         if (!isTileCache && !CacheAPI::fileExists(path) ) {
             throw std::runtime_error("Cache restore, no such file: " + path);
         }
-        _data.restoreBufferFromFile(path, offset, this, isTileCache);
+        TileCacheFilePtr tileCacheFile;
+        if (isTileCache) {
+            // the getTileCacheFile() of this class (final), not a virtual call through the Buffer's entry: gcc 13
+            // devirtualized that one speculatively to the override of another entry type that shares the Buffer
+            // (FrameEntry's, in Cache<Image>::restore()), and warned (-Warray-bounds) that it read that type from an
+            // Image (#2771)
+            tileCacheFile = getTileCacheFile(path, offset);
+            if (!tileCacheFile) {
+                throw std::runtime_error("Unexisting file " + path);
+            }
+        }
+        _data.restoreBufferFromFile(path, offset, this, tileCacheFile);
     }
 
 protected:

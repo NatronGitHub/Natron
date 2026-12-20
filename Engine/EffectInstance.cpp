@@ -1408,10 +1408,10 @@ EffectInstance::getFramesNeeded(double time,
     RangeD defaultRange;
 
     defaultRange.min = defaultRange.max = time;
-    std::vector<RangeD> ranges;
-    ranges.push_back(defaultRange);
     FrameRangesMap defViewRange;
-    defViewRange.insert( std::make_pair(view, ranges) );
+    // moved from a temporary, not copied from a local vector through std::make_pair(): gcc 13 with
+    // ThreadSanitizer warned (-Warray-bounds) in that copy (#2771)
+    defViewRange[view] = std::vector<RangeD>(1, defaultRange);
     for (int i = 0; i < getNInputs(); ++i) {
         if ( isInputRotoBrush(i) ) {
             ret.insert( std::make_pair(i, defViewRange) );
