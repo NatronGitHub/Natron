@@ -35,6 +35,7 @@
 #include <cmath> // exp, hypot
 #include <cstring> // for std::memcpy, std::memset
 #include <sstream> // stringstream
+#include <utility> // pair
 
 #include <QLineF>
 #include <QDebug>
@@ -46,6 +47,7 @@
 #include "Engine/RotoContextPrivate.h"
 
 #include "Engine/AppInstance.h"
+#include "Engine/AppManager.h" // pythonGetAttr
 #include "Engine/Bezier.h"
 #include "Engine/BezierCP.h"
 #include "Engine/CreateNodeArgs.h"
@@ -5874,6 +5876,23 @@ RotoContextPrivate::applyAndDestroyMask(cairo_t* cr,
     cairo_pattern_destroy(mesh);
 }
 
+// The Python attribute of the item whose fully qualified name is fullyQualifiedName ("Layer1.Bezier1") in roto, the
+// Python object of the Roto context: the object that has it, roto.Layer1, and its name, Bezier1. An item, a layer
+// included, may be named with a keyword, as in Natron 2.5 (makeNameScriptFriendly()): roto.Layer1.if is a SyntaxError.
+static std::pair<std::string, std::string>
+rotoItemPythonAttr(const std::string& roto,
+                   const std::string& fullyQualifiedName)
+{
+    std::string object = roto;
+    std::size_t start = 0;
+    for (std::size_t dot = fullyQualifiedName.find('.'); dot != std::string::npos; dot = fullyQualifiedName.find('.', start)) {
+        object = NATRON_PYTHON_NAMESPACE::pythonGetAttr( object, fullyQualifiedName.substr(start, dot - start) );
+        start = dot + 1;
+    }
+
+    return std::make_pair( object, fullyQualifiedName.substr(start) );
+}
+
 void
 RotoContext::changeItemScriptName(const std::string& oldFullyQualifiedName,
                                   const std::string& newFullyQUalifiedName)
@@ -5885,8 +5904,11 @@ RotoContext::changeItemScriptName(const std::string& oldFullyQualifiedName,
     std::string nodeName = getNode()->getFullyQualifiedName();
     std::string nodeFullName = appID + "." + nodeName;
     std::string err;
-    std::string declStr = nodeFullName + ".roto." + newFullyQUalifiedName + " = " + nodeFullName + ".roto." + oldFullyQualifiedName + "\n";
-    std::string delStr = "del " + nodeFullName + ".roto." + oldFullyQualifiedName + "\n";
+    const std::pair<std::string, std::string> oldAttr = rotoItemPythonAttr(nodeFullName + ".roto", oldFullyQualifiedName);
+    const std::pair<std::string, std::string> newAttr = rotoItemPythonAttr(nodeFullName + ".roto", newFullyQUalifiedName);
+    std::string declStr = NATRON_PYTHON_NAMESPACE::pythonSetAttr( newAttr.first, newAttr.second,
+                                                                  NATRON_PYTHON_NAMESPACE::pythonGetAttr(oldAttr.first, oldAttr.second) ) + "\n";
+    std::string delStr = NATRON_PYTHON_NAMESPACE::pythonDelAttr(oldAttr.first, oldAttr.second) + "\n";
     std::string script = declStr + delStr;
 
     if ( !appPTR->isBackground() ) {
@@ -5910,7 +5932,8 @@ RotoContext::removeItemAsPythonField(const RotoItemPtr& item)
     std::string nodeName = getNode()->getFullyQualifiedName();
     std::string nodeFullName = appID + "." + nodeName;
     std::string err;
-    std::string script = "del " + nodeFullName + ".roto." + item->getFullyQualifiedName() + "\n";
+    const std::pair<std::string, std::string> attr = rotoItemPythonAttr( nodeFullName + ".roto", item->getFullyQualifiedName() );
+    std::string script = NATRON_PYTHON_NAMESPACE::pythonDelAttr(attr.first, attr.second) + "\n";
     if ( !appPTR->isBackground() && !_imp->isCurrentlyLoading ) {
         getNode()->getApp()->printAutoDeclaredVariable(script);
     }
@@ -6071,8 +6094,9 @@ RotoContext::declareItemAsPythonField(const RotoItemPtr& item)
     }
     RotoLayer* isLayer = dynamic_cast<RotoLayer*>( item.get() );
     std::string err;
-    std::string script = (nodeFullName + ".roto." + item->getFullyQualifiedName() + " = " +
-                          nodeFullName + ".roto.getItemByName(\"" + item->getScriptName() + "\")\n");
+    const std::pair<std::string, std::string> attr = rotoItemPythonAttr( nodeFullName + ".roto", item->getFullyQualifiedName() );
+    std::string script = NATRON_PYTHON_NAMESPACE::pythonSetAttr(attr.first, attr.second,
+                                                                nodeFullName + ".roto.getItemByName(\"" + item->getScriptName() + "\")") + "\n";
     if ( !appPTR->isBackground() && !_imp->isCurrentlyLoading ) {
         getNode()->getApp()->printAutoDeclaredVariable(script);
     }
