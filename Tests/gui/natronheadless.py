@@ -111,6 +111,14 @@ def check_no_python_error(output, what):
         check(error not in output, "%s printed a Python error:\n%s" % (what, output))
 
 
+def input_index(node, label):
+    """The index of the input of node labelled label; fails if node has no such input."""
+    for i in range(node.getMaxInputCount()):
+        if node.getInputLabel(i) == label:
+            return i
+    raise AssertionError("%s has no input %s" % (node.getScriptName(), label))
+
+
 def near(pixel, expected, tolerance=1e-4):
     """Whether pixel has the channels of expected, each within tolerance."""
     return len(pixel) == len(expected) and all(abs(a - b) < tolerance for a, b in zip(pixel, expected))
