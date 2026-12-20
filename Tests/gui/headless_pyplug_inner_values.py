@@ -22,6 +22,7 @@ import NatronEngine
 from NatronEngine import natron
 
 import natronheadless
+import natronrunner
 from natronheadless import check
 
 PYPLUG = "fr.natron.test.InnerValues"
@@ -195,9 +196,7 @@ def main(app):
 
         # saved by Natron 2.5, which didn't save every parameter with an expression: the saved values go over the
         # script's, which keeps its expression and the value that was set back to its default
-        text_25, count = re.subn(r"<VersionMinor>6</VersionMinor>", "<VersionMinor>5</VersionMinor>", text, count=1)
-        check(count == 1, "no VersionMinor in the saved project")
-        app = load(app, write(os.path.join(tmp, "natron-2.5.ntp"), text_25))
+        app = load(app, write(os.path.join(tmp, "natron-2.5.ntp"), natronrunner.saved_by_natron25(text)))
         check(not app.projectLoadedWithErrors(), "the Natron 2.5 project loaded with errors")
         expected = dict(EDITED_STATE, otherMaskInvert=True, otherMix=("thisGroup.amount.get()", 0.75))
         check(state(app, edited_name) == expected, "Natron 2.5: %s" % (state(app, edited_name),))

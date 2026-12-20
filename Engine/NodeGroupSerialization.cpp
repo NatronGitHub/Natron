@@ -241,11 +241,11 @@ nestedPyPlugsAreInstalled(const NodeSerialization& serialization)
 
 bool
 NodeCollectionSerialization::isMadeByInstalledScript(const NodeSerialization& serialization,
-                                                     bool savedWholeGroup,
                                                      std::string* installedID,
                                                      int* installedVersion)
 {
     assert( !serialization.getPythonModule().empty() );
+    const bool savedWholeGroup = serialization.isSavedByNatron26OrLater();
     std::string pluginID;
     unsigned int version = 0;
     // a project saved by an older Natron: the PyPlug of that file name, as that Natron loaded it
@@ -284,7 +284,7 @@ NodeCollectionSerialization::getPluginIDForCopy(const NodeSerialization& seriali
     // a copy made by Natron 2.5 (through the system clipboard), which didn't save the whole Group: the installed
     // version, as 2.5 pasted it (#2993)
     *madeByScript = !serialization.getPythonModule().empty() &&
-                    isMadeByInstalledScript(serialization, serialization.isSavedByNatron26OrLater(), nullptr, nullptr);
+                    isMadeByInstalledScript(serialization, nullptr, nullptr);
     if ( !serialization.getPythonModule().empty() && !*madeByScript ) {
         return PLUGINID_NATRON_GROUP;
     }
@@ -324,13 +324,6 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
     // load or a paste of it, which tell the same), else the project.
     const QString logSource = ( !createNodes && isNodeGroup && isNodeGroup->getNode() ) ?
                               QString::fromUtf8( isNodeGroup->getNode()->getFullyQualifiedName().c_str() ) : tr("Project");
-
-    // A project saved by Natron 2.6 or later has every parameter of a node that has an expression, a link, or another
-    // value than its default (NodeSerialization), so its saved state is the whole state of a node that the script of
-    // a PyPlug made (Node::loadKnobs() with overScriptValues). Older versions didn't save a parameter with an expression
-    // and the default value, and the plug-ins have parameters that they didn't have: the saved values only go over the
-    // script's.
-    const bool savedBy26 = !appInst->getProject()->isLoadingProjectOlderThan26();
 
     ///If a parent of a multi-instance node doesn't exist anymore but the children do, we must recreate the parent.
     ///Problem: we have lost the nodes connections. To do so we restore them using the serialization of a child.
@@ -413,7 +406,7 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
             // Group, the installed version is not the saved one, here or in a PyPlug inside it (#2950).
             if ( !appPTR->getCurrentSettings()->isLoadFromPyPlugsEnabled() ) {
                 pluginID = PLUGINID_NATRON_GROUP;
-            } else if ( isMadeByInstalledScript(**it, savedBy26, &installedID, &installedVersion) ) {
+            } else if ( isMadeByInstalledScript(**it, &installedID, &installedVersion) ) {
                 pluginID = installedID;
                 usingPythonModule = true;
                 pyPlugVersion = installedVersion;
@@ -584,7 +577,12 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
             // the values that the project saved, which replace those of the script; the decoder (encoder) of a Read
             // (Write) node, which was told of the script's values, is told of those that change, as of a user edit
             // (#2423); another OpenFX plug-in once the inputs are restored (Node::recordKnobsSeenByCreateInstance())
-            n->loadSavedValuesOverScript(**it, savedBy26);
+            // A node saved by Natron 2.6 or later (its archive's version, as for a copy: getPluginIDForCopy()) has
+            // every parameter that has an expression, a link, or another value than its default (NodeSerialization),
+            // so its saved state is the whole state of a node that the script of a PyPlug made (Node::loadKnobs() with
+            // overScriptValues). Older versions didn't save a parameter with an expression and the default value, and
+            // the plug-ins have parameters that they didn't have: the saved values only go over the script's.
+            n->loadSavedValuesOverScript(**it);
         }
         assert(n);
         if (hasVersionNode) {

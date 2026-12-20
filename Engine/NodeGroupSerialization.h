@@ -180,14 +180,14 @@ public:
 
     /**
      * @brief Whether the installed script of the PyPlug that serialization saved (its PythonModule, not empty) makes
-     * the node, rather than the nodes saved with it (#2950): its script is found and can be imported and, if
-     * savedWholeGroup (a project saved by Natron 2.6 or later, or a copy of a node), its version is the saved one, and
-     * so are those of the PyPlugs saved inside it. Otherwise the node is a Group with the saved nodes, which keeps its
-     * PyPlug ID and version (AppInstance::setSavedGroupPyPlug()). installedID and installedVersion (if not null) get
-     * the installed PyPlug, or are left unchanged if it is not found or its script can't be imported.
+     * the node, rather than the nodes saved with it (#2950): its script is found and can be imported and, if the node's
+     * archive has the whole Group (NodeSerialization::isSavedByNatron26OrLater(): saved by Natron 2.6 or later, a
+     * project or a copy), its version is the saved one, and so are those of the PyPlugs saved inside it. Otherwise the
+     * node is a Group with the saved nodes, which keeps its PyPlug ID and version (AppInstance::setSavedGroupPyPlug()).
+     * installedID and installedVersion (if not null) get the installed PyPlug, or are left unchanged if it is not found
+     * or its script can't be imported.
      **/
     static bool isMadeByInstalledScript(const NodeSerialization& serialization,
-                                        bool savedWholeGroup,
                                         std::string* installedID,
                                         int* installedVersion);
 

@@ -21,6 +21,7 @@ import NatronEngine
 from NatronEngine import natron
 
 import natronheadless
+import natronrunner
 from natronheadless import check
 
 PYPLUG = "fr.natron.test.RotoFrom"
@@ -49,9 +50,8 @@ def stroke_brush(app, group_name):
 
 
 def as_saved_by_2_5(text):
-    """The project text of Natron 2.6 as Natron 2.5 would have saved it: the version, and no fall-off curve."""
-    text, count = re.subn(r"<VersionMinor>6</VersionMinor>", "<VersionMinor>5</VersionMinor>", text, count=1)
-    check(count == 1, "not saved by 2.6")
+    """The project text of Natron 2.6 as Natron 2.5 would have saved it: its header and nodes, and no fall-off curve."""
+    text = natronrunner.saved_by_natron25(text)
     curve = re.compile(r"<NbItems>(\d+)</NbItems>((?:(?!<NbItems>).)*?)<Item>\s*<Name>featherFallOffCurve</Name>"
                        r".*?</Item>\s*", re.DOTALL)
     text, count = curve.subn(lambda m: "<NbItems>%d</NbItems>%s" % (int(m.group(1)) - 1, m.group(2)), text)

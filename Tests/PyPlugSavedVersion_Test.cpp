@@ -698,6 +698,32 @@ TEST_F(PyPlugSavedVersion, ProjectSavedBy25UsesInstalledVersion)
     EXPECT_FALSE( appPTR->getTopLevelInstance()->getProject()->isSaveUpToDate() );
 }
 
+// Whether a project has the whole Group of a PyPlug node is told by the node's archive, as for a copy
+// (getPluginIDForCopy()), not by the version in the project's header: nodes that Natron 2.6 saved, under a header that
+// says 2.5, keep their saved Group and version. The load took the header's version, so that the node silently became
+// the installed version (found by the week review of 2026-12-20, #2078).
+TEST_F(PyPlugSavedVersion, NodesSavedBy26KeepTheirGroupWhateverTheHeader)
+{
+    const std::string id = "net.natron.test.SavedVersionHeader";
+    const std::string module = "NatronTestSavedVersionHeader";
+    ASSERT_TRUE( install(id, module, 1) );
+    const QString name = QString::fromUtf8("header25.ntp");
+    QByteArray contents = saveProjectWith(id, name, 1);
+    ASSERT_TRUE( NatronTest::markHeaderSavedByNatron25(&contents) ) << contents.constData();
+    ASSERT_TRUE( NatronTest::writeFile(_dir + name, contents) );
+    ASSERT_TRUE( install(id, module, 2) );
+
+    std::string output;
+    const NodePtr node = load(name, &output);
+    ASSERT_TRUE( bool(node) );
+    EXPECT_TRUE( node->isPyPlug() ) << output;
+    EXPECT_EQ( 1, node->getMajorVersion() ) << output;
+    EXPECT_TRUE( node->isPyPlugFromSavedGroup() );
+    EXPECT_TRUE( bool( child(node, "madeByV1") ) ) << output;
+    EXPECT_FALSE( bool( child(node, "madeByV2") ) ) << output;
+    expectEditedValues(node, 1);
+}
+
 // A project saved as a Python script with a PyPlug node made by its installed script: the script writes it as its
 // Group, with its nodes and values, so that the project loads with the saved version whether that version, another one
 // or none is installed; the load lists the node when the saved version is not installed. So does a PyPlug inside it.

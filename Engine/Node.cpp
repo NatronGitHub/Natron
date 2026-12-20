@@ -1358,14 +1358,13 @@ Node::loadPreset(const NodeSerialization & preset,
 }
 
 void
-Node::loadSavedValuesOverScript(const NodeSerialization & serialization,
-                                bool savedBy26)
+Node::loadSavedValuesOverScript(const NodeSerialization & serialization)
 {
     const KnobStates states = getKnobStates();
     {
         // (the plug-in is told below, of the values that changed)
         const BlockedPluginMenuChanges_RAII blocked( states.empty() ? KnobsVec() : getKnobs() );
-        loadKnobs(serialization, false, NodePtr(), savedBy26);
+        loadKnobs( serialization, false, NodePtr(), serialization.isSavedByNatron26OrLater() );
     }
     notifyKnobChangesSince(states, &serialization);
 }

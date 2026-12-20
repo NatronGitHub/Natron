@@ -27,6 +27,7 @@ NATRON_TEST_WRAPPER gives another wrapper command (e.g. "valgrind -q").
 """
 
 import os
+import re
 import shlex
 import signal
 import struct
@@ -303,6 +304,39 @@ def replace_first(data, old, new, after=None):
     if index == -1:
         raise ValueError("%r not found in the test project" % old)
     return data[:index] + new + data[index + len(old):]
+
+
+# The first node of a project's archive, which has the version of the class NodeSerialization (Boost writes it once)
+_NODE_CLASS_VERSION = re.compile(r'(<item class_id="[0-9]+" tracking_level="0" version=")[0-9]+(">\s*<Plugin_label>)')
+# The fields of the node archive that Natron 2.6 added (versions 16 and later)
+_NODE_FIELDS_26 = re.compile(r"<(ConvertedPyPlug[A-Za-z]*|SubGraphEditable)>[^<]*</\1>"
+                             r"|<(ConvertedPyPlug[A-Za-z]*|SubGraphEditable)/>")
+
+
+def saved_by_natron25(text):
+    """The project text `text`, saved by this Natron, as Natron 2.5 saved it: its header and its nodes.
+
+    The header gets the Natron version 2.5 (Project::isLoadingProjectOlderThan26()), and the nodes the archive
+    version of Natron 2.5, 15, without the fields of the later versions (NodeSerialization::isSavedByNatron26OrLater()
+    is false), as NatronTest::markSavedByNatron25() does in the C++ tests.
+
+    Args:
+      text: the contents of a project saved as text (str).
+
+    Returns:
+      The new contents.
+
+    Raises:
+      ValueError: the project has no node, or not exactly one Natron version.
+    """
+    text, count = _NODE_CLASS_VERSION.subn(r"\g<1>15\g<2>", text, count=1)
+    if count != 1:
+        raise ValueError("no node in the test project")
+    text = _NODE_FIELDS_26.sub("", text)
+    text, count = re.subn(r"<VersionMinor>[0-9]+</VersionMinor>", "<VersionMinor>5</VersionMinor>", text)
+    if count != 1:
+        raise ValueError("%d Natron versions in the test project" % count)
+    return text
 
 
 def viewer_lines(path):
