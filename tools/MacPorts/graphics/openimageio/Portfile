@@ -44,7 +44,8 @@ if {${port_latest}} {
     # asks for them with the open hint oiio:ReducedResolutions (OpenJPEG and OpenJPH; ReadOIIO
     # proxy reads of them follow in openfx-io); for HTJ2K files, open() returns their spec,
     # and an ImageInput that is closed and opened again decodes them correctly; every level
-    # keeps the image offset (OpenJPH lost it), and the display window is the image area
+    # keeps the image offset (OpenJPH lost it), and the display window is the image area;
+    # with the hint, open() decodes only the coarsest resolution (OpenJPEG decoded it all)
     patchfiles-append   oiio-3.2.3-jpeg2000-miplevels.patch
     # Natron: the JPEG 2000 writer writes images under 32 pixels (fewer resolutions) and
     # reports encoder failures, which it ignored, leaving a broken file
