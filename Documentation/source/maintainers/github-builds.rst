@@ -120,8 +120,10 @@ runs ``ctest`` (the ``Tests`` google-test binary, the Python-driven
   openfx-misc.
 - **macOS** (``macos-test``): macOS 15 arm64, the system (Xcode) clang,
   MacPorts' CMake and Ninja and MacPorts libraries (Python 3.11, PySide2), never Homebrew, which the job
-  takes off the ``PATH``. ``/opt/local`` comes from the arm64 macOS SDK that
-  ``tools/sdk-pins.txt`` pins (``macos_sdk.sh``). The tests use the
+  takes off the ``PATH``. ``/opt/local`` is the pinned arm64 macOS SDK of
+  ``tools/sdk-pins.txt`` (the one the DMGs are built with, see `The macOS
+  SDK`_), downloaded and restored by ``macos_sdk.sh``: the job never
+  installs or upgrades a port, and saves no cache of it. The tests use the
   ``natron_testing`` macOS arm64 build of openfx-io. openfx-misc publishes no
   macOS build, so the tests that need it skip (``RenderSoak*`` and many
   ``headless.*`` ones).

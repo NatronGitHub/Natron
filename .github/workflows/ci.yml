@@ -20,8 +20,8 @@ on:
         default: full
   # weekly (Sunday 03:17 UTC, after the plug-in repos' Saturday runs) Debug and Release builds of the
   # default branch. Never skipped, even if the branch didn't change: every job uses rolling toolchains
-  # (MSYS2 and pacman -Syu, apt on the ubuntu-24.04 image, the runner's Xcode, MacPorts upgrades on a
-  # cache miss) and downloads openfx-io's and openfx-misc's natron_testing bundles, none of them pinned.
+  # (MSYS2 and pacman -Syu, apt on the ubuntu-24.04 image, the runner's Xcode) and downloads the
+  # natron_testing builds of openfx-io and openfx-misc (macOS: openfx-io only), none of them pinned.
   schedule:
   - cron: '17 3 * * 0'
   # one run per change: push only on the main and release branches and on tags,
