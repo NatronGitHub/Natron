@@ -18,6 +18,8 @@ The shape is white, with an antialiased edge, and the output is premultiplied (a
 
 The shape is centered on the center of the output extent (plus the given offset), so that it can be used directly as the Filter input of the ConvolveCImg node to simulate lens defocus (bokeh).
 
+In the general context, when From Source is checked (it is checked by default), Frame Range takes the frame range of Source, or 1-1 without a connected Source; when it is unchecked, Frame Range sets the frame range.
+
 Inputs
 ------
 
@@ -77,7 +79,9 @@ Controls
 +------------------------------------------+---------+---------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 | HiDPI / ``hidpi``                        | Boolean | Off           | Should be checked when the display area is High-DPI (a.k.a Retina). Draws OpenGL overlays twice larger.                                                                                                                         |
 +------------------------------------------+---------+---------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
-| Frame Range / ``frameRange``             | Integer | min: 1 max: 1 | Time domain.                                                                                                                                                                                                                    |
+| Frame Range / ``frameRange``             | Integer | min: 1 max: 1 | Frame range of the output. When From Source is checked, it follows the Source input’s frame range and cannot be edited.                                                                                                         |
++------------------------------------------+---------+---------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| From Source / ``frameRangeFromSource``   | Boolean | On            | Take the Frame Range from the Source input, and keep it up to date: 1-1 if there is no Source input or it is not connected. Unchecking it keeps the current Frame Range values.                                                 |
 +------------------------------------------+---------+---------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 | Output Components / ``outputComponents`` | Choice  | RGBA          | | Components in the output                                                                                                                                                                                                      |
 |                                          |         |               | | **RGBA**                                                                                                                                                                                                                      |

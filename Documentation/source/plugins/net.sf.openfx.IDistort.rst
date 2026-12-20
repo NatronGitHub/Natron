@@ -22,8 +22,6 @@ In version 3, the Impulse filter takes the pixel that contains the sample positi
 
 Version 2 (obsolete, kept for old projects) multiplies the output by the Alpha Channel from UV, and takes U in pixels along x.
 
-This plugin concatenates transforms upstream.
-
 Inputs
 ------
 

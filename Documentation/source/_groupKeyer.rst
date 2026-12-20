@@ -16,4 +16,5 @@ The following sections contain documentation about every node in the Keyer group
     plugins/net.sf.openfx.MatteMonitorPlugin.rst
     plugins/net.sf.openfx.PIK.rst
     plugins/fr.inria.PIKColor.rst
+    plugins/net.sf.openfx.ScreenKeyer.rst
 

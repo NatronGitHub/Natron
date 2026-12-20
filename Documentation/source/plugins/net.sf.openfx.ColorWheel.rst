@@ -9,16 +9,18 @@ ColorWheel node
 
 |pluginIcon| 
 
-*This documentation is for version 1.0 of ColorWheel (net.sf.openfx.ColorWheel).*
+*This documentation is for version 2.0 of ColorWheel (net.sf.openfx.ColorWheel).*
 
 Description
 -----------
 
 Generate an image with a color wheel.
 
-The color wheel occupies the full area, minus a one-pixel black and transparent border. To set its size and position, set Extent to Size and use Bottom Left and Size.
+The color wheel occupies the full area, minus a black and transparent border of half a pixel width. To set its size and position, set Extent to Size and use Bottom Left and Size.
 
 The wheel is evaluated at the pixel centres, and the edge of the disc is anti-aliased.
+
+In the general context, when From Source is checked (it is checked by default, unchecked in version 1), Frame Range takes the frame range of Source, or 1-1 without a connected Source; when it is unchecked, Frame Range sets the frame range.
 
 Inputs
 ------
@@ -97,7 +99,9 @@ Controls
 +------------------------------------------+---------+---------------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 | HiDPI / ``hidpi``                        | Boolean | Off           | Should be checked when the display area is High-DPI (a.k.a Retina). Draws OpenGL overlays twice larger.                                                                                                                                                                                    |
 +------------------------------------------+---------+---------------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
-| Frame Range / ``frameRange``             | Integer | min: 1 max: 1 | Time domain.                                                                                                                                                                                                                                                                               |
+| Frame Range / ``frameRange``             | Integer | min: 1 max: 1 | Frame range of the output. When From Source is checked, it follows the Source input’s frame range and cannot be edited.                                                                                                                                                                    |
++------------------------------------------+---------+---------------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| From Source / ``frameRangeFromSource``   | Boolean | On            | Take the Frame Range from the Source input, and keep it up to date: 1-1 if there is no Source input or it is not connected. Unchecking it keeps the current Frame Range values.                                                                                                            |
 +------------------------------------------+---------+---------------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 
 .. |pluginIcon| image:: net.sf.openfx.ColorWheel.png

@@ -18,9 +18,11 @@ Compute a key depending on hue value.
 
 Hue and saturation are computed from the the source RGB values. Depending on the hue value, the various adjustment values are computed, and then applied:
 
-amount: output transparency for the given hue (amount=1 means alpha=0).
+amount: the key for the given hue.
 
-sat_thrsh: if source saturation is below this value, the output transparency is gradually decreased.
+sat_thrsh: if source saturation is below this value, the key is gradually decreased.
+
+The output alpha is 1 - key when Invert is checked (the default: amount=1 means alpha=0, which mattes a foreground from a bluescreen), and the key itself otherwise.
 
 Inputs
 ------
@@ -38,13 +40,15 @@ Controls
 
 .. cssclass:: longtable
 
-+-------------------------+------------+------------------------+-------------------------------------------------------------------------------------------------+
-| Parameter / script name | Type       | Default                | Function                                                                                        |
-+=========================+============+========================+=================================================================================================+
-| Hue Curves / ``hue``    | Parametric | amount:   sat_thrsh:   | | Hue-dependent alpha lookup curves:                                                            |
-|                         |            |                        | | amount: transparency (1-alpha) amount for the given hue                                       |
-|                         |            |                        | | sat_thrsh: if source saturation is below this value, transparency is decreased progressively. |
-+-------------------------+------------+------------------------+-------------------------------------------------------------------------------------------------+
++-------------------------+------------+------------------------+---------------------------------------------------------------------------------------------------------------------------------------------------+
+| Parameter / script name | Type       | Default                | Function                                                                                                                                          |
++=========================+============+========================+===================================================================================================================================================+
+| Hue Curves / ``hue``    | Parametric | amount:   sat_thrsh:   | | Hue-dependent alpha lookup curves:                                                                                                              |
+|                         |            |                        | | amount: the key for the given hue (1-alpha when Invert is checked)                                                                              |
+|                         |            |                        | | sat_thrsh: if source saturation is below this value, the key is decreased progressively.                                                        |
++-------------------------+------------+------------------------+---------------------------------------------------------------------------------------------------------------------------------------------------+
+| Invert / ``invert``     | Boolean    | On                     | Output 1 - key in alpha (the default), which is useful for matting a foreground from a bluescreen. Unchecked, the output alpha is the key itself. |
++-------------------------+------------+------------------------+---------------------------------------------------------------------------------------------------------------------------------------------------+
 
 .. |pluginIcon| image:: net.sf.openfx.HueKeyer.png
    :width: 10.0%
