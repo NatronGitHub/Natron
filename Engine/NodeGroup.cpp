@@ -2528,22 +2528,12 @@ exportKnobValues(int indentLevel,
     return hasExportedValue;
 } // exportKnobValues
 
-// The definition lines of the dimension guardedDimension of a user parameter (its default, its range...). For a
-// parameter of 4 or more dimensions (guardedDimension > 0), which Natron 2.5 creates with one value (exportUserKnob()),
-// they only run if the parameter has that dimension: Natron 2.5 doesn't check the dimension of these calls.
+// The definition lines of a dimension of a user parameter (its default, its range...)
 static void
 writeDimensionLines(QTextStream& ts,
                     int indentLevel,
-                    int guardedDimension,
                     const QStringList& lines)
 {
-    if ( lines.isEmpty() ) {
-        return;
-    }
-    if (guardedDimension > 0) {
-        WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("if param.getNumDimensions() > ") + NUM_INT(guardedDimension) + QString::fromUtf8(":") );
-        ++indentLevel;
-    }
     for (const QString& line : lines) {
         WRITE_INDENT(indentLevel); WRITE_STRING(line);
     }
@@ -2602,14 +2592,9 @@ exportUserKnob(int indentLevel,
         }
         const QString nameAndLabel = ESC( isInt->getName() ) + QString::fromUtf8(", ") + ESC( isInt->getLabel() );
         if ( createToken.isEmpty() ) {
-            // e.g. a rectangle (4 values, #3048), by its dimension, which Natron 2.5 doesn't take: there, it gets one value,
-            // as the scripts that it wrote did, and only the lines of its first dimension (writeDimensionLines())
-            WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("try:");
-            WRITE_INDENT(indentLevel + 1); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createIntParam(") + nameAndLabel +
-                                                         QString::fromUtf8(", ") + NUM_INT( isInt->getDimension() ) + QString::fromUtf8(")") );
-            WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("except TypeError:");
-            WRITE_INDENT(indentLevel + 1); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createIntParam(") + nameAndLabel +
-                                                         QString::fromUtf8(")") );
+            // e.g. a rectangle (4 values, #3048), by its dimension (Natron 2.6 or later, as the rest of the file)
+            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createIntParam(") + nameAndLabel +
+                                                     QString::fromUtf8(", ") + NUM_INT( isInt->getDimension() ) + QString::fromUtf8(")") );
         } else {
             WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + createToken + nameAndLabel + QString::fromUtf8(")") );
         }
@@ -2639,7 +2624,7 @@ exportUserKnob(int indentLevel,
             }
             lines << QString::fromUtf8("param.setDefaultValue(") + NUM_INT(defaultValues[i]) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             lines << QString::fromUtf8("param.restoreDefaultValue(") + NUM_INT(i) + QString::fromUtf8(")");
-            writeDimensionLines(ts, indentLevel, createToken.isEmpty() ? i : 0, lines);
+            writeDimensionLines(ts, indentLevel, lines);
         }
     } else if (isDouble) {
         QString createToken;
@@ -2658,14 +2643,9 @@ exportUserKnob(int indentLevel,
         }
         const QString nameAndLabel = ESC( isDouble->getName() ) + QString::fromUtf8(", ") + ESC( isDouble->getLabel() );
         if ( createToken.isEmpty() ) {
-            // e.g. a rectangle (4 values, #3048), by its dimension, which Natron 2.5 doesn't take: there, it gets one value,
-            // as the scripts that it wrote did, and only the lines of its first dimension (writeDimensionLines())
-            WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("try:");
-            WRITE_INDENT(indentLevel + 1); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createDoubleParam(") + nameAndLabel +
-                                                         QString::fromUtf8(", ") + NUM_INT( isDouble->getDimension() ) + QString::fromUtf8(")") );
-            WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("except TypeError:");
-            WRITE_INDENT(indentLevel + 1); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createDoubleParam(") + nameAndLabel +
-                                                         QString::fromUtf8(")") );
+            // e.g. a rectangle (4 values, #3048), by its dimension (Natron 2.6 or later, as the rest of the file)
+            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createDoubleParam(") + nameAndLabel +
+                                                     QString::fromUtf8(", ") + NUM_INT( isDouble->getDimension() ) + QString::fromUtf8(")") );
         } else {
             WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + createToken + nameAndLabel + QString::fromUtf8(")") );
         }
@@ -2711,7 +2691,7 @@ exportUserKnob(int indentLevel,
                 lines << QString::fromUtf8("param.setDefaultValue(") + NUM_VALUE(defaultValues[i]) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
                 lines << QString::fromUtf8("param.restoreDefaultValue(") + NUM_INT(i) + QString::fromUtf8(")");
             }
-            writeDimensionLines(ts, indentLevel, createToken.isEmpty() ? i : 0, lines);
+            writeDimensionLines(ts, indentLevel, lines);
         }
     } else if (isBool) {
         WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createBooleanParam(") + ESC( isBool->getName() ) +

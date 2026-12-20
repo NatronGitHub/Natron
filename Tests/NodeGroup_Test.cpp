@@ -48,6 +48,7 @@
 
 #include <gtest/gtest.h>
 
+#include <QtCore/QRegularExpression>
 #include <QtCore/QTemporaryDir>
 
 #include "Engine/AppInstance.h"
@@ -407,6 +408,61 @@ TEST(NodeGroup, ExportedPyPlugWritesInfiniteRangeAsFloat)
     EXPECT_TRUE( output.contains( QString::fromUtf8("param.setMinimum(-float(\"inf\"), 0)") ) ) << output.toStdString();
     EXPECT_TRUE( output.contains( QString::fromUtf8("param.setMaximum(float(\"inf\"), 0)") ) ) << output.toStdString();
     EXPECT_FALSE( output.contains( QString::fromUtf8("(inf,") ) || output.contains( QString::fromUtf8("(-inf,") ) ) << output.toStdString();
+
+    groupNode->destroyNode(true, false);
+}
+
+// A user parameter of four dimensions (a rectangle) is created with its dimension, and the lines of each dimension are
+// written as for the other parameters. A PyPlug exported by Natron 2.6 needs Natron 2.6 (#3163): the export no longer
+// has a fallback for Natron 2.5, which created the parameter with one value, and which still failed at its values.
+TEST(NodeGroup, ExportedPyPlugCreates4DUserParameterWithItsDimension)
+{
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+
+    NodePtr groupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, app->getProject(), kNoInitialNodes);
+    ASSERT_TRUE( bool(groupNode) );
+    NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() );
+    ASSERT_TRUE( bool(group) );
+
+    KnobPagePtr page = group->getOrCreateUserPageKnob();
+    KnobDoublePtr rect = group->createDoubleKnob("rect", "Rect", 4);
+    ASSERT_TRUE(page && rect);
+    page->addKnob(rect);
+    rect->setMinimum(-5., 1);
+    rect->setDefaultValue(20., 3);
+
+    QString output;
+    group->exportGroupToPython( QString::fromUtf8("fr.inria.test.Rect4D"), QString::fromUtf8("Rect4D"), QString(),
+                                QString(), QString::fromUtf8("Other"), 1, output );
+    const QString create4D = QString::fromUtf8(".createDoubleParam(") +
+                             NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::pythonStringLiteral( QString::fromUtf8("rect") ) +
+                             QString::fromUtf8(", ") +
+                             NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::pythonStringLiteral( QString::fromUtf8("Rect") ) +
+                             QString::fromUtf8(", 4)");
+    EXPECT_TRUE( output.contains(create4D) ) << output.toStdString();
+    EXPECT_FALSE( output.contains( QString::fromUtf8("except TypeError") ) ) << output.toStdString();
+    EXPECT_FALSE( output.contains( QString::fromUtf8("getNumDimensions()") ) ) << output.toStdString();
+    // each at the indentation of the parameter's creation, not under a test of its dimension
+    const QRegularExpression create( QString::fromUtf8("\n( *)param = [^\n]*") + QRegularExpression::escape(create4D) );
+    const QRegularExpressionMatch match = create.match(output);
+    ASSERT_TRUE( match.hasMatch() ) << output.toStdString();
+    const QString indent = QString::fromUtf8("\n") + match.captured(1);
+    EXPECT_TRUE( output.contains( QRegularExpression( QRegularExpression::escape(indent) + QString::fromUtf8("param\\.setMinimum\\(-5(\\.0*)?, 1\\)") ) ) )
+        << output.toStdString();
+    EXPECT_TRUE( output.contains( QRegularExpression( QRegularExpression::escape(indent) + QString::fromUtf8("param\\.setDefaultValue\\(20(\\.0*)?, 3\\)") ) ) )
+        << output.toStdString();
+    {
+        PythonGILLocker pgl;
+        const QByteArray utf8 = output.toUtf8();
+        PyObject* code = Py_CompileString(utf8.constData(), "Rect4D.py", Py_file_input);
+        EXPECT_TRUE(code != nullptr) << "the exported PyPlug is not valid Python:\n" << output.toStdString();
+        if (code) {
+            Py_DECREF(code);
+        } else {
+            PyErr_Clear();
+        }
+    }
 
     groupNode->destroyNode(true, false);
 }
