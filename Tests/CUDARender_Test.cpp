@@ -589,6 +589,52 @@ TEST_F(CUDARender, DeviceChosenByUUID)
     EXPECT_EQ( 1, counter("GPUApisCUDA.device") );
 }
 
+// The checkbox of a single device is hidden (the device always renders), also after Preferences > Restore Defaults,
+// which resets the hidden state of each preference to its default one; with two devices, both checkboxes stay shown
+TEST_F(CUDARender, SingleDeviceCheckboxStaysHiddenAfterRestoreDefaults)
+{
+    CUDAScope cuda(1);
+    if ( !cuda.ok() ) {
+        return;
+    }
+    if ( !cuda.isFake() ) {
+        NatronTest::skip("needs the fake CUDA driver (one device)");
+
+        return;
+    }
+    const SettingsPtr settings = appPTR->getCurrentSettings();
+    ASSERT_FALSE( settings->getSaveSettings() ); // Restore Defaults below changes the settings in memory only
+    const KnobIPtr checkbox = settings->getKnobByName("cudaDevice0");
+    ASSERT_TRUE( bool(checkbox) );
+    EXPECT_TRUE( checkbox->getIsSecret() );
+    settings->restoreDefault();
+    EXPECT_TRUE( checkbox->getIsSecret() ) << "Restore Defaults showed the checkbox of the single device";
+}
+
+TEST_F(CUDARender, TwoDeviceCheckboxesStayShownAfterRestoreDefaults)
+{
+    CUDAScope cuda(2);
+    if ( !cuda.ok() ) {
+        return;
+    }
+    if ( !cuda.isFake() ) {
+        NatronTest::skip("needs the fake CUDA driver (two devices)");
+
+        return;
+    }
+    const SettingsPtr settings = appPTR->getCurrentSettings();
+    ASSERT_FALSE( settings->getSaveSettings() ); // Restore Defaults below changes the settings in memory only
+    const KnobIPtr checkboxes[] = { settings->getKnobByName("cudaDevice0"), settings->getKnobByName("cudaDevice1") };
+    for (const KnobIPtr& k : checkboxes) {
+        ASSERT_TRUE( bool(k) );
+        EXPECT_FALSE( k->getIsSecret() ) << k->getName();
+    }
+    settings->restoreDefault();
+    for (const KnobIPtr& k : checkboxes) {
+        EXPECT_FALSE( k->getIsSecret() ) << k->getName() << " hidden by Restore Defaults";
+    }
+}
+
 // A sticky CUDA error (CUDA_ERROR_ILLEGAL_ADDRESS from a kernel) breaks the device's context for the process: the
 // render that got it renders again on the CPU, the device is disabled for the session, and the next frames render with
 // CUDA on the other enabled device

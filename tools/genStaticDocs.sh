@@ -46,8 +46,6 @@ fi
 
 if [ -d "$DOC_FOLDER/source" ]; then
     # the glob must stay outside the quotes, or stale node group pages are kept
-    # _prefs.rst is kept: the export writes this machine's values into it (thread count, RAM, cache
-    # location, GPU devices), so it is not regenerated until the export writes neutral ones (#2801)
     rm -rf "$DOC_FOLDER"/source/_group*.rst "$DOC_FOLDER/source/_nodes.rst" "$DOC_FOLDER/source/plugins" || true
 fi
 
@@ -147,7 +145,6 @@ done
 popd
 
 for y in "$TMP_FOLDER"/*.rst; do
-    [ "$(basename "$y")" = "_prefs.rst" ] && continue
     cp "$y" "$DOC_FOLDER/source" || exit 1
 done
 for z in "$TMP_FOLDER"/plugins/*.rst; do

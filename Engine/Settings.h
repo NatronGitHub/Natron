@@ -604,9 +604,7 @@ private:
     KnobBoolPtr _useCursorPositionIncrements;
     KnobFilePtr _defaultLayoutFile;
     KnobBoolPtr _loadProjectsWorkspace;
-#ifdef Q_OS_WIN
-    KnobBoolPtr _enableConsoleWindow;
-#endif
+    KnobBoolPtr _enableConsoleWindow; ///< on every OS, for the documentation; used only on Windows
 
     // Color-Management
     KnobPagePtr _ocioTab;
