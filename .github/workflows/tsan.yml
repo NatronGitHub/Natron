@@ -81,7 +81,7 @@ jobs:
           sudo apt-get install -y build-essential ninja-build libboost-serialization-dev libboost-system-dev libexpat1-dev libcairo2-dev \
             qt5-qmake qtbase5-dev qtdeclarative5-dev \
             python3-dev libshiboken2-dev libpyside2-dev python3-pyside2.qtwidgets python3-qtpy \
-            libgtest-dev \
+            libgtest-dev gdb \
             libgl1-mesa-dri ocl-icd-libopencl1 pocl-opencl-icd xvfb time
 
       - name: Download OpenColorIO-Configs, the plug-ins and the large test project
