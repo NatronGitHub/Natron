@@ -70,6 +70,7 @@ set(Tests_SOURCES
     MemoryPressure_Test.cpp
     MissingPlugins_Test.cpp
     MultiInputLinks_Test.cpp
+    Mutex_Test.cpp
     NaNGuards_FastMath.cpp
     NaNGuards_Test.cpp
     NatronPath_Test.cpp

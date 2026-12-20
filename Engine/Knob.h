@@ -43,6 +43,7 @@
 #include <QRecursiveMutex>
 
 #include "Engine/Variant.h"
+#include "Engine/Mutex.h"
 #include "Engine/AppManager.h" // for AppManager::createKnob
 #include "Engine/OverlaySupport.h"
 #include "Engine/ViewIdx.h"
@@ -2498,10 +2499,10 @@ private:
     typedef std::shared_ptr<QueuedSetValueAtTime> QueuedSetValueAtTimePtr;
 
     ///Here is all the stuff we couldn't get rid of the template parameter
-    // The value mutexes are std::recursive_mutex rather than QRecursiveMutex: render threads
+    // The value mutexes are std::recursive_mutex (RecursiveMutex) rather than QRecursiveMutex: render threads
     // lock them on every getValue(), and the non-futex QMutex of Qt 5 (macOS) can lose a
     // wake-up on arm64 (#1451).
-    mutable std::recursive_mutex _valueMutex;
+    mutable RecursiveMutex _valueMutex;
 
     std::vector<T> _values, _guiValues;
 
@@ -2524,12 +2525,12 @@ private:
     //Only for double and int
     mutable QReadWriteLock _minMaxMutex;
     std::vector<T>  _minimums, _maximums, _displayMins, _displayMaxs;
-    mutable std::recursive_mutex _setValuesQueueMutex;
+    mutable RecursiveMutex _setValuesQueueMutex;
 
     std::list<std::shared_ptr<QueuedSetValue> > _setValuesQueue;
 
     ///this flag is to avoid recursive setValue calls
-    mutable std::recursive_mutex _setValueRecursionLevelMutex;
+    mutable RecursiveMutex _setValueRecursionLevelMutex;
 
     int _setValueRecursionLevel;
 };
