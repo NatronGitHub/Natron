@@ -19,8 +19,8 @@ run runs each generator, in sorted order, as
 
     NatronRenderer -t <generator> </dev/null
 
-in a new empty folder, its output folder (NatronRenderer -t passes no argument to the script, so a
-generator saves its files in the current folder), with a new home and cache folder. What it leaves
+in a new empty folder, its output folder (a generator saves its files in the current folder), with a
+new home and cache folder. What it leaves
 there is what is published:
 - the zip files it writes, each one the download of a tutorial (<tutorial>.zip);
 - or, if it writes no zip file, its whole output folder, zipped as <name>.zip (make_<name>.py), with

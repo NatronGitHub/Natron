@@ -34,8 +34,11 @@
 
 #include <gtest/gtest.h>
 
+#include <QtCore/QByteArray>
+#include <QtCore/QFile>
 #include <QtCore/QString>
 #include <QtCore/QStringList>
+#include <QtCore/QTemporaryDir>
 
 #include "Engine/CLArgs.h"
 
@@ -185,5 +188,107 @@ TEST(CLArgs, NodeInsideGroupNames)
             CLArgs cl(makeArgs(args), true);
             EXPECT_TRUE( bool( cl.getError() ) ) << option << ' ' << name;
         }
+    }
+}
+
+// -t: arguments after the script were refused (#3096). The script reads them in sys.argv, which stays the command line
+// of Natron, as in 2.5.0. Natron's options there stay Natron's, unless a "--" ends them. The command lines that 2.5.0
+// accepted keep their meaning.
+TEST(CLArgs, InterpreterScriptArguments)
+{
+    {
+        const char* const args[] = { "-t", "script.py", "out", "1-10", "a.ntp", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_FALSE( bool( cl.getError() ) );
+        EXPECT_TRUE( cl.isInterpreterMode() );
+        EXPECT_TRUE( cl.getScriptFilename().endsWith( QString::fromUtf8("script.py") ) );
+        EXPECT_FALSE( cl.hasFrameRange() ) << "a frame range of the script";
+    }
+    {
+        // options of Natron before and after the script; "-c" after the "--" is the script's (the --onload script
+        // must exist)
+        QTemporaryDir dir;
+        ASSERT_TRUE( dir.isValid() );
+        const QString onload = dir.path() + QString::fromUtf8("/cb.py");
+        QFile file(onload);
+        ASSERT_TRUE( file.open(QIODevice::WriteOnly) );
+        file.close();
+        const QByteArray onloadUtf8 = onload.toUtf8();
+        const char* const args[] = { "--no-settings", "-t", "script.py", "--onload", onloadUtf8.constData(), "x", "--", "-c", "y", "--", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_FALSE( bool( cl.getError() ) );
+        EXPECT_TRUE( cl.isLoadedUsingDefaultSettings() );
+        EXPECT_TRUE( cl.getDefaultOnProjectLoadedScript().endsWith( QString::fromUtf8("cb.py") ) );
+        EXPECT_TRUE( cl.getPythonCommands().empty() );
+        EXPECT_TRUE( cl.getScriptFilename().endsWith( QString::fromUtf8("script.py") ) );
+    }
+    {
+        // a "--" before the script
+        const char* const args[] = { "-t", "--", "script.py", "-c", "y", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_FALSE( bool( cl.getError() ) );
+        EXPECT_TRUE( cl.getPythonCommands().empty() );
+    }
+    {
+        // an argument that contains -o is not the -o option: it was refused ("Wrong formatting for the -o option")
+        const char* const args[] = { "-t", "script.py", "2026-out", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_FALSE( bool( cl.getError() ) );
+        EXPECT_TRUE( cl.getWriterArgs().empty() );
+    }
+    {
+        // the forms that 2.5.0 accepted: -c before the script, a project, no script, -o with a frame range
+        const char* const args[] = { "-t", "-c", "print(1)", "script.py", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_FALSE( bool( cl.getError() ) );
+        ASSERT_EQ( 1u, cl.getPythonCommands().size() );
+    }
+    {
+        const char* const args[] = { "-t", "project.ntp", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_FALSE( bool( cl.getError() ) );
+        EXPECT_TRUE( cl.getScriptFilename().endsWith( QString::fromUtf8("project.ntp") ) );
+    }
+    {
+        const char* const args[] = { "-t", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_FALSE( bool( cl.getError() ) );
+        EXPECT_TRUE( cl.getScriptFilename().isEmpty() );
+    }
+    {
+        const char* const args[] = { "-t", "script.py", "-o", "out.exr", "1-10", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_FALSE( bool( cl.getError() ) ) << "accepted by 2.5.0";
+        EXPECT_FALSE( cl.hasFrameRange() ) << "a frame range of the script";
+    }
+    {
+        // not in interpreter mode: a frame range after the project, and nothing else
+        const char* const args[] = { "-w", "Write1", "project.ntp", "1-10", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_FALSE( bool( cl.getError() ) );
+        EXPECT_TRUE( cl.hasFrameRange() );
+    }
+    {
+        const char* const args[] = { "-w", "Write1", "project.ntp", "1-10", "out", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_TRUE( bool( cl.getError() ) );
+    }
+    {
+        // an earlier argument that contains -o followed by a non-digit stopped the search of the -o option, which then
+        // could not be parsed
+        const char* const args[] = { "/shots/cut-one.ntp", "-o", "out.exr", "1-10", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_FALSE( bool( cl.getError() ) );
+        ASSERT_EQ( 1u, cl.getWriterArgs().size() );
+        EXPECT_EQ( QString::fromUtf8("out.exr"), cl.getWriterArgs().front().filename );
+    }
+    {
+        // the -o option, numbered or not, before a script argument that contains -o
+        const char* const args[] = { "-o1", "/tmp/a-o2.exr", "1-10", "script.py", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_FALSE( bool( cl.getError() ) );
+        ASSERT_EQ( 1u, cl.getWriterArgs().size() );
+        EXPECT_EQ( QString::fromUtf8("Output1"), cl.getWriterArgs().front().name );
+        EXPECT_EQ( QString::fromUtf8("/tmp/a-o2.exr"), cl.getWriterArgs().front().filename );
     }
 }
