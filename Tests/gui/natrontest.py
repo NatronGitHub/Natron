@@ -353,6 +353,27 @@ def rename_dialogs():
             if w.metaObject().className() == "Natron::EditNodeNameDialog" and w.isVisible()]
 
 
+def open_rename_dialog(target="NodeGraph"):
+    """Press N in target (the node graph or the dope sheet), with one node selected; return the rename dialog.
+
+    The dialog is a popup (#3140), which a callable must answer (see NatronGuiTest.setDialogAnswers()); it is not
+    left in the dialog log.
+    """
+    NatronGuiTest.setDialogAnswers([lambda title, text, class_name: None])
+    NatronGuiTest.sendKey(target, "N")
+    wait_idle()
+    dialogs = rename_dialogs()
+    check(len(dialogs) == 1, "N in %s opened %d rename dialogs" % (target, len(dialogs)))
+    NatronGuiTest.clearDialogLog()
+    return dialogs[0]
+
+
+def click_outside(popup):
+    """A click outside of a popup, in another window too: Qt sends it to the popup, with a position out of it."""
+    mouse_click(popup, -20, -20)
+    wait_idle()
+
+
 def press_key(widget, key, modifiers=0):
     """Send a key press and release to a PySide widget (key: a Qt.Key name without "Key_", e.g. "Return")."""
     QtCore, QtGui, QtWidgets = qt_modules()

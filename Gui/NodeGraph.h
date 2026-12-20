@@ -407,11 +407,17 @@ public:
      **/
     std::unique_ptr<QUndoCommand> createRenameCommand() const;
 
+    /**
+     * @brief Shows the dialog centred on the global position center, moved inside the screen near an edge of it.
+     **/
+    void popup(const QPoint& center);
+
     virtual void done(int r) OVERRIDE FINAL;
 
 private:
 
     virtual void changeEvent(QEvent* e) OVERRIDE FINAL;
+    virtual void closeEvent(QCloseEvent* e) OVERRIDE FINAL;
     virtual void keyPressEvent(QKeyEvent* e) OVERRIDE FINAL;
     std::unique_ptr<EditNodeNameDialogPrivate> _imp;
 };
