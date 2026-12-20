@@ -209,18 +209,25 @@ never its bugs (with two exceptions, below).
   reproduces. The option's parity tests are strict passes at the standard
   tolerance, with no twin; Rows keeps its pairs of tests.
 
-  The second exception: a ScreenKeyer or MatchGrade build with the macro
-  ``SCREENKEYER_KL_COMPAT`` or ``MATCHGRADE_NX_COMPAT`` defined reproduces
-  the reference host's behaviour, its defects included. The macro is off by
-  default, and no build option or parameter sets it; the default build keeps
-  its strict xfails and passing twins for those differences.
+  The second exception: any plug-in may reproduce the reference host's
+  behaviour, its defects included, inside the ``#ifdef`` blocks of its own
+  compatibility macro, ``<PLUGIN>_<XX>_COMPAT``, where ``<XX>`` is a short
+  code of the reference host's plug-in (such as ``SCREENKEYER_KL_COMPAT``,
+  ``MATCHGRADE_NX_COMPAT`` and ``ZDEFOCUS_NK_COMPAT``), with no further
+  approval. The code inside these blocks may use float-only arithmetic or
+  split statements to match the reference host's results. The macro is off
+  by default, and no build option or parameter sets it; the default build
+  keeps its strict xfails and passing twins for those differences.
 - **No bit-exact parity code:** no ``-ffp-contract=off``, no ``volatile``
   variables or split statements to stop fused multiply-adds, no float-only
-  arithmetic to land on the reference's ties ("Rows (compat)" excepted, above).
+  arithmetic to land on the reference's ties. Only the two exceptions above
+  relax this, and only in part: "Rows (compat)" may compute in float, and
+  the code inside a compatibility macro's blocks may use float-only
+  arithmetic or split statements.
 - **Production builds keep all their optimizations, but never**
   ``-ffast-math``: the handling of NaNs and infinities relies on its absence.
 - **Reference-host parity tests allow for rounding:** they compare with a
-  tolerance for rounding differences, never pixel for pixel.
+  tolerance for rounding differences, never pixel for pixel or to 1 ulp.
 - **Every known difference from the reference host is a pair of tests,** a
   defect of the reference host included: a strict test at the standard
   tolerance, which stays an expected failure, and a twin that passes. The
@@ -1814,22 +1821,27 @@ and the rule each one replaced, so that the rules themselves need no dates:
        ``reference-host/`` tools).
    * - 2026-12-12
      - Articles (a new page or a new multi-page section of the guides under
-       ``Documentation/``, a design document, a long-form issue body such as
-       a survey or a design proposal) are written for a human reader: a
-       TL;DR, then a larger summary, then an introduction that presents the
+       ``Documentation/``, a design document, a long-form issue body such as a
+       survey or a design proposal) are written for a human reader: a TL;DR,
+       then a larger summary, then an introduction that presents the
        organization of the article; the text flows and needs no outside
        context. The rule applies to new articles only: existing pages are not
-       converted, not even when they are rewritten. Math is written for
-       KaTeX, and diagrams and graphs in Mermaid. Every push to an external contributor's pull request comes
-       with a warm comment that thanks them, explains what was removed or
-       rewritten and why, says what stays as they wrote it, and what would be
-       welcome next. CI runs only for pull requests that change code that CI
-       compiles or runs: documentation, SDK and packaging-repository pull
-       requests get no pull-request CI (it replaced documentation in the
-       local tier and SDK files in the CI tier). Documentation and SDK pull
-       requests merge without waiting for CI, once the reviewers say "merge"
-       and the maintainer's approval names them; the run on the base branch
-       after the merge catches a breakage (it replaced waiting for green CI). A twin that leaves out the pixels past the standard tolerance also bounds them (``outliers`` with ``outlier_tolerance``; a NaN always fails), and a difference whose compared pixels all fail still gets a twin with a value bound when that bound is tight (about 10 % of the signal range).
+       converted, not even when they are rewritten. Math is written for KaTeX,
+       and diagrams and graphs in Mermaid. Every push to an external
+       contributor's pull request comes with a warm comment that thanks them,
+       explains what was removed or rewritten and why, says what stays as they
+       wrote it, and what would be welcome next. CI runs only for pull
+       requests that change code that CI compiles or runs: documentation, SDK
+       and packaging-repository pull requests get no pull-request CI (it
+       replaced documentation in the local tier and SDK files in the CI tier).
+       Documentation and SDK pull requests merge without waiting for CI, once
+       the reviewers say "merge" and the maintainer's approval names them; the
+       run on the base branch after the merge catches a breakage (it replaced
+       waiting for green CI). A twin that leaves out the pixels past the
+       standard tolerance also bounds them (``outliers`` with
+       ``outlier_tolerance``; a NaN always fails), and a difference whose
+       compared pixels all fail still gets a twin with a value bound when that
+       bound is tight (about 10 % of the signal range).
    * - 2026-12-12
      - Natron-Tests keeps the parity tests that run through Natron
        (NatronRenderer, ``.ntp`` projects), a plug-in's included, in
@@ -1951,3 +1963,15 @@ and the rule each one replaced, so that the rules themselves need no dates:
        paths relative to the project only, generated where it can be by a
        headless ``make_*.py`` generator in git next to the tutorial, and
        published by a Natron workflow at each release and every week.
+   * - 2026-12-19
+     - Any plug-in may reproduce the reference host's behaviour, its defects
+       included, inside the ``#ifdef`` blocks of its own compatibility
+       macro, off by default, with no further approval (it replaced the
+       macros of ScreenKeyer and MatchGrade alone).
+   * - 2026-12-20
+     - The code inside a compatibility macro's blocks may use float-only
+       arithmetic or split statements to match the reference host, an
+       exception to "no bit-exact parity code" inside the macro only (it
+       replaced the exception for "Rows (compat)" alone). ``<XX>`` in
+       ``<PLUGIN>_<XX>_COMPAT`` is a short code of the reference host's
+       plug-in.
