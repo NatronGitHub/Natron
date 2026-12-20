@@ -21,8 +21,9 @@ The script names of the project settings, by tab of the panel:
 - *Settings*: ``projectPaths``, ``outputFormat``, ``newFormat``, ``autoPreviews``, ``frameRange``,
   ``lockRange``, ``frameRate``, ``gpuRendering``;
 - *Views*: ``viewsList``, ``setupForStereo``;
-- *Layers*: ``defaultLayers``, which is not available from Python (``getProjectParam()`` returns
-  ``None``): add a layer with ``app.addProjectLayer()`` instead (see :ref:`projectSettings-layers`);
+- *Layers*: ``defaultLayers``, a :doc:`string parameter<PythonReference/NatronEngine/StringParamBase>`
+  whose value is the table of the layers, encoded as the project saves it: add a layer with
+  ``app.addProjectLayer()`` (see :ref:`projectSettings-layers`);
 - *LUT*: ``defaultColorSpace8u``, ``defaultColorSpace16u``, ``defaultColorSpace32f``;
 - *Info*: ``projectName``, ``projectPath``, ``softwareVersion``, ``originalAuthor``, ``lastAuthor``,
   ``creationDate``, ``lastSaveDate``, ``comments``;

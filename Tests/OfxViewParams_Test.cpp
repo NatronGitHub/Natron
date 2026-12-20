@@ -374,6 +374,89 @@ TEST_F(OfxViewParamsTest, ProjectViewsChange)
     // the chosen view removed
     setViews({ "Right", "Left" });
     EXPECT_EQ( 0, getView("view") );
+
+    // and back (the undo of its removal): chosen again
+    setViews({ "Right", "Middle", "Left" });
+    EXPECT_EQ( 1, getView("view") );
+    EXPECT_EQ( std::string("Middle"), knob("view")->getActiveEntry().id );
+
+    // removed, another view chosen meanwhile, and back: the other view stays
+    setViews({ "Right", "Left" });
+    knob("view")->setValue(1); // Left
+    setViews({ "Right", "Middle", "Left" });
+    EXPECT_EQ( 2, getView("view") );
+
+    // removed, then another view renamed to its name: not the undo of the removal, the main view stays
+    knob("view")->setValue(1); // Middle
+    setViews({ "Right", "Left" });
+    EXPECT_EQ( 0, getView("view") );
+    setViews({ "Right", "Middle" });
+    EXPECT_EQ( 0, getView("view") );
+    setViews({ "Right", "Middle", "Left" });
+    EXPECT_EQ( 0, getView("view") );
+
+    // removed, another view renamed to its name, then both undone: chosen again
+    knob("view")->setValue(1); // Middle
+    setViews({ "Right", "Left" });
+    setViews({ "Right", "Middle" });
+    EXPECT_EQ( 0, getView("view") );
+    setViews({ "Right", "Left" });
+    EXPECT_EQ( 0, getView("view") );
+    setViews({ "Right", "Middle", "Left" });
+    EXPECT_EQ( 1, getView("view") );
+    EXPECT_EQ( std::string("Middle"), knob("view")->getActiveEntry().id );
+
+    // removed, then the view that replaced it removed too, then both undone: chosen again
+    setViews({ "Right", "Left" });
+    EXPECT_EQ( std::string("Right"), knob("view")->getActiveEntry().id );
+    setViews({ "Left" });
+    EXPECT_EQ( std::string("Left"), knob("view")->getActiveEntry().id );
+    setViews({ "Right", "Left" });
+    EXPECT_EQ( std::string("Right"), knob("view")->getActiveEntry().id );
+    setViews({ "Right", "Middle", "Left" });
+    EXPECT_EQ( 1, getView("view") );
+    EXPECT_EQ( std::string("Middle"), knob("view")->getActiveEntry().id );
+
+    // removed, then the view that replaced it renamed, then both undone: chosen again
+    setViews({ "Right", "Left" });
+    setViews({ "Top", "Left" });
+    EXPECT_EQ( std::string("Top"), knob("view")->getActiveEntry().id );
+    setViews({ "Right", "Left" });
+    EXPECT_EQ( std::string("Right"), knob("view")->getActiveEntry().id );
+    setViews({ "Right", "Middle", "Left" });
+    EXPECT_EQ( 1, getView("view") );
+    EXPECT_EQ( std::string("Middle"), knob("view")->getActiveEntry().id );
+
+    // removed, another view renamed to its name and removed too, then the three edits undone: the undo of the second
+    // removal keeps the main view, and the undo of the first one chooses the view again
+    setViews({ "Right", "Left" });
+    setViews({ "Right", "Middle" });
+    setViews({ "Right" });
+    EXPECT_EQ( 0, getView("view") );
+    setViews({ "Right", "Middle" });
+    EXPECT_EQ( 0, getView("view") );
+    setViews({ "Right", "Left" });
+    EXPECT_EQ( 0, getView("view") );
+    setViews({ "Right", "Middle", "Left" });
+    EXPECT_EQ( 1, getView("view") );
+    EXPECT_EQ( std::string("Middle"), knob("view")->getActiveEntry().id );
+
+    // removed, another view renamed to its name, then the chosen view and the renamed one removed together (one edit),
+    // then the three edits undone: the undo of the edit that removed two views takes both back
+    setViews({ "Right", "Middle", "Left", "Top" });
+    EXPECT_EQ( 1, getView("view") );
+    setViews({ "Right", "Left", "Top" });
+    setViews({ "Right", "Middle", "Top" });
+    EXPECT_EQ( std::string("Right"), knob("view")->getActiveEntry().id );
+    setViews({ "Top" });
+    EXPECT_EQ( std::string("Top"), knob("view")->getActiveEntry().id );
+    setViews({ "Right", "Middle", "Top" });
+    EXPECT_EQ( std::string("Right"), knob("view")->getActiveEntry().id );
+    setViews({ "Right", "Left", "Top" });
+    EXPECT_EQ( std::string("Right"), knob("view")->getActiveEntry().id );
+    setViews({ "Right", "Middle", "Left", "Top" });
+    EXPECT_EQ( 1, getView("view") );
+    EXPECT_EQ( std::string("Middle"), knob("view")->getActiveEntry().id );
 }
 
 // The project saves the view indices as the value of a choice param, and loads them back, every dimension of the
