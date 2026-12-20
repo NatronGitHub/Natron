@@ -5,8 +5,10 @@ import gc
 import importlib
 import math
 import os
+import struct
 import sys
 import time
+import zlib
 
 import NatronGui
 import NatronGuiTest
@@ -1090,3 +1092,56 @@ def find_in_graph(group, name):
     check(len(found) == 1, "Find %r in the graph of %s: %r (dialogs %r)" % (
         name, group.getScriptName() if group is not None else "the project", found, NatronGuiTest.getDialogLog()))
     return found[0]
+
+
+def write_png(path, width=4, height=2):
+    """Writes an opaque 8-bit RGB PNG file."""
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n")
+        f.write(chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)))
+        f.write(chunk(b"IDAT", zlib.compress((b"\0" + bytes((200, 128, 64)) * width) * height)))
+        f.write(chunk(b"IEND", b""))
+
+
+def panel_of(node):
+    """The settings panel of node (a Natron::NodeSettingsPanel widget), opened if it was not."""
+    open_settings_panel(node)
+    return settings_panel(node)
+
+
+def answer_file_dialog(path):
+    """The answer to the file dialog: path, as a user who types it and presses Open or Save."""
+    QtCore, QtGui, QtWidgets = qt_modules()
+
+    def answer(title, text, class_name):
+        dialog = QtWidgets.QApplication.activeModalWidget()
+        edit = dialog.focusWidget()  # the file name line edit has the focus when the dialog opens
+        check(isinstance(edit, QtWidgets.QLineEdit),
+              "%s: the focus widget is %r, not the file name" % (class_name, edit))
+        edit.setText(path)
+        check(QtCore.QMetaObject.invokeMethod(dialog, "openSelectedFiles"), "openSelectedFiles() failed")
+        check(not dialog.isVisible(), "the file dialog did not accept %s" % path)
+        return None
+    return answer
+
+
+def run_action(node, slot, answers, wait=True):
+    """Runs the action slot of the Settings menu of the panel of node (opened already if not wait), with the dialog
+    answers, and returns the dialog log once it has waited (else None: see dialog_log())."""
+    panel = panel_of(node) if wait else settings_panel(node)
+    NatronGuiTest.clearDialogLog()
+    NatronGuiTest.setDialogAnswers(answers)
+    check(qt_modules()[0].QMetaObject.invokeMethod(panel, slot), "%s() failed" % slot)
+    if wait:
+        wait_idle()
+    NatronGuiTest.setDialogAnswers([])
+    return dialog_log(node, slot) if wait else None
+
+
+def dialog_log(node, slot):
+    """The dialogs shown since run_action(node, slot, ...), printed."""
+    log = list(NatronGuiTest.getDialogLog())
+    print("%s on %s: dialogs %r" % (slot, node.getScriptName(), log))
+    return log

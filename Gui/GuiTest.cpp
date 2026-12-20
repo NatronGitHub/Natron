@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <iostream>
 #include <list>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -697,6 +698,57 @@ py_waitIdle(PyObject* /*self*/,
     Py_END_ALLOW_THREADS
 
     return PyBool_FromLong(ok);
+}
+
+// ----- renders held on the nodes created (holdRenderingOfNewNodes()) -----
+// While held, each node created holds a RenderingFlagSetter, as during a render of it: the values that a plug-in sets
+// are queued until the hold is released (Knob<T>::setValue(), EffectInstance::canSetValue()).
+struct HeldRenders
+{
+    bool hold = false;
+    std::list<std::shared_ptr<RenderingFlagSetter> > setters;
+};
+
+HeldRenders&
+heldRenders()
+{
+    static HeldRenders held;
+
+    return held;
+}
+
+PyObject*
+py_holdRenderingOfNewNodes(PyObject* /*self*/,
+                           PyObject* args)
+{
+    int hold = 0;
+    if ( !PyArg_ParseTuple(args, "p", &hold) ) {
+        return NULL;
+    }
+    heldRenders().hold = hold;
+    if (!hold) {
+        heldRenders().setters.clear(); // the nodes then apply their queued values (Node::dequeueActions())
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject*
+py_holdRenderingOf(PyObject* /*self*/,
+                   PyObject* args)
+{
+    const char* name = 0;
+    if ( !PyArg_ParseTuple(args, "s", &name) ) {
+        return NULL;
+    }
+    Gui* gui = getGui();
+    const NodePtr node = gui ? gui->getApp()->getProject()->getNodeByFullySpecifiedName(name) : NodePtr();
+    if (!node) {
+        PyErr_Format(PyExc_ValueError, "no node named %s", name);
+
+        return NULL;
+    }
+    heldRenders().setters.push_back( std::make_shared<RenderingFlagSetter>(node) );
+    Py_RETURN_NONE;
 }
 
 PyObject*
@@ -2244,6 +2296,15 @@ PyMethodDef guiTestMethods[] = {
       "Returns False if this did not happen within timeout seconds." },
     { "isRendering", py_isRendering, METH_NOARGS,
       "isRendering() -> bool\nTrue if a render is running or queued." },
+    { "holdRenderingOfNewNodes", py_holdRenderingOfNewNodes, METH_VARARGS,
+      "holdRenderingOfNewNodes(hold)\n"
+      "With hold True, each node created until holdRenderingOfNewNodes(False) is held as being rendered, as by a "
+      "render of it in the GUI: the values that its plug-in sets are queued, and set when the hold is released "
+      "(then call waitIdle())." },
+    { "holdRenderingOf", py_holdRenderingOf, METH_VARARGS,
+      "holdRenderingOf(name)\n"
+      "Holds the node of that fully qualified name as being rendered, as holdRenderingOfNewNodes(True) does for the "
+      "nodes created, until holdRenderingOfNewNodes(False)." },
     { "getTimelineKeyframes", py_getTimelineKeyframes, METH_NOARGS,
       "getTimelineKeyframes() -> list of int\n"
       "The frames of the keyframe marks of the timeline, one per key of a parameter of an open settings panel." },
@@ -2741,6 +2802,14 @@ install()
     // from the start: the dialogs shown while Natron loads must not block the test either
     qApp->installEventFilter( new ModalDialogWatcher(qApp) );
     messageLog().previousHandler = qInstallMessageHandler(&recordMessage);
+}
+
+void
+nodeCreated(const NodePtr& node)
+{
+    if ( node && heldRenders().hold ) {
+        heldRenders().setters.push_back( std::make_shared<RenderingFlagSetter>(node) );
+    }
 }
 
 void

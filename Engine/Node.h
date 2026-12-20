@@ -161,15 +161,18 @@ public:
     // can't be restored is skipped, as for a paste (#1612).
     void restoreSerializationLinks(const NodeSerialization & serialization);
 
-    // The state of each knob of a Read (Write) node, those of its decoder (encoder) included (knobStateString()), before
-    // values are loaded onto the node; empty for another node (#2423)
+    // The values, expressions and links of each knob of a Read (Write) node, those of its decoder (encoder) included,
+    // the values as its plug-in sees them (pluginVisibleValues() at the current frame), before values are loaded onto
+    // the node; empty for another node (#2423). Not its whole state (knobStateString()): a load that only gives a knob
+    // back its shown or enabled state, or its default, which the plug-in sets, doesn't tell the plug-in of it as a
+    // change of the user's
     typedef std::vector<std::pair<KnobIWPtr, std::string> > KnobStates;
     KnobStates getKnobStates() const;
 
     // Once values are loaded onto this Read (Write) node, which exists already (a preset, its Undo and Redo, the values
-    // that a project saved for a node that a PyPlug's script made): notifyKnobChanges() for each knob whose state
-    // changed since states; loaded: the serialization that was loaded (#2423)
-    void notifyKnobChangesSince(const KnobStates& states, const NodeSerialization* loaded = NULL);
+    // that a project saved for a node that a PyPlug's script made): notifyKnobChanges() for each knob whose values,
+    // expressions or links changed since states; loaded: the serialization that was loaded (#2423); ocioAsLoad: see notifyKnobChanges()
+    void notifyKnobChangesSince(const KnobStates& states, const NodeSerialization* loaded = NULL, bool ocioAsLoad = false);
 
     // The values that a project saved for this node, which the script of the PyPlug that contains it made, over the
     // script's values: an archive saved by Natron 2.6 or later (NodeSerialization::isSavedByNatron26OrLater()) is the
@@ -186,8 +189,11 @@ public:
     // then told of its knobs, those that the reload set back included: kOfxActionInstanceChanged with
     // kOfxChangeUserEdited for each, between one kOfxActionBeginInstanceChanged and kOfxActionEndInstanceChanged; then
     // the node of its other knobs. A knob that is no longer one of the node is skipped. Nothing for another node
-    // (#2423).
-    void notifyKnobChanges(const std::vector<KnobIPtr>& knobs, const NodeSerialization* loaded = NULL);
+    // (#2423). With ocioAsLoad (the values that a PyPlug's script, or a load over them, set on a decoder that its
+    // script created), the OpenColorIO knobs of the decoder are told as for an OpenColorIO node
+    // (notifyOcioKnobsSetByScript()), not as a user edit, its configuration file whenever it isn't the
+    // default one.
+    void notifyKnobChanges(const std::vector<KnobIPtr>& knobs, const NodeSerialization* loaded = NULL, bool ocioAsLoad = false);
 
 
     // returns whether the serialization has a value for the knob
@@ -2088,6 +2094,20 @@ public:
 
     ~RenderingFlagSetter();
 };
+
+// While the holder of a knob renders (in the GUI: a preview, a viewer, the metadata), a value that its plug-in sets is
+// queued, and set when the node dequeues it (Knob<T>::setValue(), KnobHolder::isSetValueCurrentlyPossible(),
+// Node::dequeueActions()), so after a load that sets the knob at once (Node::loadKnob()), which it would override.
+// Around such a load (the values that a script set, given back by restoreSavedKnobs(); a preset, its Undo and Redo,
+// after the file was told, Node::notifyKnobChanges()):
+// - before it, setQueuedValuesBeforeLoad() sets the values still queued from a render that has ended (the node
+//   dequeues them later, from the event loop), without telling the plug-in of them: the load replaces them at once,
+//   and the plug-in then learns the loaded values as without a queue (told of them, or as an .ntp load);
+// - after it, queueLoadedValues() queues the values that the load set (not animated; a menu keeps the option that the
+//   load set) while the holder still renders, after the plug-in's, with the value changes blocked, so that they are
+//   set last, untold; if the render has ended since setQueuedValuesBeforeLoad(), it sets the queued values first.
+void setQueuedValuesBeforeLoad(const KnobIPtr& knob);
+void queueLoadedValues(const KnobIPtr& knob);
 
 NATRON_NAMESPACE_EXIT
 

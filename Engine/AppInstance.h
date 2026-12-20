@@ -31,6 +31,8 @@
 #include <functional>
 #include <vector>
 #include <list>
+#include <map>
+#include <memory> // owner_less
 #include <string>
 #include <utility>
 #include <limits>
@@ -378,6 +380,9 @@ public:
     // (runPythonProjectScript()). In any script that creates nodes (a Python project, a PyPlug, a toolset), it records
     // the knobs whose state the script set, which keep it (RefreshStatesNotDerived_RAII).
     void recordKnobSetByProjectScript(const KnobIPtr& knob, int what);
+    // The knobs that a script (or a load) set, with what it set (KnobSetByScriptEnum bits)
+    typedef std::map<KnobIWPtr, int, std::owner_less<KnobIWPtr> > KnobsSetByScript;
+
     void recordInputsForUndoGroup(const NodePtr& node);
     void recordNodeCreatedForUndoGroup(const NodePtr& node);
     bool deleteNodeInUndoGroup(const NodePtr& node, bool autoReconnect);
@@ -549,8 +554,9 @@ public:
     bool addNodeWithStatesNotDerived(const NodePtr& node);
 
     /// While a PyPlug's or a toolset's script runs (createNodeFromPythonModule()): a knob of a Read (Write) node or of
-    /// its decoder (encoder) that it set, whose plug-in is not told then (EffectInstance::onKnobValueChanged_public()),
-    /// but once the outermost script has ended. Ignored in the other scripts (a Python project) (#2423)
+    /// its decoder (encoder), or of an OpenColorIO node, that it set, whose plug-in is not told then
+    /// (EffectInstance::onKnobValueChanged_public()), but once the outermost script has ended. Ignored in the other
+    /// scripts (a Python project) (#2423)
     void addKnobSetByPythonGroupScript(const KnobIPtr& knob);
 
     /// the createInstance() of a PyPlug (not a toolset's, nor a script's) is running
@@ -811,6 +817,15 @@ private:
 
     std::unique_ptr<AppInstancePrivate> _imp;
 };
+
+/// Tells an OpenColorIO node of openfx-io (kOcioNameParams, Engine/ProjectLoadReport.h), whose plug-in handled none of
+/// the values of knobsSetByScript (set by a Python project's script, a PyPlug's, or a project load over a PyPlug's
+/// script), of its configuration file and its names, so that it loads the configuration and sets its menus from the
+/// names, as when it is created from an .ntp file, which gives it the saved values; the knobs keep what was set in
+/// them, the names that the configuration doesn't have included. notify tells the plug-in of a knob, with
+/// eValueChangedReasonPluginEdited.
+void notifyOcioKnobsSetByScript(const NodePtr& ocioNode, const AppInstance::KnobsSetByScript& knobsSetByScript,
+                                const std::function<void(const KnobIPtr&)>& notify);
 
 class CreatingNodeTreeFlag_RAII
 {

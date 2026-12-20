@@ -24,6 +24,7 @@
 
 #include "ProjectLoadReport.h"
 
+#include <iterator>
 #include <stdexcept>
 #include <vector>
 
@@ -163,26 +164,17 @@ describePyPlugVersionNode(const PyPlugVersionNode& node,
 }
 
 namespace {
-// The OpenColorIO parameters of the openfx-io plug-ins (IOSupport/GenericOCIO.cpp and OCIO/OCIODisplay.cpp of
-// https://github.com/NatronGitHub/openfx-io): a name of the configuration (a string parameter, saved) and the menu of
-// the names of the configuration of the node (a choice parameter, not saved). The plug-in shows and enables the menu
-// when it has the name, and the string parameter instead when it doesn't (GenericOCIO::colorspaceCheck(),
-// OCIODisplayPlugin::displayCheck() and viewCheck()). When the configuration doesn't load (no file, a file that
-// OpenColorIO can't read or parse), it disables both (GenericOCIO::loadConfig(); the constructor also hides the menus,
-// and the string parameters keep the visibility that the project saved). It also disables both parameters of the
-// unused output color space of a writer whose output is ACES2065-1, and Natron disables a parameter linked to another
-// one (KnobHelper::slaveTo()). So a name is missing when its string parameter is shown and enabled (or linked) and
-// its menu is not; and a node has no configuration when none of its name parameters has an enabled string parameter
-// or menu. The configuration may be a file or a built-in one (ocio://default): Natron doesn't read it. A node of a
-// Python project whose script sets another configuration file keeps the configuration that it was created with (its
-// menus have its names): it is checked against that one.
-const char* const kOcioParamConfigFile = "ocioConfigFile";
-const char* const kOcioNameParams[][2] = {
-    { "ocioInputSpace", "ocioInputSpaceIndex" },
-    { "ocioOutputSpace", "ocioOutputSpaceIndex" },
-    { "display", "displayIndex" },
-    { "view", "viewIndex" },
-};
+// The OpenColorIO parameters (kOcioNameParams): the plug-in shows and enables the menu when it has the name, and the
+// string parameter instead when it doesn't (GenericOCIO::colorspaceCheck(), OCIODisplayPlugin::displayCheck() and
+// viewCheck()). When the configuration doesn't load (no file, a file that OpenColorIO can't read or parse),
+// GenericOCIO disables both parameters of the color spaces (GenericOCIO::loadConfig(); the constructor also hides the
+// menus, and the string parameters keep the visibility that the project saved), while OCIODisplay shows and enables
+// the string parameters of the display and the view (OCIODisplayPlugin::showStringParams()). GenericOCIO also disables
+// both parameters of the unused output color space of a writer whose output is ACES2065-1, and Natron disables a
+// parameter linked to another one (KnobHelper::slaveTo()). So a name is missing when its string parameter is shown and
+// enabled (or linked) and its menu is not; and a node has no configuration when none of its color space parameters
+// has an enabled string parameter or menu (none of its name parameters, for a node without color spaces). The
+// configuration may be a file or a built-in one (ocio://default): Natron doesn't read it.
 
 // A parameter that names a color space (display, view) of the configuration of its node
 struct OcioNameParam
@@ -254,37 +246,38 @@ appendIfMissingOcioNames(const Node& node,
     if ( const AppInstancePtr app = node.getApp() ) {
         app->getProject()->canonicalizePath(found.configFile);
     }
-    bool enabled = false; // a name parameter is enabled: the node has a configuration
-    std::vector<OcioNameParam> disabled; // the names of the node if it has no configuration
-    for (const auto& names : kOcioNameParams) {
-        const KnobIPtr str = knobOf(holders, names[0]);
-        const KnobIPtr menu = knobOf(holders, names[1]);
+    bool hasColorspace = false; // the node has color space parameters, which say whether it has a configuration
+    bool enabled = false; // a name parameter (a color space one, if the node has any) is enabled: it has a configuration
+    std::vector<OcioNameParam> all; // the names of the node, if it has no configuration
+    for (std::size_t i = 0; i < std::size(kOcioNameParams); ++i) {
+        const KnobIPtr str = knobOf(holders, kOcioNameParams[i][0]);
+        const KnobIPtr menu = knobOf(holders, kOcioNameParams[i][1]);
         if ( !str || !menu || !dynamic_cast<KnobStringBase *>( str.get() ) || !dynamic_cast<KnobChoice *>( menu.get() ) ) {
             continue;
         }
         OcioNameParam param;
-        param.name = names[0];
+        param.name = kOcioNameParams[i][0];
         param.label = str->getLabel();
         param.value = stringValue(str);
+        all.push_back(param);
         if (param.name == "display") {
             found.display = param.value;
         }
+        const bool isColorspace = i < kOcioColorspaceParamCount;
         const bool menuShown = menu->isEnabled(0) && !menu->getIsSecret();
         const bool strShown = ( str->isEnabled(0) || str->getMaster(0).second ) && !str->getIsSecret();
-        if (menuShown) {
-            // a name of the configuration
+        hasColorspace = hasColorspace || isColorspace; // (the color spaces come first)
+        if ( (menuShown || strShown) && (isColorspace || !hasColorspace) ) {
             enabled = true;
-        } else if (strShown) {
+        }
+        if ( strShown && !menuShown ) {
             // not in the configuration
-            enabled = true;
             found.params.push_back(param);
-        } else {
-            disabled.push_back(param);
         }
     }
     if (!enabled) {
         found.noConfig = true;
-        found.params.swap(disabled);
+        found.params.swap(all);
     }
     if ( !found.params.empty() ) {
         missing->push_back(found);

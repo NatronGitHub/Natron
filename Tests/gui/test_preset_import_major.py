@@ -22,8 +22,6 @@ import tempfile
 import NatronGuiTest
 from natrontest import *
 
-QtCore, QtGui, QtWidgets = qt_modules()
-
 MAJORS = "net.natron.test.Majors"
 TRACKER = "fr.inria.built-in.Tracker"
 require_plugin(MAJORS)
@@ -63,42 +61,6 @@ def import_on_new_node(node, path, presets_version, node_version, inputs):
                                                                      node.getPosition()))
     check(not created.getOutputs(), "the new node is connected to %r" % [n.getScriptName() for n in created.getOutputs()])
     return created
-
-
-def panel_of(node):
-    """The settings panel of node (a Natron::NodeSettingsPanel widget), opened if it was not."""
-    open_settings_panel(node)
-    panels = [w for w in all_widgets()
-              if w.metaObject().className() == "Natron::NodeSettingsPanel" and w.objectName() == node.getScriptName()]
-    check(len(panels) == 1, "%d settings panels for %s" % (len(panels), node.getScriptName()))
-    return panels[0]
-
-
-def answer_file_dialog(path):
-    """The answer to the file dialog: path, as a user who types it and presses Open or Save."""
-    def answer(title, text, class_name):
-        dialog = QtWidgets.QApplication.activeModalWidget()
-        edit = dialog.focusWidget()  # the file name line edit has the focus when the dialog opens
-        check(isinstance(edit, QtWidgets.QLineEdit), "%s: the focus widget is %r, not the file name" % (class_name, edit))
-        edit.setText(path)
-        check(QtCore.QMetaObject.invokeMethod(dialog, "openSelectedFiles"), "openSelectedFiles() failed")
-        check(not dialog.isVisible(), "the file dialog did not accept %s" % path)
-        return None
-    return answer
-
-
-def run_action(node, slot, answers):
-    """Run the action slot of the Settings menu of the panel of node, with the dialog answers; returns the dialog log."""
-    panel = panel_of(node)
-    NatronGuiTest.clearDialogLog()
-    NatronGuiTest.setDialogAnswers(answers)
-    check(QtCore.QMetaObject.invokeMethod(panel, slot), "%s() failed" % slot)
-    wait_idle()
-    NatronGuiTest.setDialogAnswers([])
-    log = list(NatronGuiTest.getDialogLog())
-    print("%s on %s: dialogs %r" % (slot, node.getScriptName(), log))
-    return log
-
 
 tmpdir = tempfile.mkdtemp(prefix="natron-test-2943-")
 try:

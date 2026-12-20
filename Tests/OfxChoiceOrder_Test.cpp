@@ -38,6 +38,7 @@
 
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -932,9 +933,9 @@ protected:
 
 // A reset whose value-change handler chooses another option than the default keeps that option as its active entry
 // (#3098): the menu kept an empty active entry, whose index was then another option (Color.R) once the menu had more
-// options. A reset queued during a render runs its handlers when the render is over; a handler that sets the value
-// dequeues the menu again, and one that sets the active entry and the options, as refreshChannelSelectors() does,
-// lost its choice to the entry that the reset restored (an empty one, the default's index).
+// options. A reset queued during a render: the handler runs when the value is queued, and not again when it is set
+// once the render is over, so its choice is the value that the reset reads (that part covers the queued path), also
+// for a handler that sets the active entry and the options, as refreshChannelSelectors() does.
 TEST_F(OfxChoiceOrderTest, ResetKeepsTheOptionItsHandlerChose)
 {
     SKIP_IF_NO_PLUGIN();
@@ -971,6 +972,20 @@ TEST_F(OfxChoiceOrderTest, ResetKeepsTheOptionItsHandlerChose)
             EXPECT_EQ( 4, knob->getValue() ) << "byActiveEntry: " << byActiveEntry << ", rendering: " << rendering;
         }
     }
+    // A reset on another thread while the node renders (ChoiceParam.restoreDefaultValue() in a Python callback of the
+    // render), of a menu whose value is the default: the active entry is restored on the main thread, where it stays the
+    // option of the value when the render is over (before, the reset restored it on that thread, which asserts).
+    knob->setValue(4);
+    holder.setRendering(true);
+    std::thread render([&knob]() {
+        knob->resetToDefaultValue(0); // queued
+    });
+    render.join();
+    holder.setRendering(false);
+    knob->dequeueValuesSet(false);
+    KnobHolder::handleChangesPostedToMainThread(); // the restore posted to the main thread
+    EXPECT_EQ( 4, knob->getValue() );
+    EXPECT_EQ( std::string("Color.A"), knob->getActiveEntryIfSet().id );
     knob.reset();
 }
 
@@ -1037,4 +1052,63 @@ TEST_F(OfxChoiceOrderTest, NewMenuWithADefaultFollowsItsOption)
     knob->resetToDefaultValue(0);
     EXPECT_EQ( 0, knob->getValue() );
     EXPECT_EQ( std::string(), knob->getActiveEntryIfSet().id );
+}
+
+// A reset on another thread (ChoiceParam.restoreDefaultValue() in a Python callback of a render) of a menu whose value
+// is already the default and that shows a missing option clears it, as NewMenuWithADefaultFollowsItsOption's reset on
+// the main thread does: set at once (NatronRenderer, or a node that doesn't render), or queued while the node renders,
+// with the main thread's restore before or after the end of the render. The restore goes with the holder's changes,
+// which KnobHolder::handleChangesPostedToMainThread() handles, as a NatronRenderer render does, with no event loop.
+// Before, the reset cleared it on that thread, which asserts, and then left it to the event loop, which NatronRenderer
+// doesn't run, so that the project saved the missing option again. A menu whose value isn't the default (it shows an
+// option that it has) gets the default's option from the value that the reset changes.
+TEST_F(OfxChoiceOrderTest, ResetOnAnotherThreadClearsAMissingOption)
+{
+    SKIP_IF_NO_PLUGIN();
+    RenderingHolder holder;
+    std::vector<ChoiceOption> entries;
+    entries.push_back( ChoiceOption("a") );
+    entries.push_back( ChoiceOption("b") );
+    entries.push_back( ChoiceOption("c") );
+    std::vector<ChoiceOption> withoutC( entries.begin(), entries.begin() + 2 );
+    withoutC.push_back( ChoiceOption("d") );
+    enum ResetMode { eResetSetAtOnce, eResetQueuedRestoredDuringTheRender, eResetQueuedRestoredAfterTheRender };
+    int n = 0;
+    for ( ResetMode mode : { eResetSetAtOnce, eResetQueuedRestoredDuringTheRender, eResetQueuedRestoredAfterTheRender } ) {
+        for (bool missingOption : { true, false }) {
+            KnobChoicePtr menu = AppManager::createKnob<KnobChoice>( &holder, std::string("threadMissing") + std::to_string(n++), 1 );
+            menu->populateChoices(entries);
+            menu->blockValueChanges();
+            menu->setDefaultValue(2, 0); // c
+            menu->unblockValueChanges();
+            menu->setHostCanAddOptions(true);
+            menu->setFixedOptions(false);
+            ASSERT_EQ(KnobChoice::eOptionRestorationMatch, menu->getOptionRestoration());
+            menu->setValue(1);
+            menu->setValue(2); // c
+            menu->populateChoices(withoutC); // a, b, d: c is missing, at the index 2
+            ASSERT_EQ( std::string("c"), menu->getPendingOptionID() ) << "mode: " << mode;
+            ASSERT_EQ( 2, menu->getValue() ) << "mode: " << mode;
+            if (!missingOption) {
+                menu->setValue(1); // b
+                ASSERT_EQ( std::string(), menu->getPendingOptionID() ) << "mode: " << mode;
+                ASSERT_EQ( std::string("b"), menu->getActiveEntryIfSet().id ) << "mode: " << mode;
+            }
+            holder.setRendering(mode != eResetSetAtOnce);
+            std::thread render([&menu]() {
+                menu->resetToDefaultValue(0);
+            });
+            render.join();
+            if (mode == eResetQueuedRestoredDuringTheRender) {
+                KnobHolder::handleChangesPostedToMainThread(); // the restore posted to the main thread
+            }
+            holder.setRendering(false);
+            menu->dequeueValuesSet(false);
+            KnobHolder::handleChangesPostedToMainThread();
+            const std::string what = "mode: " + std::to_string( (int)mode ) + ", missing option: " + std::to_string(missingOption);
+            EXPECT_EQ( 2, menu->getValue() ) << what;
+            EXPECT_EQ( std::string(), menu->getPendingOptionID() ) << what;
+            EXPECT_EQ( std::string("d"), menu->getActiveEntryIfSet().id ) << what;
+        }
+    }
 }

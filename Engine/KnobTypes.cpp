@@ -2290,9 +2290,45 @@ ChoiceActiveEntryState::restore() const
 void
 KnobChoice::onDefaultValueRestored(int dimension)
 {
-    // (the active entry is the one of the first dimension; only the menus that keep a missing option, as
-    // getPendingOptionID(), and an animated one's active entry is the option at the current frame)
-    if ( (dimension > 0) || isAnimated(0) ) {
+    // (the active entry is the one of the first dimension)
+    if (dimension > 0) {
+        return;
+    }
+    // A reset on another thread (e.g. ChoiceParam.restoreDefaultValue() in a Python callback of a render) restores the
+    // active entry on the main thread, where restoreActiveEntry() must run and where the value read is the one that
+    // the main thread sees: the reset when it was set at once (NatronRenderer, or a node that doesn't render), or the
+    // value before it when it is queued while its node renders, which dequeueValuesSet() then sets (a value that
+    // changes makes its option the active entry there, and one that doesn't gets back the entry restored here,
+    // onQueuedValuesDequeued()). A menu whose value is already the default and that shows a missing option is
+    // cleared that way, as on the main thread. The restore goes with the holder's changes (postToMainThread()), which
+    // a NatronRenderer render handles too, while it waits and when it ends, though it runs no event loop.
+    if ( qApp && ( QThread::currentThread() != qApp->thread() ) ) {
+        const std::weak_ptr<KnobI> weakKnob = weak_from_this();
+        const auto restore = [weakKnob]() {
+            const KnobChoicePtr choice = std::dynamic_pointer_cast<KnobChoice>( weakKnob.lock() );
+            if (choice) {
+                choice->restoreDefaultActiveEntry();
+            }
+        };
+        KnobHolder* holder = getHolder();
+        if (holder) {
+            holder->postToMainThread(restore);
+        } else {
+            // a knob without a holder: run by the event loop only (handleChangesPostedToMainThread() doesn't)
+            QMetaObject::invokeMethod(qApp, restore, Qt::QueuedConnection);
+        }
+
+        return;
+    }
+    restoreDefaultActiveEntry();
+}
+
+void
+KnobChoice::restoreDefaultActiveEntry()
+{
+    // (only the menus that keep a missing option, as getPendingOptionID(), and an animated one's active entry is the
+    // option at the current frame)
+    if ( isAnimated(0) ) {
         return;
     }
     {
@@ -2310,11 +2346,11 @@ KnobChoice::onDefaultValueRestored(int dimension)
     // entry: the refresh of a mask channel menu selects Color.A by its ID, the 2nd option of an alpha-only input, where
     // the default, the 5th option, is not an option (Node::refreshChannelSelectors()). That choice stays: an empty
     // active entry with its index would be Color.R in the menu of an RGBA input (#3098). A reset during a render is
-    // queued, and its handlers run when the render is over, after the queued values have made the option of the value
-    // the active entry: onQueuedValuesDequeued() then gives back the entry restored here only if the value is still the
-    // default (the handler's choice may set the active entry and the value without a set of its own that would queue
-    // or dequeue anything, as refreshChannelSelectors() does).
-    if ( (getQueuedValuesCount() == 0) && (getOwnValue() != def) ) {
+    // queued, and so is the handler's choice, which the handler made when the reset was queued (it is not told of the
+    // reset again when the render ends, Knob<T>::dequeueValuesSet()): the value read here is then the handler's (on the
+    // main thread, the value of the last queued set), and when the render is over, the queued values make its option the
+    // active entry, which no entry restored here replaces.
+    if ( getOwnValue() != def ) {
         return;
     }
     ChoiceOption entry;
@@ -2360,7 +2396,7 @@ KnobChoice::onQueuedValuesDequeued(std::size_t queuedCount)
     // the queued values were set (and their options made the active entry): give back the entry that
     // restoreActiveEntry() gave during the render, if no value was queued after it, and if the value is still the one
     // it was given for: a value-change handler of a reset that chose another option keeps it (#3098, see
-    // onDefaultValueRestored())
+    // restoreDefaultActiveEntry())
     if ( (_queuedValuesAtRestore > 0) && (queuedCount == _queuedValuesAtRestore) &&
          ( (_valueAfterQueuedValues < 0) || (value == _valueAfterQueuedValues) ) ) {
         _currentEntry = _entryAfterQueuedValues;

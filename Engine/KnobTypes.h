@@ -1054,6 +1054,8 @@ private:
     // a menu reset to its default is as a new one: never set if its default is the first option, else set to its
     // default option
     virtual void onDefaultValueRestored(int dimension) OVERRIDE FINAL;
+    // onDefaultValueRestored() on the main thread
+    void restoreDefaultActiveEntry();
     virtual void onQueuedValuesDequeued(std::size_t queuedCount) OVERRIDE FINAL;
     // the value of the first dimension, not a master's
     int getOwnValue();

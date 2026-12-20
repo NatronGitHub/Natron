@@ -7572,6 +7572,14 @@ KnobHolder::endChangesOnAnotherThread(bool discardRendering)
     postToHolderThread( this, posted.release() );
 }
 
+void
+KnobHolder::requestMetadataRefresh()
+{
+    QMutexLocker l(&_imp->evaluationBlockedMutex);
+
+    ++_imp->nbChangesRequiringMetadataRefresh;
+}
+
 bool
 KnobHolder::endChanges(bool discardRendering)
 {

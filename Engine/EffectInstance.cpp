@@ -74,6 +74,7 @@
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/PluginMemory.h"
 #include "Engine/Project.h"
+#include "Engine/ProjectLoadReport.h" // kOcioParamConfigFile
 #include "Engine/RenderStats.h"
 #include "Engine/RotoContext.h"
 #include "Engine/RotoDrawableItem.h"
@@ -5336,10 +5337,11 @@ EffectInstance::onKnobValueChanged_public(KnobI* k,
             QMutexLocker l(&_imp->mustSyncPrivateDataMutex);
             _imp->mustSyncPrivateData = true;
         }
-        // A value that the script set on a knob of a Read (Write) node's decoder (encoder), not the plug-in itself: the
-        // plug-in is told once the script has ended (AppInstance::notifyKnobsSetByPythonGroupScript(), #2423)
+        // A value that the script set on a knob of a Read (Write) node's decoder (encoder), or of an OpenColorIO node,
+        // not the plug-in itself: the plug-in is told once the script has ended
+        // (AppInstance::notifyKnobsSetByPythonGroupScript(), #2423)
         if ( (reason != eValueChangedReasonPluginEdited) && (reason != eValueChangedReasonTimeChanged) &&
-             ( dynamic_cast<ReadNode*>(this) || dynamic_cast<WriteNode*>(this) ) ) {
+             ( dynamic_cast<ReadNode*>(this) || dynamic_cast<WriteNode*>(this) || getKnobByName(kOcioParamConfigFile) ) ) {
             getApp()->addKnobSetByPythonGroupScript( kh->shared_from_this() );
         }
     } else if (kh && kh->isDeclaredByPlugin() && !wasFormatKnobCaught) {

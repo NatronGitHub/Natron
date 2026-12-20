@@ -564,6 +564,7 @@ GuiAppInstance::createNodeGui(const NodePtr &node,
                               const NodePtr& parentMultiInstance,
                               const CreateNodeArgs& args)
 {
+    GuiTest::nodeCreated(node);
     NodeCollectionPtr group = node->getGroup();
     NodeGraph* graph;
 

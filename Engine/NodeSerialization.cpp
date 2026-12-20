@@ -27,6 +27,7 @@
 
 #include <algorithm> // std::any_of
 #include <cassert>
+#include <iomanip> // std::setprecision
 #include <sstream>
 #include <stdexcept>
 
@@ -35,6 +36,7 @@
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/Curve.h"
 #include "Engine/Knob.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
@@ -502,6 +504,50 @@ pyPlugIconToLoad(const std::string& pyPlugID,
     }
 
     return savedIcon;
+}
+
+std::string
+pluginVisibleValues(const KnobIPtr& knob,
+                    double time)
+{
+    Knob<bool>* const isBool = dynamic_cast<Knob<bool>*>( knob.get() );
+    Knob<int>* const isInt = dynamic_cast<Knob<int>*>( knob.get() );
+    Knob<double>* const isDouble = dynamic_cast<Knob<double>*>( knob.get() );
+    Knob<std::string>* const isString = dynamic_cast<Knob<std::string>*>( knob.get() );
+    if (!isBool && !isInt && !isDouble && !isString) {
+        return knobStateString(knob);
+    }
+    std::ostringstream ss;
+    ss << std::setprecision(17);
+    for (int dim = 0; dim < knob->getDimension(); ++dim) {
+        const bool computed = !knob->getExpression(dim).empty() || knob->getMaster(dim).second;
+        const CurvePtr curve = computed ? CurvePtr() : knob->getCurve(ViewIdx(0), dim);
+        if ( curve && curve->isAnimated() ) {
+            const KeyFrameSet keys = curve->getKeyFrames_mt_safe();
+            for (const KeyFrame& key : keys) {
+                ss << 'k' << key.getTime() << ' ';
+                if (isString) {
+                    // the curve of a string knob holds the indices of its strings
+                    ss << isString->getValueAtTime(key.getTime(), dim);
+                } else {
+                    ss << key.getValue();
+                }
+                ss << ' ' << (int)key.getInterpolation() << ' ' << key.getLeftDerivative() << ' '
+                   << key.getRightDerivative() << ';';
+            }
+        } else if (isBool) {
+            ss << isBool->getValueAtTime(time, dim);
+        } else if (isInt) {
+            ss << isInt->getValueAtTime(time, dim);
+        } else if (isDouble) {
+            ss << isDouble->getValueAtTime(time, dim);
+        } else {
+            ss << isString->getValueAtTime(time, dim);
+        }
+        ss << '|';
+    }
+
+    return ss.str();
 }
 
 NATRON_NAMESPACE_EXIT

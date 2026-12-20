@@ -230,8 +230,8 @@ When a project is opened, the *Plug-in versions and color spaces* window lists
 the nodes whose color space, display or view is not in their configuration (or
 whose view is not one of their display), one parameter per line, with the
 missing name, and the nodes whose configuration doesn't load (a missing file,
-or one that OpenColorIO can't read), one node per line, with their color
-spaces: they may not render, or not as they did, until
+or one that OpenColorIO can't read), one node per line, with the names that it
+uses: they may not render, or not as they did, until
 another name is selected in the parameter, the **OCIO Config File** of the node
 is fixed, or the configuration of the project is installed. That window shows
 at each opening of such a project, and the Script Editor gets the same text; it
@@ -239,12 +239,6 @@ names the missing configuration of the preferences in one sentence, and the
 message at startup tells how to install it. The command-line renderer doesn't
 list these nodes: it prints only the one-line warning of a configuration of the
 preferences that is not installed.
-
-In a project saved as Python, a node whose **OCIO Config File** is not the
-default one keeps, when the project is opened, the configuration that it was
-created with, and the window checks its names against that configuration. After
-opening such a project, set the **OCIO Config File** of these nodes again, or
-save it as a ``.ntp`` project and open that one.
 
 Changing the configuration
 --------------------------

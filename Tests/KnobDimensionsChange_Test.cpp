@@ -33,6 +33,7 @@
 
 #include <atomic>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -117,8 +118,10 @@ TEST(KnobDimensionsChange, ThrowingHandlerEndsTheChange)
     holder.knob.reset();
 }
 
-// The two dimensions set during the render are applied by dequeueValuesSet() as one change, which reads both values.
-// Before, each dimension was reported, the first one with the second one not set yet.
+// The two dimensions set during the render by another thread (the render's) are applied by dequeueValuesSet() as one
+// change, which reads both values. Before, each dimension was reported, the first one with the second one not set yet.
+// Set on the main thread during the render, each value is reported when it is set, as outside a render, and not again
+// by dequeueValuesSet(); a setValues() of both dimensions is one change there too.
 TEST(KnobDimensionsChange, QueuedDimensionsAreOneChange)
 {
     DimensionsChangeTestHolder holder;
@@ -126,15 +129,48 @@ TEST(KnobDimensionsChange, QueuedDimensionsAreOneChange)
     holder.knob = AppManager::createKnob<KnobDouble>(&holder, std::string("value"), 2);
     holder.knob->setName("value");
     holder.setCanSetValue(false);
-    holder.knob->setValue(1., ViewSpec::all(), 0); // queued
-    holder.knob->setValue(2., ViewSpec::all(), 1); // queued
-    holder.changes.clear(); // the handler calls of the queued values, at each setValue()
+    std::thread render([&holder]() {
+        holder.knob->setValue(1., ViewSpec::all(), 0); // queued
+        holder.knob->setValue(2., ViewSpec::all(), 1); // queued
+    });
+    render.join();
+    EXPECT_TRUE( holder.changes.empty() ); // reported when the render is over, on the main thread
 
     holder.setCanSetValue(true);
     holder.knob->dequeueValuesSet(false /*disableEvaluation*/);
     ASSERT_EQ( 1u, holder.changes.size() );
     EXPECT_EQ( 1., holder.changes[0].first );
     EXPECT_EQ( 2., holder.changes[0].second );
+
+    holder.changes.clear();
+    holder.setCanSetValue(false);
+    holder.knob->setValue(3., ViewSpec::all(), 0); // queued
+    holder.knob->setValue(4., ViewSpec::all(), 1); // queued
+    ASSERT_EQ( 2u, holder.changes.size() );
+    EXPECT_EQ( 3., holder.changes[0].first );
+    EXPECT_EQ( 2., holder.changes[0].second );
+    EXPECT_EQ( 3., holder.changes[1].first );
+    EXPECT_EQ( 4., holder.changes[1].second );
+    holder.changes.clear();
+    holder.setCanSetValue(true);
+    holder.knob->dequeueValuesSet(false /*disableEvaluation*/);
+    EXPECT_TRUE( holder.changes.empty() );
+    EXPECT_EQ( 3., holder.knob->getValue(0) );
+    EXPECT_EQ( 4., holder.knob->getValue(1) );
+
+    // setValues() on the main thread during the render: one change when it is set, which reads both values, and not
+    // again by dequeueValuesSet() (KnobDimensionsChange_RAII::collectQueued())
+    holder.changes.clear();
+    holder.setCanSetValue(false);
+    holder.knob->setValues(5., 6., ViewSpec::all(), eValueChangedReasonUserEdited); // queued
+    ASSERT_EQ( 1u, holder.changes.size() );
+    EXPECT_EQ( 5., holder.changes[0].first );
+    EXPECT_EQ( 6., holder.changes[0].second );
+    holder.setCanSetValue(true);
+    holder.knob->dequeueValuesSet(false /*disableEvaluation*/);
+    EXPECT_EQ( 1u, holder.changes.size() );
+    EXPECT_EQ( 5., holder.knob->getValue(0) );
+    EXPECT_EQ( 6., holder.knob->getValue(1) );
     holder.knob.reset();
 }
 
