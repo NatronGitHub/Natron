@@ -491,24 +491,29 @@ NodeGraph::showMenu(const QPoint & pos)
         _imp->_menu->addAction( (*it)->getMenu()->menuAction() );
     }
 
+    // Duplicate, Clone, Paste and the plug-ins of the tool buttons put their nodes where the menu was opened; the
+    // items of the tool buttons create their node before exec() returns
+    const QPointF scenePos = mapToScene( mapFromGlobal(pos) );
+    _imp->_menuScenePos = scenePos;
     QAction* ret = _imp->_menu->exec(pos);
+    _imp->_menuScenePos.reset();
     if (ret == findAction) {
         popFindDialog();
     } else if (ret == createNode) {
-            popCreateNodeDialog();
+        popCreateNodeDialog();
     } else if (ret == duplicateAction) {
-        // Duplicate at mouse click position:
-        QPointF scenePos = mapToScene( mapFromGlobal(pos) );
         duplicateSelectedNodes(scenePos);
     } else if (ret == cloneAction) {
-        // Clone at mouse click position:
-        QPointF scenePos = mapToScene( mapFromGlobal(pos) );
         cloneSelectedNodes(scenePos);
     } else if (ret == pasteAction) {
-        // Paste at mouse click position:
-        QPointF scenePos = mapToScene( mapFromGlobal(pos) );
         pasteNodeClipBoards(scenePos);
     }
 } // NodeGraph::showMenu
+
+std::optional<QPointF>
+NodeGraph::getMenuScenePosition() const
+{
+    return _imp->_menuScenePos;
+}
 
 NATRON_NAMESPACE_EXIT

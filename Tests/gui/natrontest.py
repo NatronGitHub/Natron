@@ -270,6 +270,22 @@ def click(target, x, y, button="left", modifiers=""):
     wait_idle()
 
 
+def open_tab_dialog(answers=()):
+    """Press Tab in the node graph; return the node creation dialog.
+
+    The dialog is a popup, which a callable must answer (see NatronGuiTest.setDialogAnswers()); it is not left in the
+    dialog log. answers are the answers of the dialogs that the creation of the node shows then.
+    """
+    NatronGuiTest.setDialogAnswers([lambda title, text, class_name: None])
+    NatronGuiTest.sendKey("NodeGraph", "Tab")
+    wait_idle()
+    dialogs = [w for w in top_level_widgets() if w.objectName() == "nodeCreationDialog" and w.isVisible()]
+    check(len(dialogs) == 1, "Tab opened %d node creation dialogs" % len(dialogs))
+    NatronGuiTest.clearDialogLog()
+    NatronGuiTest.setDialogAnswers(list(answers))
+    return dialogs[0]
+
+
 def redo_shortcut():
     """The Edit > Redo shortcut of this platform (QKeySequence::Redo: Ctrl+Shift+Z or Ctrl+Y)."""
     QtGui = qt_modules()[1]

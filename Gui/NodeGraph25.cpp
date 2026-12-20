@@ -191,6 +191,8 @@ NodeGraph::event(QEvent* e)
 void
 NodeGraph::popCreateNodeDialog()
 {
+    // the node goes where Tab was pressed, not where the pointer is when the dialog is accepted (a click in its list)
+    _imp->_createNodeDialogScenePos = mapToScene( mapFromGlobal( GuiTest::cursorPos() ) );
     NodeCreationDialog* nodeCreation = new NodeCreationDialog(_imp->_lastNodeCreatedName, this);
 
     ///This allows us to have a non-modal dialog: when the user clicks outside of the dialog,
@@ -213,7 +215,7 @@ NodeGraph::onCreateNodeDialogFinished(bool accepted)
             const PluginsMap & allPlugins = appPTR->getPluginsList();
             PluginsMap::const_iterator found = allPlugins.find( res.toStdString() );
             if ( found != allPlugins.end() ) {
-                QPointF posHint = mapToScene( mapFromGlobal( GuiTest::cursorPos() ) );
+                const QPointF& posHint = _imp->_createNodeDialogScenePos;
                 CreateNodeArgs args( res.toStdString(), getGroup() );
                 args.setProperty<double>(kCreateNodeArgsPropNodeInitialPosition, posHint.x(), 0);
                 args.setProperty<double>(kCreateNodeArgsPropNodeInitialPosition, posHint.y(), 1);
