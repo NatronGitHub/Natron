@@ -57,7 +57,6 @@
 #include "Engine/EffectInstance.h"
 #include "Engine/Image.h"
 #include "Engine/KnobTypes.h"
-#include "Engine/LibraryBinary.h"
 #include "Engine/Node.h"
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/Plugin.h"
@@ -312,42 +311,6 @@ renderViewerFrame(ViewerInstance* viewer,
     return viewer->renderViewer(ViewIdx(0), false, true, viewerHash, true, NodePtr(), true, args, ViewerCurrentFrameRequestSchedulerStartArgsPtr(), stats);
 }
 
-// The Viewer plug-in is not registered in background mode (AppManager::loadBuiltinNodePlugins()): the test registers
-// it, for internal use only, and creates the Viewer out of the project (in the project, AppInstance::createNode() keeps
-// the Viewers of background mode without a node).
-
-NodePtr
-createHeadlessViewer(const AppInstancePtr& app)
-{
-    static Plugin* plugin = 0;
-
-    if (!plugin) {
-        try {
-            plugin = appPTR->getPluginBinary(QString::fromUtf8(PLUGINID_NATRON_VIEWER), -1, -1, false);
-        } catch (const std::exception &) {
-        }
-    }
-
-    if (!plugin) {
-        std::map<std::string, void (*)()> functions;
-        functions.insert(std::make_pair("BuildEffect", (void (*)()) & ViewerInstance::BuildEffect));
-        plugin = appPTR->registerPlugin(QString(), QStringList() << QString::fromUtf8("Other") << QString::fromUtf8("Test"),
-                                        QString::fromUtf8(PLUGINID_NATRON_VIEWER), QString::fromUtf8("ViewerDownscaleTestViewer"),
-                                        QString(), QStringList(), false, false, new LibraryBinary(functions), false,
-                                        ViewerInstance::kMajorVersion, ViewerInstance::kMinorVersion, false);
-        plugin->setForInternalUseOnly(true);
-    }
-
-    CreateNodeArgs args(PLUGINID_NATRON_VIEWER, app->getProject());
-    args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
-    args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
-    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
-    args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
-    args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
-
-    return app->createNode(args);
-}
-
 // The project of the tests, with an odd size (so that the coarser levels have pixels across the edges of the
 // image), restored at the end of the test
 class OddProjectFormat
@@ -382,7 +345,7 @@ class TestViewer
 public:
     TestViewer(const AppInstancePtr& app,
                const NodePtr& input)
-        : _node( createHeadlessViewer(app) )
+        : _node( NatronTest::createHeadlessViewer(app) )
         , _ui( app->getTimeLine() )
     {
         if (_node) {

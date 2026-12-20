@@ -59,6 +59,7 @@
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/KnobTypes.h"
+#include "Engine/LibraryBinary.h"
 #include "Engine/LogEntry.h"
 #include "Engine/MemoryPressure.h"
 #include "Engine/Node.h"
@@ -66,6 +67,7 @@
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/Settings.h"
+#include "Engine/ViewerInstance.h"
 
 namespace NatronTest {
 // The name of the current test, "Suite.Name" (empty outside a test, e.g. in an environment set-up)
@@ -185,6 +187,41 @@ createNode(const std::string& pluginID,
     }
     NATRON_NAMESPACE::CreateNodeArgs args(pluginID, group);
     args.setProperty<bool>(kCreateNodeArgsPropNodeGroupDisableCreateInitialNodes, initialNodes == GroupInitialNodes::eNone);
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+    args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+
+    return app->createNode(args);
+}
+
+// The Viewer plug-in is not registered in background mode (AppManager::loadBuiltinNodePlugins()): the tests register
+// it, for internal use only, and create the Viewer out of the project (in the project, AppInstance::createNode() keeps
+// the Viewers of background mode without a node).
+inline NATRON_NAMESPACE::NodePtr
+createHeadlessViewer(const NATRON_NAMESPACE::AppInstancePtr& app)
+{
+    static NATRON_NAMESPACE::Plugin* plugin = 0;
+
+    if (!plugin) {
+        try {
+            plugin = NATRON_NAMESPACE::appPTR->getPluginBinary(QString::fromUtf8(PLUGINID_NATRON_VIEWER), -1, -1, false);
+        } catch (const std::exception &) {
+        }
+    }
+
+    if (!plugin) {
+        std::map<std::string, void (*)()> functions;
+        functions.insert(std::make_pair("BuildEffect", (void (*)()) & NATRON_NAMESPACE::ViewerInstance::BuildEffect));
+        plugin = NATRON_NAMESPACE::appPTR->registerPlugin(QString(), QStringList() << QString::fromUtf8("Other") << QString::fromUtf8("Test"),
+                                                          QString::fromUtf8(PLUGINID_NATRON_VIEWER), QString::fromUtf8("TestViewer"),
+                                                          QString(), QStringList(), false, false, new NATRON_NAMESPACE::LibraryBinary(functions), false,
+                                                          NATRON_NAMESPACE::ViewerInstance::kMajorVersion, NATRON_NAMESPACE::ViewerInstance::kMinorVersion, false);
+        plugin->setForInternalUseOnly(true);
+    }
+
+    NATRON_NAMESPACE::CreateNodeArgs args(PLUGINID_NATRON_VIEWER, app->getProject());
+    args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
+    args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
     args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
     args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
     args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
