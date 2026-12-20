@@ -1,5 +1,5 @@
 --- Portfile.orig	2026-12-20 19:19:18
-+++ Portfile	2026-12-20 19:43:05
++++ Portfile	2026-12-20 20:27:18
 @@ -16,13 +16,15 @@
  
  # Keep this condition the same in the opencolorio, openimageio, and osl ports.
@@ -21,7 +21,7 @@
  } else {
      github.setup        AcademySoftwareFoundation OpenImageIO 2.1.20.0 v
      revision            21
-@@ -36,11 +38,49 @@
+@@ -36,11 +38,50 @@
  github.tarball_from     archive
  
  if {${port_latest}} {
@@ -48,8 +48,9 @@
 +    patchfiles-append   oiio-3.2.3-jpeg-reducedresolutions.patch
 +    # Natron: with the open hint oiio:ReducedResolutions, the RAW reader exposes LibRaw's
 +    # half-size processing as MIP level 1, only for the files that LibRaw halves (with a
-+    # color filter array: not LinearRaw DNG, Foveon or sRAW), and fails if LibRaw returns
-+    # another size than the spec
++    # color filter array: not LinearRaw DNG, Foveon or sRAW) and that it halves exactly, and
++    # fails if LibRaw returns another size than the spec; raw:FilterPattern is in the spec
++    # whether the image is demosaiced or not
 +    patchfiles-append   oiio-3.2.3-raw-reducedresolutions.patch
 +    # Natron: find WebP without its CMake config (MacPorts' webp is built with autotools, which
 +    # installs only pkg-config files), so that the WebP plug-in is built
@@ -73,11 +74,10 @@
                          port:OpenJPH \
                          port:tcp_wrappers \
                          path:lib/libssl.dylib:openssl
-@@ -124,6 +164,48 @@
-                         port:bzip2 \
+@@ -125,15 +166,54 @@
                          port:libpng \
                          port:tiff
-+
+ 
 +# we need gcc atomics (clang >= 3.5 maybe?, gcc >= 4.8 works)
 +# tested with openimageio 1.4.6rc1:
 +# macports-clang-3.3 and later work
@@ -119,10 +119,10 @@
 +    ## -latomic is necessary on ppc for __atomic_fetch_add_8 and __atomic_exchange_8
 +    #configure.args-append -DCMAKE_SHARED_LINKER_FLAGS=-latomic -DCMAKE_EXE_LINKER_FLAGS=-latomic
 +}
- 
++
  # optional components
  
-@@ -131,9 +213,6 @@
+ if {${os.platform} eq "darwin" && ${os.major} < 11} {
      configure.args-append \
                          -DUSE_QT=OFF
      # configure.args-append -DUSE_OPENGL=OFF
@@ -132,7 +132,7 @@
  }
  
  if {[string match *gcc* ${configure.compiler}] \
-@@ -142,7 +221,31 @@
+@@ -142,7 +222,31 @@
                          -latomic
  }
  
@@ -164,7 +164,7 @@
  
  set pythons_suffixes    {310 311 312 313 314}
  
-@@ -166,6 +269,8 @@
+@@ -166,6 +270,8 @@
          configure.args-append   -DPYTHON_VERSION=${v} \
                                  -DPYTHON_EXECUTABLE=${prefix}/bin/python${v} \
                                  -DPYTHON_SITE_DIR=${frameworks_dir}/Python.framework/Versions/${v}/lib/python${v}
@@ -173,7 +173,7 @@
      "
  }
  
-@@ -181,16 +286,38 @@
+@@ -181,16 +287,38 @@
      default_variants        +python314
  }
  
@@ -212,7 +212,7 @@
  set opencv_ver 4
  if {${os.platform} eq "darwin" && ${os.major} < 11} {
      # opencv4 does not build on 10.6 and earlier.
-@@ -200,31 +327,64 @@
+@@ -200,31 +328,64 @@
      configure.args-append   -DOpenCV_INCLUDE_DIR=${prefix}/include/opencv${opencv_ver} \
                              -DOpenCV_ROOT=${prefix}/lib/opencv${opencv_ver}
  }
