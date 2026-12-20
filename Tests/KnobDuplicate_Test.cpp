@@ -134,6 +134,29 @@ TEST_F(KnobDuplicateTest, LinkIsAnimated)
     from->clearExpression(0, true);
 }
 
+// A duplicate named with a Python keyword, as Natron 2.5 allowed for user parameters: the expression of the original
+// reads it with getattr() ("app.Node.if" is a SyntaxError)
+TEST_F(KnobDuplicateTest, LinkToKeywordName)
+{
+    if ( skipped() ) {
+        return;
+    }
+    KnobDoublePtr from = std::dynamic_pointer_cast<KnobDouble>( _from->getKnobByName("doubleFrom") );
+    ASSERT_TRUE( bool(from) );
+    from->setValue(4.);
+
+    KnobDoublePtr link = std::dynamic_pointer_cast<KnobDouble>( duplicate(from, "if") );
+    ASSERT_TRUE( bool(link) );
+    ASSERT_EQ( std::string("if"), link->getName() );
+    EXPECT_NE( std::string::npos, from->getExpression(0).find("getattr(") ) << from->getExpression(0);
+    std::string error;
+    EXPECT_TRUE( from->isExpressionValid(0, &error) ) << from->getExpression(0) << ": " << error;
+    link->setValue(7.);
+    EXPECT_EQ( 7., from->getValueAtTime(1.) );
+
+    from->clearExpression(0, true);
+}
+
 // A parameter with several dimensions: each dimension reads its own dimension, at the frame being computed
 TEST_F(KnobDuplicateTest, LinkIsAnimatedForEachDimension)
 {

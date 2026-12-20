@@ -1042,20 +1042,21 @@ bool isKeyword(const std::string& str);
 /**
  * @brief The Python code of the attribute name of the object that the expression object gives, to read it:
  * "object.name", or "getattr(object, "name")" when name is a keyword, which "object.name" can't be written with (a
- * SyntaxError). A track, a Roto item or a user parameter may have a keyword for its script name, as in Natron 2.5.
+ * SyntaxError), or __debug__, which "object.__debug__ = value" can't set. A track, a Roto item or a user parameter
+ * may have such a script name, as in Natron 2.5.
  * name is a script name: an identifier or a keyword.
  **/
 std::string pythonGetAttr(const std::string& object, const std::string& name);
 
 /**
  * @brief The Python statement that sets the attribute name of object to the expression value: "object.name = value",
- * or "setattr(object, "name", value)" when name is a keyword (see pythonGetAttr()).
+ * or "setattr(object, "name", value)" when name is a keyword or __debug__ (see pythonGetAttr()).
  **/
 std::string pythonSetAttr(const std::string& object, const std::string& name, const std::string& value);
 
 /**
  * @brief The Python statement that deletes the attribute name of object: "del object.name", or
- * "delattr(object, "name")" when name is a keyword (see pythonGetAttr()).
+ * "delattr(object, "name")" when name is a keyword or __debug__ (see pythonGetAttr()).
  **/
 std::string pythonDelAttr(const std::string& object, const std::string& name);
 

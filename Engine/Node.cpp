@@ -8288,8 +8288,8 @@ Node::declarePythonFields()
             if ( PyObject_HasAttrString( nodeObj, knobName.c_str() ) ) {
                 continue;
             }
-            ss << nodeFullName <<  "." << knobName << " = ";
-            ss << nodeFullName << ".getParam(\"" << knobName << "\")\n";
+            // a user parameter may be named with a keyword, as in Natron 2.5: a SyntaxError would stop the whole script
+            ss << NATRON_PYTHON_NAMESPACE::pythonSetAttr(nodeFullName, knobName, nodeFullName + ".getParam(\"" + knobName + "\")") << "\n";
         }
     }
 
@@ -8334,7 +8334,7 @@ Node::removeParameterFromPython(const std::string& parameterName)
         throw std::logic_error(std::string("removeParameterFromPython(): attribute ") + nodeFullName + " is not defined");
     }
     assert( PyObject_HasAttrString( nodeObj, parameterName.c_str() ) );
-    std::string script = "del " + nodeFullName + "." + parameterName;
+    std::string script = NATRON_PYTHON_NAMESPACE::pythonDelAttr(nodeFullName, parameterName);
     if ( !appPTR->isBackground() ) {
         getApp()->printAutoDeclaredVariable(script);
     }
