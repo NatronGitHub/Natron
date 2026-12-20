@@ -369,9 +369,17 @@ NodeGraph::cloneSelectedNodes(const QPointF& scenePos)
 
         //Restore links once all children are created for alias knobs/expressions
         std::list<NodeSerializationPtr>::iterator itS = serializations.begin();
+        const bool atTopLevel = !dynamic_cast<NodeGroup*>( _imp->group.lock().get() );
+        // the links get the full names of the nodes inside the cloned Groups (NodeGraphPrivate::addPastedInnerNames())
+        std::map<std::string, std::string> linkNames = oldNewScriptNamesMapping;
+        for (std::list<NodeGuiPtr> ::iterator it = newNodesList.begin(); it != newNodesList.end(); ++it, ++itS) {
+            NodeGraphPrivate::addPastedInnerNames( **itS, (*it)->getNode(), &linkNames );
+        }
+        itS = serializations.begin();
         for (std::list<NodeGuiPtr> ::iterator it = newNodesList.begin(); it != newNodesList.end(); ++it, ++itS) {
             (*it)->getNode()->storeKnobsLinks(**itS, oldNewScriptNamesMapping);
-            (*it)->getNode()->restoreKnobsLinks(allNodes, oldNewScriptNamesMapping, false); // should never fail, but must not throw out of the undo stack (#1612)
+            // should never fail, but must not throw out of the undo stack (#1612)
+            NodeGraphPrivate::restorePastedLinksAndExpressions(**itS, (*it)->getNode(), allNodes, linkNames, oldNewScriptNamesMapping, atTopLevel);
         }
     } // CreatingNodeTreeFlag_RAII createNodeTree
 

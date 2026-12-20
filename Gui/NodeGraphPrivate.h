@@ -289,6 +289,31 @@ public:
 
 
     /**
+     * @brief Adds to oldNewScriptNamesMapping, for the links, the full names of the nodes inside node, a pasted (cloned,
+     * copied) Group or PyPlug made from serialization: a saved link to a node inside the copied Group goes to the copy's.
+     * The copied Group is taken to be in the copy's Group, or at the top level.
+     **/
+    static void addPastedInnerNames(const NodeSerialization& serialization,
+                                    const NodePtr& node,
+                                    std::map<std::string, std::string>* oldNewScriptNamesMapping);
+
+    /**
+     * @brief Once every pasted (cloned, copied) node exists and the expressions and links of node, one of them, are
+     * stored (Node::storeKnobsLinks()): restores its links and those of its tracks (a multi-instance node) or, if it
+     * is a Group or a PyPlug, those of the nodes inside it, with linkNames (oldNewScriptNamesMapping plus
+     * addPastedInnerNames()), then the expressions of those nodes, with the paste's new names
+     * (oldNewScriptNamesMapping), whatever the order of the pasted nodes. The nodes are looked for in allNodes, the
+     * active nodes of the project. atTopLevel: the nodes are pasted at the top level of the project, so that
+     * app.<name> in an expression names one of them.
+     **/
+    static void restorePastedLinksAndExpressions(const NodeSerialization& serialization,
+                                                 const NodePtr& node,
+                                                 const NodesList& allNodes,
+                                                 const std::map<std::string, std::string>& linkNames,
+                                                 const std::map<std::string, std::string>& oldNewScriptNamesMapping,
+                                                 bool atTopLevel);
+
+    /**
      * @brief This is called once all nodes of a clipboard have been pasted to try to restore connections between them
      * WARNING: The 2 lists must be ordered the same: each item in serializations corresponds to the same item in the newNodes
      * list. We're not using 2 lists to avoid a copy from the paste function.
