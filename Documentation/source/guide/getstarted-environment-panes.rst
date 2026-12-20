@@ -238,15 +238,18 @@ The Project Settings
 
 The Project Settings panel holds the settings of the whole project. Its
 **Settings** tab has the project paths, the project format, the frame range
-and the frame rate, the **Auto Previews** of the Node Graph, **GPU
-Rendering** and **Natron 2.5 Alpha to Color**; the **Views** tab, the views
+and the frame rate, the **Auto Previews** of the Node Graph and **GPU
+Rendering**; the **Views** tab, the views
 of a stereo or multi-view project; the **Layers** tab, the default layers;
 the **LUT** tab, the color spaces of 8-bit, 16-bit and floating-point
 images; the **Info** tab, information about the project file (its name,
 path, authors and dates, and comments); and the **Python** tab, the
 project's Python callbacks. Open it with **Display > Show Project
 Settings...**, or press :kbd:`S` with the mouse over the Node Graph: it opens
-in the Properties bin, like the properties of a node.
+in the Properties bin, like the properties of a node. A project that opens
+with :ref:`Natron 2.5 Alpha to Color <project-natron25-alpha-to-color>` on,
+such as a project from Natron 2.5, also shows that setting in the Settings
+tab.
 
 The settings are described in :ref:`compositing-projects-setup`, the views
 in :doc:`compositing-stereo`, and the callbacks in :ref:`callbacks` in the

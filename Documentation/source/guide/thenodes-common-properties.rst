@@ -136,6 +136,11 @@ these parameters:
   - **Rows** filters along the rows of the output, then across them: a
     rotated or skewed image stays sharper than with Exact or Feline. Unlike
     them, it changes the image even where it is not scaled down.
+  - **Rows (compat)** comes as close as it can to the Rows filter of some
+    other compositing applications, their known artifacts included, to match
+    their renders: within rounding on most pixels, but a few percent of the
+    pixels differ in perspective. Choose **Rows** otherwise: it is the better
+    filter.
   - **None** takes one sample of the filter per output pixel, whatever the
     scale: the fastest option, but the image aliases where it is scaled
     down.
