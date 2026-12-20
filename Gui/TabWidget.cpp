@@ -51,6 +51,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include <QSplitter>
 CLANG_DIAG_ON(deprecated)
 
+#include "Engine/AppManager.h" // pythonSetAttr
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/Node.h"
 #include "Engine/Project.h"
@@ -2217,24 +2218,13 @@ TabWidgetPrivate::declareTabToPython(PanelWidget* widget,
     if (!isViewer && !isPanel) {
         return;
     }
-    if ( NATRON_PYTHON_NAMESPACE::isKeyword(tabName) ) {
-        // Report the error instead of throwing: this is called while adding a tab, from Qt slots
-        // and from the Python API, through which an exception must not propagate (#1046).
-        gui->getApp()->appendToScriptEditor("TabWidget::declareTabToPython: " + tabName + " is a Python keyword");
-
-        return;
-    }
-
     std::string paneName = _publicInterface->objectName_mt_safe().toStdString();
     std::string appID = gui->getApp()->getAppIDString();
+    // a Python panel may be named with a keyword (PyPanel(), makeNameScriptFriendly()): app1.pane1.if is a
+    // SyntaxError (a viewer can't be: onTabScriptNameChanged())
+    const std::string getter = appID + ( isViewer ? ".getViewer('" : ".getUserPanel('" ) + tabName + "')";
     std::stringstream ss;
-    ss << appID << "." << paneName << "." << tabName << " = " << appID << ".";
-    if (isViewer) {
-        ss << "getViewer('";
-    } else {
-        ss << "getUserPanel('";
-    }
-    ss << tabName << "')\n";
+    ss << NATRON_PYTHON_NAMESPACE::pythonSetAttr(appID + "." + paneName, tabName, getter) << "\n";
 
     std::string script = ss.str();
     std::string err;
@@ -2266,7 +2256,7 @@ TabWidgetPrivate::removeTabToPython(PanelWidget* widget,
     // been renamed (setObjectName_mt_safe() binds the new name to a new PyTabWidget, without the tab
     // variables), or declareTabToPython() may have failed.
     ss << "if hasattr(" << appID << ", '" << paneName << "') and hasattr(" << appID << "." << paneName << ", '" << tabName << "'):\n";
-    ss << "    del " << appID << "." << paneName << "." << tabName << "\n";
+    ss << "    " << NATRON_PYTHON_NAMESPACE::pythonDelAttr(appID + "." + paneName, tabName) << "\n";
 
     std::string err;
     std::string script = ss.str();
