@@ -2,6 +2,9 @@
 # those of the nodes of a group inside it, by the same time. The nodes of the inner group moved twice as far: the drag
 # walked the group's nodes recursively, and also moved each inner group again (DSMoveKeysAndNodesCommand,
 # moveGroupNode()). The undo, the redo and a second undo move them back, again and back once more.
+# The redo moves the keyframes by the drag's whole distance at once (the drag moved them in small steps): a keyframe
+# exactly that distance before another one replaced it, and the redo lost a keyframe. The keyframes move from the
+# last one when they move later, from the first one when they move earlier.
 import NatronGuiTest
 from natrontest import *
 
@@ -11,33 +14,19 @@ GROUP = "fr.inria.built-in.Group"
 DS = "dopeSheetEditor"  # the keyframe view of the Dope Sheet: x is a time, y the row y (getTreeItemPosition)
 DS_TREE = "DopeSheetHierarchy"
 
+DT = 5
+
 require_plugin(GENERATOR)
 
 
 def animated_generator(group):
-    """A generator in group, its parameter "par" animated: 1 at 1, 2 at 10."""
+    """A generator in group, its parameter "par" animated: 1 at 1, 2 at 6 (DT later), 3 at 10."""
     node = app.createNode(GENERATOR, -1, group)
     check(node is not None, "createNode(%s) in %s failed" % (GENERATOR, group.getScriptName()))
     node.getParam("par").setValueAtTime(1.0, 1)
-    node.getParam("par").setValueAtTime(2.0, 10)
+    node.getParam("par").setValueAtTime(2.0, 1 + DT)
+    node.getParam("par").setValueAtTime(3.0, 10)
     return node
-
-
-def graph_of(name):
-    """The node graph of the group whose path is name (Group1.Group2)."""
-    graphs = find_widgets(lambda w: w.metaObject().className() == "Natron::NodeGraph"
-                          and w.objectName() in (name, name.replace(".", "_")))
-    check(len(graphs) == 1, "the node graph of %s: %r" % (name, graphs))
-    return graphs[0]
-
-
-def open_panel_in(path, node):
-    """Open the panel of node from the graph of the group whose path is path (Return), so that the Dope Sheet shows
-    it."""
-    app.clearSelection()
-    app.selectNode(node, True)
-    press_key(graph_of(path), "Return")
-    wait_idle()
 
 
 def times(node):
@@ -51,9 +40,9 @@ check(inner is not None, "createNode(Group) in the group failed")
 gen_outer = animated_generator(outer)
 gen_inner = animated_generator(inner)
 open_settings_panel(outer)
-open_panel_in(outer.getScriptName(), gen_outer)
-open_panel_in(outer.getScriptName(), inner)
-open_panel_in(outer.getScriptName() + "." + inner.getScriptName(), gen_inner)
+open_panel_in_group(outer.getScriptName(), gen_outer)
+open_panel_in_group(outer.getScriptName(), inner)
+open_panel_in_group(outer.getScriptName() + "." + inner.getScriptName(), gen_inner)
 
 show_tab("DopeSheetEditor")
 NatronGuiTest.sendKey(DS, "Ctrl+A")
@@ -65,11 +54,11 @@ y = NatronGuiTest.getTreeItemPosition(DS_TREE, outer.getLabel())[1]
 middle = (clip[0] + clip[1]) / 2.0
 click(DS, clip[1] + 20, y)  # no selection
 n = undo_index(DS)
-NatronGuiTest.drag(DS, middle, y, middle + 5, y, steps=10)
+NatronGuiTest.drag(DS, middle, y, middle + DT, y, steps=10)
 wait_idle()
 check(undo_index(DS) == n + 1, "the drag is not one undo command: %r" % (NatronGuiTest.getUndoStack(DS),))
 moved = times(gen_outer)
-check(moved[0] > 1 and moved[1] - moved[0] == 9, "the drag moved the keyframes of the outer group's node to %r"
+check(moved == [1.0 + DT, 1.0 + 2 * DT, 10.0 + DT], "the drag moved the keyframes of the outer group's node to %r"
       % (moved,))
 check(times(gen_inner) == moved, "the drag moved the keyframes of the inner group's node to %r, not %r as those of "
       "the outer group's node" % (times(gen_inner), moved))
@@ -82,8 +71,8 @@ def check_times(expected, what):
 
 
 undo(DS)
-check_times([1.0, 10.0], "the undo")
+check_times([1.0, 1.0 + DT, 10.0], "the undo")
 redo(DS)
 check_times(moved, "the redo")
 undo(DS)
-check_times([1.0, 10.0], "the second undo")
+check_times([1.0, 1.0 + DT, 10.0], "the second undo")

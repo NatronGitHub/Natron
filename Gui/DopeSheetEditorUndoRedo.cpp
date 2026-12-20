@@ -98,6 +98,34 @@ moveFrameRange(const NodePtr& node,
     frameRangeKnob->setValues(frameRangeKnob->getValue() + dt, frameRangeKnob->getValue(1)  + dt, ViewSpec::all(), eValueChangedReasonNatronGuiEdited);
 }
 
+// Moves the keyframes of each dimension of the own curve of knob (not its master's) by dt, in an order where none
+// lands on a keyframe that has not moved yet: from the last one when they move later, from the first one when they
+// move earlier. In the order of the times, a move by the gap between two keyframes put the first one onto the second,
+// which replaced it (the redo of a drag moves them by its whole distance at once).
+void
+moveKnobKeyFrames(const KnobIPtr& knob,
+                  double dt)
+{
+    for (int dim = 0; dim < knob->getDimension(); ++dim) {
+        const CurvePtr curve = knob->getCurve(ViewIdx(0), dim, true);
+        if ( !curve || !curve->isAnimated() ) {
+            continue;
+        }
+        const KeyFrameSet keyframes = curve->getKeyFrames_mt_safe();
+        std::vector<double> times;
+        for (KeyFrameSet::const_iterator kfIt = keyframes.begin(); kfIt != keyframes.end(); ++kfIt) {
+            times.push_back( kfIt->getTime() );
+        }
+        if (dt > 0) {
+            std::reverse( times.begin(), times.end() );
+        }
+        for (std::size_t i = 0; i < times.size(); ++i) {
+            KeyFrame moved;
+            knob->moveValueAtTime(eCurveChangeReasonDopeSheet, times[i], ViewSpec::all(), dim, dt, 0, &moved);
+        }
+    }
+}
+
 void
 moveGroupNode(DopeSheetEditor* model,
               const NodePtr& node,
@@ -133,23 +161,8 @@ moveGroupNode(DopeSheetEditor* model,
         const KnobsVec &knobs = (*it)->getKnobs();
 
         for (KnobsVec::const_iterator knobIt = knobs.begin(); knobIt != knobs.end(); ++knobIt) {
-            const KnobIPtr& knob = *knobIt;
-            if ( !knob->hasAnimation() ) {
-                continue;
-            }
-
-            for (int dim = 0; dim < knob->getDimension(); ++dim) {
-                if ( !knob->isAnimated( dim, ViewIdx(0) ) ) {
-                    continue;
-                }
-                KeyFrameSet keyframes = knob->getCurve(ViewIdx(0), dim)->getKeyFrames_mt_safe();
-
-                for (KeyFrameSet::iterator kfIt = keyframes.begin(); kfIt != keyframes.end(); ++kfIt) {
-                    KeyFrame kf = (*kfIt);
-                    KeyFrame fake;
-
-                    knob->moveValueAtTime(eCurveChangeReasonDopeSheet, kf.getTime(), ViewSpec::all(), dim, dt, 0, &fake);
-                }
+            if ( (*knobIt)->hasAnimation() ) {
+                moveKnobKeyFrames(*knobIt, dt);
             }
         }
     }
