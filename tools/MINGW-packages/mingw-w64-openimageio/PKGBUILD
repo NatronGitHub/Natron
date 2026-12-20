@@ -72,7 +72,7 @@ sha256sums=('c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e'
             '0d62e57ce791196b853779615fa9dcaf4582f596218691facd249e8d655e40c9'
             '34ae54d250e6fee0eecf3eb39c326f91f7c2283b85714934849475ff07684343'
             '601dfd08aacd6e477ab732466a15e914c671ee7041f8449b0183ae22748e3466'
-            '5fa92349f26a7ce598300f0a6d2c54ee4abbe43adb07f883e7852d52e04a5649'
+            '6d4c8eeaf5c12200d650910da696279ca2034b4f3f5698554370fe3311f15287'
             '6c5b185c0dfe5f000aa784c2eb8f06235c26f8585f96ec8996550a8b1779ee18'
            )
 
@@ -105,7 +105,8 @@ prepare() {
   # Natron: the JPEG reader exposes its 1/2, 1/4 and 1/8 scales as MIP levels on request, as on macOS
   patch -Nbp0 -i "${srcdir}/oiio-3.2.3-jpeg-reducedresolutions.patch"
   # Natron: the RAW reader exposes LibRaw's half-size processing as MIP level 1 on request, only for the
-  # files that LibRaw halves (with a color filter array), as on macOS
+  # files that LibRaw halves (with a color filter array), exactly, and puts
+  # raw:FilterPattern in the spec in every mode, as on macOS
   patch -Nbp0 -i "${srcdir}/oiio-3.2.3-raw-reducedresolutions.patch"
   # Natron: an Ultra HDR JPEG decoded to linear half-float gets a linear color space, as on macOS
   patch -Nbp0 -i "${srcdir}/oiio-3.2.3-jpeg-uhdr-colorspace.patch"
