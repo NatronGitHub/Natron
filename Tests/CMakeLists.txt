@@ -669,11 +669,15 @@ foreach(_natron_gui_test ${NatronGuiTests_SCRIPTS})
         --test "${_natron_gui_test}")
     # A test that needs the real focus or mouse calls NatronGuiTest.requireInteractive() (it is skipped
     # unless NATRON_TEST_INTERACTIVE=1) and has the line "# NatronGuiTest: interactive": label gui-interactive.
+    # It runs with the real focus (NATRON_TEST_NO_FOCUS=0): NATRON_TEST_INTERACTIVE=1 already lets it take the
+    # keyboard and mouse, and the synthetic focus of the other tests never activates a window.
     file(STRINGS "${_natron_gui_test}" _natron_gui_test_interactive REGEX "^# NatronGuiTest: interactive")
     if(_natron_gui_test_interactive)
         set(_natron_gui_test_labels "gui;gui-interactive")
+        set(_natron_gui_test_focus ";NATRON_TEST_NO_FOCUS=0")
     else()
         set(_natron_gui_test_labels "gui")
+        set(_natron_gui_test_focus "")
     endif()
     # A test that needs longer than the default 180 s has the line "# NatronGuiTest: timeout <seconds>", with the
     # reason next to it: the ctest timeout, and Natron's own (NATRON_TEST_TIMEOUT, 120 s by default) 30 s before it.
@@ -698,7 +702,7 @@ foreach(_natron_gui_test ${NatronGuiTests_SCRIPTS})
         TIMEOUT ${_natron_gui_test_timeout}
         # one Natron GUI at a time
         RESOURCE_LOCK NatronGui
-        ENVIRONMENT "NATRON_TESTS_OFX_PLUGIN_BINARY=$<TARGET_FILE:NatronTestPlugin>${_natron_gui_test_own_timeout}")
+        ENVIRONMENT "NATRON_TESTS_OFX_PLUGIN_BINARY=$<TARGET_FILE:NatronTestPlugin>${_natron_gui_test_own_timeout}${_natron_gui_test_focus}")
     # the test plug-ins first, then the user's OFX_PLUGIN_PATH (e.g. openfx-misc for the Transform test)
     if(NOT CMAKE_VERSION VERSION_LESS 3.22)
         set_property(TEST ${_natron_gui_test_target} PROPERTY ENVIRONMENT_MODIFICATION
