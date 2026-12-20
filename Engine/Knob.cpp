@@ -3710,9 +3710,9 @@ KnobHelper::replaceNodeNameInExpression(int dimension,
     bool hasRetVar = isExpressionUsingRetVariable(dimension);
     try {
         //Change in expressions the script-name
-        QString estr = QString::fromUtf8( hasExpr.c_str() );
-        estr.replace( QString::fromUtf8( oldName.c_str() ), QString::fromUtf8( newName.c_str() ) );
-        hasExpr = estr.toStdString();
+        std::map<std::string, std::string> oldNewNames;
+        oldNewNames[oldName] = newName;
+        hasExpr = renameNodesInExpression(hasExpr, oldNewNames, eExpressionNodeNamesAll);
         setExpression(dimension, hasExpr, hasRetVar, false);
     } catch (...) {
     }
