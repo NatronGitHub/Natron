@@ -681,9 +681,15 @@ fails the byte check today: Natron saves the absolute folders of the
 ``[Project]`` and ``[OCIO]`` variables in it (and the install paths of the
 PyPlugs it uses). A generator must remove them: empty ``[OCIO]`` in the
 ``projectPaths`` project parameter before saving, then empty the saved
-``[Project]`` value in the file, as openfx-misc's
-``ScreenKeyer/doc/tutorial/make_project.py`` does (``clear_ocio_path`` and
-``clear_project_path``), and load the result again to check it.
+``[Project]`` value in the file, and load the result again to check it.
+openfx-misc's tutorial generators share these steps in
+``doc/tutorial_project.py``: ``start_project`` saves the empty project
+before the nodes are created, so that ``[Project]`` is the project's folder
+while the Read nodes are made; ``finish_project`` saves it with no absolute
+path (it calls ``clear_ocio_path``, saves, then calls ``clear_project_path``);
+and ``load_project`` loads it again and checks it. These helpers don't remove
+the install path of a PyPlug, so a tutorial project that uses a PyPlug needs
+that step too; none of the current ones does.
 
 Both scripts are tested by ``test_tutorial_projects.py``
 (with a fake NatronRenderer), in ``ci.yml``. Run them locally with a built
