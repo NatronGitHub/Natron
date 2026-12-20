@@ -1586,9 +1586,12 @@ private:
 
     // validateExpression(), and with install, if the expression is valid, makes its function the one that the
     // dimension's expression calls (setExpressionInternal()). Without install, the expression is only checked: the
-    // function of the expression that the dimension has stays (#2840).
+    // function of the expression that the dimension has stays (#2840). With install and evaluationError, an expression
+    // whose function is defined but fails its trial evaluation (at the current frame) is installed all the same: the
+    // error goes to *evaluationError, resultAsString is left as it is, and the function's script is returned.
     std::string validateExpressionInternal(const std::string& expression, int dimension, bool hasRetVariable,
-                                           std::string* resultAsString, bool install);
+                                           std::string* resultAsString, bool install,
+                                           std::string* evaluationError = nullptr);
 
 protected:
 

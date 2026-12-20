@@ -18,7 +18,7 @@
 
 // The app keeps the list of knobs with an invalid expression, which it re-checks when nodes
 // are created, renamed or connected. A knob must stay in it while at least one of its
-// dimensions has an invalid expression, and every such knob must be in it. An invalid expression
+// dimensions has an invalid expression, and every such knob must be in it. The text of an invalid expression
 // is not run (#2758), and checking an expression doesn't change the one that is set (#2840).
 
 // ***** BEGIN PYTHON BLOCK *****
@@ -186,9 +186,11 @@ mainValue(const char* name)
 }
 } // anonymous namespace
 
-// An expression that can't be validated when it is set without failIfInvalid (a project load, a link to a deleted
-// node) is not run when the parameter is evaluated (#2758): its text was run with "(time, view)" appended, so that an
-// infix expression gave a SyntaxWarning and a side effect ran at each evaluation.
+// The text of an expression that can't be validated when it is set without failIfInvalid (a project load, a link to a
+// deleted node) is not run when the parameter is evaluated (#2758): its text was run with "(time, view)" appended, so
+// that an infix expression gave a SyntaxWarning. An expression that is defined but fails at the current frame is run as
+// a valid one is: its function at the trial evaluation and at each evaluation, and its text once by the dependency scan
+// (found by the week review of 2026-12-20, #2078); one that can't be defined (a SyntaxError) runs nothing.
 TEST_F(KnobInvalidExpressionTest, InvalidExpressionIsNotRun)
 {
     if ( skipped() ) {
@@ -199,28 +201,76 @@ TEST_F(KnobInvalidExpressionTest, InvalidExpressionIsNotRun)
 
     std::string error;
     ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("natronTest2758Runs = []\n", &error, 0) ) << error;
-    // NameError: the validation runs it once
+    // NameError: the trial evaluation runs its function, and the dependency scan its text
     from->setExpression(0, "natronTest2758Runs.append(1) or natronTest2758Missing.x.get() * 2", false, false);
     EXPECT_FALSE( from->isExpressionValid(0, &error) );
     EXPECT_NE( std::string::npos, error.find("natronTest2758Missing") ) << error;
     EXPECT_TRUE( isListed(from) );
     ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("natronTest2758Count = len(natronTest2758Runs)\n", &error, 0) ) << error;
     const double runsAfterSet = mainValue("natronTest2758Count");
+    EXPECT_EQ( 2., runsAfterSet ) << "the trial evaluation and the dependency scan each run the expression once";
 
     testing::internal::CaptureStderr();
     const double value = from->getValueAtTime(2.);
     const std::string errOutput = testing::internal::GetCapturedStderr();
     Q_UNUSED(value);
     ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("natronTest2758Count = len(natronTest2758Runs)\n", &error, 0) ) << error;
-    EXPECT_EQ( runsAfterSet, mainValue("natronTest2758Count") ) << "the invalid expression ran at the evaluation";
+    EXPECT_EQ( runsAfterSet + 1, mainValue("natronTest2758Count") ) << "the expression's function did not run once at the evaluation";
     EXPECT_EQ( std::string::npos, errOutput.find("SyntaxWarning") ) << errOutput;
-    // still invalid, with the validation's message
+    // still invalid, with the evaluation's message
     EXPECT_FALSE( from->isExpressionValid(0, &error) );
     EXPECT_NE( std::string::npos, error.find("natronTest2758Missing") ) << error;
     EXPECT_EQ( "natronTest2758Runs.append(1) or natronTest2758Missing.x.get() * 2", from->getExpression(0) );
 
+    // a SyntaxError, whose text runs (with its side effect) if "(time, view)" is appended: no function, nothing runs
+    from->setExpression(0, "natronTest2758Runs.append(1) if True else", false, false);
+    EXPECT_FALSE( from->isExpressionValid(0, &error) );
+    EXPECT_TRUE( isListed(from) );
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("natronTest2758Count = len(natronTest2758Runs)\n", &error, 0) ) << error;
+    const double runsAfterSyntaxError = mainValue("natronTest2758Count");
+    testing::internal::CaptureStderr();
+    const double value3 = from->getValueAtTime(3.);
+    Q_UNUSED(value3);
+    const std::string syntaxErrOutput = testing::internal::GetCapturedStderr();
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("natronTest2758Count = len(natronTest2758Runs)\n", &error, 0) ) << error;
+    EXPECT_EQ( runsAfterSyntaxError, mainValue("natronTest2758Count") ) << "the text of an expression that has no function ran";
+    EXPECT_EQ( std::string::npos, syntaxErrOutput.find("SyntaxWarning") ) << syntaxErrOutput;
+
     from->clearExpression(0, true);
     NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("del natronTest2758Runs, natronTest2758Count\n", &error, 0);
+}
+
+// An expression loaded with a project (set without failIfInvalid) that is defined but raises at the current frame gets
+// its function all the same: it evaluates at the other frames, and is valid again once it does. It had no function, so
+// that the parameter kept its own value at every frame, until a node was created, connected or renamed at a frame where
+// it evaluated (found by the week review of 2026-12-20, #2078).
+TEST_F(KnobInvalidExpressionTest, ExpressionFailingAtLoadFrameEvaluatesAtOtherFrames)
+{
+    if ( skipped() ) {
+        return;
+    }
+    KnobDoublePtr from = std::dynamic_pointer_cast<KnobDouble>( knob("doubleFrom") );
+    ASSERT_TRUE( bool(from) );
+    const double loadFrame = from->getCurrentTime();
+
+    std::string error;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("natronTest201Frame = " + std::to_string(loadFrame) + "\n",
+                                                                                  &error, 0) ) << error;
+    // ZeroDivisionError at the current frame only
+    from->setExpression(0, "1. / (frame - natronTest201Frame)", false, false);
+    EXPECT_FALSE( from->isExpressionValid(0, &error) );
+    EXPECT_NE( std::string::npos, error.find("ZeroDivisionError") ) << error;
+    EXPECT_TRUE( isListed(from) );
+
+    EXPECT_EQ( 0.5, from->getValueAtTime(loadFrame + 2.) ) << "the expression did not evaluate at a frame where it is defined";
+    EXPECT_TRUE( from->isExpressionValid(0, &error) ) << error;
+    EXPECT_FALSE( isListed(from) );
+
+    // Python's setExpression() outside a load (failIfInvalid) still refuses a text that fails at the current frame
+    EXPECT_THROW( from->setExpression(0, "2. / (frame - natronTest201Frame)", false, true), std::exception );
+
+    from->clearExpression(0, true);
+    NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("del natronTest201Frame\n", &error, 0);
 }
 
 // validateExpression() checks a text without setting it (the Edit Expression dialog at each keystroke, a formula typed

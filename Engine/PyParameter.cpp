@@ -797,42 +797,49 @@ AnimatedParam::setExpression(const QString& expr,
     const std::string oldExpression = thisKnob->getExpression(dimension);
     const bool oldHasRetVariable = thisKnob->isExpressionUsingRetVariable(dimension);
     const bool oldIsValid = thisKnob->isExpressionValid(dimension, 0);
+    KnobHolder* holder = thisKnob->getHolder();
+    AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
+    // While a project or a PyPlug loads (the script of a Python project, of a PyPlug or a toolset, a PyPlug of an .ntp
+    // project), the expression is set as an .ntp load sets it: an invalid one keeps its text, and one that fails at the
+    // current frame only also keeps its function, which evaluates at the other frames (#2078). It still returns False.
+    const bool loading = app && ( app->isCreatingPythonGroup() || app->getProject()->isLoadingProject() ||
+                                  app->getProject()->isRunningPythonProjectScript() );
     bool ok = false;
+    std::string error;
     try {
         recordForUndoGroup(thisKnob);
-        thisKnob->setExpression(dimension, expr.toStdString(), hasRetVariable, true);
-        ok = true;
+        thisKnob->setExpression(dimension, expr.toStdString(), hasRetVariable, !loading);
+        ok = !loading || thisKnob->isExpressionValid(dimension, &error);
     } catch (const std::exception& e) {
-        // Keep returning False (no exception, for the scripts that test the result), but say why,
-        // else the failure is easy to miss (#1250)
-        KnobHolder* holder = thisKnob->getHolder();
-        AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
-        if (app) {
-            std::string name = thisKnob->getName();
-            EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
-            if ( effect && effect->getNode() ) {
-                name = effect->getNode()->getFullyQualifiedName() + '.' + name;
-            }
-            // In GUI sessions, the error starts with the whole generated script (with two lines per
-            // node of the group): only keep the Python error
-            std::string error = e.what();
-            const std::string pythonError("Python error:\n");
-            std::size_t found = error.find(pythonError);
-            if (found != std::string::npos) {
-                error = error.substr( found + pythonError.size() );
-            }
-            app->appendToScriptEditor( QString::fromUtf8("setExpression(): invalid expression on %1 (dimension %2): %3")
-                                       .arg( QString::fromUtf8( name.c_str() ) )
-                                       .arg(dimension)
-                                       .arg( QString::fromUtf8( error.c_str() ) ).toStdString() );
-        }
+        error = e.what();
     } catch (...) {
+    }
+    // Keep returning False (no exception, for the scripts that test the result), but say why, else the failure is easy
+    // to miss (#1250)
+    if ( !ok && app && !error.empty() ) {
+        std::string name = thisKnob->getName();
+        EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
+        if ( effect && effect->getNode() ) {
+            name = effect->getNode()->getFullyQualifiedName() + '.' + name;
+        }
+        // In GUI sessions, the error starts with the whole generated script (with two lines per
+        // node of the group): only keep the Python error
+        const std::string pythonError("Python error:\n");
+        std::size_t found = error.find(pythonError);
+        if (found != std::string::npos) {
+            error = error.substr( found + pythonError.size() );
+        }
+        app->appendToScriptEditor( QString::fromUtf8("setExpression(): invalid expression on %1 (dimension %2): %3")
+                                   .arg( QString::fromUtf8( name.c_str() ) )
+                                   .arg(dimension)
+                                   .arg( QString::fromUtf8( error.c_str() ) ).toStdString() );
     }
 
     // The value of the parameter changes with its expression: tell its holder (e.g. kOfxActionInstanceChanged for an
     // OpenFX plug-in, and the onParamChanged callback) and re-render, as the GUI does (SetExpressionCommand), with the
     // reason of setValue() (#1336). As setValue(), only if something changed, e.g. an invalid expression of a loaded
-    // project that the same text makes valid again. A failed setExpression() also removes the previous expression.
+    // project that the same text makes valid again. Outside a load, a failed setExpression() also removes the previous
+    // expression.
     const std::string newExpression = thisKnob->getExpression(dimension);
     if ( (newExpression != oldExpression) ||
          ( !newExpression.empty() && ( (thisKnob->isExpressionUsingRetVariable(dimension) != oldHasRetVariable) ||

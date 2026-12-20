@@ -3371,8 +3371,10 @@ KnobHelper::validateExpressionInternal(const std::string& expression,
                                        int dimension,
                                        bool hasRetVariable,
                                        std::string* resultAsString,
-                                       bool install)
+                                       bool install,
+                                       std::string* evaluationError)
 {
+    assert(install || !evaluationError);
 
 #ifdef NATRON_RUN_WITHOUT_PYTHON
     throw std::invalid_argument("NATRON_RUN_WITHOUT_PYTHON is defined");
@@ -3456,15 +3458,19 @@ KnobHelper::validateExpressionInternal(const std::string& expression,
             Py_DECREF(locals);
             throw std::runtime_error("the function of the expression is not defined");
         }
+        // the trial evaluation, at the current frame
         PyErr_Clear();
         PyObject *ret = callExpressionFunction( function, getCurrentTime(), getCurrentView() ); // new reference
         if (!ret) {
-            if ( !catchErrors(NATRON_PYTHON_NAMESPACE::getMainModule(), &error) ) {
+            if ( catchErrors(NATRON_PYTHON_NAMESPACE::getMainModule(), &error) ) {
+                error = "the expression returned no value";
+            }
+            // (never empty: an empty message means valid)
+            assert( !error.empty() );
+            if (!evaluationError) {
                 Py_DECREF(locals);
                 throw std::runtime_error(error);
             }
-            Py_DECREF(locals);
-            throw std::runtime_error("the expression returned no value");
         }
         if (install) {
             // the function that the dimension's expression calls (executeExpression()), with the GIL held
@@ -3497,6 +3503,12 @@ KnobHelper::validateExpressionInternal(const std::string& expression,
             }
         }
         Py_DECREF(locals);
+        if (!ret) {
+            // defined and installed, but it failed at this frame: it may evaluate at another one
+            *evaluationError = error;
+
+            return script;
+        }
 
 
         KnobDoubleBase* isDouble = dynamic_cast<KnobDoubleBase*>(this);
@@ -3669,9 +3681,15 @@ KnobHelper::setExpressionInternal(int dimension,
 
     std::string exprResult;
     std::string exprInvalid;
+    bool installed = false; // the expression has its function
     try {
-        // installs the function of the expression
-        validateExpressionInternal(expression, dimension, hasRetVariable, &exprResult, true);
+        // installs the function of the expression. Without failIfInvalid (a load, the GUI after its own check with
+        // validateExpression(); only Python's setExpression() outside a load passes it), an expression that is defined
+        // but fails at the current frame gets its function all the same, as one that fails at an evaluation does: it is
+        // invalid until an evaluation succeeds
+        validateExpressionInternal(expression, dimension, hasRetVariable, &exprResult, true,
+                                   failIfInvalid ? nullptr : &exprInvalid);
+        installed = true;
     } catch (const std::exception &e) {
         exprInvalid = e.what();
         // no function to run: the text itself is not run (#2758), it is in originalExpression, and
@@ -3699,10 +3717,11 @@ KnobHelper::setExpressionInternal(int dimension,
     if ( getHolder() ) {
         //Parse listeners of the expression, to keep track of dependencies to indicate them to the user.
 
-        if ( exprInvalid.empty() ) {
+        if (installed) {
             EXPR_RECURSION_LEVEL();
             _imp->parseListenersFromExpression(dimension);
-        } else {
+        }
+        if ( !exprInvalid.empty() ) {
             AppInstancePtr app = getHolder()->getApp();
             if (app) {
                 app->addInvalidExpressionKnob( shared_from_this() );
