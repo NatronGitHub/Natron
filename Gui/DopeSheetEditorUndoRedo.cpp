@@ -26,6 +26,7 @@
 #include "DopeSheetEditorUndoRedo.h"
 
 #include <algorithm>
+#include <set>
 #include <stdexcept>
 
 #include <QDebug>
@@ -33,10 +34,14 @@
 #ifndef NATRON_ENABLE_IO_META_NODES
 #include "Engine/AppInstance.h"
 #endif
+#include "Engine/Bezier.h"
 #include "Engine/Knob.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/ReadNode.h"
+#include "Engine/RotoContext.h"
+#include "Engine/RotoDrawableItem.h"
+#include "Engine/RotoLayer.h"
 #include "Engine/ViewIdx.h"
 #include "Engine/ViewerInstance.h"
 
@@ -128,8 +133,121 @@ moveKnobKeyFrames(const KnobIPtr& knob,
 }
 
 void
+appendDrawableItems(const RotoLayerPtr& layer,
+                    std::list<RotoDrawableItemWPtr>* items)
+{
+    const std::list<RotoItemPtr> children = layer->getItems_mt_safe();
+
+    for (std::list<RotoItemPtr>::const_iterator it = children.begin(); it != children.end(); ++it) {
+        const RotoDrawableItemPtr drawable = std::dynamic_pointer_cast<RotoDrawableItem>(*it);
+        const RotoLayerPtr childLayer = std::dynamic_pointer_cast<RotoLayer>(*it);
+        if (drawable) {
+            items->push_back(drawable);
+        } else if (childLayer) {
+            appendDrawableItems(childLayer, items);
+        }
+    }
+}
+
+// Every shape and stroke of a Roto or RotoPaint node, in all its layers
+std::list<RotoDrawableItemWPtr>
+getAllDrawableItems(const RotoContext& context)
+{
+    std::list<RotoDrawableItemWPtr> items;
+    const std::list<RotoLayerPtr>& layers = context.getLayers();
+
+    if ( !layers.empty() ) {
+        appendDrawableItems(layers.front(), &items); // the base layer
+    }
+
+    return items;
+}
+
+// Whether a and b have the same nodes, each with the same items in the same order
+bool
+sameRotoItems(const DSMoveKeysAndNodesCommand::RotoItemsByNode& a,
+              const DSMoveKeysAndNodesCommand::RotoItemsByNode& b)
+{
+    if ( a.size() != b.size() ) {
+        return false;
+    }
+    DSMoveKeysAndNodesCommand::RotoItemsByNode::const_iterator itB = b.begin();
+    for (DSMoveKeysAndNodesCommand::RotoItemsByNode::const_iterator itA = a.begin(); itA != a.end(); ++itA, ++itB) {
+        if ( (itA->first.lock() != itB->first.lock()) || (itA->second.size() != itB->second.size()) ) {
+            return false;
+        }
+        std::list<RotoDrawableItemWPtr>::const_iterator iB = itB->second.begin();
+        for (std::list<RotoDrawableItemWPtr>::const_iterator iA = itA->second.begin(); iA != itA->second.end(); ++iA, ++iB) {
+            if ( iA->lock() != iB->lock() ) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+// Moves the keyframes of a Roto or RotoPaint node by dt: those of its items (each parameter of each item, and the
+// keyframes of the points of each shape), and those of its own parameters, except the parameters that show the
+// selected items' values. A move of these gave their keyframes to every selected item, also to those that kept their
+// own values, and left the other items' keyframes where they were.
+// An item that follows such a parameter of the node gives it its moved keyframes when it is the only one that follows
+// it; when several follow it, each one that moves stops following it and keeps its moved keyframes, until the last
+// one, which gives them to the node's parameter (RotoContext::routeSelectedItemKnobChange()). The values are the same:
+// the next edit of the node's parameter links the selected items again.
+void
+moveRotoNode(const NodePtr& node,
+             const std::list<RotoDrawableItemWPtr>& items,
+             double dt)
+{
+    const RotoContextPtr context = node->getRotoContext();
+
+    assert(context);
+    std::set<std::string> itemKnobNames;
+    const std::list<RotoDrawableItemWPtr> allItems = getAllDrawableItems(*context);
+    for (std::list<RotoDrawableItemWPtr>::const_iterator it = allItems.begin(); it != allItems.end(); ++it) {
+        const RotoDrawableItemPtr item = it->lock();
+        if (!item) {
+            continue;
+        }
+        const std::list<KnobIPtr>& knobs = item->getKnobs();
+        for (std::list<KnobIPtr>::const_iterator knobIt = knobs.begin(); knobIt != knobs.end(); ++knobIt) {
+            itemKnobNames.insert( (*knobIt)->getName() );
+        }
+    }
+    const KnobsVec& nodeKnobs = node->getKnobs();
+    for (KnobsVec::const_iterator it = nodeKnobs.begin(); it != nodeKnobs.end(); ++it) {
+        if ( (*it)->hasAnimation() && !itemKnobNames.count( (*it)->getName() ) ) {
+            moveKnobKeyFrames(*it, dt);
+        }
+    }
+
+    for (std::list<RotoDrawableItemWPtr>::const_iterator it = items.begin(); it != items.end(); ++it) {
+        const RotoDrawableItemPtr item = it->lock();
+        if (!item) {
+            continue;
+        }
+        const std::list<KnobIPtr>& knobs = item->getKnobs();
+        for (std::list<KnobIPtr>::const_iterator knobIt = knobs.begin(); knobIt != knobs.end(); ++knobIt) {
+            moveKnobKeyFrames(*knobIt, dt);
+        }
+        const BezierPtr bezier = std::dynamic_pointer_cast<Bezier>(item);
+        if (bezier) {
+            std::set<double> times;
+            bezier->getKeyframeTimes(&times);
+            std::list<std::pair<double, double> > moves;
+            for (std::set<double>::const_iterator t = times.begin(); t != times.end(); ++t) {
+                moves.push_back( std::make_pair(*t, *t + dt) );
+            }
+            bezier->moveKeyframes(moves);
+        }
+    }
+} // moveRotoNode
+
+void
 moveGroupNode(DopeSheetEditor* model,
               const NodePtr& node,
+              const DSMoveKeysAndNodesCommand::RotoItemsByNode& rotoItems,
               double dt)
 {
     NodeGroup *group = node->isEffectGroup();
@@ -159,10 +277,15 @@ moveGroupNode(DopeSheetEditor* model,
         } else if (pluginID == PLUGINID_OFX_FRAMERANGE) {
             moveFrameRange(*it, dt);
         } else if (isChildGroup) {
-            moveGroupNode(model, *it, dt);
+            moveGroupNode(model, *it, rotoItems, dt);
         }
 
         // Move keyframes
+        if ( (*it)->getRotoContext() ) {
+            const DSMoveKeysAndNodesCommand::RotoItemsByNode::const_iterator found = rotoItems.find(*it);
+            moveRotoNode( *it, found != rotoItems.end() ? found->second : std::list<RotoDrawableItemWPtr>(), dt );
+            continue;
+        }
         const KnobsVec &knobs = (*it)->getKnobs();
 
         for (KnobsVec::const_iterator knobIt = knobs.begin(); knobIt != knobs.end(); ++knobIt) {
@@ -223,6 +346,28 @@ DSMoveKeysAndNodesCommand::DSMoveKeysAndNodesCommand(const DopeSheetKeyPtrList &
 
     for (std::set<NodePtr>::iterator it = nodesSet.begin(); it != nodesSet.end(); ++it) {
         _allDifferentNodes.push_back(*it);
+        // A moved group moves the keyframes of the Roto nodes inside it (moveRotoNode()): those of their selected
+        // items, or of all their items when none is selected, as the Dope Sheet of the reference host shows and moves
+        // the selected items of a Roto node, or all of them. The items are those of the first move, also for its undo
+        // and redo after a change of the selection. (Roto nodes have no rows, so a Roto node in nodesSet is inside a
+        // moved group.)
+        const RotoContextPtr context = (*it)->getRotoContext();
+        if (!context) {
+            continue;
+        }
+        std::list<RotoDrawableItemWPtr>& items = _rotoItems[*it];
+        const std::list<RotoDrawableItemPtr> selected = context->getSelectedCurves();
+        if ( selected.empty() ) {
+            items = getAllDrawableItems(*context);
+        } else {
+            // A selected layer is selected with its items, so getSelectedCurves() lists them twice: keep each once
+            std::set<const RotoDrawableItem*> seen;
+            for (std::list<RotoDrawableItemPtr>::const_iterator itItem = selected.begin(); itItem != selected.end(); ++itItem) {
+                if ( seen.insert( itItem->get() ).second ) {
+                    items.push_back(*itItem);
+                }
+            }
+        }
     }
 }
 
@@ -230,27 +375,11 @@ void
 DSMoveKeysAndNodesCommand::undo()
 {
     moveSelection(-_dt);
-    // the selected Roto items that kept their own value get it back (#2613)
-    _itemStates.restore();
 }
 
 void
 DSMoveKeysAndNodesCommand::redo()
 {
-    // A moved group moves the keyframes of the nodes inside it (moveGroupNode()): the parameters of a Roto node give
-    // their moved keyframes to the selected items, also to those that kept their own value. (Roto nodes have no rows,
-    // so a Roto node in _allDifferentNodes is inside a moved group.)
-    for (const NodeWPtr& n : _allDifferentNodes) {
-        const NodePtr node = n.lock();
-        if ( !node || !node->getRotoContext() ) {
-            continue;
-        }
-        for (const KnobIPtr& knob : node->getKnobs()) {
-            if ( knob->hasAnimation() ) {
-                _itemStates.record(knob);
-            }
-        }
-    }
     moveSelection(_dt);
 }
 
@@ -298,7 +427,7 @@ DSMoveKeysAndNodesCommand::moveSelection(double dt)
         } else if (type == eDopeSheetItemTypeTimeOffset) {
             moveTimeOffset( (*it)->getInternalNode(), dt );
         } else if (type == eDopeSheetItemTypeGroup) {
-            moveGroupNode(_model, (*it)->getInternalNode(), dt);
+            moveGroupNode(_model, (*it)->getInternalNode(), _rotoItems, dt);
         }
     }
 
@@ -358,8 +487,12 @@ DSMoveKeysAndNodesCommand::mergeWith(const QUndoCommand *other)
         }
     }
 
+    // Another drag of the same group after a change of the Roto selection moves other items: it is another undo step
+    if ( !sameRotoItems(_rotoItems, cmd->_rotoItems) ) {
+        return false;
+    }
+
     _dt += cmd->_dt;
-    _itemStates.append(cmd->_itemStates);
 
     return true;
 }
