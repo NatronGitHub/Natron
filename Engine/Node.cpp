@@ -1234,33 +1234,6 @@ Node::computeHashAfterInputChange()
 
 
 void
-Node::dropLinksMissingFrom(const NodeSerialization & state)
-{
-    std::unordered_set<std::string> withLinks;
-    for (const KnobSerializationPtr& k : state.getKnobsValues()) {
-        if ( k->hasLinksOrExpressions() ) {
-            withLinks.insert( k->getName() );
-        }
-    }
-    for (const KnobIPtr& knob : getKnobs()) {
-        if ( knob->isUserKnob() || withLinks.count( knob->getName() ) ) {
-            continue;
-        }
-        if ( const KnobIPtr aliasMaster = knob->getAliasMaster() ) {
-            knob->setKnobAsAliasOfThis(aliasMaster, false);
-        }
-        for (int d = 0; d < knob->getDimension(); ++d) {
-            if ( knob->isSlave(d) ) {
-                knob->unSlave(d, false);
-            }
-            if ( !knob->getExpression(d).empty() ) {
-                knob->clearExpression(d, true);
-            }
-        }
-    }
-}
-
-void
 Node::restoreSerializationLinks(const NodeSerialization & serialization)
 {
     NodesList allNodes;
@@ -1376,12 +1349,24 @@ Node::loadStateBeforePreset(const NodeSerialization & before,
     // the decoder (encoder) of a Read (Write) node is told of the values that change, as loadPreset() does, also those
     // that dropping the preset's expressions and links changes (#2423)
     const KnobStates states = getKnobStates();
-    // the expressions and links that the preset added, which the old state doesn't have (#2660)
-    dropLinksMissingFrom(before);
+    // the alias links that the preset added, which the old state doesn't have (#2660): loadKnobs() keeps the aliases,
+    // which the script of a PyPlug may have made, and removes the other links and the expressions
+    std::unordered_set<std::string> withLinks;
+    for (const KnobSerializationPtr& k : before.getKnobsValues()) {
+        if ( k->hasLinksOrExpressions() ) {
+            withLinks.insert( k->getName() );
+        }
+    }
+    for (const KnobIPtr& knob : getKnobs()) {
+        const KnobIPtr aliasMaster = knob->isUserKnob() ? KnobIPtr() : knob->getAliasMaster();
+        if ( aliasMaster && !withLinks.count( knob->getName() ) ) {
+            knob->setKnobAsAliasOfThis(aliasMaster, false);
+        }
+    }
     {
         // (the plug-in is told below, of the values that changed)
         const BlockedPluginMenuChanges_RAII blocked( states.empty() ? KnobsVec() : getKnobs() );
-        loadKnobs(before, true);
+        loadKnobs(before, true, NodePtr(), true);
     }
     _imp->effect->recreateUserKnobs(true);
     if (afterLoad) {

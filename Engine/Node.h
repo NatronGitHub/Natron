@@ -148,14 +148,10 @@ public:
 
     // The Engine part of the Undo of a preset (LoadNodePresetsCommand::undo()): loads before, the state of the node
     // before the preset (makeDetachedNodeSerialization() with the knobs at their defaults, so that those get their
-    // defaults back), after removing the expressions and links that before doesn't have (dropLinksMissingFrom()); then
-    // as loadPreset() (#2660).
+    // values, defaults and hidden and enabled states of then back), as the whole state of the node (loadKnobs() with
+    // overScriptValues: the expressions and links that before doesn't have are removed, and so are the alias links that
+    // it doesn't have); then as loadPreset() (#2660).
     void loadStateBeforePreset(const NodeSerialization & before, const std::function<void()>& afterLoad = std::function<void()>());
-
-    // Before a state of the node is loaded again (the Undo of a preset): removes the expressions and links of the knobs
-    // (user knobs excepted) that the state has none for, which loadKnobs() and restoreSerializationLinks() would leave
-    // (#2660).
-    void dropLinksMissingFrom(const NodeSerialization & state);
 
     // Once a serialization (a preset, or the state that its Undo restores) is loaded onto this node: restores its
     // expressions and links (storeKnobsLinks(), restoreKnobsLinks()) to the active nodes of the project; a link that
