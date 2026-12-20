@@ -2054,32 +2054,24 @@ Node::loadKnob(const KnobIPtr & knob,
             }
         } else {
             KnobString* isString = dynamic_cast<KnobString*>( knob.get() );
-            const std::string textBefore = isString ? isString->getValue() : std::string();
-            // the stricter rule while the text changes (KnobString::isCallbackNameOnly()), the loaded one after
-            const bool nameOnlyBefore = isString && isString->isCallbackNameOnly();
-            if (isString) {
-                isString->setCallbackNameOnly(true);
-            }
-            // There is a case where the dimension of a parameter might have changed between versions, e.g:
-            // the size parameter of the Blur node was previously a Double1D and has become a Double2D to control
-            // both dimensions.
-            // For compatibility, we do not load only the first dimension, otherwise the result wouldn't be the same,
-            // instead we replicate the last dimension of the serialized knob to all other remaining dimensions to fit the
-            // knob's dimensions.
-            if ( serializedKnob->getDimension() < knob->getDimension() ) {
-                int nSerDims = serializedKnob->getDimension();
-                for (int i = 0; i < nSerDims; ++i) {
-                    knob->cloneAndUpdateGui(serializedKnob.get(), i);
+            loadKnobWithCallbackRule(*knob, **it, [&knob, &serializedKnob]() {
+                // There is a case where the dimension of a parameter might have changed between versions, e.g: the size
+                // parameter of the Blur node was previously a Double1D and has become a Double2D to control both
+                // dimensions. For compatibility, we do not load only the first dimension, otherwise the result wouldn't
+                // be the same, instead we replicate the last dimension of the serialized knob to all other remaining
+                // dimensions to fit the knob's dimensions.
+                if ( serializedKnob->getDimension() < knob->getDimension() ) {
+                    int nSerDims = serializedKnob->getDimension();
+                    for (int i = 0; i < nSerDims; ++i) {
+                        knob->cloneAndUpdateGui(serializedKnob.get(), i);
+                    }
+                    for (int i = nSerDims; i < knob->getDimension(); ++i) {
+                        knob->cloneAndUpdateGui(serializedKnob.get(), i, nSerDims - 1);
+                    }
+                } else {
+                    knob->cloneAndUpdateGui( serializedKnob.get() );
                 }
-                for (int i = nSerDims; i < knob->getDimension(); ++i) {
-                    knob->cloneAndUpdateGui(serializedKnob.get(), i, nSerDims - 1);
-                }
-            } else {
-                knob->cloneAndUpdateGui( serializedKnob.get() );
-            }
-            if (isString) {
-                isString->setCallbackNameOnly( callbackNameOnlyAfterLoad(*isString, **it, textBefore, nameOnlyBefore) );
-            }
+            });
             // The interface of an OpenFX custom parameter is the plug-in's: hidden without an interact, the
             // plug-in's kOfxParamPropSecret and kOfxParamPropEnabled with one. Projects saved before custom
             // parameters with an interact were shown saved them all secret and disabled.

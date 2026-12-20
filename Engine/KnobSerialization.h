@@ -29,6 +29,7 @@
 #include "Global/Macros.h"
 
 #include <algorithm>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <stdexcept>
@@ -1515,14 +1516,14 @@ std::list<KnobSerializationPtr> copyKnobSerializations(const std::list<KnobSeria
 bool restoreChoiceByOptionID(KnobChoice& knob, const KnobSerialization& serialization);
 
 /**
- * @brief KnobString::isCallbackNameOnly() for the knob, just loaded from serialization, whose text was textBefore: that
- * of the serialization's knob, which is the knob that was saved for a serialization made in memory (an undo, a
- * duplicate), and for a serialization read from a file, true if Natron 2.6 or later saved it (a version above 14, that
- * of Natron 2.5: KnobSerialization::load()). The text that the knob already had (a PyPlug's) keeps its own rule,
- * nameOnlyBefore. The loaders set the stricter rule (true) before the text changes, and this one after it.
+ * @brief Runs load(), which loads serialization into knob. A string knob gets the stricter rule of
+ * KnobString::isCallbackNameOnly() (true) while its text changes, so that no thread runs the new text with the rule of
+ * the old one, then the loaded rule: that of the serialization's knob, which is the knob that was saved for a
+ * serialization made in memory (an undo, a duplicate), and for a serialization read from a file, true if Natron 2.6 or
+ * later saved it (a version above 14, that of Natron 2.5: KnobSerialization::load()). A text that load() left as it
+ * was (a PyPlug's) keeps its own rule.
  **/
-bool callbackNameOnlyAfterLoad(KnobString& knob, const KnobSerialization& serialization, const std::string& textBefore,
-                               bool nameOnlyBefore);
+void loadKnobWithCallbackRule(KnobI& knob, const KnobSerialization& serialization, const std::function<void()>& load);
 
 NATRON_NAMESPACE_EXIT
 
