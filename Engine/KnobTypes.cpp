@@ -2112,6 +2112,17 @@ KnobChoice::onDefaultValueRestored(int dimension)
     // gives it that state again, also when its value was already the default (a set to the same value sets nothing), and
     // a menu created by setDefaultValue() keeps it, as in Natron 2.5.
     const int def = getDefaultValue(0);
+    // A value-change handler of the reset, run by its setValue(), may have chosen another option, with its active
+    // entry: the refresh of a mask channel menu selects Color.A by its ID, the 2nd option of an alpha-only input, where
+    // the default, the 5th option, is not an option (Node::refreshChannelSelectors()). That choice stays: an empty
+    // active entry with its index would be Color.R in the menu of an RGBA input (#3098). A reset during a render is
+    // queued, and so is the handler's choice: when the render is over, the queued values make the option of the value
+    // the active entry, and the handler's setValue() dequeues the menu again, after which onQueuedValuesDequeued() no
+    // longer gives back the entry restored here.
+    if ( (getQueuedValuesCount() == 0) &&
+         (getValueAtTime(getCurrentTime(), 0, ViewSpec::current(), true, true) != def) ) {
+        return;
+    }
     ChoiceOption entry;
     {
         QMutexLocker k(&_entriesMutex);

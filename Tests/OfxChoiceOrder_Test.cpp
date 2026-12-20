@@ -893,6 +893,70 @@ TEST_F(OfxChoiceOrderTest, UndoAndResetDuringRenderKeepAMenuNeverSet)
     knob.reset();
 }
 
+namespace {
+// A holder whose value-change handler selects the 2nd option of a menu when it is reset, as the refresh of a mask channel
+// menu selects Color.A by its ID on an alpha-only input (Node::refreshChannelSelectors())
+class ResetHandlerHolder
+    : public RenderingHolder
+{
+public:
+    KnobChoice* menu = nullptr;
+
+protected:
+    virtual bool onKnobValueChanged(KnobI* k,
+                                    ValueChangedReasonEnum reason,
+                                    double /*time*/,
+                                    ViewSpec /*view*/,
+                                    bool /*originatedFromMainThread*/) OVERRIDE FINAL
+    {
+        if ( (k == menu) && (reason == eValueChangedReasonRestoreDefault) ) {
+            menu->setValue(1);
+
+            return true;
+        }
+
+        return false;
+    }
+};
+} // anonymous namespace
+
+// A reset whose value-change handler chooses another option than the default keeps that option as its active entry
+// (#3098): the menu kept an empty active entry, whose index was then another option (Color.R) once the menu had more
+// options. A reset queued during a render (the handler then runs when the value is queued, and again when it is set)
+// already kept it: that part covers the queued path.
+TEST_F(OfxChoiceOrderTest, ResetKeepsTheOptionItsHandlerChose)
+{
+    SKIP_IF_NO_PLUGIN();
+    ResetHandlerHolder holder;
+    holder.initializeKnobsPublic(); // (the value-change handlers run only after it)
+    KnobChoicePtr knob = AppManager::createKnob<KnobChoice>(&holder, std::string("resetHandler"), 1);
+    holder.menu = knob.get();
+    std::vector<ChoiceOption> alpha;
+    alpha.push_back( ChoiceOption("None") );
+    alpha.push_back( ChoiceOption("Color.A") );
+    std::vector<ChoiceOption> rgba;
+    rgba.push_back( ChoiceOption("None") );
+    rgba.push_back( ChoiceOption("Color.R") );
+    rgba.push_back( ChoiceOption("Color.G") );
+    rgba.push_back( ChoiceOption("Color.B") );
+    rgba.push_back( ChoiceOption("Color.A") );
+    knob->populateChoices(rgba);
+    knob->setDefaultValue(4); // Color.A of an RGBA input
+    for (bool rendering : { false, true }) {
+        knob->populateChoices(alpha);
+        knob->setValue(0);
+        holder.setRendering(rendering);
+        knob->resetToDefaultValue(0); // queued during a render
+        holder.setRendering(false);
+        knob->dequeueValuesSet(false);
+        EXPECT_EQ( 1, knob->getValue() ) << "rendering: " << rendering;
+        EXPECT_EQ( std::string("Color.A"), knob->getActiveEntryIfSet().id ) << "rendering: " << rendering;
+        knob->populateChoices(rgba);
+        EXPECT_EQ( 4, knob->getValue() ) << "rendering: " << rendering;
+    }
+    knob.reset();
+}
+
 // A dynamic menu with a default other than its first option, created as OfxChoiceInstance creates it (its options,
 // then its default, with the value changes blocked, then its restoration and options mode), is set to its default
 // option, as in Natron 2.5: it follows it when an option is inserted before it. A reset gives it that state again; a

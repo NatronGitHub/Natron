@@ -157,6 +157,45 @@ TEST(MaskChannel, ChoiceOfAConnectedInputIsKept)
     EXPECT_EQ( ImagePlaneDesc::getRGBAComponents().getChannelOption(0).id, channel->getActiveEntry().id ) << "Color.A selected again";
 }
 
+// A mask channel reset to its default (Reset to default, Restore Defaults, ChoiceParam.restoreDefaultValue()) on an
+// alpha-only input is Color.A, also in the menu of an RGBA input connected afterwards: the reset kept the index of
+// Color.A in the alpha-only menu, which is Color.R of an RGBA input (#3098)
+TEST(MaskChannel, ResetOnAnAlphaOnlyInputKeepsTheAlpha)
+{
+    if ( !pluginsAvailable() ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    const std::string alphaID = ImagePlaneDesc::getRGBAComponents().getChannelOption(3).id;
+    NodePtr alphaGenerator = NatronTestPlugin::createNode(kNatronTestPluginAlphaGenerator);
+    NodePtr rgbaGenerator = NatronTestPlugin::createNode(kNatronTestPluginGenerator);
+    NodePtr masked = NatronTestPlugin::createNode(kNatronTestPluginMasked);
+    ASSERT_TRUE(alphaGenerator && rgbaGenerator && masked);
+    KnobChoicePtr channel = maskChannel(masked);
+    ASSERT_TRUE(channel);
+    ASSERT_TRUE( connectMask(masked, alphaGenerator) );
+    ASSERT_EQ( 2, channel->getNumEntries() );
+    ASSERT_EQ( alphaID, channel->getActiveEntry().id );
+
+    channel->resetToDefaultValue(0);
+    EXPECT_EQ( alphaID, channel->getActiveEntry().id ) << "alpha-only input, after the reset";
+
+    // the RGBA input instead: Color.A, the 5th entry
+    ASSERT_TRUE( masked->replaceInput( rgbaGenerator, inputNamed(masked, "Mask") ) );
+    ASSERT_EQ( 5, channel->getNumEntries() );
+    EXPECT_EQ( 4, channel->getValue() );
+    EXPECT_EQ( alphaID, channel->getActiveEntry().id ) << "RGBA input connected after the reset";
+
+    // Restore Defaults of the node
+    NodePtr restored = NatronTestPlugin::createNode(kNatronTestPluginMasked);
+    ASSERT_TRUE(restored);
+    ASSERT_TRUE( connectMask(restored, alphaGenerator) );
+    restored->getEffectInstance()->restoreDefaultValues();
+    ASSERT_TRUE( restored->replaceInput( rgbaGenerator, inputNamed(restored, "Mask") ) );
+    EXPECT_EQ( 4, maskChannel(restored)->getValue() );
+    EXPECT_EQ( alphaID, maskChannel(restored)->getActiveEntry().id ) << "RGBA input connected after Restore Defaults";
+}
+
 namespace {
 // Saves the project in dir, then writes two copies of it in which the Mask inputs connected to standIn are connected to
 // alphaGenerator: name, as saved by this version, and name25, as saved by Natron 2.5. Connected to standIn, an RGBA
