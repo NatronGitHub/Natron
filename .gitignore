@@ -241,6 +241,7 @@ Documentation/pdf
 Documentation/node_modules/
 Documentation/openfx-doxygen/
 Documentation/source/devel/openfx/
+Documentation/source/guide/plugin-tutorials/
 PythonBin/natron-python
 Renderer/NatronRenderer
 TODO.txt

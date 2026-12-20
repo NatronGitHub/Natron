@@ -10,3 +10,5 @@ sphinxcontrib-mermaid==2.1.1
 sphinxcontrib-katex==0.9.11
 # Doxygen API pages of the OpenFX reference
 breathe==4.36.0
+# the Markdown tutorials of the openfx-misc plug-ins (see _ext/natron_plugin_tutorials.py)
+myst-parser==4.0.1
