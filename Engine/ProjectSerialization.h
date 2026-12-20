@@ -135,7 +135,9 @@ public:
         return _projectLoadedInfo;
     }
 
-    void initialize(const Project* project);
+    // withAutomaticPaths: the project paths as they are (an auto-save, and the copy that a render in the background
+    // loads); otherwise those of projectPathsToSave(), without the paths that Natron sets when it loads the project
+    void initialize(const Project* project, bool withAutomaticPaths);
 
     SequenceTime getCurrentTime() const
     {

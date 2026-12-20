@@ -31,17 +31,21 @@
 #include <stdexcept>
 
 #include <QDebug>
+#include <QFileInfo>
 
 #include "Engine/AppInstance.h"
+#include "Engine/AppManager.h"
 #include "Engine/Knob.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/PlaceholderNode.h"
+#include "Engine/Plugin.h"
 #include "Engine/RotoLayer.h"
 #include "Engine/NodeGroupSerialization.h"
 #include "Engine/RotoContext.h"
+#include "Engine/SavedPaths.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -192,7 +196,7 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
         _pluginID = n->getPluginID();
 
         if ( !n->hasPyPlugBeenEdited() ) {
-            _pythonModule = n->getPluginPythonModule();
+            _pythonModule = pyPlugModuleToSave( n->getPluginPythonModule() );
             _pythonModuleVersion = n->getMajorVersion();
             if ( const NodeGroup* group = n->isEffectGroup() ) {
                 _subGraphEditable = group->isSubGraphEditable();
@@ -204,7 +208,7 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
                 _convertedPyPlugVersion = n->getPyPlugMajorVersion();
                 _convertedPyPlugLabel = n->getPyPlugLabel();
                 _convertedPyPlugDescription = n->getPyPlugDescription();
-                _convertedPyPlugIconFilePath = n->getPyPlugIconFilePath();
+                _convertedPyPlugIconFilePath = pyPlugIconToSave( _convertedPyPlugID, _convertedPyPlugVersion, n->getPyPlugIconFilePath() );
                 _convertedPyPlugGrouping = n->getPyPlugGroupingString();
             }
         }
@@ -380,6 +384,92 @@ knobStateString(const KnobIPtr& knob)
     }
 
     return ss.str();
+}
+
+std::string
+pyPlugModuleToSave(const std::string& modulePath)
+{
+    if ( modulePath.empty() ) {
+        return modulePath;
+    }
+    const QString path = QString::fromUtf8( modulePath.c_str() );
+    const QString fileName = NodeCollectionSerialization::pyPlugFileName(path);
+    if ( fileName.isEmpty() || (fileName == path) ) {
+        return modulePath;
+    }
+    // (a script that isn't here keeps its path: no need to look for it in the plug-in folders)
+    const QString canonical = QFileInfo(path).canonicalFilePath();
+    if ( canonical.isEmpty() ) {
+        return modulePath;
+    }
+    const QString found = NodeCollectionSerialization::findPyPlugScript( fileName.toStdString() );
+    if ( !found.isEmpty() && (QFileInfo(found).canonicalFilePath() == canonical) ) {
+        return fileName.toStdString();
+    }
+
+    return modulePath;
+}
+
+namespace {
+// the icon of the installed PyPlug pyPlugID (empty if it isn't installed); exactVersion: only of that major version
+// (getPluginBinary() gives another installed version otherwise)
+QString
+installedPyPlugIcon(const std::string& pyPlugID,
+                    int version,
+                    bool exactVersion)
+{
+    if ( pyPlugID.empty() ) {
+        return QString();
+    }
+    try {
+        const Plugin* plugin = appPTR->getPluginBinary(QString::fromUtf8( pyPlugID.c_str() ), version, -1, false, false);
+        if ( plugin && ( !exactVersion || (plugin->getMajorVersion() == version) ) && !plugin->getPythonModule().isEmpty() ) {
+            return plugin->getIconFilePath();
+        }
+    } catch (const std::exception&) {
+        // not installed
+    }
+
+    return QString();
+}
+} // anon namespace
+
+std::string
+pyPlugIconToSave(const std::string& pyPlugID,
+                 int version,
+                 const std::string& iconFilePath)
+{
+    if ( iconFilePath.empty() ) {
+        return iconFilePath;
+    }
+    const QFileInfo icon( QString::fromUtf8( iconFilePath.c_str() ) );
+    if ( icon.canonicalFilePath().isEmpty() ) {
+        return iconFilePath;
+    }
+    const QString installed = installedPyPlugIcon(pyPlugID, version, true);
+    if ( !installed.isEmpty() && (QFileInfo(installed).canonicalFilePath() == icon.canonicalFilePath()) ) {
+        return icon.fileName().toStdString();
+    }
+
+    return iconFilePath;
+}
+
+std::string
+pyPlugIconToLoad(const std::string& pyPlugID,
+                 int version,
+                 const std::string& savedIcon)
+{
+    const QString saved = QString::fromUtf8( savedIcon.c_str() );
+    if ( saved.isEmpty() || saved.contains( QLatin1Char('/') ) || saved.contains( QLatin1Char('\\') ) ) {
+        return savedIcon; // a path (a project saved before 2.6.0, or an icon that isn't the installed PyPlug's)
+    }
+    // (another installed major version of the PyPlug too: its icon of that name)
+    const QString installed = installedPyPlugIcon(pyPlugID, version, false);
+    if ( !installed.isEmpty() && (QFileInfo(installed).fileName() == saved) ) {
+        return installed.toStdString();
+    }
+
+    return savedIcon;
 }
 
 NATRON_NAMESPACE_EXIT

@@ -696,6 +696,76 @@ TEST(ProjectPaths, FixFilePathToTheNewProjectFolder)
     EXPECT_EQ("[Name]/x", other);
 }
 
+// A project path in the project's folder, which a saved project writes as [Project]/... (projectPathsToSave()), is
+// still the folder that Simplify replaces by its name (the menu of a file parameter, and a file path that an OpenFX
+// plug-in sets): after a save and a load, a file in [Inside] = [Project]/inside, given by its path or as
+// [Project]/inside/a, is simplified to [Inside]/a; its path gave [Project]/inside/a. A value through a project path
+// keeps it when another one has the same folder. A project path through an unset [Project] has no folder, and
+// simplifies nothing.
+TEST(ProjectPaths, SimplifyUsesPathsDefinedThroughAnother)
+{
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    NatronTest::ProjectResetScope resetProject;
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = QDir( tmpDir.path() ).canonicalPath() + QLatin1Char('/');
+    const std::string folder = QDir( tmpDir.path() ).canonicalPath().toStdString();
+    const QString name = QString::fromUtf8("simplify.ntp");
+    project->resetProject();
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject(dir, name, &savedPath, eProjectFileFormatText) ); // [Project] = folder
+    KnobPathPtr envVars = project->getEnvVarKnob();
+    std::list<std::vector<std::string> > table;
+    envVars->decodeFromKnobTableFormat(envVars->getValue(), &table);
+    table.push_back( std::vector<std::string> {"Inside", folder + "/inside"} );
+    table.push_back( std::vector<std::string> {"Shots", folder} ); // the project is in its shots folder
+    envVars->setValue( envVars->encodeToKnobTableFormat(table) );
+    std::string path = folder + "/inside/a.exr";
+    project->simplifyPath(path);
+    EXPECT_EQ("[Inside]/a.exr", path);
+
+    ASSERT_TRUE( project->saveProject(dir, name, &savedPath, eProjectFileFormatText) );
+    project->resetProject();
+    ASSERT_TRUE( project->loadProject(dir, name) );
+    std::map<std::string, std::string> env;
+    project->getEnvironmentVariables(env);
+    EXPECT_EQ("[" NATRON_PROJECT_ENV_VAR_NAME "]/inside", env["Inside"]);
+    EXPECT_EQ("[" NATRON_PROJECT_ENV_VAR_NAME "]", env["Shots"]);
+    path = folder + "/inside/a.exr";
+    project->simplifyPath(path);
+    EXPECT_EQ("[Inside]/a.exr", path);
+    path = folder + "/b.exr";
+    project->simplifyPath(path);
+    EXPECT_EQ("[" NATRON_PROJECT_ENV_VAR_NAME "]/b.exr", path);
+    // a value through [Project] too (e.g. after "Make relative to project"); and one that is already simple
+    path = "[" NATRON_PROJECT_ENV_VAR_NAME "]/inside/a.exr";
+    project->simplifyPath(path);
+    EXPECT_EQ("[Inside]/a.exr", path);
+    path = "[Inside]/a.exr";
+    project->simplifyPath(path);
+    EXPECT_EQ("[Inside]/a.exr", path);
+    // a value through a project path keeps it when another one has the same folder ([Shots] = [Project]): the Read
+    // follows [Shots] when it changes
+    path = "[Shots]/a.exr";
+    project->simplifyPath(path);
+    EXPECT_EQ("[Shots]/a.exr", path);
+
+    ProjectPathVariablesGuard variables(project);
+    variables.set(NATRON_PROJECT_ENV_VAR_NAME, std::string()); // not saved
+    variables.set("Shots", "[" NATRON_PROJECT_ENV_VAR_NAME "]/shots");
+    path = "/shots/a.exr";
+    project->simplifyPath(path);
+    EXPECT_EQ("/shots/a.exr", path);
+    path = "[" NATRON_PROJECT_ENV_VAR_NAME "]/shots/a.exr";
+    project->simplifyPath(path);
+    EXPECT_EQ("[" NATRON_PROJECT_ENV_VAR_NAME "]/shots/a.exr", path);
+    // nor does a project path without a value (the [OCIO] of a built-in OCIO config): a path through it stays
+    variables.set(NATRON_OCIO_ENV_VAR_NAME, std::string());
+    path = "[" NATRON_OCIO_ENV_VAR_NAME "]/luts/x.cube";
+    project->simplifyPath(path);
+    EXPECT_EQ("[" NATRON_OCIO_ENV_VAR_NAME "]/luts/x.cube", path);
+}
+
 // #2885: AppManager::setNThreadsToRender(), which Settings::restoreSettings() calls at launch with the restored
 // value (the default 0 with --no-settings) and which changes no knob, sizes the global thread pool: 0 gives
 // min(hardware threads, RAM / 3.5 GiB), at least 1, -1 gives 1, and a count gives that count. The pool kept Qt's

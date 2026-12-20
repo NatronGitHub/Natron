@@ -581,9 +581,19 @@ public:
 
     /**
      * @brief Tries to find any variable that str could start with and simplify the given path with the longest
-     * variable matching. It internally uses findReplaceVariable
+     * variable matching. It internally uses findReplaceVariable, with the folders of getProjectPathFolders(), and with
+     * str expanded first (unless it uses an unset [Project]): [Project]/shots/a.exr is [Shots]/a.exr when [Shots] is
+     * [Project]/shots. A str that no project path contains is left as it is, and so is one through a project path
+     * whose folder is as long as the one found (the same folder: [Shots] = [Project] keeps [Shots]).
      **/
     void simplifyPath(std::string& str);
+
+    /**
+     * @brief The folders of the project paths, by name: each value expanded (a project path defined through another
+     * one, such as [Shots] = [Project]/shots, is its folder), without those that use an unset [Project], which have
+     * no folder (usesUnsetProjectPath())
+     **/
+    void getProjectPathFolders(std::map<std::string, std::string>& folders) const;
 
     /**
      * @brief Same as simplifyPath but will only try with the [Project] variable
@@ -793,8 +803,6 @@ private:
                                     double time,
                                     ViewSpec view,
                                     bool originatedFromMainThread)  OVERRIDE FINAL;
-
-    void save(ProjectSerialization* serializationObject) const;
 
     NodesRestoreStatus load(const ProjectSerialization & obj, const QString& name, const QString& path) WARN_UNUSED_RETURN;
 

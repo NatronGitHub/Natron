@@ -1087,7 +1087,8 @@ TEST_F(PyPlugSavedVersion, PythonProjectNodesNamedGroup)
 
 // A project saved with a PyPlug, loaded where its script's file name is another PyPlug (another ID): that PyPlug is
 // not installed, which the load lists, and the node keeps the saved script, not the other PyPlug's (a .ntp project,
-// saved on another machine, and the Python project saved from it)
+// saved on another machine, the Python project saved from it, and the .ntp project saved here, which has the file
+// name of the script only)
 TEST_F(PyPlugSavedVersion, OtherPyPlugOfTheSameFileNameIsNotInstalled)
 {
     const std::string id = "net.natron.test.SavedVersionSameFile";
@@ -1097,15 +1098,19 @@ TEST_F(PyPlugSavedVersion, OtherPyPlugOfTheSameFileNameIsNotInstalled)
     const QByteArray scriptPath = ( _dir + QString::fromUtf8( module.c_str() ) + QString::fromUtf8(".py") ).toUtf8();
     const QByteArray otherMachinePath = "/natron-test-other-machine/" + QByteArray( module.c_str() ) + ".py";
     QByteArray ntp = saveProjectWith( id, QString::fromUtf8("same.ntp") );
-    ASSERT_LT( 0, ntp.count(scriptPath) ) << ntp.constData();
-    ntp.replace(scriptPath, otherMachinePath);
+    // this machine's script, saved by its file name (pyPlugModuleToSave()): kept as same-name.ntp
+    const QByteArray savedName = "<PythonModule>" + QByteArray( module.c_str() ) + ".py</PythonModule>";
+    ASSERT_EQ( 1, ntp.count(savedName) ) << ntp.constData();
+    EXPECT_EQ( -1, ntp.indexOf(scriptPath) ) << ntp.constData();
+    ASSERT_TRUE( NatronTest::writeFile(_dir + QString::fromUtf8("same-name.ntp"), ntp) );
+    ntp.replace(savedName, "<PythonModule>" + otherMachinePath + "</PythonModule>");
     ASSERT_TRUE( NatronTest::writeFile(_dir + QString::fromUtf8("same.ntp"), ntp) );
     std::string output;
     ASSERT_TRUE( bool( load(QString::fromUtf8("same.ntp"), &output) ) );
     saveAgain(QString::fromUtf8("same.py"), eProjectFileFormatPython);
     ASSERT_TRUE( install(otherID, module, 2) );
 
-    for (const char * name : { "same.ntp", "same.py" }) {
+    for (const char * name : { "same.ntp", "same.py", "same-name.ntp" }) {
         const NodePtr node = load(QString::fromUtf8(name), &output);
         ASSERT_TRUE( bool(node) ) << name;
         EXPECT_TRUE( node->isPyPlug() ) << name << output;

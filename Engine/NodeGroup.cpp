@@ -71,6 +71,7 @@
 #include "Engine/PlaceholderNode.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
+#include "Engine/SavedPaths.h"
 #include "Engine/PrecompNode.h"
 #include "Engine/ReadNode.h"
 #include "Engine/RotoContext.h"
@@ -3983,7 +3984,7 @@ exportGroupInternal(int indentLevel,
                 WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode.setConvertedPyPlugInfo(") + ESC(pyPlugID) + QString::fromUtf8(", ") +
                                                          NUM_INT( (*it)->getPyPlugMajorVersion() ) + QString::fromUtf8(", ") + ESC( (*it)->getPyPlugLabel() ) +
                                                          QString::fromUtf8(", ") + ESC(groupingStr) + QString::fromUtf8(", ") + ESC( (*it)->getPyPlugDescription() ) +
-                                                         QString::fromUtf8(", ") + ESC( (*it)->getPyPlugIconFilePath() ) + QLatin1Char(')') );
+                                                         QString::fromUtf8(", ") + ESC( pyPlugIconToSave( pyPlugID, (*it)->getPyPlugMajorVersion(), (*it)->getPyPlugIconFilePath() ) ) + QLatin1Char(')') );
             }
             if ( function.isEmpty() ) {
                 exportAllNodeKnobs(indentLevel, *it, ts, eExportedNodeKnobsAll, exportViewers);
@@ -4359,19 +4360,29 @@ exportProjectSettings(int indentLevel,
         }
         if (*it == envVars) {
             // The loader sets [Project] (the folder of the file) and [OCIO] (the OCIO configuration of this
-            // computer) before running the script, as the .ntp loader does: add the other project paths to them.
-            std::list<std::vector<std::string> > table;
-            envVars->decodeFromKnobTableFormat(envVars->getValue(), &table);
-            for (std::list<std::vector<std::string> >::iterator row = table.begin(); row != table.end(); ) {
-                if ( !row->empty() && ( ( (*row)[0] == NATRON_PROJECT_ENV_VAR_NAME ) || ( (*row)[0] == NATRON_OCIO_ENV_VAR_NAME ) ) ) {
-                    row = table.erase(row);
-                } else {
-                    ++row;
+            // computer) before running the script, as the .ntp loader does: add the other project paths to them
+            // (projectPathsToSave()). The project's own [OCIO], which a session with a built-in configuration (or
+            // none) keeps, replaces the empty [OCIO] that such a session gives, as an .ntp load keeps it.
+            std::list<std::vector<std::string> > table = projectPathsToSave(*project);
+            std::string ownOCIO;
+            bool hasOwnOCIO = false;
+            for (std::list<std::vector<std::string> >::iterator row = table.begin(); row != table.end(); ++row) {
+                if ( (*row)[0] == NATRON_OCIO_ENV_VAR_NAME ) {
+                    ownOCIO = (*row)[1];
+                    hasOwnOCIO = true;
+                    table.erase(row);
+                    break;
                 }
             }
-            if ( !table.empty() ) {
+            if ( !table.empty() || hasOwnOCIO ) {
                 WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = app.getProjectParam(") + ESC( envVars->getName() ) + QString::fromUtf8(")") );
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setValue(param.getValue() + ") + ESC( envVars->encodeToKnobTableFormat(table) ) + QString::fromUtf8(")") );
+                if ( !table.empty() ) {
+                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setValue(param.getValue() + ") + ESC( envVars->encodeToKnobTableFormat(table) ) + QString::fromUtf8(")") );
+                }
+                if (hasOwnOCIO) {
+                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setTable([[row[0], ") + ESC(ownOCIO) +
+                                                             QString::fromUtf8("] if row[0] == \"" NATRON_OCIO_ENV_VAR_NAME "\" and not row[1] else row for row in param.getTable()])") );
+                }
                 WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("del param");
             }
             continue;
