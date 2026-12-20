@@ -675,6 +675,7 @@ ProjectPrivate::runOnProjectSaveCallback(const std::string& filename,
                 std::string filePath = filename;
                 if (ret) {
                     filePath = NATRON_PYTHON_NAMESPACE::PyStringToStdString(ret);
+                    Py_DECREF(ret); // a new reference
                     std::string script = "del ret\n";
                     bool ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, 0);
                     assert(ok);

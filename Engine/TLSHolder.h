@@ -136,6 +136,11 @@ public:
      **/
     void cleanupTLSForThread();
 
+    /**
+     * @brief The number of holders in the set, the expired ones that no cleanup removed yet included (for the tests)
+     **/
+    std::size_t getRegisteredHoldersCount() const;
+
 private:
 
     //This is the "TLS" object: it stores a set of all TLSHolder's who used the TLS to clean it up afterwards

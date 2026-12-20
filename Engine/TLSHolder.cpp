@@ -170,6 +170,11 @@ AppTLS::cleanupTLSForThread()
 
     //Cleanup any cached data on the TLSHolder
     std::list<TLSHolderBaseConstPtr> objectsToClean;
+    // A holder destroyed while a thread that never cleans up (the main thread) had data in it stays in the set as an
+    // expired pointer: nothing removed them, and the set, which every tile and every job of a thread pool goes through
+    // twice (copyTLS() and this cleanup), grew with every effect ever created, so that each render was slower than the
+    // previous ones (#2615). The cleanup removes them.
+    bool hasExpired = false;
     {
         // the holders that need no cleanup are released after _objectMutex (see copyTLS())
         std::vector<TLSHolderBaseConstPtr> otherHolders;
@@ -186,10 +191,12 @@ AppTLS::cleanupTLSForThread()
                 } else {
                     otherHolders.push_back( std::move(p) );
                 }
+            } else {
+                hasExpired = true;
             }
         }
     }
-    if ( !objectsToClean.empty() ) {
+    if ( !objectsToClean.empty() || hasExpired ) {
         // The removed data is destroyed after _objectMutex is released (declared before the lock, and
         // reserved so that no allocation can fail under the lock): it may hold the last references to effects
         // of deleted nodes, and destroying them runs plug-in actions that register thread-local storage, which
@@ -212,8 +219,26 @@ AppTLS::cleanupTLSForThread()
                 }
             }
         }
+        if (hasExpired) {
+            // an expired pointer runs no destructor of its holder, which is gone
+            for (TLSObjects::iterator it = _object->objects.begin(); it != _object->objects.end();) {
+                if ( it->expired() ) {
+                    it = _object->objects.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
     }
 } // AppTLS::cleanupTLSForThread
+
+std::size_t
+AppTLS::getRegisteredHoldersCount() const
+{
+    std::shared_lock<SharedMutex> k(_objectMutex);
+
+    return _object->objects.size();
+}
 
 CopiedTLS_RAII::CopiedTLS_RAII(QThread* fromThread)
     : _otherThread( fromThread != QThread::currentThread() )

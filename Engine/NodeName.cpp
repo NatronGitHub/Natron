@@ -34,6 +34,7 @@
 #include "Engine/GroupOutput.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/NodeSerialization.h"
+#include "Engine/PythonObjectRef.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -393,8 +394,7 @@ Node::setNameInternal(const std::string& name,
         }
         bool isAttrDefined = false;
         std::string newPotentialQualifiedName = getApp()->getAppIDString() + "." + getFullyQualifiedNameInternal(newName);
-        PyObject* obj = NATRON_PYTHON_NAMESPACE::getAttrRecursive(newPotentialQualifiedName, appPTR->getMainModule(), &isAttrDefined);
-        Q_UNUSED(obj);
+        const PythonObjectRef obj = NATRON_PYTHON_NAMESPACE::getAttrRecursive(newPotentialQualifiedName, appPTR->getMainModule(), &isAttrDefined);
         if (isAttrDefined) {
             std::stringstream ss;
             ss << "A Python attribute with the same name (" << newPotentialQualifiedName << ") already exists.";

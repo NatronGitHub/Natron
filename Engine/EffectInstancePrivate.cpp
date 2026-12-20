@@ -41,6 +41,7 @@
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/ParallelRenderArgs.h"
+#include "Engine/PythonObjectRef.h"
 #include "Engine/ViewIdx.h"
 
 
@@ -555,15 +556,15 @@ EffectInstance::Implementation::runChangedParamCallback(KnobI* k,
     }
 
     bool alreadyDefined = false;
-    PyObject* nodeObj = NATRON_PYTHON_NAMESPACE::getAttrRecursive(thisNodeVar, NATRON_PYTHON_NAMESPACE::getMainModule(), &alreadyDefined);
-    if (!nodeObj || !alreadyDefined) {
+    const PythonObjectRef nodeObj = NATRON_PYTHON_NAMESPACE::getAttrRecursive(thisNodeVar, NATRON_PYTHON_NAMESPACE::getMainModule(), &alreadyDefined);
+    if ( !nodeObj.get() || !alreadyDefined ) {
         return;
     }
 
     {
         PythonGILLocker pgl;
         
-        if (!PyObject_HasAttrString( nodeObj, k->getName().c_str() ) ) {
+        if (!PyObject_HasAttrString( nodeObj.get(), k->getName().c_str() ) ) {
             return;
         }
     }

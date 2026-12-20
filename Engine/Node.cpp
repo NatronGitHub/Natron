@@ -94,6 +94,7 @@
 #include "Engine/Plugin.h"
 #include "Engine/PrecompNode.h"
 #include "Engine/Project.h"
+#include "Engine/PythonObjectRef.h"
 #include "Engine/ReadNode.h"
 #include "Engine/RotoLayer.h"
 #include "Engine/RotoPaint.h"
@@ -998,6 +999,17 @@ lockNodes(const NodesWList& nodes)
     return locked;
 }
 
+// The Roto or RotoPaint node of the shape or stroke item (whose internal nodes this node is one of), or null: its
+// RotoContext is gone while it is being destroyed, with its items, which disconnect and deactivate their internal
+// nodes (#2615: the context was never destroyed before, since the Python attribute of its node leaked)
+static NodePtr
+getRotoNodeOfItem(const RotoDrawableItemPtr& item)
+{
+    const RotoContextPtr context = item ? item->getContext() : RotoContextPtr();
+
+    return context ? context->getNode() : NodePtr();
+}
+
 bool
 Node::computeHashInternal()
 {
@@ -1024,10 +1036,7 @@ Node::computeHashInternal()
 
         ///append all inputs hash
         RotoDrawableItemPtr attachedStroke = _imp->paintStroke.lock();
-        NodePtr attachedStrokeContextNode;
-        if (attachedStroke) {
-            attachedStrokeContextNode = attachedStroke->getContext()->getNode();
-        }
+        const NodePtr attachedStrokeContextNode = getRotoNodeOfItem(attachedStroke);
         {
             ViewerInstance* isViewer = dynamic_cast<ViewerInstance*>( _imp->effect.get() );
 
@@ -1120,7 +1129,7 @@ Node::computeHashOfThisNode()
 
         //Since the rotopaint node is connected to the internal nodes of the tree, don't change their hash
         RotoDrawableItemPtr attachedStroke = (*it)->getAttachedRotoItem();
-        if ( isRotoPaint && attachedStroke && (attachedStroke->getContext()->getNode().get() == this) ) {
+        if ( isRotoPaint && (getRotoNodeOfItem(attachedStroke).get() == this) ) {
             continue;
         }
         nodesToVisit.push_back(*it);
@@ -4821,8 +4830,9 @@ Node::getRotoAge() const
     }
 
     RotoDrawableItemPtr item = _imp->paintStroke.lock();
-    if (item) {
-        return item->getContext()->getAge();
+    RotoContextPtr context = item ? item->getContext() : RotoContextPtr();
+    if (context) {
+        return context->getAge();
     }
 
     return 0;
@@ -7413,17 +7423,17 @@ Node::shouldCacheOutput(bool isFrameVaryingOrAnimated,
                 return true;
             }
 
-            RotoDrawableItemPtr attachedStroke = _imp->paintStroke.lock();
-            if ( attachedStroke && attachedStroke->getContext()->getNode()->isSettingsPanelVisible() ) {
+            const NodePtr attachedStrokeContextNode = getRotoNodeOfItem( _imp->paintStroke.lock() );
+            if ( attachedStrokeContextNode && attachedStrokeContextNode->isSettingsPanelVisible() ) {
                 ///Internal RotoPaint tree and the Roto node has its settings panel opened, cache it.
                 return true;
             }
         } else {
             // outputs == 0, never cache, unless explicitly set or rotopaint internal node
-            RotoDrawableItemPtr attachedStroke = _imp->paintStroke.lock();
+            const NodePtr attachedStrokeContextNode = getRotoNodeOfItem( _imp->paintStroke.lock() );
 
             return isForceCachingEnabled() || appPTR->isAggressiveCachingEnabled() ||
-                   ( attachedStroke && attachedStroke->getContext()->getNode()->isSettingsPanelVisible() );
+                   ( attachedStrokeContextNode && attachedStrokeContextNode->isSettingsPanelVisible() );
         }
     }
 
@@ -8132,9 +8142,8 @@ Node::declareNodeVariableToPython(const std::string& nodeName)
     std::string appID = getApp()->getAppIDString();
     std::string nodeFullName = appID + "." + nodeName;
     bool alreadyDefined = false;
-    PyObject* nodeObj = NATRON_PYTHON_NAMESPACE::getAttrRecursive(nodeFullName, mainModule, &alreadyDefined);
-    assert(nodeObj);
-    Q_UNUSED(nodeObj);
+    const PythonObjectRef nodeObj = NATRON_PYTHON_NAMESPACE::getAttrRecursive(nodeFullName, mainModule, &alreadyDefined);
+    assert( nodeObj.get() );
 
     if (!alreadyDefined) {
         std::stringstream ss;
@@ -8208,9 +8217,8 @@ Node::deleteNodeVariableToPython(const std::string& nodeName)
     QString appID = QString::fromUtf8( getApp()->getAppIDString().c_str() );
     std::string nodeFullName = appID.toStdString() + "." + nodeName;
     bool alreadyDefined = false;
-    PyObject* nodeObj = NATRON_PYTHON_NAMESPACE::getAttrRecursive(nodeFullName, appPTR->getMainModule(), &alreadyDefined);
-    assert(nodeObj);
-    Q_UNUSED(nodeObj);
+    const PythonObjectRef nodeObj = NATRON_PYTHON_NAMESPACE::getAttrRecursive(nodeFullName, appPTR->getMainModule(), &alreadyDefined);
+    assert( nodeObj.get() );
     if (alreadyDefined) {
         std::string script = "del " + nodeFullName;
         std::string err;
@@ -8253,9 +8261,9 @@ Node::declarePythonFields()
     std::string appID = getApp()->getAppIDString();
     bool alreadyDefined = false;
     std::string nodeFullName = appID + "." + nodeName;
-    PyObject* nodeObj = NATRON_PYTHON_NAMESPACE::getAttrRecursive(nodeFullName, NATRON_PYTHON_NAMESPACE::getMainModule(), &alreadyDefined);
+    const PythonObjectRef nodeRef = NATRON_PYTHON_NAMESPACE::getAttrRecursive(nodeFullName, NATRON_PYTHON_NAMESPACE::getMainModule(), &alreadyDefined);
+    PyObject* const nodeObj = nodeRef.get();
     assert(nodeObj);
-    Q_UNUSED(nodeObj);
     if (!alreadyDefined) {
         qDebug() << QString::fromUtf8("declarePythonFields(): attribute ") + QString::fromUtf8( nodeFullName.c_str() ) + QString::fromUtf8(" is not defined");
         throw std::logic_error(std::string("declarePythonFields(): attribute ") + nodeFullName + " is not defined");
@@ -8326,14 +8334,13 @@ Node::removeParameterFromPython(const std::string& parameterName)
     }
     std::string nodeFullName = appID + "." + nodeName;
     bool alreadyDefined = false;
-    PyObject* nodeObj = NATRON_PYTHON_NAMESPACE::getAttrRecursive(nodeFullName, NATRON_PYTHON_NAMESPACE::getMainModule(), &alreadyDefined);
-    assert(nodeObj);
-    Q_UNUSED(nodeObj);
+    const PythonObjectRef nodeObj = NATRON_PYTHON_NAMESPACE::getAttrRecursive(nodeFullName, NATRON_PYTHON_NAMESPACE::getMainModule(), &alreadyDefined);
+    assert( nodeObj.get() );
     if (!alreadyDefined) {
         qDebug() << QString::fromUtf8("removeParameterFromPython(): attribute ") + QString::fromUtf8( nodeFullName.c_str() ) + QString::fromUtf8(" is not defined");
         throw std::logic_error(std::string("removeParameterFromPython(): attribute ") + nodeFullName + " is not defined");
     }
-    assert( PyObject_HasAttrString( nodeObj, parameterName.c_str() ) );
+    assert( PyObject_HasAttrString( nodeObj.get(), parameterName.c_str() ) );
     std::string script = NATRON_PYTHON_NAMESPACE::pythonDelAttr(nodeFullName, parameterName);
     if ( !appPTR->isBackground() ) {
         getApp()->printAutoDeclaredVariable(script);

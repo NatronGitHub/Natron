@@ -18,7 +18,8 @@
 
 // The cache of the results of the Python expressions of a parameter (Knob<T>::_exprRes): a result computed
 // while a parameter used by the expression changed, e.g. in the GUI or in another thread during a render,
-// must not be stored, else it is used until the next change (#1309).
+// must not be stored, else it is used until the next change (#1309). The value that an expression gives the Curve
+// Editor is released (#2615).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -46,6 +47,7 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/Project.h"
+#include "Engine/PythonObjectRef.h"
 #include "Engine/TimeLine.h"
 
 #include "OfxTestPlugin.h"
@@ -473,4 +475,34 @@ TEST_F(KnobExpressionCacheTest, AnExpressionThatFailsAtFrame0IsAccepted)
         EXPECT_NEAR( 10., to->getValueAtTime(5.), 1e-9 );
     }
     to->clearExpression(0, true);
+}
+
+// The value of an expression that the Curve Editor draws (getValueAtWithExpression(), evaluateExpression_pod()) was
+// never released: one Python object leaked per sample at each repaint (#2615). The frames are not the timeline's, so
+// that no result is cached and each read evaluates the expression.
+TEST_F(KnobExpressionCacheTest, TheValueOfAnExpressionDrawnByTheCurveEditorIsReleased)
+{
+    if ( skipped() ) {
+        return;
+    }
+    KnobDoublePtr to = knob("doubleTo");
+    ASSERT_TRUE(to);
+    std::string err;
+    // a float that is not shared with other code: only __main__ and the results of the expression refer to it
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("natronTestValue2615 = 1.5e300\n", &err, 0) ) << err;
+    to->setExpression(0, "natronTestValue2615", false /*hasRetVariable*/, false /*failIfInvalid*/);
+    ASSERT_FALSE( to->getExpression(0).empty() );
+    {
+        PythonGILLocker pgl;
+        const PythonObjectRef value( PyObject_GetAttrString(NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::getMainModule(), "natronTestValue2615") );
+        ASSERT_TRUE( value.get() );
+        EXPECT_EQ( 1.5e300, to->getValueAtWithExpression(100., ViewIdx(0), 0) );
+        const Py_ssize_t count = Py_REFCNT( value.get() );
+        for (int frame = 101; frame <= 110; ++frame) {
+            EXPECT_EQ( 1.5e300, to->getValueAtWithExpression(frame, ViewIdx(0), 0) );
+        }
+        EXPECT_EQ( count, Py_REFCNT( value.get() ) ) << "a reference leaked at each evaluation";
+    }
+    to->clearExpression(0, true);
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("del natronTestValue2615\n", &err, 0) ) << err;
 }

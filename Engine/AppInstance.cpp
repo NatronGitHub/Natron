@@ -95,6 +95,7 @@ CLANG_DIAG_ON(unknown-pragmas)
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/ProcessHandler.h"
+#include "Engine/PythonObjectRef.h"
 #include "Engine/PythonUndoGroup.h"
 #include "Engine/ReadNode.h"
 #include "Engine/Settings.h"
@@ -1253,38 +1254,19 @@ AppInstance::loadInternal(const CLArgs& cl,
 NATRON_NAMESPACE_ANONYMOUS_ENTER
 
 // A new Python dictionary, released with the GIL taken when it goes out of scope, even through an exception
-// (C++ Core Guidelines R.1). get() is NULL if it could not be created.
-class PythonDictionary
+// (C++ Core Guidelines R.1). get() is null if it could not be created.
+PythonObjectRef
+newPythonDictionary()
 {
-public:
-    PythonDictionary()
-    {
-        PythonGILLocker pgl;
-        _dict = PyDict_New(); // new reference
-        if (!_dict) {
-            PyErr_Clear();
-        }
+    PythonGILLocker pgl;
+    PythonObjectRef dict( PyDict_New() ); // a new reference
+
+    if ( !dict.get() ) {
+        PyErr_Clear();
     }
 
-    ~PythonDictionary()
-    {
-        if (_dict) {
-            PythonGILLocker pgl;
-            Py_DECREF(_dict);
-        }
-    }
-
-    PythonDictionary(const PythonDictionary&) = delete;
-    PythonDictionary& operator=(const PythonDictionary&) = delete;
-
-    PyObject* get() const
-    {
-        return _dict;
-    }
-
-private:
-    PyObject* _dict;
-};
+    return dict;
+}
 
 NATRON_NAMESPACE_ANONYMOUS_EXIT
 
@@ -1381,7 +1363,7 @@ AppInstance::loadPythonScript(const QFileInfo& file)
                 FlagIncrementer flag(&_imp->_creatingGroup, &_imp->creatingGroupMutex);
                 InputsConnectedInNodeTree_RAII inputsConnected(this);
                 CreatingNodeTreeFlag_RAII createNodeTree( shared_from_this() );
-                const PythonDictionary locals;
+                const PythonObjectRef locals = newPythonDictionary();
                 if ( !locals.get() ) {
                     return false;
                 }

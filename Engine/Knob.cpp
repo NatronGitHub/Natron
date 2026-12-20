@@ -63,6 +63,7 @@
 #include "Engine/Node.h"
 #include "Engine/ParallelRenderArgs.h"
 #include "Engine/Project.h"
+#include "Engine/PythonObjectRef.h"
 #include "Engine/StringAnimationManager.h"
 #include "Engine/TLSHolder.h"
 #include "Engine/TimeLine.h"
@@ -3817,8 +3818,9 @@ catchErrors(PyObject* mainModule,
                 errorObj = PyObject_GetAttrString(errCatcher, "value"); //get the  stderr from our catchErr object, new ref
                 assert(errorObj);
                 *error = NATRON_PYTHON_NAMESPACE::PyStringToStdString(errorObj);
-                PyObject* unicode = PyUnicode_FromString("");
+                PyObject* unicode = PyUnicode_FromString(""); // a new reference, not stolen by PyObject_SetAttrString()
                 PyObject_SetAttrString(errCatcher, "value", unicode);
+                Py_XDECREF(unicode);
                 Py_DECREF(errorObj);
                 Py_DECREF(errCatcher);
             }
@@ -3990,8 +3992,7 @@ KnobHelper::setName(const std::string & name,
             newPotentialQualifiedName += finalName;
 
             bool isAttrDefined = false;
-            PyObject* obj = NATRON_PYTHON_NAMESPACE::getAttrRecursive(newPotentialQualifiedName, appPTR->getMainModule(), &isAttrDefined);
-            Q_UNUSED(obj);
+            const PythonObjectRef obj( NATRON_PYTHON_NAMESPACE::getAttrRecursive(newPotentialQualifiedName, appPTR->getMainModule(), &isAttrDefined) );
             if (isAttrDefined) {
                 QString message = tr("A Python attribute with the name %1 already exists.").arg(QString::fromUtf8(newPotentialQualifiedName.c_str()));
                 if (throwExceptions) {

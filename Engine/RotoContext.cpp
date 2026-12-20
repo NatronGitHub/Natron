@@ -772,6 +772,18 @@ RotoContext::removeItemRecursively(const RotoItemPtr& item,
             }
         }
     }
+    {
+        // Nor is it the last item inserted or locked any longer: the context kept it alive, with its parameters and
+        // internal nodes, until another item was inserted or locked (the undo commands keep the items they remove).
+        // Those are read only by the handlers of itemInserted() and itemLockedChanged(), which have already run.
+        QMutexLocker l(&_imp->rotoContextMutex);
+        if (_imp->lastInsertedItem == item) {
+            _imp->lastInsertedItem.reset();
+        }
+        if (_imp->lastLockedItem == item) {
+            _imp->lastLockedItem.reset();
+        }
+    }
     Q_EMIT itemRemoved(item, (int)reason);
 }
 

@@ -153,6 +153,7 @@
 #include "Engine/ProcessHandler.h" // ProcessInputChannel
 #include "Engine/Project.h"
 #include "Engine/PrecompNode.h"
+#include "Engine/PythonObjectRef.h"
 #include "Engine/ReadNode.h"
 #include "Engine/RotoPaint.h"
 #include "Engine/RotoSmear.h"
@@ -5601,10 +5602,12 @@ getGroupInfosFromQtResourceFile(const std::string& resourceFileName,
     if (!moduleCode) {
         return false;
     }
-    PyObject* module = PyImport_ExecCodeModule(moduleName, moduleCode);
+    PyObject* module = PyImport_ExecCodeModule(moduleName, moduleCode); // a new reference; sys.modules keeps one
+    Py_DECREF(moduleCode); // a new reference
     if (!module) {
         return false;
     }
+    Py_DECREF(module);
 
     //Now that the module is loaded, use the regular version
     return getGroupInfosInternal(modulePath, pythonModule, pluginID, pluginLabel, iconFilePath, grouping, description, isToolset, version);
@@ -5725,55 +5728,50 @@ NATRON_PYTHON_NAMESPACE::getFunctionArguments(const std::string& pyFunc,
             }
             if ( (PyTuple_GetItem(args_specObj, 1) != Py_None) || (PyTuple_GetItem(args_specObj, 2) != Py_None) ) {
                 error->append("Function contains variadic arguments which is unsupported.");
-
-                return;
             }
         }
+        Py_DECREF(args_specObj); // a new reference
     }
 }
 
-/**
- * @brief Given a fullyQualifiedName, e.g: app1.Group1.Blur1
- * this function returns the PyObject attribute of Blur1 if it is defined, or Group1 otherwise
- * If app1 or Group1 does not exist at this point, this is a failure.
- **/
-PyObject*
+// The references of the levels above the result are released here. It kept them all, so that every lookup leaked a
+// reference to each level, e.g. to the Effect of a node, which was never freed, and for a Roto or RotoPaint node to its
+// RotoContext through its roto attribute, with its shapes and their internal nodes (#2615).
+PythonObjectRef
 NATRON_PYTHON_NAMESPACE::getAttrRecursive(const std::string& fullyQualifiedName,
                                           PyObject* parentObj,
                                           bool* isDefined)
 {
 #ifdef NATRON_RUN_WITHOUT_PYTHON
 
-    return 0;
+    return PythonObjectRef();
 #endif
-    std::size_t foundDot = fullyQualifiedName.find(".");
-    std::string attrName = foundDot == std::string::npos ? fullyQualifiedName : fullyQualifiedName.substr(0, foundDot);
-    PyObject* obj = 0;
-    {
-        PythonGILLocker pgl;
-        if ( PyObject_HasAttrString( parentObj, attrName.c_str() ) ) {
-            obj = PyObject_GetAttrString( parentObj, attrName.c_str() );
+    PythonGILLocker pgl;
+    PyObject* obj = parentObj; // a new reference from here on
+    Py_INCREF(obj);
+    *isDefined = false;
+    std::size_t start = 0;
+    for (;;) {
+        const std::size_t foundDot = fullyQualifiedName.find('.', start);
+        const std::string attrName = fullyQualifiedName.substr(start, (foundDot == std::string::npos) ? std::string::npos : foundDot - start);
+        if ( !PyObject_HasAttrString( obj, attrName.c_str() ) ) {
+            // not defined: the last level that is (the parent if attrName is the last level)
+            return PythonObjectRef(obj);
         }
-    }
-    ///We either found the parent object or we are on the last object in which case we return the parent
-    if (!obj) {
-        //assert(fullyQualifiedName.find(".") == std::string::npos);
-        *isDefined = false;
+        PyObject* child = PyObject_GetAttrString( obj, attrName.c_str() ); // a new reference
+        if (!child) {
+            PyErr_Clear();
 
-        return parentObj;
-    } else {
-        std::string recurseName;
-        if (foundDot != std::string::npos) {
-            recurseName = fullyQualifiedName;
-            recurseName.erase(0, foundDot + 1);
+            return PythonObjectRef(obj);
         }
-        if ( !recurseName.empty() ) {
-            return NATRON_PYTHON_NAMESPACE::getAttrRecursive(recurseName, obj, isDefined);
-        } else {
+        Py_DECREF(obj);
+        obj = child;
+        if (foundDot == std::string::npos) {
             *isDefined = true;
 
-            return obj;
+            return PythonObjectRef(obj);
         }
+        start = foundDot + 1;
     }
 }
 

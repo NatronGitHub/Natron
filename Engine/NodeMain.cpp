@@ -42,6 +42,7 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/ProjectSerialization.h" // ProjectBeingLoadedInfo
+#include "Engine/RotoContext.h"
 #include "Engine/GenericSchedulerThreadWatcher.h"
 #include "Engine/GPUContextPool.h"
 
@@ -859,6 +860,17 @@ Node::doDestroyNodeInternalEnd(bool autoReconnect)
     NodeGroup* isGrp = dynamic_cast<NodeGroup*>( _imp->effect.get() );
     if (isGrp) {
         isGrp->clearNodesBlocking();
+    }
+
+    // The internal nodes of the shapes and strokes of a Roto or RotoPaint node are in the project (the items create them
+    // with no group, RotoDrawableItem::createNodes()), not in the node: they go with it. They stayed in the project until
+    // it closed, and since the Python attribute of the node leaked its RotoContext, until Natron quit (#2615).
+    if (_imp->rotoContext) {
+        NodesList internalNodes;
+        _imp->rotoContext->getRotoPaintTreeNodes(&internalNodes);
+        for (const NodePtr& internalNode : internalNodes) {
+            internalNode->destroyNode(false /*blockingDestroy: they render only for it, and it no longer does*/, false /*autoReconnect*/);
+        }
     }
 
 

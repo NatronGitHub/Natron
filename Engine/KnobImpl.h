@@ -460,6 +460,7 @@ Knob<T>::evaluateExpression_pod(double time,
         //Strings should always fall here
         *value = 0.;
     }
+    Py_DECREF(ret); //< new ref
 
     return true;
 }
