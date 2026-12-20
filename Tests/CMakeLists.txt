@@ -775,7 +775,7 @@ set_property(TEST headless.pyplug_rebound_app headless.unsaved_project_path head
     APPEND PROPERTY ENVIRONMENT
     "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
 # a project saved by Natron 2.5.0 (Tests/data/Callbacks-2.5.ntp)
-set_property(TEST headless.callbacks_natron25 headless.track_names_not_code APPEND PROPERTY ENVIRONMENT "NATRON_TEST_DATA=${CMAKE_CURRENT_SOURCE_DIR}/data")
+set_property(TEST headless.callbacks_natron25 headless.track_names_not_code headless.keyword_track_attributes APPEND PROPERTY ENVIRONMENT "NATRON_TEST_DATA=${CMAKE_CURRENT_SOURCE_DIR}/data")
 # a PyPlug whose file name is not a module name, in a directory whose name has an apostrophe (#2785), next to a
 # __pycache__ directory
 set(_natron_test_quoted_pyplugs "${CMAKE_CURRENT_BINARY_DIR}/pyplugs O'Brien")

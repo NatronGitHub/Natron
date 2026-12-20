@@ -5168,6 +5168,48 @@ NATRON_PYTHON_NAMESPACE::isKeyword(const std::string& str)
     return false;
 }
 
+// A keyword, or __debug__, which Python refuses as an assigned attribute ("x.__debug__ = 1" is a SyntaxError), is
+// read, set and deleted through getattr(), setattr() and delattr(). It has only letters and underscores: no escaping.
+static bool
+needsQuotedAttr(const std::string& name)
+{
+    return NATRON_PYTHON_NAMESPACE::isKeyword(name) || name == "__debug__";
+}
+
+std::string
+NATRON_PYTHON_NAMESPACE::pythonGetAttr(const std::string& object,
+                                       const std::string& name)
+{
+    if ( needsQuotedAttr(name) ) {
+        return "getattr(" + object + ", \"" + name + "\")";
+    }
+
+    return object + "." + name;
+}
+
+std::string
+NATRON_PYTHON_NAMESPACE::pythonSetAttr(const std::string& object,
+                                       const std::string& name,
+                                       const std::string& value)
+{
+    if ( needsQuotedAttr(name) ) {
+        return "setattr(" + object + ", \"" + name + "\", " + value + ")";
+    }
+
+    return object + "." + name + " = " + value;
+}
+
+std::string
+NATRON_PYTHON_NAMESPACE::pythonDelAttr(const std::string& object,
+                                       const std::string& name)
+{
+    if ( needsQuotedAttr(name) ) {
+        return "delattr(" + object + ", \"" + name + "\")";
+    }
+
+    return "del " + object + "." + name;
+}
+
 bool
 NATRON_PYTHON_NAMESPACE::isPythonIdentifier(const std::string& str)
 {

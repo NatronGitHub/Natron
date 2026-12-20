@@ -125,7 +125,7 @@ TrackerContext::load(const TrackerContextSerialization& serialization)
     // track. Checked before the lock: isPythonIdentifier() takes the GIL.
     // A keyword is kept: TrackMarker::setScriptName() allows them, in Natron
     // 2.5 too (makeNameScriptFriendly()), and they are not code (their Python
-    // variable is a SyntaxError).
+    // attribute is set with setattr()).
     std::set<std::string> savedNames, names;
     for (std::list<TrackSerialization>::const_iterator it = serialization._tracks.begin(); it != serialization._tracks.end(); ++it) {
         savedNames.insert( it->getScriptName() );
@@ -1164,7 +1164,7 @@ TrackerContext::removeItemAsPythonField(const TrackMarkerPtr& item)
     std::string nodeName = getNode()->getFullyQualifiedName();
     std::string nodeFullName = appID + "." + nodeName;
     std::string err;
-    std::string script = "del " + nodeFullName + ".tracker." + item->getScriptName_mt_safe() + "\n";
+    std::string script = NATRON_PYTHON_NAMESPACE::pythonDelAttr(nodeFullName + ".tracker", item->getScriptName_mt_safe() ) + "\n";
 
     if ( !appPTR->isBackground() && !_imp->isLoading ) {
         getNode()->getApp()->printAutoDeclaredVariable(script);
@@ -1183,15 +1183,15 @@ TrackerContext::declareItemAsPythonField(const TrackMarkerPtr& item)
     std::string err;
     std::string itemName = item->getScriptName_mt_safe();
     std::stringstream ss;
+    // a track may be named with a keyword (see load()): app1.Tracker1.tracker.if is a SyntaxError
+    const std::string tracker = nodeFullName + ".tracker";
+    const std::string track = NATRON_PYTHON_NAMESPACE::pythonGetAttr(tracker, itemName);
 
-    ss << nodeFullName << ".tracker." << itemName << " = ";
-    ss << nodeFullName << ".tracker.getTrackByName(\"" << itemName + "\")\n";
-
+    ss << NATRON_PYTHON_NAMESPACE::pythonSetAttr(tracker, itemName, tracker + ".getTrackByName(\"" + itemName + "\")") << "\n";
 
     const KnobsVec& knobs = item->getKnobs();
     for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
-        ss << nodeFullName << ".tracker." << itemName << "." << (*it)->getName() << " = ";
-        ss << nodeFullName << ".tracker." << itemName << ".getParam(\"" << (*it)->getName() << "\")\n";
+        ss << NATRON_PYTHON_NAMESPACE::pythonSetAttr(track, (*it)->getName(), track + ".getParam(\"" + (*it)->getName() + "\")") << "\n";
     }
     std::string script = ss.str();
     if ( !appPTR->isBackground() && !_imp->isLoading ) {

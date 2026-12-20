@@ -3180,7 +3180,8 @@ KnobHelperPrivate::declarePythonVariables(bool addTab,
         NodePtr node = effect->getNode();
         assert(node);
         ss << tabStr << "thisNode = " << node->getScriptName_mt_safe() <<  "\n";
-        ss << tabStr << "thisParam = thisNode." << name << "\n";
+        // a user parameter may be named with a keyword (Node::declarePythonFields())
+        ss << tabStr << "thisParam = " << NATRON_PYTHON_NAMESPACE::pythonGetAttr("thisNode", name) << "\n";
         hasThisParam = true;
     } else if ( dynamic_cast<Project*>(holder) ) {
         // a parameter of the project settings: the same variables as the parameters of the nodes, but thisNode,
@@ -3356,9 +3357,9 @@ KnobHelper::validateExpressionInternal(const std::string& expression,
         assert(node);
         std::string nodeName = node->getFullyQualifiedName();
         std::string nodeFullName = appID + "." + nodeName;
-        exprFuncPrefix = nodeFullName + "." + getName() + ".";
+        exprFuncPrefix = NATRON_PYTHON_NAMESPACE::pythonGetAttr( nodeFullName, getName() ) + ".";
     } else {
-        exprFuncPrefix = appID + "." + getName() + ".";
+        exprFuncPrefix = NATRON_PYTHON_NAMESPACE::pythonGetAttr( appID, getName() ) + ".";
     }
 
     std::string exprFuncName;
@@ -5742,9 +5743,9 @@ KnobHelper::createDuplicateOnHolder(KnobHolder* otherHolder,
         NodeGroup* isCollecGroup = dynamic_cast<NodeGroup*>( collec.get() );
         std::stringstream ss;
         if (isCollecGroup) {
-            ss << "thisGroup." << newScriptName;
+            ss << NATRON_PYTHON_NAMESPACE::pythonGetAttr("thisGroup", newScriptName);
         } else {
-            ss << "app." << otherIsEffect->getNode()->getFullyQualifiedName() << "." << newScriptName;
+            ss << NATRON_PYTHON_NAMESPACE::pythonGetAttr("app." + otherIsEffect->getNode()->getFullyQualifiedName(), newScriptName);
         }
         // get(frame), not get(): get() returns the value at the current time, so a link
         // to an animated parameter would not be animated (#1336)
@@ -5832,7 +5833,7 @@ KnobI::getLinkExpression(const KnobIPtr& source,
     }
     const NodePtr targetNode = targetEffect ? targetEffect->getNode() : NodePtr();
     std::stringstream ss;
-    ss << expressionNodePrefix(effect->getNode(), targetNode) << "." << source->getName();
+    ss << NATRON_PYTHON_NAMESPACE::pythonGetAttr( expressionNodePrefix( effect->getNode(), targetNode ), source->getName() );
     ss << ".getValue(";
     if (source->getDimension() > 1) {
         if (sourceDimension == -1) {

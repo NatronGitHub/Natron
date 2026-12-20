@@ -292,6 +292,9 @@ TEST_F(ExpressionThisAppTest, LinkExpression)
     ASSERT_TRUE( bool(inSubGroup) );
     KnobDoublePtr groupParam = AppManager::createKnob<KnobDouble>(_group->getEffectInstance().get(), std::string("gain"), 1);
     groupParam->setName("gain");
+    // a user parameter named with a Python keyword, as Natron 2.5 allowed: its attribute is read with getattr()
+    KnobDoublePtr keywordParam = AppManager::createKnob<KnobDouble>(_group->getEffectInstance().get(), std::string("if"), 1);
+    keywordParam->setName("if");
     _group->declarePythonFields();
     KnobDoublePtr bFrom = doubleKnob(_b, "doubleFrom");
     KnobDoublePtr bD2 = doubleKnob(_b, "double2DTo");
@@ -314,6 +317,7 @@ TEST_F(ExpressionThisAppTest, LinkExpression)
         { _aFrom, 0, _bTo, 0, "thisApp." + a + ".doubleFrom.getValue() * curve(frame,0)" },
         { bFrom, 0, _bTo, 0, "thisNode.doubleFrom.getValue() * curve(frame,0)" },
         { groupParam, 0, _bTo, 0, "thisGroup.gain.getValue() * curve(frame,0)" },
+        { keywordParam, 0, _bTo, 0, "getattr(thisGroup, \"if\").getValue() * curve(frame,0)" },
         { doubleKnob(sibling, "doubleFrom"), 0, _bTo, 0, s + ".doubleFrom.getValue() * curve(frame,0)" },
         { doubleKnob(inSubGroup, "doubleFrom"), 0, _bTo, 0, g + "." + n + ".doubleFrom.getValue() * curve(frame,0)" },
         // all the dimensions, and one dimension of a 2D source

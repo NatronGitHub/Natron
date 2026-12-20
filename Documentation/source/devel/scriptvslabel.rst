@@ -141,6 +141,11 @@ in the tooltip when hovering the mouse on the label column.
 In command-line mode or via the *Script Editor* you can also get the script-name of an item
 with the :func:`getScriptName()<>` function of the :doc:`PythonReference/NatronEngine/Track` class.
 
+The script-name of a user parameter, of an item of a Roto node or of a track may be a Python
+keyword, such as ``if`` or ``None``. Its attribute exists, but ``app1.Tracker1.tracker.if`` is not
+valid Python: read it with ``getattr()``, as in ``getattr(app1.Tracker1.tracker, "if")``, or with
+the function that finds it by name, as in ``app1.Tracker1.tracker.getTrackByName("if")``.
+
 
 
 Knowing the script-name of a tab-widget:

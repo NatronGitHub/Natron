@@ -415,7 +415,8 @@ TrackMarker::setScriptName(const std::string& name)
         return false;
     }
 
-    TrackMarkerPtr existingItem = getContext()->getMarkerByName(name);
+    // the name that is set (a space becomes '_'), as RotoItem::setScriptName() checks it
+    TrackMarkerPtr existingItem = getContext()->getMarkerByName(cpy);
     if ( existingItem && (existingItem.get() != this) ) {
         return false;
     }

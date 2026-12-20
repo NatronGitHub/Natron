@@ -50,6 +50,7 @@
 #include <ofxImageEffect.h> // kOfxImageEffectFileParamName
 
 #include "Engine/AppInstance.h"
+#include "Engine/AppManager.h" // pythonGetAttr
 #include "Engine/Bezier.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/BezierCP.h"
@@ -2917,12 +2918,13 @@ exportUserKnob(int indentLevel,
     WRITE_STATIC_LINE("");
 
     if (group) {
-        QString grpFullName = fullyQualifiedNodeName + QString::fromUtf8(".") + QString::fromUtf8( group->getName().c_str() );
+        // a user parameter, page or group may be named with a keyword, as in Natron 2.5 (Node::declarePythonFields())
+        QString grpFullName = QString::fromUtf8( NATRON_PYTHON_NAMESPACE::pythonGetAttr( fullyQualifiedNodeName.toStdString(), group->getName() ).c_str() );
         WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("# Add the param to the group, no need to add it to the page");
         WRITE_INDENT(indentLevel); WRITE_STRING( grpFullName + QString::fromUtf8(".addParam(param)") );
     } else {
         assert(page);
-        QString pageFullName = fullyQualifiedNodeName + QString::fromUtf8(".") + QString::fromUtf8( page->getName().c_str() );
+        QString pageFullName = QString::fromUtf8( NATRON_PYTHON_NAMESPACE::pythonGetAttr( fullyQualifiedNodeName.toStdString(), page->getName() ).c_str() );
         WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("# Add the param to the page");
         WRITE_INDENT(indentLevel); WRITE_STRING( pageFullName + QString::fromUtf8(".addParam(param)") );
     }
@@ -2974,7 +2976,7 @@ exportUserKnob(int indentLevel,
     if (withValues) {
         exportKnobValues(indentLevel, knob, QString(), false, ts);
     }
-    WRITE_INDENT(indentLevel); WRITE_STRING( fullyQualifiedNodeName + QString::fromUtf8(".") + QString::fromUtf8( knob->getName().c_str() ) + QString::fromUtf8(" = param") );
+    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8( NATRON_PYTHON_NAMESPACE::pythonSetAttr(fullyQualifiedNodeName.toStdString(), knob->getName(), "param").c_str() ) );
     WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("del param");
 
     WRITE_STATIC_LINE("");
@@ -3325,9 +3327,9 @@ exportAllNodeKnobs(int indentLevel,
         WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("# Create the user parameters");
     }
     for (std::list<KnobPage*>::iterator it2 = userPages.begin(); it2 != userPages.end(); ++it2) {
-        WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode.") + QString::fromUtf8( (*it2)->getName().c_str() ) +
-                                                 QString::fromUtf8(" = lastNode.createPageParam(") + ESC( (*it2)->getName() ) + QString::fromUtf8(", ") +
-                                                 ESC( (*it2)->getLabel() ) + QString::fromUtf8(")") );
+        const QString createPage = QString::fromUtf8("lastNode.createPageParam(") + ESC( (*it2)->getName() ) + QString::fromUtf8(", ") +
+                                   ESC( (*it2)->getLabel() ) + QString::fromUtf8(")");
+        WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8( NATRON_PYTHON_NAMESPACE::pythonSetAttr( "lastNode", (*it2)->getName(), createPage.toStdString() ).c_str() ) );
         KnobsVec children =  (*it2)->getChildren();
         for (KnobsVec::const_iterator it3 = children.begin(); it3 != children.end(); ++it3) {
             exportUserKnob(indentLevel, *it3, QString::fromUtf8("lastNode"), 0, *it2, ts, exported == eExportedNodeKnobsAll);

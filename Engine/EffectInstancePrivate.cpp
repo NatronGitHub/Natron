@@ -36,6 +36,7 @@
 #include <thread>
 
 #include "Engine/AppInstance.h"
+#include "Engine/AppManager.h" // pythonGetAttr
 #include "Engine/GraphDepthGuard.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
@@ -568,7 +569,8 @@ EffectInstance::Implementation::runChangedParamCallback(KnobI* k,
     }
 
     std::stringstream ss;
-    ss << callback << "(" << thisNodeVar << "." << k->getName() << "," << thisNodeVar << "," << thisGroupVar << "," << appID
+    // a user parameter may be named with a keyword (Node::declarePythonFields())
+    ss << callback << "(" << NATRON_PYTHON_NAMESPACE::pythonGetAttr( thisNodeVar, k->getName() ) << "," << thisNodeVar << "," << thisGroupVar << "," << appID
        << ",";
     if (userEdited) {
         ss << "True";
