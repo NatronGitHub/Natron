@@ -12,6 +12,7 @@ plug-in, keeps the script's values, and that is not an error of the load. A proj
 PyPlug than the one found loads the instance from the nodes that it saved, with their values. In a project saved by
 Natron 2.5 the saved values go over the script's. A Python project (.py), which writes each PyPlug instance as its
 Group, restores the whole state of its nodes too.
+Skipped without openfx-misc's Roto, Merge, Transform and CornerPin (the PyPlug has a Roto node and a Tracker).
 """
 import os
 import re
@@ -107,7 +108,8 @@ def write(path, text):
 
 
 def main(app):
-    natronheadless.require_plugins("net.sf.openfx.RotoPlugin", "net.sf.openfx.MergePlugin")
+    natronheadless.require_plugins("net.sf.openfx.RotoPlugin", "net.sf.openfx.MergePlugin",
+                                   "net.sf.openfx.TransformPlugin", "net.sf.openfx.CornerPinPlugin")
     for plugin in (PYPLUG, OUTER):
         check(plugin in natron.getPluginIDs(), "%s not found: is Tests/data/pyplugs in NATRON_PLUGIN_PATH?" % plugin)
     # version 1 (version 2 is installed too)

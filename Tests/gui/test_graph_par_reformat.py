@@ -7,7 +7,8 @@
 # next to an output arrow, and for the connections that Natron makes: a node dropped onto another one
 # (Ctrl+Shift+drag), which creates a Merge, and a node created with another one selected (also a PyPlug), which
 # connects it (a Tracker or a Write too).
-# Needs openfx-misc (Rectangle, Merge, Reformat, NoOp), and NatronTestPassThrough (Tests/data/pyplugs).
+# Needs openfx-misc (Rectangle, Merge, Reformat, NoOp), and NatronTestPassThrough (Tests/data/pyplugs); the Tracker case
+# also needs openfx-misc's Transform and CornerPin, which the Tracker creates inside it.
 # NatronGuiTest: timeout 240 (about 70 s on Linux under Xvfb: many drags, dialogs and node creations)
 import NatronGuiTest
 from natrontest import *
@@ -529,7 +530,11 @@ check(out_merge.getInput(oa) is None and app.getNode(name) is None,
 
 # The NodeGroups that are not Groups (a Tracker, a Write) are connected and placed when they are created, as before:
 # created with Tab and a Rectangle selected, each one gets it as its input and sits below it
-created_groups = [("fr.inria.built-in.Tracker", "Tracker")]
+created_groups = []
+if all(p in natron.getPluginIDs() for p in ("net.sf.openfx.TransformPlugin", "net.sf.openfx.CornerPinPlugin")):
+    created_groups.append(("fr.inria.built-in.Tracker", "Tracker"))
+else:
+    print("no Transform or CornerPin plug-in (openfx-misc), which the Tracker needs: the Tracker case is left out")
 if any(natron.getPluginIDs(w) for w in ("fr.inria.openfx.WriteOIIO", "fr.inria.openfx.WritePNG")):
     created_groups.append(("fr.inria.built-in.Write", "Write"))
 else:

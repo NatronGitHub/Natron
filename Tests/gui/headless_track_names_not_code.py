@@ -5,8 +5,8 @@ name read from the project: a project whose track name was an expression ran it 
 is not a Python identifier, or that an earlier track has, is now replaced with a new one, as for a new track; the other
 names are kept. A keyword is kept, as Natron 2.5 kept it (#3070): it is not code, and Track.setScriptName() allows it,
 in 2.5 too (Tests/data/Callbacks-2.5.ntp, saved by Natron 2.5.0, has a track named "if"), so that a name given in this
-version is also kept once the project is saved and opened again. Built-in nodes only; needs NATRON_TEST_DATA
-(Tests/data, set by Tests/CMakeLists.txt).
+version is also kept once the project is saved and opened again. Skipped without openfx-misc's Transform and
+CornerPin, which the Tracker creates inside it; needs NATRON_TEST_DATA (Tests/data, set by Tests/CMakeLists.txt).
 """
 
 import builtins
@@ -19,6 +19,7 @@ import NatronEngine
 import natronheadless
 
 FORMATS = NatronEngine.Natron.ProjectFileFormatEnum
+TRACKER_PLUGINS = ("net.sf.openfx.TransformPlugin", "net.sf.openfx.CornerPinPlugin")  # inside every Tracker
 RAN = "natronTestTrackNameRan"  # the attribute of builtins that the hostile name sets
 check = natronheadless.check
 
@@ -40,6 +41,7 @@ def load(app, path):
 
 
 def main(app):
+    natronheadless.require_plugins(*TRACKER_PLUGINS)
     tracker_node = app.createNode("fr.inria.built-in.Tracker")
     tracker_node.setScriptName("Tracker1")
     tracker = tracker_node.getTrackerContext()
