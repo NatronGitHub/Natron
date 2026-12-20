@@ -2224,24 +2224,6 @@ AppInstance::createReader(const std::string& filename,
 {
     std::string pluginID;
 
-#ifndef NATRON_ENABLE_IO_META_NODES
-
-    std::map<std::string, std::string> readersForFormat;
-    appPTR->getCurrentSettings()->getFileFormatsForReadingAndReader(&readersForFormat);
-    QString fileCpy = QString::fromUtf8( filename.c_str() );
-    QString extq = QtCompat::removeFileExtension(fileCpy).toLower();
-    std::string ext = extq.toStdString();
-    std::map<std::string, std::string>::iterator found = readersForFormat.find(ext);
-    if ( found == readersForFormat.end() ) {
-        Dialogs::errorDialog( tr("Reader").toStdString(),
-                              tr("No plugin capable of decoding %1 was found").arg(extq).toStdString(), false );
-
-        return NodePtr();
-    }
-    pluginID = found->second;
-    CreateNodeArgs args(QString::fromUtf8( found->second.c_str() ), reason, group);
-#endif
-
     args.addParamDefaultValue<std::string>(kOfxImageEffectFileParamName, filename);
     std::string canonicalFilename = filename;
     getProject()->canonicalizePath(canonicalFilename);
@@ -2262,24 +2244,6 @@ AppInstance::createWriter(const std::string& filename,
                           int firstFrame,
                           int lastFrame)
 {
-#ifndef NATRON_ENABLE_IO_META_NODES
-    std::map<std::string, std::string> writersForFormat;
-    appPTR->getCurrentSettings()->getFileFormatsForWritingAndWriter(&writersForFormat);
-
-    QString fileCpy = QString::fromUtf8( filename.c_str() );
-    QString extq = QtCompat::removeFileExtension(fileCpy).toLower();
-    std::string ext = extq.toStdString();
-    std::map<std::string, std::string>::iterator found = writersForFormat.find(ext);
-    if ( found == writersForFormat.end() ) {
-        Dialogs::errorDialog( tr("Writer").toStdString(),
-                              tr("No plugin capable of encoding %1 was found.").arg(extq).toStdString(), false );
-
-        return NodePtr();
-    }
-
-
-    CreateNodeArgs args(QString::fromUtf8( found->second.c_str() ), reason, collection);
-#endif
     args.addParamDefaultValue<std::string>(kOfxImageEffectFileParamName, filename);
     if ( (firstFrame != std::numeric_limits<int>::min()) && (lastFrame != std::numeric_limits<int>::max()) ) {
         args.addParamDefaultValue<int>("frameRange", 2);
@@ -2411,7 +2375,6 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
     }
 
 
-#ifdef NATRON_ENABLE_IO_META_NODES
     NodePtr argsIOContainer = args.getProperty<NodePtr>(kCreateNodeArgsPropMetaNodeContainer);
     //If it is a reader or writer, create a ReadNode or WriteNode
     if (!argsIOContainer) {
@@ -2433,7 +2396,6 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
             findId = QString::fromUtf8(PLUGINID_NATRON_WRITE);
         }
     }
-#endif
 
     try {
         // a project's node (.ntp, or the script of a Python project) keeps its major version with its highest minor,

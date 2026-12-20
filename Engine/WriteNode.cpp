@@ -679,7 +679,7 @@ WriteNodePrivate::createReadNodeAndConnectGraph(const std::string& filename)
 
         readBackNode = _publicInterface->getApp()->createNode(args);
         // The default values above only reach the decoder's own params when the decoder is the OpenFX
-        // reader itself: a Read node (NATRON_ENABLE_IO_META_NODES) gets only the file name at its creation,
+        // reader itself: a Read node gets only the file name at its creation,
         // and creates its decoder afterwards, which guesses the range from the files on disk (#1785).
         setReadNodeOriginalFrameRange();
     }

@@ -618,7 +618,6 @@ ViewerTab::getOverlayCursorFor(const NodePtr& node,
         return false;
     }
     NodePtr resourcesNode = node;
-#ifdef NATRON_ENABLE_IO_META_NODES
     // The overlay of a Read/Write node is the one of its embedded reader/writer plug-in
     // (see ReadNode::getOverlayCursor): the image is in the resources of that plug-in.
     NodePtr embeddedNode;
@@ -630,7 +629,6 @@ ViewerTab::getOverlayCursorFor(const NodePtr& node,
     if (embeddedNode) {
         resourcesNode = embeddedNode;
     }
-#endif
     QString resourcesPath = QString::fromUtf8( resourcesNode->getPluginResourcesPath().c_str() );
     if ( !resourcesPath.isEmpty() && !resourcesPath.endsWith( QLatin1Char('/') ) ) {
         resourcesPath += QLatin1Char('/');

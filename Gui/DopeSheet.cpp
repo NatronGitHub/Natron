@@ -39,9 +39,6 @@
 #include <QUndoStack>
 
 // Natron includes
-#ifndef NATRON_ENABLE_IO_META_NODES
-#include "Engine/AppInstance.h"
-#endif
 #include "Engine/GroupInput.h"
 #include "Engine/GroupOutput.h"
 #include "Engine/Knob.h"
@@ -349,11 +346,7 @@ DopeSheet::addNode(NodeGuiPtr nodeGui)
     EffectInstancePtr effectInstance = node->getEffectInstance();
     std::string pluginID = node->getPluginID();
 
-#ifndef NATRON_ENABLE_IO_META_NODES
-    if ( ReadNode::isBundledReader( pluginID, node->getApp()->wasProjectCreatedWithLowerCaseIDs() ) ) {
-#else
     if (pluginID == PLUGINID_NATRON_READ) {
-#endif
         nodeType = eDopeSheetItemTypeReader;
     } else if (effectInstance->getPluginID() == PLUGINID_NATRON_GROUP) {
         nodeType = eDopeSheetItemTypeGroup;
@@ -595,11 +588,7 @@ DopeSheet::getNearestReader(DSNode *timeNode) const
         return lockedNodes( node->getGuiInputs() );
     };
     const auto isReader = [](const NodePtr& node) {
-#ifndef NATRON_ENABLE_IO_META_NODES
-        return ReadNode::isBundledReader( node->getPluginID(), node->getApp()->wasProjectCreatedWithLowerCaseIDs() );
-#else
         return node->getPluginID() == PLUGINID_NATRON_READ;
-#endif
     };
 
     return findNearest(timeNode->getInternalNode().get(), inputs, isReader);
