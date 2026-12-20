@@ -671,9 +671,7 @@ Settings::restoreGPUDevices(GPUApi api)
     const std::vector<int> enabled = GPUDevices::enabled(devices, stored,
                                                          [backend](const GPUDeviceInfo& d, const std::string& key) { return backend->matchesByFallback(d, key); },
                                                          &missing,
-                                                         [backend](const GPUDeviceInfo& d) {
-                                                             return !d.software || backend->softwareAllowed();
-                                                         });
+                                                         [backend](const GPUDeviceInfo& d) { return backend->canRender(d); });
     for (const std::string& m : missing) {
         const QString message = tr("The %1 device \"%2\" chosen in the Preferences is not available: rendering on the default device.")
                                 .arg( QString::fromUtf8( gpuApiName(api) ) ).arg( QString::fromUtf8( m.c_str() ) );
@@ -2796,7 +2794,7 @@ Settings::onKnobValueChanged(KnobI* k,
             }
             if ( enabled.empty() ) {
                 enabled = GPUDevices::enabled( devices, std::vector<std::string>(), GPUDevices::FallbackMatch(), nullptr,
-                                               [backend](const GPUDeviceInfo& d) { return !d.software || backend->softwareAllowed(); } );
+                                               [backend](const GPUDeviceInfo& d) { return backend->canRender(d); } );
             }
             knobs.devices->setValue(keys);
             applyGPUDevices(deviceApi, enabled);
