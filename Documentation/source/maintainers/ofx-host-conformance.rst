@@ -18,6 +18,8 @@ newer OFX API version. Natron advertises OFX API 1.5
    function, method or variable, not line numbers, so that they stay valid when
    the code moves. Every name they give was checked against Natron RB-2.6 at
    70773e0132 (2026-12-20), with HostSupport at b405a80f.
+   Packaging K14, image effects 7.1 and 7.6 and parameters S5 were checked
+   again with HostSupport fa19ba4a.
 
    Verdict counts per area, over the table rows. A row with a mixed verdict is
    counted by its first word. The image-effect page has one row without a

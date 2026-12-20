@@ -376,7 +376,10 @@ TEST_F(OpenGLRender, OutputWithoutTextureFormatRendersOnTheCPU)
 }
 
 // A node rendered with OpenGL, then destroyed: kOfxActionOpenGLContextDetached is sent for each
-// kOfxActionOpenGLContextAttached (#1983: Detached was skipped while a render held the context data)
+// kOfxActionOpenGLContextAttached (#1983: Detached was skipped while a render held the context data). Each Attached
+// gets outArgs with Natron's context data (kNatronOfxImageEffectPropOpenGLContextData, ofxNatron.h), and each Detached
+// gets it back in its inArgs: HostSupport passes them only to a host that offers the Natron extension
+// (kNatronOfxHostIsNatron on the host descriptor, openfx fa19ba4a), and "set to NULL" otherwise (ofxGPURender.h).
 TEST_F(OpenGLRender, DestroyedNodeIsDetached)
 {
     if ( !canRunTest() ) {
@@ -385,6 +388,8 @@ TEST_F(OpenGLRender, DestroyedNodeIsDetached)
     NatronTest::ScopedOpenGLRendering enabler;
     const int attach = counter("GLDraw.attach");
     const int detach = counter("GLDraw.detach");
+    const int attachData = counter("GLDraw.attachData");
+    const int detachData = counter("GLDraw.detachData");
     {
         NatronTest::NodeScope nodes;
         NodePtr generator = nodes.create(kNatronTestPluginGenerator);
@@ -397,6 +402,8 @@ TEST_F(OpenGLRender, DestroyedNodeIsDetached)
         EXPECT_LE( 1, counter("GLDraw.attach") - attach );
     }
     EXPECT_EQ( counter("GLDraw.attach") - attach, counter("GLDraw.detach") - detach ) << "an attachment was never detached";
+    EXPECT_EQ( counter("GLDraw.attach") - attach, counter("GLDraw.attachData") - attachData ) << "Attached without the context data";
+    EXPECT_EQ( counter("GLDraw.detach") - detach, counter("GLDraw.detachData") - detachData ) << "Detached without the context data";
 }
 
 // Generator -> gradient (GLDraw, OpenGL "true") -> TileFetcher, whose tiles, rendered in parallel, fetch the gradient in
