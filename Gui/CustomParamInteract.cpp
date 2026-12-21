@@ -61,7 +61,6 @@ NATRON_NAMESPACE_ENTER
 struct CustomParamInteractPrivate
 {
     KnobGuiWPtr knob;
-    OFX::Host::Param::Instance* ofxParam;
     OfxParamOverlayInteractPtr entryPoint;
     QSize preferredSize;
     QSize minimumSize; // kOfxParamPropInteractMinimumSize, rounded up
@@ -75,7 +74,6 @@ struct CustomParamInteractPrivate
                                void* ofxParamHandle,
                                const OfxParamOverlayInteractPtr & entryPoint)
         : knob(knob)
-        , ofxParam(0)
         , entryPoint(entryPoint)
         , preferredSize()
         , minimumSize()
@@ -85,9 +83,9 @@ struct CustomParamInteractPrivate
         , savedTexture(0)
         , inPaintGL(false)
     {
-        assert(entryPoint && ofxParamHandle);
-        ofxParam = reinterpret_cast<OFX::Host::Param::Instance*>(ofxParamHandle);
-        assert( ofxParam->verifyMagic() );
+        // the handle of a param (Natron's own, KnobHelper::getOfxParamHandle())
+        assert( entryPoint && OFX::Host::Param::paramBaseFromHandle( static_cast<OfxParamHandle>(ofxParamHandle) ) );
+        Q_UNUSED(ofxParamHandle);
 
         entryPoint->getPixelAspectRatio(par); // kOfxParamPropInteractSizeAspect, a double
         int pW, pH;
