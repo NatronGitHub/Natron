@@ -72,6 +72,7 @@
 #include "Global/GlobalDefines.h"
 
 #include "Engine/AppManager.h"
+#include "Engine/EffectInstance.h"
 #include "Engine/GPURender.h"
 #include "Engine/Node.h"
 #include "Engine/Plugin.h"
@@ -749,6 +750,47 @@ py_holdRenderingOf(PyObject* /*self*/,
     }
     heldRenders().setters.push_back( std::make_shared<RenderingFlagSetter>(node) );
     Py_RETURN_NONE;
+}
+
+// Sets a message on the node, then clears it as EffectInstance::clearPersistentMessage() does, with another message
+// set as soon as the first is cleared, as when a render of the node sets one meanwhile (by a direct connection to
+// Node::persistentMessageChanged(), which the clear emits before it returns). Returns the message of the node then.
+PyObject*
+py_clearPersistentMessageSetAgain(PyObject* /*self*/,
+                                  PyObject* args)
+{
+    const char* name = 0;
+    const char* first = 0;
+    const char* again = 0;
+    if ( !PyArg_ParseTuple(args, "sss", &name, &first, &again) ) {
+        return NULL;
+    }
+    Gui* gui = getGui();
+    const NodePtr node = gui ? gui->getApp()->getProject()->getNodeByFullySpecifiedName(name) : NodePtr();
+    if (!node) {
+        PyErr_Format(PyExc_ValueError, "no node named %s", name);
+
+        return NULL;
+    }
+    node->setPersistentMessage( eMessageTypeError, std::string(first) );
+    const std::string againMessage(again);
+    Node* nodePtr = node.get();
+    bool setAgain = false;
+    const auto setAgainOnClear = [nodePtr, againMessage, &setAgain]() {
+        if ( !setAgain && !nodePtr->hasPersistentMessage() ) {
+            setAgain = true;
+            nodePtr->setPersistentMessage(eMessageTypeError, againMessage);
+        }
+    };
+    const QMetaObject::Connection connection = QObject::connect(nodePtr, &Node::persistentMessageChanged, nodePtr,
+                                                                setAgainOnClear, Qt::DirectConnection);
+    node->getEffectInstance()->clearPersistentMessage(false);
+    QObject::disconnect(connection);
+    QString message;
+    int type = 0;
+    node->getPersistentMessage(&message, &type, false);
+
+    return PyUnicode_FromString( message.toUtf8().constData() );
 }
 
 PyObject*
@@ -2305,6 +2347,11 @@ PyMethodDef guiTestMethods[] = {
       "holdRenderingOf(name)\n"
       "Holds the node of that fully qualified name as being rendered, as holdRenderingOfNewNodes(True) does for the "
       "nodes created, until holdRenderingOfNewNodes(False)." },
+    { "clearPersistentMessageSetAgain", py_clearPersistentMessageSetAgain, METH_VARARGS,
+      "clearPersistentMessageSetAgain(name, first, again) -> str\n"
+      "Sets the message first on the node of that fully qualified name, then clears it as the plug-ins and Natron do, "
+      "with the message again set as soon as first is cleared, as by a render of the node meanwhile. Returns the "
+      "message of the node then." },
     { "getTimelineKeyframes", py_getTimelineKeyframes, METH_NOARGS,
       "getTimelineKeyframes() -> list of int\n"
       "The frames of the keyframe marks of the timeline, one per key of a parameter of an open settings panel." },

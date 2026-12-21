@@ -3287,9 +3287,14 @@ EffectInstance::clearPersistentMessage(bool recurse)
     NodePtr node = getNode();
     assert(node);
     if (node) {
+        // The clear must reach the node whose message hasPersistentMessage() reads (the Read or Write node of a
+        // decoder or encoder). Another thread may set a message as soon as it is cleared (a plug-in clears its
+        // message in kOfxActionInstanceChanged while one of its renders sets one): only the messages set before the
+        // clear must be gone.
+        const U64 stamp = Node::nextPersistentMessageStamp();
         node->clearPersistentMessage(recurse);
+        assert( !node->hasPersistentMessageSetBefore(stamp) );
     }
-    assert( !hasPersistentMessage() );
 }
 
 int

@@ -247,6 +247,7 @@ public:
         , nodeIsRenderingMutex()
         , persistentMessage()
         , persistentMessageType(0)
+        , persistentMessageStamp(0)
         , persistentMessageMutex()
         , guiPointer()
         , nativeOverlays()
@@ -502,6 +503,7 @@ public:
     mutable QMutex nodeIsRenderingMutex;
     QString persistentMessage;
     int persistentMessageType;
+    U64 persistentMessageStamp; // nextPersistentMessageStamp() when it was set
     mutable QMutex persistentMessageMutex;
     NodeGuiIWPtr guiPointer;
     // Without a NodeGui (an application without a GUI), the GUI data of the node, null if it has none (see

@@ -1463,6 +1463,14 @@ public:
 
     bool hasPersistentMessage() const;
 
+    // Persistent messages are stamped in the order they are set: nextPersistentMessageStamp() gives a stamp later than
+    // those of the messages set so far, and hasPersistentMessageSetBefore(stamp) tells whether the node whose message
+    // hasPersistentMessage() reads (the Read or Write node of a decoder or encoder) has one that was set before it
+    // (EffectInstance::clearPersistentMessage()).
+    static U64 nextPersistentMessageStamp();
+
+    bool hasPersistentMessageSetBefore(U64 stamp) const;
+
     bool hasAnyPersistentMessage() const;
 
     void getPersistentMessage(QString* message, int* type, bool prefixLabelAndType = true) const;

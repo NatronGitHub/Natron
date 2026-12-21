@@ -28,6 +28,7 @@
 #include <limits>
 #include <locale>
 #include <algorithm> // min, max
+#include <atomic>
 #include <bitset>
 #include <cassert>
 #include <stdexcept>
@@ -5537,6 +5538,7 @@ Node::setPersistentMessage(MessageTypeEnum type,
             }
             _imp->persistentMessageType = (int)type;
             _imp->persistentMessage = mess;
+            _imp->persistentMessageStamp = nextPersistentMessageStamp();
         }
         Q_EMIT persistentMessageChanged();
     } else {
@@ -5566,6 +5568,28 @@ Node::hasPersistentMessage() const
     QMutexLocker k(&_imp->persistentMessageMutex);
 
     return !_imp->persistentMessage.isEmpty();
+}
+
+U64
+Node::nextPersistentMessageStamp()
+{
+    static std::atomic<U64> lastStamp(0);
+
+    return ++lastStamp;
+}
+
+bool
+Node::hasPersistentMessageSetBefore(U64 stamp) const
+{
+#ifdef NATRON_ENABLE_IO_META_NODES
+    NodePtr ioContainer = getIOContainer();
+    if (ioContainer) {
+        return ioContainer->hasPersistentMessageSetBefore(stamp);
+    }
+#endif
+    QMutexLocker k(&_imp->persistentMessageMutex);
+
+    return !_imp->persistentMessage.isEmpty() && (_imp->persistentMessageStamp < stamp);
 }
 
 bool
