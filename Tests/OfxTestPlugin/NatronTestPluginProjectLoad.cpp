@@ -25,7 +25,9 @@
 // Like a writer (GenericWriter, openfx-io), the plug-in sets its "premult" and "frameRate" parameters from its Source
 // clip when the user connects it (kOfxChangeUserEdited), unless "setFromSource" is off, and keeps them otherwise: a
 // host that sent kOfxChangeUserEdited after a project load would overwrite the values saved in the project. "file" is
-// never set by the plug-in. Like AppendClip (openfx-misc) with its read-only "lastFrame", if "setDerived" is on, the
+// never set by the plug-in. "inputFile", "outputFile" and "directory", string parameters in the file path (existing
+// file and output file) and directory path modes, are declared with an empty default, as "file" is, and never used
+// (Tests/ProjectPythonRoundTrip_Test.cpp). Like AppendClip (openfx-misc) with its read-only "lastFrame", if "setDerived" is on, the
 // plug-in sets "derived" to the height of the Source RoD on any clip change of Source, and getClipPreferences gives the
 // output that frame rate: a value changed in the action after the project load must update the metadata. If
 // "setDerived2D" is on, it sets the 2D "derived2D" to the width and height of that RoD in one paramSetValue(). Like
@@ -176,6 +178,26 @@ describeInContext(OfxImageEffectHandle effect)
         return kOfxStatFailed;
     }
     gPropSuite->propSetString(props, kOfxParamPropDefault, 0, "");
+    {
+        const struct
+        {
+            const char* name;
+            const char* mode;
+            int exists;
+        } paths[] = {
+            { "inputFile", kOfxParamStringIsFilePath, 1 },
+            { "outputFile", kOfxParamStringIsFilePath, 0 },
+            { "directory", kOfxParamStringIsDirectoryPath, 1 },
+        };
+        for (const auto& path : paths) {
+            if (gParamSuite->paramDefine(paramSet, kOfxParamTypeString, path.name, &props) != kOfxStatOK) {
+                return kOfxStatFailed;
+            }
+            gPropSuite->propSetString(props, kOfxParamPropStringMode, 0, path.mode);
+            gPropSuite->propSetInt(props, kOfxParamPropStringFilePathExists, 0, path.exists);
+            gPropSuite->propSetString(props, kOfxParamPropDefault, 0, "");
+        }
+    }
     if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "setDerived", &props) != kOfxStatOK) {
         return kOfxStatFailed;
     }
