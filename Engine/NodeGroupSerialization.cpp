@@ -292,6 +292,15 @@ NodeCollectionSerialization::getPluginIDForCopy(const NodeSerialization& seriali
     return serialization.getPluginID();
 }
 
+bool
+NodeCollectionSerialization::isScriptNodeOfSavedPlugin(const Node& node,
+                                                       const NodeSerialization& saved,
+                                                       const std::string& savedPluginID)
+{
+    return ( node.getPluginID() == savedPluginID ) &&
+           ( node.isPyPlug() || ( saved.getPluginMajorVersion() < 0 ) || ( node.getMajorVersion() == saved.getPluginMajorVersion() ) );
+}
+
 NodesRestoreStatus
 NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerializationPtr> & serializedNodes,
                                                       const NodeCollectionPtr& group,
@@ -311,6 +320,10 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
         return status;
     }
     appInst->updateProjectLoadStatus( tr("Creating nodes in group: %1").arg(groupName) );
+    // The source of the lines that the restore writes to the error log: the PyPlug whose script made the nodes (a project
+    // load or a paste of it, which tell the same), else the project.
+    const QString logSource = ( !createNodes && isNodeGroup && isNodeGroup->getNode() ) ?
+                              QString::fromUtf8( isNodeGroup->getNode()->getFullyQualifiedName().c_str() ) : tr("Project");
 
     // A project saved by Natron 2.6 or later has every parameter of a node that has an expression, a link, or another
     // value than its default (NodeSerialization), so its saved state is the whole state of a node that the script of
@@ -433,17 +446,13 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
             // makes with another plug-in or another major version of it doesn't get the saved values: the nodes of a
             // PyPlug and their connections are its script's (#2488).
             n = group->getNodeByName( (*it)->getNodeScriptName() );
-            const QString groupFullName = QString::fromUtf8( isNodeGroup ? isNodeGroup->getNode()->getFullyQualifiedName().c_str() : "" );
             QString notRestored;
             if (!n) {
-                notRestored = tr("%1, made by a PyPlug, has no node named %2: the values that the project saved for that node are not restored.")
-                              .arg(groupFullName)
+                notRestored = tr("This PyPlug's script makes no node named %1: its saved values are not restored.")
                               .arg( QString::fromUtf8( (*it)->getNodeScriptName().c_str() ) );
-            } else if ( ( n->getPluginID() != pluginID ) ||
-                        ( !n->isPyPlug() && ( (*it)->getPluginMajorVersion() >= 0 ) && ( n->getMajorVersion() != (*it)->getPluginMajorVersion() ) ) ) {
+            } else if ( !isScriptNodeOfSavedPlugin(*n, **it, pluginID) ) {
                 // (the version of a PyPlug inside it is checked below)
-                notRestored = tr("%1, made by a PyPlug, has a node %2 of %3 version %4, the project saved %5 version %6: the values that the project saved for that node are not restored.")
-                              .arg(groupFullName)
+                notRestored = tr("This PyPlug's script makes %1 a %2 version %3 node, but a %4 version %5 node was saved: its saved values are not restored.")
                               .arg( QString::fromUtf8( (*it)->getNodeScriptName().c_str() ) )
                               .arg( QString::fromUtf8( n->getPluginID().c_str() ) )
                               .arg( n->getMajorVersion() )
@@ -453,8 +462,9 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
             if ( !notRestored.isEmpty() ) {
                 // The PyPlug changed without a new version: the node has the values of the script, as when Natron 2.5
                 // loaded the project. A line in the error log (which the GUI opens, as for every line written while a
-                // project loads), not an error of the load.
-                appPTR->writeToErrorLog_mt_safe(tr("Project"), QDateTime::currentDateTime(), notRestored);
+                // project loads, or a paste writes), not an error of the load. Its source is the PyPlug's node, as the
+                // line is the same for a project load and a paste of the PyPlug (#3029).
+                appPTR->writeToErrorLog_mt_safe(logSource, QDateTime::currentDateTime(), notRestored);
                 continue;
             }
         }
@@ -650,7 +660,7 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
             }
 
             if (!masterNode) {
-                appPTR->writeToErrorLog_mt_safe( tr("Project"), QDateTime::currentDateTime(),
+                appPTR->writeToErrorLog_mt_safe( logSource, QDateTime::currentDateTime(),
                                                  tr("Cannot restore the link between %1 and %2.")
                                                  .arg( QString::fromUtf8( it->second->getNodeScriptName().c_str() ) )
                                                  .arg( QString::fromUtf8( masterNodeName.c_str() ) ) );

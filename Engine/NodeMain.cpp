@@ -29,6 +29,7 @@
 #include <QRandomGenerator>
 #include <QWriteLocker>
 
+#include "Engine/SavedPaths.h"
 #include "Engine/AppInstance.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/LibraryBinary.h"
@@ -164,7 +165,7 @@ Node::load(const CreateNodeArgs& args)
                 _imp->pyPlugInfo.pyPlugVersion = (int)serialization->getConvertedPyPlugVersion();
                 _imp->pyPlugInfo.pyPlugLabel = serialization->getConvertedPyPlugLabel();
                 _imp->pyPlugInfo.pyPlugDesc = serialization->getConvertedPyPlugDescription();
-                _imp->pyPlugInfo.pyPlugIconFilePath = serialization->getConvertedPyPlugIconFilePath();
+                _imp->pyPlugInfo.pyPlugIconFilePath = pyPlugIconToLoad( serialization->getConvertedPyPlugID(), (int)serialization->getConvertedPyPlugVersion(), serialization->getConvertedPyPlugIconFilePath() );
                 const QStringList grouping = QString::fromUtf8( serialization->getConvertedPyPlugGrouping().c_str() )
                                              .split( QLatin1Char('/'), Qt::SkipEmptyParts );
                 _imp->pyPlugInfo.pyPlugGrouping.clear();

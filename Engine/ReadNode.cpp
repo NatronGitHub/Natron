@@ -539,7 +539,8 @@ ReadNodePrivate::destroyReadNode()
 
     //This will remove the GUI of non generic parameters
     // The old decoder is still set here, so the panel keeps its ID, version and help (see
-    // DockablePanel::onKnobsRecreated()) until the next decoder replaces them, or for good if none matches the file.
+    // DockablePanel::onKnobsRecreated()) until createReadNode() refreshes it again, with the next decoder or with none when
+    // none matches the file (a file edit doesn't throw there).
     _publicInterface->recreateKnobs(true);
 
     QMutexLocker k(&embeddedPluginMutex);

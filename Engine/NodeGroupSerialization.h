@@ -208,6 +208,17 @@ public:
                                           bool* madeByScript);
 
     /**
+     * @brief Whether node, which the script of a PyPlug made, gets the values saved for the node of its name
+     * (saved): the script made it with the saved plug-in, savedPluginID (the saved plug-in ID; for a copy,
+     * getPluginIDForCopy()),
+     * and, unless it is a PyPlug (whose version is checked on its own), with the saved major version (#2488). A node
+     * made with another plug-in or major version keeps the script's values, expressions and links.
+     **/
+    static bool isScriptNodeOfSavedPlugin(const Node& node,
+                                          const NodeSerialization& saved,
+                                          const std::string& savedPluginID);
+
+    /**
      * @brief The script (.py) of the PyPlug that a project saved as savedModule (a path, or a file name, with or
      * without the .py extension), or an empty string if none is found. In order: the PyPlug registered by this
      * Natron whose script has that file name, so that a path of the machine that saved the project, e.g. another

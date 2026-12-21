@@ -53,6 +53,7 @@
 #include "Engine/OfxHost.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
+#include "Engine/SavedPaths.h"
 #include "Engine/Settings.h"
 
 #include "OfxTestPlugin.h"
@@ -407,14 +408,75 @@ TEST(OfxBundlePyPlugs, ProjectFindsMovedPyPlugInBundle)
             ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatText ) );
             const QByteArray saved = readFile(dir + name);
             EXPECT_EQ( 1, saved.count(version1) ) << output;
+            // the installed PyPlug, by its file name (pyPlugModuleToSave())
             const QString module = QString::fromUtf8( savedPythonModule(saved) );
-            EXPECT_EQ( registeredModuleFile, canonical( module.endsWith( QString::fromUtf8(".py") ) ? module : module + QString::fromUtf8(".py") ) )
-                << module.toStdString();
+            EXPECT_EQ( QFileInfo(registeredModuleFile).fileName(), module );
         } else {
             // loaded from the project, without looking at the PyPlug's version: nothing listed, the file is unchanged
             EXPECT_EQ( std::string::npos, output.find("Project load: PyPlugs saved with another version") ) << output;
             EXPECT_EQ(contents, reloaded) << output;
         }
+    }
+#endif // ifndef NATRON_TESTS_OFX_PLUGIN_DIR
+}
+
+// A project saves the script of a PyPlug, and the icon of a PyPlug converted to a Group, by their file names only
+// when Natron finds the same file from that name (the installed PyPlug's); otherwise by their paths, so that the load
+// doesn't take another PyPlug or icon of that name: a script or an icon that isn't the installed PyPlug's (another
+// file of the same name, a PyPlug that isn't installed), or one that isn't here. The load gives back the installed
+// icon for its file name, and keeps any other value.
+TEST(OfxBundlePyPlugs, SavedPyPlugPathsAreFileNamesOnlyWhenFound)
+{
+#ifndef NATRON_TESTS_OFX_PLUGIN_DIR
+    NatronTest::skip("no test plug-in bundle");
+#else
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginParams) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginParams);
+
+        return;
+    }
+    const PluginsMap& plugins = appPTR->getPluginsList();
+    PluginsMap::const_iterator found = plugins.find(kBundlePyPlugID);
+    ASSERT_TRUE( found != plugins.end() );
+    ASSERT_EQ( 1U, found->second.size() );
+    const Plugin* plugin = *found->second.begin();
+    ASSERT_TRUE(plugin);
+    const int version = plugin->getMajorVersion();
+    const QString moduleFile = canonical( plugin->getPythonModule() + QString::fromUtf8(".py") );
+    const QString moduleName = QFileInfo(moduleFile).fileName();
+    ASSERT_FALSE( moduleName.isEmpty() );
+
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = QDir( tmpDir.path() ).canonicalPath() + QLatin1Char('/');
+    const QString sameName = dir + moduleName; // another file with the name of the installed script
+    const QString notInstalled = dir + QString::fromUtf8("NatronTestNotInstalledPyPlug.py");
+    const QString otherIcon = dir + QString::fromUtf8("other.png");
+    for (const QString& path : { sameName, notInstalled, otherIcon }) {
+        ASSERT_TRUE( writeFile( path, QByteArray("# not the installed PyPlug's\n") ) ) << path.toStdString();
+    }
+    const QString missing = dir + QString::fromUtf8("missing/") + moduleName;
+
+    EXPECT_EQ( moduleName.toStdString(), pyPlugModuleToSave( moduleFile.toStdString() ) );
+    for (const QString& path : { sameName, notInstalled, missing }) {
+        EXPECT_EQ( path.toStdString(), pyPlugModuleToSave( path.toStdString() ) );
+    }
+
+    const std::string otherIconPath = otherIcon.toStdString();
+    EXPECT_EQ( otherIconPath, pyPlugIconToSave(kBundlePyPlugID, version, otherIconPath) );
+    EXPECT_EQ( otherIconPath, pyPlugIconToSave("net.natron.test.NotInstalledPyPlug", 1, otherIconPath) );
+    EXPECT_EQ( std::string("other.png"), pyPlugIconToLoad(kBundlePyPlugID, version, "other.png") );
+    EXPECT_EQ( otherIconPath, pyPlugIconToLoad(kBundlePyPlugID, version, otherIconPath) );
+    const QString icon = plugin->getIconFilePath();
+    if ( !icon.isEmpty() ) { // (the overriding PyPlug has none)
+        const std::string iconName = QFileInfo(icon).fileName().toStdString();
+        EXPECT_EQ( iconName, pyPlugIconToSave( kBundlePyPlugID, version, icon.toStdString() ) );
+        EXPECT_EQ( icon.toStdString(), pyPlugIconToLoad(kBundlePyPlugID, version, iconName) );
+        EXPECT_EQ( iconName, pyPlugIconToLoad("net.natron.test.NotInstalledPyPlug", 1, iconName) );
+        // another major version of the PyPlug isn't installed: saved by its path; a file name saved for it gives the
+        // installed version's icon of that name
+        EXPECT_EQ( icon.toStdString(), pyPlugIconToSave( kBundlePyPlugID, version + 1, icon.toStdString() ) );
+        EXPECT_EQ( icon.toStdString(), pyPlugIconToLoad(kBundlePyPlugID, version + 1, iconName) );
     }
 #endif // ifndef NATRON_TESTS_OFX_PLUGIN_DIR
 }

@@ -712,11 +712,12 @@ if(TEST gui.callbacks_natron25_copies)
     set_property(TEST gui.callbacks_natron25_copies APPEND PROPERTY ENVIRONMENT "NATRON_TEST_DATA=${CMAKE_CURRENT_SOURCE_DIR}/data")
 endif()
 # the PyPlug that test_pyplug_export_version.py exports (#1527), the one that test_graph_par_reformat.py
-# creates with the Tab dialog, the one that test_paste_pyplug_inner_edits.py copies (#2541), and the ones whose Roto
-# nodes test_roto_pyplug_base_layer_removed.py empties (#2540)
+# creates with the Tab dialog, the one that test_paste_pyplug_inner_edits.py copies (#2541), the ones whose Roto
+# nodes test_roto_pyplug_base_layer_removed.py empties (#2540), and the one whose copy test_paste_pyplug_log_wording.py
+# pastes (#3029)
 if(TEST gui.pyplug_export_version)
     set_property(TEST gui.pyplug_export_version gui.graph_par_reformat gui.paste_pyplug_inner_edits
-        gui.roto_pyplug_base_layer_removed APPEND PROPERTY ENVIRONMENT
+        gui.roto_pyplug_base_layer_removed gui.paste_pyplug_log_wording APPEND PROPERTY ENVIRONMENT
         "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
 endif()
 # splitting a pane with an OpenGL view in it gives no OpenGL error: an incomplete framebuffer (Qt's warning),
@@ -771,9 +772,18 @@ set_tests_properties(headless.node_naming headless.layer_passthrough headless.wr
 set_tests_properties(headless.node_creation_linear PROPERTIES RUN_SERIAL TRUE LABELS "headless;perf")
 # the PyPlugs of the tests
 set_property(TEST headless.pyplug_rebound_app headless.unsaved_project_path headless.roto_pyplug_2_5 headless.pyplug_inner_values
-    headless.connect_par_reformat headless.callbacks_natron25
+    headless.connect_par_reformat headless.callbacks_natron25 headless.project_relative_paths
     APPEND PROPERTY ENVIRONMENT
     "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
+# the same, with a built-in OCIO config, which has no folder: the project's own [OCIO] path is saved
+add_test(NAME headless.project_relative_paths_builtin_ocio COMMAND NatronRenderer --no-settings
+    --cache-dir "${CMAKE_CURRENT_BINARY_DIR}/headless-tests-cache/project_relative_paths_builtin_ocio"
+    -t "${CMAKE_CURRENT_SOURCE_DIR}/gui/headless_project_relative_paths.py")
+set_tests_properties(headless.project_relative_paths_builtin_ocio PROPERTIES
+    LABELS headless
+    SKIP_RETURN_CODE 77
+    TIMEOUT 120
+    ENVIRONMENT "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1;OCIO=ocio://default;NATRON_TEST_OCIO_BUILTIN=1")
 # a project saved by Natron 2.5.0 (Tests/data/Callbacks-2.5.ntp)
 set_property(TEST headless.callbacks_natron25 headless.track_names_not_code headless.keyword_track_attributes APPEND PROPERTY ENVIRONMENT "NATRON_TEST_DATA=${CMAKE_CURRENT_SOURCE_DIR}/data")
 # a PyPlug whose file name is not a module name, in a directory whose name has an apostrophe (#2785), next to a

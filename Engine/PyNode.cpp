@@ -40,6 +40,7 @@
 #include <QThread>
 #include <QTimer>
 
+#include "Engine/SavedPaths.h"
 #include "Engine/Node.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/KnobFile.h"
@@ -2014,7 +2015,7 @@ Effect::setConvertedPyPlugInfo(const QString& pluginID,
     }
     // as a .ntp load does (Node::load()): the node stays a Group, whose PyPlug was edited
     node->setPluginIDAndVersionForGui( groupingList, label.toStdString(), pluginID.toStdString(), description.toStdString(),
-                                       iconFilePath.toStdString(), static_cast<unsigned int>( std::max(version, 0) ) );
+                                       pyPlugIconToLoad( pluginID.toStdString(), version, iconFilePath.toStdString() ), static_cast<unsigned int>( std::max(version, 0) ) );
     node->setPyPlugEdited(true);
 }
 

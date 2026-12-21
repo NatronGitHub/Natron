@@ -1687,7 +1687,7 @@ Project::saveProjectInternal(const QString & path,
         }
         oArchive << boost::serialization::make_nvp("Background_project", bgProject);
         ProjectSerialization projectSerializationObj( getApp() );
-        save(&projectSerializationObj);
+        projectSerializationObj.initialize(this, autoSave);
         oArchive << boost::serialization::make_nvp("Project", projectSerializationObj);
         if (guiDataWithoutGui) {
             // as ProjectGui::save()
@@ -2915,12 +2915,6 @@ Project::isSaveUpToDate() const
     QMutexLocker l(&_imp->projectLock);
 
     return _imp->ageSinceLastSave == _imp->lastAutoSave;
-}
-
-void
-Project::save(ProjectSerialization* serializationObject) const
-{
-    serializationObject->initialize(this);
 }
 
 NodesRestoreStatus
@@ -4519,13 +4513,52 @@ Project::canonicalizePath(std::string& str)
 }
 
 void
-Project::simplifyPath(std::string& str)
+Project::getProjectPathFolders(std::map<std::string, std::string>& folders) const
 {
     std::map<std::string, std::string> envvar;
 
     getEnvironmentVariables(envvar);
+    for (std::map<std::string, std::string>::const_iterator it = envvar.begin(); it != envvar.end(); ++it) {
+        if ( usesUnsetProjectPath('[' + it->first + ']') ) {
+            continue;
+        }
+        std::string folder = it->second;
+        expandVariable(envvar, folder);
+        folders[it->first] = folder;
+    }
+}
 
-    Project::findReplaceVariable(envvar, str);
+void
+Project::simplifyPath(std::string& str)
+{
+    std::map<std::string, std::string> folders;
+
+    getProjectPathFolders(folders);
+    // a value through a project path, such as [Project]/shots/a.exr, is simplified as the file it names ([Shots]/a.exr);
+    // it keeps its form when no project path contains that file
+    std::string simplified = str;
+    if ( !usesUnsetProjectPath(str) ) {
+        std::map<std::string, std::string> envvar;
+        getEnvironmentVariables(envvar);
+        expandVariable(envvar, simplified);
+    }
+    const std::string expanded = simplified;
+    Project::findReplaceVariable(folders, simplified);
+    if (simplified == expanded) {
+        return;
+    }
+    // a value through a project path keeps it when the one found has a folder no longer than its own (the same
+    // folder: [Shots] = [Project] stays [Shots], which the user may point elsewhere later)
+    const std::string::size_type ownEnd = str.find(']');
+    const std::string::size_type foundEnd = simplified.find(']');
+    if ( !str.empty() && (str[0] == '[') && (ownEnd != std::string::npos) && (foundEnd != std::string::npos) ) {
+        std::map<std::string, std::string>::const_iterator own = folders.find( str.substr(1, ownEnd - 1) );
+        std::map<std::string, std::string>::const_iterator found = folders.find( simplified.substr(1, foundEnd - 1) );
+        if ( (own != folders.end()) && (found != folders.end()) && (own->second.size() >= found->second.size()) ) {
+            return;
+        }
+    }
+    str = simplified;
 }
 
 void

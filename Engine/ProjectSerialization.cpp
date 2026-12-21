@@ -26,11 +26,15 @@
 #include "ProjectSerialization.h"
 
 #include <cassert>
+#include <map>
 #include <stdexcept>
 
 #include "Global/GitVersion.h"
 
 #include "Engine/AppManager.h"
+#include "Engine/KnobFile.h"
+#include "Engine/KnobTypes.h" // createKnobCopy()
+#include "Engine/SavedPaths.h"
 #include "Engine/Project.h"
 #include "Engine/RotoLayer.h"
 #include "Engine/TimeLine.h"
@@ -49,8 +53,36 @@ ProjectSerialization::gitCommit()
     return GIT_COMMIT;
 }
 
+std::list<std::vector<std::string> >
+projectPathsToSave(const Project& project)
+{
+    const KnobPathPtr envVars = project.getEnvVarKnob();
+    std::list<std::vector<std::string> > table;
+    envVars->decodeFromKnobTableFormat(envVars->getValue(), &table);
+    std::map<std::string, std::string> projectFolder;
+    for (std::list<std::vector<std::string> >::const_iterator row = table.begin(); row != table.end(); ++row) {
+        if ( (row->size() >= 2) && ( (*row)[0] == NATRON_PROJECT_ENV_VAR_NAME ) && !(*row)[1].empty() ) {
+            projectFolder[NATRON_PROJECT_ENV_VAR_NAME] = (*row)[1];
+        }
+    }
+    for (std::list<std::vector<std::string> >::iterator row = table.begin(); row != table.end(); ) {
+        if ( row->empty() || ( (*row)[0] == NATRON_PROJECT_ENV_VAR_NAME ) ||
+             ( ( (*row)[0] == NATRON_OCIO_ENV_VAR_NAME ) && ( (row->size() < 2) || ( (*row)[1] == appPTR->getOCIOConfigPath() ) ) ) ) {
+            row = table.erase(row);
+            continue;
+        }
+        if ( (row->size() >= 2) && !projectFolder.empty() ) {
+            Project::findReplaceVariable(projectFolder, (*row)[1]);
+        }
+        ++row;
+    }
+
+    return table;
+}
+
 void
-ProjectSerialization::initialize(const Project* project)
+ProjectSerialization::initialize(const Project* project,
+                                 bool withAutomaticPaths)
 {
     ///All the code in this function is MT-safe
 
@@ -66,7 +98,27 @@ ProjectSerialization::initialize(const Project* project)
         if ( knobs[i]->getIsPersistent() &&
              !isGroup && !isPage && !isButton &&
              knobs[i]->hasModificationsForSerialization() ) {
-            KnobSerializationPtr newKnobSer = std::make_shared<KnobSerialization>(knobs[i]);
+            KnobIPtr knob = knobs[i];
+            if ( !withAutomaticPaths && ( knob == project->getEnvVarKnob() ) ) {
+                // the project paths without those that the load sets (projectPathsToSave())
+                const KnobPathPtr envVars = project->getEnvVarKnob();
+                const std::list<std::vector<std::string> > table = projectPathsToSave(*project);
+                if ( table.empty() ) {
+                    continue;
+                }
+                // a copy without a holder, whose value the serialization saves (see ValueSerialization::save()); if
+                // it can't be made, the project paths as they are
+                KnobPathPtr copy = std::dynamic_pointer_cast<KnobPath>( createKnobCopy(envVars) );
+                assert(copy);
+                if (copy) {
+                    copy->setName( envVars->getName() );
+                    copy->setLabel( envVars->getLabel() );
+                    copy->setMultiPath(true);
+                    copy->setValue( envVars->encodeToKnobTableFormat(table) );
+                    knob = copy;
+                }
+            }
+            KnobSerializationPtr newKnobSer = std::make_shared<KnobSerialization>(knob);
             _projectKnobs.push_back(newKnobSer);
         }
     }

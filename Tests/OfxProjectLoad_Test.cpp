@@ -1044,10 +1044,16 @@ TEST(OfxProjectLoad, ProjectPyPlugIsFoundByFileName)
     ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("saved.ntp"), &savedPath, eProjectFileFormatText ) );
     project->resetProject();
     const QByteArray contents = readFile( dir + QString::fromUtf8("saved.ntp") );
-    ASSERT_EQ( 1, contents.count( thisDir.toUtf8() ) ) << contents.constData();
+    // the script of this Natron's PyPlug, saved by its file name (pyPlugModuleToSave())
+    const QByteArray savedModule = "<PythonModule>" + scriptName.toUtf8() + "</PythonModule>";
+    ASSERT_EQ( 1, contents.count(savedModule) ) << contents.constData();
+    EXPECT_EQ( -1, contents.indexOf( thisDir.toUtf8() ) ) << contents.constData();
+    const auto savedAt = [&savedModule, &contents](const QString & path) {
+        return QByteArray(contents).replace( savedModule, "<PythonModule>" + path.toUtf8() + "</PythonModule>" );
+    };
     const char* const names[] = { "otherpath.ntp", "filename.ntp" };
-    ASSERT_TRUE( writeFile( dir + QString::fromUtf8(names[0]), QByteArray(contents).replace( thisDir.toUtf8(), otherDir.toUtf8() ) ) );
-    ASSERT_TRUE( writeFile( dir + QString::fromUtf8(names[1]), QByteArray(contents).replace( thisDir.toUtf8(), QByteArray() ) ) );
+    ASSERT_TRUE( writeFile( dir + QString::fromUtf8(names[0]), savedAt(otherDir + scriptName) ) );
+    ASSERT_TRUE( writeFile(dir + QString::fromUtf8(names[1]), contents) );
 
     for (const char* name : names) {
         for (int fromPyFile = 0; fromPyFile < 2; ++fromPyFile) {
@@ -1072,7 +1078,7 @@ TEST(OfxProjectLoad, ProjectPyPlugIsFoundByFileName)
     const QString unimportable = QString::fromUtf8("NatronTestUnimportablePyPlug");
     ASSERT_TRUE( writeFile( otherDir + unimportable + QString::fromUtf8(".py"), QByteArray( script(1).c_str() ) ) );
     ASSERT_TRUE( writeFile( dir + QString::fromUtf8("unimportable.ntp"),
-                            QByteArray(contents).replace( ( thisDir + moduleName ).toUtf8(), ( otherDir + unimportable ).toUtf8() )
+                            savedAt( otherDir + unimportable + QString::fromUtf8(".py") )
                             .replace( QByteArray(pyPlugID), QByteArray("net.natron.test.UnregisteredPyPlug") ) ) );
     env.setLoadFromPyFile(true);
     project->resetProject();
