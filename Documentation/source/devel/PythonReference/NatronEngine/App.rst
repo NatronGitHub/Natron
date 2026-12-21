@@ -829,11 +829,15 @@ inform the user of various information, warnings or errors.
     :meth:`createNode()<NatronEngine.App.createNode>`) are only undoable inside an undo group (see
     :meth:`undoGroup()<NatronEngine.App.undoGroup>`).
 
+    .. versionadded:: 2.6
+
 .. method:: App.redo()
 
     Redoes the last undone command of the node graph's undo stack (see
     :meth:`undo()<NatronEngine.App.undo>`). Does nothing if there is nothing to redo, and in background
     mode.
+
+    .. versionadded:: 2.6
 
 .. method:: App.canUndo()
 
@@ -842,12 +846,16 @@ inform the user of various information, warnings or errors.
     Returns whether :meth:`undo()<NatronEngine.App.undo>` would undo something. Always *False* in
     background mode.
 
+    .. versionadded:: 2.6
+
 .. method:: App.canRedo()
 
     :rtype: :class:`bool`
 
     Returns whether :meth:`redo()<NatronEngine.App.redo>` would redo something. Always *False* in
     background mode.
+
+    .. versionadded:: 2.6
 
 .. method:: App.getUndoHistory()
 
@@ -858,6 +866,8 @@ inform the user of various information, warnings or errors.
     :meth:`getUndoIndex()<NatronEngine.App.getUndoIndex>` were undone and can be redone. Returns an empty
     list in background mode.
 
+    .. versionadded:: 2.6
+
 .. method:: App.getUndoIndex()
 
     :rtype: :class:`int`
@@ -865,6 +875,8 @@ inform the user of various information, warnings or errors.
     Returns the number of commands of :meth:`getUndoHistory()<NatronEngine.App.getUndoHistory>` that are
     done: :meth:`undo()<NatronEngine.App.undo>` undoes the command just before this index, and
     :meth:`redo()<NatronEngine.App.redo>` redoes the one at this index. Returns 0 in background mode.
+
+    .. versionadded:: 2.6
 
 .. method:: App.waitForRenders([timeout=-1.0])
 
@@ -884,6 +896,8 @@ inform the user of various information, warnings or errors.
         app.getViewer("Viewer1").renderCurrentFrame()
         if app.waitForRenders(30):
             print(app.getViewer("Viewer1").getPixel(960, 540))
+
+    .. versionadded:: 2.6
 
 .. method:: App.undoGroup(text)
 
@@ -943,6 +957,8 @@ inform the user of various information, warnings or errors.
     callback that a queued edit runs while the script's group is open, and the undo group functions raise
     it when not called from the main thread.
 
+    .. versionadded:: 2.6
+
 .. method:: App.beginUndoGroup(text)
 
     :param text: :class:`str`
@@ -951,7 +967,11 @@ inform the user of various information, warnings or errors.
     which also ends the group on an exception. Every call must be followed by a call to
     :meth:`endUndoGroup()<NatronEngine.App.endUndoGroup>`.
 
+    .. versionadded:: 2.6
+
 .. method:: App.endUndoGroup()
 
     Ends the undo group started by the last :meth:`beginUndoGroup()<NatronEngine.App.beginUndoGroup>`.
     Raises :class:`RuntimeError` if no group is open.
+
+    .. versionadded:: 2.6

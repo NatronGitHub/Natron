@@ -252,11 +252,15 @@ visible when the number of views in the project settings has been set to a value
     Fits the image to the viewer, as the *F* key does. Raises :class:`RuntimeError` when not called from
     the main thread.
 
+    .. versionadded:: 2.6
+
 .. method:: PyViewer.getZoom()
 
     :rtype: :class:`float`
 
     Returns the zoom factor of the viewer: 1 shows one image pixel per screen pixel (100%).
+
+    .. versionadded:: 2.6
 
 .. method:: PyViewer.setZoom(zoom)
 
@@ -267,6 +271,8 @@ visible when the number of views in the project settings has been set to a value
     :class:`ValueError` if *zoom* is not positive, and :class:`RuntimeError` when not called from the main
     thread.
 
+    .. versionadded:: 2.6
+
 .. method:: PyViewer.getCenter()
 
     :rtype: :class:`Double2DTuple<NatronEngine.Double2DTuple>`
@@ -274,6 +280,8 @@ visible when the number of views in the project settings has been set to a value
     Returns the canvas coordinates of the centre of the viewport. The canvas coordinates are the
     coordinates of the image and of the overlays: the origin is the bottom-left corner of the project
     format, *y* points up, and the pixel aspect ratio is included.
+
+    .. versionadded:: 2.6
 
 .. method:: PyViewer.setCenter(x, y)
 
@@ -283,6 +291,8 @@ visible when the number of views in the project settings has been set to a value
     Pans the viewer so that the canvas point (*x*, *y*) is at the centre of the viewport. Raises
     :class:`RuntimeError` when not called from the main thread.
 
+    .. versionadded:: 2.6
+
 .. method:: PyViewer.canvasToWidget(x, y)
 
     :rtype: :class:`Double2DTuple<NatronEngine.Double2DTuple>`
@@ -290,12 +300,16 @@ visible when the number of views in the project settings has been set to a value
     Converts the canvas coordinates (*x*, *y*) to the coordinates of the viewer widget, in Qt logical
     pixels with the origin at the top-left corner, e.g. to place a PySide widget over the viewer.
 
+    .. versionadded:: 2.6
+
 .. method:: PyViewer.widgetToCanvas(x, y)
 
     :rtype: :class:`Double2DTuple<NatronEngine.Double2DTuple>`
 
     Converts the coordinates of the viewer widget to canvas coordinates
     (the inverse of :meth:`canvasToWidget()<NatronGui.PyViewer.canvasToWidget>`).
+
+    .. versionadded:: 2.6
 
 .. method:: PyViewer.getPixel(x, y[, input=0])
 
@@ -307,6 +321,8 @@ visible when the number of views in the project settings has been set to a value
     :meth:`App.waitForRenders()<NatronEngine.App.waitForRenders>` first: during a render, it is the value
     of the previous image. Raises :class:`ValueError` if there is no image at that point, and
     :class:`RuntimeError` when not called from the main thread.
+
+    .. versionadded:: 2.6
 
 .. method:: PyViewer.getImage([input=0[, region]])
 
@@ -324,3 +340,5 @@ visible when the number of views in the project settings has been set to a value
     the closest level rendered. Call :meth:`App.waitForRenders()<NatronEngine.App.waitForRenders>` first:
     during a render, it is the previous image. Raises :class:`ValueError` if the viewer shows no image
     (in that region), and :class:`RuntimeError` when not called from the main thread.
+
+    .. versionadded:: 2.6

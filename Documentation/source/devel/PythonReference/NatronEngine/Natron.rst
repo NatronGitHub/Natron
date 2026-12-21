@@ -189,7 +189,11 @@ that are more complicated than a simple boolean value.
 
    - eViewerColorSpaceSRGB = 0,
    - eViewerColorSpaceLinear,
-   - eViewerColorSpaceRec709
+   - eViewerColorSpaceRec709,
+   - eViewerColorSpaceBT1886
+
+   .. versionchanged:: 2.6
+      The value eViewerColorSpaceBT1886.
 
 
 .. attribute:: Natron.MergingFunctionEnum

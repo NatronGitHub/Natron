@@ -184,9 +184,11 @@ put in a set or used as dictionary keys::
 The hash doesn't change when the node is destroyed, and an Effect whose node was destroyed
 is only equal to itself.
 
-Up to Natron 2.5, ``==`` compared the Python objects, and was always *False* for two calls to
-:func:`getNode()<NatronEngine.Group.getNode>`: with these versions, compare the
-:func:`getScriptName()<NatronEngine.Effect.getScriptName>` of nodes of the same group instead.
+.. versionchanged:: 2.6
+   Two Effect objects of the same node are equal. Up to Natron 2.5, ``==`` compared the Python objects,
+   and was always *False* for two calls to :func:`getNode()<NatronEngine.Group.getNode>`: with these
+   versions, compare the :func:`getScriptName()<NatronEngine.Effect.getScriptName>` of nodes of the same
+   group instead.
 
 For convenience some GUI functionalities have been made accessible via the Effect class
 to control the GUI of the node (on the node graph):
@@ -485,6 +487,9 @@ if the edit fails then, its error is printed.
 
     Same as :func:`getAvailableLayers(inputNb)<NatronEngine.Effect.getAvailableLayers>`, at the given
     *time* and *view*. A negative *view* gives an empty list.
+
+    .. versionadded:: 2.6
+       Before, only the current frame of the timeline and the first view.
 
 .. method:: Effect.getBitDepth()
 
