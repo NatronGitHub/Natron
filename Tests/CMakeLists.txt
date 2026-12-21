@@ -34,6 +34,7 @@ set(Tests_SOURCES
     DocumentationPage_Test.cpp
     DocumentationServer_Test.cpp
     ExpressionDepsRenderArgs_Test.cpp
+    ExpressionFrame_Test.cpp
     ExpressionSetError_Test.cpp
     ExpressionThisApp_Test.cpp
     ExprUtils_Test.cpp

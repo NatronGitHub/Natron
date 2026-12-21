@@ -23,7 +23,8 @@
 // edited parameter, tells these attributes from the parameter's own. Renaming a parameter to its own name is accepted,
 // a rename moves its Python attribute, and the names that projects and scripts give (no exceptions) are kept as in
 // Natron 2.5, without the attribute; deleting such a parameter leaves the node's attribute of that name. A project of
-// Natron 2.5 with such a parameter keeps it, and the expressions that read it work.
+// Natron 2.5 with such a parameter keeps it, and the expressions that read it work, as do its own (which Natron 2.5
+// refused).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -206,6 +207,90 @@ TEST_F(KnobRenameTest, ScriptNameIsKept)
     EXPECT_TRUE( nodeAttribute("Dot1") ) << "deleting the parameter deleted the node's attribute";
 }
 
+// the expression of a parameter named after a node of its group works, and its function (expression0) goes onto no
+// other object: not onto the node of that name, the attribute app1.Group1.Dot1, which stays the node's (a parameter
+// with an attribute of its own gets it: ExpressionFrame_Test.cpp)
+TEST_F(KnobRenameTest, ExpressionOfAParameterNamedAfterANodeLeavesTheNode)
+{
+    EXPECT_NO_THROW( _knob->setName("Dot1") );
+    ASSERT_EQ( std::string("Dot1"), _knob->getName() );
+    std::string error;
+    EXPECT_NO_THROW( _knob->setExpression(0, "frame * 2 + thisParam.getDefaultValue(0) * 0", false, true /*failIfInvalid*/) );
+    EXPECT_TRUE( _knob->isExpressionValid(0, &error) ) << error;
+    EXPECT_EQ( 6, _knob->getValueAtTime(3.) );
+    EXPECT_TRUE( nodeAttribute("Dot1") );
+    EXPECT_FALSE( attributeIs("Dot1", "hasattr(_p, 'expression0')") ) << "the function of the expression went onto the node Dot1";
+    _knob->clearExpression(0, true);
+}
+
+// the onParamChanged callback of the node gets the parameter that changed as its thisParam, also a parameter named
+// after a node of its group (Dot1) or a method of Effect (getParam), which has no attribute of its own: it got the
+// node's attribute of that name, the node Dot1 or the method
+TEST_F(KnobRenameTest, ParamChangedCallbackGetsTheParameter)
+{
+    EXPECT_NO_THROW( _knob->setName("Dot1") );
+    ASSERT_EQ( std::string("Dot1"), _knob->getName() );
+    KnobIntPtr method = AppManager::createKnob<KnobInt>(_groupNode->getEffectInstance().get(), std::string("Get"), 1, false);
+    ASSERT_TRUE( bool(method) );
+    method->setAsUserKnob(true);
+    EXPECT_NO_THROW( method->setName("getParam", false /*throwExceptions: the name is kept*/) );
+    ASSERT_EQ( std::string("getParam"), method->getName() );
+    const std::string node = appPTR->getTopLevelInstance()->getAppIDString() + "." + _groupNode->getFullyQualifiedName();
+    std::string error;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                     "natronTest2615Changed = []\n"
+                     "def natronTest2615OnParam(thisParam, thisNode, thisGroup, app, userEdited):\n"
+                     "    natronTest2615Changed.append(thisParam.getScriptName() if isinstance(thisParam, NatronEngine.Param) else repr(thisParam))\n"
+                     "import NatronEngine\n" +
+                     node + ".getParam('onParamChanged').setValue('natronTest2615OnParam')\n", &error, 0) ) << error;
+    _knob->setValue(5, ViewSpec::all(), 0);
+    method->setValue(7, ViewSpec::all(), 0);
+    EXPECT_TRUE( pythonIsTrue("", "'Dot1' in natronTest2615Changed") ) << "the callback did not get the parameter Dot1";
+    EXPECT_TRUE( pythonIsTrue("", "'getParam' in natronTest2615Changed") ) << "the callback did not get the parameter getParam";
+    EXPECT_TRUE( pythonIsTrue("", "not any( c.startswith('<') for c in natronTest2615Changed )") )
+            << "the callback got another object as thisParam";
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                     node + ".getParam('onParamChanged').setValue('')\n"
+                     "del natronTest2615Changed, natronTest2615OnParam\n", &error, 0) ) << error;
+    _groupNode->getEffectInstance()->deleteKnob(method.get(), false);
+}
+
+// the onParamChanged callback of the node gets, for a parameter with its own attribute, that attribute itself, so that
+// the callbacks of Natron 2.5 can find which parameter changed with thisParam == thisNode.<name> (callbacks.rst): Param
+// has no __eq__, and getParam() makes a new object at each call
+TEST_F(KnobRenameTest, ParamChangedCallbackGetsTheAttributeOfTheParameter)
+{
+    const std::string node = appPTR->getTopLevelInstance()->getAppIDString() + "." + _groupNode->getFullyQualifiedName();
+    std::string error;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                     "natronTest2615Same = []\n"
+                     "def natronTest2615OnParam(thisParam, thisNode, thisGroup, app, userEdited):\n"
+                     "    if isinstance(thisParam, NatronEngine.Param) and thisParam.getScriptName() == 'myParam2615':\n"
+                     "        natronTest2615Same.append( (thisParam == thisNode.myParam2615, thisParam is thisNode.myParam2615) )\n"
+                     "import NatronEngine\n" +
+                     node + ".getParam('onParamChanged').setValue('natronTest2615OnParam')\n", &error, 0) ) << error;
+    _knob->setValue(5, ViewSpec::all(), 0);
+    EXPECT_TRUE( pythonIsTrue("", "len(natronTest2615Same) == 1") ) << "the callback did not get the parameter";
+    EXPECT_TRUE( pythonIsTrue("", "natronTest2615Same[0][0]") ) << "thisParam == thisNode.myParam2615 is False";
+    EXPECT_TRUE( pythonIsTrue("", "natronTest2615Same[0][1]") ) << "thisParam is thisNode.myParam2615 is False";
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                     node + ".getParam('onParamChanged').setValue('')\n"
+                     "del natronTest2615Same, natronTest2615OnParam\n", &error, 0) ) << error;
+}
+
+// the same for the thisParam of an expression: the attribute of the parameter, as in Natron 2.5
+TEST_F(KnobRenameTest, ExpressionThisParamIsTheAttributeOfTheParameter)
+{
+    std::string error;
+    EXPECT_NO_THROW( _knob->setExpression(0, "2 if thisParam == thisNode.myParam2615 else 3", false, true /*failIfInvalid*/) );
+    EXPECT_TRUE( _knob->isExpressionValid(0, &error) ) << error;
+    EXPECT_EQ( 2, _knob->getValueAtTime(3.) ) << "thisParam == thisNode.myParam2615 is False";
+    EXPECT_NO_THROW( _knob->setExpression(0, "2 if thisParam is thisNode.myParam2615 else 3", false, true /*failIfInvalid*/) );
+    EXPECT_TRUE( _knob->isExpressionValid(0, &error) ) << error;
+    EXPECT_EQ( 2, _knob->getValueAtTime(4.) ) << "thisParam is thisNode.myParam2615 is False";
+    _knob->clearExpression(0, true);
+}
+
 // a parameter created with a label that is another attribute (as the parameter dialog does, before it gives the name
 // that the user typed): that name, the same as its first one, is refused too
 TEST_F(KnobRenameTest, LabelNamedAfterAnotherAttributeIsRefused)
@@ -235,10 +320,11 @@ TEST_F(KnobRenameTest, PythonAttributesOfTheNode)
 
 // Tests/data/ParamNamedAfterMethod-2.5.ntp, saved by Natron 2.5.0 (Tests/data/ParamNamedAfterMethod-2.5.py): the user
 // parameter getParam of Group1, named after a method of Effect, keeps its name, its value and the expression of Dot1
-// that reads it; Python reaches it with getParam("getParam"), and getParam stays the method. The parameter dialog,
-// which deletes and creates again a parameter that it edits, keeps its name (KnobHelper::setName() without exceptions)
-// when it is unchanged; the expression of Dot1 is invalid while the parameter is deleted, and works again once it is
-// set again.
+// that reads it; Python reaches it with getParam("getParam"), and getParam stays the method. Its own expressions work:
+// they were installed as an attribute of its Python attribute, which it does not have, and always failed, in Natron 2.5
+// too (Natron 2.5 did not save the one that the script gives it). The parameter dialog, which deletes and creates
+// again a parameter that it edits, keeps its name (KnobHelper::setName() without exceptions) when it is unchanged; the
+// expression of Dot1 is invalid while the parameter is deleted, and works again once it is set again.
 TEST(KnobRenameProject, Natron25ParamNamedAfterAMethod)
 {
     const AppInstancePtr app = appPTR->getTopLevelInstance();
@@ -261,6 +347,14 @@ TEST(KnobRenameProject, Natron25ParamNamedAfterAMethod)
     const std::string node = app->getAppIDString() + ".Group1";
     EXPECT_TRUE( pythonIsTrue("", "callable(" + node + ".getParam)") );
     EXPECT_TRUE( pythonIsTrue("", node + ".getParam('getParam').getValue(0) == 3") );
+
+    // an expression of its own, with thisParam
+    EXPECT_NO_THROW( param->setExpression(1, "thisParam.getValue(0) * 2", false, true /*failIfInvalid*/) );
+    EXPECT_EQ( std::string("thisParam.getValue(0) * 2"), param->getExpression(1) );
+    EXPECT_EQ( 6., param->getValue(1) );
+    param->setValue(5., ViewSpec::all(), 0);
+    EXPECT_EQ( 10., param->getValue(1) );
+    EXPECT_EQ( 6., reader->getValue() );
 
     // the parameter dialog edits it under the same name: it deletes it and creates it again, named after its label first
     const EffectInstancePtr effect = group->getEffectInstance();
