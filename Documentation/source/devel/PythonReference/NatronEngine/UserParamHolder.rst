@@ -132,6 +132,9 @@ other dimensions raise :class:`ValueError`.
     be expensive and thus allows you to make multiple changes to user parameters at once
     while keeping the user interface responsive.
 
+.. versionchanged:: 2.6
+   The *dimension* argument.
+
 
 .. method:: UserParamHolder.createColorParam(name, label, useAlpha)
 

@@ -25,6 +25,8 @@ Above:
 
     - a low **Alpha** and a high **Beta** give noisy clouds.
 
+Plasma can't make the clouds evolve smoothly over time: each frame has either the same pattern or a new one. For rolling clouds or smoke, use :ref:`SeNoise <net.sf.openfx.SeNoise>` with a small **Z Slope**, as in :ref:`the motion graphics tutorial <tutorials-motiongraphics-clouds>`. Asked on the pixls.us forum: `How to animate plasma <https://discuss.pixls.us/t/how-to-animate-plasma/12032>`__, by Adam_Earle.
+
 This node alone cannot regrain an image, but with a **Scale** of 1 it can partly simulate the blotchy grain of high-speed film stocks.
 
 

@@ -149,6 +149,9 @@ Get the value of the parameter at the current timeline's time.
 
 Get the default value for this parameter, in the given *dimension* (see :ref:`view parameters<choice.views>`).
 
+.. versionchanged:: 2.6
+   The *dimension* argument.
+
 
 
 
@@ -186,6 +189,9 @@ Same as :func:`get()<NatronEngine.ChoiceParam.get>`, in the given *dimension* (s
    For StrChoice parameters: use :func:`getValueID()<NatronEngine.ChoiceParam.getValueID>` (see
    :ref:`StrChoice parameters<choice.strchoice>`).
 
+.. versionchanged:: 2.6
+   The *dimension* argument.
+
 
 
 
@@ -201,6 +207,9 @@ Same as :func:`get(frame)<NatronEngine.ChoiceParam.get>`, in the given *dimensio
 .. deprecated:: 2.6
    For StrChoice parameters: use :func:`getValueIDAtTime(time)<NatronEngine.ChoiceParam.getValueIDAtTime>` (see
    :ref:`StrChoice parameters<choice.strchoice>`).
+
+.. versionchanged:: 2.6
+   The *dimension* argument.
 
 
 
@@ -239,6 +248,9 @@ Same as :func:`getValueID()<NatronEngine.ChoiceParam.getValueID>`, at the given 
 
 Removes all animation and expression set on this parameter, in the given *dimension*, and set the value
 to be the default value.
+
+.. versionchanged:: 2.6
+   The *dimension* argument.
 
 
 
@@ -303,6 +315,9 @@ for the second menu of a view pair).
 
 Set the default *value* for this parameter, in the given *dimension* (see :ref:`view parameters<choice.views>`).
 
+.. versionchanged:: 2.6
+   The *dimension* argument.
+
 .. method:: ChoiceParam.setDefaultValue(label)
     :noindex:
 
@@ -320,7 +335,7 @@ For StrChoice parameters, *label* must be an option string, as :func:`set(label)
 .. method:: ChoiceParam.setOptions(options)
 
 
-    :param options: class::`sequence`
+    :param options: :class:`sequence`
 
 Clears all existing entries in the menu and add all entries contained in *options*
 to the menu. *options* is a sequence of ``(option, help)`` pairs of strings; each pair
@@ -335,7 +350,10 @@ or a pair of another length or type, raises :class:`TypeError`.
     :param value: :class:`int`
     :param dimension: :class:`int`
 
-Same as :func:`set<NatronEngine.ChoiceParam.setValue>`, in the given *dimension* (see :ref:`view parameters<choice.views>`).
+Same as :func:`set<NatronEngine.ChoiceParam.set>`, in the given *dimension* (see :ref:`view parameters<choice.views>`).
+
+.. versionchanged:: 2.6
+   The *dimension* argument.
 
 
 
@@ -364,7 +382,10 @@ choice parameters, the same as :func:`set(label)<NatronEngine.ChoiceParam.set>`.
     :param time: :class:`int`
     :param dimension: :class:`int`
 
-Same as :func:`set(time)<NatronEngine.ChoiceParam.set`
+Same as :func:`set(x, frame)<NatronEngine.ChoiceParam.set>`, in the given *dimension*.
+
+.. versionchanged:: 2.6
+   The *dimension* argument.
 
 
 

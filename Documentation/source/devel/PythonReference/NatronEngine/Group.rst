@@ -117,6 +117,8 @@ A script that creates a Viewer without naming it, and sets its position and inpu
 Viewer is not *None* (as the Python projects of the 2.6 development builds before this function
 did), gets a kept Viewer named *Viewer1*, *Viewer2*..., without inputs or position.
 
+.. versionadded:: 2.6
+
 
 
 

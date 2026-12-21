@@ -286,7 +286,13 @@ tabs) apply to the selected items.
   feather), and leaves the image unchanged outside it.
 - The **+** and **-** buttons under the list add a layer and remove the
   selected items. Right-click an item to add a layer, delete, cut, copy, paste
-  or duplicate items.
+  or duplicate items. Copy and paste work within the list of one node only:
+  to reuse the shapes of a Roto node in another one, copy the whole node in
+  the Node Graph (:kbd:`Ctrl+C`, :kbd:`Ctrl+V`) and delete the shapes that the
+  copy doesn't need. Asked on the pixls.us forum: `How can i copy one roto
+  selection from one roto node to another roto node
+  <https://discuss.pixls.us/t/how-can-i-copy-one-roto-selection-from-one-roto-node-to-another-roto-node/47379>`__,
+  by iemby.
 - The **Spline keyframe** row above the list shows the keyframes of the
   selected shapes, with buttons to go to the previous or next keyframe, to add
   or remove a keyframe at the current frame, and to remove all the animation of

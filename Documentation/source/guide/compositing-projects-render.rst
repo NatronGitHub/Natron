@@ -197,3 +197,32 @@ split a shot into chunks of frames and render each chunk on a different
 machine. ``NatronRenderer`` can also run Python scripts, which can create,
 change and render a project. All the options are described in
 :ref:`natronExec`, in the Developers Guide.
+
+Rendering a template project
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+One project can render many variants, for example the same title with a
+different text, or the same graph on another plate. Save the project as a
+template, then give the values on the command line: ``-c`` runs a line of
+Python before the project is loaded, which can define variables, and ``-l``
+(``--onload``) runs a script after it is loaded, which uses them to change
+the parameters before the render. For example, with a Text node named
+``Text1``, the script ``settext.py``::
+
+    app.Text1.text.set(title)
+
+sets its text to the value given on the command line::
+
+    NatronRenderer -c "title='Shot 010'" -l /path/to/settext.py -w Write1 /path/to/template.ntp 1-100
+
+Give ``-c`` several times for several values. The script can set any
+parameter, for example a file name with ``app.Read1.filename.set(plate)``.
+The project file is not changed. For the file names of the Read and Write
+nodes, the ``-i`` and ``-w`` options also work without a script (see
+:ref:`natronExec`).
+
+Asked on the pixls.us forum: `Custom command line arguments
+<https://discuss.pixls.us/t/custom-command-line-arguments/33315>`__, by frueter, and
+`NatronRenderer command line and parameter delivery
+<https://discuss.pixls.us/t/natronrenderer-command-line-and-parameterdelivery/10497>`__, by
+joobster.

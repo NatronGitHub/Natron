@@ -166,6 +166,8 @@ thread, e.g. from the *afterFrameRender* callback.
 
 See :ref:`guiTesting` for an example.
 
+.. versionadded:: 2.6
+
 .. method:: GuiApp.getRGBColorDialog()
 
     :rtype: :class:`ColorTuple<NatronEngine.ColorTuple>`
