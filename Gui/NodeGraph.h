@@ -205,7 +205,8 @@ public:
 
     void copyNodes(const NodesGuiList& nodes, NodeClipBoard& clipboard);
 
-    void pasteCliboard(const NodeClipBoard& clipboard, std::list<std::pair<std::string, NodeGuiPtr> >* newNodes);
+    // false if a node of clipboard, or a node inside one (a group's), could not be pasted (createNode() said why)
+    bool pasteCliboard(const NodeClipBoard& clipboard, std::list<std::pair<std::string, NodeGuiPtr> >* newNodes);
 
     void duplicateSelectedNodes(const QPointF& pos);
     bool pasteNodeClipBoards(const QPointF& pos);

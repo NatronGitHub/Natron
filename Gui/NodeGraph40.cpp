@@ -162,13 +162,16 @@ NodeGraph::cutSelectedNodes()
     deleteSelection();
 }
 
-void
+bool
 NodeGraph::pasteCliboard(const NodeClipBoard& clipboard,
                          std::list<std::pair<std::string, NodeGuiPtr> >* newNodes)
 {
     QPointF position = _imp->_root->mapFromScene( cursorScenePos() );
+    bool allCreated = true;
 
-    _imp->pasteNodesInternal(clipboard, position, false, newNodes);
+    _imp->pasteNodesInternal(clipboard, position, false, newNodes, &allCreated);
+
+    return allCreated;
 }
 
 NATRON_NAMESPACE_ANONYMOUS_ENTER

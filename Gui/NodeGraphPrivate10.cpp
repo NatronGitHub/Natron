@@ -57,8 +57,12 @@ void
 NodeGraphPrivate::pasteNodesInternal(const NodeClipBoard & clipboard,
                                      const QPointF& scenePos,
                                      bool useUndoCommand,
-                                     std::list<std::pair<std::string, NodeGuiPtr> > *newNodes)
+                                     std::list<std::pair<std::string, NodeGuiPtr> > *newNodes,
+                                     bool* allCreated)
 {
+    if (allCreated) {
+        *allCreated = true;
+    }
     if ( !clipboard.isEmpty() ) {
         double xmax = std::numeric_limits<int>::min();
         double xmin = std::numeric_limits<int>::max();
@@ -105,6 +109,8 @@ NodeGraphPrivate::pasteNodesInternal(const NodeClipBoard & clipboard,
         ///The script-name of the copy node is different than the one of the original one
         ///We store the mapping so we can restore node links correctly
         std::map<std::string, std::string> oldNewScriptNamesMapping;
+        // the nodes inside the pasted nodes (a group's) that could not be created (#2822)
+        std::list<NodeSerializationPtr> failedChildren;
         {
             // a paste that fails tells no one, as any node tree creation that fails: the queued nodes (e.g. the inner nodes
             // of a pasted PyPlug, which are connected) are discarded (#1100)
@@ -115,9 +121,12 @@ NodeGraphPrivate::pasteNodesInternal(const NodeClipBoard & clipboard,
             for (std::list<NodeGuiSerializationPtr>::const_iterator it = clipboard.nodesUI.begin();
                  it != clipboard.nodesUI.end(); ++it, ++itOther) {
                 const std::string& oldScriptName = (*itOther)->getNodeScriptName();
-                NodeGuiPtr node = pasteNode( *itOther, *it, offset, group.lock(), std::string(), false, &oldNewScriptNamesMapping);
+                NodeGuiPtr node = pasteNode( *itOther, *it, offset, group.lock(), std::string(), false, &oldNewScriptNamesMapping, &failedChildren);
 
                 if (!node) {
+                    if (allCreated) {
+                        *allCreated = false;
+                    }
                     // createNode() said why. The plug-in may exist and refuse the node (a second instance of a
                     // single-instance OpenFX plug-in): only a plug-in that is not found is missing (#2795).
                     if ( !appPTR->getPluginsList().count( (*itOther)->getPluginID() ) ) {
@@ -132,6 +141,16 @@ NodeGraphPrivate::pasteNodesInternal(const NodeClipBoard & clipboard,
 
                 const std::string& newScriptName = node->getNode()->getScriptName();
                 oldNewScriptNamesMapping[oldScriptName] = newScriptName;
+            }
+            // a node inside a pasted group whose plug-in is missing cancels the paste too, as a pasted node's does; one
+            // that its plug-in refused or that failed is left out of its group, as a pasted node is left out (#2822)
+            for (std::list<NodeSerializationPtr>::const_iterator it = failedChildren.begin(); it != failedChildren.end(); ++it) {
+                if ( !appPTR->getPluginsList().count( (*it)->getPluginID() ) ) {
+                    missingNodePlugins.insert( (*it)->getPluginID() );
+                }
+            }
+            if ( allCreated && !failedChildren.empty() ) {
+                *allCreated = false;
             }
             if ( !missingNodePlugins.empty() ) {
                 // the paste is cancelled: the nodes pasted before are removed, and it adds no undo step (#2294)
@@ -215,7 +234,8 @@ NodeGraphPrivate::pasteNode(const NodeSerializationPtr & internalSerialization,
                             const NodeCollectionPtr& grp,
                             const std::string& parentName,
                             bool clone,
-                            std::map<std::string, std::string>* oldNewScriptNamesMapping)
+                            std::map<std::string, std::string>* oldNewScriptNamesMapping,
+                            std::list<NodeSerializationPtr>* failedChildren)
 {
     // a PyPlug whose installed script doesn't make it with the copied version is a Group with the copied nodes, which
     // keeps its PyPlug ID and version, as in a project load (#2950)
@@ -355,7 +375,10 @@ NodeGraphPrivate::pasteNode(const NodeSerializationPtr & internalSerialization,
         std::list<NodeGuiSerializationPtr>::const_iterator itUi = nodesUi.begin();
         for (std::list<NodeSerializationPtr>::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
             NodeGuiSerializationPtr guiS = nodesUi.empty() ?  NodeGuiSerializationPtr() : *itUi;
-            NodeGuiPtr newChild = pasteNode(*it, guiS, QPointF(0, 0), collection, parentName, clone, oldNewScriptNamesMapping);
+            NodeGuiPtr newChild = pasteNode(*it, guiS, QPointF(0, 0), collection, parentName, clone, oldNewScriptNamesMapping, failedChildren);
+            if (!newChild && failedChildren) {
+                failedChildren->push_back(*it);
+            }
             if (newChild) {
                 newNodes.push_back( std::make_pair( (*it)->getNodeScriptName(), newChild ) );
                 newNodesSerializations.push_back(*it);
