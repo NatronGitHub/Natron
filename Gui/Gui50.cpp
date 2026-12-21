@@ -1350,7 +1350,7 @@ Gui::handleOpenFilesFromUrls(const QList<QUrl>& urls,
         return;
     }
 
-    QPointF graphScenePos = graph->mapToScene( graph->mapFromGlobal(globalPos) );
+    QPointF graphScenePos = graph->mapGlobalToScene(globalPos);
     std::locale local;
     for (U32 i = 0; i < sequences.size(); ++i) {
         SequenceParsing::SequenceFromFilesPtr & sequence = sequences[i];

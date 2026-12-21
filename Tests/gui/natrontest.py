@@ -3,6 +3,7 @@
 import ctypes
 import gc
 import importlib
+import math
 import os
 import sys
 import time
@@ -345,6 +346,16 @@ def dot(name, x, y):
 def selected_names():
     """The script names of the selected nodes of the project's node graph, sorted."""
     return sorted(n.getScriptName() for n in natron.getGuiInstance(0).getSelectedNodes())
+
+
+def graph_to_global(x, y):
+    """The global (screen) position of the node graph coordinates (x, y) (those of the root group, as node positions
+    and NatronGuiTest.penEvent()), to the pixel, as the pen events put the pointer there."""
+    QtCore = qt_modules()[0]
+    graph = find_widgets(lambda w: w.metaObject().className() == "Natron::NodeGraph" and w.isVisible())[0]
+    # getWidgetPosition() gives the coordinates of the view, not those of its viewport; rounded as qRound() does
+    wx, wy = NatronGuiTest.getWidgetPosition("NodeGraph", x, y)[:2]
+    return graph.mapToGlobal(QtCore.QPoint(int(math.floor(wx + 0.5)), int(math.floor(wy + 0.5))))
 
 
 def rename_dialogs():

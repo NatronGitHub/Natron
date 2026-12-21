@@ -35,7 +35,7 @@ dialog, edit, view = open_and_type("D, O, T")
 # at the cursor: its top left corner is less than the size of the field away
 x, y = NatronGuiTest.getWidgetPosition("NodeGraph", 300, 300)[:2]
 graph = find_widgets(lambda w: w.metaObject().className() == "Natron::NodeGraph" and w.isVisible())[0]
-cursor = graph.viewport().mapToGlobal(QtCore.QPoint(int(x), int(y)))
+cursor = graph.mapToGlobal(QtCore.QPoint(int(x), int(y)))  # getWidgetPosition() gives the view's coordinates
 offset = dialog.mapToGlobal(QtCore.QPoint(0, 0)) - cursor
 check(abs(offset.x()) <= edit.width() and abs(offset.y()) <= 2 * edit.height(),
       "the dialog opened at (%d, %d) from the cursor" % (offset.x(), offset.y()))
@@ -63,9 +63,13 @@ check(not dialog_shown(), "the click in the list did not close the dialog")
 check(new_plugins(before) == [DOT], "the click on Dot in the list created %r" % new_plugins(before))
 dots = [n for n in app.getChildren() if n.getScriptName() not in before]
 if dots:
+    # to the pixel: it used to be one pixel down and to the right, by the frame of the node graph (the pointer was
+    # mapped from the screen to the coordinates of the view, not those of its viewport, where the scene is mapped)
     nx, ny = dots[0].getPosition()
-    check(abs(nx - 300) <= 3 and abs(ny - 300) <= 3,
-          "Tab at (300, 300) and a click in the list created the Dot at (%g, %g)" % (nx, ny))
+    px, py = NatronGuiTest.getWidgetPosition("NodeGraph", nx, ny)[:2]
+    check(abs(px - x) < 0.5 and abs(py - y) < 0.5,
+          "Tab at (300, 300) and a click in the list created the Dot at (%g, %g), (%g, %g) pixels from the pointer"
+          % (nx, ny, px - x, py - y))
 
 # a click outside (Qt sends it to the popup, with a position out of it) closes the dialog without creating a node
 before = set(n.getScriptName() for n in app.getChildren())

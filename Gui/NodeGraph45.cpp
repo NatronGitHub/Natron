@@ -239,8 +239,9 @@ NodeGraph::renameNode()
     realPos = node->mapFromParent(realPos);
     //qDebug() << "fromParent" << realPos.x() << realPos.y();
     realPos = node->mapToScene(realPos);
+    // mapFromScene() gives the viewport's coordinates, which the frame of the view offsets from the view's own
     QPoint global = this->mapFromScene(realPos);
-    global = this->mapToGlobal(global);
+    global = viewport()->mapToGlobal(global);
     //qDebug() << "toGlobal" << global.x() << global.y();
     EditNodeNameDialog* dialog = new EditNodeNameDialog(node, this);
 
@@ -518,7 +519,8 @@ EditNodeNameDialog::popup(const QPoint& center)
     QScreen* screen = QGuiApplication::screenAt(center);
 
     if (!screen) {
-        screen = QGuiApplication::primaryScreen();
+        // the node is off every screen (scrolled out of the view): the screen of the window the dialog is for
+        screen = parentWidget() ? parentWidget()->screen() : QGuiApplication::primaryScreen();
     }
     if (screen) {
         const QRect available = screen->availableGeometry();

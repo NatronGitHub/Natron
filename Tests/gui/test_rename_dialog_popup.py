@@ -3,6 +3,7 @@
 # xwayland-satellite, centred it on the main window). It is now a popup, which the window manager does not place: a
 # click outside of it (in another window too) closes it and keeps the typed name, as a click elsewhere did, Escape
 # cancels, and its handler runs once. Near an edge of the screen the popup stays on it.
+# The field opens at the node to the pixel, no longer one pixel up and to the left of it.
 import NatronGuiTest
 from natrontest import *
 
@@ -12,17 +13,11 @@ graph = find_widgets(lambda w: w.metaObject().className() == "Natron::NodeGraph"
 _finished = []
 
 
-def graph_to_global(x, y):
-    """The global position of the node graph coordinates (x, y) (those of the root group, as node positions)."""
-    wx, wy = NatronGuiTest.getWidgetPosition("NodeGraph", x, y)[:2]
-    return graph.viewport().mapToGlobal(QtCore.QPoint(int(wx), int(wy)))
-
-
 def global_to_graph(p):
     """The node graph coordinates of the global position p."""
     x0, y0 = NatronGuiTest.getWidgetPosition("NodeGraph", 0, 0)[:2]
     x1, y1 = NatronGuiTest.getWidgetPosition("NodeGraph", 100, 100)[:2]
-    local = graph.viewport().mapFromGlobal(p)
+    local = graph.mapFromGlobal(p)
     return (local.x() - x0) * 100. / (x1 - x0), (local.y() - y0) * 100. / (y1 - y0)
 
 
@@ -49,11 +44,16 @@ wait_idle()
 dialog, field, at = rename(d)
 check(dialog.windowType() == QtCore.Qt.Popup, "the rename dialog is a window of type %r, not a popup"
       % dialog.windowType())
+# typing goes to the field: a popup gives the keyboard only to its focus widget
+check(QtWidgets.QApplication.focusWidget() is field, "the rename field doesn't have the keyboard focus: %r"
+      % QtWidgets.QApplication.focusWidget())
+# to the pixel: centred on the top left corner of the node, its top half of its height below it. It used to open one
+# pixel up and to the left, by the frame of the node graph: the node's position, in the coordinates of the view's
+# viewport, was mapped to the screen as if it were in those of the view
 top_left = dialog.mapToGlobal(QtCore.QPoint(0, 0))
-offset = top_left.x() + dialog.width() // 2 - at.x()
-check(abs(offset) <= 2, "the rename field, %d wide, is centred %d from the node" % (dialog.width(), offset))
-offset = top_left.y() - at.y()
-check(0 <= offset <= dialog.height(), "the rename field opened %d below the top of the node" % offset)
+expected = QtCore.QPoint(at.x() - dialog.width() // 2, at.y() + dialog.sizeHint().height() - dialog.height() // 2)
+check(top_left == expected, "the rename field, %dx%d, opened at (%d, %d), not (%d, %d), for a node at (%d, %d)"
+      % (dialog.width(), dialog.height(), top_left.x(), top_left.y(), expected.x(), expected.y(), at.x(), at.y()))
 
 # a click outside renames the node, with one undo step, and the handler runs once
 type_text(field, "Outside")

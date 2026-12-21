@@ -93,6 +93,13 @@ public:
     std::optional<QPointF> getMenuScenePosition() const;
     QRect visibleWidgetRect() const;
 
+    // The scene position of the global (screen) position global. The scene is mapped in the coordinates of the
+    // viewport (as the mouse events are), which the frame of the view offsets from the view's own: map the screen
+    // positions with the viewport, through these.
+    QPointF mapGlobalToScene(const QPoint& global) const;
+    // The scene position of the pointer (GuiTest::cursorPos()).
+    QPointF cursorScenePos() const;
+
     void deselect();
 
     QImage getFullSceneScreenShot();
@@ -220,6 +227,7 @@ public Q_SLOTS:
 
     void onRefreshNodesRenderStateTimerTimeout();
 
+    /// the right-click menu, at the global position pos (the viewport's mapToGlobal() of the click, not the view's)
     void showMenu(const QPoint & pos);
 
     void toggleCacheInfo();

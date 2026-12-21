@@ -50,6 +50,7 @@
 #include "Gui/Gui.h"
 #include "Gui/GuiAppInstance.h"
 #include "Gui/GuiApplicationManager.h"
+#include "Gui/GuiTest.h"
 #include "Gui/Menu.h"
 #include "Gui/NodeGui.h"
 #include "Gui/NodeGraphTextItem.h"
@@ -374,6 +375,18 @@ QRect
 NodeGraph::visibleWidgetRect() const
 {
     return viewport()->rect();
+}
+
+QPointF
+NodeGraph::mapGlobalToScene(const QPoint& global) const
+{
+    return mapToScene( viewport()->mapFromGlobal(global) );
+}
+
+QPointF
+NodeGraph::cursorScenePos() const
+{
+    return mapGlobalToScene( GuiTest::cursorPos() );
 }
 
 NodeGuiPtr
