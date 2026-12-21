@@ -36,11 +36,12 @@
 #include <thread>
 
 #include "Engine/AppInstance.h"
-#include "Engine/AppManager.h" // pythonGetAttr
+#include "Engine/AppManager.h" // appPTR, getFunctionArguments(), pythonGetAttr
 #include "Engine/GraphDepthGuard.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/ParallelRenderArgs.h"
+#include "Engine/PythonObjectRef.h"
 #include "Engine/ViewIdx.h"
 
 
@@ -555,23 +556,31 @@ EffectInstance::Implementation::runChangedParamCallback(KnobI* k,
     }
 
     bool alreadyDefined = false;
-    PyObject* nodeObj = NATRON_PYTHON_NAMESPACE::getAttrRecursive(thisNodeVar, NATRON_PYTHON_NAMESPACE::getMainModule(), &alreadyDefined);
-    if (!nodeObj || !alreadyDefined) {
+    const PythonObjectRef nodeObj = NATRON_PYTHON_NAMESPACE::getAttrRecursive(thisNodeVar, NATRON_PYTHON_NAMESPACE::getMainModule(), &alreadyDefined);
+    if ( !nodeObj.get() || !alreadyDefined ) {
         return;
     }
 
     {
         PythonGILLocker pgl;
         
-        if (!PyObject_HasAttrString( nodeObj, k->getName().c_str() ) ) {
+        if (!PyObject_HasAttrString( nodeObj.get(), k->getName().c_str() ) ) {
             return;
         }
     }
 
+    // thisParam, as the expressions get it (KnobHelperPrivate::declarePythonVariables()): the attribute of the node
+    // when it is this parameter, the object that thisNode.<name> gives, so that the callbacks of Natron 2.5 can test
+    // thisParam == thisNode.<name> (Param has no __eq__, and getParam() makes a new object at each call); the
+    // parameter by its script name otherwise, since a parameter named after another Python attribute of its node (a
+    // method of Effect such as getParam, a node of its group) has no attribute of its own, and the attribute of that
+    // name is that other object (#2615). The name may be a Python keyword (Node::declarePythonFields())
+    const std::string& name = k->getName();
+    const std::string thisParamVar = ( _publicInterface->getNode()->getPythonAttribute(name, name) == Node::ePythonAttributeParam ) ?
+                                     NATRON_PYTHON_NAMESPACE::pythonGetAttr(thisNodeVar, name) :
+                                     thisNodeVar + ".getParam(\"" + name + "\")";
     std::stringstream ss;
-    // a user parameter may be named with a keyword (Node::declarePythonFields())
-    ss << callback << "(" << NATRON_PYTHON_NAMESPACE::pythonGetAttr( thisNodeVar, k->getName() ) << "," << thisNodeVar << "," << thisGroupVar << "," << appID
-       << ",";
+    ss << callback << "(" << thisParamVar << "," << thisNodeVar << "," << thisGroupVar << "," << appID << ",";
     if (userEdited) {
         ss << "True";
     } else {

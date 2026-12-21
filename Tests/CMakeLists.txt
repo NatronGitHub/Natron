@@ -34,6 +34,7 @@ set(Tests_SOURCES
     DocumentationPage_Test.cpp
     DocumentationServer_Test.cpp
     ExpressionDepsRenderArgs_Test.cpp
+    ExpressionFrame_Test.cpp
     ExpressionSetError_Test.cpp
     ExpressionThisApp_Test.cpp
     ExprUtils_Test.cpp
@@ -54,6 +55,7 @@ set(Tests_SOURCES
     KnobInvalidExpression_Test.cpp
     KnobLockOrder_Test.cpp
     KnobNonAnimatingKeys_Test.cpp
+    KnobRename_Test.cpp
     KnobFile_Test.cpp
     KnobHolderCreateKnob_Test.cpp
     KnobHolderPanel_Test.cpp

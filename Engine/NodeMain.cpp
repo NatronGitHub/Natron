@@ -43,6 +43,7 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/ProjectSerialization.h" // ProjectBeingLoadedInfo
+#include "Engine/RotoContext.h"
 #include "Engine/GenericSchedulerThreadWatcher.h"
 #include "Engine/GPUContextPool.h"
 
@@ -830,6 +831,17 @@ Node::doDestroyNodeInternalEnd(bool autoReconnect)
         isGrp->clearNodesBlocking();
     }
 
+    // The internal nodes of the shapes and strokes of a Roto or RotoPaint node are in the project (the items create them
+    // with no group, RotoDrawableItem::createNodes()), not in the node: they go with it. They stayed in the project until
+    // it closed, and since the Python attribute of the node leaked its RotoContext, until Natron quit (#2615).
+    if (_imp->rotoContext) {
+        NodesList internalNodes;
+        _imp->rotoContext->getRotoPaintTreeNodes(&internalNodes);
+        for (const NodePtr& internalNode : internalNodes) {
+            internalNode->destroyNode(false /*blockingDestroy: they render only for it, and it no longer does*/, false /*autoReconnect*/);
+        }
+    }
+
 
     ///Quit any rendering
     OutputEffectInstance* isOutput = dynamic_cast<OutputEffectInstance*>( _imp->effect.get() );
@@ -860,6 +872,37 @@ Node::doDestroyNodeInternalEnd(bool autoReconnect)
 
     if (app) {
         app->recheckInvalidExpressions();
+    }
+
+    // The node goes for good: the expressions that read its knobs no longer depend on them, else the dependencies
+    // would outlive the knobs (KnobHelper::clearExpression()). deactivate() keeps them, for an undo that activates the
+    // node again. It also leaves the expressions of the parameters of the node's Group valid, for that undo: they are
+    // now invalid, as a project load that deletes the node makes them (unlinkDependentsOfDeletedNode()). After the
+    // check above, which would have found the node again.
+    {
+        const KnobHolder* parentGroup = dynamic_cast<const NodeGroup*>( getGroup().get() );
+        const KnobsVec knobs = getKnobs();
+        for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+            KnobHelper* knob = dynamic_cast<KnobHelper*>( it->get() );
+            if (!knob) {
+                continue;
+            }
+            KnobI::ListenerDimsMap listeners;
+            knob->getListeners(listeners);
+            for (KnobI::ListenerDimsMap::const_iterator l = listeners.begin(); l != listeners.end(); ++l) {
+                const KnobIPtr listener = l->first.lock();
+                if ( !listener || !parentGroup || (listener->getHolder() != parentGroup) ) {
+                    continue;
+                }
+                for (std::size_t dim = 0; dim < l->second.size(); ++dim) {
+                    if ( l->second[dim].isListening && l->second[dim].isExpr && !listener->getExpression( (int)dim ).empty() ) {
+                        listener->setExpressionInvalid( (int)dim, false, tr("Missing node %1 in expression.")
+                                                        .arg( QString::fromUtf8( getFullyQualifiedName().c_str() ) ).toStdString() );
+                    }
+                }
+            }
+            knob->removeDependenciesOfListeners();
+        }
     }
 
     // The Python variable of the node is not deleted here: deactivate() deleted it (above, or when the node was

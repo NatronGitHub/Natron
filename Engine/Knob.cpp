@@ -34,6 +34,7 @@
 #include <cctype> // isspace
 #include <set>
 #include <utility>
+#include <cmath> // floor, fabs, nearbyint, nextafter
 #include <cstring> // memcpy
 #include <iostream>
 #include <memory>
@@ -66,6 +67,7 @@
 #include "Engine/Node.h"
 #include "Engine/ParallelRenderArgs.h"
 #include "Engine/Project.h"
+#include "Engine/PythonObjectRef.h"
 #include "Engine/StringAnimationManager.h"
 #include "Engine/TLSHolder.h"
 #include "Engine/TimeLine.h"
@@ -451,7 +453,11 @@ typedef std::vector<CurvePtr> CurvesMap;
 
 struct Expr
 {
-    std::string expression; //< the script that calls the compiled function ("ret = app1.Node.param.expression0"), empty if invalid
+    // the compiled function of the expression, expressionN(frame, view), which returns its value; null if it is invalid.
+    // It was an attribute of the parameter's Python object (app1.Node.param.expression0), which a parameter that a
+    // project or a script named after another attribute of its node (a method of Effect such as getParam) does not
+    // have: its expressions always failed, in Natron 2.5 too (#2615). The GIL must be held to use it.
+    PythonObjectRef function;
     std::string originalExpression; //< the one input by the user
     std::string exprInvalid;
     bool hasRet;
@@ -462,7 +468,7 @@ struct Expr
     //PyObject* code;
 
     Expr()
-        : expression(), originalExpression(), exprInvalid(), hasRet(false) /*, code(0)*/ {}
+        : function(), originalExpression(), exprInvalid(), hasRet(false) /*, code(0)*/ {}
 };
 
 struct KnobHelperPrivate
@@ -738,8 +744,33 @@ KnobHelper::getExpressionRecursionLevel() const
 void
 KnobHelper::deleteKnob()
 {
+    KnobHolder* holder = getHolder();
+
+    // The parameters of a group or a page go first: each of them checks the invalid expressions again once it is gone
+    // (KnobHolder::deleteKnob()), and the expressions that read this knob must not be checked while it is still here.
+    if (holder) {
+        KnobGroup* isGrp =  dynamic_cast<KnobGroup*>(this);
+        KnobPage* isPage = dynamic_cast<KnobPage*>(this);
+        if (isGrp) {
+            KnobsVec children = isGrp->getChildren();
+            for (KnobsVec::iterator it = children.begin(); it != children.end(); ++it) {
+                holder->deleteKnob(it->get(), true);
+            }
+        } else if (isPage) {
+            KnobsVec children = isPage->getChildren();
+            for (KnobsVec::iterator it = children.begin(); it != children.end(); ++it) {
+                holder->deleteKnob(it->get(), true);
+            }
+        }
+    }
+
     KnobI::ListenerDimsMap listenersCpy;
     getListeners(listenersCpy); // under mastersMutex, which guards the listeners
+    // The expressions that read this knob keep their text but no longer depend on it. They are checked again once it
+    // has left its holder and Python (KnobHolder::deleteKnob()): before, they still found it, became valid and
+    // depended on it again, and the dependency outlived it. Before unSlave() below, which removes the listener of a
+    // dimension that is also linked to this knob, with its expression's dependency still there.
+    removeDependenciesOfListeners();
 
     for (ListenerDimsMap::iterator it = listenersCpy.begin(); it != listenersCpy.end(); ++it) {
         KnobIPtr knob = it->first.lock();
@@ -756,11 +787,6 @@ KnobHelper::deleteKnob()
         }
     }
 
-    KnobHolder* holder = getHolder();
-    if ( holder && holder->getApp() ) {
-        holder->getApp()->recheckInvalidExpressions();
-    }
-
     for (int i = 0; i < getDimension(); ++i) {
         clearExpression(i, true);
     }
@@ -768,28 +794,21 @@ KnobHelper::deleteKnob()
     resetParent();
 
     if (holder) {
-        KnobGroup* isGrp =  dynamic_cast<KnobGroup*>(this);
-        KnobPage* isPage = dynamic_cast<KnobPage*>(this);
-        if (isGrp) {
-            KnobsVec children = isGrp->getChildren();
-            for (KnobsVec::iterator it = children.begin(); it != children.end(); ++it) {
-                _imp->holder->deleteKnob(it->get(), true);
-            }
-        } else if (isPage) {
-            KnobsVec children = isPage->getChildren();
-            for (KnobsVec::iterator it = children.begin(); it != children.end(); ++it) {
-                _imp->holder->deleteKnob(it->get(), true);
-            }
-        }
-
         EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
         if (effect) {
             if ( useHostOverlayHandle() ) {
                 effect->getNode()->removePositionHostOverlay(this);
             }
-            effect->getNode()->removeParameterFromPython( getName() );
-            if ( getPythonName() != getName() ) {
-                effect->getNode()->removeParameterFromPython( getPythonName() );
+            // only the attributes that are this parameter (#2615): not that of another parameter, whose script name is
+            // this parameter's Python name (KnobI::getPythonName(), that of an OpenFX parameter); nor another
+            // attribute, which removeParameterFromPython() leaves too
+            const NodePtr node = effect->getNode();
+            if (node->getPythonAttribute( getName(), getName() ) == Node::ePythonAttributeParam) {
+                node->removeParameterFromPython( getName() );
+            }
+            if ( ( getPythonName() != getName() ) &&
+                 (node->getPythonAttribute( getPythonName(), getName() ) == Node::ePythonAttributeParam) ) {
+                node->removeParameterFromPython( getPythonName() );
             }
         }
     }
@@ -3183,8 +3202,19 @@ KnobHelperPrivate::declarePythonVariables(bool addTab,
         NodePtr node = effect->getNode();
         assert(node);
         ss << tabStr << "thisNode = " << node->getScriptName_mt_safe() <<  "\n";
-        // a user parameter may be named with a keyword (Node::declarePythonFields())
-        ss << tabStr << "thisParam = " << NATRON_PYTHON_NAMESPACE::pythonGetAttr("thisNode", name) << "\n";
+        if (node->getPythonAttribute(name, name) == Node::ePythonAttributeParam) {
+            // the attribute of the node, the object that thisNode.<name> gives, as in Natron 2.5 (Param has no __eq__,
+            // and getParam() makes a new object at each call), read with getattr() for a name that is a Python keyword
+            // (Node::declarePythonFields())
+            ss << tabStr << "thisParam = " << NATRON_PYTHON_NAMESPACE::pythonGetAttr("thisNode", name) << "\n";
+        } else {
+            // by its script name: a parameter that a project or a script named after another Python attribute of its
+            // node (a method of Effect such as getParam, a node of its group) has no attribute of its own, and
+            // thisNode.<name> was that attribute, so that its expressions always failed, in Natron 2.5 too (#2615)
+            ss << tabStr << "thisParam = thisNode.getParam(\"" << name << "\")\n";
+            ss << tabStr << "if thisParam is None:\n";
+            ss << tabStr << "    thisParam = " << NATRON_PYTHON_NAMESPACE::pythonGetAttr("thisNode", name) << "\n";
+        }
         hasThisParam = true;
     } else if ( dynamic_cast<Project*>(holder) ) {
         // a parameter of the project settings: the same variables as the parameters of the nodes, but thisNode,
@@ -3307,6 +3337,35 @@ KnobHelper::validateExpression(const std::string& expression,
     return validateExpressionInternal(expression, dimension, hasRetVariable, resultAsString, false);
 }
 
+static bool catchErrors(PyObject* mainModule, std::string* error);
+
+namespace {
+// Calls the function of an expression, expressionN(frame, view), and returns its value (a new reference), or null with
+// the Python error set. frame is an int at a whole frame, as Natron 2.5 gave it (it ran the text of the call, with the
+// time printed), so that "F" + str(frame), list[frame] and range(frame) work as before, and the exact time otherwise:
+// the text had 6 significant digits, 1001.125 reached the expression as 1001.12, and 1234567 as 1.23457e+06. A time
+// within 4 ulp of a whole frame is that frame, an int, as in Natron 2.5: the rounding error of a retime or of a sum
+// of frame steps ((0.1 + 0.2) * 10 is 3.0000000000000004) is a few ulp, and a sub-frame that a user or a motion blur
+// asks for is many orders of magnitude larger. The GIL must be held.
+PyObject*
+callExpressionFunction(PyObject* function,
+                       double time,
+                       ViewIdx view)
+{
+    const double nearestFrame = std::nearbyint(time);
+    const double ulp = std::nextafter(std::fabs(time), HUGE_VAL) - std::fabs(time); // the same for -time
+    const bool wholeFrame = ( std::fabs(time - nearestFrame) <= 4 * ulp ) && (std::fabs(nearestFrame) < 1e15);
+    const PythonObjectRef frame( wholeFrame ? PyLong_FromLongLong( (long long)nearestFrame ) : PyFloat_FromDouble(time) );
+    const PythonObjectRef viewArg( PyLong_FromLong( (int)view ) );
+
+    if ( !frame.get() || !viewArg.get() ) {
+        return nullptr;
+    }
+
+    return PyObject_CallFunctionObjArgs(function, frame.get(), viewArg.get(), nullptr);
+}
+} // anonymous namespace
+
 std::string
 KnobHelper::validateExpressionInternal(const std::string& expression,
                                        int dimension,
@@ -3352,19 +3411,6 @@ KnobHelper::validateExpressionInternal(const std::string& expression,
         throw std::runtime_error("This parameter cannot have an expression");
     }
 
-    std::string appID = holder->getApp()->getAppIDString();
-    std::string exprFuncPrefix;
-    EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
-    if (effect) {
-        NodePtr node = effect->getNode();
-        assert(node);
-        std::string nodeName = node->getFullyQualifiedName();
-        std::string nodeFullName = appID + "." + nodeName;
-        exprFuncPrefix = NATRON_PYTHON_NAMESPACE::pythonGetAttr( nodeFullName, getName() ) + ".";
-    } else {
-        exprFuncPrefix = NATRON_PYTHON_NAMESPACE::pythonGetAttr( appID, getName() ) + ".";
-    }
-
     std::string exprFuncName;
     {
         std::stringstream tmpSs;
@@ -3383,9 +3429,6 @@ KnobHelper::validateExpressionInternal(const std::string& expression,
 
     std::string script = ss.str();
     script.append(exprCpy);
-
-    // what the dimension's expression runs once the function is installed
-    std::string funcExecScript = "ret = " + exprFuncPrefix + exprFuncName;
 
     ///Try to compile the expression and evaluate it, if it doesn't have a good syntax, throw an exception
     ///with the error.
@@ -3407,29 +3450,51 @@ KnobHelper::validateExpressionInternal(const std::string& expression,
             throw std::runtime_error(error);
         }
 
-        std::stringstream ss;
-        ss << "ret = " << exprFuncName << '(' << getCurrentTime() << ", " <<  getCurrentView() << ")\n";
-        if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(ss.str(), &error, 0, NULL, locals) ) {
+        // the function, called at the current frame as executeExpression() calls it
+        PyObject* function = PyDict_GetItemString( locals, exprFuncName.c_str() ); // borrowed reference
+        if ( !function || !PyCallable_Check(function) ) {
             Py_DECREF(locals);
-            throw std::runtime_error(error);
+            throw std::runtime_error("the function of the expression is not defined");
         }
-
-        PyObject *ret = PyDict_GetItemString(locals, "ret"); //get our ret variable created above (borrowed reference)
-        Py_XINCREF(ret);
-
-        if ( !ret || PyErr_Occurred() ) {
-#ifdef DEBUG
-            PyErr_Print();
-#endif
-            Py_XDECREF(ret);
+        PyErr_Clear();
+        PyObject *ret = callExpressionFunction( function, getCurrentTime(), getCurrentView() ); // new reference
+        if (!ret) {
+            if ( !catchErrors(NATRON_PYTHON_NAMESPACE::getMainModule(), &error) ) {
+                Py_DECREF(locals);
+                throw std::runtime_error(error);
+            }
             Py_DECREF(locals);
-            throw std::runtime_error("return value must be assigned to the \"ret\" variable");
+            throw std::runtime_error("the expression returned no value");
         }
-        if ( install && !NATRON_PYTHON_NAMESPACE::interpretPythonScript(exprFuncPrefix + exprFuncName + " = " + exprFuncName + "\n",
-                                                                         &error, 0, NULL, locals) ) {
-            Py_DECREF(ret);
-            Py_DECREF(locals);
-            throw std::runtime_error(error);
+        if (install) {
+            // the function that the dimension's expression calls (executeExpression()), with the GIL held
+            Py_INCREF(function);
+            PythonObjectRef previous; // released after the mutex, with the GIL
+            {
+                std::lock_guard<std::mutex> k(_imp->expressionMutex);
+                previous = std::move(_imp->expressions[dimension].function);
+                _imp->expressions[dimension].function = PythonObjectRef(function);
+            }
+            // where Natron 2.5 kept it, for the scripts that call it: an attribute of the parameter's Python
+            // attribute, app1.Group1.param.expression0, only if that attribute is this parameter: a parameter named
+            // after a method of Effect, a node of its group or another parameter has none, and the object of that
+            // name must not get it. A project parameter's attribute (app1.<param>) is set as before.
+            std::string paramPath = holder->getApp()->getAppIDString();
+            EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
+            bool hasOwnAttribute = true;
+            if (effect) {
+                const NodePtr node = effect->getNode();
+                paramPath += "." + node->getFullyQualifiedName();
+                hasOwnAttribute = ( node->getPythonAttribute( getName(), getName() ) == Node::ePythonAttributeParam );
+            }
+            paramPath += "." + getName();
+            if (hasOwnAttribute) {
+                bool isDefined = false;
+                const PythonObjectRef paramObj = NATRON_PYTHON_NAMESPACE::getAttrRecursive(paramPath, NATRON_PYTHON_NAMESPACE::getMainModule(), &isDefined);
+                if ( isDefined && paramObj.get() && (PyObject_SetAttrString( paramObj.get(), exprFuncName.c_str(), function ) != 0) ) {
+                    PyErr_Clear();
+                }
+            }
         }
         Py_DECREF(locals);
 
@@ -3473,7 +3538,8 @@ KnobHelper::validateExpressionInternal(const std::string& expression,
     }
 
 
-    return funcExecScript;
+    // the function definition that the expression became
+    return script;
 } // KnobHelper::validateExpressionInternal
 
 bool
@@ -3602,15 +3668,20 @@ KnobHelper::setExpressionInternal(int dimension,
     }
 
     std::string exprResult;
-    std::string exprCpy;
     std::string exprInvalid;
     try {
-        exprCpy = validateExpressionInternal(expression, dimension, hasRetVariable, &exprResult, true);
+        // installs the function of the expression
+        validateExpressionInternal(expression, dimension, hasRetVariable, &exprResult, true);
     } catch (const std::exception &e) {
         exprInvalid = e.what();
         // no function to run: the text itself is not run (#2758), it is in originalExpression, and
-        // checkInvalidExpressions() validates it again
-        exprCpy.clear();
+        // checkInvalidExpressions() validates it again. The function may be installed already, if its result could
+        // not be converted.
+        PythonObjectRef function; // released after the mutex
+        {
+            std::lock_guard<std::mutex> k(_imp->expressionMutex);
+            function = std::move(_imp->expressions[dimension].function);
+        }
         if (failIfInvalid) {
             throw; // not "throw e", which would throw a std::exception without the message
         }
@@ -3621,7 +3692,6 @@ KnobHelper::setExpressionInternal(int dimension,
     {
         std::lock_guard<std::mutex> k(_imp->expressionMutex);
         _imp->expressions[dimension].hasRet = hasRetVariable;
-        _imp->expressions[dimension].expression = exprCpy;
         _imp->expressions[dimension].originalExpression = expression;
         _imp->expressions[dimension].exprInvalid = exprInvalid;
     }
@@ -3750,13 +3820,14 @@ KnobHelper::clearExpression(int dimension,
     PythonGILLocker pgl;
     bool hadExpression;
     std::list<std::pair<KnobIWPtr, int> > dependencies;
+    PythonObjectRef function; // released after the mutex, with the GIL
     {
         // The dependencies are protected by expressionMutex, like the rest of the expression: addListener(),
         // getExpressionDependencies() and getAllExpressionDependenciesRecursive() (e.g. from a render thread)
         // read or modify them under it (#1544).
         std::lock_guard<std::mutex> k(_imp->expressionMutex);
         hadExpression = !_imp->expressions[dimension].originalExpression.empty();
-        _imp->expressions[dimension].expression.clear();
+        function = std::move(_imp->expressions[dimension].function);
         _imp->expressions[dimension].originalExpression.clear();
         _imp->expressions[dimension].exprInvalid.clear();
         //Py_XDECREF(_imp->expressions[dimension].code); //< new ref
@@ -3768,6 +3839,12 @@ KnobHelper::clearExpression(int dimension,
         for (std::list<std::pair<KnobIWPtr, int> >::iterator it = dependencies.begin();
              it != dependencies.end(); ++it) {
             KnobIPtr otherKnob = it->first.lock();
+            if (!otherKnob) {
+                // The knobs that go for good remove the dependencies on them (removeDependenciesOfListeners(): a
+                // deleted parameter, the parameters of a destroyed node, Roto item or track): none is known to leave
+                // one. A knob freed some other way has no listeners left to update.
+                continue;
+            }
             KnobHelper* other = dynamic_cast<KnobHelper*>( otherKnob.get() );
             assert(other);
             if (!other) {
@@ -3790,6 +3867,44 @@ KnobHelper::clearExpression(int dimension,
         expressionChanged(dimension);
     }
 } // KnobHelper::clearExpression
+
+void
+KnobHelper::removeDependenciesOfListeners()
+{
+    const KnobIPtr thisShared = shared_from_this();
+    KnobI::ListenerDimsMap listeners;
+
+    getListeners(listeners);
+    for (KnobI::ListenerDimsMap::const_iterator l = listeners.begin(); l != listeners.end(); ++l) {
+        const KnobIPtr listenerShared = l->first.lock();
+        KnobHelper* listener = dynamic_cast<KnobHelper*>( listenerShared.get() );
+        if (!listener) {
+            continue;
+        }
+        for (int dimension = 0; dimension < listener->getDimension(); ++dimension) {
+            bool removed = false;
+            {
+                std::lock_guard<std::mutex> k(listener->_imp->expressionMutex); // as in clearExpression()
+                std::list<std::pair<KnobIWPtr, int> >& dependencies = listener->_imp->expressions[dimension].dependencies;
+                for (std::list<std::pair<KnobIWPtr, int> >::iterator it = dependencies.begin(); it != dependencies.end();) {
+                    if (it->first.lock() == thisShared) {
+                        it = dependencies.erase(it);
+                        removed = true;
+                    } else {
+                        ++it;
+                    }
+                }
+            }
+            if (!removed) {
+                continue;
+            }
+            removeListener(listener, dimension);
+            if ( listener->getHolder() ) {
+                listener->getHolder()->onKnobSlaved(listenerShared, thisShared, dimension, false);
+            }
+        }
+    }
+}
 
 // The holders of the knobs linked to knob (slaveTo(), not by an expression), and of the knobs linked to those, update
 // their animation flag: a linked knob animates with its master (hasAnimation()).
@@ -3865,8 +3980,9 @@ catchErrors(PyObject* mainModule,
                 errorObj = PyObject_GetAttrString(errCatcher, "value"); //get the  stderr from our catchErr object, new ref
                 assert(errorObj);
                 *error = NATRON_PYTHON_NAMESPACE::PyStringToStdString(errorObj);
-                PyObject* unicode = PyUnicode_FromString("");
+                PyObject* unicode = PyUnicode_FromString(""); // a new reference, not stolen by PyObject_SetAttrString()
                 PyObject_SetAttrString(errCatcher, "value", unicode);
+                Py_XDECREF(unicode);
                 Py_DECREF(errorObj);
                 Py_DECREF(errCatcher);
             }
@@ -3891,11 +4007,14 @@ KnobHelper::executeExpression(double time,
                               PyObject** ret,
                               std::string* error) const
 {
-    std::string expr;
+#if PY_VERSION_HEX >= 0x030400F0
+    assert(PyGILState_Check());  // Not available prior to Python 3.4
+#endif
+    PyObject* function;
     {
         std::lock_guard<std::mutex> k(_imp->expressionMutex);
-        expr = _imp->expressions[dimension].expression;
-        if ( expr.empty() ) {
+        function = _imp->expressions[dimension].function.get();
+        if (!function) {
             // an expression that could not be validated has no function (#2758), and its text is not run
             if (error) {
                 *error = _imp->expressions[dimension].exprInvalid;
@@ -3904,12 +4023,27 @@ KnobHelper::executeExpression(double time,
 
             return false;
         }
+        Py_INCREF(function); // the expression may be cleared while it runs
     }
-    std::stringstream ss;
+    const PythonObjectRef functionRef(function);
+    PyErr_Clear();
+    // the function returns the value of the expression (its "ret" variable)
+    *ret = callExpressionFunction(function, time, view);
+    if ( !catchErrors(NATRON_PYTHON_NAMESPACE::getMainModule(), error) ) {
+        Py_XDECREF(*ret);
+        *ret = 0;
 
-    ss << expr << '(' << time << ", " <<  view << ")\n";
+        return false;
+    }
+    if (!*ret) {
+        if (error) {
+            *error = "the expression returned no value";
+        }
 
-    return executeExpression(ss.str(), ret, error);
+        return false;
+    }
+
+    return true;
 }
 
 
@@ -4002,6 +4136,9 @@ void
 KnobHelper::setName(const std::string & name,
                     bool throwExceptions)
 {
+    const std::string oldName = _imp->name;
+    const std::string oldOriginalName = _imp->originalName;
+
     _imp->originalName = name;
     _imp->name = NATRON_PYTHON_NAMESPACE::makeNameScriptFriendly(name);
 
@@ -4027,33 +4164,52 @@ KnobHelper::setName(const std::string & name,
         ++no;
     } while (foundItem);
 
-
+    _imp->name = finalName;
+#ifndef NATRON_RUN_WITHOUT_PYTHON
     EffectInstance* effect = dynamic_cast<EffectInstance*>(_imp->holder);
-    if (effect) {
-        NodePtr node = effect->getNode();
-        std::string effectScriptName = node->getScriptName_mt_safe();
-        if ( !effectScriptName.empty() ) {
-            std::string newPotentialQualifiedName = node->getApp()->getAppIDString() +  node->getFullyQualifiedName();
-            newPotentialQualifiedName += '.';
-            newPotentialQualifiedName += finalName;
-
-            bool isAttrDefined = false;
-            PyObject* obj = NATRON_PYTHON_NAMESPACE::getAttrRecursive(newPotentialQualifiedName, appPTR->getMainModule(), &isAttrDefined);
-            Q_UNUSED(obj);
-            if (isAttrDefined) {
-                QString message = tr("A Python attribute with the name %1 already exists.").arg(QString::fromUtf8(newPotentialQualifiedName.c_str()));
-                if (throwExceptions) {
-                    throw std::runtime_error( message.toStdString() );
-                } else {
-                    appPTR->writeToErrorLog_mt_safe(QString::fromUtf8(getName().c_str()), QDateTime::currentDateTime(), message, false, LogEntry::LogEntryColor(), true /*printed*/ );
-                    std::cerr << message.toStdString() << std::endl;
-
-                    return;
-                }
+    const NodePtr node = effect ? effect->getNode() : NodePtr();
+    if (node) {
+        // Another Python attribute of the node with that name (a node of its group, a method of Effect such as
+        // getParam), also when the name does not change: a parameter that the parameter dialog creates is named after
+        // its label first, and has no attribute yet. The name looked up lacked the "." after the app, so that nothing
+        // was ever found and the parameter dialog never refused a name (#2615).
+        if (node->getPythonAttribute(finalName, finalName) == Node::ePythonAttributeOther) {
+            // A name that the user types in the parameter dialog is refused (see also AddKnobDialog::onOkClicked()).
+            if (throwExceptions) {
+                _imp->name = oldName;
+                _imp->originalName = oldOriginalName;
+                throw std::runtime_error( tr("A Python attribute with the name %1 already exists in %2.").arg( QString::fromUtf8( finalName.c_str() ) ).arg( QString::fromUtf8( node->getFullyQualifiedName().c_str() ) ).toStdString() );
             }
+            // The names that projects and scripts give their parameters are kept, as in Natron 2.5: the parameter then
+            // gets no attribute (Node::declarePythonFields()). Its attribute under its old name goes.
+            node->movePythonAttributeOfParam(oldName, std::string(), finalName);
+        } else {
+            // The attribute of a renamed parameter follows it: the one under its old name, if it is this parameter
+            // (whose script name is now the new one), moves to the new name. It stayed under the old name.
+            node->movePythonAttributeOfParam(oldName, finalName, finalName);
         }
     }
-    _imp->name = finalName;
+#endif // NATRON_RUN_WITHOUT_PYTHON
+    if (finalName == oldName) {
+        return;
+    }
+    // The expressions of the parameter are compiled with its name (thisParam, and the attribute that gets their
+    // function, Natron 2.5's app1.Node.param.expression0): compile them again, else they still read the parameter under
+    // its old name, which is gone or another object's (#2615). The parameter dialog sets them again on the parameter
+    // that it re-creates, but a rename by setName() did not.
+    const int ndims = getDimension();
+    std::vector<std::pair<std::string, bool> > expressions(ndims);
+    {
+        std::lock_guard<std::mutex> k(_imp->expressionMutex);
+        for (int i = 0; i < ndims; ++i) {
+            expressions[i] = std::make_pair(_imp->expressions[i].originalExpression, _imp->expressions[i].hasRet);
+        }
+    }
+    for (int i = 0; i < ndims; ++i) {
+        if ( !expressions[i].first.empty() ) {
+            setExpressionInternal(i, expressions[i].first, expressions[i].second, true /*clearResults*/, false /*failIfInvalid*/);
+        }
+    }
 } // KnobHelper::setName
 
 const std::string &
@@ -5759,7 +5915,9 @@ KnobHelper::createDuplicateOnHolder(KnobHolder* otherHolder,
     for (int i = 0; i < getDimension(); ++i) {
         output->setDimensionName( i, getDimensionName(i) );
     }
-    output->setName(newScriptName, true);
+    // the name the duplicate was created with (createXKnob() above), kept as in Natron 2.5 when it is another Python
+    // attribute of the node: the Tracker makes its duplicates while its node is created
+    output->setName(newScriptName);
     output->cloneDefaultValues(this);
     output->clone(this);
     if ( canAnimate() ) {
@@ -6386,6 +6544,11 @@ KnobHolder::deleteKnob(KnobI* knob,
             }
         }
     }
+    // the expressions that read it are invalid (KnobHelper::deleteKnob()); checked again now that neither the holder
+    // nor Python has it, they no longer find it
+    if ( sharedKnob && getApp() ) {
+        getApp()->recheckInvalidExpressions();
+    }
 
     DockablePanelI* panel = alsoDeleteGui ? _imp->getPanel() : 0;
     if (panel) {
@@ -6623,6 +6786,13 @@ createUserKnob(KnobHolder* holder,
     EffectInstance* isEffect = dynamic_cast<EffectInstance*>(holder);
     if (isEffect && userKnob) {
         isEffect->getNode()->declarePythonFields();
+    }
+    // The expressions that a deleted parameter of that name left invalid (KnobHelper::deleteKnob()) read this one:
+    // a script that deletes a parameter and creates it again keeps them working, as in Natron 2.5, where they never
+    // became invalid. A project being loaded sets its expressions once all its parameters exist.
+    const AppInstancePtr app = holder->getApp();
+    if ( app && !app->getProject()->isLoadingProject() ) {
+        app->recheckInvalidExpressions();
     }
 
     return ret;

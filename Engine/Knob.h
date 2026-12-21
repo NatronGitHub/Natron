@@ -717,8 +717,8 @@ public:
      * This function also declares some extra python variables via the declareCurrentKnobVariable_Python function.
      * The new expression is returned.
      * @param resultAsString[out] The result of the execution of the expression will be written to the string.
-     * @returns A new string containing the modified expression with the 'ret' variable declared if it wasn't already declared
-     * by the user.
+     * @returns The definition of the Python function that the expression became, def expressionN(frame, view), which
+     * declares the variables of the expression and returns its 'ret' variable.
      **/
     virtual std::string validateExpression(const std::string& expression, int dimension, bool hasRetVariable,
                                            std::string* resultAsString) = 0;
@@ -1588,7 +1588,7 @@ private:
     // dimension's expression calls (setExpressionInternal()). Without install, the expression is only checked: the
     // function of the expression that the dimension has stays (#2840).
     std::string validateExpressionInternal(const std::string& expression, int dimension, bool hasRetVariable,
-                                           std::string* resultAsString, bool install) WARN_UNUSED_RETURN;
+                                           std::string* resultAsString, bool install);
 
 protected:
 
@@ -1770,6 +1770,10 @@ public:
      **/
     virtual void addListener(bool isFromExpr, int fromExprDimension, int thisDimension, const KnobIPtr& knob) OVERRIDE FINAL;
     virtual void removeListener(KnobI* listener, int listenerDimension) OVERRIDE FINAL;
+    // The expressions of the listeners no longer depend on this knob, which goes for good (deleteKnob(),
+    // Node::destroyNode(), the destruction of a Roto item or a track), as clearExpression() would do: a dependency
+    // would outlive it. They keep their text.
+    void removeDependenciesOfListeners();
     virtual void getAllExpressionDependenciesRecursive(std::set<NodePtr>& nodes) const OVERRIDE FINAL;
     virtual void getListeners(KnobI::ListenerDimsMap& listeners) const OVERRIDE FINAL;
     virtual void clearExpressionsResults(int /*dimension*/) OVERRIDE {}

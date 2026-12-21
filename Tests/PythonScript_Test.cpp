@@ -22,6 +22,8 @@
 // text written outside of it must be forwarded to the Script Editor rather than lost, and a nested call
 // (a script that calls the Natron API, which runs another script) must not take the output of the
 // calling script.
+// NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::getAttrRecursive() returns a new reference to the attribute and keeps none to the levels
+// above it (#2615).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -43,7 +45,10 @@
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/KnobTypes.h"
+#include "Engine/Node.h"
+#include "Engine/NodeGroup.h"
 #include "Engine/Project.h"
+#include "Engine/PythonObjectRef.h"
 #include "Global/PythonUtils.h"
 
 #include "TestUtils.h"
@@ -445,4 +450,71 @@ TEST(PythonCallback, UndefinedCallbackIsNamed)
     EXPECT_TRUE(loaded) << output;
     EXPECT_NE( std::string::npos, output.find("Failed to get signature of onProjectLoaded callback: the natronTestNoSuchCallback callback is not defined") )
         << output;
+}
+
+// #2615: getAttrRecursive() kept a reference to every level of the name it looked up, so that the Python attribute of
+// a node (app1.Group1, app1.Group1.Dot1) was never freed after the node was deleted, and for a Roto node its
+// RotoContext and its shapes with it. It now returns a new reference to the attribute, the caller's, and keeps none to
+// the levels above it, for a node in a group, a name that is not defined (it returns the last level that is), and an
+// attribute computed on each access (a bound method), which only the returned reference keeps alive.
+TEST(PythonAttrRecursive, KeepsNoReference)
+{
+    NatronTest::ProjectResetScope resetProject; // removes the nodes, also when an ASSERT fails
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    NodePtr groupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, project, NatronTest::GroupInitialNodes::eNone);
+    ASSERT_TRUE( bool(groupNode) );
+    NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() );
+    ASSERT_TRUE( bool(group) );
+    NodePtr dot = NatronTest::createNode(PLUGINID_NATRON_DOT, group);
+    ASSERT_TRUE( bool(dot) );
+    const std::string appID = appPTR->getTopLevelInstance()->getAppIDString();
+    const std::string groupName = appID + "." + groupNode->getFullyQualifiedName();
+    const std::string dotName = appID + "." + dot->getFullyQualifiedName();
+    ASSERT_EQ(groupName + "." + dot->getScriptName(), dotName);
+
+    PythonGILLocker pgl;
+    PyObject* mainModule = NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::getMainModule();
+    bool defined = false;
+    // the objects, and their reference counts before the lookups
+    const PythonObjectRef appRef = NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::getAttrRecursive(appID, mainModule, &defined);
+    PyObject* const appObj = appRef.get();
+    ASSERT_TRUE(defined);
+    const PythonObjectRef groupRef = NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::getAttrRecursive(groupName, mainModule, &defined);
+    PyObject* const groupObj = groupRef.get();
+    ASSERT_TRUE(defined);
+    const PythonObjectRef dotRef = NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::getAttrRecursive(dotName, mainModule, &defined);
+    PyObject* const dotObj = dotRef.get();
+    ASSERT_TRUE(defined);
+    const Py_ssize_t appCount = Py_REFCNT(appObj), groupCount = Py_REFCNT(groupObj), dotCount = Py_REFCNT(dotObj);
+    {
+        // the node in the group: a new reference to it, none to app1 or the group
+        const PythonObjectRef found = NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::getAttrRecursive(dotName, mainModule, &defined);
+        EXPECT_TRUE(defined);
+        EXPECT_EQ( dotObj, found.get() );
+        EXPECT_EQ( dotCount + 1, Py_REFCNT(dotObj) ) << "the reference of the caller";
+        EXPECT_EQ( appCount, Py_REFCNT(appObj) );
+        EXPECT_EQ( groupCount, Py_REFCNT(groupObj) );
+    }
+    EXPECT_EQ( dotCount, Py_REFCNT(dotObj) ) << "released with the PythonObjectRef";
+    {
+        // a name that is not defined: the group, the last level that is
+        const PythonObjectRef found = NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::getAttrRecursive(groupName + ".NoSuchNode2615", mainModule, &defined);
+        EXPECT_FALSE(defined);
+        EXPECT_EQ( groupObj, found.get() );
+        EXPECT_EQ( groupCount + 1, Py_REFCNT(groupObj) );
+        EXPECT_EQ( appCount, Py_REFCNT(appObj) );
+    }
+    EXPECT_EQ( groupCount, Py_REFCNT(groupObj) );
+    {
+        // a bound method, a new object at each access: the returned reference is its only one
+        const PythonObjectRef found = NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::getAttrRecursive(dotName + ".getScriptName", mainModule, &defined);
+        EXPECT_TRUE(defined);
+        ASSERT_TRUE( found.get() );
+        EXPECT_TRUE( PyCallable_Check( found.get() ) );
+        EXPECT_EQ( 1, Py_REFCNT( found.get() ) );
+        EXPECT_EQ( dotCount, Py_REFCNT(dotObj) - 1 ) << "the bound method holds the node";
+    }
+    EXPECT_EQ( dotCount, Py_REFCNT(dotObj) );
+    EXPECT_EQ( groupCount, Py_REFCNT(groupObj) );
+    EXPECT_EQ( appCount, Py_REFCNT(appObj) );
 }

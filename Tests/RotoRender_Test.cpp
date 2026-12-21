@@ -35,7 +35,8 @@
 // - the antialiased edge of a shape without feather (#2395);
 // - Premultiply multiplies by the alpha that the shapes and strokes draw over a transparent image, as the reference
 //   host does (#2418);
-// - a value set by a script on a parameter of a selected shape, which the other selected shapes keep (#2509).
+// - a value set by a script on a parameter of a selected shape, which the other selected shapes keep (#2509);
+// - a destroyed Roto node frees its shapes and their internal nodes (#2615).
 //
 // With a feather fall-off of 1, the alpha of a feather of width w at the distance d from the opaque edge is 1 - d / w
 // with the Linear fall-off curve, the default, computed in floating point; with the Natron 2.5 curve, it is about
@@ -372,6 +373,36 @@ TEST_F(RotoRenderTest, OutwardFeatherRamp)
             previous = a;
         }
     }
+}
+
+// #2615: a destroyed Roto node frees its RotoContext, its shapes and their internal nodes. The Python attribute of every
+// node (app1.Roto1) kept a reference that was never released, and its roto attribute kept the RotoContext: every Roto
+// or RotoPaint node, closed with its project or deleted, left its shapes and their internal nodes alive, which made
+// each test of this file slower than the previous one. The internal nodes are in the project: they are destroyed with
+// their Roto node, and stayed there until the project closed.
+TEST_F(RotoRenderTest, DestroyedNodeFreesItsShapesAndInternalNodes)
+{
+    std::weak_ptr<RotoContext> context;
+    std::weak_ptr<Bezier> shape;
+    NodeWPtr effectNode, mergeNode;
+    {
+        // not in _nodes, which would keep it until the end of the test
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE( bool(roto) );
+        context = roto->getRotoContext();
+        BezierPtr polygon = makePolygon(roto->getRotoContext(), kSquare, 10.);
+        ASSERT_TRUE( bool(polygon) );
+        shape = polygon;
+        effectNode = polygon->getEffectNode();
+        mergeNode = polygon->getMergeNode();
+        ASSERT_TRUE( bool( effectNode.lock() ) && bool( mergeNode.lock() ) );
+        EXPECT_TRUE( bool( renderFrame(roto) ) );
+        roto->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+    }
+    EXPECT_TRUE( context.expired() ) << "the RotoContext is alive (" << context.use_count() << " references)";
+    EXPECT_TRUE( shape.expired() ) << "the shape is alive (" << shape.use_count() << " references)";
+    EXPECT_TRUE( effectNode.expired() ) << "the internal Roto node of the shape is alive";
+    EXPECT_TRUE( mergeNode.expired() ) << "the internal Merge node of the shape is alive";
 }
 
 // #157: a feather pulled inward, 50 px inside the square. The shape is opaque inside the feather, and fades out from

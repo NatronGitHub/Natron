@@ -1114,12 +1114,7 @@ void getFunctionArguments(const std::string& pyFunc, std::string* error, std::ve
 // (Windows Notepad) write, which Python would refuse in the middle of a script
 QString decodeScriptFile(const QByteArray& contents);
 
-/**
- * @brief Given a fullyQualifiedName, e.g: app1.Group1.Blur1
- * this function returns the PyObject attribute of Blur1 if it is defined, or Group1 otherwise
- * If app1 or Group1 does not exist at this point, this is a failure.
- **/
-PyObject* getAttrRecursive(const std::string& fullyQualifiedName, PyObject* parentObj, bool* isDefined);
+// getAttrRecursive() is declared in Engine/PythonObjectRef.h
 } // namespace NATRON_PYTHON_NAMESPACE
 
 // #define DEBUG_PYTHON_GIL // to debug Python GIL issues

@@ -1633,6 +1633,25 @@ public:
 
     void removeParameterFromPython(const std::string& parameterName);
 
+    enum PythonAttributeEnum
+    {
+        ePythonAttributeNone = 0, // no attribute, or no Python object of the node (no script name yet, no Python)
+        ePythonAttributeParam, // a parameter (Param) whose script name is the one given (any parameter if it is empty)
+        ePythonAttributeOther // another attribute: a node of the group, a method of Effect, another parameter...
+    };
+
+    /**
+     * @brief What the Python attribute attrName of this node is. The Python object of the node, e.g. app1.Group1.Blur1,
+     * is that of its container for the decoder or encoder of a Read or Write node, as in declarePythonFields().
+     **/
+    PythonAttributeEnum getPythonAttribute(const std::string& attrName, const std::string& paramScriptName) const;
+
+    /**
+     * @brief Moves the Python attribute oldAttrName of this node, if it is the parameter whose script name is
+     * paramScriptName, to newAttrName, or deletes it if newAttrName is empty. Nothing happens otherwise.
+     **/
+    void movePythonAttributeOfParam(const std::string& oldAttrName, const std::string& newAttrName, const std::string& paramScriptName);
+
     double getHostMixingValue(double time, ViewIdx view) const;
 
     void removeAllImagesFromCacheWithMatchingIDAndDifferentKey(U64 nodeHashKey);

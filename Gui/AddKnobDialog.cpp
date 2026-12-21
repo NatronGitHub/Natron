@@ -222,7 +222,8 @@ struct AddKnobDialogPrivate
 
     void setVisibleDefaultValues(bool visible, AddKnobDialogPrivate::DefaultValueType type, int dimensions);
 
-    void createKnobFromSelection(int type, int optionalGroupIndex = -1);
+    // nameIsKept: the edited parameter keeps its name, which is then not refused (see onOkClicked())
+    void createKnobFromSelection(int type, int optionalGroupIndex, bool nameIsKept);
 
     KnobGroup* getSelectedGroup() const;
 
@@ -1378,7 +1379,8 @@ AddKnobDialogPrivate::setKnobMinMax(KnobI* knob)
 
 void
 AddKnobDialogPrivate::createKnobFromSelection(int index,
-                                              int optionalGroupIndex)
+                                              int optionalGroupIndex,
+                                              bool nameIsKept)
 {
     AddKnobDialog::ParamDataTypeEnum t = (AddKnobDialog::ParamDataTypeEnum)index;
 
@@ -1554,7 +1556,14 @@ AddKnobDialogPrivate::createKnobFromSelection(int index,
 
 
     knob->setSecretByDefault( hideBox->isChecked() );
-    knob->setName(nameLineEdit->text().toStdString(), true);
+    try {
+        knob->setName(nameLineEdit->text().toStdString(), !nameIsKept);
+    } catch (...) {
+        // the knob is already in the holder (KnobFactory::createKnob()): it goes, so that the dialog can create another
+        panel->getHolder()->deleteKnob(knob.get(), false);
+        knob.reset();
+        throw;
+    }
     knob->setHintToolTip( tooltipArea->toPlainText().toStdString() );
     bool addedInGrp = false;
     KnobGroup* selectedGrp = getSelectedGroup();
@@ -1655,6 +1664,10 @@ AddKnobDialog::onOkClicked()
 
     //check if another knob has the same script name
     std::string stdName = name.toStdString();
+    // An edited parameter that keeps its name keeps it, as in Natron 2.5, even if a node of its group or another
+    // Python attribute of its node has that name (a project saved by 2.5 may have it): renaming it would break the
+    // expressions and scripts that use it. Only a new name is refused.
+    const bool nameIsKept = _imp->knob && (stdName == _imp->knob->getName());
     const KnobsVec& knobs = _imp->panel->getHolder()->getKnobs();
     for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
         // or the script name of an OFX parameter, which Python gives it
@@ -1680,7 +1693,7 @@ AddKnobDialog::onOkClicked()
         assert(holder);
 
         NodeGroup* isHolderGroup = dynamic_cast<NodeGroup*>(holder);
-        if (isHolderGroup) {
+        if (isHolderGroup && !nameIsKept) {
             //Check if the group has a node with the exact same script name as the param script name, in which case we error
             //otherwise the attribute on the python object would be overwritten
             NodesList nodes = isHolderGroup->getNodes();
@@ -1693,6 +1706,17 @@ AddKnobDialog::onOkClicked()
                     return;
                 }
             }
+        }
+        // nor that of another Python attribute of the node, such as a method of Effect (getParam), checked before the
+        // edited parameter is deleted below (#2615)
+        EffectInstance* isEffect = dynamic_cast<EffectInstance*>(holder);
+        NodePtr node = isEffect ? isEffect->getNode() : NodePtr();
+        if ( node && !nameIsKept && (node->getPythonAttribute(stdName, stdName) == Node::ePythonAttributeOther) ) {
+            Dialogs::errorDialog( tr("Error").toStdString(), tr("A parameter cannot have the same script-name as a Python attribute of its "
+                                     "node, such as a function of Effect, for scripting purposes.")
+                                  .toStdString() );
+
+            return;
         }
     }
 
@@ -1840,7 +1864,7 @@ AddKnobDialog::onOkClicked()
         }
     } else if (!_imp->isKnobAlias) {
         try {
-            _imp->createKnobFromSelection( (int)t, oldIndexInParent );
+            _imp->createKnobFromSelection( (int)t, oldIndexInParent, nameIsKept );
         }   catch (const std::exception& e) {
             restoreGroupChildren( KnobGroupPtr() );
             Dialogs::errorDialog( tr("Error while creating parameter").toStdString(), e.what() );
