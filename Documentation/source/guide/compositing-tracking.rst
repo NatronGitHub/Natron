@@ -324,6 +324,12 @@ perspective. A CornerPin can: it is a
 `homography <https://en.wikipedia.org/wiki/Homography>`_, which covers all
 the perspective transforms of a plane, without lens distortion.
 
+Natron has no planar tracker, which would follow the texture of a whole plane
+instead of a few points. To follow a plane (a screen, a sign, a wall), track
+four or more points on it and use a CornerPin, as described in `Match-moving a
+Roto shape or a texture on a flat surface`_: the CornerPin is the perspective
+transform of the plane.
+
 The number of tracks enabled at a frame limits what can be found at that
 frame. With one track, a Transform or a CornerPin is only a translation. With
 two tracks, both are a similarity. With three tracks, a CornerPin is an

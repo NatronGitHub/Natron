@@ -299,6 +299,26 @@ Before deleting a node, Natron warns you if other parameters depend on it
 through an expression or a link.
 
 
+Expressions are computed per frame, not per pixel
+-------------------------------------------------
+
+An expression computes one value of a parameter for a whole frame: the same
+value is used for every pixel of the image. It can't give a different color to
+each pixel, or depend on the position of the pixel. For that, use a node that
+computes an image from an expression or a program run for every pixel:
+:ref:`SeExprSimple <fr.inria.openfx.SeExprSimple>` and
+:ref:`SeExpr <fr.inria.openfx.SeExpr>` (with the variables ``x`` and ``y`` for
+the position of the pixel), or :ref:`Shadertoy <net.sf.openfx.Shadertoy>`
+(a GLSL shader). To animate a value smoothly, such as a wiggle or a flicker,
+a parameter expression with noise is enough: see the
+:doc:`motion graphics tutorial <tutorials-motiongraphics>`.
+
+Asked on the pixls.us forum: `How to set color components based on position
+(x,y) within the frame?
+<https://discuss.pixls.us/t/how-to-set-color-components-based-on-position-x-y-within-the-frame/18362>`__,
+by nitram.
+
+
 Performance
 -----------
 

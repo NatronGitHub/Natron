@@ -339,6 +339,9 @@ Where to go from here
   a Transform instead of a CornerPin.
 - Try **Remove Jitter** on a real hand-held shot.
 - Automate tracking with Python: see :ref:`pythontracker`.
+- Replace a screen: the video `Natron Cornerpin Tracking and Screen
+  Replacement <https://www.youtube.com/watch?v=b3nhGk-hHW0>`__, by cgvirus,
+  tracks a screen and pins an image on it with a CornerPin.
 
 See also
 --------

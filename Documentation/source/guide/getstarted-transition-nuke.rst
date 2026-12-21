@@ -20,7 +20,7 @@ Most nodes have the same name in Natron and in Nuke: Merge, Grade,
 ColorCorrect, Transform, CornerPin, Reformat, Crop, Blur, KeyMix, Roto,
 RotoPaint, Tracker, LensDistortion, STMap, IDistort, Retime, TimeOffset,
 FrameHold, FrameRange, AppendClip, Switch, Dissolve, Premult, Unpremult,
-Dot, Backdrop, Precomp, Read, Write, and the OCIO nodes. These have a
+Dot, Backdrop, Precomp, Exposure, Read, Write, and the OCIO nodes. These have a
 different name:
 
 .. list-table::
