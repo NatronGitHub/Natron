@@ -107,8 +107,10 @@ runs ``ctest`` (the ``Tests`` google-test binary, the Python-driven
   Python 3.12 (pinned: Ubuntu 26.04 no longer ships PySide2), gcc and Ninja.
   Before building, it runs the unit tests of the Python tools (``python3 -m unittest discover -s
   tools/utils -p 'test_*.py'``). The tests use the ``natron_testing``
-  builds of openfx-io and openfx-misc (Ubuntu 24.04 zips) and
-  OpenColorIO-Configs 2.6.
+  builds of openfx-io (Ubuntu 24.04) and openfx-misc (Rocky Linux 9) and
+  OpenColorIO-Configs 2.6. openfx-misc's Shadertoy is built without OSMesa,
+  so the ``ShadertoyOSMesaTest.*`` renders skip in the Linux and Windows jobs;
+  the package workflows run them.
 - **Windows** (``win-test``): ``windows-latest`` with MSYS2 UCRT64 and the stock
   MSYS2 packages (Qt 5, PySide2, MSYS2's Python), gcc and Ninja. It doesn't
   need Natron's package repository, which only the plug-ins and the Windows
@@ -116,12 +118,11 @@ runs ``ctest`` (the ``Tests`` google-test binary, the Python-driven
   openfx-misc.
 - **macOS** (``macos-test``): macOS 15 arm64, the system (Xcode) clang,
   MacPorts' CMake and Ninja and MacPorts libraries (Python 3.11, PySide2), never Homebrew, which the job
-  takes off the ``PATH``. ``/opt/local`` is restored from a cache keyed on the
-  MacPorts version, the overlay (``tools/MacPorts``), the port list and
-  ``MACPORTS_CACHE_VERSION`` (bump it to drop the cache). There are no prebuilt
-  macOS plug-ins, so ``BaseTest.*`` is filtered out, and the tests that need
-  openfx-io or openfx-misc skip (the ``Renderer*`` tests, ``RenderSoak*``
-  and several ``headless.*`` ones).
+  takes off the ``PATH``. ``/opt/local`` comes from the arm64 macOS SDK that
+  ``tools/sdk-pins.txt`` pins (``macos_sdk.sh``). The tests use the
+  ``natron_testing`` macOS arm64 build of openfx-io. openfx-misc publishes no
+  macOS build, so the tests that need it skip (``RenderSoak*`` and many
+  ``headless.*`` ones).
 
 The jobs run on pull requests against ``master`` and ``RB-*``, and on pushes
 to ``master``, ``RB-*`` and ``v*`` tags only: a topic branch is built once,
