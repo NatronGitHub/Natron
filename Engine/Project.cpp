@@ -86,6 +86,7 @@
 #include "Engine/FormatSerialization.h"
 #include "Engine/Hash64.h"
 #include "Engine/KnobFile.h"
+#include "Engine/KnobTypes.h"
 #include "Engine/LogEntry.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
@@ -2989,6 +2990,15 @@ Project::onKnobValueChanged(KnobI* knob,
         std::vector<ChoiceOption> entries = _imp->formatKnob->getEntries_mt_safe();
         for (NodesList::iterator it = nodes.begin(); it != nodes.end(); ++it) {
             (*it)->refreshFormatParamChoice(entries, index, false);
+            // a value left at a normalised default of the former format is now a change, which the project saves:
+            // the next load would give it the default of this format (#3160)
+            const KnobsVec& knobs = (*it)->getKnobs();
+            for (KnobsVec::const_iterator k = knobs.begin(); k != knobs.end(); ++k) {
+                KnobDouble* isDouble = dynamic_cast<KnobDouble*>( k->get() );
+                if ( isDouble && isDouble->getDefaultValuesAreNormalized() ) {
+                    isDouble->computeHasModifications();
+                }
+            }
         }
         if (found) {
             if (reason == eValueChangedReasonUserEdited) {

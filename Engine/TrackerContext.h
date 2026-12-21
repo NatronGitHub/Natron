@@ -319,6 +319,10 @@ public:
 
     void onKnobsLoaded();
 
+    // A project, a copy or a PyPlug of a Natron older than 2.6 didn't save knob (it had its default value): keep the
+    // value that Natron 2.5 gave it, if it is the Transform center or a CornerPin From or To point
+    void keepNatron25DefaultValue(const KnobIPtr& knob);
+
     void inputChanged(int inputNb);
 
     bool knobChanged(KnobI* k,

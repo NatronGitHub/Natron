@@ -103,6 +103,34 @@ TrackerContext::~TrackerContext()
 {
 }
 
+// The Tracker's copies of the Transform center and the CornerPin From and To points have the normalised defaults of the
+// plug-ins' params, which a reset converts to pixels (#3160). Natron 2.5 kept the defaults as values: its reset gave
+// the normalised value (0.5 for the center, 0 or 1 for a corner) in pixels, which equals that default, so its
+// projects, its copies (the clipboard) and its PyPlugs don't save it. A node of those keeps that value (and the next
+// save writes it, as it is no longer the default); the values that they saved replace it. Only a dimension at its
+// default gets it: a value that a user or a script set stays, as Natron 2.5 never changed a knob that a file didn't
+// save.
+void
+TrackerContext::keepNatron25DefaultValue(const KnobIPtr& knob)
+{
+    KnobDoublePtr point = std::dynamic_pointer_cast<KnobDouble>(knob);
+    if ( !point || !point->getDefaultValuesAreNormalized() ) {
+        return;
+    }
+    bool isPoint = ( point == _imp->center.lock() );
+    for (int i = 0; !isPoint && i < 4; ++i) {
+        isPoint = ( point == _imp->fromPoints[i].lock() ) || ( point == _imp->toPoints[i].lock() );
+    }
+    if (!isPoint) {
+        return;
+    }
+    for (int d = 0; d < point->getDimension(); ++d) {
+        if ( !point->hasModifications(d) ) {
+            ignore_result( point->setValue(point->getDefaultValue(d), ViewSpec::all(), d, eValueChangedReasonNatronInternalEdited, NULL) );
+        }
+    }
+}
+
 void
 TrackerContext::load(const TrackerContextSerialization& serialization)
 {
