@@ -181,6 +181,7 @@ set(Tests_SOURCES
     ProjectObsoleteParams_Test.cpp
     ProjectPythonRoundTrip_Test.cpp
     PythonExpressionScope_Test.cpp
+    ReadNodeDecoderCreation_Test.cpp
     ReadNodeInputs_Test.cpp
     ReadNodeOverlay_Test.cpp
     ReadWriteDecoderChoice_Test.cpp

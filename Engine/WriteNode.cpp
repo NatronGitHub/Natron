@@ -310,7 +310,6 @@ public:
 
     void createDefaultWriteNode();
 
-    bool checkEncoderCreated(double time, ViewIdx view);
 
     void setReadNodeOriginalFrameRange();
 };
@@ -349,7 +348,13 @@ WriteNode::~WriteNode()
 NodePtr
 WriteNode::getEmbeddedWriter() const
 {
-    return _imp->getEmbeddedPlugin();
+    const NodePtr encoder = _imp->getEmbeddedPlugin();
+    // As ReadNode::getEmbeddedReader(): other threads see a new encoder only once the main thread has created it.
+    if ( encoder && !encoder->isNodeCreated() && qApp && ( QThread::currentThread() != qApp->thread() ) ) {
+        return NodePtr();
+    }
+
+    return encoder;
 }
 
 void
@@ -611,30 +616,6 @@ WriteNodePrivate::createDefaultWriteNode()
     destroyWriteNode();
     placeWriteNodeKnobsInPage();
     separatorKnob.lock()->setSecret(true);
-}
-
-bool
-WriteNodePrivate::checkEncoderCreated(double time,
-                                      ViewIdx view)
-{
-    KnobOutputFilePtr fileKnob = outputFileKnob.lock();
-
-    assert(fileKnob);
-    std::string pattern = fileKnob->generateFileNameAtTime( std::floor(time + 0.5), ViewSpec( view.value() ) ).toStdString();
-    if ( pattern.empty() ) {
-        _publicInterface->setPersistentMessage( eMessageTypeError, tr("Filename is empty.").toStdString() );
-
-        return false;
-    }
-    if ( !getEmbeddedPlugin() ) {
-        QString s = tr("Encoder was not created for %1. Check that the file exists and its format is supported.")
-                    .arg( QString::fromUtf8( pattern.c_str() ) );
-        _publicInterface->setPersistentMessage( eMessageTypeError, s.toStdString() );
-
-        return false;
-    }
-
-    return true;
 }
 
 static std::string
@@ -1109,7 +1090,7 @@ WriteNode::isVideoWriter(const std::string& pluginID)
 bool
 WriteNode::isVideoWriter() const
 {
-    NodePtr p = _imp->getEmbeddedPlugin();
+    NodePtr p = getEmbeddedWriter();
 
     return p ? isVideoWriter( p->getPluginID() ) : false;
 }
@@ -1444,7 +1425,7 @@ WriteNode::knobChanged(KnobI* k,
 SequentialPreferenceEnum
 WriteNode::getSequentialPreference() const
 {
-    NodePtr writer = _imp->getEmbeddedPlugin();
+    NodePtr writer = getEmbeddedWriter();
 
     if (writer) {
         EffectInstancePtr effect = writer->getEffectInstance();
@@ -1459,7 +1440,7 @@ WriteNode::getSequentialPreference() const
 bool
 WriteNode::isViewAware() const
 {
-    NodePtr writer = _imp->getEmbeddedPlugin();
+    NodePtr writer = getEmbeddedWriter();
 
     if (writer) {
         EffectInstancePtr effect = writer->getEffectInstance();
@@ -1474,7 +1455,7 @@ void
 WriteNode::getFrameRange(double *first,
                          double *last)
 {
-    NodePtr writer = _imp->getEmbeddedPlugin();
+    NodePtr writer = getEmbeddedWriter();
 
     if (writer) {
         EffectInstancePtr effect = writer->getEffectInstance();

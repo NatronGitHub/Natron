@@ -2079,10 +2079,10 @@ OfxEffectInstance::getRegionOfDefinition(U64 /*hash*/,
                                          ViewIdx view,
                                          RectD* rod)
 {
-    assert(_imp->context != eContextNone);
     if (!_imp->initialized) {
         return eStatusFailed;
     }
+    assert(_imp->context != eContextNone);
 
     assert(_imp->effect);
 
@@ -2222,10 +2222,10 @@ OfxEffectInstance::calcDefaultRegionOfDefinition(U64 /*hash*/,
                                                  ViewIdx view,
                                                  RectD *rod)
 {
-    assert(_imp->context != eContextNone);
     if (!_imp->initialized) {
         throw std::runtime_error("OfxEffectInstance not initialized");
     }
+    assert(_imp->context != eContextNone);
 
     unsigned int mipmapLevel = scale.toMipmapLevel();
     OfxRectD ofxRod;
@@ -2279,11 +2279,11 @@ OfxEffectInstance::getRegionsOfInterest(double time,
                                         ViewIdx view,
                                         RoIMap* ret)
 {
-    assert(_imp->context != eContextNone);
     std::map<OFX::Host::ImageEffect::ClipInstance*, OfxRectD> inputRois;
     if (!_imp->initialized) {
         return;
     }
+    assert(_imp->context != eContextNone);
     assert(outputRoD.x2 >= outputRoD.x1 && outputRoD.y2 >= outputRoD.y1);
     Q_UNUSED(outputRoD);
     assert(renderWindow.x2 >= renderWindow.x1 && renderWindow.y2 >= renderWindow.y1);
@@ -2357,11 +2357,11 @@ FramesNeededMap
 OfxEffectInstance::getFramesNeeded(double time,
                                    ViewIdx view)
 {
-    assert(_imp->context != eContextNone);
     FramesNeededMap ret;
     if (!_imp->initialized) {
         return ret;
     }
+    assert(_imp->context != eContextNone);
     assert(_imp->effect);
     OfxStatus stat;
 
@@ -2436,13 +2436,20 @@ void
 OfxEffectInstance::getFrameRange(double *first,
                                  double *last)
 {
-    assert(_imp->context != eContextNone);
     if ( !isEffectCreated() ) {
         // no time domain action yet (or any more): the default, which getFrameRange_public() doesn't cache (#2439)
-        EffectInstance::getFrameRange(first, last);
+        if (_imp->context == eContextNone) {
+            // not set up yet (Node::setEffect() published it before createOfxImageEffectInstance()): no input clip, and
+            // getNInputs() can't be asked yet
+            *first = std::numeric_limits<int>::min();
+            *last = std::numeric_limits<int>::max();
+        } else {
+            EffectInstance::getFrameRange(first, last);
+        }
 
         return;
     }
+    assert(_imp->context != eContextNone);
     OfxRangeD range;
     // kOfxImageEffectActionGetTimeDomain (ofxImageEffect.h, https://openfx.readthedocs.io): "Only effects instantiated
     // in the General Context can have this called on them". Natron also calls it in the reader, writer and generator

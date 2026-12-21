@@ -511,7 +511,9 @@ public:
     NodeGuiSerializationPtr guiDataWithoutGui;
     mutable QMutex guiDataMutex;
     std::list<HostOverlayKnobsPtr> nativeOverlays;
-    bool nodeCreated;
+    // Set on the main thread at the end of Node::load(); atomic: other threads read it (e.g. the Read and Write
+    // nodes, to hide a decoder or encoder that is published before it is created, see ReadNode::getEmbeddedReader())
+    std::atomic<bool> nodeCreated;
     bool wasCreatedSilently;
     mutable QMutex createdComponentsMutex;
     std::list<ImagePlaneDesc> createdComponents; // comps created by the user
