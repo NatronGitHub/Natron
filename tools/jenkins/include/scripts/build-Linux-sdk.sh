@@ -87,8 +87,10 @@ source sdk-common.sh
 # (also what common.sh sets for the Natron build). The SDK installs some packages apart: Qt
 # (qt5), OSMesa (osmesa), and FFmpeg and LibRaw in two variants each, of which the LGPL one is
 # found (ffmpeg-lgpl, libraw-lgpl; the steps that need the GPL one put it first, as in
-# pkg/openimageio.sh). PYTHON_HOME is the prefix of the python3 on the calling PATH (the
-# system one, until pkg/python3.sh sets it to the SDK).
+# pkg/openimageio.sh). The LGPL FFmpeg is only built with FFMPEG_LGPL=1 in pkg/ffmpeg.sh: without
+# it, the SDK steps find no FFmpeg, and none needs one (OpenImageIO is built without FFmpeg; the
+# package jobs build openfx-io against ffmpeg-gpl2). PYTHON_HOME is the prefix of the python3 on
+# the calling PATH (the system one, until pkg/python3.sh sets it to the SDK).
 unset LD_LIBRARY_PATH LD_RUN_PATH DYLD_LIBRARY_PATH LIBRARY_PATH CPATH PKG_CONFIG_PATH
 QTDIR="$SDK_HOME/qt5"
 if [ "${NATRON_LICENSE:-}" = "GPL" ]; then
