@@ -627,6 +627,8 @@ inform the user of various information, warnings or errors.
 
     Saves a copy of the project to *filename* as a Python script: it doesn't change the project (its
     name, format and modified state), as :meth:`saveProjectCopy<NatronEngine.App.saveProjectCopy>`.
+    *filename* must have the *.py* extension, the only one with which a Python project is loaded: with
+    another one, nothing is saved and it returns *False*.
     Project variables in *filename*, such as ``[Project]``, are expanded, as in
     :meth:`saveProject<NatronEngine.App.saveProject>`.
     It returns *True* if it saved successfully, *False* otherwise.
@@ -679,6 +681,8 @@ inform the user of various information, warnings or errors.
       system and processor), faster to load and save, and smaller. Needs Natron 2.6 or later.
     - *eProjectFileFormatPython*: a *.py* script that rebuilds the project, see
       :meth:`saveProjectAsPython<NatronEngine.App.saveProjectAsPython>`. Needs Natron 2.6 or later.
+      A save in this format to a name without the *.py* extension fails, and a file of another
+      extension whose content is a Python project is not loaded.
 
     .. versionadded:: 2.6
 

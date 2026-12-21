@@ -34,6 +34,7 @@
 #include <map>
 #include <string>
 
+#include <QtCore/QFileInfo>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QTemporaryDir>
 
@@ -1422,4 +1423,40 @@ TEST(ProjectPythonRoundTrip, KeptViewersSaveTheirConnectedInputs)
                      ".setViewerWithoutGui('Viewer1', {0: 'Dot2', 1: ''}):\n    raise RuntimeError('no Viewer1')\n", &err, &output) ) << err;
     const std::map<std::string, std::string> dot2 = { { "1", "Dot2" } };
     EXPECT_EQ( dot2, keptViewerInputs("Viewer1") );
+}
+
+// A Python project runs its code when it is loaded: only a file whose name has the .py extension is run. A .ntp file
+// whose content is a Python project fails to load without running, and a save in the Python format to a name without
+// the .py extension is refused (#3061).
+TEST(ProjectPythonRoundTrip, OnlyPyFilesAreRun)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    ASSERT_TRUE( bool( NatronTest::createNode(PLUGINID_NATRON_DOT) ) );
+
+    QString savedPath;
+    for ( const char* name : { "Project.ntp", "Project" } ) {
+        SCOPED_TRACE(name);
+        EXPECT_FALSE( project->saveProject( dir, QString::fromUtf8(name), &savedPath, eProjectFileFormatPython ) );
+        EXPECT_FALSE( QFileInfo::exists( dir + QString::fromUtf8(name) ) );
+    }
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("Project.py"), &savedPath, eProjectFileFormatPython ) );
+    QByteArray script = NatronTest::readFile( dir + QString::fromUtf8("Project.py") );
+    ASSERT_TRUE( Project::isPythonProjectFile( dir + QString::fromUtf8("Project.py") ) );
+    // the script writes a file when it runs
+    const QString ran = dir + QString::fromUtf8("ran");
+    script += QByteArray("\nopen(") + NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::pythonStringLiteral(ran).toUtf8() + QByteArray(", 'w').close()\n");
+    ASSERT_TRUE( NatronTest::writeFile(dir + QString::fromUtf8("Script.ntp"), script) );
+    ASSERT_TRUE( NatronTest::writeFile(dir + QString::fromUtf8("Script.py"), script) );
+
+    EXPECT_FALSE( project->loadProject( dir, QString::fromUtf8("Script.ntp") ) );
+    EXPECT_FALSE( QFileInfo::exists(ran) ) << "the .ntp file was run";
+    project->resetProject();
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("Script.py") ) );
+    EXPECT_TRUE( QFileInfo::exists(ran) );
+    EXPECT_EQ( eProjectFileFormatPython, project->getFileFormat() );
 }

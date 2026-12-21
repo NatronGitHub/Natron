@@ -44,7 +44,10 @@ loaded from a *.ntp* file: the ``afterProjectLoad`` callback runs (see :ref:`cal
 :meth:`App.projectLoadedWithErrors()<NatronEngine.App.projectLoadedWithErrors>` tells whether
 it failed. The script stops at the first Python error: the load then fails.
 
-Loading a file runs it: open only the files you trust, as with any Python script.
+Loading a file runs it: open only the files you trust, as with any Python script. Only a file whose
+name has the *.py* extension is run: a *.ntp* file (or a file of any other extension) whose content is
+a Python project fails to load, without running. A save in the Python format is refused for a name
+without the *.py* extension.
 
 Saving and opening
 ------------------

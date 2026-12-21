@@ -702,13 +702,20 @@ Project::loadProjectImpl(const QString & path,
         std::list<LogEntry> log;
         appPTR->getErrorLog_mt_safe(&log);
         const std::size_t logSize = log.size();
-        if ( isPythonProjectFile(realPath + realName) ) {
+        // A Python project runs its code: only a .py file, whose name says that it is a script, is run (#3061)
+        const bool pythonContent = isPythonProjectFile(realPath + realName);
+        if ( hasPythonFileExtension(realName) ) {
+            if (!pythonContent) {
+                // e.g. a script chosen in File > Open, which offers the Python projects
+                throw std::invalid_argument( tr("%1 is not a %2 project file: it doesn't start with the \"%3\" header.")
+                                             .arg( realPath + realName, QString::fromUtf8(NATRON_APPLICATION_NAME), QString::fromUtf8(NATRON_PROJECT_PYTHON_MAGIC) ).toStdString() );
+            }
             // a project saved in eProjectFileFormatPython (its auto-saves are binary)
             status.pyPlugVersions = loadPythonProjectInternal(realPath, realName);
-        } else if ( hasPythonFileExtension(realName) ) {
-            // e.g. a script chosen in File > Open, which offers the Python projects
-            throw std::invalid_argument( tr("%1 is not a %2 project file: it doesn't start with the \"%3\" header.")
-                                         .arg( realPath + realName, QString::fromUtf8(NATRON_APPLICATION_NAME), QString::fromUtf8(NATRON_PROJECT_PYTHON_MAGIC) ).toStdString() );
+        } else if (pythonContent) {
+            // e.g. a .ntp file that is a Python script: it is not run
+            throw std::invalid_argument( tr("%1 is a Python script: it is not run, since a project saved as a Python script must have the .%2 extension.")
+                                         .arg( realPath + realName, QString::fromUtf8(NATRON_PYTHON_FILE_EXT) ).toStdString() );
         } else {
             status = loadProjectInternal(realPath, realName, isAutoSave, isUntitledAutosave);
         }
@@ -1632,6 +1639,11 @@ Project::saveProjectInternal(const QString & path,
     // auto-save, which must record the format the project has until this save succeeds.
     const ProjectFileFormatEnum projectFormat = autoSave ? getFileFormatForSave() : getFileFormatForSave(name, format);
     const ProjectFileFormatEnum fileFormat = autoSave ? eProjectFileFormatBinary : projectFormat;
+    // a Python project is loaded by running it, which loadProject() does only for a .py file (#3061)
+    if ( (fileFormat == eProjectFileFormatPython) && !hasPythonFileExtension(filePath) ) {
+        throw std::invalid_argument( tr("Cannot save the project to %1 as a Python script: its name must have the .%2 extension.")
+                                     .arg( filePath, QString::fromUtf8(NATRON_PYTHON_FILE_EXT) ).toStdString() );
+    }
 
     // The file to write. If filePath is a symbolic link (latest.ntp -> v012.ntp), the link is kept: its target
     // is written, and its backups are next to it, as QSaveFile does.
