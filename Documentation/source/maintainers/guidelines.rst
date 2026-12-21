@@ -515,7 +515,13 @@ The workflows are described in :doc:`github-builds`; the rules are:
   cycle ends with its own final reconciled review. A red macOS job alone
   isn't step 5's "CI fails" (see `Pull requests`_): the pull request stays
   ready when the failure is only explained (one post, no push), and goes back
-  to draft as in step 5 only when it needs a fix.
+  to draft as in step 5 only when it needs a fix. A macOS job that is still
+  queued or running doesn't hold the merge or the queue: if it fails after
+  the merge, it is read all the same, and its failure is fixed in a follow-up
+  pull request or explained in a comment on the merged pull request. *Why:
+  the macOS job starts only after other jobs pass (on Natron, after the
+  Windows job), and macOS runners are scarce, so it often finishes long after
+  the required checks; waiting for it would make macOS blocking in practice.*
 - **Green CI means Linux and Windows passed**, judged by the latest run of
   each job on the pull request's head. On a base branch with a merge queue,
   green is the branch's required checks (one Linux and one Windows check, see
@@ -892,7 +898,8 @@ The process, for every pull request, code or documentation:
    passes") is fine, for the pull requests it names. It is merged only when
    the reviewers say "merge" on the final head, every finding they raised is
    fixed or answered, CI passes on that head, and a red macOS job on it has
-   been read and fixed or explained (see `CI and packages`_). Where there is
+   been read and fixed or explained (a macOS job still queued or running
+   doesn't hold it, see `CI and packages`_). Where there is
    no merge queue, documentation and SDK pull requests don't wait for CI: they
    merge once the reviewers say "merge" and the maintainer's approval names
    them, and the run on the base branch after the merge catches a breakage,
@@ -1001,8 +1008,9 @@ change of the base.*
   once.
 - **When a pull request is queued:** with the maintainer's approval that names
   it (step 4 of `Pull requests`_), the reviewers' "merge" on its head, a red
-  macOS job on its head read and fixed or explained (see `CI and
-  packages`_), and its required checks green on that head, from a run whose
+  macOS job on its head read and fixed or explained (one still queued or
+  running doesn't hold it, see `CI and packages`_), and its required checks
+  green on that head, from a run whose
   ``Changed files`` job ran. *Why: a draft run's skipped jobs report success
   under the required names, so a pull request whose "ready" run was lost
   looks green.* A
@@ -1993,3 +2001,8 @@ and the rule each one replaced, so that the rules themselves need no dates:
        the final reconciled review of its cycle; a red macOS job alone doesn't
        send the pull request back to draft unless it needs a fix (it replaced
        "macOS is informative" alone).
+   * - 2026-12-20
+     - A macOS job still queued or running doesn't hold the merge or the
+       queue; if it fails after the merge, it is read all the same, and its
+       failure is fixed in a follow-up pull request or explained in a comment
+       on the merged pull request.
