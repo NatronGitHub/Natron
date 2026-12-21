@@ -8,7 +8,8 @@
 # and aarch64). To update: resolve them for Python 3.11, e.g.
 # pip install --dry-run --ignore-installed --only-binary :all: --platform manylinux_2_28_x86_64 \
 #     --python-version 3.11 --target t --report r.json sphinx==<version>
-# (and the same for aarch64). The bundled docs use alabaster, which Sphinx requires.
+# (and the same for aarch64). The bundled docs use Sphinx's alabaster theme (a dependency of Sphinx,
+# listed below); the online docs use Furo, which Read the Docs installs, not the SDK.
 SPHINX_VERSION_PYTHON3=7.0.0
 SPHINX_REQUIREMENTS=(
     "sphinx==${SPHINX_VERSION_PYTHON3} --hash=sha256:3cfc1c6756ef1b132687b813ec6ea2214cb7a7e5d1dcb2772006cb895a0fa469"

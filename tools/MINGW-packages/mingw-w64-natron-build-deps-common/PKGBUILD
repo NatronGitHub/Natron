@@ -60,7 +60,7 @@ depends=(
   "unzip"
   "${MINGW_PACKAGE_PREFIX}-firebird"
   "${MINGW_PACKAGE_PREFIX}-pkgconf"
-  "${MINGW_PACKAGE_PREFIX}-python-sphinx"
+  "${MINGW_PACKAGE_PREFIX}-python-sphinx"   # the bundled docs: its alabaster theme (a dependency of it)
   "${MINGW_PACKAGE_PREFIX}-ntldd"   # DLL dependency lists for bundling
   # No qt-installer-framework: the Windows installer is Inno Setup's Setup.exe, which
   # build-Windows-installer.sh compiles with Inno Setup (installed by build_installer.yml with
