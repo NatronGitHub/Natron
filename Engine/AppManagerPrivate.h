@@ -94,6 +94,10 @@ public:
     SettingsPtr _settings; //< app settings
     std::vector<Format> _formats; //<a list of the "base" formats available in the application
     PluginsMap _plugins; //< list of the plugins
+    // The plug-ins of an ID and version that are not in _plugins (AppManager::registerPlugin()): those that a
+    // registration replaced, whose nodes may still use them, and those registered after the one that is kept. Deleted
+    // with the others.
+    std::list<Plugin*> _unusedPlugins;
     IOPluginsMap readerPlugins; // for all reader plug-ins which are best suited for each format
     IOPluginsMap writerPlugins; // for all writer plug-ins which are best suited for each format
     std::unique_ptr<OfxHost> ofxHost; //< OpenFX host

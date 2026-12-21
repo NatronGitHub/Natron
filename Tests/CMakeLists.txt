@@ -157,6 +157,7 @@ set(Tests_SOURCES
     ProjectAutoSave_Test.cpp
     ProjectDefaultLayers_Test.cpp
     PyEffectEquality_Test.cpp
+    PyPlugRegisterAgain_Test.cpp
     PyPlugSavedVersion_Test.cpp
     PyPlugToolset_Test.cpp
     PyExprUtilsNoise_Test.cpp

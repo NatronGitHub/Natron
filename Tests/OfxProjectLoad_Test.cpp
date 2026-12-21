@@ -610,7 +610,7 @@ TEST(OfxProjectLoad, PyPlugUpdateIsNotSaved)
     ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import sys\nsys.path.insert(0, '" + tmpDir.path().toStdString() + "')\n", &err, &output) ) << err;
     Plugin* plugin = appPTR->registerPlugin( dir, QStringList() << QString::fromUtf8("Other") << QString::fromUtf8("Test"),
                                              QString::fromUtf8(pyPlugID), QString::fromUtf8("ProjectLoadPyPlug"), QString(), QStringList(),
-                                             false, false, 0, false, 2, 0, false );
+                                             false, false, 0, false, 2, 0, false, true ); // replaces that of a previous run
     ASSERT_TRUE(plugin);
     plugin->setPythonModule(dir + moduleName);
     // NodeCollectionSerialization::restoreFromSerialization() updates the PyPlug only when the preference
@@ -789,7 +789,7 @@ TEST(OfxProjectLoad, InstanceChangedAfterPyPlugToolsetAndPythonProject)
         }
         Plugin* plugin = appPTR->registerPlugin( dir, QStringList() << QString::fromUtf8("Other") << QString::fromUtf8("Test"),
                                                  QString::fromUtf8( pluginID.c_str() ), QString::fromUtf8( ("InstanceChanged" + name).c_str() ),
-                                                 QString(), QStringList(), false, false, 0, false, 1, 0, false );
+                                                 QString(), QStringList(), false, false, 0, false, 1, 0, false, true ); // replaces that of a previous run
         if (!plugin) {
             ADD_FAILURE() << "could not register " << pluginID;
 
@@ -917,7 +917,7 @@ TEST(OfxProjectLoad, MovedPyPlugIsFoundInSearchPaths)
     ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import sys\nsys.path.insert(0, r'" + savedDir.toStdString() + "')\n", &err, &output) ) << err;
     Plugin* plugin = appPTR->registerPlugin( savedDir, QStringList() << QString::fromUtf8("Other") << QString::fromUtf8("Test"),
                                              QString::fromUtf8(pyPlugID), QString::fromUtf8("MovedPyPlug"), QString(), QStringList(),
-                                             false, false, 0, false, 2, 0, false );
+                                             false, false, 0, false, 2, 0, false, true ); // replaces that of a previous run
     ASSERT_TRUE(plugin);
     plugin->setPythonModule(savedDir + moduleName);
     // NodeCollectionSerialization::restoreFromSerialization() loads the PyPlugs from their file, and updates them,
@@ -1025,7 +1025,7 @@ TEST(OfxProjectLoad, ProjectPyPlugIsFoundByFileName)
     ASSERT_TRUE( env.isValid() );
     Plugin* plugin = appPTR->registerPlugin( thisDir, QStringList() << QString::fromUtf8("Other") << QString::fromUtf8("Test"),
                                              QString::fromUtf8(pyPlugID), QString::fromUtf8("PyPlugByFileName"), QString(), QStringList(),
-                                             false, false, 0, false, 2, 0, false );
+                                             false, false, 0, false, 2, 0, false, true ); // replaces that of a previous run
     ASSERT_TRUE(plugin);
     plugin->setPythonModule(thisDir + moduleName);
 
@@ -1207,7 +1207,7 @@ TEST(OfxProjectLoad, PyPlugNodesAreToldOfLoadedValues)
     ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import sys\nsys.path.insert(0, '" + tmpDir.path().toStdString() + "')\n", &err, &output) ) << err;
     Plugin* plugin = appPTR->registerPlugin( dir, QStringList() << QString::fromUtf8("Other") << QString::fromUtf8("Test"),
                                              QString::fromUtf8(pyPlugID), QString::fromUtf8("LoadedOverScript"), QString(), QStringList(),
-                                             false, false, 0, false, 1, 0, false );
+                                             false, false, 0, false, 1, 0, false, true ); // replaces that of a previous run
     ASSERT_TRUE(plugin);
     plugin->setPythonModule( dir + QString::fromUtf8( moduleName.c_str() ) );
     // the PyPlug is made by its script only when the preference "loadFromPyFile" is on

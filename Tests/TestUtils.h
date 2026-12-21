@@ -406,7 +406,8 @@ public:
 
     // Registers the PyPlug <pyPlugDir>/<moduleName>.py as the plug-in pluginID, a toolset if toolset (then imported, as
     // the PyPlug scan imports the toolsets at startup; a PyPlug is imported when its node is created), with the major
-    // version that its getVersion() returns. Null on failure.
+    // version that its getVersion() returns. It replaces a plug-in registered before with the same ID and version (that
+    // of a previous test, deactivated). Null on failure.
     NATRON_NAMESPACE::Plugin* registerPyPlug(const std::string& pluginID,
                                              const std::string& moduleName,
                                              bool toolset = false,
@@ -424,7 +425,7 @@ public:
         const QString module = QString::fromUtf8( moduleName.c_str() );
         NATRON_NAMESPACE::Plugin* plugin = NATRON_NAMESPACE::appPTR->registerPlugin( dir, QStringList() << QString::fromUtf8("Other") << QString::fromUtf8("Test"),
                                                                                      QString::fromUtf8( pluginID.c_str() ), module, QString(), QStringList(),
-                                                                                     false, false, 0, false, version, 0, false );
+                                                                                     false, false, 0, false, version, 0, false, true );
         if (!plugin) {
             ADD_FAILURE() << "could not register " << pluginID;
 
