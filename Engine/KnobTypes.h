@@ -32,6 +32,7 @@
 #include <vector>
 #include <string>
 #include <map>
+#include <set>
 
 CLANG_DIAG_OFF(deprecated)
 #include <QCoreApplication>
@@ -1594,9 +1595,16 @@ GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
 GCC_DIAG_SUGGEST_OVERRIDE_ON
 
+    // protects the brackets of changes of the curves (beginCurvesChanges())
     mutable QMutex _curvesMutex;
     std::vector<CurvePtr> _curves, _defaultCurves;
     std::vector<RGBAColourD> _curvesColor;
+    // The brackets of beginCurvesChanges() and the curves changed in them, whose curveChanged() signal is emitted when
+    // the outermost bracket ends. Unlike the value changes that KnobHelper collects, which are only those of the thread
+    // that opened the bracket, the signal is deferred on every thread: it only tells the interface to redraw the
+    // curves, which it does once, at the end.
+    int _curvesChangesBrackets;
+    std::set<int> _curvesChangedInBrackets;
 public:
 
     static KnobHelper * BuildKnob(KnobHolder* holder,
@@ -1672,6 +1680,14 @@ public:
 
     void loadParametricCurves(const std::list<Curve > & curves);
 
+    /**
+     * @brief A bracket of changes of the control points (see KnobI::beginCurvesChanges()): until the outermost bracket
+     * ends, the derivatives of the curves are refreshed once, and curveChanged() is emitted once for each curve that
+     * changed, at the end (a curve sampled from an image may set one control point per pixel).
+     **/
+    virtual void beginCurvesChanges() OVERRIDE FINAL;
+    virtual bool endCurvesChanges() OVERRIDE FINAL;
+
 Q_SIGNALS:
 
 
@@ -1690,6 +1706,8 @@ private:
     virtual void cloneExtraData(KnobI* other, int dimension = -1, int otherDimension = -1) OVERRIDE FINAL;
     virtual bool cloneExtraDataAndCheckIfChanged(KnobI* other, int dimension = -1, int otherDimension = -1) OVERRIDE FINAL;
     virtual void cloneExtraData(KnobI* other, double offset, const RangeD* range, int dimension = -1, int otherDimension = -1) OVERRIDE FINAL;
+    /// emits curveChanged(dimension), or, in a bracket of changes (beginCurvesChanges()), at its end
+    void notifyCurveChanged(int dimension);
     static const std::string _typeNameStr;
 };
 

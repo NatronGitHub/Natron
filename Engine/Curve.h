@@ -385,6 +385,44 @@ public:
     void setKeyframes(const KeyFrameSet& keys, bool refreshDerivatives);
 
     /**
+     * @brief Starts a bracket of changes of the keyframes. Until the outermost bracket ends (endChanges()), the
+     * automatic derivatives that the changes affect are refreshed once, over all the changes, when the curve is read
+     * (the readers, e.g. getValueAt() and getKeyFrameWithTime(), refresh them first), or at the end of the bracket,
+     * instead of at each change: a run of n Cubic keyframes, solved together, costs O(n) once instead of at each of
+     * its n keyframes (#2465). The result is the one that the changes give one by one. Inside a bracket, the
+     * keyframe that a setter returns (e.g. setKeyFrameInterpolation()) may have the derivatives from before the
+     * refresh. Brackets nest, and may be opened and ended on different threads: a bracket that is never ended only
+     * makes each read refresh the derivatives.
+     **/
+    void beginChanges();
+    void endChanges();
+
+    /// A bracket of changes (beginChanges()) of a curve, if not NULL, for the scope of this object
+    class Changes_RAII
+    {
+        Curve* const _curve;
+
+    public:
+        explicit Changes_RAII(Curve* curve)
+            : _curve(curve)
+        {
+            if (_curve) {
+                _curve->beginChanges();
+            }
+        }
+
+        ~Changes_RAII()
+        {
+            if (_curve) {
+                _curve->endChanges();
+            }
+        }
+
+        Changes_RAII(const Changes_RAII&) = delete;
+        Changes_RAII& operator=(const Changes_RAII&) = delete;
+    };
+
+    /**
      * @brief Recompute the derivatives of all the keyframes that are not Free or Broken
      * (used after loading a project that contained NaN derivatives, see #1267).
      * They are a function of the keyframes (their times, values and interpolations, and the
@@ -440,11 +478,16 @@ private:
     /// derivatives that the change can affect are recomputed, which gives the same result as a full refresh if the
     /// other derivatives were up to date (not those of a curve loaded from a project of an older version)
     void refreshAutomaticDerivatives_internal(double tmin, double tmax);
+    /// the refresh of the derivatives that a bracket of changes (beginChanges()) left pending, if any: before the
+    /// keyframes are read (it doesn't change the curve, only brings its derivatives up to date)
+    void refreshPendingDerivatives_internal() const;
     KeyFrameSet::iterator setKeyFrameValueAndTimeNoUpdate(double value, double time, KeyFrameSet::iterator k) WARN_UNUSED_RETURN;
 
     bool mustClamp() const;
 
-    KeyFrameSet::iterator setKeyframeInterpolation_internal(KeyFrameSet::iterator it, KeyframeTypeEnum type);
+    // refreshPendingFirst: a keyframe made Free, Broken or None in a bracket first gets the derivatives of the changes
+    // made before it, which it keeps (false: the caller refreshed them)
+    KeyFrameSet::iterator setKeyframeInterpolation_internal(KeyFrameSet::iterator it, KeyframeTypeEnum type, bool refreshPendingFirst = true);
 
     /**
      * @brief Called when the curve has changed to invalidate any cache relying on the curve values.

@@ -515,6 +515,28 @@ struct KnobHelperPrivate
     /* the keys for a specific dimension*/
     CurvesMap curves;
 
+    // The brackets of changes of the curves (KnobHelper::beginCurvesChanges()), opened by curvesChangesThread, and the
+    // value changes that its thread made in them, reported when the outermost one ends
+    mutable QMutex curvesChangesMutex;
+    int curvesChangesBrackets = 0;
+    QThread* curvesChangesThread = nullptr;
+    std::set<int> curvesChangesDimensions;
+    double curvesChangesTime = 0.;
+    ViewSpec curvesChangesView;
+    ValueChangedReasonEnum curvesChangesReason = eValueChangedReasonNatronInternalEdited;
+    ValueChangedReasonEnum curvesChangesOriginalReason = eValueChangedReasonNatronInternalEdited;
+    // the copies of the curves to the GUI curves (guiCurveCloneInternalCurve()) deferred to the end of the brackets,
+    // by dimension: one copy of each curve instead of one per change
+    struct GuiCurveClone
+    {
+        CurveChangeReason curveChangeReason;
+        ViewSpec view;
+        ValueChangedReasonEnum reason;
+    };
+    std::map<int, GuiCurveClone> curvesChangesGuiClones;
+    // the GUI curves, in the brackets too: a command of the interface changes them with the internal curves, key by key
+    std::vector<CurvePtr> curvesChangesGuiCurves;
+
     ////curve links
     ///A slave link CANNOT be master at the same time (i.e: if _slaveLinks[i] != NULL  then _masterLinks[i] == NULL )
     mutable QReadWriteLock mastersMutex; //< protects _masters & ignoreMasterPersistence & listeners
@@ -1781,6 +1803,15 @@ KnobHelper::guiCurveCloneInternalCurve(CurveChangeReason curveChangeReason,
     }
     KnobGuiIPtr hasGui = getKnobGuiPointer();
     if (hasGui) {
+        {
+            // in a bracket of changes of the curves: copied once, at its end
+            QMutexLocker l(&_imp->curvesChangesMutex);
+            if ( (_imp->curvesChangesBrackets > 0) && ( _imp->curvesChangesThread == QThread::currentThread() ) ) {
+                _imp->curvesChangesGuiClones[dimension] = KnobHelperPrivate::GuiCurveClone{curveChangeReason, view, reason};
+
+                return;
+            }
+        }
         CurvePtr guicurve = hasGui->getCurve(view, dimension);
         assert(guicurve);
         guicurve->clone( *(_imp->curves[dimension]) );
@@ -1899,6 +1930,121 @@ KnobHelper::endChanges()
 }
 
 void
+KnobHelper::beginCurvesChanges()
+{
+    {
+        QMutexLocker l(&_imp->curvesChangesMutex);
+        if (_imp->curvesChangesBrackets++ == 0) {
+            _imp->curvesChangesThread = QThread::currentThread();
+            KnobGuiIPtr hasGui = getKnobGuiPointer();
+            if (hasGui) {
+                for (int i = 0; i < (int)_imp->curves.size(); ++i) {
+                    CurvePtr guiCurve = hasGui->getCurve(ViewIdx(0), i);
+                    if (guiCurve) {
+                        guiCurve->beginChanges();
+                        _imp->curvesChangesGuiCurves.push_back(guiCurve);
+                    }
+                }
+            }
+        }
+    }
+    for (const CurvePtr& curve : _imp->curves) {
+        if (curve) {
+            curve->beginChanges();
+        }
+    }
+}
+
+bool
+KnobHelper::endCurvesChanges()
+{
+    std::set<int> dimensions;
+    double time;
+    ViewSpec view;
+    ValueChangedReasonEnum reason;
+    ValueChangedReasonEnum originalReason;
+    std::map<int, KnobHelperPrivate::GuiCurveClone> guiClones;
+    std::vector<CurvePtr> guiCurves;
+    {
+        QMutexLocker l(&_imp->curvesChangesMutex);
+        if (_imp->curvesChangesBrackets <= 0) {
+            return false;
+        }
+        if (--_imp->curvesChangesBrackets == 0) {
+            _imp->curvesChangesThread = nullptr;
+            dimensions.swap(_imp->curvesChangesDimensions);
+            guiClones.swap(_imp->curvesChangesGuiClones);
+            guiCurves.swap(_imp->curvesChangesGuiCurves);
+        }
+        time = _imp->curvesChangesTime;
+        view = _imp->curvesChangesView;
+        reason = _imp->curvesChangesReason;
+        originalReason = _imp->curvesChangesOriginalReason;
+    }
+    for (const CurvePtr& curve : _imp->curves) {
+        if (curve) {
+            curve->endChanges();
+        }
+    }
+    for (const CurvePtr& guiCurve : guiCurves) {
+        guiCurve->endChanges();
+    }
+    for (const auto& clone : guiClones) {
+        guiCurveCloneInternalCurve(clone.second.curveChangeReason, clone.second.view, clone.first, clone.second.reason);
+    }
+    // the bracket is closed: a change made by the handlers is reported at once
+    if ( !dimensions.empty() ) {
+        reportValueChange(dimensions, time, view, reason, originalReason);
+    }
+
+    return true;
+}
+
+static bool sameViewSpec(ViewSpec a, ViewSpec b);
+
+bool
+KnobHelper::collectCurvesChange(const std::set<int>& dimensions,
+                                double time,
+                                ViewSpec view,
+                                ValueChangedReasonEnum reason,
+                                ValueChangedReasonEnum originalReason)
+{
+    std::set<int> previous;
+    double previousTime;
+    ViewSpec previousView;
+    ValueChangedReasonEnum previousReason;
+    ValueChangedReasonEnum previousOriginalReason;
+    {
+        QMutexLocker l(&_imp->curvesChangesMutex);
+        if ( (_imp->curvesChangesBrackets == 0) || ( _imp->curvesChangesThread != QThread::currentThread() ) ) {
+            return false;
+        }
+        // a change with other reasons or another view: the changes collected before it are reported first, as
+        // KnobDimensionsChange_RAII does
+        if ( !_imp->curvesChangesDimensions.empty() &&
+             ( (_imp->curvesChangesReason != reason) || (_imp->curvesChangesOriginalReason != originalReason) ||
+               !sameViewSpec(_imp->curvesChangesView, view) ) ) {
+            previous.swap(_imp->curvesChangesDimensions);
+            previousTime = _imp->curvesChangesTime;
+            previousView = _imp->curvesChangesView;
+            previousReason = _imp->curvesChangesReason;
+            previousOriginalReason = _imp->curvesChangesOriginalReason;
+        }
+        _imp->curvesChangesDimensions.insert( dimensions.begin(), dimensions.end() );
+        _imp->curvesChangesTime = time;
+        _imp->curvesChangesView = view;
+        _imp->curvesChangesReason = reason;
+        _imp->curvesChangesOriginalReason = originalReason;
+    }
+    if ( !previous.empty() ) {
+        // outside the bracket: reported at once
+        reportValueChangeNow(previous, previousTime, previousView, previousReason, previousOriginalReason);
+    }
+
+    return true;
+}
+
+void
 KnobHelper::blockValueChanges()
 {
     QMutexLocker k(&_imp->valueChangedBlockedMutex);
@@ -1971,6 +2117,21 @@ KnobHelper::reportValueChange(const std::set<int>& dimensions,
                               ValueChangedReasonEnum reason,
                               ValueChangedReasonEnum originalReason)
 {
+    // in a bracket of changes of the curves (beginCurvesChanges()): reported once, at its end
+    if ( collectCurvesChange(dimensions, time, view, reason, originalReason) ) {
+        return false;
+    }
+
+    return reportValueChangeNow(dimensions, time, view, reason, originalReason);
+}
+
+bool
+KnobHelper::reportValueChangeNow(const std::set<int>& dimensions,
+                                 double time,
+                                 ViewSpec view,
+                                 ValueChangedReasonEnum reason,
+                                 ValueChangedReasonEnum originalReason)
+{
     assert( !dimensions.empty() );
     AppInstancePtr app;
 
@@ -2007,7 +2168,7 @@ KnobHelper::reportValueChange(const std::set<int>& dimensions,
     }
 
     return ret;
-} // KnobHelper::reportValueChange
+} // KnobHelper::reportValueChangeNow
 
 bool
 KnobHelper::evaluateValueChange(int dimension,

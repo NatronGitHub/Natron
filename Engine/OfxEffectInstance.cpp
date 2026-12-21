@@ -572,6 +572,55 @@ setUnlicensed(const Node& node,
     }
 }
 
+// The changes of the control points of the parametric params of an effect while an action of its plug-in runs, which
+// may set a curve sampled from an image, one control point per pixel: each param has one change, reported by end(),
+// with its curves refreshed once (KnobI::beginCurvesChanges()), instead of one per control point, each of which
+// would call the instance changed action for the param and refresh its listeners (#2465). The plug-in still reads the
+// control points that it set.
+class ParametricChanges_RAII
+{
+    std::vector<KnobParametricPtr> _knobs;
+
+public:
+    explicit ParametricChanges_RAII(const KnobsVec& knobs)
+    {
+        for (const KnobIPtr& knob : knobs) {
+            KnobParametricPtr parametric = std::dynamic_pointer_cast<KnobParametric>(knob);
+            if (parametric) {
+                parametric->beginCurvesChanges();
+                _knobs.push_back(parametric);
+            }
+        }
+    }
+
+    // Ends the brackets: reports the changes, which calls the instance changed action of the plug-in and the
+    // listeners. Called after the action; a bracket that an exception leaves open is ended by the next call or the
+    // destructor.
+    void end()
+    {
+        while ( !_knobs.empty() ) {
+            KnobParametricPtr knob = _knobs.back();
+            _knobs.pop_back();
+            ignore_result( knob->endCurvesChanges() );
+        }
+    }
+
+    // only when an exception left the action: the destructor must not throw (C.36, C.37)
+    ~ParametricChanges_RAII()
+    {
+        try {
+            end();
+        } catch (const std::exception& e) {
+            qDebug() << "ParametricChanges_RAII: exception at the end of the brackets:" << e.what();
+        } catch (...) {
+            qDebug() << "ParametricChanges_RAII: exception at the end of the brackets";
+        }
+    }
+
+    ParametricChanges_RAII(const ParametricChanges_RAII&) = delete;
+    ParametricChanges_RAII& operator=(const ParametricChanges_RAII&) = delete;
+};
+
 NATRON_NAMESPACE_ANONYMOUS_EXIT
 
 void
@@ -3362,6 +3411,11 @@ OfxEffectInstance::knobChanged(KnobI* k,
     // paramInstanceChangedAction() fails without calling the plug-in if the parameter doesn't exist or the time is NaN: no
     // bracket then (a bracket has at least one kOfxActionInstanceChanged)
     const bool callsPlugin = effect->getParam( k->getOriginalName() ) && !OFX::IsNaN(time);
+    // the control points that the action sets: one change of each parametric param, after the action
+    std::unique_ptr<ParametricChanges_RAII> parametricChanges;
+    if (callsPlugin) {
+        parametricChanges = std::make_unique<ParametricChanges_RAII>( getKnobs_mt_safe() );
+    }
     if (recursionLevel == 1) {
         SET_CAN_SET_VALUE(true);
         ClipsThreadStorageSetter clipSetter( effect,
@@ -3387,6 +3441,10 @@ OfxEffectInstance::knobChanged(KnobI* k,
             bracket.reset( new InstanceChangedBracket_RAII( this, ofxReason, v, renderScale.toMipmapLevel() ) );
         }
         stat = effect->paramInstanceChangedAction(k->getOriginalName(), ofxReason, (OfxTime)time, renderScale.toOfxPointD());
+    }
+    // the changes of the parametric params during the action, reported after it
+    if (parametricChanges) {
+        parametricChanges->end();
     }
 
     if ( (stat != kOfxStatOK) && (stat != kOfxStatReplyDefault) ) {

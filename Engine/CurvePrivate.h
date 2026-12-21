@@ -73,6 +73,12 @@ struct CurvePrivate
     // Curve::clone() and Curve::cloneAndCheckIfChanged() from this curve recompute the
     // derivatives with the target's periodicity, and don't propagate the flag.
     bool mustRefreshDerivatives;
+    // the brackets of changes (Curve::beginChanges()) that are open, and the range of the changes made in them whose
+    // automatic derivatives are not refreshed yet (Curve::refreshPendingDerivatives_internal()); not copied
+    int changesBrackets = 0;
+    bool refreshPending = false;
+    double pendingMin = 0.;
+    double pendingMax = 0.;
 
     CurvePrivate()
         : keyFrames()
@@ -100,6 +106,13 @@ struct CurvePrivate
         *this = other;
     }
 
+    /// all the keyframes are removed: a refresh of the derivatives that a bracket of changes left pending is not needed
+    void clearKeyFrames()
+    {
+        keyFrames.clear();
+        refreshPending = false;
+    }
+
     void operator=(const CurvePrivate & other)
     {
         keyFrames = other.keyFrames;
@@ -113,6 +126,8 @@ struct CurvePrivate
         yMax = other.yMax;
         isPeriodic = other.isPeriodic;
         mustRefreshDerivatives = other.mustRefreshDerivatives;
+        // the keys of other, whose derivatives the caller refreshed (Curve::refreshPendingDerivatives_internal())
+        refreshPending = false;
     }
 
     

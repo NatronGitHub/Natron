@@ -637,6 +637,8 @@ SetKeysInterpolationCommand::setNewInterpolation(bool undo)
                 if ( std::find(differentKnobs.begin(), differentKnobs.end(), k) == differentKnobs.end() ) {
                     differentKnobs.push_back(k);
                     k->beginChanges();
+                    // the derivatives of the keyframes are refreshed once, and the knob has one change
+                    k->beginCurvesChanges();
                 }
             }
         } else {
@@ -677,7 +679,18 @@ SetKeysInterpolationCommand::setNewInterpolation(bool undo)
     }
 
     for (std::list<KnobI*>::iterator it = differentKnobs.begin(); it != differentKnobs.end(); ++it) {
+        ignore_result( (*it)->endCurvesChanges() );
         (*it)->endChanges();
+    }
+    // the keyframes returned in the brackets may have had the derivatives from before their refresh: read them again
+    for (std::list<KeyInterpolationChange >::iterator it = _keys.begin(); it != _keys.end(); ++it) {
+        if ( std::dynamic_pointer_cast<KnobCurveGui>(it->key->curve) ) {
+            CurvePtr curve = it->key->curve->getInternalCurve();
+            KeyFrame k;
+            if ( curve && curve->getKeyFrameWithTime(it->key->key.getTime(), &k) ) {
+                it->key->key = k;
+            }
+        }
     }
     for (std::list<RotoContextPtr>::iterator it = rotoToEvaluate.begin(); it != rotoToEvaluate.end(); ++it) {
         (*it)->evaluateChange();

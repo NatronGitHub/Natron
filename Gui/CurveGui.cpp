@@ -575,6 +575,7 @@ KnobCurveGui::KnobCurveGui(CurveWidget *curveWidget,
     , _internalKnob()
     , _knob(knob)
     , _dimension(dimension)
+    , _selectionUpdatePending(false)
 {
     // even when there is only one keyframe, there may be tangents!
     if (curve->getKeyFramesCount() > 0) {
@@ -584,7 +585,6 @@ KnobCurveGui::KnobCurveGui(CurveWidget *curveWidget,
     if (knob) {
         QObject::connect( knob.get(), SIGNAL(keyFrameSet()), this, SLOT(onKnobInternalCurveChanged()) );
         QObject::connect( knob.get(), SIGNAL(keyFrameRemoved()), this, SLOT(onKnobInternalCurveChanged()) );
-        QObject::connect( knob.get(), SIGNAL(keyInterpolationChanged()), this, SLOT(onKnobInterpolationChanged()) );
         QObject::connect( knob.get(), SIGNAL(keyInterpolationChanged()), this, SLOT(onKnobInterpolationChanged()) );
         QObject::connect( knob.get(), SIGNAL(refreshCurveEditor()), this, SLOT(onKnobInternalCurveChanged()) );
     }
@@ -603,6 +603,7 @@ KnobCurveGui::KnobCurveGui(CurveWidget *curveWidget,
     , _internalKnob(knob)
     , _knob()
     , _dimension(dimension)
+    , _selectionUpdatePending(false)
 {
     // even when there is only one keyframe, there may be tangents!
     if (curve->getKeyFramesCount() > 0) {
@@ -617,13 +618,29 @@ KnobCurveGui::~KnobCurveGui()
 void
 KnobCurveGui::onKnobInternalCurveChanged()
 {
-    _curveWidget->updateSelectionAfterCurveChange(this);
-    _curveWidget->update();
+    scheduleSelectionUpdate();
 }
 
 void
 KnobCurveGui::onKnobInterpolationChanged()
 {
+    scheduleSelectionUpdate();
+}
+
+void
+KnobCurveGui::scheduleSelectionUpdate()
+{
+    if (_selectionUpdatePending) {
+        return;
+    }
+    _selectionUpdatePending = true;
+    QMetaObject::invokeMethod(this, &KnobCurveGui::updateSelectionAfterCurveChange, Qt::QueuedConnection);
+}
+
+void
+KnobCurveGui::updateSelectionAfterCurveChange()
+{
+    _selectionUpdatePending = false;
     _curveWidget->updateSelectionAfterCurveChange(this);
     _curveWidget->update();
 }
