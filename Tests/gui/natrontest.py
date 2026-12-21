@@ -3,6 +3,7 @@
 import ctypes
 import gc
 import importlib
+import math
 import os
 import sys
 import time
@@ -347,10 +348,41 @@ def selected_names():
     return sorted(n.getScriptName() for n in natron.getGuiInstance(0).getSelectedNodes())
 
 
+def graph_to_global(x, y):
+    """The global (screen) position of the node graph coordinates (x, y) (those of the root group, as node positions
+    and NatronGuiTest.penEvent()), to the pixel, as the pen events put the pointer there."""
+    QtCore = qt_modules()[0]
+    graph = find_widgets(lambda w: w.metaObject().className() == "Natron::NodeGraph" and w.isVisible())[0]
+    # getWidgetPosition() gives the coordinates of the view, not those of its viewport; rounded as qRound() does
+    wx, wy = NatronGuiTest.getWidgetPosition("NodeGraph", x, y)[:2]
+    return graph.mapToGlobal(QtCore.QPoint(int(math.floor(wx + 0.5)), int(math.floor(wy + 0.5))))
+
+
 def rename_dialogs():
     """The rename dialogs (N in the node graph or the dope sheet) that are shown; a closed one is deleted later."""
     return [w for w in top_level_widgets()
             if w.metaObject().className() == "Natron::EditNodeNameDialog" and w.isVisible()]
+
+
+def open_rename_dialog(target="NodeGraph"):
+    """Press N in target (the node graph or the dope sheet), with one node selected; return the rename dialog.
+
+    The dialog is a popup (#3140), which a callable must answer (see NatronGuiTest.setDialogAnswers()); it is not
+    left in the dialog log.
+    """
+    NatronGuiTest.setDialogAnswers([lambda title, text, class_name: None])
+    NatronGuiTest.sendKey(target, "N")
+    wait_idle()
+    dialogs = rename_dialogs()
+    check(len(dialogs) == 1, "N in %s opened %d rename dialogs" % (target, len(dialogs)))
+    NatronGuiTest.clearDialogLog()
+    return dialogs[0]
+
+
+def click_outside(popup):
+    """A click outside of a popup, in another window too: Qt sends it to the popup, with a position out of it."""
+    mouse_click(popup, -20, -20)
+    wait_idle()
 
 
 def press_key(widget, key, modifiers=0):

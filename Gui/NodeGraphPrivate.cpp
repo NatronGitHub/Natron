@@ -107,7 +107,7 @@ NodeGraphPrivate::NodeGraphPrivate(NodeGraph* p,
 QPoint
 NodeGraphPrivate::getPyPlugUnlockPos() const
 {
-    return QPoint(_publicInterface->width() - unlockIcon.width() - 10,   10);
+    return QPoint(_publicInterface->viewport()->width() - unlockIcon.width() - 10,   10);
 }
 
 void

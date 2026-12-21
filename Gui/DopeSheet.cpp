@@ -907,18 +907,9 @@ DopeSheet::renameSelectedNode()
     }
 
     EditNodeNameDialog* dialog = new EditNodeNameDialog(selectedNodes.front()->getNodeGui(), _imp->editor);
-    QPoint global = GuiTest::cursorPos();
-    QSize sizeH = dialog->sizeHint();
-    global.rx() -= sizeH.width() / 2;
-    global.ry() -= sizeH.height() / 2;
-    QPoint realPos = global;
     QObject::connect( dialog, SIGNAL(rejected()), this, SLOT(onNodeNameEditDialogFinished()) );
     QObject::connect( dialog, SIGNAL(accepted()), this, SLOT(onNodeNameEditDialogFinished()) );
-    dialog->move( realPos.x(), realPos.y() );
-    if ( !GuiApplicationManager::isGuiTestNoFocus() ) {
-        dialog->raise();
-    }
-    dialog->show();
+    dialog->popup( GuiTest::cursorPos() ); // centred on the pointer
 }
 
 void

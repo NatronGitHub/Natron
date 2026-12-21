@@ -493,7 +493,7 @@ NodeGraph::showMenu(const QPoint & pos)
 
     // Duplicate, Clone, Paste and the plug-ins of the tool buttons put their nodes where the menu was opened; the
     // items of the tool buttons create their node before exec() returns
-    const QPointF scenePos = mapToScene( mapFromGlobal(pos) );
+    const QPointF scenePos = mapGlobalToScene(pos);
     _imp->_menuScenePos = scenePos;
     QAction* ret = _imp->_menu->exec(pos);
     _imp->_menuScenePos.reset();

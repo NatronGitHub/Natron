@@ -143,11 +143,8 @@ check(text.get() == "abc", "the text field committed at the focus out: %r" % tex
 # A dialog's field keeps its own text undo: Ctrl+Z in the rename dialog undoes nothing in the main window
 dot_node = dot("Renamed", 0, 0)
 app.selectNode(dot_node, True)
-NatronGuiTest.sendKey("NodeGraph", "N")
-wait_idle()
-dialogs = rename_dialogs()
-check(len(dialogs) == 1, "N did not open the rename dialog: %r" % dialogs)
-dialog_field = dialogs[0].findChild(QtWidgets.QLineEdit)
+rename_dialog = open_rename_dialog()  # kept: PySide deletes a top-level widget whose last reference goes
+dialog_field = rename_dialog.findChild(QtWidgets.QLineEdit)
 dialog_field.setObjectName("f_rename")
 step = undo_action_text()
 field_keys(dialog_field, "Ctrl+Z")

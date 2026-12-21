@@ -247,7 +247,7 @@ NodeGraph::mousePressEvent(QMouseEvent* e)
             ///check if user clicked unlock
             int iw = _imp->unlockIcon.width();
             int ih = _imp->unlockIcon.height();
-            int w = width();
+            int w = viewport()->width(); // e->x() and getPyPlugUnlockPos() are in the viewport's coordinates
             int offset = 20;
             if ( ( e->x() >= (w - iw - 10 - offset) ) && ( e->x() <= (w - 10 + offset) ) &&
                  ( e->y() >= (10 - offset) ) && ( e->y() <= (10 + ih + offset) ) ) {
@@ -409,7 +409,7 @@ NodeGraph::mousePressEvent(QMouseEvent* e)
     }
 
     if (buttonDownIsRight(e) && groupEdited) {
-        showMenu( mapToGlobal( e->pos() ) );
+        showMenu( viewport()->mapToGlobal( e->pos() ) );
         didSomething = true;
     }
     if (!didSomething) {

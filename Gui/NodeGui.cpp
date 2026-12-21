@@ -1693,7 +1693,7 @@ NodeGui::boundingRect() const
 void
 NodeGui::refreshEdgesVisility()
 {
-    QPointF mousePos = mapFromScene( _graph->mapToScene( _graph->mapFromGlobal( GuiTest::cursorPos() ) ) );
+    QPointF mousePos = mapFromScene( _graph->cursorScenePos() );
     bool hovered = contains(mousePos);
 
     refreshEdgesVisibilityInternal(hovered);

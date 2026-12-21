@@ -4,8 +4,6 @@
 # https://github.com/NatronGitHub/Natron/issues/2789),
 # disabling (D), deleting (Backspace) and rearranging (L) them, with the undo and redo of each edit. A name erased, or
 # refused (the script name of another node), renames nothing and adds no undo step.
-import os
-
 import NatronGuiTest
 from natrontest import *
 
@@ -100,11 +98,7 @@ def rename_dialog(node, label, hide_deactivates):
     """N with node selected (the node graph has the focus): the field of the rename dialog, showing label; the dialog
     deactivates itself when it is hidden if hide_deactivates (HideDeactivates)."""
     app.selectNode(node, True)
-    NatronGuiTest.sendKey("NodeGraph", "N")
-    wait_idle()
-    dialogs = rename_dialogs()
-    check(len(dialogs) == 1, "N did not open the rename dialog: %r" % dialogs)
-    dialog = dialogs[0]
+    dialog = open_rename_dialog()
     # kept until the end: the dialog doesn't own the filter, and a top-level widget whose last Python reference goes
     # is deleted by PySide
     _kept.append(dialog)
@@ -129,7 +123,6 @@ def check_closed_once(what):
 
 _kept = []
 _finished = []
-NO_FOCUS = os.environ.get("NATRON_TEST_NO_FOCUS", "") not in ("", "0")
 
 # N renames the selected node: type the new name in the dialog and Return, also where the dialog's hide deactivates it
 label = "D"
@@ -164,12 +157,9 @@ check(undo_index("NodeGraph") == index, "Escape in the rename dialog: the undo i
 
 
 def click_elsewhere(dialog):
-    """What a click in another window does to the rename dialog: it deactivates it."""
-    if NO_FOCUS:
-        # no window is active: send the activation change that the click makes
-        QtWidgets.QApplication.sendEvent(dialog, QtCore.QEvent(QtCore.QEvent.ActivationChange))
-    else:
-        dialog.parentWidget().window().activateWindow()
+    """A click elsewhere, in another window too: the rename dialog, a popup, gets it as a click outside of it, and
+    closes."""
+    click_outside(dialog)
     wait_until(lambda: not rename_dialogs(), 5.0)
 
 
