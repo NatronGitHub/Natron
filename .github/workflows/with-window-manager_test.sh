@@ -14,11 +14,20 @@ failed=0
 mkdir "$tmp/bin"
 
 # The fake display refuses its first $DISPLAY_UP_AFTER connections (xprop or openbox): connect
-# counts one and fails until then.
+# counts one and fails until then. The count is updated under a lock (mkdir is atomic): xprop and
+# openbox connect at the same time, and an unlocked reader could see the file empty while it is
+# rewritten and count itself as the first connection.
 cat > "$tmp/bin/connect" <<'CONNECT'
 #!/bin/bash
+locked=false
+for _ in $(seq 500); do
+    if mkdir "$FAKE/connections.lock" 2>/dev/null; then locked=true; break; fi
+    sleep 0.01
+done
+$locked || { echo "connect: cannot take $FAKE/connections.lock in 5 s" >&2; exit 2; }
 n=$(( $(cat "$FAKE/connections" 2>/dev/null || echo 0) + 1 ))
 echo "$n" > "$FAKE/connections"
+rmdir "$FAKE/connections.lock"
 [ "$n" -gt "${DISPLAY_UP_AFTER:-0}" ]
 CONNECT
 # xprop -root [-spy] _NET_SUPPORTING_WM_CHECK: prints the property (a window id while $tmp/owner
@@ -71,7 +80,7 @@ chmod +x "$tmp/bin/connect" "$tmp/bin/xprop" "$tmp/bin/openbox"
 check() {
     local name=$1 expected=$2 starts=$3 owned=$4 status=0 out re ok=true
     shift 4
-    rm -f "$tmp"/connections "$tmp"/openbox.* "$tmp"/xprop.pids "$tmp"/owner
+    rm -rf "$tmp"/connections "$tmp"/connections.lock "$tmp"/openbox.* "$tmp"/xprop.pids "$tmp"/owner
     if [ "$owned" = owned ]; then touch "$tmp/owner"; fi
     out=$(FAKE=$tmp PATH=$tmp/bin:$PATH DISPLAY=:99 "$BASH" "$script" "$BASH" -c 'echo command ran; exit 3' 2>&1) \
         || status=$?
