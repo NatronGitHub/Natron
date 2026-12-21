@@ -22,8 +22,8 @@ Summary
 
 In 2.6, an expression is a Python function. Natron wraps the text that the
 user typed into a function definition, runs it once to check it, and then,
-every time the value is needed and not in the cache, runs a one-line Python
-script that calls that function. Every evaluation takes the Python Global
+every time the value is needed and not in the cache, calls that function,
+which the parameter keeps. Every evaluation takes the Python Global
 Interpreter Lock (GIL), so the expressions of all render threads run one
 after the other, and a long Python script on the main thread holds them all
 back. The result cache that 2.6 added makes most of these evaluations rare,

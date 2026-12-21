@@ -3887,7 +3887,9 @@ KnobHelper::removeDependenciesOfListeners()
                 std::lock_guard<std::mutex> k(listener->_imp->expressionMutex); // as in clearExpression()
                 std::list<std::pair<KnobIWPtr, int> >& dependencies = listener->_imp->expressions[dimension].dependencies;
                 for (std::list<std::pair<KnobIWPtr, int> >::iterator it = dependencies.begin(); it != dependencies.end();) {
-                    if (it->first.lock() == thisShared) {
+                    // compared by owner: a shared_ptr from lock() that held the last reference would release the
+                    // knob, and the function of its expression with the GIL, under expressionMutex
+                    if ( !it->first.owner_before(thisShared) && !thisShared.owner_before(it->first) ) {
                         it = dependencies.erase(it);
                         removed = true;
                     } else {
@@ -4721,7 +4723,8 @@ KnobHelper::slaveToInternal(int dimension,
     }
     {
         QWriteLocker l(&_imp->mastersMutex);
-        if ( _imp->masters[dimension].second.lock() ) {
+        // expired(), not lock(): no shared_ptr is made, or released, under mastersMutex (removeListener())
+        if ( !_imp->masters[dimension].second.expired() ) {
             return false;
         }
         _imp->ignoreMasterPersistence = ignoreMasterPersistence;
@@ -4789,10 +4792,14 @@ KnobHelper::slaveToInternal(int dimension,
 std::pair<int, KnobIPtr> KnobHelper::getMaster(int dimension) const
 {
     assert( dimension >= 0 && dimension < (int)_imp->masters.size() );
-    QReadLocker l(&_imp->mastersMutex);
-    std::pair<int, KnobIPtr> ret = std::make_pair( _imp->masters[dimension].first, _imp->masters[dimension].second.lock() );
+    // the weak pointer is copied under mastersMutex and locked after it (see removeListener())
+    std::pair<int, KnobIWPtr> master;
+    {
+        QReadLocker l(&_imp->mastersMutex);
+        master = _imp->masters[dimension];
+    }
 
-    return ret;
+    return std::make_pair( master.first, master.second.lock() );
 }
 
 void
@@ -4805,7 +4812,7 @@ KnobHelper::resetMaster(int dimension)
     // ignoreMasterPersistence applies to the whole knob: only reset it when no dimension is slaved anymore.
     bool hasMaster = false;
     for (std::size_t i = 0; i < _imp->masters.size(); ++i) {
-        if ( _imp->masters[i].second.lock() ) {
+        if ( !_imp->masters[i].second.expired() ) { // as in slaveToInternal()
             hasMaster = true;
             break;
         }
@@ -4821,7 +4828,7 @@ KnobHelper::isSlave(int dimension) const
     assert(dimension >= 0);
     QReadLocker l(&_imp->mastersMutex);
 
-    return bool( _imp->masters[dimension].second.lock() );
+    return !_imp->masters[dimension].second.expired(); // as in slaveToInternal()
 }
 
 void
@@ -5128,7 +5135,9 @@ KnobHelper::refreshListenersAfterValueChange(ViewSpec view,
 
     double time = getCurrentTime();
     for (ListenerDimsMap::iterator it = listeners.begin(); it != listeners.end(); ++it) {
-        KnobHelper* slaveKnob = dynamic_cast<KnobHelper*>( it->first.lock().get() );
+        // kept alive while it is used (its callbacks may run Python), as in clearListenersExpressionsResults()
+        const KnobIPtr slave = it->first.lock();
+        KnobHelper* slaveKnob = dynamic_cast<KnobHelper*>( slave.get() );
         if (!slaveKnob) {
             continue;
         }
@@ -5475,9 +5484,11 @@ KnobHelper::addListener(const bool isExpression,
     }
 
     if (isExpression) {
+        // made before expressionMutex: no shared_ptr is made, or released, under it (see removeListener())
+        std::pair<KnobIWPtr, int> dependency(thisShared, listenedToDimension);
         std::lock_guard<std::mutex> k(listenerIsHelper->_imp->expressionMutex);
         assert(listenerDimension >= 0 && listenerDimension < listenerIsHelper->_imp->dimension);
-        listenerIsHelper->_imp->expressions[listenerDimension].dependencies.push_back( std::make_pair(thisShared, listenedToDimension) );
+        listenerIsHelper->_imp->expressions[listenerDimension].dependencies.push_back( std::move(dependency) );
         listenerIsHelper->_imp->mayReadOtherParameters.store(true);
         if (listenerIsHelper->_imp->holder) {
             listenerIsHelper->_imp->holder->onKnobMayReadOtherParameters();
@@ -5494,24 +5505,27 @@ KnobHelper::removeListener(KnobI* listener,
     assert(listenerHelper);
     Q_UNUSED(listenerHelper);
 
+    // found by owner (the map is ordered by owner_less): a shared_ptr from lock() that held the last reference would
+    // release the listener, and the function of its expression with the GIL, under mastersMutex. The listener is
+    // alive (its callers hold it), so its entry can't be expired.
+    const std::weak_ptr<KnobI> listenerWeak = listener->weak_from_this();
     QWriteLocker l(&_imp->mastersMutex);
-    for (ListenerDimsMap::iterator it = _imp->listeners.begin(); it != _imp->listeners.end(); ++it) {
-        if (it->first.lock().get() == listener) {
-            assert( listenerDimension >= 0 && listenerDimension < (int)it->second.size() );
-            it->second[listenerDimension].isListening = false;
+    ListenerDimsMap::iterator it = _imp->listeners.find(listenerWeak);
+    if ( it == _imp->listeners.end() ) {
+        return;
+    }
+    assert( listenerDimension >= 0 && listenerDimension < (int)it->second.size() );
+    it->second[listenerDimension].isListening = false;
 
-            bool hasDimensionListening = false;
-            for (std::size_t i = 0; i < it->second.size(); ++i) {
-                if (it->second[i].isListening) {
-                    hasDimensionListening = true;
-                    break;
-                }
-            }
-            if (!hasDimensionListening) {
-                _imp->listeners.erase(it);
-            }
+    bool hasDimensionListening = false;
+    for (std::size_t i = 0; i < it->second.size(); ++i) {
+        if (it->second[i].isListening) {
+            hasDimensionListening = true;
             break;
         }
+    }
+    if (!hasDimensionListening) {
+        _imp->listeners.erase(it);
     }
 }
 
@@ -6142,11 +6156,12 @@ KnobHelper::setKnobAsAliasOfThis(const KnobIPtr& master,
 
     endChanges();
 
-    QWriteLocker k(&_imp->mastersMutex);
-    if (doAlias) {
-        _imp->slaveForAlias = master;
-    } else {
-        _imp->slaveForAlias.reset();
+    // the previous alias master is released after mastersMutex: it may hold the last reference to that knob, and to the
+    // function of its expression, which is released with the GIL (see removeListener())
+    KnobIPtr previous = doAlias ? master : KnobIPtr();
+    {
+        QWriteLocker k(&_imp->mastersMutex);
+        _imp->slaveForAlias.swap(previous);
     }
 
     return true;
@@ -6184,28 +6199,29 @@ KnobHelper::getAllExpressionDependenciesRecursiveInternal(std::set<NodePtr>& nod
     }
     gExpressionDependenciesKnobsWalkedCount.fetch_add(1, std::memory_order_relaxed);
 
-    std::set<KnobIPtr> deps;
+    // the weak pointers are copied under the mutexes and locked after them: no shared_ptr is made, or released,
+    // under expressionMutex or mastersMutex (see removeListener())
+    std::vector<KnobIWPtr> weakDeps;
     {
         std::lock_guard<std::mutex> k(_imp->expressionMutex);
         for (int i = 0; i < _imp->dimension; ++i) {
             for (std::list<std::pair<KnobIWPtr, int> >::const_iterator it = _imp->expressions[i].dependencies.begin();
                  it != _imp->expressions[i].dependencies.end(); ++it) {
-                KnobIPtr knob = it->first.lock();
-                if (knob) {
-                    deps.insert(knob);
-                }
+                weakDeps.push_back(it->first);
             }
         }
     }
     {
         QReadLocker k(&_imp->mastersMutex);
         for (int i = 0; i < _imp->dimension; ++i) {
-            KnobIPtr master = _imp->masters[i].second.lock();
-            if (master) {
-                if ( std::find(deps.begin(), deps.end(), master) == deps.end() ) {
-                    deps.insert(master);
-                }
-            }
+            weakDeps.push_back(_imp->masters[i].second);
+        }
+    }
+    std::set<KnobIPtr> deps;
+    for (const KnobIWPtr& weak : weakDeps) {
+        KnobIPtr knob = weak.lock();
+        if (knob) {
+            deps.insert(knob);
         }
     }
     // It reads no other parameter now: nothing to follow, and nothing to remember (no cycle can go through it)
