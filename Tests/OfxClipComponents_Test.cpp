@@ -28,8 +28,12 @@
 
 #include "Global/Macros.h"
 
+#include <atomic>
+#include <chrono>
 #include <list>
+#include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -44,8 +48,10 @@
 #include "Engine/OfxClipInstance.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/OfxImageEffectInstance.h"
+#include "Engine/TLSHolder.h"
 
 #include "OfxTestPlugin.h"
+#include "TestUtils.h"
 
 #define kComponentsRGBA "net.natron.test.ComponentsRGBA"
 #define kComponentsRGB "net.natron.test.ComponentsRGB"
@@ -57,6 +63,8 @@
 #define kComponentsGenerator "net.natron.test.ComponentsGenerator"
 #define kComponentsGeneralMask "net.natron.test.ComponentsGeneralMask"
 #define kComponentsGeneralMaskFirst "net.natron.test.ComponentsGeneralMaskFirst"
+// a generator whose render can wait (NatronTestPluginGILWait.cpp)
+#define kGILWaitSource "net.natron.test.GILWaitSource"
 #define kDepthByte "net.natron.test.DepthByte" // a filter with an 8-bit RGBA output (NatronTestPluginDepth.cpp)
 
 NATRON_NAMESPACE_USING
@@ -686,4 +694,55 @@ TEST(OfxClipComponents, InvalidPixelAspectRatioIsIgnored)
             EXPECT_NE( std::string::npos, warning.find("must be set to a positive non zero double value") ) << warning;
         }
     }
+}
+
+// A render plans its output images with the clip preferences of that time (EffectInstance::renderRoI()), then renders
+// its inputs. While it waits for them, the main thread may refresh the preferences, as when the file of a Read node is
+// set while a preview of it is being rendered (the Read node then gives its output the components of the file). Its
+// render action must not give the plug-in output images whose components are not those of its output clip: Natron
+// failed an assertion (OfxClipInstance::getOutputImageInternal()), or, without assertions, the plug-in's output fetch
+// failed. The render fails without calling the plug-in, and the next one renders the new components.
+TEST(OfxClipComponents, PreferencesRefreshedWhileARenderWaitsForItsInput)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kComponentsGeneral, kGILWaitSource }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr source = nodes.create(kGILWaitSource);
+    NodePtr node = nodes.create(kComponentsGeneral);
+    ASSERT_TRUE(source && node);
+    ASSERT_TRUE( connectClip(source, node, kOfxImageEffectSimpleSourceClipName) );
+    ASSERT_EQ( 4, clipComponents(node, kOfxImageEffectOutputClipName) );
+    appPTR->clearAllCaches();
+
+    const int renders = NatronTestPlugin::counter("ComponentsGeneral.render");
+    NatronTestPlugin::setCounter("GILWait.go", 0);
+    NatronTestPlugin::setCounter("GILWait.inRender", 0);
+    NatronTestPlugin::setCounter("GILWait.holdRender", 1);
+    {
+        NatronTest::Watchdog watchdog("OfxClipComponents.PreferencesRefreshedWhileARenderWaitsForItsInput");
+        std::atomic<bool> rendered(false);
+        auto renderThread = std::make_unique<NatronTest::JoiningThread>([&node, &rendered]() {
+            rendered = bool( NatronTestPlugin::renderFrame(node, 1.) );
+            appPTR->getAppTLS()->cleanupTLSForThread();
+        });
+        for (int i = 0; i < 2000 && NatronTestPlugin::counter("GILWait.inRender") == 0; ++i) {
+            std::this_thread::sleep_for( std::chrono::milliseconds(10) );
+        }
+        EXPECT_EQ( 1, NatronTestPlugin::counter("GILWait.inRender") ) << "the render of the input did not start";
+        // the input renders: the preferences of the node change
+        NatronTestPlugin::setCounter("ComponentsGeneral.output", 1);
+        node->getEffectInstance()->refreshMetadata_public(false);
+        EXPECT_EQ( 1, clipComponents(node, kOfxImageEffectOutputClipName) );
+        NatronTestPlugin::setCounter("GILWait.go", 1);
+        renderThread.reset(); // join
+        EXPECT_FALSE(rendered);
+    }
+    EXPECT_EQ( renders, NatronTestPlugin::counter("ComponentsGeneral.render") ) << "the plug-in rendered RGBA images";
+
+    ImagePtr image = NatronTestPlugin::renderFrame(node, 1.);
+    NatronTestPlugin::setCounter("ComponentsGeneral.output", 0);
+    ASSERT_TRUE(image);
+    EXPECT_EQ( 1u, image->getComponentsCount() );
+    EXPECT_EQ( renders + 1, NatronTestPlugin::counter("ComponentsGeneral.render") );
 }

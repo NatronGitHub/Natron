@@ -2748,6 +2748,32 @@ OfxEffectInstance::render(const RenderActionArgs& args)
                                              args.inputImages);
         void* oglData = args.glContextData;
 
+        // Take the preferences lock so that they can't be modified throughout the action, from before the first fetch
+        // of the output image (the OpenGL and buffer API renders below); only tried upstream of an OpenGL action
+        // (ActionPreferencesLocker).
+        const ActionPreferencesLocker preferencesLocker(&_imp->preferencesLock);
+        // renderRoI() allocated the output planes with the clip preferences of that time, before it rendered the
+        // inputs; the main thread may have refreshed them since (onMetadataRefreshed(): a Read node whose file was
+        // set while a preview of it was being rendered). The plug-in would then fetch an output image whose
+        // components are not those of the output clip (OfxClipInstance::getOutputImageInternal()): fail the
+        // action without calling the plug-in. The refresh of the preferences changed the node, which renders again.
+        if (!multiPlanar) {
+            ImagePlaneDesc clipPlane, pairedPlane;
+            ImagePlaneDesc::mapOFXComponentsTypeStringToPlanes(_imp->outputClip->getComponents(),
+                                                               &clipPlane, &pairedPlane);
+            for (std::list<std::pair<ImagePlaneDesc, ImagePtr> >::const_iterator it = args.outputPlanes.begin();
+                 it != args.outputPlanes.end(); ++it) {
+                if ( clipPlane.getNumComponents() != (int)it->second->getComponentsCount() ) {
+                    qDebug() << getScriptName_mt_safe().c_str()
+                             << "render: the output clip preferences changed after the render was planned ("
+                             << it->second->getComponentsCount() << "components instead of"
+                             << clipPlane.getNumComponents() << ")";
+
+                    return eStatusFailed;
+                }
+            }
+        }
+
         // An OpenGL render: the output image of this action is HostSupport's render target, read back after the
         // action (RenderSession), and the inputs are uploaded by clipLoadTexture (OfxClipInstance::loadTexture())
         OpenGLRenderScope* glScope = args.useOpenGL ? OpenGLRenderScope::current() : nullptr;
@@ -2805,8 +2831,6 @@ OfxEffectInstance::render(const RenderActionArgs& args)
             }
         }
 
-        ///Take the preferences lock so that it cannot be modified throughout the action.
-        const ActionPreferencesLocker preferencesLocker(&_imp->preferencesLock);
         stat = _imp->effect->renderAction( (OfxTime)args.time,
                                            field,
                                            ofxRoI,
