@@ -30,7 +30,8 @@
 // status").
 //
 // net.natron.test.ChoiceRestore (Tests/OfxChoiceRestore_Test.cpp): how a project restores a Choice param (#1876).
-// Params:
+// Clips: Source, Output, and an optional Extra clip (input 1), which the tests leave unconnected (as the A input of a
+// Merge often is, #3152). Params:
 // - noIDs: options B, C, D, without option IDs (no kOfxParamPropChoiceEnum), as a plug-in that doesn't use Natron's
 //   extension: restored by the saved index; it animates (kOfxParamPropAnimates = 1);
 // - withIDs: options A, B, C with the IDs a, b, c (kOfxParamPropChoiceEnum): restored by the saved ID; it animates;
@@ -394,6 +395,13 @@ describeInContextChoiceRestore(OfxImageEffectHandle effect)
     if (stat != kOfxStatOK) {
         return stat;
     }
+    OfxPropertySetHandle extra;
+    stat = gEffectSuite->clipDefine(effect, "Extra", &extra);
+    if (stat != kOfxStatOK) {
+        return stat;
+    }
+    gPropSuite->propSetString(extra, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
+    gPropSuite->propSetInt(extra, kOfxImageClipPropOptional, 0, 1);
     OfxParamSetHandle paramSet;
     stat = gEffectSuite->getParamSet(effect, &paramSet);
     if (stat != kOfxStatOK) {

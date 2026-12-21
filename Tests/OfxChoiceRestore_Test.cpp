@@ -259,8 +259,11 @@ TEST(OfxChoiceRestore, MissingOptionAtAnIndexBeyondTheOptionsGivesTheDefault)
         EXPECT_EQ( std::string(c.savedText), knob->getActiveEntry().id );
         EXPECT_FALSE( knob->isActiveEntryPresentInEntries() );
         if (fixed) {
+            // (the restored node has no input: the option may come with it, #3152)
             EXPECT_EQ( 1, NatronTest::errorLogCount("Warning: parameter \"" + label + "\" (" + c.name + "): the option \"" + c.savedText +
-                                                    "\" does not exist, using the default \"" + knob->getEntry(c.restored).label + "\".") );
+                                                    "\" is not available while an input is not connected, using the default \"" +
+                                                    knob->getEntry(c.restored).label + "\".") );
+            EXPECT_EQ( 0, NatronTest::errorLogCount("does not exist") );
         }
     }
 }
@@ -715,12 +718,16 @@ TEST(OfxChoiceRestore, MenuRebuiltWithoutTheSelectedOptionGivesTheDefault)
     EXPECT_EQ( 0, knob->getValueAtTime(5.) );
 
     // the node loaded without its input: the keyframe of Z gets the default too, and Z when the input is connected
-    // (a guard: the load already did so before the fix)
+    // (a guard: the load already did so before the fix). Z is not said not to exist (#3152): it may come with the input,
+    // which is not connected.
     NodeSerializationPtr loaded = NatronTest::loadNode( NatronTest::saveNode(node) );
+    appPTR->clearErrorLog_mt_safe();
     NodePtr restored = nodes.add( createNode(loaded) );
     KnobChoicePtr restoredKnob = restored ? std::dynamic_pointer_cast<KnobChoice>( restored->getKnobByName("layers") ) : KnobChoicePtr();
     ASSERT_TRUE( bool(restoredKnob) );
     ASSERT_FALSE( restored->getInput(0) );
+    EXPECT_EQ( 0, NatronTest::errorLogCount("does not exist") );
+    EXPECT_EQ( 1, NatronTest::errorLogCount("the option \"z\" of the keyframe at frame 1 is not available while an input is not connected, using the default") );
     EXPECT_EQ( 1, restoredKnob->getValueAtTime(1.) );
     EXPECT_EQ( 0, restoredKnob->getValueAtTime(5.) );
     ASSERT_TRUE( restored->connectInput(generator, 0) );
@@ -855,7 +862,9 @@ TEST(OfxChoiceRestore, OptionOfMenuRebuiltFromItsInputIsKeptUntilItsOptionsCome)
 // frame 10). The same for a file without the option IDs of the keyframes (Natron 2.5) and for one with them. A
 // keyframe whose saved index is not an option of the describe (Z, at the frame 20) keeps it too, without a warning;
 // if the options that the plug-in sets don't have its saved option either (W), it gets the default when the load has
-// finished, with a warning, as a removed option does.
+// finished, with a warning, as a removed option does. That warning says that W does not exist: the node's optional
+// Extra input, which is not connected (as the A input of a Merge often is), is not one from which the options may come
+// (#3152, as the Source input is in MenuRebuiltWithoutTheSelectedOptionGivesTheDefault).
 TEST(OfxChoiceRestore, KeyframesOfMenuRebuiltFromItsInputDuringTheLoad)
 {
     if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginChoiceRestore, kNatronTestPluginGenerator }) ) {
@@ -925,6 +934,8 @@ TEST(OfxChoiceRestore, KeyframesOfMenuRebuiltFromItsInputDuringTheLoad)
         EXPECT_EQ( ids, knob->getKeyframeOptionIDs()[0] );
         EXPECT_EQ( c.warnings, NatronTest::errorLogCount("of the keyframe at frame") );
         if (c.warnings) {
+            ASSERT_EQ( 2, node->getNInputs() );
+            ASSERT_TRUE( node->getEffectInstance()->isInputOptional(1) && !node->getEffectInstance()->isInputMask(1) && !node->getInput(1) );
             EXPECT_EQ( 1, NatronTest::errorLogCount("the option \"W\" of the keyframe at frame 20 does not exist") );
         }
     }
@@ -1039,7 +1050,8 @@ TEST(OfxChoiceRestore, KeyframesFollowTheirOptionIDs)
     const std::string removed = xml.substr(0, withIDs) + replaceFirst(xml.substr(withIDs), "<second>a</second>", "<second>removedInV2</second>");
     const Case cases[] = {
         { "reordered options", xml, 2, 0, nullptr },
-        { "removed option", removed, 2, 0, "the option \"removedInV2\" of the keyframe at frame 5 does not exist, using the default \"A\"" },
+        // (the restored node has no input: the option may come with it, #3152)
+        { "removed option", removed, 2, 0, "the option \"removedInV2\" of the keyframe at frame 5 is not available while an input is not connected, using the default \"A\"" },
     };
     for (const Case& c : cases) {
         SCOPED_TRACE(c.name);
@@ -1073,7 +1085,9 @@ TEST(OfxChoiceRestore, KeyframesFollowTheirOptionIDs)
 // A Python project writes the keyframes of a Choice param with option IDs and fixed options by their option IDs, as the
 // .ntp saves them and as it writes the static value (param.set()), so that a newer version of the plug-in that
 // reorders its options gives each keyframe its option. A keyframe whose option the plug-in removed gets the default and
-// keeps its option, with a warning, as in the .ntp (KeyframesFollowTheirOptionIDs). A menu without option IDs is
+// keeps its option, with the warning of the .ntp (KeyframesFollowTheirOptionIDs) when the script has ended, which says
+// that the option is not available while an input is not connected, as the node has no input (#3152). Before, the
+// warning came when the script set the keyframe, and said that the option does not exist. A menu without option IDs is
 // written by its indices. Before, the keyframes of withIDs were written by their indices.
 TEST(OfxChoiceRestore, KeyframesRoundTripThroughPython)
 {
@@ -1149,7 +1163,10 @@ TEST(OfxChoiceRestore, KeyframesRoundTripThroughPython)
         ASSERT_EQ( 1u, ids.size() );
         const std::map<double, std::string> expected = { { 1., c.idAtFrame1 }, { 5., c.idAtFrame5 } };
         EXPECT_EQ(expected, ids[0]);
-        EXPECT_EQ( c.warnings, NatronTest::errorLogCount("Warning: parameter \"" + label + "\" (withIDs): the option \"removedInV2\" of the keyframe at frame 1 does not exist, using the default \"A\"") );
+        // (the node has no input: the option may come with it, the warning says so when the script has ended, as for
+        // the .ntp, #3152)
+        EXPECT_EQ( c.warnings, NatronTest::errorLogCount("Warning: parameter \"" + label + "\" (withIDs): the option \"removedInV2\" of the keyframe at frame 1 is not available while an input is not connected, using the default \"A\"") );
+        EXPECT_EQ( 0, NatronTest::errorLogCount("does not exist") );
         KnobChoicePtr noIDs = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("noIDs") );
         ASSERT_TRUE( bool(noIDs) );
         EXPECT_EQ( 2, noIDs->getValueAtTime(1.) );
