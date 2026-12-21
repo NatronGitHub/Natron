@@ -777,6 +777,7 @@ set_tests_properties(headless.node_creation_linear PROPERTIES RUN_SERIAL TRUE LA
 # the PyPlugs of the tests
 set_property(TEST headless.pyplug_rebound_app headless.unsaved_project_path headless.roto_pyplug_2_5 headless.pyplug_inner_values
     headless.connect_par_reformat headless.callbacks_natron25 headless.project_relative_paths
+    headless.table_value_malformed
     APPEND PROPERTY ENVIRONMENT
     "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
 # the same, with a built-in OCIO config, which has no folder: the project's own [OCIO] path is saved

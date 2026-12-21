@@ -45,6 +45,12 @@ are escaped as per the XML specification:
 Some more characters are escaped, you can see the full function in the source code of Natron
 `here <https://github.com/NatronGitHub/Natron/blob/master/Engine/ProjectPrivate.cpp>`_
 
+The value of a multiple-path parameter, as :func:`setValue()<NatronEngine.StringParamBase.setValue>`
+sets it, is that encoded table: a value with a cell that has no end tag raises *ValueError*, and the
+parameter keeps its value. The script of a PyPlug being created, or of a project being loaded, sets
+such a value with a warning instead. :func:`setTable()<NatronEngine.PathParam.setTable>` encodes the
+table.
+
 
 
 Member functions description

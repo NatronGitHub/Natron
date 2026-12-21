@@ -3754,80 +3754,55 @@ KnobTable::decodeFromKnobTableFormat(const std::string& value,
     const int colsCount = getColumnsCount();
     assert(colsCount > 0);
 
+    // The value may come from a script or a file: a value that is not a table throws, in every build (#3136)
+    const auto wronglyEncoded = [this]() {
+        KnobHolder* holder = getHolder();
+        QString knobName;
+        EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
+        if (effect) {
+            knobName += QString::fromUtf8( effect->getNode()->getFullyQualifiedName().c_str() );
+            knobName += QString::fromUtf8(".");
+        }
+        knobName += QString::fromUtf8( getName().c_str() );
+        QString err = tr("%1 table is wrongly encoded, check your project file or report an issue to the developers").arg(knobName);
+
+        return std::logic_error( err.toStdString() );
+    };
 
     QString startTag = QString::fromUtf8("<%1>");
     QString endTag = QString::fromUtf8("</%1>");
     int lastFoundIndex = 0;
 
     for (;; ) {
-        int colIndex = 0;
         std::vector<std::string> row;
-        bool mustStop = false;
-        while (colIndex < colsCount) {
+        for (int colIndex = 0; colIndex < colsCount; ++colIndex) {
             QString colLabel = QString::fromUtf8( getColumnLabel(colIndex).c_str() );
             const QString startToFind = startTag.arg(colLabel);
             const QString endToFind = endTag.arg(colLabel);
 
             lastFoundIndex = raw.indexOf(startToFind, lastFoundIndex);
             if (lastFoundIndex == -1) {
-                mustStop = true;
-                break;
+                // the end of the table (a last row without all its columns is dropped, as it always was)
+                return;
             }
 
             lastFoundIndex += startToFind.size();
-            assert( lastFoundIndex < raw.size() );
 
             int endNamePos = raw.indexOf(endToFind, lastFoundIndex);
-            assert( endNamePos != -1 && endNamePos < raw.size() );
-
-            if ( (endNamePos == -1) || ( endNamePos >= raw.size() ) ) {
-                KnobHolder* holder = dynamic_cast<KnobHolder*>(getHolder());
-                QString knobName;
-                if (holder) {
-                    EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
-                    if (effect) {
-                        knobName += QString::fromUtf8(effect->getNode()->getFullyQualifiedName().c_str());
-                        knobName += QString::fromUtf8(".");
-                    }
-                }
-                knobName += QString::fromUtf8(getName().c_str());
-                QString err = tr("%1 table is wrongly encoded, check your project file or report an issue to the developers").arg(knobName);
-                throw std::logic_error(err.toStdString());
+            if (endNamePos == -1) {
+                throw wronglyEncoded();
             }
 
             std::string value = raw.mid(lastFoundIndex, endNamePos - lastFoundIndex).toStdString();
-            lastFoundIndex += (endNamePos - lastFoundIndex);
+            lastFoundIndex = endNamePos;
 
 
             // In order to use XML tags, the text inside the tags has to be unescaped.
             value = Project::unescapeXML(value);
 
             row.push_back(value);
-
-            ++colIndex;
         }
-
-        if (mustStop) {
-            break;
-        }
-
-        if ( (int)row.size() == colsCount ) {
-            table->push_back(row);
-        } else {
-            KnobHolder* holder = dynamic_cast<KnobHolder*>(getHolder());
-            QString knobName;
-            if (holder) {
-                EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
-                if (effect) {
-                    knobName += QString::fromUtf8(effect->getNode()->getFullyQualifiedName().c_str());
-                    knobName += QString::fromUtf8(".");
-                }
-            }
-            knobName += QString::fromUtf8(getName().c_str());
-            QString err = tr("%1 table is wrongly encoded, check your project file or report an issue to the developers").arg(knobName);
-            throw std::logic_error(err.toStdString());
-
-        }
+        table->push_back(row);
     }
 } // KnobTable::decodeFromKnobTableFormat
 
