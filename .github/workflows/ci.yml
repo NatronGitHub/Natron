@@ -234,7 +234,7 @@ jobs:
           fi
       # The licence lists (tools/license: bundled-libraries.txt, components/README.md and
       # Gui/GuiResources.qrc) must agree, else the package jobs fail at their end; and the
-      # package-check, release and workflow scripts' own tests (a few seconds)
+      # package-check, release and workflow scripts' own tests (about 30 s)
       - name: Unit tests of the licence, package and release scripts
         shell: bash
         run: |
@@ -256,6 +256,7 @@ jobs:
           .github/workflows/changed_files_test.sh
           .github/workflows/download_test_data_test.sh
           .github/workflows/tsan_filters_test.sh
+          .github/workflows/with-window-manager_test.sh
           # the SDKs that tools/sdk-pins.txt pins for this branch (the base branch of a pull request;
           # the other branches' lines are ignored) must be built from this commit's SDK definitions
           # (macos_sdk.sh key, linux_sdk.sh key): a change of a definition re-pins them in its pull request
