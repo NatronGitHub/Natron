@@ -40,10 +40,9 @@ env:
   # - the GPU suites (TSAN_GPU_SUITES, TSAN_CUDA_SUITES): they run in runs of their own, on Mesa's
   #   software OpenGL and PoCL's CPU OpenCL, and on the tests' fake CUDA driver, as the
   #   TestsOpenGLSoftware, TestsOpenCLCPU and TestsCUDAFake tests of ci.yml do (Tests/CMakeLists.txt:
-  #   keep the filters and the environment the same; tsan_filters_test.sh, in ci.yml, checks the filters);
-  # - TSAN_DRAW_SUITES: the drawing of overlays with OpenGL, which needs a display and a renderer that
-  #   Natron accepts: it runs on its own, under Xvfb with Mesa's software OpenGL allowed (in ci.yml,
-  #   whose Tests test doesn't allow it, it skips);
+  #   keep the filters and the environment the same; tsan_filters_test.sh, in ci.yml, checks the filters;
+  #   the drawing of overlays, OfxDrawSuite, is one of them, and VeryDeepChainOfDisabledNodes, which
+  #   TestsOpenGLSoftware runs for its OpenGL part, stays out with TSAN_EXCLUDED);
   # - TSAN_PATH_SUITES: NatronPath, which changes the search path of the whole process, runs alone with
   #   NATRON_TESTS_SESSION_PATH, as ci.yml's TestsNatronPath.
   # ProjectFileFormat.LargeProject runs in the main run, with the project that ci.yml's weekly run
@@ -53,9 +52,8 @@ env:
   # (NATRON_TESTS_TIMED, ci.yml's TestsPerf), which ThreadSanitizer makes noise.
   TSAN_EXCLUDED: DeepGraphRender.VeryDeep*:DeepGraphRender.RenderTimeIsLinear
   TSAN_GPU_SUITES: >-
-    OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled*:OpenGLRenderers.*:OfxCPURenderSupport.*:OpenCLRender.*:GPURender.*
+    OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled*:OpenGLRenderers.*:OfxCPURenderSupport.*:OfxDrawSuite.*:DeepGraphRender.VeryDeepChainOfDisabledNodes:OpenCLRender.*:GPURender.*
   TSAN_CUDA_SUITES: CUDARender.*:GPURender.NodeKeepsTheCheckboxOfAnApiNotBuilt:OfxCPURenderSupport.*
-  TSAN_DRAW_SUITES: OfxDrawSuite.*
   TSAN_PATH_SUITES: NatronPath.*
   TSAN_DEEP_SUITES: DeepGraphRender.*
   # as in ci.yml
@@ -136,7 +134,7 @@ jobs:
               END { print n + 0 }'
           }
           # an excluded pattern that matches no test anymore (a renamed suite) is an error
-          IFS=: read -ra excluded <<< "$TSAN_EXCLUDED:$TSAN_GPU_SUITES:$TSAN_CUDA_SUITES:$TSAN_DRAW_SUITES:$TSAN_PATH_SUITES:$TSAN_DEEP_SUITES"
+          IFS=: read -ra excluded <<< "$TSAN_EXCLUDED:$TSAN_GPU_SUITES:$TSAN_CUDA_SUITES:$TSAN_PATH_SUITES:$TSAN_DEEP_SUITES"
           for pattern in "${excluded[@]}"; do
             if [ "$(listed "$pattern")" = 0 ]; then
               echo "::error::$pattern (TSAN_EXCLUDED or a TSAN_*_SUITES) matches no test"
@@ -191,7 +189,7 @@ jobs:
           }
           status=0
           # under Xvfb, as in ci.yml
-          run "-$TSAN_EXCLUDED:$TSAN_GPU_SUITES:$TSAN_CUDA_SUITES:$TSAN_DRAW_SUITES:$TSAN_PATH_SUITES:$TSAN_DEEP_SUITES" 75 tests.log \
+          run "-$TSAN_EXCLUDED:$TSAN_GPU_SUITES:$TSAN_CUDA_SUITES:$TSAN_PATH_SUITES:$TSAN_DEEP_SUITES" 75 tests.log \
             xvfb-run -a -e tests.log.xvfb -s "-screen 0 1280x1024x24" || status=$?
           own_status=0
           # the deep graphs, without the excluded ones
@@ -200,17 +198,13 @@ jobs:
           # the GPU suites on software renderers, without a display (EGL), with their own caches, as
           # TestsOpenGLSoftware and TestsOpenCLCPU
           NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1 NATRON_OPENCL_ALLOW_CPU_DEVICE=1 NATRON_TESTS_CACHE_DIR="$(mktemp -d)" \
-            run "$TSAN_GPU_SUITES" 20 tests-gpu.log || own_status=$?
+            run "$TSAN_GPU_SUITES-$TSAN_EXCLUDED" 20 tests-gpu.log || own_status=$?
           no_skip tests-gpu.log || own_status=1
           # the CUDA suites on the fake driver, as TestsCUDAFake (NATRON_TESTS_FAKE_CUDA_AT_STARTUP: the driver
           # installed before the plug-in scan, where Tests/wmain.cpp reads it)
           NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1 NATRON_TESTS_FAKE_CUDA_AT_STARTUP=1 NATRON_TESTS_CACHE_DIR="$(mktemp -d)" \
             run "$TSAN_CUDA_SUITES" 10 tests-cuda.log || own_status=$?
           no_skip tests-cuda.log || own_status=1
-          # the drawing suites under Xvfb, on Mesa's software OpenGL (GLX)
-          NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1 NATRON_TESTS_CACHE_DIR="$(mktemp -d)" \
-            run "$TSAN_DRAW_SUITES" 10 tests-draw.log xvfb-run -a -e tests-draw.log.xvfb -s "-screen 0 1280x1024x24" || own_status=$?
-          no_skip tests-draw.log || own_status=1
           # NatronPath alone, as TestsNatronPath
           NATRON_TESTS_SESSION_PATH=1 NATRON_TESTS_CACHE_DIR="$(mktemp -d)" \
             run "$TSAN_PATH_SUITES" 10 tests-path.log || own_status=$?
