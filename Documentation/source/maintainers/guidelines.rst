@@ -877,8 +877,9 @@ The process, for every pull request, code or documentation:
    more.
    *Why: where the draft runs share the pull request's concurrency group, a
    "ready" run started seconds after a push is cancelled by the push's
-   skipped draft run. Natron's and openfx-misc's workflows give the draft
-   runs a group of their own, and the check stays there because a lost run
+   skipped draft run. The workflows of Natron, openfx, openfx-misc, openfx-io
+   and openfx-arena give the draft runs a group of their own (openfx-gmic's
+   don't), and the check stays there because a lost run
    still leaves the draft run's skipped checks, which look green.* If CI
    fails, the pull request goes back to draft (step 5). A local-tier pull
    request, or one without CI (see `CI and packages`_), gets the
@@ -939,17 +940,17 @@ The process, for every pull request, code or documentation:
    queue removes the pull request, except when a Windows job got no runner:
    see `Merge queue`_): put it back to draft (``gh pr ready N --undo``) and
    cancel its run if it is still going (``gh run cancel <run>``). Going back
-   to draft doesn't stop the run, and in Natron's and openfx-misc's
-   workflows, where a draft's runs have a concurrency group of their own, the
-   next push doesn't either. Fix it, and go back to step 2.
+   to draft doesn't stop the run, and in the workflows where a draft's runs
+   have a concurrency group of their own (all but openfx-gmic's), the next
+   push doesn't either. Fix it, and go back to step 2.
 
-Merge methods (Natron): RB-2.6 merges through its merge queue, with a merge
+Merge methods: every merge queue (see `Merge queue`_) merges with a merge
 commit, so a pull request's commits land as they are: one commit per issue,
 with the review fixes folded in before the push. The CHANGELOG collection
 merges the same way, which keeps the commit message that the next collection
 reads (see :ref:`maint-changelog`). The forward merge into RB-2.7, which has
-no queue, is also a merge commit. The other repositories' merge methods are
-in `Differences between the repositories`_.
+no queue, is also a merge commit. The other differences are in `Differences
+between the repositories`_.
 
 **Stacked pull requests:** before a merged branch is deleted, retarget the
 pull requests stacked on it to the base branch. GitHub closes them otherwise,
@@ -984,37 +985,45 @@ of its issues change, relabel the pull request.
 Merge queue
 -----------
 
-Natron's RB-2.6 and openfx-misc's ``master`` merge only through a GitHub
-merge queue; the other base branches, RB-2.7 included, merge as step 4 of
-`Pull requests`_ describes. The queue takes the place of the last rebase and
-of the merge button: it builds each queued pull request on top of the base
-branch and of the pull requests ahead of it (a *merge group*, on a temporary
+Natron's RB-2.6 and the ``master`` branches of openfx, openfx-misc,
+openfx-io, openfx-arena and openfx-gmic merge only through a GitHub merge
+queue; the other base branches (RB-2.7, openfx-supportext's and
+osmesa-install's ``master``) merge as step 4 of `Pull requests`_ describes.
+The queue takes the place of the last rebase and of the merge button: it
+builds each queued pull request on top of the base branch and of the pull
+requests ahead of it (a *merge group*, on a temporary
 ``gh-readonly-queue/<base>/...`` branch), runs CI on that, and merges it with a
 merge commit once the required checks pass. *Why: a pull request is tested on
 the code it merges into, without a rebase and a CI re-run by hand for every
 change of the base.*
 
-- **The required checks** are one Linux and one Windows check: on Natron,
-  ``Test ubuntu (required)`` and ``Test windows (required)``, two jobs of the
-  Tests workflow that report the result of the Linux and Windows build jobs
-  (see :doc:`github-builds`); on openfx-misc, the build jobs ``Build Ubuntu
-  24.04`` and ``Build Windows (MSYS2 UCRT64)``. A merge group runs every Linux
-  and Windows job, unless only files that no job reads changed, whatever the
-  ``ci:skip`` labels of its pull requests; macOS never runs there. On
-  Natron, the two required checks cover every job of a merge group; on
-  openfx-misc, the Rocky Linux 9 and MSVC jobs also run there but don't hold
-  the queue. The jobs that don't hold the queue (and macOS) run again on the
-  base branch's push run after the merge, and a red one there is repaired at
-  once.
+- **The required checks** are at least one Linux and one Windows check: on
+  Natron, ``Test ubuntu (required)`` and ``Test windows (required)``, two jobs
+  of the Tests workflow that report the result of the Linux and Windows build
+  jobs (see :doc:`github-builds`); on openfx, ``Linux (required)``, ``Windows
+  (required)`` and ``HostSupport virtual functions and the Python bindings``
+  (see `Differences between the repositories`_); on openfx-misc, the build
+  jobs ``Build Ubuntu 24.04`` and ``Build Windows (MSYS2 UCRT64)``; on
+  openfx-io, ``Linux (Ubuntu 26.04)`` and ``Windows (MSYS2 UCRT64)``; on
+  openfx-arena, ``build / Linux (Ubuntu 26.04)`` and ``build / Windows (MSYS2
+  UCRT64)``; on openfx-gmic, ``Linux (Ubuntu 24.04)`` and ``Windows x64
+  (MSVC)``. A merge group runs every Linux and Windows job, unless only files
+  that no job reads changed, whatever the ``ci:skip`` labels of its pull
+  requests; macOS never runs there. On Natron, the two required checks cover
+  every job of a merge group; on openfx-misc, the Rocky Linux 9 and MSVC jobs
+  also run there but don't hold the queue. The jobs that don't hold the queue
+  (and macOS) run again on the base branch's push run after the merge, and a
+  red one there is repaired at once.
 - **When a pull request is queued:** with the maintainer's approval that names
   it (step 4 of `Pull requests`_), the reviewers' "merge" on its head, a red
   macOS job on its head read and fixed or explained (one still queued or
   running doesn't hold it, see `CI and packages`_), and its required checks
-  green on that head, from a run whose
-  ``Changed files`` job ran. *Why: a draft run's skipped jobs report success
-  under the required names, so a pull request whose "ready" run was lost
-  looks green.* A
-  pull request whose files no job reads (documentation) is queued too: its
+  green on that head, from a run whose job that selects the builds ran
+  (``Changed files`` on Natron, openfx-misc, openfx-io and openfx-arena,
+  ``CI tier (ci:skip label)`` on openfx, ``changes`` on openfx-gmic). *Why: a
+  draft run's skipped jobs report success under the required names, so a
+  pull request whose "ready" run was lost looks green.* A pull request whose
+  files no job reads (documentation) is queued too: its
   builds are skipped and its required checks pass within minutes, but it
   merges in queue order, after the pull requests ahead of it. An SDK pull
   request whose files a job reads runs the Linux and Windows jobs in its
@@ -1039,7 +1048,7 @@ change of the base.*
   ahead of it), up to 5 pull requests merged at once, no wait for a group to
   fill (the rules' 5-minute wait applies only below the minimum group size,
   which is one pull request), and a check timeout of 240 minutes
-  on Natron (120 on openfx-misc), after which the group is dropped. A pull
+  (120 on openfx and openfx-misc), after which the group is dropped. A pull
   request merges only when its own group passes. Force pushes to the branch
   and its deletion are blocked. The repository administrators can bypass the
   rules; only the maintainer decides to, in an emergency, and nobody else
@@ -1627,11 +1636,11 @@ Differences between the repositories
    * - Windows and weekly runs
      - See `CI and packages`_.
    * - Merge method
-     - Natron's RB-2.6 and openfx-misc's ``master``: a merge commit, through
-       their merge queues (see `Merge queue`_). openfx-io: one commit per
-       pull request (review fixes squashed). openfx-arena: squash.
-       openfx-gmic: squash for one issue, rebase for several. openfx:
-       upstream OpenFX is merged in regularly, with a real merge commit.
+     - Every merge queue (Natron's RB-2.6 and the ``master`` branches of
+       openfx, openfx-misc, openfx-io, openfx-arena and openfx-gmic) merges
+       with a merge commit, one commit per issue (see `Merge queue`_).
+       openfx: upstream OpenFX is also merged in regularly, with a real merge
+       commit.
    * - CHANGELOG
      - Every pull request has a ``### CHANGELOG`` section. Natron's collection
        also reads those of the plug-in repositories (see
@@ -2006,3 +2015,8 @@ and the rule each one replaced, so that the rules themselves need no dates:
        queue; if it fails after the merge, it is read all the same, and its
        failure is fixed in a follow-up pull request or explained in a comment
        on the merged pull request.
+   * - 2026-12-20
+     - Every merge queue merges with a merge commit, so every repository keeps
+       one commit per issue (it replaced openfx-io's one commit per pull
+       request, openfx-arena's squash, and openfx-gmic's squash for one issue
+       and rebase for several).
