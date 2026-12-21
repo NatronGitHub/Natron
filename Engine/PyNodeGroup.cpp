@@ -37,17 +37,6 @@
 NATRON_NAMESPACE_ENTER
 NATRON_PYTHON_NAMESPACE_ENTER
 
-// The Group functions of the Effect of a destroyed or deleted node raise, as its other functions do (see
-// raiseIfNodeDeleted()).
-// The project (App) is never deleted.
-static bool
-raiseIfGroupDeleted(const Group* group)
-{
-    const Effect* effect = dynamic_cast<const Effect*>(group);
-
-    return effect && raiseIfNodeDeleted(effect->getInternalNode().get(), true);
-}
-
 Group::Group()
     : _collection()
 {
@@ -66,7 +55,7 @@ Group::~Group()
 Effect*
 Group::getNode(const QString& fullySpecifiedName) const
 {
-    if ( raiseIfGroupDeleted(this) ) {
+    if ( raiseIfEffectDeleted( dynamic_cast<const Effect*>(this) ) ) {
         return {};
     }
     if ( !_collection.lock() ) {
@@ -83,7 +72,7 @@ Group::getNode(const QString& fullySpecifiedName) const
 std::list<Effect*>
 Group::getChildren() const
 {
-    if ( raiseIfGroupDeleted(this) ) {
+    if ( raiseIfEffectDeleted( dynamic_cast<const Effect*>(this) ) ) {
         return {};
     }
     std::list<Effect*> ret;
@@ -136,7 +125,7 @@ Group::setViewerWithoutGuiInternal(const QString& name,
                                    double x,
                                    double y)
 {
-    if ( raiseIfGroupDeleted(this) ) {
+    if ( raiseIfEffectDeleted( dynamic_cast<const Effect*>(this) ) ) {
         return false;
     }
     NodeCollectionPtr collection = _collection.lock();

@@ -59,13 +59,13 @@
 NATRON_NAMESPACE_ENTER
 NATRON_PYTHON_NAMESPACE_ENTER
 
-// The functions of an Effect whose node was destroyed (freed, e.g. by Effect.destroy() outside an undo group) or
-// deleted (kept for undo) raise RuntimeError (see raiseIfNodeDeleted()). identity: getScriptName(), getLabel() and
-// getPluginID(), which still answer for a deleted node.
-static bool
+bool
 raiseIfEffectDeleted(const Effect* effect,
-                     bool identity = false)
+                     bool identity)
 {
+    if (!effect) {
+        return false;
+    }
     const NodePtr node = effect->getInternalNode();
 
     if (identity && node) {
@@ -75,23 +75,15 @@ raiseIfEffectDeleted(const Effect* effect,
     return raiseIfNodeDeleted(node.get(), true);
 }
 
-// The user parameters of a destroyed or deleted node can't be created or removed. The holder of an Effect is the
-// EffectInstance of its node, freed with it: only the Effect's weak pointer to the node can tell.
-static bool
-raiseIfHolderDeleted(const UserParamHolder* holder)
-{
-    const Effect* effect = dynamic_cast<const Effect*>(holder);
-
-    return effect && raiseIfEffectDeleted(effect);
-}
-
 // Creating or removing a user parameter edits the node that other threads (the renders) use: on the main thread
-// only (#2515). function: the name of the Python function, for the error.
+// only (#2515). function: the name of the Python function, for the error. The user parameters of a destroyed or
+// deleted node can't be created or removed: the holder of an Effect is the EffectInstance of its node, freed with it,
+// and only the Effect's weak pointer to the node can tell.
 static bool
 raiseIfHolderCantChange(const UserParamHolder* holder,
                         const char* function)
 {
-    return raiseIfNotMainThread(function) || raiseIfHolderDeleted(holder);
+    return raiseIfNotMainThread(function) || raiseIfEffectDeleted( dynamic_cast<const Effect*>(holder) );
 }
 
 ImageLayer::ImageLayer(const QString& layerName,
