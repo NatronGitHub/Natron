@@ -312,7 +312,7 @@ jobs:
       # NATRON_TEST_LARGE_PROJECT, which this step sets in the weekly and manual runs only, not in pull requests,
       # branch pushes or tags: an opt-in test that needs a download runs only there (maintainer decision,
       # 2026-12-04). The project needs the OFX plug-ins (openfx-io, openfx-misc), so the macOS job, which has
-      # none, doesn't run it.
+      # no openfx-misc, doesn't run it.
       - name: Download the large test project (weekly)
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
@@ -670,6 +670,11 @@ jobs:
       - name: Download OpenColorIO-Configs
         run: .github/workflows/download_test_data.sh ocio "$OCIO_CONFIG_VERSION" OpenColorIO-Configs
 
+      # openfx-io's arm64 bundle (macOS 14 and later, its libraries inside IO.ofx.bundle), for the tests that
+      # need its readers and writers. openfx-misc publishes no macOS bundle: the tests that need it are skipped.
+      - name: Download Plugins
+        run: .github/workflows/download_test_data.sh plugins macos_arm64 Plugins
+
       - name: Build Natron (CMake, ${{ matrix.config }})
         run: |
           # The MacPorts PySide2 has no CMake config files: CMake finds Shiboken2
@@ -692,12 +697,11 @@ jobs:
         id: run-macos-tests
         continue-on-error: true
         run: |
-          # There are no prebuilt openfx-io and openfx-misc bundles for macOS
-          # (the Linux and Windows jobs download them), so the tests that need
-          # them (BaseTest.*, and those that skip without openfx-misc) don't run.
+          # With openfx-io only (BaseTest.* run: SeNoise and the OIIO reader and writer are openfx-io's): the tests
+          # that need openfx-misc are skipped.
           # In parallel, as on Linux and Windows (the GUI tests are skipped here).
           cd build
-          GTEST_FILTER='-BaseTest.*' OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio ctest -V --no-tests=error -j"$(sysctl -n hw.ncpu)"
+          OFX_PLUGIN_PATH=$PWD/../Plugins OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio ctest -V --no-tests=error -j"$(sysctl -n hw.ncpu)"
 
       - name: Upload macOS Test Log artifacts
         if: always()
