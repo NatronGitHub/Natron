@@ -23,7 +23,6 @@ import natronheadless
 
 FORMATS = NatronEngine.Natron.ProjectFileFormatEnum
 ROTOPAINT_PLUGINS = ("net.sf.openfx.RotoPlugin", "net.sf.openfx.MergePlugin", "net.sf.openfx.ConstantPlugin")
-TRACKER_PLUGINS = ("net.sf.openfx.TransformPlugin", "net.sf.openfx.CornerPinPlugin")  # inside every Tracker
 check = natronheadless.check
 
 
@@ -118,7 +117,7 @@ def check_tracks(app):
 
 
 def main(app):
-    natronheadless.require_plugins(*(ROTOPAINT_PLUGINS + TRACKER_PLUGINS))
+    natronheadless.require_plugins(*(ROTOPAINT_PLUGINS + natronheadless.TRACKER_PLUGINS))
     with tempfile.TemporaryDirectory() as root:
         check_tracks(app)
         check_roto(app, root)

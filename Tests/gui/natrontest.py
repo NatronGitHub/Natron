@@ -10,7 +10,7 @@ import time
 
 import NatronGui
 import NatronGuiTest
-from natronheadless import set_option  # noqa: F401 (a GUI test uses it as the headless tests do)
+from natronheadless import TRACKER_PLUGINS, set_option  # noqa: F401 (the GUI tests use them as the headless tests do)
 
 natron = NatronGui.natron
 

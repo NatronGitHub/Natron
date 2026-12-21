@@ -31,7 +31,7 @@ EXPECTED_25 = ["groupAfterNodeCreated", "onParamChanged"]
 data = os.environ.get("NATRON_TEST_DATA")
 if not data:
     NatronGuiTest.skip("NATRON_TEST_DATA is not set")
-for plugin in ("net.sf.openfx.TransformPlugin", "net.sf.openfx.CornerPinPlugin"):  # inside the pasted Tracker
+for plugin in TRACKER_PLUGINS:  # inside the pasted Tracker
     require_plugin(plugin)
 
 

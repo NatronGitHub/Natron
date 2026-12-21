@@ -21,8 +21,7 @@ import NatronEngine
 import natronheadless
 
 PLUGINS = ("net.sf.openfx.RotoPlugin", "net.sf.openfx.MergePlugin", "net.sf.openfx.ConstantPlugin",
-           "net.sf.openfx.TransformPlugin", "net.sf.openfx.CornerPinPlugin", "net.sf.openfx.timeOffset",
-           "net.sf.openfx.FrameHold")
+           "net.sf.openfx.timeOffset", "net.sf.openfx.FrameHold") + natronheadless.TRACKER_PLUGINS
 TRACKER_PM = "net.sf.openfx.TrackerPM"
 FORMATS = NatronEngine.Natron.ProjectFileFormatEnum
 # Parameters of the paint strokes and shapes that the dump has (Engine/RotoContextPrivate.h)
