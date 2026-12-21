@@ -12,7 +12,7 @@
 	<Bits>64</Bits>
 	<NodesCollection class_id="1" tracking_level="0" version="1">
 		<NodesCount>1</NodesCount>
-		<item class_id="2" tracking_level="0" version="17">
+		<item class_id="2" tracking_level="0" version="16">
 			<Plugin_label>Group1</Plugin_label>
 			<Plugin_script_name>Group1</Plugin_script_name>
 			<Plugin_id>fr.inria.built-in.Group</Plugin_id>
@@ -21,7 +21,7 @@
 			<Plugin_major_version>1</Plugin_major_version>
 			<Plugin_minor_version>0</Plugin_minor_version>
 			<KnobsCount>1</KnobsCount>
-			<item class_id="3" tracking_level="0" version="16">
+			<item class_id="3" tracking_level="0" version="15">
 				<Name>convertToGroup</Name>
 				<Type>Button</Type>
 				<Dimension>1</Dimension>

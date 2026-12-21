@@ -544,11 +544,11 @@ loadNode(const std::string& xml)
 
 #ifdef KNOB_SERIALIZATION_VERSION
 // (for the tests that include Engine/KnobSerialization.h first)
-// xml (a saved node or project) as a version without the option IDs of the keyframes saved it (RB-2.6 before them,
-// KnobSerialization 15; Natron 2.5 is 14): the keyframe strings ("KeyframeStrings") of the Choice params are empty,
-// which loads them as those versions do (KnobChoice::restoreKeyframeOptions()). The files of those versions have no
-// such element, and save the strings of the String params in another one ("StringsAnimation", with class information):
-// the tests of the older readers load files that these versions saved (Tests/data/StringAnimation-*.ntp).
+// xml (a saved node or project) as if it had no option IDs of its keyframes: the keyframe strings ("KeyframeStrings")
+// of the Choice params are empty, which loads them by their indices, as the files of Natron 2.5 (KnobSerialization 14)
+// load (KnobChoice::restoreKeyframeOptions()). The files of Natron 2.5 have no such element, and save the strings of the
+// String params in another one ("StringsAnimation", with class information): the tests of the older readers load files
+// that Natron 2.5 saved (Tests/data/StringAnimation-2.5.ntp).
 inline std::string
 withoutKeyframeIDs(std::string xml)
 {

@@ -323,7 +323,7 @@ saveAndLoadAsVersion(const NodeSerialization& serialization, unsigned int nodeVe
         return NodeSerializationPtr();
     }
     xml.replace( pos, current.size(), "version=\"" + std::to_string(nodeVersion) + "\"" );
-    if (nodeVersion < NODE_SERIALIZATION_INTRODUCES_CONVERTED_PYPLUG) {
+    if (nodeVersion < NODE_SERIALIZATION_NATRON26) {
         // the elements that the older version doesn't have (<ConvertedPyPlugID>...</ConvertedPyPlugID>...)
         for (std::size_t start = xml.find("<ConvertedPyPlug"); start != std::string::npos; start = xml.find("<ConvertedPyPlug", start)) {
             const std::size_t nameEnd = xml.find_first_of("> /", start);
