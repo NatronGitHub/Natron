@@ -262,13 +262,20 @@ public:
     QRectF calcNodesBoundingRect();
 
     void copyNodesInternal(const NodesGuiList& selection, NodeClipBoard & clipboard);
+    // allCreated, if not NULL: whether every node of the clipboard was pasted, with every node inside it (#2822)
     void pasteNodesInternal(const NodeClipBoard & clipboard, const QPointF& scenPos,
                             bool useUndoCommand,
-                            std::list<std::pair<std::string, NodeGuiPtr> > *newNodes);
+                            std::list<std::pair<std::string, NodeGuiPtr> > *newNodes,
+                            bool* allCreated = NULL);
 
     /**
      * @brief Create a new node given the serialization of another one
      * @param offset[in] The offset applied to the new node position relative to the serialized node's position.
+     * @param failedChildren[out] If not NULL, gets the serialization of every copied node inside it that could not be
+     * created (createNode() said why): the inner nodes of a group, of the groups in it, and so on, and the children of a
+     * multi-instance node; not the copied inner nodes of a PyPlug that its script makes, which its own restoration
+     * creates (NodeCollectionSerialization::restoreFromSerialization()). The node is made without it, and the command
+     * that pastes it decides what to do then, as for a node of its own that could not be created (#2822).
      **/
     NodeGuiPtr pasteNode(const NodeSerializationPtr & internalSerialization,
                          const NodeGuiSerializationPtr & guiSerialization,
@@ -276,7 +283,8 @@ public:
                          const NodeCollectionPtr& group,
                          const std::string& parentName,
                          bool clone,
-                         std::map<std::string, std::string>* oldNewScriptNamesMapping);
+                         std::map<std::string, std::string>* oldNewScriptNamesMapping,
+                         std::list<NodeSerializationPtr>* failedChildren = NULL);
 
 
     /**

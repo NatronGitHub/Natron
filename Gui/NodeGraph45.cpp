@@ -735,12 +735,13 @@ NodeGraph::copyNodesAndCreateInGroup(const NodesGuiList& nodes,
         _imp->copyNodesInternal(nodes, clipboard);
 
         std::map<std::string, std::string> oldNewScriptNamesMapping;
+        std::list<NodeSerializationPtr> failedChildren;
         std::list<NodeSerializationPtr>::const_iterator itOther = clipboard.nodes.begin();
         for (std::list<NodeGuiSerializationPtr>::const_iterator it = clipboard.nodesUI.begin();
              it != clipboard.nodesUI.end(); ++it, ++itOther) {
-            NodeGuiPtr node = _imp->pasteNode( *itOther, *it, QPointF(0, 0), group, std::string(), false, &oldNewScriptNamesMapping);
-            if (!node) {
-                // e.g. its create-instance action failed (#2794)
+            NodeGuiPtr node = _imp->pasteNode( *itOther, *it, QPointF(0, 0), group, std::string(), false, &oldNewScriptNamesMapping, &failedChildren);
+            if ( !node || !failedChildren.empty() ) {
+                // e.g. its create-instance action failed (#2794), or that of a node inside it, a group (#2822)
                 return false;
             }
             oldNewScriptNamesMapping[(*itOther)->getNodeScriptName()] = node->getNode()->getScriptName();
