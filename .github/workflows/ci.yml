@@ -321,7 +321,10 @@ jobs:
           echo "NATRON_TEST_LARGE_PROJECT=$PWD/Spaceship_Natron_23.ntp" >> "$GITHUB_ENV"
 
       # openfx-io and openfx-misc (Misc, CImg and Shadertoy). Shadertoy loads only with OpenGL:
-      # headless.destroy_gl_node_during_render accepts the runner's software renderer (Tests/CMakeLists.txt)
+      # headless.destroy_gl_node_during_render accepts the runner's software renderer (Tests/CMakeLists.txt).
+      # ShadertoyOSMesaTest.* always skip here: they need a Shadertoy built with OSMesa, and openfx-misc's
+      # natron_testing one is OpenGL-only, which the Tests binary doesn't get (no usable OpenGL renderer: only
+      # llvmpipe). The package workflows run them, with the OSMesa Shadertoy (tools/jenkins/common.sh).
       - name: Download Plugins
         run: .github/workflows/download_test_data.sh plugins linux Plugins
 
@@ -551,7 +554,8 @@ jobs:
           # plug-ins next to it, and fail if a step fails, so that ctest never runs from the
           # wrong directory and finds no tests (it then exits 0). Shadertoy (openfx-misc) loads
           # only with OpenGL, and this runner has no OpenGL renderer that Natron can use: here
-          # headless.destroy_gl_node_during_render skips (it runs on Linux, with the software renderer)
+          # headless.destroy_gl_node_during_render skips (it runs on Linux, with the software renderer), and so do
+          # ShadertoyOSMesaTest.* (as on Linux: this Shadertoy is built without OSMesa)
           set -e
           ../.github/workflows/download_test_data.sh plugins windows ofx-plugins
 
