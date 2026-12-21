@@ -4,8 +4,9 @@ Natron declares each track of a Tracker to Python as an attribute of <node>.trac
 is a track name that Natron 2.5 allowed and that this version keeps (Tests/data/Callbacks-2.5.ntp, saved by Natron
 2.5.0, has a track named "if"), but "app1.Tracker1.tracker.if = ..." is a SyntaxError: such a track had no
 attribute, and each load printed the error. It is now set with setattr(), and read with getattr(tracker, "if"), as
-are its parameters, and its attribute is deleted with delattr() when the track is renamed. Built-in nodes only; needs
-NATRON_TEST_DATA (Tests/data, set by Tests/CMakeLists.txt).
+are its parameters, and its attribute is deleted with delattr() when the track is renamed. Skipped without
+openfx-misc's Transform and CornerPin, which the Tracker creates inside it; needs NATRON_TEST_DATA (Tests/data, set by
+Tests/CMakeLists.txt).
 """
 
 import __main__  # app1, whose attributes Natron declares (natron.getInstance(0) is another App object)
@@ -17,6 +18,7 @@ import NatronEngine
 import natronheadless
 
 FORMATS = NatronEngine.Natron.ProjectFileFormatEnum
+TRACKER_PLUGINS = ("net.sf.openfx.TransformPlugin", "net.sf.openfx.CornerPinPlugin")  # inside every Tracker
 check = natronheadless.check
 
 
@@ -36,6 +38,7 @@ def main(app):
     data = os.environ.get("NATRON_TEST_DATA")
     if not data:
         raise natronheadless.Skipped("NATRON_TEST_DATA is not set")
+    natronheadless.require_plugins(*TRACKER_PLUGINS)
 
     # a project of Natron 2.5 with a track named "if"
     loaded, output = natronheadless.output_of(app.loadProject, os.path.join(data, "Callbacks-2.5.ntp"))

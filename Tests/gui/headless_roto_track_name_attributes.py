@@ -9,7 +9,8 @@ Python attributes (#3069).
 - Track.setScriptName() checked that no other track had the name it was given, not the name that it sets (a space
   becomes "_"): "a b" renamed a track "a_b" where another track had that name, which took its attribute.
 
-Needs the built-in RotoPaint node (openfx-misc), and the built-in Tracker.
+Skipped without openfx-misc's Roto, Merge and Constant, which the RotoPaint node needs to render its items, and its
+Transform and CornerPin, which the Tracker creates inside it.
 """
 
 import __main__  # app1, whose attributes Natron declares (natron.getInstance(0) is another App object)
@@ -21,6 +22,8 @@ import NatronEngine
 import natronheadless
 
 FORMATS = NatronEngine.Natron.ProjectFileFormatEnum
+ROTOPAINT_PLUGINS = ("net.sf.openfx.RotoPlugin", "net.sf.openfx.MergePlugin", "net.sf.openfx.ConstantPlugin")
+TRACKER_PLUGINS = ("net.sf.openfx.TransformPlugin", "net.sf.openfx.CornerPinPlugin")  # inside every Tracker
 check = natronheadless.check
 
 
@@ -54,8 +57,7 @@ def check_item(app, node_name, path):
 
 def check_roto(app, root):
     node = app.createNode("fr.inria.built-in.RotoPaint")
-    if node is None:
-        raise natronheadless.Skipped("no RotoPaint node (it needs openfx-misc)")
+    check(node is not None, "createNode(RotoPaint) failed")
     node.setScriptName("RotoPaint1")
     context = node.getRotoContext()
     base = context.getBaseLayer().getScriptName()
@@ -116,6 +118,7 @@ def check_tracks(app):
 
 
 def main(app):
+    natronheadless.require_plugins(*(ROTOPAINT_PLUGINS + TRACKER_PLUGINS))
     with tempfile.TemporaryDirectory() as root:
         check_tracks(app)
         check_roto(app, root)
