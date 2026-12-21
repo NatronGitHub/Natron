@@ -804,6 +804,48 @@ extern PFNGLISVERTEXARRAYAPPLEPROC glad_glIsVertexArray;
 
 }
 
+QString
+AppManagerPrivate::softwareOpenGLAdvice(const QString& natronDir)
+{
+    const QString appName = QLatin1String(NATRON_APPLICATION_NAME);
+    const QDir dir(natronDir);
+    // The software renderer is the DLLs of bin\mesa (opengl32.dll, and on ARM64 the libgallium_wgl.dll that it loads):
+    // build-Windows-installer.sh bundles them in the portable tree, Setup.exe installs bin\mesa with the rest of bin, and
+    // its "sgl" component, which copies them to bin, exists when they are there (Natron.iss).
+    const QStringList dlls = QDir( dir.filePath( QLatin1String("bin/mesa") ) ).entryList(QStringList() << QLatin1String("*.dll"), QDir::Files, QDir::Name);
+    if ( dlls.isEmpty() ) {
+        return tr("This %1 has no software OpenGL renderer: update the graphics driver, or use a graphics card that meets these requirements.").arg(appName);
+    }
+    const bool installed = dir.exists( QLatin1String("unins000.exe") ); // Setup.exe's uninstaller
+    QStringList missing;
+    for (const QString& dll : dlls) {
+        if ( !dir.exists( QLatin1String("bin/") + dll ) ) {
+            missing << dll;
+        }
+    }
+    if ( missing.isEmpty() ) {
+        if (installed) {
+            return tr("%1 already uses its software OpenGL renderer. To use the graphics card again, run %1's Setup.exe again "
+                      "without the \"OpenGL Software Renderer (FOR LEGACY HARDWARE ONLY)\" component.").arg(appName);
+        }
+
+        return tr("%1 already uses its software OpenGL renderer. To use the graphics card again, delete %2 from its \"bin\" folder.")
+               .arg( appName, dlls.join( QLatin1String(", ") ) );
+    }
+    if ( missing.size() < dlls.size() ) {
+        // a part of the renderer was copied (e.g. opengl32.dll without the libgallium_wgl.dll that it loads)
+        return tr("To fix this, also copy %2 from the \"bin\\mesa\" folder of %1 to its \"bin\" folder: the software OpenGL "
+                  "renderer that comes with %1 needs every DLL of \"bin\\mesa\".").arg( appName, missing.join( QLatin1String(", ") ) );
+    }
+    if (installed) {
+        return tr("To fix this, use the software OpenGL renderer that comes with %1 (much slower than a graphics card): "
+                  "run %1's Setup.exe again and select the \"OpenGL Software Renderer (FOR LEGACY HARDWARE ONLY)\" component.").arg(appName);
+    }
+
+    return tr("To fix this, use the software OpenGL renderer that comes with %1 (much slower than a graphics card): "
+              "copy %2 from the \"bin\\mesa\" folder of %1 to its \"bin\" folder.").arg( appName, dlls.join( QLatin1String(", ") ) );
+}
+
 void
 AppManagerPrivate::addOpenGLRequirementsString(QString& str, OpenGLRequirementsTypeEnum type)
 {
@@ -815,8 +857,7 @@ AppManagerPrivate::addOpenGLRequirementsString(QString& str, OpenGLRequirementsT
             str += QString::fromUtf8("GL_ARB_vertex_buffer_object,GL_ARB_pixel_buffer_object");
             str += QLatin1Char('\n');
 #ifdef __NATRON_WIN32__
-            str += tr("To fix this: Re-start the installer, select \"Package manager\" and then install the \"Software OpenGL\" component.\n");
-            str += tr("If you don't have the installer you can manually copy opengl32.dll located in the \"bin\\mesa\" directory of your %1 installation to the \"bin\" directory.").arg(QLatin1String(NATRON_APPLICATION_NAME));
+            str += softwareOpenGLAdvice( QDir( QCoreApplication::applicationDirPath() + QLatin1String("/..") ).absolutePath() );
 #endif
             break;
         }
