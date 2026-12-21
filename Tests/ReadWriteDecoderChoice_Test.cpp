@@ -426,9 +426,10 @@ TEST(ReadWriteDecoderChoice, PythonProjectWithALayerNotInTheFileLoads)
     EXPECT_EQ( "Color.RGB", pluginIDKnobValue(read, "outputLayerChoice") );
 }
 
-// The defaults that a decoder sets from its file when the user picks it (GenericReader: First Frame, Last Frame
-// and Starting Time; the OCIO input colorspace), set here as it sets them: an .ntp restores them, and a Python
-// project gave the decoder's own defaults back (#2010).
+// The defaults of a decoder that differ from its declared ones: First Frame, Last Frame and Starting Time, which
+// GenericReader sets from its file when the user picks it, set here as it sets them, and the OCIO input colorspace,
+// whose default the decoder doesn't change but a project load can restore (e.g. a Natron 2.5 .ntp file that saved
+// it). An .ntp restores them, and a Python project gave the decoder's own defaults back (#2010).
 TEST(ReadWriteDecoderChoice, DecoderDefaultsAreKept)
 {
     if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READOIIO }, "openfx-io") ) {

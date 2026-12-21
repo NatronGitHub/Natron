@@ -4982,32 +4982,21 @@ OfxStringInstance::OfxStringInstance(const OfxEffectInstancePtr& node,
             _imp->stringKnob.lock()->setAsMultiLine();
         }
     }
+    // The declared default, also an empty one, is the knob's initial default: the first default that a knob gets,
+    // through setDefaultValue() or setDefaultValueWithoutApplying(), becomes its initial default (the defaultValueSet
+    // flag of Knob<T>), with which hasDefaultValueChanged() compares. Without it, a default set later (restored by a
+    // project or preset load, set by a script's setDefaultValue() or by the plug-in's setDefault()) would become the
+    // initial default, and Python projects would not write it (#2010).
     std::string defaultVal = properties.getStringProperty(kOfxParamPropDefault);
-    if ( !defaultVal.empty() ) {
-        if ( _imp->fileKnob.lock() ) {
+    KnobStringBasePtr knob = std::dynamic_pointer_cast<KnobStringBase>( getKnob() );
+    if (knob) {
+        if ( !_imp->stringKnob.lock() && !defaultVal.empty() ) {
+            // a file or directory path
             projectEnvVar_setProxy(defaultVal);
-            KnobFilePtr k = _imp->fileKnob.lock();
-            k->blockValueChanges();
-            k->setDefaultValue(defaultVal, 0);
-            k->unblockValueChanges();
-        } else if ( _imp->outputFileKnob.lock() ) {
-            projectEnvVar_setProxy(defaultVal);
-            KnobOutputFilePtr k = _imp->outputFileKnob.lock();
-            k->blockValueChanges();
-            k->setDefaultValue(defaultVal, 0);
-            k->unblockValueChanges();
-        } else if ( _imp->stringKnob.lock() ) {
-            KnobStringPtr k = _imp->stringKnob.lock();
-            k->blockValueChanges();
-            k->setDefaultValue(defaultVal, 0);
-            k->unblockValueChanges();
-        } else if ( _imp->pathKnob.lock() ) {
-            projectEnvVar_setProxy(defaultVal);
-            KnobPathPtr k = _imp->pathKnob.lock();
-            k->blockValueChanges();
-            k->setDefaultValue(defaultVal, 0);
-            k->unblockValueChanges();
         }
+        knob->blockValueChanges();
+        knob->setDefaultValue(defaultVal, 0);
+        knob->unblockValueChanges();
     }
 }
 

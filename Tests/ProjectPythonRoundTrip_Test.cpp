@@ -49,6 +49,7 @@
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/Curve.h"
 #include "Engine/EffectInstance.h"
+#include "Engine/KnobFile.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/NodeSerialization.h"
@@ -59,6 +60,7 @@
 #include "Engine/RotoContext.h"
 #include "Engine/WriteNode.h"
 
+#include "OfxTestPlugin.h"
 #include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
@@ -183,6 +185,62 @@ TEST(ProjectPythonRoundTrip, UnknownMenuDefaultDoesNotStopTheLoad)
     operation = std::dynamic_pointer_cast<KnobChoice>( knobOf(mergeName, "operation") );
     ASSERT_TRUE(operation);
     EXPECT_EQ( pluginDefault, operation->getDefaultValue(0) );
+}
+
+// A default set on a string parameter of a plug-in whose declared default is empty is kept by both formats, in each
+// string mode (a string, an existing file, an output file, a directory). Such a default comes from a project or preset
+// load that restores a saved one (e.g. the colorspace of a reader from a Natron 2.5 .ntp file, which openfx-io's
+// readers now declare with an empty default), from a script's setDefaultValue() or from the plug-in's setDefault().
+// Natron gave an OFX string parameter no default when the declared one was empty, so the first default set later
+// became its initial default (the defaultValueSet flag of Knob<T>, set by setDefaultValue() and
+// setDefaultValueWithoutApplying()), and the Python project didn't write it (#2010). The parameters of
+// net.natron.test.ProjectLoad are declared with an empty default.
+TEST(ProjectPythonRoundTrip, DefaultSetOnAnEmptyStringDefaultIsKept)
+{
+    const char* const projectLoadID = "net.natron.test.ProjectLoad";
+    if ( !NatronTestPlugin::requireTestPlugins({ projectLoadID }) ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const struct
+    {
+        const char* name;
+        const char* knobType; // the knob type that the mode gives
+        const char* defaultValue; // set as a load or the plug-in sets it
+    } params[] = {
+        { "file", KnobString::typeNameStatic().c_str(), "set by the plug-in" },
+        { "inputFile", KnobFile::typeNameStatic().c_str(), "/default/input.png" },
+        { "outputFile", KnobOutputFile::typeNameStatic().c_str(), "/default/output.png" },
+        { "directory", KnobPath::typeNameStatic().c_str(), "/default/directory" },
+    };
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        project->resetProject();
+        NodePtr node = NatronTest::createNode(projectLoadID);
+        ASSERT_TRUE(node);
+        for (const auto& p : params) {
+            KnobStringBasePtr knob = std::dynamic_pointer_cast<KnobStringBase>( node->getKnobByName(p.name) );
+            ASSERT_TRUE(knob) << p.name;
+            ASSERT_EQ( std::string(p.knobType), knob->typeName() ) << p.name;
+            ASSERT_EQ( std::string(), knob->getDefaultValue(0) ) << p.name; // the declared default
+            knob->setDefaultValueWithoutApplying(p.defaultValue, 0);
+            EXPECT_TRUE( std::static_pointer_cast<KnobHelper>(knob)->hasDefaultValueChanged(0) ) << p.name;
+        }
+        const std::string nodeName = node->getScriptName();
+        node.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        for (const auto& p : params) {
+            KnobStringBasePtr knob = std::dynamic_pointer_cast<KnobStringBase>( knobOf(nodeName, p.name) );
+            ASSERT_TRUE(knob) << p.name;
+            EXPECT_EQ( std::string(p.defaultValue), knob->getDefaultValue(0) ) << p.name;
+            EXPECT_EQ( std::string(), knob->getValue(0) ) << p.name;
+        }
+    }
 }
 
 // The visible and enabled state that a plug-in gives a parameter of its own (here set as the plug-in does), which
