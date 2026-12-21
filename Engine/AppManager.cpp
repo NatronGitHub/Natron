@@ -1842,10 +1842,8 @@ AppManager::loadBuiltinNodePlugins(IOPluginsMap* /*readersMap*/,
     registerBuiltInPlugin<OneViewNode>(QString::fromUtf8(NATRON_IMAGES_PATH "oneViewNode.png"), false, false);
     // the nodes of a project whose plug-in is missing (NodeCollectionSerialization::restoreFromSerialization())
     registerBuiltInPlugin<PlaceholderNode>(QString(), false, true);
-#ifdef NATRON_ENABLE_IO_META_NODES
     registerBuiltInPlugin<ReadNode>(QString::fromUtf8(NATRON_IMAGES_PATH "readImage.png"), false, false);
     registerBuiltInPlugin<WriteNode>(QString::fromUtf8(NATRON_IMAGES_PATH "writeImage.png"), false, false);
-#endif
 
     if ( !isBackground() ) {
         registerBuiltInPlugin<ViewerInstance>(QString::fromUtf8(NATRON_IMAGES_PATH "viewer_icon.png"), false, false);
@@ -2334,12 +2332,10 @@ AppManager::registerPlugin(const QString& resourcesPath,
                                 isReader, isWriter, isDeprecated);
     std::string stdID = pluginID.toStdString();
 
-#ifdef NATRON_ENABLE_IO_META_NODES
     if ( ReadNode::isBundledReader( stdID, false ) ||
          WriteNode::isBundledWriter( stdID, false ) ) {
         plugin->setForInternalUseOnly(true);
     }
-#endif
 
     PluginsMap::iterator found = _imp->_plugins.find(stdID);
     if ( found != _imp->_plugins.end() ) {
@@ -2585,20 +2581,9 @@ AppManager::getPluginBinary(const QString & pluginId,
 
 EffectInstancePtr
 AppManager::createOFXEffect(NodePtr node,
-                            const CreateNodeArgs& args
-#ifndef NATRON_ENABLE_IO_META_NODES
-                            ,
-                            bool allowFileDialogs,
-                            bool *hasUsedFileDialog
-#endif
-                            ) const
+                            const CreateNodeArgs& args) const
 {
-    return _imp->ofxHost->createOfxEffect(node, args
-#ifndef NATRON_ENABLE_IO_META_NODES
-                                          , allowFileDialogs,
-                                          hasUsedFileDialog
-#endif
-                                          );
+    return _imp->ofxHost->createOfxEffect(node, args);
 }
 
 void

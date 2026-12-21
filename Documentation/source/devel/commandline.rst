@@ -35,8 +35,8 @@ The command line selects one of these modes:
   loads the project and renders its Write nodes.
 - **Background script**: ``NatronRenderer <script.py>`` runs a Python script that builds a
   node graph, then renders its Write nodes (see :ref:`below<cl-python-scripts>`).
-- **Interpreter**: ``NatronRenderer -t [<script.py|project.ntp>]`` runs the optional script, or
-  loads the optional project, then reads Python commands from the standard input.
+- **Interpreter**: ``NatronRenderer -t [<script.py|project.ntp> [<arguments>]]`` runs the optional
+  script, or loads the optional project, then reads Python commands from the standard input.
 
 In all modes, a project saved as a Python script by
 :meth:`App.saveProjectAsPython<NatronEngine.App.saveProjectAsPython>` (a ``.py`` file with the
@@ -66,12 +66,13 @@ General options
    shows (its persistent message) is printed on the standard output, as
    ``Persistent message: <node> error: <message>`` (or ``warning:``).
 
-.. option:: -t [<script.py|project.ntp>], --interpreter [<script.py|project.ntp>]
+.. option:: -t [<script.py|project.ntp> [<arguments>]], --interpreter [<script.py|project.ntp> [<arguments>]]
 
    Interpreter mode: run the optional Python script, or load the optional project, then read Python commands from the
    standard input and execute them. Write nodes are not rendered automatically: call
    :func:`app.render()<NatronEngine.App.render>` yourself. Only ``init.py`` is run, not
-   ``initGui.py``, even with the Natron executable.
+   ``initGui.py``, even with the Natron executable. The script reads the arguments that follow it in ``sys.argv``
+   (see :ref:`below<cl-interpreter>`).
 
 .. option:: -c <PythonCommand>, --cmd <PythonCommand>
 
@@ -196,7 +197,9 @@ General options
 
 .. option:: --
 
-   End of the options: what follows is the project or script file name, even if it starts with ``-``.
+   End of the options: what follows is the project or script file name, even if it starts with ``-``. In
+   interpreter mode, a ``--`` after the script ends the options too: the arguments that follow it are the script's
+   (see :ref:`below<cl-interpreter>`).
 
 Rendering a project
 -------------------
@@ -339,21 +342,43 @@ Examples::
 
     NatronRenderer -c 'print("Now executing MyScript.py...")' -w MyWriter /FastDisk/Pictures/sequence.mov /Users/Me/MyNatronScripts/MyScript.py 1-100
 
+.. _cl-interpreter:
+
 Using the interpreter
 ---------------------
 
 ::
 
-    NatronRenderer -t [--] [<script.py|project.ntp>]
+    NatronRenderer -t [--] [<script.py|project.ntp> [<arguments>]]
 
 Natron runs the script, or loads the project, given as argument, if any, and then reads
-Python commands from the standard input. Examples::
+Python commands from the standard input.
+
+``sys.argv`` is the whole command line of Natron: ``sys.argv[0]`` is the Natron executable,
+not the script. The script reads its own arguments in ``sys.argv``, after its own path. The
+options of Natron may also follow the script, where they remain options of Natron (and are in
+``sys.argv`` too). A ``--`` among the arguments of the script (if none came before the script)
+ends the options of Natron: every argument after it is the script's, also one that looks like an
+option of Natron, such as ``-c``.
+Examples::
 
     Natron -t
 
     NatronRenderer -t
 
     NatronRenderer -t /Users/Me/MyNatronScripts/MyScript.py
+
+    NatronRenderer -t /Users/Me/MyNatronScripts/MakeProject.py /Users/Me/Out
+
+    NatronRenderer -t /Users/Me/MyNatronScripts/MakeProject.py -- -c 2
+
+A script finds its own arguments after its path, for example::
+
+    import sys
+    i = next(i for i, a in enumerate(sys.argv) if a.endswith("MakeProject.py"))
+    args = sys.argv[i + 1:]
+
+In the last two examples, ``args`` is ``['/Users/Me/Out']`` and ``['--', '-c', '2']``.
 
 Order of execution
 ------------------

@@ -305,12 +305,10 @@ DockablePanel::DockablePanel(Gui* gui,
             // changes with the file type: always create the button, shown only when there is an
             // overlay (see onKnobsRecreated()).
             bool isIONode = false;
-#ifdef NATRON_ENABLE_IO_META_NODES
             if (node) {
                 EffectInstancePtr effect = node->getEffectInstance();
                 isIONode = dynamic_cast<ReadNode*>( effect.get() ) || dynamic_cast<WriteNode*>( effect.get() );
             }
-#endif
             if ( node && ( isIONode || node->hasOverlay() ) ) {
                 QPixmap pixOverlay;
                 appPTR->getIcon(NATRON_PIXMAP_OVERLAY, iconSize, &pixOverlay);
@@ -625,7 +623,6 @@ DockablePanel::onKnobsRecreated()
         // A Read/Write node gets the overlay of its new reader/writer (see initializeKnobsInternal())
         NodeGuiPtr nodeUi = isNodePanel->getNode();
         NodePtr internalNode = nodeUi ? nodeUi->getNode() : NodePtr();
-#ifdef NATRON_ENABLE_IO_META_NODES
         EffectInstancePtr effect = internalNode ? internalNode->getEffectInstance() : EffectInstancePtr();
         if ( _imp->_overlayButton && ( dynamic_cast<ReadNode*>( effect.get() ) || dynamic_cast<WriteNode*>( effect.get() ) ) ) {
             _imp->_overlayButton->setVisible( internalNode->hasOverlay() );
@@ -643,7 +640,6 @@ DockablePanel::onKnobsRecreated()
                 }
             }
         }
-#endif
     }
 }
 

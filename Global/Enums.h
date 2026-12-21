@@ -381,7 +381,8 @@ enum ValueChangedReasonEnum
     // Natron gui called setValue itself, instanceChangedAction will be called (with a reason of User edited) AND knob gui refreshed
     eValueChangedReasonNatronGuiEdited,
 
-    // Natron engine called setValue itself, instanceChangedAction will be called (with a reason of plugin edited) AND knob gui refreshed
+    // Natron engine called setValue itself, instanceChangedAction will be called (with a reason of user edited, see
+    // OfxEffectInstance::natronValueChangedReasonToOfxValueChangedReason()) AND knob gui refreshed
     eValueChangedReasonNatronInternalEdited,
 
     //A time-line seek changed the call, called when timeline time changes

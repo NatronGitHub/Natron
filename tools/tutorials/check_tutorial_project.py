@@ -23,8 +23,7 @@ FILE is a .ntp or a .zip (all the .ntp files in it; its entries must be relative
 "..", and it must have at least one .ntp). The exit status is 0 if every check passed, 1 otherwise.
 
 Under NatronRenderer (NatronRenderer -t check_tutorial_project.py), it loads the project that the
-environment variable TUTORIAL_CHECK_NTP names (NatronRenderer -t does not pass the arguments after
-the script to sys.argv) and prints "tutorial project OK" if it passes.
+environment variable TUTORIAL_CHECK_NTP names and prints "tutorial project OK" if it passes.
 """
 
 from __future__ import annotations

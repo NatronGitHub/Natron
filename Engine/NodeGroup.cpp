@@ -1371,7 +1371,6 @@ NodeCollection::forceComputeInputDependentDataOnAllTrees()
         (*it)->markAllInputRelatedDataDirty();
     }
 
-    std::list<Node*> markedNodes;
     for (std::list<Project::NodesTree>::iterator it = trees.begin(); it != trees.end(); ++it) {
         it->output.node->forceRefreshAllInputRelatedData();
     }

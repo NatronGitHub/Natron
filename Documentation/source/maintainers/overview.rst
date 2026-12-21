@@ -319,10 +319,9 @@ classes derive from it than just the Viewer and the writers:
   (internal, used by smear strokes), ``PrecompNode``, ``OneViewNode`` and
   ``JoinViewsNode`` derive from ``EffectInstance`` directly.
 
-``ReadNode`` and ``WriteNode`` are registered only when
-``NATRON_ENABLE_IO_META_NODES`` is set (it is, in ``Global/Macros.h``), and the
-Viewer only when Natron is not running in background mode
-(``AppManager::loadBuiltinNodePlugins`` in ``Engine/AppManager.cpp``).
+``ReadNode`` and ``WriteNode`` are always registered, and the Viewer only when
+Natron is not running in background mode (``AppManager::loadBuiltinNodePlugins``
+in ``Engine/AppManager.cpp``).
 
 .. mermaid::
    :alt: OutputEffectInstance derives from EffectInstance.

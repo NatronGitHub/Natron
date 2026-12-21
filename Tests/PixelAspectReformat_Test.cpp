@@ -314,6 +314,31 @@ TEST(PixelAspectReformat, ResampleKeepsThePlace)
     EXPECT_EQ( parOf(merge->getRealInput(aIndex)), parOf(merge->getRealInput(bIndex)) );
 }
 
+// A Reformat configured by configure() keeps the origin of the input format ("Keep Origin", Reformat 3 of openfx-misc,
+// openfx-misc#617), so that an input whose format doesn't start at (0, 0) keeps its place; an older Reformat, without
+// the parameter, is still configured (and the test is skipped)
+TEST(PixelAspectReformat, KeepsTheOriginOfTheFormat)
+{
+    if ( !requirePlugins({ PLUGINID_OFX_REFORMAT }, "openfx-misc") ) {
+        return;
+    }
+    NodeScope nodes;
+    NodePtr anamorphic = nodes.create(PLUGINID_OFX_REFORMAT);
+    ASSERT_TRUE(anamorphic);
+    KnobBoolPtr keepOrigin = std::dynamic_pointer_cast<KnobBool>( anamorphic->getKnobByName("keepOrigin") );
+    if (keepOrigin) {
+        ASSERT_FALSE( keepOrigin->getValue() ) << "off by default";
+    }
+    ASSERT_TRUE( PixelAspectReformat::configure(anamorphic, RectI(0, 0, 640, 480), 1., 2.) );
+    if (!keepOrigin) {
+        NatronTest::skip("this openfx-misc's Reformat (version " + std::to_string( anamorphic->getMajorVersion() ) +
+                         ") has no keepOrigin parameter: it predates openfx-misc#807, which added it");
+
+        return;
+    }
+    EXPECT_TRUE( keepOrigin->getValue() );
+}
+
 // A Reformat configured by configure() keeps what lies outside of the format ("Preserve BBox"), as the other
 // inputs of the node do: a rectangle wider than the format keeps its region of definition, at the new PAR
 TEST(PixelAspectReformat, KeepsWhatLiesOutsideOfTheFormat)

@@ -462,13 +462,17 @@ CLArgs::printUsage(const std::string& programName)
         "\n"
         /* Text must hold in 80 columns ************************************************/
         "Options for the execution of the interpreter mode:\n"
-        "  %3 -t [--] [<Python script path>]\n"
+        "  %3 -t [--] [<Python script path> [<arguments>]]\n"
         "  %1 sources the optional script given as argument, if any, and then reads\n"
         "  Python commands from the standard input, which are interpreted by Python.\n"
+        "  The script reads the arguments that follow it in sys.argv, which holds the\n"
+        "  whole command line of %1. Options of %1 there remain %1's options,\n"
+        "  except after a \"--\": all the arguments after it are the script's.\n"
         "Sample uses:\n"
         "  %1 -t\n"
         "  %1Renderer -t\n"
-        "  %1Renderer -t /Users/Me/MyNatronScripts/MyScript.py\n")
+        "  %1Renderer -t /Users/Me/MyNatronScripts/MyScript.py\n"
+        "  %1Renderer -t /Users/Me/MyNatronScripts/MyScript.py -- -c /Users/Me/Out\n")
                   .arg( /*%1=*/ QString::fromUtf8(NATRON_APPLICATION_NAME) ).arg( /*%2=*/ QString::fromUtf8(NATRON_PROJECT_FILE_EXT) ).arg( /*%3=*/ QString::fromUtf8( programName.c_str() ) );
     std::cout << msg.toStdString() << std::endl;
 } // CLArgs::printUsage
@@ -667,50 +671,37 @@ CLArgsPrivate::hasOutputToken(QString& indexStr)
     const QString outputShort( QString::fromUtf8("-o") );
     const QString endOfOptions( QString::fromUtf8("--") );
 
+    // An argument that starts with the option, not one that contains it (e.g. a file name such as 2026-out.exr or
+    // /shots/cut-one.ntp, or an argument of the script of the interpreter mode); one that contains it doesn't stop the
+    // search either
     for (QStringList::iterator it = args.begin(); it != args.end() && *it != endOfOptions; ++it) {
-        int indexOf = it->indexOf(outputLong);
-        if (indexOf != -1) {
-            indexOf += outputLong.size();
-            if ( indexOf < it->size() ) {
-                indexStr = it->mid(indexOf);
-                bool ok;
-                indexStr.toInt(&ok);
-                if (!ok) {
-                    error = 1;
-                    std::cout << tr("Wrong formatting for the -o option").toStdString() << std::endl;
-
-                    return args.end();
-                }
-            } else {
-                indexStr = QChar::fromLatin1('1');
+        QString suffix;
+        if ( it->startsWith(outputLong) ) {
+            suffix = it->mid( outputLong.size() );
+        } else if ( it->startsWith(outputShort) ) {
+            suffix = it->mid( outputShort.size() );
+            if ( !suffix.isEmpty() && !suffix.at(0).isDigit() ) {
+                // an argument that starts with -o and isn't the option
+                continue;
             }
-
-            return it;
         } else {
-            indexOf = it->indexOf(outputShort);
-            if (indexOf != -1) {
-                if ( (it->size() > 2) && !it->at(2).isDigit() ) {
-                    //This is probably the --onload option
-                    return args.end();
-                }
-                indexOf += outputShort.size();
-                if ( indexOf < it->size() ) {
-                    indexStr = it->mid(indexOf);
-                    bool ok;
-                    indexStr.toInt(&ok);
-                    if (!ok) {
-                        error = 1;
-                        std::cout << tr("Wrong formatting for the -o option").toStdString() << std::endl;
+            continue;
+        }
+        if ( suffix.isEmpty() ) {
+            indexStr = QChar::fromLatin1('1');
+        } else {
+            indexStr = suffix;
+            bool ok;
+            indexStr.toInt(&ok);
+            if (!ok) {
+                error = 1;
+                std::cout << tr("Wrong formatting for the -o option").toStdString() << std::endl;
 
-                        return args.end();
-                    }
-                } else {
-                    indexStr = QChar::fromLatin1('1');
-                }
-
-                return it;
+                return args.end();
             }
         }
+
+        return it;
     }
 
     return args.end();
@@ -1299,6 +1290,22 @@ CLArgsPrivate::parse()
         }
     }
 
+    // In interpreter mode, the arguments that follow the first script or project are the script's, except Natron's
+    // options before the first "--" (parsed above): the script reads them in sys.argv, which is the command line of
+    // Natron, as in 2.5.0
+    if (isInterpreterMode) {
+        const QString projectExt = QChar::fromLatin1('.') + QString::fromUtf8(NATRON_PROJECT_FILE_EXT);
+        const QString pythonExt = QChar::fromLatin1('.') + QString::fromUtf8(NATRON_PYTHON_FILE_EXT);
+        for (QStringList::iterator it = args.begin(); it != args.end(); ++it) {
+            if ( it->endsWith(projectExt, Qt::CaseInsensitive) || it->endsWith(pythonExt, Qt::CaseInsensitive) ) {
+                QStringList::iterator next = it;
+                ++next;
+                args.erase( next, args.end() );
+                break;
+            }
+        }
+    }
+
     {
         QStringList::iterator it = findFileNameWithExtension( QString::fromUtf8(NATRON_PROJECT_FILE_EXT) );
         if ( it == args.end() ) {
@@ -1381,7 +1388,9 @@ CLArgsPrivate::parse()
     qDebug() << "* End of command-line parsing results.";
 #endif // DEBUG
 
-    if (atLeastOneOutput && !rangeSet) {
+    // In interpreter mode, -o renders nothing, and a frame range after the script is the script's: 2.5.0 accepted
+    // "-t script.py -o out.exr 1-10"
+    if (atLeastOneOutput && !rangeSet && !isInterpreterMode) {
         std::cout << tr("A frame range must be set when using the -o option").toStdString() << std::endl;
         error = 1;
 

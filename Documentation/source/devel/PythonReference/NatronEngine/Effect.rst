@@ -338,8 +338,10 @@ different pixel aspect ratios and the pixel aspect ratio of *input* differs from
 inputs, it creates a Reformat node (openfx-misc's ``net.sf.openfx.Reformat``) that resamples *input* to that pixel
 aspect ratio (the smallest one, if the other inputs already differ), keeping its displayed size and what lies outside
 of its format, connects *input* to it and it to *inputNumber*, and returns it. *input* is resampled even if its pixel
-aspect ratio is the smaller one, which loses some of its resolution. The image keeps its place if its format starts at
-(0, 0); otherwise, it is moved so that its format starts there. The Reformat is placed between the two nodes, and its
+aspect ratio is the smaller one, which loses some of its resolution. The image keeps its place, also when its format
+doesn't start at (0, 0) (within half an output pixel), if the Reformat plug-in has the *Keep Origin* parameter
+(``keepOrigin``), which this function turns on; with an older Reformat plug-in, an image whose format doesn't start at
+(0, 0) is moved so that its format starts there. The Reformat is placed between the two nodes, and its
 label says what it does (e.g. "Reformat1 (PAR 2 to 1)"). When no Reformat is needed, it connects *input* directly and
 returns None.
 

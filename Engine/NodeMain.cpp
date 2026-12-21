@@ -59,9 +59,7 @@ Node::load(const CreateNodeArgs& args)
     assert(!_imp->effect);
     _imp->isPartOfProject = !args.getProperty<bool>(kCreateNodeArgsPropOutOfProject);
 
-#ifdef NATRON_ENABLE_IO_META_NODES
     _imp->ioContainer = args.getProperty<NodePtr>(kCreateNodeArgsPropMetaNodeContainer);
-#endif
 
     NodeCollectionPtr group = getGroup();
     std::string multiInstanceParentName = args.getProperty<std::string>(kCreateNodeArgsPropMultiInstanceParentName);
@@ -85,9 +83,6 @@ Node::load(const CreateNodeArgs& args)
     NodeSerializationPtr serialization = args.getProperty<NodeSerializationPtr>(kCreateNodeArgsPropNodeSerialization);
 
     bool isSilentCreation = args.getProperty<bool>(kCreateNodeArgsPropSilent);
-#ifndef NATRON_ENABLE_IO_META_NODES
-    bool hasUsedFileDialog = false;
-#endif
 
     bool hasDefaultFilename = false;
     {
@@ -118,7 +113,6 @@ Node::load(const CreateNodeArgs& args)
         }
 
 
-#ifdef NATRON_ENABLE_IO_META_NODES
         NodePtr ioContainer = _imp->ioContainer.lock();
         if (ioContainer) {
             ReadNode* isReader = dynamic_cast<ReadNode*>( ioContainer->getEffectInstance().get() );
@@ -132,7 +126,6 @@ Node::load(const CreateNodeArgs& args)
                 }
             }
         }
-#endif
         initNodeScriptName(serialization.get(), QString::fromUtf8(argFixedName.c_str()));
 
         _imp->effect->initializeData();
@@ -178,34 +171,9 @@ Node::load(const CreateNodeArgs& args)
 
 
 
-#ifndef NATRON_ENABLE_IO_META_NODES
-        std::string images;
-        if (_imp->effect->isReader() && canOpenFileDialog) {
-            images = getApp()->openImageFileDialog();
-        } else if (_imp->effect->isWriter() && canOpenFileDialog) {
-            images = getApp()->saveImageFileDialog();
-        }
-        if ( !images.empty() ) {
-            hasUsedFileDialog = true;
-            KnobSerializationPtr defaultFile = createDefaultValueForParam(kOfxImageEffectFileParamName, images);
-            CreateNodeArgs::DefaultValuesList list;
-            list.push_back(defaultFile);
-
-            std::string canonicalFilename = images;
-            getApp()->getProject()->canonicalizePath(canonicalFilename);
-            int firstFrame, lastFrame;
-            Node::getOriginalFrameRangeForReader(getPluginID(), canonicalFilename, &firstFrame, &lastFrame);
-            list.push_back( createDefaultValueForParam(kReaderParamNameOriginalFrameRange, firstFrame, lastFrame) );
-            setValuesFromSerialization(args);
-        }
-#endif
     } else {
         //ofx plugin
-#ifndef NATRON_ENABLE_IO_META_NODES
-        _imp->effect = appPTR->createOFXEffect(thisShared, args, canOpenFileDialog, &hasUsedFileDialog);
-#else
         _imp->effect = appPTR->createOFXEffect(thisShared, args);
-#endif
         assert(_imp->effect);
         // Made by the script of a PyPlug while a project loads: the plug-in, which saw the values it was created with
         // in its create instance action, is told of the values that the script and the project set once the inputs are

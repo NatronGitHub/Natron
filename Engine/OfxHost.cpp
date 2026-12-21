@@ -937,13 +937,7 @@ OfxHost::getPluginContextAndDescribe(OFX::Host::ImageEffect::ImageEffectPlugin* 
 
 AbstractOfxEffectInstancePtr
 OfxHost::createOfxEffect(NodePtr node,
-                         const CreateNodeArgs& args
-#ifndef NATRON_ENABLE_IO_META_NODES
-                         ,
-                         bool allowFileDialogs,
-                         bool *hasUsedFileDialog
-#endif
-                         )
+                         const CreateNodeArgs& args)
 {
     assert(node);
     const Plugin* natronPlugin = node->getPlugin();
@@ -966,10 +960,6 @@ OfxHost::createOfxEffect(NodePtr node,
     }
 
     hostSideEffect->createOfxImageEffectInstance(plugin, desc, ctx, serialization.get(), args
-#ifndef NATRON_ENABLE_IO_META_NODES
-                                                 , allowFileDialogs,
-                                                 hasUsedFileDialog
-#endif
                                                  );
 
     return hostSideEffect;

@@ -76,12 +76,10 @@ appendNodeNames(const std::set<KnobHolder*>& holders,
         if ( !node || (node->getApp().get() != app) ) {
             continue;
         }
-#ifdef NATRON_ENABLE_IO_META_NODES
         NodePtr container = node->getIOContainer();
         if (container) {
             node = container;
         }
-#endif
         const std::string name = node->getFullyQualifiedName();
         if ( std::find(names->begin(), names->end(), name) == names->end() ) {
             names->push_back(name);

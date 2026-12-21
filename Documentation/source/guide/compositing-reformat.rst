@@ -343,9 +343,11 @@ The new input is the one that is resampled, even if its pixel aspect ratio is
 the smaller one: a square-pixel image connected to a node whose other inputs
 have a pixel aspect ratio of 2 loses half of its horizontal resolution. To
 keep it, cancel, and resample the other inputs instead with Reformat nodes of
-your own. The inserted Reformat moves an image whose format does not start at
-(0, 0) (some EXR files have such a display window) so that its format starts
-there.
+your own. An image whose format does not start at (0, 0) (some EXR files have
+such a display window) keeps its place, within half an output pixel, when the
+Reformat plug-in has the *Keep Origin* checkbox, which the inserted Reformat
+turns on; with an older Reformat plug-in, it is moved so that its format
+starts at (0, 0).
 
 The connections that Natron makes for you ask the same question: when a node
 is created with another node selected and gets connected to it (a PyPlug

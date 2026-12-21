@@ -208,7 +208,6 @@ public:
         EffectInstancePtr holder = getKnobHolder();
 
         assert(holder);
-#ifdef NATRON_ENABLE_IO_META_NODES
         std::shared_ptr<TYPE> isType = holder->getKnobByNameAndType<TYPE>(scriptName);
         if (isType) {
             //Remove from the parent if it exists, because it will be added again afterwards
@@ -216,9 +215,6 @@ public:
 
             return isType;
         }
-#else
-        Q_UNUSED(scriptName);
-#endif
         std::shared_ptr<TYPE> ret = AppManager::createKnob<TYPE>(holder.get(), getParamLabel(param), dimension);
         ret->setName(scriptName);
 

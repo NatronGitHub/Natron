@@ -3001,11 +3001,7 @@ Node::createNodePage(const KnobPagePtr& settingsPage)
         _imp->nodeRemovalCallback = onNodeDeleted;
         settingsPage->addKnob(onNodeDeleted);
     }
-    if (_imp->effect->isWriter()
-#ifdef NATRON_ENABLE_IO_META_NODES
-        && !getIOContainer()
-#endif
-        ) {
+    if ( _imp->effect->isWriter() && !getIOContainer() ) {
         KnobStringPtr beforeFrameRender =  AppManager::createKnob<KnobString>(_imp->effect.get(), tr("Before frame render"), 1, false);
 
         beforeFrameRender->setName("beforeFrameRender");
@@ -3171,37 +3167,6 @@ Node::createMaskSelectors(const std::vector<std::pair<bool, bool> >& hasMaskChan
     } // for (int i = 0; i < inputsCount; ++i) {
 } // Node::createMaskSelectors
 
-#ifndef NATRON_ENABLE_IO_META_NODES
-void
-Node::createWriterFrameStepKnob(const KnobPagePtr& mainPage)
-{
-    ///Find a  "lastFrame" parameter and add it after it
-    KnobIntPtr frameIncrKnob = AppManager::createKnob<KnobInt>(_imp->effect.get(), tr(kNatronWriteParamFrameStepLabel), 1, false);
-
-    frameIncrKnob->setName(kNatronWriteParamFrameStep);
-    frameIncrKnob->setHintToolTip( tr(kNatronWriteParamFrameStepHint) );
-    frameIncrKnob->setAnimationEnabled(false);
-    frameIncrKnob->setMinimum(1);
-    frameIncrKnob->setDefaultValue(1);
-    if (mainPage) {
-        std::vector<KnobIPtr> children = mainPage->getChildren();
-        bool foundLastFrame = false;
-        for (std::size_t i = 0; i < children.size(); ++i) {
-            if (children[i]->getName() == "lastFrame") {
-                mainPage->insertKnob(i + 1, frameIncrKnob);
-                foundLastFrame = true;
-                break;
-            }
-        }
-        if (!foundLastFrame) {
-            mainPage->addKnob(frameIncrKnob);
-        }
-    }
-    _imp->frameIncrKnob = frameIncrKnob;
-}
-
-#endif
-
 KnobPagePtr
 Node::getOrCreateMainPage()
 {
@@ -3337,9 +3302,7 @@ void
 Node::initializeDefaultKnobs(bool loadingSerialization)
 {
     //Readers and Writers don't have default knobs since these knobs are on the ReadNode/WriteNode itself
-#ifdef NATRON_ENABLE_IO_META_NODES
     NodePtr ioContainer = getIOContainer();
-#endif
 
     //Add the "Node" page
     KnobPagePtr settingsPage = AppManager::createKnob<KnobPage>(_imp->effect.get(), tr(NATRON_PARAMETER_PAGE_NAME_EXTRA), 1, false);
@@ -3485,15 +3448,8 @@ Node::initializeDefaultKnobs(bool loadingSerialization)
         createInfoPage();
     }
 
-    if (_imp->effect->isWriter()
-#ifdef NATRON_ENABLE_IO_META_NODES
-        && !ioContainer
-#endif
-        ) {
+    if ( _imp->effect->isWriter() && !ioContainer ) {
         //Create a frame step parameter for writers, and control it in OutputSchedulerThread.cpp
-#ifndef NATRON_ENABLE_IO_META_NODES
-        createWriterFrameStepKnob(mainPage);
-#endif
         if (!mainPage) {
             mainPage = getOrCreateMainPage();
         }
@@ -3841,7 +3797,6 @@ Node::setEffect(const EffectInstancePtr& effect)
     effect->initializeData();
 
 
-#ifdef NATRON_ENABLE_IO_META_NODES
     NodePtr thisShared = shared_from_this();
     NodePtr ioContainer = _imp->ioContainer.lock();
     if (ioContainer) {
@@ -3856,7 +3811,6 @@ Node::setEffect(const EffectInstancePtr& effect)
             }
         }
     }
-#endif
 }
 
 EffectInstancePtr
@@ -5101,13 +5055,11 @@ Node::message(MessageTypeEnum type,
         return true;
     }
 
-#ifdef NATRON_ENABLE_IO_META_NODES
     NodePtr ioContainer = getIOContainer();
     if (ioContainer) {
         ioContainer->message(type, content);
         return true;
     }
-#endif
     // Some nodes may be hidden from the user but may still report errors (such that the group is in fact hidden to the user)
     if ( !isPartOfProject() && getGroup() ) {
         NodeGroup* isGroup = dynamic_cast<NodeGroup*>( getGroup().get() );
@@ -5164,13 +5116,11 @@ Node::question(const std::string & content) const
         return eStandardButtonNoButton;
     }
 
-#ifdef NATRON_ENABLE_IO_META_NODES
     // the user is asked through the Read/Write container node: its answer is the answer
     NodePtr ioContainer = getIOContainer();
     if (ioContainer) {
         return ioContainer->question(content);
     }
-#endif
     // Some nodes may be hidden from the user but may still report errors (such that the group is in fact hidden to the user)
     if ( !isPartOfProject() && getGroup() ) {
         NodeGroup* isGroup = dynamic_cast<NodeGroup*>( getGroup().get() );
@@ -5222,14 +5172,12 @@ Node::setPersistentMessage(MessageTypeEnum type,
 
     if ( !appPTR->isBackground() ) {
         //if the message is just an information, display a popup instead.
-#ifdef NATRON_ENABLE_IO_META_NODES
         NodePtr ioContainer = getIOContainer();
         if (ioContainer) {
             ioContainer->setPersistentMessage(type, content);
 
             return;
         }
-#endif
         // Some nodes may be hidden from the user but may still report errors (such that the group is in fact hidden to the user)
         if ( !isPartOfProject() && getGroup() ) {
             NodeGroup* isGroup = dynamic_cast<NodeGroup*>( getGroup().get() );
@@ -5257,13 +5205,11 @@ Node::setPersistentMessage(MessageTypeEnum type,
     } else {
         // nothing shows the message on the node: name the node, as the user sees it (#2067)
         const Node* node = this;
-#ifdef NATRON_ENABLE_IO_META_NODES
         // the Read or Write node, rather than its decoder or encoder
         const NodePtr ioContainer = getIOContainer();
         if (ioContainer) {
             node = ioContainer.get();
         }
-#endif
         std::string name = node->getFullyQualifiedName();
         const std::string label = node->getLabel_mt_safe();
         if ( label != node->getScriptName_mt_safe() ) {
@@ -5276,12 +5222,10 @@ Node::setPersistentMessage(MessageTypeEnum type,
 bool
 Node::hasPersistentMessage() const
 {
-#ifdef NATRON_ENABLE_IO_META_NODES
     NodePtr ioContainer = getIOContainer();
     if (ioContainer) {
         return ioContainer->hasPersistentMessage();
     }
-#endif
     QMutexLocker k(&_imp->persistentMessageMutex);
 
     return !_imp->persistentMessage.isEmpty();
@@ -5299,12 +5243,10 @@ Node::getPersistentMessage(QString* message,
                            int* type,
                            bool prefixLabelAndType) const
 {
-#ifdef NATRON_ENABLE_IO_META_NODES
     NodePtr ioContainer = getIOContainer();
     if (ioContainer) {
         return ioContainer->getPersistentMessage(message, type, prefixLabelAndType);
     }
-#endif
     QMutexLocker k(&_imp->persistentMessageMutex);
 
     *type = _imp->persistentMessageType;
@@ -5344,14 +5286,12 @@ Node::clearPersistentMessageUpstream()
 void
 Node::clearPersistentMessageInternal()
 {
-#ifdef NATRON_ENABLE_IO_META_NODES
     NodePtr ioContainer = getIOContainer();
     if (ioContainer) {
         ioContainer->clearPersistentMessageInternal();
 
         return;
     }
-#endif
     bool changed;
     {
         QMutexLocker k(&_imp->persistentMessageMutex);
@@ -5675,14 +5615,11 @@ Node::onMasterNodeDeactivated()
     _imp->effect->unslaveAllKnobs();
 }
 
-#ifdef NATRON_ENABLE_IO_META_NODES
 NodePtr
 Node::getIOContainer() const
 {
     return _imp->ioContainer.lock();
 }
-
-#endif
 
 NodePtr
 Node::getMasterNode() const
@@ -6857,12 +6794,10 @@ Node::isNodeDisabled() const
     if (isContainerGrp) {
         return thisDisabled || isContainerGrp->getNode()->isNodeDisabled();
     }
-#ifdef NATRON_ENABLE_IO_META_NODES
     NodePtr ioContainer = getIOContainer();
     if (ioContainer) {
         return ioContainer->isNodeDisabled();
     }
-#endif
 
     int lifeTimeFirst, lifeTimeEnd;
     bool lifeTimeEnabled = isLifetimeActivated(&lifeTimeFirst, &lifeTimeEnd);
