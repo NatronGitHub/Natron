@@ -905,6 +905,37 @@ Node::doDestroyNodeInternalEnd(bool autoReconnect)
         app->recheckInvalidExpressions();
     }
 
+    // The node goes for good: the expressions that read its knobs no longer depend on them, else the dependencies
+    // would outlive the knobs (KnobHelper::clearExpression()). deactivate() keeps them, for an undo that activates the
+    // node again. It also leaves the expressions of the parameters of the node's Group valid, for that undo: they are
+    // now invalid, as a project load that deletes the node makes them (unlinkDependentsOfDeletedNode()). After the
+    // check above, which would have found the node again.
+    {
+        const KnobHolder* parentGroup = dynamic_cast<const NodeGroup*>( getGroup().get() );
+        const KnobsVec knobs = getKnobs();
+        for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+            KnobHelper* knob = dynamic_cast<KnobHelper*>( it->get() );
+            if (!knob) {
+                continue;
+            }
+            KnobI::ListenerDimsMap listeners;
+            knob->getListeners(listeners);
+            for (KnobI::ListenerDimsMap::const_iterator l = listeners.begin(); l != listeners.end(); ++l) {
+                const KnobIPtr listener = l->first.lock();
+                if ( !listener || !parentGroup || (listener->getHolder() != parentGroup) ) {
+                    continue;
+                }
+                for (std::size_t dim = 0; dim < l->second.size(); ++dim) {
+                    if ( l->second[dim].isListening && l->second[dim].isExpr && !listener->getExpression( (int)dim ).empty() ) {
+                        listener->setExpressionInvalid( (int)dim, false, tr("Missing node %1 in expression.")
+                                                        .arg( QString::fromUtf8( getFullyQualifiedName().c_str() ) ).toStdString() );
+                    }
+                }
+            }
+            knob->removeDependenciesOfListeners();
+        }
+    }
+
     // The Python variable of the node is not deleted here: deactivate() deleted it (above, or when the node was
     // deleted in the node graph or by a deferred destroyNode()), and its script name may now be the name of
     // another node, whose variable this would delete (#1805). Without an app, there is no variable to delete.

@@ -36,6 +36,7 @@
 #include <unordered_set>
 #include <iostream>
 #include <set>
+#include <utility> // move
 #include <vector>
 
 #include "Global/Macros.h"
@@ -52,6 +53,7 @@
 #include <ofxNatron.h>
 
 #include "Global/FStreamsSupport.h"
+#include "Global/PythonUtils.h"
 #ifdef DEBUG
 #include "Global/FloatingPointExceptions.h"
 #endif
@@ -5610,8 +5612,11 @@ Node::onKnobSlaved(const KnobIPtr& slave,
         }
     }
 
-    assert( master->getHolder() );
-
+    // A Roto item's parameter has no holder (an expression reads it with Python's ItemBase.getParam()): no node to
+    // link to
+    if ( !master->getHolder() ) {
+        return;
+    }
 
     ///If the holder isn't an effect, ignore it too
     EffectInstance* isEffect = dynamic_cast<EffectInstance*>( master->getHolder() );
@@ -5619,7 +5624,9 @@ Node::onKnobSlaved(const KnobIPtr& slave,
     if (!isEffect) {
         TrackMarker* isMarker = dynamic_cast<TrackMarker*>( master->getHolder() );
         if (isMarker) {
-            parentNode = isMarker->getContext()->getNode();
+            // the tracker may be gone while one of its tracks is destroyed (TrackMarker::~TrackMarker())
+            const TrackerContextPtr context = isMarker->getContext();
+            parentNode = context ? context->getNode() : NodePtr();
         }
     } else {
         parentNode = isEffect->getNode();
@@ -8340,7 +8347,11 @@ Node::removeParameterFromPython(const std::string& parameterName)
         qDebug() << QString::fromUtf8("removeParameterFromPython(): attribute ") + QString::fromUtf8( nodeFullName.c_str() ) + QString::fromUtf8(" is not defined");
         throw std::logic_error(std::string("removeParameterFromPython(): attribute ") + nodeFullName + " is not defined");
     }
-    assert( PyObject_HasAttrString( nodeObj.get(), parameterName.c_str() ) );
+    // only an attribute that is a parameter: a parameter that a project or a script named after another attribute of
+    // the node (a node of its group, a method of Effect) has none, and that attribute stays (#2615)
+    if (getPythonAttribute(parameterName, std::string()) != ePythonAttributeParam) {
+        return;
+    }
     std::string script = NATRON_PYTHON_NAMESPACE::pythonDelAttr(nodeFullName, parameterName);
     if ( !appPTR->isBackground() ) {
         getApp()->printAutoDeclaredVariable(script);
@@ -8348,6 +8359,103 @@ Node::removeParameterFromPython(const std::string& parameterName)
     std::string err;
     if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, 0) ) {
         qDebug() << err.c_str();
+    }
+}
+
+// The Python object of node (a new reference), or null if it has none: app1.Group1.Blur1, or for the decoder or encoder
+// of a Read or Write node the object of its container, which has its parameters (see Node::declarePythonFields()).
+// The GIL must be held.
+static PythonObjectRef
+getPythonObjectOfNode(const Node& node)
+{
+    if ( node.getScriptName_mt_safe().empty() || !node.getApp() ) {
+        return PythonObjectRef();
+    }
+    const NodePtr ioContainer = node.getIOContainer();
+    const std::string name = node.getApp()->getAppIDString() + "." + ( ioContainer ? ioContainer->getFullyQualifiedName() : node.getFullyQualifiedName() );
+    bool defined = false;
+    PythonObjectRef obj = NATRON_PYTHON_NAMESPACE::getAttrRecursive(name, NATRON_PYTHON_NAMESPACE::getMainModule(), &defined);
+
+    return defined ? std::move(obj) : PythonObjectRef();
+}
+
+// Whether attr is a parameter (NatronEngine.Param) whose script name is paramScriptName, or any parameter if it is
+// empty. The GIL must be held.
+static bool
+isPythonParam(PyObject* attr,
+              const std::string& paramScriptName)
+{
+    const PythonObjectRef module( PyImport_ImportModule(NATRON_ENGINE_PYTHON_MODULE_NAME) );
+    const PythonObjectRef paramType( module.get() ? PyObject_GetAttrString(module.get(), "Param") : nullptr );
+    bool isParam = paramType.get() && (PyObject_IsInstance(attr, paramType.get()) == 1);
+
+    if ( isParam && !paramScriptName.empty() ) {
+        const PythonObjectRef scriptName( PyObject_CallMethod(attr, "getScriptName", nullptr) );
+        isParam = scriptName.get() && PyUnicode_Check( scriptName.get() ) &&
+                  (NATRON_PYTHON_NAMESPACE::PyStringToStdString( scriptName.get() ) == paramScriptName);
+    }
+    if ( PyErr_Occurred() ) {
+        PyErr_Clear();
+    }
+
+    return isParam;
+}
+
+Node::PythonAttributeEnum
+Node::getPythonAttribute(const std::string& attrName,
+                         const std::string& paramScriptName) const
+{
+#ifdef NATRON_RUN_WITHOUT_PYTHON
+
+    return ePythonAttributeNone;
+#endif
+    if ( attrName.empty() || !Py_IsInitialized() ) {
+        return ePythonAttributeNone;
+    }
+    PythonGILLocker pgl;
+    const PythonObjectRef nodeObj = getPythonObjectOfNode(*this);
+    if ( !nodeObj.get() || !PyObject_HasAttrString( nodeObj.get(), attrName.c_str() ) ) {
+        return ePythonAttributeNone;
+    }
+    const PythonObjectRef attr( PyObject_GetAttrString( nodeObj.get(), attrName.c_str() ) );
+    if ( !attr.get() ) {
+        PyErr_Clear();
+
+        return ePythonAttributeOther;
+    }
+
+    return isPythonParam(attr.get(), paramScriptName) ? ePythonAttributeParam : ePythonAttributeOther;
+}
+
+void
+Node::movePythonAttributeOfParam(const std::string& oldAttrName,
+                                 const std::string& newAttrName,
+                                 const std::string& paramScriptName)
+{
+#ifdef NATRON_RUN_WITHOUT_PYTHON
+
+    return;
+#endif
+    if ( oldAttrName.empty() || (oldAttrName == newAttrName) || !Py_IsInitialized() ) {
+        return;
+    }
+    PythonGILLocker pgl;
+    const PythonObjectRef nodeObj = getPythonObjectOfNode(*this);
+    if ( !nodeObj.get() || !PyObject_HasAttrString( nodeObj.get(), oldAttrName.c_str() ) ) {
+        return;
+    }
+    const PythonObjectRef attr( PyObject_GetAttrString( nodeObj.get(), oldAttrName.c_str() ) );
+    if ( !attr.get() ) {
+        PyErr_Clear();
+
+        return;
+    }
+    if ( !isPythonParam(attr.get(), paramScriptName) ) {
+        return;
+    }
+    if ( (PyObject_DelAttrString( nodeObj.get(), oldAttrName.c_str() ) < 0) ||
+         ( !newAttrName.empty() && (PyObject_SetAttrString( nodeObj.get(), newAttrName.c_str(), attr.get() ) < 0) ) ) {
+        PyErr_Clear();
     }
 }
 

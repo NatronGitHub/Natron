@@ -165,6 +165,15 @@ TrackMarker::create(const TrackerContextPtr& context)
 
 TrackMarker::~TrackMarker()
 {
+    // The track goes for good (an undo keeps a removed track): the expressions that read its parameters, with Python's
+    // Track.getParam(), no longer depend on them
+    const KnobsVec knobs = getKnobs_mt_safe();
+    for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+        KnobHelper* helper = dynamic_cast<KnobHelper*>( it->get() );
+        if (helper) {
+            helper->removeDependenciesOfListeners();
+        }
+    }
 }
 
 void

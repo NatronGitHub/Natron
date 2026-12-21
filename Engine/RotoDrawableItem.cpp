@@ -190,6 +190,14 @@ RotoDrawableItem::RotoDrawableItem(const RotoContextPtr& context,
 
 RotoDrawableItem::~RotoDrawableItem()
 {
+    // The item goes for good (an undo keeps a removed item): the expressions that read its parameters, with Python's
+    // ItemBase.getParam(), no longer depend on them
+    for (const KnobIPtr& knob : _imp->knobs) {
+        KnobHelper* helper = dynamic_cast<KnobHelper*>( knob.get() );
+        if (helper) {
+            helper->removeDependenciesOfListeners();
+        }
+    }
 }
 
 void

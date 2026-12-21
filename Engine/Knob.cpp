@@ -736,8 +736,33 @@ KnobHelper::getExpressionRecursionLevel() const
 void
 KnobHelper::deleteKnob()
 {
+    KnobHolder* holder = getHolder();
+
+    // The parameters of a group or a page go first: each of them checks the invalid expressions again once it is gone
+    // (KnobHolder::deleteKnob()), and the expressions that read this knob must not be checked while it is still here.
+    if (holder) {
+        KnobGroup* isGrp =  dynamic_cast<KnobGroup*>(this);
+        KnobPage* isPage = dynamic_cast<KnobPage*>(this);
+        if (isGrp) {
+            KnobsVec children = isGrp->getChildren();
+            for (KnobsVec::iterator it = children.begin(); it != children.end(); ++it) {
+                holder->deleteKnob(it->get(), true);
+            }
+        } else if (isPage) {
+            KnobsVec children = isPage->getChildren();
+            for (KnobsVec::iterator it = children.begin(); it != children.end(); ++it) {
+                holder->deleteKnob(it->get(), true);
+            }
+        }
+    }
+
     KnobI::ListenerDimsMap listenersCpy;
     getListeners(listenersCpy); // under mastersMutex, which guards the listeners
+    // The expressions that read this knob keep their text but no longer depend on it. They are checked again once it
+    // has left its holder and Python (KnobHolder::deleteKnob()): before, they still found it, became valid and
+    // depended on it again, and the dependency outlived it. Before unSlave() below, which removes the listener of a
+    // dimension that is also linked to this knob, with its expression's dependency still there.
+    removeDependenciesOfListeners();
 
     for (ListenerDimsMap::iterator it = listenersCpy.begin(); it != listenersCpy.end(); ++it) {
         KnobIPtr knob = it->first.lock();
@@ -754,11 +779,6 @@ KnobHelper::deleteKnob()
         }
     }
 
-    KnobHolder* holder = getHolder();
-    if ( holder && holder->getApp() ) {
-        holder->getApp()->recheckInvalidExpressions();
-    }
-
     for (int i = 0; i < getDimension(); ++i) {
         clearExpression(i, true);
     }
@@ -766,28 +786,21 @@ KnobHelper::deleteKnob()
     resetParent();
 
     if (holder) {
-        KnobGroup* isGrp =  dynamic_cast<KnobGroup*>(this);
-        KnobPage* isPage = dynamic_cast<KnobPage*>(this);
-        if (isGrp) {
-            KnobsVec children = isGrp->getChildren();
-            for (KnobsVec::iterator it = children.begin(); it != children.end(); ++it) {
-                _imp->holder->deleteKnob(it->get(), true);
-            }
-        } else if (isPage) {
-            KnobsVec children = isPage->getChildren();
-            for (KnobsVec::iterator it = children.begin(); it != children.end(); ++it) {
-                _imp->holder->deleteKnob(it->get(), true);
-            }
-        }
-
         EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
         if (effect) {
             if ( useHostOverlayHandle() ) {
                 effect->getNode()->removePositionHostOverlay(this);
             }
-            effect->getNode()->removeParameterFromPython( getName() );
-            if ( getPythonName() != getName() ) {
-                effect->getNode()->removeParameterFromPython( getPythonName() );
+            // only the attributes that are this parameter (#2615): not that of another parameter, whose script name is
+            // this parameter's Python name (KnobI::getPythonName(), that of an OpenFX parameter); nor another
+            // attribute, which removeParameterFromPython() leaves too
+            const NodePtr node = effect->getNode();
+            if (node->getPythonAttribute( getName(), getName() ) == Node::ePythonAttributeParam) {
+                node->removeParameterFromPython( getName() );
+            }
+            if ( ( getPythonName() != getName() ) &&
+                 (node->getPythonAttribute( getPythonName(), getName() ) == Node::ePythonAttributeParam) ) {
+                node->removeParameterFromPython( getPythonName() );
             }
         }
     }
@@ -3721,6 +3734,12 @@ KnobHelper::clearExpression(int dimension,
         for (std::list<std::pair<KnobIWPtr, int> >::iterator it = dependencies.begin();
              it != dependencies.end(); ++it) {
             KnobIPtr otherKnob = it->first.lock();
+            if (!otherKnob) {
+                // The knobs that go for good remove the dependencies on them (removeDependenciesOfListeners(): a
+                // deleted parameter, the parameters of a destroyed node, Roto item or track): none is known to leave
+                // one. A knob freed some other way has no listeners left to update.
+                continue;
+            }
             KnobHelper* other = dynamic_cast<KnobHelper*>( otherKnob.get() );
             assert(other);
             if (!other) {
@@ -3743,6 +3762,44 @@ KnobHelper::clearExpression(int dimension,
         expressionChanged(dimension);
     }
 } // KnobHelper::clearExpression
+
+void
+KnobHelper::removeDependenciesOfListeners()
+{
+    const KnobIPtr thisShared = shared_from_this();
+    KnobI::ListenerDimsMap listeners;
+
+    getListeners(listeners);
+    for (KnobI::ListenerDimsMap::const_iterator l = listeners.begin(); l != listeners.end(); ++l) {
+        const KnobIPtr listenerShared = l->first.lock();
+        KnobHelper* listener = dynamic_cast<KnobHelper*>( listenerShared.get() );
+        if (!listener) {
+            continue;
+        }
+        for (int dimension = 0; dimension < listener->getDimension(); ++dimension) {
+            bool removed = false;
+            {
+                std::lock_guard<std::mutex> k(listener->_imp->expressionMutex); // as in clearExpression()
+                std::list<std::pair<KnobIWPtr, int> >& dependencies = listener->_imp->expressions[dimension].dependencies;
+                for (std::list<std::pair<KnobIWPtr, int> >::iterator it = dependencies.begin(); it != dependencies.end();) {
+                    if (it->first.lock() == thisShared) {
+                        it = dependencies.erase(it);
+                        removed = true;
+                    } else {
+                        ++it;
+                    }
+                }
+            }
+            if (!removed) {
+                continue;
+            }
+            removeListener(listener, dimension);
+            if ( listener->getHolder() ) {
+                listener->getHolder()->onKnobSlaved(listenerShared, thisShared, dimension, false);
+            }
+        }
+    }
+}
 
 // The holders of the knobs linked to knob (slaveTo(), not by an expression), and of the knobs linked to those, update
 // their animation flag: a linked knob animates with its master (hasAnimation()).
@@ -3956,6 +4013,9 @@ void
 KnobHelper::setName(const std::string & name,
                     bool throwExceptions)
 {
+    const std::string oldName = _imp->name;
+    const std::string oldOriginalName = _imp->originalName;
+
     _imp->originalName = name;
     _imp->name = NATRON_PYTHON_NAMESPACE::makeNameScriptFriendly(name);
 
@@ -3981,32 +4041,52 @@ KnobHelper::setName(const std::string & name,
         ++no;
     } while (foundItem);
 
-
+    _imp->name = finalName;
+#ifndef NATRON_RUN_WITHOUT_PYTHON
     EffectInstance* effect = dynamic_cast<EffectInstance*>(_imp->holder);
-    if (effect) {
-        NodePtr node = effect->getNode();
-        std::string effectScriptName = node->getScriptName_mt_safe();
-        if ( !effectScriptName.empty() ) {
-            std::string newPotentialQualifiedName = node->getApp()->getAppIDString() +  node->getFullyQualifiedName();
-            newPotentialQualifiedName += '.';
-            newPotentialQualifiedName += finalName;
-
-            bool isAttrDefined = false;
-            const PythonObjectRef obj( NATRON_PYTHON_NAMESPACE::getAttrRecursive(newPotentialQualifiedName, appPTR->getMainModule(), &isAttrDefined) );
-            if (isAttrDefined) {
-                QString message = tr("A Python attribute with the name %1 already exists.").arg(QString::fromUtf8(newPotentialQualifiedName.c_str()));
-                if (throwExceptions) {
-                    throw std::runtime_error( message.toStdString() );
-                } else {
-                    appPTR->writeToErrorLog_mt_safe(QString::fromUtf8(getName().c_str()), QDateTime::currentDateTime(), message, false, LogEntry::LogEntryColor(), true /*printed*/ );
-                    std::cerr << message.toStdString() << std::endl;
-
-                    return;
-                }
+    const NodePtr node = effect ? effect->getNode() : NodePtr();
+    if (node) {
+        // Another Python attribute of the node with that name (a node of its group, a method of Effect such as
+        // getParam), also when the name does not change: a parameter that the parameter dialog creates is named after
+        // its label first, and has no attribute yet. The name looked up lacked the "." after the app, so that nothing
+        // was ever found and the parameter dialog never refused a name (#2615).
+        if (node->getPythonAttribute(finalName, finalName) == Node::ePythonAttributeOther) {
+            // A name that the user types in the parameter dialog is refused (see also AddKnobDialog::onOkClicked()).
+            if (throwExceptions) {
+                _imp->name = oldName;
+                _imp->originalName = oldOriginalName;
+                throw std::runtime_error( tr("A Python attribute with the name %1 already exists in %2.").arg( QString::fromUtf8( finalName.c_str() ) ).arg( QString::fromUtf8( node->getFullyQualifiedName().c_str() ) ).toStdString() );
             }
+            // The names that projects and scripts give their parameters are kept, as in Natron 2.5: the parameter then
+            // gets no attribute (Node::declarePythonFields()). Its attribute under its old name goes.
+            node->movePythonAttributeOfParam(oldName, std::string(), finalName);
+        } else {
+            // The attribute of a renamed parameter follows it: the one under its old name, if it is this parameter
+            // (whose script name is now the new one), moves to the new name. It stayed under the old name.
+            node->movePythonAttributeOfParam(oldName, finalName, finalName);
         }
     }
-    _imp->name = finalName;
+#endif // NATRON_RUN_WITHOUT_PYTHON
+    if (finalName == oldName) {
+        return;
+    }
+    // The expressions of the parameter are compiled with its name (thisParam, and the attribute that gets their
+    // function, Natron 2.5's app1.Node.param.expression0): compile them again, else they still read the parameter under
+    // its old name, which is gone or another object's (#2615). The parameter dialog sets them again on the parameter
+    // that it re-creates, but a rename by setName() did not.
+    const int ndims = getDimension();
+    std::vector<std::pair<std::string, bool> > expressions(ndims);
+    {
+        std::lock_guard<std::mutex> k(_imp->expressionMutex);
+        for (int i = 0; i < ndims; ++i) {
+            expressions[i] = std::make_pair(_imp->expressions[i].originalExpression, _imp->expressions[i].hasRet);
+        }
+    }
+    for (int i = 0; i < ndims; ++i) {
+        if ( !expressions[i].first.empty() ) {
+            setExpressionInternal(i, expressions[i].first, expressions[i].second, true /*clearResults*/, false /*failIfInvalid*/);
+        }
+    }
 } // KnobHelper::setName
 
 const std::string &
@@ -5712,7 +5792,9 @@ KnobHelper::createDuplicateOnHolder(KnobHolder* otherHolder,
     for (int i = 0; i < getDimension(); ++i) {
         output->setDimensionName( i, getDimensionName(i) );
     }
-    output->setName(newScriptName, true);
+    // the name the duplicate was created with (createXKnob() above), kept as in Natron 2.5 when it is another Python
+    // attribute of the node: the Tracker makes its duplicates while its node is created
+    output->setName(newScriptName);
     output->cloneDefaultValues(this);
     output->clone(this);
     if ( canAnimate() ) {
@@ -6339,6 +6421,11 @@ KnobHolder::deleteKnob(KnobI* knob,
             }
         }
     }
+    // the expressions that read it are invalid (KnobHelper::deleteKnob()); checked again now that neither the holder
+    // nor Python has it, they no longer find it
+    if ( sharedKnob && getApp() ) {
+        getApp()->recheckInvalidExpressions();
+    }
 
     DockablePanelI* panel = alsoDeleteGui ? _imp->getPanel() : 0;
     if (panel) {
@@ -6576,6 +6663,13 @@ createUserKnob(KnobHolder* holder,
     EffectInstance* isEffect = dynamic_cast<EffectInstance*>(holder);
     if (isEffect && userKnob) {
         isEffect->getNode()->declarePythonFields();
+    }
+    // The expressions that a deleted parameter of that name left invalid (KnobHelper::deleteKnob()) read this one:
+    // a script that deletes a parameter and creates it again keeps them working, as in Natron 2.5, where they never
+    // became invalid. A project being loaded sets its expressions once all its parameters exist.
+    const AppInstancePtr app = holder->getApp();
+    if ( app && !app->getProject()->isLoadingProject() ) {
+        app->recheckInvalidExpressions();
     }
 
     return ret;

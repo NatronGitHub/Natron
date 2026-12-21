@@ -3306,7 +3306,12 @@ EffectInstance::onKnobSlaved(const KnobIPtr& slave,
                              int dimension,
                              bool isSlave)
 {
-    getNode()->onKnobSlaved(slave, master, dimension, isSlave);
+    // the node may be gone while its effect is destroyed, when a Roto item or a track that its parameters read goes
+    // with it (KnobHelper::removeDependenciesOfListeners())
+    const NodePtr node = getNode();
+    if (node) {
+        node->onKnobSlaved(slave, master, dimension, isSlave);
+    }
 }
 
 void
