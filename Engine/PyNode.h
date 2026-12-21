@@ -506,6 +506,14 @@ private:
 };
 
 /**
+ * @brief The functions of the Effect of a destroyed node (freed, e.g. by Effect.destroy() outside an undo group) or of
+ * a deleted one (kept for undo) refuse to run: raiseIfNodeDeleted() for the node of effect, a destroyed node included.
+ * False if effect is null: not a node (e.g. the App, as a Group: Group::getNode()). identity: false for a deleted node,
+ * whose getScriptName(), getLabel() and getPluginID() still answer. The GIL must be held.
+ **/
+bool raiseIfEffectDeleted(const Effect* effect, bool identity = false);
+
+/**
  * @brief The hash of an Effect in Python (hash-function in typesystem_engine.xml): Effects that are equal
  * (they refer to the same node) have the same hash, so that they can be used in sets and as dict keys (#777).
  **/

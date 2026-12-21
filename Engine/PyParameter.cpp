@@ -2658,6 +2658,43 @@ checkProjectPathIsSet(const KnobStringBasePtr& knob,
     return false;
 }
 
+// A table parameter (the project's paths, views and layers, a multi-path parameter) refuses a value that is not a
+// table, which its readers can't decode: it raises ValueError and returns false (#3136). The script of a PyPlug being
+// created, and a project being loaded, set the value they have, as Natron 2.5 did, with a warning: a .ntp load
+// (isLoadingProject()), and the script of a project saved as Python, which may write such a value back and would no
+// longer open (it runs as a Python group, isCreatingPythonGroup(), see AppInstance::runPythonProjectScript()). Then
+// the checks of checkProjectPathIsSet().
+static bool
+checkValueFromScript(const KnobStringBasePtr& knob,
+                     const QString& value)
+{
+    KnobTable* table = dynamic_cast<KnobTable*>( knob.get() );
+    KnobPath* path = dynamic_cast<KnobPath*>(table);
+    if ( table && ( !path || path->isMultiPath() ) ) {
+        std::list<std::vector<std::string> > rows;
+        try {
+            table->decodeFromKnobTableFormat(value.toStdString(), &rows);
+        } catch (const std::exception& e) {
+            KnobHolder* holder = knob->getHolder();
+            AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
+            if ( !app || ( !app->isCreatingPythonGroup() && !app->getProject()->isLoadingProject() ) ) {
+                PyErr_SetString( PyExc_ValueError, e.what() );
+
+                return false;
+            }
+            std::string name = knob->getName();
+            EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
+            if ( effect && effect->getNode() ) {
+                name = effect->getNode()->getFullyQualifiedName() + '.' + name;
+            }
+            app->appendPlainTextToScriptEditor( QString::fromUtf8("Warning: %1: %2; the value is set as the script has it")
+                                                .arg( QString::fromUtf8( name.c_str() ), QString::fromUtf8( e.what() ) ).toStdString() );
+        }
+    }
+
+    return checkProjectPathIsSet(knob, value);
+}
+
 // Sets the value of knob. A text that the Python API sets, as a callback (KnobString::isCallbackNameOnly()), runs as in
 // Natron 2.5, unless the script of a file that Natron 2.6 or later saved is running (a PyPlug that it exported, a
 // Python project). The stricter rule is set before the text changes and the looser one only after, so that no thread
@@ -2688,7 +2725,7 @@ StringParamBase::set(const QString& x)
         return;
     }
 
-    if ( !checkProjectPathIsSet(knob, x) ) {
+    if ( !checkValueFromScript(knob, x) ) {
         return;
     }
     recordForUndoGroup(knob);
@@ -2704,7 +2741,7 @@ StringParamBase::set(const QString& x,
         return;
     }
 
-    if ( !checkProjectPathIsSet(knob, x) ) {
+    if ( !checkValueFromScript(knob, x) ) {
         return;
     }
     recordForUndoGroup(knob);
@@ -2730,7 +2767,7 @@ StringParamBase::setValue(const QString& value)
         return;
     }
 
-    if ( !checkProjectPathIsSet(knob, value) ) {
+    if ( !checkValueFromScript(knob, value) ) {
         return;
     }
     recordForUndoGroup(knob);
@@ -2757,7 +2794,7 @@ StringParamBase::setValueAtTime(const QString& value,
         return;
     }
 
-    if ( !checkProjectPathIsSet(knob, value) ) {
+    if ( !checkValueFromScript(knob, value) ) {
         return;
     }
     recordForUndoGroup(knob);
@@ -2771,7 +2808,7 @@ StringParamBase::setDefaultValue(const QString& value)
     if (!knob) {
         return;
     }
-    if ( !checkProjectPathIsSet(knob, value) ) {
+    if ( !checkValueFromScript(knob, value) ) {
         return;
     }
 

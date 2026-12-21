@@ -30,6 +30,7 @@
 #include "Global/Macros.h"
 
 #include <limits>
+#include <list>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -311,4 +312,53 @@ TEST_F(KnobInvalidExpressionTest, ValidationKeepsTheExpression)
 
     from->clearExpression(0, true);
     NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("del natronTest2840\n", &error, 0);
+}
+
+// An expression runs after its node is deleted and restored, as by an undo (#3130). Its function was found through
+// an attribute of the parameter's Python object ("app1.Node.param.expression0"), which went away with the node's
+// Python variable when the node was deleted: the Python variable of the restored node is a new object, without the
+// attribute, and the first evaluation failed with an AttributeError (the expression was then invalid until a re-check
+// validated it again, which printed the expression's own error a second time when it failed). The knob now keeps the
+// function and calls it. It also gets a whole frame as an int.
+TEST_F(KnobInvalidExpressionTest, ExpressionRunsAfterTheNodeIsRestored)
+{
+    if ( skipped() ) {
+        return;
+    }
+    KnobDoublePtr from = std::dynamic_pointer_cast<KnobDouble>( knob("doubleFrom") );
+    KnobDoublePtr to = std::dynamic_pointer_cast<KnobDouble>( knob("doubleTo") );
+    ASSERT_TRUE(from && to);
+    from->setValue(4.);
+    to->setExpression(0, "2. / (thisNode.doubleFrom.getValueAtTime(frame) - 2) + (10 if isinstance(frame, int) else 0)", false, true);
+    std::string error;
+    EXPECT_EQ( 11., to->getValueAtTime(1.) );
+    EXPECT_EQ( 1., to->getValueAtTime(1.5) ) << "a fractional frame is a float";
+    ASSERT_TRUE( to->isExpressionValid(0, &error) ) << error;
+
+    // deleted and restored, as by Delete and Undo in the node graph
+    _node->deactivate(std::list<NodePtr>(), true /*disconnectAll*/, false /*reconnect*/, true /*hideGui*/, false /*triggerRender*/);
+    _node->activate(std::list<NodePtr>(), true /*restoreAll*/, false /*triggerRender*/);
+    from->setValue(3.); // not in the expression cache
+    testing::internal::CaptureStderr();
+    const double restored = to->getValueAtTime(2.);
+    const std::string errOutput = testing::internal::GetCapturedStderr();
+    EXPECT_TRUE( to->isExpressionValid(0, &error) ) << error;
+    EXPECT_EQ( 12., restored );
+    EXPECT_EQ( std::string::npos, errOutput.find("AttributeError") ) << errOutput;
+
+    // its own error, once
+    from->setValue(2.);
+    testing::internal::CaptureStderr();
+    const double failed = to->getValueAtTime(3.);
+    Q_UNUSED(failed);
+    const std::string failure = testing::internal::GetCapturedStderr();
+    EXPECT_FALSE( to->isExpressionValid(0, &error) );
+    std::size_t errors = 0;
+    for (std::size_t pos = failure.find("ZeroDivisionError"); pos != std::string::npos; pos = failure.find("ZeroDivisionError", pos + 1)) {
+        ++errors;
+    }
+    EXPECT_EQ(1u, errors) << failure;
+    EXPECT_EQ( std::string::npos, failure.find("AttributeError") ) << failure;
+
+    to->clearExpression(0, true);
 }

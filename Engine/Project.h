@@ -344,7 +344,8 @@ public:
 
     /**
      * @brief Whether filePath is a project saved as a Python script (eProjectFileFormatPython): its first or
-     * second line is NATRON_PROJECT_PYTHON_MAGIC. loadProject() loads such a file by running it.
+     * second line is NATRON_PROJECT_PYTHON_MAGIC. loadProject() loads such a file by running it if its name has the
+     * .py extension, and refuses it otherwise.
      **/
     static bool isPythonProjectFile(const QString& filePath) WARN_UNUSED_RETURN;
 

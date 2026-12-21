@@ -964,7 +964,7 @@
             </modify-argument>
             <inject-code class="target" position="beginning">
                 %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME(%1);
-                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                if (PyErr_Occurred()) { // RuntimeError: not on the main thread
                     return 0;
                 }
                 %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
@@ -976,7 +976,7 @@
             </modify-argument>
             <inject-code class="target" position="beginning">
                 %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME(%1, %2);
-                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                if (PyErr_Occurred()) { // RuntimeError: not on the main thread
                     return 0;
                 }
                 %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
@@ -988,7 +988,7 @@
             </modify-argument>
             <inject-code class="target" position="beginning">
                 %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME();
-                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                if (PyErr_Occurred()) { // RuntimeError: not on the main thread
                     return 0;
                 }
                 %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);

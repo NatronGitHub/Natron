@@ -2625,7 +2625,7 @@ public:
 
     /**
      * @brief loadAnimation() from the strings of the first dimension that projects older than
-     * KNOB_SERIALIZATION_INTRODUCES_KEYFRAME_STRINGS saved, by time truncated to an integer ("StringsAnimation").
+     * KNOB_SERIALIZATION_NATRON26 saved, by time truncated to an integer ("StringsAnimation").
      **/
     void loadLegacyAnimation(const std::map<int, std::string> & keyframes);
 

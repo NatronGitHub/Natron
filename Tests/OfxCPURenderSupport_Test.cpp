@@ -463,7 +463,7 @@ struct NotOfferedPyPlugScope
                                                                                       "import " + moduleName + "\n", &err, &output) ) << err;
         plugin = appPTR->registerPlugin( dir, QStringList() << QString::fromUtf8("Other") << QString::fromUtf8("Test"),
                                          QString::fromUtf8(pyPlugID), QString::fromUtf8(label), QString(), QStringList(),
-                                         false, false, 0, false, 1, 0, false );
+                                         false, false, 0, false, 1, 0, false, true ); // replaces that of a previous run
         if (plugin) {
             plugin->setPythonModule(dir + module);
             plugin->setToolsetScript(toolset);

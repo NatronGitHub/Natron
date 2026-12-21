@@ -605,6 +605,10 @@ AppManager::~AppManager()
             delete *itver;
         }
     }
+    for (Plugin* plugin : _imp->_unusedPlugins) {
+        delete plugin;
+    }
+    _imp->_unusedPlugins.clear();
 
     _imp->_backgroundIPC.reset();
 
@@ -2322,7 +2326,8 @@ AppManager::registerPlugin(const QString& resourcesPath,
                            bool mustCreateMutex,
                            int major,
                            int minor,
-                           bool isDeprecated)
+                           bool isDeprecated,
+                           bool replaceSameVersion)
 {
     QRecursiveMutex* pluginMutex = nullptr;
 
@@ -2340,6 +2345,17 @@ AppManager::registerPlugin(const QString& resourcesPath,
 
     PluginsMap::iterator found = _imp->_plugins.find(stdID);
     if ( found != _imp->_plugins.end() ) {
+        PluginVersionsOrdered::iterator sameVersion = found->second.find(plugin);
+        if ( sameVersion != found->second.end() ) {
+            if (replaceSameVersion) {
+                // the nodes of the old one may still use it: it is kept until the end
+                _imp->_unusedPlugins.push_back(*sameVersion);
+                found->second.erase(sameVersion);
+            } else {
+                // the first one registered is kept (the set doesn't take this one), and this one is unused
+                _imp->_unusedPlugins.push_back(plugin);
+            }
+        }
         found->second.insert(plugin);
     } else {
         PluginVersionsOrdered set;

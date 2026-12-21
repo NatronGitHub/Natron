@@ -66,20 +66,6 @@ CLANG_DIAG_ON(uninitialized)
 NATRON_NAMESPACE_ENTER
 NATRON_PYTHON_NAMESPACE_ENTER
 
-// A destroyed or deleted (kept for undo) node can't be selected or rendered, nor such a Group used (see
-// raiseIfNodeDeleted())
-static bool
-raiseIfEffectDeleted(const Effect* effect)
-{
-    return effect && raiseIfNodeDeleted(effect->getInternalNode().get(), true);
-}
-
-static bool
-raiseIfGroupDeleted(Group* group)
-{
-    return raiseIfEffectDeleted( dynamic_cast<Effect*>(group) );
-}
-
 GuiApp::GuiApp(const GuiAppInstancePtr& app)
     : App(app)
     , _app(app)
@@ -358,7 +344,7 @@ GuiApp::getSelectedNodes(Group* group) const
     std::list<Effect*> ret;
     NodeGraph* graph = 0;
 
-    if ( raiseIfGroupDeleted(group) ) {
+    if ( raiseIfEffectDeleted( dynamic_cast<const Effect*>(group) ) ) {
         return ret;
     }
     if (group) {
@@ -482,7 +468,7 @@ GuiApp::setSelection(const std::list<Effect*>& nodes)
 void
 GuiApp::selectAllNodes(Group* group)
 {
-    if ( raiseIfNotMainThread("GuiApp.selectAllNodes()") || raiseIfGroupDeleted(group) || appPTR->isBackground() ) {
+    if ( raiseIfNotMainThread("GuiApp.selectAllNodes()") || raiseIfEffectDeleted( dynamic_cast<const Effect*>(group) ) || appPTR->isBackground() ) {
         return;
     }
     NodeGraph* graph = 0;
@@ -513,7 +499,7 @@ GuiApp::selectAllNodes(Group* group)
 void
 GuiApp::copySelectedNodes(Group* group)
 {
-    if ( raiseIfNotMainThread("GuiApp.copySelectedNodes()") || raiseIfGroupDeleted(group) || appPTR->isBackground() ) {
+    if ( raiseIfNotMainThread("GuiApp.copySelectedNodes()") || raiseIfEffectDeleted( dynamic_cast<const Effect*>(group) ) || appPTR->isBackground() ) {
         return;
     }
     NodeGraph* graph = 0;
@@ -543,7 +529,7 @@ GuiApp::copySelectedNodes(Group* group)
 void
 GuiApp::pasteNodes(Group* group)
 {
-    if ( raiseIfNotMainThread("GuiApp.pasteNodes()") || raiseIfGroupDeleted(group) || appPTR->isBackground() ) {
+    if ( raiseIfNotMainThread("GuiApp.pasteNodes()") || raiseIfEffectDeleted( dynamic_cast<const Effect*>(group) ) || appPTR->isBackground() ) {
         return;
     }
     NodeGraph* graph = 0;
@@ -604,7 +590,7 @@ GuiApp::deselectNode(Effect* effect)
 void
 GuiApp::clearSelection(Group* group)
 {
-    if ( raiseIfNotMainThread("GuiApp.clearSelection()") || raiseIfGroupDeleted(group) || appPTR->isBackground() ) {
+    if ( raiseIfNotMainThread("GuiApp.clearSelection()") || raiseIfEffectDeleted( dynamic_cast<const Effect*>(group) ) || appPTR->isBackground() ) {
         return;
     }
 

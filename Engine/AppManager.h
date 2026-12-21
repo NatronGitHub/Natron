@@ -449,6 +449,9 @@ public:
     {
     }
 
+    // Registers a plug-in and returns it. If a plug-in of the same ID and version (major and minor) is registered,
+    // the first one is kept and the returned one is not used, unless replaceSameVersion: then the returned one replaces
+    // it (the old one stays valid for the nodes that use it), e.g. a PyPlug registered again after its script changed.
     Plugin* registerPlugin(const QString& resourcesPath,
                            const QStringList & groups,
                            const QString & pluginID,
@@ -461,7 +464,8 @@ public:
                            bool mustCreateMutex,
                            int major,
                            int minor,
-                           bool isDeprecated);
+                           bool isDeprecated,
+                           bool replaceSameVersion = false);
 
     bool isNCacheFilesOpenedCapped() const;
     size_t getNCacheFilesOpened() const;
