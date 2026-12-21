@@ -1,5 +1,5 @@
 # Regression test for https://github.com/NatronGitHub/Natron/issues/2720: the Curve Editor moves the keyframes of a
-# Roto shape one at a time, and a keyframe that lands on another one replaces it (Bezier::moveKeyframe()).
+# Roto shape one at a time, and a keyframe that lands on another one replaces it (Bezier::moveKeyframes()).
 # - A drag of the selected keyframes at 10 and 20 by 10 frames (the cross at the center of their box): its undo moved
 #   the keyframe at 30 back to 20 before the one at 20 had gone back to 10, so the shape lost a keyframe and the points
 #   of the other one.

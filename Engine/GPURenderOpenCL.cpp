@@ -252,8 +252,10 @@ public:
     {
         const bool any = hasUsableDevice();
         bool images = false;
-        for (const CL::DeviceInfo& info : _devices.infos()) {
-            if ( info.imageSupport && (info.gpu || softwareAllowed()) ) {
+        // the devices of probe(), in the order of setDevices()
+        const std::vector<CL::DeviceInfo> infos = _devices.infos();
+        for (std::size_t i = 0; i < infos.size(); ++i) {
+            if ( infos[i].imageSupport && usable( (int)i ) ) {
                 images = true;
             }
         }

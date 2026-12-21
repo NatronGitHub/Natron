@@ -198,6 +198,7 @@ public:
     std::vector<GPUDeviceInfo> devices() const;
     /// a device can render: a GPU, or a software device that softwareAllowed() accepts
     bool usable(int device) const;
+    bool canRender(const GPUDeviceInfo& device) const { return !device.software || softwareAllowed(); }
     bool hasUsableDevice() const;
 
     /// the fallback match of a stored key that matches no device exactly (default: none)
@@ -241,6 +242,9 @@ protected:
     void log(OFX::Host::LogLevel level, const std::string& message) const;
 
 private:
+    /// usable(), with _mutex held
+    bool usableLocked(int device) const;
+
     const GPUApi _api;
     mutable std::mutex _mutex;
     std::vector<GPUDeviceInfo> _devices;

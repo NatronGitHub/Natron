@@ -404,6 +404,46 @@ TEST(ProjectPythonRoundTrip, StateExpressionsAndLinksAreKept)
     }
 }
 
+// An expression that fails at the frame the project opens on, but is defined at the others: the .ntp load keeps it
+// with its function (#2078), and so does a Python project, whose setExpression() refused it, so that the parameter lost
+// its expression, and the next save lost it for good.
+TEST(ProjectPythonRoundTrip, ExpressionFailingAtLoadFrameIsKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        appPTR->getTopLevelInstance()->getProject()->resetProject();
+        NodePtr node = NatronTest::createNode(PLUGINID_OFX_TRANSFORM);
+        ASSERT_TRUE(node);
+        KnobIPtr rotate = node->getKnobByName("rotate");
+        ASSERT_TRUE(rotate);
+        const double loadFrame = rotate->getCurrentTime();
+        // ZeroDivisionError at the current frame only
+        const std::string expression = "1. / (frame - " + std::to_string( (int)loadFrame ) + ")";
+        rotate->setExpression(0, expression, false, false);
+        ASSERT_EQ( expression, rotate->getExpression(0) );
+        rotate.reset();
+        const std::string name = node->getScriptName();
+        node.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        KnobDoublePtr loaded = std::dynamic_pointer_cast<KnobDouble>( knobOf(name, "rotate") );
+        ASSERT_TRUE(loaded);
+        ASSERT_EQ( loadFrame, loaded->getCurrentTime() ) << "the expression must fail at the frame the project opens on";
+        EXPECT_EQ( expression, loaded->getExpression(0) );
+        EXPECT_EQ( 0.5, loaded->getValueAtTime(loadFrame + 2.) ) << "the expression did not evaluate at another frame";
+        std::string error;
+        EXPECT_TRUE( loaded->isExpressionValid(0, &error) ) << error;
+    }
+}
+
 // The parameters of a Roto node, which also show the ones of its selected shape: a Python project creates the
 // shapes after it has set them, and the selection of a new shape gave the node the shape's centers, 0, and enabled
 // or disabled its parameters (#2015). The shapes are now created unselected (#2389), so the node keeps them.

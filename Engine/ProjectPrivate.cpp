@@ -283,17 +283,10 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
                             }
                         }
                     } else {
-                        KnobString* isString = dynamic_cast<KnobString*>( projectKnobs[i].get() );
-                        const std::string textBefore = isString ? isString->getValue() : std::string();
-                        // the stricter rule while the text changes (KnobString::isCallbackNameOnly()), the loaded one after
-                        const bool nameOnlyBefore = isString && isString->isCallbackNameOnly();
-                        if (isString) {
-                            isString->setCallbackNameOnly(true);
-                        }
-                        projectKnobs[i]->clone( (*it)->getKnob() );
-                        if (isString) {
-                            isString->setCallbackNameOnly( callbackNameOnlyAfterLoad(*isString, **it, textBefore, nameOnlyBefore) );
-                        }
+                        const KnobIPtr& knob = projectKnobs[i];
+                        loadKnobWithCallbackRule(*knob, **it, [&knob, &it]() {
+                            knob->clone( (*it)->getKnob() );
+                        });
                     }
                     //}
                     break;

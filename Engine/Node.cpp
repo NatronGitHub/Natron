@@ -1234,33 +1234,6 @@ Node::computeHashAfterInputChange()
 
 
 void
-Node::dropLinksMissingFrom(const NodeSerialization & state)
-{
-    std::unordered_set<std::string> withLinks;
-    for (const KnobSerializationPtr& k : state.getKnobsValues()) {
-        if ( k->hasLinksOrExpressions() ) {
-            withLinks.insert( k->getName() );
-        }
-    }
-    for (const KnobIPtr& knob : getKnobs()) {
-        if ( knob->isUserKnob() || withLinks.count( knob->getName() ) ) {
-            continue;
-        }
-        if ( const KnobIPtr aliasMaster = knob->getAliasMaster() ) {
-            knob->setKnobAsAliasOfThis(aliasMaster, false);
-        }
-        for (int d = 0; d < knob->getDimension(); ++d) {
-            if ( knob->isSlave(d) ) {
-                knob->unSlave(d, false);
-            }
-            if ( !knob->getExpression(d).empty() ) {
-                knob->clearExpression(d, true);
-            }
-        }
-    }
-}
-
-void
 Node::restoreSerializationLinks(const NodeSerialization & serialization)
 {
     NodesList allNodes;
@@ -1358,14 +1331,13 @@ Node::loadPreset(const NodeSerialization & preset,
 }
 
 void
-Node::loadSavedValuesOverScript(const NodeSerialization & serialization,
-                                bool savedBy26)
+Node::loadSavedValuesOverScript(const NodeSerialization & serialization)
 {
     const KnobStates states = getKnobStates();
     {
         // (the plug-in is told below, of the values that changed)
         const BlockedPluginMenuChanges_RAII blocked( states.empty() ? KnobsVec() : getKnobs() );
-        loadKnobs(serialization, false, NodePtr(), savedBy26);
+        loadKnobs( serialization, false, NodePtr(), serialization.isSavedByNatron26OrLater() );
     }
     notifyKnobChangesSince(states, &serialization);
 }
@@ -1377,12 +1349,24 @@ Node::loadStateBeforePreset(const NodeSerialization & before,
     // the decoder (encoder) of a Read (Write) node is told of the values that change, as loadPreset() does, also those
     // that dropping the preset's expressions and links changes (#2423)
     const KnobStates states = getKnobStates();
-    // the expressions and links that the preset added, which the old state doesn't have (#2660)
-    dropLinksMissingFrom(before);
+    // the alias links that the preset added, which the old state doesn't have (#2660): loadKnobs() keeps the aliases,
+    // which the script of a PyPlug may have made, and removes the other links and the expressions
+    std::unordered_set<std::string> withLinks;
+    for (const KnobSerializationPtr& k : before.getKnobsValues()) {
+        if ( k->hasLinksOrExpressions() ) {
+            withLinks.insert( k->getName() );
+        }
+    }
+    for (const KnobIPtr& knob : getKnobs()) {
+        const KnobIPtr aliasMaster = knob->isUserKnob() ? KnobIPtr() : knob->getAliasMaster();
+        if ( aliasMaster && !withLinks.count( knob->getName() ) ) {
+            knob->setKnobAsAliasOfThis(aliasMaster, false);
+        }
+    }
     {
         // (the plug-in is told below, of the values that changed)
         const BlockedPluginMenuChanges_RAII blocked( states.empty() ? KnobsVec() : getKnobs() );
-        loadKnobs(before, true);
+        loadKnobs(before, true, NodePtr(), true);
     }
     _imp->effect->recreateUserKnobs(true);
     if (afterLoad) {
@@ -2054,32 +2038,24 @@ Node::loadKnob(const KnobIPtr & knob,
             }
         } else {
             KnobString* isString = dynamic_cast<KnobString*>( knob.get() );
-            const std::string textBefore = isString ? isString->getValue() : std::string();
-            // the stricter rule while the text changes (KnobString::isCallbackNameOnly()), the loaded one after
-            const bool nameOnlyBefore = isString && isString->isCallbackNameOnly();
-            if (isString) {
-                isString->setCallbackNameOnly(true);
-            }
-            // There is a case where the dimension of a parameter might have changed between versions, e.g:
-            // the size parameter of the Blur node was previously a Double1D and has become a Double2D to control
-            // both dimensions.
-            // For compatibility, we do not load only the first dimension, otherwise the result wouldn't be the same,
-            // instead we replicate the last dimension of the serialized knob to all other remaining dimensions to fit the
-            // knob's dimensions.
-            if ( serializedKnob->getDimension() < knob->getDimension() ) {
-                int nSerDims = serializedKnob->getDimension();
-                for (int i = 0; i < nSerDims; ++i) {
-                    knob->cloneAndUpdateGui(serializedKnob.get(), i);
+            loadKnobWithCallbackRule(*knob, **it, [&knob, &serializedKnob]() {
+                // There is a case where the dimension of a parameter might have changed between versions, e.g: the size
+                // parameter of the Blur node was previously a Double1D and has become a Double2D to control both
+                // dimensions. For compatibility, we do not load only the first dimension, otherwise the result wouldn't
+                // be the same, instead we replicate the last dimension of the serialized knob to all other remaining
+                // dimensions to fit the knob's dimensions.
+                if ( serializedKnob->getDimension() < knob->getDimension() ) {
+                    int nSerDims = serializedKnob->getDimension();
+                    for (int i = 0; i < nSerDims; ++i) {
+                        knob->cloneAndUpdateGui(serializedKnob.get(), i);
+                    }
+                    for (int i = nSerDims; i < knob->getDimension(); ++i) {
+                        knob->cloneAndUpdateGui(serializedKnob.get(), i, nSerDims - 1);
+                    }
+                } else {
+                    knob->cloneAndUpdateGui( serializedKnob.get() );
                 }
-                for (int i = nSerDims; i < knob->getDimension(); ++i) {
-                    knob->cloneAndUpdateGui(serializedKnob.get(), i, nSerDims - 1);
-                }
-            } else {
-                knob->cloneAndUpdateGui( serializedKnob.get() );
-            }
-            if (isString) {
-                isString->setCallbackNameOnly( callbackNameOnlyAfterLoad(*isString, **it, textBefore, nameOnlyBefore) );
-            }
+            });
             // The interface of an OpenFX custom parameter is the plug-in's: hidden without an interact, the
             // plug-in's kOfxParamPropSecret and kOfxParamPropEnabled with one. Projects saved before custom
             // parameters with an interact were shown saved them all secret and disabled.

@@ -41,6 +41,7 @@
 #include <list>
 #include <map>
 #include <memory>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -477,10 +478,10 @@ writeFile(const QString& path,
     return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && (file.write(contents) == contents.size());
 }
 
-// Makes the contents of a project file saved as text by this Natron those of a project saved by Natron 2.5, which
-// Project::isLoadingProjectOlderThan26() tells apart: false if the saved Natron version is not found once
+// Makes the header of a project file saved as text by this Natron say that Natron 2.5 saved it
+// (Project::isLoadingProjectOlderThan26()), and only the header: false if the saved Natron version is not found once
 [[nodiscard]] inline bool
-markSavedByNatron25(QByteArray* contents)
+markHeaderSavedByNatron25(QByteArray* contents)
 {
     const QByteArray thisMinor = "<VersionMinor>" + QByteArray::number(NATRON_VERSION_MINOR) + "</VersionMinor>";
 
@@ -490,6 +491,27 @@ markSavedByNatron25(QByteArray* contents)
     contents->replace( thisMinor, QByteArray("<VersionMinor>5</VersionMinor>") );
 
     return true;
+}
+
+// Makes the contents of a project file saved as text by this Natron those of a project saved by Natron 2.5: its header
+// (markHeaderSavedByNatron25()), and its nodes, whose archive has the version of Natron 2.5, 15, without the fields of
+// the later versions (NodeSerialization::isSavedByNatron26OrLater() is false). False if the saved Natron version is not
+// found once, or if there is no node.
+[[nodiscard]] inline bool
+markSavedByNatron25(QByteArray* contents)
+{
+    std::string text = contents->toStdString();
+    // the first node of the archive has the version of the class
+    const std::regex nodeClass("(<item class_id=\"[0-9]+\" tracking_level=\"0\" version=\")[0-9]+(\">\\s*<Plugin_label>)");
+    if ( !std::regex_search(text, nodeClass) ) {
+        return false;
+    }
+    text = std::regex_replace(text, nodeClass, "$0115$02", std::regex_constants::format_first_only);
+    text = std::regex_replace( text, std::regex("<(ConvertedPyPlug[A-Za-z]*|SubGraphEditable)>[^<]*</\\1>|<(ConvertedPyPlug[A-Za-z]*|SubGraphEditable)/>"),
+                               std::string() );
+    *contents = QByteArray( text.c_str(), (int)text.size() );
+
+    return markHeaderSavedByNatron25(contents);
 }
 
 // The number of entries of the error log (AppManager::getErrorLog_mt_safe()) whose message contains text

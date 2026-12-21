@@ -2110,30 +2110,25 @@ hasOwnDerivatives(const KeyFrame& key,
 // stay below KnobBytes::maxExportLength(), for the script to fit in a QString.
 static std::size_t gExportedBytes = 0;
 
-// The functions of a script being exported (main thread), one per PyPlug and version, which create the Group of a
-// node of that PyPlug whose graph is not edited: its user parameters, its nodes and their links (see
-// pyPlugFunction()). Each node of the PyPlug calls it, then sets its own values: the script has each saved version of
-// a PyPlug once.
+// The functions of a script being exported (main thread), one per PyPlug, version and graph, which create the Group of
+// a node of that PyPlug whose graph is not edited: its user parameters, its nodes and their links (see
+// pyPlugFunction()). Each node of the PyPlug calls the function of its graph, then sets its own values: the script has
+// each graph of each saved version of a PyPlug once.
 struct PyPlugFunctions
 {
     typedef std::pair<std::string, int> Key; // PyPlug ID, version
-    typedef std::map<Key, QString> Bodies;
-
-    // the names of the functions, kept from pass to pass (see exportWithPyPlugFunctions())
-    std::map<Key, QString> names;
-    std::set<QString> usedNames;
-    // the body that a node must have to call the function: that of most nodes in the previous pass
-    Bodies chosen;
-    // in this pass: the bodies of the nodes, in the order they come, and how many have each
-    struct Count
+    struct Function
     {
-        std::vector<std::pair<QString, int> > bodies;
-        QHash<QString, std::size_t> index; // in bodies
+        Key key;
+        QString name;
+        QString body;
     };
-    std::map<Key, Count> counts;
-    // in this pass: the body of each function, and the functions in the order the script first calls them
-    Bodies used;
-    std::vector<Key> order;
+
+    // the functions, in the order the script first calls them
+    std::vector<Function> functions;
+    // the index in functions of the function of each body of each PyPlug and version
+    std::map<Key, QHash<QString, std::size_t> > byBody;
+    std::set<QString> usedNames;
     // the PyPlug nodes whose function bodies are being written, and whether a link of the last one names a node
     // outside it, which its function can't
     std::vector<NodePtr> roots;
@@ -2308,12 +2303,9 @@ exportKnobValues(int indentLevel,
                 // another index (ChoiceParam.setValueAtTime() takes it). For the menus whose options are known when the
                 // script runs: a StrChoice param (its value), and a menu with option IDs and fixed options, as its static
                 // value (param.set()). The keyframes of a menu whose options may come later (from the inputs) keep their
-                // indices, as those of a menu without option IDs. (The same test as KnobChoice::restoreKeyframeOptions()
-                // and ChoiceParam::setValueAtTime().)
+                // indices, as those of a menu without option IDs (KnobChoice::hasKnownOptions()).
                 std::map<double, std::string> keyOptionIDs;
-                if ( isChoice && !exportedByIndex(isChoice) &&
-                     ( (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) ||
-                       ( (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationMatch) && isChoice->hasFixedOptions() ) ) ) {
+                if ( isChoice && !exportedByIndex(isChoice) && isChoice->hasKnownOptions() ) {
                     const KnobChoice::KeyframeOptionIDs ids = isChoice->getKeyframeOptionIDs();
                     if ( i < (int)ids.size() ) {
                         keyOptionIDs = ids[i];
@@ -2536,22 +2528,12 @@ exportKnobValues(int indentLevel,
     return hasExportedValue;
 } // exportKnobValues
 
-// The definition lines of the dimension guardedDimension of a user parameter (its default, its range...). For a
-// parameter of 4 or more dimensions (guardedDimension > 0), which Natron 2.5 creates with one value (exportUserKnob()),
-// they only run if the parameter has that dimension: Natron 2.5 doesn't check the dimension of these calls.
+// The definition lines of a dimension of a user parameter (its default, its range...)
 static void
 writeDimensionLines(QTextStream& ts,
                     int indentLevel,
-                    int guardedDimension,
                     const QStringList& lines)
 {
-    if ( lines.isEmpty() ) {
-        return;
-    }
-    if (guardedDimension > 0) {
-        WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("if param.getNumDimensions() > ") + NUM_INT(guardedDimension) + QString::fromUtf8(":") );
-        ++indentLevel;
-    }
     for (const QString& line : lines) {
         WRITE_INDENT(indentLevel); WRITE_STRING(line);
     }
@@ -2610,14 +2592,9 @@ exportUserKnob(int indentLevel,
         }
         const QString nameAndLabel = ESC( isInt->getName() ) + QString::fromUtf8(", ") + ESC( isInt->getLabel() );
         if ( createToken.isEmpty() ) {
-            // e.g. a rectangle (4 values, #3048), by its dimension, which Natron 2.5 doesn't take: there, it gets one value,
-            // as the scripts that it wrote did, and only the lines of its first dimension (writeDimensionLines())
-            WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("try:");
-            WRITE_INDENT(indentLevel + 1); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createIntParam(") + nameAndLabel +
-                                                         QString::fromUtf8(", ") + NUM_INT( isInt->getDimension() ) + QString::fromUtf8(")") );
-            WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("except TypeError:");
-            WRITE_INDENT(indentLevel + 1); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createIntParam(") + nameAndLabel +
-                                                         QString::fromUtf8(")") );
+            // e.g. a rectangle (4 values, #3048), by its dimension (Natron 2.6 or later, as the rest of the file)
+            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createIntParam(") + nameAndLabel +
+                                                     QString::fromUtf8(", ") + NUM_INT( isInt->getDimension() ) + QString::fromUtf8(")") );
         } else {
             WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + createToken + nameAndLabel + QString::fromUtf8(")") );
         }
@@ -2647,7 +2624,7 @@ exportUserKnob(int indentLevel,
             }
             lines << QString::fromUtf8("param.setDefaultValue(") + NUM_INT(defaultValues[i]) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             lines << QString::fromUtf8("param.restoreDefaultValue(") + NUM_INT(i) + QString::fromUtf8(")");
-            writeDimensionLines(ts, indentLevel, createToken.isEmpty() ? i : 0, lines);
+            writeDimensionLines(ts, indentLevel, lines);
         }
     } else if (isDouble) {
         QString createToken;
@@ -2666,14 +2643,9 @@ exportUserKnob(int indentLevel,
         }
         const QString nameAndLabel = ESC( isDouble->getName() ) + QString::fromUtf8(", ") + ESC( isDouble->getLabel() );
         if ( createToken.isEmpty() ) {
-            // e.g. a rectangle (4 values, #3048), by its dimension, which Natron 2.5 doesn't take: there, it gets one value,
-            // as the scripts that it wrote did, and only the lines of its first dimension (writeDimensionLines())
-            WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("try:");
-            WRITE_INDENT(indentLevel + 1); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createDoubleParam(") + nameAndLabel +
-                                                         QString::fromUtf8(", ") + NUM_INT( isDouble->getDimension() ) + QString::fromUtf8(")") );
-            WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("except TypeError:");
-            WRITE_INDENT(indentLevel + 1); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createDoubleParam(") + nameAndLabel +
-                                                         QString::fromUtf8(")") );
+            // e.g. a rectangle (4 values, #3048), by its dimension (Natron 2.6 or later, as the rest of the file)
+            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createDoubleParam(") + nameAndLabel +
+                                                     QString::fromUtf8(", ") + NUM_INT( isDouble->getDimension() ) + QString::fromUtf8(")") );
         } else {
             WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + createToken + nameAndLabel + QString::fromUtf8(")") );
         }
@@ -2719,7 +2691,7 @@ exportUserKnob(int indentLevel,
                 lines << QString::fromUtf8("param.setDefaultValue(") + NUM_VALUE(defaultValues[i]) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
                 lines << QString::fromUtf8("param.restoreDefaultValue(") + NUM_INT(i) + QString::fromUtf8(")");
             }
-            writeDimensionLines(ts, indentLevel, createToken.isEmpty() ? i : 0, lines);
+            writeDimensionLines(ts, indentLevel, lines);
         }
     } else if (isBool) {
         WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createBooleanParam(") + ESC( isBool->getName() ) +
@@ -3689,10 +3661,10 @@ exportNodesLinks(int indentLevel,
 static void exportGroupInternal(int indentLevel, const NodeCollection* collection, int depth,
                                 bool exportViewers, QTextStream& ts, bool functionBody = false, ExportedLinks* links = nullptr);
 
-// The function that creates the Group of the PyPlug node node (see PyPlugFunctions), whose group is group, or an
-// empty name if node is written without it: its body (its user parameters, with their defaults, its nodes and their
-// links, as written for the Group of Export as PyPlug) differs from that of most nodes of that PyPlug and version (for
-// example, a script changed values in its graph), or a link in it names a node outside it.
+// The function that creates the Group of the PyPlug node node (see PyPlugFunctions), whose group is group: the one
+// of its body (its user parameters, with their defaults, its nodes and their links, as written for the Group of Export
+// as PyPlug), which the script defines the first time a node has that body. An empty name if node is written without
+// it: a link in it names a node outside it.
 static QString
 pyPlugFunction(const NodePtr& node,
                const NodeGroup* group,
@@ -3700,11 +3672,9 @@ pyPlugFunction(const NodePtr& node,
 {
     PyPlugFunctions& functions = *gPyPlugFunctions;
     const PyPlugFunctions::Key key( node->getPluginID(), static_cast<int>( node->getMajorVersion() ) );
-    // what writing the body changes, restored if the script doesn't use it
+    // what writing the body changes, restored if the script doesn't define it
     const std::size_t exportedBytes = gExportedBytes;
-    const std::map<PyPlugFunctions::Key, PyPlugFunctions::Count> counts = functions.counts;
-    const PyPlugFunctions::Bodies used = functions.used;
-    const std::vector<PyPlugFunctions::Key> order = functions.order;
+    const std::size_t nFunctions = functions.functions.size();
 
     QString body;
     bool escapes = false;
@@ -3719,47 +3689,29 @@ pyPlugFunction(const NodePtr& node,
         functions.escapes = outerEscapes;
         functions.roots.pop_back();
     }
-    // the body of the function: the one chosen in the previous pass, or else the first one of this pass
-    PyPlugFunctions::Bodies::const_iterator chosen = functions.chosen.find(key);
-    PyPlugFunctions::Bodies::iterator usedBody = functions.used.find(key);
-    const QString* functionBody = ( chosen != functions.chosen.end() ) ? &chosen->second :
-                                  ( usedBody != functions.used.end() ) ? &usedBody->second : nullptr;
-    const bool callsFunction = !escapes && ( !functionBody || (*functionBody == body) );
-    if (!callsFunction) {
-        // written without its function: its graph is written again, and counts again
+    if (escapes) {
+        // written without its function: its graph is written again, with the functions of the PyPlugs in it, which
+        // the script defines then
         gExportedBytes = exportedBytes;
-        functions.counts = counts;
-        functions.used = used;
-        functions.order = order;
-    }
-    if (!escapes) {
-        PyPlugFunctions::Count& count = functions.counts[key];
-        QHash<QString, std::size_t>::const_iterator found = count.index.constFind(body);
-        std::size_t i = count.bodies.size();
-        if ( found == count.index.constEnd() ) {
-            count.index.insert(body, i);
-            count.bodies.push_back( std::make_pair(body, 0) );
-        } else {
-            i = found.value();
+        for (std::size_t i = nFunctions; i < functions.functions.size(); ++i) {
+            const PyPlugFunctions::Function& f = functions.functions[i];
+            functions.byBody[f.key].remove(f.body);
+            functions.usedNames.erase(f.name);
         }
-        ++count.bodies[i].second;
-    }
-    if (!callsFunction) {
+        functions.functions.resize(nFunctions);
+
         return QString();
     }
-    if ( usedBody == functions.used.end() ) {
-        // its first call: the script defines it
-        functions.used[key] = body;
-        functions.order.push_back(key);
-    } else {
+    QHash<QString, std::size_t>& bodies = functions.byBody[key];
+    QHash<QString, std::size_t>::const_iterator found = bodies.constFind(body);
+    if ( found != bodies.constEnd() ) {
         // defined once
         gExportedBytes = exportedBytes;
+
+        return functions.functions[found.value()].name;
     }
-    std::map<PyPlugFunctions::Key, QString>::const_iterator name = functions.names.find(key);
-    if ( name != functions.names.end() ) {
-        return name->second;
-    }
-    // a valid Python name, which depends only on the PyPlug and its version, unless another PyPlug has it
+    // a valid Python name, which depends only on the PyPlug and its version, unless another PyPlug, or another body of
+    // the same one, has it
     QString base = QString::fromUtf8("_natronPyPlug_") + QString::fromUtf8( key.first.c_str() ) + QString::fromUtf8("_v") + NUM_INT(key.second);
     for (int i = 0; i < base.size(); ++i) {
         const QChar c = base[i];
@@ -3773,7 +3725,8 @@ pyPlugFunction(const NodePtr& node,
         functionName = base + QLatin1Char('_') + NUM_INT(i);
     }
     functions.usedNames.insert(functionName);
-    functions.names[key] = functionName;
+    bodies.insert( body, functions.functions.size() );
+    functions.functions.push_back( PyPlugFunctions::Function { key, functionName, body } );
 
     return functionName;
 } // pyPlugFunction
@@ -3890,12 +3843,11 @@ exportGroupInternal(int indentLevel,
         // A PyPlug node, whether its installed script made it or a project or a copy loaded it from its saved Group,
         // is written as a Group with its parameters and nodes, made that PyPlug once they are created (see below), as
         // an .ntp saves it: the script renders as saved, whatever version of the PyPlug is installed, or none (#2950,
-        // #2991). Its Group is made by the function of its PyPlug and version, written once, unless it has another
-        // graph than most nodes of that PyPlug.
+        // #2991). Its Group is made by the function of its PyPlug, version and graph, written once.
         const bool isPyPlugGroup = (*it)->isPyPlug() && (*it)->isEffectGroup();
         NodeGroup* isGrp = (*it)->isEffectGroup();
-        // the function that creates its Group, if it has the same graph as most nodes of its PyPlug (see
-        // pyPlugFunction()): before anything of the node is written, as its body is written apart
+        // the function that creates its Group, unless a link in it names a node outside it (see pyPlugFunction()):
+        // before anything of the node is written, as its body is written apart
         const QString function = (isPyPlugGroup && gPyPlugFunctions) ? pyPlugFunction(*it, isGrp, exportViewers) : QString();
         QString nodeName = QString::fromUtf8( isPyPlugGroup ? PLUGINID_NATRON_GROUP : (*it)->getPluginID().c_str() );
         const int nodeMajor = isPyPlugGroup ? -1 : (*it)->getMajorVersion();
@@ -4014,8 +3966,8 @@ exportGroupInternal(int indentLevel,
                                                              NUM_INT( (*it2)->getMajorVersion() ) + QString::fromUtf8(", ") + groupName +
                                                              QString::fromUtf8(", {\"" kCreateNodeArgsPropMultiInstanceParentName "\": " NATRON_ENGINE_PYTHON_MODULE_NAME ".StringNodeCreationProperty(") +
                                                              ESC( (*it)->getScriptName_mt_safe() ) + QString::fromUtf8(")})") );
-                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode.setScriptName(\"") + QString::fromUtf8( (*it2)->getScriptName_mt_safe().c_str() ) + QString::fromUtf8("\")") );
-                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode.setLabel(\"") + QString::fromUtf8( (*it2)->getLabel_mt_safe().c_str() ) + QString::fromUtf8("\")") );
+                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode.setScriptName(") + ESC( (*it2)->getScriptName_mt_safe() ) + QString::fromUtf8(")") );
+                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode.setLabel(") + ESC( (*it2)->getLabel_mt_safe() ) + QString::fromUtf8(")") );
                     exportAllNodeKnobs(indentLevel, *it2, ts, eExportedNodeKnobsAll, exportViewers);
                     // the name that the links below use (exportKnobLinks())
                     WRITE_INDENT(indentLevel); WRITE_STRING( groupName + QString::fromUtf8( (*it2)->getScriptName_mt_safe().c_str() ) + QString::fromUtf8(" = lastNode") );
@@ -4152,11 +4104,7 @@ exportGroupInternal(int indentLevel,
 } // exportGroupInternal
 
 // Writes a script with write() (main thread), which defines the functions of its PyPlugs (see PyPlugFunctions) with
-// the code that it appends to definitions, at the top level of the script. The function of a PyPlug has the body of
-// most of its nodes: when one is in the graph of another, the body of the outer one depends on the nodes of the inner
-// one that call its function, and the script is written again, until the bodies are those of most nodes. The script
-// is right whichever pass stops (a node calls the function only if its body is the function's): the limit of 4 passes
-// only bounds the time, and a script stopped there may just write more nodes in full.
+// the code that it appends to definitions, at the top level of the script.
 static void
 exportWithPyPlugFunctions(const std::function<void (QTextStream&)>& write,
                           QString& script,
@@ -4176,44 +4124,19 @@ exportWithPyPlugFunctions(const std::function<void (QTextStream&)>& write,
         }
     } scope(&functions);
 
-    for (int pass = 0;; ++pass) {
-        functions.counts.clear();
-        functions.used.clear();
-        functions.order.clear();
-        functions.roots.clear();
-        functions.escapes = false;
-        gExportedBytes = 0;
-        script.clear();
-        {
-            QTextStream ts(&script);
-            write(ts);
-        }
-        // the body of most nodes of each PyPlug, the first one if several have as many
-        PyPlugFunctions::Bodies most;
-        for (std::map<PyPlugFunctions::Key, PyPlugFunctions::Count>::const_iterator it = functions.counts.begin(); it != functions.counts.end(); ++it) {
-            const std::vector<std::pair<QString, int> >& bodies = it->second.bodies;
-            std::size_t best = 0;
-            for (std::size_t i = 1; i < bodies.size(); ++i) {
-                if (bodies[i].second > bodies[best].second) {
-                    best = i;
-                }
-            }
-            if ( !bodies.empty() ) {
-                most[it->first] = bodies[best].first;
-            }
-        }
-        if ( (most == functions.used) || (pass >= 3) ) {
-            break;
-        }
-        functions.chosen = most;
+    gExportedBytes = 0;
+    script.clear();
+    {
+        QTextStream ts(&script);
+        write(ts);
     }
 
     QTextStream ts(&definitions);
-    for (std::vector<PyPlugFunctions::Key>::const_iterator it = functions.order.begin(); it != functions.order.end(); ++it) {
-        WRITE_STRING( QString::fromUtf8("def ") + functions.names[*it] + QString::fromUtf8("(app, group):") );
+    for (const PyPlugFunctions::Function& f : functions.functions) {
+        WRITE_STRING( QString::fromUtf8("def ") + f.name + QString::fromUtf8("(app, group):") );
         WRITE_INDENT(1); WRITE_STRING( ESC( QString::fromUtf8("Creates the user parameters and the nodes of a node of the PyPlug %1, version %2, in its Group group.")
-                                            .arg( QString::fromUtf8( it->first.c_str() ) ).arg(it->second) ) );
-        ts << functions.used[*it];
+                                            .arg( QString::fromUtf8( f.key.first.c_str() ) ).arg(f.key.second) ) );
+        ts << f.body;
         WRITE_STATIC_LINE("");
         WRITE_STATIC_LINE("");
     }

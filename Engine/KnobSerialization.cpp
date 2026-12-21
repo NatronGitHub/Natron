@@ -1075,18 +1075,27 @@ restoreChoiceByOptionID(KnobChoice& knob,
 }
 
 // declared in KnobSerialization.h
-bool
-callbackNameOnlyAfterLoad(KnobString& knob,
-                          const KnobSerialization& serialization,
-                          const std::string& textBefore,
-                          bool nameOnlyBefore)
+void
+loadKnobWithCallbackRule(KnobI& knob,
+                         const KnobSerialization& serialization,
+                         const std::function<void()>& load)
 {
-    if (knob.getValue() == textBefore) {
-        return nameOnlyBefore;
-    }
-    const KnobString* saved = dynamic_cast<const KnobString*>( serialization.getKnob().get() );
+    KnobString* isString = dynamic_cast<KnobString*>(&knob);
+    if (!isString) {
+        load();
 
-    return saved && saved->isCallbackNameOnly();
+        return;
+    }
+    const std::string textBefore = isString->getValue();
+    const bool nameOnlyBefore = isString->isCallbackNameOnly();
+    isString->setCallbackNameOnly(true);
+    load();
+    if (isString->getValue() == textBefore) {
+        isString->setCallbackNameOnly(nameOnlyBefore);
+    } else {
+        const KnobString* saved = dynamic_cast<const KnobString*>( serialization.getKnob().get() );
+        isString->setCallbackNameOnly( saved && saved->isCallbackNameOnly() );
+    }
 }
 
 // declared in KnobSerialization.h

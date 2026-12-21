@@ -258,8 +258,12 @@ An expression is a Python script attached to one dimension
 ``Knob.cpp``). ``validateExpression`` wraps the script in a Python function
 ``expression<dimension>(frame, view)`` (adding ``ret =`` to a one-line
 expression), runs it once, and rejects it if it fails or if ``ret`` cannot be
-converted to the knob's type. The user-level syntax is described in
-:ref:`paramExpr`.
+converted to the knob's type. A load (an ``.ntp`` project, and Python's
+``setExpression()`` while a project or a PyPlug loads) sets it without
+``failIfInvalid``: the text is kept, the expression is marked invalid, and one
+that only fails at the current frame keeps its function, so that it evaluates at
+the other frames and becomes valid at the first one that succeeds. The
+user-level syntax is described in :ref:`paramExpr`.
 
 To find out what an expression depends on, ``parseListenersFromExpression``
 (``Knob.cpp``) rewrites the calls to ``get``, ``getValue``,

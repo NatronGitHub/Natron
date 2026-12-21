@@ -1154,8 +1154,8 @@ AppManager::loadInternalAfterInitGui(const CLArgs& cl)
         // versions use, and a run with its own caches (e.g. a test) must not make them clear their caches (#2276)
         oldCacheVersion = exchangeCacheVersionInFolder( getDiskCacheLocation() );
     } else if ( isTestMode() ) {
-        // a test does not record its cache version in the user's preferences (the next launch of an
-        // installed Natron would clear the user's caches)
+        // a test run has its own settings, without the user's cache version: reading them would clear the default disk
+        // cache, the user's
         oldCacheVersion = NATRON_CACHE_VERSION;
     } else {
         NatronQSettings settings;

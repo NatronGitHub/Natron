@@ -16,11 +16,11 @@
  * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
  * ***** END LICENSE BLOCK ***** */
 
-// Regression test, found while fixing https://github.com/NatronGitHub/Natron/issues/2720: Bezier::moveKeyframe(), which
-// the Curve Editor uses to move and scale a Roto shape's keyframes, gave the new time a wrong orientation of the shape
-// (the side its feather goes to): the old time converted to a bool (clockwise at any time but 0) when the orientation
-// at the old time was known, "not clockwise" otherwise. The new time now gets the orientation of the old
-// one, or none, which is then computed from the points.
+// Regression test, found while fixing https://github.com/NatronGitHub/Natron/issues/2720: Bezier::moveKeyframe() (now
+// moveKeyframes()), which the Curve Editor uses to move and scale a Roto shape's keyframes, gave the new time a wrong
+// orientation of the shape (the side its feather goes to): the old time converted to a bool (clockwise at any time but
+// 0) when the orientation at the old time was known, "not clockwise" otherwise. The new time now gets the orientation
+// of the old one, or none, which is then computed from the points.
 
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
 // "Since Python may define some pre-processor definitions which affect the standard headers on some systems, you must include Python.h before any standard headers are included."
@@ -106,9 +106,9 @@ TEST(BezierMoveKeyframe, KeepsTheOrientation)
 
         const bool clockwise = shape->isFeatherPolygonClockwiseOriented(false, 10.); // computed at 10
         orientations.push_back(clockwise);
-        shape->moveKeyframe(10., 20.);
+        shape->moveKeyframes({ { 10., 20. } });
         EXPECT_EQ( clockwise, shape->isFeatherPolygonClockwiseOriented(false, 20.) ) << "computed before the move";
-        shape->moveKeyframe(40., 45.);
+        shape->moveKeyframes({ { 40., 45. } });
         EXPECT_EQ( clockwise, shape->isFeatherPolygonClockwiseOriented(false, 45.) ) << "not computed before the move";
     }
     ASSERT_EQ( 2u, orientations.size() );

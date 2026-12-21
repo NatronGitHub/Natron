@@ -698,6 +698,32 @@ TEST_F(PyPlugSavedVersion, ProjectSavedBy25UsesInstalledVersion)
     EXPECT_FALSE( appPTR->getTopLevelInstance()->getProject()->isSaveUpToDate() );
 }
 
+// Whether a project has the whole Group of a PyPlug node is told by the node's archive, as for a copy
+// (getPluginIDForCopy()), not by the version in the project's header: nodes that Natron 2.6 saved, under a header that
+// says 2.5, keep their saved Group and version. The load took the header's version, so that the node silently became
+// the installed version (found by the week review of 2026-12-20, #2078).
+TEST_F(PyPlugSavedVersion, NodesSavedBy26KeepTheirGroupWhateverTheHeader)
+{
+    const std::string id = "net.natron.test.SavedVersionHeader";
+    const std::string module = "NatronTestSavedVersionHeader";
+    ASSERT_TRUE( install(id, module, 1) );
+    const QString name = QString::fromUtf8("header25.ntp");
+    QByteArray contents = saveProjectWith(id, name, 1);
+    ASSERT_TRUE( NatronTest::markHeaderSavedByNatron25(&contents) ) << contents.constData();
+    ASSERT_TRUE( NatronTest::writeFile(_dir + name, contents) );
+    ASSERT_TRUE( install(id, module, 2) );
+
+    std::string output;
+    const NodePtr node = load(name, &output);
+    ASSERT_TRUE( bool(node) );
+    EXPECT_TRUE( node->isPyPlug() ) << output;
+    EXPECT_EQ( 1, node->getMajorVersion() ) << output;
+    EXPECT_TRUE( node->isPyPlugFromSavedGroup() );
+    EXPECT_TRUE( bool( child(node, "madeByV1") ) ) << output;
+    EXPECT_FALSE( bool( child(node, "madeByV2") ) ) << output;
+    expectEditedValues(node, 1);
+}
+
 // A project saved as a Python script with a PyPlug node made by its installed script: the script writes it as its
 // Group, with its nodes and values, so that the project loads with the saved version whether that version, another one
 // or none is installed; the load lists the node when the saved version is not installed. So does a PyPlug inside it.
@@ -797,12 +823,13 @@ intKnob(const NodePtr& node,
     return node ? std::dynamic_pointer_cast<KnobInt>( node->getKnobByName(name) ) : KnobIntPtr();
 }
 
-// A project saved as a Python script writes the Group of a PyPlug once per saved version, in a function that each
-// node of that PyPlug calls before it sets its own values: 20 nodes, one function, with the graph of most of them (the
-// first node has another one). A node whose own parameter gives values inside it, through an expression or an alias,
-// calls it too. A node whose graph has other values, or links to a node outside it, and an edited one, are written in
-// full. The links and aliases to the nodes inside the Groups that the function makes are kept, and so is the saved
-// version, whatever version is installed; the script saved again is the same.
+// A project saved as a Python script writes the Group of a PyPlug once per saved version and graph, in a function that
+// each node of that PyPlug with that graph calls before it sets its own values: 20 nodes, of which the first one has
+// other values in its graph (its own function, the first one defined) and the 6th one has a parameter that an alias
+// outside it follows (its own function too); the other functions' nodes share one. A node whose own parameter gives
+// values inside it, through an expression or an alias, calls it too. A node whose graph links to a node outside it, and
+// an edited one, are written in full. The links and aliases to the nodes inside the Groups that the functions make are
+// kept, and so is the saved version, whatever version is installed; the script saved again is the same.
 TEST_F(PyPlugSavedVersion, PythonProjectWritesEachPyPlugVersionOnce)
 {
     const std::string id = "net.natron.test.SavedVersionOnce";
@@ -831,10 +858,19 @@ TEST_F(PyPlugSavedVersion, PythonProjectWritesEachPyPlugVersionOnce)
     const QString pyName = QString::fromUtf8("once.py");
     const QByteArray script = saveAgain(pyName, eProjectFileFormatPython);
     const QByteArray function = pyPlugFunction(id, 1);
-    EXPECT_EQ( 1, script.count("\ndef " + function + "(app, group):\n") ) << script.constData();
-    // nodes 3, 4, 6 (the alias changes how the parameter of its Dot is written) and 7 written in full
-    EXPECT_EQ( 16, script.count("    " + function + "(app, lastNode)\n") ) << script.constData();
+    const QByteArray function2 = function + "_2";
+    const QByteArray function3 = function + "_3";
+    for (const QByteArray& f : { function, function2, function3 }) {
+        EXPECT_EQ( 1, script.count("\ndef " + f + "(app, group):\n") ) << f.constData() << "\n" << script.constData();
+    }
+    EXPECT_EQ( 0, script.count("\ndef " + function + "_4(app, group):\n") ) << script.constData();
+    // node 1, then the 16 nodes with the common graph, then node 6 (the alias changes how its parameter is written);
+    // nodes 4 and 7 written in full
+    EXPECT_EQ( 1, script.count("    " + function + "(app, lastNode)\n") ) << script.constData();
+    EXPECT_EQ( 16, script.count("    " + function2 + "(app, lastNode)\n") ) << script.constData();
+    EXPECT_EQ( 1, script.count("    " + function3 + "(app, lastNode)\n") ) << script.constData();
     EXPECT_EQ( 19, script.count("setSavedGroupPyPlug(") ) << script.constData();
+    // in the three functions, and in nodes 4 and 7
     EXPECT_EQ( 5, script.count("lastNode.createIntParam(\"amount\", ") ) << script.constData();
 
     for (int installed : { 1, 2, -1 }) {
@@ -885,8 +921,9 @@ TEST_F(PyPlugSavedVersion, PythonProjectWritesEachPyPlugVersionOnce)
     }
 }
 
-// The function of a PyPlug inside another PyPlug's is written once too: the outer function calls it. An outer node
-// whose inner PyPlug node has other values (the first one) is written in full, and calls the inner function.
+// The function of a PyPlug inside another PyPlug's is written once too: the outer functions call it. An outer node
+// whose inner PyPlug node has other values (the first one) has its own outer function, which calls the same inner
+// function.
 TEST_F(PyPlugSavedVersion, PythonProjectWritesNestedPyPlugVersionsOnce)
 {
     const std::string innerID = "net.natron.test.SavedVersionOnceInner";
@@ -907,8 +944,11 @@ TEST_F(PyPlugSavedVersion, PythonProjectWritesNestedPyPlugVersionsOnce)
     const QByteArray outerFunction = pyPlugFunction(outerID, 1);
     EXPECT_EQ( 1, script.count("\ndef " + innerFunction + "(app, group):\n") ) << script.constData();
     EXPECT_EQ( 1, script.count("\ndef " + outerFunction + "(app, group):\n") ) << script.constData();
-    EXPECT_EQ( 2, script.count("    " + outerFunction + "(app, lastNode)\n") ) << script.constData();
-    // in the outer function, and in the outer node written in full
+    EXPECT_EQ( 1, script.count("\ndef " + outerFunction + "_2(app, group):\n") ) << script.constData();
+    EXPECT_EQ( 0, script.count("\ndef " + innerFunction + "_2(app, group):\n") ) << script.constData();
+    EXPECT_EQ( 1, script.count("    " + outerFunction + "(app, lastNode)\n") ) << script.constData();
+    EXPECT_EQ( 2, script.count("    " + outerFunction + "_2(app, lastNode)\n") ) << script.constData();
+    // in the two outer functions
     EXPECT_EQ( 2, script.count("    " + innerFunction + "(app, lastNode)\n") ) << script.constData();
     EXPECT_EQ( 5, script.count("setSavedGroupPyPlug(") ) << script.constData();
     ASSERT_TRUE( install(innerID, innerModule, 2) );

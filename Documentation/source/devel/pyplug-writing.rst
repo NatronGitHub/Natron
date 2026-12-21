@@ -319,11 +319,15 @@ The exported file has this layout:
   (``app.getNode("Transform1")``), so it works only in a project that has that node.
   A PyPlug node inside the Group is written with all its nodes, then made that PyPlug again with
   :meth:`Effect.setSavedGroupPyPlug()<NatronEngine.Effect.setSavedGroupPyPlug>`; as in a project
-  saved as a Python script (see :ref:`pythonProjects`), the Group of each inner PyPlug and version
+  saved as a Python script (see :ref:`pythonProjects`), each graph of each inner PyPlug and version
   is written once, in a function after ``createInstance()``, which its nodes call: the exported
   PyPlug keeps the version that the inner PyPlug had at the export, and a new version of the inner
-  PyPlug doesn't change it (to follow a new version, update that node and export again). Such a
-  file needs Natron 2.6 or later: Natron 2.5 has no ``setSavedGroupPyPlug()``.
+  PyPlug doesn't change it (to follow a new version, update that node and export again).
+
+A PyPlug exported by Natron 2.6 needs Natron 2.6 or later: it can use functions that Natron 2.5
+doesn't have, such as ``setSavedGroupPyPlug()`` and the *dimension* of
+:meth:`createDoubleParam()<NatronEngine.UserParamHolder.createDoubleParam>`. Natron 2.6 loads the
+PyPlugs that Natron 2.5 exported.
 
 Exporting the Group again overwrites the file, so don't edit it.
 Put hand-written code in a second file, ``<Label>Ext.py``, in the same directory. The exported

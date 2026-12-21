@@ -231,11 +231,18 @@ bool
 GPUApiBackend::usable(int device) const
 {
     std::lock_guard<std::mutex> l(_mutex);
+
+    return usableLocked(device);
+}
+
+bool
+GPUApiBackend::usableLocked(int device) const
+{
     if ( (device < 0) || ( device >= (int)_devices.size() ) ) {
         return false;
     }
 
-    return !_devices[device].software || softwareAllowed();
+    return canRender(_devices[device]);
 }
 
 bool
@@ -275,7 +282,7 @@ GPUApiBackend::setEnabledDevices(const std::vector<int>& enabled)
     std::lock_guard<std::mutex> l(_mutex);
     _enabled.clear();
     for (int d : enabled) {
-        if ( (d >= 0) && ( d < (int)_devices.size() ) && (!_devices[d].software || softwareAllowed()) ) {
+        if ( usableLocked(d) ) {
             _enabled.push_back(d);
         }
     }

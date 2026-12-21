@@ -1504,13 +1504,6 @@ struct SavedKnob
 
 typedef std::list<std::pair<NodePtr, std::list<SavedKnob> > > SavedKnobs;
 
-// A copy of knob, which doesn't follow it
-KnobSerializationPtr
-copyOfKnob(const KnobIPtr& knob)
-{
-    return copyKnobSerializations( std::list<KnobSerializationPtr>( 1, std::make_shared<KnobSerialization>(knob) ) ).front();
-}
-
 // The active option of knob if it is a menu that has one (KnobChoice::getActiveEntryIfSet()), else none
 ChoiceOption
 activeOptionOf(const KnobIPtr& knob)
@@ -1567,7 +1560,11 @@ saveReadKnobsSetByScript(const NodesList& nodes,
                         // its file, as after an .ntp load (#2408)
                         setBy &= ~AppInstance::eKnobSetByScriptState;
                     }
-                    knobs.push_back( SavedKnob { *k, copyOfKnob(*k), setBy, activeOptionOf(*k) } );
+                    // a copy, which doesn't follow the knob (none on an archive error: the knob keeps what the decoder
+                    // set)
+                    if ( const KnobSerializationPtr copy = makeDetachedKnobSerialization(*k) ) {
+                        knobs.push_back( SavedKnob { *k, copy, setBy, activeOptionOf(*k) } );
+                    }
                 }
             }
             if ( !knobs.empty() ) {
@@ -1620,7 +1617,9 @@ saveWriteKnobsSetByScript(const NodesList& nodes,
             const KnobsSetByScript::const_iterator found = knobsSetByScript.find(*k);
             if ( (found != knobsSetByScript.end() ) && (*k)->isDeclaredByPlugin() && (*k)->getIsPersistent() &&
                  !dynamic_cast<KnobPage*>( k->get() ) && !dynamic_cast<KnobGroup*>( k->get() ) ) {
-                knobs.push_back( SavedKnob { *k, copyOfKnob(*k), found->second & ~AppInstance::eKnobSetByScriptState, activeOptionOf(*k) } );
+                if ( const KnobSerializationPtr copy = makeDetachedKnobSerialization(*k) ) {
+                    knobs.push_back( SavedKnob { *k, copy, found->second & ~AppInstance::eKnobSetByScriptState, activeOptionOf(*k) } );
+                }
             }
         }
         if ( !knobs.empty() ) {
@@ -1641,7 +1640,11 @@ restoreSavedKnobs(const SavedKnobs& saved)
     for (SavedKnobs::const_iterator it = saved.begin(); it != saved.end(); ++it) {
         for (std::list<SavedKnob>::const_iterator k = it->second.begin(); k != it->second.end(); ++k) {
             const KnobIPtr& knob = k->knob;
-            const KnobSerializationPtr read = copyOfKnob(knob); // as the decoder set it
+            const KnobSerializationPtr read = makeDetachedKnobSerialization(knob); // as the decoder set it
+            if (!read) {
+                // an archive error: the knob keeps what the decoder set
+                continue;
+            }
             const KnobIPtr readKnob = read->getKnob();
             knob->blockValueChanges();
             it->first->loadKnob( knob, std::list<KnobSerializationPtr>( 1, k->saved ), it->first->getMajorVersion(), it->first->getMinorVersion() );

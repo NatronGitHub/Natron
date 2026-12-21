@@ -148,14 +148,10 @@ public:
 
     // The Engine part of the Undo of a preset (LoadNodePresetsCommand::undo()): loads before, the state of the node
     // before the preset (makeDetachedNodeSerialization() with the knobs at their defaults, so that those get their
-    // defaults back), after removing the expressions and links that before doesn't have (dropLinksMissingFrom()); then
-    // as loadPreset() (#2660).
+    // values, defaults and hidden and enabled states of then back), as the whole state of the node (loadKnobs() with
+    // overScriptValues: the expressions and links that before doesn't have are removed, and so are the alias links that
+    // it doesn't have); then as loadPreset() (#2660).
     void loadStateBeforePreset(const NodeSerialization & before, const std::function<void()>& afterLoad = std::function<void()>());
-
-    // Before a state of the node is loaded again (the Undo of a preset): removes the expressions and links of the knobs
-    // (user knobs excepted) that the state has none for, which loadKnobs() and restoreSerializationLinks() would leave
-    // (#2660).
-    void dropLinksMissingFrom(const NodeSerialization & state);
 
     // Once a serialization (a preset, or the state that its Undo restores) is loaded onto this node: restores its
     // expressions and links (storeKnobsLinks(), restoreKnobsLinks()) to the active nodes of the project; a link that
@@ -173,10 +169,12 @@ public:
     void notifyKnobChangesSince(const KnobStates& states, const NodeSerialization* loaded = NULL);
 
     // The values that a project saved for this node, which the script of the PyPlug that contains it made, over the
-    // script's values (loadKnobs() with overScriptValues): a Read (Write) node is then told of those that changed
-    // (notifyKnobChangesSince()), with its menus blocked during the load, as loadPreset() does; this also happens
-    // outside a project load (a paste or a duplicate of the PyPlug), where the plug-in handles the changes.
-    void loadSavedValuesOverScript(const NodeSerialization & serialization, bool savedBy26);
+    // script's values: an archive saved by Natron 2.6 or later (NodeSerialization::isSavedByNatron26OrLater()) is the
+    // whole state of the node (loadKnobs() with overScriptValues), an older one only replaces the values it has. A Read
+    // (Write) node is then told of those that changed (notifyKnobChangesSince()), with its menus blocked during the
+    // load, as loadPreset() does; this also happens outside a project load (a paste or a duplicate of the PyPlug),
+    // where the plug-in handles the changes.
+    void loadSavedValuesOverScript(const NodeSerialization & serialization);
 
     // Tells this Read (Write) node and its decoder (encoder) that knobs got new values, as a user edit. The file name,
     // then the decoder choice, are told first, as the user's changes of them are: a change of them may replace the
