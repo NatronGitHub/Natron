@@ -175,7 +175,11 @@ also in the right-click menu of the Viewer:
      - Show or hide the transform handle of the selected shapes
 
 All these shortcuts can be changed in
-**Edit > Preferences > User Interface > Shortcut Editor**.
+**Edit > Preferences > User Interface > Shortcut Editor**. The tooltip of each
+tool gives the shortcut of its group as it was when the node's tools appeared
+in the Viewer: a change made later in the Shortcut Editor shows in the
+tooltips of the nodes created afterwards, and in all of them once the project
+is reopened.
 
 The buttons above the Viewer
 ----------------------------

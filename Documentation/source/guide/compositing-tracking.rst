@@ -161,7 +161,10 @@ pixel.
 
 These shortcuts work while the mouse is over the Viewer, and can be changed in
 the Shortcut Editor (**Edit > Preferences > User Interface > Shortcut
-Editor**).
+Editor**). The tooltip of each button of the Viewer toolbar that has a shortcut
+gives it as it was when the node's toolbar appeared in the Viewer: a change
+made later in the Shortcut Editor shows in the tooltips of the nodes created
+afterwards, and in all of them once the project is reopened.
 
 The other buttons of the Viewer toolbar are:
 
