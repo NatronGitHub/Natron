@@ -27,7 +27,18 @@
 # so that before stripping it also sees a library hidden by an export list, e.g. in an OFX
 # plug-in, which exports only its OFX entry points. The installers (build-*-installer.sh) run it
 # on each tree just before stripping it; after stripping it would only see the exported
-# symbols. Tested by check-static-lgpl_test.sh.
+# symbols. A binary that neither nm nor objdump can read (an ARM64 PE file and binutils built
+# without that target, such as Ubuntu's binutils package) fails the check, naming the file: set NM
+# and OBJDUMP to tools that read it (llvm-nm, llvm-objdump; or binutils-multiarch's). A readable
+# binary without any symbol passes. Only the binaries of the package's own format and machine
+# (CHECK_STATIC_LGPL_TARGET, "<elf|macho|pe>-<x86_64|aarch64|i386|...>"; by default those of the
+# build: the system's format (PE in an MSYS2 environment), and MSYSTEM_CARCH or uname -m) must
+# be readable: a binary of another format or machine that the tools can't read gets a warning
+# and is skipped. Such a binary can't
+# load or link the package's libraries, so it can't hide a static copy of one: in the packages,
+# they are the Windows launcher templates that pip (distlib's t64-arm.exe, w64-arm.exe...) and
+# setuptools (cli-arm64.exe...) ship as data on every platform, built from their own launcher
+# sources. Tested by check-static-lgpl_test.sh.
 #
 # LGPL: "<component>;<ERE of its library file names>;<functions it defines>", the component
 # being the one of bundled-libraries.txt and components/README.md.
@@ -85,8 +96,15 @@ defined_functions() {
         "$NM" "$1" 2> /dev/null || true
         case "$1" in
             *.dll|*.pyd|*.ofx|*.exe)
+                # the export table, as binutils' objdump prints it ("[Ordinal/Name Pointer] Table",
+                # then "\t[   0] name" lines) or llvm-objdump ("Export Table:", a header line, then
+                # "  1  0x1000  name" lines)
                 "$OBJDUMP" -p "$1" 2> /dev/null |
-                    awk '/^\[Ordinal\/Name Pointer\] Table/ { t = 1; next } t && NF == 0 { t = 0 } t && /^\t\[/ { print "- T " $NF }' ;;
+                    awk '/^\[Ordinal\/Name Pointer\] Table/ { t = 1; next }
+                         /^Export Table:/ { l = 1; next }
+                         (t || l) && NF == 0 { t = l = 0 }
+                         t && /^\t\[/ { print "- T " $NF }
+                         l && $1 ~ /^[0-9]+$/ && $2 ~ /^0x/ && NF >= 3 { print "- T " $NF }' ;;
         esac
     } | awk '
         # (__imp__N on 32-bit x86)
@@ -94,9 +112,105 @@ defined_functions() {
         $(NF-1) ~ /^[TtWi]$/ { s = $NF; sub(/^_/, "", s); sub(/@.*/, "", s); def[s] = 1 }
         END { for (s in def) if (!(s in imp)) print s }'
 }
+# object_kind FILE: elf, macho, pe or ar from the file's first bytes; nothing for another file (a
+# script, a data file with the executable bit)
+object_kind() {
+    case "$(head -c 8 "$1" | od -An -tx1 | tr -d ' \n')" in
+        7f454c46*) echo elf ;;
+        feedface*|feedfacf*|cefaedfe*|cffaedfe*|cafebabe*|cafebabf*) echo macho ;;
+        4d5a*) echo pe ;;
+        213c617263683e0a) echo ar ;;
+    esac
+}
+# hexbytes FILE OFFSET COUNT: COUNT bytes of FILE from OFFSET, in hex, without spaces
+hexbytes() { od -An -tx1 -j "$2" -N "$3" "$1" 2> /dev/null | tr -d ' \n'; }
+# le16, le32, be16, be32 HEX: the number of a little- or big-endian hex string
+le16() { echo $(( 16#${1:2:2}${1:0:2} )); }
+le32() { echo $(( 16#${1:6:2}${1:4:2}${1:2:2}${1:0:2} )); }
+# object_machine FILE KIND: x86_64, aarch64, i386, arm, another name, or nothing if unknown (a fat
+# Mach-O file, a PE file without a PE header)
+object_machine() {
+    local h m off
+    case "$2" in
+        elf)
+            # (e_machine, in the byte order of EI_DATA)
+            h=$(hexbytes "$1" 18 2)
+            if [ "$(hexbytes "$1" 5 1)" = 02 ]; then m=$(( 16#$h )); else m=$(le16 "$h"); fi
+            case $m in 62) echo x86_64 ;; 183) echo aarch64 ;; 3) echo i386 ;; 40) echo arm ;; *) echo "elf$m" ;; esac ;;
+        macho)
+            # (cputype; cf fa ed fe and ce fa ed fe are little-endian files)
+            case "$(hexbytes "$1" 0 4)" in
+                cffaedfe|cefaedfe) m=$(le32 "$(hexbytes "$1" 4 4)") ;;
+                feedfacf|feedface) m=$(( 16#$(hexbytes "$1" 4 4) )) ;;
+                *) return 0 ;;
+            esac
+            case $m in 16777223) echo x86_64 ;; 16777228) echo aarch64 ;; 7) echo i386 ;; 12) echo arm ;; *) echo "macho$m" ;; esac ;;
+        pe)
+            # (the COFF machine field, after the "PE\0\0" signature at e_lfanew)
+            h=$(hexbytes "$1" 60 4)
+            [ ${#h} = 8 ] || return 0
+            off=$(le32 "$h")
+            [ "$(hexbytes "$1" "$off" 4)" = 50450000 ] || return 0
+            m=$(le16 "$(hexbytes "$1" $((off + 4)) 2)")
+            case $m in 34404) echo x86_64 ;; 43620) echo aarch64 ;; 332) echo i386 ;; 452) echo arm ;; *) echo "pe$m" ;; esac ;;
+    esac
+}
+# the package's format and machine
+if [ -z "${CHECK_STATIC_LGPL_TARGET:-}" ]; then
+    # (MSYS2: uname -s is "<MSYSTEM>_NT-<Windows version>", e.g. UCRT64_NT-10.0 or
+    # CLANGARM64_NT-10.0, and MSYSTEM is set; MSYS is the environment of MSYS2's own tools)
+    case "$(uname -s)" in
+        Darwin) target_kind=macho ;;
+        MINGW*|MSYS*|CYGWIN*|*_NT-*) target_kind=pe ;;
+        *) target_kind=elf ;;
+    esac
+    case "${MSYSTEM:-MSYS}" in MSYS) ;; *) target_kind=pe ;; esac
+    case "${MSYSTEM_CARCH:-$(uname -m)}" in
+        x86_64|amd64) target_machine=x86_64 ;;
+        aarch64|arm64) target_machine=aarch64 ;;
+        i?86) target_machine=i386 ;;
+        *) target_machine=${MSYSTEM_CARCH:-$(uname -m)} ;;
+    esac
+    CHECK_STATIC_LGPL_TARGET=$target_kind-$target_machine
+fi
+# check_readable FILE: fail, naming FILE and the tools' errors, if FILE is not an object file that
+# nm (or, for a PE file, objdump -p) reads; a readable file without any symbol is fine. The file
+# names that only binaries have (.dll, .so, ...) must be object files; an executable file that
+# isn't one (a script) is not checked. An unreadable binary of another format or machine than the
+# package's (CHECK_STATIC_LGPL_TARGET; an unknown machine counts as the package's) is skipped,
+# with a warning (status 2).
+check_readable() {
+    local f="$1" kind err machine
+    kind=$(object_kind "$f")
+    if [ -z "$kind" ]; then
+        case "${f##*/}" in
+            *.dylib|*.so|*.so.*|*.dll|*.pyd|*.ofx|*.exe) ;;
+            *) return 2 ;;
+        esac
+        echo "Error: $f is not an ELF, Mach-O or PE file: it can't be checked" >&2
+        return 1
+    fi
+    err=$("$NM" "$f" 2>&1 > /dev/null) && return 0
+    if [ "$kind" = pe ] && "$OBJDUMP" -p "$f" > /dev/null 2>&1; then
+        return 0
+    fi
+    machine=$(object_machine "$f" "$kind")
+    if [ -n "$machine" ] && [ "$kind-$machine" != "$CHECK_STATIC_LGPL_TARGET" ] && [ "$kind" != ar ]; then
+        echo "Warning: $NM can't read $f ($kind, $machine), not of the package's format and machine ($CHECK_STATIC_LGPL_TARGET): skipped" >&2
+        return 2
+    fi
+    echo "Error: $NM can't read $f ($kind${machine:+, $machine}), so it can't be checked; set NM and OBJDUMP to tools that read it (llvm-nm, llvm-objdump): ${err//$'\n'/; }" >&2
+    return 1
+}
 failed=0
 allfunctions=$(echo "$LGPL" | awk -F';' 'NF == 3 { n = split($3, a, " "); for (i = 1; i <= n; i++) print a[i] }')
 while IFS= read -r f; do
+    s=0
+    check_readable "$f" || s=$?
+    case $s in
+        1) failed=1; continue ;;
+        2) continue ;;
+    esac
     # only the LGPL functions that the file defines
     found=$(defined_functions "$f" | grep -x -F "$allfunctions" | sort -u || true)
     [ -n "$found" ] || continue

@@ -117,11 +117,21 @@ if ! which ${MT_BIN}; then
     fi
 fi
 
+# check_static_lgpl <dir>...: check-static-lgpl.sh, with LLVM's nm and objdump on the clang
+# environments (CLANGARM64), which read ARM64 PE files (binutils' tools of UCRT64 read x86-64 ones)
+check_static_lgpl() {
+    # (the package's binaries are PE files of MSYSTEM_CARCH: x86_64 or aarch64)
+    case "${MSYSTEM:-}" in
+        CLANG*) CHECK_STATIC_LGPL_TARGET=${CHECK_STATIC_LGPL_TARGET:-pe-$MSYSTEM_CARCH} NM=${NM:-llvm-nm} OBJDUMP=${OBJDUMP:-llvm-objdump} "$LICENSE_TOOLS"/check-static-lgpl.sh "$@" ;;
+        *) CHECK_STATIC_LGPL_TARGET=${CHECK_STATIC_LGPL_TARGET:-pe-$MSYSTEM_CARCH} "$LICENSE_TOOLS"/check-static-lgpl.sh "$@" ;;
+    esac
+}
+
 strip_binaries() { # strip_binaries <dir>...
     local dir
     # no LGPL library linked statically (#2366): checked before stripping, while the binaries
     # still have their symbol tables
-    "$LICENSE_TOOLS"/check-static-lgpl.sh "$@"
+    check_static_lgpl "$@"
     if [ "$COMPILE_TYPE" = "debug" ]; then
         return 0
     fi
@@ -290,7 +300,7 @@ find "${PYDIR}" -type f -name '*.pyo' -exec rm {} \;
 )
 
 # (check-static-lgpl.sh: see strip_binaries)
-"$LICENSE_TOOLS"/check-static-lgpl.sh "${PYSIDE_PLUGIN_PATH}" "${TMP_PORTABLE_DIR}/lib/python${PYVER:-}"
+check_static_lgpl "${PYSIDE_PLUGIN_PATH}" "${TMP_PORTABLE_DIR}/lib/python${PYVER:-}"
 if [ "$COMPILE_TYPE" != "debug" ]; then
 for dir in "${PYSIDE_PLUGIN_PATH}" "${TMP_PORTABLE_DIR}/lib/python${PYVER:-}"; do
     echo "*** stripping binaries in $dir"
@@ -387,13 +397,20 @@ echo "Done"
 # maintainer's "tools/license/source-archive.sh stage" reads to upload the sources (bin/mesa's
 # opengl32.dll, Mesa and LLVM from natron-windows-mesa.tar.xz, is under the MIT and Apache 2.0
 # licences: no source needed)
-"$LICENSE_TOOLS"/check-static-lgpl.sh "${TMP_PORTABLE_DIR}"
+check_static_lgpl "${TMP_PORTABLE_DIR}"
 source_archive_git=()
 for d in "$TMP_PATH"/openfx-io "$TMP_PATH"/openfx-misc "$TMP_PATH"/openfx-arena "$TMP_PATH"/openfx-gmic; do
     if [ -d "$d/.git" ]; then source_archive_git+=(-g "$d"); fi
 done
+# the packages that a plug-in links statically, which no bundled DLL belongs to (-l): Natron's
+# static ImageMagick (openfx-arena) and OSMesa with its LLVM (openfx-misc's Shadertoy); the osmesa
+# package is osmesa-install's prebuilt archive, so -M adds the sources it was built from
+source_archive_static=()
+if [ -d "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron/Arena.ofx.bundle" ]; then source_archive_static+=(-l natron_imagemagick); fi
+if [ -d "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron/Shadertoy.ofx.bundle" ]; then source_archive_static+=(-l osmesa -M "$OSMESA_PATH:$LLVM_PATH"); fi
 env NATRON_VERSION="${NATRON_VERSION_STRING:-}" "$LICENSE_TOOLS"/source-archive.sh collect -p windows -a "$MSYSTEM_CARCH" -n "$TMP_PATH/Natron" \
     -o "${TMP_PORTABLE_DIR}/docs/sources" -s "${TMP_PORTABLE_DIR}/SOURCES.txt" ${source_archive_git[@]+"${source_archive_git[@]}"} \
+    ${source_archive_static[@]+"${source_archive_static[@]}"} \
     -x '^opengl32\.dll$' "${TMP_PORTABLE_DIR}/bin" "${TMP_PORTABLE_DIR}/lib" "${TMP_PORTABLE_DIR}/Plugins"
 # GPL packages: the bundled LibRaw has both GPL demosaic packs (AMaZE included), as the licence
 # notices say
