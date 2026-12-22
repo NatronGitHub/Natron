@@ -43,6 +43,9 @@ build:
     # rsvg-convert, which converts the SVG figures to PDF for the PDF build
     # (see Documentation/source/_ext/natron_svg.py)
     - librsvg2-bin
+    # ImageMagick, which converts the GIF figures to PNG for the PDF build
+    # (see Documentation/source/_ext/natron_svg.py)
+    - imagemagick
   jobs:
     post_install:
       # mermaid.js (HTML), mermaid-cli (PDF, ePub) and KaTeX's style sheet

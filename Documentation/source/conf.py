@@ -33,7 +33,8 @@ extensions = [
     'natron_mermaid',
     # math: KaTeX (sphinxcontrib.katex) in the HTML if installed, else MathJax
     'natron_katex',
-    # SVG figures in the PDF: converted by rsvg-convert if installed, else their text
+    # SVG and GIF figures in the PDF: converted by rsvg-convert and ImageMagick
+    # if installed, else their text
     'natron_svg',
     # the OpenFX documentation (see below)
     'natron_openfx',
@@ -353,8 +354,11 @@ mypreamble=r'''\providecommand{\code}[1]{}
 % pdflatex (inputenc utf8) stops on Unicode characters that no loaded font
 % encoding provides. Sphinx maps a few of them (e.g. U+2192, U+2713) in running
 % text, but not these, and none in code blocks. Declare the ones the sources
-% use: math symbols and arrows, the modifier-letter apostrophe, and the
-% Vietnamese horned letters (approximated, as T5 fonts are not loaded).
+% use (the plug-in pages and the openfx-misc tutorials too): math symbols,
+% arrows, primes and the minus sign, the modifier-letter apostrophe, the
+% Vietnamese horned letters (approximated, as T5 fonts are not loaded), the
+% invisible left-to-right mark, the blank braille pattern used as a space,
+% and the heart.
 \DeclareUnicodeCharacter{2264}{\ensuremath{\leq}}
 \DeclareUnicodeCharacter{2265}{\ensuremath{\geq}}
 \DeclareUnicodeCharacter{2260}{\ensuremath{\neq}}
@@ -363,6 +367,17 @@ mypreamble=r'''\providecommand{\code}[1]{}
 \DeclareUnicodeCharacter{02BC}{\textquoteright}
 \DeclareUnicodeCharacter{01A1}{o\kern-.1em\textquoteright}
 \DeclareUnicodeCharacter{01B0}{u\kern-.1em\textquoteright}
+\DeclareUnicodeCharacter{2212}{\ensuremath{-}}
+\DeclareUnicodeCharacter{2248}{\ensuremath{\approx}}
+\DeclareUnicodeCharacter{221A}{\ensuremath{\surd}}
+\DeclareUnicodeCharacter{03C6}{\ensuremath{\varphi}}
+\DeclareUnicodeCharacter{03C0}{\ensuremath{\pi}}
+\DeclareUnicodeCharacter{2032}{\ensuremath{^{\prime}}}
+\DeclareUnicodeCharacter{2033}{\ensuremath{^{\prime\prime}}}
+\DeclareUnicodeCharacter{21A9}{\ensuremath{\hookleftarrow}}
+\DeclareUnicodeCharacter{200E}{}
+\DeclareUnicodeCharacter{2800}{~}
+\DeclareUnicodeCharacter{2764}{\ensuremath{\heartsuit}}
 % Sphinx 9 wraps the content of every table cell in a varwidth box, which
 % drops the \raggedright of the tabularcolumns specs (the parameter tables of
 % the plug-in pages): each cell starts with \sphinxAtStartPar, so make the
