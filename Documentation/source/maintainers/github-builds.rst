@@ -14,10 +14,6 @@ The same rules hold for the plug-in repositories (openfx, openfx-supportext,
 openfx-misc, openfx-io, openfx-arena, openfx-gmic): hosted runners are scarce,
 macOS ones above all, so CI is kept small.
 
-.. contents::
-   :local:
-   :depth: 2
-
 .. _maint-ci:
 
 Overview

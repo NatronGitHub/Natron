@@ -9,10 +9,6 @@ health, correctness and modernization — complementary to the user-facing
 backlog analyzed in :ref:`maint-issue-triage`. Items are grouped by theme and
 tagged with a rough priority (**P0** highest).
 
-.. contents::
-   :local:
-   :depth: 1
-
 Toolkit and build modernization
 -------------------------------
 

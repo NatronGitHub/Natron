@@ -8,9 +8,6 @@ file, such a script is easy to read, to compare with ``diff``, to keep in a vers
 and above all to **generate**: any program, in any language, can write a Natron project by writing
 a short Python file, then render it with NatronRenderer.
 
-.. contents::
-    :local:
-
 The format
 ----------
 

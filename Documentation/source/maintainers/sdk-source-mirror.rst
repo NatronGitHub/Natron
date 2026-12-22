@@ -11,10 +11,6 @@ moves its files, or removes an old release. This chapter explains how the
 mirror is used and how to keep it up to date. Updating it is part of every SDK
 version bump.
 
-.. contents::
-   :local:
-   :depth: 2
-
 How the SDK uses the mirror
 ---------------------------
 

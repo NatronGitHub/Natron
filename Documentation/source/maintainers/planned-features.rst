@@ -9,10 +9,6 @@ does today and what goes wrong), the proposals with their trade-offs, and the
 questions still open. Once a design is chosen and implemented, its description
 moves to the chapter of its subsystem.
 
-.. contents::
-   :local:
-   :depth: 1
-
 .. _maint-planned-cache-eviction:
 
 Node cache eviction

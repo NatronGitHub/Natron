@@ -383,9 +383,13 @@ are the current good first issues.
 Building this manual
 --------------------
 
-The documentation is `Sphinx <https://www.sphinx-doc.org/>`_ using the Read the
-Docs theme; sources are under ``Documentation/source``. Install the Python
-requirements in a virtual environment, then build the HTML with::
+The documentation is `Sphinx <https://www.sphinx-doc.org/>`_ with the `Furo
+<https://pradyunsg.me/furo/>`_ theme (Sphinx's alabaster theme when Furo is
+not installed, and in the documentation bundled with Natron); sources are under
+``Documentation/source``. Furo shows the table of contents of each page in its
+right sidebar and marks a ``.. contents::`` directive as an error, so the pages
+have none, and a Furo build stops on one. Install the Python requirements in a
+virtual environment, then build the HTML with::
 
     pip install -r Documentation/source/requirements.txt
     python3 Documentation/source/_ext/natron_plugin_tutorials.py
