@@ -24,9 +24,8 @@ git submodule update -i --recursive
 
 ###Download OpenColorIO-Configs
 
-In the past, OCIO configs were a submodule, though due to the size of the repository, we have chosen instead
-to make a tarball release and let you download it [here](https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6_r1.tar.gz).
-Place it at the root of Natron repository.
+The OCIO configs used to be a submodule. Because of the size of their repository, they are now a tarball release, which you can download [here](https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6_r1.tar.gz).
+Unpack it at the root of the Natron repository.
 
 ### Build
 

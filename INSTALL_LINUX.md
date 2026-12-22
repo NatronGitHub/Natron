@@ -1,7 +1,7 @@
 Instructions for installing Natron from sources on GNU/Linux
 ============================================================
 
-This file is supposed to guide you step by step to have working (compiling) version of Natron on GNU/Linux. Here's the gist of what you need to know:
+This file is supposed to guide you step by step to have a working (compiling) version of Natron on GNU/Linux. Here's the gist of what you need to know:
 
 * It's recommended to use Docker for the easiest hands-off installation method - see [here](#using-docker) for more details
 * If you are on Arch Linux or Manjaro, see [this](#arch-linux) for relevant details
@@ -12,17 +12,19 @@ This file is supposed to guide you step by step to have working (compiling) vers
 
 0. [Using Docker](#using-docker)
 1. [Dependencies](#dependencies)
-  - [Installing the full Natron SDK](#installing-the-full-natron-sdk)
-    - [Getting the prebuilt SDK](#getting-the-prebuilt-sdk)
-    - [Environment to use the Natron SDK](#environment-to-use-the-natron-sdk)
-  - [Manually install dependencies](#installing-dependencies-manually)
-    - [Qt5](#qt-515)
-    - [Boost](#boost)
-    - [Expat](#expat)
-    - [Cairo](#cairo)
-    - [Pyside2](#pyside2)
-    - [Shiboken](#shiboken2)
-    - [QtPy](#qtpy)
+    - [Installing the full Natron SDK](#installing-the-full-natron-sdk)
+        - [Getting the prebuilt SDK](#getting-the-prebuilt-sdk)
+        - [Runtime requirements of the Linux binaries](#runtime-requirements-of-the-linux-binaries)
+        - [Environment to use the Natron SDK](#environment-to-use-the-natron-sdk)
+    - [Installing dependencies from Ubuntu](#installing-dependencies-from-ubuntu)
+    - [Installing dependencies manually](#installing-dependencies-manually)
+        - [Qt 5.15](#qt-515)
+        - [Boost](#boost)
+        - [Expat](#expat)
+        - [Cairo](#cairo)
+        - [PySide2](#pyside2)
+        - [Shiboken2](#shiboken2)
+        - [QtPy](#qtpy)
 2. [Configuration](#configuration)
     - [OpenFX](#openfx)
     - [OpenColorIO-Configs](#download-opencolorio-configs)
@@ -61,9 +63,9 @@ It puts build logs and the list of files installed by each package in the direct
 
 The official Linux binaries are built with the Rocky Linux 9 SDK (`ROCKY=9`). It uses GCC 14 from `gcc-toolset-14`, Python 3.11, Qt 5.15.19, PySide2/Shiboken2 5.15.19 (built from source with EPEL's libclang 19), and librsvg 2.58 (built with Rust from `rust-toolset`). It doesn't build the Qt installer framework: the Linux releases are portable archives. It builds natively on x86_64 and aarch64: the Docker image is built by `tools/docker/natron-sdk-rockylinux/build.sh [amd64|arm64]` (see `tools/docker/README.md`). The `Linux SDK` GitHub workflow (`.github/workflows/linux_sdk.yml`) builds the Rocky Linux 9 image for both architectures and publishes it as `ghcr.io/natrongithub/natron-sdk-rockylinux9`; `tools/sdk-pins.txt` pins one image of each architecture by its digest, and the `Linux packages` workflow (`.github/workflows/linux_packages.yml`) builds and tests the portable archives in that image.
 
-Some packages have Natron-specific patches (in `tools/jenkins/include/patches`). Take a look at the SDK script to see which patches are applied to each packages, and what configuration options are used.
+Some packages have Natron-specific patches (in `tools/jenkins/include/patches`). Take a look at the SDK script to see which patches are applied to each package, and what configuration options are used.
 
-The SDK may be updated by pulling the last modifications to the script and re-executing it.
+To update the SDK, pull the latest changes to the script and run it again.
 
 The release scripts (`tools/jenkins/launchBuildMain.sh`) build Natron with CMake, from the SDK; extra CMake options go in `NATRON_EXTRA_CMAKE_FLAGS`.
 
@@ -72,9 +74,9 @@ The release scripts (`tools/jenkins/launchBuildMain.sh`) build Natron with CMake
 Building the SDK takes many hours. The prebuilt one is two downloads (see "The SDK releases" in `Documentation/source/maintainers/github-builds.rst`):
 
 1. OSMesa and LLVM: `osmesa-install-osmesa-mesa-<Mesa>-llvm-<LLVM>-r<N>-linux-<arch>.tar.xz` from the [osmesa-install releases](https://github.com/devernay/osmesa-install/releases), checked with its `SHA256SUMS`; Natron pins `osmesa-mesa-25.0.7-llvm-19.1.7-r3`. Link it with its `link-flags.txt`, which includes `-lz`: it needs the system's zlib (`libz.so.1`, for Mesa's shader cache, compiled in but off). The Natron SDK archive below has its own OSMesa and LLVM (the same versions, built by `tools/jenkins/include/scripts/pkg/osmesa.sh` in `/opt/Natron-sdk/osmesa` and `/opt/Natron-sdk/llvm`), so this download is only needed for builds outside that SDK.
-2. The Natron SDK: `<id>.tar.zst` of the [linux-sdk release](https://github.com/NatronGitHub/Natron/releases/tag/linux-sdk), where `<id>`, `natron-sdk-linux-<arch>-<key>-<YYYYMMDD>-<run>` (`<arch>` is `x86_64` or `aarch64`), is the SDK id of the `RB-2.6 linux-<arch>` line of `tools/sdk-pins.txt`: the `/opt/Natron-sdk` of the SDK image that this line pins by its digest (also tagged `ghcr.io/natrongithub/natron-sdk-rockylinux9:<key>-<YYYYMMDD>-<run>-<amd64|arm64>`). The release keeps the SDKs of the last 30 days, always the two newest of each arch, and every SDK that a maintained branch or a release pins. The SDK only works at `/opt/Natron-sdk` (its prefix is built into its files), in Rocky Linux 9 (or the image itself, which CI uses):
+2. The Natron SDK: `<id>.tar.zst` of the [linux-sdk release](https://github.com/NatronGitHub/Natron/releases/tag/linux-sdk), where `<id>`, `natron-sdk-linux-<arch>-<key>-<YYYYMMDD>-<run>` (`<arch>` is `x86_64` or `aarch64`), is the SDK id of the `RB-2.6 linux-<arch>` line of `tools/sdk-pins.txt`: the `/opt/Natron-sdk` of the SDK image that this line pins by its digest (also tagged `ghcr.io/natrongithub/natron-sdk-rockylinux9:<key>-<YYYYMMDD>-<run>-<amd64|arm64>`). The release keeps the SDKs of the last 30 days, always the two newest of each arch, and every SDK that a maintained branch or a release pins. The SDK only works at `/opt/Natron-sdk` (its prefix is built into its files), in Rocky Linux 9 (or the image itself, which CI uses).
 
-The commands below use `gh`, which needs a token (`gh auth login`). Without one, download `https://github.com/NatronGitHub/Natron/releases/download/linux-sdk/<asset>` for the archive (or its `.partaa`, `.partab`, ... joined with `cat`) and its `.sha256`, and check it with `sha256sum -c`.
+The commands below download and unpack the SDK, then start a Rocky Linux 9 container that uses it. They use `gh`, which needs a token (`gh auth login`). Without one, download `https://github.com/NatronGitHub/Natron/releases/download/linux-sdk/<asset>` for the archive (or its `.partaa`, `.partab`, ... joined with `cat`) and its `.sha256`, and check it with `sha256sum -c`.
 
 ```
 tool=.github/workflows/sdk_release.sh   # in a Natron checkout
@@ -139,15 +141,15 @@ You can use it as a reference, but the resulting binaries are not guaranteed to 
 
 ### Qt 5.15
 
-For Qt5 You'll need to install the qtbase libraries, usually you can get them from your package manager (which depends on your Linux distribution).
+For Qt 5, you'll need the qtbase libraries. You can usually get them from your distribution's package manager.
 
-Alternatively you can build it from source using the tarballs from [Qt download](https://download.qt.io/archive/qt/5.15/5.15.4/submodules) or the [KDE fork](https://invent.kde.org/qt/qt/qtbase/-/tree/kde/5.15).
+Alternatively, you can build it from source, using the tarballs of Qt 5.15.19 (the version of the Natron SDK) from [Qt download](https://download.qt.io/archive/qt/5.15/5.15.19/submodules) or the [KDE fork](https://invent.kde.org/qt/qt/qtbase/-/tree/kde/5.15).
 
 ### Boost
 
 Natron requires `boost serialization` to compile.
 You can download boost with your package manager.
-Alternatively you can install boost from [boost download](http://www.boost.org/users/download/)
+Alternatively, you can install boost from [boost download](https://www.boost.org/users/download/).
 
 ### Expat
 
@@ -160,15 +162,15 @@ You can download it with your package manager.
 
 ### PySide2
 
-Natron uses pyside2 for Python 3 with Qt5.
+Natron uses PySide2 for Python 3 with Qt 5.
 
 ### Shiboken2
 
-Natron uses shiboken2 for Python 3 with Qt5, the generator binary (`shiboken2`) and headers are required too.
+Natron uses Shiboken2 for Python 3 with Qt 5. The generator binary (`shiboken2`) and the headers are required too.
 
 ### QtPy
 
-Abstraction layer for PyQt5/PyQt6/PySide2/PySide6. Preferably you can use your distribution package manager or install it via pip
+Abstraction layer for PyQt5/PyQt6/PySide2/PySide6. Install it with your distribution's package manager, or with pip:
 
 ```
 pip install qtpy
@@ -178,9 +180,9 @@ pip install qtpy
 
 ### OpenFX
 
-Natron uses the OpenFX API, before building you should make sure its submodule is up to date.
+Natron uses the OpenFX API: before building, make sure that its submodule is up to date.
 
-For that, go under Natron and type
+In the Natron source directory, run:
 
 ```
 git submodule update --init --recursive
@@ -188,9 +190,8 @@ git submodule update --init --recursive
 
 ### Download OpenColorIO-Configs
 
-In the past, OCIO configs were a submodule, though due to the size of the repository, we have chosen instead
-to make a tarball release and let you download it [here](https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6_r1.tar.gz).
-Place it at the root of Natron repository.
+The OCIO configs used to be a submodule. Because of the size of their repository, they are now a tarball release, which you can download [here](https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6_r1.tar.gz).
+Unpack it at the root of the Natron repository.
 
 ***note:*** *If it is named something like: `OpenColorIO-Configs-Natron-v2.6_r1` rename it to `OpenColorIO-Configs`*
 
@@ -201,10 +202,10 @@ tar -xvzf Natron-v2.6_r1.tar.gz
 mv OpenColorIO-Configs-Natron-v2.6_r1 OpenColorIO-Configs
 ```
 
-***note:*** In order to reclaim disk space, you may keep only the following subfolders: natron and nuke-default, which Natron bundles, and blender, which the tests use (Natron no longer bundles it)
+***note:*** In order to reclaim disk space, you may keep only the following subfolders: natron and nuke-default, which Natron bundles, and blender, which the tests use (Natron no longer bundles it). This command removes everything else, in any POSIX shell:
 
 ```
-cd OpenColorIO-Configs && rm -v !("blender"|"natron"|"nuke-default") -R
+cd OpenColorIO-Configs && find . -mindepth 1 -maxdepth 1 ! -name blender ! -name natron ! -name nuke-default -exec rm -rv {} +
 ```
 
 ### Nodes
@@ -217,8 +218,7 @@ Natron's nodes are contained in separate repositories. To use the default nodes,
 
 You'll find installation instructions in the README of both these repositories. Both openfx-misc and openfx-io have submodules as well. Natron builds the plug-ins with CMake only (`tools/jenkins/build-plugins.sh`).
 
-Plugins can be installed in /usr/OFX/Plugins on Linux
-Or in a directory named "Plugins" located in the parent directory where the binary lies, e.g.:
+Plug-ins can be installed in `/usr/OFX/Plugins` on Linux, or in a directory named `Plugins` in the parent directory of the directory where the binary lies, for example:
 
 ```
 bin/
@@ -299,7 +299,6 @@ git clone https://github.com/NatronGitHub/Natron && cd Natron
 Update submodules:
 
 ```
-git submodule init
 git submodule update --init --recursive
 ```
 
@@ -347,13 +346,13 @@ sudo apt install build-essential cmake ninja-build libboost-serialization-dev li
 For Debian 12, install the following packages instead (its googletest is too old for the unit tests: configure with `-DNATRON_BUILD_TESTS=OFF`, see [Build](#build)):
 
 ```
-sudo apt install build-essential cmake ninja-build qtbase5-dev libboost-serialization-dev libboost-system-dev libexpat1-dev libcairo2-dev python3-dev python3-pyside2.qtcore libpyside2-dev libshiboken2-dev
+sudo apt install build-essential cmake ninja-build qtbase5-dev libboost-serialization-dev libboost-system-dev libexpat1-dev libcairo2-dev python3-dev python3-pyside2.qtwidgets libpyside2-dev libshiboken2-dev
 ```
 
 For most Debian/Ubuntu-based systems, install the required packages:
 
 ```
-sudo apt install build-essential cmake ninja-build qtbase5-dev libboost-serialization-dev libboost-system-dev libexpat1-dev libcairo2-dev python3-dev python3-pyside2 libpyside2-dev libshiboken2-dev libgtest-dev
+sudo apt install build-essential cmake ninja-build qtbase5-dev libboost-serialization-dev libboost-system-dev libexpat1-dev libcairo2-dev python3-dev python3-pyside2.qtwidgets libpyside2-dev libshiboken2-dev libgtest-dev
 ```
 
 Get Natron:
@@ -396,4 +395,4 @@ Then build with CMake, as described in [Build](#build). On RHEL 9 and derivative
 
 # Generating Python bindings
 
-There is nothing to do by hand: the CMake build runs Shiboken (`shiboken2` with Qt 5, `shiboken6` with Qt 6) on `Engine/typesystem_engine.xml` and `Gui/typesystem_natronGui.xml` during the build. (see the Maintainer Guide, `Documentation/source/maintainers/python-bindings.rst`).
+There is nothing to do by hand: the CMake build runs Shiboken (`shiboken2` with Qt 5, `shiboken6` with Qt 6) on `Engine/typesystem_engine.xml` and `Gui/typesystem_natronGui.xml` during the build (see the Maintainer Guide, `Documentation/source/maintainers/python-bindings.rst`).
