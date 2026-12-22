@@ -755,7 +755,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          sparse-checkout: .github/workflows/attach_to_prerelease.sh
+          sparse-checkout: |
+            .github/workflows/attach_to_prerelease.sh
+            tools/license/source-archive.sh
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8
         with:
@@ -772,7 +774,17 @@ jobs:
         run: |
           ls -l assets
           shopt -s nullglob
-          .github/workflows/attach_to_prerelease.sh "$GITHUB_REF_NAME" assets/*-Setup.exe assets/*.zip assets/*-tests.txt assets/*-tests-summary.txt
+          # the corresponding source of each portable zip (its docs/sources) goes to the release sources-<tag> first
+          sources=()
+          for arch in x86_64 arm64; do
+            for z in assets/Natron-*-Windows-"$arch".zip; do
+              d=$RUNNER_TEMP/sources/$(basename "$z" .zip)
+              mkdir -p "$d"
+              unzip -q "$z" 'docs/sources/*' -d "$d"
+              sources+=(-S "$d/docs/sources")
+            done
+          done
+          .github/workflows/attach_to_prerelease.sh "${sources[@]}" "$GITHUB_REF_NAME" assets/*-Setup.exe assets/*.zip assets/*-tests.txt assets/*-tests-summary.txt
 
   # RB-2.6, weekly and on demand only (never pull requests, tags or other branches): replace the
   # Windows assets of the rolling natron_testing pre-release under stable names
@@ -809,6 +821,7 @@ jobs:
             .github/workflows/version_feed.sh
             Global/Macros.h
             tools/MINGW-packages/windows_pacman_repo_version.txt
+            tools/license/source-archive.sh
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8
         with:
@@ -843,8 +856,12 @@ jobs:
               "osmesa=$(git rev-parse HEAD:tools/MINGW-packages/mingw-w64-osmesa/PKGBUILD)" |
               .github/workflows/sdk_release.sh key -i "assets/$build-build-inputs.txt" > "assets/$build-build-key.txt"
             key=("assets/$build-build-inputs.txt" "assets/$build-build-key.txt")
+            # its corresponding source (docs/sources), to GitHub before the package
+            sources=$RUNNER_TEMP/sources/$build
+            mkdir -p "$sources"
+            unzip -q "${zips[0]}" 'docs/sources/*' -d "$sources"
             # natron_testing and natron-weekly (Natron-<branch>-Windows-<arch>-<date>-<commit><suffix>)
-            .github/workflows/publish_weekly.sh "$build" "Windows-$arch" \
+            .github/workflows/publish_weekly.sh -S "$sources/docs/sources" "$build" "Windows-$arch" \
               "assets/$build-Setup.exe" "${zips[0]}" "assets/$build-tests-summary.txt" "assets/$build-tests.txt" "${failures[@]}" "${key[@]}"
             n=$((n + 1))
           done

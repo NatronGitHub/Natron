@@ -5,7 +5,7 @@
 # same time: if another workflow creates the release first, "gh release create" fails and the
 # release is used. macos_arm64.yml also uses it for the test results of a DMG given to it.
 #
-#   attach_to_prerelease.sh TAG FILE...
+#   attach_to_prerelease.sh [-S DIR]... TAG FILE...
 #   attach_to_prerelease.sh -r BUILD_NAME NAME TAG FILE...
 #
 # -r: replace the assets of the rolling natron_testing pre-release under stable names (the same
@@ -23,15 +23,34 @@
 # default branch (as in sdk_release.sh upload: a tag at GITHUB_SHA can be refused); an existing
 # one keeps its title and notes (maintained by hand). The notes of a new release say where the
 # source code of its packages is (GPL-3.0 section 6(d): "clear directions next to the object
-# code"): the SourceForge folder of the tag's commit (tools/license/source-archive.sh), which gh
+# code"): the assets Natron-<commit>-* of the release of its sources (-S; source-archive.sh
+# sources-release TAG: sources-TAG, apart: the release has no source archive) and the
+# SourceForge folder of the tag's commit (tools/license/source-archive.sh), the commit that gh
 # api gives (GITHUB_SHA if it can't: a dispatched run, such as macos_arm64.yml's release tests,
 # runs on a branch, whose head GITHUB_SHA is).
+#
+# -S (release tags vX.Y.Z... only): the docs/sources (macOS: Contents/Resources/sources) of a
+# package among the FILEs, all of one commit, whose corresponding source goes to GitHub before
+# the FILEs (tools/license/source-archive.sh publish -t TAG; a failure fails the job and the
+# FILEs are not uploaded, nor the release created): the files of the folder Natron-<commit> to
+# the release sources-TAG (never pruned; the maintainer creates it when tagging,
+# source-archive.sh create-sources-release TAG, and publish fails at once without it), the
+# upstream files that GitHub lacks to the natron-sources-upstream-<N> releases (tests:
+# SOURCE_ARCHIVE_SH, a stub of source-archive.sh).
 set -euo pipefail
 
 usage() { sed -n '2,/^set -e/{/^#/p;}' "$0"; exit 2; }
 SOURCES_URL=https://sourceforge.net/projects/natron/files/Third_Party/Sources
+sa=${SOURCE_ARCHIVE_SH:-$(dirname "$0")/../../tools/license/source-archive.sh}
 build_name=
+sources=()
+while [ "${1:-}" = -S ]; do
+    [ $# -ge 2 ] && [ -f "$2/SOURCES-MANIFEST.txt" ] || { echo "Error: -S ${2:-} has no SOURCES-MANIFEST.txt"; exit 2; }
+    sources+=("$2")
+    shift 2
+done
 if [ "${1:-}" = -r ]; then
+    [ ${#sources[@]} = 0 ] || usage
     [ $# -ge 5 ] || usage
     build_name=$2
     name=$3
@@ -40,8 +59,17 @@ fi
 [ $# -ge 2 ] || usage
 tag=$1
 shift
+case $tag in
+v[0-9]*) ;;
+*) [ ${#sources[@]} = 0 ] || { echo "Error: -S is for a release tag (vX.Y.Z...), not $tag"; exit 2; } ;;
+esac
 
 if [ -z "$build_name" ]; then
+    # the corresponding source first: no package, nor its release, without it
+    if [ ${#sources[@]} -gt 0 ]; then
+        "$sa" publish -t "$tag" \
+            -n "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "${sources[@]}"
+    fi
     if ! gh release view "$tag" > /dev/null 2>&1; then
         commit=$(gh api "repos/{owner}/{repo}/commits/$tag" --jq .sha 2> /dev/null || true)
         case $commit in
@@ -49,8 +77,14 @@ if [ -z "$build_name" ]; then
             commit=${GITHUB_SHA:?}
             echo "::warning::cannot resolve the commit of $tag: the release notes point to the source folder of GITHUB_SHA ($commit)" ;;
         esac
+        gh_sources=
+        case $tag in
+        v[0-9]*)
+            srel=$("$sa" sources-release "$tag")
+            gh_sources=" the assets Natron-$commit-* of the release $srel (https://github.com/${GH_REPO:-${GITHUB_REPOSITORY:-NatronGitHub/Natron}}/releases/tag/$srel), with the upstream files on the natron-sources-upstream-<N> releases; and" ;;
+        esac
         gh release create "$tag" --verify-tag --prerelease --title "$tag" \
-            --notes "Natron $tag (pre-release). Source code: SOURCES.txt in each package, and $SOURCES_URL/Natron-$commit/" ||
+            --notes "Natron $tag (pre-release). Source code: SOURCES.txt in each package;$gh_sources $SOURCES_URL/Natron-$commit/" ||
             gh release view "$tag" > /dev/null
     fi
     gh release upload "$tag" --clobber "$@"
@@ -90,7 +124,7 @@ fi
 ls -l "${files[@]}"
 # (without --target: see sdk_release.sh upload, #2370)
 title="Natron $GITHUB_REF_NAME builds for testing"
-notes="Rolling builds of Natron $GITHUB_REF_NAME and their Natron-Tests results, not releases, replaced by the weekly and on-demand package runs. See \"The natron_testing pre-release\" in Documentation/source/maintainers/github-builds.rst. Source code: SOURCES.txt in each package, and the folder Natron-<commit> (the commit of its -commit.txt) of $SOURCES_URL/, uploaded on the day of each weekly or on-demand run."
+notes="Rolling builds of Natron $GITHUB_REF_NAME and their Natron-Tests results, not releases, replaced by the weekly and on-demand package runs. See \"The natron_testing pre-release\" in Documentation/source/maintainers/github-builds.rst. Source code: SOURCES.txt in each package; the assets Natron-<commit>-* (the commit of its -commit.txt) of the natron-sources release, with the upstream files on the natron-sources-upstream-<N> releases, uploaded with the packages; and the folder Natron-<commit> of $SOURCES_URL/."
 repo=${GH_REPO:-${GITHUB_REPOSITORY:-OWNER/REPO}}
 if ! gh release view "$tag" > /dev/null 2>&1 &&
     ! gh release create "$tag" --prerelease --title "$title" --notes "$notes" &&

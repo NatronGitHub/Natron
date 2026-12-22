@@ -135,13 +135,20 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          sparse-checkout: .github/workflows/attach_to_prerelease.sh
+          sparse-checkout: |
+            .github/workflows/attach_to_prerelease.sh
+            tools/license/source-archive.sh
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8
         with:
           pattern: Natron-macOS-arm64-{dmg,tests,macos15-tests}
           merge-multiple: true
           path: assets
+      # the directions to the DMG's source (macos_dmg.yml), apart: source-archive.sh archives the directory
+      - uses: actions/download-artifact@v8
+        with:
+          name: Natron-macOS-arm64-sources
+          path: sources
 
       - name: Upload the assets
         env:
@@ -152,7 +159,7 @@ jobs:
           ls -l assets
           # as macos_x86_64.yml: the DMG, <dmg>-tests.txt, -tests-summary.txt and -unit_tests_failures.zip
           shopt -s nullglob
-          .github/workflows/attach_to_prerelease.sh "$TAG" assets/*.dmg assets/*-tests.txt assets/*-tests-summary.txt assets/*-unit_tests_failures.zip
+          .github/workflows/attach_to_prerelease.sh -S sources "$TAG" assets/*.dmg assets/*-tests.txt assets/*-tests-summary.txt assets/*-unit_tests_failures.zip
 
   # only with the dmg input: test a DMG built elsewhere
   find:
@@ -235,7 +242,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          sparse-checkout: .github/workflows/attach_to_prerelease.sh
+          # (source-archive.sh: the name of the release of the sources, in the notes of a release that
+          # attach_to_prerelease.sh creates)
+          sparse-checkout: |
+            .github/workflows/attach_to_prerelease.sh
+            tools/license/source-archive.sh
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8
         with:
@@ -287,12 +298,17 @@ jobs:
             Global/Macros.h
             .github/workflows/sdk_release.sh
             tools/jenkins/macos-release.sh
+            tools/license/source-archive.sh
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8
         with:
           pattern: Natron-macOS-arm64-{dmg,tests,macos15-tests}
           merge-multiple: true
           path: assets
+      - uses: actions/download-artifact@v8
+        with:
+          name: Natron-macOS-arm64-sources
+          path: sources
 
       - name: Replace the natron_testing assets, add the dated ones to natron-weekly
         env:
@@ -324,5 +340,5 @@ jobs:
             [ ! -f "$f" ] || m15+=(-m "$f")
           done
           # natron_testing and natron-weekly (Natron-<branch>-macOS-arm64-<date>-<commit><suffix>)
-          .github/workflows/publish_weekly.sh "${m15[@]}" "$build" macOS-arm64 \
+          .github/workflows/publish_weekly.sh "${m15[@]}" -S sources "$build" macOS-arm64 \
             "${dmgs[0]}" "assets/$build-tests-summary.txt" "assets/$build-tests.txt" "${failures[@]}" "${key[@]}"
