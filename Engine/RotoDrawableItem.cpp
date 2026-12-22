@@ -96,6 +96,7 @@
 #define kTransformParamCenter "center"
 #define kTransformParamFilter "filter"
 #define kTransformParamDownscaleFiltering "downscaleFiltering" // a Choice (kParamFilterDownscale in SupportExt's ofxsFilter.h)
+#define kTransformParamDownscaleFilteringOptionSupersampling "supersampling" // its filtering before the parameter
 #define kTransformParamResetCenter "resetCenter"
 #define kTransformParamBlackOutside "black_outside"
 #define kTransformParamExtendEdges "extendEdges"
@@ -1589,8 +1590,10 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
     const RotoDrawableItemSerialization & s = dynamic_cast<const RotoDrawableItemSerialization &>(obj);
 
     bool hasNatron25Brush = false;
+    bool hasDownscaleFiltering = false;
     for (std::list<KnobSerializationPtr>::const_iterator it = s._knobs.begin(); it != s._knobs.end(); ++it) {
         hasNatron25Brush = hasNatron25Brush || ( (*it)->getName() == kRotoBrushNatron25Param );
+        hasDownscaleFiltering = hasDownscaleFiltering || ( (*it)->getName() == kRotoBrushDownscaleFilteringParam );
         for (std::list<KnobIPtr>::const_iterator it2 = _imp->knobs.begin(); it2 != _imp->knobs.end(); ++it2) {
             if ( (*it2)->getName() == (*it)->getName() ) {
                 KnobSignalSlotHandlerPtr s = (*it2)->getSignalSlotHandler();
@@ -1620,6 +1623,19 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
         KnobSignalSlotHandlerPtr handler = _imp->natron25Brush->getSignalSlotHandler();
         handler->blockSignals(true);
         _imp->natron25Brush->setValue(true);
+        handler->blockSignals(false);
+    }
+    // Downscale Filtering of a Clone or Reveal stroke of a project saved by Natron 2.5 or earlier, which didn't have
+    // it: Supersampling, the filtering of the Transform of Natron 2.5, so that a stroke that scales its source down
+    // renders as it did (#2521); new strokes get the default of the Transform plug-in (Exact). Its Transform gets it
+    // below.
+    const RotoStrokeItem* stroke = dynamic_cast<const RotoStrokeItem*>(this);
+    const bool clones = stroke && ( (stroke->getBrushType() == eRotoStrokeTypeClone) || (stroke->getBrushType() == eRotoStrokeTypeReveal) );
+    if ( !hasDownscaleFiltering && clones && isLoadingProjectOlderThan26( *getContext() ) &&
+         _imp->cloneDownscaleFiltering->hasOption_mt_safe(kTransformParamDownscaleFilteringOptionSupersampling) ) {
+        KnobSignalSlotHandlerPtr handler = _imp->cloneDownscaleFiltering->getSignalSlotHandler();
+        handler->blockSignals(true);
+        _imp->cloneDownscaleFiltering->setValueFromID(kTransformParamDownscaleFilteringOptionSupersampling, 0);
         handler->blockSignals(false);
     }
     // A project saved before the fall-off curve existed has none: by Natron 2.5 or earlier, the item got the Natron 2.5
