@@ -131,6 +131,13 @@ ValueSerialization::setMasterFrom(const KnobIPtr & knob,
 
     std::pair<int, KnobIPtr> m = knob->getMaster(dimension);
 
+    if ( m.second && isKnobOfDeletedNode(*m.second) ) {
+        // a link to a node that was deleted, but is kept for undo (Node::deactivate() keeps the links of its parent
+        // Group's knobs to it): the file doesn't have that node, saved as no link, with the value (#2450)
+        _hasMaster = false;
+        m = std::make_pair( -1, KnobIPtr() );
+    }
+
     if ( m.second && !knob->isMastersPersistenceIgnored() ) {
         _master.masterDimension = m.first;
         NamedKnobHolder* holder = dynamic_cast<NamedKnobHolder*>( m.second->getHolder() );

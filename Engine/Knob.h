@@ -3482,6 +3482,20 @@ std::shared_ptr<K> KnobHolder::createKnob(const std::string &label,
     return AppManager::createKnob<K>(this, label, dimension);
 }
 
+/**
+ * @brief Whether knob is a parameter of a deleted node (being destroyed, or kept for an undo), of a track of a deleted
+ * Tracker, or of a node inside a deleted Group, or of a node that was destroyed (its knobs have no holder, ~KnobHolder()).
+ * Its expression can't be valid, since the Python variable of the node is gone (Node::deactivate() deletes it), and a
+ * project file doesn't have the node: a link to it is saved as no link.
+ **/
+bool isKnobOfDeletedNode(const KnobI& knob);
+
+/**
+ * @brief Whether knob is an alias of a knob that is not a knob of a deleted node (isKnobOfDeletedNode()): an alias that
+ * a project file saves.
+ **/
+bool isAliasOfAKnobInTheProject(const KnobI& knob);
+
 NATRON_NAMESPACE_EXIT
 
 #endif // Engine_Knob_h

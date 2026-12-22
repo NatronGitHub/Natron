@@ -2469,7 +2469,8 @@ exportKnobValues(int indentLevel,
             // (A link to a node outside the PyPlug node writes the node without its function, with its values.)
             const bool valueFromLink = gPyPlugFunctions && !gPyPlugFunctions->roots.empty() &&
                                        dynamic_cast<const EffectInstance*>( knob->getHolder() ) &&
-                                       ( !knob->getExpression(i).empty() || knob->getMaster(i).second || knob->getAliasMaster() );
+                                       ( !knob->getExpression(i).empty() || ( knob->getMaster(i).second && !isKnobOfDeletedNode( *knob->getMaster(i).second ) ) ||
+                                         isAliasOfAKnobInTheProject(*knob) );
             if ( hasValue && ( !curve || (curve->getKeyFramesCount() == 0) ) && savedInNtp && !valueFromLink ) {
                 defineParam();
 
@@ -3523,8 +3524,12 @@ exportKnobLinks(int indentLevel,
             exportKnobValues(indentLevel, *it2, paramName, true, ts, eExportedValuesAll);
         }
 
-        //Check for alias link
+        //Check for alias link (not to a node deleted but kept for undo, which the script doesn't create, as the .ntp
+        //file saves it, #2450)
         KnobIPtr alias = (*it2)->getAliasMaster();
+        if ( alias && isKnobOfDeletedNode(*alias) ) {
+            alias.reset();
+        }
         if (alias) {
             if (!hasDefined) {
                 WRITE_INDENT(indentLevel); WRITE_STRING(QString::fromUtf8("param = ") + paramName);
@@ -3558,7 +3563,7 @@ exportKnobLinks(int indentLevel,
                 }
 
                 std::pair<int, KnobIPtr> master = (*it2)->getMaster(i);
-                if ( master.second && ( (master.second != cloneLink) || (master.first != i) ) ) {
+                if ( master.second && ( (master.second != cloneLink) || (master.first != i) ) && !isKnobOfDeletedNode(*master.second) ) {
                     if (!hasDefined) {
                         WRITE_INDENT(indentLevel); WRITE_STRING(QString::fromUtf8("param = ") + paramName);
                         hasDefined = true;

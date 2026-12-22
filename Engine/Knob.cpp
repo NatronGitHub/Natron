@@ -230,10 +230,12 @@ findMaster(const KnobIPtr & knob,
            const std::string& masterNodeName,
            const std::string& masterTrackName,
            const std::string& masterKnobName,
-           const std::map<std::string, std::string>& oldNewScriptNamesMapping)
+           const std::map<std::string, std::string>& oldNewScriptNamesMapping,
+           bool* masterNodeFound)
 {
     ///we need to cycle through all the nodes of the project to find the real master
     NodePtr masterNode;
+    *masterNodeFound = false;
 
     qDebug() << "Link slave/master for" << knob->getName().c_str() << "restoring linkage" << masterNodeNameFull.c_str() << '|' << masterNodeName.c_str()  << '/' << masterTrackName.c_str() << '/' << masterKnobName.c_str();
 
@@ -294,6 +296,7 @@ findMaster(const KnobIPtr & knob,
 
         return KnobIPtr();
     }
+    *masterNodeFound = true;
 
     if ( !masterTrackName.empty() ) {
         TrackerContextPtr context = masterNode->getTrackerContext();
@@ -345,8 +348,18 @@ KnobI::restoreLinks(const NodesList & allNodes,
     const std::string knobName = ( ( effect && effect->getNode() ) ? effect->getNode()->getScriptName_mt_safe() + '/' : std::string() ) + getName();
     for (std::vector<Link>::const_iterator l = _links.begin(); l != _links.end(); ++l) {
         const std::string linkName = "node/knob/track " + l->nodeName + '/' + l->knobName + '/' + l->trackName;
-        KnobIPtr linkedKnob = findMaster(thisKnob, allNodes, l->nodeNameFull, l->nodeName, l->trackName, l->knobName, oldNewScriptNamesMapping);
-        if (!linkedKnob) {
+        bool masterNodeFound = false;
+        KnobIPtr linkedKnob = findMaster(thisKnob, allNodes, l->nodeNameFull, l->nodeName, l->trackName, l->knobName, oldNewScriptNamesMapping, &masterNodeFound);
+        if ( !linkedKnob && !masterNodeFound && throwOnFailure ) {
+            // A link to a node that the project doesn't have: Natron 2.5 (and 2.6 before #2450) saved the parameters of a
+            // Group linked to a node inside it that was deleted, kept for undo, which made such a project fail to load.
+            // The knob keeps its saved value, without the link, as when a load deletes a node (#2280).
+            const std::string master = l->nodeName + ( l->trackName.empty() ? std::string() : '.' + l->trackName ) + '.' + l->knobName;
+            const std::string message = "Warning: " + knobName + " was linked to " + master + ", but the project has no node " +
+                                        l->nodeName + ": it is no longer linked, and keeps its value.";
+            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( getName().c_str() ), QDateTime::currentDateTime(), QString::fromUtf8( message.c_str() ) );
+            std::cerr << message << std::endl;
+        } else if (!linkedKnob) {
             errors.push_back(prefix + "the link of " + knobName + " to " + linkName);
         } else if (linkedKnob == thisKnob) {
             errors.push_back(prefix + "the link of " + knobName + " to " + linkName + " because it returned the same Knob. Probably a pre-2.3.16 project with Group clones.");

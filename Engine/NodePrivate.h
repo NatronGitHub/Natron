@@ -383,6 +383,17 @@ public:
     // For a group: the nodes in it that were active when deactivate() deactivated them with the
     // group, i.e. the nodes that activate() activates again. Main thread only.
     NodesWList nodesDeactivatedWithGroup;
+    // The links of the knobs of other nodes to the knobs of this node that deactivate() removed, which activate()
+    // restores (an undo of the deletion): a dimension linked to one (masterDimension >= 0), or an alias of one
+    // (masterDimension == -1, every dimension). Main thread only.
+    struct RemovedLink
+    {
+        KnobIWPtr listener;
+        int dimension;
+        KnobIWPtr master;
+        int masterDimension;
+    };
+    std::vector<RemovedLink> linksRemovedByDeactivate;
     mutable QMutex activatedMutex;
     bool activated;
     Plugin* plugin; //< the plugin which stores the function to instantiate the effect

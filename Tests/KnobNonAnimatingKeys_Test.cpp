@@ -608,8 +608,9 @@ TEST(KnobNonAnimating, FailedPythonLoadDropsKeys)
 }
 
 // An .ntp load that fails after a PyPlug of the file set keyframes on a param that doesn't animate of another node (here,
-// a link to a node that the file doesn't have, which fails at the end of the load): the nodes loaded so far stay, as
-// after FailedPythonLoadDropsKeys, without the keyframes, with the first one's value (#2379).
+// a link to a param that a node of the file doesn't have, which fails at the end of the load; a link to a node that the
+// file doesn't have only warns, #2450): the nodes loaded so far stay, as after FailedPythonLoadDropsKeys, without the
+// keyframes, with the first one's value (#2379).
 TEST(KnobNonAnimating, FailedNtpLoadDropsKeys)
 {
     if (!NatronTestPlugin::requireTestPlugins({ kNatronTestPluginParams })) {
@@ -660,12 +661,12 @@ TEST(KnobNonAnimating, FailedNtpLoadDropsKeys)
     QString savedPath;
     ASSERT_TRUE(project->saveProject(dir, QString::fromUtf8("FailsAtTheEnd.ntp"), &savedPath, eProjectFileFormatText));
     {
-        // the link names a node that the file doesn't have
+        // the link names a param that natronTestMaster doesn't have
         const QString path = dir + QString::fromUtf8("FailsAtTheEnd.ntp");
         QByteArray contents = NatronTest::readFile(path);
         ASSERT_EQ(1, contents.count("<MasterNodeName>natronTestMaster</MasterNodeName>")) << contents.constData();
-        contents.replace("<MasterNodeName>natronTestMaster</MasterNodeName>", "<MasterNodeName>natronTestGone</MasterNodeName>");
-        contents.replace("<MasterNodeNameFull>natronTestMaster</MasterNodeNameFull>", "<MasterNodeNameFull>natronTestGone</MasterNodeNameFull>");
+        ASSERT_EQ(1, contents.count("<MasterKnobName>boolFrom</MasterKnobName>")) << contents.constData();
+        contents.replace("<MasterKnobName>boolFrom</MasterKnobName>", "<MasterKnobName>natronTestGone</MasterKnobName>");
         ASSERT_TRUE(NatronTest::writeFile(path, contents));
     }
     EXPECT_FALSE(project->loadProject(dir, QString::fromUtf8("FailsAtTheEnd.ntp")));

@@ -1099,7 +1099,7 @@ public:
 
 
 
-        _masterIsAlias = knob->getAliasMaster().get() != 0;
+        _masterIsAlias = isAliasOfAKnobInTheProject(*knob);
 
         _isUserKnob = knob->isUserKnob();
         _label = knob->getLabel();
@@ -1285,7 +1285,7 @@ public:
         for (int i = 0; i < n; ++i) {
             _values[i].setLinkAndExpressionFrom(knob, i);
         }
-        _masterIsAlias = knob->getAliasMaster().get() != 0;
+        _masterIsAlias = isAliasOfAKnobInTheProject(*knob);
         // and those that a restore from this serialization reads (storeKnobLinks(), restoreExpressions()), as a
         // serialization made from knob has them (initialize()): e.g. a copy of the node pasted after a rename of a
         // node that they name
