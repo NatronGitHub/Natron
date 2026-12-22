@@ -20,6 +20,15 @@ newer OFX API version. Natron advertises OFX API 1.5
    70773e0132 (2026-12-20), with HostSupport at b405a80f.
    Packaging K14, image effects 7.1 and 7.6 and parameters S5 were checked
    again with HostSupport fa19ba4a.
+   The rows of the maintainer decisions (core L2, image effects 3.6, 3.8, 4.8
+   and 6.4, interacts I2, I19 and I29, parameters L5, the GPU re-probe) were
+   checked again against the code at 93e031983b (2026-12-22), and the spec
+   texts they quote against openfx ``main`` at 51de5a7e, where the quoted
+   sentences are unchanged since 1.5.1. The headers on ``main`` no longer
+   state the property defaults (for example kOfxParamPropInteractSizeAspect
+   1.0, kOfxParamPropInteractMinimumSize 10,10 and
+   kOfxImageEffectPluginPropHostFrameThreading 1); Natron keeps the defaults
+   of 1.5.1.
 
    Verdict counts per area, over the table rows. A row with a mixed verdict is
    counted by its first word. The image-effect page has one row without a
@@ -195,7 +204,8 @@ in :ref:`ofx-host-conformance-ambiguities`.
      - A PAR mismatch is resampled only by a Reformat that the Node Graph
        proposes or that Python inserts, to the other inputs' PAR rather than
        the smallest of all (project loads and later upstream PAR changes keep
-       it) (PARTIAL).
+       it) (PARTIAL). Host-side resampling, which would cover every case, is
+       deferred past 2.6.
    * - Image effects 4.10
      - Fielded clips are rendered as full frames: no field extraction, no render
        of each field (PARTIAL).
@@ -290,12 +300,26 @@ pages, which link here from these rows.
   actions and renders if the output of the effect is being viewed)"
   (`ofxTimeLine.h:32-46 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxTimeLine.h#L32-L46>`__). Natron takes the instance changed actions as the side effects that
   the plug-in waits for: gotoTime waits for every instance changed action of
-  the time change, from any thread, outside the instance's action lock. It is
+  the time change, outside the instance's action lock, on the main thread and
+  on the plug-in's own threads, with one exception, a deviation from that
+  sentence: called in an instance changed action, it doesn't wait for the
+  calling instance's own (see below). It is
   not reentrant: a gotoTime called while one is in progress returns
   kOfxStatFailed, so it can't deadlock on itself. When it returns, getTime
   gives the new time and every parameter has its value at that time. The
   viewer renders are started, not waited for: the host renders when it needs
-  to.
+  to. A gotoTime called from one of the plug-in's own threads waits at most
+  2 seconds for the main thread to start the time change, then returns
+  kOfxStatFailed ("the change failed for some host specific reason") without
+  moving the timeline: a main thread that doesn't start it is busy, maybe
+  waiting for the caller, and waiting longer could hang both. In a render
+  action of the instance and in a thread function of the multithread suite,
+  which must not wait for the main thread, gotoTime returns kOfxStatFailed at
+  once (see the row). A gotoTime called
+  in an instance changed action moves the timeline at once, but the calling
+  instance's own kOfxChangeTime actions run after that action returns, as for
+  every value change made in an action; the values that the rest of the
+  action reads without a time are already those at the new time.
 - **Image effects 3.6, default components in the General context.** The output
   gets "RGBA if any of the inputs is RGBA - otherwise A if the effect has any
   inputs - otherwise RGBA if there are no inputs" (`ofxClipPreferences.rst:165-170 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxClipPreferences.rst?plain=1#L165-L170>`__), which leaves out
@@ -361,7 +385,9 @@ pages, which link here from these rows.
   pen motions of the hover also without the focus. An overlay that
   appears while its viewer has the focus (its node created, activated or
   enabled, its settings panel opened) gets GainFocus then if the viewer's
-  window is the active one; otherwise when the window is activated again. The overlays get
+  window (the main window, or the floating window of a detached pane) is the
+  active one; otherwise when that window is activated again, and in any case
+  before its first key or pen action. The overlays get
   LoseFocus when the focus goes, after the pen up when it goes during a drag
   (never in the middle of the drag), once the dialog is gone when it goes while
   a dialog shows (even if the focus came back before the dialog closed: then
