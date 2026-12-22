@@ -31,6 +31,7 @@
 #include <list>
 #include <set>
 #include <string>
+#include <vector>
 
 // clang-format off
 CLANG_DIAG_OFF(deprecated-declarations)
@@ -166,10 +167,9 @@ public:
     KnobDoublePtr getOpacityKnob() const;
     KnobBoolPtr getInvertedKnob() const;
     KnobChoicePtr getOperatorKnob() const;
-    // Whether the compositing operator is animated with keyframes that are all blending modes or all not
-    // (rotoBlendsColor()): the Merge node of the item gets its keyframes, so that each frame renders with its operator
-    // (#2406). An animation from one kind to the other keeps the operator of the current frame, as the tree of the item
-    // depends on the kind.
+    // Whether the compositing operator is animated: the internal nodes of the item get its keyframes, so that each
+    // frame renders with its operator, whatever the current frame (#2406), also when the keyframes go from blending
+    // modes (rotoBlendsColor()) to other operators, which need another tree (#2475, refreshNodesConnections()).
     bool isOperatorAnimatedPerFrame() const;
     KnobColorPtr getColorKnob() const;
     KnobDoublePtr getCenterKnob() const;
@@ -216,6 +216,9 @@ public:
     // a blending mode: null until the item has one (see refreshNodesConnections())
     NodePtr getColorNode() const;
     NodePtr getBlendNode() const;
+    // those that exist of the nodes of a blending mode: the colour and blend nodes, and, for an operator animated from
+    // blending modes to other operators, the Merge that masks the blend and the Switch that picks a tree per frame
+    std::vector<NodePtr> getBlendNodes() const;
     NodePtr getMergeNode() const;
     NodePtr getTimeOffsetNode() const;
     NodePtr getFrameHoldNode() const;
@@ -278,8 +281,26 @@ private:
 
 
     RotoDrawableItem* findPreviousInHierarchy();
+    // creates an internal node of the item, of that plug-in and major version, named after the item
+    NodePtr createInternalNode(const char* pluginID, int majorVersion, const char* name);
     // creates colorNode and blendNode, for a blending mode of a shape or solid stroke
     void createBlendNodes();
+    // creates blendMaskNode and switchNode, for an operator animated from blending modes to other operators
+    void createMixedOperatorNodes();
+    // The tree of the operator of the item (refreshNodesConnections())
+    enum OperatorTreeEnum
+    {
+        // the item merged with the tree upstream
+        eOperatorTreeItem,
+        // a blending mode (rotoBlendsColor()) of a shape or solid stroke: its colour blended with the tree upstream
+        // inside the item
+        eOperatorTreeBlend,
+        // an operator of a shape or solid stroke animated from blending modes to other operators: both trees
+        eOperatorTreeMixed,
+    };
+    OperatorTreeEnum getOperatorTree() const;
+    // gives the operator to the internal nodes of the tree of getOperatorTree(), those that exist
+    void copyOperatorToNodes();
     // the start of the names of the internal nodes of the item
     QString internalNodeNamePrefix() const;
     std::unique_ptr<RotoDrawableItemPrivate> _imp;

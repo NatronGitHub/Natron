@@ -343,7 +343,6 @@ void
 RotoStrokeItem::endPaintStrokeCreation()
 {
     NodePtr effectNode = getEffectNode();
-    NodePtr colorNode = getColorNode();
     NodePtr mergeNode = getMergeNode();
     NodePtr timeOffsetNode = getTimeOffsetNode();
     NodePtr frameHoldNode = getFrameHoldNode();
@@ -352,7 +351,7 @@ RotoStrokeItem::endPaintStrokeCreation()
         effectNode->setWhileCreatingPaintStroke(false);
         effectNode->incrementKnobsAge();
     }
-    for (const NodePtr& node : { colorNode, getBlendNode() }) {
+    for (const NodePtr& node : getBlendNodes()) {
         if (node) {
             node->setWhileCreatingPaintStroke(false);
             node->incrementKnobsAge();

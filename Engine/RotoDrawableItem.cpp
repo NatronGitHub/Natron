@@ -102,6 +102,9 @@
 #define kTransformParamExtendEdges "extendEdges"
 #define kTransformParamCenterChanged "transformCenterChanged" // SupportExt's kParamTransformCenterChanged
 
+// Which, a parameter of openfx-misc's Switch plug-in (PLUGINID_OFX_SWITCH): the input it gives
+#define kSwitchParamWhich "which"
+
 //This will enable correct evaluation of beziers
 //#define ROTO_USE_MESH_PATTERN_ONLY
 
@@ -218,7 +221,7 @@ RotoDrawableItem::setNodesThreadSafetyForRotopainting()
         _imp->effectNode->setWhileCreatingPaintStroke(true);
         _imp->effectNode->setRenderThreadSafety(eRenderSafetyInstanceSafe);
     }
-    for (const NodePtr& node : { _imp->colorNode, _imp->blendNode }) {
+    for (const NodePtr& node : getBlendNodes()) {
         if (node) {
             node->setWhileCreatingPaintStroke(true);
             node->setRenderThreadSafety(eRenderSafetyInstanceSafe);
@@ -407,12 +410,21 @@ setMergeOperator(Node& mergeNode,
 
 // Gives the operator of an item (compOperator) to a Merge node: its value, or its keyframes if perFrame
 // (RotoDrawableItem::isOperatorAnimatedPerFrame(), #2406), so that the Merge renders each frame with the operator of
-// that frame, whatever the current frame. The Merge's keyframes are set again only if they differ (each change
-// invalidates its renders).
+// that frame, whatever the current frame. With eBlendingKeysCopy, the keyframes of the blending modes
+// (rotoBlendsColor()) are copy: the Merge of an item whose operator goes from blending modes to other operators copies
+// the blend at their frames (#2475). The Merge's keyframes are set again only if they differ (each change invalidates
+// its renders).
+enum BlendingKeysEnum
+{
+    eBlendingKeysAsIs, // the keyframes of the blending modes are those modes
+    eBlendingKeysCopy, // they are copy
+};
+
 static void
 copyOperatorToMerge(KnobChoice& compOperator,
                     bool perFrame,
-                    Node& mergeNode)
+                    Node& mergeNode,
+                    BlendingKeysEnum blendingKeys = eBlendingKeysAsIs)
 {
     KnobChoicePtr operation = std::dynamic_pointer_cast<KnobChoice>( mergeNode.getKnobByName(kMergeOFXParamOperation) );
     // the curve of the operator, or of the panel's if the item is selected (its master)
@@ -428,7 +440,8 @@ copyOperatorToMerge(KnobChoice& compOperator,
     std::vector<std::pair<double, int> > keys;
     const KeyFrameSet keyFrames = curve->getKeyFrames_mt_safe();
     for (const KeyFrame& k : keyFrames) {
-        const std::string id = compOperator.getEntry( (int)k.getValue() ).id;
+        const bool copy = (blendingKeys == eBlendingKeysCopy) && rotoBlendsColor( (MergingFunctionEnum)(int)k.getValue() );
+        const std::string id = copy ? Merge::getOperatorString(eMergeCopy) : compOperator.getEntry( (int)k.getValue() ).id;
         for (std::size_t i = 0; i < options.size(); ++i) {
             if (options[i].id == id) {
                 keys.push_back( std::make_pair(k.getTime(), (int)i) );
@@ -450,6 +463,39 @@ copyOperatorToMerge(KnobChoice& compOperator,
     operation->removeAnimation(ViewSpec::all(), 0);
     for (const std::pair<double, int>& k : keys) {
         operation->setValueAtTime(k.first, k.second, ViewSpec::all(), 0);
+    }
+}
+
+// Keys the Which of the Switch node of an item whose operator goes from blending modes to other operators (#2475): 1
+// (the blend, masked by the item) at the keyframes of a blending mode, 0 (the item) at the others. The keyframes of an
+// integer are constant, as those of the operator: the Switch changes at the same frames. Set again only if they differ.
+static void
+copyOperatorToSwitch(KnobChoice& compOperator,
+                     Node& switchNode)
+{
+    KnobIntPtr which = std::dynamic_pointer_cast<KnobInt>( switchNode.getKnobByName(kSwitchParamWhich) );
+    const CurvePtr curve = compOperator.getCurve(ViewSpec::current(), 0);
+
+    if (!which || !curve) {
+        return;
+    }
+    std::vector<std::pair<double, int> > keys;
+    for (const KeyFrame& k : curve->getKeyFrames_mt_safe()) {
+        keys.push_back( std::make_pair( k.getTime(), rotoBlendsColor( (MergingFunctionEnum)(int)k.getValue() ) ? 1 : 0 ) );
+    }
+    const CurvePtr whichCurve = which->getCurve(ViewSpec::current(), 0, true);
+    if (whichCurve) {
+        std::vector<std::pair<double, int> > current;
+        for (const KeyFrame& k : whichCurve->getKeyFrames_mt_safe()) {
+            current.push_back( std::make_pair(k.getTime(), (int)k.getValue()) );
+        }
+        if (current == keys) {
+            return;
+        }
+    }
+    which->removeAnimation(ViewSpec::all(), 0);
+    for (const std::pair<double, int>& k : keys) {
+        which->setValueAtTime(k.first, k.second, ViewSpec::all(), 0);
     }
 }
 
@@ -576,45 +622,42 @@ RotoDrawableItem::internalNodeNamePrefix() const
     return prefix;
 }
 
-void
-RotoDrawableItem::createBlendNodes()
+NodePtr
+RotoDrawableItem::createInternalNode(const char* pluginID,
+                                     int majorVersion,
+                                     const char* name)
 {
     assert( QThread::currentThread() == qApp->thread() );
-    assert(!_imp->colorNode && !_imp->blendNode);
     RotoDrawableItemPtr thisShared = std::dynamic_pointer_cast<RotoDrawableItem>( shared_from_this() );
     assert(thisShared);
     NodePtr node = getContext()->getNode();
-    AppInstancePtr app = node->getApp();
-    const QString prefix = internalNodeNamePrefix();
-
-    const struct
-    {
-        NodePtr* node;
-        const char* pluginID;
-        int majorVersion;
-    } nodes[] = {
-        { &_imp->colorNode, PLUGINID_OFX_CONSTANT, kRotoPaintConstantMajorVersion },
-        { &_imp->blendNode, PLUGINID_OFX_MERGE, kRotoPaintMergeMajorVersion },
-    };
-    for (const auto& n : nodes) {
-        CreateNodeArgs args( n.pluginID, NodeCollectionPtr() );
-        args.setProperty<int>(kCreateNodeArgsPropPluginVersion, n.majorVersion, 0);
-        // also when that major is obsolete or deactivated (see the kRotoPaint*MajorVersion defines, RotoContextPrivate.h)
-        args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
-        args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
-        args.setProperty<bool>(kCreateNodeArgsPropNoNodeGUI, true);
-        args.setProperty<std::string>( kCreateNodeArgsPropNodeInitialName,
-                                       ( prefix + QString::fromUtf8( (n.node == &_imp->colorNode) ? "Color" : "Blend" ) ).toStdString() );
-        *n.node = app->createNode(args);
-        if (!*n.node) {
-            throw std::runtime_error( std::string("Rotopaint requires the plug-in ") + n.pluginID + " in order to work" );
-        }
-        (*n.node)->attachRotoItem(thisShared);
-        if ( node->isDuringPaintStrokeCreation() ) {
-            (*n.node)->setWhileCreatingPaintStroke(true);
-            (*n.node)->setRenderThreadSafety(eRenderSafetyInstanceSafe);
-        }
+    CreateNodeArgs args( pluginID, NodeCollectionPtr() );
+    args.setProperty<int>(kCreateNodeArgsPropPluginVersion, majorVersion, 0);
+    // also when that major is obsolete or deactivated (see the kRotoPaint*MajorVersion defines, RotoContextPrivate.h)
+    args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
+    args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
+    args.setProperty<bool>(kCreateNodeArgsPropNoNodeGUI, true);
+    args.setProperty<std::string>( kCreateNodeArgsPropNodeInitialName, ( internalNodeNamePrefix() + QString::fromUtf8(name) ).toStdString() );
+    NodePtr created = node->getApp()->createNode(args);
+    if (!created) {
+        throw std::runtime_error( std::string("Rotopaint requires the plug-in ") + pluginID + " in order to work" );
     }
+    // (the mask input of a Merge node attached to the item is the item, rendered by the RotoContext)
+    created->attachRotoItem(thisShared);
+    if ( node->isDuringPaintStrokeCreation() ) {
+        created->setWhileCreatingPaintStroke(true);
+        created->setRenderThreadSafety(eRenderSafetyInstanceSafe);
+    }
+
+    return created;
+}
+
+void
+RotoDrawableItem::createBlendNodes()
+{
+    assert(!_imp->colorNode && !_imp->blendNode);
+    _imp->colorNode = createInternalNode(PLUGINID_OFX_CONSTANT, kRotoPaintConstantMajorVersion, "Color");
+    _imp->blendNode = createInternalNode(PLUGINID_OFX_MERGE, kRotoPaintMergeMajorVersion, "Blend");
     copyColorToConstant(*_imp->color, *_imp->colorNode);
     // The colour has the RoD of its Source (refreshNodesConnections() connects it), and so has the blend of the image
     // with the colour: the item's bounding box (its effect node), also where it is outside the project format
@@ -630,6 +673,16 @@ RotoDrawableItem::createBlendNodes()
         bbox->setValueFromID(kMergeOFXParamBBoxOptionB, 0);
     }
 } // RotoDrawableItem::createBlendNodes
+
+void
+RotoDrawableItem::createMixedOperatorNodes()
+{
+    assert(!_imp->blendMaskNode && !_imp->switchNode);
+    _imp->blendMaskNode = createInternalNode(PLUGINID_OFX_MERGE, kRotoPaintMergeMajorVersion, "BlendMask");
+    _imp->switchNode = createInternalNode(PLUGINID_OFX_SWITCH, kRotoPaintSwitchMajorVersion, "Switch");
+    // the blend inside the item, the tree upstream outside it, as the merge of a blending mode copies it
+    setMergeOperator( *_imp->blendMaskNode, Merge::getOperatorString(eMergeCopy) );
+} // RotoDrawableItem::createMixedOperatorNodes
 
 void
 RotoDrawableItem::createNodes(bool connectNodes)
@@ -851,6 +904,20 @@ RotoDrawableItem::getCacheID() const
     return _imp->mergeNode->getCacheID() + ".RotoDrawableItem";
 }
 
+// The nodes of an operator animated from blending modes to other operators, when it no longer is: not an output of the
+// tree upstream
+static void
+disconnectMixedOperatorNodes(Node& blendMaskNode,
+                             Node& switchNode)
+{
+    for (int i = 0; i < blendMaskNode.getNInputs(); ++i) {
+        blendMaskNode.disconnectInput(i);
+    }
+    for (int i = 0; i < switchNode.getNInputs(); ++i) {
+        switchNode.disconnectInput(i);
+    }
+}
+
 void
 RotoDrawableItem::disconnectNodes()
 {
@@ -870,6 +937,9 @@ RotoDrawableItem::disconnectNodes()
         _imp->blendNode->disconnectInput(0);
         _imp->blendNode->disconnectInput(1);
     }
+    if (_imp->switchNode) {
+        disconnectMixedOperatorNodes(*_imp->blendMaskNode, *_imp->switchNode);
+    }
 }
 
 void
@@ -878,7 +948,7 @@ RotoDrawableItem::deactivateNodes()
     if (_imp->effectNode) {
         _imp->effectNode->deactivate(std::list<NodePtr>(), true, false, false, false);
     }
-    for (const NodePtr& node : { _imp->colorNode, _imp->blendNode }) {
+    for (const NodePtr& node : getBlendNodes()) {
         if (node) {
             node->deactivate(std::list<NodePtr>(), true, false, false, false);
         }
@@ -900,7 +970,7 @@ RotoDrawableItem::activateNodes()
     if (_imp->effectNode) {
         _imp->effectNode->activate(std::list<NodePtr>(), false, false);
     }
-    for (const NodePtr& node : { _imp->colorNode, _imp->blendNode }) {
+    for (const NodePtr& node : getBlendNodes()) {
         if (node) {
             node->activate(std::list<NodePtr>(), false, false);
         }
@@ -1106,7 +1176,8 @@ RotoDrawableItem::rotoKnobChanged(const KnobIPtr& knob,
         return;
     }
     if (knob == compKnob) {
-        copyOperatorToMerge(*compKnob, isOperatorAnimatedPerFrame(), *_imp->mergeNode);
+        // (the tree may change below: it gives the operator again)
+        copyOperatorToNodes();
 
         // The compositing operator decides whether the items share one Merge node (RotoContext::refreshRotoPaintTree()),
         // and which operator it uses: rebuild the tree, also when the operator is set from Python or by a plug-in, not
@@ -1242,7 +1313,7 @@ RotoDrawableItem::incrementNodesAge()
     if (_imp->effectNode) {
         _imp->effectNode->incrementKnobsAge();
     }
-    for (const NodePtr& node : { _imp->colorNode, _imp->blendNode }) {
+    for (const NodePtr& node : getBlendNodes()) {
         if (node) {
             node->incrementKnobsAge();
         }
@@ -1281,6 +1352,20 @@ NodePtr
 RotoDrawableItem::getBlendNode() const
 {
     return _imp->blendNode;
+}
+
+std::vector<NodePtr>
+RotoDrawableItem::getBlendNodes() const
+{
+    std::vector<NodePtr> nodes;
+
+    for (const NodePtr& node : { _imp->colorNode, _imp->blendNode, _imp->blendMaskNode, _imp->switchNode }) {
+        if (node) {
+            nodes.push_back(node);
+        }
+    }
+
+    return nodes;
 }
 
 NodePtr
@@ -1354,11 +1439,16 @@ RotoDrawableItem::refreshNodesConnections()
          * host orders them (its minus is B - colour, its overlay is that of B); the merge, masked by the item, copies
          * it. The merge of the other operators merges the item (premultiplied, A) with B.
          */
-        const bool blendColor = (type == eRotoStrokeTypeSolid) && rotoBlendsColor( (MergingFunctionEnum)getCompositingOperator() );
-        if ( blendColor && !_imp->blendNode ) {
+        const OperatorTreeEnum tree = getOperatorTree();
+        const bool blendColor = (tree == eOperatorTreeBlend);
+        const bool mixed = (tree == eOperatorTreeMixed);
+        if ( (blendColor || mixed) && !_imp->blendNode ) {
             createBlendNodes();
         }
-        if (blendColor) {
+        if ( mixed && !_imp->switchNode ) {
+            createMixedOperatorNodes();
+        }
+        if (blendColor || mixed) {
             // The Source of the colour gives it its RoD (see createBlendNodes()): the effect node, which draws the
             // item, has the item's bounding box, so the colour and the blend work there only (#2442), also outside
             // the project format (#2449). Also for an item that covers the format: the image below may be smaller
@@ -1377,24 +1467,56 @@ RotoDrawableItem::refreshNodesConnections()
                     _imp->blendNode->connectInputBase(upstreamNode, 1); // A
                 }
             }
-            copyOperatorToMerge(*_imp->compOperator, isOperatorAnimatedPerFrame(), *_imp->blendNode);
         } else if (_imp->blendNode) {
             // no longer used: not an output of the tree upstream
             _imp->colorNode->disconnectInput(0);
             _imp->blendNode->disconnectInput(0);
             _imp->blendNode->disconnectInput(1);
         }
-        if (blendColor) {
-            setMergeOperator( *_imp->mergeNode, Merge::getOperatorString(eMergeCopy) );
-        } else {
-            copyOperatorToMerge(*_imp->compOperator, isOperatorAnimatedPerFrame(), *_imp->mergeNode);
+        if (mixed) {
+            /*
+             * An operator animated from blending modes to other operators (#2475): both trees, and the merge picks one
+             * at each frame. blendMaskNode copies the blend (A) over the tree upstream (B) where the item is (masked
+             * by it), as the merge of a blending mode does; switchNode gives the merge blendMaskNode at the frames of
+             * a blending mode, where the merge copies it, and the item at the others, which the merge merges with the
+             * operator of the frame (copyOperatorToNodes()).
+             */
+            const struct
+            {
+                const NodePtr& node;
+                int input;
+                const NodePtr& source;
+            } connections[] = {
+                { _imp->blendMaskNode, 0, upstreamNode }, // B
+                { _imp->blendMaskNode, 1, _imp->blendNode }, // A
+                { _imp->switchNode, 0, _imp->effectNode }, // the other operators
+                { _imp->switchNode, 1, _imp->blendMaskNode }, // the blending modes
+            };
+            for (const auto& c : connections) {
+                if (c.node->getInput(c.input) != c.source) {
+                    c.node->disconnectInput(c.input);
+                    if (c.source) {
+                        c.node->connectInputBase(c.source, c.input);
+                    }
+                }
+            }
+            const int maskInput = getMaskInputIndex(*_imp->blendMaskNode);
+            const NodePtr mask = getContext()->getNode();
+            if ( (maskInput >= 0) && (_imp->blendMaskNode->getInput(maskInput) != mask) ) {
+                _imp->blendMaskNode->disconnectInput(maskInput);
+                _imp->blendMaskNode->connectInputBase(mask, maskInput); // the item, rendered by the RotoContext
+            }
+        } else if (_imp->switchNode) {
+            disconnectMixedOperatorNodes(*_imp->blendMaskNode, *_imp->switchNode);
         }
-        const NodePtr aInput = blendColor ? _imp->blendNode : _imp->effectNode;
+        copyOperatorToNodes();
+        const NodePtr aInput = mixed ? _imp->switchNode : blendColor ? _imp->blendNode : _imp->effectNode;
         if (_imp->mergeNode->getInput(1) != aInput) {
             _imp->mergeNode->disconnectInput(1);
             _imp->mergeNode->connectInputBase(aInput, 1); // A
         }
         if (type == eRotoStrokeTypeSolid) {
+            // (mixed: blendMaskNode is masked instead)
             const int maskInput = getMaskInputIndex(*_imp->mergeNode);
             const NodePtr mask = blendColor ? getContext()->getNode() : NodePtr();
             if ( (maskInput >= 0) && (_imp->mergeNode->getInput(maskInput) != mask) ) {
@@ -1507,7 +1629,7 @@ RotoDrawableItem::resetNodesThreadSafety()
     if (_imp->effectNode) {
         _imp->effectNode->revertToPluginThreadSafety();
     }
-    for (const NodePtr& node : { _imp->colorNode, _imp->blendNode }) {
+    for (const NodePtr& node : getBlendNodes()) {
         if (node) {
             node->revertToPluginThreadSafety();
         }
@@ -1656,7 +1778,7 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
         type = eRotoStrokeTypeSolid;
     }
 
-    copyOperatorToMerge(*getOperatorKnob(), isOperatorAnimatedPerFrame(), *_imp->mergeNode);
+    copyOperatorToNodes();
 
     if ( (type == eRotoStrokeTypeClone) || (type == eRotoStrokeTypeReveal) ) {
         copyCloneKnobsToTransform();
@@ -1911,20 +2033,58 @@ KnobChoicePtr RotoDrawableItem::getOperatorKnob() const
 bool
 RotoDrawableItem::isOperatorAnimatedPerFrame() const
 {
+    // the curve of the operator, or of the panel's if the item is selected (its master)
     const CurvePtr curve = _imp->compOperator->getCurve(ViewSpec::current(), 0);
 
-    if ( !curve || !curve->isAnimated() ) {
-        return false;
-    }
-    const KeyFrameSet keys = curve->getKeyFrames_mt_safe();
-    const bool blends = rotoBlendsColor( (MergingFunctionEnum)(int)keys.begin()->getValue() );
-    for (const KeyFrame& k : keys) {
-        if (rotoBlendsColor( (MergingFunctionEnum)(int)k.getValue() ) != blends) {
-            return false;
+    return curve && curve->isAnimated();
+}
+
+RotoDrawableItem::OperatorTreeEnum
+RotoDrawableItem::getOperatorTree() const
+{
+    const RotoStrokeItem* isStroke = dynamic_cast<const RotoStrokeItem*>(this);
+    const bool solid = !isStroke || (isStroke->getBrushType() == eRotoStrokeTypeSolid);
+    bool blends = false;
+    bool others = false;
+
+    if (solid) {
+        const CurvePtr curve = _imp->compOperator->getCurve(ViewSpec::current(), 0);
+        const KeyFrameSet keys = curve ? curve->getKeyFrames_mt_safe() : KeyFrameSet();
+        for (const KeyFrame& k : keys) {
+            ( rotoBlendsColor( (MergingFunctionEnum)(int)k.getValue() ) ? blends : others ) = true;
+        }
+        if ( keys.empty() ) {
+            blends = rotoBlendsColor( (MergingFunctionEnum)getCompositingOperator() );
         }
     }
 
-    return true;
+    return !blends ? eOperatorTreeItem : others ? eOperatorTreeMixed : eOperatorTreeBlend;
+}
+
+void
+RotoDrawableItem::copyOperatorToNodes()
+{
+    const OperatorTreeEnum tree = getOperatorTree();
+    const bool perFrame = isOperatorAnimatedPerFrame();
+
+    if ( (tree != eOperatorTreeItem) && _imp->blendNode ) {
+        copyOperatorToMerge(*_imp->compOperator, perFrame, *_imp->blendNode);
+    }
+    switch (tree) {
+    case eOperatorTreeMixed:
+        // the item merged with the operator of its frame, the blend copied at the frames of a blending mode
+        copyOperatorToMerge(*_imp->compOperator, perFrame, *_imp->mergeNode, eBlendingKeysCopy);
+        if (_imp->switchNode) {
+            copyOperatorToSwitch(*_imp->compOperator, *_imp->switchNode);
+        }
+        break;
+    case eOperatorTreeBlend:
+        setMergeOperator( *_imp->mergeNode, Merge::getOperatorString(eMergeCopy) );
+        break;
+    case eOperatorTreeItem:
+        copyOperatorToMerge(*_imp->compOperator, perFrame, *_imp->mergeNode);
+        break;
+    }
 }
 
 KnobColorPtr RotoDrawableItem::getColorKnob() const
