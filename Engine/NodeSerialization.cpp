@@ -102,8 +102,11 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
             // (the nodes of a missing Group or PyPlug, the tracks of a multi-instance) keep the file's cache IDs until
             // the plug-in is back: they are not live nodes, and the load with the plug-in replaces their IDs.
             if ( const NodeSerializationPtr saved = placeholder->getSavedNode() ) {
-                placeholder->refreshSavedLinksAndExpressions();
+                // a copy of its knobs, whose links and expressions are updated: two saves may run at once (an auto-save
+                // and a save), and the saved node is not changed
                 *this = *saved;
+                copyKnobSerializations();
+                placeholder->refreshLinksAndExpressions(this);
                 _node = n;
                 _nodeLabel = n->getLabel_mt_safe();
                 _nodeScriptName = n->getScriptName_mt_safe();
@@ -388,6 +391,29 @@ knobStateString(const KnobIPtr& knob)
     }
 
     return ss.str();
+}
+
+void
+NodeSerialization::copyKnobSerializations()
+{
+    for (KnobValues::iterator it = _knobsValues.begin(); it != _knobsValues.end(); ++it) {
+        if (*it) {
+            *it = (*it)->clone();
+        }
+    }
+    for (std::list<GroupKnobSerializationPtr>::iterator it = _userPages.begin(); it != _userPages.end(); ++it) {
+        if (*it) {
+            *it = (*it)->clone();
+        }
+    }
+    // the nodes of a Group, the tracks of a multi-instance: copies too, which share nothing with the saved node
+    for (std::list<NodeSerializationPtr>::iterator it = _children.begin(); it != _children.end(); ++it) {
+        if (*it) {
+            NodeSerializationPtr copy = std::make_shared<NodeSerialization>(**it);
+            copy->copyKnobSerializations();
+            *it = copy;
+        }
+    }
 }
 
 std::string
