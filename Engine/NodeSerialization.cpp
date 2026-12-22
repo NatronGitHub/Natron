@@ -171,9 +171,11 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
                     continue;
                 }
 
-                // (a menu that has a saved option that it doesn't have yet keeps it, whatever its value)
+                // (a menu that has a saved option that it doesn't have yet keeps it, whatever its value: a pending
+                // option, or the option of a menu restored by its saved index, KnobSerialization)
                 const KnobChoice* isChoice = dynamic_cast<const KnobChoice*>( knobs[i].get() );
-                if ( !knobs[i]->hasModificationsForSerialization() && ( !isChoice || isChoice->getPendingOptionID().empty() ) ) {
+                if ( !knobs[i]->hasModificationsForSerialization() &&
+                     ( !isChoice || ( isChoice->getPendingOptionID().empty() && isChoice->getSavedOptionID().empty() ) ) ) {
                     continue;
                 }
             }

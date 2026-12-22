@@ -1268,13 +1268,23 @@ KnobChoice::getPendingOptionID() const
 {
     // (a StrChoice param stores the enum of its value: "The host stores the string value rather than the index of the
     // option", OFX 1.5 "String-Valued Choice Parameters")
-    if ( _fixedOptions || (_optionRestoration == eOptionRestorationIndex) ||
-         (_optionRestoration == eOptionRestorationExactIDOrDefault) ) {
-        return std::string();
-    }
     QMutexLocker k(&_entriesMutex);
 
-    return isActiveEntryPresentInEntries_locked() ? std::string() : _currentEntry.id;
+    return ( !keepsPendingOption_locked() || isActiveEntryPresentInEntries_locked() ) ? std::string() : _currentEntry.id;
+}
+
+bool
+KnobChoice::keepsPendingOption_locked() const
+{
+    if ( (_optionRestoration == eOptionRestorationIndex) || (_optionRestoration == eOptionRestorationExactIDOrDefault) ) {
+        return false;
+    }
+
+    // A menu with fixed options keeps the option at its index (setMissingOptionFromScript(), #3038), but one that has
+    // no option yet keeps the option that a script set, which is pending: e.g. WriteOIIO's outputChannels, whose
+    // options the encoder sets in its create instance action, and which a Python project sets before (a decoder or
+    // encoder that the project creates again from the state of its node gets it, AppInstance::runPythonProjectScript())
+    return !_fixedOptions || _entries.empty();
 }
 
 ChoiceOption
@@ -2282,9 +2292,14 @@ KnobChoice::onDefaultValueRestored(int dimension)
 {
     // (the active entry is the one of the first dimension; only the menus that keep a missing option, as
     // getPendingOptionID(), and an animated one's active entry is the option at the current frame)
-    if ( (dimension > 0) || _fixedOptions || (_optionRestoration == eOptionRestorationIndex) ||
-         (_optionRestoration == eOptionRestorationExactIDOrDefault) || isAnimated(0) ) {
+    if ( (dimension > 0) || isAnimated(0) ) {
         return;
+    }
+    {
+        QMutexLocker k(&_entriesMutex);
+        if ( !keepsPendingOption_locked() ) {
+            return;
+        }
     }
     // A new menu is set to its default option by the default value set at its creation (setDefaultValue(), which
     // resets to it: the value changes from 0, onInternalValueChanged()), and a default of 0 leaves it never set. A reset

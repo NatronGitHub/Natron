@@ -429,6 +429,10 @@ public:
     ViewerInstance* isEffectViewer() const;
     NodeGroup* isEffectGroup() const;
 
+    /// The decoder (encoder) of this node if it is a Read (Write) node, null if it has none yet (no file name) or for
+    /// another node
+    NodePtr getEmbeddedPluginNode() const;
+
     /**
      * @brief Returns a pointer to the rotoscoping context if the node is in the paint context, otherwise NULL.
      **/

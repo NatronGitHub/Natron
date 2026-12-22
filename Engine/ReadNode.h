@@ -77,6 +77,11 @@ public:
     // Whether the decoder is the placeholder that a Read without a file has (ReadNodePrivate::createDefaultReadNode())
     bool hasPlaceholderReader() const;
 
+    // Replaces the decoder with a new instance of the same plug-in and version, created from serialization (the state of
+    // this node), as when a project loads (onKnobsAboutToBeLoaded()): the decoder gets the values before its create
+    // instance action, which may change them (AppInstance::runPythonProjectScript(), #2723)
+    void recreateDecoderFromSerialization(const NodeSerializationPtr& serialization);
+
     void setEmbeddedReader(const NodePtr& node);
     static bool isVideoReader(const std::string& pluginID);
 

@@ -31,14 +31,25 @@
 // changes that the host tells them of as user edits (kOfxChangeUserEdited) in kParamUserEdits, a parameter that is not
 // saved: "[" and "]" for kOfxActionBeginInstanceChanged and kOfxActionEndInstanceChanged, and "name=value;" ("name;" for
 // a parameter that is not an integer) for each kOfxActionInstanceChanged, as a plug-in sees the values loaded from a
-// preset, or set by the script of a PyPlug or a toolset (#2423). They set kParamSetByPlugin to 1 in their create instance
+// preset, or set by the script of a PyPlug or a toolset (#2423). They record the clips that the host tells them of as
+// changed by the host (kOfxChangePluginEdited, as after a project load, in
+// OfxEffectInstance::onInputsRestoredAfterProjectLoad()) in kParamPluginEdits ("name;"), which is not saved either.
+// They set kParamSetByPlugin to 1 in their create instance
 // action, and to 0 when their file changes, as a reader resets its frame range for a new file. kParamFixedMenu is a menu
 // with fixed options and no option IDs, which a project restores by its index (#3038); kParamIDMenu a menu with option
 // IDs, which a load restores by its saved option, at the index that the option has. kParamAddedMenu is a menu whose
 // options, first and second, have no option IDs, to which the instance appends the option kParamAddedOption (a string,
 // if it is not empty and the menu doesn't have it) in its create instance action, when its file changes and when
 // kParamAddedOption changes, as ReadPSD (openfx-arena) appends the option of a missing ICC profile to its profile menus
-// (#2728).
+// (#2728). kParamEmptyMenu is a menu without options, to which the instance appends kParamAddedOption in the same way,
+// as WriteOIIO (openfx-io) sets the options of its outputChannels plane menu in its create instance action. The writer
+// has ParamExistingInstance, which it sets in its create instance action, as openfx-io's GenericWriter says that it set
+// its parameters from its file: a Python project saved by Natron sets it, so a Write that the user adds by hand to the
+// file is told apart from the saved ones (AppInstance::runPythonProjectScript()). The reader has none, so its Read
+// nodes follow the header of the file. The writer also has a sublabel (kNatronOfxParamStringSublabelName), secret and
+// not saved, as GenericWriter: the host sets it to the name of its file (Node::onFileNameParameterChanged()) and shows
+// it in the label of the Write node; its change is not recorded in kParamUserEdits, and a begin/end pair that has only
+// that change is not recorded either.
 
 #include <cstring>
 #include <string>
@@ -47,6 +58,7 @@
 #include <ofxImageEffect.h>
 #include <ofxParam.h>
 #include <ofxProperty.h>
+#include <ofxNatron.h> // kNatronOfxParamStringSublabelName
 #include <tuttle/ofxReadWrite.h>
 
 #include "NatronTestPluginRegistry.h"
@@ -61,6 +73,7 @@ const OfxParameterSuiteV1* gParamSuite = 0;
 const char* const kParamUpdated = "natronTestUpdatedOnCreate";
 const char* const kParamHidden = "natronTestHiddenOnCreate";
 const char* const kParamUserEdits = "natronTestUserEdits";
+const char* const kParamPluginEdits = "natronTestPluginEdits";
 const char* const kParamSetByPlugin = "natronTestSetByPlugin";
 // a menu with fixed options and no option IDs (kOfxParamPropChoiceEnum), which a project restores by its index
 const char* const kParamFixedMenu = "natronTestFixedMenu";
@@ -69,6 +82,11 @@ const char* const kParamIDMenu = "natronTestIDMenu";
 // a menu with the options first and second and no option IDs, to which the instance appends kParamAddedOption
 const char* const kParamAddedMenu = "natronTestAddedMenu";
 const char* const kParamAddedOption = "natronTestAddedOption";
+// a menu without options, to which the instance appends kParamAddedOption
+const char* const kParamEmptyMenu = "natronTestEmptyMenu";
+// the writer's boolean that says whether it set its parameters from its file (kOfxIOParamExistingInstance,
+// Engine/EffectInstance.h; GenericWriter in openfx-io)
+const char* const kParamExistingInstance = "ParamExistingInstance";
 
 // sets the integer parameter name to value
 OfxStatus
@@ -86,62 +104,110 @@ setIntParam(OfxImageEffectHandle effect,
     return gParamSuite->paramSetValue(param, value);
 }
 
-// appends text to kParamUserEdits
+// marks the sublabel's change in kParamUserEdits until the end of its begin/end pair (recordUserEdit())
+const char* const kSublabelMark = "<sublabel>";
+
+// appends text to the string parameter record (kParamUserEdits by default)
 OfxStatus
 recordUserEdit(OfxImageEffectHandle effect,
-               const std::string& text)
+               const std::string& text,
+               const char* record = kParamUserEdits)
 {
     OfxParamSetHandle paramSet;
     OfxParamHandle param;
     const char* recorded = 0;
     if ( (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ||
-         (gParamSuite->paramGetHandle(paramSet, kParamUserEdits, &param, 0) != kOfxStatOK) ||
+         (gParamSuite->paramGetHandle(paramSet, record, &param, 0) != kOfxStatOK) ||
          (gParamSuite->paramGetValue(param, &recorded) != kOfxStatOK) ) {
         return kOfxStatFailed;
     }
+    std::string all(recorded ? recorded : "");
+    const std::size_t begin = all.rfind('[');
+    const std::size_t end = all.rfind(']');
+    const bool inPair = (begin != std::string::npos) && ( (end == std::string::npos) || (end < begin) );
+    // the sublabel's change is marked only in a begin/end pair
+    if ( (text == kSublabelMark) && !inPair ) {
+        return kOfxStatOK;
+    }
+    // at the end of a begin/end pair, the sublabel's mark is removed, and the pair too if the mark was all it had
+    const std::size_t mark = ( (text == "]") && inPair ) ? all.find(kSublabelMark, begin) : std::string::npos;
+    if (mark != std::string::npos) {
+        all.erase( mark, std::strlen(kSublabelMark) );
+        if ( all.size() == begin + 1 ) {
+            all.erase(begin);
 
-    return gParamSuite->paramSetValue( param, ( std::string(recorded ? recorded : "") + text ).c_str() );
+            return gParamSuite->paramSetValue( param, all.c_str() );
+        }
+    }
+    all += text;
+
+    return gParamSuite->paramSetValue( param, all.c_str() );
+}
+
+// whether inArgs, the arguments of an instance changed action, have the reason changeReason
+bool
+hasChangeReason(OfxPropertySetHandle inArgs,
+                const char* changeReason)
+{
+    const char* reason = 0;
+
+    return inArgs && (gPropSuite->propGetString(inArgs, kOfxPropChangeReason, 0, &reason) == kOfxStatOK) && reason &&
+           (std::strcmp(reason, changeReason) == 0);
 }
 
 // whether inArgs, the arguments of an instance changed action, have the reason kOfxChangeUserEdited
 bool
 isUserEdit(OfxPropertySetHandle inArgs)
 {
-    const char* reason = 0;
-
-    return inArgs && (gPropSuite->propGetString(inArgs, kOfxPropChangeReason, 0, &reason) == kOfxStatOK) && reason &&
-           (std::strcmp(reason, kOfxChangeUserEdited) == 0);
+    return hasChangeReason(inArgs, kOfxChangeUserEdited);
 }
 
-// appends kParamAddedOption to the options of kParamAddedMenu, if it is not empty and the menu doesn't have it
+// whether inArgs, the arguments of an instance changed action, are about a clip
+bool
+isClipChange(OfxPropertySetHandle inArgs)
+{
+    const char* type = 0;
+
+    return (gPropSuite->propGetString(inArgs, kOfxPropType, 0, &type) == kOfxStatOK) && type &&
+           (std::strcmp(type, kOfxTypeClip) == 0);
+}
+
+// appends kParamAddedOption to the options of kParamAddedMenu and kParamEmptyMenu, if it is not empty and the menu
+// doesn't have it
 OfxStatus
 appendAddedOption(OfxImageEffectHandle effect)
 {
     OfxParamSetHandle paramSet;
     OfxParamHandle option;
-    OfxParamHandle menu;
-    OfxPropertySetHandle menuProps;
     const char* added = 0;
-    int count = 0;
     if ( (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ||
          (gParamSuite->paramGetHandle(paramSet, kParamAddedOption, &option, 0) != kOfxStatOK) ||
-         (gParamSuite->paramGetValue(option, &added) != kOfxStatOK) ||
-         (gParamSuite->paramGetHandle(paramSet, kParamAddedMenu, &menu, &menuProps) != kOfxStatOK) ||
-         (gPropSuite->propGetDimension(menuProps, kOfxParamPropChoiceOption, &count) != kOfxStatOK) ) {
+         (gParamSuite->paramGetValue(option, &added) != kOfxStatOK) ) {
         return kOfxStatFailed;
     }
     if (!added || !*added) {
         return kOfxStatOK;
     }
-    for (int i = 0; i < count; ++i) {
-        const char* existing = 0;
-        if ( (gPropSuite->propGetString(menuProps, kOfxParamPropChoiceOption, i, &existing) == kOfxStatOK) && existing &&
-             (std::strcmp(existing, added) == 0) ) {
-            return kOfxStatOK;
+    for (const char* menuName : { kParamAddedMenu, kParamEmptyMenu }) {
+        OfxParamHandle menu;
+        OfxPropertySetHandle menuProps;
+        int count = 0;
+        if ( (gParamSuite->paramGetHandle(paramSet, menuName, &menu, &menuProps) != kOfxStatOK) ||
+             (gPropSuite->propGetDimension(menuProps, kOfxParamPropChoiceOption, &count) != kOfxStatOK) ) {
+            return kOfxStatFailed;
+        }
+        bool found = false;
+        for (int i = 0; i < count && !found; ++i) {
+            const char* existing = 0;
+            found = (gPropSuite->propGetString(menuProps, kOfxParamPropChoiceOption, i, &existing) == kOfxStatOK) && existing &&
+                    (std::strcmp(existing, added) == 0);
+        }
+        if ( !found && (gPropSuite->propSetString(menuProps, kOfxParamPropChoiceOption, count, added) != kOfxStatOK) ) {
+            return kOfxStatFailed;
         }
     }
 
-    return gPropSuite->propSetString(menuProps, kOfxParamPropChoiceOption, count, added);
+    return kOfxStatOK;
 }
 
 // hides kParamHidden
@@ -245,6 +311,9 @@ versionPluginMain(bool isReader,
         }
         gPropSuite->propSetString(props, kOfxParamPropChoiceOption, 0, "first");
         gPropSuite->propSetString(props, kOfxParamPropChoiceOption, 1, "second");
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeChoice, kParamEmptyMenu, &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
         if (gParamSuite->paramDefine(paramSet, kOfxParamTypeString, kParamAddedOption, &props) != kOfxStatOK) {
             return kOfxStatFailed;
         }
@@ -252,6 +321,25 @@ versionPluginMain(bool isReader,
             return kOfxStatFailed;
         }
         gPropSuite->propSetInt(props, kOfxParamPropPersistant, 0, 0);
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeString, kParamPluginEdits, &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetInt(props, kOfxParamPropPersistant, 0, 0);
+        // (GenericWriterDescribeInContextBegin() in openfx-io)
+        if (!isReader) {
+            if (gParamSuite->paramDefine(paramSet, kOfxParamTypeString, kNatronOfxParamStringSublabelName, &props) !=
+                kOfxStatOK) {
+                return kOfxStatFailed;
+            }
+            gPropSuite->propSetInt(props, kOfxParamPropSecret, 0, 1);
+            gPropSuite->propSetInt(props, kOfxParamPropEnabled, 0, 0);
+            gPropSuite->propSetInt(props, kOfxParamPropPersistant, 0, 0);
+            gPropSuite->propSetInt(props, kOfxParamPropEvaluateOnChange, 0, 0);
+        }
+        if ( !isReader && (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, kParamExistingInstance, &props) !=
+                           kOfxStatOK) ) {
+            return kOfxStatFailed;
+        }
 
         return kOfxStatOK;
     }
@@ -271,6 +359,10 @@ versionPluginMain(bool isReader,
         if ( (setIntParam(effect, kParamSetByPlugin, 1) != kOfxStatOK) || (appendAddedOption(effect) != kOfxStatOK) ) {
             return kOfxStatFailed;
         }
+        // (GenericWriterPlugin::restoreStateFromParams())
+        if ( !isReader && (setIntParam(effect, kParamExistingInstance, 1) != kOfxStatOK) ) {
+            return kOfxStatFailed;
+        }
 
         return hideParam(effect);
     }
@@ -285,6 +377,13 @@ versionPluginMain(bool isReader,
         const char* name = 0;
         if ( !inArgs || (gPropSuite->propGetString(inArgs, kOfxPropName, 0, &name) != kOfxStatOK) || !name ) {
             return kOfxStatReplyDefault;
+        }
+        if ( hasChangeReason(inArgs, kOfxChangePluginEdited) && isClipChange(inArgs) ) {
+            return recordUserEdit(effect, std::string(name) + ";", kParamPluginEdits);
+        }
+        // the sublabel, which the host sets when the file changes, only gets a mark (recordUserEdit())
+        if ( isUserEdit(inArgs) && (std::strcmp(name, kNatronOfxParamStringSublabelName) == 0) ) {
+            return recordUserEdit(effect, kSublabelMark);
         }
         if ( isUserEdit(inArgs) && (std::strcmp(name, kParamUserEdits) != 0) ) {
             std::string text(name);

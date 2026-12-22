@@ -1444,6 +1444,12 @@ isDecoderIDOrVersion(const std::string& name)
 }
 } // anonymous namespace
 
+NodePtr
+Node::getEmbeddedPluginNode() const
+{
+    return embeddedPluginNode( getEffectInstance() );
+}
+
 namespace {
 // What an OpenFX plug-in sees of the values of a knob that it declared, which its actions read: per dimension, the
 // keyframes of an animated value, else the value at the given time (that of an expression or of a link included), but
