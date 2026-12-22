@@ -33,9 +33,9 @@ class _RsvgConverter(ImageConverter):
         if shutil.which("rsvg-convert"):
             logger.info("svg: SVG figures converted to PDF by rsvg-convert")
             return True
-        logger.info("svg: rsvg-convert not found; the %s output shows the "
+        logger.info("svg: rsvg-convert not found; the PDF output shows the "
                     "alternative text of each SVG figure instead (install "
-                    "librsvg to draw them)", self.app.builder.name)
+                    "librsvg to draw them)")
         return False
 
     def convert(self, _from, _to):

@@ -363,6 +363,13 @@ mypreamble=r'''\providecommand{\code}[1]{}
 \DeclareUnicodeCharacter{02BC}{\textquoteright}
 \DeclareUnicodeCharacter{01A1}{o\kern-.1em\textquoteright}
 \DeclareUnicodeCharacter{01B0}{u\kern-.1em\textquoteright}
+% Sphinx 9 wraps the content of every table cell in a varwidth box, which
+% drops the \raggedright of the tabularcolumns specs (the parameter tables of
+% the plug-in pages): each cell starts with \sphinxAtStartPar, so make the
+% cells of the long tables ragged right there.
+\usepackage{etoolbox}
+\AtBeginEnvironment{longtable}{\let\natronOrigAtStartPar\sphinxAtStartPar
+  \def\sphinxAtStartPar{\raggedright\natronOrigAtStartPar}}
 '''
 latex_elements = {
 # The paper size ('letterpaper' or 'a4paper').
