@@ -1849,8 +1849,9 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
         EXPECT_EQ( (expected == eAlphaToColorCopyAlpha) ? 4 : 1, rotoA->getEffectInstance()->getMetadataNComps(-1) );
         check("", expected);
         {
-            // a Roto drawing only A over the alpha-only Bg: R, G and B, which it doesn't draw, are 0, also with the
-            // setting (the colour channels that a node does not process are 0 over an alpha-only source)
+            // a Roto drawing only A over the alpha-only Bg: R, G and B, which it doesn't draw, are 0 (the colour
+            // channels that a node does not process are 0 over an alpha-only source); with the setting, R is the Bg's
+            // alpha, as Natron 2.5 copied it (#2618)
             NodePtr rotoBgA = project->getNodeByName("RotoBgA");
             ASSERT_TRUE( bool(rotoBgA) );
             // alpha-only in 2.6, RGBA in 2.5, as RotoA
@@ -1858,8 +1859,9 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
             EXPECT_EQ( (expected == eAlphaToColorCopyAlpha) ? 4 : 1, nComps );
             const Alpha image( renderFrame( rotoBgA, 0, RectI(0, 0, 500, 500) ) );
             for (int c = 0; c < ( (nComps == 4) ? 3 : 0 ); ++c) {
-                EXPECT_NEAR( 0., image.channelAt(outside[0], outside[1], c), 1e-6 ) << "RotoBgA, channel " << c << " outside";
-                EXPECT_NEAR( 0., image.channelAt(250, 250, c), 1e-6 ) << "RotoBgA, channel " << c << " inside";
+                const double copied = ( (c == 0) && (expected == eAlphaToColorCopyAlpha) ) ? bgAlpha : 0.;
+                EXPECT_NEAR( copied, image.channelAt(outside[0], outside[1], c), 1e-6 ) << "RotoBgA, channel " << c << " outside";
+                EXPECT_NEAR( copied, image.channelAt(250, 250, c), 1e-6 ) << "RotoBgA, channel " << c << " inside";
             }
             EXPECT_NEAR( bgAlpha, image.at(outside[0], outside[1]), 1e-6 ) << "RotoBgA";
         }

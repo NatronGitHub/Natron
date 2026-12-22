@@ -122,8 +122,11 @@ project, including the nodes added to it, the nodes pasted into it from another
 project and the nodes inside the PyPlugs that come with Natron. With it on, a
 Merge, KeyMix or AddMix also gets an alpha-only A input as grey, and a Roto
 that draws only the alpha, without a color input, outputs RGBA instead of an
-alpha-only image, as in Natron 2.5. Other nodes get their inputs with the
-components that they ask for, as Natron 2.5 gave them.
+alpha-only image, as in Natron 2.5. A Roto or RotoPaint that doesn't draw red,
+over an alpha-only background, has the background's alpha in red (green and
+blue are black), as in Natron 2.5; without the setting, the red, green and
+blue that it doesn't draw are black there. Other nodes get their inputs with
+the components that they ask for, as Natron 2.5 gave them.
 
 The Project Settings panel shows it only in a project that opens with it on:
 a project saved by Natron 2.5 or earlier, or saved by Natron 2.6 while it was
