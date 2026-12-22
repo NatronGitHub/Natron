@@ -343,8 +343,9 @@ full SDK is two
 downloads: the osmesa-install OSMesa/LLVM archive of the platform and
 architecture (release ``osmesa-mesa-<Mesa>-llvm-<LLVM>`` of
 `osmesa-install <https://github.com/devernay/osmesa-install/releases>`__,
-with ``SHA256SUMS``), then the Natron SDK archive (on macOS, the one that
-``tools/sdk-pins.txt`` pins on macOS and Linux; on Windows, the newest):
+with ``SHA256SUMS``), then the Natron SDK archive (on macOS and Linux, the
+one that ``tools/sdk-pins.txt`` pins; on Windows, the version that
+``tools/MINGW-packages/windows_pacman_repo_version.txt`` names):
 
 .. list-table::
    :header-rows: 1
@@ -416,8 +417,18 @@ reads the SDKs this way:
   job that wants the build-key skip builds in the pinned image
   (``ghcr.io/natrongithub/natron-sdk-rockylinux9@sha256:<digest>``) instead.
 
-**From another repository** (the plug-ins' CI): the asset name gives the
-id, for the build key (``sdk.linux=natron-sdk-linux-x86_64-<id>``).
+**From another repository** (the plug-ins' CI): the plug-in repositories
+pin one Natron (RB-2.6) commit for all of Natron's scripts and pins, and
+take the SDKs that the RB-2.6 lines of that commit's ``tools/sdk-pins.txt``
+name (``SDK_BRANCH=RB-2.6 linux_sdk.sh pin <arch> any`` and ``macos_sdk.sh
+pin <arch> any``), never the newest archive of the release: two runs at one
+Natron commit build against the same SDKs. The SDK id is an input of their
+build key (``sdk.linux=natron-sdk-linux-x86_64-<id>``). Once RB-2.6 pins
+another SDK, the retention rule keeps the archive that a plug-in repository
+still pins only while it is less than 30 days old or one of the two newest
+of its architecture and flavour, that is until RB-2.6 changes that pin once
+more: bump the plug-in repositories' Natron commit whenever RB-2.6 changes
+its SDK pins, otherwise their runs fail to download the SDK.
 The script is only in Natron: the other repositories call it through the
 reusable workflows ``.github/workflows/weekly_key.yml`` (the build key and
 whether it is unchanged, recorded as the ``weekly-key`` artifact on every run;
@@ -430,7 +441,7 @@ from a checkout of that commit (``gh`` needs a token: ``GH_TOKEN``, or
 .. code-block:: sh
 
    tool=natron-ci/.github/workflows/sdk_release.sh   # a checkout of NatronGitHub/Natron
-   id=$("$tool" -R NatronGitHub/Natron find linux-sdk natron-sdk-linux-x86_64- | head -1 | cut -d' ' -f2)
+   id=$(SDK_BRANCH=RB-2.6 natron-ci/.github/workflows/linux_sdk.sh pin x86_64 any | cut -d' ' -f1)
    "$tool" -R NatronGitHub/Natron download linux-sdk "$id.tar.zst" sdk
    mkdir sdk/root && zstd -dc "sdk/$id.tar.zst" | tar -xf - -C sdk/root
    docker run --rm -v "$PWD/sdk/root/opt/Natron-sdk:/opt/Natron-sdk" -v "$PWD:/src" -w /src \
@@ -460,8 +471,9 @@ branches.
   macos-qt6-<arch>`` and ``<branch> linux-qt6-<arch>``, the image tags
   ``qt6-<key>-...``, and the tart image ``natron-sdk-sonoma-qt6``. A
   consumer that takes the newest ``natron-sdk-macos-<arch>-`` or
-  ``natron-sdk-linux-<arch>-`` asset (the plug-in repositories) never gets
-  a Qt 6 SDK.
+  ``natron-sdk-linux-<arch>-`` asset never gets a Qt 6 SDK, and the plug-in
+  repositories, which take what RB-2.6's lines pin (`The SDK releases`_),
+  get the ``qt5`` one.
 
 Each flavour's key hashes only the files of its own SDK: the files that
 only the other flavour builds (macOS: the overlay's ``qt5`` and
@@ -642,9 +654,10 @@ flavour: Python 3.13, Qt 6.12.1, PySide6 6.12.1, `The SDK flavours`_; see
   releases`_), with the image's two files next to it, unless it is there
   already; then its ``latest`` job moves ``:latest`` to the two pinned
   images. Only RB-2.6 publishes, the SDKs of its lines: the plug-in
-  repositories build against the newest archive, which is then RB-2.6's
-  SDK. Its retention keeps the archives of the SDKs that a line of
-  ``tools/sdk-pins.txt`` (of any branch) or a release tag pins.
+  repositories build against the archive that RB-2.6 pins at the Natron
+  commit they pin (`The SDK releases`_). Its retention keeps the archives of
+  the SDKs that a line of ``tools/sdk-pins.txt`` (of any branch) or a
+  release tag pins.
 
 The archives and their tests
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1202,11 +1215,12 @@ The macOS SDK
 ``macos_sdk_build.yml`` is the only workflow that builds or updates the
 macOS SDKs; Natron's macOS builds (the DMGs, ``ci.yml``) use the SDK that
 ``tools/sdk-pins.txt`` pins, and never install or upgrade a port. The
-plug-in repositories download an SDK of the ``macos-sdk`` release, each in
-its own way: openfx-arena reads Natron's pin at the Natron commit that its
-workflows pin (``macos_sdk.sh pin <arch> any``) and checks the download
-against the pin's SHA-256; openfx-gmic names the SDK and its SHA-256 itself,
-in its ``ci.yml``, and is bumped by hand; openfx-io takes the newest SDK.
+plug-in repositories (openfx-io, openfx-arena, openfx-gmic) download the
+SDK of the ``macos-sdk`` release that Natron's RB-2.6 line pins at the
+Natron commit that their workflows pin (``SDK_BRANCH=RB-2.6 macos_sdk.sh
+pin <arch> any``; openfx-gmic, from a full checkout, without ``any``), and
+check the download against the pin's SHA-256; they are bumped as the Linux
+SDK's users are (`The SDK releases`_).
 For each architecture, ``macos_sdk_build.yml`` builds the SDK
 (``macos_sdk_stages.yml``, which chains up to four stages of
 ``macos_sdk.yml``), then, for the branch's flavour, a DMG with it and
