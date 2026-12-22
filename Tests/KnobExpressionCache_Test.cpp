@@ -280,12 +280,13 @@ TEST_F(KnobExpressionCacheTest, ResultIsClearedOnTheThreadThatSetTheValue)
 // registered: it reads the dimension 0, the default in Python. A comment inside a call, outside a string, is left out
 // of its arguments, and a triple-quoted string is read whole; a comment inside the parentheses of the name of the
 // parameter, e.g. in getattr(thisNode, ...), is skipped, and a call in a comment or a string literal is not read,
-// except in the replacement field of an f-string. A dimension given by its keyword is read; one that can't be
-// evaluated outside the expression, such as the variable of a generator or a comprehension, registers all the
-// dimensions. A name that ends with the name of a method (a function target(), or a variable budget at the end of the
-// text) is not a call of it, nor is a method read without a call; the get() of something that isn't a parameter (a
-// dict) registers nothing; a negative dimension reads nothing. Each case must be accepted, give its value at frame 5
-// and register the parameters and dimensions it reads.
+// except in the replacement field of an f-string. A dimension given by its keyword is read. A dimension that is
+// neither an integer literal nor the variable dimension (a variable of the expression, of a for statement, a generator
+// or a comprehension, a call, arithmetic) registers all the dimensions: it registered the value that it had after a
+// run at frame 0, or made the script fail (#2848). A name that ends with the name of a method (a function target(),
+// or a variable budget at the end of the text) is not a call of it, nor is a method read without a call; the get() of
+// something that isn't a parameter (a dict) registers nothing; a negative dimension reads nothing. Each case must be
+// accepted, give its value at frame 5 and register the parameters and dimensions it reads.
 TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall)
 {
     if ( skipped() ) {
@@ -321,7 +322,7 @@ TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall
         { "time with spaces and no parentheses", "thisNode.doubleFrom.getValueAtTime(frame - 1, 0)", { {from, 0} }, 40. },
         { "spaces around the arguments", "thisNode.doubleFrom.getValueAtTime( frame * 2 , 0 )", { {from, 0} }, 100. },
         { "a comma and a parenthesis in a string, a comma in a call", "thisNode.doubleFrom.getValueAtTime(len(\"a,b)\") + max(frame, 2), 0)", { {from, 0} }, 90. },
-        { "dimension written as a call", "thisNode.double2DFrom.getValueAtTime(max(frame, 2), min(1, 3))", { {from2D, 1} }, 7. },
+        { "a time written as a call, before the dimension", "thisNode.double2DFrom.getValueAtTime(max(frame, 2), 1)", { {from2D, 1} }, 7. },
         { "getValue() with spaces around its dimension", "thisNode.double2DFrom.getValue( 1 )", { {from2D, 1} }, 7. },
         { "getDerivativeAtTime(): the dimension is the second argument", "thisNode.doubleFrom.getDerivativeAtTime(frame - 1, 0)", { {from, 0} }, 10. },
         { "getIntegrateFromTimeToTime(): the dimension is the third argument", "thisNode.doubleFrom.getIntegrateFromTimeToTime(frame - 1, frame, 0)", { {from, 0} }, 45. },
@@ -346,6 +347,9 @@ TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall
         { "an older call kept in a comment", "ret = thisNode.doubleFrom.getValueAtTime(frame, 0)  # was thisNode.double2DFrom.getValue(1)", { {from, 0} }, 50., true },
         { "a line commented out", "# ret = thisNode.double2DFrom.getValue(1)\nret = thisNode.doubleFrom.getValueAtTime(frame, 0)", { {from, 0} }, 50., true },
         { "a call in a string literal", "x = \"thisNode.double2DFrom.getValue(1)\"\nret = thisNode.doubleFrom.getValueAtTime(frame, 0)", { {from, 0} }, 50., true },
+        // the examples of #2848 (case 2): a parameter b that doesn't exist, in a comment and in a string
+        { "a call of a missing parameter in a comment", "ret = thisNode.doubleFrom.getValueAtTime(frame,  # b.getValue() is slow\n    0)", { {from, 0} }, 50., true },
+        { "a call of a missing parameter in a string", "thisNode.doubleFrom.getValueAtTime(frame, 0) + len(\" b.getValue() \")", { {from, 0} }, 64. },
         // the replacement fields of an f-string are code, its text is not
         { "a call in the field of an f-string", "ret = float(f\"{thisNode.doubleFrom.getValueAtTime(frame, 0):.3f}\")", { {from, 0} }, 50., true },
         { "an f-string in the name of the parameter", "n = \"From\"\nret = getattr(thisNode, f\"double{n}\").getValueAtTime(frame, 0)", { {from, 0} }, 50., true },
@@ -359,6 +363,16 @@ TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall
         { "dimension by its keyword", "thisNode.double2DFrom.getValueAtTime(frame, dimension=1)", { {from2D, 1} }, 7. },
         { "loop variable as the dimension of getValue()", "sum(thisNode.double2DFrom.getValue(i) for i in range(2))", { {from2D, -1} }, 10. },
         { "loop variable as the index of get()", "sum([thisNode.double2DFrom.get()[i] for i in range(2)])", { {from2D, -1} }, 10. },
+        // a dimension that is neither an integer literal nor the variable dimension registers all the dimensions: the
+        // script evaluated it at the top level after one run at frame 0, so that the variable of a for statement
+        // registered only its last value, a variable set from the frame its value at frame 0 (#2848)
+        { "the variable of a for statement as the dimension", "ret = 0\nfor i in range(2):\n    ret += thisNode.double2DFrom.getValue(i)", { {from2D, -1} }, 10., true },
+        { "the variable of a for statement as the index of get()", "ret = 0\nfor i in range(2):\n    ret += thisNode.double2DFrom.get()[i]", { {from2D, -1} }, 10., true },
+        { "a dimension that depends on the frame", "d = int(frame) % 2\nret = thisNode.double2DFrom.getValue(d)", { {from2D, -1} }, 7., true },
+        { "a dimension written as a call", "thisNode.double2DFrom.getValueAtTime(max(frame, 2), min(1, 3))", { {from2D, -1} }, 7. },
+        { "arithmetic on dimension", "thisNode.double2DFrom.getValue(dimension + 1)", { {from2D, -1} }, 7. },
+        { "dimension, the expression's own", "thisNode.double2DFrom.getValue(dimension)", { {from2D, 0} }, 3. },
+        { "dimension by its keyword, the expression's own", "thisNode.double2DFrom.getValueAtTime(frame, dimension = dimension)", { {from2D, 0} }, 3. },
         // a name that ends with the name of a method is not a call of it: the search gave up and registered nothing
         { "a function whose name ends in get", "def target(x): return x\nret = target(thisNode.doubleFrom.getValueAtTime(frame, 0))", { {from, 0} }, 50., true },
         { "a variable whose name ends in get, at the end", "budget = 0\nret = thisNode.doubleFrom.getValueAtTime(frame, 0) + budget", { {from, 0} }, 50., true },
@@ -394,6 +408,13 @@ TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughTheArgumentsOfTheCall
             EXPECT_TRUE(found) << c.expression << ": " << r.knob->getName() << " dimension " << r.dimension << " is not a dependency";
         }
     }
+    // a negative index of get() (#2848, case 5): the tuples that get() returns refuse it (IndexError), as in Natron
+    // 2.5, so the expression is refused when it is validated, before any dependency is registered (no assertion)
+    to->clearExpression(0, true);
+    EXPECT_THROW( to->setExpression(0, "thisNode.double2DFrom.get()[-2]", false, true /*failIfInvalid*/), std::exception );
+    std::list<std::pair<KnobIWPtr, int> > negativeDeps;
+    to->getExpressionDependencies(0, negativeDeps);
+    EXPECT_TRUE( negativeDeps.empty() ) << negativeDeps.size() << " dependencies registered for get()[-2]";
     to->clearExpression(0, true);
 }
 
