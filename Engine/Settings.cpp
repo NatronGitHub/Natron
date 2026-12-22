@@ -988,12 +988,15 @@ Settings::initializeKnobsColorManagement()
     configs.push_back(ChoiceOption(NATRON_CUSTOM_OCIO_CONFIG_NAME));
     _ocioConfigKnob->populateChoices(configs);
     _ocioConfigKnob->setDefaultValue(defaultIndex, 0);
-    _ocioConfigKnob->setHintToolTip( tr("Select the OpenColorIO configuration you would like to use globally for all "
-                                        "operators and plugins that use OpenColorIO, by setting the \"OCIO\" "
-                                        "environment variable. Only nodes created after changing this parameter will take "
-                                        "it into account, and it is better to restart the application after changing it. "
-                                        "When \"%1\" is selected, the "
-                                        "\"Custom OpenColorIO config file\" parameter is used.").arg( QString::fromUtf8(NATRON_CUSTOM_OCIO_CONFIG_NAME) ) );
+    _ocioConfigKnob->setHintToolTip( tr("The global OpenColorIO configuration, given to the nodes that use OpenColorIO "
+                                        "through the \"OCIO\" environment variable. The Read and Write nodes and most "
+                                        "OCIO nodes have their own \"OCIO Config File\" parameter, which defaults to this "
+                                        "configuration; OCIOFileTransform and OCIOCDLTransform always use this one. Restart "
+                                        "%2 after changing it. Changing it resets no colorspace: in a project made with "
+                                        "another configuration, a node whose saved colorspace is not in this one fails to "
+                                        "render until a colorspace of this configuration is chosen for it. When \"%1\" is "
+                                        "selected, the \"Custom OpenColorIO configuration file\" parameter is used.")
+                                     .arg( QString::fromUtf8(NATRON_CUSTOM_OCIO_CONFIG_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) ) );
 
     _ocioTab->addKnob(_ocioConfigKnob);
 

@@ -58,8 +58,13 @@ Choosing the OpenColorIO configuration
 
 An OpenColorIO configuration (a ``config.ocio`` file, plus the LUT files it
 uses) defines the colorspaces, their names, the roles (such as
-``scene_linear``), the displays and views, and the looks. The same
-configuration is used by every node in the project.
+``scene_linear``), the displays and views, and the looks. Natron has one
+global configuration, chosen in the preferences or with the ``OCIO``
+environment variable (see below). The Read and Write nodes, and most OCIO
+nodes, have their own **OCIO Config File** parameter, which defaults to the
+global configuration: such a node uses the global configuration unless this
+parameter names another file (see :ref:`ocio-node-config`). OCIOFileTransform
+and OCIOCDLTransform have none: they always use the global configuration.
 
 Configurations bundled with Natron
 ----------------------------------
@@ -115,6 +120,19 @@ folder of the Natron installation (``share/OpenColorIO-Configs`` in a Linux
 distribution's package), if you can write to it, also adds it to the menu
 of configurations (not on macOS, where that folder is inside the signed
 application).
+
+Select it as the global configuration only for projects that use it
+throughout. The *natron* and *blender* configurations share only two
+colorspace names, ``ACES2065-1`` and ``V-Log - V-Gamut``. A colorspace that is
+a role of *natron*, such as its working space, is saved under the role's name
+(``scene_linear``) and takes the colorspace of that role in *blender*, which is
+not always the same: ``color_picking`` is ``sRGB Curve`` in *natron* and
+``Raw`` in *blender*. *blender* has no ``default`` role, so a colorspace saved
+as ``default`` (*natron*'s ``Utility - Raw Data``) is unknown, as are the other
+colorspaces saved by projects made with *natron* (see
+:ref:`ocio-node-config`). To use only its looks or a few of its colorspaces in
+a project made with *natron*, set the **OCIO Config File** of the nodes that
+need them instead.
 
 The *natron* configuration keeps only the files that its colorspaces use:
 it no longer has the film response curves of Natron 2.5 (``luts/film_response/``)
@@ -179,9 +197,10 @@ Open **Edit > Preferences** and go to the **Color Management** page:
 
    **Click Save in the Preferences, then restart Natron after changing the
    configuration.** Closing the Preferences without Save discards the
-   change. The colorspace
-   menus of the Read, Write and OCIO nodes are built when Natron starts, and
-   nodes that already exist keep the configuration they were created with.
+   change. The global configuration is read when Natron starts: until the
+   restart, the nodes keep the configuration they were created with. After
+   the restart, the nodes of a project that is opened use the new global
+   configuration, except those whose **OCIO Config File** names another file.
 
 The ``OCIO`` environment variable
 ---------------------------------
@@ -207,14 +226,47 @@ paths in the project can refer to the configuration's files as ``[OCIO]/...``
 (for example a LUT in ``[OCIO]/luts/``). A built-in configuration has no
 folder: the ``OCIO`` entry of the project then keeps its value.
 
-.. note::
+.. _ocio-node-config:
 
-   Each Read, Write and OCIO node also has an **OCIO Config File** parameter,
-   which shows the configuration that the node uses. Changing it reloads that
-   configuration for this node only and rebuilds its colorspace menus, but it
-   is best left alone: the node then no longer uses the same colorspaces as
-   the rest of the project, and the project depends on a file path that may
-   not exist on another machine. Change the global configuration instead.
+The configuration of a node
+---------------------------
+
+Each Read and Write node, and every OCIO node but OCIOFileTransform and
+OCIOCDLTransform, has an **OCIO Config File** parameter, which shows the
+configuration that the node uses. It defaults to the global configuration.
+Setting it to another ``config.ocio`` file loads that configuration for this
+node only: its colorspace menus (and the display, view and look menus of the
+OCIO nodes that have them) are rebuilt from it, and the other nodes keep their
+configuration. The node then saves the path of that file in the project. To
+keep the project portable, keep the file with the project and write its path
+as ``[Project]/...`` (for example ``[Project]/blender/config.ocio``), since the
+project path variables are expanded in this parameter; otherwise the file must
+be at the same path on every machine. Don't write it as ``[OCIO]/...``: that
+variable follows the global configuration.
+
+OCIOFileTransform and OCIOCDLTransform have no such parameter: their
+**Working Space** menu always lists the colorspaces of the global
+configuration.
+
+When the configuration of a node changes, its colorspaces that the new
+configuration doesn't have are reset to the new configuration's ``default``
+role or, if it has none, to its first colorspace (``Linear`` in *blender*),
+and in an OCIODisplay node, a display or view that it doesn't have is
+replaced by its default display or view: check the node's parameters after
+the change.
+
+A node saves a colorspace that is a role of its configuration under the
+role's name (``scene_linear``, ``compositing_log``...): after a change, that
+name takes the colorspace of the role in the new configuration if it has that
+role, and is reset as above otherwise.
+
+Changing the global configuration is different: no colorspace is reset. The
+nodes of a project made with another configuration, including the **Working
+Space** of OCIOFileTransform and OCIOCDLTransform, keep the colorspace names
+that the project saved, and a name that the new configuration doesn't have is
+unknown: the node shows it as text instead of the menu, and fails to render
+until you choose one of the new configuration's colorspaces. Change the global
+configuration only for projects made entirely with the new configuration.
 
 
 Reading files: File Colorspace and Output Colorspace
@@ -329,8 +381,10 @@ The OCIO nodes
 ##############
 
 The OCIO nodes are in the **Color > OCIO** menu of the
-:doc:`toolbar <getstarted-environment-toolbar>`. All of
-them use the global configuration.
+:doc:`toolbar <getstarted-environment-toolbar>`. Each of them uses the
+configuration of its **OCIO Config File** parameter, which defaults to the
+global configuration (see :ref:`ocio-node-config`), except OCIOFileTransform
+and OCIOCDLTransform, which always use the global configuration.
 
 :ref:`OCIOColorSpace <fr.inria.openfx.OCIOColorSpace>`
     Converts from one colorspace of the configuration to another. Use it in the
@@ -345,31 +399,43 @@ them use the global configuration.
 :ref:`OCIOLookTransform <fr.inria.openfx.OCIOLookTransform>`
     Applies one or several *looks* defined in the configuration, for example a
     show LUT or a per-shot grade that the configuration references.
-    The bundled configurations have no looks: the Filmic and film emulation
-    looks come with the *blender* configuration, in its zip on the
+    Its **Look** menu lists the looks of the node's configuration. The
+    bundled configurations have no looks: the Filmic contrast looks and the
+    film and camera response looks (Agfa, Kodak, Fujifilm, Eastman, Canon)
+    come with the *blender* configuration, in its zip on the
     `OpenColorIO-Configs releases page
     <https://github.com/NatronGitHub/OpenColorIO-Configs/releases>`_. To use
-    them, select it as **Custom config** in the preferences, or set the
-    ``OCIO`` environment variable to its ``config.ocio`` (see
-    :ref:`ocio-blender-config`).
+    them in one node, unzip that file and set the node's **OCIO Config File**
+    to its ``blender/config.ocio``, then check the node's input and output
+    colorspaces: those that *blender* doesn't have are reset to its first
+    colorspace, ``Linear`` (see :ref:`ocio-node-config`). Selecting *blender*
+    as the global configuration instead (see :ref:`ocio-blender-config`) is
+    only for projects that use it throughout.
 
 :ref:`OCIOFileTransform <fr.inria.openfx.OCIOFileTransform>`
     Applies a LUT or color transform file (``.cube``, ``.3dl``, ``.csp``,
-    ``.cc``...) directly, without colorspace handling: the image must already
-    be in the space the LUT expects.
+    ``.cc``...). Its **Working Space** is the colorspace, of the global
+    configuration, in which the file is applied: the image is converted from
+    ``scene_linear`` to the working space, the file is applied, and the result
+    is converted back. With ``scene_linear``, the default, the file is applied
+    to the image as it is, which must then be in the space the LUT expects.
 
 :ref:`OCIOCDLTransform <fr.inria.openfx.OCIOCDLTransform>`
     Applies an ASC CDL grade (slope, offset, power and saturation), typed in or
     read from a ``.cc`` or ``.ccc`` file, and can export it. CDLs are the usual
-    way to exchange simple grades with editorial and grading.
+    way to exchange simple grades with editorial and grading. Like
+    OCIOFileTransform, it applies the grade in its **Working Space**, a
+    colorspace of the global configuration (``scene_linear`` by default: the
+    image as it is).
 
 :ref:`OCIOLogConvert <fr.inria.openfx.OCIOLogConvert>`
     Converts between the ``scene_linear`` and ``compositing_log`` roles of the
     configuration. Both bundled configurations define ``compositing_log``
     (Cineon log), as does *blender*.
 
-Most of these nodes have an **OCIO config help...** button that lists the
-colorspaces, displays or looks of the current configuration.
+The nodes that have an **OCIO Config File** parameter also have an **OCIO
+config help...** button that lists the colorspaces, displays or looks of the
+node's configuration.
 
 Natron also has color conversion nodes that do not use OpenColorIO, such as
 :ref:`RGBToHSL <net.sf.openfx.RGBToHSL>` or
