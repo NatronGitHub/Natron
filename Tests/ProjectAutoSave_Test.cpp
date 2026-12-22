@@ -51,8 +51,12 @@
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/EffectInstance.h"
+#include "Engine/KnobFile.h"
 #include "Engine/KnobTypes.h"
+#include "Engine/Node.h"
 #include "Engine/Project.h"
+#include "Engine/Settings.h"
 
 #include "TestUtils.h"
 
@@ -298,6 +302,8 @@ testNestedSaveInAutoSaveCallback(bool mainThread)
     const QString nested = dir + QString::fromUtf8("Nested.ntp");
     const QString nestedResult = dir + QString::fromUtf8("nested-result");
     ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    // the nodes that earlier tests left (the save from another thread fixes their file paths: tested below)
+    project->resetProject();
     appPTR->clearErrorLog_mt_safe();
     {
         SlowAutoSave autoSave(dir, name,
@@ -328,6 +334,39 @@ TEST(ProjectAutoSave, NestedSaveInAutoSaveCallback)
 TEST(ProjectAutoSave, NestedSaveInAutoSaveCallbackMainThread)
 {
     testNestedSaveInAutoSaveCallback(true);
+}
+
+// A save from another thread to another folder makes the file paths relative to the project's folder ([Project]) follow
+// it, as on the main thread ("Auto fix relative file-paths", on by default): the parameters of the nodes were read
+// without their lock, and debug builds aborted (Node::getKnobs() is for the main thread, #3084)
+TEST(ProjectAutoSave, SaveFromAnotherThreadFixesRelativePaths)
+{
+    const NatronTest::ProjectResetScope resetProject;
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dirA = tmpDir.path() + QString::fromUtf8("/a/");
+    const QString dirB = tmpDir.path() + QString::fromUtf8("/b/");
+    ASSERT_TRUE( QDir().mkpath(dirA) && QDir().mkpath(dirB) );
+    ASSERT_TRUE( appPTR->getCurrentSettings()->isAutoFixRelativeFilePathEnabled() );
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    // a node with a file parameter, which needs no plug-in
+    NodePtr group = NatronTest::createNode(PLUGINID_NATRON_GROUP, project, NatronTest::GroupInitialNodes::eNone);
+    ASSERT_TRUE(group);
+    KnobFilePtr file = AppManager::createKnob<KnobFile>( group->getEffectInstance().get(), std::string("file") );
+    ASSERT_TRUE(file);
+    ASSERT_TRUE( project->saveProject( dirA, QString::fromUtf8("a.ntp"), 0 ) );
+    file->setValue("[Project]/image.png");
+
+    EXPECT_TRUE( runWithTimeout([&]() { return project->saveProject( dirB, QString::fromUtf8("b.ntp"), 0 ); }, 30) );
+    const std::string expected("[Project]/../a/image.png");
+    EXPECT_EQ( expected, file->getValue() );
+    // and the saved project has it (the paths are fixed before the project is written)
+    QFile saved( dirB + QString::fromUtf8("b.ntp") );
+    ASSERT_TRUE( saved.open(QIODevice::ReadOnly) );
+    EXPECT_TRUE( saved.readAll().contains( expected.c_str() ) ) << "b.ntp doesn't have " << expected;
+    // the handlers of the value changes, which the save posted to the main thread, run now, not in the next test
+    QCoreApplication::processEvents();
 }
 
 // A save from the main thread waiting for the auto-save processes events: if one of them resets

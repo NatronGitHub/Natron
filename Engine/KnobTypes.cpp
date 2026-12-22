@@ -2168,11 +2168,11 @@ KnobChoice::onDefaultValueRestored(int dimension)
     // entry: the refresh of a mask channel menu selects Color.A by its ID, the 2nd option of an alpha-only input, where
     // the default, the 5th option, is not an option (Node::refreshChannelSelectors()). That choice stays: an empty
     // active entry with its index would be Color.R in the menu of an RGBA input (#3098). A reset during a render is
-    // queued, and so is the handler's choice: when the render is over, the queued values make the option of the value
-    // the active entry, and the handler's setValue() dequeues the menu again, after which onQueuedValuesDequeued() no
-    // longer gives back the entry restored here.
-    if ( (getQueuedValuesCount() == 0) &&
-         (getValueAtTime(getCurrentTime(), 0, ViewSpec::current(), true, true) != def) ) {
+    // queued, and its handlers run when the render is over, after the queued values have made the option of the value
+    // the active entry: onQueuedValuesDequeued() then gives back the entry restored here only if the value is still the
+    // default (the handler's choice may set the active entry and the value without a set of its own that would queue
+    // or dequeue anything, as refreshChannelSelectors() does).
+    if ( (getQueuedValuesCount() == 0) && (getOwnValue() != def) ) {
         return;
     }
     ChoiceOption entry;
@@ -2182,11 +2182,19 @@ KnobChoice::onDefaultValueRestored(int dimension)
             entry = _entries[def];
         }
     }
-    restoreActiveEntry(entry);
+    restoreActiveEntry(entry, def);
+}
+
+int
+KnobChoice::getOwnValue()
+{
+    // by-pass the master of a slaved menu, as onInternalValueChanged() does: the active entry is this menu's
+    return getValueAtTime(getCurrentTime(), 0, ViewSpec::current(), true, true);
 }
 
 void
-KnobChoice::restoreActiveEntry(const ChoiceOption& opt)
+KnobChoice::restoreActiveEntry(const ChoiceOption& opt,
+                               int valueAfterQueuedValues)
 {
     // Main thread only, as dequeueValuesSet() and onQueuedValuesDequeued(): no value is queued or dequeued between the
     // count and the update below
@@ -2196,20 +2204,27 @@ KnobChoice::restoreActiveEntry(const ChoiceOption& opt)
 
     _currentEntry = opt;
     _entryAfterQueuedValues = opt;
+    _valueAfterQueuedValues = valueAfterQueuedValues;
     _queuedValuesAtRestore = queued;
 }
 
 void
 KnobChoice::onQueuedValuesDequeued(std::size_t queuedCount)
 {
+    // read the value before locking _entriesMutex (it locks the values)
+    const int value = getOwnValue();
     QMutexLocker k(&_entriesMutex);
 
     // the queued values were set (and their options made the active entry): give back the entry that
-    // restoreActiveEntry() gave during the render, if no value was queued after it
-    if ( (_queuedValuesAtRestore > 0) && (queuedCount == _queuedValuesAtRestore) ) {
+    // restoreActiveEntry() gave during the render, if no value was queued after it, and if the value is still the one
+    // it was given for: a value-change handler of a reset that chose another option keeps it (#3098, see
+    // onDefaultValueRestored())
+    if ( (_queuedValuesAtRestore > 0) && (queuedCount == _queuedValuesAtRestore) &&
+         ( (_valueAfterQueuedValues < 0) || (value == _valueAfterQueuedValues) ) ) {
         _currentEntry = _entryAfterQueuedValues;
     }
     _queuedValuesAtRestore = 0;
+    _valueAfterQueuedValues = -1;
 }
 
 void

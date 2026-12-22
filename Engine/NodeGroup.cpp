@@ -65,6 +65,7 @@
 #include "Engine/NodeGuiI.h"
 #include "Engine/NodeGroupSerialization.h"
 #include "Engine/NodeGuiSerialization.h"
+#include "Engine/NodeMetadata.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/PixelAspectReformat.h"
@@ -1238,7 +1239,9 @@ NodeCollection::fixRelativeFilePaths(const std::string& projectPathName,
         if ( (*it)->isActivated() ) {
             (*it)->getEffectInstance()->beginChanges();
 
-            const KnobsVec& knobs = (*it)->getKnobs();
+            // a copy, under its lock: a save may run on another thread (Project::saveProject(), which updates the
+            // project's directory; the values changed here are handled on the main thread, at endChanges()) (#3084)
+            const KnobsVec knobs = (*it)->getEffectInstance()->getKnobs_mt_safe();
             for (U32 j = 0; j < knobs.size(); ++j) {
                 KnobStringBase* isString = dynamic_cast< KnobStringBase* >( knobs[j].get() );
                 KnobString* isStringKnob = dynamic_cast<KnobString*>(isString);
@@ -1596,6 +1599,32 @@ NodeGroup::isHostChannelSelectorSupported(bool* /*defaultR*/,
     return false;
 }
 
+StatusEnum
+NodeGroup::getPreferredMetadata(NodeMetadata& metadata)
+{
+    // The Group renders the image of its Output node's input (applyNodeRedirectionsUpstream()): it has its metadata,
+    // not its first input's (getDefaultMetadata()), e.g. the PAR of a Reformat inside it, which Effect.getPixelAspectRatio()
+    // gives, and which the PAR check of the connections of the Group reads (#2765). The inputs then get the output's
+    // PAR and depth (checkMetadata(): a Group supports neither several PARs nor several depths). Without an Output node
+    // or its input, the default.
+    const NodePtr input = getOutputNodeInput(false); // through the Input nodes and the Groups inside it
+    const EffectInstancePtr effect = input ? input->getEffectInstance() : EffectInstancePtr();
+    if (!effect) {
+        return eStatusOK;
+    }
+    metadata.setPixelAspectRatio( -1, effect->getAspectRatio(-1) );
+    metadata.setNComps( -1, effect->getMetadataNComps(-1) );
+    metadata.setBitDepth( -1, effect->getBitDepth(-1) );
+    metadata.setOutputPremult( effect->getPremult() );
+    metadata.setOutputFrameRate( effect->getFrameRate() );
+    metadata.setOutputFielding( effect->getFieldingOrder() );
+    metadata.setOutputFormat( effect->getOutputFormat() );
+    metadata.setIsFrameVarying( effect->isFrameVarying() );
+    metadata.setIsContinuous( effect->canRenderContinuously() );
+
+    return eStatusOK;
+}
+
 bool
 NodeGroup::isInputMask(int inputNb) const
 {
@@ -1729,9 +1758,9 @@ NodeGroup::notifyNodeDeactivated(const NodePtr& node)
         // Fall through: sync the gui inputs/outputs and notify the outputs of the group.
     }
 
+    GroupOutput* isOutput = dynamic_cast<GroupOutput*>( node->getEffectInstance().get() );
     {
         QMutexLocker k(&_imp->nodesLock);
-        GroupOutput* isOutput = dynamic_cast<GroupOutput*>( node->getEffectInstance().get() );
         if (isOutput) {
             for (NodesWList::iterator it = _imp->outputs.begin(); it != _imp->outputs.end(); ++it) {
                 if (it->lock()->getEffectInstance().get() == isOutput) {
@@ -1744,6 +1773,11 @@ NodeGroup::notifyNodeDeactivated(const NodePtr& node)
         ///Sync gui inputs/outputs
         _imp->guiInputs = _imp->inputs;
         _imp->guiOutputs = _imp->outputs;
+    }
+    if (isOutput) {
+        // Without its Output node, the Group has the default metadata again (getPreferredMetadata()), before its outputs
+        // refresh theirs (#2765)
+        refreshMetadataOfGroup();
     }
 
     ///Notify outputs of the group nodes that their inputs may have changed
@@ -1760,13 +1794,13 @@ NodeGroup::notifyNodeActivated(const NodePtr& node)
     NodePtr thisNode = getNode();
 
     GroupInput* isInput = dynamic_cast<GroupInput*>( node->getEffectInstance().get() );
+    GroupOutput* isOutput = dynamic_cast<GroupOutput*>( node->getEffectInstance().get() );
     {
         QMutexLocker k(&_imp->nodesLock);
         if (isInput) {
             _imp->inputs.push_back(node);
             _imp->guiInputs.push_back(node);
         }
-        GroupOutput* isOutput = dynamic_cast<GroupOutput*>( node->getEffectInstance().get() );
         if (isOutput) {
             _imp->outputs.push_back(node);
             _imp->guiOutputs.push_back(node);
@@ -1776,8 +1810,23 @@ NodeGroup::notifyNodeActivated(const NodePtr& node)
         // Without holding nodesLock (see notifyNodeDeactivated() and #814)
         thisNode->initializeInputs();
     }
+    if (isOutput) {
+        // The Group has the metadata of its Output node's input again (e.g. the undo of the deletion of the Output node)
+        refreshMetadataOfGroup();
+    }
     ///Notify outputs of the group nodes that their inputs may have changed
     notifyGroupOutputsInputChanged(thisNode);
+}
+
+void
+NodeGroup::refreshMetadataOfGroup()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    // Not while the Group is being created: its creation, or the refresh of the node trees, refreshes it (see
+    // EffectInstance::refreshMetadata_internal())
+    if ( getNode()->isNodeCreated() ) {
+        refreshMetadata_internal();
+    }
 }
 
 void

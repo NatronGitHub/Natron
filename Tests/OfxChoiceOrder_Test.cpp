@@ -895,12 +895,17 @@ TEST_F(OfxChoiceOrderTest, UndoAndResetDuringRenderKeepAMenuNeverSet)
 
 namespace {
 // A holder whose value-change handler selects the 2nd option of a menu when it is reset, as the refresh of a mask channel
-// menu selects Color.A by its ID on an alpha-only input (Node::refreshChannelSelectors())
+// menu selects Color.A by its ID on an alpha-only input: by a set of the value, or, with byActiveEntry, as
+// Node::refreshChannelSelectors() does, by setting the active entry and the options once the reset has set the default
+// (no set of its own, which a reset queued during a render would queue or dequeue)
 class ResetHandlerHolder
     : public RenderingHolder
 {
 public:
     KnobChoice* menu = nullptr;
+    bool byActiveEntry = false;
+    int defaultValue = 0;
+    std::vector<ChoiceOption> options;
 
 protected:
     virtual bool onKnobValueChanged(KnobI* k,
@@ -910,7 +915,12 @@ protected:
                                     bool /*originatedFromMainThread*/) OVERRIDE FINAL
     {
         if ( (k == menu) && (reason == eValueChangedReasonRestoreDefault) ) {
-            menu->setValue(1);
+            if (!byActiveEntry) {
+                menu->setValue(1);
+            } else if (menu->getValue() == defaultValue) {
+                menu->setActiveEntry(options[1]);
+                menu->populateChoices(options);
+            }
 
             return true;
         }
@@ -922,8 +932,9 @@ protected:
 
 // A reset whose value-change handler chooses another option than the default keeps that option as its active entry
 // (#3098): the menu kept an empty active entry, whose index was then another option (Color.R) once the menu had more
-// options. A reset queued during a render (the handler then runs when the value is queued, and again when it is set)
-// already kept it: that part covers the queued path.
+// options. A reset queued during a render runs its handlers when the render is over; a handler that sets the value
+// dequeues the menu again, and one that sets the active entry and the options, as refreshChannelSelectors() does,
+// lost its choice to the entry that the reset restored (an empty one, the default's index).
 TEST_F(OfxChoiceOrderTest, ResetKeepsTheOptionItsHandlerChose)
 {
     SKIP_IF_NO_PLUGIN();
@@ -942,17 +953,23 @@ TEST_F(OfxChoiceOrderTest, ResetKeepsTheOptionItsHandlerChose)
     rgba.push_back( ChoiceOption("Color.A") );
     knob->populateChoices(rgba);
     knob->setDefaultValue(4); // Color.A of an RGBA input
-    for (bool rendering : { false, true }) {
-        knob->populateChoices(alpha);
-        knob->setValue(0);
-        holder.setRendering(rendering);
-        knob->resetToDefaultValue(0); // queued during a render
-        holder.setRendering(false);
-        knob->dequeueValuesSet(false);
-        EXPECT_EQ( 1, knob->getValue() ) << "rendering: " << rendering;
-        EXPECT_EQ( std::string("Color.A"), knob->getActiveEntryIfSet().id ) << "rendering: " << rendering;
-        knob->populateChoices(rgba);
-        EXPECT_EQ( 4, knob->getValue() ) << "rendering: " << rendering;
+    holder.defaultValue = 4;
+    holder.options = alpha;
+    for (bool byActiveEntry : { false, true }) {
+        holder.byActiveEntry = byActiveEntry;
+        for (bool rendering : { false, true }) {
+            knob->populateChoices(alpha);
+            knob->setValue(0);
+            holder.setRendering(rendering);
+            knob->resetToDefaultValue(0); // queued during a render
+            holder.setRendering(false);
+            knob->dequeueValuesSet(false);
+            EXPECT_EQ( 1, knob->getValue() ) << "byActiveEntry: " << byActiveEntry << ", rendering: " << rendering;
+            EXPECT_EQ( std::string("Color.A"), knob->getActiveEntryIfSet().id ) << "byActiveEntry: " << byActiveEntry
+                                                                                << ", rendering: " << rendering;
+            knob->populateChoices(rgba);
+            EXPECT_EQ( 4, knob->getValue() ) << "byActiveEntry: " << byActiveEntry << ", rendering: " << rendering;
+        }
     }
     knob.reset();
 }
