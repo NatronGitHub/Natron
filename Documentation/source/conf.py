@@ -200,6 +200,25 @@ if html_theme == 'furo':
         return furo.navigation.get_navigation_tree(toctree_html)
 
     furo._compute_navigation_tree = _collapsed_navigation_tree
+
+    # Furo shows the table of contents of each page in its right sidebar, and
+    # its style sheet draws a red error box over a ".. contents::" directive;
+    # the build itself says nothing. Stop the build on such a directive
+    # instead, so that a local build or the Read the Docs build of a pull
+    # request fails.
+    from docutils import nodes as _nodes
+    from sphinx.errors import ExtensionError as _ExtensionError
+
+    def _no_contents_directive(app, doctree):
+        for topic in doctree.findall(_nodes.topic):
+            if 'contents' in topic['classes']:
+                raise _ExtensionError(
+                    '%s: remove the ".. contents::" directive: Furo already '
+                    'shows the table of contents of the page in its sidebar'
+                    % app.env.doc2path(app.env.docname))
+
+    def setup(app):
+        app.connect('doctree-read', _no_contents_directive)
 else:
     # alabaster 0.7.13 or later (the Linux SDK has 0.7.16): its colour options
     # are copied into its style sheet, so they can be the palette variables of

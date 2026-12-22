@@ -15,10 +15,6 @@ The full, copy-pasteable dependency setup lives at the repository root in
 the MacPorts overlay, **keeping MacPorts up to date**, running the build,
 producing the styled DMG, signing/notarizing, and testing.
 
-.. contents::
-   :local:
-   :depth: 2
-
 Overview
 --------
 

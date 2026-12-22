@@ -25,10 +25,6 @@ documentation pull request, with its date in `History of the rule
 decisions`_; any other copy of the rule (a checklist, a script's comment) is
 updated with it.
 
-.. contents::
-   :local:
-   :depth: 1
-
 Branches, Qt 5 and Qt 6 (Natron)
 --------------------------------
 

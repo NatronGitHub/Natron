@@ -22,10 +22,6 @@ common mistakes, a checklist for a change, and the tools to debug a stall.
 How a frame is rendered is in :ref:`maint-rendering`; this chapter only says
 which thread does what, and which locks it holds while it does it.
 
-.. contents::
-   :local:
-   :depth: 1
-
 .. _maint-threads:
 
 The threads
