@@ -84,6 +84,8 @@
 #define kNatronTestPluginOverlayV1V2 "net.natron.test.OverlayV1V2"
 #define kNatronTestPluginOverlayV2 "net.natron.test.OverlayV2"
 #define kNatronTestPluginParamRoD "net.natron.test.ParamRoD"
+// Tests/OfxTestPlugin/NatronTestPluginIdentityFrames.cpp: an identity at t + identityOffset that needs the frame neededFrame
+#define kNatronTestPluginIdentityFrames "net.natron.test.IdentityFrames"
 #define kNatronTestPluginMaskIdentity "net.natron.test.MaskIdentity"
 #define kNatronTestPluginMaskIdentityNoTiles "net.natron.test.MaskIdentityNoTiles"
 #define kNatronTestPluginInOrder "net.natron.test.InOrder"

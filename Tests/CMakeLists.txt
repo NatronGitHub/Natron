@@ -45,6 +45,7 @@ set(Tests_SOURCES
     GenericSchedulerThread_Test.cpp
     GPURender_Test.cpp
     Hash64_Test.cpp
+    IdentityFramesNeeded_Test.cpp
     ImageCache_Test.cpp
     Image_Test.cpp
     InOrderRender_Test.cpp
