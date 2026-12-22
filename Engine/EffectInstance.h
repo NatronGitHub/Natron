@@ -2046,6 +2046,22 @@ public:
     /// that this thread renders ends, after its render action, before its render args are cleared (nullptr: none).
     static void setTileEndHookOfThisThreadForTesting( void (*hook)() );
 
+    /// For the tests only (Tests/InputImagesLookup_Test.cpp): the conversion of an input image to the planes and depth
+    /// of a render (convertPlanesFormatsIfNeeded()), and the key that it gives the converted image.
+    static ImagePtr convertPlanesFormatsIfNeededForTesting(const AppInstancePtr& app,
+                                                           const ImagePtr& inputImage,
+                                                           const RectI& roi,
+                                                           const ImagePlaneDesc& targetComponents,
+                                                           ImageBitDepthEnum targetDepth,
+                                                           bool useAlpha0ForRGBToRGBAConversion,
+                                                           AlphaToColorEnum alphaToColor,
+                                                           ImagePremultiplicationEnum outputPremult,
+                                                           int channelForAlpha)
+    {
+        return convertPlanesFormatsIfNeeded(app, inputImage, roi, targetComponents, targetDepth, useAlpha0ForRGBToRGBAConversion,
+                                            alphaToColor, outputPremult, channelForAlpha);
+    }
+
 protected:
 
 

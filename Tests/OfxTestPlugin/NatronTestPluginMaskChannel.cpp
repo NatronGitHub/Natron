@@ -19,14 +19,20 @@
 // The mask channel menu of a node (Tests/MaskChannel_Test.cpp, #1685). They write a black output image.
 // - net.natron.test.AlphaGenerator: a generator whose output is alpha-only;
 // - net.natron.test.RGBGenerator: a generator whose output is RGB;
-// - net.natron.test.Masked: a filter (Source, Output) with an optional Mask input (kOfxImageClipPropIsMask);
+// - net.natron.test.Masked: a filter (Source, Output) with an optional Mask input (kOfxImageClipPropIsMask). Its render
+//   action fetches the Source and Mask images of the inputs that are connected (Tests/InputImagesLookup_Test.cpp,
+//   #2609), and counts them in "MaskedTest.SourceImage" and "MaskedTest.MaskImage" ("MaskedTest.SourceNoImage",
+//   "MaskedTest.MaskNoImage" if the fetch fails);
 // - net.natron.test.MaskedAll: the same, which renders all the requested planes
 //   (kFnOfxImageEffectPropPassThroughComponents 2, not multi-planar): Natron's "All" (processAllPlanes) is its default,
-//   as for openfx-misc's LensDistortion (#3026).
+//   as for openfx-misc's LensDistortion (#3026). It fetches no input image.
+// The renders of the generators are counted in "AlphaGeneratorTest.render" and "RGBGeneratorTest.render". RGBGenerator
+// is frame varying (kOfxImageEffectFrameVarying), so that the host doesn't cache its output in a linear graph.
 // All four return kOfxStatReplyDefault for kOfxImageEffectActionGetTimeDomain: Tests/OfxFrameRange_Test.cpp relies on
 // it (AlphaGenerator and Masked) for the host's default frame range (#3010).
 
 #include <cstring>
+#include <string>
 
 #include <ofxCore.h>
 #include <ofxImageEffect.h>
@@ -67,7 +73,8 @@ maskChannelPluginMain(const char* generatorComponents,
                       bool renderAll,
                       const char* action,
                       OfxImageEffectHandle effect,
-                      OfxPropertySetHandle inArgs)
+                      OfxPropertySetHandle inArgs,
+                      OfxPropertySetHandle outArgs)
 {
     const bool isGenerator = (generatorComponents != nullptr);
 
@@ -114,7 +121,37 @@ maskChannelPluginMain(const char* generatorComponents,
 
         return stat;
     }
+    if ( isGenerator && (std::strcmp(generatorComponents, kOfxImageComponentRGB) == 0) &&
+         (std::strcmp(action, kOfxImageEffectActionGetClipPreferences) == 0) ) {
+        gPropSuite->propSetInt(outArgs, kOfxImageEffectFrameVarying, 0, 1);
+
+        return kOfxStatOK;
+    }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
+        if (isGenerator) {
+            natronTestIncrementCounter( (std::strcmp(generatorComponents, kOfxImageComponentRGB) == 0) ?
+                                        "RGBGeneratorTest.render" : "AlphaGeneratorTest.render" );
+        } else if (!renderAll) {
+            double time = 0.;
+            gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time);
+            for (const char * clipName : { kOfxImageEffectSimpleSourceClipName, "Mask" }) {
+                OfxImageClipHandle clip = 0;
+                OfxPropertySetHandle clipProps = 0;
+                int connected = 0;
+                if ( (gEffectSuite->clipGetHandle(effect, clipName, &clip, &clipProps) != kOfxStatOK) ||
+                     (gPropSuite->propGetInt(clipProps, kOfxImageClipPropConnected, 0, &connected) != kOfxStatOK) || !connected ) {
+                    continue;
+                }
+                OfxPropertySetHandle image = 0;
+                if ( (gEffectSuite->clipGetImage(clip, time, 0, &image) == kOfxStatOK) && image ) {
+                    natronTestIncrementCounter(std::string("MaskedTest.") + clipName + "Image");
+                    gEffectSuite->clipReleaseImage(image);
+                } else {
+                    natronTestIncrementCounter(std::string("MaskedTest.") + clipName + "NoImage");
+                }
+            }
+        }
+
         return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
 
@@ -125,36 +162,36 @@ OfxStatus
 alphaGeneratorMain(const char* action,
                    const void* handle,
                    OfxPropertySetHandle inArgs,
-                   OfxPropertySetHandle /*outArgs*/)
+                   OfxPropertySetHandle outArgs)
 {
-    return maskChannelPluginMain(kOfxImageComponentAlpha, false, action, (OfxImageEffectHandle)handle, inArgs);
+    return maskChannelPluginMain(kOfxImageComponentAlpha, false, action, (OfxImageEffectHandle)handle, inArgs, outArgs);
 }
 
 OfxStatus
 rgbGeneratorMain(const char* action,
                  const void* handle,
                  OfxPropertySetHandle inArgs,
-                 OfxPropertySetHandle /*outArgs*/)
+                 OfxPropertySetHandle outArgs)
 {
-    return maskChannelPluginMain(kOfxImageComponentRGB, false, action, (OfxImageEffectHandle)handle, inArgs);
+    return maskChannelPluginMain(kOfxImageComponentRGB, false, action, (OfxImageEffectHandle)handle, inArgs, outArgs);
 }
 
 OfxStatus
 maskedMain(const char* action,
            const void* handle,
            OfxPropertySetHandle inArgs,
-           OfxPropertySetHandle /*outArgs*/)
+           OfxPropertySetHandle outArgs)
 {
-    return maskChannelPluginMain(nullptr, false, action, (OfxImageEffectHandle)handle, inArgs);
+    return maskChannelPluginMain(nullptr, false, action, (OfxImageEffectHandle)handle, inArgs, outArgs);
 }
 
 OfxStatus
 maskedAllMain(const char* action,
               const void* handle,
               OfxPropertySetHandle inArgs,
-              OfxPropertySetHandle /*outArgs*/)
+              OfxPropertySetHandle outArgs)
 {
-    return maskChannelPluginMain(nullptr, true, action, (OfxImageEffectHandle)handle, inArgs);
+    return maskChannelPluginMain(nullptr, true, action, (OfxImageEffectHandle)handle, inArgs, outArgs);
 }
 
 void
