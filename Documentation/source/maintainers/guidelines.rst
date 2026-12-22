@@ -186,6 +186,23 @@ Code (plug-ins)
   between the repositories`_). *Why: compilers and instruction sets fuse
   multiply-adds differently, so the same code doesn't give the same bits on
   every platform, and differences of a few ulp are invisible in a render.*
+- **Parity tests: each comparison with its own threshold.** Parity tests
+  check the CPU render against the reference host (see `Reference host: its
+  features, not its bugs`_) and the GPU render against the CPU render, each
+  with its own threshold, since a GPU's precision may be lower. GPU against
+  CPU defaults to a relative :math:`10^{-5}` with an absolute floor of
+  :math:`10^{-6}`: a GPU value :math:`g` and the CPU value :math:`c` of the
+  same channel of the same pixel satisfy
+  :math:`|g - c| \le \max(10^{-5}\,|c|,\ 10^{-6})`. The threshold is
+  looser only where the plug-in's precision analysis says why. Every channel
+  of every pixel has the same class of value (finite, NaN, +inf or -inf) on
+  both paths, and the kernels are deterministic: no atomic sums. A GPU path
+  within its threshold needs no version switch, and a refactor of a GPU
+  kernel keeps the output within a few ulp on the same device. The plan for
+  the GPU renders is in :ref:`maint-gpu-plugins`. *Why: the few-ulp rule
+  covers changes to one path, not a second one; a GPU path often sums in
+  float where its CPU path sums in double, and a render that changed from
+  run to run couldn't be tested.*
 - **Tutorials:** a plug-in's tutorial that Natron includes follows the
   tutorial-projects rule of `Code (Natron)`_.
 
@@ -2020,3 +2037,13 @@ and the rule each one replaced, so that the rules themselves need no dates:
        one commit per issue (it replaced openfx-io's one commit per pull
        request, openfx-arena's squash, and openfx-gmic's squash for one issue
        and rebase for several).
+   * - 2026-12-22
+     - Parity tests check the CPU render against the reference host and the
+       GPU render against the CPU render, each with its own threshold. GPU
+       against CPU defaults to a relative :math:`10^{-5}` with an absolute
+       floor of :math:`10^{-6}`, looser only where the plug-in's precision
+       analysis says why, with the same class of value (finite, NaN, +inf
+       or -inf) in every channel of every pixel and deterministic kernels
+       (no atomic sums); a GPU path within its threshold needs no version
+       switch, and a refactor of a GPU kernel keeps the output within a few
+       ulp on the same device.
