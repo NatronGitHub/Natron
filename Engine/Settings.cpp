@@ -1581,6 +1581,12 @@ Settings::initializeKnobsNodeGraph()
                                                       "for auto-connection. Shuffle ignores this setting: it connects the input it outputs by default (B). "
                                                       "When the node is disabled, B is always output, whether this is checked or not.") );
     _nodegraphTab->addKnob(_useInputAForMergeAutoConnect);
+
+    _singleClickOpensPanel = AppManager::createKnob<KnobBool>( this, tr("Single click opens the settings panel") );
+    _singleClickOpensPanel->setName("singleClickOpensPanel");
+    _singleClickOpensPanel->setHintToolTip( tr("When checked, a click on a node in the node graph also opens its settings "
+                                               "panel, as a double click does. A Shift+click only changes the selection.") );
+    _nodegraphTab->addKnob(_singleClickOpensPanel);
 } // Settings::initializeKnobsNodeGraph
 
 void
@@ -1919,6 +1925,7 @@ Settings::setDefaultValues()
     _disconnectedArrowLength->setDefaultValue(30);
     _hideOptionalInputsAutomatically->setDefaultValue(true);
     _useInputAForMergeAutoConnect->setDefaultValue(true);
+    _singleClickOpensPanel->setDefaultValue(false);
     _usePluginIconsInNodeGraph->setDefaultValue(true);
     _useAntiAliasing->setDefaultValue(true);
 
@@ -3472,6 +3479,12 @@ Settings::getDeepGroupColor(float *r,
     *r = _defaultDeepGroupColor->getValue(0);
     *g = _defaultDeepGroupColor->getValue(1);
     *b = _defaultDeepGroupColor->getValue(2);
+}
+
+bool
+Settings::isSingleClickOpeningSettingsPanel() const
+{
+    return _singleClickOpensPanel->getValue();
 }
 
 int

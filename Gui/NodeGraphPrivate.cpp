@@ -52,6 +52,7 @@ NodeGraphPrivate::NodeGraphPrivate(NodeGraph* p,
     : _publicInterface(p)
     , group(group)
     , _lastMousePos()
+    , _mousePressPos()
     , _lastSelectionStartPointScene()
     , _evtState(eEventStateNone)
     , _magnifiedNode()

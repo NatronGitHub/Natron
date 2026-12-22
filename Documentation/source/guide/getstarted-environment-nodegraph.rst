@@ -10,6 +10,10 @@ Navigating inside the Node Graph
 - Frame the nodes: press :kbd:`F`. If nodes are selected, the view is framed
   on them, otherwise on all the nodes.
 - Find a node by name: :kbd:`Ctrl+F`.
+- Open the settings panel of a node: double-click it, or click it with
+  :kbd:`Ctrl` (:kbd:`Cmd` on macOS). With *Single click opens the settings
+  panel* checked in :menuselection:`Edit --> Preferences --> Nodegraph`, a
+  click opens it too.
 
 .. image:: _images/Environment/environment-big-node-graph.gif
 

@@ -226,6 +226,9 @@ public:
 
     int getDisconnectedArrowLength() const;
 
+    // whether a click on a node in the node graph opens its settings panel
+    bool isSingleClickOpeningSettingsPanel() const;
+
     void getGeneratorColor(float *r, float *g, float *b) const;
     void getReaderColor(float *r, float *g, float *b) const;
     void getWriterColor(float *r, float *g, float *b) const;
@@ -671,6 +674,7 @@ private:
     KnobBoolPtr _useBWIcons;
     KnobIntPtr _maxUndoRedoNodeGraph;
     KnobIntPtr _disconnectedArrowLength;
+    KnobBoolPtr _singleClickOpensPanel;
     KnobBoolPtr _hideOptionalInputsAutomatically;
     KnobBoolPtr _useInputAForMergeAutoConnect;
     KnobBoolPtr _usePluginIconsInNodeGraph;
