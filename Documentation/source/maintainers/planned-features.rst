@@ -7,7 +7,12 @@ This chapter describes designs that are proposed but not implemented yet, for
 the maintainer to decide on. Each section gives the context (what the code
 does today and what goes wrong), the proposals with their trade-offs, and the
 questions still open. Once a design is chosen and implemented, its description
-moves to the chapter of its subsystem.
+moves to the chapter of its subsystem. Larger designs have a page of their own:
+
+.. toctree::
+    :maxdepth: 1
+
+    planned-features/roto-suite
 
 .. _maint-planned-cache-eviction:
 
