@@ -36,13 +36,15 @@ for attempt in 1 2 3; do
     [ "$attempt" = 1 ] || sleep 1
     xprop -root -spy _NET_SUPPORTING_WM_CHECK >"$tmp/spy" 2>&1 &
     spy=$!
-    # connected once it has printed something, the property or "no such atom" (10 s at most)
+    # connected once it has printed the property, its value or "no such atom" (10 s at most); an
+    # xprop that the display refuses writes its error to the same file before it exits, so
+    # anything else in it doesn't count
     for _ in $(seq 20); do
-        [ -s "$tmp/spy" ] && break
+        grep -q '^_NET_SUPPORTING_WM_CHECK' "$tmp/spy" 2>/dev/null && break
         kill -0 "$spy" 2>/dev/null || break
         sleep 0.5
     done
-    if [ -s "$tmp/spy" ] && kill -0 "$spy" 2>/dev/null; then
+    if grep -q '^_NET_SUPPORTING_WM_CHECK' "$tmp/spy" 2>/dev/null && kill -0 "$spy" 2>/dev/null; then
         # openbox must be the one (it exits if another window manager already owns the screen)
         if owned; then
             echo "with-window-manager.sh: another window manager already runs on $DISPLAY" >&2
