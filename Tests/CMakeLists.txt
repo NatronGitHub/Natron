@@ -26,6 +26,7 @@ set(Tests_SOURCES
     CLArgs_Test.cpp
     CacheHolderID_Test.cpp
     CpuCheck_Test.cpp
+    CreateNodeArgs_Test.cpp
     CUDARender_Test.cpp
     Curve_Test.cpp
     CurveChanges_Test.cpp
@@ -72,6 +73,7 @@ set(Tests_SOURCES
     MemoryPressure_Test.cpp
     MissingPlugins_Test.cpp
     MultiInputLinks_Test.cpp
+    Mutex_Test.cpp
     NaNGuards_FastMath.cpp
     NaNGuards_Test.cpp
     NatronPath_Test.cpp

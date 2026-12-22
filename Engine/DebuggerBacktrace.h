@@ -58,11 +58,19 @@ std::string expandCommand(const std::string& command, long long pid);
  * failed assert(), std::terminate()) prints the backtraces first, then goes on to the handler that was there before
  * (the default: the process aborts as before). On Windows, an unhandled exception (a crash, on any thread) prints them
  * too, before the exception filter that was there before. Linux's SIGSEGV handler (AppManager.cpp) calls printFatal().
- * An empty command does nothing; a second call does nothing. Except on Windows, the command runs with PYTHONPATH
- * without the directories of the bundled Python (setupPythonEnv(), called before install()): the debugger may have a
- * Python of its own. (On Windows it inherits them: MSYS2's gdb has the Python that Natron bundles.)
+ * An empty command does nothing; a second call does nothing. The command runs with PYTHONPATH without the
+ * directories of the bundled Python (setupPythonEnv(), called before install()): the debugger may have a Python of its
+ * own. On Windows, it gets the other environment variables as they were at install().
  **/
 void install(const std::string& command);
+
+/**
+ * @brief The environment block environment (variables "NAME=value", each ended by a null character, and the block by
+ * another one, as GetEnvironmentStringsW() gives it), with PYTHONPATH=pythonPath instead of the PYTHONPATH it has (the
+ * name compared without case), or without PYTHONPATH if pythonPath is empty. The other variables stay in their order;
+ * a new PYTHONPATH goes where CreateProcess() wants it in a block sorted by name. (install() uses it on Windows.)
+ **/
+std::wstring environmentWithPythonPath(const wchar_t* environment, const std::wstring& pythonPath);
 
 // install() with NATRON_BACKTRACE_COMMAND, if it is set
 void installFromEnvironment();

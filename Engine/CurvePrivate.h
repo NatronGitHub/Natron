@@ -31,6 +31,7 @@
 #include <mutex>
 
 #include "Engine/Variant.h"
+#include "Engine/Mutex.h"
 #include "Engine/Knob.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/KnobFile.h"
@@ -63,9 +64,9 @@ struct CurvePrivate
     CurveTypeEnum type;
     double xMin, xMax;
     double yMin, yMax;
-    // std::recursive_mutex rather than QRecursiveMutex: render threads lock it for every curve
+    // std::recursive_mutex (RecursiveMutex) rather than QRecursiveMutex: render threads lock it for every curve
     // evaluation, and the non-futex QMutex of Qt 5 (macOS) can lose a wake-up on arm64 (#1451).
-    mutable std::recursive_mutex _lock;
+    mutable RecursiveMutex _lock;
 
     bool isParametric;
     bool isPeriodic;
