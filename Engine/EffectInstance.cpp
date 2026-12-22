@@ -1430,28 +1430,38 @@ void
 EffectInstance::getFrameRange(double *first,
                               double *last)
 {
-    // default is infinite if there are no non optional input clips
-    *first = std::numeric_limits<int>::min();
-    *last = std::numeric_limits<int>::max();
+    // Natron's default for its built-in nodes; OFX effects follow the OpenFX default instead
+    // (OfxEffectInstance::getFrameRange()). A mask doesn't bring its frames into the output.
+    getUnionOfInputFrameRanges(eFrameRangeInputsNotMasks, first, last);
+}
+
+void
+EffectInstance::getUnionOfInputFrameRanges(FrameRangeInputsEnum counted,
+                                           double *first,
+                                           double *last)
+{
+    bool connected = false;
     for (int i = 0; i < getNInputs(); ++i) {
-        EffectInstancePtr input = getInput(i);
-        if (input) {
-            double inpFirst, inpLast;
-            // cached, as in OfxEffectInstance::getFrameRange(): the uncached getFrameRange() of the input
-            // recursed over the whole graph upstream, for every node of a chain of such effects (e.g. Dots)
-            input->getFrameRange_public(input->getRenderHash(), &inpFirst, &inpLast);
-            if (i == 0) {
-                *first = inpFirst;
-                *last = inpLast;
-            } else {
-                if (inpFirst < *first) {
-                    *first = inpFirst;
-                }
-                if (inpLast > *last) {
-                    *last = inpLast;
-                }
-            }
+        if ( ( (counted == eFrameRangeInputsNotMasks) && isInputMask(i) ) ||
+             ( (counted == eFrameRangeInputsNotOptional) && isInputOptional(i) ) ) {
+            continue;
         }
+        const EffectInstancePtr input = getInput(i);
+        if (!input) {
+            continue;
+        }
+        double inpFirst = 0.;
+        double inpLast = 0.;
+        // cached: the uncached getFrameRange() of the input recursed over the whole graph upstream, for every node
+        // of a chain of such effects (e.g. Dots)
+        input->getFrameRange_public(input->getRenderHash(), &inpFirst, &inpLast);
+        *first = connected ? std::min(*first, inpFirst) : inpFirst;
+        *last = connected ? std::max(*last, inpLast) : inpLast;
+        connected = true;
+    }
+    if (!connected) {
+        *first = std::numeric_limits<int>::min();
+        *last = std::numeric_limits<int>::max();
     }
 }
 

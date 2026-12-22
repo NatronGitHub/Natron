@@ -483,10 +483,10 @@ N: Engine/OfxClipInstance.cpp. HS: ofxhClip.cpp.
    * - 5.7
      - `ofxImageEffect.h:189-220 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L189-L220>`__ GetTimeDomain: "Only effects instantiated in the General Context can have this called on them"; default "the union of all the frame ranges of the non optional input clips", infinite if none
      - MUST/DEFAULT
-     - N OfxEffectInstance.cpp ``OfxEffectInstance::getFrameRange`` also calls it in the Generator context, and in the extension contexts Reader and Writer. Its default takes the union over *all* connected inputs, optional ones included (deliberate GenArts workaround, comment there). Infinite when there are no clips.
-     - WRONG (Generator call) / PARTIAL (default)
+     - N ``OfxEffectInstance::getFrameRange()`` also calls it in the Generator context, and in the extension contexts Reader and Writer, for the frame range to generate, read or write. In the General context, the default is the union of the frame ranges of the connected non-optional inputs (an infinite one makes it infinite), and infinite when no non-optional input is connected. In the other contexts, where "the host is in strict control over the temporal duration of the effect", it is the union of all the connected inputs, optional ones included (test ``OfxFrameRange.DefaultTimeDomainOfTheContext``).
+     - WRONG (Generator call) / OK (default)
 
-       **Deliberate, won't fix.**
+       **Deliberate, won't fix** (Generator call).
    * - 5.8
      - `ofxImageEffect.h:286-345 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L286-L345>`__ GetClipPreferences
      - —
@@ -775,7 +775,7 @@ Spec-only
 
 7. **GetClipPreferences is called with mandatory clips disconnected** (3.2, WRONG, deliberate, commit 90d644baa). Second check: ``Node::refreshAllInputRelatedData()``. Neither ``areAllNonOptionalClipsConnected`` nor ``checkClipConnectionStatus`` has a caller in Natron. **Deliberate, won't fix.**
 
-8. **GetTimeDomain is called in the Generator context; its default includes optional inputs** (5.7, WRONG/PARTIAL). Both are deliberate (comments in ``OfxEffectInstance::getFrameRange()``). **Deliberate, won't fix.**
+8. **GetTimeDomain is called in the Generator context** (5.7, WRONG), for the frame range to generate (comment in ``OfxEffectInstance::getFrameRange()``). **Deliberate, won't fix.**
 
 9. **The FPS is not zeroed for continuous clips** (4.8, PARTIAL). **Deliberate, won't fix.**
 

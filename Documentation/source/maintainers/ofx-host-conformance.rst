@@ -254,8 +254,7 @@ plug-ins or projects.
   without multi-resolution support get their connection refused rather than
   padded inputs. Image effects 5.4, 5.21.
 - GetTimeDomain is also called in the Generator (and Reader and Writer)
-  contexts, and its default includes optional inputs, for GenArts plug-ins.
-  Image effects 5.7.
+  contexts, for the frame range to generate, read or write. Image effects 5.7.
 - A project that already has several instances of a single-instance plug-in
   loads them all, with a warning, and moving nodes into or out of a group
   creates the copy before it deletes the original. Image effects 2.1.

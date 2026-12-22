@@ -696,9 +696,9 @@ OfxEffectInstance::createOfxImageEffectInstance(OFX::Host::ImageEffect::ImageEff
         _imp->clipsInfos.resize( clips.size() );
         for (unsigned i = 0; i < clips.size(); ++i) {
             OfxEffectInstancePrivate::ClipsInfo info;
+            info.rotoBrush = clips[i]->getName() == CLIP_OFX_ROTO && getNode()->isRotoNode();
             info.optional = clips[i]->isOptional() || info.rotoBrush;
             info.mask = clips[i]->isMask();
-            info.rotoBrush = clips[i]->getName() == CLIP_OFX_ROTO && getNode()->isRotoNode();
             info.clip = NULL;
             // label, hint, visible are set below
             _imp->clipsInfos[i] = info;
@@ -2397,9 +2397,9 @@ OfxEffectInstance::getFrameRange(double *first,
         return;
     }
     OfxRangeD range;
-    // getTimeDomain should only be called on the 'general', 'reader' or 'generator' contexts.
-    //  see http://openfx.sourceforge.net/Documentation/1.3/ofxProgrammingReference.html#kOfxImageEffectActionGetTimeDomain"
-    // Edit: Also add the 'writer' context as we need the getTimeDomain action to be able to find out the frame range to render.
+    // kOfxImageEffectActionGetTimeDomain (ofxImageEffect.h, https://openfx.readthedocs.io): "Only effects instantiated
+    // in the General Context can have this called on them". Natron also calls it in the reader, writer and generator
+    // contexts, for the frame range to read, write or generate; the other contexts get the default below.
     OfxStatus st = kOfxStatReplyDefault;
     if ( (_imp->context == eContextGeneral) ||
          ( _imp->context == eContextReader) ||
@@ -2416,46 +2416,12 @@ OfxEffectInstance::getFrameRange(double *first,
         *first = range.min;
         *last = range.max;
     } else if (st == kOfxStatReplyDefault) {
-        assert(_imp->effect);
-        //The default is...
-        int nthClip = _imp->effect->getNClips();
-        if (nthClip == 0) {
-            //infinite if there are no non optional input clips.
-            *first = std::numeric_limits<int>::min();
-            *last = std::numeric_limits<int>::max();
-        } else {
-            //the union of all the frame ranges of the non optional input clips.
-            bool firstValidInput = true;
-            *first = std::numeric_limits<int>::min();
-            *last = std::numeric_limits<int>::max();
-
-            int inputsCount = getNInputs();
-
-            ///Uncommented the isOptional() introduces a bugs with Genarts Monster plug-ins when 2 generators
-            ///are connected in the pipeline. They must rely on the time domain to maintain an internal state and apparently
-            ///not taking optional inputs into accounts messes it up.
-            for (int i = 0; i < inputsCount; ++i) {
-                //if (!isInputOptional(i)) {
-                EffectInstancePtr inputEffect = getInput(i);
-                if (inputEffect) {
-                    double f, l;
-                    inputEffect->getFrameRange_public(inputEffect->getRenderHash(), &f, &l);
-                    if (!firstValidInput) {
-                        if ( (f < *first) && (f != std::numeric_limits<int>::min()) ) {
-                            *first = f;
-                        }
-                        if ( (l > *last) && (l != std::numeric_limits<int>::max()) ) {
-                            *last = l;
-                        }
-                    } else {
-                        firstValidInput = false;
-                        *first = f;
-                        *last = l;
-                    }
-                }
-                // }
-            }
-        }
+        // The default, in ofxImageEffect.h: "the union of all the frame ranges of the non optional input clips,
+        // infinite if there are no non optional input clips", for the General context, the only one where the action
+        // is defined: optional inputs (e.g. Mask) don't count. "In all other the host is in strict control over the
+        // temporal duration of the effect": there, every connected input counts, optional ones included.
+        getUnionOfInputFrameRanges( (_imp->context == eContextGeneral) ? eFrameRangeInputsNotOptional : eFrameRangeInputsAll,
+                                    first, last );
     }
 } // getFrameRange
 
