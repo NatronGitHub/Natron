@@ -614,8 +614,9 @@ public:
     void setMissingOptionFromScript(const ChoiceOption& option);
     /// Gives the menu back an active entry that a value set has replaced (an undo, a reset: see ChoiceActiveEntryState).
     /// A set queued during a render makes the option of its value the active entry when the render is over: opt then
-    /// replaces it again, unless more values were queued after this call (onQueuedValuesDequeued()).
-    void restoreActiveEntry(const ChoiceOption& opt);
+    /// replaces it again, unless more values were queued after this call, or the value is then other than
+    /// valueAfterQueuedValues (-1: any value) (see onQueuedValuesDequeued()).
+    void restoreActiveEntry(const ChoiceOption& opt, int valueAfterQueuedValues = -1);
 
     int getNumEntries() const;
 
@@ -996,6 +997,8 @@ private:
     // default option
     virtual void onDefaultValueRestored(int dimension) OVERRIDE FINAL;
     virtual void onQueuedValuesDequeued(std::size_t queuedCount) OVERRIDE FINAL;
+    // the value of the first dimension, not a master's
+    int getOwnValue();
     // the active entry of a clone (the clone functions): returns whether it changed
     bool cloneActiveEntry(const KnobChoice* other, int dimension, int otherDimension);
 
@@ -1016,6 +1019,7 @@ private:
     // restoreActiveEntry() during a render: the entry, and the number of values queued then (0: none), protected by
     // _entriesMutex
     ChoiceOption _entryAfterQueuedValues;
+    int _valueAfterQueuedValues = -1; // the value for which it is given back (-1: any)
     std::size_t _queuedValuesAtRestore = 0;
     bool _addNewChoice;
     static const std::string _typeNameStr;
