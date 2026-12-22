@@ -10,7 +10,7 @@ import NatronGuiTest
 from natrontest import *
 
 CHECKERBOARD = "net.sf.openfx.CheckerBoardPlugin"
-for plugin in (CHECKERBOARD, "net.sf.openfx.TransformPlugin", "net.sf.openfx.CornerPinPlugin"):
+for plugin in (CHECKERBOARD,) + TRACKER_PLUGINS:
     require_plugin(plugin)
 
 # Engine/TrackerContextPrivate.h

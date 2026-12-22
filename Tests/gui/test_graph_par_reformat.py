@@ -594,7 +594,7 @@ check(out_merge.getInput(oa) is None and app.getNode(name) is None,
 # The NodeGroups that are not Groups (a Tracker, a Write) are connected and placed when they are created, as before:
 # created with Tab and a Rectangle selected, each one gets it as its input and sits below it
 created_groups = []
-if all(p in natron.getPluginIDs() for p in ("net.sf.openfx.TransformPlugin", "net.sf.openfx.CornerPinPlugin")):
+if all(p in natron.getPluginIDs() for p in TRACKER_PLUGINS):
     created_groups.append(("fr.inria.built-in.Tracker", "Tracker"))
 else:
     print("no Transform or CornerPin plug-in (openfx-misc), which the Tracker needs: the Tracker case is left out")

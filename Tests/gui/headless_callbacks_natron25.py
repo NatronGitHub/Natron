@@ -22,7 +22,6 @@ from natronheadless import check
 DOT = "fr.inria.built-in.Dot"
 PYPLUG_25 = "fr.natron.test.Callbacks25"
 PYPLUG_26 = "fr.natron.test.Callbacks26"
-TRACKER_PLUGINS = ("net.sf.openfx.TransformPlugin", "net.sf.openfx.CornerPinPlugin")  # inside the project's Tracker
 calls = []  # the callbacks that ran, by the key of handlers
 
 
@@ -77,7 +76,7 @@ def main(app):
     data = os.environ.get("NATRON_TEST_DATA")
     if not data:
         raise natronheadless.Skipped("NATRON_TEST_DATA is not set")
-    natronheadless.require_plugins(*TRACKER_PLUGINS)
+    natronheadless.require_plugins(*natronheadless.TRACKER_PLUGINS)
     del calls[:]
     loaded = app.loadProject(os.path.join(data, "Callbacks-2.5.ntp"))
     check(loaded is not None, "could not load Callbacks-2.5.ntp")

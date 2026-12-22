@@ -42,7 +42,6 @@
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
-#include <list>
 #include <map>
 #include <sstream>
 #include <string>
@@ -55,7 +54,6 @@
 
 #include <QtCore/QTemporaryDir>
 
-#include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
@@ -66,13 +64,12 @@
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/NodeSerialization.h"
-#include "Engine/ParallelRenderArgs.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
-#include "Engine/TimeLine.h"
 #include "Engine/TrackMarker.h"
 #include "Engine/TrackerContext.h"
 
+#include "OfxTestPlugin.h"
 #include "TestUtils.h"
 
 #define PLUGINID_OFX_RECTANGLE "net.sf.openfx.Rectangle"
@@ -124,57 +121,16 @@ regionOfDefinition(const NodePtr& node)
     return (stat == eStatusFailed) ? RectD() : rod;
 }
 
-// Renders the output of node over its region of definition (as PixelAspectReformat_Test.cpp): a null image if it failed
+// Renders the output of node at kTime (NatronTestPlugin::renderFrame()) from an empty cache, since a node of a case may
+// have the hash of an earlier case's: Node::computeHashInternal() hashes the script name and an age of the parameters,
+// not their values, so that two nodes of the same name whose parameters were not changed have the same hash. A null
+// image if the render failed
 ImagePtr
-renderFrame(const NodePtr& node)
+render(const NodePtr& node)
 {
-    EffectInstancePtr effect = node->getEffectInstance();
-    const ViewIdx view(0);
-    const RectD rod = regionOfDefinition(node);
+    appPTR->clearAllCaches();
 
-    if ( rod.isNull() ) {
-        return ImagePtr();
-    }
-    const RectI renderWindow = rod.toPixelEnclosing( 0, effect->getAspectRatio(-1) );
-    RenderingFlagSetter flagIsRendering(node);
-    AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(false, 0);
-    ParallelRenderArgsSetter frameRenderArgs( kTime, view,
-                                              true, // isRenderUserInteraction
-                                              false, // isSequential
-                                              abortInfo,
-                                              node, // tree root
-                                              0, // texture index
-                                              node->getApp()->getTimeLine().get(),
-                                              NodePtr(), // rotoPaint node
-                                              false, // isAnalysis
-                                              false, // isDraft
-                                              RenderStatsPtr() );
-    FrameRequestMap request;
-    if (EffectInstance::computeRequestPass(kTime, view, 0, rod, node, request) == eStatusFailed) {
-        return ImagePtr();
-    }
-    frameRenderArgs.updateNodesRequest(request);
-
-    std::list<ImagePlaneDesc> planes;
-    {
-        ImagePlaneDesc plane, pairedPlane;
-        effect->getMetadataComponents(-1, &plane, &pairedPlane);
-        planes.push_back(plane);
-    }
-    const EffectInstance::RenderRoIArgs renderArgs( kTime, RenderScale::fromMipmapLevel(0), 0, view,
-                                                    true, // byPassCache
-                                                    renderWindow, rod, planes,
-                                                    effect->getBitDepth(-1),
-                                                    false, // calledFromGetImage
-                                                    effect.get(),
-                                                    eStorageModeRAM, // returnStorage
-                                                    kTime ); // callerRenderTime
-    std::map<ImagePlaneDesc, ImagePtr> outputPlanes;
-    if ( (effect->renderRoI(renderArgs, &outputPlanes) != EffectInstance::eRenderRoIRetCodeOk) || outputPlanes.empty() ) {
-        return ImagePtr();
-    }
-
-    return outputPlanes.begin()->second;
+    return NatronTestPlugin::renderFrame(node, kTime);
 }
 
 // The difference of two float images, over the union of their bounds (0 outside each): the largest absolute
@@ -564,7 +520,7 @@ TEST(TrackerVersions, TrackerRendersAsItsVersionOfThePlugins)
             ASSERT_TRUE( n && (n->getMajorVersion() == major) );
             n->connectInput(rect, 0);
             setGeometry(n);
-            plugins[major] = renderFrame(n);
+            plugins[major] = render(n);
             ASSERT_TRUE( bool(plugins[major]) ) << pluginID << " " << major << ": render failed";
         }
         for (int trackerMajor : { kTrackerNodeMajorVersion1, kTrackerNodeMajorVersion }) {
@@ -578,7 +534,7 @@ TEST(TrackerVersions, TrackerRendersAsItsVersionOfThePlugins)
             selectTransformType(tracker, type);
             setGeometry(tracker);
             // what the Dot reads: the node connected to the Output node inside the Tracker
-            ImagePtr rendered = renderFrame( dot->getInput(0) );
+            ImagePtr rendered = render( dot->getInput(0) );
             ASSERT_TRUE( bool(rendered) ) << "render failed";
             const int sameMajor = (trackerMajor == kTrackerNodeMajorVersion1) ? 1 : 2;
             const ImageDifference same = compareImages(plugins[sameMajor], rendered, kTolerance);

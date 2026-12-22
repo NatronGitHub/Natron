@@ -534,7 +534,6 @@ check(not NatronGuiTest.draftRender(), "draft render after the release that foll
 # Tracker has it (GainFocus) and the pen up that the deletion sends ends the draft render. The path that the fix changes
 # (a drag while no overlay has the focus from the viewer) can't be reached from a test: every press gives the focus,
 # and a focus that goes during a drag is taken from the overlays only after its pen up
-TRACKER_PLUGINS = ("net.sf.openfx.TransformPlugin", "net.sf.openfx.CornerPinPlugin")  # inside every Tracker
 if not all(p in natron.getPluginIDs() for p in TRACKER_PLUGINS):
     print("no Transform or CornerPin plug-in (openfx-misc), which the Tracker needs: the Tracker case is left out")
 else:

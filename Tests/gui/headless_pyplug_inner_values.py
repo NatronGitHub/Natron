@@ -110,7 +110,7 @@ def write(path, text):
 
 def main(app):
     natronheadless.require_plugins("net.sf.openfx.RotoPlugin", "net.sf.openfx.MergePlugin",
-                                   "net.sf.openfx.TransformPlugin", "net.sf.openfx.CornerPinPlugin")
+                                   *natronheadless.TRACKER_PLUGINS)
     for plugin in (PYPLUG, OUTER):
         check(plugin in natron.getPluginIDs(), "%s not found: is Tests/data/pyplugs in NATRON_PLUGIN_PATH?" % plugin)
     # version 1 (version 2 is installed too)

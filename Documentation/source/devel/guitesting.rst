@@ -150,7 +150,9 @@ context). Configure with ``-DNATRON_BUILD_GUI_TESTS=OFF`` (a CMake option, unlik
 ``Tests/OfxTestPlugin`` are on their ``OFX_PLUGIN_PATH``,
 before the user's one (with CMake older than 3.22, before the ``OFX_PLUGIN_PATH`` of the configure
 step); a test that needs another plug-in (e.g. openfx-misc's Transform) is skipped
-when that plug-in is not found.
+when that plug-in is not found. The built-in Tracker is always listed, but it is made of
+openfx-misc's Transform and CornerPin: a test that creates or loads a Tracker requires
+``TRACKER_PLUGINS`` (``natronheadless.py``, also in ``natrontest.py``).
 
 A test that needs no user interface is a headless test instead: ``Tests/gui/headless_<name>.py``,
 run by ``NatronRenderer --no-settings --cache-dir <folder> -t`` (the Natron settings are neither restored from the

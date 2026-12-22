@@ -19,7 +19,6 @@ import NatronEngine
 import natronheadless
 
 FORMATS = NatronEngine.Natron.ProjectFileFormatEnum
-TRACKER_PLUGINS = ("net.sf.openfx.TransformPlugin", "net.sf.openfx.CornerPinPlugin")  # inside every Tracker
 RAN = "natronTestTrackNameRan"  # the attribute of builtins that the hostile name sets
 check = natronheadless.check
 
@@ -41,7 +40,7 @@ def load(app, path):
 
 
 def main(app):
-    natronheadless.require_plugins(*TRACKER_PLUGINS)
+    natronheadless.require_plugins(*natronheadless.TRACKER_PLUGINS)
     tracker_node = app.createNode("fr.inria.built-in.Tracker")
     tracker_node.setScriptName("Tracker1")
     tracker = tracker_node.getTrackerContext()

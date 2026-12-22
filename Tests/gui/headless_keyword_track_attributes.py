@@ -18,7 +18,6 @@ import NatronEngine
 import natronheadless
 
 FORMATS = NatronEngine.Natron.ProjectFileFormatEnum
-TRACKER_PLUGINS = ("net.sf.openfx.TransformPlugin", "net.sf.openfx.CornerPinPlugin")  # inside every Tracker
 check = natronheadless.check
 
 
@@ -38,7 +37,7 @@ def main(app):
     data = os.environ.get("NATRON_TEST_DATA")
     if not data:
         raise natronheadless.Skipped("NATRON_TEST_DATA is not set")
-    natronheadless.require_plugins(*TRACKER_PLUGINS)
+    natronheadless.require_plugins(*natronheadless.TRACKER_PLUGINS)
 
     # a project of Natron 2.5 with a track named "if"
     loaded, output = natronheadless.output_of(app.loadProject, os.path.join(data, "Callbacks-2.5.ntp"))

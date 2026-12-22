@@ -10,7 +10,7 @@ CHECKERBOARD = "net.sf.openfx.CheckerBoardPlugin"
 # Engine/TrackerContextPrivate.h
 AUTO_COMPUTE_TRANSFORM = "autoComputeransform"  # kTrackerParamAutoGenerateTransform (sic)
 MOTION_TYPE_MATCH_MOVE = 2  # eTrackerMotionTypeMatchMove
-for plugin in (CHECKERBOARD, "net.sf.openfx.TransformPlugin", "net.sf.openfx.CornerPinPlugin"):
+for plugin in (CHECKERBOARD,) + TRACKER_PLUGINS:
     require_plugin(plugin)
 
 checker = app.createNode(CHECKERBOARD)

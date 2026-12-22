@@ -12,7 +12,8 @@
 # newInMajor2, major 1 has none; both have the host's parameters, e.g. Disable (disableNode), which the presets set
 # too. Tests/data/Tracker-2.5.nps (made by Tests/data/Tracker-2.5-presets.py) has the presets of a Tracker of Natron
 # 2.5.0, with the tracks track1 and "if". The Tracker part needs NATRON_TEST_DATA (Tests/data, set by
-# Tests/CMakeLists.txt).
+# Tests/CMakeLists.txt) and openfx-misc's Transform and CornerPin, which the Tracker creates inside it; without them it
+# is left out, and the Majors part still runs.
 import os
 import re
 import shutil
@@ -161,28 +162,33 @@ try:
     check(new.getParam("newInMajor2").getValue() and new.getParam("disableNode").getValue(),
           "the presets of major 2 did not load on major 2")
 
-    # the presets of a Tracker of Natron 2.5.0 (major 1) on a new Tracker (major 2), connected to a Dot: a new
-    # Tracker 1 gets them, with the Dot as its Source
-    check(data, "NATRON_TEST_DATA is not set (Tests/CMakeLists.txt sets it)")
-    tracker25 = os.path.join(data, "Tracker-2.5.nps")
-    dot = app.createNode("fr.inria.built-in.Dot")
-    tracker = app.createNode(TRACKER)
-    check(tracker is not None and tracker_major(tracker) == 2, "createNode(%s) made no Tracker 2" % TRACKER)
-    check(tracker.connectInput(0, dot), "cannot connect the Tracker to the Dot")
-    created = import_on_new_node(tracker, tracker25, "version 1", "version 2", True)
-    check(tracker_major(created) == 1, "the new Tracker is not a Tracker 1")
-    check(tracks_of(created) == ["track1", "if"], "the new Tracker has the tracks %r" % tracks_of(created))
-    check(input_name(created, 0) == dot.getScriptName(), "the new Tracker's Source is %r" % input_name(created, 0))
-    check(tracks_of(tracker) == [], "the presets of Natron 2.5 changed the Tracker 2")
-    name = created.getScriptName()
-    undo("NodeGraph")
-    check(app.getNode(name) is None, "Undo did not remove the new Tracker")
-    check(app.getNode(tracker.getScriptName()) is not None and tracks_of(tracker) == [], "Undo changed the Tracker 2")
-    redo("NodeGraph")
-    again = app.getNode(name)
-    check(again is not None and tracks_of(again) == ["track1", "if"], "Redo did not give the new Tracker back")
-    for n, what in ((again, "the new Tracker"), (tracker, "the Tracker 2")):
-        check(input_name(n, 0) == dot.getScriptName(),
-              "after Redo, the Source of %s is %r" % (what, input_name(n, 0)))
+    # the Tracker makes its internal nodes from openfx-misc's Transform and CornerPin: without them, no Tracker
+    if not all(p in natron.getPluginIDs() for p in TRACKER_PLUGINS):
+        print("no Transform or CornerPin plug-in (openfx-misc), which the Tracker needs: the Tracker part is left out")
+    else:
+        # the presets of a Tracker of Natron 2.5.0 (major 1) on a new Tracker (major 2), connected to a Dot: a new
+        # Tracker 1 gets them, with the Dot as its Source
+        check(data, "NATRON_TEST_DATA is not set (Tests/CMakeLists.txt sets it)")
+        tracker25 = os.path.join(data, "Tracker-2.5.nps")
+        dot = app.createNode("fr.inria.built-in.Dot")
+        tracker = app.createNode(TRACKER)
+        check(tracker is not None and tracker_major(tracker) == 2, "createNode(%s) made no Tracker 2" % TRACKER)
+        check(tracker.connectInput(0, dot), "cannot connect the Tracker to the Dot")
+        created = import_on_new_node(tracker, tracker25, "version 1", "version 2", True)
+        check(tracker_major(created) == 1, "the new Tracker is not a Tracker 1")
+        check(tracks_of(created) == ["track1", "if"], "the new Tracker has the tracks %r" % tracks_of(created))
+        check(input_name(created, 0) == dot.getScriptName(), "the new Tracker's Source is %r" % input_name(created, 0))
+        check(tracks_of(tracker) == [], "the presets of Natron 2.5 changed the Tracker 2")
+        name = created.getScriptName()
+        undo("NodeGraph")
+        check(app.getNode(name) is None, "Undo did not remove the new Tracker")
+        check(app.getNode(tracker.getScriptName()) is not None and tracks_of(tracker) == [],
+              "Undo changed the Tracker 2")
+        redo("NodeGraph")
+        again = app.getNode(name)
+        check(again is not None and tracks_of(again) == ["track1", "if"], "Redo did not give the new Tracker back")
+        for n, what in ((again, "the new Tracker"), (tracker, "the Tracker 2")):
+            check(input_name(n, 0) == dot.getScriptName(),
+                  "after Redo, the Source of %s is %r" % (what, input_name(n, 0)))
 finally:
     shutil.rmtree(tmpdir, ignore_errors=True)

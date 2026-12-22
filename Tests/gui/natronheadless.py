@@ -35,6 +35,10 @@ import traceback
 from NatronEngine import natron
 
 SKIP = 77  # the exit status of a skipped test (SKIP_RETURN_CODE in Tests/CMakeLists.txt)
+# The plug-ins of openfx-misc that a built-in Tracker (fr.inria.built-in.Tracker) needs: it makes its internal
+# Transform and CornerPin nodes from them (Engine/TrackerContextPrivate.cpp), and can't be created or loaded without
+# them. The Tracker itself is always in natron.getPluginIDs(), so a test that uses one requires these.
+TRACKER_PLUGINS = ("net.sf.openfx.TransformPlugin", "net.sf.openfx.CornerPinPlugin")
 
 
 class Skipped(Exception):
@@ -105,6 +109,14 @@ def check_no_python_error(output, what):
     """output, what Natron printed while it did what (output_of()), has no Python error."""
     for error in ("SyntaxError", "Traceback"):
         check(error not in output, "%s printed a Python error:\n%s" % (what, output))
+
+
+def input_index(node, label):
+    """The index of the input of node labelled label; fails if node has no such input."""
+    for i in range(node.getMaxInputCount()):
+        if node.getInputLabel(i) == label:
+            return i
+    raise AssertionError("%s has no input %s" % (node.getScriptName(), label))
 
 
 def near(pixel, expected, tolerance=1e-4):

@@ -10,7 +10,8 @@ import time
 
 import NatronGui
 import NatronGuiTest
-from natronheadless import set_option  # noqa: F401 (a GUI test uses it as the headless tests do)
+# the helpers that the GUI tests use as the headless tests do
+from natronheadless import TRACKER_PLUGINS, input_index, set_option  # noqa: F401
 
 natron = NatronGui.natron
 
@@ -314,14 +315,6 @@ def input_name(node, i):
     """The script name of the node connected to input i of node, or None."""
     inp = node.getInput(i)
     return None if inp is None else inp.getScriptName()
-
-
-def input_index(node, label):
-    """The index of the input of node labelled label; fails if node has no such input."""
-    for i in range(node.getMaxInputCount()):
-        if node.getInputLabel(i) == label:
-            return i
-    raise AssertionError("%s has no input %s" % (node.getScriptName(), label))
 
 
 def edge_point(node, input_nb, t):
