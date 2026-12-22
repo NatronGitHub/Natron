@@ -265,7 +265,9 @@ mingw-w64-ucrt-x86_64-libvorbis/LICENSE-libvorbis.txt
 mingw-w64-ucrt-x86_64-libvorbis/PACKAGE-INFO.txt
 mingw-w64-ucrt-x86_64-libvorbis/README.md
 mingw-w64-ucrt-x86_64-odd/PACKAGE-INFO.txt
+mingw-w64-ucrt-x86_64-zlib/LICENSE-zlib.txt
 mingw-w64-ucrt-x86_64-zlib/PACKAGE-INFO.txt
+mingw-w64-ucrt-x86_64-zlib/README.md
 mingw-w64-ucrt-x86_64-zlib/zlib/LICENSE
 mingw-w64-ucrt-x86_64-zlib/zlib/copyright
 spdx/MIT.txt" "$(files "$lic")"
@@ -277,7 +279,7 @@ check "windows: its PACKAGE-INFO.txt says so" "Licence texts (SPDX): none" \
 # Natron's lists with CRLF lines (a Windows checkout with core.autocrlf=true): the same texts
 crlf=$tmp/natron-crlf
 mkdir -p "$crlf/components"
-for f in bundled-libraries.txt components/README.md components/LICENSE-libvorbis.txt components/LICENSE-libpng.txt; do
+for f in bundled-libraries.txt components/README.md components/LICENSE-libvorbis.txt components/LICENSE-libpng.txt components/LICENSE-zlib.txt; do
     sed -e $'s/$/\r/' "$here/../../tools/license/$f" > "$crlf/$f"
 done
 NATRON_LICENSE_DIR=$crlf collect win-crlf -o "$tmp/win/crlf" windows "$b" "$u"
@@ -305,7 +307,9 @@ collect win3 -s -f "$tmp/win/sources.txt" -o "$tmp/win/lic3" windows "$b" "$u"
 check "windows: SPDX texts (spdx:MIT and the legacy LGPL, whose download fails: -s fails)" "1
 LIBRARIES.txt
 mingw-w64-ucrt-x86_64-libpng/PACKAGE-INFO.txt
+mingw-w64-ucrt-x86_64-zlib/LICENSE-zlib.txt
 mingw-w64-ucrt-x86_64-zlib/PACKAGE-INFO.txt
+mingw-w64-ucrt-x86_64-zlib/README.md
 mingw-w64-ucrt-x86_64-zlib/zlib/LICENSE
 mingw-w64-ucrt-x86_64-zlib/zlib/copyright
 spdx/MIT.txt" "$status
@@ -350,6 +354,33 @@ check "windows, a legacy licence name: no SPDX text" "Licence texts (SPDX): none
     "$(tail -1 "$lic/mingw-w64-ucrt-x86_64-natron_seexpr-git/PACKAGE-INFO.txt")"
 check "windows, declared licences: the notice names both" 1 \
     "$(grep -c '^::notice::MSYS2 package mingw-w64-ucrt-x86_64-ffmpeg (avcodec-62.dll) has no licence file: Natron.s licence texts of FFmpeg: LICENSE-GPL-2.0.txt LICENSE-LGPL-2.1.txt; the SPDX texts spdx/GPL-3.0-or-later.txt$' "$tmp/win4.out")"
+# a package that ships its own licence files, Cairo's (COPYING and the LGPL-2.1, as MSYS2's cairo
+# and mpg123): also Natron's texts of its component, the README.md that conveys it under the GPL
+# 3.0 and the GPL 3.0 text
+mklib "$u/bin/libcairo-2.dll"
+mklib "$u/share/licenses/cairo/COPYING"
+mklib "$u/share/licenses/cairo/COPYING-LGPL-2.1"
+cat >> "$db/pacman" <<EOF
+$u/bin/libcairo-2.dll mingw-w64-ucrt-x86_64-cairo 1.18.4-1
+L mingw-w64-ucrt-x86_64-cairo $u/share/licenses/cairo/COPYING
+L mingw-w64-ucrt-x86_64-cairo $u/share/licenses/cairo/COPYING-LGPL-2.1
+I mingw-w64-ucrt-x86_64-cairo spdx:LGPL-2.1-only OR MPL-1.1
+EOF
+b=$tmp/win/Cairo.ofx.bundle
+mklib "$b/Contents/Win64/Cairo.ofx"
+cp "$u/bin/libcairo-2.dll" "$b/Contents/Win64/"
+collect win5 -s windows "$b" "$u"
+check "windows, a package with its own licence files: status, also its component's texts" "0
+LIBRARIES.txt
+mingw-w64-ucrt-x86_64-cairo/LICENSE-GPL-3.0.txt
+mingw-w64-ucrt-x86_64-cairo/LICENSE-LGPL-2.1.txt
+mingw-w64-ucrt-x86_64-cairo/PACKAGE-INFO.txt
+mingw-w64-ucrt-x86_64-cairo/README.md
+mingw-w64-ucrt-x86_64-cairo/cairo/COPYING
+mingw-w64-ucrt-x86_64-cairo/cairo/COPYING-LGPL-2.1" "$status
+$(files "$b/Contents/Resources/Licenses")"
+check "windows: the README.md that conveys Cairo under the GPL 3.0" yes \
+    "$(grep -q '^\* Cairo (LGPL 2\.1 or MPL 1\.1; these binaries convey it under the GPL 3\.0' "$b/Contents/Resources/Licenses/mingw-w64-ucrt-x86_64-cairo/README.md" && echo yes || echo no)"
 
 # 4. macOS (MacPorts): a symlink whose target belongs to another port (openssl's stub, openssl3),
 # a framework (its binary), a port without licence file (SPDX texts from its licence names; one

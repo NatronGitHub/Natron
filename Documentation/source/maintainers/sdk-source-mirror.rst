@@ -709,9 +709,11 @@ already has, before it strips and zips the bundle:
 - The bundle's licence notices give the GPL-3.0 text and, for each
   LGPL-2.1-only library (Cairo, mpg123), the line of
   ``tools/license/components/README.md`` that conveys it under GPL-3.0, as
-  Natron's packages do (``collect_bundled_licenses.sh`` copies them): the
-  rules above, which allow the source on SourceForge, hold for the bundles
-  only then.
+  Natron's packages do (``collect_bundled_licenses.sh`` copies them into
+  the folder of each library of Natron's Linux SDK, MSYS2 package or
+  MacPorts port, also when the package or port ships licence files of its
+  own): the rules above, which allow the source on SourceForge, hold for the
+  bundles only then.
 
 The bundle's archive has ``SOURCES.txt`` at its root and the ``collect -o``
 directory as ``sources/``. Its release has the same ``SOURCES.txt`` next to
