@@ -46,6 +46,10 @@
 
 NATRON_NAMESPACE_ENTER
 
+// the default of the "Link thickness" preference (the width of the links of the node graph, in logical pixels), which
+// the drawing of thick links also compares with
+constexpr double kNodeGraphDefaultLinkWidth = 2.;
+
 /*The current settings in the preferences menu.*/
 class Settings
     : public KnobHolder
@@ -222,6 +226,12 @@ public:
 
     int getDisconnectedArrowLength() const;
 
+    // whether dragging a node in the node graph shows the connection hints without Ctrl
+    bool areConnectionHintsWithoutModifier() const;
+
+    // whether a click on a node in the node graph opens its settings panel
+    bool isSingleClickOpeningSettingsPanel() const;
+
     void getGeneratorColor(float *r, float *g, float *b) const;
     void getReaderColor(float *r, float *g, float *b) const;
     void getWriterColor(float *r, float *g, float *b) const;
@@ -382,6 +392,16 @@ public:
     bool isPluginIconActivatedOnNodeGraph() const;
 
     bool isNodeGraphAntiAliasingEnabled() const;
+
+    // the links (arrows) of the node graph: their color and width
+    void getLinkColor(double* r, double* g, double* b) const;
+    double getLinkWidth() const;
+
+    // the diameter of the Dot nodes in the node graph
+    int getDotDiameter() const;
+
+    // whether knob is one of the preferences of the links (and Dots) of the node graph, which NodeGraph redraws
+    bool isNodeGraphLinkKnob(const KnobI* knob) const;
 
     void getSunkenColor(double* r, double* g, double* b) const;
     void getBaseColor(double* r, double* g, double* b) const;
@@ -660,6 +680,8 @@ private:
     KnobBoolPtr _useBWIcons;
     KnobIntPtr _maxUndoRedoNodeGraph;
     KnobIntPtr _disconnectedArrowLength;
+    KnobBoolPtr _singleClickOpensPanel;
+    KnobBoolPtr _connectionHintsWithoutModifier;
     KnobBoolPtr _hideOptionalInputsAutomatically;
     KnobBoolPtr _useInputAForMergeAutoConnect;
     KnobBoolPtr _usePluginIconsInNodeGraph;
@@ -740,6 +762,9 @@ private:
 
     // Appearance/Node Graph
     KnobPagePtr _nodegraphColorsTab;
+    KnobColorPtr _linkColor;
+    KnobDoublePtr _linkWidth;
+    KnobIntPtr _dotDiameter;
     KnobColorPtr _defaultNodeColor;
     KnobColorPtr _defaultBackdropColor;
     KnobColorPtr _defaultGeneratorColor;

@@ -190,6 +190,7 @@ public:
     NodeGraph* _publicInterface;
     NodeCollectionWPtr group;
     QPoint _lastMousePos;
+    QPoint _mousePressPos; // where the last press was, in view coordinates
     QPointF _lastSelectionStartPointScene;
     EventStateEnum _evtState;
     NodeGuiPtr _magnifiedNode;

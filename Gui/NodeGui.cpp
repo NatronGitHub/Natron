@@ -2940,8 +2940,10 @@ NodeGui::getSize() const
 {
     if ( QThread::currentThread() == qApp->thread() ) {
         if (!_boundingBox) {
-            // DotGui has no _boundingBox (it doesn't call NodeGui::createGui()): use its boundingRect()
-            QRectF bbox = boundingRect();
+            // DotGui has no _boundingBox (it doesn't call NodeGui::createGui()): use its layout box, that of a Dot of
+            // the standard diameter, so that the position plus half the size stays its centre whatever the Dot
+            // diameter preference
+            QRectF bbox = layoutRect();
 
             return QSize( bbox.width(), bbox.height() );
         }

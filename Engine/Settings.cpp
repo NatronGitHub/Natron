@@ -1237,6 +1237,33 @@ Settings::initializeKnobsNodeGraphColors()
                                          " Changing this requires a restart of Natron") );
     _nodegraphColorsTab->addKnob(_useAntiAliasing);
 
+    _linkColor = AppManager::createKnob<KnobColor>(this, tr("Link color"), 3);
+    _linkColor->setName("linkColor");
+    _linkColor->setSimplified(true);
+    _linkColor->setHintToolTip( tr("The color of the links (the arrows that connect the nodes) in the node graph. "
+                                   "Selected, highlighted and rendering links keep their own colors.") );
+    _nodegraphColorsTab->addKnob(_linkColor);
+
+    _linkWidth = AppManager::createKnob<KnobDouble>( this, tr("Link thickness") );
+    _linkWidth->setName("linkWidth");
+    _linkWidth->setHintToolTip( tr("The width of the links in the node graph, in pixels at zoom 1, scaled with the "
+                                   "interface on high-DPI screens like the nodes.") );
+    _linkWidth->disableSlider();
+    _linkWidth->setMinimum(0.5);
+    _linkWidth->setMaximum(20.);
+    _nodegraphColorsTab->addKnob(_linkWidth);
+
+    _dotDiameter = AppManager::createKnob<KnobInt>( this, tr("Dot diameter") );
+    _dotDiameter->setName("dotDiameter");
+    _dotDiameter->setHintToolTip( tr("The diameter of the Dot nodes in the node graph, in pixels at zoom 1, scaled with "
+                                     "the interface on high-DPI screens like the nodes. Their click area and their links "
+                                     "follow it. A change never moves the centre of a Dot, so the links that were "
+                                     "straight stay straight.") );
+    _dotDiameter->disableSlider();
+    _dotDiameter->setMinimum(4);
+    _dotDiameter->setMaximum(60);
+    _nodegraphColorsTab->addKnob(_dotDiameter);
+
 
     _defaultNodeColor = AppManager::createKnob<KnobColor>(this, tr("Default node color"), 3);
     _defaultNodeColor->setName("defaultNodeColor");
@@ -1535,6 +1562,15 @@ Settings::initializeKnobsNodeGraph()
                                                 "with the inputs and output nodes.") );
     _nodegraphTab->addKnob(_snapNodesToConnections);
 
+    _connectionHintsWithoutModifier = AppManager::createKnob<KnobBool>( this, tr("Connection hints without Ctrl") );
+    _connectionHintsWithoutModifier->setName("connectionHintsWithoutModifier");
+    _connectionHintsWithoutModifier->setHintToolTip( tr("When checked, dragging a node near another node or onto a link shows "
+                                                        "the connection hints, and releasing it makes the connection, "
+                                                        "without holding Ctrl (Cmd on macOS). "
+                                                        "When unchecked, the hints show only while Ctrl is held. "
+                                                        "The merge hint always needs Ctrl+Shift.") );
+    _nodegraphTab->addKnob(_connectionHintsWithoutModifier);
+
 
     _maxUndoRedoNodeGraph = AppManager::createKnob<KnobInt>( this, tr("Maximum undo/redo for the node graph") );
     _maxUndoRedoNodeGraph->setName("maxUndoRedo");
@@ -1568,6 +1604,12 @@ Settings::initializeKnobsNodeGraph()
                                                       "for auto-connection. Shuffle ignores this setting: it connects the input it outputs by default (B). "
                                                       "When the node is disabled, B is always output, whether this is checked or not.") );
     _nodegraphTab->addKnob(_useInputAForMergeAutoConnect);
+
+    _singleClickOpensPanel = AppManager::createKnob<KnobBool>( this, tr("Single click opens the settings panel") );
+    _singleClickOpensPanel->setName("singleClickOpensPanel");
+    _singleClickOpensPanel->setHintToolTip( tr("When checked, a click on a node in the node graph also opens its settings "
+                                               "panel, as a double click does. A Shift+click only changes the selection.") );
+    _nodegraphTab->addKnob(_singleClickOpensPanel);
 } // Settings::initializeKnobsNodeGraph
 
 void
@@ -1901,11 +1943,13 @@ Settings::setDefaultValues()
     _autoScroll->setDefaultValue(false);
     _autoTurbo->setDefaultValue(false);
     _snapNodesToConnections->setDefaultValue(true);
+    _connectionHintsWithoutModifier->setDefaultValue(false);
     _useBWIcons->setDefaultValue(false);
     _maxUndoRedoNodeGraph->setDefaultValue(20, 0);
     _disconnectedArrowLength->setDefaultValue(30);
     _hideOptionalInputsAutomatically->setDefaultValue(true);
     _useInputAForMergeAutoConnect->setDefaultValue(true);
+    _singleClickOpensPanel->setDefaultValue(false);
     _usePluginIconsInNodeGraph->setDefaultValue(true);
     _useAntiAliasing->setDefaultValue(true);
 
@@ -2045,6 +2089,11 @@ Settings::setDefaultValues()
 
 
     // Appearance/Node Graph
+    _linkColor->setDefaultValue(0., 0);
+    _linkColor->setDefaultValue(0., 1);
+    _linkColor->setDefaultValue(0., 2);
+    _linkWidth->setDefaultValue(kNodeGraphDefaultLinkWidth);
+    _dotDiameter->setDefaultValue(15);
     _defaultNodeColor->setDefaultValue(0.7, 0);
     _defaultNodeColor->setDefaultValue(0.7, 1);
     _defaultNodeColor->setDefaultValue(0.7, 2);
@@ -3457,6 +3506,18 @@ Settings::getDeepGroupColor(float *r,
     *b = _defaultDeepGroupColor->getValue(2);
 }
 
+bool
+Settings::areConnectionHintsWithoutModifier() const
+{
+    return _connectionHintsWithoutModifier->getValue();
+}
+
+bool
+Settings::isSingleClickOpeningSettingsPanel() const
+{
+    return _singleClickOpensPanel->getValue();
+}
+
 int
 Settings::getDisconnectedArrowLength() const
 {
@@ -3890,6 +3951,34 @@ bool
 Settings::isNodeGraphAntiAliasingEnabled() const
 {
     return _useAntiAliasing->getValue();
+}
+
+void
+Settings::getLinkColor(double* r,
+                       double* g,
+                       double* b) const
+{
+    *r = _linkColor->getValue(0);
+    *g = _linkColor->getValue(1);
+    *b = _linkColor->getValue(2);
+}
+
+double
+Settings::getLinkWidth() const
+{
+    return _linkWidth->getValue();
+}
+
+int
+Settings::getDotDiameter() const
+{
+    return _dotDiameter->getValue();
+}
+
+bool
+Settings::isNodeGraphLinkKnob(const KnobI* knob) const
+{
+    return (knob == _linkColor.get() ) || (knob == _linkWidth.get() ) || (knob == _dotDiameter.get() );
 }
 
 void

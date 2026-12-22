@@ -219,6 +219,7 @@ NodeGraph::mousePressEvent(QMouseEvent* e)
     bool didSomething = false;
 
     _imp->_lastMousePos = e->pos();
+    _imp->_mousePressPos = e->pos();
     const QPointF lastMousePosScene = mapToScene( _imp->_lastMousePos.x(), _imp->_lastMousePos.y() );
 
     if ( ( (e->buttons() & Qt::MiddleButton) &&

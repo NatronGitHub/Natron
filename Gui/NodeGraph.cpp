@@ -111,6 +111,7 @@ NodeGraph::NodeGraph(Gui* gui,
     }
 
     QObject::connect( &_imp->autoScrollTimer, SIGNAL(timeout()), this, SLOT(onAutoScrollTimerTriggered()) );
+    QObject::connect( appPTR->getCurrentSettings().get(), SIGNAL(settingChanged(KnobI*)), this, SLOT(onSettingChanged(KnobI*)) );
 
 
     setMouseTracking(true);
@@ -479,6 +480,40 @@ QUndoStack*
 NodeGraph::getUndoStack() const
 {
     return _imp->_undoStack;
+}
+
+Edge*
+NodeGraph::getHintEdge(bool input) const
+{
+    return input ? _imp->_hintInputEdge : _imp->_hintOutputEdge;
+}
+
+void
+NodeGraph::onSettingChanged(KnobI* knob)
+{
+    if ( !appPTR->getCurrentSettings()->isNodeGraphLinkKnob(knob) ) {
+        return;
+    }
+    // the Dots first, then the links, which go from the centre of their nodes
+    for (NodesGuiList::iterator it = _imp->_nodes.begin(); it != _imp->_nodes.end(); ++it) {
+        DotGui* isDot = dynamic_cast<DotGui*>( it->get() );
+        if (isDot) {
+            isDot->refreshDiameter();
+        }
+    }
+    for (NodesGuiList::iterator it = _imp->_nodes.begin(); it != _imp->_nodes.end(); ++it) {
+        const std::vector<Edge*>& inputs = (*it)->getInputsArrows();
+        for (std::size_t i = 0; i < inputs.size(); ++i) {
+            if (inputs[i]) {
+                inputs[i]->refreshAppearance();
+            }
+        }
+        if ( (*it)->getOutputArrow() ) {
+            (*it)->getOutputArrow()->refreshAppearance();
+        }
+    }
+    _imp->_hintInputEdge->refreshAppearance();
+    _imp->_hintOutputEdge->refreshAppearance();
 }
 
 NATRON_NAMESPACE_EXIT

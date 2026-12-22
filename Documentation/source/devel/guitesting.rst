@@ -544,6 +544,14 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    Return whether the arrow of the input *inputNb* of *node* (its fully qualified name) is drawn faded, as those
    of the optional inputs that aren't dashed.
 
+.. function:: getEdgeStyle(node, inputNb)
+
+   Return how the arrow of the input *inputNb* of *node* (its fully qualified name), its output arrow if
+   *inputNb* is -1, or the connection hint of the node graph of *node* to an input (-2) or from an output (-3),
+   is drawn when it is not selected, highlighted or rendering, as a dict: ``width`` (the width of its pen),
+   ``color`` (``(r, g, b, a)``, from 0 to 1), which the *Link thickness* and *Link color* preferences set, and
+   ``dpiScale``, the interface scale that the *Link thickness* is multiplied by.
+
 .. function:: getVisibleRect(graph='NodeGraph')
 
    Return the part of a node graph (as for :func:`penEvent`) shown in its view, as ``(x, y, width, height)``

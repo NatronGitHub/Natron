@@ -26,6 +26,7 @@
 #include "NodeGraph.h"
 #include "NodeGraphPrivate.h"
 
+#include <set>
 #include <stdexcept>
 
 GCC_DIAG_UNUSED_PRIVATE_FIELD_OFF
@@ -275,6 +276,8 @@ NodeGraph::keyPressEvent(QKeyEvent* e)
         selectAllNodes(false);
     } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectAllVisible, modifiers, key) ) {
         selectAllNodes(true);
+    } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectSimilar, modifiers, key) ) {
+        selectSimilarNodes();
     } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphMakeGroup, modifiers, key) ) {
         createGroupFromSelection();
     } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphExpandGroup, modifiers, key) ) {
@@ -474,6 +477,29 @@ NodeGraph::selectAllNodes(bool onlyInVisiblePortion)
                 (*it)->setUserSelected(true);
                 _imp->_selection.push_back(*it);
             }
+        }
+    }
+}
+
+void
+NodeGraph::selectSimilarNodes()
+{
+    // the nodes of the plug-ins of the selected nodes (whatever their version) join the selection
+    std::set<std::string> pluginIDs;
+
+    // a node destroyed from Python stays in the graph until its deferred deletion: skip it
+    for (NodesGuiList::iterator it = _imp->_selection.begin(); it != _imp->_selection.end(); ++it) {
+        const NodePtr node = (*it)->getNode();
+        if (node) {
+            pluginIDs.insert( node->getPluginID() );
+        }
+    }
+    for (NodesGuiList::iterator it = _imp->_nodes.begin(); it != _imp->_nodes.end(); ++it) {
+        const NodePtr node = (*it)->getNode();
+        if ( node && (*it)->isActive() && (*it)->isVisible() && !(*it)->getIsSelected() &&
+             pluginIDs.count( node->getPluginID() ) ) {
+            (*it)->setUserSelected(true);
+            _imp->_selection.push_back(*it);
         }
     }
 }

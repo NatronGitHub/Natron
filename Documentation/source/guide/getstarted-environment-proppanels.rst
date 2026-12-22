@@ -5,7 +5,9 @@ Properties panels
 =================
 
 The properties panel shows the parameters of a node. Double-click a node in
-the Node Graph, or select it and press :kbd:`Return`, to open its panel. As in
+the Node Graph, or select it and press :kbd:`Return`, to open its panel (with
+*Single click opens the settings panel* checked in :menuselection:`Edit -->
+Preferences --> Nodegraph`, a click opens it too). As in
 the rest of Natron, all changes are non-destructive: you can change any
 parameter at any time.
 

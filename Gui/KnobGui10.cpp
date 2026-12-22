@@ -31,11 +31,15 @@
 
 #include <QDebug>
 
+#include "Engine/EffectInstance.h"
 #include "Engine/Knob.h"
 #include "Engine/KnobTypes.h"
+#include "Engine/Node.h"
+#include "Engine/Plugin.h"
 #include "Engine/Utils.h" // convertFromPlainText
 #include "Engine/ViewIdx.h"
 
+#include "Gui/GuiApplicationManager.h"
 #include "Gui/KnobGuiPrivate.h"
 #include "Gui/KnobUndoCommand.h" // SetExpressionCommand...
 
@@ -545,6 +549,19 @@ KnobGui::toolTip() const
             realTt = NATRON_NAMESPACE::convertFromPlainText(realTt.trimmed(), NATRON_NAMESPACE::WhiteSpaceNormal);
         }
         tt.append(realTt);
+    }
+
+    // the keyboard shortcut of a button of the viewer interface of a node (Tracker, RotoPaint...), which the viewer
+    // triggers (ViewerTab::checkNodeViewerContextShortcuts())
+    EffectInstance* effect = ( isViewerUIKnob() && knob->getInViewerContextHasShortcut() ) ?
+                             dynamic_cast<EffectInstance*>( knob->getHolder() ) : NULL;
+    if ( effect && effect->getNode() ) {
+        const std::list<QKeySequence> keybinds = getKeybind( effect->getNode()->getPlugin()->getPluginShortcutGroup(),
+                                                             QString::fromUtf8( knob->getName().c_str() ) );
+        if ( !keybinds.empty() && !keybinds.front().isEmpty() ) {
+            const QString shortcut = tr("Keyboard shortcut: %1").arg( keybinds.front().toString(QKeySequence::NativeText) );
+            tt.append( isMarkdown ? QString::fromUtf8("\n\n**%1**\n").arg(shortcut) : QString::fromUtf8("<p><b>%1</b></p>").arg(shortcut) );
+        }
     }
 
     if (isMarkdown) {

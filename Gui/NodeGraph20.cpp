@@ -32,6 +32,7 @@
 GCC_DIAG_UNUSED_PRIVATE_FIELD_OFF
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
+#include <QApplication>
 #include <QMouseEvent>
 #include <QToolTip>
 CLANG_DIAG_ON(deprecated)
@@ -76,7 +77,7 @@ NodeGraph::checkForHints(bool shiftdown,
 {
     NodePtr internalNode = selectedNode->getNode();
     bool doMergeHints = shiftdown && controlDown;
-    bool doConnectionHints = controlDown;
+    bool doConnectionHints = controlDown || appPTR->getCurrentSettings()->areConnectionHintsWithoutModifier();
 
     //Ignore hints for backdrops
     BackdropGui* isBd = dynamic_cast<BackdropGui*>( selectedNode.get() );
@@ -443,6 +444,14 @@ NodeGraph::mouseMoveEvent(QMouseEvent* e)
         dy = newPosRoot.y() - lastMousePosRoot.y();
     }
 
+    if ( (_imp->_evtState == eEventStateDraggingNode) && !_imp->_hasMovedOnce &&
+         ( (e->pos() - _imp->_mousePressPos).manhattanLength() < QApplication::startDragDistance() ) ) {
+        // a click with a little jitter (a pen tablet, a trackpad) is still a click: the nodes move only once the
+        // mouse has gone the drag distance, and then by the whole move since the press (_lastMousePos stays there)
+        QGraphicsView::mouseMoveEvent(e);
+
+        return;
+    }
     _imp->_hasMovedOnce = true;
 
     bool mustUpdate = true;

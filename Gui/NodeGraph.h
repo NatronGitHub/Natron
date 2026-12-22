@@ -149,6 +149,9 @@ public:
 
     bool areOptionalInputsAutoHidden() const;
 
+    // the green link that shows where a dragged node would connect, to its input (input) or from its output
+    Edge* getHintEdge(bool input) const;
+
     // Creates copies of nodes in group, connected as the originals. Returns false, and leaves the copies unconnected,
     // if a copy could not be created (createNode() said why).
     bool copyNodesAndCreateInGroup(const NodesGuiList& nodes,
@@ -220,6 +223,9 @@ public:
 
 public Q_SLOTS:
 
+    // a preference changed: redraw the links (and Dots) if it is one of theirs
+    void onSettingChanged(KnobI* knob);
+
     void deleteSelection();
 
     void connectCurrentViewerToSelection(int inputNB, bool isASide);
@@ -250,6 +256,9 @@ public Q_SLOTS:
     void extractSelectedNode();
 
     void createGroupFromSelection();
+
+    // add to the selection the nodes of the same plug-ins as the selected nodes
+    void selectSimilarNodes();
 
     void expandSelectedGroups();
 

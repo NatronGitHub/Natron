@@ -495,7 +495,10 @@ NodeGraph::mouseReleaseEvent(QMouseEvent* e)
         scene()->update();
     } else if (state == eEventStateDraggingNode) {
         if ( !_imp->_hasMovedOnce ) {
-            if ( modCASIsControl(e) ) { // control-click is the same as double-click, see NodeGraph::mouseDoubleClickEvent
+            // control-click is the same as double-click, see NodeGraph::mouseDoubleClickEvent; so is a click, with the
+            // preference, but not a Shift+click, which changes the selection
+            const bool singleClick = !modifierHasShift(e) && appPTR->getCurrentSettings()->isSingleClickOpeningSettingsPanel();
+            if ( modCASIsControl(e) || singleClick ) {
                 NodeGui* nearbyNode;
                 Edge* nearbyEdge;
                 NearbyItemEnum nearbyItemCode = hasItemNearbyMouse(e->pos(), &nearbyNode, &nearbyEdge);

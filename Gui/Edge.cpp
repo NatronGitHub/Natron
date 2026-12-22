@@ -27,6 +27,7 @@
 
 #include <algorithm> // min, max
 #include <cmath>
+#include <optional>
 #include <stdexcept>
 
 #include <QSize>
@@ -34,6 +35,7 @@
 #include <QApplication>
 #include <QGraphicsScene>
 
+#include "Gui/DotGui.h"
 #include "Gui/NodeGui.h"
 #include "Gui/NodeGraph.h"
 #include "Gui/NodeGraphTextItem.h"
@@ -75,6 +77,7 @@ struct EdgePrivate
     NodeGuiWPtr dest;
     NodeGuiWPtr source;
     QColor defaultColor;
+    bool hasOwnColor; // setDefaultColor() was called: the link color preference doesn't apply
     QColor renderingColor;
     bool useRenderingColor;
     bool useHighlight;
@@ -101,6 +104,7 @@ struct EdgePrivate
         , dest()
         , source()
         , defaultColor(Qt::black)
+        , hasOwnColor(false)
         , renderingColor(243, 149, 0)
         , useRenderingColor(false)
         , useHighlight(false)
@@ -128,10 +132,13 @@ Edge::Edge(int inputNb_,
 {
     _imp->dest = dest_;
 
-    setPen( QPen(Qt::black, 2, Qt::SolidLine, Qt::SquareCap, Qt::BevelJoin) );
+    QPen p; // the color and the width come from the preferences (refreshAppearance())
+    p.setCapStyle(Qt::SquareCap);
+    p.setJoinStyle(Qt::BevelJoin);
+    setPen(p);
     _imp->initLabel();
     setAcceptedMouseButtons(Qt::LeftButton);
-    initLine();
+    refreshAppearance();
     //setFlag(QGraphicsItem::ItemStacksBehindParent);
     setZValue(15);
     refreshState(false);
@@ -167,9 +174,12 @@ Edge::Edge(const NodeGuiPtr & src,
 {
     _imp->source = src;
     assert(src);
-    setPen( QPen(Qt::black, 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin) );
+    QPen p; // the color and the width come from the preferences (refreshAppearance())
+    p.setCapStyle(Qt::RoundCap);
+    p.setJoinStyle(Qt::RoundJoin);
+    setPen(p);
     setAcceptedMouseButtons(Qt::LeftButton);
-    initLine();
+    refreshAppearance();
     //setFlag(QGraphicsItem::ItemStacksBehindParent);
     setZValue(15);
 }
@@ -257,6 +267,31 @@ void
 Edge::setDefaultColor(const QColor & color)
 {
     _imp->defaultColor = color;
+    _imp->hasOwnColor = true;
+}
+
+const QColor&
+Edge::getDefaultColor() const
+{
+    return _imp->defaultColor;
+}
+
+void
+Edge::refreshAppearance()
+{
+    const SettingsPtr settings = appPTR->getCurrentSettings();
+    QPen p = pen();
+
+    // in logical pixels, scaled with the interface like the node sizes
+    p.setWidthF( TO_DPIX( settings->getLinkWidth() ) );
+    setPen(p);
+    if (!_imp->hasOwnColor) {
+        double r, g, b;
+        settings->getLinkColor(&r, &g, &b);
+        _imp->defaultColor.setRgbF( Image::clamp(r, 0., 1.), Image::clamp(g, 0., 1.), Image::clamp(b, 0., 1.) );
+    }
+    initLine();
+    update();
 }
 
 bool
@@ -416,6 +451,14 @@ Edge::setUseSelected(bool val)
     update();
 }
 
+// The links up to twice the default width keep the arrow heads of the default width; thicker links get
+// proportionally larger heads, so that a head stays wider than its link.
+static double
+arrowHeadScale(double penWidth)
+{
+    return std::max( 1., penWidth / TO_DPIX(2 * kNodeGraphDefaultLinkWidth) );
+}
+
 static void
 makeEdges(const QRectF & bbox,
           std::vector<QLineF> & edges)
@@ -441,6 +484,27 @@ makeEdges(const QRectF & bbox,
                              topLeft.y(),
                              topLeft.x() + bbox.width(),
                              topLeft.y() ) );
+}
+
+// A Dot is a disk: where the link from its center towards a point crosses its circle (bbox is the bounding box of the
+// Dot), instead of its bounding box. Nothing if node is not a Dot, or if the point is inside the disk.
+static std::optional<QPointF>
+dotBorder(const NodeGuiPtr & node,
+          const QRectF & bbox,
+          const QPointF & towards)
+{
+    const DotGui* dot = dynamic_cast<const DotGui*>( node.get() );
+    if (!dot) {
+        return std::nullopt;
+    }
+    const QPointF center = bbox.center();
+    const QLineF toTarget(center, towards);
+    const double radius = bbox.width() / 2.;
+    if (toTarget.length() <= radius) {
+        return std::nullopt;
+    }
+
+    return center + (towards - center) * (radius / toTarget.length());
 }
 
 void
@@ -508,6 +572,7 @@ Edge::initLine()
             QLineF::IntersectionType type = dstEdges[i].intersects(line(), &dstIntersection);
 
             if (type == QLineF::BoundedIntersection) {
+                dstIntersection = dotBorder( dest, destBBOX, line().p2() ).value_or(dstIntersection);
                 setLine( QLineF( dstIntersection, line().p2() ) );
                 foundDstIntersection = true;
                 break;
@@ -524,6 +589,7 @@ Edge::initLine()
                 QLineF::IntersectionType type = srcEdges[i].intersects(line(), &srcInteresect);
 
                 if (type == QLineF::BoundedIntersection) {
+                    srcInteresect = dotBorder(source, sourceBBOX, dstIntersection).value_or(srcInteresect);
                     foundSrcIntersection = true;
                     break;
                 }
@@ -568,6 +634,7 @@ Edge::initLine()
             QLineF::IntersectionType type = dstEdges[i].intersects(line(), &intersection);
 
             if (type == QLineF::BoundedIntersection) {
+                intersection = dotBorder( dest, destBBOX, line().p2() ).value_or(intersection);
                 setLine( QLineF( intersection, line().p2() ) );
                 foundIntersection = true;
                 break;
@@ -630,6 +697,7 @@ Edge::initLine()
     } else {
         arrowSize = TO_DPIX(ARROW_SIZE_DISCONNECTED) * sc;
     }
+    arrowSize *= arrowHeadScale( pen().widthF() );
     QPointF arrowP1 = arrowIntersect + QPointF(std::cos(a + ARROW_HEAD_ANGLE / 2) * arrowSize,
                                                std::sin(a + ARROW_HEAD_ANGLE / 2) * arrowSize);
     QPointF arrowP2 = arrowIntersect + QPointF(std::cos(a - ARROW_HEAD_ANGLE / 2) * arrowSize,
@@ -712,7 +780,7 @@ Edge::dragSource(const QPointF & src)
         a = 2 * M_PI - a;
     }
 
-    double arrowSize = TO_DPIX(ARROW_SIZE_DISCONNECTED);
+    double arrowSize = TO_DPIX(ARROW_SIZE_DISCONNECTED) * arrowHeadScale( pen().widthF() );
     QPointF arrowP1 = line().p1() + QPointF(std::cos(a + ARROW_HEAD_ANGLE / 2) * arrowSize,
                                             std::sin(a + ARROW_HEAD_ANGLE / 2) * arrowSize);
     QPointF arrowP2 = line().p1() + QPointF(std::cos(a - ARROW_HEAD_ANGLE / 2) * arrowSize,
@@ -738,7 +806,7 @@ Edge::dragDest(const QPointF & dst)
         a = 2 * M_PI - a;
     }
 
-    double arrowSize = TO_DPIX(ARROW_SIZE_DISCONNECTED);
+    double arrowSize = TO_DPIX(ARROW_SIZE_DISCONNECTED) * arrowHeadScale( pen().widthF() );
     QPointF arrowP1 = line().p1() + QPointF(std::cos(a + ARROW_HEAD_ANGLE / 2) * arrowSize,
                                             std::sin(a + ARROW_HEAD_ANGLE / 2) * arrowSize);
     QPointF arrowP2 = line().p1() + QPointF(std::cos(a - ARROW_HEAD_ANGLE / 2) * arrowSize,
@@ -789,10 +857,24 @@ Edge::paint(QPainter *painter,
         }
     }
 
+    // links thicker than the default: flat caps (a square cap would show past a small arrow head), dashes and gaps as
+    // long as the default ones, or as the link is thick, the line starting at the base of the arrow head (under it,
+    // its cap would cover the tip), and the head outlined at the default width
+    const double defaultWidth = TO_DPIX(kNodeGraphDefaultLinkWidth);
+    const double width = myPen.widthF();
+    const bool thick = width > defaultWidth;
+    if (thick) {
+        myPen.setCapStyle(Qt::FlatCap);
+    }
     if (_imp->paintWithDash) {
-        QVector<qreal> dashStyle;
-        qreal space = 4;
-        dashStyle << 3 << space;
+        QVector<qreal> dashStyle; // in units of the pen width
+        if (thick) {
+            // the default dashes are 3 + 1 (the square caps) widths long, and their gaps 4 - 1
+            dashStyle << std::max(4 * defaultWidth, width) / width << std::max(3 * defaultWidth, width) / width;
+        } else {
+            qreal space = 4;
+            dashStyle << 3 << space;
+        }
         myPen.setDashPattern(dashStyle);
     } else {
         myPen.setStyle(Qt::SolidLine);
@@ -800,7 +882,10 @@ Edge::paint(QPainter *painter,
 
     QColor color, arrowColor;
     if (_imp->useSelected) {
-        color = arrowColor = Qt::white;
+        // white, or black if the link color is light (a user who chose white links still sees the selected ones)
+        const QColor& c = _imp->defaultColor;
+        const double luma = 0.2126 * c.redF() + 0.7152 * c.greenF() + 0.0722 * c.blueF();
+        color = arrowColor = (luma > 0.5) ? Qt::black : Qt::white;
     } else if (_imp->useHighlight) {
         color = arrowColor = Qt::green;
     } else if (_imp->useRenderingColor) {
@@ -814,10 +899,14 @@ Edge::paint(QPainter *painter,
     myPen.setColor(color);
     painter->setPen(myPen);
 
-
-    painter->drawLine( line() );
+    if ( thick && (_imp->arrowHead.size() == 3) ) {
+        painter->drawLine( QLineF( (_imp->arrowHead[1] + _imp->arrowHead[2]) / 2., line().p2() ) );
+    } else {
+        painter->drawLine( line() );
+    }
 
     myPen.setStyle(Qt::SolidLine);
+    myPen.setWidthF( std::min(width, defaultWidth) );
     painter->setPen(myPen);
 
     QPainterPath headPath;

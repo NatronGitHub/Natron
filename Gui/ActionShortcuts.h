@@ -428,6 +428,9 @@ CLANG_DIAG_ON(uninitialized)
 #define kShortcutIDActionGraphSelectAllVisible "selectAllVisible"
 #define kShortcutDescActionGraphSelectAllVisible "Select All Visible Nodes"
 
+#define kShortcutIDActionGraphSelectSimilar "selectSimilar"
+#define kShortcutDescActionGraphSelectSimilar "Select Similar Nodes"
+
 #define kShortcutIDActionGraphAutoHideInputs "autoHideInputs"
 #define kShortcutDescActionGraphAutoHideInputs "Auto-Hide Optional Inputs"
 
