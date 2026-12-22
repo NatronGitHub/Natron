@@ -20,6 +20,15 @@ Navigator
 
 .. image:: _images/Environment/environment-mini-node-graph.gif
 
+Link appearance
+   The links (the arrows that connect the nodes) are drawn with the color and
+   the width set in :menuselection:`Edit --> Preferences --> Appearance -->
+   Node Graph`: *Link color* and *Link thickness*. The thickness is in pixels
+   at zoom 1, scaled with the interface on high-DPI screens, as the nodes are.
+   Thicker or lighter links are easier to see. Selected links are drawn in
+   white (in black if the link color is light), the connection hints in green
+   and the links of a rendering node in orange.
+
 
 
 

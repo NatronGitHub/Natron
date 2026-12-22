@@ -1234,6 +1234,22 @@ Settings::initializeKnobsNodeGraphColors()
                                          " Changing this requires a restart of Natron") );
     _nodegraphColorsTab->addKnob(_useAntiAliasing);
 
+    _linkColor = AppManager::createKnob<KnobColor>(this, tr("Link color"), 3);
+    _linkColor->setName("linkColor");
+    _linkColor->setSimplified(true);
+    _linkColor->setHintToolTip( tr("The color of the links (the arrows that connect the nodes) in the node graph. "
+                                   "Selected, highlighted and rendering links keep their own colors.") );
+    _nodegraphColorsTab->addKnob(_linkColor);
+
+    _linkWidth = AppManager::createKnob<KnobDouble>( this, tr("Link thickness") );
+    _linkWidth->setName("linkWidth");
+    _linkWidth->setHintToolTip( tr("The width of the links in the node graph, in pixels at zoom 1, scaled with the "
+                                   "interface on high-DPI screens like the nodes.") );
+    _linkWidth->disableSlider();
+    _linkWidth->setMinimum(0.5);
+    _linkWidth->setMaximum(20.);
+    _nodegraphColorsTab->addKnob(_linkWidth);
+
 
     _defaultNodeColor = AppManager::createKnob<KnobColor>(this, tr("Default node color"), 3);
     _defaultNodeColor->setName("defaultNodeColor");
@@ -2042,6 +2058,10 @@ Settings::setDefaultValues()
 
 
     // Appearance/Node Graph
+    _linkColor->setDefaultValue(0., 0);
+    _linkColor->setDefaultValue(0., 1);
+    _linkColor->setDefaultValue(0., 2);
+    _linkWidth->setDefaultValue(kNodeGraphDefaultLinkWidth);
     _defaultNodeColor->setDefaultValue(0.7, 0);
     _defaultNodeColor->setDefaultValue(0.7, 1);
     _defaultNodeColor->setDefaultValue(0.7, 2);
@@ -3887,6 +3907,28 @@ bool
 Settings::isNodeGraphAntiAliasingEnabled() const
 {
     return _useAntiAliasing->getValue();
+}
+
+void
+Settings::getLinkColor(double* r,
+                       double* g,
+                       double* b) const
+{
+    *r = _linkColor->getValue(0);
+    *g = _linkColor->getValue(1);
+    *b = _linkColor->getValue(2);
+}
+
+double
+Settings::getLinkWidth() const
+{
+    return _linkWidth->getValue();
+}
+
+bool
+Settings::isNodeGraphLinkKnob(const KnobI* knob) const
+{
+    return (knob == _linkColor.get() ) || (knob == _linkWidth.get() );
 }
 
 void

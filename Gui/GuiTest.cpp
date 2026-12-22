@@ -2053,6 +2053,47 @@ py_isEdgeFaded(PyObject* /*self*/,
     return edge ? PyBool_FromLong( edge->isFaded() ) : 0;
 }
 
+// getEdgeStyle(node, inputNb): how the arrow of an input of a node (or its output arrow, -1, or the connection hint
+// of its node graph to an input, -2, or from an output, -3) is drawn.
+PyObject*
+py_getEdgeStyle(PyObject* /*self*/,
+                PyObject* args)
+{
+    const char* nodeName = 0;
+    int inputNb = 0;
+
+    if ( !PyArg_ParseTuple(args, "si", &nodeName, &inputNb) ) {
+        return 0;
+    }
+    NodeGuiPtr nodeUi = nodeGuiFromName(nodeName);
+    if (!nodeUi) {
+        return 0;
+    }
+    if ( (inputNb < -3) || ( inputNb >= nodeUi->getNode()->getNInputs() ) ) {
+        PyErr_Format(PyExc_ValueError, "%s has no input %d", nodeName, inputNb);
+
+        return 0;
+    }
+    Edge* edge;
+    if (inputNb >= 0) {
+        edge = nodeUi->getInputArrow(inputNb);
+    } else if (inputNb == -1) {
+        edge = nodeUi->getOutputArrow();
+    } else {
+        edge = nodeUi->getDagGui()->getHintEdge(inputNb == -2);
+    }
+    if (!edge) {
+        PyErr_Format(PyExc_ValueError, "%s has no arrow %d", nodeName, inputNb);
+
+        return 0;
+    }
+    const QColor& c = edge->getDefaultColor();
+
+    return Py_BuildValue( "{s:d,s:(dddd),s:d}", "width", edge->pen().widthF(),
+                          "color", c.redF(), c.greenF(), c.blueF(), c.alphaF(),
+                          "dpiScale", appPTR->getLogicalDPIXRATIO() );
+}
+
 // getVisibleRect(graph="NodeGraph"): the part of a node graph shown in its view, as (x, y, width, height) in
 // the node graph coordinates of penEvent().
 PyObject*
@@ -2245,6 +2286,12 @@ PyMethodDef guiTestMethods[] = {
       "isEdgeFaded(node, inputNb) -> bool\n"
       "Whether the arrow of the input inputNb of node (its fully qualified name) is drawn faded, as that of an "
       "optional input." },
+    { "getEdgeStyle", py_getEdgeStyle, METH_VARARGS,
+      "getEdgeStyle(node, inputNb) -> dict\n"
+      "How the arrow of the input inputNb of node (its fully qualified name), its output arrow (inputNb -1), or the "
+      "connection hint of its node graph to an input (-2) or from an output (-3), is drawn when it is not selected, "
+      "highlighted or rendering: width (the pen width), color (r, g, b, a), from 0 to 1, and dpiScale (the interface "
+      "scale that the width preference is multiplied by)." },
     { "getVisibleRect", py_getVisibleRect, METH_VARARGS,
       "getVisibleRect(graph='NodeGraph') -> (x, y, width, height)\n"
       "The part of a node graph (as for penEvent()) shown in its view, in the node graph coordinates of "
