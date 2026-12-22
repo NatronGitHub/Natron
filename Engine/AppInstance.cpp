@@ -26,9 +26,10 @@
 
 #include "AppInstance.h"
 
-#include <algorithm> // std::max, std::none_of
+#include <algorithm> // std::max, std::find_if
 #include <fstream>
 #include <iostream>
+#include <iterator> // std::distance
 #include <atomic>
 #include <limits>
 #include <list>
@@ -1497,25 +1498,46 @@ public:
 };
 
 // A knob that a Python project's script set: a copy of it as the script left it (its serialization refers to the
-// knob), what the script set in it (AppInstance::KnobSetByScriptEnum bits), and the active option of a menu, which the
-// copy doesn't have when the menu has fixed options and doesn't have it (KnobChoice::getPendingOptionID())
+// knob), what the script set in it (AppInstance::KnobSetByScriptEnum bits), and the option of a menu (activeOptionOf()),
+// which the copy doesn't have when the menu has fixed options and doesn't have it (KnobChoice::getPendingOptionID()),
+// and whether that option is not the one at the index of the menu (pending): the plug-in may add it later
 struct SavedKnob
 {
     KnobIPtr knob;
     KnobSerializationPtr saved;
     int setByScript;
     ChoiceOption option;
+    bool pending = false;
 };
 
 typedef std::list<std::pair<NodePtr, std::list<SavedKnob> > > SavedKnobs;
 
-// The active option of knob if it is a menu that has one (KnobChoice::getActiveEntryIfSet()), else none
+// The option of knob if it is a menu that has one, else none: the option that a script set in a menu restored by its
+// saved index, which the menu didn't have (KnobChoice::getSavedOptionID(): the menu shows the option at the index until
+// the plug-in sets other options, #2728), else its active option (KnobChoice::getActiveEntryIfSet())
 ChoiceOption
 activeOptionOf(const KnobIPtr& knob)
 {
     const KnobChoice* isChoice = dynamic_cast<const KnobChoice*>( knob.get() );
+    if (!isChoice) {
+        return ChoiceOption();
+    }
+    const std::string saved = isChoice->getSavedOptionID();
 
-    return isChoice ? isChoice->getActiveEntryIfSet() : ChoiceOption();
+    return saved.empty() ? isChoice->getActiveEntryIfSet() : ChoiceOption(saved);
+}
+
+// The SavedKnob of knob, with its copy
+SavedKnob
+savedKnobOf(const KnobIPtr& knob,
+            const KnobSerializationPtr& copy,
+            int setByScript)
+{
+    const ChoiceOption option = activeOptionOf(knob);
+    KnobChoice* isChoice = dynamic_cast<KnobChoice*>( knob.get() );
+    const bool pending = isChoice && !option.id.empty() && ( isChoice->getEntryID_mt_safe( isChoice->getValue() ) != option.id );
+
+    return SavedKnob { knob, copy, setByScript, option, pending };
 }
 
 // Whether the decoder of a Read node is one of a saved project (a Python project that Natron wrote,
@@ -1568,7 +1590,7 @@ saveReadKnobsSetByScript(const NodesList& nodes,
                     // a copy, which doesn't follow the knob (none on an archive error: the knob keeps what the decoder
                     // set)
                     if ( const KnobSerializationPtr copy = makeDetachedKnobSerialization(*k) ) {
-                        knobs.push_back( SavedKnob { *k, copy, setBy, activeOptionOf(*k) } );
+                        knobs.push_back( savedKnobOf(*k, copy, setBy) );
                     }
                 }
             }
@@ -1623,7 +1645,7 @@ saveWriteKnobsSetByScript(const NodesList& nodes,
             if ( (found != knobsSetByScript.end() ) && (*k)->isDeclaredByPlugin() && (*k)->getIsPersistent() &&
                  !dynamic_cast<KnobPage*>( k->get() ) && !dynamic_cast<KnobGroup*>( k->get() ) ) {
                 if ( const KnobSerializationPtr copy = makeDetachedKnobSerialization(*k) ) {
-                    knobs.push_back( SavedKnob { *k, copy, found->second & ~AppInstance::eKnobSetByScriptState, activeOptionOf(*k) } );
+                    knobs.push_back( savedKnobOf(*k, copy, found->second & ~AppInstance::eKnobSetByScriptState) );
                 }
             }
         }
@@ -1656,12 +1678,19 @@ restoreSavedKnobs(const SavedKnobs& saved)
             KnobChoice* isChoice = dynamic_cast<KnobChoice*>( knob.get() );
             if ( isChoice && (k->setByScript & AppInstance::eKnobSetByScriptValue) && !k->option.id.empty() ) {
                 const std::vector<ChoiceOption> options = isChoice->getEntries_mt_safe();
-                if ( std::none_of( options.begin(), options.end(), [k](const ChoiceOption& o) { return o.id == k->option.id; } ) ) {
+                const std::vector<ChoiceOption>::const_iterator found =
+                    std::find_if( options.begin(), options.end(), [k](const ChoiceOption& o) { return o.id == k->option.id; } );
+                if ( found == options.end() ) {
                     // the option that the script set, which the menu doesn't have (e.g. the layer of WriteOIIO's
                     // outputChannels, before the menu gets its options): it stays the active entry, as after an
                     // .ntp load, and the project saves it (#2433); a menu without option IDs whose options stay
                     // those of the describe keeps the option at its index (#3038)
                     isChoice->setMissingOptionFromScript(k->option);
+                } else if ( k->pending && !isChoice->isAnimated(0) ) {
+                    // the plug-in added it when it handled its file, after the script set it (e.g. the option of a
+                    // missing profile of ReadPSD's ICC menus, which the describe doesn't have): the menu selects it,
+                    // as after an .ntp load, where the plug-in adds it in its create instance action (#2728)
+                    isChoice->setValue( static_cast<int>( std::distance(options.begin(), found) ) );
                 }
             }
             if ( !(k->setByScript & AppInstance::eKnobSetByScriptValue) ) {

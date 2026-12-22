@@ -34,7 +34,11 @@
 // preset, or set by the script of a PyPlug or a toolset (#2423). They set kParamSetByPlugin to 1 in their create instance
 // action, and to 0 when their file changes, as a reader resets its frame range for a new file. kParamFixedMenu is a menu
 // with fixed options and no option IDs, which a project restores by its index (#3038); kParamIDMenu a menu with option
-// IDs, which a load restores by its saved option, at the index that the option has.
+// IDs, which a load restores by its saved option, at the index that the option has. kParamAddedMenu is a menu whose
+// options, first and second, have no option IDs, to which the instance appends the option kParamAddedOption (a string,
+// if it is not empty and the menu doesn't have it) in its create instance action, when its file changes and when
+// kParamAddedOption changes, as ReadPSD (openfx-arena) appends the option of a missing ICC profile to its profile menus
+// (#2728).
 
 #include <cstring>
 #include <string>
@@ -62,6 +66,9 @@ const char* const kParamSetByPlugin = "natronTestSetByPlugin";
 const char* const kParamFixedMenu = "natronTestFixedMenu";
 // a menu with option IDs a, b, c (kOfxParamPropChoiceEnum), which a load restores by its saved option
 const char* const kParamIDMenu = "natronTestIDMenu";
+// a menu with the options first and second and no option IDs, to which the instance appends kParamAddedOption
+const char* const kParamAddedMenu = "natronTestAddedMenu";
+const char* const kParamAddedOption = "natronTestAddedOption";
 
 // sets the integer parameter name to value
 OfxStatus
@@ -104,6 +111,37 @@ isUserEdit(OfxPropertySetHandle inArgs)
 
     return inArgs && (gPropSuite->propGetString(inArgs, kOfxPropChangeReason, 0, &reason) == kOfxStatOK) && reason &&
            (std::strcmp(reason, kOfxChangeUserEdited) == 0);
+}
+
+// appends kParamAddedOption to the options of kParamAddedMenu, if it is not empty and the menu doesn't have it
+OfxStatus
+appendAddedOption(OfxImageEffectHandle effect)
+{
+    OfxParamSetHandle paramSet;
+    OfxParamHandle option;
+    OfxParamHandle menu;
+    OfxPropertySetHandle menuProps;
+    const char* added = 0;
+    int count = 0;
+    if ( (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ||
+         (gParamSuite->paramGetHandle(paramSet, kParamAddedOption, &option, 0) != kOfxStatOK) ||
+         (gParamSuite->paramGetValue(option, &added) != kOfxStatOK) ||
+         (gParamSuite->paramGetHandle(paramSet, kParamAddedMenu, &menu, &menuProps) != kOfxStatOK) ||
+         (gPropSuite->propGetDimension(menuProps, kOfxParamPropChoiceOption, &count) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+    if (!added || !*added) {
+        return kOfxStatOK;
+    }
+    for (int i = 0; i < count; ++i) {
+        const char* existing = 0;
+        if ( (gPropSuite->propGetString(menuProps, kOfxParamPropChoiceOption, i, &existing) == kOfxStatOK) && existing &&
+             (std::strcmp(existing, added) == 0) ) {
+            return kOfxStatOK;
+        }
+    }
+
+    return gPropSuite->propSetString(menuProps, kOfxParamPropChoiceOption, count, added);
 }
 
 // hides kParamHidden
@@ -202,6 +240,14 @@ versionPluginMain(bool isReader,
             gPropSuite->propSetString(props, kOfxParamPropChoiceOption, i, idOptions[i]);
             gPropSuite->propSetString(props, kOfxParamPropChoiceEnum, i, ids[i]);
         }
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeChoice, kParamAddedMenu, &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetString(props, kOfxParamPropChoiceOption, 0, "first");
+        gPropSuite->propSetString(props, kOfxParamPropChoiceOption, 1, "second");
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeString, kParamAddedOption, &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
         if (gParamSuite->paramDefine(paramSet, kOfxParamTypeString, kParamUserEdits, &props) != kOfxStatOK) {
             return kOfxStatFailed;
         }
@@ -222,7 +268,7 @@ versionPluginMain(bool isReader,
         if ( (value == 1) && (gParamSuite->paramSetValue(param, 2) != kOfxStatOK) ) {
             return kOfxStatFailed;
         }
-        if (setIntParam(effect, kParamSetByPlugin, 1) != kOfxStatOK) {
+        if ( (setIntParam(effect, kParamSetByPlugin, 1) != kOfxStatOK) || (appendAddedOption(effect) != kOfxStatOK) ) {
             return kOfxStatFailed;
         }
 
@@ -258,11 +304,14 @@ versionPluginMain(bool isReader,
             }
         }
         if (std::strcmp(name, kOfxImageEffectFileParamName) == 0) {
-            if (setIntParam(effect, kParamSetByPlugin, 0) != kOfxStatOK) {
+            if ( (setIntParam(effect, kParamSetByPlugin, 0) != kOfxStatOK) || (appendAddedOption(effect) != kOfxStatOK) ) {
                 return kOfxStatFailed;
             }
 
             return hideParam(effect);
+        }
+        if (std::strcmp(name, kParamAddedOption) == 0) {
+            return appendAddedOption(effect);
         }
 
         return kOfxStatReplyDefault;

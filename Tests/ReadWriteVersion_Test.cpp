@@ -531,6 +531,57 @@ TEST(ReadWriteVersion, PythonProjectMenuTakesTheOptionAtItsIndex)
     EXPECT_EQ( std::string("second"), menu->getActiveEntry().id );
 }
 
+// Regression test (#2728): a menu of a decoder whose options come from the describe (first, second) and have no option
+// IDs, to which the instance appends an option ("extra", kParamAddedOption), as ReadPSD appends the option of a missing
+// ICC profile. The user selects it, and the project is saved. An .ntp load restores it: the plug-in appends it in its
+// create instance action, which finds the saved option. A Python project's script runs before the decoder handles its
+// file and appends the option: the menu, which still has the options of the describe, kept the index (0), and the
+// option was lost. It is now selected once the decoder has appended it.
+TEST(ReadWriteVersion, PythonProjectMenuGetsTheOptionThatThePluginAdds)
+{
+    if ( !versionsAvailable() ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    // Tests/OfxTestPlugin/NatronTestPluginVersions.cpp
+    const char* const kParamAddedMenu = "natronTestAddedMenu";
+    const char* const kParamAddedOption = "natronTestAddedOption";
+
+    project->resetProject();
+    NodePtr read = createIONode( PLUGINID_OFX_READCDR, -1, dir.toStdString() + "image.natrontestversion" );
+    ASSERT_TRUE(read);
+    const std::string name = read->getScriptName();
+    {
+        KnobChoicePtr menu = std::dynamic_pointer_cast<KnobChoice>( read->getKnobByName(kParamAddedMenu) );
+        KnobStringPtr option = std::dynamic_pointer_cast<KnobString>( read->getKnobByName(kParamAddedOption) );
+        ASSERT_TRUE(menu && option);
+        ASSERT_EQ( 2, menu->getNumEntries() );
+        option->setValue("extra");
+        ASSERT_EQ( 3, menu->getNumEntries() );
+        menu->setValue(2);
+        ASSERT_EQ( std::string("extra"), menu->getActiveEntry().id );
+    }
+    for (ProjectFileFormatEnum format : { eProjectFileFormatText, eProjectFileFormatPython }) {
+        const bool python = (format == eProjectFileFormatPython);
+        SCOPED_TRACE(python ? "py" : "ntp");
+        const QString fileName = QString::fromUtf8(python ? "AddedOption.py" : "AddedOption.ntp");
+        QString savedPath;
+        ASSERT_TRUE( project->saveProject(dir, fileName, &savedPath, format) );
+        ASSERT_TRUE( project->loadProject(dir, fileName) );
+        read = project->getNodeByName(name);
+        ASSERT_TRUE(read);
+        KnobChoicePtr menu = std::dynamic_pointer_cast<KnobChoice>( read->getKnobByName(kParamAddedMenu) );
+        ASSERT_TRUE(menu);
+        EXPECT_EQ( 3, menu->getNumEntries() );
+        EXPECT_EQ( 2, menu->getValue() );
+        EXPECT_EQ( std::string("extra"), menu->getActiveEntry().id );
+    }
+}
+
 namespace {
 template <class K>
 std::shared_ptr<K>

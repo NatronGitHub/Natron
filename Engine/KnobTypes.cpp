@@ -1770,6 +1770,14 @@ KnobChoice::restoreSavedOption()
     }
 }
 
+std::string
+KnobChoice::getSavedOptionID() const
+{
+    QMutexLocker k(&_entriesMutex);
+
+    return _savedOptionID;
+}
+
 void
 KnobChoice::forgetSavedOption()
 {
