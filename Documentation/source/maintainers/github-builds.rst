@@ -1326,9 +1326,15 @@ tests). After the integration suite, the same jobs run every plug-in suite,
 ``run-natron-tests.sh`` with ``PLUGIN_SUITES=1`` on macOS; a step of
 ``natron-tests`` on Windows), with ``NATRON_TESTS_NO_SKIP=1``: a skipped test
 or a plug-in missing from the package fails the job, and nothing is
-published. The Windows runners have no OpenGL that Natron's viewer can use
-(not even with the x86_64 zip's ``bin/mesa/opengl32.dll``, which the step
-copies to ``bin/``), so there the GUI tests skip, and skips are allowed
+published. The Windows runners have no OpenGL driver, so the step first
+copies the zip's software OpenGL, the DLLs of ``bin/mesa/``, to ``bin/``, as
+the installation guide tells users. Natron.exe then makes Qt use that
+``opengl32.dll`` (``QT_OPENGL=desktop`` and ``QT_OPENGL_DLL=opengl32``, each
+unless the user set it, in ``App/NatronApp_main.cpp`` when the
+``opengl32.dll`` it loaded is not the system's): Qt's dynamic OpenGL would
+otherwise test the system's ``opengl32.dll`` only, and the process would mix
+the two. The ARM64 zip has no software OpenGL yet, so there the GUI tests
+skip, and skips are allowed
 (``PLUGIN_SUITES_ALLOW_SKIP=1``): failures still fail the job, and
 openfx-misc's suite fails any skip. The x86_64 DMG's plug-in suites run on two
 macOS runners (see `The DMGs on GitHub`_): its headless job on
