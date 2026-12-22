@@ -222,6 +222,16 @@ public:
     bool isLoadingProjectOlderThan26() const;
 
     /**
+     * @brief While a project loads: the plug-in of one of its nodes changed knob values in its create instance action
+     * (OfxEffectInstance::createOfxImageEffectInstance(), #2705), after the node got its saved values and its saved
+     * age. As for the changes made once the inputs are restored (ProjectPrivate::restoreFromSerialization()), the nodes
+     * whose render or metadata knobs changed get a new age, hence a new hash, so that no image cached for the saved
+     * values is used; the nodes whose saved knobs changed are listed when the load has finished, and the project is
+     * marked as modified.
+     **/
+    void notifyValuesChangedByCreateInstance(const KnobHolder::ValueChanges& changes);
+
+    /**
      * @brief The nodes of the project, also in its Groups, whose plug-in (OpenFX, built-in or PyPlug) has a newer major
      * installed (activated and not deprecated) than the node's, in the order of the nodes, and the decoders (encoders)
      * of its Read (Write) nodes. Not the nodes inside a PyPlug, which are the PyPlug's: the PyPlug node itself is

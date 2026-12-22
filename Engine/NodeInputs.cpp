@@ -1947,7 +1947,23 @@ Node::onInputChanged(int inputNb,
                                                   false, // isFrameRender
                                                   ParallelRenderArgsSetter::TreeSetupEnum::eTreeSetupWhenUsed );
 
-        _imp->effect->onInputChanged(inputNb);
+        // KnobHolder::endChanges() gives no new age for the knobs that the action changes, since this node is changing
+        // its input, and its hash changes with the input: the hash of the old input would come back with the new values
+        // (#2705). Recorded, a change that affects the render gives the node a new age; the nodes that follow the knob
+        // get theirs from their own changes.
+        KnobHolder::ValueChanges changesInAction;
+        {
+            KnobHolder::ValueChangesRecorder recorder(&changesInAction);
+            _imp->effect->onInputChanged(inputNb);
+        }
+        // and for the recording around this call, if any (the recorders nest without forwarding)
+        KnobHolder::ValueChanges* const outer = KnobHolder::ValueChangesRecorder::current();
+        if (outer) {
+            outer->merge(changesInAction);
+        }
+        if ( changesInAction.significant.count( _imp->effect.get() ) ) {
+            incrementKnobsAge();
+        }
         _imp->inputsModified.insert(inputNb);
 
         // If the effect has render clones, kill them as the plug-in might have changed its internal state

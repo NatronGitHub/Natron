@@ -30,6 +30,9 @@
 // (Tests/ProjectPythonRoundTrip_Test.cpp). Like AppendClip (openfx-misc) with its read-only "lastFrame", if "setDerived" is on, the
 // plug-in sets "derived" to the height of the Source RoD on any clip change of Source, and getClipPreferences gives the
 // output that frame rate: a value changed in the action after the project load must update the metadata. If
+// "setOnCreate" is on, the plug-in sets "derived" to 99 in kOfxActionCreateInstance, as a plug-in that updates a value
+// when it is created (an older version's value, or a value computed from the other parameters), which a project load
+// gives the saved values first. If
 // "setDerived2D" is on, it sets the 2D "derived2D" to the width and height of that RoD in one paramSetValue(). Like
 // WriteFFmpeg with its info parameters, if "setInfo" is on, the plug-in sets "info", which is neither saved
 // (kOfxParamPropPersistant = 0) nor rendered (kOfxParamPropEvaluateOnChange = 0), to the width of the Source RoD on any
@@ -206,6 +209,10 @@ describeInContext(OfxImageEffectHandle effect)
         return kOfxStatFailed;
     }
     gPropSuite->propSetDouble(props, kOfxParamPropDefault, 0, 0.);
+    if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "setOnCreate", &props) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+    gPropSuite->propSetInt(props, kOfxParamPropDefault, 0, 0);
     if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "setDerived2D", &props) != kOfxStatOK) {
         return kOfxStatFailed;
     }
@@ -370,6 +377,11 @@ projectLoadPluginMain(const char* action,
     }
     if (std::strcmp(action, kOfxActionCreateInstance) == 0) {
         natronTestIncrementCounter("ProjectLoad.created");
+        OfxParamHandle setOnCreate = getParam(effect, "setOnCreate");
+        int on = 0;
+        if ( setOnCreate && (gParamSuite->paramGetValue(setOnCreate, &on) == kOfxStatOK) && on ) {
+            gParamSuite->paramSetValue(getParam(effect, "derived"), 99.);
+        }
         std::lock_guard<std::mutex> l(gMutex);
         gParamChanged.erase(effect); // a handle of a destroyed instance may be reused
 
