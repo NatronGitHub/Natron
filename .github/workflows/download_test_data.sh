@@ -12,9 +12,10 @@
 #       its ubuntu_24 bundle);
 #     - windows: the windows_ucrt64 bundles of both;
 #     - macos_arm64: openfx-io's macos_arm64 bundle only (macOS 14 and later, arm64, its libraries inside
-#       IO.ofx.bundle): openfx-misc publishes no macOS bundle, so the tests that need it skip there.
+#       IO.ofx.bundle): openfx-misc's is not downloaded, so the tests that need it skip there.
 #     Misc, CImg and Shadertoy (in openfx-misc's bundle) are needed by the RotoPaint, Tracker, Shuffle,
-#     Merge... tests; Shadertoy loads only with OpenGL.
+#     Merge... tests; openfx-misc's Linux and Windows Shadertoy is built with OSMesa, as in the packages,
+#     so it also renders without OpenGL (ShadertoyOSMesaTest.*).
 #     No checksum is checked (openfx-misc publishes none): curl -f and wget fail on an HTTP error, and
 #     unzip on a truncated or corrupt archive (its CRCs).
 #
