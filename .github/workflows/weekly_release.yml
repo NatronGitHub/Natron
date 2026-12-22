@@ -15,7 +15,7 @@ name: Weekly release
 #         script_ref: <sha>
 #         tag: natron_testing
 #         pattern: openfx-io-master-Linux-x86_64- openfx-io-master-Linux-aarch64-
-#         # sdk.linux: sdk_release.sh -R NatronGitHub/Natron find linux-sdk natron-sdk-linux-x86_64-
+#         # sdk.linux: the SDK that Natron pins (SDK_BRANCH=RB-2.6 linux_sdk.sh pin x86_64 any)
 #         key_inputs: |
 #           self=${{ github.sha }}
 #           submodule.openfx=...
