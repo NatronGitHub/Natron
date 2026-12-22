@@ -342,9 +342,8 @@ jobs:
                 line=$("$tool" pin "$arch" any)
                 read -r id sum <<< "$line"
                 run=${id##*-}
-                # the full archive first: the builds' archive, uploaded after it, is then the newest
-                # asset of the architecture for the plug-in repositories that take the newest one (and
-                # where, which looks for <id>.tar.zst.sha256, says "release" only once it is up)
+                # the full archive first, then the builds' archive: where, which looks for
+                # <id>.tar.zst.sha256, then says "release" only once both are up
                 if have "$id-full.tar.zst"; then
                   echo "$id-full: already on the macos-sdk release"
                 else
