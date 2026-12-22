@@ -50,7 +50,7 @@ The dependencies necessary to build and install Natron can either be built speci
 
 ## Installing the full Natron SDK
 
-The Natron SDK is used for building the official Natron binaries. The script that builds the whole SDK and installs it in the default location (`/opt/Natron-sdk`, which must be user-writable) can be exectuted like this:
+The Natron SDK is used for building the official Natron binaries. The script that builds the whole SDK and installs it in the default location (`/opt/Natron-sdk`, which must be user-writable) can be executed like this:
 
 ```
 cd tools/jenkins
