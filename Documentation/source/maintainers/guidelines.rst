@@ -164,6 +164,8 @@ Code (Natron)
   generated project keeps up with the nodes of each release.*
 - **OpenFX:** see `OpenFX specification and ABI`_.
 
+.. _maint-guidelines-code-plugins:
+
 Code (plug-ins)
 ---------------
 
@@ -342,6 +344,8 @@ C++ and Python versions
   repository is moving to Python 3.13, see `CI and packages`_); the Linux CI
   uses Ubuntu 24.04's Python 3.12 and PySide2; RB-2.7's Linux Qt 6 CI uses
   Ubuntu 26.04's Python 3.14 and PySide6 6.10.
+
+.. _maint-guidelines-ci-and-packages:
 
 CI and packages
 ---------------
