@@ -198,8 +198,11 @@ Code (plug-ins)
   of every pixel has the same class of value (finite, NaN, +inf or -inf) on
   both paths, and the kernels are deterministic: no atomic sums. A GPU path
   within its threshold needs no version switch, and a refactor of a GPU
-  kernel keeps the output within a few ulp on the same device. The plan for
-  the GPU renders is in :ref:`maint-gpu-plugins`. *Why: the few-ulp rule
+  kernel keeps the output within a few ulp on the same device. The
+  compatibility options and the ``<PLUGIN>_<XX>_COMPAT`` blocks (see
+  `Reference host: its features, not its bugs`_) get no GPU path: they
+  render on the CPU. The plan
+  for the GPU renders is in :ref:`maint-gpu-plugins`. *Why: the few-ulp rule
   covers changes to one path, not a second one; a GPU path often sums in
   float where its CPU path sums in double, and a render that changed from
   run to run couldn't be tested.*
@@ -2046,4 +2049,5 @@ and the rule each one replaced, so that the rules themselves need no dates:
        or -inf) in every channel of every pixel and deterministic kernels
        (no atomic sums); a GPU path within its threshold needs no version
        switch, and a refactor of a GPU kernel keeps the output within a few
-       ulp on the same device.
+       ulp on the same device. The compatibility options and the
+       ``<PLUGIN>_<XX>_COMPAT`` blocks get no GPU path.
