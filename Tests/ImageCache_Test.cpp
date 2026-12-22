@@ -233,6 +233,45 @@ TEST_F(ImageCacheTest, RemovingTheEntriesOfADestroyedNodeKeepsThoseOfAnIdentical
     EXPECT_EQ( imageBFirst->size() + imageBSecond->size(), ramOccupiedBy(_holderB) );
 }
 
+// #2303: the hash of an image doesn't include its node, so a new node identical to a destroyed one (same plug-in,
+// parameters and inputs) finds the destroyed node's images in the cache. The removal of the destroyed node's images,
+// queued on the cleaner thread, then removed the images that the new node got, which it rendered again. An image that a
+// node gets from the cache, with get() or getOrCreate(), is now the node's.
+TEST_F(ImageCacheTest, AnImageThatAnIdenticalNodeGotIsKeptWhenTheDestroyedNodeIsCleanedUp)
+{
+    const U64 lookedUpHash = 0xAAAAAAAAAAAAAAAAULL; // found with get(), as renderRoI() does
+    const U64 reusedHash = 0xBBBBBBBBBBBBBBBBULL; // found with getOrCreate()
+    const U64 unusedHash = 0xCCCCCCCCCCCCCCCCULL; // not asked for by the new node
+    ImagePtr lookedUp = createImage(makeKey(_holderA, lookedUpHash), 0, 16.);
+    ImagePtr reused = createImage(makeKey(_holderA, reusedHash), 0, 32.);
+    ImagePtr unused = createImage(makeKey(_holderA, unusedHash), 0, 64.);
+    ASSERT_TRUE(lookedUp && reused && unused);
+    for (const ImagePtr& image : { lookedUp, reused, unused }) {
+        image->allocateMemory(); // for their sizes
+    }
+
+    // _holderA is destroyed: its images are removed later, by the cleaner thread (as in Node::destroyNode()), which
+    // runs only after _holderB, identical, has asked for its images
+    _cache->setCleanerThreadPaused(true);
+    _cache->removeAllEntriesForHolderPublic(_holderA.get(), false);
+    _holderA->destroyNode(true, false);
+    _holderA.reset();
+    {
+        std::list<ImagePtr> found;
+        ASSERT_TRUE( _cache->get(makeKey(_holderB, lookedUpHash), &found) );
+        ASSERT_EQ( (std::size_t)1, found.size() );
+        EXPECT_EQ( lookedUp, found.front() );
+        EXPECT_EQ( reused, createImage(makeKey(_holderB, reusedHash), 0, 32.) );
+    }
+    _cache->setCleanerThreadPaused(false);
+    _cache->waitForDeleterThread(); // also waits for the cleaner thread
+
+    EXPECT_TRUE( isInCache(lookedUp) ) << "the image that the new node got with get() was removed with the destroyed node's";
+    EXPECT_TRUE( isInCache(reused) ) << "the image that the new node got with getOrCreate() was removed with the destroyed node's";
+    EXPECT_FALSE( isInCache(unused) );
+    EXPECT_EQ( lookedUp->size() + reused->size(), ramOccupiedBy(_holderB) );
+}
+
 // #2222: a node's hash changes twice in a row (its input is connected, then a parameter is set), and the node renders
 // with the second hash before the cleaner thread has processed the request queued for the first one. That request must
 // keep the images of the node's latest hash: it removed the image just rendered, even while a render used it.

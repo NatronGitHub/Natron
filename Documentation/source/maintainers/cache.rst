@@ -186,6 +186,18 @@ hash queued for the node, not those of the hash it was queued with, which
 would remove the images just rendered. A node has at most one of these
 requests waiting in each cache's queue.
 
+The hash of an entry doesn't include its owner, so a node can find the
+entries of another node with the same hash: an identical node (same plug-in,
+parameters, inputs and script name), for example one created after a node was
+destroyed. An entry that a node gets from the cache (``get`` or
+``getOrCreate``) becomes that node's (``Cache::giveToHolderOfKey``), with the
+cache lock held, as when the cleaner thread removes entries: the removal of
+the destroyed node's entries, still queued, then keeps the entries that the
+new node uses, and the removal of its own entries no longer misses them. An
+entry has one owner, the last node that got it: two live identical nodes (the
+same project file opened in two windows) hand their entries back and forth,
+and an edit of one removes entries that the other then renders again.
+
 Memory pressure
 ---------------
 
