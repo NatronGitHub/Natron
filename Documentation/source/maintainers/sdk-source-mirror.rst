@@ -626,7 +626,13 @@ The plug-in repositories' bundles
 
 openfx-io, openfx-arena, openfx-gmic and openfx-misc also publish bundles of
 their own: weekly zips on their ``natron_testing`` release, and openfx-misc
-its releases. They are GPL-2.0-or-later and bundle, or compile in, code
+its releases. They are GPL-2.0-or-later (openfx-gmic is CeCILL-C or CeCILL
+2.0 (dual), conveyed under GPL-3.0 because it includes G'MIC filters under
+GPL-3.0; its GPL build leaves out the filters whose licences add further
+restrictions to GPL-3.0, under CC BY-NC-SA and CC BY-SA 3.0, and keeps seven
+CeCILL-B community files, whose credit requirement it takes as
+author-attribution terms that GPL-3.0 section 7(b) allows; CeCILL-C in its
+COMMERCIAL builds) and bundle, or compile in, code
 whose licence requires its source: FFmpeg, LibRaw with its GPL demosaic
 packs and libheif (openfx-io); poppler, SoX, librsvg, Cairo, Pango and GLib
 (openfx-arena); G'MIC and CImg (openfx-gmic, openfx-misc). Their source
