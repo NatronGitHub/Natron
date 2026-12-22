@@ -164,6 +164,14 @@ def check(cond, msg):
         raise AssertionError(msg)
 
 
+def check_no_traceback(what):
+    """Fails if a Python traceback was printed (to sys.stderr, e.g. by an expression that Natron evaluated) since the
+    test started or since the last call; what says what was done meanwhile."""
+    text = NatronGuiTest.stderrText()
+    NatronGuiTest.clearStderrText()
+    check("Traceback" not in text, "%s printed a Python traceback:\n%s" % (what, text))
+
+
 def check_close(value, expected, tol, what):
     check(abs(value - expected) <= tol, "%s: %r, expected %r +/- %r" % (what, value, expected, tol))
 

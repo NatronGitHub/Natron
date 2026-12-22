@@ -1,7 +1,8 @@
 # Properties panel (#2316, https://github.com/NatronGitHub/Natron/issues/2316): the right-click menu of a
 # parameter, as the user uses it: Set Key and Remove Key (and the key that typing a value adds to an animated
 # parameter), Remove animation, Copy Link and Paste Link, Unlink, Remove Alias link, Set expression... in the
-# expression dialog, Clear expression and Reset to default, each with its undo and redo in the panel.
+# expression dialog, Clear expression and Reset to default, each with its undo and redo in the panel. Typing in the
+# expression dialog prints no Python traceback.
 import NatronGuiTest
 from natrontest import *
 
@@ -153,6 +154,16 @@ dialog = expression_dialog()
 edits = [w for w in dialog.findChildren(QtWidgets.QWidget)
          if w.metaObject().className() == "Natron::InputScriptTextEdit"]
 check(len(edits) == 1, "the expression field of the dialog: %r" % edits)
+# a text that fails: the dialog shows its error, which is not printed (only what the dialog prints is checked below)
+NatronGuiTest.clearStderrText()
+type_text(edits[0], "natronTestNoSuch.get()")
+results = [w for w in dialog.findChildren(QtWidgets.QWidget)
+           if w.metaObject().className() == "Natron::OutputScriptTextEdit"]
+check(len(results) == 1, "the result field of the dialog: %r" % results)
+shown = results[0].toPlainText()
+check("ERROR" in shown and "natronTestNoSuch" in shown, "the dialog shows %r for a text that fails" % shown)
+edits[0].clear()
+QtCore.QCoreApplication.processEvents()
 type_text(edits[0], "thisNode.tSrc.get() * 10")
 buttons = [b for b in dialog.findChildren(QtWidgets.QPushButton)
            if b.text().replace("&", "") in ("OK", "Ok")]
@@ -163,6 +174,8 @@ wait_idle()
 check(expr.getExpression(0)[0] == "thisNode.tSrc.get() * 10",
       "the expression of tExpr: %r" % (expr.getExpression(0)[0],))
 check_close(expr.get(), src.get() * 10, 1e-9, "the value of the expression")
+# the dialog checks the text at each keystroke, and shows its error: "t", "th"... are not printed
+check_no_traceback("typing the expression in the dialog")
 undo(panel)
 check(expr.getExpression(0)[0] == "", "undo of Set expression: %r" % (expr.getExpression(0)[0],))
 redo(panel)

@@ -4675,15 +4675,37 @@ namespace {
 // text is lost, and it never makes a script fail.
 int pythonScriptDepth = 0;
 
-// The number of interpretPythonScript() calls running in this thread, for raiseSystemExitAtPrompt().
+// The number of PythonPendingQuitDeferral objects in this thread (one per interpretPythonScript() call, and one per
+// takePythonException() call), for raiseSystemExitAtPrompt().
 // It covers the whole call, not only PyRun_String(): Natron runs Python code after the script too
 // (traceback.format_exception() in takePythonException()), where a pending call may fire, and a
 // SystemExit raised there would be cleared with the exception of the script.
 thread_local int pythonScriptDepthInThread = 0;
 
+// While it lives, a natron.quit() of the -t prompt that is still pending (called in a callback) waits: Natron code that
+// runs Python and then clears its exception (takePythonException()) would clear its SystemExit too, and the quit would
+// be lost. The GIL must be held while it is created and destroyed.
+class PythonPendingQuitDeferral
+{
+public:
+    PythonPendingQuitDeferral()
+    {
+        ++pythonScriptDepthInThread;
+    }
+
+    ~PythonPendingQuitDeferral()
+    {
+        --pythonScriptDepthInThread;
+    }
+
+    PythonPendingQuitDeferral(const PythonPendingQuitDeferral&) = delete;
+    PythonPendingQuitDeferral& operator=(const PythonPendingQuitDeferral&) = delete;
+};
+
 class PythonScriptDepth_RAII
 {
     const bool _nested;
+    const PythonPendingQuitDeferral _deferPendingQuit;
 
 public:
     // The GIL must be held.
@@ -4691,13 +4713,11 @@ public:
         : _nested(pythonScriptDepth > 0)
     {
         ++pythonScriptDepth;
-        ++pythonScriptDepthInThread;
     }
 
     // The GIL must still be held.
     ~PythonScriptDepth_RAII()
     {
-        --pythonScriptDepthInThread;
         --pythonScriptDepth;
     }
 
@@ -4816,6 +4836,9 @@ forwardToScriptEditor(std::string text,
 std::string
 NATRON_PYTHON_NAMESPACE::takePythonException()
 {
+    // traceback.format_exception() is Python code, where a pending natron.quit() of the -t prompt could fire: the
+    // PyErr_Clear() below would lose its SystemExit
+    const PythonPendingQuitDeferral deferPendingQuit;
     std::string ret;
     PyObject *pyExcType;
     PyObject *pyExcValue;
@@ -4876,9 +4899,9 @@ NATRON_PYTHON_NAMESPACE::takePythonException()
     return ret;
 }
 
-// Raises SystemExit at the interactive prompt of the -t option, once no
-// interpretPythonScript() is running in this thread, the main thread, where CPython runs the pending
-// calls (see interpretPythonScript())
+// Raises SystemExit at the interactive prompt of the -t option, once no PythonPendingQuitDeferral
+// (interpretPythonScript(), takePythonException()) is running in this thread, the main thread, where CPython runs
+// the pending calls (see interpretPythonScript())
 static int
 raiseSystemExitAtPrompt(void*)
 {

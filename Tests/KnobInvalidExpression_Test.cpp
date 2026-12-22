@@ -40,9 +40,13 @@
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
+#include "Engine/NodeGroup.h"
 #include "Engine/Project.h"
+#include "Engine/TrackMarker.h"
+#include "Engine/TrackerContext.h"
 
 #include "OfxTestPlugin.h"
+#include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
 
@@ -276,7 +280,8 @@ TEST_F(KnobInvalidExpressionTest, ExpressionFailingAtLoadFrameEvaluatesAtOtherFr
 
 // validateExpression() checks a text without setting it (the Edit Expression dialog at each keystroke, a formula typed
 // in a field, the Curve Editor): the parameter's expression keeps its function (#2840). The validation installed the
-// function of the text it checked, so that the expression, with its text unchanged, evaluated the checked text.
+// function of the text it checked, so that the expression, with its text unchanged, evaluated the checked text. The
+// error of a text that fails is not printed: the Edit Expression dialog shows it (a numeric field refuses the text).
 TEST_F(KnobInvalidExpressionTest, ValidationKeepsTheExpression)
 {
     if ( skipped() ) {
@@ -297,7 +302,11 @@ TEST_F(KnobInvalidExpressionTest, ValidationKeepsTheExpression)
 
         return script;
     };
+    testing::internal::CaptureStderr();
     EXPECT_THROW( validate("natronTest2840NoSuch.get()"), std::exception );
+    const std::string errOutput = testing::internal::GetCapturedStderr();
+    // the dialog shows the error, at each keystroke: it is not printed
+    EXPECT_EQ( std::string::npos, errOutput.find("natronTest2840NoSuch") ) << errOutput;
     EXPECT_EQ( 6., from->getValueAtTime(2.) ) << "an invalid text that was checked replaced the expression";
     EXPECT_TRUE( from->isExpressionValid(0, &error) ) << error;
 
@@ -361,4 +370,170 @@ TEST_F(KnobInvalidExpressionTest, ExpressionRunsAfterTheNodeIsRestored)
     EXPECT_EQ( std::string::npos, failure.find("AttributeError") ) << failure;
 
     to->clearExpression(0, true);
+}
+
+// A re-check of the invalid expressions (when a node is created, connected, renamed or destroyed) keeps the error of an
+// expression that still fails as its state, without printing it: since the trial evaluation calls the expression's
+// function, each re-check printed the error again (in a GUI test, in the terminal), as many times as nodes were
+// created or destroyed. An evaluation still prints it (FailedEvaluationIsInvalidWithMessage).
+TEST_F(KnobInvalidExpressionTest, ReCheckKeepsTheErrorWithoutPrintingIt)
+{
+    if ( skipped() ) {
+        return;
+    }
+    KnobIPtr from = knob("doubleFrom");
+    ASSERT_TRUE( bool(from) );
+    std::string error;
+    from->setExpression(0, "natronTestRecheckMissing * 2", false, false);
+    EXPECT_FALSE( from->isExpressionValid(0, &error) );
+    EXPECT_TRUE( isListed(from) );
+
+    testing::internal::CaptureStderr();
+    _node->getApp()->recheckInvalidExpressions();
+    const std::string errOutput = testing::internal::GetCapturedStderr();
+    EXPECT_EQ( std::string::npos, errOutput.find("natronTestRecheckMissing") ) << errOutput;
+    EXPECT_EQ( std::string::npos, errOutput.find("Traceback") ) << errOutput;
+    EXPECT_FALSE( from->isExpressionValid(0, &error) );
+    EXPECT_NE( std::string::npos, error.find("natronTestRecheckMissing") ) << error;
+    EXPECT_TRUE( isListed(from) );
+
+    // valid at the next re-check once it evaluates
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("natronTestRecheckMissing = 2.\n", &error, 0) ) << error;
+    _node->getApp()->recheckInvalidExpressions();
+    EXPECT_TRUE( from->isExpressionValid(0, &error) ) << error;
+    EXPECT_FALSE( isListed(from) );
+
+    from->clearExpression(0, true);
+    NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("del natronTestRecheckMissing\n", &error, 0);
+}
+
+// The re-check leaves out the parameters of a deleted node and of the nodes inside a deleted Group: the Python
+// variable of the node is gone, so that their expressions failed with an AttributeError, printed at each re-check,
+// which replaced their own error. Node::activate() checks them again when an undo restores the node. Then the destroy
+// of a node that an expression names, and of a Group with an inner expression, prints nothing.
+TEST(KnobInvalidExpressionRecheck, DeletedNodesAreNotReChecked)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginParams) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginParams);
+
+        return;
+    }
+    NatronTest::ProjectResetScope resetProject; // removes the nodes, also when an ASSERT fails
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    NodePtr ref = NatronTest::createNode(kNatronTestPluginParams);
+    NodePtr follower = NatronTest::createNode(kNatronTestPluginParams);
+    NodePtr groupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, NodeCollectionPtr(), NatronTest::GroupInitialNodes::eNone);
+    ASSERT_TRUE(ref && follower && groupNode);
+    NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() );
+    ASSERT_TRUE( bool(group) );
+    NodePtr inner = NatronTest::createNode(kNatronTestPluginParams, group);
+    ASSERT_TRUE( bool(inner) );
+
+    std::string error;
+    // inner: invalid (a NameError); follower: valid until ref goes
+    KnobIPtr innerKnob = inner->getKnobByName("doubleFrom");
+    KnobIPtr followerKnob = follower->getKnobByName("doubleFrom");
+    ASSERT_TRUE(innerKnob && followerKnob);
+    innerKnob->setExpression(0, "thisNode.doubleTo.get() + natronTestRecheckGroup", false, false);
+    EXPECT_FALSE( innerKnob->isExpressionValid(0, &error) );
+    EXPECT_TRUE( app->isInvalidExpressionKnob( innerKnob.get() ) );
+    followerKnob->setExpression(0, "app." + ref->getScriptName() + ".doubleTo.get()", false, true);
+    ASSERT_TRUE( followerKnob->isExpressionValid(0, &error) ) << error;
+
+    // the Group deleted, as by Delete in the node graph: its inner expression is not re-checked, and keeps its error
+    groupNode->deactivate(std::list<NodePtr>(), true /*disconnectAll*/, false /*reconnect*/, true /*hideGui*/, false /*triggerRender*/);
+    testing::internal::CaptureStderr();
+    app->recheckInvalidExpressions();
+    std::string errOutput = testing::internal::GetCapturedStderr();
+    EXPECT_EQ( std::string::npos, errOutput.find("Traceback") ) << errOutput;
+    EXPECT_FALSE( innerKnob->isExpressionValid(0, &error) );
+    EXPECT_NE( std::string::npos, error.find("natronTestRecheckGroup") ) << "the re-check evaluated the expression of a node of a deleted Group: " << error;
+    EXPECT_TRUE( app->isInvalidExpressionKnob( innerKnob.get() ) );
+
+    // the undo: the Group and its nodes are back, and the expression is checked again
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("natronTestRecheckGroup = 1.\n", &error, 0) ) << error;
+    groupNode->activate(std::list<NodePtr>(), true /*restoreAll*/, false /*triggerRender*/);
+    EXPECT_TRUE( innerKnob->isExpressionValid(0, &error) ) << error;
+    EXPECT_FALSE( app->isInvalidExpressionKnob( innerKnob.get() ) );
+
+    // the destroys: of ref, which the follower's expression names, then of the Group, whose inner expression fails again
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("del natronTestRecheckGroup\n", &error, 0) ) << error;
+    innerKnob->setExpression(0, "thisNode.doubleTo.get() + natronTestRecheckGroup", false, false);
+    EXPECT_TRUE( app->isInvalidExpressionKnob( innerKnob.get() ) );
+    testing::internal::CaptureStderr();
+    ref->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+    EXPECT_FALSE( followerKnob->isExpressionValid(0, &error) ) << "an expression that names a destroyed node is valid";
+    EXPECT_TRUE( app->isInvalidExpressionKnob( followerKnob.get() ) );
+    groupNode->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+    errOutput = testing::internal::GetCapturedStderr();
+    for (const char * printed : { "Traceback", "NameError", "AttributeError" }) {
+        EXPECT_EQ( std::string::npos, errOutput.find(printed) ) << errOutput;
+    }
+}
+
+// The parameters of the tracks of a deleted Tracker are left out of the re-check too (their holder is the track, not
+// the node): the re-check evaluated them, which could make the expression of a deleted node valid, or replace its error.
+TEST(KnobInvalidExpressionRecheck, TracksOfADeletedTrackerAreNotReChecked)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+        return;
+    }
+    NatronTest::ProjectResetScope resetProject; // removes the nodes, also when an ASSERT fails
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    const NodePtr tracker = NatronTest::createNode(PLUGINID_NATRON_TRACKER);
+    ASSERT_TRUE( tracker && tracker->getTrackerContext() );
+    const TrackMarkerPtr track = tracker->getTrackerContext()->createMarker();
+    ASSERT_TRUE( bool(track) );
+    const KnobDoublePtr offset = track->getOffsetKnob();
+    ASSERT_TRUE( bool(offset) );
+
+    std::string error;
+    offset->setExpression(0, "natronTestRecheckTrack * 2", false, false);
+    EXPECT_FALSE( offset->isExpressionValid(0, &error) );
+    EXPECT_TRUE( app->isInvalidExpressionKnob( offset.get() ) );
+
+    tracker->deactivate(std::list<NodePtr>(), true /*disconnectAll*/, false /*reconnect*/, true /*hideGui*/, false /*triggerRender*/);
+    // the expression would evaluate now: a re-check that evaluated it would make it valid
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("natronTestRecheckTrack = 0.5\n", &error, 0) ) << error;
+    app->recheckInvalidExpressions();
+    EXPECT_FALSE( offset->isExpressionValid(0, &error) ) << "the re-check evaluated the expression of a track of a deleted Tracker";
+    EXPECT_NE( std::string::npos, error.find("natronTestRecheckTrack") ) << error;
+    EXPECT_TRUE( app->isInvalidExpressionKnob( offset.get() ) );
+
+    // the undo: checked again, and valid now that it evaluates
+    tracker->activate(std::list<NodePtr>(), true /*restoreAll*/, false /*triggerRender*/);
+    EXPECT_TRUE( offset->isExpressionValid(0, &error) ) << error;
+    EXPECT_FALSE( app->isInvalidExpressionKnob( offset.get() ) );
+
+    offset->clearExpression(0, true);
+    NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("del natronTestRecheckTrack\n", &error, 0);
+}
+
+// sys.exit() in an expression that Natron checks (typed in the Edit Expression dialog, which checks the text at each
+// keystroke, or in a numeric field as =sys.exit()), sets (a load, a paste) or re-checks is an error of the expression:
+// it quit Natron, without a save prompt, since the trial evaluation reported the SystemExit through PyErr_Print().
+TEST_F(KnobInvalidExpressionTest, SysExitInAnExpressionDoesNotQuit)
+{
+    if ( skipped() ) {
+        return;
+    }
+    KnobDoublePtr from = std::dynamic_pointer_cast<KnobDouble>( knob("doubleFrom") );
+    ASSERT_TRUE( bool(from) );
+    std::string result;
+    try {
+        const std::string ret = from->validateExpression("sys.exit(3)", 0, false, &result);
+        ADD_FAILURE() << "validateExpression(\"sys.exit(3)\") did not throw: " << ret;
+    } catch (const std::exception& e) {
+        EXPECT_NE( std::string::npos, std::string( e.what() ).find("SystemExit") ) << e.what();
+    }
+    // set without failIfInvalid, as a load sets it, and re-checked
+    std::string error;
+    from->setExpression(0, "sys.exit(4)", false, false);
+    EXPECT_FALSE( from->isExpressionValid(0, &error) );
+    EXPECT_NE( std::string::npos, error.find("SystemExit") ) << error;
+    _node->getApp()->recheckInvalidExpressions();
+    EXPECT_FALSE( from->isExpressionValid(0, &error) );
+    // still running
+    from->clearExpression(0, true);
+    EXPECT_TRUE( from->getExpression(0).empty() );
 }

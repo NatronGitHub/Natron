@@ -622,6 +622,19 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
 
    Clear the list returned by :func:`getMessageLog`.
 
+.. function:: stderrText()
+
+   Return, as a string, what Python wrote to ``sys.stderr`` since the test started or since the last
+   :func:`clearStderrText`, such as the traceback of an expression that fails when it is evaluated. What
+   C++ code writes to the standard error is not included. The text is still printed to the terminal.
+   ``check_no_traceback()`` of ``natrontest.py`` fails if the text has a traceback, and then clears it.
+   When Natron has no ``sys.__stderr__`` (no terminal), nothing is kept: the text is empty, and
+   ``check_no_traceback()`` checks nothing.
+
+.. function:: clearStderrText()
+
+   Clear the text returned by :func:`stderrText`.
+
 .. function:: getWidgetPosition(target, x, y)
 
    Return ``(wx, wy, width, height)``: the position in the *target* widget of the target coordinates
