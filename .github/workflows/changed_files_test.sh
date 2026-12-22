@@ -1,6 +1,6 @@
 #!/bin/bash
 # Unit test of changed_files.sh on a local git repository (no network): docs-only, C++, script,
-# CMake, workflow, submodule-pointer, kept tools/tart/provision.sh and docs tutorial script, rename and mixed changes; the
+# CMake, workflow, Dependabot and Read the Docs configuration, submodule-pointer, kept tools/tart/provision.sh and docs tutorial script, rename and mixed changes; the
 # fail-closed cases (an unknown commit, an empty diff, a bad usage); and that its IGNORED and KEPT
 # patterns match the "paths:" list of ci.yml's push trigger. Run it after changing changed_files.sh
 # or that list: .github/workflows/changed_files_test.sh
@@ -51,6 +51,7 @@ check() {
 
 check "docs only" "$base" "$(change Documentation/source/index.rst README.md INSTALL_LINUX.md)" "build=false cxx=false"
 check "skills and templates" "$base" "$(change skills/a/SKILL.md .github/ISSUE_TEMPLATE/bug.md .github/PULL_REQUEST_TEMPLATE.md)" "build=false cxx=true"
+check "Dependabot and Read the Docs configurations" "$base" "$(change .github/dependabot.yml .readthedocs.yaml)" "build=false cxx=true"
 check "tools/tart" "$base" "$(change tools/tart/README.md)" "build=false cxx=false"
 check "tools/tart/provision.sh is kept" "$base" "$(change tools/tart/provision.sh)" "build=true cxx=false"
 check "tools/tart/check-minos.sh is kept" "$base" "$(change tools/tart/check-minos.sh)" "build=true cxx=false"

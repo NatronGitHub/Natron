@@ -23,7 +23,8 @@
 # between the commits BASE and HEAD of the current git repository and prints two lines for
 # $GITHUB_OUTPUT:
 #   build=false  every changed file is one that the push trigger of ci.yml leaves out (IGNORED below:
-#                documentation, root Markdown files, skills, templates, tools/tart): the build jobs
+#                documentation, root Markdown files, skills, templates, the Dependabot and Read the
+#                Docs configurations, tools/tart): the build jobs
 #                are skipped. Otherwise build=true.
 #   cxx=false    no C or C++ change (see CXX below): on a ci:skip pull request the Windows job is
 #                skipped. Otherwise cxx=true.
@@ -35,7 +36,7 @@ set -uo pipefail
 # The paths that the push trigger of ci.yml leaves out, as one extended regular expression on the
 # path from the repository root; KEPT are the paths under them that it keeps. Keep both in sync with
 # the "paths:" list of ci.yml's push trigger (changed_files_test.sh checks it).
-IGNORED='^(Documentation/.*|README\.md|INSTALL_[^/]*\.md|BUGS\.md|CONTRIBUTING\.md|CODE_OF_CONDUCT\.md|OpenColorIO-Configs-README\.md|skills/.*|\.github/ISSUE_TEMPLATE/.*|\.github/PULL_REQUEST_TEMPLATE\.md|tools/tart/.*)$'
+IGNORED='^(Documentation/.*|README\.md|INSTALL_[^/]*\.md|BUGS\.md|CONTRIBUTING\.md|CODE_OF_CONDUCT\.md|OpenColorIO-Configs-README\.md|skills/.*|\.github/ISSUE_TEMPLATE/.*|\.github/PULL_REQUEST_TEMPLATE\.md|\.github/dependabot\.yml|\.readthedocs\.yaml|tools/tart/.*)$'
 KEPT='^(tools/tart/(provision|check-minos)\.sh|Documentation/source/_ext/(test_)?natron_plugin_tutorials\.py)$'
 # C or C++ code for the ci:skip Windows rule: a C, C++, Objective-C or Objective-C++ source or header
 # (the included sources .inc, .inl, .ipp, .tcc and .tpp too), a Windows resource or manifest, a
