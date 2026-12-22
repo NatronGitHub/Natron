@@ -25,6 +25,7 @@
 
 #include "Gui.h"
 
+#include <algorithm>
 #include <cassert>
 #include <iostream>
 #include <stdexcept>
@@ -53,6 +54,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include "Gui/ActionShortcuts.h"
 #include "Gui/CurveEditor.h"
 #include "Gui/DopeSheetEditor.h"
+#include "Gui/FloatingWidget.h"
 #include "Gui/GuiAppInstance.h"
 #include "Gui/GuiApplicationManager.h" // appPTR
 #include "Gui/GuiPrivate.h"
@@ -271,6 +273,17 @@ Gui::abortProject(bool quitApp,
     // a parameter's edit kept in an inactive window is committed: the question whether to save the project
     // includes it
     KnobSpinBox::endKeptEdits(0);
+    // and so is the text typed in the field that has the focus, not committed yet (no Return), while the windows,
+    // the panel and the node are still there: the focus out of the closing window would commit it into a Gui being
+    // torn down (a crash at exit, #2850), or with the synthetic focus of the GUI tests drop it. Only a field of this
+    // window or of its floating windows: a field of another project's window stays as it is
+    if ( QWidget * focused = GuiTest::focusWidget() ) {
+        QWidget* focusedWindow = focused->window();
+        const std::list<FloatingWidget*> floating = getFloatingWindows();
+        if ( (focusedWindow == this) || ( std::find(floating.begin(), floating.end(), focusedWindow) != floating.end() ) ) {
+            GuiTest::clearFocus(focused);
+        }
+    }
 
     // stop viewers before anything else
     std::list<ViewerTab*> viewers = getViewersList();
