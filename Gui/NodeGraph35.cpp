@@ -398,6 +398,12 @@ NodeGraph::showMenu(const QPoint & pos)
                                                  kShortcutDescActionGraphFindNode, editMenu);
     editMenu->addAction(findAction);
 
+    QAction* selectSimilarAction = new ActionWithShortcut(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectSimilar,
+                                                          kShortcutDescActionGraphSelectSimilar, editMenu);
+    selectSimilarAction->setEnabled( !_imp->_selection.empty() );
+    QObject::connect( selectSimilarAction, SIGNAL(triggered()), this, SLOT(selectSimilarNodes()) );
+    editMenu->addAction(selectSimilarAction);
+
 
     //QFont font(appFont,appFontSize);
     Menu* viewMenu = new Menu(tr("View"), _imp->_menu);

@@ -10,6 +10,10 @@ Navigating inside the Node Graph
 - Frame the nodes: press :kbd:`F`. If nodes are selected, the view is framed
   on them, otherwise on all the nodes.
 - Find a node by name: :kbd:`Ctrl+F`.
+- Select all the nodes of the same kind as the selected ones (all the Blur
+  nodes, for example): :menuselection:`Edit --> Select Similar Nodes` in the
+  right-click menu. Give it a shortcut in the
+  :ref:`Shortcut Editor <getstarted-environment-shortcut-editor>`.
 - Open the settings panel of a node: double-click it, or click it with
   :kbd:`Ctrl` (:kbd:`Cmd` on macOS). With *Single click opens the settings
   panel* checked in :menuselection:`Edit --> Preferences --> Nodegraph`, a

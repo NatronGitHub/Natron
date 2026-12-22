@@ -257,6 +257,9 @@ public Q_SLOTS:
 
     void createGroupFromSelection();
 
+    // add to the selection the nodes of the same plug-ins as the selected nodes
+    void selectSimilarNodes();
+
     void expandSelectedGroups();
 
     ///All these actions also work for backdrops
