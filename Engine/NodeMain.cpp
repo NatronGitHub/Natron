@@ -151,7 +151,7 @@ Node::load(const CreateNodeArgs& args)
             } else if ( WriteNode* isWriter = dynamic_cast<WriteNode*>( _imp->effect.get() ) ) {
                 loadedEmbeddedNode = isWriter->getEmbeddedWriter();
             }
-            loadKnobs(*serialization, false, loadedEmbeddedNode);
+            loadKnobs(*serialization, false, loadedEmbeddedNode, false /*overScriptValues*/, true /*creatingNode*/);
             // a PyPlug converted to a Group: Export as PyPlug proposes the ID, version, label... of the PyPlug (#1754)
             if ( !serialization->getConvertedPyPlugID().empty() ) {
                 QMutexLocker k(&_imp->pyPluginInfoMutex);

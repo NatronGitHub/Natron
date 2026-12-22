@@ -137,8 +137,11 @@ public:
     // With overScriptValues, the node was made by the script of a PyPlug, and the serialization is the whole state that
     // the node had when it was saved: a knob that the serialization doesn't have gets its default value, and the
     // expressions and links that it doesn't have are removed (the alias links made by the script are kept).
+    // With creatingNode, the node is being created from the serialization (a project load, a paste: load()): a Tracker
+    // point that a file of Natron 2.5 didn't save gets the value that Natron 2.5 gave it (#3160).
     void loadKnobs(const NodeSerialization & serialization, bool updateKnobGui = false,
-                   const NodePtr& loadedEmbeddedNode = NodePtr(), bool overScriptValues = false);
+                   const NodePtr& loadedEmbeddedNode = NodePtr(), bool overScriptValues = false,
+                   bool creatingNode = false);
 
     // The Engine part of loading a preset onto this node, and of its Redo (LoadNodePresetsCommand::redo()): loads the
     // preset's values (loadKnobs()), rebuilds the user knobs, calls afterLoad (the command's multi-instance children),

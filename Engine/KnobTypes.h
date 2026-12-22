@@ -741,8 +741,9 @@ public:
     /**
      * @brief A keyframe at time whose option optionID is not one of the options, as a loaded project has it (a Python
      * project, ChoiceParam.setValueAtTime()): the keyframe gets the default, or the first option, keeps optionID
-     * (it gets the option if the plug-in adds it), and a warning goes to the load log. For a menu whose options are
-     * known when the project loads (hasKnownOptions()).
+     * (it gets the option if the plug-in adds it), and a warning goes to the load log: when the load has finished if an
+     * input of the node is not connected (the option may come with it), as in an .ntp load (restoreKeyframeOptions()),
+     * else now. For a menu whose options are known when the project loads (hasKnownOptions()).
      **/
     void setKeyframeOfMissingOption(double time, int dimension, const std::string& optionID);
 
@@ -795,15 +796,17 @@ public:
      * @brief The option optionID, from a project or Python, does not exist (#2072): print a warning, and write it in
      * the log, naming the node, the parameter, optionID and the option used instead (what).
      **/
-    void warnMissingOption(const std::string& optionID, MissingOptionEnum what, const ChoiceOption& used) const;
+    void warnMissingOption(const std::string& optionID, MissingOptionEnum what, const ChoiceOption& used,
+                           bool inputNotConnected = false) const;
 
     /**
      * @brief As warnMissingOption(), for the keyframe at time of a loaded project: its option optionID does not exist,
      * or, if optionID is empty (a file that saved no option IDs), its index savedIndex is not an option. what is
-     * eMissingOptionUsingDefault or eMissingOptionUsingFirst.
+     * eMissingOptionUsingDefault or eMissingOptionUsingFirst. inputNotConnected (for both): an input of the node is
+     * not connected, the option may come with it, which the warning says instead of "does not exist".
      **/
     void warnMissingKeyframeOption(double time, const std::string& optionID, int savedIndex, MissingOptionEnum what,
-                                   const ChoiceOption& used) const;
+                                   const ChoiceOption& used, bool inputNotConnected = false) const;
 
     /**
      * @brief When set the menu will have a "New" entry which the user can select to create a new entry on its own.
@@ -947,6 +950,10 @@ private:
     // MissingKeyframeOption::defaultAtLoadEnd of the keyframe of dim at time
     bool defaultAtLoadEnd_locked(int dim, double time) const;
 
+    // an input of the node of the knob, neither a mask nor optional, is not connected: the options that the plug-in
+    // sets may still change (#3152)
+    bool hasUnconnectedInput() const;
+
     // the curve of the keyframes of dim: the GUI curve on the main thread while the sets are queued (it has their
     // keyframes, addQueuedKeyFrameToGuiCurve()), else the internal curve
     CurvePtr keyframeCurve(int dim) const;
@@ -1040,11 +1047,16 @@ private:
         // it while the node loads, and gets the default, with a warning, if the option is still missing when the load
         // has finished (forgetSavedOption()), as a removed option does.
         bool defaultAtLoadEnd = false;
+        // The load gave the keyframe the default, as its option is not one of the options of the menu, while an input
+        // was not connected (restoreKeyframeOptions(), setKeyframeOfMissingOption()): the warning comes when the load
+        // has finished (forgetSavedOption()), if the option is still missing then, as for the value. Not copied to
+        // another knob.
+        bool warnAtLoadEnd = false;
 
         bool operator==(const MissingKeyframeOption& other) const
         {
             return (id == other.id) && (index == other.index) && (provisional == other.provisional) &&
-                   (defaultAtLoadEnd == other.defaultAtLoadEnd);
+                   (defaultAtLoadEnd == other.defaultAtLoadEnd) && (warnAtLoadEnd == other.warnAtLoadEnd);
         }
     };
     std::vector<std::map<double, MissingKeyframeOption> > _missingKeyframeOptions; // protected by _entriesMutex

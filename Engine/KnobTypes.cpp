@@ -689,7 +689,9 @@ KnobChoice::cloneMissingKeyframeOptions(KnobI* other,
                 if (it->second.provisional) {
                     continue;
                 }
-                options[it->first + offset] = it->second;
+                MissingKeyframeOption& option = options[it->first + offset];
+                option = it->second;
+                option.warnAtLoadEnd = false; // (the load of other warns)
             }
         }
         if ( dim < (int)_missingKeyframeOptions.size() ) {
@@ -1784,6 +1786,7 @@ KnobChoice::forgetSavedOption()
         int index = 0;
         MissingOptionEnum what = eMissingOptionUsingDefault;
         ChoiceOption used;
+        bool warnOnly = false; // the keyframe already has the replacement
     };
     std::vector<Replaced> replaced;
     std::vector<std::pair<int, double> > kept; // (dimension, time)
@@ -1793,6 +1796,10 @@ KnobChoice::forgetSavedOption()
     const int value = isAnimated(0) ? -1 : getValue();
     std::string missingOption;
     ChoiceOption used;
+    // the option may come with an input that is not connected (#3152): the warnings say so, as for the keyframes whose
+    // warning waited for the end of the load (restoreKeyframeOptions()); not for a StrChoice param, whose options are
+    // the plug-in's
+    const bool inputNotConnected = (_optionRestoration != eOptionRestorationExactIDOrDefault) && hasUnconnectedInput();
     {
         QMutexLocker k(&_entriesMutex);
 
@@ -1806,6 +1813,22 @@ KnobChoice::forgetSavedOption()
             std::map<double, MissingKeyframeOption>& missing = _missingKeyframeOptions[dim];
             for (std::map<double, MissingKeyframeOption>::iterator it = missing.begin(); it != missing.end(); ) {
                 MissingKeyframeOption& option = it->second;
+                if (option.warnAtLoadEnd) {
+                    // the load gave the keyframe the default (restoreKeyframeOptions()), and its option is still
+                    // missing (it would have no entry if the plug-in had set it since): the warning
+                    option.warnAtLoadEnd = false;
+                    if ( isOption_locked(option.index) ) {
+                        Replaced r;
+                        r.dim = (int)dim;
+                        r.time = it->first;
+                        r.optionID = option.id;
+                        r.index = option.index;
+                        r.what = (option.index == defaultIndex) ? eMissingOptionUsingDefault : eMissingOptionUsingFirst;
+                        r.used = _entries[option.index];
+                        r.warnOnly = true;
+                        replaced.push_back(r);
+                    }
+                }
                 if (!option.provisional) {
                     ++it;
                 } else if (option.defaultAtLoadEnd) {
@@ -1858,7 +1881,7 @@ KnobChoice::forgetSavedOption()
         replaced.push_back(r);
     }
     for (std::size_t i = 0; i < replaced.size(); ++i) {
-        {
+        if (!replaced[i].warnOnly) {
             // a restoration: the keyframe keeps its option (keyframeSet_virtual()), and the plug-in gets no
             // instance-changed action for it (as remapKeyframeOptions())
             RestoringValueScope restoring(this);
@@ -1866,11 +1889,33 @@ KnobChoice::forgetSavedOption()
             setValueAtTime(replaced[i].time, replaced[i].index, ViewSpec::all(), replaced[i].dim);
             unblockValueChanges();
         }
-        warnMissingKeyframeOption(replaced[i].time, replaced[i].optionID, replaced[i].saved, replaced[i].what, replaced[i].used);
+        warnMissingKeyframeOption(replaced[i].time, replaced[i].optionID, replaced[i].saved, replaced[i].what, replaced[i].used,
+                                  inputNotConnected);
     }
     if ( !missingOption.empty() ) {
-        warnMissingOption(missingOption, (value == defaultIndex) ? eMissingOptionUsingDefault : eMissingOptionUsingFirst, used);
+        warnMissingOption(missingOption, (value == defaultIndex) ? eMissingOptionUsingDefault : eMissingOptionUsingFirst, used,
+                          inputNotConnected);
     }
+}
+
+bool
+KnobChoice::hasUnconnectedInput() const
+{
+    const EffectInstance* effect = dynamic_cast<const EffectInstance*>( getHolder() );
+    const NodePtr node = effect ? effect->getNode() : NodePtr();
+
+    if (!node) {
+        return false;
+    }
+    // an optional input (e.g. the A input of a Merge, which is often left empty) doesn't count: a menu that follows
+    // an input follows a required one
+    for (int i = 0; i < node->getNInputs(); ++i) {
+        if ( !effect->isInputMask(i) && !effect->isInputOptional(i) && !node->getInput(i) ) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 bool
@@ -1903,15 +1948,18 @@ optionLabel(const ChoiceOption& option)
 void
 KnobChoice::warnMissingOption(const std::string& optionID,
                               MissingOptionEnum what,
-                              const ChoiceOption& used) const
+                              const ChoiceOption& used,
+                              bool inputNotConnected) const
 {
     QString format;
     switch (what) {
     case eMissingOptionUsingDefault:
-        format = tr("Warning: parameter \"%1\" (%2): the option \"%3\" does not exist, using the default \"%4\".");
+        format = inputNotConnected ? tr("Warning: parameter \"%1\" (%2): the option \"%3\" is not available while an input is not connected, using the default \"%4\".")
+                 : tr("Warning: parameter \"%1\" (%2): the option \"%3\" does not exist, using the default \"%4\".");
         break;
     case eMissingOptionUsingFirst:
-        format = tr("Warning: parameter \"%1\" (%2): the option \"%3\" does not exist, and neither does the default: using the first option \"%4\".");
+        format = inputNotConnected ? tr("Warning: parameter \"%1\" (%2): the option \"%3\" is not available while an input is not connected, and neither is the default: using the first option \"%4\".")
+                 : tr("Warning: parameter \"%1\" (%2): the option \"%3\" does not exist, and neither does the default: using the first option \"%4\".");
         break;
     case eMissingOptionUnchanged:
         format = tr("Warning: parameter \"%1\" (%2): the option \"%3\" does not exist, the value stays \"%4\".");
@@ -1932,12 +1980,16 @@ KnobChoice::warnMissingKeyframeOption(double time,
                                       const std::string& optionID,
                                       int savedIndex,
                                       MissingOptionEnum what,
-                                      const ChoiceOption& used) const
+                                      const ChoiceOption& used,
+                                      bool inputNotConnected) const
 {
     assert(what == eMissingOptionUsingDefault || what == eMissingOptionUsingFirst);
     const bool first = (what == eMissingOptionUsingFirst);
     QString format;
-    if ( optionID.empty() ) {
+    if ( !optionID.empty() && inputNotConnected ) {
+        format = first ? tr("Warning: parameter \"%1\" (%2): the option \"%4\" of the keyframe at frame %3 is not available while an input is not connected, and neither is the default: using the first option \"%5\".")
+                 : tr("Warning: parameter \"%1\" (%2): the option \"%4\" of the keyframe at frame %3 is not available while an input is not connected, using the default \"%5\".");
+    } else if ( optionID.empty() ) {
         format = first ? tr("Warning: parameter \"%1\" (%2): the keyframe at frame %3 has the option index %4, which is not an option, and the default is not one either: using the first option \"%5\".")
                  : tr("Warning: parameter \"%1\" (%2): the keyframe at frame %3 has the option index %4, which is not an option, using the default \"%5\".");
     } else {
@@ -2176,6 +2228,14 @@ KnobChoice::setKeyframeOfMissingOption(double time,
                                        int dimension,
                                        const std::string& optionID)
 {
+    // as in an .ntp load (restoreKeyframeOptions()): while an input is not connected, the option may come with it, and
+    // the warning comes when the load has finished, at the end of the node tree that the script creates
+    // (AppInstance::notifyInputsConnectedInNodeTree(), forgetSavedOption()), if the option is still missing then
+    // (#3152)
+    const KnobHolder* holder = getHolder();
+    const AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
+    const bool warnAtLoadEnd = app && app->isCreatingNodeTree() && (_optionRestoration != eOptionRestorationExactIDOrDefault) &&
+                               hasUnconnectedInput();
     // read the default before locking _entriesMutex (it locks the values)
     const int defaultIndex = getDefaultValue(0);
     int index = (defaultIndex >= 0) ? defaultIndex : 0;
@@ -2192,13 +2252,18 @@ KnobChoice::setKeyframeOfMissingOption(double time,
             used = _entries[index];
         }
         setMissingKeyframeOption_locked(dimension, time, optionID, index);
+        if (warnAtLoadEnd) {
+            _missingKeyframeOptions[dimension][time].warnAtLoadEnd = true;
+        }
     }
     {
         // a restoration: the keyframe keeps its option (keyframeSet_virtual())
         RestoringValueScope restoring(this);
         setValueAtTime(time, index, ViewSpec::all(), dimension);
     }
-    warnMissingKeyframeOption(time, optionID, -1, what, used);
+    if (!warnAtLoadEnd) {
+        warnMissingKeyframeOption(time, optionID, -1, what, used);
+    }
 }
 
 void
@@ -2206,6 +2271,11 @@ KnobChoice::restoreKeyframeOptions(const KeyframeOptionIDs& keyframeOptionIDs)
 {
     // the options are there when the project loads: a saved option that is not one of them was removed
     const bool knownOptions = hasKnownOptions();
+    // the options of a menu that the plug-in described may still change when the inputs are connected (a layer menu
+    // whose options the plug-in sets only when a clip changes, #3152): while an input is not connected (during a
+    // project load, until the load has finished), its warning comes when the load has finished (forgetSavedOption()),
+    // if the option is still missing then
+    const bool warnAtLoadEnd = (_optionRestoration != eOptionRestorationExactIDOrDefault) && hasUnconnectedInput();
     // read the default before locking _entriesMutex (it locks the values)
     const int defaultIndex = getDefaultValue(0);
     const int nDims = getDimension();
@@ -2283,6 +2353,10 @@ KnobChoice::restoreKeyframeOptions(const KeyframeOptionIDs& keyframeOptionIDs)
                     if ( !optionID.empty() ) {
                         // the keyframe keeps its option, which it gets if the plug-in adds it (remapKeyframeOptions())
                         setMissingKeyframeOption_locked(dim, it->getTime(), optionID, index);
+                        if (warn && warnAtLoadEnd) {
+                            _missingKeyframeOptions[dim][it->getTime()].warnAtLoadEnd = true;
+                            warn = false;
+                        }
                     }
                 } else {
                     warn = false;

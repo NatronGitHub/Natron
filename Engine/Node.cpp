@@ -1709,7 +1709,8 @@ void
 Node::loadKnobs(const NodeSerialization & serialization,
                 bool updateKnobGui,
                 const NodePtr& loadedEmbeddedNode,
-                bool overScriptValues)
+                bool overScriptValues,
+                bool creatingNode)
 {
     ///Only called from the main thread
     assert( QThread::currentThread() == qApp->thread() );
@@ -1758,10 +1759,19 @@ Node::loadKnobs(const NodeSerialization & serialization,
                 }
             }
         }
-        if ( !loadKnob(knob, serialization, updateKnobGui) && savable && knob->getIsPersistent() ) {
-            // not saved: it had its default value, with no expression and no link (NodeSerialization)
-            for (int d = 0; d < knob->getDimension(); ++d) {
-                knob->resetToDefaultValue(d);
+        if ( !loadKnob(knob, serialization, updateKnobGui) ) {
+            if ( savable && knob->getIsPersistent() ) {
+                // not saved: it had its default value, with no expression and no link (NodeSerialization)
+                for (int d = 0; d < knob->getDimension(); ++d) {
+                    knob->resetToDefaultValue(d);
+                }
+            }
+            // a new node from a project or a copy (the clipboard) of Natron 2.5 (a PyPlug:
+            // AppInstance::createNodeInternal()). Not a preset, nor the saved values of a PyPlug's inner nodes over its
+            // script's: there the knob keeps its value, as Natron 2.5 kept it.
+            if ( creatingNode && _imp->trackContext && knob->getIsPersistent() &&
+                 ( !serialization.isSavedByNatron26OrLater() || ( getApp() && getApp()->getProject()->isLoadingProjectOlderThan26() ) ) ) {
+                _imp->trackContext->keepNatron25DefaultValue(knob);
             }
         }
     }
