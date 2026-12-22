@@ -371,7 +371,8 @@ protected:
 // can't be aborted. window, if not null, is the region to render (pixels), instead of the whole region of
 // definition. requestPass false renders without a request pass, as an analysis render (like the tracker's,
 // TrackerFrameAccessor), where each effect computes its inputs' regions of interest as it renders. isFrameRender true
-// renders as a render thread's frame (ParallelRenderArgsSetter): its OpenGL actions may wait for a context. Returns
+// renders as a render thread's frame (ParallelRenderArgsSetter): its OpenGL actions may wait for a context.
+// mipmapLevel, if not 0, renders at the scale 1/2^mipmapLevel instead (window is then in the pixels of that scale). Returns
 // the rendered image, or a null image if the render failed.
 inline NATRON_NAMESPACE::ImagePtr
 renderFrame(const NATRON_NAMESPACE::NodePtr& node,
@@ -381,12 +382,12 @@ renderFrame(const NATRON_NAMESPACE::NodePtr& node,
             const NATRON_NAMESPACE::RectI* window = nullptr,
             int viewIndex = 0,
             bool requestPass = true,
-            bool isFrameRender = false)
+            bool isFrameRender = false,
+            unsigned int mipmapLevel = 0)
 {
     NATRON_NAMESPACE_USING
     EffectInstancePtr effect = node->getEffectInstance();
     const ViewIdx view(viewIndex);
-    const unsigned int mipmapLevel = 0;
     const RenderScale scale = RenderScale::fromMipmapLevel(mipmapLevel);
     RectD rod;
     bool isProjectFormat;
