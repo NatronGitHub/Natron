@@ -479,6 +479,14 @@ public:
 
     qint64 getProjectCreationTime() const;
 
+    /**
+     * @brief The start of the cache IDs of the nodes of this project (see Node::getCacheID()), made from its creation
+     * time, which is saved in the project file. The viewer cache and the disk cache keep their entries across sessions,
+     * by cache ID: the cache IDs of two projects must differ, else a node of one removes the entries of the node with
+     * the same name in the other one (#2173).
+     **/
+    std::string getCacheIDPrefix() const;
+
 
     /**
      * @brief Called exclusively by the Node class when it needs to retrieve the shared ptr

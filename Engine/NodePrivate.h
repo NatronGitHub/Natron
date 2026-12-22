@@ -367,8 +367,8 @@ public:
     std::string scriptName; //node name internally and as visible to python
     std::string label; // node label as visible in the GUI
 
-    ///The cacheID is the first script name that was given to a node
-    ///it is then used in the cache to identify images that belong to this node
+    ///The cacheID is the first fully qualified name that was given to a node, after the prefix of its project
+    ///(Project::getCacheIDPrefix(), #2173); it is then used in the cache to identify images that belong to this node
     ///In order for the cache to be persistent, the cacheID is serialized with the node
     ///and 2 live nodes of this process (in any group or project) cannot have the same cacheID. A node is never
     ///assigned a retired cacheID either: that of a node destroyed by this process while its project was open

@@ -34,6 +34,7 @@
 #include "Engine/GroupOutput.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/NodeSerialization.h"
+#include "Engine/Project.h"
 #include "Engine/PythonObjectRef.h"
 
 NATRON_NAMESPACE_ENTER
@@ -83,6 +84,16 @@ availableScriptName(const NodeCollection& group,
     });
 }
 
+// True if the cache ID was given by the project (see Project::getCacheIDPrefix())
+static bool
+isCacheIDOfProject(const std::string& cacheID,
+                   const AppInstancePtr& app)
+{
+    const std::string prefix = app ? app->getProject()->getCacheIDPrefix() : std::string();
+
+    return cacheID.compare(0, prefix.size(), prefix) == 0;
+}
+
 void
 Node::initNodeScriptName(const NodeSerialization* serialization, const QString& fixedName)
 {
@@ -110,9 +121,11 @@ Node::initNodeScriptName(const NodeSerialization* serialization, const QString& 
         // The serialized cache ID keeps the cache entries of the node valid (e.g. those of the disk cache, from the
         // last time the project was opened), unless another node has it: a copy of a node (pasted, or put into a
         // group with Ctrl+G), or a node of another project of this process (#1855). setScriptName() below then
-        // gives the node another one.
+        // gives the node another one. So does a cache ID that another project gave (pasted from another project), or
+        // that has no project prefix (saved by Natron 2.5, whose disk caches 2.6 does not restore, #2173).
         const std::string& serializedCacheID = serialization->getCacheID();
-        if ( group && !serializedCacheID.empty() && appPTR->reserveCacheID(serializedCacheID) ) {
+        if ( group && !serializedCacheID.empty() && isCacheIDOfProject( serializedCacheID, getApp() ) &&
+             appPTR->reserveCacheID(serializedCacheID) ) {
             QMutexLocker k(&_imp->nameMutex);
             assert(!_imp->cacheIDReserved);
             _imp->cacheID = serializedCacheID;
@@ -430,12 +443,15 @@ Node::setNameInternal(const std::string& name,
     std::string fullySpecifiedName = getFullyQualifiedName();
 
     if (mustSetCacheID) {
-        // Unique in the process, not only in the group: see AppManager::reserveCacheID() (#1855)
-        std::string cacheID = fullySpecifiedName;
+        // Unique in the process, not only in the group: see AppManager::reserveCacheID() (#1855); and unique across
+        // the projects of all sessions, with the prefix of the project: see Project::getCacheIDPrefix() (#2173)
+        const AppInstancePtr app = getApp();
+        const std::string baseCacheID = ( app ? app->getProject()->getCacheIDPrefix() : std::string() ) + fullySpecifiedName;
+        std::string cacheID = baseCacheID;
         int i = 1;
         while ( !appPTR->reserveCacheID(cacheID) ) {
             std::stringstream ss;
-            ss << fullySpecifiedName;
+            ss << baseCacheID;
             ss << i;
             cacheID = ss.str();
             ++i;

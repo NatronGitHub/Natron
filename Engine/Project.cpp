@@ -4188,6 +4188,13 @@ Project::getProjectCreationTime() const
     return _imp->projectCreationTime.toMSecsSinceEpoch();
 }
 
+std::string
+Project::getCacheIDPrefix() const
+{
+    // Script names have no '/'
+    return QString::number(getProjectCreationTime(), 16).toStdString() + '/';
+}
+
 inline ViewerColorSpaceEnum colorspaceParamIndexToEnum(int index)
 {
     switch (index) {
