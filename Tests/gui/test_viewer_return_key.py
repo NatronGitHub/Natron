@@ -7,6 +7,8 @@ import NatronGuiTest
 from natrontest import *
 
 NatronGuiTest.requireInteractive("the Return key acts only while the viewer has the real keyboard focus")
+# ctest gives the interactive tests the real focus (NATRON_TEST_NO_FOCUS=0, Tests/CMakeLists.txt)
+check(not synthetic_focus(), "the synthetic focus (NATRON_TEST_NO_FOCUS): this test needs the real one")
 
 CONSTANT = "net.sf.openfx.ConstantPlugin"
 require_plugin(CONSTANT)

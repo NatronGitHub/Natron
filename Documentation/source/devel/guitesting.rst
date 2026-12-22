@@ -670,7 +670,9 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    Skip the test (exit status 77) unless the environment variable ``NATRON_TEST_INTERACTIVE`` is ``1``.
    A test that needs the real keyboard focus or mouse (which the synthetic events of this module do not
    use) calls it first, and has the line ``# NatronGuiTest: interactive``, which gives it the ctest label
-   ``gui-interactive`` (in addition to ``gui``). They are meant for a display that no user works on, e.g. a
+   ``gui-interactive`` (in addition to ``gui``), and ``ctest`` runs it with the real focus
+   (``NATRON_TEST_NO_FOCUS=0``; set it too to run the test by hand: under the synthetic focus, the
+   default in test mode, it fails). They are meant for a display that no user works on, e.g. a
    CI job under Xvfb that sets the variable, or a virtual machine; on a desktop, they only run when the
    user opts in, because they take the keyboard and mouse. The Linux job of ``.github/workflows/ci.yml``
    sets ``NATRON_TEST_INTERACTIVE=1``.

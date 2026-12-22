@@ -4,8 +4,9 @@
 # viewer and the node graph (inside Natron the focus follows the mouse, which must not activate Natron's window), and
 # real keys are typed (XTest): the player keys, D, a modifier, Ctrl+Z. No Natron widget gets a key event (an application
 # event filter counts them), the frame, the nodes and the undo history don't change, and the other window gets the keys.
-# Then Natron's window is active again, and the same keys reach it (with the real focus: NatronGuiTest's synthetic focus
-# never activates the window). X11 only (XTest through ctypes): skipped on other platforms.
+# Then Natron's window is active again, and the same keys reach it (the real focus, which ctest gives the interactive
+# tests: NatronGuiTest's synthetic focus never activates the window). X11 only (XTest through ctypes): skipped on other
+# platforms.
 # NatronGuiTest: interactive
 import ctypes
 import ctypes.util
@@ -126,8 +127,11 @@ undo_text = undo_action_text()
 main = [w for w in top_level_widgets() if w.metaObject().className() == "Natron::Gui"][0]
 gl = [w for w in all_widgets() if w.metaObject().className() == "Natron::ViewerGL" and w.isVisible()][0]
 graph = [w for w in all_widgets() if w.metaObject().className() == "Natron::NodeGraph" and w.isVisible()][0]
-synthetic = synthetic_focus()
-print("focus: %s; active window: %r" % ("synthetic" if synthetic else "real", QtWidgets.QApplication.activeWindow()))
+print("focus: %s; active window: %r" % ("synthetic" if synthetic_focus() else "real",
+                                        QtWidgets.QApplication.activeWindow()))
+# the control below needs the real focus, which ctest gives the interactive tests (NATRON_TEST_NO_FOCUS=0,
+# Tests/CMakeLists.txt): without it, "Natron got no key event" would also pass if no key reached Natron at all
+check(not synthetic_focus(), "the synthetic focus (NATRON_TEST_NO_FOCUS): this test needs the real one")
 
 # another application's window takes the focus
 root = x11.XDefaultRootWindow(display)
@@ -179,16 +183,15 @@ try:
     x11.XDestroyWindow(display, other)
     x11.XSync(display, 0)
     process(0.5)
-    if not synthetic:
-        # the control: with Natron's window active, the same keys reach it
-        main.activateWindow()
-        wait_until(lambda: QtWidgets.QApplication.activeWindow() is not None, 5.0,
-                   step=lambda: process(0.1))
-        check(QtWidgets.QApplication.activeWindow() is not None, "Natron's window could not be activated again")
-        move_pointer(graph)
-        type_keys(("Right",))
-        print("Natron active again, Right typed: %d key events %r" % (len(counter.events), counter.events[:8]))
-        check(counter.events, "with its window active, Natron got no key event: the counter sees nothing")
+    # the control: with Natron's window active, the same keys reach it
+    main.activateWindow()
+    wait_until(lambda: QtWidgets.QApplication.activeWindow() is not None, 5.0,
+               step=lambda: process(0.1))
+    check(QtWidgets.QApplication.activeWindow() is not None, "Natron's window could not be activated again")
+    move_pointer(graph)
+    type_keys(("Right",))
+    print("Natron active again, Right typed: %d key events %r" % (len(counter.events), counter.events[:8]))
+    check(counter.events, "with its window active, Natron got no key event: the counter sees nothing")
 finally:
     QtWidgets.QApplication.instance().removeEventFilter(counter)
     xtst.XTestFakeMotionEvent(display, -1, pointer[0].value, pointer[1].value, 0)
