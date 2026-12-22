@@ -1,7 +1,9 @@
 # A paste of nodes whose expressions name other pasted nodes: each copied expression names the copies, where the name
 # is a whole name of a top-level node. The new name replaced every occurrence of the old one in the text, so that a
 # paste of Ref, renamed Ref1, also turned Ref10 into Ref110, and the name of a node inside a Group (Group1.Ref) into
-# that of another node.
+# that of another node. Neither the paste nor the destroy of the copies prints a Python traceback: the re-checks of the
+# invalid expressions that each destroy makes printed the error of the copied expression, which names the destroyed
+# copy of Ref, and that of the expression of the destroyed copy of X, whose node had no Python variable any more.
 from natrontest import *
 
 MERGE = "net.sf.openfx.MergePlugin"
@@ -41,7 +43,11 @@ for first, second in ((ref, x), (x, ref)):
     expected = expected.replace("thisGroup.Ref.", "thisGroup.%s." % name)
     check(expr == expected, "copied %s then %s: the copied expression is %r, not %r"
           % (first.getScriptName(), second.getScriptName(), expr, expected))
+    check_no_traceback("copied %s then %s: the paste" % (first.getScriptName(), second.getScriptName()))
     for n in new:
         n.destroy()
     wait_idle()
+    # the re-checks of the destroys: the expression of the copy of X names the destroyed copy of Ref, and is the
+    # expression of a destroyed node
+    check_no_traceback("copied %s then %s: the destroy of the copies" % (first.getScriptName(), second.getScriptName()))
 print("a pasted expression names the copies of the pasted nodes, by whole names")

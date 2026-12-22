@@ -100,6 +100,7 @@ CLANG_DIAG_ON(unknown-pragmas)
 #include "Engine/ReadNode.h"
 #include "Engine/Settings.h"
 #include "Engine/TrackerContext.h"
+#include "Engine/TrackMarker.h"
 #include "Engine/WriteNode.h"
 
 #include "Global/GitVersion.h" // GIT_COMMIT
@@ -4232,6 +4233,36 @@ AppInstance::removeInvalidExpressionKnob(const KnobI* knob)
     }
 }
 
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// Whether knob is a parameter of a deleted node (being destroyed, or kept for an undo), of a track of a deleted Tracker,
+// or of a node inside a deleted Group: its expression can't be valid, since the Python variable of the node is gone
+// (deactivate() deletes it), and Node::activate() checks it again when an undo restores the node, once that variable is
+// declared again.
+bool
+isKnobOfDeletedNode(const KnobI& knob)
+{
+    NodePtr node;
+    KnobHolder* holder = knob.getHolder();
+    if ( const EffectInstance * effect = dynamic_cast<const EffectInstance * >(holder) ) {
+        node = effect->getNode();
+    } else if ( const TrackMarker * track = dynamic_cast<const TrackMarker * >(holder) ) {
+        const TrackerContextPtr context = track->getContext();
+        node = context ? context->getNode() : NodePtr();
+    }
+    while (node) {
+        if ( node->isDeleted() ) {
+            return true;
+        }
+        const NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( node->getGroup() );
+        node = group ? group->getNode() : NodePtr();
+    }
+
+    return false;
+}
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
 void
 AppInstance::recheckInvalidExpressions()
 {
@@ -4251,12 +4282,16 @@ AppInstance::recheckInvalidExpressions()
     std::set<KnobIPtr> validKnobs;
 
     for (std::list<KnobIPtr>::iterator it = knobs.begin(); it != knobs.end(); ++it) {
+        // a deleted node's parameter stays invalid, and in the list, until an undo restores the node
+        if ( isKnobOfDeletedNode(**it) ) {
+            continue;
+        }
         if ( (*it)->checkInvalidExpressions() ) {
             validKnobs.insert(*it);
         }
     }
     {
-        // Remove only the knobs that became valid (and the deleted ones): a knob may have been added
+        // Remove only the knobs that became valid (and the knobs that no longer exist): a knob may have been added
         // while the expressions were re-checked, e.g. by an expression that failed meanwhile (#1542)
         QMutexLocker k(&_imp->invalidExprKnobsMutex);
         for (std::list<KnobIWPtr>::iterator it = _imp->invalidExprKnobs.begin(); it != _imp->invalidExprKnobs.end();) {

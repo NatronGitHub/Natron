@@ -685,7 +685,9 @@ struct KnobHelperPrivate
         }
     }
 
-    void parseListenersFromExpression(int dimension);
+    // logFailure: whether a failure of the script is logged (qDebug); not for an expression whose trial already
+    // failed, whose error it is and which keeps it (a re-check would log it again each time)
+    void parseListenersFromExpression(int dimension, bool logFailure);
 
     std::string declarePythonVariables(bool addTab, int dimension, const std::string& expression);
 
@@ -3421,7 +3423,8 @@ KnobHelperPrivate::declarePythonVariables(bool addTab,
 } // KnobHelperPrivate::declarePythonVariables
 
 void
-KnobHelperPrivate::parseListenersFromExpression(int dimension)
+KnobHelperPrivate::parseListenersFromExpression(int dimension,
+                                                bool logFailure)
 {
     //Extract pointers to knobs referred to by the expression
     //Our heuristic is quite simple: we replace in the python code all calls to:
@@ -3483,7 +3486,7 @@ KnobHelperPrivate::parseListenersFromExpression(int dimension)
     // frame, doesn't: at frame 0 (1 / frame) or at the top level. The expression is valid: it registers what the script
     // registered before it failed (nothing, when the expression failed), and is not refused. A project load
     // (KnobSerialization::restoreExpressions()) would skip the expressions of the knob's other dimensions.
-    if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, NULL, globals) ) {
+    if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, NULL, globals) && logFailure ) {
         qDebug() << "the parameters that an expression reads are not all registered:" << error.c_str();
     }
     Py_DECREF(globals);
@@ -3495,7 +3498,7 @@ KnobHelper::validateExpression(const std::string& expression,
                                bool hasRetVariable,
                                std::string* resultAsString)
 {
-    return validateExpressionInternal(expression, dimension, hasRetVariable, resultAsString, false);
+    return validateExpressionInternal(expression, dimension, hasRetVariable, resultAsString, false /*install*/);
 }
 
 static bool catchErrors(PyObject* mainModule, std::string* error);
@@ -3623,8 +3626,23 @@ KnobHelper::validateExpressionInternal(const std::string& expression,
         PyErr_Clear();
         PyObject *ret = callExpressionFunction( function, getCurrentTime(), getCurrentView() ); // new reference
         if (!ret) {
-            if ( catchErrors(NATRON_PYTHON_NAMESPACE::getMainModule(), &error) ) {
+            // The trial keeps its error, which it doesn't print, as before it called the function: the expression's
+            // state (shown in its parameter, and printed by an evaluation that fails, executeExpression()), the
+            // message of the exception that a caller gets (the Edit Expression dialog, which checks the text at each
+            // keystroke, shows it; Python's setExpression() prints it), or nothing (a re-check, a load, a rename).
+            // A SystemExit is an error too (sys.exit() typed in the dialog or a field must not quit Natron), except
+            // the one of a natron.quit() that the expression calls at the -t prompt, which ends the session.
+            const bool quitAtPrompt = PyErr_Occurred() && PyErr_ExceptionMatches(PyExc_SystemExit) &&
+                                      appPTR->isQuitRequested() && appPTR->isPythonInterpreterRunning();
+            if ( !PyErr_Occurred() ) {
                 error = "the expression returned no value";
+            } else if (quitAtPrompt) {
+                catchErrors(NATRON_PYTHON_NAMESPACE::getMainModule(), &error); // exits
+            } else {
+                error = NATRON_PYTHON_NAMESPACE::takePythonException();
+                if ( error.empty() ) {
+                    error = "Python error";
+                }
             }
             // (never empty: an empty message means valid)
             assert( !error.empty() );
@@ -3732,7 +3750,7 @@ KnobHelper::checkInvalidExpressions()
 
     for (int i = 0; i < ndims; ++i) {
         if ( !exprToReapply[i].first.empty() ) {
-            setExpressionInternal(i, exprToReapply[i].first, exprToReapply[i].second, true, false);
+            setExpressionInternal(i, exprToReapply[i].first, exprToReapply[i].second, true /*clearResults*/, false /*failIfInvalid*/);
         }
         std::string err;
         if ( !isExpressionValid(i, &err) ) {
@@ -3880,7 +3898,7 @@ KnobHelper::setExpressionInternal(int dimension,
 
         if (installed) {
             EXPR_RECURSION_LEVEL();
-            _imp->parseListenersFromExpression(dimension);
+            _imp->parseListenersFromExpression( dimension, exprInvalid.empty() /*logFailure*/ );
         }
         if ( !exprInvalid.empty() ) {
             AppInstancePtr app = getHolder()->getApp();

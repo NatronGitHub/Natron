@@ -30,7 +30,9 @@ waits for the render without running an event loop), and the exit status must be
 Then NatronRenderer -t runs the commands of its prompt from stdin: the afterNodeCreated callback
 of the project calls natron.quit(4) when the prompt creates a node. The SystemExit raised in the
 callback must end the prompt once the callback has returned (the commands after it must not
-run), and the exit status must be 4.
+run), and the exit status must be 4. A third run types at the -t prompt an expression that calls natron.quit(5):
+its trial evaluation (setExpression()) must end the session with status 5, before the next command (an expression's
+other SystemExit, e.g. sys.exit(), is only an error of the expression).
 
 Exit status: 0 on success, 77 if the render part is skipped (the Read/Write PNG plug-ins of openfx-io
 are not available: set OFX_PLUGIN_PATH), 1 on failure. --debugger runs NatronRenderer under
@@ -95,6 +97,42 @@ for i in range(20):
 sys.stdout.write("prompt still running after natron.quit()\\n"); sys.stdout.flush()
 """
 
+# the commands typed at the -t prompt: an expression that calls natron.quit(5), checked when it is set
+PROMPT_EXPRESSION_STDIN = """
+import sys
+from NatronEngine import natron
+sys.stdout.write("prompt started\\n"); sys.stdout.flush()
+param = app.createNode("fr.inria.built-in.Dot").createDoubleParam("natronTestQuit", "Quit")
+param.setExpression("natron.quit(5)", False)
+sys.stdout.write("prompt still running after the expression's natron.quit()\\n"); sys.stdout.flush()
+"""
+
+
+def run_prompt_expression_quit(renderer, cmd_wrapper, out_dir):
+    """natron.quit() in an expression set at the -t prompt: returns True on success."""
+    stdin_path = os.path.join(out_dir, "prompt_expression_stdin.py")
+    with open(stdin_path, "w") as f:
+        f.write(PROMPT_EXPRESSION_STDIN)
+    cmd = cmd_wrapper + [renderer, "--no-settings", "-t"]
+    env = natronrunner.natron_env(out_dir, NATRON_NO_FP_TRAPS=os.environ.get("NATRON_NO_FP_TRAPS"))
+    status, out = natronrunner.run(cmd, env, TIMEOUT, stdin=stdin_path)
+    sys.stdout.write(out)
+    if status is None:
+        print("FAILED: timeout (-t prompt, expression)")
+        return False
+    print("NatronRenderer -t (expression) exited with status %d" % status)
+    ok = True
+    if "prompt started" not in out:
+        print("FAILED: the commands of the -t prompt did not run")
+        ok = False
+    if "prompt still running" in out:
+        print("FAILED: natron.quit() in an expression did not end the -t prompt")
+        ok = False
+    if status != 5:
+        print("FAILED: the exit status of the -t prompt should be 5, given to natron.quit() in the expression")
+        ok = False
+    return ok
+
 
 def run_prompt_quit(renderer, cmd_wrapper, out_dir):
     """natron.quit() in a callback while the -t prompt runs (#1292): returns True on success."""
@@ -147,7 +185,9 @@ def main(argv):
         if "SKIP:" in out:
             print("render part skipped: the PNG Read/Write plug-ins are not available (set OFX_PLUGIN_PATH to "
                   "openfx-io); the -t prompt part needs no plug-in")
-            return natronrunner.SKIP if run_prompt_quit(argv[1], cmd_wrapper, out_dir) else 1
+            prompt_ok = run_prompt_quit(argv[1], cmd_wrapper, out_dir)
+            prompt_ok = run_prompt_expression_quit(argv[1], cmd_wrapper, out_dir) and prompt_ok
+            return natronrunner.SKIP if prompt_ok else 1
         frames = [f for f in os.listdir(out_dir) if f.startswith("out_") and f.endswith(".png")]
         print("NatronRenderer exited with status %d after rendering %d of %d frames" % (status, len(frames), LAST_FRAME))
         ok = True
@@ -161,6 +201,8 @@ def main(argv):
             print("FAILED: natron.quit() in afterFrameRender should stop the render (at most %d frames)" % MAX_FRAMES)
             ok = False
         if not run_prompt_quit(argv[1], cmd_wrapper, out_dir):
+            ok = False
+        if not run_prompt_expression_quit(argv[1], cmd_wrapper, out_dir):
             ok = False
         if ok:
             print("renderer quit test passed")
