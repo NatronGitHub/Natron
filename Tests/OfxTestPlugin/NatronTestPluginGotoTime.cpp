@@ -19,9 +19,10 @@
 // The plug-in of Tests/OfxGotoTime_Test.cpp: net.natron.test.GotoTime, a generator that calls gotoTime
 // (OfxTimeLineSuiteV1, ofxTimeLine.h) in its actions, and records the status of each call, getTime and the value of its
 // animated "value" parameter right after it, in counters (times and values rounded to integers, statuses as OfxStatus;
-// the tests set the "...Status" counters to -1 first):
+// the tests set the "...Status" counters and "GotoTime.triggerTimeChanged" to -1 first):
 // - kOfxActionInstanceChanged of its "trigger" parameter, if "GotoTime.target" is not 0: gotoTime(that), as TrackerPM
-//   does while it tracks; "GotoTime.triggerStatus", "GotoTime.triggerTime", "GotoTime.triggerValue".
+//   does while it tracks; "GotoTime.triggerStatus", "GotoTime.triggerTime", "GotoTime.triggerValue", and
+//   "GotoTime.triggerTimeChanged", the "GotoTime.timeChanged" count at the end of the action.
 // - kOfxActionInstanceChanged of its "file" parameter (a file path), with the reason kOfxChangeTime, which Natron sends
 //   on a time change: counts them ("GotoTime.timeChanged") and records the time ("GotoTime.timeChangedTime"); if
 //   "GotoTime.nestedTarget" is not 0, gotoTime(that) in it: "GotoTime.nestedStatus", "GotoTime.nestedTime".
@@ -201,6 +202,7 @@ gotoTimeMain(bool isReader,
             const int target = natronTestGetCounter("GotoTime.target");
             if (target != 0) {
                 gotoTimeAndRecord(effect, target, "GotoTime.trigger");
+                natronTestSetCounter( "GotoTime.triggerTimeChanged", natronTestGetCounter("GotoTime.timeChanged") );
             }
         } else if ( (std::strcmp(name, "triggerMT") == 0) && (std::strcmp(reason, kOfxChangeTime) != 0) ) {
             gMultiThreadSuite->multiThread(gotoTimeThreadFunction, 2, (void*)effect);
