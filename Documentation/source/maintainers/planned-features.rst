@@ -9,6 +9,13 @@ does today and what goes wrong), the proposals with their trade-offs, and the
 questions still open. Once a design is chosen and implemented, its description
 moves to the chapter of its subsystem.
 
+The GPU renders of the bundled plug-ins (openfx-misc), and the host changes
+they call for, such as keeping images on the GPU between consecutive GPU
+nodes, have a chapter of their own, which also covers HIP and oneAPI, a later
+option that would need an OFX extension:
+:ref:`maint-gpu-plugins` gives the plan, its estimated gains, what is decided
+and the questions still open.
+
 .. _maint-planned-cache-eviction:
 
 Node cache eviction
