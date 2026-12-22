@@ -1548,6 +1548,15 @@ Settings::initializeKnobsNodeGraph()
                                                 "with the inputs and output nodes.") );
     _nodegraphTab->addKnob(_snapNodesToConnections);
 
+    _connectionHintsWithoutModifier = AppManager::createKnob<KnobBool>( this, tr("Connection hints without Ctrl") );
+    _connectionHintsWithoutModifier->setName("connectionHintsWithoutModifier");
+    _connectionHintsWithoutModifier->setHintToolTip( tr("When checked, dragging a node near another node or onto a link shows "
+                                                        "the connection hints, and releasing it makes the connection, "
+                                                        "without holding Ctrl (Cmd on macOS). "
+                                                        "When unchecked, the hints show only while Ctrl is held. "
+                                                        "The merge hint always needs Ctrl+Shift.") );
+    _nodegraphTab->addKnob(_connectionHintsWithoutModifier);
+
 
     _maxUndoRedoNodeGraph = AppManager::createKnob<KnobInt>( this, tr("Maximum undo/redo for the node graph") );
     _maxUndoRedoNodeGraph->setName("maxUndoRedo");
@@ -1920,6 +1929,7 @@ Settings::setDefaultValues()
     _autoScroll->setDefaultValue(false);
     _autoTurbo->setDefaultValue(false);
     _snapNodesToConnections->setDefaultValue(true);
+    _connectionHintsWithoutModifier->setDefaultValue(false);
     _useBWIcons->setDefaultValue(false);
     _maxUndoRedoNodeGraph->setDefaultValue(20, 0);
     _disconnectedArrowLength->setDefaultValue(30);
@@ -3479,6 +3489,12 @@ Settings::getDeepGroupColor(float *r,
     *r = _defaultDeepGroupColor->getValue(0);
     *g = _defaultDeepGroupColor->getValue(1);
     *b = _defaultDeepGroupColor->getValue(2);
+}
+
+bool
+Settings::areConnectionHintsWithoutModifier() const
+{
+    return _connectionHintsWithoutModifier->getValue();
 }
 
 bool

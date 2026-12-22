@@ -226,6 +226,9 @@ public:
 
     int getDisconnectedArrowLength() const;
 
+    // whether dragging a node in the node graph shows the connection hints without Ctrl
+    bool areConnectionHintsWithoutModifier() const;
+
     // whether a click on a node in the node graph opens its settings panel
     bool isSingleClickOpeningSettingsPanel() const;
 
@@ -675,6 +678,7 @@ private:
     KnobIntPtr _maxUndoRedoNodeGraph;
     KnobIntPtr _disconnectedArrowLength;
     KnobBoolPtr _singleClickOpensPanel;
+    KnobBoolPtr _connectionHintsWithoutModifier;
     KnobBoolPtr _hideOptionalInputsAutomatically;
     KnobBoolPtr _useInputAForMergeAutoConnect;
     KnobBoolPtr _usePluginIconsInNodeGraph;

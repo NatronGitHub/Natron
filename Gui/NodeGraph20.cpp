@@ -77,7 +77,7 @@ NodeGraph::checkForHints(bool shiftdown,
 {
     NodePtr internalNode = selectedNode->getNode();
     bool doMergeHints = shiftdown && controlDown;
-    bool doConnectionHints = controlDown;
+    bool doConnectionHints = controlDown || appPTR->getCurrentSettings()->areConnectionHintsWithoutModifier();
 
     //Ignore hints for backdrops
     BackdropGui* isBd = dynamic_cast<BackdropGui*>( selectedNode.get() );
