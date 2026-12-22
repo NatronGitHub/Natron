@@ -54,7 +54,17 @@ public:
 
     DotGui(QGraphicsItem *parent = 0);
 
+    // apply the Dot diameter preference
+    void refreshDiameter();
+
+    // the bounding box that the Dot has with the standard diameter (15), whatever the Dot diameter preference: its
+    // centre is that of the drawn disk, NodeGui::getSize() gives its size, and Backdrops contain it or not
+    virtual QRectF layoutRect() const OVERRIDE FINAL;
+
 private:
+
+    // bbox scaled by scale() around its centre
+    QRectF scaledAroundCenter(const QRectF & bbox) const;
 
 
     virtual void createGui() OVERRIDE FINAL;

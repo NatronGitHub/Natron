@@ -1250,6 +1250,17 @@ Settings::initializeKnobsNodeGraphColors()
     _linkWidth->setMaximum(20.);
     _nodegraphColorsTab->addKnob(_linkWidth);
 
+    _dotDiameter = AppManager::createKnob<KnobInt>( this, tr("Dot diameter") );
+    _dotDiameter->setName("dotDiameter");
+    _dotDiameter->setHintToolTip( tr("The diameter of the Dot nodes in the node graph, in pixels at zoom 1, scaled with "
+                                     "the interface on high-DPI screens like the nodes. Their click area and their links "
+                                     "follow it. A change never moves the centre of a Dot, so the links that were "
+                                     "straight stay straight.") );
+    _dotDiameter->disableSlider();
+    _dotDiameter->setMinimum(4);
+    _dotDiameter->setMaximum(60);
+    _nodegraphColorsTab->addKnob(_dotDiameter);
+
 
     _defaultNodeColor = AppManager::createKnob<KnobColor>(this, tr("Default node color"), 3);
     _defaultNodeColor->setName("defaultNodeColor");
@@ -2079,6 +2090,7 @@ Settings::setDefaultValues()
     _linkColor->setDefaultValue(0., 1);
     _linkColor->setDefaultValue(0., 2);
     _linkWidth->setDefaultValue(kNodeGraphDefaultLinkWidth);
+    _dotDiameter->setDefaultValue(15);
     _defaultNodeColor->setDefaultValue(0.7, 0);
     _defaultNodeColor->setDefaultValue(0.7, 1);
     _defaultNodeColor->setDefaultValue(0.7, 2);
@@ -3954,10 +3966,16 @@ Settings::getLinkWidth() const
     return _linkWidth->getValue();
 }
 
+int
+Settings::getDotDiameter() const
+{
+    return _dotDiameter->getValue();
+}
+
 bool
 Settings::isNodeGraphLinkKnob(const KnobI* knob) const
 {
-    return (knob == _linkColor.get() ) || (knob == _linkWidth.get() );
+    return (knob == _linkColor.get() ) || (knob == _linkWidth.get() ) || (knob == _dotDiameter.get() );
 }
 
 void

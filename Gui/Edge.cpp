@@ -27,6 +27,7 @@
 
 #include <algorithm> // min, max
 #include <cmath>
+#include <optional>
 #include <stdexcept>
 
 #include <QSize>
@@ -34,6 +35,7 @@
 #include <QApplication>
 #include <QGraphicsScene>
 
+#include "Gui/DotGui.h"
 #include "Gui/NodeGui.h"
 #include "Gui/NodeGraph.h"
 #include "Gui/NodeGraphTextItem.h"
@@ -484,6 +486,27 @@ makeEdges(const QRectF & bbox,
                              topLeft.y() ) );
 }
 
+// A Dot is a disk: where the link from its center towards a point crosses its circle (bbox is the bounding box of the
+// Dot), instead of its bounding box. Nothing if node is not a Dot, or if the point is inside the disk.
+static std::optional<QPointF>
+dotBorder(const NodeGuiPtr & node,
+          const QRectF & bbox,
+          const QPointF & towards)
+{
+    const DotGui* dot = dynamic_cast<const DotGui*>( node.get() );
+    if (!dot) {
+        return std::nullopt;
+    }
+    const QPointF center = bbox.center();
+    const QLineF toTarget(center, towards);
+    const double radius = bbox.width() / 2.;
+    if (toTarget.length() <= radius) {
+        return std::nullopt;
+    }
+
+    return center + (towards - center) * (radius / toTarget.length());
+}
+
 void
 Edge::initLine()
 {
@@ -549,6 +572,7 @@ Edge::initLine()
             QLineF::IntersectionType type = dstEdges[i].intersects(line(), &dstIntersection);
 
             if (type == QLineF::BoundedIntersection) {
+                dstIntersection = dotBorder( dest, destBBOX, line().p2() ).value_or(dstIntersection);
                 setLine( QLineF( dstIntersection, line().p2() ) );
                 foundDstIntersection = true;
                 break;
@@ -565,6 +589,7 @@ Edge::initLine()
                 QLineF::IntersectionType type = srcEdges[i].intersects(line(), &srcInteresect);
 
                 if (type == QLineF::BoundedIntersection) {
+                    srcInteresect = dotBorder(source, sourceBBOX, dstIntersection).value_or(srcInteresect);
                     foundSrcIntersection = true;
                     break;
                 }
@@ -609,6 +634,7 @@ Edge::initLine()
             QLineF::IntersectionType type = dstEdges[i].intersects(line(), &intersection);
 
             if (type == QLineF::BoundedIntersection) {
+                intersection = dotBorder( dest, destBBOX, line().p2() ).value_or(intersection);
                 setLine( QLineF( intersection, line().p2() ) );
                 foundIntersection = true;
                 break;

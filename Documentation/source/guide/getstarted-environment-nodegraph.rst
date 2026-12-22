@@ -90,7 +90,11 @@ A Dot is a small node that only passes its input through. Use Dots to bend
 the connections, so that they run vertically or horizontally instead of
 diagonally. To add a Dot on a connection, hold :kbd:`Ctrl` (:kbd:`Cmd` on
 macOS): a handle appears in the middle of each connection. Click a handle to
-insert a Dot there. You can also create a Dot with the :kbd:`.` key.
+insert a Dot there. You can also create a Dot with the :kbd:`.` key. Set the
+size of the Dots with *Dot diameter* in :menuselection:`Edit --> Preferences
+--> Appearance --> Node Graph`. A change of diameter never moves the centre of
+a Dot, so the links that were straight stay straight, and a project shows its
+Dots at the same places whatever the diameter.
 
 .. image:: _images/Environment/environment-dot-drag.gif
 

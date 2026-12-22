@@ -207,6 +207,13 @@ public:
        plan on changing the shape of the node.*/
     virtual QRectF boundingRect() const OVERRIDE;
 
+    // the box that the layout uses (getSize() of a node without a resizable box, Backdrop membership), whatever the
+    // display preferences: boundingRect(), except for a Dot (DotGui)
+    virtual QRectF layoutRect() const
+    {
+        return boundingRect();
+    }
+
     QRectF boundingRectWithEdges() const;
 
     /*this function does the painting, using QPainter, you can overload it to change the aspect of

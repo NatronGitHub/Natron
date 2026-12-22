@@ -494,6 +494,13 @@ NodeGraph::onSettingChanged(KnobI* knob)
     if ( !appPTR->getCurrentSettings()->isNodeGraphLinkKnob(knob) ) {
         return;
     }
+    // the Dots first, then the links, which go from the centre of their nodes
+    for (NodesGuiList::iterator it = _imp->_nodes.begin(); it != _imp->_nodes.end(); ++it) {
+        DotGui* isDot = dynamic_cast<DotGui*>( it->get() );
+        if (isDot) {
+            isDot->refreshDiameter();
+        }
+    }
     for (NodesGuiList::iterator it = _imp->_nodes.begin(); it != _imp->_nodes.end(); ++it) {
         const std::vector<Edge*>& inputs = (*it)->getInputsArrows();
         for (std::size_t i = 0; i < inputs.size(); ++i) {

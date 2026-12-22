@@ -123,7 +123,8 @@ NodeGraph::getNodesWithinBackdrop(const NodeGuiPtr& bd) const
     QMutexLocker l(&_imp->_nodesMutex);
 
     for (NodesGuiList::const_iterator it = _imp->_nodes.begin(); it != _imp->_nodes.end(); ++it) {
-        QRectF nodeBbox = (*it)->mapToScene( (*it)->boundingRect() ).boundingRect();
+        // the layout box, so that a Dot belongs to the same Backdrops whatever the Dot diameter preference
+        QRectF nodeBbox = (*it)->mapToScene( (*it)->layoutRect() ).boundingRect();
         if ( bbox.contains(nodeBbox) ) {
             ret.push_back(*it);
         }

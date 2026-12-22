@@ -397,6 +397,9 @@ public:
     void getLinkColor(double* r, double* g, double* b) const;
     double getLinkWidth() const;
 
+    // the diameter of the Dot nodes in the node graph
+    int getDotDiameter() const;
+
     // whether knob is one of the preferences of the links (and Dots) of the node graph, which NodeGraph redraws
     bool isNodeGraphLinkKnob(const KnobI* knob) const;
 
@@ -761,6 +764,7 @@ private:
     KnobPagePtr _nodegraphColorsTab;
     KnobColorPtr _linkColor;
     KnobDoublePtr _linkWidth;
+    KnobIntPtr _dotDiameter;
     KnobColorPtr _defaultNodeColor;
     KnobColorPtr _defaultBackdropColor;
     KnobColorPtr _defaultGeneratorColor;
