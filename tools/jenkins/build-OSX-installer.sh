@@ -1038,9 +1038,15 @@ source_archive_git=()
 for d in "$TMP_PATH"/openfx-io "$TMP_PATH"/openfx-misc "$TMP_PATH"/openfx-arena "$TMP_PATH"/openfx-gmic; do
     if [ -d "$d/.git" ]; then source_archive_git+=(-g "$d"); fi
 done
+# what a plug-in links statically, which no bundled library belongs to: the port ImageMagick7
+# +natron (openfx-arena, -l), and OSMesa with its LLVM (openfx-misc's Shadertoy, -M: built by
+# osmesa-install, not a port; their source is part of Shadertoy's, which is GPL)
+source_archive_static=()
+if [ -d "${package}/Contents/Plugins/OFX/Natron/Arena.ofx.bundle" ]; then source_archive_static+=(-l ImageMagick7); fi
+if [ -d "${package}/Contents/Plugins/OFX/Natron/Shadertoy.ofx.bundle" ]; then source_archive_static+=(-M "$OSMESA_PATH:$LLVM_PATH"); fi
 env NATRON_VERSION="${NATRON_VERSION_STRING:-}" "$LICENSE_TOOLS"/source-archive.sh collect -p macos -a "$(uname -m)" -n "$TMP_PATH/Natron" \
     -o "${package}/Contents/Resources/sources" -s "${package}/Contents/Resources/SOURCES.txt" ${source_archive_git[@]+"${source_archive_git[@]}"} \
-    "${package}/Contents"
+    ${source_archive_static[@]+"${source_archive_static[@]}"} "${package}/Contents"
 # GPL packages: the bundled LibRaw has both GPL demosaic packs (AMaZE included), as the licence
 # notices say
 if [ "${NATRON_LICENSE:-}" = "GPL" ]; then

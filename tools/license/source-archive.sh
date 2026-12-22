@@ -67,7 +67,8 @@
 # Commands:
 #   source-archive.sh collect [-S [-P PREV_SOURCES]] [-N] -p linux|macos|windows -a ARCH -n NATRON_SRC
 #                             [-c COMMIT] [-i ID] [-K SDK_SOURCES] -o DIR -s SOURCES_TXT
-#                             [-g GITDIR]... [-f FILES]... [-x ERE]... [BUNDLED_DIR]...
+#                             [-g GITDIR]... [-f FILES]... [-l PORT_OR_PACKAGE]...
+#                             [-M OSMESA_DIR[:LLVM_DIR]] [-x ERE]... [BUNDLED_DIR]...
 #       Run by the package builds (build-*-installer.sh), CI and local: writes DIR/
 #       SOURCES-MANIFEST.txt, the list of the sources of what the package bundles (on macOS, also
 #       DIR/macports/<port>/ with its Portfile and files/), and SOURCES_TXT, which points to the
@@ -88,6 +89,24 @@
 #       -N (macOS and Windows map the bundled libraries to the ports and packages of the SDK).
 #       -f: more upstream sources (a tarball that a plug-in build downloads, such as G'MIC's),
 #       "<name><TAB><sha256><TAB><urls>[<TAB><size>]" lines (extra_files).
+#       -l (macOS and Windows, without -S or -N): a port or package that a bundled binary links
+#       statically, which no bundled file belongs to (ImageMagick7 for openfx-arena's Arena.ofx;
+#       natron_imagemagick and osmesa on Windows): it is listed with its sources as the owners of
+#       the bundled files are, and collect fails if it isn't installed (macOS: active). A Windows
+#       package is named in full, or without MINGW_PACKAGE_PREFIX (natron_imagemagick).
+#       -M (macOS and Windows): OSMesa and its LLVM, built by osmesa-install and linked statically
+#       (openfx-misc's Shadertoy), installed in OSMESA_DIR and LLVM_DIR (default OSMESA_DIR/../llvm:
+#       macOS /opt/osmesa and /opt/llvm, Windows ${MINGW_PREFIX}/osmesa and llvm). They are not
+#       MacPorts ports, and the Windows osmesa package is osmesa-install's prebuilt archive: their
+#       sources are those of the Linux SDK (tools/jenkins/include/scripts/pkg/osmesa.sh), the Mesa,
+#       GLU and LLVM tarballs, and osmesa-install at the commit that built them
+#       (OSMESA_DIR/osmesa-install-commit, written by the macOS SDK's provision.sh; on Windows, the
+#       osmesa PKGBUILD's _commit, if the osmesa package installed is that PKGBUILD's version; else
+#       osmesa.sh's), and collect fails if OSMESA_DIR and
+#       LLVM_DIR have other Mesa and LLVM versions than osmesa.sh. With -S -p windows (the package
+#       repository zip, nothing installed), the osmesa package's sources are listed that way
+#       without -M, at its PKGBUILD's _commit, checked against the Mesa and LLVM versions of its
+#       PKGBUILD.
 #       -N: a bundle not built with Natron's SDK (MSVC, a distribution's packages): no SDK, port
 #       or package is listed, and every bundled library is unmapped unless -x matches it.
 #       A bundled library or framework binary that no port or package owns (not under the
@@ -555,7 +574,14 @@ collect_macos() { # collect_macos OUTDIR MANIFEST DIR...
         bundled_binaries "$@" > "$work/bundled"
         map_owned "$work/index" "$work/bundled" port_owners > "$work/owned"
         unmapped "$work/owned" >> "$manifest"
-        awk -F'\t' '$1 != "-" { print $1 }' "$work/owned" | sort -u > "$work/ports"
+        awk -F'\t' '$1 != "-" { print $1 }' "$work/owned" > "$work/ports.all"
+        # (and the ports linked statically, -l)
+        for port in ${STATIC_OWNERS[@]+"${STATIC_OWNERS[@]}"}; do
+            port -q installed "$port" 2> /dev/null | awk -v p="$port" '$1 == p && /\(active\)/ { f = 1 } END { exit !f }' ||
+                die "collect -l: the port $port, linked statically, is not installed and active"
+            echo "$port" >> "$work/ports.all"
+        done
+        sort -u "$work/ports.all" > "$work/ports"
     fi
     default=$(macports_default_tree)
     while read -r port; do
@@ -669,7 +695,18 @@ collect_windows() { # collect_windows NATRON_SRC MANIFEST DIR...
     bundled_binaries "$@" > "$work/bundled"
     map_owned "$work/index" "$work/bundled" pacman_owners > "$work/owned"
     unmapped "$work/owned" >> "$manifest"
-    awk -F'\t' '$1 != "-" { print $1 }' "$work/owned" | sort -u > "$work/pkgs"
+    awk -F'\t' '$1 != "-" { print $1 }' "$work/owned" > "$work/pkgs.all"
+    # (and the packages linked statically, -l)
+    for pkg in ${STATIC_OWNERS[@]+"${STATIC_OWNERS[@]}"}; do
+        if pacman -Q "$pkg" > /dev/null 2>&1; then
+            echo "$pkg"
+        elif [ -n "${MINGW_PACKAGE_PREFIX:-}" ] && pacman -Q "$MINGW_PACKAGE_PREFIX-$pkg" > /dev/null 2>&1; then
+            echo "$MINGW_PACKAGE_PREFIX-$pkg"
+        else
+            die "collect -l: the package $pkg${MINGW_PACKAGE_PREFIX:+ ($MINGW_PACKAGE_PREFIX-$pkg)}, linked statically, is not installed"
+        fi
+    done >> "$work/pkgs.all"
+    sort -u "$work/pkgs.all" > "$work/pkgs"
     while read -r pkg; do
         ver=$(pacman -Q "$pkg" | awk '{ print $2 }')
         # (an epoch: "1:2.3-1" for pacman, "1~2.3-1" in the file names)
@@ -692,7 +729,76 @@ collect_windows() { # collect_windows NATRON_SRC MANIFEST DIR...
             tab file "MSYS2/$pb.src.tar.zst" - "$MSYS2_SOURCES/$pb.src.tar.zst" >> "$manifest"
         fi
     done < "$work/bases"
+    # the package repository zip (-S): Natron's osmesa package is osmesa-install's prebuilt archive,
+    # so also the sources that it was built from, those of osmesa.sh (with -M for a package), checked
+    # against the versions of its PKGBUILD, as nothing is installed
+    if [ "$SDK" = 1 ]; then
+        p=$(awk -F'\t' '$1 ~ /^mingw-w64-osmesa-install-/ { print $2; exit }' "$work/natron-pkgbuilds")
+        if [ -n "$p" ]; then
+            c=$(osmesa_pkgbuild_var "$p" _commit)
+            [ -n "$c" ] || die "collect -S: no _commit in $p"
+            osmesa_pinned_sources "$natron" "$(osmesa_pkgbuild_var "$p" _osmesa)" "$(osmesa_pkgbuild_var "$p" _llvm)" "$c" "$p" >> "$manifest"
+        fi
+    fi
     rm -rf "$work"
+}
+
+# osmesa_pinned_sources NATRON_SRC MESA_VERSION LLVM_VERSION COMMIT WHAT: the "file" and "git" lines of
+# OSMesa, GLU and LLVM, from the pins of the Linux SDK's osmesa.sh: its Mesa, GLU and LLVM tarballs,
+# and osmesa-install at COMMIT (empty: osmesa.sh's). Fails if WHAT (an install, a PKGBUILD) has
+# another MESA_VERSION or LLVM_VERSION than osmesa.sh
+osmesa_pinned_sources() {
+    local pins="$1/tools/jenkins/include/scripts/pkg/osmesa.sh"
+    [ -f "$pins" ] || die "no $pins (the OSMesa pins)"
+    (
+        set +u
+        # (the OSMESA_* assignments of osmesa.sh, Natron's own file)
+        eval "$(grep -E '^OSMESA_[A-Z0-9_]+=' "$pins")"
+        [ "$2" = "$OSMESA_VERSION" ] || die "$5 has Mesa ${2:-(unknown)}, osmesa.sh pins $OSMESA_VERSION"
+        [ "$3" = "$OSMESA_LLVM_VERSION" ] || die "$5 has LLVM ${3:-(unknown)}, osmesa.sh pins $OSMESA_LLVM_VERSION"
+        tab file "$OSMESA_TAR" "$OSMESA_SHA256" "$OSMESA_SITE/$OSMESA_TAR"
+        tab file "$OSMESA_GLU_TAR" "$OSMESA_GLU_SHA256" "$OSMESA_GLU_SITE/$OSMESA_GLU_TAR"
+        tab file "$OSMESA_LLVM_TAR" "$OSMESA_LLVM_SHA256" "$OSMESA_LLVM_SITE/$OSMESA_LLVM_TAR"
+        tab git osmesa-install "$OSMESA_INSTALL_GIT" "${4:-$OSMESA_INSTALL_COMMIT}"
+    )
+}
+
+# osmesa_pkgbuild_var PKGBUILD VAR: VAR of Natron's osmesa PKGBUILD (_osmesa, _llvm, _commit), sourced
+# for an MSYS2 environment (its archives differ per environment, not these)
+osmesa_pkgbuild_var() {
+    # shellcheck disable=SC1090
+    (set +eu; MSYSTEM=${MSYSTEM:-UCRT64} MINGW_PACKAGE_PREFIX=${MINGW_PACKAGE_PREFIX:-mingw-w64-ucrt-x86_64} source "$1" > /dev/null 2>&1
+     eval "echo \"\${$2:-}\"")
+}
+
+# osmesa_sources NATRON_SRC OSMESA_DIR[:LLVM_DIR] PLATFORM: osmesa_pinned_sources for the OSMesa and
+# LLVM installed there (-M)
+osmesa_sources() {
+    local dir="${2%%:*}" llvm mesa_ver llvm_ver commit
+    llvm=${2#*:}
+    if [ "$llvm" = "$2" ]; then llvm="$dir/../llvm"; fi
+    [ -f "$dir/lib/pkgconfig/osmesa.pc" ] || die "collect -M: no OSMesa in $dir (lib/pkgconfig/osmesa.pc)"
+    [ -f "$llvm/include/llvm/Config/llvm-config.h" ] || die "collect -M: no LLVM in $llvm (include/llvm/Config/llvm-config.h)"
+    mesa_ver=$(awk '/^Version:/ { print $2; exit }' "$dir/lib/pkgconfig/osmesa.pc")
+    # (llvm-config.h has CRLFs on Windows)
+    llvm_ver=$(tr -d '\r' < "$llvm/include/llvm/Config/llvm-config.h" | sed -n 's/^#define LLVM_VERSION_STRING "\(.*\)"$/\1/p')
+    # the osmesa-install commit: the install's stamp (macOS: provision.sh's), else, on Windows, the
+    # _commit of Natron's osmesa package (osmesa-install's prebuilt archive), else osmesa.sh's
+    commit=""
+    if [ -f "$dir/osmesa-install-commit" ]; then
+        commit=$(tr -d ' \r\n' < "$dir/osmesa-install-commit")
+    elif [ "$3" = windows ]; then
+        local pb="$1/tools/MINGW-packages/mingw-w64-osmesa/PKGBUILD" pkg want have
+        commit=$(osmesa_pkgbuild_var "$pb" _commit)
+        [ -n "$commit" ] || die "collect -M: no _commit in $pb"
+        # (only if the installed package is that PKGBUILD's: a new release bumps its pkgrel)
+        pkg=${MINGW_PACKAGE_PREFIX:-mingw-w64-ucrt-x86_64}-osmesa
+        want=$(osmesa_pkgbuild_var "$pb" pkgver)-$(osmesa_pkgbuild_var "$pb" pkgrel)
+        have=$(pacman -Q "$pkg" 2> /dev/null | awk '{ print $2 }' || true)
+        [ "$have" = "$want" ] ||
+            die "collect -M: $pkg is ${have:-not installed}, its PKGBUILD ($pb) is $want: install the package of that PKGBUILD"
+    fi
+    osmesa_pinned_sources "$1" "$mesa_ver" "$llvm_ver" "$commit" "collect -M: the OSMesa and LLVM of $dir"
 }
 
 # extra_files FILES...: the "file" lines of the -f lists, "<name><TAB><sha256><TAB><urls>[<TAB><size>]"
@@ -737,21 +843,30 @@ cmd_collect() {
     SDK=0
     NOSDK=0
     NOSOURCE_RE=""
+    STATIC_OWNERS=()
+    osmesa=""
     OPTIND=1
     PREV_SOURCES=""
-    while getopts SNp:a:n:c:i:o:s:g:f:K:x:P: opt; do
+    while getopts SNp:a:n:c:i:o:s:g:f:K:l:M:x:P: opt; do
         case "$opt" in
             S) SDK=1 ;; N) nosdk=1 NOSDK=1 ;; K) sdkdir=$OPTARG ;; i) id=$OPTARG ;; P) PREV_SOURCES=$OPTARG ;;
             x) NOSOURCE_RE="${NOSOURCE_RE:+$NOSOURCE_RE|}$OPTARG" ;;
             p) platform=$OPTARG ;; a) arch=$OPTARG ;; n) natron=$OPTARG ;; c) commit=$OPTARG ;; o) out=$OPTARG ;;
-            s) sources_txt=$OPTARG ;; g) gitdirs+=("$OPTARG") ;; f) files+=("$OPTARG") ;; *) die "collect: bad option" ;;
+            s) sources_txt=$OPTARG ;; g) gitdirs+=("$OPTARG") ;; f) files+=("$OPTARG") ;; l) STATIC_OWNERS+=("$OPTARG") ;; M) osmesa=$OPTARG ;;
+            *) die "collect: bad option" ;;
         esac
     done
     shift $((OPTIND - 1))
     [ -n "$platform" ] && [ -n "$arch" ] && [ -d "$natron" ] && [ -n "$out" ] && [ -n "$sources_txt" ] ||
-        die "usage: collect [-S] [-N] -p linux|macos|windows -a ARCH -n NATRON_SRC [-c COMMIT] [-i ID] [-K SDK_SOURCES] -o DIR -s SOURCES_TXT [-g GITDIR]... [-f FILES]... [-x ERE]... [DIR]..."
+        die "usage: collect [-S] [-N] -p linux|macos|windows -a ARCH -n NATRON_SRC [-c COMMIT] [-i ID] [-K SDK_SOURCES] -o DIR -s SOURCES_TXT [-g GITDIR]... [-f FILES]... [-l PORT_OR_PACKAGE]... [-M OSMESA_DIR[:LLVM_DIR]] [-x ERE]... [DIR]..."
     case "$platform" in linux|macos|windows) ;; *) die "collect: unknown platform $platform" ;; esac
     if [ "$SDK" = 1 ] && { [ -n "$id$sdkdir" ] || [ "$nosdk" = 1 ]; }; then die "collect: -S is an SDK's own sources: no -i, -K or -N"; fi
+    if [ ${#STATIC_OWNERS[@]} -gt 0 ] && { [ "$platform" = linux ] || [ "$SDK" = 1 ] || [ "$nosdk" = 1 ]; }; then
+        die "collect -l: is for the ports and packages of a macOS or Windows package or bundle (no -S or -N; Linux lists every source of its SDK)"
+    fi
+    if [ -n "$osmesa" ] && { [ "$platform" = linux ] || [ "$nosdk" = 1 ]; }; then
+        die "collect -M: is for macOS and Windows (Linux lists every source of its SDK, osmesa.sh's included; no -N)"
+    fi
     if [ "$nosdk" = 1 ] && [ -n "$sdkdir" ]; then die "collect: -N (no SDK) and -K (an SDK's sources) together"; fi
     if [ -n "$sdkdir" ] && [ "$platform" != linux ]; then die "collect: -K is for the Linux SDK archive (-p linux)"; fi
     if [ -n "$PREV_SOURCES" ] && { [ "$SDK" != 1 ] || [ "$platform" != macos ]; }; then die "collect: -P is for a macOS SDK archive (-S -p macos)"; fi
@@ -799,6 +914,7 @@ cmd_collect() {
         done | sort -u >> "$manifest"
     fi
     if [ ${#files[@]} -gt 0 ]; then extra_files "${files[@]}" >> "$manifest"; fi
+    if [ -n "$osmesa" ]; then osmesa_sources "$natron" "$osmesa" "$platform" >> "$manifest"; fi
     if [ -n "$sdkdir" ]; then
         # the SDK's own list, exact, instead of the platform's listing (the Linux SDK archive)
         sdk_sources "$sdkdir" "$platform-sdk-$arch" >> "$manifest"
