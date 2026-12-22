@@ -998,7 +998,7 @@ fetch() {
     mkdir -p "$(dirname "$dest")"
     for url in "$@"; do
         # (a stalled server: the next URL)
-        if curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 1024 --speed-time 120 -o "$dest.part" "$url"; then
+        if curl -fsSL --retry 3 --retry-delay 10 --retry-all-errors --connect-timeout 30 --speed-limit 1024 --speed-time 120 -o "$dest.part" "$url"; then
             mv "$dest.part" "$dest"
             return 0
         fi
