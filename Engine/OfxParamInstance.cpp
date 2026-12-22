@@ -570,6 +570,52 @@ setStringPropertyN(const std::vector<std::string>& entries,
     }
 }
 
+// The options of the knob are the first options of param, and fewer (the load removed the missing option that it had
+// appended, KnobChoice::removeMissingOptionAppendedAtLoad()): the properties lose the options after them. False,
+// changing nothing, otherwise, and if an option differs (its ID, label or tooltip, as choiceOptionFromProperties()
+// reads them): the host set other options, which onChoiceMenuPopulated() writes; or if a property can't be cut.
+static bool
+truncateChoiceOptionProperties(OFX::Host::Param::Instance* param,
+                               const std::vector<ChoiceOption>& entries)
+{
+    OFX::Host::Property::Set& properties = param->getProperties();
+    const std::vector<ChoiceOption> options = choiceOptionsFromProperties(properties);
+    if ( entries.size() >= options.size() ) {
+        return false;
+    }
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        if ( (entries[i].id != options[i].id) || (entries[i].label != options[i].label) ||
+             (entries[i].tooltip != options[i].tooltip) ) {
+            return false;
+        }
+    }
+    // the options last: the host's hook sees them change after their enums and tooltips (and HostSupport then cuts
+    // kOfxParamPropChoiceOrder)
+    for (const char * name : { kOfxParamPropChoiceEnum, kOfxParamPropChoiceLabelOption, kOfxParamPropChoiceOption }) {
+        try {
+            OFX::Host::Property::String* prop = properties.fetchStringProperty(name);
+            if ( !prop || ( prop->getDimension() <= (int)entries.size() ) ) {
+                continue;
+            }
+            const std::vector<std::string> values( prop->getValues().begin(), prop->getValues().begin() + entries.size() );
+            std::vector<const char*> pointers( values.size() );
+            for (std::size_t i = 0; i < values.size(); ++i) {
+                pointers[i] = values[i].c_str();
+            }
+            if ( pointers.empty() ) {
+                prop->reset();
+            } else {
+                prop->setValueN( pointers.data(), (int)pointers.size() );
+            }
+        } catch (...) {
+            // a property that can't be cut: the caller rewrites them all
+            return false;
+        }
+    }
+
+    return true;
+}
+
 void
 OfxParamToKnob::onChoiceMenuPopulated()
 {
@@ -586,6 +632,9 @@ OfxParamToKnob::onChoiceMenuPopulated()
         return;
     }
     std::vector<ChoiceOption> entries = isChoice->getEntries_mt_safe();
+    if ( isChoice->appendsMissingOptionAtLoad() && truncateChoiceOptionProperties(param, entries) ) {
+        return;
+    }
 
     std::vector<std::string> ids(entries.size());
     std::vector<std::string> tooltips(entries.size());
@@ -608,7 +657,6 @@ OfxParamToKnob::onChoiceMenuEntryAppended()
     OFX::Host::Param::Instance* param = getOfxParam();
     assert(param);
     int nProps = param->getProperties().getDimension(kOfxParamPropChoiceOption);
-    assert(nProps == param->getProperties().getDimension(kOfxParamPropChoiceLabelOption));
 
     KnobIPtr knob = getKnob();
     if (!knob) {
@@ -619,10 +667,40 @@ OfxParamToKnob::onChoiceMenuEntryAppended()
     assert(isChoice);
     std::vector<ChoiceOption> entries = isChoice->getEntries_mt_safe();
 
+    // the enums of the options too, if the plug-in gave one per option: they stay parallel to the options, and a
+    // plug-in that reads the enum of the value (the Support library's ChoiceParam::getEnum()) reads that of the new
+    // option (KnobChoice::choiceRestoration(), which appends a missing option). A menu that keeps its missing option
+    // gets the enum of the appended option even if it was described without options (kNatronOfxParamPropChoiceKeepsMissingOption:
+    // the host appends to kOfxParamPropChoiceOption and kOfxParamPropChoiceEnum)
+    const int nEnums = param->getProperties().getDimension(kOfxParamPropChoiceEnum);
+    const bool enums = (nEnums == nProps) && ( (nProps > 0) || isChoice->appendsMissingOptionAtLoad() );
+    // the tooltips, if the options have them: the plug-in may set none (the options of a menu to which the host adds
+    // options have them, which the host sets)
+    const bool tooltips = (param->getProperties().getDimension(kOfxParamPropChoiceLabelOption) == nProps);
     // Add the difference since last append
     for (std::size_t i = (std::size_t)nProps; i < entries.size(); ++i) {
+        if (enums) {
+            param->getProperties().setStringProperty(kOfxParamPropChoiceEnum, entries[i].id, i);
+        }
+        if (tooltips) {
+            param->getProperties().setStringProperty(kOfxParamPropChoiceLabelOption, entries[i].tooltip, i);
+        }
         param->getProperties().setStringProperty(kOfxParamPropChoiceOption, entries[i].id, i);
-        param->getProperties().setStringProperty(kOfxParamPropChoiceLabelOption, entries[i].tooltip, i);
+    }
+    if ( isChoice->appendsMissingOptionAtLoad() && (nProps > 0) && ( entries.size() > (std::size_t)nProps ) ) {
+        // kNatronOfxParamPropChoiceKeepsMissingOption: the option that the host appends comes after all the others in
+        // kOfxParamPropChoiceOrder, which HostSupport extended with its index (ChoiceOrderHook), less than the order of
+        // an option if the plug-in set one
+        OFX::Host::Property::Set& properties = param->getProperties();
+        if ( properties.getDimension(kOfxParamPropChoiceOrder) == (int)entries.size() ) {
+            int last = properties.getIntProperty(kOfxParamPropChoiceOrder, 0);
+            for (int i = 1; i < nProps; ++i) {
+                last = std::max( last, properties.getIntProperty(kOfxParamPropChoiceOrder, i) );
+            }
+            for (std::size_t i = (std::size_t)nProps; i < entries.size(); ++i) {
+                properties.setIntProperty( kOfxParamPropChoiceOrder, ++last, (int)i );
+            }
+        }
     }
 }
 
@@ -1697,14 +1775,19 @@ choiceDisplayOrderFromProperties(const OFX::Host::Property::Set& properties)
 // (KnobChoice::hasFixedOptions()), as OFX asks ("the host should only store the index", ofxParameter.rst). A menu
 // whose options the plug-in sets on the instance, or to which the host adds options
 // (kNatronOfxParamPropChoiceHostCanAddOptions), is known by the text of its options: it keeps the match, and its
-// saved option is found again when the options are set.
+// saved option is found again when the options are set. So is a menu whose plug-in keeps a missing option
+// (kNatronOfxParamPropChoiceKeepsMissingOption), which sets its options on the instance, even if it described none
+// (the Support library's menus of layers, such as CopyOFX's Layer Copy Layer): the load appends its saved option
+// (KnobChoice::appendMissingOptionAtLoad_locked()).
 static KnobChoice::OptionRestorationEnum
 choiceOptionRestoration(const OFX::Host::Property::Set& properties,
                         bool fixedOptions)
 {
     const bool hasIDs = properties.getDimension(kOfxParamPropChoiceEnum) > 0;
+    const bool keepsMissingOption = properties.getIntProperty(kNatronOfxParamPropChoiceKeepsMissingOption) != 0;
 
-    return (hasIDs || !fixedOptions) ? KnobChoice::eOptionRestorationMatch : KnobChoice::eOptionRestorationSavedIndex;
+    return (hasIDs || !fixedOptions || keepsMissingOption) ? KnobChoice::eOptionRestorationMatch :
+           KnobChoice::eOptionRestorationSavedIndex;
 }
 
 // whether the options of knob are fixed, and how a loaded project restores it, which depends on it
@@ -1744,6 +1827,9 @@ OfxChoiceInstance::OfxChoiceInstance(const OfxEffectInstancePtr& node,
     }
     // the options of the descriptor: fixed until the plug-in sets others on the instance (setOption())
     setChoiceFixedOptions(choice.get(), properties, !canAddOptions);
+    // the plug-in keeps a selected option that its new options lack (a layer menu): a load gives it the saved option
+    // that the options it described lack
+    choice->setAppendsMissingOptionAtLoad(properties.getIntProperty(kNatronOfxParamPropChoiceKeepsMissingOption) != 0);
     QObject::connect( choice.get(), SIGNAL(populated()), this, SLOT(onChoiceMenuPopulated()) );
     QObject::connect( choice.get(), SIGNAL(entryAppended()), this, SLOT(onChoiceMenuEntryAppended()) );
     QObject::connect( choice.get(), SIGNAL(entriesReset()), this, SLOT(onChoiceMenuReset()) );

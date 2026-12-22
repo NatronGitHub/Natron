@@ -31,7 +31,7 @@
 //
 // net.natron.test.ChoiceRestore (Tests/OfxChoiceRestore_Test.cpp): how a project restores a Choice param (#1876).
 // Clips: Source, Output, and an optional Extra clip (input 1), which the tests leave unconnected (as the A input of a
-// Merge often is, #3152). Params:
+// Merge often is, #3152). Multi-planar (kFnOfxImageEffectPropMultiPlanar), so the host adds no layer menus. Params:
 // - noIDs: options B, C, D, without option IDs (no kOfxParamPropChoiceEnum), as a plug-in that doesn't use Natron's
 //   extension: restored by the saved index; it animates (kOfxParamPropAnimates = 1);
 // - withIDs: options A, B, C with the IDs a, b, c (kOfxParamPropChoiceEnum): restored by the saved ID; it animates;
@@ -46,9 +46,31 @@
 //   options X, Y, W (IDs x, y, w) when described and when its Source clip has no image, X, Y, Z (x, y, z) when it has
 //   one, set one at a time as the Support library's resetOptions() and appendOption() do; it animates. The layer z,
 //   the third option, is missing without an image, where another option (w) has its index.
-// Counters ("ChoiceRestore.*"): instanceChanged.withIDs.<index> (the value of "withIDs" at the time of the change, which
-// instanceChanged read); layers.read.<index> (the value of "layers" that the plug-in reads at the time of the change,
-// once it has set its options).
+// - keptLayers: the options of layers, which the plug-in sets in its getClipPreferences action, for its Source clip
+//   (with z if the clip is connected, w otherwise), and default 1 (Y); it doesn't animate. As the Support library's
+//   keepMissingOption (ofxsMultiPlane.cpp), the plug-in reads the selected option before it sets the options, and
+//   keeps it, appended after them, if they lack it; it says so to the host (kNatronOfxParamPropChoiceKeepsMissingOption);
+// - unkeptLayers: as keptLayers, without kNatronOfxParamPropChoiceKeepsMissingOption;
+// - keptOnDemand: as keptLayers, but the plug-in sets the options only if they differ from those of the menu, or if it
+//   keeps a missing option (as the Support library's updateInputChannelMenu(), ofxsMaskFromInput.cpp, which sets them
+//   again, even to the same options, while it keeps one): without its Source clip, the options of the describe stay;
+// - keptFixed: options A, B, C with the IDs a, b, c and the order 0, 20, 10 (kOfxParamPropChoiceOrder), which the
+//   plug-in never changes, with kNatronOfxParamPropChoiceKeepsMissingOption (a plug-in that says it keeps a missing
+//   option, but keeps the options it described); it doesn't animate;
+// - keptEmpty: as keptLayers, with no options in the describe (as the Support library's menus of layers, e.g. CopyOFX's
+//   Layer Copy Layer, describeInContextAddPlaneChoice()), and default 0; it reads the selected option by its enum
+//   only, as the other menus, so that the host must append the enum of the option that it appends (no fallback to
+//   the option's text, which the Support library's getChoiceOption() has).
+// Counters ("ChoiceRestore.*"): keepsMissingOptionFailed (propSetInt of kNatronOfxParamPropChoiceKeepsMissingOption
+// failed); instanceChanged.withIDs.<index> (the value of "withIDs" at the time of the change, which instanceChanged
+// read); instanceChanged.keptFixed.<index>.<n> (the same for "keptFixed", with its number of options, n);
+// layers.read.<index> (the value of "layers" that the plug-in reads at the time of the change, once it has set its
+// options); keptLayers.read.<enum> and unkeptLayers.read.<enum> (the enum of the option of the menu that the plug-in
+// reads in getClipPreferences before it sets its options, "none" if its value is not one of the options), the same for
+// keptOnDemand, and keptOnDemand.set (the plug-in set the options of keptOnDemand);
+// read.withIDs.<index> and read.keptFixed.<index>.<n> (the value that getClipPreferences reads, and the number of
+// options of keptFixed); keptFixed.order.<order> (the order of the fourth option of keptFixed, which the host
+// appended, read in getClipPreferences).
 //
 // net.natron.test.StrChoice (Tests/OfxStrChoiceParam_Test.cpp): OFX 1.5 StrChoice params
 // (kOfxParamTypeStrChoice). Params:
@@ -78,8 +100,14 @@
 #include <ofxNatron.h>
 #include <ofxParam.h>
 #include <ofxProperty.h>
+#include <nuke/fnOfxExtensions.h>
 
 #include "NatronTestPluginRegistry.h"
+
+#ifndef kNatronOfxParamPropChoiceKeepsMissingOption
+// (ofxNatron.h of openfx before the property)
+#define kNatronOfxParamPropChoiceKeepsMissingOption "NatronOfxParamPropChoiceKeepsMissingOption"
+#endif
 
 namespace {
 OfxHost* gHost = 0;
@@ -437,7 +465,109 @@ describeInContextChoiceRestore(OfxImageEffectHandle effect)
         return kOfxStatFailed;
     }
 
-    return setLayers(props, false);
+    if (setLayers(props, false) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+    for (const char * name : { "keptLayers", "unkeptLayers", "keptOnDemand" }) {
+        if ( !( props = defineChoice(paramSet, name, 0, 0, 0, 0) ) ||
+             (gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 0) != kOfxStatOK) ||
+             (gPropSuite->propSetInt(props, kOfxParamPropDefault, 0, 1) != kOfxStatOK) ||
+             (setLayers(props, false) != kOfxStatOK) ) {
+            return kOfxStatFailed;
+        }
+        if ( (std::strcmp(name, "unkeptLayers") != 0) &&
+             (gPropSuite->propSetInt(props, kNatronOfxParamPropChoiceKeepsMissingOption, 0, 1) != kOfxStatOK) ) {
+            natronTestIncrementCounter("ChoiceRestore.keepsMissingOptionFailed");
+        }
+    }
+    if ( !( props = defineChoice(paramSet, "keptEmpty", 0, 0, 0, 0) ) ||
+         (gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 0) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+    if (gPropSuite->propSetInt(props, kNatronOfxParamPropChoiceKeepsMissingOption, 0, 1) != kOfxStatOK) {
+        natronTestIncrementCounter("ChoiceRestore.keepsMissingOptionFailed");
+    }
+    const int keptFixedOrder[] = { 0, 20, 10 };
+    if ( !( props = defineChoice(paramSet, "keptFixed", withIDs, 3, keptFixedOrder, 3) ) ||
+         (gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 0) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+    for (int i = 0; i < 3; ++i) {
+        if (gPropSuite->propSetString(props, kOfxParamPropChoiceEnum, i, ids[i]) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+    }
+    if (gPropSuite->propSetInt(props, kNatronOfxParamPropChoiceKeepsMissingOption, 0, 1) != kOfxStatOK) {
+        natronTestIncrementCounter("ChoiceRestore.keepsMissingOptionFailed");
+    }
+
+    return kOfxStatOK;
+}
+
+// the getClipPreferences action: the options of the menu name ("keptLayers", "unkeptLayers", "keptOnDemand",
+// "keptEmpty") for the
+// Source clip, connected or not, with the selected option appended if they lack it (as the Support library's
+// appendMissingSelectedOption(), ofxsMultiPlane.cpp); keptOnDemand only if that changes its options or keeps an option
+OfxStatus
+setKeptLayers(OfxImageEffectHandle effect,
+              const char* name)
+{
+    OfxParamSetHandle paramSet;
+    OfxParamHandle param;
+    OfxPropertySetHandle props;
+    int value = -1;
+    if ( (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ||
+         (gParamSuite->paramGetHandle(paramSet, name, &param, &props) != kOfxStatOK) ||
+         (gParamSuite->paramGetValue(param, &value) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+    int nEnums = 0;
+    gPropSuite->propGetDimension(props, kOfxParamPropChoiceEnum, &nEnums);
+    std::string selectedEnum, selectedOption;
+    const char* str = 0;
+    if ( (value >= 0) && (value < nEnums) && (gPropSuite->propGetString(props, kOfxParamPropChoiceEnum, value, &str) == kOfxStatOK) && str ) {
+        selectedEnum = str;
+        if ( (gPropSuite->propGetString(props, kOfxParamPropChoiceOption, value, &str) == kOfxStatOK) && str ) {
+            selectedOption = str;
+        }
+    }
+    natronTestIncrementCounter( std::string("ChoiceRestore.") + name + ".read." + (selectedEnum.empty() ? std::string("none") : selectedEnum) );
+    OfxImageClipHandle clip = 0;
+    OfxPropertySetHandle clipProps = 0;
+    int connected = 0;
+    if ( (gEffectSuite->clipGetHandle(effect, kOfxImageEffectSimpleSourceClipName, &clip, &clipProps) != kOfxStatOK) ||
+         (gPropSuite->propGetInt(clipProps, kOfxImageClipPropConnected, 0, &connected) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+    const bool keeps = !( selectedEnum.empty() || (selectedEnum == "x") || (selectedEnum == "y") ||
+                          ( selectedEnum == (connected ? "z" : "w") ) );
+    if ( (std::strcmp(name, "keptOnDemand") == 0) && !keeps ) {
+        // the options only if they change
+        const char* const enums[] = { "x", "y", connected ? "z" : "w" };
+        bool same = (nEnums == 3);
+        for (int i = 0; same && i < 3; ++i) {
+            same = (gPropSuite->propGetString(props, kOfxParamPropChoiceEnum, i, &str) == kOfxStatOK) && str &&
+                   (std::strcmp(str, enums[i]) == 0);
+        }
+        if (same) {
+            return kOfxStatOK;
+        }
+    }
+    if (std::strcmp(name, "keptOnDemand") == 0) {
+        natronTestIncrementCounter("ChoiceRestore.keptOnDemand.set");
+    }
+    if (setLayers(props, connected != 0) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+    if (!keeps) {
+        return kOfxStatOK;
+    }
+    if ( (gPropSuite->propSetString(props, kOfxParamPropChoiceEnum, 3, selectedEnum.c_str()) != kOfxStatOK) ||
+         (gPropSuite->propSetString(props, kOfxParamPropChoiceOption, 3, selectedOption.c_str()) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+
+    return kOfxStatOK;
 }
 
 // the instance sets the options of "layers" for its Source clip, which has an image or not, then counts the value that
@@ -488,26 +618,40 @@ setInstanceOptions(OfxImageEffectHandle effect,
     return kOfxStatOK;
 }
 
-// a change of "withIDs": count its value at the time of the change
+// counts the value of the menu name at time: "ChoiceRestore.<prefix><name>.<value>", followed by ".<n>", the number of
+// its options, for keptFixed
 OfxStatus
-instanceChangedWithIDs(OfxImageEffectHandle effect,
-                       double time)
+countChoiceValue(OfxImageEffectHandle effect,
+                 const char* name,
+                 const std::string& prefix,
+                 double time)
 {
     OfxParamSetHandle paramSet;
     OfxParamHandle param;
+    OfxPropertySetHandle props = 0;
     int value = -1;
     if ( (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ||
-         (gParamSuite->paramGetHandle(paramSet, "withIDs", &param, 0) != kOfxStatOK) ||
+         (gParamSuite->paramGetHandle(paramSet, name, &param, &props) != kOfxStatOK) ||
          (gParamSuite->paramGetValueAtTime(param, time, &value) != kOfxStatOK) ) {
         return kOfxStatFailed;
     }
-    natronTestIncrementCounter( "ChoiceRestore.instanceChanged.withIDs." + std::to_string(value) );
+    std::string counter = "ChoiceRestore." + prefix + name + "." + std::to_string(value);
+    if (std::strcmp(name, "keptFixed") == 0) {
+        int n = -1;
+        gPropSuite->propGetDimension(props, kOfxParamPropChoiceOption, &n);
+        counter += "." + std::to_string(n);
+        int order = 0;
+        if ( (prefix == "read.") && (n == 4) && (gPropSuite->propGetInt(props, kOfxParamPropChoiceOrder, 3, &order) == kOfxStatOK) ) {
+            natronTestIncrementCounter( "ChoiceRestore.keptFixed.order." + std::to_string(order) );
+        }
+    }
+    natronTestIncrementCounter(counter);
 
     return kOfxStatOK;
 }
 
 // a change of the Source clip: the options of "layers" follow it, and, if it has an image, those of "fromInput" and
-// "fromInputReordered"; a change of "withIDs" is counted
+// "fromInputReordered"; a change of "withIDs" or "keptFixed" is counted
 OfxStatus
 instanceChangedChoiceRestore(OfxImageEffectHandle effect,
                              OfxPropertySetHandle inArgs)
@@ -519,10 +663,10 @@ instanceChangedChoiceRestore(OfxImageEffectHandle effect,
          (gPropSuite->propGetString(inArgs, kOfxPropType, 0, &type) == kOfxStatOK) && type &&
          (std::strcmp(type, kOfxTypeParameter) == 0) &&
          (gPropSuite->propGetString(inArgs, kOfxPropName, 0, &name) == kOfxStatOK) && name &&
-         (std::strcmp(name, "withIDs") == 0) ) {
+         ( (std::strcmp(name, "withIDs") == 0) || (std::strcmp(name, "keptFixed") == 0) ) ) {
         gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time);
 
-        return instanceChangedWithIDs(effect, time);
+        return countChoiceValue(effect, name, "instanceChanged.", time);
     }
     if ( !inArgs ||
          (gPropSuite->propGetString(inArgs, kOfxPropType, 0, &type) != kOfxStatOK) || !type ||
@@ -557,7 +701,16 @@ choiceRestorePluginMain(const char* action,
         return loadSuites();
     }
     if (std::strcmp(action, kOfxActionDescribe) == 0) {
-        return describe(effect, "ChoiceRestoreTest");
+        const OfxStatus stat = describe(effect, "ChoiceRestoreTest");
+        OfxPropertySetHandle props;
+        if ( (stat != kOfxStatOK) || (gEffectSuite->getPropertySet(effect, &props) != kOfxStatOK) ) {
+            return kOfxStatFailed;
+        }
+        // multi-planar, as the Support library's plug-ins that have layer menus: no layer menus of the host (Natron's
+        // channel selectors), whose restoration by a load would make the host compute the clip preferences
+        gPropSuite->propSetInt(props, kFnOfxImageEffectPropMultiPlanar, 0, 1);
+
+        return kOfxStatOK;
     }
     if (std::strcmp(action, kOfxImageEffectActionDescribeInContext) == 0) {
         return describeInContextChoiceRestore(effect);
@@ -567,6 +720,16 @@ choiceRestorePluginMain(const char* action,
     }
     if (std::strcmp(action, kOfxActionInstanceChanged) == 0) {
         return instanceChangedChoiceRestore(effect, inArgs);
+    }
+    if (std::strcmp(action, kOfxImageEffectActionGetClipPreferences) == 0) {
+        // (the default preferences)
+        const bool ok = (countChoiceValue(effect, "withIDs", "read.", 0.) == kOfxStatOK) &&
+                        (countChoiceValue(effect, "keptFixed", "read.", 0.) == kOfxStatOK) &&
+                        (setKeptLayers(effect, "keptLayers") == kOfxStatOK) && (setKeptLayers(effect, "unkeptLayers") == kOfxStatOK) &&
+                        (setKeptLayers(effect, "keptOnDemand") == kOfxStatOK) &&
+                        (setKeptLayers(effect, "keptEmpty") == kOfxStatOK);
+
+        return ok ? kOfxStatReplyDefault : kOfxStatFailed;
     }
 
     return kOfxStatReplyDefault;

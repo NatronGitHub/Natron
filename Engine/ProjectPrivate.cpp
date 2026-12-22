@@ -452,12 +452,9 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
         const AppInstancePtr app = _publicInterface->getApp();
         NodesList nodes;
         _publicInterface->getNodes_recursive(nodes, true);
-        app->notifyInputsRestored(nodes, [&app, &changedDuringLoad, &animatedNotSet](const NodePtr& node) {
-            KnobHolder::ValueChanges changes;
-            {
-                KnobHolder::ValueChangesRecorder recorder(&changes);
-                node->onInputsRestoredAfterProjectLoad();
-            }
+        // what the plug-ins changed (recorded): the nodes listed, and those whose render or metadata changed given a new
+        // age and refreshed
+        const auto handle = [&app, &changedDuringLoad, &animatedNotSet](const KnobHolder::ValueChanges & changes) {
             appendNodeNames(changes.persistent, app.get(), &changedDuringLoad);
             appendNodeNames(changes.animatedNotSet, app.get(), &animatedNotSet);
             for (std::set<KnobHolder*>::const_iterator h = changes.significant.begin(); h != changes.significant.end(); ++h) {
@@ -468,13 +465,28 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
                     changed->forceRefreshAllInputRelatedData();
                 }
             }
+        };
+        app->notifyInputsRestored(nodes, [&handle](const NodePtr & node) {
+            KnobHolder::ValueChanges changes;
+            {
+                KnobHolder::ValueChangesRecorder recorder(&changes);
+                node->onInputsRestoredAfterProjectLoad();
+            }
+            handle(changes);
 
             return !changes.significant.empty();
         });
-        // the load has finished: the menus restored by index don't need their saved option any more
-        for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
-            (*it)->forgetSavedChoiceOptions();
+        // the load has finished: the menus restored by index don't need their saved option any more. A menu that loses
+        // the missing option that the load appended gets another value, which the plug-in is told of: what the plug-in
+        // changes then is handled as above (what the load end restores is not recorded, Node::forgetSavedChoiceOptions())
+        KnobHolder::ValueChanges changes;
+        {
+            KnobHolder::ValueChangesRecorder recorder(&changes);
+            for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+                (*it)->forgetSavedChoiceOptions();
+            }
         }
+        handle(changes);
     }
 
     QDateTime time = QDateTime::currentDateTime();
