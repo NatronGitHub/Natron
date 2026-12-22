@@ -444,6 +444,11 @@ public:
     FormatKnob pluginFormatKnobs;
     KnobBoolWPtr processAllLayersKnob;
     std::map<int, ChannelSelector> channelsSelectors;
+    // While a script runs (Node::onEffectKnobValueChanged()), until refreshStatesDerivedFromSelectors(): the script set
+    // processAllLayersKnob or the output layer menu, whose handler, which didn't run, hid the R, G, B, A checkboxes and the
+    // layer menus with All on, as Natron 2.5's did (#3026). Set only when the node is listed for the derivation
+    // (AppInstance::addNodeWithStatesNotDerived()), on the main thread.
+    bool outputSelectorSetByScript = false;
     std::map<int, MaskSelector> maskSelectors;
     RotoContextPtr rotoContext; //< valid when the node has a rotoscoping context (i.e: paint context)
     TrackerContextPtr trackContext;

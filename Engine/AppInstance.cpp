@@ -231,6 +231,11 @@ public:
     // isCreatingPythonGroup() would keep them from being told (EffectInstance::onKnobValueChanged_public(), which may
     // read it on another thread)
     std::atomic<int> notifyingKnobsSetByScript{0};
+    // The nodes that a script created, or whose mask and layer states were not derived from the values that it set
+    // (addNodeWithStatesNotDerived()), and the knobs whose state the scripts set (recordKnobSetByProjectScript()), until
+    // the outermost script has ended (RefreshStatesNotDerived_RAII, #3026). Main thread.
+    std::vector<NodeWPtr> nodesWithStatesNotDerived;
+    std::set<KnobIWPtr, std::owner_less<KnobIWPtr> > knobsWithStateSetByScript;
     // While a Python project's script runs (runPythonProjectScript(), main thread): the knobs that the script set,
     // with what it set in each (KnobSetByScriptEnum bits)
     KnobsSetByScript* knobsSetByProjectScript;
@@ -1275,6 +1280,70 @@ newPythonDictionary()
 
 NATRON_NAMESPACE_ANONYMOUS_EXIT
 
+namespace {
+// The scope of a script that creates nodes (a Python project, a PyPlug, a toolset, a script that loadPythonScript()
+// runs as a group), declared before its FlagIncrementer of _creatingGroup, so that it ends after it, also on an early
+// return. When the outermost one ends: the nodes whose handlers didn't derive the states of their masks and layers
+// while the scripts ran (Node::onEffectKnobValueChanged()) get them from their final values, where the scripts didn't
+// set them (Node::refreshStatesDerivedFromSelectors(), #3026).
+class RefreshStatesNotDerived_RAII
+{
+    AppInstancePrivate* const _imp;
+
+public:
+    explicit RefreshStatesNotDerived_RAII(AppInstancePrivate* imp)
+        : _imp(imp)
+    {
+    }
+
+    RefreshStatesNotDerived_RAII(const RefreshStatesNotDerived_RAII&) = delete;
+    RefreshStatesNotDerived_RAII& operator=(const RefreshStatesNotDerived_RAII&) = delete;
+
+    // a destructor doesn't throw (C.36, C.37)
+    ~RefreshStatesNotDerived_RAII()
+    {
+        {
+            QMutexLocker k(&_imp->creatingGroupMutex);
+            if (_imp->_creatingGroup > 0) {
+                return; // within another script, which does it when it ends
+            }
+        }
+        std::vector<NodeWPtr> nodes;
+        nodes.swap(_imp->nodesWithStatesNotDerived);
+        std::set<KnobIWPtr, std::owner_less<KnobIWPtr> > knobs;
+        knobs.swap(_imp->knobsWithStateSetByScript);
+        std::set<const Node*> done;
+        for (const NodeWPtr& weak : nodes) {
+            const NodePtr node = weak.lock();
+            if ( !node || !done.insert( node.get() ).second ) {
+                continue;
+            }
+            // each node in turn: one that throws doesn't keep the others from theirs
+            try {
+                node->refreshStatesDerivedFromSelectors([&knobs](const KnobIPtr& knob) {
+                    return knobs.count(knob) > 0;
+                });
+            } catch (const std::exception& e) {
+                qDebug() << "refreshStatesDerivedFromSelectors():" << node->getScriptName_mt_safe().c_str() << e.what();
+            } catch (...) {
+                qDebug() << "refreshStatesDerivedFromSelectors():" << node->getScriptName_mt_safe().c_str() << "unknown exception";
+            }
+        }
+    }
+};
+} // anonymous namespace
+
+bool
+AppInstance::addNodeWithStatesNotDerived(const NodePtr& node)
+{
+    if ( !node || ( QThread::currentThread() != qApp->thread() ) ) {
+        return false;
+    }
+    _imp->nodesWithStatesNotDerived.push_back(node);
+
+    return true;
+}
+
 bool
 AppInstance::loadPythonScript(const QFileInfo& file)
 {
@@ -1363,6 +1432,7 @@ AppInstance::loadPythonScript(const QFileInfo& file)
         {
             // Declared before createNodeTree, so that the previews are refreshed once the tree is created.
             RefreshPreviewsOfCreatedNodes_RAII refreshPreviews( shared_from_this(), getProject() );
+            const RefreshStatesNotDerived_RAII refreshStates( _imp.get() );
             {
                 std::string output;
                 FlagIncrementer flag(&_imp->_creatingGroup, &_imp->creatingGroupMutex);
@@ -1738,6 +1808,8 @@ AppInstance::runPythonProjectScript(const QString& filePath,
     std::string output;
     bool ok;
     KnobsSetByScript knobsSetByScript; // see recordKnobSetByProjectScript()
+    // after the decoders and encoders below have handled their files
+    const RefreshStatesNotDerived_RAII refreshStates( _imp.get() );
     {
         // As for a PyPlug in loadPythonScript().
         // Declared before createNodeTree, so that the previews are refreshed once the tree is created.
@@ -2009,6 +2081,8 @@ AppInstance::createNodeFromPythonModule(Plugin* plugin,
     // Computes the previews of the nodes created by the script (the PyPlug and the nodes inside it, or the
     // nodes created by a toolset) when this function returns, after createNodeTree is destroyed.
     RefreshPreviewsOfCreatedNodes_RAII refreshPreviews(shared_from_this(), group);
+    // once the PyPlug is created and connected (onGroupCreationFinished()), or the toolset's trees refreshed
+    const RefreshStatesNotDerived_RAII refreshStates( _imp.get() );
     {
         // the values that the scripts set on the decoders (encoders) of their Read (Write) nodes: the plug-ins are told
         // of them, as of a user edit, once the outermost script has ended (#2423)
@@ -2732,6 +2806,12 @@ NodePtr
 AppInstance::createNode(CreateNodeArgs & args)
 {
     NodePtr node = createNodeInternal(args);
+
+    // a node that a script creates (a Python project, a PyPlug, a toolset) gets, once the outermost script has ended,
+    // the states of its masks and layers that the script didn't set (RefreshStatesNotDerived_RAII, #3026)
+    if ( node && isCreatingPythonGroup() ) {
+        addNodeWithStatesNotDerived(node);
+    }
 
     // The load of a node created from a saved state (a node of a pasted tree or of a PyPlug, or a node created from a
     // serialization) ends when it is created, or with its tree; a project load ends with the project
@@ -3807,6 +3887,10 @@ AppInstance::recordKnobSetByProjectScript(const KnobIPtr& knob,
     // (only the main thread sets the pointer, and reads it)
     if ( isMainThread() && _imp->knobsSetByProjectScript && knob ) {
         (*_imp->knobsSetByProjectScript)[knob] |= what;
+    }
+    // in any script that creates nodes (RefreshStatesNotDerived_RAII)
+    if ( isMainThread() && knob && (what & eKnobSetByScriptState) && isCreatingPythonGroup() ) {
+        _imp->knobsWithStateSetByScript.insert(knob);
     }
 }
 

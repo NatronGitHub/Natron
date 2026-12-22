@@ -19,8 +19,11 @@
 // The mask channel menu of a node (Tests/MaskChannel_Test.cpp, #1685). They write a black output image.
 // - net.natron.test.AlphaGenerator: a generator whose output is alpha-only;
 // - net.natron.test.RGBGenerator: a generator whose output is RGB;
-// - net.natron.test.Masked: a filter (Source, Output) with an optional Mask input (kOfxImageClipPropIsMask).
-// All three return kOfxStatReplyDefault for kOfxImageEffectActionGetTimeDomain: Tests/OfxFrameRange_Test.cpp relies on
+// - net.natron.test.Masked: a filter (Source, Output) with an optional Mask input (kOfxImageClipPropIsMask);
+// - net.natron.test.MaskedAll: the same, which renders all the requested planes
+//   (kFnOfxImageEffectPropPassThroughComponents 2, not multi-planar): Natron's "All" (processAllPlanes) is its default,
+//   as for openfx-misc's LensDistortion (#3026).
+// All four return kOfxStatReplyDefault for kOfxImageEffectActionGetTimeDomain: Tests/OfxFrameRange_Test.cpp relies on
 // it (AlphaGenerator and Masked) for the host's default frame range (#3010).
 
 #include <cstring>
@@ -28,6 +31,7 @@
 #include <ofxCore.h>
 #include <ofxImageEffect.h>
 #include <ofxProperty.h>
+#include <nuke/fnOfxExtensions.h>
 
 #include "NatronTestPluginRegistry.h"
 
@@ -57,9 +61,10 @@ defineClip(OfxImageEffectHandle effect,
     return kOfxStatOK;
 }
 
-// generatorComponents: the output components of a generator; nullptr for Masked
+// generatorComponents: the output components of a generator; nullptr for Masked and MaskedAll; renderAll: MaskedAll
 OfxStatus
 maskChannelPluginMain(const char* generatorComponents,
+                      bool renderAll,
                       const char* action,
                       OfxImageEffectHandle effect,
                       OfxPropertySetHandle inArgs)
@@ -81,7 +86,7 @@ maskChannelPluginMain(const char* generatorComponents,
         if (stat != kOfxStatOK) {
             return stat;
         }
-        const char* label = !isGenerator ? "MaskedTest" :
+        const char* label = renderAll ? "MaskedAllTest" : !isGenerator ? "MaskedTest" :
                             (std::strcmp(generatorComponents, kOfxImageComponentRGB) == 0) ? "RGBGeneratorTest" : "AlphaGeneratorTest";
         gPropSuite->propSetString(props, kOfxPropLabel, 0, label);
         gPropSuite->propSetString(props, kOfxImageEffectPluginPropGrouping, 0, "Other/Test");
@@ -89,6 +94,9 @@ maskChannelPluginMain(const char* generatorComponents,
                                   isGenerator ? kOfxImageEffectContextGenerator : kOfxImageEffectContextGeneral);
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthFloat);
         gPropSuite->propSetString(props, kOfxImageEffectPluginRenderThreadSafety, 0, kOfxImageEffectRenderFullySafe);
+        if (renderAll) {
+            gPropSuite->propSetInt(props, kFnOfxImageEffectPropPassThroughComponents, 0, 2);
+        }
 
         return kOfxStatOK;
     }
@@ -119,7 +127,7 @@ alphaGeneratorMain(const char* action,
                    OfxPropertySetHandle inArgs,
                    OfxPropertySetHandle /*outArgs*/)
 {
-    return maskChannelPluginMain(kOfxImageComponentAlpha, action, (OfxImageEffectHandle)handle, inArgs);
+    return maskChannelPluginMain(kOfxImageComponentAlpha, false, action, (OfxImageEffectHandle)handle, inArgs);
 }
 
 OfxStatus
@@ -128,7 +136,7 @@ rgbGeneratorMain(const char* action,
                  OfxPropertySetHandle inArgs,
                  OfxPropertySetHandle /*outArgs*/)
 {
-    return maskChannelPluginMain(kOfxImageComponentRGB, action, (OfxImageEffectHandle)handle, inArgs);
+    return maskChannelPluginMain(kOfxImageComponentRGB, false, action, (OfxImageEffectHandle)handle, inArgs);
 }
 
 OfxStatus
@@ -137,7 +145,16 @@ maskedMain(const char* action,
            OfxPropertySetHandle inArgs,
            OfxPropertySetHandle /*outArgs*/)
 {
-    return maskChannelPluginMain(nullptr, action, (OfxImageEffectHandle)handle, inArgs);
+    return maskChannelPluginMain(nullptr, false, action, (OfxImageEffectHandle)handle, inArgs);
+}
+
+OfxStatus
+maskedAllMain(const char* action,
+              const void* handle,
+              OfxPropertySetHandle inArgs,
+              OfxPropertySetHandle /*outArgs*/)
+{
+    return maskChannelPluginMain(nullptr, true, action, (OfxImageEffectHandle)handle, inArgs);
 }
 
 void
@@ -150,8 +167,10 @@ OfxPlugin gPlugins[] = {
     { kOfxImageEffectPluginApi, 1, "net.natron.test.AlphaGenerator", 1, 0, setHost, alphaGeneratorMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.Masked", 1, 0, setHost, maskedMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.RGBGenerator", 1, 0, setHost, rgbGeneratorMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.MaskedAll", 1, 0, setHost, maskedAllMain },
 };
 NatronTestPluginRegistrar gRegistrars[] = {
     NatronTestPluginRegistrar(&gPlugins[0]), NatronTestPluginRegistrar(&gPlugins[1]), NatronTestPluginRegistrar(&gPlugins[2]),
+    NatronTestPluginRegistrar(&gPlugins[3]),
 };
 } // anonymous namespace

@@ -1707,6 +1707,34 @@ public:
 
     void refreshEnabledKnobsLabel(const ImagePlaneDesc& layer);
 
+    /**
+     * @brief After a script (a Python project, a PyPlug, a toolset) during which Node::onEffectKnobValueChanged()
+     * didn't derive these states from the values that it set: gives the knobs whose state the script didn't set
+     * (stateSetByScript() false) the states that the handlers derive from the final values: the enabled state of the
+     * checkbox of each mask (disabled when its channel is None), the hidden state of the R, G, B, A checkboxes (all
+     * hidden when the output is All, else those of the channels that the output layer lacks) and, when the output is
+     * All, of the layer menus (the output's and the inputs'); not when All is at its default (processAllPlanes is All
+     * by default for a plug-in that renders all the requested planes) and the script set neither All nor the output
+     * layer menu, as a script that Natron 2.5 exported for them at their defaults: Natron 2.5 then changed none of
+     * these states. A script that Natron 2.6 or later wrote sets these states, also the default ones
+     * (exportKnobValues() in NodeGroup.cpp, getStateDerivedFromSelectors()), so that they are those that an .ntp load
+     * restores; one that Natron 2.5 exported (a PyPlug), or a hand-written one, doesn't (#3026). A knob counts as set
+     * by the script if the script set its visible or its enabled state. The labels of the R, G, B, A checkboxes come
+     * from the metadata (refreshEnabledKnobsLabel()). Values don't change.
+     **/
+    void refreshStatesDerivedFromSelectors(const std::function<bool(const KnobIPtr&)>& stateSetByScript);
+
+    /// Which state of a knob refreshStatesDerivedFromSelectors() derives
+    enum DerivedStateEnum
+    {
+        eDerivedStateNone, // none: not one of these knobs
+        eDerivedStateVisible, // the hidden state: a R, G, B, A checkbox, a layer menu
+        eDerivedStateEnabled, // the enabled state: the checkbox of a mask
+    };
+
+    /// The state of knob that refreshStatesDerivedFromSelectors() derives
+    DerivedStateEnum getStateDerivedFromSelectors(const KnobI* knob) const;
+
 private:
 
     bool setStreamWarningInternal(StreamWarningEnum warning, const QString& message);
