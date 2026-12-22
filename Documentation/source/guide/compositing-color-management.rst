@@ -58,13 +58,14 @@ Choosing the OpenColorIO configuration
 
 An OpenColorIO configuration (a ``config.ocio`` file, plus the LUT files it
 uses) defines the colorspaces, their names, the roles (such as
-``scene_linear``), the displays and views, and the looks. Natron has one
-global configuration, chosen in the preferences or with the ``OCIO``
-environment variable (see below). The Read and Write nodes, and most OCIO
-nodes, have their own **OCIO Config File** parameter, which defaults to the
-global configuration: such a node uses the global configuration unless this
-parameter names another file (see :ref:`ocio-node-config`). OCIOFileTransform
-and OCIOCDLTransform have none: they always use the global configuration.
+``scene_linear``), the displays and views, and the looks. Each project has its
+configuration, which it saves and uses when it is opened again (see
+:ref:`ocio-project-config`). The Read and Write nodes, and most OCIO nodes,
+have their own **OCIO Config File** parameter, which defaults to the
+configuration that the project uses: such a node uses it unless this parameter
+names another file (see :ref:`ocio-node-config`). OCIOFileTransform and
+OCIOCDLTransform have none: they always use the configuration that the project
+uses.
 
 Configurations bundled with Natron
 ----------------------------------
@@ -140,9 +141,11 @@ download. Projects made with it name its colorspaces (``Filmic Log
 Encoding``...) and looks, most of which the bundled configurations don't have
 (see the aliases above): install it to render them as before.
 
-To install it, unzip the download, then select **Custom config** as the
-OpenColorIO configuration in the preferences (see below), and the
-``config.ocio`` file of the unzipped ``blender`` folder as the custom
+To install it, unzip the download, then set the **OpenColorIO
+Configuration** of the project (see :ref:`ocio-project-config`) to the
+``config.ocio`` file of the unzipped ``blender`` folder; to make it the
+configuration of new projects, select **Custom config** as the OpenColorIO
+configuration in the preferences (see below), and that file as the custom
 configuration file; or set the ``OCIO`` environment variable to that file.
 On Linux and Windows, unzipping it into the ``Resources/OpenColorIO-Configs``
 folder of the Natron installation (``share/OpenColorIO-Configs`` in a Linux
@@ -150,7 +153,7 @@ distribution's package), if you can write to it, also adds it to the menu
 of configurations (not on macOS, where that folder is inside the signed
 application).
 
-Select it as the global configuration only for projects that use it
+Select it as the configuration of a project only for projects that use it
 throughout. The *natron* and *blender* configurations share only two main
 colorspace names, ``ACES2065-1`` and ``V-Log - V-Gamut``. A colorspace that is
 a role of *natron*, such as its working space, is saved under the role's name
@@ -201,7 +204,12 @@ command-line renderer writes them to its output) and marks the project
 modified: save it to keep them. A colorspace that the configuration in use
 doesn't have, such as ``lg10`` and ``lgf`` in *natron*, gets a warning, and
 its nodes report it as missing: choose another colorspace in these nodes, or
-install *blender* (see above), restart Natron and open the project again.
+install *blender* (see above), set the **OpenColorIO Configuration** of the
+project to its ``config.ocio`` file (or, while the ``OCIO`` variable overrides
+it, set the variable to that file), save the project, then restart Natron and
+open it again. This warning also tells what the warning about a project
+without a configuration (see :ref:`ocio-project-config`) would, which is then
+not shown.
 
 Some names are kept. ``scene_linear`` stays in *natron*, where it names the
 colorspace that has ``Linear`` as an alias (see the aliases above), and
@@ -240,10 +248,12 @@ message at startup tells how to install it. The command-line renderer doesn't
 list these nodes: it prints only the one-line warning of a configuration of the
 preferences that is not installed.
 
-Changing the configuration
---------------------------
+Changing the configuration of new projects
+------------------------------------------
 
-Open **Edit > Preferences** and go to the **Color Management** page:
+The preferences give the configuration of new projects: a project that
+exists keeps its own (see :ref:`ocio-project-config`). Open **Edit >
+Preferences** and go to the **Color Management** page:
 
 **OpenColorIO configuration**
     Choose one of the bundled configurations, or **Custom config** to use your
@@ -257,8 +267,8 @@ Open **Edit > Preferences** and go to the **Color Management** page:
     configuration needs no file.
 
 **Warn on OpenColorIO config change**
-    Show a reminder, when the preferences are saved, that Natron must be
-    restarted after a change.
+    Show a reminder, when the preferences are saved after a change, that it is
+    the configuration of new projects only.
 
 **Warn on startup if OpenColorIO config is not the default**
     At startup, offer to go back to the default *natron* configuration when
@@ -270,36 +280,124 @@ Open **Edit > Preferences** and go to the **Color Management** page:
 
 .. important::
 
-   **Click Save in the Preferences, then restart Natron after changing the
-   configuration.** Closing the Preferences without Save discards the
-   change. The global configuration is read when Natron starts: until the
-   restart, the nodes keep the configuration they were created with. After
-   the restart, the nodes of a project that is opened use the new global
-   configuration, except those whose **OCIO Config File** names another file.
+   **Click Save in the Preferences after changing the configuration.**
+   Closing the Preferences without Save discards the change. The new
+   configuration is the one of the projects created after the change, and of
+   the new project that is open while it is still empty. The OpenColorIO
+   nodes read the configuration once per session (see
+   :ref:`ocio-project-config`): if some were made already, restart Natron to
+   use the new configuration.
 
 The ``OCIO`` environment variable
 ---------------------------------
 
 If the ``OCIO`` environment variable is set when Natron starts, it overrides
-both preferences: Natron uses the file it points to, or the built-in
-configuration it names (for example ``OCIO=ocio://default``). This is the usual way
-for a studio to give every application (Natron, NatronRenderer, Blender, Nuke,
-and so on) the same configuration. For example, on Linux or macOS:
+both preferences and the configuration of the projects: Natron uses the file it
+points to, or the built-in configuration it names (for example
+``OCIO=ocio://default``), and the projects save it only when its file is in
+the project's folder (see :ref:`ocio-project-config`). This is the usual way for a studio to give every
+application (Natron, NatronRenderer, Blender, Nuke, and so on) the same
+configuration. For example, on Linux or macOS:
 
 .. code-block:: bash
 
    export OCIO=/path/to/studio-config/config.ocio
    natron
 
-If neither the variable nor the custom file is set, Natron sets ``OCIO`` to
-the bundled configuration chosen in the preferences, so that the plug-ins
-use it. See :doc:`../_environment` for the other environment variables.
+If the variable is not set, Natron sets ``OCIO`` to the configuration of the
+project, so that the plug-ins use it. The first Natron process is the one that
+the user, a script outside Natron or a farm job starts, as opposed to a process
+that a Natron starts. NatronRenderer started by a Python script of Natron uses
+the configuration of the project it opens, or the ``OCIO`` variable if it was
+set when the first Natron process started; a script that sets ``OCIO`` to
+another value for the process it starts makes it override the configuration of
+that process's project. A render in a separate process (the **Render in a
+separate process** preference) uses the configuration of the nodes of the
+session that starts it, so that it renders what the Viewer shows. See
+:doc:`../_environment` for the other environment variables.
 
 Natron also adds an ``OCIO`` entry to the **Project Paths** of the project
 settings, pointing to the folder that contains the configuration, so that file
 paths in the project can refer to the configuration's files as ``[OCIO]/...``
 (for example a LUT in ``[OCIO]/luts/``). A built-in configuration has no
 folder: the ``OCIO`` entry of the project then keeps its value.
+
+.. _ocio-project-config:
+
+The configuration of a project
+------------------------------
+
+A project saves its OpenColorIO configuration, in its ``.ntp`` file and in
+its Python script (``.py``), so that it is opened with the same configuration
+on another computer, or after a change of the preferences. It is the
+**OpenColorIO Configuration** of the **LUT** tab of the **Project Settings**
+(its script name is ``ocioConfig``): the name of a bundled configuration
+(``natron``, ``nuke-default``), the path of a ``config.ocio`` file, or the URI
+of a configuration built into OpenColorIO (``ocio://default``). A path may
+start with a project path, such as ``[Project]/blender/config.ocio`` for a
+configuration that is kept with the project: the project saves a file of its
+folder (where the project file is) that way, also when it is given by its full
+path, so that the project, moved or copied with its folder, finds it again. A
+file elsewhere is saved by its path. A new project gets the
+configuration of the preferences, unless the ``OCIO`` environment variable was
+set when Natron started (see below).
+
+When a project is opened, the nodes are made with its configuration. The
+OpenColorIO nodes (Read, Write, the OCIO nodes) read the configuration when
+the first of them is made in the session, and keep it until Natron quits:
+after that, a project with another configuration keeps its configuration (and
+saves it), but its nodes use the one of the session, and a warning says so.
+To use the project's configuration, restart Natron and open that project
+first, or render it with NatronRenderer started without ``OCIO`` set, which
+uses the configuration of the first project it opens (a script that opens
+several projects with other configurations gets the warning for the next
+ones). The same holds after a change of the **OpenColorIO Configuration** in
+the Project Settings, and for a startup script that makes an OpenColorIO
+node before a project is opened.
+
+The configuration belongs to the session, not to each window: when two
+projects are open, the project opened or created last gives its configuration
+to the session as long as no OpenColorIO node was made, and the other project
+then makes its OpenColorIO nodes with that configuration. Open a project with
+another configuration in a new session instead.
+
+If the ``OCIO`` environment variable was set when Natron started, it
+overrides the configuration of the project: the Project Settings show it
+under **OCIO Environment Variable**, and the **OpenColorIO Configuration**
+of the project can't be edited. The project saves the variable only when it
+names a file in the project's folder, as ``[Project]/...``: opened later
+without the variable, the project uses that file. Otherwise (a file elsewhere,
+a path with ``..``, or a built-in configuration such as ``ocio://default``) a
+new project, and a project saved without a configuration, are saved without
+one, so that a project opened and saved again is the same file, and keeps no
+path of this computer. Opened later without the variable, such a project gets the
+configuration of new projects, and if its OpenColorIO nodes have a colorspace,
+display, view or look that it saved, a warning says that it was saved without
+its configuration: set the **OpenColorIO Configuration** of the project to the
+one that the variable gave, so that the project keeps it. A project saved with
+a configuration keeps it, and a warning, when it is opened, says that its
+nodes use the variable's. In a process that Natron starts, such as
+NatronRenderer started by a Python script of Natron, the warning says to start
+the first Natron process without the variable. A render in a separate process,
+which renders the project that Natron has open, shows no warning: Natron
+showed it when it opened the project.
+
+A project whose configuration is not installed (for example a bundled
+configuration of another installation) keeps it, and its nodes use the
+configuration of the session meanwhile: a warning names the missing
+configuration, and the project uses it again once it is installed.
+
+A project saved by Natron 2.5 or earlier has no configuration: it is opened
+with the configuration of new projects, which it saves from then on (none
+while the ``OCIO`` variable overrides it). Natron 2.5 used the *blender*
+configuration by default, which Natron no longer bundles: if the project has
+OpenColorIO nodes with a colorspace, display, view or look that it saved, a
+warning says so, unless the session uses *blender* or the ``OCIO`` variable
+was set when Natron started (Natron 2.5 used it too). If their colorspaces,
+displays, views or looks are not found, install *blender* (see
+:ref:`ocio-blender-config`), set the **OpenColorIO Configuration** of the
+project to its ``config.ocio`` file, save the project, then restart Natron
+and open it again.
 
 .. _ocio-node-config:
 
@@ -308,20 +406,22 @@ The configuration of a node
 
 Each Read and Write node, and every OCIO node but OCIOFileTransform and
 OCIOCDLTransform, has an **OCIO Config File** parameter, which shows the
-configuration that the node uses. It defaults to the global configuration.
-Setting it to another ``config.ocio`` file loads that configuration for this
-node only: its colorspace menus (and the display, view and look menus of the
-OCIO nodes that have them) are rebuilt from it, and the other nodes keep their
-configuration. The node then saves the path of that file in the project. To
-keep the project portable, keep the file with the project and write its path
-as ``[Project]/...`` (for example ``[Project]/blender/config.ocio``), since the
+configuration that the node uses. It defaults to the configuration that the
+project uses (see :ref:`ocio-project-config`). Setting it to another
+``config.ocio`` file loads that configuration for this node only: its
+colorspace menus (and the display, view and look menus of the OCIO nodes that
+have them) are rebuilt from it, and the other nodes keep their configuration.
+The node then saves the path of that file in the project. To keep the project
+portable, keep the file with the project and write its path as
+``[Project]/...`` (for example ``[Project]/blender/config.ocio``), since the
 project path variables are expanded in this parameter; otherwise the file must
 be at the same path on every machine. Don't write it as ``[OCIO]/...``: that
-variable follows the global configuration.
+variable follows the configuration that the project uses, which the ``OCIO``
+environment variable may override.
 
 OCIOFileTransform and OCIOCDLTransform have no such parameter: their
-**Working Space** menu always lists the colorspaces of the global
-configuration.
+**Working Space** menu always lists the colorspaces of the configuration of
+the project.
 
 When the configuration of a node changes, its colorspaces that the new
 configuration doesn't have are reset to the new configuration's ``default``
@@ -335,13 +435,13 @@ role's name (``scene_linear``, ``compositing_log``...): after a change, that
 name takes the colorspace of the role in the new configuration if it has that
 role, and is reset as above otherwise.
 
-Changing the global configuration is different: no colorspace is reset. The
-nodes of a project made with another configuration, including the **Working
+Changing the configuration of the project is different: no colorspace is reset.
+The nodes of a project made with another configuration, including the **Working
 Space** of OCIOFileTransform and OCIOCDLTransform, keep the colorspace names
 that the project saved, and a name that the new configuration doesn't have is
 unknown: the node shows it as text instead of the menu, and fails to render
-until you choose one of the new configuration's colorspaces. Change the global
-configuration only for projects made entirely with the new configuration.
+until you choose one of the new configuration's colorspaces. Change the
+configuration of a project only to one that has the colorspaces it uses.
 
 
 Reading files: File Colorspace and Output Colorspace
@@ -458,8 +558,8 @@ The OCIO nodes
 The OCIO nodes are in the **Color > OCIO** menu of the
 :doc:`toolbar <getstarted-environment-toolbar>`. Each of them uses the
 configuration of its **OCIO Config File** parameter, which defaults to the
-global configuration (see :ref:`ocio-node-config`), except OCIOFileTransform
-and OCIOCDLTransform, which always use the global configuration.
+configuration that the project uses (see :ref:`ocio-node-config`), except
+OCIOFileTransform and OCIOCDLTransform, which always use that configuration.
 
 :ref:`OCIOColorSpace <fr.inria.openfx.OCIOColorSpace>`
     Converts from one colorspace of the configuration to another. Use it in the
@@ -484,24 +584,25 @@ and OCIOCDLTransform, which always use the global configuration.
     to its ``blender/config.ocio``, then check the node's input and output
     colorspaces: those that *blender* doesn't have are reset to its first
     colorspace, ``Linear`` (see :ref:`ocio-node-config`). Selecting *blender*
-    as the global configuration instead (see :ref:`ocio-blender-config`) is
-    only for projects that use it throughout.
+    as the configuration of the project instead (see :ref:`ocio-blender-config`)
+    is only for projects that use it throughout.
 
 :ref:`OCIOFileTransform <fr.inria.openfx.OCIOFileTransform>`
     Applies a LUT or color transform file (``.cube``, ``.3dl``, ``.csp``,
-    ``.cc``...). Its **Working Space** is the colorspace, of the global
-    configuration, in which the file is applied: the image is converted from
-    ``scene_linear`` to the working space, the file is applied, and the result
-    is converted back. With ``scene_linear``, the default, the file is applied
-    to the image as it is, which must then be in the space the LUT expects.
+    ``.cc``...). Its **Working Space** is the colorspace, of the
+    configuration of the project, in which the file is applied: the image is
+    converted from ``scene_linear`` to the working space, the file is applied,
+    and the result is converted back. With ``scene_linear``, the default, the
+    file is applied to the image as it is, which must then be in the space the
+    LUT expects.
 
 :ref:`OCIOCDLTransform <fr.inria.openfx.OCIOCDLTransform>`
     Applies an ASC CDL grade (slope, offset, power and saturation), typed in or
     read from a ``.cc`` or ``.ccc`` file, and can export it. CDLs are the usual
     way to exchange simple grades with editorial and grading. Like
     OCIOFileTransform, it applies the grade in its **Working Space**, a
-    colorspace of the global configuration (``scene_linear`` by default: the
-    image as it is).
+    colorspace of the configuration of the project (``scene_linear`` by
+    default: the image as it is).
 
 :ref:`OCIOLogConvert <fr.inria.openfx.OCIOLogConvert>`
     Converts between the ``scene_linear`` and ``compositing_log`` roles of the
@@ -544,17 +645,18 @@ CG renders
 
 ACES
     The simplest is the ACES studio configuration built into OpenColorIO:
-    enter ``ocio://studio-config-latest`` as the custom configuration (or set
-    ``OCIO`` to it), and restart Natron. Otherwise, download an ACES
-    configuration (for example from the
+    enter ``ocio://studio-config-latest`` as the **OpenColorIO
+    Configuration** of the project, or as the custom configuration of new
+    projects in the preferences (or set ``OCIO`` to it), and restart Natron
+    if OpenColorIO nodes were made already (see :ref:`ocio-project-config`).
+    Otherwise, download an ACES configuration (for example from the
     `OpenColorIO-Config-ACES <https://github.com/AcademySoftwareFoundation/OpenColorIO-Config-ACES>`_
-    project), select it as a custom configuration or with the ``OCIO``
-    variable, and restart Natron. Each ACES configuration needs a minimum
-    OpenColorIO version, given in its file name (``..._ocio-v2.1.ocio``) and
-    in its release notes. Natron 2.6 uses OpenColorIO 2.6 on Linux, macOS
-    and Windows: use a configuration made for OCIO 2.6 or earlier.
-    Read each input with its ACES input
-    colorspace (the camera's log colorspace, or the sRGB texture colorspace for
+    project) and give the path of its ``.ocio`` file in the same way. Each
+    ACES configuration needs a minimum OpenColorIO version, given in its file
+    name (``..._ocio-v2.1.ocio``) and in its release notes. Natron 2.6 uses
+    OpenColorIO 2.6 on Linux, macOS and Windows: use a configuration made for
+    OCIO 2.6 or earlier. Read each input with its ACES input colorspace (the
+    camera's log colorspace, or the sRGB texture colorspace for
     sRGB images), keep the working space (ACEScg), view through an OCIODisplay
     node with the ACES output transform for your monitor, and write EXR files
     in ACES2065-1 or ACEScg for delivery.

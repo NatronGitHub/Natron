@@ -180,6 +180,7 @@ set(Tests_SOURCES
     ProjectFileFormat_Test.cpp
     ProjectFormatLoad_Test.cpp
     ProjectObsoleteParams_Test.cpp
+    ProjectOcioConfig_Test.cpp
     ProjectPythonRoundTrip_Test.cpp
     PythonExpressionScope_Test.cpp
     ReadNodeDecoderCreation_Test.cpp
@@ -383,6 +384,22 @@ set_tests_properties(TestsLargeProjectIsolation PROPERTIES TIMEOUT 600
     FAIL_REGULAR_EXPRESSION "Running 0 tests"
     SKIP_REGULAR_EXPRESSION "NATRON_CTEST_SKIPPED"
     ENVIRONMENT "NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-large-project-isolation")
+
+# ProjectOcioConfig.OcioPluginWithoutOcioParamsReadsTheConfig checks what the first description of OCIOCDLTransform
+# records, which happens once per process: in Tests, an earlier test may have described it, so it also runs alone
+# here (NATRON_TESTS_OCIO_PLUGIN_RECORD makes it fail instead of skipping that part). It shows as not run without
+# openfx-io, if Tests passed (see TestsSkippedOnlyIfPassed.cmake). Its own caches, as TestsUninitializedUpscale.
+add_test(NAME TestsOcioPluginRecord COMMAND ${CMAKE_COMMAND}
+    "-DTESTS=$<TARGET_FILE:Tests>"
+    "-DFILTER=ProjectOcioConfig.OcioPluginWithoutOcioParamsReadsTheConfig"
+    "-DREPEAT=1"
+    "-DSKIPPED=ProjectOcioConfig.OcioPluginWithoutOcioParamsReadsTheConfig"
+    "-DTIMEOUT=270"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/TestsSkippedOnlyIfPassed.cmake")
+set_tests_properties(TestsOcioPluginRecord PROPERTIES TIMEOUT 300
+    FAIL_REGULAR_EXPRESSION "Running 0 tests"
+    SKIP_REGULAR_EXPRESSION "NATRON_CTEST_SKIPPED"
+    ENVIRONMENT "NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-ocio-plugin-record;NATRON_TESTS_OCIO_PLUGIN_RECORD=1")
 
 # natron.appendToNatronPath() after startup (NatronPath.*): the directory can't be removed from the session's search
 # path, which the tests that run after it in the same process check, so it runs alone, and only here
@@ -744,13 +761,20 @@ foreach(_natron_gui_test ${NatronGuiTests_SCRIPTS})
     else()
         set(_natron_gui_test_timeout 180)
     endif()
+    # A test that needs an environment variable has the line "# NatronGuiTest: env <NAME>=<value>" (one per variable)
+    file(STRINGS "${_natron_gui_test}" _natron_gui_test_env_lines REGEX "^# NatronGuiTest: env [A-Za-z_][A-Za-z0-9_]*=")
+    set(_natron_gui_test_env "")
+    foreach(_natron_gui_test_env_line ${_natron_gui_test_env_lines})
+        string(REGEX REPLACE "^# NatronGuiTest: env " "" _natron_gui_test_env_line "${_natron_gui_test_env_line}")
+        string(APPEND _natron_gui_test_env ";${_natron_gui_test_env_line}")
+    endforeach()
     set_tests_properties(${_natron_gui_test_target} PROPERTIES
         LABELS "${_natron_gui_test_labels}"
         SKIP_RETURN_CODE 77
         TIMEOUT ${_natron_gui_test_timeout}
         # one Natron GUI at a time
         RESOURCE_LOCK NatronGui
-        ENVIRONMENT "NATRON_TESTS_OFX_PLUGIN_BINARY=$<TARGET_FILE:NatronTestPlugin>${_natron_gui_test_own_timeout}${_natron_gui_test_focus}")
+        ENVIRONMENT "NATRON_TESTS_OFX_PLUGIN_BINARY=$<TARGET_FILE:NatronTestPlugin>${_natron_gui_test_own_timeout}${_natron_gui_test_focus}${_natron_gui_test_env}")
     # the test plug-ins first, then the user's OFX_PLUGIN_PATH (e.g. openfx-misc for the Transform test)
     if(NOT CMAKE_VERSION VERSION_LESS 3.22)
         set_property(TEST ${_natron_gui_test_target} PROPERTY ENVIRONMENT_MODIFICATION

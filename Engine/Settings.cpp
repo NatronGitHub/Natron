@@ -34,6 +34,8 @@
 #include <QDateTime>
 #include <QDebug>
 #include <QDir>
+#include <QFileInfo>
+#include <QProcessEnvironment>
 #include <QSettings>
 #include <QThread>
 #include <QTextStream>
@@ -150,13 +152,47 @@ stdOFXPluginsLocationDocText()
 }
 } // anon namespace
 
-// _ocioSetByEnvironment: read before tryLoadOpenColorIOConfig() sets the variable (a render process that Natron
-// starts inherits that value)
+// The OCIO environment variable when the first Natron process started, which overrides the configuration of the
+// projects: read before tryLoadOpenColorIOConfig() sets the variable. The first Natron process is one that no Natron
+// started: the one that the user, a script outside Natron or a farm job starts. Natron then sets OCIO to the
+// configuration of its project and records that value in NATRON_OCIO_SET_BY_NATRON (setCurrentOcioConfig()). The first
+// process records its value in NATRON_OCIO_AT_STARTUP. A process that it starts (NatronRenderer started by a script of
+// Natron) inherits both: while OCIO is the value that Natron set, it is not an override, and that process uses the
+// configuration of the project it opens. A script that sets OCIO to another value for the process it starts makes it an
+// override. A render process gets the OCIO of its parent as an override (setOcioOfRenderProcess()). Both are "="
+// followed by the value (never empty: on Windows, an empty value unsets a variable).
+#define NATRON_OCIO_AT_STARTUP_ENV_VAR_NAME "NATRON_OCIO_AT_STARTUP"
+#define NATRON_OCIO_SET_BY_NATRON_ENV_VAR_NAME "NATRON_OCIO_SET_BY_NATRON"
+// *inherited: whether the value is the one of the process that started this one
+static QString
+ocioEnvAtStartup(bool* inherited)
+{
+    const QByteArray env = qgetenv(NATRON_OCIO_ENV_VAR_NAME);
+    const QByteArray recorded = qgetenv(NATRON_OCIO_AT_STARTUP_ENV_VAR_NAME);
+    const QByteArray setByNatron = qgetenv(NATRON_OCIO_SET_BY_NATRON_ENV_VAR_NAME);
+    *inherited = recorded.startsWith('=') && setByNatron.startsWith('=') && (setByNatron.mid(1) == env);
+    if (*inherited) {
+        return QFile::decodeName( recorded.mid(1) );
+    }
+    qputenv( NATRON_OCIO_AT_STARTUP_ENV_VAR_NAME, QByteArray("=") + env );
+
+    return QFile::decodeName(env);
+}
+
+void
+Settings::setOcioOfRenderProcess(QProcessEnvironment* env)
+{
+    const QString marker = QString::fromUtf8("=") + env->value( QString::fromUtf8(NATRON_OCIO_ENV_VAR_NAME) );
+
+    env->insert(QString::fromUtf8(NATRON_OCIO_AT_STARTUP_ENV_VAR_NAME), marker);
+    env->insert(QString::fromUtf8(NATRON_OCIO_SET_BY_NATRON_ENV_VAR_NAME), marker);
+}
+
 Settings::Settings()
     : KnobHolder( AppInstancePtr() ) // < Settings are process wide and do not belong to a single AppInstance
     , _restoringSettings(false)
     , _ocioRestored(false)
-    , _ocioSetByEnvironment( !qgetenv(NATRON_OCIO_ENV_VAR_NAME).isEmpty() )
+    , _ocioEnvAtStartup( ocioEnvAtStartup(&_ocioEnvAtStartupInherited) )
     , _settingsExisted(false)
     , _defaultAppearanceOutdated(false)
 {
@@ -1000,14 +1036,17 @@ Settings::initializeKnobsColorManagement()
     configs.push_back(ChoiceOption(NATRON_CUSTOM_OCIO_CONFIG_NAME));
     _ocioConfigKnob->populateChoices(configs);
     _ocioConfigKnob->setDefaultValue(defaultIndex, 0);
-    _ocioConfigKnob->setHintToolTip( tr("The global OpenColorIO configuration, given to the nodes that use OpenColorIO "
-                                        "through the \"OCIO\" environment variable. The Read and Write nodes and most "
-                                        "OCIO nodes have their own \"OCIO Config File\" parameter, which defaults to this "
-                                        "configuration; OCIOFileTransform and OCIOCDLTransform always use this one. Restart "
-                                        "%2 after changing it. Changing it resets no colorspace: in a project made with "
-                                        "another configuration, a node whose saved colorspace is not in this one fails to "
-                                        "render until a colorspace of this configuration is chosen for it. When \"%1\" is "
-                                        "selected, the \"Custom OpenColorIO configuration file\" parameter is used.")
+    _ocioConfigKnob->setHintToolTip( tr("The OpenColorIO configuration of new projects. Each project saves its own "
+                                        "configuration (the OpenColorIO Configuration of the LUT page of the Project "
+                                        "Settings), which it uses when it is opened again, on this computer or another: "
+                                        "changing this preference doesn't change the configuration of the existing projects. "
+                                        "The nodes that use OpenColorIO get the configuration of the project through the "
+                                        "\"OCIO\" environment variable: the Read and Write nodes and most OCIO nodes have "
+                                        "their own \"OCIO Config File\" parameter, which defaults to it; OCIOFileTransform "
+                                        "and OCIOCDLTransform always use it. If the OCIO environment variable is set when "
+                                        "%2 starts, it overrides this preference and the configuration of the projects. "
+                                        "When \"%1\" is selected, the \"Custom OpenColorIO configuration file\" parameter "
+                                        "is used.")
                                      .arg( QString::fromUtf8(NATRON_CUSTOM_OCIO_CONFIG_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) ) );
 
     _ocioTab->addKnob(_ocioConfigKnob);
@@ -1029,7 +1068,8 @@ Settings::initializeKnobsColorManagement()
 
     _warnOcioConfigKnobChanged = AppManager::createKnob<KnobBool>( this, tr("Warn on OpenColorIO config change") );
     _warnOcioConfigKnobChanged->setName("warnOCIOChanged");
-    _warnOcioConfigKnobChanged->setHintToolTip( tr("Show a warning dialog when changing the OpenColorIO config to remember that a restart is required.") );
+    _warnOcioConfigKnobChanged->setHintToolTip( tr("Show a reminder, when the preferences are saved after a change of the "
+                                                   "OpenColorIO configuration, that it is the configuration of new projects only.") );
     _ocioTab->addKnob(_warnOcioConfigKnobChanged);
 
     _ocioStartupCheck = AppManager::createKnob<KnobBool>( this, tr("Warn on startup if OpenColorIO config is not the default") );
@@ -2178,7 +2218,9 @@ Settings::warnChangedKnobs(const std::vector<KnobI*>& knobs)
             if (warnOcioChanged) {
                 bool stopAsking = false;
                 Dialogs::warningDialog(tr("OCIO config changed").toStdString(),
-                                       tr("The OpenColorIO config change requires a restart of %1 to be effective.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ).toStdString(), &stopAsking);
+                                       tr("The OpenColorIO configuration of the preferences is the one of new projects: "
+                                          "the projects that exist keep their own (the OpenColorIO Configuration of the LUT "
+                                          "page of the Project Settings).").toStdString(), &stopAsking);
                 if (stopAsking) {
                     _warnOcioConfigKnobChanged->setValue(false);
                     saveSetting( _warnOcioConfigKnobChanged.get() );
@@ -2595,86 +2637,153 @@ isOcioBuiltinConfigUri(const QString& config)
     return config.startsWith( QString::fromUtf8("ocio://") );
 }
 
-bool
-Settings::tryLoadOpenColorIOConfig()
+// The message that tells how to install the blender configuration, which Natron 2.5 used by default and this version
+// doesn't bundle
+static QString
+blenderOcioConfigInstallHint()
 {
-    // the default value is the environment variable "OCIO"
-    QString configFile = QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+    return Settings::tr("The blender OpenColorIO configuration is not bundled with this version of %1: "
+                        "download and unzip %2, and select the config.ocio file of its blender folder.")
+           .arg( QString::fromUtf8(NATRON_APPLICATION_NAME), Settings::getBlenderOcioConfigUrl() );
+}
 
-    // OCIO environment variable overrides everything, then try the custom config...
-    if ( configFile.isEmpty() && _customOcioConfigFile->isEnabled(0) ) {
-        ///try to load from the file
-        std::string file;
-        try {
-            file = _customOcioConfigFile->getValue();
-        } catch (...) {
-            // ignore exceptions
-        }
-        if ( file.empty() ) {
-            return false;
-        }
-        configFile = QString::fromUtf8( file.c_str() );
+std::string
+Settings::getOcioConfigForNewProjects() const
+{
+    if ( !_ocioEnvAtStartup.isEmpty() ) {
+        return ocioConfigName(_ocioEnvAtStartup);
     }
-    if ( !configFile.isEmpty() ) {
-        if ( !isOcioBuiltinConfigUri(configFile) && !QFile::exists(configFile) )  {
-            QString error = tr("%1: No such file.").arg(configFile);
-            if ( QDir::fromNativeSeparators(configFile).endsWith( QString::fromUtf8("/" NATRON_OCIO_BLENDER_CONFIG_NAME "/config.ocio") ) ) {
-                // e.g. the blender configuration of an earlier installation, which this version doesn't bundle
-                error += QLatin1Char('\n');
-                error += tr("The blender OpenColorIO configuration is not bundled with this version of %1: "
-                            "download and unzip %2, and select the config.ocio file of its blender folder.")
-                         .arg( QString::fromUtf8(NATRON_APPLICATION_NAME), getBlenderOcioConfigUrl() );
-            }
-            Dialogs::errorDialog( "OpenColorIO", error.toStdString() );
-
-            return false;
-        }
-    } else {
-        // ... and finally try the setting from the choice menu.
+    // "Custom config" (also the only entry of the menu, without the bundled configurations)
+    if ( _customOcioConfigFile->isEnabled(0) ) {
         try {
-            ///try to load from the combobox
-            QString activeEntryText  = QString::fromUtf8( _ocioConfigKnob->getActiveEntry().id.c_str() );
-            QString configFileName = QString( activeEntryText + QString::fromUtf8(".ocio") );
-            // the folder whose configs the menu lists
-            const QString defaultConfigsDirStr = getDefaultOcioConfigsDir();
-            if ( defaultConfigsDirStr.isEmpty() ) {
-                qDebug() << "Attempt to read an OpenColorIO configuration but none of the configuration directories"
-                         << getDefaultOcioConfigPaths() << "exists.";
-            } else {
-                QDir defaultConfigsDir(defaultConfigsDirStr);
-                ///try to open the .ocio config file first in the defaultConfigsDir
-                ///if we can't find it, try to look in a subdirectory with the name of the config for the file config.ocio
-                if ( !defaultConfigsDir.exists(configFileName) ) {
-                    QDir subDir(defaultConfigsDirStr + QDir::separator() + activeEntryText);
-                    if ( !subDir.exists() ) {
-                        Dialogs::errorDialog( "OpenColorIO", tr("%1: No such file or directory.").arg( subDir.absoluteFilePath( QString::fromUtf8("config.ocio") ) ).toStdString() );
-
-                        return false;
-                    }
-                    if ( !subDir.exists( QString::fromUtf8("config.ocio") ) ) {
-                        Dialogs::errorDialog( "OpenColorIO", tr("%1: No such file or directory.").arg( subDir.absoluteFilePath( QString::fromUtf8("config.ocio") ) ).toStdString() );
-
-                        return false;
-                    }
-                    configFile = subDir.absoluteFilePath( QString::fromUtf8("config.ocio") );
-                } else {
-                    configFile = defaultConfigsDir.absoluteFilePath(configFileName);
-                }
-            }
+            return ocioConfigName( QString::fromUtf8( _customOcioConfigFile->getValue().c_str() ) );
         } catch (...) {
-            // ignore exceptions
-        }
-
-        if ( configFile.isEmpty() ) {
-            return false;
+            return std::string();
         }
     }
-    _ocioRestored = true;
+
+    return _ocioConfigKnob->getActiveEntry().id;
+}
+
+QString
+Settings::resolveOcioConfig(const std::string& config,
+                            Project* project,
+                            QString* error) const
+{
+    assert(error);
+    error->clear();
+    const QString str = QString::fromUtf8( config.c_str() );
+    if ( str.isEmpty() ) {
+        return QString();
+    }
+    if ( isOcioBuiltinConfigUri(str) ) {
+        return str;
+    }
+    // A name, as the menu of the preferences lists the bundled configurations (a path has a folder or the .ocio
+    // extension; [Name] is a project path)
+    if ( !str.contains( QLatin1Char('/') ) && !str.contains( QLatin1Char('\\') ) && !str.contains( QLatin1Char('[') ) &&
+         !str.endsWith( QString::fromUtf8(".ocio") ) ) {
+        const QString configsDir = getDefaultOcioConfigsDir();
+        if ( configsDir.isEmpty() ) {
+            qDebug() << "Attempt to read an OpenColorIO configuration but none of the configuration directories"
+                     << getDefaultOcioConfigPaths() << "exists.";
+            if (str == QString::fromUtf8(NATRON_OCIO_BLENDER_CONFIG_NAME)) {
+                *error = blenderOcioConfigInstallHint();
+            }
+
+            return QString();
+        }
+        // the .ocio config file in the folder of the configurations, or the config.ocio file of its subfolder
+        const QDir dir(configsDir);
+        if ( dir.exists( str + QString::fromUtf8(".ocio") ) ) {
+            return dir.absoluteFilePath( str + QString::fromUtf8(".ocio") );
+        }
+        const QDir subDir( configsDir + QDir::separator() + str );
+        if ( subDir.exists( QString::fromUtf8("config.ocio") ) ) {
+            return subDir.absoluteFilePath( QString::fromUtf8("config.ocio") );
+        }
+        *error = tr("%1: No such file or directory.").arg( subDir.absoluteFilePath( QString::fromUtf8("config.ocio") ) );
+        if (str == QString::fromUtf8(NATRON_OCIO_BLENDER_CONFIG_NAME)) {
+            *error += QLatin1Char('\n');
+            *error += blenderOcioConfigInstallHint();
+        }
+
+        return QString();
+    }
+    std::string path = config;
+    if (project) {
+        project->canonicalizePath(path); // [Name]/... and a path relative to [Project]
+    }
+    const QString file = QString::fromUtf8( path.c_str() );
+    if ( !QFile::exists(file) ) {
+        *error = tr("%1: No such file.").arg(file);
+        if ( QDir::fromNativeSeparators(file).endsWith( QString::fromUtf8("/" NATRON_OCIO_BLENDER_CONFIG_NAME "/config.ocio") ) ) {
+            // e.g. the blender configuration of an earlier installation, which this version doesn't bundle
+            *error += QLatin1Char('\n');
+            *error += blenderOcioConfigInstallHint();
+        }
+
+        return QString();
+    }
+
+    return file;
+} // Settings::resolveOcioConfig
+
+std::string
+Settings::ocioConfigName(const QString& file) const
+{
+    const QString configsDir = getDefaultOcioConfigsDir();
+    if ( !configsDir.isEmpty() && !file.isEmpty() && !isOcioBuiltinConfigUri(file) ) {
+        const QFileInfo info(file);
+        const QString canonicalConfigsDir = QDir(configsDir).canonicalPath();
+        // <configs>/<name>/config.ocio, or <configs>/<name>.ocio
+        if ( ( info.fileName() == QString::fromUtf8("config.ocio") ) &&
+             ( QFileInfo( info.absolutePath() ).dir().canonicalPath() == canonicalConfigsDir ) ) {
+            return info.dir().dirName().toStdString();
+        }
+        if ( ( info.suffix() == QString::fromUtf8("ocio") ) && ( info.dir().canonicalPath() == canonicalConfigsDir ) ) {
+            return info.completeBaseName().toStdString();
+        }
+    }
+
+    return file.toStdString();
+}
+
+bool
+Settings::isSameOcioConfig(const QString& a,
+                           const QString& b)
+{
+    if (a == b) {
+        return true;
+    }
+    if ( a.isEmpty() || b.isEmpty() || isOcioBuiltinConfigUri(a) || isOcioBuiltinConfigUri(b) ) {
+        return false;
+    }
+    const QString canonicalA = QFileInfo(a).canonicalFilePath();
+
+    return !canonicalA.isEmpty() && ( canonicalA == QFileInfo(b).canonicalFilePath() );
+}
+
+bool
+Settings::isBlenderOcioConfig(const QString& file) const
+{
+    return ( ocioConfigName(file) == NATRON_OCIO_BLENDER_CONFIG_NAME ) ||
+           QDir::fromNativeSeparators(file).endsWith( QString::fromUtf8("/" NATRON_OCIO_BLENDER_CONFIG_NAME "/config.ocio") );
+}
+
+// OCIO belongs to the process: every open project gets the [OCIO] path of the new configuration
+// (AppManager::onOCIOConfigPathChanged()), and the OpenColorIO nodes made afterwards in any of them use it. Natron
+// changes it only until the first OpenColorIO node is made (Project::useOcioConfig()): qputenv() on the main thread
+// would otherwise race with the plug-ins' getenv() in render threads.
+void
+Settings::setCurrentOcioConfig(const QString& configFile)
+{
 #ifdef DEBUG
     qDebug() << "setting OCIO=" << configFile;
 #endif
     std::string stdConfigFile = configFile.toStdString();
     qputenv( NATRON_OCIO_ENV_VAR_NAME, stdConfigFile.c_str() );
+    qputenv( NATRON_OCIO_SET_BY_NATRON_ENV_VAR_NAME, QByteArray("=") + QByteArray( stdConfigFile.c_str() ) );
 
     std::string configPath;
     // a built-in config has no folder: the projects keep the value of their [OCIO] path variable
@@ -2686,9 +2795,68 @@ Settings::tryLoadOpenColorIOConfig()
         }
     }
     appPTR->onOCIOConfigPathChanged(configPath);
+}
+
+// The configuration of the session when Natron starts: the OCIO environment variable at startup if it was set, else
+// the configuration of the preferences, which new projects get. A project then uses its own (Project::useOcioConfig()).
+bool
+Settings::tryLoadOpenColorIOConfig()
+{
+    QString configFile = _ocioEnvAtStartup;
+    if ( !configFile.isEmpty() ) {
+        // the OCIO environment variable overrides everything
+        if ( !isOcioBuiltinConfigUri(configFile) && !QFile::exists(configFile) )  {
+            QString error = tr("%1: No such file.").arg(configFile);
+            if ( QDir::fromNativeSeparators(configFile).endsWith( QString::fromUtf8("/" NATRON_OCIO_BLENDER_CONFIG_NAME "/config.ocio") ) ) {
+                error += QLatin1Char('\n');
+                error += blenderOcioConfigInstallHint();
+            }
+            Dialogs::errorDialog( "OpenColorIO", error.toStdString() );
+
+            return false;
+        }
+    } else {
+        // the custom config, or the bundled configuration of the menu
+        QString error;
+        configFile = resolveOcioConfig(getOcioConfigForNewProjects(), NULL, &error);
+        if ( configFile.isEmpty() ) {
+            if ( !error.isEmpty() ) {
+                Dialogs::errorDialog( "OpenColorIO", error.toStdString() );
+            }
+
+            return false;
+        }
+    }
+    _ocioRestored = true;
+    setCurrentOcioConfig(configFile);
 
     return true;
 } // tryLoadOpenColorIOConfig
+
+// The configuration of the preferences is the one of new projects: the projects keep theirs, except a new project that
+// is still empty, which takes the new one (e.g. after the startup check, doOCIOStartupCheckIfNeeded())
+void
+Settings::onOcioConfigPreferenceChanged()
+{
+    if (_restoringSettings) {
+        // restoreSettings() loads the configuration once, after both knobs are set
+        return;
+    }
+    if ( _ocioEnvAtStartup.isEmpty() ) {
+        QString error;
+        const std::string config = getOcioConfigForNewProjects();
+        if ( !config.empty() && resolveOcioConfig(config, NULL, &error).isEmpty() && !error.isEmpty() ) {
+            Dialogs::errorDialog( "OpenColorIO", error.toStdString() );
+        }
+    }
+    const AppInstanceVec apps = appPTR->getAppInstances();
+    for (AppInstanceVec::const_iterator it = apps.begin(); it != apps.end(); ++it) {
+        const ProjectPtr project = (*it)->getProject();
+        if ( project && project->isNewAndEmpty() ) {
+            project->setOcioConfigOfNewProject();
+        }
+    }
+}
 
 bool
 Settings::onKnobValueChanged(KnobI* k,
@@ -2760,18 +2928,15 @@ Settings::onKnobValueChanged(KnobI* k,
         } else {
             _customOcioConfigFile->setAllDimensionsEnabled(false);
         }
-        // while the settings are restored, restoreSettings() loads the configuration once, after both knobs are set
-        if (!_restoringSettings) {
-            tryLoadOpenColorIOConfig();
-        }
+        onOcioConfigPreferenceChanged();
     } else if ( k == _useThreadPool.get() ) {
         bool useTP = _useThreadPool->getValue();
         appPTR->setUseThreadPool(useTP);
     } else if ( k == _customOcioConfigFile.get() ) {
-        if ( _customOcioConfigFile->isEnabled(0) && !_restoringSettings ) {
-            tryLoadOpenColorIOConfig();
-            // No "requires a restart" warning here: the file is not saved yet, and restarting now
-            // would lose it (#841). warnChangedKnobs() gives it when the preferences are saved.
+        if ( _customOcioConfigFile->isEnabled(0) ) {
+            onOcioConfigPreferenceChanged();
+            // No warning here: the file is not saved yet (#841). warnChangedKnobs() gives it when the preferences
+            // are saved.
         }
     } else if ( k == _maxUndoRedoNodeGraph.get() ) {
         appPTR->setUndoRedoStackLimit( _maxUndoRedoNodeGraph->getValue() );
@@ -3805,7 +3970,7 @@ Settings::getMissingOcioConfigMessage() const
         message += tr("To install it, download and unzip %1, then select \"%2\" as the OpenColorIO configuration "
                       "in the Color Management preferences, and the config.ocio file of the unzipped blender "
                       "folder as the custom OpenColorIO configuration file; or set the OCIO environment "
-                      "variable to that file.").arg( QString::fromUtf8(NATRON_OCIO_BLENDER_CONFIG_URL),
+                      "variable to that file.").arg( getBlenderOcioConfigUrl(),
                                                      QString::fromUtf8(NATRON_CUSTOM_OCIO_CONFIG_NAME) );
     } else {
         message += tr("If it was added to the configurations folder of an earlier installation, select its config.ocio "
@@ -3870,7 +4035,7 @@ Settings::getMissingOcioConfigLine() const
 bool
 Settings::isMissingOcioConfigReported() const
 {
-    return !_missingOcioConfig.empty() && !_ocioSetByEnvironment;
+    return !_missingOcioConfig.empty() && !isOcioSetByEnvironment();
 }
 
 void

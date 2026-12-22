@@ -209,9 +209,10 @@ TEST(Settings, RestoreDefaultKeepsSettingsFileUntilSaved)
 }
 
 // #1261: the custom OpenColorIO configuration may be a built-in config of the plug-ins' OpenColorIO, given by its URI
-// ("ocio://default" since OpenColorIO 2.2, "ocio://studio-config-latest" since 2.3), which is not a file: it is passed
-// to the plug-ins in the OCIO environment variable. It was rejected with "No such file". (The startup check,
-// doOCIOStartupCheckIfNeeded(), which accepts it too, asks a question and is not tested here.)
+// ("ocio://default" since OpenColorIO 2.2, "ocio://studio-config-latest" since 2.3), which is not a file: it is the
+// configuration of new projects, which passes it to the plug-ins in the OCIO environment variable. It was rejected with
+// "No such file". (The startup check, doOCIOStartupCheckIfNeeded(), which accepts it too, asks a question and is not
+// tested here.)
 TEST(Settings, CustomOcioConfigAcceptsBuiltinConfigUri)
 {
     ASSERT_TRUE( appPTR );
@@ -225,25 +226,29 @@ TEST(Settings, CustomOcioConfigAcceptsBuiltinConfigUri)
     const int customIndex = config->getNumEntries() - 1; // "Custom config" is the last entry
     const int savedIndex = config->getValue();
     const std::string savedFile = customFile->getValue();
-    const bool hadEnv = qEnvironmentVariableIsSet(NATRON_OCIO_ENV_VAR_NAME);
-    const QByteArray savedEnv = qgetenv(NATRON_OCIO_ENV_VAR_NAME);
+    const QString savedEnvAtStartup = settings->getOcioEnvAtStartup();
+    const bool savedEnvAtStartupInherited = settings->isOcioEnvAtStartupInherited();
+    // the plug-ins keep the configuration of the session: the new project that the change gives doesn't change it
+    QString pluginsConfig;
+    const bool pluginsUsedConfig = appPTR->setOCIOConfigUsedByPluginsForTesting(true, QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) ),
+                                                                                &pluginsConfig);
 
-    // the OCIO environment variable overrides the preferences: unset it while the test chooses the config
-    qunsetenv(NATRON_OCIO_ENV_VAR_NAME);
+    // the OCIO environment variable at startup overrides the preferences: none while the test chooses the config
+    settings->setOcioEnvAtStartupForTesting( QString() );
     config->setValue(customIndex);
     customFile->setValue("ocio://default");
-    const QByteArray env = qgetenv(NATRON_OCIO_ENV_VAR_NAME);
+    const std::string forNewProjects = settings->getOcioConfigForNewProjects();
+    QString error;
+    const QString resolved = settings->resolveOcioConfig(forNewProjects, NULL, &error);
 
-    // restore the environment, then the preferences (which read it first)
-    if (hadEnv) {
-        qputenv(NATRON_OCIO_ENV_VAR_NAME, savedEnv);
-    } else {
-        qunsetenv(NATRON_OCIO_ENV_VAR_NAME);
-    }
+    settings->setOcioEnvAtStartupForTesting(savedEnvAtStartup, savedEnvAtStartupInherited);
     customFile->setValue(savedFile);
     config->setValue(savedIndex);
+    QString ignored;
+    appPTR->setOCIOConfigUsedByPluginsForTesting(pluginsUsedConfig, pluginsConfig, &ignored);
 
-    EXPECT_EQ( QByteArray("ocio://default"), env );
+    EXPECT_EQ( std::string("ocio://default"), forNewProjects );
+    EXPECT_EQ( QString::fromUtf8("ocio://default"), resolved ) << error.toStdString();
 }
 
 #if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
@@ -262,6 +267,10 @@ public:
         , _value( knob->getValue() )
     {
         _settings->setSaveSettings(true);
+        // the plug-ins keep the configuration of the session: the changes of the preference don't change it for the
+        // new project
+        _pluginsUsedConfig = appPTR->setOCIOConfigUsedByPluginsForTesting(true, QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) ),
+                                                                          &_pluginsConfig);
     }
 
     OcioConfigMenuGuard(const OcioConfigMenuGuard&) = delete;
@@ -279,6 +288,8 @@ public:
         std::vector<KnobI*> knobs(1, _knob.get());
         _settings->restoreKnobsFromSettings(knobs);
         _settings->setSaveSettings(false);
+        QString ignored;
+        appPTR->setOCIOConfigUsedByPluginsForTesting(_pluginsUsedConfig, _pluginsConfig, &ignored);
     }
 
 private:
@@ -286,6 +297,8 @@ private:
     KnobChoicePtr _knob;
     std::vector<ChoiceOption> _entries;
     int _value;
+    bool _pluginsUsedConfig = false;
+    QString _pluginsConfig;
 };
 
 std::vector<ChoiceOption>

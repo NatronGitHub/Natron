@@ -239,8 +239,10 @@ start, if a dialog or menu was unexpected, or if the test runs longer than ``NAT
 seconds (120 by default: the test is then killed, after printing the Python tracebacks of all
 threads). ctest gives each script 180 seconds; a script that needs longer has the line
 ``# NatronGuiTest: timeout <seconds>``, with the reason next to it, which sets both timeouts (Natron's
-30 seconds before ctest's). A crash ends Natron with the signal (ctest reports it as a failure). A
-``sys.exit(status)`` or :meth:`natron.quit(status)<NatronEngine.PyCoreApplication.quit>` in the
+30 seconds before ctest's). A script that needs an environment variable has the line
+``# NatronGuiTest: env <NAME>=<value>``, one per variable, which ctest sets for it: the value is taken
+literally (no quotes, no variable expansion) and can't contain ``;``. A crash ends Natron with the
+signal (ctest reports it as a failure). A ``sys.exit(status)`` or :meth:`natron.quit(status)<NatronEngine.PyCoreApplication.quit>` in the
 script sets the exit status. The script still runs to its end after ``natron.quit()``, and if it
 fails afterwards, the test fails. The Python output is not buffered (``PYTHONUNBUFFERED=1``).
 

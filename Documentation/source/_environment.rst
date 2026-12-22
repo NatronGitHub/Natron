@@ -117,7 +117,9 @@ Natron Environment Variables
 
 ``PYTHONPATH``: list of directories where to look for extra python modules, separated by ``;`` on Windows and by ``:`` on macOS and Linux. The Python modules should be compatible with Natron's embedded Python, and can be tested using the Python executable ``natron-python``, which is installed next to the Natron binary. Python modules can also be installed with pip_. For example, ``natron-python -m pip install numpy`` would install numpy for Natron.
 
-``OCIO``: This variable can be used to point to the global OpenColorIO_ config file, e.g ``config.ocio``, and it supersedes the OpenColorIO setting in Natron's preferences.
+``OCIO``: the OpenColorIO_ config file (or ``ocio://`` URI) to use. If it is set when Natron starts, it overrides the OpenColorIO configuration of the preferences and of the projects (see :ref:`ocio-project-config`).
+
+``NATRON_OCIO_AT_STARTUP`` and ``NATRON_OCIO_SET_BY_NATRON``: set by Natron, not by the user. The first Natron process (the one that the user, a script outside Natron or a farm job starts) records in ``NATRON_OCIO_AT_STARTUP`` the value that ``OCIO`` had when it started, and Natron records in ``NATRON_OCIO_SET_BY_NATRON`` the value that it gives ``OCIO`` (the configuration of the project). Both are ``=`` followed by the value. A process that Natron starts (NatronRenderer started by a Python script of Natron) inherits them: while its ``OCIO`` is the value that Natron set, it uses the value of ``NATRON_OCIO_AT_STARTUP`` as the ``OCIO`` it started with, so that only a variable set before the first Natron process started overrides the configuration of its project. A script that sets ``OCIO`` to another value for the process it starts makes it an override there. A render in a separate process gets the ``OCIO`` of the nodes of the session that starts it in both variables, as an override.
 
 ``FONTCONFIG_PATH``: This variable may be used to override the default fontconfig_ configuration directory, which configures fonts used by :doc:`Text <plugins/net.fxarena.openfx.Text>` plug-ins.
 

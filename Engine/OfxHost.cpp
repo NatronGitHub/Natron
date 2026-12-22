@@ -919,6 +919,21 @@ OfxHost::getPluginContextAndDescribe(OFX::Host::ImageEffect::ImageEffectPlugin* 
                                   .arg( failedContexts.join( QString::fromUtf8(", ") ) ).toStdString() );
     }
 
+    // The OpenColorIO plug-ins (their parameters are named ocio..., such as ocioConfigFile and ocioInputSpace) read the
+    // OCIO environment variable when they describe their parameters: their menus and the default of their OCIO Config
+    // File keep that configuration in this process (see Project::useOcioConfig()). Those without such parameters
+    // (OCIOFileTransform, OCIOCDLTransform) read it through OCIO::GetCurrentConfig(), which keeps the first
+    // configuration it reads in this process.
+    bool readsOcioConfig = AppManager::isOCIOPluginID( plugin->getIdentifier() );
+    const std::map<std::string, OFX::Host::Param::Descriptor*>& params = desc->getParams();
+    for (std::map<std::string, OFX::Host::Param::Descriptor*>::const_iterator it = params.begin();
+         !readsOcioConfig && it != params.end(); ++it) {
+        readsOcioConfig = AppManager::isOCIOParamName(it->first);
+    }
+    if (readsOcioConfig) {
+        appPTR->noteOCIOConfigUsedByPlugins();
+    }
+
     //Create the mask clip if needed
     if ( desc->isHostMaskingEnabled() ) {
         const std::map<std::string, OFX::Host::ImageEffect::ClipDescriptor*>& clips = desc->getClips();

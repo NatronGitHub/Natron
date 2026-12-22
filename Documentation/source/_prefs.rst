@@ -211,7 +211,7 @@ Color Management
 
 **OpenColorIO configuration**
 
-The global OpenColorIO configuration, given to the nodes that use OpenColorIO through the “OCIO” environment variable. The Read and Write nodes and most OCIO nodes have their own “OCIO Config File” parameter, which defaults to this configuration; OCIOFileTransform and OCIOCDLTransform always use this one. Restart Natron after changing it. Changing it resets no colorspace: in a project made with another configuration, a node whose saved colorspace is not in this one fails to render until a colorspace of this configuration is chosen for it. When “Custom config” is selected, the “Custom OpenColorIO configuration file” parameter is used.
+The OpenColorIO configuration of new projects. Each project saves its own configuration (the OpenColorIO Configuration of the LUT page of the Project Settings), which it uses when it is opened again, on this computer or another: changing this preference doesn’t change the configuration of the existing projects. The nodes that use OpenColorIO get the configuration of the project through the “OCIO” environment variable: the Read and Write nodes and most OCIO nodes have their own “OCIO Config File” parameter, which defaults to it; OCIOFileTransform and OCIOCDLTransform always use it. If the OCIO environment variable is set when Natron starts, it overrides this preference and the configuration of the projects. When “Custom config” is selected, the “Custom OpenColorIO configuration file” parameter is used.
 
 **Custom OpenColorIO configuration file**
 
@@ -219,7 +219,7 @@ The OpenColorIO configuration used when “Custom config” is selected: the pat
 
 **Warn on OpenColorIO config change**
 
-Show a warning dialog when changing the OpenColorIO config to remember that a restart is required.
+Show a reminder, when the preferences are saved after a change of the OpenColorIO configuration, that it is the configuration of new projects only.
 
 **Warn on startup if OpenColorIO config is not the default**
 

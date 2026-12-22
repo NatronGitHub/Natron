@@ -57,6 +57,7 @@
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/ReadNode.h"
+#include "Engine/Settings.h"
 #include "Engine/WriteNode.h"
 
 #include "OfxTestPlugin.h"
@@ -659,6 +660,26 @@ TEST(ReadWriteDecoderChoice, ReadParametersAreKeptAfterTheFileIsRead)
     }
 }
 
+// The Read nodes of these tests set a colorspace of the OpenColorIO configuration, which the session has when OCIO was
+// set when the tests started or the preference names a configuration that Natron finds (none in a build tree, whose
+// bundled configurations are only installed). Not the OCIO variable now: Natron sets it to the configuration of the
+// projects, which may be the small configuration of other tests (Tests/data/ocio-natron25-roles), described by the
+// plug-ins first, where the colorspace that the test picks may be a role, which the plug-ins save by its name.
+static bool
+requireOcioConfig()
+{
+    const SettingsPtr settings = appPTR->getCurrentSettings();
+    QString error;
+    if ( settings->getOcioEnvAtStartup().isEmpty() &&
+         settings->resolveOcioConfig(settings->getOcioConfigForNewProjects(), 0, &error).isEmpty() ) {
+        NatronTest::skip("needs an OCIO configuration (set OCIO)");
+
+        return false;
+    }
+
+    return true;
+}
+
 // A Python project written by hand, as the Python project documentation shows (App.createReader(), and a few
 // parameters): the decoders read their files once the script has run, and the Reads get the frame range, the frame
 // rate and the premultiplication of their files, as a Read created by the user. They had those of no file, and the
@@ -670,6 +691,9 @@ TEST(ReadWriteDecoderChoice, ReadParametersAreKeptAfterTheFileIsRead)
 TEST(ReadWriteDecoderChoice, HandWrittenPythonProjectReadsItsFiles)
 {
     if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READOIIO, PLUGINID_OFX_READFFMPEG }, "openfx-io") ) {
+        return;
+    }
+    if ( !requireOcioConfig() ) {
         return;
     }
     if ( dataDir().isEmpty() ) {
@@ -882,6 +906,9 @@ TEST(ReadWriteDecoderChoice, SavedReadThatNeverGuessedDoesNotGuess)
 TEST(ReadWriteDecoderChoice, HandWrittenReadWhoseFileIsSetLaterGetsItsDecoder)
 {
     if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READOIIO }, "openfx-io") ) {
+        return;
+    }
+    if ( !requireOcioConfig() ) {
         return;
     }
     QTemporaryDir tmpDir;

@@ -2846,6 +2846,10 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
 
         return node;
     }
+    if ( getProject()->isRunningPythonProjectScript() ) {
+        // the OpenColorIO configuration that the script set (before its nodes), which the plug-ins read
+        getProject()->applyOcioConfigOfLoadedProject();
+    }
     Plugin* plugin = 0;
     QString findId;
 

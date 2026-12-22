@@ -1,4 +1,4 @@
-# A ctest entry (Tests/CMakeLists.txt: TestsUninitializedUpscale, TestsLargeProjectIsolation)
+# A ctest entry (Tests/CMakeLists.txt: TestsUninitializedUpscale, TestsLargeProjectIsolation, TestsOcioPluginRecord)
 # that runs the Tests binary (TESTS) with the gtest filter FILTER, REPEAT times in one process (--gtest_repeat), and
 # shows as skipped when the test SKIPPED, one of FILTER, is skipped, but only if the run passed: it prints
 # NATRON_CTEST_SKIPPED, which the entry's SKIP_REGULAR_EXPRESSION matches, only then. A SKIP_REGULAR_EXPRESSION that
