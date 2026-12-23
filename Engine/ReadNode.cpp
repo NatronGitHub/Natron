@@ -290,8 +290,13 @@ public:
     // load, the ID of a decoder that isn't installed is kept, with its version (#1825).
     void refreshPluginSelectorKnob();
 
-    // The user chose another file: the plug-in ID becomes the default decoder of its format.
+    // The plug-in ID becomes the default decoder of the file's format.
     void setDefaultPluginIDForFile();
+
+    // The user chose another file: the decoder chosen in the menu stays when the new file's format offers it (a new
+    // version number or directory, another extension that it reads), else the plug-in ID becomes the default decoder of
+    // the format.
+    void refreshPluginForNewFile();
 
     void refreshFileInfoVisibility(const std::string& pluginID);
 
@@ -988,6 +993,29 @@ ReadNodePrivate::setDefaultPluginIDForFile()
     refreshFileInfoVisibility(pluginID);
 }
 
+void
+ReadNodePrivate::refreshPluginForNewFile()
+{
+    KnobChoicePtr pluginChoice = pluginSelectorKnob.lock();
+    std::string chosenID = pluginChoice->getActiveEntry().id;
+
+    refreshPluginSelectorKnob();
+    if ( (chosenID == kPluginSelectorParamEntryDefault) || !pluginChoice->hasOption_mt_safe(chosenID) ) {
+        setDefaultPluginIDForFile();
+
+        return;
+    }
+    pluginChoice->blockValueChanges();
+    pluginChoice->setValueFromID(chosenID, 0);
+    pluginChoice->unblockValueChanges();
+    KnobStringPtr pluginIDKnob = pluginIDStringKnob.lock();
+    pluginIDKnob->blockValueChanges();
+    pluginIDKnob->setValue(chosenID);
+    pluginIDKnob->unblockValueChanges();
+    syncVersionKnob();
+    refreshFileInfoVisibility(chosenID);
+}
+
 bool
 ReadNode::isReader() const
 {
@@ -1383,8 +1411,7 @@ ReadNode::knobChanged(KnobI* k,
             return false;
         }
         try {
-            _imp->refreshPluginSelectorKnob();
-            _imp->setDefaultPluginIDForFile();
+            _imp->refreshPluginForNewFile();
         } catch (const std::exception& e) {
             setPersistentMessage( eMessageTypeError, e.what() );
         }

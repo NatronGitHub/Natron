@@ -264,6 +264,9 @@ public:
 
     void setDefaultPluginIDForFile();
 
+    // The user chose another file: as ReadNodePrivate::refreshPluginForNewFile(), for the encoder
+    void refreshPluginForNewFile();
+
     void createDefaultWriteNode();
 
     bool checkEncoderCreated(double time, ViewIdx view);
@@ -1013,6 +1016,28 @@ WriteNodePrivate::setDefaultPluginIDForFile()
     syncVersionKnob();
 }
 
+void
+WriteNodePrivate::refreshPluginForNewFile()
+{
+    KnobChoicePtr pluginChoice = pluginSelectorKnob.lock();
+    std::string chosenID = pluginChoice->getActiveEntry().id;
+
+    refreshPluginSelectorKnob();
+    if ( (chosenID == kPluginSelectorParamEntryDefault) || !pluginChoice->hasOption_mt_safe(chosenID) ) {
+        setDefaultPluginIDForFile();
+
+        return;
+    }
+    pluginChoice->blockValueChanges();
+    pluginChoice->setValueFromID(chosenID, 0);
+    pluginChoice->unblockValueChanges();
+    KnobStringPtr pluginIDKnob = pluginIDStringKnob.lock();
+    pluginIDKnob->blockValueChanges();
+    pluginIDKnob->setValue(chosenID);
+    pluginIDKnob->unblockValueChanges();
+    syncVersionKnob();
+}
+
 bool
 WriteNode::isWriter() const
 {
@@ -1281,8 +1306,7 @@ WriteNode::knobChanged(KnobI* k,
             unslaveAllKnobs();
         }
         try {
-            _imp->refreshPluginSelectorKnob();
-            _imp->setDefaultPluginIDForFile();
+            _imp->refreshPluginForNewFile();
         } catch (const std::exception& e) {
             setPersistentMessage( eMessageTypeError, e.what() );
         }
