@@ -520,9 +520,11 @@ All of Natron's dependencies are built in the Rocky Linux 9 SDK Docker image
   a package version only if all its tags are stage tags, with the untagged
   platform and attestation manifests of its index, those first and the index
   last (a run stopped halfway leaves the index, which the next run finds),
-  except the manifests that another key's stage index also lists (two keys
-  whose first stages are the same share them). A version already deleted
-  counts as deleted. ``GITHUB_TOKEN`` deletes them with the Admin role that
+  except the manifests that a kept version also lists: another key's stage
+  (two keys whose first stages are the same share them), a final or dated
+  image, ``:latest``, or the older version of a moved tag. If a manifest
+  can't be read, nothing is deleted. A version already deleted counts as
+  deleted. ``GITHUB_TOKEN`` deletes them with the Admin role that
   GitHub gives by default, in the package's *Manage Actions access*, to the
   repository whose workflow published the package; if that role is missing,
   the job warns and the SDK is unaffected. ``linux_sdk.sh delete-stages``

@@ -35,16 +35,18 @@
 #                                 tags (<key>-<docker arch>-stage<N>), with the untagged platform
 #                                 and attestation manifests of their image indexes; -x deletes them
 #                                 (dry run without -x). A version that has any other tag is never
-#                                 deleted. gh needs read:packages (and delete:packages for -x), or
-#                                 a GITHUB_TOKEN with packages: write whose repository has the
-#                                 Admin role in the package's Manage Actions access. The stages
-#                                 are needed only until the final image of their build is pushed
-#                                 (linux_sdk.yml deletes its own then). The children of a kept
-#                                 index that has a stage tag (another key's) are kept; children are
-#                                 deleted before their index, and a 404 counts as deleted. Run it
-#                                 without KEY only while no linux_sdk.yml run is building
-#                                 (gh run list -w linux_sdk.yml -s in_progress): it deletes the
-#                                 stages that a running build still reads.
+#                                 deleted, nor is a manifest that a kept version lists (tagged or
+#                                 not: final and dated images, :latest, other keys' stages, the
+#                                 older versions of a moved tag). Children are deleted before
+#                                 their index, and a 404 counts as deleted; nothing is deleted if
+#                                 a manifest can't be read. gh needs read:packages (and
+#                                 delete:packages for -x), or a GITHUB_TOKEN with packages: write
+#                                 whose repository has the Admin role in the package's Manage
+#                                 Actions access. The stages are needed only until the final
+#                                 image of their build is pushed (linux_sdk.yml deletes its own
+#                                 then). Run it without KEY only while no linux_sdk.yml run is
+#                                 building (gh run list -w linux_sdk.yml -s in_progress): it
+#                                 deletes the stages that a running build still reads.
 set -euo pipefail
 
 PREFIX=natron-sdk-linux-
@@ -129,13 +131,13 @@ docker-arch)
 delete-stages)
     run=false
     if [ "${1:-}" = -x ]; then run=true; shift; fi
-    key='[0-9a-f]{16}'
+    key=''
     if [ $# -gt 0 ]; then
         [[ $1 =~ ^[0-9a-f]{16}$ ]] || { echo "linux_sdk.sh delete-stages: KEY is 16 hex digits, not $1" >&2; exit 2; }
         key=$1
     fi
     any_stage='^[0-9a-f]{16}-(amd64|arm64)-stage[0-9]+$'
-    stage_re="^$key-(amd64|arm64)-stage[0-9]+\$"
+    key_stage="^$key-(amd64|arm64)-stage[0-9]+\$"
     owner=${GITHUB_REPOSITORY_OWNER:-NatronGitHub}
     pkg=natron-sdk-rockylinux9
     repo=$(echo "$owner" | tr '[:upper:]' '[:lower:]')/$pkg
@@ -143,32 +145,61 @@ delete-stages)
     api=$api/packages/container/$pkg/versions
     # every version: "<id> <digest> <tags, comma-separated>"
     versions=$(gh api --paginate "$api?per_page=100" --jq '.[] | [.id, .name, ((.metadata.container.tags // []) | join(","))] | @tsv')
-    # (the children of an index: anonymous pull token, the package being public)
+    [ -n "$versions" ] || { echo "::error::no package versions in ghcr.io/$repo: nothing deleted" >&2; exit 1; }
+    # (the manifests: an anonymous pull token, the package being public)
     if ! token=$(curl -fsS "https://ghcr.io/token?scope=repository:$repo:pull" < /dev/null | jq -er .token) || [ -z "$token" ]; then
         echo "::error::no registry token for ghcr.io/$repo: nothing deleted (an index can't be deleted without its children)" >&2
         exit 1
     fi
-    accept="application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json"
+    accept="application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json"
+    # children DIGEST: "<digest> <media type>" of each manifest that DIGEST lists (none: an image)
     children() {
         curl -fsS -H "Authorization: Bearer $token" -H "Accept: $accept" \
-            "https://ghcr.io/v2/$repo/manifests/$1" < /dev/null | jq -r '.manifests[]?.digest'
+            "https://ghcr.io/v2/$repo/manifests/$1" < /dev/null | jq -r '.manifests[]? | "\(.digest) \(.mediaType)"'
     }
-    # the stage indexes: those to delete (all their tags are stage tags of KEY), and those kept
-    # that have a stage tag (another key's, or a version with another tag too), whose children
-    # stay: two keys whose first stages are the same can share an image manifest
-    sel="" shared=" "
+    # the stage versions to delete: all their tags are stage tags (of KEY)
+    sel="" images=" " n=0
     while IFS=$'\t' read -r vid digest tags; do
         [ -n "$tags" ] || continue
         t=$(tr ',' '\n' <<< "$tags")
-        grep -Eq "$any_stage" <<< "$t" || continue
-        if ! grep -Evq "$stage_re" <<< "$t"; then
-            sel+="$vid $digest $tags"$'\n'
-        else
-            c=$(children "$digest") || { echo "::error::cannot read the manifest of the kept $tags ($digest): nothing deleted" >&2; exit 1; }
-            shared+="$(tr '\n' ' ' <<< "$c")"
-        fi
+        grep -Evq "$any_stage" <<< "$t" && continue
+        [ -z "$key" ] || ! grep -Evq "$key_stage" <<< "$t" || continue
+        c=$(children "$digest") || { echo "::error::cannot read the manifest of $tags ($digest): nothing deleted" >&2; exit 1; }
+        sel+="$vid $digest $tags $(awk '{print $1}' <<< "$c" | tr '\n' ' ')"$'\n'
+        images+="$(awk '$2 !~ /index|list/ {print $1}' <<< "$c" | tr '\n' ' ')"
     done <<< "$versions"
-    n=0 done_=" "
+    # The manifests that every other version lists are kept: the tagged ones (final and dated
+    # images, other stages, :latest, the layer cache), then the untagged ones (the older versions
+    # of a moved tag), except the images that an index lists, which list nothing.
+    shared=" "
+    for tagged in yes no; do
+        while IFS=$'\t' read -r vid digest tags; do
+            [[ $sel != *"$vid $digest "* ]] || continue
+            if [ $tagged = yes ]; then [ -n "$tags" ] || continue; else [ -z "$tags" ] || continue; fi
+            [ $tagged = yes ] || [[ $images != *" $digest "* ]] || continue
+            c=$(children "$digest") || { echo "::error::cannot read the manifest of the kept version $vid ($digest${tags:+, $tags}): nothing deleted" >&2; exit 1; }
+            shared+="$(awk '{print $1}' <<< "$c" | tr '\n' ' ')"
+            images+="$(awk '$2 !~ /index|list/ {print $1}' <<< "$c" | tr '\n' ' ')"
+        done <<< "$versions"
+    done
+    # A stage that a kept version lists is kept too, with what it lists (until nothing changes:
+    # it may list another stage).
+    changed=true
+    while [ "$changed" = true ]; do
+        changed=false left=""
+        while read -r vid digest tags c; do
+            [ -n "$vid" ] || continue
+            if [[ $shared == *" $digest "* ]]; then
+                echo "::warning::kept $vid $digest $tags: a kept version lists it" >&2
+                shared+="$c "
+                changed=true
+            else
+                left+="$vid $digest $tags $c"$'\n'
+            fi
+        done <<< "$sel"
+        sel=$left
+    done
+    done_=" "
     # del "<id> <digest> <what>": delete one version (a 404, already gone, is done)
     del() {
         local id=${1%% *} err
@@ -187,14 +218,10 @@ delete-stages)
             esac
         fi
     }
-    while read -r vid digest tags; do
+    while read -r vid digest tags c; do
         [ -n "$vid" ] || continue
         # the children first, the index last: a run stopped halfway leaves the index, which the
         # next run finds again with what is left of its children
-        if ! c=$(children "$digest"); then
-            echo "::warning::cannot read the manifest of $tags ($digest): kept, with its children" >&2
-            continue
-        fi
         for d in $c; do
             [[ $shared != *" $d "* ]] || continue
             # only an untagged version: a child that has a tag of its own is kept

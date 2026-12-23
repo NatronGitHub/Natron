@@ -1,7 +1,7 @@
 #!/bin/bash
 # Unit test of linux_sdk.sh without GitHub: pin (missing, duplicate, malformed, stale and current
 # pins, another branch's, and any), branch, check, image, tag, docker-arch and delete-stages (stub
-# gh and curl). Run it after changing linux_sdk.sh:
+# gh and curl, with fixtures in the format of the GitHub and registry APIs). Run it after changing linux_sdk.sh:
 # .github/workflows/linux_sdk_test.sh
 set -euo pipefail
 
@@ -79,30 +79,101 @@ check "tag: x86_64" "$key-20261214-7-amd64" "$("$script" tag x86_64 "natron-sdk-
 check "tag: the id of another arch" "2" "$("$script" tag x86_64 "$id" > /dev/null 2>&1 || echo $?)"
 check "docker-arch" "amd64 arm64" "$("$script" docker-arch x86_64) $("$script" docker-arch aarch64)"
 
-# delete-stages, with stub gh and curl: the package versions "<id> <digest> <tags>" and the
-# children of each index (a child of i1 that has a tag of its own, one shared with i4, and the
-# child of an index that has a final tag too)
+# delete-stages, with stub gh and curl that answer from fixtures in the format of the GitHub and
+# registry APIs (the script's own --jq filters run on them). The digest of version N is dg N.
+#  1 i1 k1-amd64-stage1, old: c1 c2 c4          2 c1   3 c2   4 c4, tagged foo
+#  5 i2 k1-amd64-stage2 and k1-amd64: c3        6 c3
+#  7 i3 a final image (dated tag): c5           8 i4 k2-arm64-stage3, recent: c2
+#  9 i5 k1-arm64-stage1, recent: c5 c6         10 c5  11 c6
+# 12 u1 untagged (the older version of a moved tag): c6
+# 13 i6 k2-amd64-stage1, old, pinned by RB-2.6: c7   14 c7
+# 15 i7 k2-amd64-stage2, old: c8                16 c8
+# 17 the layer cache (buildcache-amd64-1), old: its layers, which are not versions
 k1=0123456789abcdef k2=fedcba9876543210
-mkdir -p "$tmp/bin" "$tmp/manifests"
-printf '%s\t%s\t%s\n' 1 sha256:i1 "$k1-amd64-stage1" 2 sha256:c1 "" 3 sha256:c2 "" 4 sha256:c4 foo \
-    5 sha256:i2 "$k1-amd64-stage2,$k1-amd64" 6 sha256:c3 "" 7 sha256:i3 "$k1-amd64" \
-    8 sha256:i4 "$k2-arm64-stage3" > "$tmp/versions"
-echo '{"manifests":[{"digest":"sha256:c1"},{"digest":"sha256:c2"},{"digest":"sha256:c4"}]}' > "$tmp/manifests/sha256:i1"
-echo '{"manifests":[{"digest":"sha256:c3"}]}' > "$tmp/manifests/sha256:i2"
-echo '{"manifests":[{"digest":"sha256:c2"}]}' > "$tmp/manifests/sha256:i4"
+dg() { printf 'sha256:%064x' "$1"; }
+mkdir -p "$tmp/bin" "$tmp/manifests" "$tmp/fx"
+old=2026-12-01T00:00:00Z new=2026-12-22T12:00:00Z
+export STAGES_NOW=1797984000 # 2026-12-23T00:00:00Z
+while read -r vid tags updated; do
+    jq -n --argjson id "$vid" --arg name "$(dg "$vid")" --arg tags "$tags" --arg u "$updated" '{id: $id, name: $name,
+        url: "https://api.github.com/orgs/NatronGitHub/packages/container/natron-sdk-rockylinux9/versions/\($id)",
+        package_html_url: "https://github.com/orgs/NatronGitHub/packages/container/package/natron-sdk-rockylinux9",
+        created_at: $u, updated_at: $u, metadata: {package_type: "container",
+        container: {tags: (if $tags == "-" then [] else ($tags | split(",")) end)}}}'
+done <<EOF | jq -s . > "$tmp/fx/versions.json"
+1 $k1-amd64-stage1 $old
+2 - $old
+3 - $old
+4 foo $old
+5 $k1-amd64-stage2,$k1-amd64 $new
+6 - $new
+7 $k1-20261222-9-amd64 $new
+8 $k2-arm64-stage3 $new
+9 $k1-arm64-stage1 $new
+10 - $new
+11 - $new
+12 - $old
+13 $k2-amd64-stage1 $old
+14 - $old
+15 $k2-amd64-stage2 $old
+16 - $old
+17 buildcache-amd64-1 $old
+EOF
+# manifest N CHILD...: the index N lists the images CHILD (L: a layer, as the layer cache does)
+manifest() {
+    local n=$1 c; shift
+    for c in "$@"; do
+        if [ "$c" = L ]; then
+            jq -n --arg d "sha256:$(printf 'f%.0s' {1..64})" '{mediaType: "application/vnd.oci.image.layer.v1.tar+gzip", digest: $d}'
+        else
+            jq -n --arg d "$(dg "$c")" '{mediaType: "application/vnd.oci.image.manifest.v1+json", digest: $d}'
+        fi
+    done | jq -s '{schemaVersion: 2, mediaType: "application/vnd.oci.image.index.v1+json", manifests: .}' > "$tmp/manifests/$(dg "$n")"
+}
+manifest 1 2 3 4; manifest 5 6; manifest 7 10; manifest 8 3; manifest 9 10 11; manifest 12 11; manifest 13 14
+manifest 15 16; manifest 17 L
+for n in 2 3 4 6 10 11 14 16; do
+    jq -n '{schemaVersion: 2, mediaType: "application/vnd.oci.image.manifest.v1+json", config: {}, layers: []}' > "$tmp/manifests/$(dg "$n")"
+done
+echo '[{"name":"RB-2.6"},{"name":"RB-2.7"},{"name":"master"}]' > "$tmp/fx/branches.json"
+echo '[{"name":"v2.5.0"},{"name":"v2.6.0"},{"name":"tutorials"}]' > "$tmp/fx/tags.json"
+d13=$(dg 13)
+printf '# pins\nRB-2.6 linux-x86_64 natron-sdk-linux-x86_64-%s-20261201-1 %s\n' "$k2" "${d13#sha256:}" > "$tmp/fx/pins-RB-2.6"
+printf 'RB-2.7 macos-arm64 natron-sdk-macos-arm64-%s-20261201-1 %s\n' "$k2" "$(printf '%064d' 5)" > "$tmp/fx/pins-RB-2.7"
+echo "# no pins yet" > "$tmp/fx/pins-v2.6.0"
+echo '{"total_count":1,"workflow_runs":[{"id":42,"status":"queued","name":"Linux SDK"}]}' > "$tmp/fx/runs-42"
 api=orgs/NatronGitHub/packages/container/natron-sdk-rockylinux9/versions
+runs=repos/NatronGitHub/Natron/actions/workflows/linux_sdk.yml/runs
 # (the stubs' own variables, in single quotes)
 # shellcheck disable=SC2016
 {
     echo '#!/bin/bash'
-    echo 'case "$*" in'
-    echo '"api users/NatronGitHub --jq .type") echo Organization ;;'
-    echo "\"api --paginate $api?per_page=100 \"*) cat '$tmp/versions' ;;"
-    echo "\"api -X DELETE $api/\"*)"
-    echo '    [ -z "${GH_REFUSE:-}" ] || { echo "gh: Forbidden (HTTP 403)" >&2; exit 1; }'
-    echo '    [ "${GH_GONE:-}" != "${4##*/}" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }'
-    echo "    echo \"\${4##*/}\" >> '$tmp/deleted' ;;"
-    echo '*) echo "gh stub: $*" >&2; exit 1 ;;'
+    echo "fx='$tmp/fx' deleted='$tmp/deleted'"
+    echo 'method=GET filter=. ep=""'
+    echo '[ "$1" = api ] || { echo "gh stub: $*" >&2; exit 1; }; shift'
+    echo 'while [ $# -gt 0 ]; do'
+    echo '    case $1 in -X) method=$2; shift 2 ;; -H) shift 2 ;; --paginate) shift ;; --jq) filter=$2; shift 2 ;; *) ep=$1; shift ;; esac'
+    echo 'done'
+    echo 'out() { jq -r "$filter" "$1"; }'
+    echo 'fail() { echo "gh: $1" >&2; exit 1; }'
+    echo 'case $method:$ep in'
+    echo 'GET:users/NatronGitHub) echo "{\"type\":\"Organization\"}" > "$fx/user"; out "$fx/user" ;;'
+    echo "GET:$api?per_page=100) out \"\$fx/versions.json\" ;;"
+    echo 'GET:repos/NatronGitHub/Natron/branches?per_page=100) [ -z "${GH_NO_REFS:-}" ] || fail "Server Error (HTTP 500)"; out "$fx/branches.json" ;;'
+    echo 'GET:repos/NatronGitHub/Natron/tags?per_page=100) out "$fx/tags.json" ;;'
+    echo 'GET:repos/NatronGitHub/Natron/contents/tools/sdk-pins.txt?ref=*)'
+    echo '    r=${ep##*=}; [ "${GH_PINS_FAIL:-}" != "$r" ] || fail "Server Error (HTTP 502)"'
+    echo '    case $r in RB-2.6|RB-2.7|v2.5.0|v2.6.0) ;; *) fail "stub: not a release branch or tag: $r" ;; esac'
+    echo '    [ -f "$fx/pins-$r" ] || fail "Not Found (HTTP 404)"; cat "$fx/pins-$r" ;;'
+    echo "GET:$runs?status=*)"
+    echo '    [ -z "${GH_NO_RUNS:-}" ] || fail "Server Error (HTTP 500)"'
+    echo '    s=${ep#*status=}; s=${s%%&*}'
+    echo '    if [ "${GH_RUN_STATUS:-}" = "$s" ]; then out "$fx/runs-42"; else echo "{\"total_count\":0,\"workflow_runs\":[]}" > "$fx/none"; out "$fx/none"; fi ;;'
+    echo "DELETE:$api/*)"
+    echo '    [ -z "${GH_REFUSE:-}" ] || fail "Forbidden (HTTP 403)"'
+    echo '    [ "${GH_GONE:-}" != "${ep##*/}" ] || fail "Not Found (HTTP 404)"'
+    echo '    echo "${ep##*/}" >> "$deleted" ;;'
+    echo '*) fail "stub: $method $ep" ;;'
     echo 'esac'
 } > "$tmp/bin/gh"
 # shellcheck disable=SC2016
@@ -116,31 +187,39 @@ api=orgs/NatronGitHub/packages/container/natron-sdk-rockylinux9/versions
     echo 'esac'
 } > "$tmp/bin/curl"
 chmod +x "$tmp/bin/gh" "$tmp/bin/curl"
-ds() { : > "$tmp/deleted"; env -u GITHUB_REPOSITORY_OWNER PATH="$tmp/bin:$PATH" "$script" delete-stages "$@" 2>&1; }
-check "delete-stages: a dry run lists the stage-only versions, their untagged children first" "would delete 2 sha256:c1 (untagged, of $k1-amd64-stage1)
-would delete 3 sha256:c2 (untagged, of $k1-amd64-stage1)
-would delete 1 sha256:i1 $k1-amd64-stage1
-would delete 8 sha256:i4 $k2-arm64-stage3
-4 package versions (dry run: -x deletes them)" "$(ds)"
+ds() { : > "$tmp/deleted"; env -u GITHUB_REPOSITORY_OWNER -u GITHUB_REPOSITORY PATH="$tmp/bin:$PATH" "$script" delete-stages "$@" 2>&1; }
+# "<status> <the ids deleted, in order>"
+dsx() { local s=0; ds -x "$@" > "$tmp/out" || s=$?; echo "$s $(tr '\n' ' ' < "$tmp/deleted" | sed 's/ $//')"; }
+unset GITHUB_RUN_ID
+check "delete-stages: a dry run of KEY, children first" "would delete 2 $(dg 2) (untagged, of $k1-amd64-stage1)
+would delete 1 $(dg 1) $k1-amd64-stage1
+would delete 9 $(dg 9) $k1-arm64-stage1
+3 package versions (dry run: -x deletes them)" "$(ds "$k1")"
 check "delete-stages: a dry run deletes nothing" "" "$(cat "$tmp/deleted")"
-# c2 is also a child of i4, another key's stage, kept: so is c2
-check "delete-stages: one key, a child that a kept stage shares is kept" "2 1" "$(ds -x "$k1" > /dev/null; tr '\n' ' ' < "$tmp/deleted" | sed 's/ $//')"
-check "delete-stages: every key, each version once" "2 3 1 8" "$(ds -x > /dev/null; tr '\n' ' ' < "$tmp/deleted" | sed 's/ $//')"
+# kept: c2 (i4, a kept stage, lists it), c4 (a tag of its own), c5 (a final image lists it), c6
+# (an untagged index lists it), the layer cache (no stage tag)
+check "delete-stages: KEY; what a kept version lists is kept" "0 2 1 9" "$(dsx "$k1")"
+check "delete-stages: every stage, each version once" "0 2 3 1 8 9 14 13 16 15" "$(dsx)"
+# the final image 7 also lists the stage 8: 8 is kept, and so is its child c2
+manifest 7 10 8
+check "delete-stages: a stage that a kept version lists is kept, with its children" "0 2 1 9 14 13 16 15 1" \
+    "$(dsx) $(grep -c "kept 8 $(dg 8) $k2-arm64-stage3: a kept version lists it" "$tmp/out")"
+manifest 7 10
 check "delete-stages: not a key" "2" "$(ds -x 0123 > /dev/null; echo $?)"
-# (3 is gone: the others are deleted, and the run succeeds)
-check "delete-stages: a version already gone (404) counts as deleted" "0 2 1 8" \
-    "$(GH_GONE=3 ds -x > /dev/null; echo "$? $(tr '\n' ' ' < "$tmp/deleted" | sed 's/ $//')")"
+check "delete-stages: a version already gone (404) counts as deleted" "0 2 1 8 9 14 13 16 15" "$(GH_GONE=3 dsx)"
 s=0; out=$(GH_REFUSE=1 ds -x) || s=$?
 check "delete-stages: a refused deletion fails, with gh's message" "1 1" "$s $(grep -c 'HTTP 403' <<< "$out")"
-check "delete-stages: no registry token, nothing deleted" "1 " "$(NO_TOKEN=1 ds -x > /dev/null; echo "$? $(cat "$tmp/deleted")")"
-check "delete-stages: a token response without a token, nothing deleted" "1 " "$(NULL_TOKEN=1 ds -x > /dev/null; echo "$? $(cat "$tmp/deleted")")"
-mv "$tmp/manifests/sha256:i4" "$tmp/i4"
-check "delete-stages: an index whose manifest can't be read is kept, with its children" "2 3 1" \
-    "$(ds -x > /dev/null; tr '\n' ' ' < "$tmp/deleted" | sed 's/ $//')"
-mv "$tmp/i4" "$tmp/manifests/sha256:i4"
-mv "$tmp/manifests/sha256:i2" "$tmp/i2"
-check "delete-stages: a kept stage whose manifest can't be read: nothing deleted" "1 " "$(ds -x > /dev/null; echo "$? $(cat "$tmp/deleted")")"
-mv "$tmp/i2" "$tmp/manifests/sha256:i2"
+check "delete-stages: no registry token, nothing deleted" "1 " "$(NO_TOKEN=1 dsx)"
+check "delete-stages: a token response without a token, nothing deleted" "1 " "$(NULL_TOKEN=1 dsx)"
+mv "$tmp/manifests/$(dg 8)" "$tmp/i4"
+check "delete-stages: a stage whose manifest can't be read, nothing deleted" "1 " "$(dsx)"
+mv "$tmp/i4" "$tmp/manifests/$(dg 8)"
+mv "$tmp/manifests/$(dg 12)" "$tmp/u1"
+check "delete-stages: a kept untagged index whose manifest can't be read, nothing deleted" "1 " "$(dsx "$k1")"
+mv "$tmp/u1" "$tmp/manifests/$(dg 12)"
+mv "$tmp/manifests/$(dg 7)" "$tmp/i3"
+check "delete-stages: a kept final image whose manifest can't be read, nothing deleted" "1 " "$(dsx "$k1")"
+mv "$tmp/i3" "$tmp/manifests/$(dg 7)"
 
 if [ "$failed" = 0 ]; then echo "all passed"; else echo "some failed"; fi
 exit "$failed"
