@@ -1,8 +1,9 @@
 #!/bin/bash
 # Publish one package of a weekly or on-demand run of RB-2.6 (the natron_testing jobs of
-# linux_packages.yml, build_installer.yml, macos_arm64.yml and macos_x86_64.yml), with its
-# Natron-Tests results and its build key. gh reads GH_TOKEN and GH_REPO from the environment;
-# GITHUB_REF_NAME, GITHUB_SHA and BUILD_DATE (YYYYMMDD, the key job's date) must be set.
+# linux_packages.yml, build_installer.yml and macos_dmg_publish.yml, for macos_arm64.yml and
+# macos_x86_64.yml), with its Natron-Tests results and its build key. gh reads GH_TOKEN and GH_REPO
+# from the environment; GITHUB_REF_NAME, GITHUB_SHA and BUILD_DATE (YYYYMMDD, the key job's date)
+# must be set.
 #
 #   publish_weekly.sh [-m FILE]... [-S DIR] BUILD_NAME PLATFORM FILE...
 #

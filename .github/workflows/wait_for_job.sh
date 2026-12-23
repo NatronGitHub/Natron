@@ -1,15 +1,15 @@
 #!/bin/bash
 # Wait for a job of this workflow run that may get no runner, and exit with its verdict (gh reads
 # GH_TOKEN and GH_REPO from the environment; the token needs actions: read). Used by
-# macos_arm64.yml and macos_x86_64.yml for Natron-Tests on macOS 15, which doesn't block anything
+# macos_dmg_publish.yml for Natron-Tests on macOS 15, which doesn't block anything
 # when GitHub has no runner for it, but blocks like the latest-runner tests when it runs ("CI and
 # packages" in Documentation/source/maintainers/guidelines.rst).
 #
 #   wait_for_job.sh NAME QUEUE_MINUTES
 #
-# NAME is the end of the job's name (a job of a called workflow is named "CALLER / NAME"); exactly
-# one job of the latest attempt of this run must have it. Whether the job got a runner is read
-# from its runner_name. Exit status:
+# NAME is the end of the job's name (a job of a called workflow is named "CALLER / NAME", and
+# "CALLER / CALLED / NAME" one level deeper); exactly one job of the latest attempt of this run
+# must have it. Whether the job got a runner is read from its runner_name. Exit status:
 #   0  the job succeeded, or got no runner: it completed without a runner (cancelled, or failed
 #      before one was assigned), or it still has none QUEUE_MINUTES after this script started (it
 #      is then left queued: its result, if it ever runs, changes nothing that depends on this

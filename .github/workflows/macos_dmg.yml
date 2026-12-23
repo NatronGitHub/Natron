@@ -2,14 +2,15 @@ name: macOS DMG
 
 # The macOS DMG of Natron for one architecture, built on a GitHub-hosted runner of that
 # architecture and tested there with Natron-Tests. Called by macos_x86_64.yml (macos-15-intel) and
-# macos_arm64.yml (macos-15), which attach the DMG to pre-releases.
+# macos_arm64.yml (macos-15), whose macos_dmg_publish.yml then tests the DMG on macOS 15 and
+# publishes it, and by macos_sdk_build.yml (a DMG with each new SDK, never published).
 #
 # Runners: the build runner is at most one macOS release above the deployment target
 # (NATRON_MACOS_RELEASE_MIN, 14.0: macOS 15, with Xcode 16.4 and its macOS 15.5 SDK, see
 # macos_sdk.sh): building for the previous macOS release is the well-supported case, while SDKs,
 # toolchains and MacPorts binary archives two releases ahead are not. The build runners (and
 # XCODE_APP in macos_sdk_definition.sh) must move when the target moves. The tests may run on a newer macOS
-# (macos-26, macos-26-intel; the callers also run them on macOS 15). GitHub has no macOS 14 image any more: the GitHub-built arm64 DMG
+# (macos-26, macos-26-intel; macos_dmg_publish.yml also runs them on macOS 15). GitHub has no macOS 14 image any more: the GitHub-built arm64 DMG
 # was checked once in a clean macOS 14 tart VM (tools/tart/natron-test.sh, #2047), which is not
 # part of the release path; repeat that after a change of the SDK or of the deployment target.
 #

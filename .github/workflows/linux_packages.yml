@@ -601,8 +601,8 @@ jobs:
   # archives are in place. The release and its tag are created at the first run; later runs only
   # replace these assets (the tag doesn't move: the commit is in natron_testing-commit.txt), never
   # the release notes, which are maintained by hand. The dated copies go to natron-weekly
-  # (publish_weekly.sh). The other package workflows (build_installer.yml, macos_arm64.yml,
-  # macos_x86_64.yml) publish theirs the same way.
+  # (publish_weekly.sh). The other package workflows (build_installer.yml, and macos_arm64.yml and
+  # macos_x86_64.yml through macos_dmg_publish.yml) publish theirs the same way.
   natron_testing:
     needs: [build_key, package, test, test_latest]
     # all or nothing, so that both archives match natron_testing-commit.txt: the result of a matrix
