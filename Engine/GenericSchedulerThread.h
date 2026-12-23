@@ -230,6 +230,17 @@ public:
      **/
     bool isBeingAborted() const;
 
+    typedef void (*AbortStateReadHook)(GenericSchedulerThread* thread);
+
+    /**
+     * @brief Tests only: if hook is not null, every abortThreadedTask() call of a running thread calls it once it has
+     * read the thread state, before it decides whether to request the abort, even when it then requests none (#3054).
+     * The hook is process-wide, called for every scheduler thread: it filters on its argument. It is called with
+     * mutexes of the thread held: it must not call the functions of the thread other than getThreadState() and
+     * isRunning(), nor wait without a timeout for another thread that calls them.
+     **/
+    static void setAbortStateReadHookForTesting(AbortStateReadHook hook);
+
 Q_SIGNALS:
 
     /**
@@ -314,6 +325,7 @@ protected:
      * @brief Must be implemented to execute the work of the thread for 1 loop. This function will be called in a infinite loop by the thread
      * @return The state of the thread. By default should be eThreadStateActive. If threadLoopOnce might be long, you can periodically check
      * resolveState() to figure out if the user aborted the computation or not, in which case you need to return the value it returned.
+     * Returning eThreadStateIdle is allowed: the task ended, and run() skips its last resolveState() check for it.
      **/
     virtual ThreadStateEnum threadLoopOnce(const GenericThreadStartArgsPtr& inArgs) = 0;
 
