@@ -29,6 +29,7 @@ Functions
 - def :meth:`getViewer<NatronGui.GuiApp.getViewer>` (scriptName)
 - def :meth:`getUserPanel<NatronGui.GuiApp.getUserPanel>` (scriptName)
 - def :meth:`moveTab<NatronGui.GuiApp.moveTab>` (tabScriptName,pane)
+- def :meth:`restoreDefaultLayout<NatronGui.GuiApp.restoreDefaultLayout>` ()
 - def :meth:`saveFilenameDialog<NatronGui.GuiApp.saveFilenameDialog>` (filters[, location=None])
 - def :meth:`saveSequenceDialog<NatronGui.GuiApp.saveSequenceDialog>` (filters[, location=None])
 - def :meth:`saveScreenshot<NatronGui.GuiApp.saveScreenshot>` (filePath[, scriptName=""])
@@ -183,6 +184,14 @@ Opens-up a color dialog to ask the user for an RGB color.
     :rtype: :class:`PyTabWidget<NatronGui.PyTabWidget>`
 
 Returns the tab-widget (pane) that the mouse last entered, or *None* if there is none.
+
+.. method:: GuiApp.restoreDefaultLayout()
+
+    Restores the default layout of the windows, as *Layout > Restore Default Layout* does: the floating
+    windows are closed, and the panes of the default layout replace the others. Raises
+    :class:`RuntimeError` when not called from the main thread.
+
+    .. versionadded:: 2.6
 
 .. method:: GuiApp.getTabWidget(scriptName)
 

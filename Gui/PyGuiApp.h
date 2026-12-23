@@ -263,6 +263,9 @@ public:
     PyTabWidget* getTabWidget(const QString& name) const;
     PyTabWidget* getActiveTabWidget() const;
 
+    /// the default layout of the windows, as Layout > Restore Default Layout (the floating windows are closed)
+    void restoreDefaultLayout();
+
     bool moveTab(const QString& scriptName, PyTabWidget* pane);
 
     void registerPythonPanel(PyPanel* panel, const QString& pythonFunction);

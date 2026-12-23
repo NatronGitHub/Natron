@@ -116,6 +116,14 @@ GuiApp::getActiveTabWidget() const
     return new PyTabWidget(tab);
 }
 
+void
+GuiApp::restoreDefaultLayout()
+{
+    if ( !raiseIfNotMainThread("GuiApp.restoreDefaultLayout()") ) {
+        getInternalGuiApp()->getGui()->restoreDefaultLayout();
+    }
+}
+
 bool
 GuiApp::moveTab(const QString& scriptName,
                 PyTabWidget* pane)
