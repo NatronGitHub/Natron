@@ -35,6 +35,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstdlib>
 #include <functional>
 #include <limits>
 #include <list>
@@ -1020,6 +1021,12 @@ public:
         });
     }
 
+    // Processes the events until a run ended or done(the frames shown) is true; false on a timeout
+    bool waitForFrames(const std::function<bool(const std::vector<int>&)>& done)
+    {
+        return processEventsUntil([&done](const ShownFrames& s) { return s.ended || done(s.frames); });
+    }
+
     // Processes the events until the scheduler thread waits at holdAt; false on a timeout
     bool waitForHold()
     {
@@ -1291,6 +1298,111 @@ TEST(ViewerPlayback, RestartAndTheRange)
         EXPECT_EQ( std::vector<int>({ 4 }), shown ) << "restart before the first frame";
     }
     engine->setPlaybackMode(previousMode);
+    app->getTimeLine()->seekFrame(previousTime, false, NULL, eTimelineChangeReasonOtherSeek);
+}
+
+namespace {
+// The frames of shown from the last one before J, the frame at index atJ, without the repeats (the backward start shows
+// the frame displayed when J came), and without the frames that the forward playback had already requested when J
+// came, however many: from the last frame before the first backward step in the Viewer's range 3-8
+std::vector<int>
+framesFromTheBackwardStart(const std::vector<int>& shown,
+                           std::size_t atJ)
+{
+    std::vector<int> sinceJ;
+
+    for (std::size_t j = (atJ > 0 ? atJ - 1 : 0); j < shown.size(); ++j) {
+        if ( sinceJ.empty() || (sinceJ.back() != shown[j]) ) {
+            sinceJ.push_back(shown[j]);
+        }
+    }
+    std::size_t firstBackward = 0;
+    while ( (firstBackward + 1 < sinceJ.size()) &&
+            (sinceJ[firstBackward + 1] == ( (sinceJ[firstBackward] >= 8) ? 3 : sinceJ[firstBackward] + 1 )) ) {
+        ++firstBackward;
+    }
+
+    return std::vector<int>( sinceJ.begin() + firstBackward, sinceJ.end() );
+}
+} // anon namespace
+
+// J (play backward) during a forward playback, as ViewerTab::startBackward() does it (stopPlayback(), then a backward
+// start, queued while the forward playback is being aborted), with a parameter change right after it (#2452): the
+// playback goes on backward, frame after frame, in a loop through the Viewer's range 3-8, at the pace of the frame
+// rate, and doesn't stall. Repeated, since the parameter change may come while the start is queued, while it starts,
+// or once it has shown a frame; with a pause of a few milliseconds between J and the change in some iterations.
+TEST(ViewerPlayback, BackwardStartWithAParameterChangeGoesOn)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginParams }) ) {
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr params = nodes.create(kNatronTestPluginParams);
+    ASSERT_TRUE(generator && params);
+    ASSERT_TRUE( params->connectInput(generator, 0) );
+    KnobDoublePtr knob = std::dynamic_pointer_cast<KnobDouble>( params->getKnobByName("doubleFrom") );
+    ASSERT_TRUE( bool(knob) );
+    TestViewer viewer(app, params);
+    ASSERT_TRUE( viewer.isValid() );
+    viewer.ui().firstFrame = 3;
+    viewer.ui().lastFrame = 8;
+    RenderEnginePtr engine = viewer.viewer()->getRenderEngine();
+    ASSERT_TRUE( bool(engine) );
+    const int previousMode = (int)engine->getPlaybackMode();
+    const double previousFps = engine->getDesiredFPS();
+    const SequenceTime previousTime = app->getTimeLine()->currentFrame();
+    engine->setPlaybackMode( (int)ePlaybackModeLoop );
+    engine->setDesiredFPS(25.);
+    const std::vector<ViewIdx> views( 1, ViewIdx(0) );
+    const char* iterations = std::getenv("NATRON_TEST_BACKWARD_RESTART_ITERATIONS");
+    const int count = iterations ? std::atoi(iterations) : 8;
+    for (int i = 0; i < count; ++i) {
+        app->getTimeLine()->seekFrame(3, false, NULL, eTimelineChangeReasonOtherSeek);
+        std::vector<int> shown;
+        std::size_t atJ = 0;
+        bool goesOn = false;
+        {
+            ShownFramesRecorder recorder(engine);
+            engine->renderFromCurrentFrame(false, views, eRenderDirectionForward);
+            // the forward playback shows 3 frames, from 3: 3, 4, 5
+            EXPECT_TRUE( recorder.waitFor(3) ) << "iteration " << i << ": the forward playback did not show 3 frames";
+            // J
+            engine->stopPlayback();
+            engine->renderFromCurrentFrame(false, views, eRenderDirectionBackward);
+            atJ = recorder.frames().size();
+            if (i % 3 == 1) {
+                QThread::msleep(i % 7);
+            } else if (i % 3 == 2) {
+                QCoreApplication::processEvents();
+            }
+            // the parameter change: an abort, then a render of the current frame, posted
+            knob->setValue( 0.5 + 0.01 * (i + 1) );
+            // 5 frames after the first backward step, however many frames of the forward playback came first
+            goesOn = recorder.waitForFrames([atJ](const std::vector<int>& frames) {
+                return framesFromTheBackwardStart(frames, atJ).size() >= 6;
+            });
+            const int finished = recorder.finished();
+            engine->stopPlayback();
+            EXPECT_TRUE( recorder.waitForFinished(finished + 1) ) << "iteration " << i << ": the playback did not finish";
+            shown = recorder.frames();
+        }
+        const std::vector<int> backward = framesFromTheBackwardStart(shown, atJ);
+        std::string text;
+        for (int f : shown) {
+            text += std::to_string(f) + " ";
+        }
+        EXPECT_TRUE(goesOn) << "iteration " << i << ": the backward playback stalled, frames shown: " << text << "(J after " << atJ << ")";
+        EXPECT_GE( backward.size(), 6u ) << "iteration " << i << ": frames shown: " << text << "(J after " << atJ << ")";
+        for (std::size_t j = 1; j < backward.size(); ++j) {
+            const int expected = (backward[j - 1] <= 3) ? 8 : backward[j - 1] - 1;
+            EXPECT_EQ(expected, backward[j]) << "iteration " << i << ": not backward at " << j << ", frames shown: " << text << "(J after " << atJ << ")";
+        }
+    }
+    engine->setPlaybackMode(previousMode);
+    engine->setDesiredFPS(previousFps);
     app->getTimeLine()->seekFrame(previousTime, false, NULL, eTimelineChangeReasonOtherSeek);
 }
 
