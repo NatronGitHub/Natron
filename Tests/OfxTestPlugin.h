@@ -468,9 +468,10 @@ renderSequence(const NATRON_NAMESPACE::NodePtr& output,
 
 /**
  * @brief The fixture of the GPU render tests, failures included: when a test ends, no OfxImage nor OfxTexture of its
- * renders is left (OfxImageCommon::liveCount() is back to its value when it started). One that is left holds a lock
- * of its image, and the next write to that image (a render of that cache entry) would wait for it forever, far from
- * the cause: a reference to a host image that HostSupport, a GPU session or Natron didn't release.
+ * renders is left (OfxImageCommon::liveCount() is back to its value when it started). One that is left pins its image
+ * (Image::BufferPin) forever: the image stays in the cache, every render that grows it makes a copy, and a texture
+ * keeps its context's memory, far from the cause: a reference to a host image that HostSupport, a GPU session or
+ * Natron didn't release.
  **/
 class NoImageLeftTest
     : public ::testing::Test

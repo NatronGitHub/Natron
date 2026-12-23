@@ -953,7 +953,59 @@ the order is:
   ``nodesLock`` (``NodeGroup.cpp``); the input redirections are applied without
   ``inputsMutex`` (``Node::getInputInternal()``).
 - **Images being rendered**: ``imagesBeingRenderedMutex`` is never held while
-  blocking on an ``ImageBeingRendered::lock`` (``EffectInstancePrivate.h``).
+  blocking on an ``ImageBeingRendered::lock`` (``EffectInstancePrivate.h``);
+  it may be taken while that lock is held (``clearPixelsThatNoRenderOwns()``).
+- **Images**: an image's lock (``Image::ReadAccess``, ``Image::WriteAccess``,
+  and the bitmap of the pixels being rendered) is held only around Natron's own
+  reads and writes of it. An ``OfxImage``, which a plug-in keeps across
+  ``clipGetImage``, holds an ``Image::BufferPin`` instead, and so does a plug-in
+  that waits in its render action for its earlier frames (a sequential one,
+  such as WriteFFmpeg), which therefore needs no copy of its source images:
+  the buffer can't be resized in place, but the other threads render the other
+  pixels of the image meanwhile. A lock held there made them wait for a
+  plug-in that waited for them. A pinned image that must grow is copied, and
+  the grown copy replaces it in the cache (``growPinnedImage()``,
+  ``Cache::swapOrInsert()``); when two threads grow it at the same time, the
+  second one grows the first one's copy, so that the image has one entry.
+  A render grows a cached image that is too small before it marks the pixels
+  that it renders, so that it marks them in the image that it renders into.
+  This costs:
+
+  - memory: the old buffer stays alive, outside the cache's count once it is
+    replaced, until the last ``OfxImage`` releases it, next to the grown copy;
+  - pixels: the pixels that a render was writing into the old image when it
+    was copied stay marked as being rendered in the copy
+    (``Image::copyAndResizeForReplacementIfNeeded()``), and that render gives
+    them to the copy, rendered or not, when it ends
+    (``Image::forwardRenderedPixels()``), and wakes up the renders that wait
+    for them there. Growing an image no longer makes a render render again
+    the pixels that another render is writing, and a render in frame order (a
+    sequential plug-in) sees no frame rendered again out of order for that
+    reason. (The pixels left to render are a few rectangles around those not
+    rendered, which may include pixels that another render is writing: a render
+    may render those again, with the same values.) The copy reads those pixels
+    while they are written, a race that is harmless: the values copied are
+    replaced before anything reads them. The links between the images are weak
+    references, which keep no image alive: each copy has the list of the images
+    that it replaced, directly or through other copies, and is a replacement of
+    each of them (``Image::setReplacedImage()``), so that a render gives its
+    pixels to the newest copy when a copy between them is gone, and a render
+    waiting for pixels in the copy waits while a render of one of those images
+    runs. A render that finds pixels still being rendered once no render of
+    the image or of the images it replaced runs marks them as not rendered, and
+    renders them (``waitForImageBeingRenderedElsewhere()``): no pixel stays
+    marked as being rendered for good. The copy is made, and the pixels left to
+    render are read and marked, under the old image's ``_replacementsMutex``,
+    which is taken after ``ImageBeingRendered::lock`` and
+    ``imagesBeingRenderedMutex`` and before the image's lock, and never with
+    another image's ``_replacementsMutex``: a render that marks its pixels
+    after the copy knows that the copy doesn't have them.
+
+  The stroke image of a paint stroke being drawn is not cached, and the render
+  of the previous tick may hold it: the next tick draws into a copy, which
+  becomes the stroke image (``RotoStrokeItem::renderSingleStroke()``), and
+  holds the image's lock for writing while it draws, so that no ``OfxImage``
+  pins it then.
 - **The cache**: ``Cache``'s ``_lock`` before ``CacheCleanerThread``'s
   ``_requestQueueMutex`` (``Cache.h``); in ``CacheCleanerThread`` and
   ``DeleterThread``, ``mustQuitMutex`` before the queue's mutex.

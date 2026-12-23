@@ -224,6 +224,7 @@ class ImageBitMapMarker_RAII
     {
         ImagePtr image;
         std::list<RectI> rects; // the rectangles of image marked as being rendered by this thread
+        std::size_t knownReplacements = 0; // the copies that had replaced image then (releaseImageRects())
     };
 
     std::list<MarkedImage> _images;
@@ -254,7 +255,7 @@ public:
                 MarkedImage m;
                 m.image = cacheImage;
                 bool renderedElsewhere = false;
-                _effect->_imp->markImageAsBeingRendered(cacheImage, roi, &m.rects, &renderedElsewhere);
+                _effect->_imp->markImageAsBeingRendered(cacheImage, roi, &m.rects, &renderedElsewhere, &m.knownReplacements);
                 _isBeingRenderedElseWhere |= renderedElsewhere;
                 _rectsToRender.insert( _rectsToRender.end(), m.rects.begin(), m.rects.end() );
                 _images.push_back(m);
@@ -321,7 +322,7 @@ private:
         }
         _released = true;
         for (std::list<MarkedImage>::const_iterator it = _images.begin(); it != _images.end(); ++it) {
-            _effect->_imp->releaseImageRects(it->image, it->rects, _rendered);
+            _effect->_imp->releaseImageRects(it->image, it->rects, _rendered, it->knownReplacements);
         }
     }
 };
@@ -1927,6 +1928,40 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
             }
         }
 
+        // A cached image too small for this render grows now, before the bitmap marker below marks the pixels that this
+        // render renders: if an OfxImage holds it (Image::BufferPin), a grown copy replaces it in the cache (#2556), and
+        // the pixels must be marked in the copy, which this render renders into. Once an image contains the bounds, it
+        // doesn't grow again for this render, so a pin taken later changes nothing. (From getImage(), the image is
+        // copied after the input renders, and marked then: willCopyAndResize below. With a GPU, the marker is made
+        // again after the allocation.)
+        if (!args.calledFromGetImage && !planesToRender->useGPU) {
+            const RectI& neededBounds = renderFullScaleThenDownscale ? upscaledImageBounds : downscaledImageBounds;
+            for (std::map<ImagePlaneDesc, EffectInstance::PlaneToRender>::iterator it2 = planesToRender->planes.begin();
+                 it2 != planesToRender->planes.end(); ++it2) {
+                ImagePtr& image = it2->second.fullscaleImage;
+                if ( !image || image->getBounds().contains(neededBounds) ) {
+                    continue;
+                }
+                bool pinned = false;
+                bool hasResized = image->ensureBounds(neededBounds, fillGrownBoundsWithZeroes, fillGrownBoundsWithZeroes, &pinned);
+                if (pinned) {
+                    ImagePtr grown = growPinnedImage(image, neededBounds, fillGrownBoundsWithZeroes, fillGrownBoundsWithZeroes);
+                    hasResized = grown != image;
+                    if (it2->second.downscaleImage == image) {
+                        it2->second.downscaleImage = grown;
+                    }
+                    image = grown;
+                }
+                // as in the allocation below: the grown parts have their bitmap set, but the last stroke renders again
+                if (hasResized && fillGrownBoundsWithZeroes) {
+                    image->clearBitmap(lastStrokePixelRoD);
+                }
+            }
+            if (isPlaneCached) {
+                isPlaneCached = planesToRender->planes.begin()->second.fullscaleImage;
+            }
+        }
+
         ///We check what is left to render.
 #if NATRON_ENABLE_TRIMAP
         /*
@@ -2274,9 +2309,27 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                  * Another thread might have allocated the same image in the cache but with another RoI, make sure
                  * it is big enough for us, or resize it to our needs.
                  */
-                bool hasResized;
-
-                if (args.calledFromGetImage) {
+                bool hasResized = false;
+                // an OfxImage holds the image (Image::BufferPin): it can't be resized in place (#2556)
+                bool pinned = false;
+                if (!args.calledFromGetImage) {
+                    hasResized = it->second.fullscaleImage->ensureBounds(renderFullScaleThenDownscale ? upscaledImageBounds : downscaledImageBounds,
+                                                                         fillGrownBoundsWithZeroes, fillGrownBoundsWithZeroes, &pinned);
+                }
+                if (pinned) {
+                    // An OfxImage holds the image, whose buffer must not change: a grown copy replaces it in the cache
+                    // (with a GPU, where the image was not grown before the bitmap marker, made again after this). The
+                    // other renders of the image find the copy and wait for the pixels of this render there, rather
+                    // than each growing a copy of their own
+                    ImagePtr grown = growPinnedImage(it->second.fullscaleImage,
+                                                     renderFullScaleThenDownscale ? upscaledImageBounds : downscaledImageBounds,
+                                                     fillGrownBoundsWithZeroes, fillGrownBoundsWithZeroes);
+                    hasResized = grown != it->second.fullscaleImage;
+                    it->second.fullscaleImage = grown;
+                    if (!renderFullScaleThenDownscale) {
+                        it->second.downscaleImage = it->second.fullscaleImage;
+                    }
+                } else if (args.calledFromGetImage) {
                     /*
                      * When called from EffectInstance::getImage() we must prevent from taking any write lock because
                      * this image probably already has a lock for read on it. To overcome the write lock, we resize in a
@@ -2293,9 +2346,6 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                             it->second.downscaleImage = it->second.fullscaleImage;
                         }
                     }
-                } else {
-                    hasResized = it->second.fullscaleImage->ensureBounds(renderFullScaleThenDownscale ? upscaledImageBounds : downscaledImageBounds,
-                                                                         fillGrownBoundsWithZeroes, fillGrownBoundsWithZeroes);
                 }
 
 
@@ -2818,13 +2868,8 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     for (std::map<ImagePlaneDesc, EffectInstance::PlaneToRender>::iterator it = planesToRender->planes.begin(); it != planesToRender->planes.end(); ++it) {
         //If we have worked on a local swapped image, swap it in the cache
         if (it->second.cacheSwapImage) {
-            const CacheAPI* cache = it->second.cacheSwapImage->getCacheAPI();
-            const Cache<Image>* imgCache = dynamic_cast<const Cache<Image>*>(cache);
-            if (imgCache) {
-                Cache<Image>* ccImgCache = const_cast<Cache<Image>*>(imgCache);
-                assert(ccImgCache);
-                ccImgCache->swapOrInsert(it->second.cacheSwapImage, it->second.fullscaleImage);
-            }
+            // (if another thread replaced it first, its image stays in the cache, and this render returns its own)
+            ignore_result( replaceCachedImage(it->second.cacheSwapImage, it->second.fullscaleImage) );
         }
 
         //We have to return the downscale image, so make sure it has been computed
