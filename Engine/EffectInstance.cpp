@@ -3119,8 +3119,13 @@ EffectInstance::openImageFileKnob()
 void
 EffectInstance::onSignificantEvaluateAboutToBeCalled(KnobI* knob)
 {
-    //We changed, abort any ongoing current render to refresh them with a newer version
-    abortAnyEvaluation();
+    //We changed, abort any ongoing current render to refresh them with a newer version.
+    //Not in a command-line render, which nothing would restart: it would write no more frames and fail. It goes on, and
+    //the frames that start after the change use the new value, as with an animated parameter. The changes of the graph
+    //(NodeInputs.cpp, Node::deactivate()) call abortAnyEvaluation() themselves.
+    if ( !appPTR->isBackground() ) {
+        abortAnyEvaluation();
+    }
 
     NodePtr node = getNode();
     if ( !node->isNodeCreated() ) {
