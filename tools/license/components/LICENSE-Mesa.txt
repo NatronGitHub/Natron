@@ -17,6 +17,12 @@ table of GL enums, and the Khronos Vulkan headers used by the shader
 compiler). GLU, also in Shadertoy, is under the SGI Free Software License
 B 2.0 (LICENSE-GLU.txt).
 
+The software OpenGL renderer of the Windows packages, in bin\mesa, is Mesa
+too, under the same licences: on x86_64, an opengl32.dll of Mesa 11.2.2
+with llvmpipe; on arm64, the opengl32.dll and libgallium_wgl.dll of MSYS2's
+mesa package (another Mesa version, from MSYS2's rolling distribution),
+whose licence files are in docs\licenses\mingw-w64-clang-aarch64-mesa.
+
 The source code of Mesa 25.0.7: https://archive.mesa3d.org/mesa-25.0.7.tar.xz
 
 ========================================================================
