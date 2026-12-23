@@ -527,6 +527,13 @@ public:
     /// handled, as outside a script (#2423)
     bool isNotifyingKnobsSetByScript() const;
 
+    /// While a script runs (a Python project, a PyPlug, a toolset; isCreatingPythonGroup()): records node, a node that
+    /// the script created, or whose mask and layer states Node::onEffectKnobValueChanged() didn't derive from a value
+    /// that the script set. Once the outermost script has ended, these states are derived from the final values where
+    /// the script didn't set them (Node::refreshStatesDerivedFromSelectors(), #3026). Main thread: returns false, and
+    /// records nothing, on another thread.
+    bool addNodeWithStatesNotDerived(const NodePtr& node);
+
     /// While a PyPlug's or a toolset's script runs (createNodeFromPythonModule()): a knob of a Read (Write) node or of
     /// its decoder (encoder) that it set, whose plug-in is not told then (EffectInstance::onKnobValueChanged_public()),
     /// but once the outermost script has ended. Ignored in the other scripts (a Python project) (#2423)

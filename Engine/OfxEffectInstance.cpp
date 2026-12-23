@@ -834,10 +834,28 @@ OfxEffectInstance::createOfxImageEffectInstance(OFX::Host::ImageEffect::ImageEff
             ///Set default metadata since the OpenFX plug-in may fetch images in its constructor
             setDefaultMetadata();
 
+            // A node of a project that loads has its saved values and its saved age (Node::loadKnobs()): a value that
+            // the plug-in changes in the action is not the saved one, and the knob changed handlers don't run while
+            // the project loads (KnobHolder::endChanges()). Recorded, the changes give the node a new age and mark the
+            // project modified, as those made once the inputs are restored (#2705). Within a recording (a node
+            // created while the inputs are restored), that recording gets them, and gives the ages and the list
+            // (recordings nest without forwarding).
+            const ProjectPtr project = getApp()->getProject();
+            const bool loadingSaved = serialization && !serialization->isNull() && project->isLoadingProject();
+            KnobHolder::ValueChanges* const outer = KnobHolder::ValueChangesRecorder::current();
+            KnobHolder::ValueChanges changesInAction;
             {
                 ///Take the preferences lock so that it cannot be modified throughout the action.
                 QReadLocker preferencesLocker(&_imp->preferencesLock);
+                KnobHolder::ValueChangesRecorder recorder(loadingSaved ? &changesInAction : outer);
                 stat = _imp->effect->createInstanceAction();
+            }
+            if ( loadingSaved && ( (stat == kOfxStatOK) || (stat == kOfxStatReplyDefault) ) ) {
+                if (outer) {
+                    outer->merge(changesInAction);
+                } else {
+                    project->notifyValuesChangedByCreateInstance(changesInAction);
+                }
             }
             setUnlicensed(*getNode(), stat);
             _imp->created = true;

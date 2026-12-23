@@ -863,6 +863,10 @@ public:
      **/
     void restoreSavedOption();
 
+    /// The saved option that restoreSavedOption() gives back (a menu restored by its saved index, during a load, or
+    /// set by a script to an option that it doesn't have, setMissingOptionFromScript()), empty if there is none.
+    std::string getSavedOptionID() const;
+
     /**
      * @brief The load (of a project, a PyPlug, a pasted node...) has finished, its inputs connected: the saved option
      * of eOptionRestorationSavedIndex is not needed any more (Node::forgetSavedChoiceOptions()), nor are the saved

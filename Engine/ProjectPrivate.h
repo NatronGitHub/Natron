@@ -160,6 +160,12 @@ public:
     mutable QMutex isLoadingProjectMutex;
     bool isLoadingProject; //< true when the project is loading
     bool isLoadingProjectInternal; //< true when loading the internal project (not gui)
+    // While the project loads: the nodes whose plug-in changed saved values in its create instance action, and those
+    // whose saved animated values it tried to set (Project::notifyValuesChangedByCreateInstance(), #2705), in the order
+    // of the changes. restoreFromSerialization() lists them with the changes of the "inputs restored" step. Main thread
+    // only.
+    std::vector<NodeWPtr> createInstanceChangedNodes;
+    std::vector<NodeWPtr> createInstanceAnimatedNotSetNodes;
     mutable QMutex isSavingProjectMutex;
     bool isSavingProject; //< true when the project is saving
     QWaitCondition isSavingProjectCond; //< signaled when isSavingProject becomes false

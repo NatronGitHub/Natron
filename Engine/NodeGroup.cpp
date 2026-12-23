@@ -2567,13 +2567,20 @@ exportKnobValues(int indentLevel,
     // it from the values of its parameters when its instance is created (from an .ntp file: with the saved values),
     // which the script sets after creating the node (e.g. ColorLookup shows its Display for its hidden parameter
     // hasBackgroundInteract)
+    // And always the state that Natron derives from the mask and layer menus (Node::getStateDerivedFromSelectors()):
+    // after a script, Natron derives it from the final values where the script didn't set it (for a PyPlug that Natron
+    // 2.5 exported, or a hand-written script), which an .ntp load doesn't do (e.g. All hides the R, G, B, A checkboxes
+    // that an .ntp without them keeps shown, #3026)
+    const EffectInstance* holderEffect = dynamic_cast<const EffectInstance*>( knob->getHolder() );
+    const NodePtr holderNode = holderEffect ? holderEffect->getNode() : NodePtr();
+    const Node::DerivedStateEnum derivedState = holderNode ? holderNode->getStateDerivedFromSelectors( knob.get() ) : Node::eDerivedStateNone;
     const bool writeAllState = !knob->isUserKnob() && !isProjectKnob &&
                                ( knob->hasModificationsForSerialization() || !pendingOption.empty() ||
                                  ( knobHelper && knobHelper->isStateSetByPlugin() ) );
     if (knob->isUserKnob() && isSecretByDefault) {
         writeParamLine( QString::fromUtf8("param.setVisibleByDefault(False)") );
     }
-    if ( hasState && ( writeAllState || (isSecret != isSecretByDefault) ) ) {
+    if ( hasState && ( writeAllState || (derivedState == Node::eDerivedStateVisible) || (isSecret != isSecretByDefault) ) ) {
         writeParamLine( QString::fromUtf8(isSecret ? "param.setVisible(False)" : "param.setVisible(True)") );
     }
     if ( knob->isUserKnob() && !knob->isDefaultEnabled(0) ) {
@@ -2581,7 +2588,7 @@ exportKnobValues(int indentLevel,
     }
     for (int i = 0; i < knob->getDimension(); ++i) {
         const bool isEnabled = knob->isEnabled(i);
-        if ( hasState && ( writeAllState || ( isEnabled != knob->isDefaultEnabled(i) ) ) ) {
+        if ( hasState && ( writeAllState || (derivedState == Node::eDerivedStateEnabled) || ( isEnabled != knob->isDefaultEnabled(i) ) ) ) {
             writeParamLine( QString::fromUtf8(isEnabled ? "param.setEnabled(True, " : "param.setEnabled(False, ") + NUM_INT(i) + QLatin1Char(')') );
         }
     }

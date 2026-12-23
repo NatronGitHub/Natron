@@ -572,6 +572,108 @@ TEST(OfxProjectLoad, AnimatedValuesChangedAfterLoadAreLogged)
     project->resetProject();
 }
 
+// Regression test (#2705): the plug-in sets "derived" in kOfxActionCreateInstance ("setOnCreate"), which a project load
+// calls after the saved values and the saved age are restored. The value is not the saved one: the project is marked
+// modified, the node is logged and gets a new age (hence a new hash: no image cached with the saved value is used). A
+// node whose "derived" is animated keeps its animation (no keyframe is set while a project is loading): it is logged
+// as such and keeps its age. A node that gets the value it saved changes nothing. Before, the three kept their ages,
+// nothing was logged and the project was not modified.
+TEST(OfxProjectLoad, ValueChangedByCreateInstanceAtLoadIsAChange)
+{
+    if ( !pluginsAvailable() ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // also when an ASSERT fails; destroyed before tmpDir
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+
+    NodePtr changed = NatronTestPlugin::createNode(kNatronTestPluginProjectLoad);
+    NodePtr animated = NatronTestPlugin::createNode(kNatronTestPluginProjectLoad);
+    NodePtr same = NatronTestPlugin::createNode(kNatronTestPluginProjectLoad);
+    ASSERT_TRUE(changed && animated && same);
+    for (const NodePtr& node : { changed, animated, same }) {
+        knob<KnobBool>(node, "setOnCreate")->setValue(true);
+    }
+    knob<KnobDouble>(changed, "derived")->setValue(7.);
+    KnobDoublePtr derived = knob<KnobDouble>(animated, "derived");
+    derived->setValue(7.);
+    derived->setValueAtTime(0., 7., ViewSpec::all(), 0);
+    derived->setValueAtTime(100., 7., ViewSpec::all(), 0);
+    derived.reset();
+    knob<KnobDouble>(same, "derived")->setValue(99.);
+    const U64 savedAge = changed->getKnobsAge();
+    const U64 savedHash = changed->getHashValue();
+    const U64 savedAnimatedAge = animated->getKnobsAge();
+    const U64 savedSameAge = same->getKnobsAge();
+    const std::string changedName = changed->getScriptName();
+    const std::string animatedName = animated->getScriptName();
+    const std::string sameName = same->getScriptName();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("ProjectLoadOnCreate.ntp"), &savedPath ) );
+    changed.reset();
+    animated.reset();
+    same.reset();
+
+    testing::internal::CaptureStdout();
+    const bool loaded = project->loadProject( dir, QString::fromUtf8("ProjectLoadOnCreate.ntp") );
+    const std::string output = testing::internal::GetCapturedStdout();
+    ASSERT_TRUE(loaded);
+    changed = project->getNodeByName(changedName);
+    animated = project->getNodeByName(animatedName);
+    same = project->getNodeByName(sameName);
+    ASSERT_TRUE(changed && animated && same);
+    EXPECT_EQ( 99., knob<KnobDouble>(changed, "derived")->getValue() );
+    EXPECT_FALSE( project->isSaveUpToDate() );
+    const std::string line = loggedLine(output, kChangedLog);
+    EXPECT_NE( std::string::npos, line.find(changedName) ) << output;
+    EXPECT_EQ( std::string::npos, line.find(animatedName) ) << output;
+    EXPECT_EQ( std::string::npos, line.find(sameName) ) << output;
+    EXPECT_NE( savedAge, changed->getKnobsAge() );
+    EXPECT_NE( savedHash, changed->getHashValue() );
+    derived = knob<KnobDouble>(animated, "derived");
+    EXPECT_TRUE( derived->isAnimated(0) );
+    EXPECT_EQ( 7., derived->getValueAtTime(50.) );
+    derived.reset();
+    const std::string animatedLine = loggedLine(output, kAnimatedLog);
+    EXPECT_NE( std::string::npos, animatedLine.find(animatedName) ) << output;
+    EXPECT_EQ( std::string::npos, animatedLine.find(changedName) ) << output;
+    EXPECT_EQ( savedAnimatedAge, animated->getKnobsAge() );
+    EXPECT_EQ( savedSameAge, same->getKnobsAge() );
+}
+
+// Regression test (#2705): a value that the plug-in sets in the clip changed action of an input change ("derived",
+// the height of Source, "setDerived") gives the node a new age. Before, the node kept its age while it changed its
+// input: after the user set "derived" and the input was disconnected and connected again, the plug-in set "derived" to
+// the height of Source again, and the node had the hash it had with the user's value.
+TEST(OfxProjectLoad, ValueChangedByInputChangeGivesANewHash)
+{
+    if ( !pluginsAvailable() ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.add( NatronTestPlugin::createNode(kNatronTestPluginGenerator) );
+    NodePtr deriving = nodes.add( NatronTestPlugin::createNode(kNatronTestPluginProjectLoad) );
+    ASSERT_TRUE(generator && deriving);
+    const int source = inputNamed(deriving, kOfxImageEffectSimpleSourceClipName);
+    ASSERT_GE(source, 0);
+    knob<KnobBool>(deriving, "setDerived")->setValue(true);
+    ASSERT_TRUE( deriving->connectInput(generator, source) );
+    const double height = knob<KnobDouble>(deriving, "derived")->getValue();
+    ASSERT_GT(height, 7.);
+
+    // the user's value, with Source connected
+    knob<KnobDouble>(deriving, "derived")->setValue(7.);
+    const U64 userHash = deriving->getHashValue();
+    ASSERT_EQ( 0, deriving->disconnectInput(source) );
+    EXPECT_EQ( 7., knob<KnobDouble>(deriving, "derived")->getValue() ) << "no RoD: not set";
+    ASSERT_TRUE( deriving->connectInput(generator, source) );
+    EXPECT_EQ( height, knob<KnobDouble>(deriving, "derived")->getValue() );
+    EXPECT_NE( userHash, deriving->getHashValue() );
+}
+
 // A project whose PyPlug was updated at load is not saved by the load, which never writes the file (#2424): it is
 // modified, and the user decides, also when the plug-ins changed saved values in the actions after the load. Only a
 // project saved by Natron 2.5 is updated: a later one keeps its PyPlug versions (#2950, PyPlugSavedVersion_Test.cpp).

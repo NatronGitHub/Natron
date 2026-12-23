@@ -3278,6 +3278,37 @@ Project::isLoadingProjectOlderThan26() const
     return NATRON_VERSION_ENCODE(project.vMajor, project.vMinor, 0) < NATRON_VERSION_ENCODE(2, 6, 0);
 }
 
+void
+Project::notifyValuesChangedByCreateInstance(const KnobHolder::ValueChanges& changes)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    const AppInstancePtr app = getApp();
+    // the node of a holder of this project (the changes may reach the knobs of another app through links)
+    const auto nodeOf = [&app](KnobHolder* holder) {
+        const EffectInstance* effect = dynamic_cast<const EffectInstance*>(holder);
+        NodePtr node = effect ? effect->getNode() : NodePtr();
+
+        return ( node && (node->getApp() == app) ) ? node : NodePtr();
+    };
+
+    for (const auto holder : changes.significant) {
+        if ( const NodePtr node = nodeOf(holder) ) {
+            node->incrementKnobsAge();
+        }
+    }
+    // listed at the end of the load (ProjectPrivate::restoreFromSerialization())
+    const auto append = [&nodeOf](const std::set<KnobHolder*>& holders,
+                                  std::vector<NodeWPtr>* nodes) {
+        for (const auto holder : holders) {
+            if ( const NodePtr node = nodeOf(holder) ) {
+                nodes->push_back(node);
+            }
+        }
+    };
+    append(changes.persistent, &_imp->createInstanceChangedNodes);
+    append(changes.animatedNotSet, &_imp->createInstanceAnimatedNotSetNodes);
+}
+
 // The knobs of the Roto items of a node, which have no holder: they are not the node's. RotoContext::getLayers() lists
 // every layer, sub-layers included, whatever its activation (getCurvesByRenderOrder() skips the deactivated layers):
 // the drawable items of each layer are its direct children.

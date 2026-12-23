@@ -2927,6 +2927,14 @@ public:
         // a saved knob that is animated got a static value only (no keyframe is set while a project is loading,
         // see Knob<T>::setValue()): the effective value did not change, and the write is lost
         std::set<KnobHolder*> animatedNotSet;
+
+        // adds the holders of other (e.g. the changes of a recording nested in this one: recordings don't forward)
+        void merge(const ValueChanges& other)
+        {
+            significant.insert( other.significant.begin(), other.significant.end() );
+            persistent.insert( other.persistent.begin(), other.persistent.end() );
+            animatedNotSet.insert( other.animatedNotSet.begin(), other.animatedNotSet.end() );
+        }
     };
 
     /**

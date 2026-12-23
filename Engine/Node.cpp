@@ -6207,6 +6207,22 @@ Node::onEffectKnobValueChanged(KnobI* what,
     if (!what) {
         return false;
     }
+    // While a script runs (a Python project, a PyPlug, a toolset: the plug-ins handle no change then, see
+    // EffectInstance::onKnobValueChanged_public()), the menus of the layers and of the masks don't have the options of
+    // the inputs yet: a value that the script sets there is not the one they get once the inputs are connected
+    // (KnobChoice::setMissingOptionFromScript(), findAndSetOldChoice(), which runs no handler). The states that the
+    // handlers below derive from these menus (the enabled state of a mask's checkbox, the labels and the hidden state of
+    // the R, G, B, A checkboxes) are the ones that the script sets, as an .ntp load restores them without the handlers.
+    // Those that it doesn't set (a script that Natron 2.5 exported, a hand-written one) are derived from the final
+    // values once the outermost script has ended (refreshStatesDerivedFromSelectors(), #3026).
+    const AppInstancePtr app = getApp();
+    const bool scriptSetsStates = app && app->isCreatingPythonGroup() && !app->isNotifyingKnobsSetByScript();
+    // true if the node is listed for the derivation (main thread)
+    const auto skipped = [this, &app]() {
+        const NodePtr node = weak_from_this().lock();
+
+        return node && app->addNodeWithStatesNotDerived(node);
+    };
     for (std::map<int, MaskSelector >::iterator it = _imp->maskSelectors.begin(); it != _imp->maskSelectors.end(); ++it) {
         if (it->second.channel.lock().get() == what) {
             // a channel chosen by the user or a script (the changes that refreshChannelSelectors() makes don't come
@@ -6215,7 +6231,11 @@ Node::onEffectKnobValueChanged(KnobI* what,
             if (reason != eValueChangedReasonRestoreDefault) {
                 it->second.natron25Default = false;
             }
-            _imp->onMaskSelectorChanged(it->first, it->second);
+            if (scriptSetsStates) {
+                skipped();
+            } else {
+                _imp->onMaskSelectorChanged(it->first, it->second);
+            }
             break;
         }
     }
@@ -6362,7 +6382,13 @@ Node::onEffectKnobValueChanged(KnobI* what,
 
         std::map<int, ChannelSelector>::iterator foundOutput = _imp->channelsSelectors.find(-1);
         if (foundOutput != _imp->channelsSelectors.end()) {
-            _imp->onLayerChanged(foundOutput->first, foundOutput->second);
+            if (scriptSetsStates) {
+                if ( skipped() ) {
+                    _imp->outputSelectorSetByScript = true;
+                }
+            } else {
+                _imp->onLayerChanged(foundOutput->first, foundOutput->second);
+            }
         }
     } else {
         ret = false;
@@ -6382,7 +6408,13 @@ Node::onEffectKnobValueChanged(KnobI* what,
     if (!ret) {
         for (std::map<int, ChannelSelector>::iterator it = _imp->channelsSelectors.begin(); it != _imp->channelsSelectors.end(); ++it) {
             if (it->second.layer.lock().get() == what) {
-                _imp->onLayerChanged(it->first, it->second);
+                if (scriptSetsStates) {
+                    if ( skipped() && (it->first == -1) ) {
+                        _imp->outputSelectorSetByScript = true;
+                    }
+                } else {
+                    _imp->onLayerChanged(it->first, it->second);
+                }
                 ret = true;
                 break;
             }
@@ -7367,6 +7399,94 @@ Node::shouldCacheOutput(bool isFrameVaryingOrAnimated,
 
     return false;
 } // Node::shouldCacheOutput
+
+void
+Node::refreshStatesDerivedFromSelectors(const std::function<bool(const KnobIPtr&)>& stateSetByScript)
+{
+    // whether the script that has ended set All or the output layer menu (see below)
+    const bool outputSetByScript = _imp->outputSelectorSetByScript;
+    _imp->outputSelectorSetByScript = false;
+    // as Implementation::onMaskSelectorChanged(): None disables the checkbox, another channel enables it. The active
+    // entry, not the index: a channel that the menu doesn't offer yet (the mask input isn't connected, or the inputs
+    // aren't refreshed yet, as for a PyPlug created from a project or a paste) is the active entry, with the index of
+    // None (KnobChoice::setMissingOptionFromScript()); "None" is the ID of the first option (refreshChannelSelectors())
+    for (std::map<int, MaskSelector>::const_iterator it = _imp->maskSelectors.begin(); it != _imp->maskSelectors.end(); ++it) {
+        const KnobChoicePtr channel = it->second.channel.lock();
+        const KnobBoolPtr enabled = it->second.enabled.lock();
+        if ( channel && enabled && !stateSetByScript(enabled) ) {
+            enabled->setEnabled( 0, channel->getActiveEntry().id != "None" );
+        }
+    }
+    // as Implementation::onLayerChanged() for the output: All hides the checkboxes and the layer menus (the output's
+    // and the inputs'); another layer hides the checkboxes of the channels that it lacks (refreshEnabledKnobsLabel())
+    const KnobBoolPtr processAll = _imp->processAllLayersKnob.lock();
+    if ( !processAll || !processAll->getValue() ) {
+        const std::map<int, ChannelSelector>::const_iterator output = _imp->channelsSelectors.find(-1);
+        if ( (output == _imp->channelsSelectors.end()) || !_imp->effect || !getApp() ) {
+            return;
+        }
+        std::list<ImagePlaneDesc> availablePlanes;
+        _imp->effect->getAvailableLayers(getApp()->getTimeLine()->currentFrame(), ViewIdx(0), -1, &availablePlanes);
+        const std::size_t count = _imp->getSelectedLayerInternal(-1, availablePlanes, output->second).getChannels().size();
+        if (count == 0) {
+            // not an available layer: leave the states as they are
+            return;
+        }
+        for (int i = 0; i < 4; ++i) {
+            const KnobBoolPtr enabled = _imp->enabledChan[i].lock();
+            if ( enabled && !stateSetByScript(enabled) ) {
+                // a single channel is shown in the A checkbox
+                enabled->setSecret( (count == 1) ? (i < 3) : ( i >= static_cast<int>(count) ) );
+            }
+        }
+
+        return;
+    }
+    // All at its default (a plug-in that renders all the requested planes, such as LensDistortion), and a script that
+    // set neither All nor the output layer menu: as a script that Natron 2.5 exported, which writes the values that are
+    // not the defaults; Natron 2.5's handler, which ran when the script set one of them, then hid nothing, and an .ntp
+    // load doesn't either
+    if ( ( processAll->getValue() == processAll->getDefaultValue(0) ) && !outputSetByScript ) {
+        return;
+    }
+    for (int i = 0; i < 4; ++i) {
+        const KnobBoolPtr enabled = _imp->enabledChan[i].lock();
+        if ( enabled && !stateSetByScript(enabled) ) {
+            enabled->setSecret(true);
+        }
+    }
+    for (std::map<int, ChannelSelector>::const_iterator it = _imp->channelsSelectors.begin(); it != _imp->channelsSelectors.end(); ++it) {
+        const KnobChoicePtr layer = it->second.layer.lock();
+        if ( layer && !stateSetByScript(layer) ) {
+            layer->setSecret(true);
+        }
+    }
+}
+
+Node::DerivedStateEnum
+Node::getStateDerivedFromSelectors(const KnobI* knob) const
+{
+    if (!knob) {
+        return eDerivedStateNone;
+    }
+    for (std::map<int, MaskSelector>::const_iterator it = _imp->maskSelectors.begin(); it != _imp->maskSelectors.end(); ++it) {
+        if (it->second.enabled.lock().get() == knob) {
+            return eDerivedStateEnabled;
+        }
+    }
+    for (int i = 0; i < 4; ++i) {
+        if (_imp->enabledChan[i].lock().get() == knob) {
+            return eDerivedStateVisible;
+        }
+    }
+    for (std::map<int, ChannelSelector>::const_iterator it = _imp->channelsSelectors.begin(); it != _imp->channelsSelectors.end(); ++it) {
+        if (it->second.layer.lock().get() == knob) {
+            return eDerivedStateVisible;
+        }
+    }
+
+    return eDerivedStateNone;
+}
 
 bool
 Node::refreshLayersChoiceSecretness(int inputNb)

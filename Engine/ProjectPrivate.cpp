@@ -63,8 +63,27 @@ NATRON_NAMESPACE_ENTER
 
 NATRON_NAMESPACE_ANONYMOUS_ENTER
 
-// Append to names, once each, the names of the nodes of app whose effects are in holders, as the user sees them: the
-// Write or Read node rather than the reader or writer it embeds.
+// Append to names, once, the name of node if it is a node of app, as the user sees it: the Write or Read node rather
+// than the reader or writer it embeds.
+void
+appendNodeName(NodePtr node,
+               const AppInstance* app,
+               std::vector<std::string>* names)
+{
+    if ( !node || (node->getApp().get() != app) ) {
+        return;
+    }
+    NodePtr container = node->getIOContainer();
+    if (container) {
+        node = container;
+    }
+    const std::string name = node->getFullyQualifiedName();
+    if ( std::find(names->begin(), names->end(), name) == names->end() ) {
+        names->push_back(name);
+    }
+}
+
+// the same for the nodes whose effects are in holders
 void
 appendNodeNames(const std::set<KnobHolder*>& holders,
                 const AppInstance* app,
@@ -72,18 +91,18 @@ appendNodeNames(const std::set<KnobHolder*>& holders,
 {
     for (std::set<KnobHolder*>::const_iterator h = holders.begin(); h != holders.end(); ++h) {
         EffectInstance* effect = dynamic_cast<EffectInstance*>(*h);
-        NodePtr node = effect ? effect->getNode() : NodePtr();
-        if ( !node || (node->getApp().get() != app) ) {
-            continue;
-        }
-        NodePtr container = node->getIOContainer();
-        if (container) {
-            node = container;
-        }
-        const std::string name = node->getFullyQualifiedName();
-        if ( std::find(names->begin(), names->end(), name) == names->end() ) {
-            names->push_back(name);
-        }
+        appendNodeName(effect ? effect->getNode() : NodePtr(), app, names);
+    }
+}
+
+// the names of the nodes that still exist, in their order (see appendNodeName())
+void
+appendNodeNames(const std::vector<NodeWPtr>& nodes,
+                const AppInstance* app,
+                std::vector<std::string>* names)
+{
+    for (const NodeWPtr& node : nodes) {
+        appendNodeName(node.lock(), app, names);
     }
 }
 
@@ -207,6 +226,9 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
 {
     /*1st OFF RESTORE THE PROJECT KNOBS*/
     NodesRestoreStatus status;
+    // filled while the nodes are created (Project::notifyValuesChangedByCreateInstance()), listed below
+    createInstanceChangedNodes.clear();
+    createInstanceAnimatedNotSetNodes.clear();
     bool pyPlugsUpdated = false; // a PyPlug of the file has the installed version, not the saved one
     std::vector<std::string> linksErrors;
     {
@@ -416,6 +438,15 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
     // project is marked as modified, and the nodes are listed in the Script Editor (stdout in background mode).
     std::vector<std::string> changedDuringLoad; // the nodes whose saved values changed, in the order of the changes
     std::vector<std::string> animatedNotSet; // the nodes whose saved animated values a plug-in tried to set
+    // first the changes that the plug-ins made in their create instance actions, which come after the saved values
+    // too (Project::notifyValuesChangedByCreateInstance(), #2705): their nodes have their new age already
+    {
+        const AppInstance* app = _publicInterface->getApp().get();
+        appendNodeNames(createInstanceChangedNodes, app, &changedDuringLoad);
+        appendNodeNames(createInstanceAnimatedNotSetNodes, app, &animatedNotSet);
+        createInstanceChangedNodes.clear();
+        createInstanceAnimatedNotSetNodes.clear();
+    }
     {
         RoDFailureScope rodFailures; // see above
         const AppInstancePtr app = _publicInterface->getApp();

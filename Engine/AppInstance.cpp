@@ -26,9 +26,10 @@
 
 #include "AppInstance.h"
 
-#include <algorithm> // std::max, std::none_of
+#include <algorithm> // std::max, std::find_if
 #include <fstream>
 #include <iostream>
+#include <iterator> // std::distance
 #include <atomic>
 #include <limits>
 #include <list>
@@ -231,6 +232,11 @@ public:
     // isCreatingPythonGroup() would keep them from being told (EffectInstance::onKnobValueChanged_public(), which may
     // read it on another thread)
     std::atomic<int> notifyingKnobsSetByScript{0};
+    // The nodes that a script created, or whose mask and layer states were not derived from the values that it set
+    // (addNodeWithStatesNotDerived()), and the knobs whose state the scripts set (recordKnobSetByProjectScript()), until
+    // the outermost script has ended (RefreshStatesNotDerived_RAII, #3026). Main thread.
+    std::vector<NodeWPtr> nodesWithStatesNotDerived;
+    std::set<KnobIWPtr, std::owner_less<KnobIWPtr> > knobsWithStateSetByScript;
     // While a Python project's script runs (runPythonProjectScript(), main thread): the knobs that the script set,
     // with what it set in each (KnobSetByScriptEnum bits)
     KnobsSetByScript* knobsSetByProjectScript;
@@ -1275,6 +1281,70 @@ newPythonDictionary()
 
 NATRON_NAMESPACE_ANONYMOUS_EXIT
 
+namespace {
+// The scope of a script that creates nodes (a Python project, a PyPlug, a toolset, a script that loadPythonScript()
+// runs as a group), declared before its FlagIncrementer of _creatingGroup, so that it ends after it, also on an early
+// return. When the outermost one ends: the nodes whose handlers didn't derive the states of their masks and layers
+// while the scripts ran (Node::onEffectKnobValueChanged()) get them from their final values, where the scripts didn't
+// set them (Node::refreshStatesDerivedFromSelectors(), #3026).
+class RefreshStatesNotDerived_RAII
+{
+    AppInstancePrivate* const _imp;
+
+public:
+    explicit RefreshStatesNotDerived_RAII(AppInstancePrivate* imp)
+        : _imp(imp)
+    {
+    }
+
+    RefreshStatesNotDerived_RAII(const RefreshStatesNotDerived_RAII&) = delete;
+    RefreshStatesNotDerived_RAII& operator=(const RefreshStatesNotDerived_RAII&) = delete;
+
+    // a destructor doesn't throw (C.36, C.37)
+    ~RefreshStatesNotDerived_RAII()
+    {
+        {
+            QMutexLocker k(&_imp->creatingGroupMutex);
+            if (_imp->_creatingGroup > 0) {
+                return; // within another script, which does it when it ends
+            }
+        }
+        std::vector<NodeWPtr> nodes;
+        nodes.swap(_imp->nodesWithStatesNotDerived);
+        std::set<KnobIWPtr, std::owner_less<KnobIWPtr> > knobs;
+        knobs.swap(_imp->knobsWithStateSetByScript);
+        std::set<const Node*> done;
+        for (const NodeWPtr& weak : nodes) {
+            const NodePtr node = weak.lock();
+            if ( !node || !done.insert( node.get() ).second ) {
+                continue;
+            }
+            // each node in turn: one that throws doesn't keep the others from theirs
+            try {
+                node->refreshStatesDerivedFromSelectors([&knobs](const KnobIPtr& knob) {
+                    return knobs.count(knob) > 0;
+                });
+            } catch (const std::exception& e) {
+                qDebug() << "refreshStatesDerivedFromSelectors():" << node->getScriptName_mt_safe().c_str() << e.what();
+            } catch (...) {
+                qDebug() << "refreshStatesDerivedFromSelectors():" << node->getScriptName_mt_safe().c_str() << "unknown exception";
+            }
+        }
+    }
+};
+} // anonymous namespace
+
+bool
+AppInstance::addNodeWithStatesNotDerived(const NodePtr& node)
+{
+    if ( !node || ( QThread::currentThread() != qApp->thread() ) ) {
+        return false;
+    }
+    _imp->nodesWithStatesNotDerived.push_back(node);
+
+    return true;
+}
+
 bool
 AppInstance::loadPythonScript(const QFileInfo& file)
 {
@@ -1363,6 +1433,7 @@ AppInstance::loadPythonScript(const QFileInfo& file)
         {
             // Declared before createNodeTree, so that the previews are refreshed once the tree is created.
             RefreshPreviewsOfCreatedNodes_RAII refreshPreviews( shared_from_this(), getProject() );
+            const RefreshStatesNotDerived_RAII refreshStates( _imp.get() );
             {
                 std::string output;
                 FlagIncrementer flag(&_imp->_creatingGroup, &_imp->creatingGroupMutex);
@@ -1498,25 +1569,46 @@ public:
 };
 
 // A knob that a Python project's script set: a copy of it as the script left it (its serialization refers to the
-// knob), what the script set in it (AppInstance::KnobSetByScriptEnum bits), and the active option of a menu, which the
-// copy doesn't have when the menu has fixed options and doesn't have it (KnobChoice::getPendingOptionID())
+// knob), what the script set in it (AppInstance::KnobSetByScriptEnum bits), and the option of a menu (activeOptionOf()),
+// which the copy doesn't have when the menu has fixed options and doesn't have it (KnobChoice::getPendingOptionID()),
+// and whether that option is not the one at the index of the menu (pending): the plug-in may add it later
 struct SavedKnob
 {
     KnobIPtr knob;
     KnobSerializationPtr saved;
     int setByScript;
     ChoiceOption option;
+    bool pending = false;
 };
 
 typedef std::list<std::pair<NodePtr, std::list<SavedKnob> > > SavedKnobs;
 
-// The active option of knob if it is a menu that has one (KnobChoice::getActiveEntryIfSet()), else none
+// The option of knob if it is a menu that has one, else none: the option that a script set in a menu restored by its
+// saved index, which the menu didn't have (KnobChoice::getSavedOptionID(): the menu shows the option at the index until
+// the plug-in sets other options, #2728), else its active option (KnobChoice::getActiveEntryIfSet())
 ChoiceOption
 activeOptionOf(const KnobIPtr& knob)
 {
     const KnobChoice* isChoice = dynamic_cast<const KnobChoice*>( knob.get() );
+    if (!isChoice) {
+        return ChoiceOption();
+    }
+    const std::string saved = isChoice->getSavedOptionID();
 
-    return isChoice ? isChoice->getActiveEntryIfSet() : ChoiceOption();
+    return saved.empty() ? isChoice->getActiveEntryIfSet() : ChoiceOption(saved);
+}
+
+// The SavedKnob of knob, with its copy
+SavedKnob
+savedKnobOf(const KnobIPtr& knob,
+            const KnobSerializationPtr& copy,
+            int setByScript)
+{
+    const ChoiceOption option = activeOptionOf(knob);
+    KnobChoice* isChoice = dynamic_cast<KnobChoice*>( knob.get() );
+    const bool pending = isChoice && !option.id.empty() && ( isChoice->getEntryID_mt_safe( isChoice->getValue() ) != option.id );
+
+    return SavedKnob { knob, copy, setByScript, option, pending };
 }
 
 // Whether the decoder of a Read node is one of a saved project (a Python project that Natron wrote,
@@ -1569,7 +1661,7 @@ saveReadKnobsSetByScript(const NodesList& nodes,
                     // a copy, which doesn't follow the knob (none on an archive error: the knob keeps what the decoder
                     // set)
                     if ( const KnobSerializationPtr copy = makeDetachedKnobSerialization(*k) ) {
-                        knobs.push_back( SavedKnob { *k, copy, setBy, activeOptionOf(*k) } );
+                        knobs.push_back( savedKnobOf(*k, copy, setBy) );
                     }
                 }
             }
@@ -1624,7 +1716,7 @@ saveWriteKnobsSetByScript(const NodesList& nodes,
             if ( (found != knobsSetByScript.end() ) && (*k)->isDeclaredByPlugin() && (*k)->getIsPersistent() &&
                  !dynamic_cast<KnobPage*>( k->get() ) && !dynamic_cast<KnobGroup*>( k->get() ) ) {
                 if ( const KnobSerializationPtr copy = makeDetachedKnobSerialization(*k) ) {
-                    knobs.push_back( SavedKnob { *k, copy, found->second & ~AppInstance::eKnobSetByScriptState, activeOptionOf(*k) } );
+                    knobs.push_back( savedKnobOf(*k, copy, found->second & ~AppInstance::eKnobSetByScriptState) );
                 }
             }
         }
@@ -1657,12 +1749,19 @@ restoreSavedKnobs(const SavedKnobs& saved)
             KnobChoice* isChoice = dynamic_cast<KnobChoice*>( knob.get() );
             if ( isChoice && (k->setByScript & AppInstance::eKnobSetByScriptValue) && !k->option.id.empty() ) {
                 const std::vector<ChoiceOption> options = isChoice->getEntries_mt_safe();
-                if ( std::none_of( options.begin(), options.end(), [k](const ChoiceOption& o) { return o.id == k->option.id; } ) ) {
+                const std::vector<ChoiceOption>::const_iterator found =
+                    std::find_if( options.begin(), options.end(), [k](const ChoiceOption& o) { return o.id == k->option.id; } );
+                if ( found == options.end() ) {
                     // the option that the script set, which the menu doesn't have (e.g. the layer of WriteOIIO's
                     // outputChannels, before the menu gets its options): it stays the active entry, as after an
                     // .ntp load, and the project saves it (#2433); a menu without option IDs whose options stay
                     // those of the describe keeps the option at its index (#3038)
                     isChoice->setMissingOptionFromScript(k->option);
+                } else if ( k->pending && !isChoice->isAnimated(0) ) {
+                    // the plug-in added it when it handled its file, after the script set it (e.g. the option of a
+                    // missing profile of ReadPSD's ICC menus, which the describe doesn't have): the menu selects it,
+                    // as after an .ntp load, where the plug-in adds it in its create instance action (#2728)
+                    isChoice->setValue( static_cast<int>( std::distance(options.begin(), found) ) );
                 }
             }
             if ( !(k->setByScript & AppInstance::eKnobSetByScriptValue) ) {
@@ -1710,6 +1809,8 @@ AppInstance::runPythonProjectScript(const QString& filePath,
     std::string output;
     bool ok;
     KnobsSetByScript knobsSetByScript; // see recordKnobSetByProjectScript()
+    // after the decoders and encoders below have handled their files
+    const RefreshStatesNotDerived_RAII refreshStates( _imp.get() );
     {
         // As for a PyPlug in loadPythonScript().
         // Declared before createNodeTree, so that the previews are refreshed once the tree is created.
@@ -1981,6 +2082,8 @@ AppInstance::createNodeFromPythonModule(Plugin* plugin,
     // Computes the previews of the nodes created by the script (the PyPlug and the nodes inside it, or the
     // nodes created by a toolset) when this function returns, after createNodeTree is destroyed.
     RefreshPreviewsOfCreatedNodes_RAII refreshPreviews(shared_from_this(), group);
+    // once the PyPlug is created and connected (onGroupCreationFinished()), or the toolset's trees refreshed
+    const RefreshStatesNotDerived_RAII refreshStates( _imp.get() );
     {
         // the values that the scripts set on the decoders (encoders) of their Read (Write) nodes: the plug-ins are told
         // of them, as of a user edit, once the outermost script has ended (#2423)
@@ -2704,6 +2807,12 @@ NodePtr
 AppInstance::createNode(CreateNodeArgs & args)
 {
     NodePtr node = createNodeInternal(args);
+
+    // a node that a script creates (a Python project, a PyPlug, a toolset) gets, once the outermost script has ended,
+    // the states of its masks and layers that the script didn't set (RefreshStatesNotDerived_RAII, #3026)
+    if ( node && isCreatingPythonGroup() ) {
+        addNodeWithStatesNotDerived(node);
+    }
 
     // The load of a node created from a saved state (a node of a pasted tree or of a PyPlug, or a node created from a
     // serialization) ends when it is created, or with its tree; a project load ends with the project
@@ -3779,6 +3888,10 @@ AppInstance::recordKnobSetByProjectScript(const KnobIPtr& knob,
     // (only the main thread sets the pointer, and reads it)
     if ( isMainThread() && _imp->knobsSetByProjectScript && knob ) {
         (*_imp->knobsSetByProjectScript)[knob] |= what;
+    }
+    // in any script that creates nodes (RefreshStatesNotDerived_RAII)
+    if ( isMainThread() && knob && (what & eKnobSetByScriptState) && isCreatingPythonGroup() ) {
+        _imp->knobsWithStateSetByScript.insert(knob);
     }
 }
 

@@ -33,6 +33,7 @@
 
 #include "Global/Macros.h"
 
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -41,7 +42,9 @@
 #include <map>
 
 #include <QtCore/QByteArray>
+#include <QtCore/QCoreApplication>
 #include <QtCore/QElapsedTimer>
+#include <QtCore/QEventLoop>
 #include <QtCore/QString>
 #include <QtCore/QStringList>
 #include <QtNetwork/QHostAddress>
@@ -60,8 +63,34 @@ localUrl(quint16 port)
     return QString::fromUtf8("http://127.0.0.1:%1/LATEST_VERSION.txt").arg(port);
 }
 
+// Answers the request of socket, a connection of a local server, as an HTTP server does: once it has read the whole
+// request (up to the end of its headers: a GET), writes what answer() returns for it and closes the connection, which
+// then deletes socket. Closing a connection with data that was not read resets it (on Windows the request is often
+// there when the connection is accepted, or its headers come after its first line), and the client then sends its
+// request again, on a new connection.
+void
+answerWholeRequest(QTcpSocket* socket,
+                   const std::function<QByteArray(const QByteArray& request)>& answer)
+{
+    QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+    auto request = std::make_shared<QByteArray>();
+    auto answered = std::make_shared<bool>(false);
+    auto onData = [socket, request, answered, answer]() {
+        request->append( socket->readAll() ); // also after the answer: no data left unread
+        const int end = request->indexOf("\r\n\r\n");
+        if ( *answered || (end < 0) ) {
+            return; // answered, or the request is not all there yet
+        }
+        *answered = true;
+        socket->write( answer( request->left(end + 4) ) );
+        socket->disconnectFromHost();
+    };
+    QObject::connect(socket, &QTcpSocket::readyRead, socket, onData);
+    onData(); // (the request may already be there)
+}
+
 // a local HTTP server: GET <path> answers the body of files[path], a "302 Found" to redirects[path], else
-// "404 Not Found"
+// "404 Not Found", once it has read the whole request (answerWholeRequest()); counts the requests
 class FeedServer
 {
 public:
@@ -75,36 +104,29 @@ public:
         listening = server.listen(QHostAddress::LocalHost);
         QObject::connect(&server, &QTcpServer::newConnection, [this]() {
             while ( server.hasPendingConnections() ) {
-                QTcpSocket* socket = server.nextPendingConnection();
-                QObject::connect(socket, &QTcpSocket::readyRead, [this, socket]() {
-                    if ( !socket->canReadLine() ) {
-                        return; // the request line is not all there yet
-                    }
-                    // "GET /path HTTP/1.1"
-                    const QList<QByteArray> request = socket->readLine().trimmed().split(' ');
-                    socket->readAll();
+                answerWholeRequest(server.nextPendingConnection(), [this](const QByteArray & request) -> QByteArray {
                     ++requests;
-                    const std::string path = request.size() >= 2 ? request[1].toStdString() : std::string();
-                    QByteArray answer;
+                    // "GET /path HTTP/1.1"
+                    const QList<QByteArray> requestLine = request.left( request.indexOf("\r\n") ).trimmed().split(' ');
+                    const std::string path = requestLine.size() >= 2 ? requestLine[1].toStdString() : std::string();
                     if ( files.count(path) ) {
-                        answer = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " +
-                                 QByteArray::number( files[path].size() ) + "\r\nConnection: close\r\n\r\n" +
-                                 files[path];
-                    } else if ( redirects.count(path) ) {
-                        answer = "HTTP/1.1 302 Found\r\nLocation: " + QByteArray::fromStdString(redirects[path]) +
-                                 "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-                    } else {
-                        answer = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                        return "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " +
+                        QByteArray::number( files[path].size() ) + "\r\nConnection: close\r\n\r\n" + files[path];
                     }
-                    socket->write(answer);
-                    socket->disconnectFromHost();
+                    if ( redirects.count(path) ) {
+                        return "HTTP/1.1 302 Found\r\nLocation: " + QByteArray::fromStdString(redirects[path]) +
+                        "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    }
+
+                    return QByteArray("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                 });
-                QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
             }
         });
     }
 
     bool isListening() const { return listening; }
+
+    quint16 port() const { return server.serverPort(); }
 
     QString url(const std::string& path) const
     {
@@ -162,31 +184,18 @@ TEST(UpdateCheck, NoAnswerStopsWaitingAtTheTimeout)
 }
 
 namespace {
-// a local server that answers every request with response, once it has read the request, as an HTTP server does:
-// closing a connection with data that was not read resets it (on Windows the request is often there when the
-// connection is accepted), and the client then sends its request again, on a new connection; counts the connections
+// a local server that answers every request with response, once it has read the request (answerWholeRequest());
+// counts the connections
 class AnsweringServer
 {
 public:
     explicit AnsweringServer(const QByteArray& response)
     {
         QObject::connect(&_server, &QTcpServer::newConnection, [this, response]() {
-            QTcpSocket* socket = _server.nextPendingConnection();
             ++_connections;
-            auto request = std::make_shared<QByteArray>();
-            auto answer = [socket, request, response]() {
-                // a GET ends with its headers
-                if ( request->endsWith("\r\n\r\n") ) {
-                    return;
-                }
-                request->append( socket->readAll() );
-                if ( request->endsWith("\r\n\r\n") ) {
-                    socket->write(response);
-                    socket->disconnectFromHost();
-                }
-            };
-            QObject::connect(socket, &QTcpSocket::readyRead, socket, answer);
-            answer(); // (the request may already be there)
+            answerWholeRequest(_server.nextPendingConnection(), [response](const QByteArray&) -> QByteArray {
+                return response;
+            });
         });
     }
 
@@ -341,6 +350,47 @@ TEST(UpdateCheck, Redirect)
     ASSERT_TRUE( update.isValid() );
     EXPECT_EQ( QString::fromUtf8("2.6.1"), update.softwareVersion );
     EXPECT_EQ(3, server.requests); // the redirect, the file, the weekly (404)
+}
+
+// FeedServer answers once it has read the whole request: answering after the request line and closing the connection
+// before its headers have been read resets it on Windows, and the client sends the request again (Redirect counted 4
+// requests)
+TEST(UpdateCheck, FeedServerAnswersAfterTheHeaders)
+{
+    FeedServer server;
+    ASSERT_TRUE( server.isListening() );
+    server.files["/feed.txt"] = "feed";
+    QTcpSocket client;
+    // runs the server (this thread's event loop) for ms milliseconds at most, until done() (the event loop, not the
+    // waitFor...() functions of the socket, which may fail randomly on Windows)
+    const auto runUntil = [](int ms, const std::function<bool()>& done) {
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while ( !done() && (elapsed.elapsed() < ms) ) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        }
+
+        return done();
+    };
+    client.connectToHost( QHostAddress(QHostAddress::LocalHost), server.port() );
+    ASSERT_TRUE( runUntil(5000, [&client]() { return client.state() == QAbstractSocket::ConnectedState; }) );
+    const auto written = [&client]() { return client.bytesToWrite() == 0; };
+    client.write("GET /feed.txt HTTP/1.1\r\n");
+    ASSERT_TRUE( runUntil(5000, written) );
+    QByteArray received;
+    const auto answered = [&client, &received]() {
+        received += client.readAll();
+
+        return received.endsWith("feed");
+    };
+    runUntil(300, answered);
+    EXPECT_TRUE( received.isEmpty() ) << received.constData(); // no answer before the headers
+    EXPECT_EQ(0, server.requests);
+    client.write("Host: 127.0.0.1\r\n\r\n");
+    ASSERT_TRUE( runUntil(5000, written) );
+    EXPECT_TRUE( runUntil(5000, answered) ) << received.constData();
+    EXPECT_TRUE( received.startsWith("HTTP/1.1 200 OK") ) << received.constData();
+    EXPECT_EQ(1, server.requests);
 }
 
 // the weekly feed of a platform has the platform name of its packages (publish_weekly.sh's PLATFORM)
