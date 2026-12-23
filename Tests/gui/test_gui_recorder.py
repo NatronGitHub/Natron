@@ -1,9 +1,11 @@
 """NatronGuiRecorder in the GUI: the GUI data that a script records and applies are restored as from a .ntp file (the
 window layout with its splitters and floating window, the settings of a Viewer, the open settings panels, a histogram,
 the Script Editor input, a Python panel and its animated parameter), and a .ntp save keeps them. A Viewer recorded with
-its gain only gets the frame range of the project. GUI data are applied once per project. The .ntp file, opened in a new
-window and saved at once, keeps them too. A Dot, which has no settings panel, recorded as an open, minimized and
-hide-unmodified panel, is skipped. The Python panel has a label that is not its script name, and that is the script
+its gain only gets the frame range of the project, and a zoom set on it before its tab is first shown stays. GUI data
+are applied once per project. The .ntp file, opened in a new window and saved at once, keeps them too. A Dot, which has
+no settings panel, recorded as an open, minimized and hide-unmodified panel, is skipped. A Viewer inside a group gets
+its own settings, not those of the Viewer of the same script name at the top level. A histogram saved under the name of
+another tab gets a name of its own. The Python panel has a label that is not its script name, and that is the script
 name of another panel: the GUI finds it by its label, the name that the .ntp files save.
 """
 import os
@@ -50,6 +52,11 @@ viewer.connectInput(0, gen)
 viewer2 = app.createNode("fr.inria.built-in.Viewer")
 check(viewer2.getScriptName() == natronguidata.GAIN_ONLY_VIEWER, "the second Viewer is %s" % viewer2.getScriptName())
 viewer2.connectInput(0, gen)
+# a Viewer inside a group, of the same script name as the Viewer at the top level
+group = app.createNode("fr.inria.built-in.Group")
+inner = app.createNode("fr.inria.built-in.Viewer", -1, group)
+check(group.getScriptName() + "." + inner.getScriptName() == natronguidata.GROUP_VIEWER,
+      "the Viewer in the group is %s.%s" % (group.getScriptName(), inner.getScriptName()))
 # a node without a settings panel
 dot = app.createNode("fr.inria.built-in.Dot")
 check(dot.getScriptName() == "Dot1", "the Dot is %s" % dot.getScriptName())
@@ -81,6 +88,8 @@ check(v.isPaused(0) and not v.isPaused(1), "paused %r %r" % (v.isPaused(0), v.is
 check(v.getChannels() == NatronEngine.Natron.DisplayChannelsEnum.eDisplayChannelsA, "the channels %r" % v.getChannels())
 # (the render that the restored settings start doesn't fit the image again: the Viewer was zoomed)
 check_close(v.getZoom(), 0.5, 1e-9, "the zoom")
+# the Viewer inside the group has its own settings (the GUI data name it by its fully qualified name)
+check_close(app.getViewer(natronguidata.GROUP_VIEWER).getGain(), natronguidata.GROUP_VIEWER_GAIN, 1e-9, "the gain of %s" % natronguidata.GROUP_VIEWER)
 # the Viewer recorded with its gain only has the frame range of the project
 v2 = app.getViewer(natronguidata.GAIN_ONLY_VIEWER)
 check_close(v2.getGain(), natronguidata.GAIN_ONLY_GAIN, 1e-9, "the gain of %s" % natronguidata.GAIN_ONLY_VIEWER)

@@ -628,7 +628,8 @@ ProjectGui::restore(bool isAutosave,
         }
     }
 
-    // the Viewers, by the names that ProjectGuiSerialization::initialize() saves; after the layout, which sizes them (see
+    // the Viewers, by the fully qualified names that ProjectGuiSerialization::initialize() saves (the script names of the
+    // Viewers at the top level, the only ones that the files of Natron 2.5 and older restore); after the layout, which sizes them (see
     // ViewerTab::restoreProjection())
     const std::map<std::string, ViewerData > & viewersProjections = obj.getViewersProjections();
     double leftBound, rightBound;

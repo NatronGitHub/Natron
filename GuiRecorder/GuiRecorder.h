@@ -209,8 +209,8 @@ public:
     /// the settings panel of a node (its script name) or of the project ("Natron_Project_Settings_Panel"), in a floating window
     void floatingPanel(const QString& name, int x, int y, int width, int height);
 
-    /// the settings of the Viewer scriptName
-    ViewerRecorder* viewer(const QString& scriptName);
+    /// the settings of the Viewer of fully qualified name name (Group1.Viewer1 for a Viewer inside Group1)
+    ViewerRecorder* viewer(const QString& name);
 
     /// the settings panel of a node (its fully qualified name) or of the project ("Natron_Project_Settings_Panel") is
     /// open, after those recorded before, folded if minimized, showing only the modified parameters if hideUnmodified

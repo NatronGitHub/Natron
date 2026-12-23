@@ -123,7 +123,8 @@ ProjectGuiSerialization::initialize(const ProjectGui* projectGui)
                         tab->getTimelineBounds(&viewerData.leftBound, &viewerData.rightBound);
                         tab->getActiveInputs(&viewerData.aChoice, &viewerData.bChoice);
                         viewerData.version = VIEWER_DATA_SERIALIZATION_VERSION;
-                        _viewersData.insert( std::make_pair(viewer->getNode()->getScriptName_mt_safe(), viewerData) );
+                        // by fully qualified name: a Viewer in a group is not the Viewer of the same name at the top level
+                        _viewersData.insert( std::make_pair(viewer->getNode()->getFullyQualifiedName(), viewerData) );
                     }
                 }
             }

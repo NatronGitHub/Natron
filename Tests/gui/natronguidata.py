@@ -53,6 +53,11 @@ GAIN_ONLY_VIEWER = "Viewer2"
 GAIN_ONLY_GAIN = 3.
 PROJECT_FRAME_RANGE = (3, 30)
 
+# a Viewer inside a group, of the same script name as the Viewer of record() (by its fully qualified name), and its tab
+GROUP_VIEWER = "Group1.Viewer1"
+GROUP_VIEWER_TAB = "Group1_Viewer1"
+GROUP_VIEWER_GAIN = 5.
+
 # the panels that create_panel() made: a panel keeps its save() and restore() while Python keeps it
 _panels = []
 
@@ -100,12 +105,12 @@ def record(gui, NatronEngine, viewer="Viewer1", node="Dot1"):
     """Records GUI data of every kind with gui, a NatronGuiRecorder.ProjectGuiRecorder (not applied).
 
     The Viewer GAIN_ONLY_VIEWER, in the pane of viewer, gets only its gain: the rest is that of a new Viewer, its frame
-    range that of the project.
+    range that of the project. So does GROUP_VIEWER, a Viewer inside a group whose script name is viewer.
     """
     Orientation = NatronEngine.Natron.OrientationEnum
     window = gui.mainWindow(*MAIN_WINDOW)
     split = window.splitter(Orientation.eOrientationHorizontal, list(SPLIT_SIZES))
-    split.pane("pane1", [viewer, GAIN_ONLY_VIEWER], 0, True)
+    split.pane("pane1", [viewer, GAIN_ONLY_VIEWER, GROUP_VIEWER_TAB], 0, True)
     right = split.splitter(Orientation.eOrientationVertical, [350, 350])
     right.pane("pane2", ["nodeGraph", "curveEditor"], 1)
     right.pane("pane3", ["properties"])
@@ -143,6 +148,7 @@ def record(gui, NatronEngine, viewer="Viewer1", node="Dot1"):
     v.setInfobarVisible(False)
     v.setTimelineVisible(False)
     gui.viewer(GAIN_ONLY_VIEWER).setGain(GAIN_ONLY_GAIN)
+    gui.viewer(GROUP_VIEWER).setGain(GROUP_VIEWER_GAIN)
 
     gui.openPanel(node, True, True)
     gui.openPanel("Natron_Project_Settings_Panel")
@@ -171,10 +177,11 @@ def _items(element):
 def read(path):
     """The ProjectGui part of the text .ntp file path, as a dict.
 
-    viewers: {script name: {field: text, or the tuple of the texts of its children}}, with "Gamma" for the second
-    "Gain" field (the file names the gamma "Gain" too); layout: the tree of the Gui_Layout element; panes: {pane name:
-    [the script names of its tabs]}; histograms, openedPanels, openedPanelsMinimized,
-    openedPanelsHideUnmodified: lists of names; scriptEditorInput: text; pythonPanels: the trees of the panels.
+    viewers: {fully qualified name (the script name at the top level): {field: text, or the tuple of the texts of its
+    children}}, with "Gamma" for the second "Gain" field (the file names the gamma "Gain" too); layout: the tree of the
+    Gui_Layout element; panes: {pane name: [the script names of its tabs]}; histograms, openedPanels,
+    openedPanelsMinimized, openedPanelsHideUnmodified: lists of names; scriptEditorInput: text; pythonPanels: the trees
+    of the panels.
     """
     root = ElementTree.parse(path).getroot()
     gui = root.find("ProjectGui")
@@ -262,6 +269,9 @@ def check_recorded(data, viewer="Viewer1", node="Dot1", exact_sizes=True):
     for field, value in (("Gain", GAIN_ONLY_GAIN), ("LeftBound", PROJECT_FRAME_RANGE[0]),
                          ("RightBound", PROJECT_FRAME_RANGE[1]), ("Gamma", 1.), ("FpsLocked", 1), ("ClippedToProject", 1)):
         _check(abs(float(v2.get(field, "nan")) - value) < 1e-9, "%s %s: %r, expected %r" % (GAIN_ONLY_VIEWER, field, v2.get(field), value))
+    v3 = data["viewers"].get(GROUP_VIEWER)
+    _check(v3 is not None, "no settings for %s: %r" % (GROUP_VIEWER, sorted(data["viewers"])))
+    _check(abs(float(v3.get("Gain", "nan")) - GROUP_VIEWER_GAIN) < 1e-9, "%s Gain: %r" % (GROUP_VIEWER, v3.get("Gain")))
     roi = v.get("UserRoI", ())
     _check(len(roi) == 4 and all(abs(float(a) - b) < 1e-9 for a, b in zip(roi, USER_ROI)),
            "viewer UserRoI: %r, recorded %r" % (roi, USER_ROI))
@@ -295,7 +305,7 @@ def check_recorded(data, viewer="Viewer1", node="Dot1", exact_sizes=True):
     for tab in (viewer, GAIN_ONLY_VIEWER, "nodeGraph", "curveEditor", "properties", "dopeSheetEditor", "histogram1"):
         _check(tab in tabs, "no tab %s in the layout: %r" % (tab, tabs))
     # each tab in its pane (the histogram in the floating window)
-    for pane, pane_tabs in (("pane1", [viewer, GAIN_ONLY_VIEWER]), ("pane2", ["nodeGraph", "curveEditor"]),
+    for pane, pane_tabs in (("pane1", [viewer, GAIN_ONLY_VIEWER, GROUP_VIEWER_TAB]), ("pane2", ["nodeGraph", "curveEditor"]),
                             ("pane3", ["properties"]), ("pane4", ["dopeSheetEditor", "histogram1"])):
         for tab in pane_tabs:
             _check(tab in data["panes"].get(pane, []), "the tab %s is not in %s: %r" % (tab, pane, data["panes"]))

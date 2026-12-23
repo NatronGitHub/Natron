@@ -18,7 +18,7 @@ Functions
 - def :meth:`mainWindow<NatronGuiRecorder.ProjectGuiRecorder.mainWindow>` (x,y,width,height)
 - def :meth:`floatingWindow<NatronGuiRecorder.ProjectGuiRecorder.floatingWindow>` (x,y,width,height)
 - def :meth:`floatingPanel<NatronGuiRecorder.ProjectGuiRecorder.floatingPanel>` (name,x,y,width,height)
-- def :meth:`viewer<NatronGuiRecorder.ProjectGuiRecorder.viewer>` (scriptName)
+- def :meth:`viewer<NatronGuiRecorder.ProjectGuiRecorder.viewer>` (name)
 - def :meth:`openPanel<NatronGuiRecorder.ProjectGuiRecorder.openPanel>` (name[, minimized=False[, hideUnmodified=False]])
 - def :meth:`histogram<NatronGuiRecorder.ProjectGuiRecorder.histogram>` (scriptName)
 - def :meth:`setScriptEditorInput<NatronGuiRecorder.ProjectGuiRecorder.setScriptEditorInput>` (script)
@@ -63,12 +63,13 @@ Member functions description
     Records a floating window that holds the settings panel *name*: the script name of a node, or
     ``Natron_Project_Settings_Panel`` for the project settings.
 
-.. method:: NatronGuiRecorder.ProjectGuiRecorder.viewer(scriptName)
+.. method:: NatronGuiRecorder.ProjectGuiRecorder.viewer(name)
 
     :rtype: :doc:`ViewerRecorder`
 
-    Returns the recorder of the settings of the Viewer node *scriptName*. They start with those of a new
-    Viewer; calling it again for the same Viewer returns a recorder of the same settings.
+    Returns the recorder of the settings of the Viewer node *name*, its fully qualified name
+    (``Group1.Viewer1`` for a Viewer inside the group ``Group1``). They start with those of a new Viewer;
+    calling it again for the same Viewer returns a recorder of the same settings.
 
 .. method:: NatronGuiRecorder.ProjectGuiRecorder.openPanel(name[, minimized=False[, hideUnmodified=False]])
 

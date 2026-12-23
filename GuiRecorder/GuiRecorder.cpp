@@ -795,18 +795,18 @@ ProjectGuiRecorder::floatingPanel(const QString& name,
 }
 
 ViewerRecorder*
-ProjectGuiRecorder::viewer(const QString& scriptName)
+ProjectGuiRecorder::viewer(const QString& name)
 {
     if ( raiseIfApplied() ) {
         return 0;
     }
-    if ( scriptName.isEmpty() ) {
-        PyErr_SetString(PyExc_ValueError, "a Viewer has a script name");
+    if ( name.isEmpty() ) {
+        PyErr_SetString(PyExc_ValueError, "a Viewer has a name");
 
         return 0;
     }
     // a new entry has the settings of a new Viewer; std::map keeps its address
-    ViewerData& data = _recording->obj->getViewersProjections()[scriptName.toStdString()];
+    ViewerData& data = _recording->obj->getViewersProjections()[name.toStdString()];
 
     return new ViewerRecorder(_recording, &data);
 }
