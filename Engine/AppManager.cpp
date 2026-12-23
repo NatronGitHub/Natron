@@ -3891,12 +3891,38 @@ extern "C"
 PyObject* PyInit_NatronEngine();
 }
 
+namespace {
+typedef std::vector<std::pair<const char*, AppManager::PythonModuleInitFunction> > PythonModules;
+
+// the modules of addBuiltinPythonModule()
+PythonModules&
+addedPythonModules()
+{
+    static PythonModules modules;
+
+    return modules;
+}
+} // anonymous namespace
+
+void
+AppManager::addBuiltinPythonModule(const char* name,
+                                   PythonModuleInitFunction init)
+{
+    addedPythonModules().push_back( std::make_pair(name, init) );
+}
+
 void
 AppManager::initBuiltinPythonModules()
 {
     int ret = PyImport_AppendInittab(NATRON_ENGINE_PYTHON_MODULE_NAME, &PyInit_NatronEngine);
     if (ret == -1) {
         throw std::runtime_error("Failed to initialize built-in Python module.");
+    }
+    const PythonModules& modules = addedPythonModules();
+    for (PythonModules::const_iterator it = modules.begin(); it != modules.end(); ++it) {
+        if (PyImport_AppendInittab(it->first, it->second) == -1) {
+            throw std::runtime_error("Failed to initialize built-in Python module.");
+        }
     }
 }
 
