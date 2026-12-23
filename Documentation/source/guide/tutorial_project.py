@@ -21,7 +21,8 @@ Keep it in step with openfx-misc's doc/tutorial_project.py, which does the
 same for the plug-in tutorials: the functions of the same name do the same
 thing, with the same arguments first (this module's create also takes the
 parameter values, its load_project the labels of the nodes to find, and it
-adds set_format, node_by_label and write_text).
+adds set_format, colorspace_option_is, set_colorspace, check_writes,
+node_by_label and write_text).
 
 NatronRenderer -t runs a generator without __file__, so a generator finds
 this module from its own path on the command line, the argument after -t,
@@ -168,6 +169,129 @@ def set_params(node: Any, values: dict[str, Any]) -> None:
                 p.setValue(v, dimension)
         else:
             p.set(value)
+
+
+def colorspace_option_is(option: str, name: str) -> bool:
+    """Tells whether an option of a File Colorspace menu is a colour space.
+
+    Args:
+        option: The option ID, the menu label: the colour space name, after
+            its family and a slash if it has one (Curves/Rec 709 Curve).
+            openfx-io writes a slash of the name as a division slash, U+2215
+            (Spaces/Linear sRGB \u2215 REC.709 D65), since its commit
+            ade68a5f; the plain slash is also matched for the development
+            packages built before it. Match only the division slash once
+            every package that the generators run with includes ade68a5f.
+        name: The colour space name.
+
+    Returns:
+        Whether the option is that colour space.
+    """
+    for label in (name.replace("/", "\u2215"), name):
+        if option == label or option.endswith("/" + label):
+            return True
+    return False
+
+
+def set_colorspace(node: Any, names: Sequence[str]) -> None:
+    """Sets the File Colorspace of a Write node, by its name in the config.
+
+    The colour spaces have other names in other OpenColorIO configs (Rec 709
+    Curve in Natron's natron config, nuke_rec709 in the blender one), so the
+    first of the names that the node's config has is set, through the menu.
+    The colour space is also marked as chosen (ocioOutputSpaceSet), so that
+    a change of file name keeps it: the menu marks it only when the choice
+    differs from the writer's default for the file type.
+
+    Args:
+        node: The Write node.
+        names: The colour space names to look for, in order.
+
+    Raises:
+        SystemExit: The node has no File Colorspace parameters, its config
+            has none of the names, or the menu doesn't take the option.
+    """
+    choice = param(node, "ocioOutputSpaceIndex")
+    options = [str(choice.getOption(i)) for i in range(choice.getNumOptions())]
+    for name in names:
+        for option in options:
+            if colorspace_option_is(option, name):
+                set_params(node, {"ocioOutputSpaceIndex": option})
+                if node.getParam("ocioOutputSpaceSet") is not None:
+                    set_params(node, {"ocioOutputSpaceSet": True})
+                return
+    raise SystemExit(
+        "%s: the OpenColorIO config has no colour space %s"
+        % (node.getScriptName(), " or ".join(names))
+    )
+
+
+def check_writes(
+    project: Any,
+    path: str,
+    writes: Sequence[
+        tuple[str, str, Sequence[str], dict[str, Any], str | None]
+    ],
+    frame: int,
+) -> None:
+    """Checks the Write nodes of a loaded project and renders one frame.
+
+    For each Write node: its file name, its settings, its File Colorspace
+    (chosen, and one of the names given), the pixel coding that WriteFFmpeg
+    selects, and a render of the frame, whose file is then removed.
+
+    Args:
+        project: The app that holds the loaded project.
+        path: The .ntp file.
+        writes: One tuple per Write node: its label, its file name below
+            [Project] (with #### for the frame number of a sequence), the
+            names of its File Colorspace, its settings as set_params takes
+            them, and the pixel coding that WriteFFmpeg selects (its Selected
+            Pixel Coding, such as YUV422/10), or None not to check it.
+        frame: The frame to render.
+
+    Raises:
+        SystemExit: A node is missing or lost a setting, WriteFFmpeg selects
+            another pixel coding, or a Write node renders no file.
+    """
+    folder = os.path.dirname(path)
+    choice = natron_engine().ChoiceParam
+    for label, filename, colorspaces, settings, coding in writes:
+        node = node_by_label(project, label)
+        got = param(node, "filename").getValue()
+        if got != "[Project]/" + filename:
+            raise SystemExit("%s: %s writes %s" % (path, label, got))
+        for name, value in settings.items():
+            p = param(node, name)
+            got = p.getValueID() if isinstance(p, choice) else p.getValue()
+            if got != value:
+                raise SystemExit(
+                    "%s: %s.%s is %s, not %s" % (path, label, name, got, value)
+                )
+        got = param(node, "ocioOutputSpaceIndex").getValueID()
+        if not any(colorspace_option_is(got, n) for n in colorspaces):
+            raise SystemExit(
+                "%s: the File Colorspace of %s is %s" % (path, label, got)
+            )
+        chosen = node.getParam("ocioOutputSpaceSet")
+        if chosen is not None and not chosen.getValue():
+            raise SystemExit(
+                "%s: the File Colorspace of %s is not marked as chosen"
+                % (path, label)
+            )
+        if coding is not None:
+            got = param(node, "infoPixelFormat").getValue()
+            if got != coding:
+                raise SystemExit(
+                    "%s: %s writes %s, not %s" % (path, label, got, coding)
+                )
+        project.render(node, frame, frame)
+        rendered = os.path.join(
+            folder, filename.replace("####", "%04d" % frame)
+        )
+        if not os.path.isfile(rendered) or os.path.getsize(rendered) == 0:
+            raise SystemExit("%s: %s rendered no %s" % (path, label, rendered))
+        os.remove(rendered)
 
 
 def create(
