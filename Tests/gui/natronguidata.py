@@ -247,6 +247,7 @@ def check_recorded(data, viewer="Viewer1", node="Dot1", exact_sizes=True):
     _check(data["openedPanels"] == [node, "Natron_Project_Settings_Panel"], "open panels %r" % data["openedPanels"])
     _check(data["openedPanelsMinimized"] == [node], "minimized panels %r" % data["openedPanelsMinimized"])
     _check(data["openedPanelsHideUnmodified"] == [node], "hide-unmodified panels %r" % data["openedPanelsHideUnmodified"])
+    _check(data["scriptEditorInput"] == SCRIPT_EDITOR_INPUT, "Script Editor input %r" % data["scriptEditorInput"])
 
     _check(len(data["pythonPanels"]) == 1, "%d Python panels" % len(data["pythonPanels"]))
     panel = dict((path.rsplit("/", 1)[-1], text) for path, text in _leaves(data["pythonPanels"][0]) if path.count("/") == 2)
