@@ -68,6 +68,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/MultiInstancePanel.h"
 #include "Gui/NodeGraph.h"
 #include "Gui/NodeGui.h"
+#include "Gui/NodeSettingsPanel.h"
 #include "Engine/ProjectGuiSerialization.h"
 #include "Gui/PythonPanels.h"
 #include "Gui/RegisteredTabs.h"
@@ -511,6 +512,11 @@ ProjectGui::restore(bool isAutosave,
                 assert(nodeGui);
                 if (nodeGui) {
                     nodeGui->setVisibleSettingsPanel(true, isMinimized, hideUnmodified);
+                    // a panel that was already open keeps its own state otherwise
+                    NodeSettingsPanel* panel = nodeGui->getSettingPanel();
+                    if (panel) {
+                        panel->restoreHideUnmodifiedState(hideUnmodified);
+                    }
                 }
             }
         }

@@ -2221,8 +2221,8 @@ NodeGui::setVisibleSettingsPanel(bool b, bool m, bool h)
     if (_settingsPanel) {
         _settingsPanel->setClosed(!b);
         if (b) {
-            // also maximize (but don't minimize when closing)
-            _settingsPanel->minimizeOrMaximize(false);
+            // also maximize, or minimize if asked (but don't minimize when closing)
+            _settingsPanel->restoreMinimizedState(m);
         }
     }
 }

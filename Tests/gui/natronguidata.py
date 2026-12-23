@@ -245,6 +245,8 @@ def check_recorded(data, viewer="Viewer1", node="Dot1", exact_sizes=True):
     _check(len(roi) == 4 and all(abs(float(a) - b) < 1e-9 for a, b in zip(roi, USER_ROI)),
            "viewer UserRoI: %r, recorded %r" % (roi, USER_ROI))
     _check(data["openedPanels"] == [node, "Natron_Project_Settings_Panel"], "open panels %r" % data["openedPanels"])
+    _check(data["openedPanelsMinimized"] == [node], "minimized panels %r" % data["openedPanelsMinimized"])
+    _check(data["openedPanelsHideUnmodified"] == [node], "hide-unmodified panels %r" % data["openedPanelsHideUnmodified"])
 
     _check(len(data["pythonPanels"]) == 1, "%d Python panels" % len(data["pythonPanels"]))
     panel = dict((path.rsplit("/", 1)[-1], text) for path, text in _leaves(data["pythonPanels"][0]) if path.count("/") == 2)
