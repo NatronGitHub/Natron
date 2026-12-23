@@ -157,7 +157,7 @@ where)
     if [ -n "${SDK_RELEASE_ASSETS:-}" ]; then
         list=$(cat "$SDK_RELEASE_ASSETS")
     elif ! list=$(gh release view "$RELEASE" ${repo:+-R "$repo"} --json assets --jq '.assets[] | "\(.createdAt) \(.name)"'); then
-        # (then the artifact of the run, which expires after 90 days)
+        # (then the artifact of the run, which expires after 30 days)
         echo "::warning::cannot read the $RELEASE release${repo:+ of $repo}: looking for the SDK $id as an artifact of its run" >&2
         list=
     fi
@@ -236,6 +236,8 @@ download)
         # (SDK_RETRY_SECONDS: for macos_sdk_test.sh)
         sleep "${SDK_RETRY_SECONDS:-30}"
     done
+    # (the usual cause: the artifact has expired, and the SDK was never published)
+    echo "::error::cannot download the artifact $name of run $run after 3 attempts. The SDK artifacts of macos_sdk.yml expire 30 days after their build (the sdk-state ones after 3 days); an SDK that no pin has published on the $RELEASE release is then gone: rebuild it with macos_sdk_build.yml, mode scratch, and pin the new SDK" >&2
     exit 1
     ;;
 restore)

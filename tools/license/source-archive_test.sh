@@ -45,6 +45,14 @@ expect "collect linux: SOURCES.txt says which list to use" "$tmp/linux-SOURCES.t
 expect "collect linux: SOURCES.txt points to the copy on GitHub" "$tmp/linux-SOURCES.txt" "^  https://github\.com/NatronGitHub/Natron/releases/tag/natron-sources$"
 expect "collect linux: and names its assets" "$tmp/linux-SOURCES.txt" "^Natron-$commit-SOURCES-MANIFEST-linux-x86_64\.txt; the upstream source archives on$"
 expect "collect linux: and the release of a release's sources" "$tmp/linux-SOURCES.txt" "^\(for a package of a release vX\.Y\.Z: on the release sources-vX\.Y\.Z,$"
+# an unpublished package (a workflow artifact): a test build whose source is its commit, said first
+expect "collect linux: an unpublished package is a test build" "$tmp/linux-SOURCES.txt" "^test build, not distributed: its source is the commit$"
+if [ "$(sed -n 4p "$tmp/linux-SOURCES.txt")" = "If this package is not an asset of a release of NatronGitHub/Natron" ] &&
+    [ "$(sed -n 8p "$tmp/linux-SOURCES.txt")" = "$commit of https://github.com/NatronGitHub/Natron," ]; then
+    pass "collect linux: the test-build paragraph comes first, with the commit"
+else
+    fail "collect linux: the test-build paragraph" "$(head -12 "$tmp/linux-SOURCES.txt")"
+fi
 
 # --- collect, macOS: the ports that own the bundled libraries
 mkdir -p "$tmp/opt/lib" "$tmp/opt/etc/macports" "$tmp/ports/multimedia/x264/files" "$tmp/ports/_resources/port1.0/group" \
@@ -286,7 +294,8 @@ MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64 "$script" collect -S -p windows -a x8
 expect "collect -S windows: Natron's packages, without pacman" "$out/SOURCES-MANIFEST.txt" "^file	MSYS2-natron/$ffbase/$fftar	[0-9a-f]{64}	https://"
 if grep -q "^file	MSYS2/" "$out/SOURCES-MANIFEST.txt"; then fail "collect -S windows: an MSYS2 package"; else pass "collect -S windows: no MSYS2 package"; fi
 expect "collect -S windows: SOURCES.txt is an SDK archive's" "$tmp/wsdk-SOURCES.txt" "^Natron's windows-sdk-x86_64 build SDK, commit $commit:$"
-if grep -q -e natron-sources -e "/releases" "$tmp/wsdk-SOURCES.txt"; then fail "collect -S: an SDK's source on GitHub, which no job uploads"; else pass "collect -S: SourceForge only"; fi
+# (the releases page of the test-build paragraph aside)
+if grep -v '^(https://github\.com/NatronGitHub/Natron/releases)$' "$tmp/wsdk-SOURCES.txt" | grep -q -e natron-sources -e "/releases"; then fail "collect -S: an SDK's source on GitHub, which no job uploads"; else pass "collect -S: SourceForge only"; fi
 expect "collect -S windows: a git source's commit" "$out/SOURCES-MANIFEST.txt" "^git	seexpr	https://github\.com/wdas/SeExpr	[0-9a-f]{7,40}$"
 # in an MSYS2 environment, only its packages (mingw_arch): qt5-base is CLANGARM64's only
 for env in UCRT64 CLANGARM64; do
@@ -321,6 +330,17 @@ expect "collect -i: the plug-in's source archive" "$tmp/plugin-linux.SOURCES.txt
 expect "collect -i: Natron's build scripts" "$tmp/plugin-linux.SOURCES.txt" "^bundled them are the git/Natron-<commit>\.tar\.xz that it lists\)\.$"
 expect "collect -i: Natron's canonical URL" "$out/SOURCES-MANIFEST.txt" "^git	Natron	https://github\.com/NatronGitHub/Natron	$commit$"
 if grep -q "natron-sources" "$tmp/plugin-linux.SOURCES.txt"; then fail "collect -i: a GitHub copy that its repository doesn't upload"; else pass "collect -i: SourceForge only"; fi
+# (a plug-in bundle: its own repository's workflows; an SDK archive: also published as the Linux
+# SDK image, which is no test build)
+if [ -s "$tmp/plugin-linux.SOURCES.txt" ] && ! grep -q "test build" "$tmp/plugin-linux.SOURCES.txt"; then pass "collect -i: no test-build paragraph"; else fail "collect -i: a test-build paragraph"; fi
+expect "collect -S: an unpublished SDK archive is a test build" "$tmp/wsdk-SOURCES.txt" "^If this archive is not an asset of a release of NatronGitHub/Natron$"
+expect "collect -S: but not the Linux SDK image" "$tmp/wsdk-SOURCES.txt" "^nor the Linux SDK image ghcr\.io/natrongithub/natron-sdk-rockylinux9,$"
+expect "collect -S: its other sources" "$tmp/wsdk-SOURCES.txt" "^with its submodules, and the other sources \(the upstream archives\)$"
+if grep -q "SourceForge" "$tmp/wsdk-SOURCES.txt" && [ "$(grep -c 'sourceforge\.net/.*/Natron-[0-9a-f]*/' "$tmp/wsdk-SOURCES.txt")" = 1 ]; then
+    pass "collect -S: one SourceForge folder (build.sh's label reads it)"
+else
+    fail "collect -S: the SourceForge folder" "$(cat "$tmp/wsdk-SOURCES.txt")"
+fi
 expect "collect -i: questions to the plug-in's repository" "$tmp/plugin-linux.SOURCES.txt" "Questions: https://github\.com/NatronGitHub/openfx-io/issues$"
 SOURCE_ARCHIVE_VERSION=2.6.0 "$script" collect -p linux -a x86_64 -n "$root" -i "openfx-io-$pc" -K "$tmp/sdk-src" -o "$tmp/plugin-v" -s "$tmp/plugin-v.txt" > /dev/null 2>&1 ||
     fail "collect -i SOURCE_ARCHIVE_VERSION"
@@ -447,6 +467,21 @@ s=0; "$script" check -L "$tmp/listing4" "$tmp/m1" > "$tmp/log" 2>&1 || s=$?
 if [ "$s" = 1 ] && grep -q "another size on the mirror: MacPorts/p/sha256-.*/five.tar.gz (7 bytes, the manifest gives 5)" "$tmp/log"; then pass "check: a distfile of another size"; else fail "check size: status $s" "$(cat "$tmp/log")"; fi
 s=0; "$script" check -L "$tmp/listing2" > "$tmp/log" 2>&1 || s=$?
 if [ "$s" = 1 ] && grep -q "usage: check" "$tmp/log"; then pass "check needs a directory"; else fail "check without a directory: status $s" "$(cat "$tmp/log")"; fi
+
+# staged (linux_sdk.yml's plan job): the folder's manifests on the "mirror" (the staged tree, as
+# file://), read over HTTP(S)
+if SOURCE_ARCHIVE_SF_DOWNLOAD=file://$top "$script" staged "$tmp/m1" "$tmp/m2" > "$tmp/log" 2>&1; then
+    pass "staged: the source of both manifests is on the mirror"
+else
+    fail "staged" "$(cat "$tmp/log")"
+fi
+cp -R "$top" "$tmp/sf-partial"
+grep -v "	one\.tar\.gz	" "$top/Natron-$c/SOURCES-MANIFEST-linux-x86_64.txt" > "$tmp/sf-partial/Natron-$c/SOURCES-MANIFEST-linux-x86_64.txt"
+s=0; SOURCE_ARCHIVE_SF_DOWNLOAD=file://$tmp/sf-partial "$script" staged "$tmp/m1" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "^not on the mirror: one\.tar\.gz$" "$tmp/log"; then pass "staged: a source that the mirror's manifest lacks fails"; else fail "staged partial: status $s" "$(cat "$tmp/log")"; fi
+rm "$tmp/sf-partial/Natron-$c/SOURCES-MANIFEST-windows-x86_64.txt"
+s=0; SOURCE_ARCHIVE_SF_DOWNLOAD=file://$tmp/sf-partial "$script" staged "$tmp/m2" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "^not staged: file://.*/SOURCES-MANIFEST-windows-x86_64\.txt can't be downloaded" "$tmp/log"; then pass "staged: no manifest on the mirror fails"; else fail "staged missing: status $s" "$(cat "$tmp/log")"; fi
 
 # stage refuses
 s=0; "$script" stage -n "$tmp/nat" -o "$tmp/st2" -L "$tmp/listing" "$tmp/macos" > "$tmp/log" 2>&1 || s=$?

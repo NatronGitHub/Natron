@@ -110,12 +110,16 @@ jobs:
           # zip names of install_natron_pacman_repo.sh
           name: natron_package_repo${{ matrix.repo_suffix }}-${{ steps.build-package-repo.outputs.REPO_VERSION }}
           path: natron_repo
+          # (14 days, as the package workflows: the zip is published by hand on the
+          # windows-mingw-package-repo release)
+          retention-days: 14
       - name: Upload the directions to its source
         if: steps.sources.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
           name: natron_package_repo${{ matrix.repo_suffix }}-${{ steps.build-package-repo.outputs.REPO_VERSION }}-sources
           path: sources/
+          retention-days: 14
       - name: Check on failures
         if: steps.build-package-repo.outcome != 'success'
         run: exit 1

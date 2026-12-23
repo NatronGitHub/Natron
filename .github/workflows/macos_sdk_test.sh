@@ -114,6 +114,10 @@ echo "$good" > "$tmp/artifact/natron-sdk-full.tar.zst.sha256"
 check "download: a full SDK, with its own .sha256" "0" "$(dl "$id-full" 123 "$tmp/d" "" natron-sdk-full.tar.zst)"
 echo "$sum" > "$tmp/artifact/natron-sdk-full.tar.zst.sha256"
 check "download: a full SDK whose .sha256 differs fails" "1" "$(dl "$id-full" 123 "$tmp/d" "" natron-sdk-full.tar.zst)"
+check "download: after the last attempt, an error that names the 30-day expiry and the scratch rebuild" "1" \
+    "$(PATH=$tmp/bin:$PATH FAKE_ARTIFACT=$tmp/artifact GITHUB_REPOSITORY=o/r SDK_RETRY_SECONDS=0 \
+        "$script" download "$id-full" 123 "$tmp/d" "" natron-sdk-full.tar.zst 2>&1 > /dev/null |
+        grep -c '^::error::cannot download the artifact .* expire 30 days after their build.*mode scratch')"
 check "where: an unreadable release (gh fails): the artifact, with a warning" "::warning::cannot read the macos-sdk release of o/r: looking for the SDK $id as an artifact of its run
 123456789" "$(SDK_RELEASE_ASSETS='' PATH=$tmp/bin:$PATH GITHUB_REPOSITORY=o/r "$script" where "$id" 2>&1)"
 
