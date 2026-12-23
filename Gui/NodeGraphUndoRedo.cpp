@@ -38,6 +38,7 @@ CLANG_DIAG_OFF(uninitialized)
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 
+#include "Engine/AppInstance.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/GroupInput.h"
@@ -63,11 +64,39 @@ CLANG_DIAG_ON(uninitialized)
 
 NATRON_NAMESPACE_ENTER
 
+NodeGraphUndoCommand::NodeGraphUndoCommand(QUndoCommand* parent)
+    : QUndoCommand(parent)
+    , _done(false)
+{
+}
+
+void
+NodeGraphUndoCommand::undo()
+{
+    const AppInstance::UndoGroupsDisabler noUndoGroups;
+
+    undoEdit();
+}
+
+void
+NodeGraphUndoCommand::redo()
+{
+    if (!_done) {
+        _done = true;
+        redoEdit();
+
+        return;
+    }
+    const AppInstance::UndoGroupsDisabler noUndoGroups;
+
+    redoEdit();
+}
+
 MoveMultipleNodesCommand::MoveMultipleNodesCommand(const NodesGuiList & nodes,
                                                    double dx,
                                                    double dy,
                                                    QUndoCommand *parent)
-    : QUndoCommand(parent)
+    : NodeGraphUndoCommand(parent)
     , _firstRedoCalled(false)
     , _nodes(nodes)
     , _dx(dx)
@@ -89,13 +118,13 @@ MoveMultipleNodesCommand::move(double dx,
 }
 
 void
-MoveMultipleNodesCommand::undo()
+MoveMultipleNodesCommand::undoEdit()
 {
     move(-_dx, -_dy);
 }
 
 void
-MoveMultipleNodesCommand::redo()
+MoveMultipleNodesCommand::redoEdit()
 {
     if (_firstRedoCalled) {
         move(_dx, _dy);
@@ -106,7 +135,7 @@ MoveMultipleNodesCommand::redo()
 AddMultipleNodesCommand::AddMultipleNodesCommand(NodeGraph* graph,
                                                  const std::list<NodeGuiPtr> & nodes,
                                                  QUndoCommand *parent)
-    : QUndoCommand(parent)
+    : NodeGraphUndoCommand(parent)
     , _nodes()
     , _selectedCount( nodes.size() )
     , _graph(graph)
@@ -122,7 +151,7 @@ AddMultipleNodesCommand::AddMultipleNodesCommand(NodeGraph* graph,
 AddMultipleNodesCommand::AddMultipleNodesCommand(NodeGraph* graph,
                                                  const NodeGuiPtr & node,
                                                  QUndoCommand* parent)
-    : QUndoCommand(parent)
+    : NodeGraphUndoCommand(parent)
     , _nodes()
     , _selectedCount(1)
     , _graph(graph)
@@ -146,7 +175,7 @@ AddMultipleNodesCommand::~AddMultipleNodesCommand()
 }
 
 void
-AddMultipleNodesCommand::undo()
+AddMultipleNodesCommand::undoEdit()
 {
     // connects and disconnects nodes that are deleted (kept for undo) at that time
     const Node::DeletedNodeChangesAllowed_RAII restoring;
@@ -181,7 +210,7 @@ AddMultipleNodesCommand::undo()
 }
 
 void
-AddMultipleNodesCommand::redo()
+AddMultipleNodesCommand::redoEdit()
 {
     // connects and disconnects nodes that are deleted (kept for undo) at that time
     const Node::DeletedNodeChangesAllowed_RAII restoring;
@@ -237,7 +266,7 @@ AddMultipleNodesCommand::redo()
 RemoveMultipleNodesCommand::RemoveMultipleNodesCommand(NodeGraph* graph,
                                                        const std::list<NodeGuiPtr> & nodes,
                                                        QUndoCommand *parent)
-    : QUndoCommand(parent)
+    : NodeGraphUndoCommand(parent)
     , _nodes()
     , _graph(graph)
     , _isRedone(false)
@@ -282,7 +311,7 @@ RemoveMultipleNodesCommand::~RemoveMultipleNodesCommand()
 }
 
 void
-RemoveMultipleNodesCommand::undo()
+RemoveMultipleNodesCommand::undoEdit()
 {
     // connects and disconnects nodes that are deleted (kept for undo) at that time
     const Node::DeletedNodeChangesAllowed_RAII restoring;
@@ -332,10 +361,10 @@ RemoveMultipleNodesCommand::undo()
     _isRedone = false;
     _graph->scene()->update();
     _graph->updateNavigator();
-} // RemoveMultipleNodesCommand::undo
+} // RemoveMultipleNodesCommand::undoEdit
 
 void
-RemoveMultipleNodesCommand::redo()
+RemoveMultipleNodesCommand::redoEdit()
 {
     // connects and disconnects nodes that are deleted (kept for undo) at that time
     const Node::DeletedNodeChangesAllowed_RAII restoring;
@@ -426,14 +455,14 @@ RemoveMultipleNodesCommand::redo()
 
     _graph->scene()->update();
     _graph->updateNavigator();
-} // redo
+} // RemoveMultipleNodesCommand::redoEdit
 
 ConnectCommand::ConnectCommand(NodeGraph* graph,
                                Edge* edge,
                                const NodeGuiPtr & oldSrc,
                                const NodeGuiPtr & newSrc,
                                QUndoCommand *parent)
-    : QUndoCommand(parent),
+    : NodeGraphUndoCommand(parent),
     _oldSrc(oldSrc),
     _newSrc(newSrc),
     _dst( edge->getDest() ),
@@ -452,7 +481,7 @@ ConnectCommand::ConnectCommand(NodeGraph* graph,
 }
 
 void
-ConnectCommand::undo()
+ConnectCommand::undoEdit()
 {
     NodeGuiPtr newSrc = _newSrc.lock();
     NodeGuiPtr oldSrc = _oldSrc.lock();
@@ -468,10 +497,10 @@ ConnectCommand::undo()
         _graph->getGui()->getApp()->triggerAutoSave();
     }
     _graph->update();
-} // undo
+} // ConnectCommand::undoEdit
 
 void
-ConnectCommand::redo()
+ConnectCommand::redoEdit()
 {
     NodeGuiPtr newSrc = _newSrc.lock();
     NodeGuiPtr oldSrc = _oldSrc.lock();
@@ -487,7 +516,7 @@ ConnectCommand::redo()
         _graph->getGui()->getApp()->triggerAutoSave();
     }
     _graph->update();
-} // redo
+} // ConnectCommand::redoEdit
 
 void
 ConnectCommand::doConnect(const NodeGuiPtr &oldSrc,
@@ -560,7 +589,7 @@ InsertNodeCommand::InsertNodeCommand(NodeGraph* graph,
 }
 
 void
-InsertNodeCommand::undo()
+InsertNodeCommand::undoEdit()
 {
     NodeGuiPtr oldSrc = _oldSrc.lock();
     NodeGuiPtr newSrc = _newSrc.lock();
@@ -587,7 +616,7 @@ InsertNodeCommand::undo()
 }
 
 void
-InsertNodeCommand::redo()
+InsertNodeCommand::redoEdit()
 {
     NodeGuiPtr oldSrc = _oldSrc.lock();
     NodeGuiPtr newSrc = _newSrc.lock();
@@ -643,14 +672,14 @@ InsertNodeCommand::redo()
     }
 
     _graph->update();
-} // InsertNodeCommand::redo
+} // InsertNodeCommand::redoEdit
 
 ResizeBackdropCommand::ResizeBackdropCommand(const NodeGuiPtr& bd,
                                              int w,
                                              int h,
                                              int drag,
                                              QUndoCommand *parent)
-    : QUndoCommand(parent)
+    : NodeGraphUndoCommand(parent)
     , _bd(bd)
     , _w(w)
     , _h(h)
@@ -672,13 +701,13 @@ ResizeBackdropCommand::~ResizeBackdropCommand()
 }
 
 void
-ResizeBackdropCommand::undo()
+ResizeBackdropCommand::undoEdit()
 {
     _bd->resize(_oldW, _oldH);
 }
 
 void
-ResizeBackdropCommand::redo()
+ResizeBackdropCommand::redoEdit()
 {
     _bd->resize(_w, _h);
 }
@@ -704,7 +733,7 @@ ResizeBackdropCommand::mergeWith(const QUndoCommand *command)
 DecloneMultipleNodesCommand::DecloneMultipleNodesCommand(NodeGraph* graph,
                                                          const std::list<NodeGuiPtr> & nodes,
                                                          QUndoCommand *parent)
-    : QUndoCommand(parent)
+    : NodeGraphUndoCommand(parent)
     , _nodes()
     , _graph(graph)
 {
@@ -723,7 +752,7 @@ DecloneMultipleNodesCommand::~DecloneMultipleNodesCommand()
 }
 
 void
-DecloneMultipleNodesCommand::undo()
+DecloneMultipleNodesCommand::undoEdit()
 {
     for (std::list<NodeToDeclone>::iterator it = _nodes.begin(); it != _nodes.end(); ++it) {
         it->node.lock()->getNode()->getEffectInstance()->slaveAllKnobs( it->master.lock()->getEffectInstance().get(), false );
@@ -733,7 +762,7 @@ DecloneMultipleNodesCommand::undo()
 }
 
 void
-DecloneMultipleNodesCommand::redo()
+DecloneMultipleNodesCommand::redoEdit()
 {
     for (std::list<NodeToDeclone>::iterator it = _nodes.begin(); it != _nodes.end(); ++it) {
         it->node.lock()->getNode()->getEffectInstance()->unslaveAllKnobs();
@@ -1000,7 +1029,7 @@ NATRON_NAMESPACE_ANONYMOUS_EXIT
 
 RearrangeNodesCommand::RearrangeNodesCommand(const std::list<NodeGuiPtr> & nodes,
                                              QUndoCommand *parent)
-    : QUndoCommand(parent)
+    : NodeGraphUndoCommand(parent)
     , _nodes()
 {
     ///1) Separate the nodes in trees they belong to, once a node has been "used" by a tree, mark it
@@ -1064,7 +1093,7 @@ RearrangeNodesCommand::RearrangeNodesCommand(const std::list<NodeGuiPtr> & nodes
 }
 
 void
-RearrangeNodesCommand::undo()
+RearrangeNodesCommand::undoEdit()
 {
     for (std::list<NodeToRearrange>::iterator it = _nodes.begin(); it != _nodes.end(); ++it) {
         it->node->refreshPosition(it->oldPos.x(), it->oldPos.y(), true);
@@ -1072,7 +1101,7 @@ RearrangeNodesCommand::undo()
 }
 
 void
-RearrangeNodesCommand::redo()
+RearrangeNodesCommand::redoEdit()
 {
     for (std::list<NodeToRearrange>::iterator it = _nodes.begin(); it != _nodes.end(); ++it) {
         it->node->refreshPosition(it->newPos.x(), it->newPos.y(), true);
@@ -1081,7 +1110,7 @@ RearrangeNodesCommand::redo()
 
 DisableNodesCommand::DisableNodesCommand(const std::list<NodeGuiPtr> & nodes,
                                          QUndoCommand *parent)
-    : QUndoCommand(parent)
+    : NodeGraphUndoCommand(parent)
     , _nodes()
 {
     for (std::list<NodeGuiPtr> ::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
@@ -1091,7 +1120,7 @@ DisableNodesCommand::DisableNodesCommand(const std::list<NodeGuiPtr> & nodes,
 }
 
 void
-DisableNodesCommand::undo()
+DisableNodesCommand::undoEdit()
 {
     for (std::list<NodeGuiWPtr>::iterator it = _nodes.begin(); it != _nodes.end(); ++it) {
         it->lock()->getNode()->setNodeDisabled(false);
@@ -1099,7 +1128,7 @@ DisableNodesCommand::undo()
 }
 
 void
-DisableNodesCommand::redo()
+DisableNodesCommand::redoEdit()
 {
     for (std::list<NodeGuiWPtr>::iterator it = _nodes.begin(); it != _nodes.end(); ++it) {
         it->lock()->getNode()->setNodeDisabled(true);
@@ -1108,7 +1137,7 @@ DisableNodesCommand::redo()
 
 EnableNodesCommand::EnableNodesCommand(const std::list<NodeGuiPtr> & nodes,
                                        QUndoCommand *parent)
-    : QUndoCommand(parent)
+    : NodeGraphUndoCommand(parent)
     , _nodes()
 {
     for (std::list<NodeGuiPtr> ::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
@@ -1118,7 +1147,7 @@ EnableNodesCommand::EnableNodesCommand(const std::list<NodeGuiPtr> & nodes,
 }
 
 void
-EnableNodesCommand::undo()
+EnableNodesCommand::undoEdit()
 {
     for (std::list<NodeGuiWPtr>::iterator it = _nodes.begin(); it != _nodes.end(); ++it) {
         it->lock()->getNode()->setNodeDisabled(true);
@@ -1126,7 +1155,7 @@ EnableNodesCommand::undo()
 }
 
 void
-EnableNodesCommand::redo()
+EnableNodesCommand::redoEdit()
 {
     for (std::list<NodeGuiWPtr>::iterator it = _nodes.begin(); it != _nodes.end(); ++it) {
         it->lock()->getNode()->setNodeDisabled(false);
@@ -1136,7 +1165,7 @@ EnableNodesCommand::redo()
 LoadNodePresetsCommand::LoadNodePresetsCommand(const NodeGuiPtr & node,
                                                const std::list<NodeSerializationPtr>& serialization,
                                                QUndoCommand *parent)
-    : QUndoCommand(parent)
+    : NodeGraphUndoCommand(parent)
     , _firstRedoCalled(false)
     , _isUndone(false)
     , _node(node)
@@ -1159,7 +1188,7 @@ LoadNodePresetsCommand::~LoadNodePresetsCommand()
 }
 
 void
-LoadNodePresetsCommand::undo()
+LoadNodePresetsCommand::undoEdit()
 {
     _isUndone = true;
 
@@ -1194,7 +1223,7 @@ LoadNodePresetsCommand::undo()
 }
 
 void
-LoadNodePresetsCommand::redo()
+LoadNodePresetsCommand::redoEdit()
 {
     NodeGuiPtr node = _node.lock();
     NodePtr internalNode = node->getNode();
@@ -1248,12 +1277,12 @@ LoadNodePresetsCommand::redo()
     internalNode->getEffectInstance()->incrHashAndEvaluate(true, true);
     internalNode->getApp()->triggerAutoSave();
     _firstRedoCalled = true;
-} // LoadNodePresetsCommand::redo
+} // LoadNodePresetsCommand::redoEdit
 
 RenameNodeUndoRedoCommand::RenameNodeUndoRedoCommand(const NodeGuiPtr & node,
                                                      const QString& oldName,
                                                      const QString& newName)
-    : QUndoCommand()
+    : NodeGraphUndoCommand()
     , _node(node)
     , _oldName(oldName)
     , _newName(newName)
@@ -1267,7 +1296,7 @@ RenameNodeUndoRedoCommand::~RenameNodeUndoRedoCommand()
 }
 
 void
-RenameNodeUndoRedoCommand::undo()
+RenameNodeUndoRedoCommand::undoEdit()
 {
     NodeGuiPtr node = _node.lock();
 
@@ -1275,7 +1304,7 @@ RenameNodeUndoRedoCommand::undo()
 }
 
 void
-RenameNodeUndoRedoCommand::redo()
+RenameNodeUndoRedoCommand::redoEdit()
 {
     NodeGuiPtr node = _node.lock();
 
@@ -1378,7 +1407,7 @@ extractTreesFromNodes(const std::list<NodeGuiPtr> & nodes,
 
 ExtractNodeUndoRedoCommand::ExtractNodeUndoRedoCommand(NodeGraph* graph,
                                                        const std::list<NodeGuiPtr> & nodes)
-    : QUndoCommand()
+    : NodeGraphUndoCommand()
     , _graph(graph)
     , _trees()
 {
@@ -1391,7 +1420,7 @@ ExtractNodeUndoRedoCommand::~ExtractNodeUndoRedoCommand()
 }
 
 void
-ExtractNodeUndoRedoCommand::undo()
+ExtractNodeUndoRedoCommand::undoEdit()
 {
     // connects and disconnects nodes that are deleted (kept for undo) at that time
     const Node::DeletedNodeChangesAllowed_RAII restoring;
@@ -1447,10 +1476,10 @@ ExtractNodeUndoRedoCommand::undo()
     }
 
     _graph->getGui()->getApp()->triggerAutoSave();
-} // ExtractNodeUndoRedoCommand::undo
+} // ExtractNodeUndoRedoCommand::undoEdit
 
 void
-ExtractNodeUndoRedoCommand::redo()
+ExtractNodeUndoRedoCommand::redoEdit()
 {
     // connects and disconnects nodes that are deleted (kept for undo) at that time
     const Node::DeletedNodeChangesAllowed_RAII restoring;
@@ -1535,11 +1564,11 @@ ExtractNodeUndoRedoCommand::redo()
     }
 
     _graph->getGui()->getApp()->triggerAutoSave();
-} // ExtractNodeUndoRedoCommand::redo
+} // ExtractNodeUndoRedoCommand::redoEdit
 
 GroupFromSelectionCommand::GroupFromSelectionCommand(NodeGraph* graph,
                                                      const NodesGuiList & nodes)
-    : QUndoCommand()
+    : NodeGraphUndoCommand()
     , _graph(graph)
     , _group()
     , _firstRedoCalled(false)
@@ -1559,7 +1588,7 @@ GroupFromSelectionCommand::~GroupFromSelectionCommand()
 }
 
 void
-GroupFromSelectionCommand::undo()
+GroupFromSelectionCommand::undoEdit()
 {
     // connects and disconnects nodes that are deleted (kept for undo) at that time
     const Node::DeletedNodeChangesAllowed_RAII restoring;
@@ -1608,7 +1637,7 @@ GroupFromSelectionCommand::undo()
 }
 
 void
-GroupFromSelectionCommand::redo()
+GroupFromSelectionCommand::redoEdit()
 {
     // connects and disconnects nodes that are deleted (kept for undo) at that time
     const Node::DeletedNodeChangesAllowed_RAII restoring;
@@ -1638,7 +1667,7 @@ GroupFromSelectionCommand::redo()
         isGrp = std::dynamic_pointer_cast<NodeGroup>(_group.lock()->getNode()->getEffectInstance());
         assert(isGrp);
         if (!isGrp) {
-            throw std::logic_error("GroupFromSelectionCommand::redo()");
+            throw std::logic_error("GroupFromSelectionCommand::redoEdit()");
         }
     } else {
         NodesList internalNewNodes;
@@ -1654,7 +1683,7 @@ GroupFromSelectionCommand::redo()
         isGrp = std::dynamic_pointer_cast<NodeGroup>( containerNode->getEffectInstance()->shared_from_this() );
         assert(isGrp);
         if (!isGrp) {
-            throw std::logic_error("GroupFromSelectionCommand::redo()");
+            throw std::logic_error("GroupFromSelectionCommand::redoEdit()");
         }
         NodeGuiIPtr container_i = containerNode->getNodeGui();
         assert(container_i);
@@ -1920,7 +1949,7 @@ GroupFromSelectionCommand::redo()
 
 InlineGroupCommand::InlineGroupCommand(NodeGraph* graph,
                                        const std::list<NodeGuiPtr> & groupNodes)
-    : QUndoCommand()
+    : NodeGraphUndoCommand()
     , _graph(graph)
     , _groupsToInline( groupNodes.begin(), groupNodes.end() )
     , _groupNodes()
@@ -2210,7 +2239,7 @@ InlineGroupCommand::~InlineGroupCommand()
 }
 
 void
-InlineGroupCommand::undo()
+InlineGroupCommand::undoEdit()
 {
     // connects and disconnects nodes that are deleted (kept for undo) at that time
     const Node::DeletedNodeChangesAllowed_RAII restoring;
@@ -2247,7 +2276,7 @@ InlineGroupCommand::undo()
 }
 
 void
-InlineGroupCommand::redo()
+InlineGroupCommand::redoEdit()
 {
     // connects and disconnects nodes that are deleted (kept for undo) at that time
     const Node::DeletedNodeChangesAllowed_RAII restoring;
