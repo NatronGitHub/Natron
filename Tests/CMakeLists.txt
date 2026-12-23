@@ -353,12 +353,17 @@ set_tests_properties(TestsOfxCacheDecline PROPERTIES TIMEOUT 600)
 # the allocator filling new memory with garbage (macOS: MallocScribble; Linux glibc: MALLOC_PERTURB_), it fails without
 # the fix, where in Tests the memory may happen to be zero. On Windows it runs as in Tests. Its own caches, as
 # TestsOfxBundlePyPlugOverride, so that it doesn't rewrite the OFX plug-in cache that TestsOfxCache reads.
-add_test(NAME TestsUninitializedUpscale COMMAND Tests "--gtest_filter=RotoRenderTest.FullScaleThenDownscaleBgStartsOnOddPixel")
+add_test(NAME TestsUninitializedUpscale COMMAND ${CMAKE_COMMAND}
+    "-DTESTS=$<TARGET_FILE:Tests>"
+    "-DFILTER=RotoRenderTest.FullScaleThenDownscaleBgStartsOnOddPixel"
+    "-DREPEAT=1"
+    "-DSKIPPED=RotoRenderTest.FullScaleThenDownscaleBgStartsOnOddPixel"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/TestsSkippedOnlyIfPassed.cmake")
 # It fails if the filter matches no test (e.g. after a rename), and shows as not run when the test is skipped (no
-# openfx-misc plug-ins).
+# openfx-misc plug-ins) and Tests passed (see TestsSkippedOnlyIfPassed.cmake).
 set_tests_properties(TestsUninitializedUpscale PROPERTIES TIMEOUT 600
     FAIL_REGULAR_EXPRESSION "Running 0 tests"
-    SKIP_REGULAR_EXPRESSION "\\[  SKIPPED \\]"
+    SKIP_REGULAR_EXPRESSION "NATRON_CTEST_SKIPPED"
     ENVIRONMENT "MallocScribble=1;MALLOC_PERTURB_=165;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-uninitialized-upscale")
 
 # ProjectFileFormat.LargeProject loads a real project, whose state must not leak into the tests that run after it in
@@ -366,12 +371,17 @@ set_tests_properties(TestsUninitializedUpscale PROPERTIES TIMEOUT 600
 # runs first in Tests depends on the link order, so this runs both twice in one process (--gtest_repeat=2): X Y X Y,
 # so MissingPlugins runs after LargeProject whatever the order.
 # Like LargeProject, it runs only if NATRON_TEST_LARGE_PROJECT is set (the weekly and manual CI runs), and shows as not
-# run otherwise. Its own caches, as TestsUninitializedUpscale.
-add_test(NAME TestsLargeProjectIsolation COMMAND Tests "--gtest_filter=ProjectFileFormat.LargeProject:MissingPlugins.*"
-    --gtest_repeat=2)
+# run otherwise, if the MissingPlugins tests passed: they run in either case, and a failure of theirs fails it (see
+# TestsSkippedOnlyIfPassed.cmake). Its own caches, as TestsUninitializedUpscale.
+add_test(NAME TestsLargeProjectIsolation COMMAND ${CMAKE_COMMAND}
+    "-DTESTS=$<TARGET_FILE:Tests>"
+    "-DFILTER=ProjectFileFormat.LargeProject:MissingPlugins.*"
+    "-DREPEAT=2"
+    "-DSKIPPED=ProjectFileFormat.LargeProject"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/TestsSkippedOnlyIfPassed.cmake")
 set_tests_properties(TestsLargeProjectIsolation PROPERTIES TIMEOUT 600
     FAIL_REGULAR_EXPRESSION "Running 0 tests"
-    SKIP_REGULAR_EXPRESSION "\\[  SKIPPED \\] ProjectFileFormat.LargeProject"
+    SKIP_REGULAR_EXPRESSION "NATRON_CTEST_SKIPPED"
     ENVIRONMENT "NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-large-project-isolation")
 
 # natron.appendToNatronPath() after startup (NatronPath.*): the directory can't be removed from the session's search
