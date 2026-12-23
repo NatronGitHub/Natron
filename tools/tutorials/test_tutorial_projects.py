@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests of make_tutorial_projects.py, check_tutorial_project.py and of set_params and the
+"""Unit tests of make_tutorial_projects.py, check_tutorial_project.py and of set_params, set_colorspace and the
 clear_project_path splice of the User Guide's Documentation/source/guide/tutorial_project.py, without Natron.
 
 A fake NatronRenderer (a Python script) stands for Natron: it runs the generators with Python, and
@@ -413,6 +413,73 @@ class SetParamsTest(unittest.TestCase):
             with self.subTest(values=values):
                 with self.assertRaises(SystemExit):
                     tutorial_project.set_params(self.node, values)
+
+
+class HelperColorspaceParam(HelperChoiceParam):
+    """A File Colorspace menu: option IDs are colour space names after their family, if any."""
+
+    OPTIONS = ("Utilities/Utility - Raw Data", "Spaces/Linear sRGB \u2215 REC.709 D65", "Curves/Rec 709 Curve", "sRGB")
+
+    def getOption(self, index: int) -> str:  # noqa: N802
+        return self.OPTIONS[index]
+
+
+class HelperStuckColorspaceParam(HelperColorspaceParam):
+    """A File Colorspace menu that keeps its value."""
+
+    def set(self, value) -> None:
+        pass
+
+
+class SetColorspaceTest(unittest.TestCase):
+    """tutorial_project.set_colorspace: the first name the config has, set through the menu, marked as chosen."""
+
+    def setUp(self):
+        engine = type("NatronEngine", (), {"ChoiceParam": HelperChoiceParam})
+        sys.modules["NatronEngine"] = engine  # type: ignore[assignment]
+        self.addCleanup(sys.modules.pop, "NatronEngine", None)
+        self.node = HelperNode()
+        self.node.params["ocioOutputSpaceIndex"] = HelperColorspaceParam()
+        self.node.params["ocioOutputSpaceSet"] = HelperParam()
+
+    def test_option_is(self):
+        """A name matches the option itself or the part after a family and a slash, never a part of a name."""
+        self.assertTrue(tutorial_project.colorspace_option_is("Curves/Rec 709 Curve", "Rec 709 Curve"))
+        self.assertTrue(tutorial_project.colorspace_option_is("sRGB", "sRGB"))
+        self.assertFalse(tutorial_project.colorspace_option_is("Spaces/Linear sRGB / REC.709 D65", "sRGB"))
+        # a slash of the name is a division slash in the menu, or a slash in openfx-io builds before ade68a5f
+        for option in ("Spaces/Linear sRGB \u2215 REC.709 D65", "Spaces/Linear sRGB / REC.709 D65"):
+            self.assertTrue(tutorial_project.colorspace_option_is(option, "Linear sRGB / REC.709 D65"))
+        self.assertFalse(tutorial_project.colorspace_option_is("Spaces/Linear sRGB \u2215 REC.709 D65", "REC.709 D65"))
+        self.assertFalse(tutorial_project.colorspace_option_is("Curves/Rec 709 Curve", "709 Curve"))
+
+    def test_first_name_found(self):
+        """Names the config lacks are skipped; the menu gets the option of the first one it has, marked as chosen."""
+        tutorial_project.set_colorspace(self.node, ("nuke_rec709", "Rec 709 Curve", "sRGB"))
+        self.assertEqual(self.node.params["ocioOutputSpaceIndex"].values, ["Curves/Rec 709 Curve"])
+        self.assertEqual(self.node.params["ocioOutputSpaceSet"].values, [True])
+        tutorial_project.set_colorspace(self.node, ("Linear sRGB / REC.709 D65",))
+        self.assertEqual(self.node.params["ocioOutputSpaceIndex"].values, ["Spaces/Linear sRGB \u2215 REC.709 D65"])
+
+    def test_without_chosen_flag(self):
+        """A writer without the ocioOutputSpaceSet parameter only gets the menu set."""
+        del self.node.params["ocioOutputSpaceSet"]
+        tutorial_project.set_colorspace(self.node, ("sRGB",))
+        self.assertEqual(self.node.params["ocioOutputSpaceIndex"].values, ["sRGB"])
+
+    def test_stops(self):
+        """A config without any of the names, a menu that doesn't take the option, or a node without the menu stops."""
+        with self.assertRaises(SystemExit):
+            tutorial_project.set_colorspace(self.node, ("nuke_rec709", "rec709"))
+        self.assertEqual(self.node.params["ocioOutputSpaceIndex"].values, [None])
+        self.assertEqual(self.node.params["ocioOutputSpaceSet"].values, [None])
+        self.node.params["ocioOutputSpaceIndex"] = HelperStuckColorspaceParam()
+        with self.assertRaises(SystemExit):
+            tutorial_project.set_colorspace(self.node, ("sRGB",))
+        self.assertEqual(self.node.params["ocioOutputSpaceSet"].values, [None])
+        del self.node.params["ocioOutputSpaceIndex"]
+        with self.assertRaises(SystemExit):
+            tutorial_project.set_colorspace(self.node, ("sRGB",))
 
 
 class ClearProjectPathTest(unittest.TestCase):
