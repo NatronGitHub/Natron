@@ -49,6 +49,7 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/GPUContextPool.h"
 #include "Engine/Settings.h"
+#include "Global/SoftwareOpenGL.h"
 
 #include "TestUtils.h"
 
@@ -505,10 +506,53 @@ sourceFile(const char* path)
 }
 } // namespace
 
+// Mesa's software renderer, once copied to bin, renders on the CPU (llvmpipe), not on the graphics card through its
+// d3d12 or zink driver, unless the user chose a driver (#2847). Not Windows-specific, so that it runs everywhere.
+TEST(OpenGLRenderers, BundledMesaRendersOnTheCPU)
+{
+    QTemporaryDir tmp;
+    ASSERT_TRUE( tmp.isValid() );
+    QDir dir( tmp.path() );
+    ASSERT_TRUE( dir.mkpath( QLatin1String("bin/mesa") ) );
+    const QString bin = dir.filePath( QLatin1String("bin") );
+    touch( dir.filePath( QLatin1String("bin/mesa/opengl32.dll") ) );
+
+    // the environment's GALLIUM_DRIVER, restored however the test ends
+    struct RestoreGalliumDriver
+    {
+        const bool wasSet = qEnvironmentVariableIsSet("GALLIUM_DRIVER");
+        const QByteArray saved = qgetenv("GALLIUM_DRIVER");
+        ~RestoreGalliumDriver()
+        {
+            if (wasSet) {
+                qputenv("GALLIUM_DRIVER", saved);
+            } else {
+                qunsetenv("GALLIUM_DRIVER");
+            }
+        }
+    } restore;
+    qunsetenv("GALLIUM_DRIVER");
+
+    // the system's OpenGL (the renderer only in bin\mesa): nothing set
+    EXPECT_FALSE( preferMesaSoftwareRenderer(bin) );
+    EXPECT_FALSE( qEnvironmentVariableIsSet("GALLIUM_DRIVER") );
+
+    // the renderer copied to bin: llvmpipe
+    touch( dir.filePath( QLatin1String("bin/opengl32.dll") ) );
+    EXPECT_TRUE( preferMesaSoftwareRenderer(bin) );
+    EXPECT_EQ( qgetenv("GALLIUM_DRIVER"), QByteArray("llvmpipe") );
+
+    // the user's choice stays
+    qputenv("GALLIUM_DRIVER", "d3d12");
+    EXPECT_FALSE( preferMesaSoftwareRenderer(bin) );
+    EXPECT_EQ( qgetenv("GALLIUM_DRIVER"), QByteArray("d3d12") );
+}
+
 // The software-renderer advice names what the Natron folder has (#2876), in the layouts that the packages have:
-// build-Windows-installer.sh puts Mesa's DLLs in bin\mesa of the portable tree (opengl32.dll, and on ARM64 also
-// libgallium_wgl.dll), the portable zip is that tree, and Setup.exe installs all of bin, bin\mesa included, plus its
-// uninstaller unins000.exe; its component, whose name the advice quotes, copies the DLLs of bin\mesa to bin.
+// build-Windows-installer.sh puts Mesa's DLLs in bin\mesa of the portable tree (on x86-64, an opengl32.dll alone; on
+// ARM64, MSYS2's opengl32.dll, libgallium_wgl.dll and the DLLs that they need, such as libLLVM), the portable zip is that
+// tree, and Setup.exe installs all of bin, bin\mesa included, plus its uninstaller unins000.exe; its component, whose
+// name the advice quotes, copies the DLLs of bin\mesa to bin.
 TEST(OpenGLRenderers, SoftwareOpenGLAdviceMatchesThePackage)
 {
     // the packaging facts that the advice relies on
@@ -526,9 +570,14 @@ TEST(OpenGLRenderers, SoftwareOpenGLAdviceMatchesThePackage)
     for (int arm64 = 0; arm64 < 2; ++arm64) {
         QStringList mesa;
         if (arm64) {
-            mesa << QLatin1String("libgallium_wgl.dll");
+            // what build-Windows-installer.sh puts there from MSYS2's CLANGARM64 mesa 26.3 (genDllVersions.sh)
+            mesa << QLatin1String("libffi-8.dll") << QLatin1String("libgallium_wgl.dll") << QLatin1String("libLLVM-23.dll")
+                 << QLatin1String("libSPIRV-Tools.dll") << QLatin1String("libsystre-0.dll") << QLatin1String("libtre-5.dll")
+                 << QLatin1String("libz-1.dll") << QLatin1String("opengl32.dll");
+        } else {
+            mesa << QLatin1String("opengl32.dll");
         }
-        mesa << QLatin1String("opengl32.dll");
+        mesa.sort(Qt::CaseSensitive); // the order of the advice's lists (QDir::Name)
         for (int installed = 0; installed < 2; ++installed) {
             SCOPED_TRACE( std::string(arm64 ? "ARM64 " : "x86-64 ") + (installed ? "Setup.exe" : "portable zip") );
             QTemporaryDir tmp;
@@ -564,10 +613,13 @@ TEST(OpenGLRenderers, SoftwareOpenGLAdviceMatchesThePackage)
             EXPECT_FALSE( advice.contains( QLatin1String("README") ) ) << advice.toStdString();
 
             if (arm64) {
-                // opengl32.dll copied alone: name the DLL that it still needs
+                // opengl32.dll copied alone: name the DLLs that it still needs, and only those
                 touch( dir.filePath( QLatin1String("bin/opengl32.dll") ) );
+                QStringList needed = mesa;
+                needed.removeAll( QLatin1String("opengl32.dll") );
                 advice = AppManagerPrivate::softwareOpenGLAdvice( tmp.path() );
-                EXPECT_TRUE( advice.contains( QLatin1String("also copy libgallium_wgl.dll from") ) ) << advice.toStdString();
+                EXPECT_TRUE( advice.contains( QLatin1String("also copy ") + needed.join( QLatin1String(", ") ) + QLatin1String(" from") ) )
+                        << advice.toStdString();
                 EXPECT_FALSE( advice.contains( QLatin1String("already uses") ) ) << advice.toStdString();
             }
 
