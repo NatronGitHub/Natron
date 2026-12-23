@@ -222,6 +222,16 @@ public:
     bool isLoadingProjectOlderThan26() const;
 
     /**
+     * @brief While a project saved by Natron 2.5 or earlier under the blender OpenColorIO configuration loads
+     * (isLoadingProjectOlderThan26(), and its saved [OCIO] project path is a blender folder or it has none): if *value,
+     * the saved value of the colorspace parameter param ("node.param") of an OpenColorIO plug-in, is a role of the
+     * blender configuration of Natron 2.5 that the configuration of the nodes gives another colorspace, replaces it by
+     * the colorspace of that role in blender (Natron25OcioRoles), records the change for the report at the end of the
+     * load, and returns true.
+     **/
+    bool restoreNatron25OcioColorSpace(const std::string& param, std::string* value);
+
+    /**
      * @brief While a project loads: the plug-in of one of its nodes changed knob values in its create instance action
      * (OfxEffectInstance::createOfxImageEffectInstance(), #2705), after the node got its saved values and its saved
      * age. As for the changes made once the inputs are restored (ProjectPrivate::restoreFromSerialization()), the nodes

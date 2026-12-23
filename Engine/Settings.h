@@ -347,6 +347,12 @@ public:
     void restoreMissingOcioConfig(const std::string& name);
 
     /**
+     * @brief The URL of the download of the blender OpenColorIO configuration, the default of Natron 2.5, which this
+     * version doesn't bundle.
+     **/
+    static QString getBlenderOcioConfigUrl();
+
+    /**
      * @brief Returns true if the QSettings existed prior to loading the settings
      **/
     bool didSettingsExistOnStartup() const;

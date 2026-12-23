@@ -3278,6 +3278,31 @@ Project::isLoadingProjectOlderThan26() const
     return NATRON_VERSION_ENCODE(project.vMajor, project.vMinor, 0) < NATRON_VERSION_ENCODE(2, 6, 0);
 }
 
+bool
+Project::restoreNatron25OcioColorSpace(const std::string& param,
+                                       std::string* value)
+{
+    if ( !value || !isLoadingProjectOlderThan26() || !_imp->natron25SavedUnderBlender ||
+         !Natron25OcioRoles::blenderRoleColorSpace(*value) ) {
+        return false;
+    }
+    assert( QThread::currentThread() == qApp->thread() );
+    if (!_imp->natron25OcioRoles) {
+        // The configuration of the nodes: the OCIO environment variable, which the plug-ins read, and which Natron sets
+        // at startup to the configuration of the preferences (Settings::tryLoadOpenColorIOConfig()), unless it was set
+        // before Natron started. A project saved by Natron 2.5 saves no configuration file.
+        _imp->natron25OcioRoles.reset( new Natron25OcioRoles( QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) ) ) );
+    }
+    const std::optional<Natron25OcioRoles::Rewrite> rewrite = _imp->natron25OcioRoles->rewrite(*value);
+    if (!rewrite) {
+        return false;
+    }
+    _imp->natron25OcioRoleChanges.push_back( { param, *value, rewrite->colorspace, rewrite->inConfig } );
+    *value = rewrite->colorspace;
+
+    return true;
+}
+
 void
 Project::notifyValuesChangedByCreateInstance(const KnobHolder::ValueChanges& changes)
 {
