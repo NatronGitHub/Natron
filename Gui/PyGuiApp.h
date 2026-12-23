@@ -111,6 +111,93 @@ public:
     /* Python API: do not use ViewIdx */
     int getCurrentView() const;
 
+    /// the gain, a factor (2 to the power of the f-stops shown by the viewer); it must be positive
+    double getGain() const;
+
+    void setGain(double gain);
+
+    double getGamma() const;
+
+    void setGamma(double gamma);
+
+    bool isAutoContrastEnabled() const;
+
+    void setAutoContrastEnabled(bool enabled);
+
+    /// the colorspace of the display, as its menu names it ("Linear(None)", "sRGB", "Rec.709")
+    QString getColorspace() const;
+
+    void setColorspace(const QString& colorspace);
+
+    /// the layer and the alpha channel displayed, as their menus name them
+    QString getLayer() const;
+
+    void setLayer(const QString& layer);
+
+    QString getAlphaChannel() const;
+
+    void setAlphaChannel(const QString& channel);
+
+    bool isCheckerboardEnabled() const;
+
+    void setCheckerboardEnabled(bool enabled);
+
+    /// the user region of interest, in canonical coordinates
+    bool isUserRoIEnabled() const;
+
+    void setUserRoIEnabled(bool enabled);
+
+    RectD getUserRoI() const;
+
+    void setUserRoI(const RectD& roi);
+
+    bool isClipToProjectEnabled() const;
+
+    void setClipToProjectEnabled(bool enabled);
+
+    bool isFullFrameProcessingEnabled() const;
+
+    void setFullFrameProcessingEnabled(bool enabled);
+
+    /// the playback frame rate of the viewer, used while it is not locked to the project's
+    double getFps() const;
+
+    void setFps(double fps);
+
+    bool isFpsLocked() const;
+
+    void setFpsLocked(bool locked);
+
+    /// whether the viewer is paused for the input A (0) or B (1)
+    bool isPaused(int input = 0) const;
+
+    /// pauses or resumes the input A, and the input B too if allInputs
+    void setPaused(bool paused, bool allInputs = true);
+
+    bool isLeftToolbarVisible() const;
+
+    void setLeftToolbarVisible(bool visible);
+
+    bool isRightToolbarVisible() const;
+
+    void setRightToolbarVisible(bool visible);
+
+    bool isTopToolbarVisible() const;
+
+    void setTopToolbarVisible(bool visible);
+
+    bool isPlayerVisible() const;
+
+    void setPlayerVisible(bool visible);
+
+    bool isInfobarVisible() const;
+
+    void setInfobarVisible(bool visible);
+
+    bool isTimelineVisible() const;
+
+    void setTimelineVisible(bool visible);
+
     /// fits the image to the viewer, as the F key does
     void fit();
 
