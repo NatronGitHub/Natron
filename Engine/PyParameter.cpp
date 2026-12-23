@@ -2058,6 +2058,20 @@ ChoiceParam::get(double frame) const
     return knob->getValueAtTime(frame, 0);
 }
 
+// A script chose the option index of knob (-1: none), which may not have changed its value: tell the node (a mask
+// channel of a project of Natron 2.5, Node::onMaskChannelChosenByScript())
+static void
+notifyChosenByScript(const KnobChoicePtr& knob,
+                     int index)
+{
+    const EffectInstance* effect = dynamic_cast<const EffectInstance*>( knob->getHolder() );
+    const NodePtr node = effect ? effect->getNode() : NodePtr();
+
+    if (node) {
+        node->onMaskChannelChosenByScript(knob, index);
+    }
+}
+
 void
 ChoiceParam::set(int x)
 {
@@ -2067,6 +2081,7 @@ ChoiceParam::set(int x)
     }
     recordForUndoGroup(knob);
     knob->setValue(x, ViewSpec::current(), 0);
+    notifyChosenByScript(knob, x);
 }
 
 void
@@ -2079,6 +2094,7 @@ ChoiceParam::set(int x,
     }
     recordForUndoGroup(knob);
     knob->setValueAtTime(frame, x, ViewSpec::current(), 0);
+    notifyChosenByScript(knob, x);
 }
 
 void
@@ -2108,6 +2124,7 @@ ChoiceParam::set(const QString& label,
         const int index = knob->uniqueLabelIndex_mt_safe(choiceID);
         if (index >= 0) {
             knob->setValue(index, ViewSpec::current(), dimension);
+            notifyChosenByScript(knob, index);
 
             return;
         }
@@ -2115,6 +2132,7 @@ ChoiceParam::set(const QString& label,
     KnobHelper::ValueChangedReturnCodeEnum s = knob->setValueFromID(choiceID, dimension);
 
     Q_UNUSED(s);
+    notifyChosenByScript( knob, knob->matchOption_mt_safe(choiceID) );
     // (the active entry is the one of the first dimension)
     if ( app && app->isCreatingPythonGroup() && (dimension == 0) &&
          ( (knob->getOptionRestoration() == KnobChoice::eOptionRestorationMatch) ||
@@ -2156,6 +2174,7 @@ ChoiceParam::setValue(int value,
     }
     recordForUndoGroup(knob);
     knob->setValue(value, ViewSpec::current(), dimension);
+    notifyChosenByScript(knob, value);
 }
 
 int
@@ -2206,6 +2225,7 @@ ChoiceParam::setValue(const QString& option)
     }
     recordForUndoGroup(knob);
     knob->setValue(index, ViewSpec::current(), 0);
+    notifyChosenByScript(knob, index);
 }
 
 int
@@ -2259,6 +2279,7 @@ ChoiceParam::setValueAtTime(const QString& option,
     }
     recordForUndoGroup(knob);
     knob->setValueAtTime(time, index, ViewSpec::current(), dimension);
+    notifyChosenByScript(knob, index);
 }
 
 QString
@@ -2295,6 +2316,7 @@ ChoiceParam::setValueAtTime(int value,
     }
     recordForUndoGroup(knob);
     knob->setValueAtTime(time, value, ViewSpec::current(), dimension);
+    notifyChosenByScript(knob, value);
 }
 
 void

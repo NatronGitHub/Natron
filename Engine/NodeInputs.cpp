@@ -2075,6 +2075,9 @@ Node::forgetSavedChoiceOptions()
             }
         }
     }
+    for (std::map<int, MaskSelector>::iterator it = _imp->maskSelectors.begin(); it != _imp->maskSelectors.end(); ++it) {
+        it->second.keepRestoredEnabled = false;
+    }
     notifyMenusChangedAtLoadEnd(changed);
 }
 

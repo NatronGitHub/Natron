@@ -1069,3 +1069,244 @@ TEST(MaskChannel, PyPlugKeepsTheStatesOfAnOutputAllByDefault)
         }
     }
 }
+
+namespace {
+// The mask checkbox of node
+KnobBoolPtr
+maskCheckbox(const NodePtr& node)
+{
+    return node ? std::dynamic_pointer_cast<KnobBool>( node->getKnobByName("enableMask_Mask") ) : KnobBoolPtr();
+}
+
+// A Grade of white 2 named name, with source on its Source input and matte on its Mask input
+NodePtr
+makeGrade(const char* name,
+          const NodePtr& source,
+          const NodePtr& matte,
+          const NodeCollectionPtr& group = NodeCollectionPtr())
+{
+    NodePtr node = NatronTest::createNode("net.sf.openfx.GradePlugin", group);
+    KnobColorPtr white = node ? std::dynamic_pointer_cast<KnobColor>( node->getKnobByName("white") ) : KnobColorPtr();
+    if ( !white || !node->connectInput( source, inputNamed(node, "Source") ) || !connectMask(node, matte) ) {
+        return NodePtr();
+    }
+    node->setScriptName(name);
+    white->setValues(2., 2., 2., 2., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+
+    return node;
+}
+
+// The RGB that node renders is expected * factor
+void
+expectRendered(const NodePtr& node,
+               const float* expected,
+               float factor,
+               const std::string& what)
+{
+    const std::vector<float> rgb = renderedRGB(node);
+    ASSERT_EQ( 3u, rgb.size() ) << what;
+    for (int c = 0; c < 3; ++c) {
+        EXPECT_NEAR( expected[c] * factor, rgb[c], 1e-5 ) << what << ", channel " << c;
+    }
+}
+} // anonymous namespace
+
+// A mask set to None unchecks its checkbox, and the node applies its effect everywhere (Grade, white 2: 2 times the
+// Source); a project saved by Natron 2.6 keeps the checkbox as it was saved, so that the node renders the same after
+// the project is loaded again, as does a connected mask that the user unchecked. Before, the load checked every
+// connected mask, and the None mask then masked the effect out (the Source). A project saved by Natron 2.5 keeps that
+// rule of Natron 2.5.0 (measured with its official Linux release, #3088): its None mask is checked, the node outputs its
+// Source, and its unchecked mask is checked, masked by the alpha of the matte (0.3: 1.3 times the Source).
+TEST(MaskChannel, ProjectSavedBy26KeepsTheCheckbox)
+{
+    if ( !NatronTest::requirePlugins({ "net.sf.openfx.ConstantPlugin", "net.sf.openfx.GradePlugin" }, "openfx-misc") ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const float source[3] = { 0.2f, 0.4f, 0.6f };
+    {
+        // not kept: loading the project below destroys them
+        NodePtr plate = makeConstant("Plate", source[0], source[1], source[2], 1., false);
+        NodePtr matte = makeConstant("Matte", 0.3, 0.3, 0.3, 0.3, false);
+        ASSERT_TRUE(plate && matte);
+        NodePtr none = makeGrade("GradeNone", plate, matte);
+        NodePtr off = makeGrade("GradeOff", plate, matte);
+        ASSERT_TRUE(none && off);
+        // as the user does
+        maskChannel(none)->setValue(0, ViewSpec::all(), 0, eValueChangedReasonUserEdited, nullptr); // None
+        maskCheckbox(off)->setValue(false, ViewSpec::all(), 0, eValueChangedReasonUserEdited, nullptr);
+        ASSERT_FALSE( maskCheckbox(none)->getValue() ) << "None unchecks the mask";
+        expectRendered(none, source, 2.f, "None, in the session");
+        expectRendered(off, source, 2.f, "unchecked, in the session");
+        ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("checkbox.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    }
+    QFile file( dir + QString::fromUtf8("checkbox.ntp") );
+    ASSERT_TRUE( file.open(QIODevice::ReadOnly | QIODevice::Text) );
+    QByteArray text = file.readAll();
+    file.close();
+    ASSERT_TRUE( NatronTest::markSavedByNatron25(&text) );
+    ASSERT_TRUE( NatronTest::writeFile(dir + QString::fromUtf8("checkbox-2.5.ntp"), text) );
+
+    // saved by 2.6: as in the session
+    for (int load = 0; load < 2; ++load) {
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("checkbox.ntp") ) );
+        const std::string what = (load == 0) ? "saved by 2.6" : "saved by 2.6, loaded again";
+        EXPECT_FALSE( maskCheckbox( project->getNodeByName("GradeNone") )->getValue() ) << what;
+        EXPECT_FALSE( maskCheckbox( project->getNodeByName("GradeOff") )->getValue() ) << what;
+        expectRendered(project->getNodeByName("GradeNone"), source, 2.f, what + ": None");
+        expectRendered(project->getNodeByName("GradeOff"), source, 2.f, what + ": unchecked");
+    }
+    // the load has finished: a mask connected again is checked, as in the session
+    {
+        const NodePtr off = project->getNodeByName("GradeOff");
+        const NodePtr matte = project->getNodeByName("Matte");
+        ASSERT_TRUE(off && matte);
+        off->disconnectInput( inputNamed(off, "Mask") );
+        ASSERT_TRUE( connectMask(off, matte) );
+        EXPECT_TRUE( maskCheckbox(off)->getValue() ) << "a mask connected after the load";
+        expectRendered(off, source, 1.3f, "a mask connected after the load");
+    }
+
+    // saved by 2.5: every connected mask is checked, as in 2.5.0
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("checkbox-2.5.ntp") ) );
+    EXPECT_TRUE( maskCheckbox( project->getNodeByName("GradeNone") )->getValue() ) << "saved by 2.5";
+    EXPECT_TRUE( maskCheckbox( project->getNodeByName("GradeOff") )->getValue() ) << "saved by 2.5";
+    expectRendered(project->getNodeByName("GradeNone"), source, 1.f, "saved by 2.5: None");
+    expectRendered(project->getNodeByName("GradeOff"), source, 1.3f, "saved by 2.5: unchecked");
+}
+
+// In a project saved by Natron 2.5, a mask left at its default on an alpha-only matte shows None with its checkbox
+// checked, and the node outputs its Source (MaskChannel.MaskedFiltersOfA25ProjectOutputTheirSource). A script that
+// sets None, by index or by name, unchecks it, and the node applies its effect everywhere, as in Natron 2.5.0, where
+// the value was the out-of-range default, which the set changed (#3088). Here the value is already None: before, the set
+// changed nothing, and the node kept its Source.
+TEST(MaskChannel, ScriptSettingNoneOnA25MaskUnchecksIt)
+{
+    if ( !NatronTest::requirePlugins({ "net.sf.openfx.ConstantPlugin", "net.sf.openfx.GradePlugin" }, "openfx-misc") ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const float source[3] = { 0.2f, 0.4f, 0.6f };
+    const char* const grades[] = { "GradeIndex", "GradeName", "GradeSetValue", "GradeAtFrame", "GradeSetValueAtTime" };
+    {
+        NodePtr plate = makeConstant("Plate", source[0], source[1], source[2], 1., false);
+        NodePtr matte = makeConstant("AlphaGenerator", 0., 0., 0., 0.3, true);
+        NodePtr standIn = makeConstant("StandIn", 0.3, 0.3, 0.3, 0.3, false);
+        ASSERT_TRUE(plate && matte && standIn);
+        for (const char * name : grades) {
+            ASSERT_TRUE( makeGrade(name, plate, standIn) ) << name;
+        }
+        ASSERT_TRUE( saveWithAlphaOnlyMasks( project, dir, "StandIn", "AlphaGenerator",
+                                             QString::fromUtf8("script.ntp"), QString::fromUtf8("script-2.5.ntp") ) );
+    }
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("script-2.5.ntp") ) );
+    for (const char * name : grades) {
+        const NodePtr node = project->getNodeByName(name);
+        ASSERT_TRUE(node) << name;
+        ASSERT_EQ( std::string("None"), maskChannel(node)->getActiveEntry().id ) << name;
+        ASSERT_TRUE( maskCheckbox(node)->getValue() ) << name;
+        expectRendered(node, source, 1.f, std::string("saved by 2.5: ") + name);
+    }
+    const std::string app = appPTR->getTopLevelInstance()->getAppIDString();
+    const std::string script = app + ".GradeIndex.maskChannel_Mask.set(0)\n" +
+                               app + ".GradeName.maskChannel_Mask.set(\"None\")\n" +
+                               app + ".GradeSetValue.maskChannel_Mask.setValue(0)\n" +
+                               app + ".GradeAtFrame.maskChannel_Mask.set(0, 1)\n" +
+                               app + ".GradeSetValueAtTime.maskChannel_Mask.setValueAtTime(0, 1)\n";
+    std::string error, output;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
+    for (const char * name : grades) {
+        const NodePtr node = project->getNodeByName(name);
+        EXPECT_FALSE( maskCheckbox(node)->getValue() ) << name;
+        expectRendered(node, source, 2.f, std::string("None set by a script: ") + name);
+    }
+}
+
+// Export as PyPlug, and the Python projects that the same exporter writes, write the checkbox of each mask after the
+// connections, which check it: a node whose mask channel is None, unchecked (a node of this version), or checked (a
+// mask of a project of Natron 2.5 at its default on an alpha-only matte), renders the same in the PyPlug (#3088).
+// Before, the checkbox was written before the channel, whose None unchecked it, and the connection checked it again.
+TEST(MaskChannel, ExportedPyPlugKeepsTheCheckbox)
+{
+    if ( !NatronTest::requirePlugins({ "net.sf.openfx.ConstantPlugin", "net.sf.openfx.GradePlugin" }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    NatronTest::ScopedPyPlugTestEnv env( tmpDir.path() );
+    ASSERT_TRUE( env.isValid() );
+    env.setLoadFromPyFile(true);
+    const NatronTest::ProjectResetScope resetProject; // after env: its nodes go first
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const float source[3] = { 0.2f, 0.4f, 0.6f };
+    NodePtr plate = makeConstant("Plate", source[0], source[1], source[2], 1., false);
+    NodePtr matte = makeConstant("Matte", 0.3, 0.3, 0.3, 0.3, false);
+    ASSERT_TRUE(plate && matte);
+    // The group has its inputs connected, as the user has them; its mask is set to None (which unchecks it), and
+    // checked again in the second case. The PyPlug made from it gets the same checkbox, which its script writes after
+    // the connections: these check a connected mask and uncheck a disconnected one (refreshMaskEnabledNess()).
+    for (const bool checked : { false, true }) {
+        const std::string what = checked ? "None, checked" : "None, unchecked";
+        const NodePtr groupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, project, NatronTest::GroupInitialNodes::eNone);
+        const NodeGroupPtr group = groupNode ? std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() ) : NodeGroupPtr();
+        ASSERT_TRUE(group) << what;
+        const NodePtr sourceInput = NatronTest::createNode(PLUGINID_NATRON_INPUT, group);
+        const NodePtr maskInput = NatronTest::createNode(PLUGINID_NATRON_INPUT, group);
+        const NodePtr output = NatronTest::createNode(PLUGINID_NATRON_OUTPUT, group);
+        ASSERT_TRUE(sourceInput && maskInput && output) << what;
+        ASSERT_TRUE( groupNode->connectInput(plate, 0) && groupNode->connectInput(matte, 1) ) << what;
+        const NodePtr grade = makeGrade("GradeInGroup", sourceInput, maskInput, group);
+        ASSERT_TRUE(grade) << what;
+        ASSERT_TRUE( output->connectInput(grade, 0) ) << what;
+        ASSERT_TRUE( maskCheckbox(grade)->getValue() ) << what << ": the mask, connected through the group";
+        maskChannel(grade)->setValue(0, ViewSpec::all(), 0, eValueChangedReasonUserEdited, nullptr); // None
+        if (checked) {
+            maskCheckbox(grade)->setValue(true, ViewSpec::all(), 0, eValueChangedReasonUserEdited, nullptr);
+        }
+        ASSERT_EQ( checked, maskCheckbox(grade)->getValue() ) << what;
+        // checked with no channel: the Source; unchecked: the effect everywhere
+        expectRendered(grade, source, checked ? 1.f : 2.f, what + ", the exported group");
+
+        const std::string id = checked ? "net.natron.test.MaskNoneChecked" : "net.natron.test.MaskNoneUnchecked";
+        const std::string module = checked ? "NatronTestMaskNoneChecked" : "NatronTestMaskNoneUnchecked";
+        QString script;
+        group->exportGroupToPython( QString::fromUtf8( id.c_str() ), QString::fromUtf8( module.c_str() ), QString(), QString(),
+                                    QString::fromUtf8("Other/Test"), 1, script );
+        // after the channel and the connection
+        const int channelAt = script.indexOf( QString::fromUtf8("getParam(\"maskChannel_Mask\")") );
+        const int connectAt = script.indexOf( QString::fromUtf8(".connectInput(") );
+        const int checkboxAt = script.lastIndexOf( QString::fromUtf8("getParam(\"enableMask_Mask\")") );
+        EXPECT_GE(channelAt, 0) << what << script.toStdString();
+        EXPECT_GT(connectAt, channelAt) << what << script.toStdString();
+        EXPECT_GT(checkboxAt, connectAt) << what << script.toStdString();
+        ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromUtf8( module.c_str() ) + QString::fromUtf8(".py"), script.toUtf8() ) );
+        ASSERT_TRUE( env.registerPyPlug(id, module) != nullptr ) << what;
+
+        // made with its inputs disconnected: its script connects the mask to the input of the group, then sets the
+        // checkbox
+        const NodePtr pyPlug = NatronTest::createNode(id, project);
+        ASSERT_TRUE(pyPlug) << what;
+        const NodeGroupPtr made = std::dynamic_pointer_cast<NodeGroup>( pyPlug->getEffectInstance() );
+        const NodePtr madeGrade = made ? made->getNodeByName("GradeInGroup") : NodePtr();
+        ASSERT_TRUE(madeGrade) << what;
+        EXPECT_EQ( checked, maskCheckbox(madeGrade)->getValue() ) << what << ", the PyPlug";
+        ASSERT_TRUE( pyPlug->connectInput(plate, 0) ) << what;
+        EXPECT_EQ( checked, maskCheckbox(madeGrade)->getValue() ) << what << ", the PyPlug, its Source connected";
+        expectRendered(madeGrade, source, 2.f, what + ", the PyPlug without its mask");
+        if (checked) {
+            ASSERT_TRUE( pyPlug->connectInput(matte, 1) ) << what;
+            expectRendered(madeGrade, source, 1.f, what + ", the PyPlug");
+        }
+        pyPlug->destroyNode(true, false);
+        groupNode->destroyNode(true, false);
+    }
+}
