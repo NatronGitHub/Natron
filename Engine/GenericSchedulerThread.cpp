@@ -79,9 +79,15 @@ struct GenericSchedulerThreadPrivate
     // true if we are in quitThread
     // true if the last call to quitThread allowed starting threads, protected by mustQuitMutex
     bool lastQuitThreadAllowedRestart;
-    // true from the time run() returns after a quit until startTask() starts the thread again, protected by
-    // mustQuitMutex: the thread is then still running for a moment, but no longer reads mustQuit
-    bool runReturned;
+    // true once resolveState() has stopped the thread (run() ends, although isRunning() is still true until it
+    // returns) and until its next start or its restart in place. Protected by mustQuitMutex
+    bool stopping;
+    // true when startTask() queued a task while the thread was stopping: run() goes on with it instead of returning.
+    // Protected by mustQuitMutex
+    bool restartPending;
+    // true once run() has decided to return (after the last check of restartPending) and until the next start: no
+    // subclass code runs any more, and only start() can run a new task. Protected by mustQuitMutex
+    bool exiting;
     QWaitCondition mustQuitCond;
     // threadStateMutex is taken inside mustQuitMutex (waitForThreadsToQuit_internal()), never the reverse
     mutable QMutex mustQuitMutex;
@@ -125,7 +131,9 @@ struct GenericSchedulerThreadPrivate
         , mustQuit(false)
         , startingThreadAllowed(true)
         , lastQuitThreadAllowedRestart(true)
-        , runReturned(false)
+        , stopping(false)
+        , restartPending(false)
+        , exiting(false)
         , mustQuitCond()
         , mustQuitMutex()
         , startRequests(0)
@@ -168,8 +176,9 @@ struct GenericSchedulerThreadPrivate
     bool runPendingExecutionOnMainThread();
 
     // Releases the thread waiting in requestExecutionOnMainThread() without running its request, and returns whether
-    // there was one. The wait in stopThreadBeforeDestruction() calls it: its object is being destroyed, and so may be
-    // what executeOnMainThread() works on (the viewer of a viewer scheduler)
+    // there was one. The wait in stopThreadBeforeDestruction() of a running thread calls it: its object is being
+    // destroyed, and so may be what executeOnMainThread() works on (the viewer of a viewer scheduler). A thread that is
+    // stopping is only joined there: it makes no request (requestExecutionOnMainThread() asserts it)
     bool discardPendingExecutionOnMainThread()
     {
         QMutexLocker processLocker (&executingOnMainThreadMutex);
@@ -221,26 +230,67 @@ GenericSchedulerThread::stopThreadBeforeDestruction()
 {
     if ( quitThread(false) ) {
         _imp->waitForThreadsToQuit_internal(true, false);
+    } else {
+        // a thread that is ending run() (quitThread() returns false for it) must have returned from it before the
+        // subclass goes away
+        wait();
     }
 }
 
 bool
 GenericSchedulerThread::quitThread(bool allowRestarts)
 {
-    if ( !isRunning() ) {
-        return false;
-    }
-
-    // Disallow temporarily any thread to request a new render so that we do not end up starting the thread again
-    // just after the abort
     {
+        // Checked with mustQuitMutex held, which startTask() holds from its check to the start of the thread: a task
+        // that it accepted has started the thread when this sees it stopped, and it refuses the tasks once this has
+        // forbidden them. A thread that is ending run() (stopping) has stopped: it would never see a new quit.
         QMutexLocker k(&_imp->mustQuitMutex);
-        // run() returned: a quit requested now would stay pending, and keep the thread from starting again
-        if (_imp->runReturned) {
+        if ( !isRunning() || _imp->stopping ) {
+            const bool restartCancelled = _imp->restartPending;
+            if (restartCancelled) {
+                // the task that startTask() queued while the thread was stopping is cancelled, like the queued tasks of
+                // a running thread: run() returns
+                _imp->restartPending = false;
+                QMutexLocker tasksLocker(&_imp->enqueuedTasksMutex);
+                _imp->enqueuedTasks.clear();
+            }
+            if (!allowRestarts) {
+                // As for a running thread: no task may start it from now on. It may have stopped after a quit that
+                // allowed restarts (the non-blocking quit at exit, Node::quitAnyProcessing_non_blocking()): its owner
+                // is now going away (Node::quitAnyProcessing_blocking(false)), and a thread started now would outlive
+                // the wait for it.
+                _imp->startingThreadAllowed = false;
+                _imp->lastQuitThreadAllowedRestart = false;
+            }
+            if (restartCancelled || !allowRestarts) {
+                // what the subclass quits with the thread (a viewer's backup render thread, which the cancelled task
+                // may have started) is quit too, as for a running thread
+                k.unlock();
+                onQuitRequested(allowRestarts);
+            }
+            if (restartCancelled) {
+                // e.g. the next queued Write render, which the end of the previous one launched as the thread stopped:
+                // its caller waits for it
+                onQueuedTasksDropped();
+            }
+
             return false;
         }
+
+        // Disallow temporarily any thread to request a new render so that we do not end up starting the thread again
+        // just after the abort
         // We already called quitThread
         if (_imp->mustQuit || !_imp->lastQuitThreadAllowedRestart) {
+            if (allowRestarts || !_imp->lastQuitThreadAllowedRestart) {
+                return true;
+            }
+            // A quit without restarts while a quit that allowed them is pending (the blocking quit at exit, while the
+            // task of the non-blocking one still runs): once it has stopped, neither the thread (resolveState()) nor
+            // what the subclass quits with it may start again
+            _imp->lastQuitThreadAllowedRestart = false;
+            k.unlock();
+            onQuitRequested(false);
+
             return true;
         }
         _imp->mustQuit = true;
@@ -253,10 +303,21 @@ GenericSchedulerThread::quitThread(bool allowRestarts)
     }
 
 
-    // Clear any task enqueued and push a fake request
+    // Clear any task enqueued and push a fake request. Also the tasks started while an abort was pending: run() would
+    // otherwise move them behind the fake request, at the end of the active task, and stop without running them
+    bool droppedTasks = false;
     {
         QMutexLocker k(&_imp->enqueuedTasksMutex);
+        QMutexLocker abortLocker(&_imp->abortRequestedMutex);
+        for (const std::list<GenericThreadStartArgsPtr>* tasks : { &_imp->enqueuedTasks, &_imp->queuedTaskWhileProcessingAbort }) {
+            for (std::list<GenericThreadStartArgsPtr>::const_iterator it = tasks->begin(); it != tasks->end(); ++it) {
+                if ( *it && !(*it)->isNull() ) {
+                    droppedTasks = true;
+                }
+            }
+        }
         _imp->enqueuedTasks.clear();
+        _imp->queuedTaskWhileProcessingAbort.clear();
         GenericThreadStartArgsPtr stubArgs = std::make_shared<GenericThreadStartArgs>(true);
         _imp->enqueuedTasks.push_back(stubArgs);
     }
@@ -273,6 +334,10 @@ GenericSchedulerThread::quitThread(bool allowRestarts)
 #endif
 
     onQuitRequested(allowRestarts);
+    if (droppedTasks) {
+        onQueuedTasksDropped();
+    }
+
     return true;
 }
 
@@ -286,30 +351,38 @@ bool
 GenericSchedulerThreadPrivate::waitForThreadsToQuit_internal(bool allowBlockingForMainThread,
                                                              bool runMainThreadRequest)
 {
-    if ( !_p->isRunning() ) {
+    // This function may NOT be called on the main-thread, because we may deadlock if executeOnMainThread is called OR block the UI.
+    if ( !allowBlockingForMainThread && ( QThread::currentThread() == qApp->thread() ) ) {
         return false;
     }
 
-    {
-        // A stopped thread has returned from run(), or is starting: it has not taken its first task yet. A starting
-        // thread that was asked to quit is waited for, as it still calls the virtual functions of the object, which
-        // stopThreadBeforeDestruction() is about to destroy (a tracking started and stopped at once, then its node
-        // deleted, before its thread took the task)
+    // A stopped thread has returned from run(), or is starting: it has not taken its first task yet. A starting
+    // thread that was asked to quit is waited for, as it still calls the virtual functions of the object, which
+    // stopThreadBeforeDestruction() is about to destroy (a tracking started and stopped at once, then its node
+    // deleted, before its thread took the task). So is a thread that is stopping, also once its state is stopped:
+    // the end of run() may still call the subclass (onQueuedTasksDropped())
+    bool stopped = !_p->isRunning();
+    if (!stopped) {
         QMutexLocker k(&mustQuitMutex);
-        if ( !mustQuit && (_p->getThreadState() == GenericSchedulerThread::eThreadStateStopped) ) {
-            return false;
-        }
+        stopped = !mustQuit && !stopping && (_p->getThreadState() == GenericSchedulerThread::eThreadStateStopped);
     }
+    if (stopped) {
+        // The thread has already stopped, e.g. after a quitThread() that nobody waited for (the non-blocking quit of
+        // natron.quit() and of the end of a GUI test, Node::quitAnyProcessing_non_blocking()): what the subclass starts
+        // besides it may still run (a viewer's renders on the global thread pool, whose requests an abort dropped), and
+        // the caller, which then deletes what they use, must wait for it too
+        _p->onWaitForThreadToQuit();
 
-    // This function may NOT be called on the main-thread, because we may deadlock if executeOnMainThread is called OR block the UI.
-    if ( !allowBlockingForMainThread && ( QThread::currentThread() == qApp->thread() ) ) {
         return false;
     }
 
     const bool onMainThread = QThread::currentThread() == qApp->thread();
     {
         QMutexLocker k(&mustQuitMutex);
-        while (mustQuit) {
+        // Until the thread leaves run() (exiting) or restarts in place: once resolveState() has resolved the quit
+        // (mustQuit false), the subclass may still run, and a task started meanwhile (startTask(), from any thread or
+        // from this one) makes run() go on instead of returning. run() wakes mustQuitCond as it decides
+        while ( mustQuit || (stopping && !exiting && _p->isRunning()) ) {
             // Checked with mustQuitMutex held: requestExecutionOnMainThread() sets its request, then wakes mustQuitCond
             // with mustQuitMutex held, so a request set after this check wakes the wait below
             if (onMainThread) {
@@ -325,6 +398,14 @@ GenericSchedulerThreadPrivate::waitForThreadsToQuit_internal(bool allowBlockingF
                 }
             }
             mustQuitCond.wait(k.mutex());
+        }
+        if ( !exiting && _p->isRunning() ) {
+            // restarted in place (the quit is over, and the thread runs the new task), or no quit was pending (a running
+            // thread that nobody asked to quit). Don't join it
+            k.unlock();
+            _p->onWaitForThreadToQuit();
+
+            return true;
         }
     }
 
@@ -384,6 +465,8 @@ GenericSchedulerThreadPrivate::resolveState()
         if (mustQuit) {
             mustQuit = false;
             startingThreadAllowed = lastQuitThreadAllowedRestart;
+            // run() ends (see stopping)
+            stopping = true;
             ret = GenericSchedulerThread::eThreadStateStopped;
             // Wake up threads waiting in waitForThreadToQuit
             mustQuitCond.wakeAll();
@@ -573,11 +656,39 @@ GenericSchedulerThread::waitForAbortToCompleteQueued_main_thread()
 bool
 GenericSchedulerThread::startTask(const GenericThreadStartArgsPtr& inArgs)
 {
-    {
-        QMutexLocker quitLocker(&_imp->mustQuitMutex);
+    // mustQuitMutex is held until the thread has the task, so that a quitThread() that comes meanwhile either forbids
+    // the task (before the check) or finds the thread running with it (after the start): it never sees the thread
+    // stopped, forbids the restarts and then sees it start (lock order: mustQuitMutex, then enqueuedTasksMutex and
+    // abortRequestedMutex, then startRequestsMutex)
+    QMutexLocker quitLocker(&_imp->mustQuitMutex);
+    if (!_imp->startingThreadAllowed || _imp->mustQuit) {
+        return false;
+    }
+    // A thread that has decided to return from run() would never see a start request, and start() does nothing until
+    // run() has returned: wait for that, without the lock. No subclass code runs in that window (only the end of
+    // run()), so the wait is short and can't depend on a lock the caller holds (the Python GIL)
+    while ( _imp->exiting && isRunning() && (QThread::currentThread() != this) ) {
+        quitLocker.unlock();
+        wait();
+        quitLocker.relock();
         if (!_imp->startingThreadAllowed || _imp->mustQuit) {
             return false;
         }
+    }
+
+    if ( _imp->stopping && !_imp->exiting && isRunning() ) {
+        // The thread is stopping after a quit that allowed restarts: the subclass may still run code after the
+        // resolveState() that stopped it (OutputSchedulerThread's stopRender() waits for its render threads and calls
+        // the plug-ins and the Python callbacks), so don't wait for it. Queue the task (an abort that may be pending
+        // belongs to the run that ends, whose end clears it) and let run() go on with it instead of returning. This also
+        // covers a task that the thread starts on itself while it stops
+        {
+            QMutexLocker k1(&_imp->enqueuedTasksMutex);
+            _imp->enqueuedTasks.push_back(inArgs);
+        }
+        _imp->restartPending = true;
+
+        return true;
     }
 
     {
@@ -594,10 +705,9 @@ GenericSchedulerThread::startTask(const GenericThreadStartArgsPtr& inArgs)
     }
 
     if ( !isRunning() ) {
-        {
-            QMutexLocker quitLocker(&_imp->mustQuitMutex);
-            _imp->runReturned = false;
-        }
+        _imp->stopping = false;
+        _imp->restartPending = false;
+        _imp->exiting = false;
         start();
     } else {
         ///Wake up the thread with a start request
@@ -680,6 +790,13 @@ GenericSchedulerThread::run()
         if (state == eThreadStateActive) {
             state = eThreadStateIdle;
         }
+        if (state != eThreadStateStopped) {
+            QMutexLocker k(&_imp->mustQuitMutex);
+            // A subclass returns Stopped once resolveState() has returned it (see threadLoopOnce()): the quit is then
+            // consumed, and a thread going on would be reached by no quit any more
+            assert(!_imp->stopping);
+            _imp->stopping = false;
+        }
 
         _imp->setThreadState(state);
         Q_EMIT stateChanged( (int)state );
@@ -690,26 +807,39 @@ GenericSchedulerThread::run()
             qDebug() << getThreadName().c_str() << ": Quitting thread";
 #endif
 
+            bool droppedTasks = false;
             {
                 // An abort requested before the quit (e.g. by quitThread()) is complete: wake the threads
                 // waiting in waitForAbortToComplete_*(), which would otherwise wait forever.
-                // Like quitThread() does for enqueuedTasks, drop the tasks queued while that abort was pending.
+                // Drop the tasks queued while that abort was pending, if the quit (quitThread()) has not dropped them
+                // already: the thread may stop before the quit clears the queues.
                 QMutexLocker tasksLocker(&_imp->enqueuedTasksMutex);
                 QMutexLocker k(&_imp->abortRequestedMutex);
+                droppedTasks = !_imp->queuedTaskWhileProcessingAbort.empty();
                 _imp->queuedTaskWhileProcessingAbort.clear();
                 if (_imp->abortRequested > 0) {
                     _imp->abortRequested = 0;
                     _imp->abortRequestedCond.wakeAll();
                 }
             }
+            if (droppedTasks) {
+                // before run() decides to return: no subclass code runs once it has (startTask() waits for it)
+                onQueuedTasksDropped();
+            }
 
             QMutexLocker k(&_imp->mustQuitMutex);
             _imp->mustQuit = false;
-            // as resolveState() does: a quit that came after it (a second quitThread()) forbade the restarts, and
-            // would otherwise forbid them for ever, also when it allowed them
-            _imp->startingThreadAllowed = _imp->lastQuitThreadAllowedRestart;
-            _imp->runReturned = true;
             _imp->mustQuitCond.wakeAll();
+            if (_imp->restartPending) {
+                // startTask() queued a task while the thread was stopping (a quit that allowed restarts): go on with it,
+                // as a start would. The waits for the quit (waitForThreadsToQuit_internal(), woken above) return
+                // without joining the thread
+                _imp->restartPending = false;
+                _imp->stopping = false;
+                continue;
+            }
+            _imp->exiting = true;
+
             return;
         }
         
@@ -774,6 +904,14 @@ GenericSchedulerThread::requestExecutionOnMainThread(const GenericThreadExecOnMa
     // a null request would look like none (runPendingExecutionOnMainThread())
     assert(inArgs);
     assert(getThreadState() == eThreadStateActive);
+#ifndef NDEBUG
+    {
+        // not once resolveState() has returned eThreadStateStopped: stopThreadBeforeDestruction() joins a stopping thread
+        // with a plain wait(), which neither runs nor drops the request (a deadlock)
+        QMutexLocker k(&_imp->mustQuitMutex);
+        assert(!_imp->stopping);
+    }
+#endif
 
     {
         QMutexLocker processLocker (&_imp->executingOnMainThreadMutex);

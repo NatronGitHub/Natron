@@ -221,9 +221,10 @@ private:
 public:
 
     /**
-     * @brief Call this to render from firstFrame to lastFrame included.
+     * @brief Call this to render from firstFrame to lastFrame included. Returns false if the scheduler refused the render
+     * (startTask(): a quit is under way, or a quit without restarts came first, as when its node is going away).
      **/
-    void renderFrameRange(bool isBlocking,
+    bool renderFrameRange(bool isBlocking,
                           bool enableRenderStats,
                           int firstFrame,
                           int lastFrame,
@@ -437,6 +438,8 @@ protected:
 private:
 
     virtual void onAbortRequested(bool keepOldestRender) OVERRIDE FINAL;
+    // a dropped task is the render of a Write's queued render sequence: its caller is released
+    virtual void onQueuedTasksDropped() OVERRIDE FINAL;
     virtual void executeOnMainThread(const GenericThreadExecOnMainThreadArgsPtr& inArgs) OVERRIDE FINAL;
 
     /**
@@ -588,6 +591,12 @@ public:
 
     void renderCurrentFrame(bool enableRenderStats, bool canAbort);
 
+    /**
+     * @brief True while a render that renderCurrentFrame() started runs: on the global thread pool, or on the backup
+     * thread. They may still run after the scheduler thread itself stopped.
+     **/
+    bool hasRendersRunning() const;
+
     void notifyFrameProduced(const BufferableObjectPtrList& frames, const RenderStatsPtr& stats, const ViewerCurrentFrameRequestSchedulerStartArgsPtr& request);
 
 private:
@@ -626,6 +635,10 @@ public:
     ViewerCurrentFrameRequestRendererBackup();
 
     virtual ~ViewerCurrentFrameRequestRendererBackup();
+
+    // its owner (ViewerCurrentFrameRequestScheduler::stopThreadsBeforeDestruction()) stops and joins it before the
+    // destructor does, whatever its state
+    using GenericSchedulerThread::stopThreadBeforeDestruction;
 
 private:
 
@@ -667,9 +680,10 @@ public:
     OutputEffectInstancePtr getOutput() const;
 
     /**
-     * @brief Call this to render from firstFrame to lastFrame included.
+     * @brief Call this to render from firstFrame to lastFrame included. Returns false if the scheduler refused the render
+     * (startTask(): a quit is under way, or a quit without restarts came first, as when its node is going away).
      **/
-    void renderFrameRange(bool isBlocking,
+    bool renderFrameRange(bool isBlocking,
                           bool enableRenderStats,
                           int firstFrame,
                           int lastFrame,

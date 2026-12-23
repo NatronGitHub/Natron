@@ -410,7 +410,10 @@ NodeCollection::quitAnyProcessingInternal(bool blocking)
 
     for (NodesList::iterator it = nodes.begin(); it != nodes.end(); ++it) {
         if (blocking) {
-            (*it)->quitAnyProcessing_blocking(true);
+            // The only blocking caller is clearNodesBlocking(): the nodes are deleted next, so no task may start their
+            // threads again. A quit that allowed restarts let a render that a task started while a Write's thread stopped
+            // (the next queued render, launched as the previous one ends) run on, and the wait returned while it ran.
+            (*it)->quitAnyProcessing_blocking(false);
         } else {
             (*it)->quitAnyProcessing_non_blocking();
         }
@@ -423,12 +426,6 @@ NodeCollection::quitAnyProcessingInternal(bool blocking)
             isPrecomp->getPrecompApp()->getProject()->quitAnyProcessingInternal(blocking);
         }
     }
-}
-
-void
-NodeCollection::quitAnyProcessingForAllNodes_blocking()
-{
-    quitAnyProcessingInternal(true);
 }
 
 void
@@ -828,7 +825,13 @@ NodeCollection::setViewerWithoutGui(const std::string& scriptName,
 void
 NodeCollection::clearNodesBlocking()
 {
-    quitAnyProcessingForAllNodes_blocking();
+    {
+        // The renders run Python on their threads (render callbacks, expressions): release the Python GIL while waiting
+        // for them if this thread holds it, e.g. Effect.destroy() of a group called from a script, as in
+        // Project::quitAnyProcessingForAllNodes_blocking(). Nothing in the quit touches Python state.
+        PythonGILUnlocker gilUnlocker; // if this thread holds the GIL
+        quitAnyProcessingInternal(true);
+    }
     clearNodesInternal(true);
 }
 

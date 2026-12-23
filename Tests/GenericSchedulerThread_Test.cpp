@@ -29,10 +29,12 @@
 #include <chrono>
 #include <future>
 #include <memory>
+#include <thread>
 
 #include <gtest/gtest.h>
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QThread>
 
 #include "Engine/GenericSchedulerThread.h"
@@ -76,6 +78,166 @@ private:
         return state;
     }
 };
+
+// Its task ignores aborts and quits until it is released, like a long render: a quit stays pending meanwhile.
+// Records whether a quit without restarts reached the subclass (onQuitRequested()).
+class BusyThread final
+    : public GenericSchedulerThread
+{
+public:
+    std::atomic<bool> started{false};
+    std::atomic<bool> release{false};
+    std::atomic<bool> quitWithoutRestartsPassedOn{false};
+    // the calls of onQueuedTasksDropped()
+    std::atomic<int> droppedNotices{0};
+    // the tasks run
+    std::atomic<int> tasksRun{0};
+    // the task ends Idle, without the last resolveState() check (allowed, see threadLoopOnce())
+    std::atomic<bool> endIdle{false};
+
+    virtual ~BusyThread() OVERRIDE FINAL
+    {
+        release = true;
+        quitThread(false);
+        wait();
+    }
+
+private:
+    virtual TaskQueueBehaviorEnum tasksQueueBehaviour() const OVERRIDE FINAL
+    {
+        return eTaskQueueBehaviorProcessInOrder;
+    }
+
+    virtual ThreadStateEnum threadLoopOnce(const GenericThreadStartArgsPtr& /*inArgs*/) OVERRIDE FINAL
+    {
+        started = true;
+        ++tasksRun;
+        while (!release) {
+            QThread::msleep(1);
+        }
+
+        return endIdle ? eThreadStateIdle : eThreadStateActive;
+    }
+
+    virtual void onQuitRequested(bool allowRestarts) OVERRIDE FINAL
+    {
+        if (!allowRestarts) {
+            quitWithoutRestartsPassedOn = true;
+        }
+    }
+
+    virtual void onQueuedTasksDropped() OVERRIDE FINAL
+    {
+        ++droppedNotices;
+    }
+};
+
+// Its tasks end at once; counts them.
+class QuickThread final
+    : public GenericSchedulerThread
+{
+public:
+    std::atomic<int> tasksRun{0};
+
+    virtual ~QuickThread() OVERRIDE FINAL
+    {
+        quitThread(false);
+        wait();
+    }
+
+private:
+    virtual TaskQueueBehaviorEnum tasksQueueBehaviour() const OVERRIDE FINAL
+    {
+        return eTaskQueueBehaviorProcessInOrder;
+    }
+
+    virtual ThreadStateEnum threadLoopOnce(const GenericThreadStartArgsPtr& /*inArgs*/) OVERRIDE FINAL
+    {
+        ++tasksRun;
+
+        return eThreadStateActive;
+    }
+};
+
+// Its first task waits for a quit, then, once resolveState() has stopped the thread, goes on for stopDelayMs before it
+// returns, as OutputSchedulerThread's stopRender() does (it waits for its render threads, then calls the plug-ins and
+// the Python callbacks). With selfStart, it starts a task on itself in that window. The next tasks only count.
+class StoppingThread final
+    : public GenericSchedulerThread
+{
+public:
+    static const int stopDelayMs = 1000;
+    std::atomic<bool> started{false};
+    std::atomic<bool> stoppingNow{false};
+    std::atomic<bool> selfStart{false};
+    std::atomic<bool> selfStartAccepted{false};
+    std::atomic<int> tasksRun{0};
+    // the quits passed on to the subclass (onQuitRequested()), and the allowRestarts of the last one
+    std::atomic<int> quitsPassedOn{0};
+    std::atomic<bool> lastQuitPassedOnAllowedRestarts{true};
+    // the calls of onQueuedTasksDropped()
+    std::atomic<int> droppedNotices{0};
+
+    virtual ~StoppingThread() OVERRIDE FINAL
+    {
+        quitThread(false);
+        wait();
+    }
+
+private:
+    virtual TaskQueueBehaviorEnum tasksQueueBehaviour() const OVERRIDE FINAL
+    {
+        return eTaskQueueBehaviorProcessInOrder;
+    }
+
+    virtual ThreadStateEnum threadLoopOnce(const GenericThreadStartArgsPtr& /*inArgs*/) OVERRIDE FINAL
+    {
+        if (++tasksRun > 1) {
+            return eThreadStateActive;
+        }
+        started = true;
+        ThreadStateEnum state = resolveState();
+        while (state != eThreadStateStopped) {
+            QThread::msleep(1);
+            state = resolveState();
+        }
+        stoppingNow = true;
+        if (selfStart) {
+            selfStartAccepted = startTask( std::make_shared<GenericThreadStartArgs>() );
+        }
+        QThread::msleep(stopDelayMs);
+
+        return state;
+    }
+
+    virtual void onQuitRequested(bool allowRestarts) OVERRIDE FINAL
+    {
+        lastQuitPassedOnAllowedRestarts = allowRestarts;
+        ++quitsPassedOn;
+    }
+
+    virtual void onQueuedTasksDropped() OVERRIDE FINAL
+    {
+        ++droppedNotices;
+    }
+};
+
+// Whether pred() became true within 10 s, yielding between the checks
+template <typename Pred>
+bool
+waitFor10s(Pred pred)
+{
+    QElapsedTimer timer;
+    timer.start();
+    while ( !pred() ) {
+        if (timer.elapsed() > 10000) {
+            return false;
+        }
+        QThread::yieldCurrentThread();
+    }
+
+    return true;
+}
 
 // the test threads set their member started when their task starts
 template <typename Thread>
@@ -340,7 +502,7 @@ private:
 
 // Its first task runs until it is asked to quit, then waits, once it knows that it stops (resolveState() returned
 // stopped) and before it returns, until the test releases it; its later tasks count themselves
-class StoppingThread final
+class SecondQuitThread final
     : public GenericSchedulerThread
 {
 public:
@@ -349,7 +511,7 @@ public:
     std::atomic<bool> release{false};
     std::atomic<int> laterTasksRun{0};
 
-    virtual ~StoppingThread() OVERRIDE FINAL
+    virtual ~SecondQuitThread() OVERRIDE FINAL
     {
         release = true;
         stopThreadBeforeDestruction();
@@ -376,6 +538,59 @@ private:
         }
 
         return state;
+    }
+};
+
+// Each task starts a helper thread, which runs on after the task, until onWaitForThreadToQuit() stops it and joins it,
+// as a viewer's scheduler does with its renders on the global thread pool (ViewerCurrentFrameRequestScheduler)
+class HelperThread final
+    : public GenericSchedulerThread
+{
+public:
+    std::atomic<bool> started{false};
+    std::atomic<bool> helperJoined{false};
+
+    virtual ~HelperThread() OVERRIDE FINAL
+    {
+        stopThreadBeforeDestruction();
+        stopHelper();
+    }
+
+private:
+    std::thread helper;
+    std::atomic<bool> helperMustStop{false};
+
+    void stopHelper()
+    {
+        helperMustStop = true;
+        if ( helper.joinable() ) {
+            helper.join();
+            helperJoined = true;
+        }
+    }
+
+    virtual TaskQueueBehaviorEnum tasksQueueBehaviour() const OVERRIDE FINAL
+    {
+        return eTaskQueueBehaviorProcessInOrder;
+    }
+
+    virtual ThreadStateEnum threadLoopOnce(const GenericThreadStartArgsPtr& /*inArgs*/) OVERRIDE FINAL
+    {
+        if ( !helper.joinable() ) {
+            helper = std::thread([this] {
+                while (!helperMustStop) {
+                    QThread::msleep(1);
+                }
+            });
+        }
+        started = true;
+
+        return eThreadStateActive;
+    }
+
+    virtual void onWaitForThreadToQuit() OVERRIDE FINAL
+    {
+        stopHelper();
     }
 };
 
@@ -498,17 +713,18 @@ TEST(GenericSchedulerThread, QuitBeforeTheFirstTaskWaitsForTheThread)
 
 // A second quitThread(true), which allows restarts, that came while the thread stopped after the first one (once
 // resolveState() had taken the quit, before run() returned) forbade the restarts for ever: nothing restored them, and
-// every later startTask() was refused. run() now restores them as it returns, as resolveState() does
+// every later startTask() was refused. quitThread() now takes a stopping thread as stopped, and changes nothing
 TEST(GenericSchedulerThread, SecondQuitWhileTheThreadStopsAllowsRestarts)
 {
-    StoppingThread thread;
+    SecondQuitThread thread;
 
     ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
     ASSERT_TRUE( waitUntilStarted(thread) );
     NatronTest::Watchdog watchdog("a second quit while the thread stops");
     ASSERT_TRUE( thread.quitThread(true) );
     ASSERT_TRUE( waitUntil([&thread] { return thread.stopping.load(); }, 5000) );
-    EXPECT_TRUE( thread.quitThread(true) );
+    // a stopping thread has stopped: the quit has nothing to do
+    EXPECT_FALSE( thread.quitThread(true) );
     thread.release = true;
     // the thread may return from run() before the wait starts, and the wait then returns at once: only the join is
     // checked, which holds in either order
@@ -621,4 +837,290 @@ TEST(GenericSchedulerThread, DestroyOnMainThreadDropsMainThreadRequest)
     EXPECT_FALSE(requestRan);
     QCoreApplication::sendPostedEvents();
     EXPECT_EQ(executed, 0);
+}
+
+// A wait for a thread that has already stopped, e.g. after the quit that natron.quit() and the end of a GUI test request
+// without waiting (Node::quitAnyProcessing_non_blocking()), returned at once: it skipped onWaitForThreadToQuit(), with
+// which a viewer's scheduler waits for its renders on the global thread pool. The project then deleted the nodes under
+// these renders, and Natron crashed at exit in a pooled thread.
+TEST(GenericSchedulerThread, WaitForStoppedThreadWaitsForItsHelpers)
+{
+    HelperThread thread;
+
+    ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+    ASSERT_TRUE( waitUntilStarted(thread) );
+    ASSERT_TRUE( thread.quitThread(false) );
+    ASSERT_TRUE( thread.wait(5000) );
+    EXPECT_FALSE(thread.helperJoined);
+
+    {
+        NatronTest::Watchdog watchdog("waitForThreadToQuit_enforce_blocking() on a stopped thread");
+        // false: the thread itself had already stopped
+        EXPECT_FALSE( thread.waitForThreadToQuit_enforce_blocking() );
+    }
+    EXPECT_TRUE(thread.helperJoined);
+}
+
+// After a quit that allows restarts (the non-blocking quit at exit, Node::quitAnyProcessing_non_blocking()), the thread
+// stops; the quit that doesn't allow them (Node::quitAnyProcessing_blocking(false), when the project closes or the
+// node is destroyed) then found it stopped and returned without recording it: a later task started the thread again,
+// after the waits for it.
+TEST(GenericSchedulerThread, QuitWithoutRestartsOfStoppedThreadForbidsRestarts)
+{
+    SlowAbortThread thread;
+
+    ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+    ASSERT_TRUE( waitUntilStarted(thread) );
+    ASSERT_TRUE( thread.quitThread(true) );
+    ASSERT_TRUE( thread.wait(5000) );
+
+    // false: the thread had already stopped
+    EXPECT_FALSE( thread.quitThread(false) );
+    EXPECT_FALSE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+    EXPECT_FALSE( thread.isRunning() );
+}
+
+// The blocking quit at exit (Node::quitAnyProcessing_blocking(false)) may come while the quit of the non-blocking one,
+// which allowed restarts, is still pending (its task, a render, still runs). It must forbid the restarts once the thread
+// has stopped, and pass on to the subclass (a viewer's backup render thread): otherwise the next render started the
+// thread and its backup again after the wait, and the wait for the backup, which nothing had asked to quit, never ended
+TEST(GenericSchedulerThread, QuitWithoutRestartsDuringPendingQuitForbidsRestarts)
+{
+    BusyThread thread;
+
+    ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+    ASSERT_TRUE( waitUntilStarted(thread) );
+    ASSERT_TRUE( thread.quitThread(true) );
+    EXPECT_TRUE( thread.quitThread(false) );
+    EXPECT_TRUE( thread.quitWithoutRestartsPassedOn );
+    thread.release = true;
+    ASSERT_TRUE( thread.wait(5000) );
+
+    EXPECT_FALSE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+    EXPECT_FALSE( thread.isRunning() );
+}
+
+// A quit without restarts that comes from another thread while startTask() starts the thread: either the task is
+// refused, or the thread starts and the quit stops it. Before, the quit could find the thread not yet started, forbid
+// the restarts, and the thread then started with the task and ran on, idle, with nothing asked to quit it: a wait for
+// it never ended. The window is short: this repeats the race, the quit a little later each time, until a thread is
+// still running 10 s after both calls returned.
+TEST(GenericSchedulerThread, QuitWithoutRestartsDuringStartLeavesNoThreadRunning)
+{
+    int runningOn = 0;
+    for (int i = 0; i < 2000; ++i) {
+        std::unique_ptr<QuickThread> thread(new QuickThread);
+        QuickThread* t = thread.get();
+        std::atomic<bool> go{false};
+        std::thread starter([t, &go]() {
+            while (!go) {
+            }
+            t->startTask( std::make_shared<GenericThreadStartArgs>() );
+        });
+        std::atomic<int> spin{0};
+        go = true;
+        while ( spin.fetch_add(1) < (i % 400) ) {
+        }
+        t->quitThread(false);
+        starter.join();
+        if ( !t->wait(10000) ) {
+            runningOn = i + 1;
+            // no quit reaches that thread any more (its restarts are forbidden, no quit is pending): its destructor
+            // would wait for it forever, so it is left running
+            QuickThread* leftRunning = thread.release();
+            Q_UNUSED(leftRunning);
+            break;
+        }
+    }
+    EXPECT_EQ(runningOn, 0) << "a thread started after a quit without restarts, and ran on (try " << runningOn << ")";
+}
+
+// A task started while the thread is leaving run() after a quit that allowed restarts runs. Before, startTask() then
+// only woke a thread that was about to return, and the task waited for the next start.
+TEST(GenericSchedulerThread, TaskStartedWhileThreadEndsRuns)
+{
+    int lost = 0;
+    for (int i = 0; i < 500; ++i) {
+        QuickThread thread;
+        ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+        ASSERT_TRUE( waitFor10s([&thread]() { return thread.tasksRun >= 1; }) );
+        ASSERT_EQ(thread.tasksRun, 1);
+        ASSERT_TRUE( thread.quitThread(true) );
+        // refused while the quit is pending, accepted from the moment the thread has resolved it
+        ASSERT_TRUE( waitFor10s([&thread]() { return thread.startTask( std::make_shared<GenericThreadStartArgs>() ); }) );
+        if ( !waitFor10s([&thread]() { return thread.tasksRun >= 2; }) ) {
+            lost = i + 1;
+            break;
+        }
+    }
+    EXPECT_EQ(lost, 0) << "a task started while the thread was ending run() did not run (try " << lost << ")";
+}
+
+// A task started while the thread is stopping after a quit that allowed restarts, before the subclass has left
+// threadLoopOnce(), neither blocks startTask() nor is lost: run() goes on with it. startTask() used to wait until the
+// thread had left run(), for as long as the subclass took to stop (an OutputSchedulerThread's stopRender(), which runs
+// plug-in actions and Python callbacks): a frozen main thread, or a deadlock when the caller held the Python GIL.
+TEST(GenericSchedulerThread, TaskStartedWhileThreadStopsNeitherBlocksNorIsLost)
+{
+    StoppingThread thread;
+
+    ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+    ASSERT_TRUE( waitUntilStarted(thread) );
+    ASSERT_TRUE( thread.quitThread(true) );
+    ASSERT_TRUE( waitFor10s([&thread]() { return (bool)thread.stoppingNow; }) );
+
+    QElapsedTimer timer;
+    timer.start();
+    EXPECT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+    const qint64 waitedMs = timer.elapsed();
+    RecordProperty("startTaskWaitMs", (int)waitedMs);
+    // the subclass stops for StoppingThread::stopDelayMs (1 s)
+    EXPECT_LT(waitedMs, 500) << "startTask() waited for the subclass to stop";
+    EXPECT_TRUE( waitFor10s([&thread]() { return thread.tasksRun >= 2; }) ) << "the task started while the thread stopped did not run";
+}
+
+// The same when the thread starts the task on itself while it stops
+TEST(GenericSchedulerThread, TaskStartedOnItselfWhileThreadStopsRuns)
+{
+    StoppingThread thread;
+    thread.selfStart = true;
+
+    ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+    ASSERT_TRUE( waitUntilStarted(thread) );
+    ASSERT_TRUE( thread.quitThread(true) );
+    EXPECT_TRUE( waitFor10s([&thread]() { return thread.tasksRun >= 2; }) ) << "the task the thread started on itself while it stopped did not run";
+    EXPECT_TRUE(thread.selfStartAccepted);
+}
+
+// A quit that comes after such a task cancels it, as it cancels the queued tasks of a running thread: the thread stops
+TEST(GenericSchedulerThread, QuitWhileThreadStopsCancelsTheTaskStartedMeanwhile)
+{
+    StoppingThread thread;
+
+    ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+    ASSERT_TRUE( waitUntilStarted(thread) );
+    ASSERT_TRUE( thread.quitThread(true) );
+    ASSERT_TRUE( waitFor10s([&thread]() { return (bool)thread.stoppingNow; }) );
+    ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+    // false: the thread was stopping
+    EXPECT_FALSE( thread.quitThread(true) );
+    EXPECT_TRUE( thread.wait(10000) );
+    EXPECT_EQ(thread.tasksRun, 1);
+}
+
+// A blocking wait for a quit that allowed restarts ends when the thread restarts in place with a task started while it
+// stopped (here by the thread itself, as an afterRender callback that renders again). It joined the thread, which went
+// on with the task instead of leaving run(): the wait never ended (a quit that allows restarts, while the thread's end
+// starts a new task)
+TEST(GenericSchedulerThread, WaitForQuitEndsWhenThreadRestartsInPlace)
+{
+    StoppingThread thread;
+    thread.selfStart = true;
+
+    ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+    ASSERT_TRUE( waitUntilStarted(thread) );
+    ASSERT_TRUE( thread.quitThread(true) );
+    {
+        NatronTest::Watchdog watchdog("waitForThreadToQuit_enforce_blocking() on a thread that restarts in place");
+        // true: the quit is over (the thread restarted in place)
+        EXPECT_TRUE( thread.waitForThreadToQuit_enforce_blocking() );
+    }
+    EXPECT_TRUE( waitFor10s([&thread]() { return thread.tasksRun >= 2; }) )
+            << "the task the thread started on itself while it stopped did not run";
+    EXPECT_TRUE( thread.isRunning() );
+}
+
+// A quit without restarts that comes while the thread stops, or once it has stopped, reaches the subclass
+// (onQuitRequested(false)): a viewer scheduler quits its backup render thread there, which a render started while the
+// scheduler stopped may have started. It returned before, and the wait for the backup never ended
+TEST(GenericSchedulerThread, QuitWithoutRestartsWhileThreadStopsIsPassedOn)
+{
+    StoppingThread thread;
+
+    ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+    ASSERT_TRUE( waitUntilStarted(thread) );
+    ASSERT_TRUE( thread.quitThread(true) );
+    EXPECT_EQ(thread.quitsPassedOn, 1);
+    ASSERT_TRUE( waitFor10s([&thread]() { return (bool)thread.stoppingNow; }) );
+    ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+    // false: the thread was stopping; its restart is cancelled
+    EXPECT_FALSE( thread.quitThread(false) );
+    EXPECT_EQ(thread.quitsPassedOn, 2);
+    EXPECT_FALSE(thread.lastQuitPassedOnAllowedRestarts);
+    ASSERT_TRUE( thread.wait(10000) );
+    // and once it has stopped
+    EXPECT_FALSE( thread.quitThread(false) );
+    EXPECT_EQ(thread.quitsPassedOn, 3);
+    EXPECT_FALSE(thread.lastQuitPassedOnAllowedRestarts);
+}
+
+// A quit that drops a task that startTask() accepted tells the subclass (onQueuedTasksDropped()), whose callers may wait
+// for that task: a Write's scheduler releases its queued app.render() calls there. Here the task queued while the
+// thread stops, which a quit then cancels: the next queued Write render, which the end of the previous one launched
+// while a quit that allowed restarts (natron.quit()) stopped the thread, was cancelled by a blocking quit that came
+// meanwhile (app.closeProject(), a node's deletion), and its app.render() never returned
+TEST(GenericSchedulerThread, QuitThatCancelsTheRestartReportsTheDroppedTask)
+{
+    StoppingThread thread;
+
+    ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+    ASSERT_TRUE( waitUntilStarted(thread) );
+    ASSERT_TRUE( thread.quitThread(true) );
+    // the stub task of the quit is not a dropped task
+    EXPECT_EQ(thread.droppedNotices, 0);
+    ASSERT_TRUE( waitFor10s([&thread]() { return (bool)thread.stoppingNow; }) );
+    ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+    EXPECT_FALSE( thread.quitThread(false) );
+    EXPECT_EQ(thread.droppedNotices, 1);
+    ASSERT_TRUE( thread.wait(10000) );
+    EXPECT_EQ(thread.tasksRun, 1);
+    EXPECT_EQ(thread.droppedNotices, 1);
+}
+
+// The same for the tasks queued behind the active task of a running thread, and for those started while an abort was
+// pending, which quitThread() drops
+TEST(GenericSchedulerThread, QuitThatDropsQueuedTasksReportsThem)
+{
+    {
+        BusyThread thread;
+        ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+        ASSERT_TRUE( waitUntilStarted(thread) );
+        ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+        ASSERT_TRUE( thread.quitThread(true) );
+        EXPECT_EQ(thread.droppedNotices, 1);
+        thread.release = true;
+        ASSERT_TRUE( thread.wait(10000) );
+        EXPECT_EQ(thread.droppedNotices, 1);
+    }
+    {
+        BusyThread thread;
+        ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+        ASSERT_TRUE( waitUntilStarted(thread) );
+        // the active task ignores the abort until it is released: the next task waits for the abort's end
+        ASSERT_TRUE( thread.abortThreadedTask() );
+        ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+        ASSERT_TRUE( thread.quitThread(true) );
+        EXPECT_EQ(thread.droppedNotices, 1);
+        thread.release = true;
+        ASSERT_TRUE( thread.wait(10000) );
+        EXPECT_EQ(thread.droppedNotices, 1);
+        EXPECT_EQ(thread.tasksRun, 1);
+    }
+    {
+        // the same with an active task that ends Idle: at its end, run() moves the tasks started during the abort into
+        // the queue, which then held them behind the quit's stub, and the thread stopped without running or reporting
+        // them
+        BusyThread thread;
+        thread.endIdle = true;
+        ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+        ASSERT_TRUE( waitUntilStarted(thread) );
+        ASSERT_TRUE( thread.abortThreadedTask() );
+        ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+        ASSERT_TRUE( thread.quitThread(false) );
+        thread.release = true;
+        ASSERT_TRUE( thread.wait(10000) );
+        EXPECT_EQ(thread.tasksRun, 1);
+        EXPECT_EQ(thread.droppedNotices, 1);
+        EXPECT_FALSE( thread.hasTaskQueuedOrActive() );
+    }
 }

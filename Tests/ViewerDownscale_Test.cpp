@@ -1461,3 +1461,153 @@ TEST(ViewerPlayback, EngineDestroyedWhilePlayingAndRenderingTheCurrentFrame)
     }
     app->getTimeLine()->seekFrame(previousTime, false, NULL, eTimelineChangeReasonOtherSeek);
 }
+
+namespace {
+// Generator -> OverlayDrag, whose render takes 1.5 s, -> Viewer: the Viewer's current-frame render is still in
+// OverlayDrag's render while the test quits the Viewer's render engine
+class SlowCurrentFrame
+{
+public:
+    explicit SlowCurrentFrame(const AppInstancePtr& app)
+        : generator( nodes.create(kNatronTestPluginGenerator) )
+        , slow( nodes.create(kNatronTestPluginOverlayDrag) )
+    {
+        if (!generator || !slow) {
+            return;
+        }
+        slow->connectInput(generator, 0);
+        KnobIntPtr delay = std::dynamic_pointer_cast<KnobInt>( slow->getKnobByName("delay") );
+        if (delay) {
+            delay->setValue(1500);
+        }
+        viewer.reset( new TestViewer(app, slow) );
+    }
+
+    SlowCurrentFrame(const SlowCurrentFrame&) = delete;
+    SlowCurrentFrame& operator=(const SlowCurrentFrame&) = delete;
+
+    ~SlowCurrentFrame()
+    {
+        // the renders of a failed test end first: OverlayDrag is destroyed with the nodes
+        waitWhileRendering();
+        viewer.reset();
+    }
+
+    bool isValid() const { return viewer && viewer->isValid(); }
+
+    RenderEnginePtr engine() const
+    {
+        OutputEffectInstancePtr output = std::dynamic_pointer_cast<OutputEffectInstance>( viewer->viewer()->getNode()->getEffectInstance() );
+
+        return output ? output->getRenderEngine() : RenderEnginePtr();
+    }
+
+    // a Viewer render of the current frame, once it is in OverlayDrag's render (false if it didn't get there)
+    bool startRender()
+    {
+        engine()->renderCurrentFrameNotAsPlayback(false, true);
+
+        return waitFor([this]() { return slow->isNodeRendering(); });
+    }
+
+    // false if pred is still false after 10 s. Without processEvents, no event can ask for a render meanwhile.
+    static bool waitFor(const std::function<bool()>& pred,
+                        bool processEvents = true)
+    {
+        QElapsedTimer timer;
+        timer.start();
+        while ( !pred() && (timer.elapsed() < 10000) ) {
+            if (processEvents) {
+                QCoreApplication::processEvents();
+            }
+            QThread::msleep(1);
+        }
+
+        return pred();
+    }
+
+    void waitWhileRendering()
+    {
+        waitFor([this]() { return !slow || !slow->isNodeRendering(); });
+    }
+
+    NatronTest::NodeScope nodes;
+    NodePtr generator;
+    NodePtr slow;
+    std::unique_ptr<TestViewer> viewer;
+};
+} // anon namespace
+
+// The non-blocking quit of natron.quit() and of the end of a script (RenderEngine::quitEngine(true), through
+// Node::quitAnyProcessing_non_blocking()) stops the Viewer's current-frame scheduler thread at once, while its render
+// on the global thread pool (or its backup thread) goes on. Until that render ends, the engine has threads alive:
+// otherwise Node::areAllProcessingThreadsQuit() let the Viewer node be destroyed without waiting for it.
+TEST(ViewerPlayback, CurrentFrameRenderKeepsTheEngineAliveAfterTheQuit)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginOverlayDrag }) ) {
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    SlowCurrentFrame graph(app);
+    ASSERT_TRUE( graph.isValid() );
+    RenderEnginePtr engine = graph.engine();
+    ASSERT_TRUE( bool(engine) );
+    ASSERT_TRUE( graph.startRender() ) << "the Viewer's render did not reach OverlayDrag's render";
+
+    engine->quitEngine(true);
+    // Until the render ends, the engine has threads alive. The wait processes no events: only the main thread, which
+    // runs it, starts renders (renderCurrentFrame()), and the quit allows restarts, which would keep the scheduler
+    // thread alive (idle) after the render.
+    bool renderWithoutThreads = false;
+    EXPECT_TRUE( SlowCurrentFrame::waitFor([&engine, &graph, &renderWithoutThreads]() {
+        const bool alive = engine->hasThreadsAlive();
+        const bool rendering = graph.slow->isNodeRendering();
+        if (rendering && !alive) {
+            renderWithoutThreads = true;
+        }
+
+        return !rendering;
+    }, false) ) << "the render did not end";
+    EXPECT_FALSE(renderWithoutThreads) << "the engine had no threads alive while its render ran";
+}
+
+// After that quit, the blocking quit that does not allow restarts (Node::quitAnyProcessing_blocking(false), when the
+// project closes or the node is destroyed) found the scheduler thread stopped: it neither stopped the restarts
+// (GenericSchedulerThread::quitThread()) nor did renderCurrentFrame() check that its request was refused. A render
+// asked for then (e.g. by a parameter change while the project closes) started on the global thread pool, after the
+// waits for the renders.
+TEST(ViewerPlayback, NoCurrentFrameRenderAfterTheQuitWithoutRestarts)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginOverlayDrag }) ) {
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    SlowCurrentFrame graph(app);
+    ASSERT_TRUE( graph.isValid() );
+    RenderEnginePtr engine = graph.engine();
+    ASSERT_TRUE( bool(engine) );
+    ASSERT_TRUE( graph.startRender() ) << "the Viewer's render did not reach OverlayDrag's render";
+
+    // as at exit: the quit that allows restarts, then the blocking one that doesn't
+    engine->quitEngine(true);
+    {
+        NatronTest::Watchdog watchdog("ViewerPlayback.NoCurrentFrameRenderAfterTheQuitWithoutRestarts: the first wait");
+        engine->waitForEngineToQuit_enforce_blocking();
+    }
+    ASSERT_FALSE( engine->hasThreadsAlive() );
+    engine->quitEngine(false);
+    {
+        NatronTest::Watchdog watchdog("ViewerPlayback.NoCurrentFrameRenderAfterTheQuitWithoutRestarts: the second wait");
+        engine->waitForEngineToQuit_enforce_blocking();
+    }
+
+    // a new value, so that the render is not the cached image of the first one
+    KnobIntPtr delay = std::dynamic_pointer_cast<KnobInt>( graph.slow->getKnobByName("delay") );
+    ASSERT_TRUE( bool(delay) );
+    delay->setValue(1600);
+    engine->renderCurrentFrameNotAsPlayback(false, true);
+    EXPECT_FALSE( graph.slow->isNodeRendering() ) << "a render started after the quit without restarts";
+    EXPECT_FALSE( engine->hasThreadsAlive() ) << "a thread started after the quit without restarts";
+}

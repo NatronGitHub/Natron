@@ -54,13 +54,16 @@ BlockingBackgroundRender::blockingRender(bool enableRenderStats,
                                          int last,
                                          int frameStep)
 {
-    // avoid race condition: the code must work even if renderFullSequence() calls notifyFinished()
-    // immediately.
-    QMutexLocker locker(&_runningMutex);
-
-    assert(_running == false);
-    _running = true;
+    // _running is set before the render starts, and renderFullSequence() is called without the lock: it may call
+    // notifyFinished() before it returns, from this thread (a render that the engine refused) or another one, and the
+    // wait below then returns at once.
+    {
+        QMutexLocker locker(&_runningMutex);
+        assert(_running == false);
+        _running = true;
+    }
     _writer->renderFullSequence(true, enableRenderStats, this, first, last, frameStep);
+    QMutexLocker locker(&_runningMutex);
     // Wait for notifyFinished(), also with multithreading off (the noRenderThreads=-1 setting): the sequence
     // is rendered by the scheduler thread of the writer anyway, and the request queued by renderFullSequence()
     // points to this object until DefaultScheduler::endRender() has called notifyFinished()

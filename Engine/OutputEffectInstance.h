@@ -153,6 +153,13 @@ private:
 
 public:
 
+    /**
+     * @brief Releases the blocking callers (app.render(), BlockingBackgroundRender) of every queued render sequence, as
+     * if they had ended, and empties the queue: the render engine will render none of them (it refused the next one, or
+     * a quit dropped it). No render end (DefaultScheduler::endRender()) will release them.
+     **/
+    void releaseRenderSequenceRequests();
+
     void renderCurrentFrame(bool canAbort);
 
     void renderCurrentFrameWithRenderStats(bool canAbort);

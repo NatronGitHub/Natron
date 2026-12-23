@@ -333,13 +333,34 @@ OutputEffectInstance::launchRenderSequence(const RenderSequenceArgs& args)
     createWriterPath();
 
     ///If you want writers to render backward (from last to first), just change the flag in parameter here
-    _engine->renderFrameRange(args.blocking,
-                              args.useStats,
-                              args.firstFrame,
-                              args.lastFrame,
-                              args.frameStep,
-                              args.viewsToRender,
-                              eRenderDirectionForward);
+    if ( _engine->renderFrameRange(args.blocking,
+                                   args.useStats,
+                                   args.firstFrame,
+                                   args.lastFrame,
+                                   args.frameStep,
+                                   args.viewsToRender,
+                                   eRenderDirectionForward) ) {
+        return;
+    }
+    // The render engine refused the render: a quit is under way, or its node is going away (a quit without restarts).
+    // Nothing will render this request or the ones queued after it: their blocking callers waited forever before.
+    releaseRenderSequenceRequests();
+}
+
+void
+OutputEffectInstance::releaseRenderSequenceRequests()
+{
+    std::list<RenderSequenceArgs> released;
+    {
+        QMutexLocker k(&_outputEffectDataLock);
+        released.swap(_renderSequenceRequests);
+    }
+    // without the lock: a released caller may queue a new render at once
+    for (std::list<RenderSequenceArgs>::const_iterator it = released.begin(); it != released.end(); ++it) {
+        if (it->renderController) {
+            it->renderController->notifyFinished();
+        }
+    }
 }
 
 void

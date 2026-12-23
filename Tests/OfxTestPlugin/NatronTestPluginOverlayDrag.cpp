@@ -23,7 +23,9 @@
 // any drag (Tests/gui/test_overlay_key_undo.py). The pen up that ends a drag is counted ("OverlayDrag.penUp",
 // Tests/gui/test_overlay_time.py). It is an identity, unless its parameter "delay" is set: then its render takes that
 // many milliseconds (and leaves the output as the host gives it), so that the viewer renders while the overlay sets the
-// parameters, which queues them (#1955).
+// parameters, which queues them (#1955). When its parameter "rodDelay" is set, its region of definition is the project's
+// extent, which it reads from the host after that many milliseconds off the main thread, so that a viewer render
+// still asks the host for it while the application quits (Tests/gui/test_exit_viewer_render_running.py).
 
 #include <chrono>
 #include <cstring>
@@ -163,31 +165,38 @@ defineParams(OfxImageEffectHandle effect)
         gPropSuite->propSetString(props, kOfxParamPropDoubleType, 0, kOfxParamDoubleTypePlain);
         // they animate once a test sets a key (test_overlay_drag_undo.py)
     }
-    OfxPropertySetHandle props;
-    if (gParamSuite->paramDefine(paramSet, kOfxParamTypeInteger, "delay", &props) != kOfxStatOK) {
-        return kOfxStatFailed;
+    const char* delays[] = { "delay", "rodDelay" };
+    for (int i = 0; i < 2; ++i) {
+        OfxPropertySetHandle props;
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeInteger, delays[i], &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 0);
     }
-    gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 0);
 
     return kOfxStatOK;
 }
 
-// the "delay" parameter (milliseconds), 0 if it can't be read
+// the integer parameter name ("delay" or "rodDelay", milliseconds), 0 if it can't be read
 int
-getDelay(OfxImageEffectHandle effect)
+getDelay(OfxImageEffectHandle effect,
+         const char* name = "delay")
 {
     OfxParamSetHandle paramSet = 0;
     OfxParamHandle delay = 0;
     int ms = 0;
 
     if ( (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ||
-         (gParamSuite->paramGetHandle(paramSet, "delay", &delay, 0) != kOfxStatOK) ||
+         (gParamSuite->paramGetHandle(paramSet, name, &delay, 0) != kOfxStatOK) ||
          (gParamSuite->paramGetValue(delay, &ms) != kOfxStatOK) ) {
         return 0;
     }
 
     return ms;
 }
+
+// the thread of kOfxActionLoad, which the host calls on its main thread
+std::thread::id gMainThread;
 
 OfxStatus
 overlayDragPluginMain(const char* action,
@@ -204,6 +213,7 @@ overlayDragPluginMain(const char* action,
         gPropSuite = (const OfxPropertySuiteV1*)gHost->fetchSuite(gHost->host, kOfxPropertySuite, 1);
         gEffectSuite = (const OfxImageEffectSuiteV1*)gHost->fetchSuite(gHost->host, kOfxImageEffectSuite, 1);
         gParamSuite = (const OfxParameterSuiteV1*)gHost->fetchSuite(gHost->host, kOfxParameterSuite, 1);
+        gMainThread = std::this_thread::get_id();
 
         return (gPropSuite && gEffectSuite && gParamSuite) ? kOfxStatOK : kOfxStatErrMissingHostFeature;
     }
@@ -241,6 +251,29 @@ overlayDragPluginMain(const char* action,
         }
         // the output is the input
         gPropSuite->propSetString(outArgs, kOfxPropName, 0, kOfxImageEffectSimpleSourceClipName);
+
+        return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxImageEffectActionGetRegionOfDefinition) == 0) {
+        const int rodDelay = getDelay(effect, "rodDelay");
+        if (rodDelay <= 0) {
+            return kOfxStatReplyDefault; // the input's
+        }
+        // (not on the main thread, which would only freeze the GUI) then, as a plug-in that asks the host for
+        // something after a long computation, the project's extent
+        if (std::this_thread::get_id() != gMainThread) {
+            std::this_thread::sleep_for( std::chrono::milliseconds(rodDelay) );
+        }
+        OfxPropertySetHandle props;
+        double offset[2] = { 0., 0. };
+        double size[2] = { 0., 0. };
+        if ( (gEffectSuite->getPropertySet(effect, &props) != kOfxStatOK) ||
+             (gPropSuite->propGetDoubleN(props, kOfxImageEffectPropProjectOffset, 2, offset) != kOfxStatOK) ||
+             (gPropSuite->propGetDoubleN(props, kOfxImageEffectPropProjectSize, 2, size) != kOfxStatOK) ) {
+            return kOfxStatFailed;
+        }
+        double rod[4] = { offset[0], offset[1], offset[0] + size[0], offset[1] + size[1] };
+        gPropSuite->propSetDoubleN(outArgs, kOfxImageEffectPropRegionOfDefinition, 4, rod);
 
         return kOfxStatOK;
     }

@@ -64,8 +64,7 @@
 
 // Tests/OfxTestPlugin/NatronTestPluginOverlayInput.cpp
 #define kNatronTestPluginOverlayInput "net.natron.test.OverlayInput"
-// Tests/OfxTestPlugin/NatronTestPluginOverlayDrag.cpp: its overlay traps E, which adds 1 to its parameter x
-#define kNatronTestPluginOverlayDrag "net.natron.test.OverlayDrag"
+// kNatronTestPluginOverlayDrag (OfxTestPlugin.h): its overlay traps E, which adds 1 to its parameter x
 
 NATRON_NAMESPACE_USING
 

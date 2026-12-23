@@ -248,7 +248,6 @@ public:
     void forceRefreshPreviews();
 
     void quitAnyProcessingForAllNodes_non_blocking();
-    void quitAnyProcessingForAllNodes_blocking();
 
     /**
      * @brief For all active nodes, find all file-paths that uses the given projectPathName and if the location was valid,
@@ -325,6 +324,8 @@ public:
                              QString& output);
 
 private:
+    /// Quits the processing of the nodes, recursively (groups, Precomp projects). Blocking: waits for it, and forbids
+    /// restarts (only for clearNodesBlocking(), before the nodes are deleted).
     void quitAnyProcessingInternal(bool blocking);
 
     std::unique_ptr<NodeCollectionPrivate> _imp;
