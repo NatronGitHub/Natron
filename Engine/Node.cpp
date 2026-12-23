@@ -1588,8 +1588,8 @@ Node::removeMissingOptionsNotKeptAfterLoad()
         return isChoice && isChoice->hasMissingOptionAppendedAtLoad();
     };
     const KnobsVec& knobs = getKnobs();
-    if ( std::none_of(knobs.begin(), knobs.end(), appended) || isNodeDisabled() ) {
-        // (an instance that isn't rendered keeps the option, as at the end of a load: forgetSavedChoiceOptions())
+    if ( std::none_of(knobs.begin(), knobs.end(), appended) || isNodeDisabledIgnoringLifetime() ) {
+        // (a disabled instance keeps the option, as at the end of a load: forgetSavedChoiceOptions())
         return;
     }
     // The plug-in has been told of the loaded values (the value changes of loadKnobs(), or notifyKnobChangesSince()
@@ -6899,16 +6899,31 @@ Node::isLifetimeActivated(int *firstFrame,
 bool
 Node::isNodeDisabled() const
 {
+    return isNodeDisabled_internal(true);
+}
+
+bool
+Node::isNodeDisabledIgnoringLifetime() const
+{
+    return isNodeDisabled_internal(false);
+}
+
+bool
+Node::isNodeDisabled_internal(bool atCurrentFrame) const
+{
     KnobBoolPtr b = _imp->disableNodeKnob.lock();
     bool thisDisabled = b ? b->getValue() : false;
-    NodeGroup* isContainerGrp = dynamic_cast<NodeGroup*>( getGroup().get() );
+    const NodeGroupPtr isContainerGrp = std::dynamic_pointer_cast<NodeGroup>( getGroup() );
 
     if (isContainerGrp) {
-        return thisDisabled || isContainerGrp->getNode()->isNodeDisabled();
+        return thisDisabled || isContainerGrp->getNode()->isNodeDisabled_internal(atCurrentFrame);
     }
     NodePtr ioContainer = getIOContainer();
     if (ioContainer) {
-        return ioContainer->isNodeDisabled();
+        return ioContainer->isNodeDisabled_internal(atCurrentFrame);
+    }
+    if (!atCurrentFrame) {
+        return thisDisabled;
     }
 
     int lifeTimeFirst, lifeTimeEnd;

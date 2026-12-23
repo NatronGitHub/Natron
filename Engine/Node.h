@@ -253,8 +253,8 @@ private:
     // the saved values over those of a script outside a load), and the plug-in was told: as at the end of a load, it
     // computes its clip preferences, where a menu whose missing option the load appended keeps it if the plug-in sets
     // its options, even to the same ones; the others lose it (KnobChoice::removeMissingOptionAppendedAtLoad()), and the
-    // plug-in is told of their new values. An instance that isn't rendered (isNodeDisabled()) keeps it, as at the end
-    // of a load (forgetSavedChoiceOptions())
+    // plug-in is told of their new values. A disabled instance (isNodeDisabledIgnoringLifetime()) keeps it, as at the
+    // end of a load (forgetSavedChoiceOptions())
     void removeMissingOptionsNotKeptAfterLoad();
 
     // The choice whose value saved is, if saved is the helper string of a multi-plane choice of Natron 2.0-2.2 (the
@@ -1273,7 +1273,13 @@ public:
 
     bool onEffectKnobValueChanged(KnobI* what, ValueChangedReasonEnum reason);
 
+    // Not rendered at the current frame: disabled (its Disable parameter, or a disabled Group or Read or Write node
+    // that contains it), or outside its lifetime
     bool isNodeDisabled() const;
+
+    // Disabled at every frame (isNodeDisabled() without the lifetime): the metadata, which doesn't depend on the
+    // frame, is the plug-in's only if this is false (EffectInstance::getPreferredMetadata_public())
+    bool isNodeDisabledIgnoringLifetime() const;
 
     void setNodeDisabled(bool disabled);
 
@@ -1365,6 +1371,9 @@ public:
     void findPluginFormatKnobs();
 
 private:
+
+    // isNodeDisabled(), with the lifetime at the current frame or without
+    bool isNodeDisabled_internal(bool atCurrentFrame) const;
 
     void initializeDefaultKnobs(bool loadingSerialization);
 

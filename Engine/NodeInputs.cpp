@@ -2057,12 +2057,12 @@ Node::forgetSavedChoiceOptions()
 {
     std::vector<KnobIPtr> changed;
     const KnobsVec& knobs = getKnobs();
-    // An instance that isn't rendered, because the user disabled it (its Disable parameter, a disabled Group or Read
-    // or Write node that contains it, a frame outside its lifetime), gets no getClipPreferences action
+    // An instance that isn't rendered because the user disabled it (its Disable parameter, a disabled Group or Read
+    // or Write node that contains it) gets no getClipPreferences action
     // (EffectInstance::getPreferredMetadata_public()), where a layer menu sets its options: its menus keep the missing
     // option that the load appended, which the plug-in reads and keeps once it renders it again, as when the input
     // loses the layer
-    const bool removeAppendedOptions = !isNodeDisabled();
+    const bool removeAppendedOptions = !isNodeDisabledIgnoringLifetime();
     {
         // what the load restores (the loaded values, the defaults of missing options) is not reported to the caller's
         // KnobHolder::ValueChangesRecorder, if any (ProjectPrivate::restoreFromSerialization()); what the plug-in then

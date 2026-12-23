@@ -895,7 +895,7 @@ public:
      * (MissingKeyframeOption::defaultAtLoadEnd). A menu with fixed options whose active entry is still missing (the
      * load gave it the default, choiceRestoration()) gets a warning too. With removeAppendedOption, the missing option
      * that the load appended is removed first if the plug-in didn't keep it (removeMissingOptionAppendedAtLoad());
-     * without, it stays, with its flag (an instance that isn't rendered: Node::isNodeDisabled()). True if the value
+     * without, it stays, with its flag (a disabled instance: Node::isNodeDisabledIgnoringLifetime()). True if the value
      * changed: the caller tells the plug-in, which saw the old value.
      **/
     bool forgetSavedOption(bool removeAppendedOption);

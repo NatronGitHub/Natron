@@ -68,6 +68,7 @@ GCC_DIAG_ON(unused-parameter)
 #include "Engine/NodeGroup.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/Project.h"
+#include "Engine/TimeLine.h"
 
 #include "OfxTestPlugin.h"
 #include "TestUtils.h"
@@ -1214,6 +1215,65 @@ TEST(OfxChoiceRestore, MissingOptionOfADisabledNodeIsKept)
         ASSERT_NO_FATAL_FAILURE( expectKeptOnDemandZ( choiceOf(loadedNode) ) );
         expectKeptOnceEnabled(loadedNode, loadedDisabled);
     }
+}
+
+// A node outside its lifetime at the frame where its metadata is computed (here, the frame at which its project was
+// saved) is rendered at the frames of its lifetime with that metadata, which doesn't depend on the frame (nothing
+// recomputes it when the timeline enters the lifetime): it gets its plug-in's clip preferences, where a layer menu
+// sets its options and keeps the missing option that the load appended. Before, the metadata, computed without the
+// plug-in, stayed the default inside the lifetime, and the menu kept the options of the describe.
+TEST(OfxChoiceRestore, NodeOutsideItsLifetimeGetsItsClipPreferences)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginChoiceRestore) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginChoiceRestore);
+
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+    project->resetProject();
+    struct FrameScope
+    {
+        const TimeLinePtr timeline;
+        const SequenceTime frame;
+        ~FrameScope() { timeline->seekFrame(frame, false, NULL, eTimelineChangeReasonOtherSeek); }
+    } const frameScope = { app->getTimeLine(), app->getTimeLine()->currentFrame() };
+    std::string nodeName;
+    {
+        NodePtr node = NatronTest::createNode(kNatronTestPluginChoiceRestore);
+        ASSERT_TRUE( bool(node) );
+        nodeName = node->getFullyQualifiedName();
+        KnobChoicePtr menu = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("keptOnDemand") );
+        ASSERT_TRUE( bool(menu) );
+        menu->setValue(2); // W, saved as Z below
+        const KnobBoolPtr enableLifetime =
+            std::dynamic_pointer_cast<KnobBool>( node->getKnobByName(kEnableLifeTimeNodeKnobName) );
+        const KnobIntPtr lifetime = std::dynamic_pointer_cast<KnobInt>( node->getKnobByName(kLifeTimeNodeKnobName) );
+        ASSERT_TRUE(enableLifetime && lifetime);
+        lifetime->setValues(10, 20, ViewSpec::all(), eValueChangedReasonUserEdited);
+        enableLifetime->setValue(true);
+    }
+    app->getTimeLine()->seekFrame(1, false, NULL, eTimelineChangeReasonOtherSeek);
+    const QString name = QString::fromUtf8("Lifetime.ntp");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject(dir, name, &savedPath, eProjectFileFormatText) );
+    const std::string text = withSavedText(NatronTest::readFile(savedPath).toStdString(), "keptOnDemand", "z");
+    ASSERT_TRUE( NatronTest::writeFile( savedPath, QByteArray( text.data(), (int)text.size() ) ) );
+    const int set = NatronTestPlugin::counter("ChoiceRestore.keptOnDemand.set");
+    ASSERT_TRUE( project->loadProject(dir, name) );
+    EXPECT_EQ( 1, app->getTimeLine()->currentFrame() );
+    const NodePtr loadedNode = project->getNodeByFullySpecifiedName(nodeName);
+    ASSERT_TRUE( bool(loadedNode) );
+    EXPECT_TRUE( loadedNode->isNodeDisabled() ); // not rendered at frame 1
+    EXPECT_FALSE( loadedNode->isNodeDisabledIgnoringLifetime() );
+    const KnobChoicePtr menu = std::dynamic_pointer_cast<KnobChoice>( loadedNode->getKnobByName("keptOnDemand") );
+    EXPECT_LT( set, NatronTestPlugin::counter("ChoiceRestore.keptOnDemand.set") );
+    ASSERT_NO_FATAL_FAILURE( expectKeptOnDemandZ(menu) );
+    EXPECT_FALSE( menu->hasFixedOptions() );
 }
 
 // A menu that keeps its missing option and has no options in its describe (the Support library's menus of layers, such
