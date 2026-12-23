@@ -134,11 +134,14 @@ jobs:
           NATRON_REPO_NO_LOCAL_BUILD=1 ${GITHUB_WORKSPACE}/.github/workflows/install_natron_pacman_repo.sh ${GITHUB_WORKSPACE} ${GITHUB_WORKSPACE}/natron_pacman_repo
           # gtest (Google Test, for Tests.exe) is a dependency of natron-build-deps-common 2026.11-6, which
           # the package repository zips up to 20261126-2 predate: also install it by name (MSYS2's package)
-          pacman -S --needed --noconfirm --overwrite "*" ${MINGW_PACKAGE_PREFIX}-natron-build-deps-qt5 ${MINGW_PACKAGE_PREFIX}-gtest
+          # The ARM64 packages bundle the software OpenGL of MSYS2's mesa (build-Windows-installer.sh)
+          MESA=""
+          if [ "${MSYSTEM_CARCH}" = aarch64 ]; then MESA=${MINGW_PACKAGE_PREFIX}-mesa; fi
+          pacman -S --needed --noconfirm --overwrite "*" ${MINGW_PACKAGE_PREFIX}-natron-build-deps-qt5 ${MINGW_PACKAGE_PREFIX}-gtest ${MESA}
           # With --noconfirm, pacman silently skips a target whose dependencies
           # cannot be resolved and exits 0: check that it was really installed.
-          if ! pacman -Q ${MINGW_PACKAGE_PREFIX}-natron-build-deps-qt5 ${MINGW_PACKAGE_PREFIX}-gtest; then
-            echo "::error::${MINGW_PACKAGE_PREFIX}-natron-build-deps-qt5 or ${MINGW_PACKAGE_PREFIX}-gtest could not be installed (unresolvable dependencies, see above)"
+          if ! pacman -Q ${MINGW_PACKAGE_PREFIX}-natron-build-deps-qt5 ${MINGW_PACKAGE_PREFIX}-gtest ${MESA}; then
+            echo "::error::${MINGW_PACKAGE_PREFIX}-natron-build-deps-qt5, ${MINGW_PACKAGE_PREFIX}-gtest or ${MESA:-mesa} could not be installed (unresolvable dependencies, see above)"
             exit 1
           fi
 
@@ -371,9 +374,8 @@ jobs:
               echo "::error::bin/${d} has no [InstallDelete] entry in Natron.iss"; errors=1
             fi
           done
-          # all the components of the [Components] section, but sgl (Mesa) only in the x64 Setup.exe
-          # (#if NatronArch == "x64" in Natron.iss)
-          COMPONENTS=$(sed -n -e '/^\[Components\]/,/^\[/s/^Name: "\([a-z]*\)";.*/\1/p' "$ISS" | { if [ "${MSYSTEM_CARCH}" = x86_64 ]; then cat; else grep -v -x sgl; fi; } | paste -s -d, -)
+          # all the components of the [Components] section, sgl (Mesa's software OpenGL) included
+          COMPONENTS=$(sed -n -e '/^\[Components\]/,/^\[/s/^Name: "\([a-z]*\)";.*/\1/p' "$ISS" | paste -s -d, -)
           echo "Components: ${COMPONENTS}"
           setup() { # setup <log name>
             # (no MSYS2 path conversion of the /OPTIONS)
@@ -438,6 +440,10 @@ jobs:
           touch "${APP}/Plugins/OFX/Natron/UserTest.ofx.bundle/keep"
           setup setup-2.log || exit 1
           check_installed
+          # sgl: every DLL of bin/mesa also in bin/
+          for f in "${INSTALLER_DIR}"/bin/mesa/*.dll; do
+            if ! cmp -s "$f" "${APP}/bin/${f##*/}"; then echo "::error::the sgl component did not install bin/mesa/${f##*/} into bin/"; errors=1; fi
+          done
           if [ -e "${APP}/bin/natron-stale-test-1.dll" ]; then echo "::error::the upgrade left a stale DLL in bin/"; errors=1; fi
           for g in ${OLD_GMICS}; do
             if [ -e "${APP}/Plugins/OFX/Natron/$g" ]; then echo "::error::the upgrade left the old $g"; errors=1; fi

@@ -47,6 +47,7 @@
 #endif
 
 #include "Engine/CLArgs.h"
+#include "Global/SoftwareOpenGL.h"
 
 NATRON_NAMESPACE_USING
 
@@ -136,6 +137,15 @@ int main(int argc, char *argv[])
 #endif
 
 #ifdef Q_OS_WIN
+    {
+        // before the first OpenGL context, when Mesa picks its driver: Mesa, if bin has it, runs on the CPU
+        wchar_t exePath[MAX_PATH];
+        const DWORD n = GetModuleFileNameW(NULL, exePath, MAX_PATH);
+        if ( (n > 0) && (n < MAX_PATH) ) {
+            preferMesaSoftwareRenderer( QFileInfo( QString::fromWCharArray(exePath, n) ).absolutePath() );
+        }
+    }
+
     // Setup Windows console output
     QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
     bool enableConsoleWindow = settings.value( QString::fromUtf8("enableConsoleWindow"), false ).toBool();

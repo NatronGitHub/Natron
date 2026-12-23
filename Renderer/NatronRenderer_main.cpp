@@ -44,6 +44,11 @@
 
 #include "Engine/AppManager.h"
 #include "Engine/CLArgs.h"
+#include "Global/SoftwareOpenGL.h"
+
+#ifdef Q_OS_WIN
+#include <windows.h> // GetModuleFileNameW
+#endif
 
 NATRON_NAMESPACE_USING
 
@@ -108,6 +113,17 @@ extern "C" {
                 }
 #             endif
             }
+        }
+    }
+#endif
+
+#ifdef Q_OS_WIN
+    {
+        // before the first OpenGL context, when Mesa picks its driver: Mesa, if bin has it, runs on the CPU
+        wchar_t exePath[MAX_PATH];
+        const DWORD n = GetModuleFileNameW(NULL, exePath, MAX_PATH);
+        if ( (n > 0) && (n < MAX_PATH) ) {
+            preferMesaSoftwareRenderer( QFileInfo( QString::fromWCharArray(exePath, n) ).absolutePath() );
         }
     }
 #endif

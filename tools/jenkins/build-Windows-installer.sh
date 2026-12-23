@@ -43,9 +43,20 @@ popd () {
 # List the DLLs to bundle, from the import tables of the binaries (updateBuildOptions first, for
 # TMP_BINARIES_PATH). The FFmpeg, LibRaw and (COMMERCIAL) libheif and libtiff of the licence come
 # first, as on PATH at run time (common.sh). An empty LIBHEIF_PATH or LIBTIFF_PATH adds no entry.
+# On ARM64, the software OpenGL of bin/mesa/ is MSYS2's mesa package (see the Mesa block below):
+# genDllVersions.sh lists its opengl32.dll and the DLLs it needs that bin/ doesn't have (MESA_DLL).
 updateBuildOptions
+MESA_ROOT=""
+if [ "$ARCH" = "aarch64" ]; then
+    if ! pacman -Q "${MINGW_PACKAGE_PREFIX}-mesa" > /dev/null 2>&1; then
+        echo "Error: ${MINGW_PACKAGE_PREFIX}-mesa is not installed: the ARM64 packages bundle its software OpenGL (pacman -S ${MINGW_PACKAGE_PREFIX}-mesa)"
+        exit 1
+    fi
+    MESA_ROOT="$SDK_HOME/bin/opengl32.dll"
+fi
 env MINGW_PREFIX="$SDK_HOME" TMP_BINARIES_PATH="$TMP_BINARIES_PATH" PYVER="$PYVER" QT_VERSION_MAJOR="${QT_VERSION_MAJOR}" NATRON_LICENSE="$NATRON_LICENSE" \
-    FFMPEG_PATH="$FFMPEG_PATH" DLL_SEARCH_DIRS="$FFMPEG_PATH/bin:$LIBRAW_PATH/bin:${LIBHEIF_PATH:+$LIBHEIF_PATH/bin:}${LIBTIFF_PATH:+$LIBTIFF_PATH/bin:}$SDK_HOME/bin" ./genDllVersions.sh
+    FFMPEG_PATH="$FFMPEG_PATH" DLL_SEARCH_DIRS="$FFMPEG_PATH/bin:$LIBRAW_PATH/bin:${LIBHEIF_PATH:+$LIBHEIF_PATH/bin:}${LIBTIFF_PATH:+$LIBTIFF_PATH/bin:}$SDK_HOME/bin" \
+    MESA_ROOT="$MESA_ROOT" ./genDllVersions.sh
 
 source dllVersions.sh
 
@@ -323,12 +334,16 @@ if [ -x "${NATRON_PYTHON}" ]; then
 fi
 
 
-# Mesa's opengl32.dll goes to bin/mesa/, not bin/: a user whose OpenGL driver is not good enough
-# can fall back on a software renderer, with the installer's optional component (Natron.iss, sgl),
-# or, with the portable zip, by copying it to bin/ (getstarted-installation-windows.rst).
-# natron-windows-mesa only has x86 builds. On ARM64, MSYS2's mesa package (opengl32.dll and
-# libgallium_wgl.dll, with their dependencies) should be bundled instead, which is not done yet
-# (#1494): the ARM64 packages have no software OpenGL.
+# Mesa's software OpenGL goes to bin/mesa/, not bin/: a user whose OpenGL driver is not good enough
+# can fall back on it, with the installer's optional component (Natron.iss, sgl), or, with the
+# portable zip, by copying every DLL of bin/mesa/ to bin/ (getstarted-installation-windows.rst).
+# x86_64: the opengl32.dll of natron-windows-mesa (Mesa 11.2.2, LLVM linked statically), alone.
+# ARM64 (natron-windows-mesa only has x86 builds): MSYS2's mesa package, its opengl32.dll, the
+# libgallium_wgl.dll that it loads and the DLLs they need that bin/ doesn't have (LLVM's...), as
+# genDllVersions.sh listed them (MESA_DLL), with the licence files of their MSYS2 packages in
+# docs/licenses/<package>/, as the Linux packages have those of their desktop libraries
+# (build-Linux-installer.sh).
+mkdir -p "${TMP_PORTABLE_DIR}/bin/mesa"
 if [ "$ARCH" = "x86_64" ]; then
     MESA_SHA256=123500be4539357c8055c7057cf5a11ef2557b893bee2458f595b5febff5dce5
     if [ ! -d "$SRC_PATH/natron-windows-mesa" ]; then
@@ -343,10 +358,38 @@ if [ "$ARCH" = "x86_64" ]; then
         )
     fi
 
-    mkdir -p "${TMP_PORTABLE_DIR}/bin/mesa"
     cp "$SRC_PATH/natron-windows-mesa/win${BITS}/opengl32.dll" "${TMP_PORTABLE_DIR}/bin/mesa/"
+elif [ "$ARCH" = "aarch64" ]; then
+    if [ "${#MESA_DLL[@]}" = 0 ]; then
+        echo "Error: genDllVersions.sh listed no DLL of Mesa's software OpenGL (MESA_DLL)"
+        exit 1
+    fi
+    for f in "${MESA_DLL[@]}"; do
+        cp "$f" "${TMP_PORTABLE_DIR}/bin/mesa/"
+        if ! pkg="$(pacman -Qqo "$f" 2> /dev/null)"; then
+            echo "Error: $f (for bin/mesa) belongs to no MSYS2 package, its licence is unknown"
+            exit 1
+        fi
+        echo "* bin/mesa: $(basename "$f") from $pkg"
+        # (each package's licence files once)
+        [ ! -d "${TMP_PORTABLE_DIR}/docs/licenses/$pkg" ] || continue
+        # (the files of share/licenses/<name>/, the licence directory of MSYS2's packages, keeping
+        # their subdirectories, e.g. mesa's exceptions/)
+        lics="$(pacman -Qlq "$pkg" | grep "^${MINGW_PREFIX}/share/licenses/[^/]*/." | while read -r l; do [ ! -f "$l" ] || echo "$l"; done)"
+        if [ -z "$lics" ]; then
+            echo "Error: the MSYS2 package $pkg (of $f, for bin/mesa) has no licence file in ${MINGW_PREFIX}/share/licenses"
+            exit 1
+        fi
+        while read -r l; do
+            rel="${l#"${MINGW_PREFIX}"/share/licenses/*/}"
+            mkdir -p "$(dirname "${TMP_PORTABLE_DIR}/docs/licenses/$pkg/$rel")"
+            cp "$l" "${TMP_PORTABLE_DIR}/docs/licenses/$pkg/$rel"
+        done <<< "$lics"
+        echo "  licence files of $pkg in docs/licenses/$pkg: $(echo "$lics" | xargs -n 1 basename | tr '\n' ' ')"
+    done
 else
-    echo "Warning: no software OpenGL (Mesa opengl32.dll) for $WIN_ARCH yet (#1494)"
+    echo "Error: no software OpenGL (Mesa) for ARCH=$ARCH"
+    exit 1
 fi
 
 # Generate documentation
@@ -380,13 +423,15 @@ echo "Done"
 (cd "${TMP_PORTABLE_DIR}" && find . -type d -name .git -prune -exec rm -rf {} \;)
 
 # every bundled library has a licence entry (#2228)
-"$CWD"/check-licenses.sh "$TMP_PATH/Natron" "${TMP_PORTABLE_DIR}/bin" "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron/"*.ofx.bundle/Contents/"${OFX_ARCHDIR}"
+# (bin/mesa too: the DLLs of the software OpenGL)
+"$CWD"/check-licenses.sh "$TMP_PATH/Natron" "${TMP_PORTABLE_DIR}/bin" "${TMP_PORTABLE_DIR}/bin/mesa" "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron/"*.ofx.bundle/Contents/"${OFX_ARCHDIR}"
 # The corresponding source of the package (#2366): no LGPL library linked statically (each tree
 # was checked before stripping, in strip_binaries; this covers the files copied after), then
 # SOURCES.txt (where the source is, on SourceForge) and the manifest of every source, which the
-# maintainer's "tools/license/source-archive.sh stage" reads to upload the sources (bin/mesa's
-# opengl32.dll, Mesa and LLVM from natron-windows-mesa.tar.xz, is under the MIT and Apache 2.0
-# licences: no source needed)
+# maintainer's "tools/license/source-archive.sh stage" reads to upload the sources (on x86_64,
+# bin/mesa's opengl32.dll, Mesa and LLVM from natron-windows-mesa.tar.xz, is under the MIT and
+# Apache 2.0 licences: no source needed; on ARM64, bin/mesa's DLLs are MSYS2's, listed with their
+# packages like those of bin/)
 "$LICENSE_TOOLS"/check-static-lgpl.sh "${TMP_PORTABLE_DIR}"
 source_archive_git=()
 for d in "$TMP_PATH"/openfx-io "$TMP_PATH"/openfx-misc "$TMP_PATH"/openfx-arena "$TMP_PATH"/openfx-gmic; do
