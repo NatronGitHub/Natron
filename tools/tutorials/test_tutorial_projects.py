@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Unit tests of make_tutorial_projects.py and check_tutorial_project.py, without Natron.
+"""Unit tests of make_tutorial_projects.py, check_tutorial_project.py and of set_params and the
+clear_project_path splice of the User Guide's Documentation/source/guide/tutorial_project.py, without Natron.
 
 A fake NatronRenderer (a Python script) stands for Natron: it runs the generators with Python, and
 for the load check prints the line of a passing project unless the project holds UNLOADABLE.
@@ -24,6 +25,10 @@ import zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_tutorial_project as check  # noqa: E402  # pyright: ignore[reportMissingImports]  (next to this file)
 import make_tutorial_projects as make  # noqa: E402  # pyright: ignore[reportMissingImports]
+
+GUIDE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Documentation", "source", "guide")
+sys.path.insert(0, GUIDE)
+import tutorial_project  # noqa: E402  # pyright: ignore[reportMissingImports]  (the User Guide's generators' helper)
 
 FAKE_RENDERER = """\
 #!%s
@@ -317,6 +322,146 @@ class RunAllTest(unittest.TestCase):
         with contextlib.redirect_stderr(stderr):
             self.assertEqual(make.main(["run", "--renderer", self.renderer, "--out", self.dest, self.root]), 1)
         self.assertIn("Error: openfx-misc/B/tutorial/make_fails.py failed", stderr.getvalue())
+
+
+class HelperParam:
+    """A parameter of a fake node, for tutorial_project.set_params."""
+
+    def __init__(self, dimensions: int = 1):
+        self.values = [None] * dimensions
+
+    def getNumDimensions(self) -> int:  # noqa: N802  (Natron's name)
+        return len(self.values)
+
+    def set(self, value) -> None:
+        self.values = [value] * len(self.values)
+
+    def setValue(self, value, dimension: int) -> None:  # noqa: N802
+        self.values[dimension] = value
+
+
+class HelperChoiceParam(HelperParam):
+    """A choice parameter: an option ID that it lacks keeps the old value."""
+
+    OPTIONS = ("over", "plus")
+
+    def set(self, value) -> None:
+        if isinstance(value, int):
+            if 0 <= value < len(self.OPTIONS):
+                self.values = [self.OPTIONS[value]]
+        elif value in self.OPTIONS:
+            self.values = [value]
+
+    def getValueID(self) -> str:  # noqa: N802
+        return self.values[0]
+
+    def getNumOptions(self) -> int:  # noqa: N802
+        return len(self.OPTIONS)
+
+
+class HelperNode:
+    """A node with a choice parameter, a colour and a number."""
+
+    def __init__(self):
+        self.params = {"operation": HelperChoiceParam(), "color": HelperParam(4), "size": HelperParam()}
+
+    def getParam(self, name: str):  # noqa: N802
+        return self.params.get(name)
+
+    def getScriptName(self) -> str:  # noqa: N802
+        return "Node1"
+
+
+class SetParamsTest(unittest.TestCase):
+    """tutorial_project.set_params: choice option IDs, indices, tuples and lists."""
+
+    def setUp(self):
+        engine = type("NatronEngine", (), {"ChoiceParam": HelperChoiceParam})
+        sys.modules["NatronEngine"] = engine  # type: ignore[assignment]
+        self.addCleanup(sys.modules.pop, "NatronEngine", None)
+        self.node = HelperNode()
+
+    def test_values(self):
+        """An option ID or index, a list or tuple per dimension, a number for all of them."""
+        tutorial_project.set_params(self.node, {"operation": "plus", "color": [0.1, 0.2, 0.3, 1.0], "size": 3})
+        self.assertEqual(self.node.params["operation"].values, ["plus"])
+        self.assertEqual(self.node.params["color"].values, [0.1, 0.2, 0.3, 1.0])
+        self.assertEqual(self.node.params["size"].values, [3])
+        tutorial_project.set_params(self.node, {"operation": 0, "color": 0.5})
+        self.assertEqual(self.node.params["operation"].values, ["over"])
+        self.assertEqual(self.node.params["color"].values, [0.5] * 4)
+
+    def test_choice_index(self):
+        """A choice is set by option index; an index it lacks stops."""
+        tutorial_project.set_params(self.node, {"operation": 1})
+        self.assertEqual(self.node.params["operation"].values, ["plus"])
+        for wrong in (2, -1):
+            with self.subTest(value=wrong), self.assertRaises(SystemExit):
+                tutorial_project.set_params(self.node, {"operation": wrong})
+        self.assertEqual(self.node.params["operation"].values, ["plus"])
+
+    def test_choice_other_values(self):
+        """A choice takes only an option ID or index: a boolean, a float or a tuple stops."""
+        for wrong in (True, 1.0, (1,), [0]):
+            with self.subTest(value=wrong), self.assertRaises(SystemExit):
+                tutorial_project.set_params(self.node, {"operation": wrong})
+        self.assertEqual(self.node.params["operation"].values, [None])
+
+    def test_stops(self):
+        """A missing option ID, a tuple or list of the wrong length, or a missing parameter stops."""
+        for values in ({"operation": "minus"}, {"color": (1.0, 1.0, 1.0)}, {"color": [1.0] * 5}, {"blur": 1}):
+            with self.subTest(values=values):
+                with self.assertRaises(SystemExit):
+                    tutorial_project.set_params(self.node, values)
+
+
+class ClearProjectPathTest(unittest.TestCase):
+    """tutorial_project.clear_project_path: the [Project] folder emptied in a binary .ntp file, or nothing to do."""
+
+    PATHS = b"<Name>OCIO</Name><Value></Value><Name>Project</Name><Value>/p</Value>"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.target = os.path.join(self.tmp.name, "p.ntp")
+
+    def clear(self, data: bytes) -> bytes:
+        """Runs clear_project_path on a file that holds data, and returns the file's new content."""
+        with open(self.target, "wb") as f:
+            f.write(data)
+        tutorial_project.clear_project_path(self.target)
+        with open(self.target, "rb") as f:
+            return f.read()
+
+    def test_encode_length(self):
+        """Lengths are a byte count then the little-endian magnitude."""
+        self.assertEqual(tutorial_project.encode_length(0), b"\x00")
+        self.assertEqual(tutorial_project.encode_length(66), b"\x01\x42")
+        self.assertEqual(tutorial_project.encode_length(300), b"\x02\x2c\x01")
+
+    def test_empties_project(self):
+        """The string and its length are replaced, the rest is kept."""
+        empty = tutorial_project.EMPTY_PATHS
+        self.assertEqual(self.clear(b"head" + tutorial_project.encode_length(len(self.PATHS)) + self.PATHS + b"tail"),
+                         b"head" + tutorial_project.encode_length(len(empty)) + empty + b"tail")
+
+    def test_checks_the_length(self):
+        """A projectPaths string without its length before it stops."""
+        with self.assertRaises(SystemExit):
+            self.clear(b"x" + self.PATHS)
+
+    def test_without_project(self):
+        """A file with no [Project] entry, as Natron now saves, is kept."""
+        data = b"head\x01\x20<Name>OCIO</Name><Value></Value>tail"
+        self.assertEqual(self.clear(data), data)
+
+    def test_stops_on_other_entries(self):
+        """Two projectPaths strings, or a [Project] entry of another form."""
+        one = tutorial_project.encode_length(len(self.PATHS)) + self.PATHS
+        for data in (one + one, b"<Name>OCIO</Name><Value>/a</Value><Name>Project</Name><Value>/p</Value>"):
+            with self.subTest(data=data):
+                with self.assertRaises(SystemExit):
+                    self.clear(data)
 
 
 if __name__ == "__main__":

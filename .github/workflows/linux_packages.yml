@@ -456,9 +456,10 @@ jobs:
         d=$(mktemp -d)
         tar -xJf dist/*.tar.xz -C "$d"
         P=$(echo "$d"/*-no-installer)
-        # a clean environment, with a new empty HOME, as a user would run it (the generators get their own HOME)
+        # a clean environment, with a new empty HOME, as a user would run it (the generators get their own HOME);
+        # the natron OpenColorIO config, which the archive bundles (it has no blender config: a Write node then fails)
         env -i HOME="$d" PATH=/usr/bin:/bin LANG=C.UTF-8 \
-            OCIO="$P/Resources/OpenColorIO-Configs/blender/config.ocio" \
+            OCIO="$P/Resources/OpenColorIO-Configs/natron/config.ocio" \
             python3 tools/tutorials/make_tutorial_projects.py run --renderer "$P/NatronRenderer" --out tutorials \
             --forbid "$d" --forbid "$GITHUB_WORKSPACE" Documentation plugins/openfx-io plugins/openfx-misc \
             plugins/openfx-arena plugins/openfx-gmic && status=0 || status=$?

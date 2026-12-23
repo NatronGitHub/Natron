@@ -718,11 +718,19 @@ PyPlugs it uses). A generator must remove them: empty ``[OCIO]`` in the
 ``projectPaths`` project parameter before saving, then empty the saved
 ``[Project]`` value in the file, and load the result again to check it.
 openfx-misc's tutorial generators share these steps in
-``doc/tutorial_project.py``: ``start_project`` saves the empty project
-before the nodes are created, so that ``[Project]`` is the project's folder
-while the Read nodes are made; ``finish_project`` saves it with no absolute
-path (it calls ``clear_ocio_path``, saves, then calls ``clear_project_path``);
-and ``load_project`` loads it again and checks it. These helpers don't remove
+``doc/tutorial_project.py``. The User Guide's own tutorials have theirs next
+to their pages, ``Documentation/source/guide/make_<page>-tutorial.py`` for
+``tutorials-<page>.rst``, and share
+``Documentation/source/guide/tutorial_project.py``, which is kept in step
+with openfx-misc's. These generators write no zip file, so the runner zips
+their folder as ``<page>-tutorial.zip``, the same names as openfx-misc's
+``<plug-in>-tutorial.zip``; each folder holds a ``README.txt`` that says
+which files stand in for the reader's own and where those go. Both helpers
+work the same way: ``start_project`` saves the empty project before the
+nodes are created, so that ``[Project]`` is the project's folder while the
+Read nodes are made; ``finish_project`` saves it with no absolute path (it
+calls ``clear_ocio_path``, saves, then calls ``clear_project_path``); and
+``load_project`` loads it again and checks it. These helpers don't remove
 the install path of a PyPlug, so a tutorial project that uses a PyPlug needs
 that step too; none of the current ones does.
 

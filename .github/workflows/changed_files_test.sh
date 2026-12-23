@@ -57,6 +57,8 @@ check "tools/tart/provision.sh is kept" "$base" "$(change tools/tart/provision.s
 check "tools/tart/check-minos.sh is kept" "$base" "$(change tools/tart/check-minos.sh)" "build=true cxx=false"
 check "the plug-in tutorials script is kept" "$base" "$(change Documentation/source/_ext/natron_plugin_tutorials.py)" "build=true cxx=false"
 check "its unit test is kept" "$base" "$(change Documentation/source/_ext/test_natron_plugin_tutorials.py)" "build=true cxx=false"
+check "the User Guide's tutorial helper is kept" "$base" "$(change Documentation/source/guide/tutorial_project.py)" "build=true cxx=false"
+check "a tutorial generator is not" "$base" "$(change Documentation/source/guide/make_hsvtool-tutorial.py)" "build=false cxx=false"
 check "another docs extension is not" "$base" "$(change Documentation/source/_ext/natron_katex.py)" "build=false cxx=false"
 check "C++" "$base" "$(change Engine/Node.cpp)" "build=true cxx=true"
 check "C++ and docs" "$base" "$(change Engine/Node.cpp Documentation/source/index.rst)" "build=true cxx=true"

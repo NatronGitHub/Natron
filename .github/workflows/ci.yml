@@ -39,7 +39,8 @@ on:
     # tools/tart (macOS VM builds) except provision.sh, whose Mesa version
     # tools/license/check-bundled-licenses_test.sh checks, and check-minos.sh (both are in
     # the macOS SDK's definition, whose pins unix_test checks); and kept in the documentation, the
-    # script that copies the plug-in tutorials and its unit test, which the Linux job runs. Never leave out a path that a
+    # script that copies the plug-in tutorials and its unit test, and the User Guide's tutorial helper
+    # (tools/tutorials tests it), which the Linux job runs. Never leave out a path that a
     # step reads (tools/MacPorts: the macOS job; tools/docker, tools/jenkins, tools/MINGW-packages: the
     # licence and package script tests). A later pattern overrides an earlier one. changed_files.sh has
     # the same list, for pull requests and merge groups (changed_files_test.sh checks it).
@@ -62,6 +63,7 @@ on:
       - 'tools/tart/check-minos.sh'
       - 'Documentation/source/_ext/natron_plugin_tutorials.py'
       - 'Documentation/source/_ext/test_natron_plugin_tutorials.py'
+      - 'Documentation/source/guide/tutorial_project.py'
   # No path filter on pull requests and merge groups: a workflow that a path filter skips reports no
   # check at all, and a required check that is never reported blocks the pull request and the merge
   # queue. The changes job ("Changed files") skips the build jobs instead when only the paths that
