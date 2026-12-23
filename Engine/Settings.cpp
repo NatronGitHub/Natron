@@ -2789,6 +2789,7 @@ Settings::onKnobValueChanged(KnobI* k,
                   ( k == _selectionColor.get() ) ||
                   ( k == _textColor.get() ) ||
                   ( k == _altTextColor.get() ) ||
+                  ( k == _exprColor.get() ) ||
                   ( k == _timelinePlayheadColor.get() ) ||
                   ( k == _timelineBoundsColor.get() ) ||
                   ( k == _timelineBGColor.get() ) ||
