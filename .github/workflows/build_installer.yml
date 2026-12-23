@@ -655,27 +655,20 @@ jobs:
         # tells users (after the integration suite, which tests the zip as users get it); Natron
         # then tells Qt to use it (#2890). Qt's OpenGL log (QT_LOGGING_RULES=qt.qpa.gl=true; on
         # stderr, not the debugger stream of a program without a console window, with
-        # QT_FORCE_STDERR_LOGGING=1) in each test's log says which OpenGL Qt used. The ARM64 zip has
-        # no software OpenGL yet: there the GUI tests skip, and any test may skip
-        # (PLUGIN_SUITES_ALLOW_SKIP=1); failures still fail the job, and openfx-misc's suite fails
-        # any skip. The uploads and the result check after this step still run (their if: has
-        # !cancelled()).
+        # QT_FORCE_STDERR_LOGGING=1) in each test's log says which OpenGL Qt used; the step prints
+        # them and fails unless they are all llvmpipe. Both zips have it
+        # (bin/mesa: on ARM64, MSYS2's Mesa and the DLLs it needs, every one of them copied). The
+        # uploads and the result check after this step still run (their if: has !cancelled()).
         if: ${{ !cancelled() && steps.natron_tests.outcome == 'success' }}
         timeout-minutes: 60
         run: |
           APP=/c/nt/${NAME}
           SYS=$(cygpath -u -S)
-          if [ -f "${APP}/bin/mesa/opengl32.dll" ]; then
-            # (every DLL of bin/mesa: a Mesa opengl32.dll may need others, such as libgallium_wgl.dll)
-            cp "${APP}"/bin/mesa/*.dll "${APP}/bin/"
-          elif [ "${{ matrix.arch }}" != arm64 ]; then
+          if [ ! -f "${APP}/bin/mesa/opengl32.dll" ]; then
             echo "::error::the zip has no bin/mesa/opengl32.dll"; exit 1
           fi
-          allow_skip=0
-          if [ "${{ matrix.arch }}" = arm64 ] && [ ! -f "${APP}/bin/mesa/opengl32.dll" ]; then
-            allow_skip=1
-            echo "::warning::no software OpenGL in the ARM64 zip: the GUI tests of the plug-in suites may skip"
-          fi
+          # (every DLL of bin/mesa: a Mesa opengl32.dll may need others, such as libgallium_wgl.dll)
+          cp "${APP}"/bin/mesa/*.dll "${APP}/bin/"
           # pytest, which drives openfx-misc's suite, in a virtual environment of the Python of the
           # step above (not Natron's)
           python -m venv "${RUNNER_TEMP}/pytest"
@@ -683,12 +676,22 @@ jobs:
           "${PY}" -m pip install -q --disable-pip-version-check pytest
           status=0
           # (KNOWN_FAILURES_ARCH: as for the integration suite above)
-          env PATH="/usr/bin:${SYS}:$(cygpath -u -W)" NATRON_COMMIT="${GITHUB_SHA}" PLUGIN_SUITES_ALLOW_SKIP=${allow_skip} \
+          env PATH="/usr/bin:${SYS}:$(cygpath -u -W)" NATRON_COMMIT="${GITHUB_SHA}" \
             KNOWN_FAILURES_ARCH=${{ matrix.arch }} QT_LOGGING_RULES=qt.qpa.gl=true QT_FORCE_STDERR_LOGGING=1 \
             PYTEST="${PY} -m pytest" OCIO="$(cygpath -m "${GITHUB_WORKSPACE}/OpenColorIO-Configs/blender/config.ocio")" \
             bash natron-src/tools/utils/run_plugin_suites.sh Natron-Tests "${APP}/bin" "${APP}/Plugins/OFX/Natron" results "${NAME}" || status=$?
           taskkill -f -im Natron.exe -t > /dev/null 2>&1 || true
           taskkill -f -im NatronRenderer.exe -t > /dev/null 2>&1 || true
+          # the OpenGL renderers that the GUI tests got, from Qt's log: the zip's software OpenGL must run on the
+          # CPU (llvmpipe), not on the runner's GPU through Mesa's d3d12 or zink driver (Global/SoftwareOpenGL.h)
+          gl=$(grep -rh --include=log.txt 'qt.qpa.gl: create OpenGL:' results/"${NAME}"-plugins-* | sed 's/ default ContextFormat.*//' | sort | uniq -c || true)
+          echo "OpenGL renderers of the GUI tests:"
+          echo "${gl}"
+          if [ -z "${gl}" ]; then
+            echo "::error::no GUI test logged its OpenGL renderer (qt.qpa.gl)"; status=1
+          elif printf '%s\n' "${gl}" | grep -v -q 'llvmpipe'; then
+            echo "::error::a GUI test got an OpenGL renderer other than Mesa's llvmpipe"; status=1
+          fi
           exit ${status}
 
       - name: JPEG XL round trip with the unzipped NatronRenderer (#980)
