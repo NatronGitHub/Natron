@@ -158,7 +158,8 @@ def read(path):
     """The ProjectGui part of the text .ntp file path, as a dict.
 
     viewers: {script name: {field: text, or the tuple of the texts of its children}}, with "Gamma" for the second
-    "Gain" field (the file names the gamma "Gain" too); layout: the tree of the Gui_Layout element; histograms, openedPanels, openedPanelsMinimized,
+    "Gain" field (the file names the gamma "Gain" too); layout: the tree of the Gui_Layout element; panes: {pane name:
+    [the script names of its tabs]}; histograms, openedPanels, openedPanelsMinimized,
     openedPanelsHideUnmodified: lists of names; scriptEditorInput: text; pythonPanels: the trees of the panels.
     """
     root = ElementTree.parse(path).getroot()
@@ -180,9 +181,15 @@ def read(path):
             after = True
         elif after and child.tag == "item":
             panels.append(_tree(child))
+    # the tabs of each pane of the layout
+    panes = {}
+    for element in gui.find("Gui_Layout").iter():
+        if element.find("Tabs") is not None and element.find("Name") is not None:
+            panes[element.findtext("Name")] = _items(element.find("Tabs"))
     return {
         "viewers": viewers,
         "layout": _tree(gui.find("Gui_Layout")),
+        "panes": panes,
         "histograms": _items(gui.find("Histograms")),
         "openedPanels": _items(gui.find("OpenedPanels")),
         "openedPanelsMinimized": _items(gui.find("OpenedPanelsMinimized")),
@@ -248,6 +255,7 @@ def check_recorded(data, viewer="Viewer1", node="Dot1", exact_sizes=True):
     _check(data["openedPanelsMinimized"] == [node], "minimized panels %r" % data["openedPanelsMinimized"])
     _check(data["openedPanelsHideUnmodified"] == [node], "hide-unmodified panels %r" % data["openedPanelsHideUnmodified"])
     _check(data["scriptEditorInput"] == SCRIPT_EDITOR_INPUT, "Script Editor input %r" % data["scriptEditorInput"])
+    _check(data["histograms"] == ["histogram1"], "histograms %r" % data["histograms"])
 
     _check(len(data["pythonPanels"]) == 1, "%d Python panels" % len(data["pythonPanels"]))
     panel = dict((path.rsplit("/", 1)[-1], text) for path, text in _leaves(data["pythonPanels"][0]) if path.count("/") == 2)
@@ -260,6 +268,11 @@ def check_recorded(data, viewer="Viewer1", node="Dot1", exact_sizes=True):
     tabs = [text for path, text in layout if "/Tabs/" in path and path.endswith("/item")]
     for tab in (viewer, GAIN_ONLY_VIEWER, "nodeGraph", "curveEditor", "properties", "dopeSheetEditor", "histogram1"):
         _check(tab in tabs, "no tab %s in the layout: %r" % (tab, tabs))
+    # each tab in its pane (the histogram in the floating window)
+    for pane, pane_tabs in (("pane1", [viewer, GAIN_ONLY_VIEWER]), ("pane2", ["nodeGraph", "curveEditor"]),
+                            ("pane3", ["properties"]), ("pane4", ["dopeSheetEditor", "histogram1"])):
+        for tab in pane_tabs:
+            _check(tab in data["panes"].get(pane, []), "the tab %s is not in %s: %r" % (tab, pane, data["panes"]))
     sizes = [text for path, text in layout if path.endswith("/Sizes")]
     _check(len(sizes) == 2, "the splitters %r" % sizes)
     if exact_sizes:

@@ -216,8 +216,7 @@ public:
     /// open, after those recorded before, folded if minimized, showing only the modified parameters if hideUnmodified
     void openPanel(const QString& name, bool minimized = false, bool hideUnmodified = false);
 
-    /// a histogram panel (its script name, as the tabs of the panes name it: the GUI names the histograms
-    /// histogram1, histogram2... in their order)
+    /// a histogram panel (its script name, as the tabs of the panes name it)
     void histogram(const QString& scriptName);
 
     /// the text of the input of the Script Editor

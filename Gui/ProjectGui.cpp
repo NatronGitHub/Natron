@@ -591,12 +591,29 @@ ProjectGui::restore(bool isAutosave,
     // we have to give the tr() context explicitly due to a bug in lupdate
     _gui->getApp()->updateProjectLoadStatus( QObject::tr("Restoring layout", "ProjectGui") );
 
+    // the histograms, by their saved names (empty in the files of Natron 2.5 and older: histogram1, histogram2...), in
+    // the pane of the Viewers, before the layout, which finds them by those names and moves them to their panes
+    const std::list<std::string> & histograms = obj.getHistograms();
+    std::list<Histogram*> restoredHistograms;
+    for (std::list<std::string>::const_iterator it = histograms.begin(); it != histograms.end(); ++it) {
+        Histogram* h = _gui->addNewHistogram(*it);
+        _gui->appendTabToDefaultViewerPane(h, h);
+        restoredHistograms.push_back(h);
+    }
+
     // For auto-saves, always load the workspace. A project saved in background mode from a file without one (a
     // Python project, see Project::saveProjectInternal()) has none: keep the current one.
     const bool hasWorkspace = obj.getVersion() < PROJECT_GUI_SERIALIZATION_MAJOR_OVERHAUL || !obj.getGuiLayout()._windows.empty();
     bool loadWorkspace = hasWorkspace && ( isAutosave || appPTR->getCurrentSettings()->getLoadProjectWorkspce() );
     if (loadWorkspace) {
         _gui->restoreLayout( true, obj.getVersion() < PROJECT_GUI_SERIALIZATION_MAJOR_OVERHAUL, obj.getGuiLayout() );
+        // a histogram that the layout doesn't place (renamed by addNewHistogram(), or missing from the layout) goes back
+        // to the pane of the Viewers
+        for (std::list<Histogram*>::const_iterator it = restoredHistograms.begin(); it != restoredHistograms.end(); ++it) {
+            if ( !(*it)->getParentPane() ) {
+                _gui->appendTabToDefaultViewerPane(*it, *it);
+            }
+        }
     }
 
     // the Viewers, by the names that ProjectGuiSerialization::initialize() saves; after the layout, which sizes them (see
@@ -610,16 +627,6 @@ ProjectGui::restore(bool isAutosave,
         if (viewer) {
             restoreViewerData(_gui, viewer, it->second, leftBound, rightBound);
         }
-    }
-
-    ///restore the histograms
-    const std::list<std::string> & histograms = obj.getHistograms();
-    for (std::list<std::string>::const_iterator it = histograms.begin(); it != histograms.end(); ++it) {
-        Histogram* h = _gui->addNewHistogram();
-        h->setObjectName( QString::fromUtf8( (*it).c_str() ) );
-        //move it by default to the viewer pane, before restoring the layout anyway which
-        ///will relocate it correctly
-        _gui->appendTabToDefaultViewerPane(h, h);
     }
 
     if (obj.getVersion() < PROJECT_GUI_SERIALIZATION_NODEGRAPH_ZOOM_TO_POINT) {

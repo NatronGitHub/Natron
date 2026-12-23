@@ -6,6 +6,7 @@ window and saved at once, keeps them too. A Dot, which has no settings panel, re
 hide-unmodified panel, is skipped.
 """
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -122,4 +123,23 @@ for index in range(pane1.count()):
     wait_idle()
 check_close(hidden.getZoom(), 0.25, 1e-9, "the zoom of %s, set before its tab was shown" % natronguidata.GAIN_ONLY_VIEWER)
 
+
+# a histogram saved under the name of another tab (a .ntp file edited by hand) gets a name of its own
+with open(back, encoding="utf-8") as f:
+    text = f.read()
+histograms = re.search(r"(<Histograms[^>]*>\s*<count>)(\d+)(</count>.*?)(</Histograms>)", text, re.S)
+check(histograms is not None, "%s has no histograms" % back)
+text = (text[:histograms.start()] + histograms.group(1) + str(int(histograms.group(2)) + 1) + histograms.group(3) +
+        "<item>Viewer1</item>\n" + histograms.group(4) + text[histograms.end():])
+renamed = os.path.join(folder, "histogram_named_viewer1.ntp")
+with open(renamed, "w", encoding="utf-8") as f:
+    f.write(text)
+loaded2 = app.loadProject(renamed)
+wait_idle()
+check(loaded2 is not None and loaded2.getAppID() not in (app.getAppID(), loaded.getAppID()), "%s was not opened" % renamed)
+renamed_back = os.path.join(folder, "histogram_named_viewer1_back.ntp")
+check(loaded2.saveProjectAs(renamed_back, NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatText), "the third save failed")
+saved = natronguidata.read(renamed_back)
+check(saved["histograms"] == ["histogram1", "histogram2"], "the histograms %r" % saved["histograms"])
+check(any("histogram2" in tabs for tabs in saved["panes"].values()), "histogram2 is in no pane: %r" % saved["panes"])
 print("the restored GUI data are saved, and kept by the .ntp file: %s" % folder)

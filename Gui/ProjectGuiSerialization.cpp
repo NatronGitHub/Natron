@@ -133,10 +133,10 @@ ProjectGuiSerialization::initialize(const ProjectGui* projectGui)
     ///Init windows
     _layoutSerialization.initialize( projectGui->getGui() );
 
-    ///save histograms
+    ///save histograms, by the script names that the tabs of the layout have (their Qt object name is empty)
     std::list<Histogram*> histograms = projectGui->getGui()->getHistograms_mt_safe();
     for (std::list<Histogram*>::const_iterator it = histograms.begin(); it != histograms.end(); ++it) {
-        _histograms.push_back( (*it)->objectName().toStdString() );
+        _histograms.push_back( (*it)->getScriptName() );
     }
 
     ///save opened panels by order

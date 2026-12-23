@@ -79,8 +79,8 @@ Member functions description
 
 .. method:: NatronGuiRecorder.ProjectGuiRecorder.histogram(scriptName)
 
-    Records a histogram panel, named *scriptName* (the name that the tabs of the panes give it). The GUI names the
-    histograms that it restores ``histogram1``, ``histogram2``... in the order in which they are recorded.
+    Records a histogram panel, named *scriptName* (the name that the tabs of the panes give it, such as
+    ``histogram1``). The GUI restores it under that name, unless another histogram of the window has it.
 
 .. method:: NatronGuiRecorder.ProjectGuiRecorder.setScriptEditorInput(script)
 
