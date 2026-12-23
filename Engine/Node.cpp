@@ -1174,7 +1174,8 @@ Node::removeAllImagesFromCacheWithMatchingIDAndDifferentKey(U64 nodeHashKey)
     }
     ProjectPtr proj = app->getProject();
 
-    if ( proj->isProjectClosing() || proj->isLoadingProject() ) {
+    // nor while a Python project makes its nodes, which then get the saved keys (setCacheKeys(), #2004)
+    if ( proj->isProjectClosing() || proj->isLoadingProject() || proj->isRunningPythonProjectScript() ) {
         return;
     }
     appPTR->removeAllImagesFromCacheWithMatchingIDAndDifferentKey(this, nodeHashKey);
@@ -2577,6 +2578,82 @@ Node::getKnobsAge() const
     QReadLocker l(&_imp->knobsAgeMutex);
 
     return _imp->knobsAge;
+}
+
+void
+Node::setCacheKeys(const std::string& cacheID,
+                   U64 knobsAge,
+                   U64 valuesDigest)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    const AppInstancePtr app = getApp();
+    if ( app && app->getProject()->isRunningPythonProjectScript() ) {
+        // set at the end of the load, once the work that follows the script has changed the knobs ages
+        app->getProject()->noteCacheKeysOfPythonProject(shared_from_this(), cacheID, knobsAge, valuesDigest);
+
+        return;
+    }
+    // not the ID of another project (Project::getCacheIDPrefix()), as a .ntp load (initNodeScriptName())
+    if ( !cacheID.empty() && ( cacheID != getCacheID() ) && ( !app || app->getProject()->isCacheIDOfProject(cacheID) ) &&
+         appPTR->reserveCacheID(cacheID) ) {
+        // The images cached under the current ID are removed, as when the node is destroyed, and the ID is then given
+        // to no other node of this process (#1848)
+        const bool cacheEntriesRemoved = removeAllImagesFromCache(false);
+        std::string oldCacheID;
+        bool oldReserved;
+        {
+            QMutexLocker l(&_imp->nameMutex);
+            oldCacheID = _imp->cacheID;
+            oldReserved = _imp->cacheIDReserved;
+            _imp->cacheID = cacheID;
+            _imp->cacheIDReserved = true;
+        }
+        if (oldReserved) {
+            appPTR->releaseCacheID(oldCacheID, cacheEntriesRemoved);
+        }
+    }
+    if ( valuesDigest == getCacheKeysValuesDigest() ) {
+        setKnobsAge(knobsAge);
+    }
+}
+
+void
+Node::releaseCacheIDForPythonProject()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    QMutexLocker l(&_imp->nameMutex);
+    if (_imp->cacheIDReserved) {
+        // made by the script: no image is cached under it, the ID is not retired
+        appPTR->releaseCacheID(_imp->cacheID, false);
+        _imp->cacheIDReserved = false;
+    }
+}
+
+void
+Node::reserveCacheIDForPythonProject(const std::string& cacheID)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    const AppInstancePtr app = getApp();
+    const ProjectPtr project = app ? app->getProject() : ProjectPtr();
+    // as Node::setNameInternal() makes one, with the prefix of the project, which the script may have set after it
+    // made the node (App.setProjectCreationTime())
+    const std::string baseCacheID = ( project ? project->getCacheIDPrefix() : std::string() ) + getFullyQualifiedName();
+    // lock order: nameMutex, then the cacheIDsMutex of AppManager::reserveCacheID() and releaseCacheID(), which take no
+    // other lock
+    QMutexLocker l(&_imp->nameMutex);
+    if (_imp->cacheIDReserved) {
+        return;
+    }
+    std::string id = cacheID;
+    // not the ID of another project, as a .ntp load (initNodeScriptName())
+    if ( id.empty() || ( project && !project->isCacheIDOfProject(id) ) || !appPTR->reserveCacheID(id) ) {
+        id = baseCacheID;
+        for (int i = 1; !appPTR->reserveCacheID(id); ++i) {
+            id = baseCacheID + std::to_string(i);
+        }
+    }
+    _imp->cacheID = id;
+    _imp->cacheIDReserved = true;
 }
 
 bool

@@ -392,6 +392,9 @@ def saved_by_natron25(text):
 
 
 def viewer_lines(path):
-    """The lines of the Python project path that name Viewer1 (the Viewer of the GUI test projects), stripped."""
+    """The stripped lines of the Python project path that name Viewer1, the Viewer of the GUI test projects.
+
+    Its line in the cache keys of the nodes is left out: each session gives it (the Viewer has a cache ID only with a
+    GUI)."""
     with open(path, encoding="utf-8") as f:
-        return [line.strip() for line in f if "Viewer1" in line]
+        return [line.strip() for line in f if "Viewer1" in line and not line.strip().startswith('("Viewer1", ')]

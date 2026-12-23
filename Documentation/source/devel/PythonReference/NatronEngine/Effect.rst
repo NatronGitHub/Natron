@@ -70,6 +70,7 @@ Functions
 - def :meth:`setPagesOrder<NatronEngine.Effect.setPagesOrder>` (pages)
 - def :meth:`setConvertedPyPlugInfo<NatronEngine.Effect.setConvertedPyPlugInfo>` (pluginID, version[, label=""[, grouping=""[, description=""[, iconFilePath=""]]]])
 - def :meth:`setSavedGroupPyPlug<NatronEngine.Effect.setSavedGroupPyPlug>` (pluginID, version, pythonModule)
+- def :meth:`setCacheKeys<NatronEngine.Effect.setCacheKeys>` (cacheID, knobsAge, valuesDigest)
 
 .. _Effectdetails:
 
@@ -979,3 +980,38 @@ called from another thread than the main thread.
 .. versionadded:: 2.6
 
 
+.. method:: Effect.setCacheKeys(cacheID, knobsAge, valuesDigest)
+
+    :param cacheID: :class:`str`
+    :param knobsAge: :class:`int`
+    :param valuesDigest: :class:`int`
+
+Gives the node the keys of its images in the caches that a project saved: its cache ID (a prefix
+made from the creation time of the project, then the script name that the node first had, by its
+path, e.g. ``18c3e5f02a1/Group1.Blur1``) and the age of its
+parameters (a number that changes when a parameter changes, from 0 to 2\ :sup:`64`-1), with the
+digest of the values, the expressions and the links that the node had then (a number from 0 to
+2\ :sup:`64`-1, which only Natron computes). The images that the node rendered in an earlier session, which the disk and viewer
+caches keep, are found again when the node and the nodes upstream have the saved keys and the
+project has its saved creation time
+(:meth:`App.setProjectCreationTime()<NatronEngine.App.setProjectCreationTime>`). The node gets
+the age only if it has the values of the digest: a node whose values differ, e.g. in a script
+edited by hand, keeps its own age, and doesn't get the images of the other values. The node keeps
+its cache ID if another node of this process has *cacheID*, e.g. when the same project is opened
+twice, or if *cacheID* doesn't start with the cache-ID prefix of the project, made from its
+creation time: a cache ID of another project, or one saved by Natron 2.5.
+
+A project saved as a Python script calls it for each node once all the nodes are made and set, as
+a *.ntp* file restores the keys. When a project script calls it while the project loads, the load
+gives the nodes these keys at its end, all the cache IDs at once (a node made as ``Group1`` and
+renamed doesn't keep another node from getting the saved ``Group1``), after the decoders of the
+Reads and the encoders of the Writes have read their files, which may change their parameters.
+A node that reads a parameter of a node that gets a new age, by an expression or a link, gets a
+new age too, as a change of that parameter gives it in a session, and so do the nodes that read
+its parameters, and so on. Called at another time, e.g. by a script that runs the ``createProject()`` function of a saved
+project into the current one, it gives the keys to that node only, at once: a node whose saved cache ID
+another node still has keeps its own. A parameter change after that gives the node a new age, as
+in any project. Raises a RuntimeError if the node was deleted or if it is called from another
+thread than the main thread.
+
+.. versionadded:: 2.6

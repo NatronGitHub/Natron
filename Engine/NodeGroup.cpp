@@ -44,6 +44,7 @@
 #include <QCoreApplication>
 #include <QHash>
 #include <QPointF>
+#include <QRegularExpression>
 #include <QStringList>
 #include <QTextStream>
 
@@ -57,6 +58,7 @@
 #include "Engine/Curve.h"
 #include "Engine/GroupInput.h"
 #include "Engine/GroupOutput.h"
+#include "Engine/Hash64.h"
 #include "Engine/Image.h"
 #include "Engine/KnobFile.h"
 #include "Engine/KnobTypes.h"
@@ -2200,6 +2202,9 @@ static PyPlugFunctions* gPyPlugFunctions = 0;
 // While Project::exportToPython() writes the project: its project paths, through which the values of the file
 // parameters are written (filePathToSave(), as the .ntp file saves them, #3097)
 static const SavedPathFolders* gSavedPathFolders = 0;
+// While Node::getCacheKeysValuesDigest() writes the values of a node: what makes its images only, at the save of a
+// project as at its load (outside the writing of a script, where gSavedPathFolders is null)
+static bool gWritingValuesDigest = false;
 
 // Which values exportKnobValues() writes when a dimension is not animated
 enum ExportedValuesEnum
@@ -2614,6 +2619,8 @@ exportKnobValues(int indentLevel,
     if (knob->isUserKnob() && isSecretByDefault) {
         writeParamLine( QString::fromUtf8("param.setVisibleByDefault(False)") );
     }
+    // The cache-key digests (digestOfValuesScript()) leave out the lines that start with "param.setVisible(" and
+    // "param.setEnabled(": keep them in step with these two
     if ( hasState && ( writeAllState || (derivedState == Node::eDerivedStateVisible) || (isSecret != isSecretByDefault) ) ) {
         writeParamLine( QString::fromUtf8(isSecret ? "param.setVisible(False)" : "param.setVisible(True)") );
     }
@@ -3388,13 +3395,16 @@ exportMaskCheckboxes(int indentLevel,
     }
 }
 
-// inProject: see exportKnobValues()
+// inProject: see exportKnobValues(). values: the values of the parameters of the node (not of its user parameters,
+// which exportUserKnob() writes, or of its tracks): only the modified ones, as the scripts have them, or all of them
+// (Node::getCacheKeysValuesDigest(), which doesn't depend on which values a load marks modified)
 static void
 exportAllNodeKnobs(int indentLevel,
                    const NodePtr& node,
                    QTextStream& ts,
                    ExportedNodeKnobsEnum exported = eExportedNodeKnobsAll,
-                   bool inProject = true)
+                   bool inProject = true,
+                   ExportedValuesEnum values = eExportedValuesModified)
 {
     const KnobsVec& knobs = node->getKnobs();
     std::list<KnobPage*> userPages;
@@ -3432,7 +3442,7 @@ exportAllNodeKnobs(int indentLevel,
             }
             getParamStr += QString::fromUtf8( paramName.c_str() );
             getParamStr += QString::fromUtf8("\")");
-            const ExportedValuesEnum exportedValues = (*it2 == outputPlaneMenu) ? eExportedValuesAll : eExportedValuesModified;
+            const ExportedValuesEnum exportedValues = (*it2 == outputPlaneMenu) ? eExportedValuesAll : values;
             if ( exportKnobValues(indentLevel, *it2, getParamStr, true, ts, exportedValues, inProject) ) {
                 WRITE_STATIC_LINE("");
             }
@@ -3641,8 +3651,14 @@ exportKnobLinks(int indentLevel,
                                                              hasRetVar + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")") );
                 }
 
+                // not a link that setCloneOf() makes (KnobHolder::slaveAllKnobs()): also those of the parameters
+                // without values (pages, groups), which a .ntp doesn't keep, so that a .py saved from a .py session
+                // doesn't write them (#2004)
                 std::pair<int, KnobIPtr> master = (*it2)->getMaster(i);
-                if ( master.second && ( (master.second != cloneLink) || (master.first != i) ) && !isKnobOfDeletedNode(*master.second) ) {
+                const KnobIPtr cloneTarget = cloneOriginal ? cloneOriginal->getKnobByName( (*it2)->getName() ) : KnobIPtr();
+                const bool linkOfClone = cloneTarget && ( cloneTarget->isDeclaredByPlugin() || cloneTarget->isUserKnob() ) &&
+                                         (master.second == cloneTarget) && (master.first == i);
+                if ( master.second && !linkOfClone && !isKnobOfDeletedNode(*master.second) ) {
                     if (!hasDefined) {
                         WRITE_INDENT(indentLevel); WRITE_STRING(QString::fromUtf8("param = ") + paramName);
                         hasDefined = true;
@@ -3707,8 +3723,11 @@ exportKnobLinks(int indentLevel,
         // (RotoContext::selectInternal()), and the .ntp saves it (#2455). Only in a Python project
         // (Project::exportToPython(), gSavedPathFolders): an exported PyPlug's nodes are made with nothing selected,
         // as a script makes them. It is the one saved, exactly: Roto.createLayer() selected the last layer made above.
-        const std::list<RotoItemPtr> selected = gSavedPathFolders ? roto->getSelectedItems() : std::list<RotoItemPtr>(); // a copy
-        if (gSavedPathFolders) {
+        // Not in the digest of the node's values (gWritingValuesDigest), which the load computes outside a script: the
+        // selection doesn't make the images.
+        const bool writeSelection = gSavedPathFolders && !gWritingValuesDigest;
+        const std::list<RotoItemPtr> selected = writeSelection ? roto->getSelectedItems() : std::list<RotoItemPtr>(); // a copy
+        if (writeSelection) {
             WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("roto = ") + nodeName + QString::fromUtf8(".getRotoContext()") );
             WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("roto.clearSelection()");
             for (std::list<RotoItemPtr>::const_iterator item = selected.begin(); item != selected.end(); ++item) {
@@ -4471,6 +4490,9 @@ exportProjectSettings(int indentLevel,
     // the folder of the script (Project::exportToPython())
     const std::string projectFolder = gSavedPathFolders ? gSavedPathFolders->projectFolder : std::string();
     WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("# Project settings");
+    // first, before any node: the hashes of the nodes include it, and their cache keys (exportCacheKeys()) are those of
+    // this time (#2004)
+    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("app.setProjectCreationTime(") + QString::number( project->getProjectCreationTime() ) + QLatin1Char(')') );
 
     // the formats that the project format may be, before it is set
     std::list<Format> formats;
@@ -4541,6 +4563,169 @@ exportProjectSettings(int indentLevel,
     WRITE_STATIC_LINE("");
 } // exportProjectSettings
 
+// The keys of the images of the nodes in the caches, which a .ntp saves (NodeSerialization): the cache ID and the knobs
+// age of each node, and the digest of its values (Node::getCacheKeysValuesDigest()), with which the load keeps that age
+// only if the node has the saved values. Last, once every node is made and set, the links included, which change the
+// knobs ages, so that reopening the project reuses its cached images (#2004). A node that the script doesn't make (a
+// Viewer in NatronRenderer, the internal nodes of other nodes) keeps the keys that it gets. The project creation time,
+// which every node hash includes, is a project setting (exportProjectSettings()).
+static void
+exportCacheKeys(int indentLevel,
+                const Project* project,
+                QTextStream& ts)
+{
+    NodesList nodes;
+    project->getNodes_recursive(nodes, true);
+    QStringList keys;
+    for (const NodePtr& node : nodes) {
+        const std::string cacheID = node->getCacheID();
+        if ( node->isPartOfProject() && !cacheID.empty() ) {
+            keys.push_back( QString::fromUtf8("(") + ESC( node->getFullyQualifiedName() ) + QString::fromUtf8(", ") + ESC(cacheID) + QString::fromUtf8(", ") +
+                            QString::number( static_cast<qulonglong>( node->getKnobsAge() ) ) + QString::fromUtf8(", ") +
+                            QString::number( static_cast<qulonglong>( node->getCacheKeysValuesDigest() ) ) + QString::fromUtf8("),") );
+        }
+    }
+    if ( keys.isEmpty() ) {
+        return;
+    }
+    // by name, not in the order the nodes were made, which a load of the script changes (it makes some nodes last, such
+    // as a Roto node that a link reads): two saves of the same project write the same lines
+    keys.sort();
+    WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("# The keys of the cached images: the cache ID, the knobs age and the digest of the values of each node");
+    WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("for name, cacheID, knobsAge, valuesDigest in (");
+    for (const QString& key : keys) {
+        WRITE_INDENT(indentLevel + 1); WRITE_STRING(key);
+    }
+    WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("):");
+    WRITE_INDENT(indentLevel + 1); WRITE_STATIC_LINE("node = app.getNode(name)");
+    WRITE_INDENT(indentLevel + 1); WRITE_STATIC_LINE("if node is not None:");
+    WRITE_INDENT(indentLevel + 2); WRITE_STATIC_LINE("node.setCacheKeys(cacheID, knobsAge, valuesDigest)");
+    // the project settings that nodes read by expressions or links, which no node hash includes
+    if ( !project->getNodesReadingKnobs().empty() ) {
+        WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("app.setProjectSettingsDigest(") +
+                                                 QString::number( static_cast<qulonglong>( project->getCacheKeysSettingsDigest() ) ) + QLatin1Char(')') );
+    }
+}
+
+// The digest of the values that script sets (Node::getCacheKeysValuesDigest(), Project::getCacheKeysSettingsDigest()),
+// without the state of the parameters (visible, enabled), which doesn't change the images, and which the plug-ins
+// may set again from other values when the project loads, and without the lines that it leaves empty: the
+// definition of a parameter followed by its deletion, and the blank lines. A menu written with its option
+// (param.set()) has it without the index before it: the load takes the option (KnobChoice::choiceRestorationId()), and
+// its index is the one that the plug-in gives it at that time, e.g. after the options of the layers of its inputs,
+// which a load appends to the menu until they come
+static U64
+digestOfValuesScript(const QString& script)
+{
+    const QStringList scriptLines = script.split( QLatin1Char('\n') );
+    QStringList lines;
+    // the index of a menu, which param.set() follows
+    static const QRegularExpression index( QString::fromUtf8("^param\\.setValue\\(-?[0-9]+(, [0-9]+)?\\)$") );
+    for (const QString& line : scriptLines) {
+        const QString code = line.trimmed();
+        if ( code.isEmpty() || code.startsWith( QString::fromUtf8("param.setVisible(") ) ||
+             code.startsWith( QString::fromUtf8("param.setEnabled(") ) ) {
+            continue;
+        }
+        if ( code.startsWith( QString::fromUtf8("param.set(") ) && !lines.isEmpty() && index.match( lines.back() ).hasMatch() ) {
+            lines.pop_back();
+        }
+        if ( ( code == QString::fromUtf8("del param") ) && !lines.isEmpty() &&
+             lines.back().startsWith( QString::fromUtf8("param = ") ) && lines.back().contains( QString::fromUtf8(".getParam(") ) ) {
+            lines.pop_back();
+            continue;
+        }
+        lines.push_back(code);
+    }
+    Hash64 hash;
+    Hash64_appendQString( &hash, lines.join( QLatin1Char('\n') ) );
+    hash.computeHash();
+
+    return hash.value();
+}
+
+// Node's member, defined here to use the exporter above. Main thread only (gExportedBytes, gPyPlugFunctions,
+// gWritingValuesDigest).
+U64
+Node::getCacheKeysValuesDigest()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    // the values as a project script writes them, all of them (a load doesn't mark modified the values that a script
+    // sets to their defaults), outside the script being written, if any
+    struct Scope
+    {
+        PyPlugFunctions* const functions = gPyPlugFunctions;
+        const std::size_t exportedBytes = gExportedBytes;
+        const bool writingValuesDigest = gWritingValuesDigest;
+        Scope()
+        {
+            gPyPlugFunctions = 0;
+            gExportedBytes = 0;
+            gWritingValuesDigest = true;
+        }
+
+        ~Scope()
+        {
+            gPyPlugFunctions = functions;
+            gExportedBytes = exportedBytes;
+            gWritingValuesDigest = writingValuesDigest;
+        }
+    } scope;
+    QString script;
+    {
+        QTextStream ts(&script);
+        exportAllNodeKnobs(0, shared_from_this(), ts, eExportedNodeKnobsAll, true, eExportedValuesAll);
+        // and the expressions and the links of its parameters, which make its images too, with the nodes that they
+        // read by their paths in the application (no top: app.getNode()); for a clone, the links that differ from
+        // those that it makes, as the script writes them: only for a clone of a node of its group, which the script
+        // makes a clone again (exportNodesLinks()), else all its links. Not which node it is a clone of: its values
+        // are those of its original, which make its images
+        NodePtr cloneOriginal = getMasterNode();
+        if ( cloneOriginal && ( ( cloneOriginal->getGroup() != getGroup() ) || !cloneOriginal->isActivated() ) ) {
+            cloneOriginal.reset();
+        }
+        exportKnobLinks(0, NULL, shared_from_this(), ts, cloneOriginal);
+    }
+
+    return digestOfValuesScript(script);
+}
+
+// Project's member, defined here to use the exporter above. Main thread only (gExportedBytes, gPyPlugFunctions).
+U64
+Project::getCacheKeysSettingsDigest() const
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    struct Scope
+    {
+        PyPlugFunctions* const functions = gPyPlugFunctions;
+        const std::size_t exportedBytes = gExportedBytes;
+        Scope()
+        {
+            gPyPlugFunctions = 0;
+            gExportedBytes = 0;
+        }
+
+        ~Scope()
+        {
+            gPyPlugFunctions = functions;
+            gExportedBytes = exportedBytes;
+        }
+    } scope;
+    // the values of the settings that nodes read (the readers of getNodesReadingKnobs()), all of them, as the script
+    // writes them, by name
+    QString script;
+    {
+        QTextStream ts(&script);
+        for (const KnobIPtr& knob : getKnobs()) {
+            if ( !Node::getNodesReadingKnobs( KnobsVec(1, knob) ).empty() ) {
+                exportKnobValues(0, knob, QString::fromUtf8( knob->getName().c_str() ), true, ts, eExportedValuesAll);
+            }
+        }
+    }
+
+    return digestOfValuesScript(script);
+}
+
 // The script of Project::exportToPython(), without the functions of its PyPlugs and the call of createProject()
 static void
 exportProjectScript(Project* project,
@@ -4568,6 +4753,7 @@ exportProjectScript(Project* project,
         WRITE_INDENT(1); WRITE_STATIC_LINE("# Project frame range");
         exportKnobValues(1, frameRange, QString::fromUtf8("app.getProjectParam(") + ESC( frameRange->getName() ) + QString::fromUtf8(")"), true, ts, eExportedValuesAll);
     }
+    exportCacheKeys(1, project, ts);
     WRITE_STATIC_LINE("");
     WRITE_STATIC_LINE("");
 } // exportProjectScript
