@@ -720,8 +720,8 @@ HS ofxhImageEffect.cpp: the suite functions, gathered in ``gImageEffectSuite``. 
    * - 8.3
      - `ofxImageEffect.h:587-594 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L587-L594>`__ kOfxImageEffectPropPluginHandle "The plugin handle passed to the initial 'describe' action"
      - DEFAULT
-     - HS ofxhImageEffect.cpp ``Instance::Instance`` sets it to the ``OfxPlugin*`` struct, not to the descriptor handle passed to kOfxActionDescribe. The spec wording is ambiguous; long-standing HS behaviour. The property is "plugin instance, (read only)" (`ofxImageEffect.h:590 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L590>`__), and HS declares it read-only for the plug-in (ofxhImageEffect.cpp ``effectInstanceStuff``); under Natron's ``ePluginReadOnlyWarn`` policy a plug-in write is accepted with a one-time warning (core R2).
-     - PARTIAL (ambiguous)
+     - HS ofxhImageEffect.cpp ``Instance::Instance`` sets it to the ``OfxPlugin*`` struct, not to the descriptor handle passed to kOfxActionDescribe. The spec wording is ambiguous; this long-standing HS behaviour is Natron's reading (see :ref:`ofx-host-conformance-ambiguities`). The property is "plugin instance, (read only)" (`ofxImageEffect.h:590 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L590>`__), and HS declares it read-only for the plug-in (ofxhImageEffect.cpp ``effectInstanceStuff``); under Natron's ``ePluginReadOnlyWarn`` policy a plug-in write is accepted with a one-time warning (core R2).
+     - OK (Natron's reading of an ambiguous text, see :ref:`ofx-host-conformance-ambiguities`)
    * - 8.4
      - `ofxCoordSystem.rst:282-285 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxCoordSystem.rst?plain=1#L282-L285>`__ a single temporal coordinate system
      - MUST
@@ -739,9 +739,9 @@ Verdict counts
    * - verdict
      - count
    * - OK
-     - 93
+     - 94
    * - PARTIAL
-     - 13
+     - 12
    * - WRONG
      - 2
    * - MISSING
@@ -782,7 +782,5 @@ Spec-only
 9. **The FPS is not zeroed for continuous clips** (4.8, PARTIAL). **Deliberate, won't fix.**
 
 10. **The default output premultiplication differs from the spec default** (3.12, PARTIAL). It is shared with HS and is deliberate, won't fix.
-
-11. **kOfxImageEffectPropPluginHandle is the OfxPlugin\*, not the describe handle** (8.3, PARTIAL, ambiguous wording).
 
 NEXT items met: HostSupport descriptor inheritance of SupportsTiles (an upstream HostSupport bug), which is correct in this HostSupport (2.8). kOfxImageEffectPluginPropObsolete: plug-ins that set it are loaded but not offered for new nodes; Natron does not read the Natron extension kNatronOfxImageEffectPropDeprecated.
