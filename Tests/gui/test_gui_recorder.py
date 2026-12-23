@@ -2,7 +2,8 @@
 window layout with its splitters and floating window, the settings of a Viewer, the open settings panels, a histogram,
 the Script Editor input, a Python panel and its animated parameter), and a .ntp save keeps them. A Viewer recorded with
 its gain only gets the frame range of the project. GUI data are applied once per project. The .ntp file, opened in a new
-window and saved at once, keeps them too.
+window and saved at once, keeps them too. A Dot, which has no settings panel, recorded as an open, minimized and
+hide-unmodified panel, is skipped.
 """
 import os
 import shutil
@@ -47,11 +48,16 @@ viewer.connectInput(0, gen)
 viewer2 = app.createNode("fr.inria.built-in.Viewer")
 check(viewer2.getScriptName() == natronguidata.GAIN_ONLY_VIEWER, "the second Viewer is %s" % viewer2.getScriptName())
 viewer2.connectInput(0, gen)
+# a node without a settings panel
+dot = app.createNode("fr.inria.built-in.Dot")
+check(dot.getScriptName() == "Dot1", "the Dot is %s" % dot.getScriptName())
 app.getProjectParam("frameRange").set(*natronguidata.PROJECT_FRAME_RANGE)
 wait_idle()
 
 gui = NatronGuiRecorder.ProjectGuiRecorder()
 natronguidata.record(gui, NatronEngine, node=gen.getScriptName())
+# the Dot has no panel to open, minimize or show unmodified: the GUI skips it (and saves no panel for it)
+gui.openPanel("Dot1", True, True)
 gui.apply(app)
 wait_idle()
 # once per project

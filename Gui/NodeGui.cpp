@@ -445,11 +445,12 @@ NodeGui::ensurePanelCreated(bool minimized, bool hideUnmodified)
         panel->setRedrawOnSelectionChanged(true);
     }
 
-    if (hideUnmodified) {
+    // (a node without a settings panel, such as a Dot, has none to restore)
+    if (hideUnmodified && _settingsPanel) {
         _settingsPanel->restoreHideUnmodifiedState(true);
     }
 
-    if (minimized) {
+    if (minimized && _settingsPanel) {
         _settingsPanel->restoreMinimizedState(true);
     }
 
