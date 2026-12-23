@@ -147,12 +147,7 @@ def onColorChanged(thisParam, thisNode, thisGroup, app, userEdited):
 __main__.natronTestOnColorChanged = onColorChanged
 node.getParam("onParamChanged").set("natronTestOnColorChanged")
 boxes = param_widgets("tColor", "SpinBox")
-if len(boxes) > 1:  # fold the channels with the dimension switch button (all equal: no question)
-    switch = [w for w in param_widgets("tColor", "Button") if w.isCheckable() and w.isChecked()]
-    check(len(switch) == 1, "tColor: %d checked dimension switch buttons" % len(switch))
-    mouse_click(switch[0])
-    wait_idle()
-    boxes = param_widgets("tColor", "SpinBox")
+# a color whose channels are equal is folded automatically
 check(len(boxes) == 1, "tColor: %d spin boxes, expected the folded field" % len(boxes))
 set_field(boxes[0], "0.5")
 c = p_color.get()

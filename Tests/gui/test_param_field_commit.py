@@ -354,11 +354,7 @@ check(plain.get() == 2.0 and undo_index(panel) == index, "undo of 1+2*3: %r, the
 for i in range(3):
     check(color.setExpression("0.5", False, i), "setExpression on the channel %d" % i)
 wait_idle()
-if len(param_widgets("tColor", "SpinBox")) > 1:  # fold the channels with the dimension switch button
-    switch = [b for b in param_widgets("tColor", "Button") if b.isCheckable() and b.isChecked()]
-    check(len(switch) == 1, "tColor: %d checked dimension switch buttons" % len(switch))
-    mouse_click(switch[0])
-    wait_idle()
+# a color whose channels have the same expression is folded automatically
 check(len(param_widgets("tColor", "SpinBox")) == 1, "the color is not folded: %d fields"
       % len(param_widgets("tColor", "SpinBox")))
 index = undo_index(panel)
