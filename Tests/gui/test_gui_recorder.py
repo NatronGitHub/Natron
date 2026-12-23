@@ -3,7 +3,8 @@ window layout with its splitters and floating window, the settings of a Viewer, 
 the Script Editor input, a Python panel and its animated parameter), and a .ntp save keeps them. A Viewer recorded with
 its gain only gets the frame range of the project. GUI data are applied once per project. The .ntp file, opened in a new
 window and saved at once, keeps them too. A Dot, which has no settings panel, recorded as an open, minimized and
-hide-unmodified panel, is skipped.
+hide-unmodified panel, is skipped. The Python panel has a label that is not its script name, and that is the script
+name of another panel: the GUI finds it by its label, the name that the .ntp files save.
 """
 import os
 import re
@@ -59,6 +60,7 @@ gui = NatronGuiRecorder.ProjectGuiRecorder()
 natronguidata.record(gui, NatronEngine, node=gen.getScriptName())
 # the Dot has no panel to open, minimize or show unmodified: the GUI skips it (and saves no panel for it)
 gui.openPanel("Dot1", True, True)
+decoy = natronguidata.create_decoy_panel(NatronGui, app)
 gui.apply(app)
 wait_idle()
 # once per project
@@ -91,8 +93,14 @@ check(pane4.isFloating() and not pane1.isFloating(), "pane4 is not floating, or 
 check(app.getTabWidget("pane2").getCurrentIndex() == 1, "the current tab of pane2")
 check(pane1.getSplitterOrientation() == NatronEngine.Natron.OrientationEnum.eOrientationHorizontal, "the splitter of pane1")
 
-# the Python panel
+# the Python panel and its animated parameter, found by its label, not the panel whose script name is that label
 check(restored_panel is not None, "the Python panel was not created")
+size = restored_panel.getParam(natronguidata.PANEL_PARAM)
+check_close(size.getValue(0), 3., 1e-9, "the first dimension of the panel's parameter")
+check_close(size.getValueAtTime(10., 1), 5., 1e-9, "the keyframe at 10")
+check_close(size.getValueAtTime(20., 1), 7., 1e-9, "the keyframe at 20")
+check(restored_panel.user_data == natronguidata.PANEL_USER_DATA, "the user data of the panel %r" % restored_panel.user_data)
+check(decoy.getParam(natronguidata.PANEL_PARAM).getValue(0) == 0., "the panel whose script name is the label got the data")
 
 # saved, the GUI data are those recorded
 folder = tempfile.mkdtemp(prefix="natron-test-gui-recorder-")

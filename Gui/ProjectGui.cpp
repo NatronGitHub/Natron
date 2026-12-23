@@ -571,18 +571,30 @@ ProjectGui::restore(bool isAutosave,
                 _gui->getApp()->appendToScriptEditor(output);
             }
         }
+        // the panel that the function registered: by its label, which ProjectGuiSerialization::initialize() saves, or
+        // else by its script name (the tabs are registered by script name), so that a panel whose script name is the
+        // label of another doesn't get its data
         const RegisteredTabs& registeredTabs = _gui->getRegisteredTabs();
-        RegisteredTabs::const_iterator found = registeredTabs.find( (*it)->name );
-        if ( found != registeredTabs.end() ) {
-            NATRON_PYTHON_NAMESPACE::PyPanel* panel = dynamic_cast<NATRON_PYTHON_NAMESPACE::PyPanel*>(found->second.first);
-            if (panel) {
-                panel->restore( QString::fromUtf8( (*it)->userData.c_str() ) );
-                for (std::list<KnobSerializationPtr>::iterator it2 = (*it)->knobs.begin(); it2 != (*it)->knobs.end(); ++it2) {
-                    NATRON_PYTHON_NAMESPACE::Param* param = panel->getParam( QString::fromUtf8( (*it2)->getName().c_str() ) );
-                    if (param) {
-                        param->getInternalKnob()->clone( (*it2)->getKnob() );
-                        delete param;
-                    }
+        NATRON_PYTHON_NAMESPACE::PyPanel* panel = 0;
+        for (RegisteredTabs::const_iterator found = registeredTabs.begin(); found != registeredTabs.end() && !panel; ++found) {
+            NATRON_PYTHON_NAMESPACE::PyPanel* isPanel = dynamic_cast<NATRON_PYTHON_NAMESPACE::PyPanel*>(found->second.first);
+            if ( isPanel && (isPanel->getLabel() == (*it)->name) ) {
+                panel = isPanel;
+            }
+        }
+        if (!panel) {
+            RegisteredTabs::const_iterator found = registeredTabs.find( (*it)->name );
+            if ( found != registeredTabs.end() ) {
+                panel = dynamic_cast<NATRON_PYTHON_NAMESPACE::PyPanel*>(found->second.first);
+            }
+        }
+        if (panel) {
+            panel->restore( QString::fromUtf8( (*it)->userData.c_str() ) );
+            for (std::list<KnobSerializationPtr>::iterator it2 = (*it)->knobs.begin(); it2 != (*it)->knobs.end(); ++it2) {
+                NATRON_PYTHON_NAMESPACE::Param* param = panel->getParam( QString::fromUtf8( (*it2)->getName().c_str() ) );
+                if (param) {
+                    param->getInternalKnob()->clone( (*it2)->getKnob() );
+                    delete param;
                 }
             }
         }

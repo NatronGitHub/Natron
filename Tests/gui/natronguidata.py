@@ -31,8 +31,9 @@ Engine only (except create_panel()): NatronRenderer has no GUI.
 
 import xml.etree.ElementTree as ElementTree
 
-# the Python panel of record(): the function PANEL_FUNCTION of the GUI tests registers it (create_panel())
-PANEL_LABEL = "Recorder test panel"
+# the Python panel of record(): the function PANEL_FUNCTION of the GUI tests registers it (create_panel()). Its label
+# is not its script name (recorderTestPanel), and is the script name of the panel of create_decoy_panel()
+PANEL_LABEL = "RecorderPanel"
 PANEL_FUNCTION = "createRecorderTestPanel"
 PANEL_USER_DATA = "the user data of the panel"
 PANEL_PARAM = "size"
@@ -78,6 +79,19 @@ def create_panel(NatronGui, app):
     panel.createDouble2DParam(PANEL_PARAM, "Size")
     panel.refreshUserParamsGUI()
     app.registerPythonPanel(panel, PANEL_FUNCTION)
+    _panels.append(panel)
+    return panel
+
+
+def create_decoy_panel(NatronGui, app):
+    """A Python panel whose script name is PANEL_LABEL, the label of the panel of record(), with the same parameter.
+
+    The GUI must not give it the data of the recorded panel. Not registered with registerPythonPanel(): a project
+    doesn't save it.
+    """
+    panel = NatronGui.PyPanel(PANEL_LABEL, "Decoy panel", True, app)
+    panel.createDouble2DParam(PANEL_PARAM, "Size")
+    panel.refreshUserParamsGUI()
     _panels.append(panel)
     return panel
 
@@ -261,6 +275,18 @@ def check_recorded(data, viewer="Viewer1", node="Dot1", exact_sizes=True):
     panel = dict((path.rsplit("/", 1)[-1], text) for path, text in _leaves(data["pythonPanels"][0]) if path.count("/") == 2)
     _check(panel.get("Label") == PANEL_LABEL and panel.get("PythonFunction") == PANEL_FUNCTION and
            panel.get("UserData") == PANEL_USER_DATA, "the Python panel %r" % panel)
+    leaves = _leaves(data["pythonPanels"][0])
+    texts = [text for path, text in leaves]
+    _check(PANEL_PARAM in texts, "the Python panel has no parameter %s: %r" % (PANEL_PARAM, leaves))
+    # the value of the first dimension, and the two keyframes (time, value) of the second
+    numbers = []
+    for text in texts:
+        try:
+            numbers.append(float(text))
+        except ValueError:
+            pass
+    for value in (3., 10., 5., 20., 7.):
+        _check(value in numbers, "the parameter of the Python panel lost the value %r: %r" % (value, leaves))
 
     layout = _leaves(data["layout"])
     names = [text for path, text in layout if path.endswith("/Name")]
