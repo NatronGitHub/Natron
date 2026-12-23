@@ -361,8 +361,11 @@ public:
         eKnobSetByScriptState = 4, // visible or enabled
     };
 
-    // Called by the Python API when it changes a knob: while a Python project's script runs, the knob keeps what
-    // the script set (what: KnobSetByScriptEnum bits) when the decoder of its Read reads its file
+    // Called by the Python API when it changes a knob (what: KnobSetByScriptEnum bits). While a Python project's
+    // script runs, it records what the script set, which the knob keeps when the decoder of its Read reads its file,
+    // and the order of the first changes, in which the decoders of a project written by hand are told of the values
+    // (runPythonProjectScript()). In any script that creates nodes (a Python project, a PyPlug, a toolset), it records
+    // the knobs whose state the script set, which keep it (RefreshStatesNotDerived_RAII).
     void recordKnobSetByProjectScript(const KnobIPtr& knob, int what);
     void recordInputsForUndoGroup(const NodePtr& node);
     void recordNodeCreatedForUndoGroup(const NodePtr& node);

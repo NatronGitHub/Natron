@@ -1318,6 +1318,38 @@ TEST(ReadWriteVersion, PyPlugTellsThePlugin)
         EXPECT_NE( std::string::npos, noFileEdits.find( edit(kParamUpdated, 6) ) ) << noFileEdits;
     }
 
+    // a toolset whose script sets only kParamSource: the plug-in is told of it as a user edit, and sets kParamDependent
+    // itself (kOfxChangePluginEdited), which is not reported as a user edit
+    {
+        project->resetProject();
+        const char* const kParamSource = "natronTestSource"; // Tests/OfxTestPlugin/NatronTestPluginVersions.cpp
+        const char* const kParamDependent = "natronTestDependent";
+        const std::string toolsetID = pluginID + "Source";
+        const std::string toolsetModule = moduleName + "Source";
+        const std::string script = "def getPluginID():\n"
+                                   "    return '" + toolsetID + "'\n"
+                                   "def getLabel():\n"
+                                   "    return '" + toolsetModule + "'\n"
+                                   "def getIsToolset():\n"
+                                   "    return True\n"
+                                   "def createInstance(app, group):\n"
+                                   "    r = app.createReader('" + filename + "')\n"
+                                   "    r.setScriptName('sourceOnly')\n"
+                                   "    r.getParam('" + kParamSource + "').set(5)\n";
+        ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromUtf8( toolsetModule.c_str() ) + QString::fromUtf8(".py"), QByteArray( script.c_str() ) ) );
+        ASSERT_TRUE( env.registerPyPlug(toolsetID, toolsetModule, true) );
+        testing::internal::CaptureStdout();
+        EXPECT_FALSE( bool( createPyPlugNode(toolsetID, project) ) );
+        const std::string output = testing::internal::GetCapturedStdout();
+        NodePtr sourceOnly = project->getNodeByName("sourceOnly");
+        ASSERT_TRUE(sourceOnly) << output;
+        EXPECT_EQ( 5, intValue(sourceOnly, kParamDependent) );
+        std::size_t from = 0;
+        const std::string edits = userEditsSince(sourceOnly, &from);
+        EXPECT_NE( std::string::npos, edits.find( "[" + edit(kParamSource, 5) + "]" ) ) << edits;
+        EXPECT_EQ( std::string::npos, edits.find(kParamDependent) ) << edits;
+    }
+
     // the values that a Python project's script sets are not told to the plug-ins, then or when a PyPlug is created
     // later
     {
@@ -1346,7 +1378,9 @@ TEST(ReadWriteVersion, PyPlugTellsThePlugin)
 // file has the header of a saved file; now ParamExistingInstance decides (isEmbeddedPluginOfSavedProject()). The saved
 // Write is created again: the test plug-in's create instance action turns
 // the 1 of kParamUpdated into 2 (#2723); the Write added by hand keeps its encoder, which got the 1 after its create
-// instance action. The Reads of the test have no ParamExistingInstance: they follow the header.
+// instance action. The Reads of the test have no ParamExistingInstance: they follow the header. As in a project
+// written by hand, the Write added by hand is told of the values that the script set (#2338), and updates
+// kParamDependent; the saved Write, created again, is not.
 TEST(ReadWriteVersion, PythonProjectWriteAddedByHandIsNotCreatedAgain)
 {
     if ( !versionsAvailable() ) {
@@ -1358,6 +1392,9 @@ TEST(ReadWriteVersion, PythonProjectWriteAddedByHandIsNotCreatedAgain)
     ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
     const QString dir = tmpDir.path() + QLatin1Char('/');
     const std::string filename = dir.toStdString() + "image.natrontestversion";
+    // Tests/OfxTestPlugin/NatronTestPluginVersions.cpp
+    const char* const kParamSource = "natronTestSource";
+    const char* const kParamDependent = "natronTestDependent";
     const std::string script = "# -*- coding: utf-8 -*-\n"
                                NATRON_PROJECT_PYTHON_MAGIC "\n"
                                NATRON_PROJECT_PYTHON_SAVED_BY "Natron 2.6.0" NATRON_PROJECT_PYTHON_FORMAT_VERSION "1).\n"
@@ -1367,9 +1404,11 @@ TEST(ReadWriteVersion, PythonProjectWriteAddedByHandIsNotCreatedAgain)
                                "    saved.setScriptName(\"SavedWrite\")\n"
                                "    saved.getParam(\"ParamExistingInstance\").setValue(True)\n"
                                "    saved.getParam(\"" + kParamUpdated + "\").setValue(1)\n"
+                               "    saved.getParam(\"" + kParamSource + "\").setValue(5)\n"
                                "    added = app.createWriter(\"" + filename + "\")\n"
                                "    added.setScriptName(\"AddedWrite\")\n"
                                "    added.getParam(\"" + kParamUpdated + "\").setValue(1)\n"
+                               "    added.getParam(\"" + kParamSource + "\").setValue(5)\n"
                                "\n"
                                "if __name__ == \"__main__\":\n"
                                "    createProject(app)\n";
@@ -1383,6 +1422,124 @@ TEST(ReadWriteVersion, PythonProjectWriteAddedByHandIsNotCreatedAgain)
     EXPECT_EQ( kNewestMajor, embeddedMajor(added) );
     EXPECT_EQ( 2, intValue(saved, kParamUpdated) ); // created again
     EXPECT_EQ( 1, intValue(added, kParamUpdated) ); // kept
+    EXPECT_EQ( 5, intValue(saved, kParamSource) );
+    EXPECT_EQ( 5, intValue(added, kParamSource) );
+    EXPECT_EQ( 0, intValue(saved, kParamDependent) ); // not told
+    EXPECT_EQ( 5, intValue(added, kParamDependent) ); // told
+    std::size_t from = 0;
+    const std::string savedEdits = userEditsSince(saved, &from);
+    EXPECT_EQ( std::string::npos, savedEdits.find(kParamSource) ) << savedEdits;
+    from = 0;
+    const std::string addedEdits = userEditsSince(added, &from);
+    EXPECT_NE( std::string::npos, addedEdits.find( "[" + edit(kParamSource, 5) + "]" ) ) << addedEdits;
+}
+
+// A Python project written by hand (app.createReader(), app.createWriter(), then the values of their parameters): the
+// decoder (encoder) is told of each value that the script sets as a user edit, after it handled its file, as when the
+// user sets the value in the interface, and updates the parameters that depend on it. It loads as the same project
+// made in the interface and saved as an .ntp file. The test plug-ins set kParamDependent to the value of kParamSource
+// when they are told of a user edit of it; the decoder kept the default of kParamDependent (#2338). That change is the
+// plug-in's own (kOfxChangePluginEdited), not a user edit. A script that sets kParamDependent after kParamSource keeps
+// its value, as in the interface: the plug-in's reaction to kParamSource changes it, and it gets the script's value
+// back before the plug-in is told of it. A Python project saved by Natron sets kParamDependent too, and its plug-ins
+// are not told (ProjectLoadKeepsCreateInstanceValues).
+TEST(ReadWriteVersion, HandWrittenPythonProjectTellsThePlugin)
+{
+    if ( !versionsAvailable() ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const std::string filename = dir.toStdString() + "image.natrontestversion";
+    // Tests/OfxTestPlugin/NatronTestPluginVersions.cpp
+    const char* const kParamSource = "natronTestSource";
+    const char* const kParamDependent = "natronTestDependent";
+    // the last one also sets kParamDependent, after kParamSource
+    const char* const names[] = { "HandRead", "HandWrite", "HandReadDependent" };
+    const int dependents[] = { 5, 5, 7 };
+
+    // the project made in the interface: the user sets kParamSource to 5 on each node, then kParamDependent to 7 on the
+    // last one
+    project->resetProject();
+    {
+        const char* const pluginIDs[] = { PLUGINID_OFX_READCDR, PLUGINID_OFX_WRITEPFM, PLUGINID_OFX_READCDR };
+        for (int i = 0; i < 3; ++i) {
+            NodePtr node = createIONode(pluginIDs[i], -1, filename);
+            ASSERT_TRUE(node);
+            node->setScriptName(names[i]);
+            KnobIntPtr knob = knobOf<KnobInt>(node, kParamSource);
+            ASSERT_TRUE(knob);
+            knob->setValue(5, ViewSpec::all(), 0, eValueChangedReasonUserEdited, 0);
+            ASSERT_EQ( 5, intValue(node, kParamDependent) ) << names[i]; // told by the interface
+            if (dependents[i] != 5) {
+                KnobIntPtr dependent = knobOf<KnobInt>(node, kParamDependent);
+                ASSERT_TRUE(dependent);
+                dependent->setValue(dependents[i], ViewSpec::all(), 0, eValueChangedReasonUserEdited, 0);
+            }
+        }
+    }
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("HandWritten.ntp"), &savedPath ) );
+
+    // the same project, written by hand
+    const std::string script = "# -*- coding: utf-8 -*-\n"
+                               "# Natron Project\n"
+                               "\n"
+                               "import NatronEngine\n"
+                               "\n"
+                               "\n"
+                               "def createProject(app):\n"
+                               "    read = app.createReader(\"" + filename + "\")\n"
+                               "    read.setScriptName(\"" + names[0] + "\")\n"
+                               "    read.getParam(\"" + kParamSource + "\").setValue(5)\n"
+                               "    write = app.createWriter(\"" + filename + "\")\n"
+                               "    write.setScriptName(\"" + names[1] + "\")\n"
+                               "    write.getParam(\"" + kParamSource + "\").setValue(5)\n"
+                               "    read2 = app.createReader(\"" + filename + "\")\n"
+                               "    read2.setScriptName(\"" + names[2] + "\")\n"
+                               "    read2.getParam(\"" + kParamSource + "\").setValue(5)\n"
+                               "    read2.getParam(\"" + kParamDependent + "\").setValue(7)\n"
+                               "\n"
+                               "\n"
+                               "if __name__ == \"__main__\":\n"
+                               "    createProject(app)\n";
+    ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromUtf8("HandWritten.py"), QByteArray( script.c_str() ) ) );
+
+    for (const char* projectName : { "HandWritten.ntp", "HandWritten.py" }) {
+        SCOPED_TRACE(projectName);
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(projectName) ) );
+        for (int i = 0; i < 3; ++i) {
+            const char* const name = names[i];
+            NodePtr node = project->getNodeByName(name);
+            ASSERT_TRUE(node) << name;
+            // the plug-in of the test is the newest (versionsAvailable()): the one of the extension
+            EXPECT_EQ( kNewestMajor, embeddedMajor(node) ) << name;
+            EXPECT_EQ( 5, intValue(node, kParamSource) ) << name;
+            EXPECT_EQ( dependents[i], intValue(node, kParamDependent) ) << name;
+        }
+    }
+    // told once, in its own bracket, as a user edit in the interface; the plug-in's own change of kParamDependent is not
+    // a user edit, and the value that the script set after it is told, in its own bracket, after kParamSource
+    for (int i = 0; i < 3; ++i) {
+        const char* const name = names[i];
+        std::size_t from = 0;
+        const std::string edits = userEditsSince(project->getNodeByName(name), &from);
+        const std::string told = "[" + edit(kParamSource, 5) + "]";
+        const std::size_t toldAt = edits.find(told);
+        EXPECT_NE( std::string::npos, toldAt ) << name << ": " << edits;
+        EXPECT_EQ( edits.find( edit(kParamSource, 5) ), edits.rfind( edit(kParamSource, 5) ) ) << name << ": " << edits;
+        if (dependents[i] == 5) {
+            EXPECT_EQ( std::string::npos, edits.find(kParamDependent) ) << name << ": " << edits;
+        } else {
+            const std::size_t dependentAt = edits.find( "[" + edit(kParamDependent, dependents[i]) + "]" );
+            EXPECT_NE( std::string::npos, dependentAt ) << name << ": " << edits;
+            EXPECT_GT( dependentAt, toldAt ) << name << ": " << edits;
+            EXPECT_EQ( edits.find(kParamDependent), edits.rfind(kParamDependent) ) << name << ": " << edits;
+        }
+    }
 }
 
 // A Python project saved by Natron, whose Write's encoder is created again from the state of its node once the script

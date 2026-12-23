@@ -27,7 +27,9 @@
 // test that reads .cdr or writes .pfm files through a Read or Write node must use another format.
 // Both also update a parameter in their create instance action, as a plug-in does to update a value that its
 // older versions saved (Tests/ReadWriteVersion_Test.cpp, #2407): kParamUpdated 1 becomes 2. They hide kParamHidden
-// there and when their file changes, as a plug-in hides a parameter that its file doesn't use (#2408). They record the
+// there and when their file changes, as a plug-in hides a parameter that its file doesn't use (#2408). When they are told
+// of a user edit of kParamSource, they set kParamDependent to its value, as a reader sets its Starting Time when the
+// user sets its First Frame (#2338). They record the
 // changes that the host tells them of as user edits (kOfxChangeUserEdited) in kParamUserEdits, a parameter that is not
 // saved: "[" and "]" for kOfxActionBeginInstanceChanged and kOfxActionEndInstanceChanged, and "name=value;" ("name;" for
 // a parameter that is not an integer) for each kOfxActionInstanceChanged, as a plug-in sees the values loaded from a
@@ -75,6 +77,9 @@ const char* const kParamHidden = "natronTestHiddenOnCreate";
 const char* const kParamUserEdits = "natronTestUserEdits";
 const char* const kParamPluginEdits = "natronTestPluginEdits";
 const char* const kParamSetByPlugin = "natronTestSetByPlugin";
+// kParamDependent is set to the value of kParamSource when the plug-in is told of a user edit of kParamSource
+const char* const kParamSource = "natronTestSource";
+const char* const kParamDependent = "natronTestDependent";
 // a menu with fixed options and no option IDs (kOfxParamPropChoiceEnum), which a project restores by its index
 const char* const kParamFixedMenu = "natronTestFixedMenu";
 // a menu with option IDs a, b, c (kOfxParamPropChoiceEnum), which a load restores by its saved option
@@ -288,7 +293,9 @@ versionPluginMain(bool isReader,
         gPropSuite->propSetInt(props, kOfxParamPropStringFilePathExists, 0, isReader ? 1 : 0);
         if ( (gParamSuite->paramDefine(paramSet, kOfxParamTypeInteger, kParamUpdated, &props) != kOfxStatOK) ||
              (gParamSuite->paramDefine(paramSet, kOfxParamTypeInteger, kParamHidden, &props) != kOfxStatOK) ||
-             (gParamSuite->paramDefine(paramSet, kOfxParamTypeInteger, kParamSetByPlugin, &props) != kOfxStatOK) ) {
+             (gParamSuite->paramDefine(paramSet, kOfxParamTypeInteger, kParamSetByPlugin, &props) != kOfxStatOK) ||
+             (gParamSuite->paramDefine(paramSet, kOfxParamTypeInteger, kParamSource, &props) != kOfxStatOK) ||
+             (gParamSuite->paramDefine(paramSet, kOfxParamTypeInteger, kParamDependent, &props) != kOfxStatOK) ) {
             return kOfxStatFailed;
         }
         if (gParamSuite->paramDefine(paramSet, kOfxParamTypeChoice, kParamFixedMenu, &props) != kOfxStatOK) {
@@ -399,6 +406,9 @@ versionPluginMain(bool isReader,
                 text += "=" + std::to_string(value);
             }
             if (recordUserEdit(effect, text + ";") != kOfxStatOK) {
+                return kOfxStatFailed;
+            }
+            if ( (std::strcmp(name, kParamSource) == 0) && (setIntParam(effect, kParamDependent, value) != kOfxStatOK) ) {
                 return kOfxStatFailed;
             }
         }
