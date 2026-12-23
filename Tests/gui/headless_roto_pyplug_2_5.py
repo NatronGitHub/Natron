@@ -11,7 +11,8 @@ A paint stroke, which a Python script can make since 2.6 only, is a 2.6 stroke: 
 brush unchecked) in both projects; the strokes of the project itself get the Natron 2.5 brush when it was saved by 2.5.
 The project of the test is saved by this version, then made a Natron 2.5 project: its version is set to 2.5.0 and its
 shapes lose their fall-off curve, which 2.5 didn't have. A copy saved with version 0 of the RotoFrom PyPlug has the
-shapes that the script makes during the load.
+shapes that the script makes during the load. Each project, once saved again by 2.6, loads with the same shapes: the
+nodes inside the PyPlug are saved, and their values replace those of its script when the project loads (#2468).
 """
 import os
 import re
@@ -98,6 +99,15 @@ def main(app):
             check(state == expected, "%s: %s, expected %s" % (os.path.basename(path), state, expected))
             check(not stroke_brush(loaded, stroke_name), "%s: the stroke of the PyPlug has the Natron 2.5 brush"
                   % os.path.basename(path))
+            app = loaded
+            # saved again, by this version: the project saves the nodes inside the PyPlug, which keep their state when
+            # it loads again, after the script made them as 2.6 nodes (#2468)
+            resaved = path[:-len(".ntp")] + "-resaved.ntp"
+            check(app.saveProjectCopy(resaved, FORMATS.eProjectFileFormatText), "save of %s failed" % resaved)
+            loaded = app.loadProject(resaved)
+            check(loaded is not None, "could not load " + resaved)
+            state = shape_state(loaded, name)
+            check(state == expected, "%s: %s, expected %s" % (os.path.basename(resaved), state, expected))
             app = loaded
 
 

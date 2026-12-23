@@ -898,14 +898,17 @@ public:
 
     /**
      * @brief Given the channels to process, this function copies from the originalImage the channels
-     * that are not marked to true in processChannels.
+     * that are not marked to true in processChannels. The colour channels copied from an alpha-only originalImage are
+     * 0, except red with eAlphaToColorCopyAlpha (the projects of Natron 2.5, Project::getAlphaToColor()), which
+     * gets the alpha, as Natron 2.5 copied it.
      **/
     void copyUnProcessedChannels( const RectI& roi,
                                   ImagePremultiplicationEnum outputPremult,
                                   ImagePremultiplicationEnum originalImagePremult,
                                   std::bitset<4> processChannels,
                                   const ImagePtr& originalImage,
-                                  bool ignorePremult );
+                                  bool ignorePremult,
+                                  AlphaToColorEnum alphaToColor );
 
     /**
      * @brief Mask the image by the given mask and also disolves it to the originalImg with the given mix.
@@ -1013,6 +1016,10 @@ private:
                                               const ImagePtr& originalImage,
                                               const bool originalPremult,
                                               const bool ignorePremult);
+
+    // the red of this image: the alpha of alphaImage, an alpha-only image (0 where it has no pixels)
+    template <typename PIX>
+    void copyAlphaToRed(const RectI& roi, const Image& alphaImage);
 
     template <typename PIX, int maxValue>
     void copyUnProcessedChannelsForDepth(bool premult,

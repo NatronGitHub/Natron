@@ -1849,8 +1849,9 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
         EXPECT_EQ( (expected == eAlphaToColorCopyAlpha) ? 4 : 1, rotoA->getEffectInstance()->getMetadataNComps(-1) );
         check("", expected);
         {
-            // a Roto drawing only A over the alpha-only Bg: R, G and B, which it doesn't draw, are 0, also with the
-            // setting (the colour channels that a node does not process are 0 over an alpha-only source)
+            // a Roto drawing only A over the alpha-only Bg: R, G and B, which it doesn't draw, are 0 (the colour
+            // channels that a node does not process are 0 over an alpha-only source); with the setting, R is the Bg's
+            // alpha, as Natron 2.5 copied it (#2618)
             NodePtr rotoBgA = project->getNodeByName("RotoBgA");
             ASSERT_TRUE( bool(rotoBgA) );
             // alpha-only in 2.6, RGBA in 2.5, as RotoA
@@ -1858,8 +1859,9 @@ TEST_F(RotoRenderTest, AlphaOnlyImagesAreGreyInA25Project)
             EXPECT_EQ( (expected == eAlphaToColorCopyAlpha) ? 4 : 1, nComps );
             const Alpha image( renderFrame( rotoBgA, 0, RectI(0, 0, 500, 500) ) );
             for (int c = 0; c < ( (nComps == 4) ? 3 : 0 ); ++c) {
-                EXPECT_NEAR( 0., image.channelAt(outside[0], outside[1], c), 1e-6 ) << "RotoBgA, channel " << c << " outside";
-                EXPECT_NEAR( 0., image.channelAt(250, 250, c), 1e-6 ) << "RotoBgA, channel " << c << " inside";
+                const double copied = ( (c == 0) && (expected == eAlphaToColorCopyAlpha) ) ? bgAlpha : 0.;
+                EXPECT_NEAR( copied, image.channelAt(outside[0], outside[1], c), 1e-6 ) << "RotoBgA, channel " << c << " outside";
+                EXPECT_NEAR( copied, image.channelAt(250, 250, c), 1e-6 ) << "RotoBgA, channel " << c << " inside";
             }
             EXPECT_NEAR( bgAlpha, image.at(outside[0], outside[1]), 1e-6 ) << "RotoBgA";
         }
@@ -2104,40 +2106,154 @@ TEST_F(RotoRenderTest, AnimatedOperatorOfShapesSharingAMerge)
     }
 }
 
-// #2406: an operator animated from a non-blending one to a blending mode, or the reverse (over at frame 1, multiply at
-// frame 2, and the other way), keeps the operator of the current frame: the tree of the item depends on whether its
-// operator blends the colour inside it (rotoBlendsColor()). Giving its Merge the keyframes made frame 2 black outside
-// the shape (over then multiply), or the shape vanish (multiply then over). The image stays intact: the left shape,
-// the background between the shapes, and the right shape with the operator of frame 1, the current frame.
-TEST_F(RotoRenderTest, AnimatedOperatorAcrossBlendingModesKeepsTheCurrentOne)
+// #2475: an operator animated from a non-blending one to a blending mode, or the reverse (over at frame 1, multiply at
+// frame 2, and the other way), then plus at frame 3: each frame renders with its operator, whatever the current frame,
+// as an operator animated with one kind does (#2406). The tree of the item depends on whether its operator blends the
+// colour inside it (rotoBlendsColor()): the item has both trees and its Merge picks one per frame. Before, the item
+// kept the operator of the frame of the last tree rebuild (giving its Merge the keyframes made frame 2 black outside
+// the shape, over then multiply, or the shape vanish, multiply then over). The left shape and the background between
+// the shapes stay intact. The item is a shape, and a solid paint stroke. The same once the project is saved and
+// loaded (the nodes of both trees are made by the first tree refresh after the load), then with only one kind left:
+// without the multiply keyframe (the item merged with the image), or with it alone (the blend).
+TEST_F(RotoRenderTest, AnimatedOperatorAcrossBlendingModes)
 {
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
     const double background[4] = { 0.1, 0.2, 0.3, 1. };
-    for (bool overFirst : { true, false }) {
-        SCOPED_TRACE(overFirst ? "over, then multiply" : "multiply, then over");
-        NodePtr roto = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTO, background);
-        ASSERT_TRUE( bool(roto) );
-        const RotoContextPtr context = roto->getRotoContext();
-        BezierPtr left = makePolygon(context, { {100., 200.}, {200., 200.}, {200., 100.}, {100., 100.} }, 0.);
-        BezierPtr right = makePolygon(context, { {300., 200.}, {400., 200.}, {400., 100.}, {300., 100.} }, 0.);
-        ASSERT_TRUE(left && right);
-        for (const BezierPtr& shape : { left, right }) {
-            shape->getOperatorKnob()->setValue( (int)eMergeOver, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
-            shape->setColor(kTime, 0.5, 0.5, 0.5);
-        }
-        KnobChoicePtr op = right->getOperatorKnob();
-        op->setValueAtTime(1., (int)(overFirst ? eMergeOver : eMergeMultiply), ViewSpec::all(), 0);
-        op->setValueAtTime(2., (int)(overFirst ? eMergeMultiply : eMergeOver), ViewSpec::all(), 0);
-        EXPECT_FALSE( right->isOperatorAnimatedPerFrame() );
-
-        const RectI window(0, 0, 500, 500);
-        // over: the grey 0.5; multiply: the background times 0.5
-        const double rightRed = overFirst ? 0.5 : background[0] * 0.5;
-        for (double time : { 1., 2. }) {
+    const RectI window(0, 0, 500, 500);
+    // over: the grey 0.5; multiply: the background times 0.5; plus: the grey plus the background
+    const std::map<int, double> red = {
+        { (int)eMergeOver, 0.5 }, { (int)eMergeMultiply, background[0] * 0.5 }, { (int)eMergePlus, 0.5 + background[0] },
+    };
+    // renders frames 1, 2, 3, then 1 again, the operator of the right item constant between its keyframes
+    const auto checkFrames = [&](const NodePtr& roto, const std::map<double, int>& keys) {
+        for (double time : { 1., 2., 3., 1. }) {
             SCOPED_TRACE(time);
+            std::map<double, int>::const_iterator key = keys.upper_bound(time);
+            const int op = (key == keys.begin() ? key : --key)->second;
             const Alpha image( renderFrame(roto, 0, window, time) );
-            EXPECT_NEAR(rightRed, image.channelAt(350, 150, 0), 1e-5) << "the right shape, with the operator of frame 1";
+            EXPECT_NEAR(red.at(op), image.channelAt(350, 150, 0), 1e-5) << "the right item, with the operator of the frame";
             EXPECT_NEAR(0.5, image.channelAt(150, 150, 0), 1e-5) << "the left shape";
             EXPECT_NEAR(background[0], image.channelAt(250, 150, 0), 1e-6) << "between them";
+            EXPECT_NEAR(background[0], image.channelAt(450, 150, 0), 1e-6) << "right of the right item";
+            EXPECT_NEAR(background[1], image.channelAt(350, 300, 1), 1e-6) << "above the right item";
+        }
+    };
+    const auto loadRight = [&](RotoContextPtr* context) -> RotoDrawableItemPtr {
+        if ( !project->loadProject( dir, QString::fromUtf8("animated.ntp") ) ) {
+            return RotoDrawableItemPtr();
+        }
+        NodePtr roto = project->getNodeByName("Roto1");
+        *context = roto ? roto->getRotoContext() : RotoContextPtr();
+
+        return *context ? std::dynamic_pointer_cast<RotoDrawableItem>( (*context)->getItemByName("Right") ) : RotoDrawableItemPtr();
+    };
+
+    for (bool stroke : { false, true }) {
+        for (bool overFirst : { true, false }) {
+            SCOPED_TRACE(stroke ? "a solid stroke" : "a shape");
+            SCOPED_TRACE(overFirst ? "over, then multiply" : "multiply, then over");
+            const int first = overFirst ? (int)eMergeOver : (int)eMergeMultiply;
+            const int second = overFirst ? (int)eMergeMultiply : (int)eMergeOver;
+            const std::map<double, int> keys = { { 1., first }, { 2., second }, { 3., (int)eMergePlus } };
+            project->resetProject(); // (the nodes of the previous case's project)
+            {
+                // not in _nodes: loading the project below destroys them
+                NodePtr bg = NatronTest::createNode(PLUGINID_OFX_CONSTANT);
+                ASSERT_TRUE( bool(bg) );
+                KnobColorPtr bgColor = std::dynamic_pointer_cast<KnobColor>( bg->getKnobByName("color") );
+                ASSERT_TRUE( bool(bgColor) );
+                bgColor->setValues(background[0], background[1], background[2], background[3], ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+                NodePtr roto = NatronTest::createNode(stroke ? PLUGINID_NATRON_ROTOPAINT : PLUGINID_NATRON_ROTO);
+                ASSERT_TRUE( bool(roto) );
+                roto->setScriptName("Roto1");
+                for (const char* process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+                    KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(process) );
+                    ASSERT_TRUE( bool(knob) ) << process;
+                    knob->setValue(true);
+                }
+                ASSERT_TRUE( roto->connectInput(bg, 0) );
+                const RotoContextPtr context = roto->getRotoContext();
+                BezierPtr left = makePolygon(context, { {100., 200.}, {200., 200.}, {200., 100.}, {100., 100.} }, 0.);
+                ASSERT_TRUE( bool(left) );
+                RotoDrawableItemPtr right;
+                if (stroke) {
+                    // a horizontal line, 40 pixels wide, from x = 300 to 400 at y = 150
+                    RotoStrokeItemPtr s = context->makeStroke(eRotoStrokeTypeSolid, "Right", false);
+                    ASSERT_TRUE( bool(s) );
+                    for (int i = 0; i <= 10; ++i) {
+                        Point p;
+                        p.x = 300. + 10. * i;
+                        p.y = 150.;
+                        ASSERT_TRUE( s->appendPoint( i == 0, RotoPoint(p, 1., 0.01 * i) ) );
+                    }
+                    s->setStrokeFinished();
+                    KnobChoicePtr lifeTime = std::dynamic_pointer_cast<KnobChoice>( s->getKnobByName("lifeTime") );
+                    ASSERT_TRUE( bool(lifeTime) );
+                    lifeTime->setValue(0); // All
+                    s->getBrushSizeKnob()->setValue(40.);
+                    s->getBrushHardnessKnob()->setValue(1.);
+                    right = s;
+                } else {
+                    right = makePolygon(context, { {300., 200.}, {400., 200.}, {400., 100.}, {300., 100.} }, 0.);
+                    ASSERT_TRUE( bool(right) );
+                }
+                right->setScriptName("Right");
+                for (const RotoDrawableItemPtr& item : { RotoDrawableItemPtr(left), right }) {
+                    item->getOperatorKnob()->setValue( (int)eMergeOver, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+                    item->setColor(kTime, 0.5, 0.5, 0.5);
+                }
+                KnobChoicePtr op = right->getOperatorKnob();
+                for (const std::pair<const double, int>& k : keys) {
+                    op->setValueAtTime(k.first, k.second, ViewSpec::all(), 0);
+                }
+                EXPECT_TRUE( right->isOperatorAnimatedPerFrame() );
+                EXPECT_FALSE( context->isRotoPaintTreeConcatenatable() );
+                {
+                    SCOPED_TRACE("made in this session");
+                    checkFrames(roto, keys);
+                }
+                ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("animated.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+            }
+
+            RotoContextPtr context;
+            RotoDrawableItemPtr right = loadRight(&context);
+            ASSERT_TRUE( bool(right) );
+            {
+                SCOPED_TRACE("saved and loaded");
+                EXPECT_EQ( 3, right->getOperatorKnob()->getKeyFramesCount(ViewSpec::current(), 0) );
+                checkFrames(context->getNode(), keys);
+            }
+
+            // without the multiply keyframe: over and plus, the item merged with the image
+            {
+                SCOPED_TRACE("without the multiply keyframe");
+                const double multiplyTime = overFirst ? 2. : 1.;
+                static_cast<KnobI*>( right->getOperatorKnob().get() )->deleteValueAtTime(eCurveChangeReasonInternal, multiplyTime, ViewSpec::all(), 0, true);
+                std::map<double, int> remaining = keys;
+                remaining.erase(multiplyTime);
+                checkFrames(context->getNode(), remaining);
+            }
+
+            // the multiply keyframe alone: the blend at every frame
+            right = loadRight(&context);
+            ASSERT_TRUE( bool(right) );
+            {
+                SCOPED_TRACE("the multiply keyframe alone");
+                const double multiplyTime = overFirst ? 2. : 1.;
+                std::map<double, int> remaining;
+                for (const std::pair<const double, int>& k : keys) {
+                    if (k.first == multiplyTime) {
+                        remaining.insert(k);
+                    } else {
+                        static_cast<KnobI*>( right->getOperatorKnob().get() )->deleteValueAtTime(eCurveChangeReasonInternal, k.first, ViewSpec::all(), 0, true);
+                    }
+                }
+                EXPECT_EQ( 1, right->getOperatorKnob()->getKeyFramesCount(ViewSpec::current(), 0) );
+                checkFrames(context->getNode(), remaining);
+            }
         }
     }
 }

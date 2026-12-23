@@ -68,6 +68,7 @@
 #define PLUGINID_OFX_TIMEOFFSET   "net.sf.openfx.timeOffset"
 #define PLUGINID_OFX_FRAMEHOLD    "net.sf.openfx.FrameHold"
 #define PLUGINID_OFX_RETIME       "net.sf.openfx.Retime"
+#define PLUGINID_OFX_SWITCH       "net.sf.openfx.switchPlugin"
 #define PLUGINID_OFX_FRAMERANGE   "net.sf.openfx.FrameRange"
 #define PLUGINID_OFX_RUNSCRIPT    "fr.inria.openfx.RunScript"
 #define PLUGINID_OFX_READFFMPEG   "fr.inria.openfx.ReadFFmpeg"

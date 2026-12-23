@@ -505,7 +505,9 @@ TEST_F(RotoPaintStrokeRenderTest, CloneStrokeWithDeactivatedInternalPlugins)
 // its offset is negated when it is loaded. Here a Relative offset of -1, saved as a text project, then loaded as saved by
 // Natron 2.6 (frame 2 clones frame 1, dark), and as saved by 2.5 (+1: frame 2 clones frame 3, the Rectangle of frame
 // 2, bright). Another stroke (away from the first) has an animated Relative offset, -1 at frame 1 and 2 at frame 3:
-// a 2.5 project keeps its keyframes, negated (#2438).
+// a 2.5 project keeps its keyframes, negated (#2438). Its Clone strokes, saved without Downscale Filtering, get
+// Supersampling, the filtering of the Transform of Natron 2.5, and keep it once the project is saved again and loaded
+// (#2521); a solid stroke keeps the default. The project saved again by 2.6 renders as the 2.5 one.
 TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
 {
     QTemporaryDir tmpDir;
@@ -532,6 +534,19 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
     animated->getTimeOffsetKnob()->setValueAtTime(3., 2, ViewSpec::all(), 0);
     const std::string animatedName = animated->getScriptName();
     animated.reset();
+    // a solid stroke, away from the window of the checks below
+    RotoStrokeItemPtr solid = stroke->getContext()->makeStroke(eRotoStrokeTypeSolid, "Stroke", false);
+    ASSERT_TRUE( bool(solid) );
+    {
+        std::vector<RotoPoint> points;
+        for (const Point& p : line(150., 20., 150., 80.)) {
+            points.push_back( RotoPoint(p, 1., 0.01 * points.size()) );
+        }
+        solid->addStroke(points);
+        solid->setStrokeFinished();
+    }
+    const std::string solidName = solid->getScriptName();
+    solid.reset();
     KnobBoolPtr strokeBlackOutside = std::dynamic_pointer_cast<KnobBool>( stroke->getKnobByName("blackOutside") );
     ASSERT_TRUE( bool(strokeBlackOutside) );
     const bool savedBlackOutside = strokeBlackOutside->getValue();
@@ -546,17 +561,24 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
     }
     const QByteArray version = QByteArray("<VersionMinor>") + QByteArray::number(NATRON_VERSION_MINOR) + "</VersionMinor>";
     ASSERT_TRUE( text.contains(version) );
-    // as Natron 2.5 saved it: without the Natron 2.5 brush parameter (#2398), which loading such a project checks
+    // as Natron 2.5 saved it: without the Natron 2.5 brush parameter (#2398), which loading such a project checks,
+    // and without Downscale Filtering (#2521)
     ASSERT_TRUE( text.contains("natron25Brush") );
     text.replace("natron25Brush", "unknownParam");
+    ASSERT_TRUE( text.contains("<Name>cloneDownscaleFiltering</Name>") );
+    text.replace("<Name>cloneDownscaleFiltering</Name>", "<Name>unknownParam2</Name>");
     stroke.reset();
     background.reset();
     _rotoPaint.reset();
 
-    for (int minor : { 6, 5 }) {
-        SCOPED_TRACE(minor);
-        const QString name = QString::fromUtf8("clone-2.%1.ntp").arg(minor);
-        {
+    // the project as saved by 2.6, by 2.5, and the 2.5 one saved again by 2.6
+    bool checkedDownscale = false;
+    for (int load = 0; load < 3; ++load) {
+        const int minor = (load == 0) ? 6 : 5; // (resaved: as the 2.5 one)
+        const bool resaved = (load == 2);
+        const QString name = resaved ? QString::fromUtf8("clone-2.5-resaved.ntp") : QString::fromUtf8("clone-2.%1.ntp").arg(minor);
+        SCOPED_TRACE( name.toStdString() );
+        if (!resaved) {
             QFile out(dir + name);
             ASSERT_TRUE( out.open(QIODevice::WriteOnly) );
             QByteArray copy = text;
@@ -564,6 +586,9 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
             ASSERT_EQ( copy.size(), out.write(copy) );
         }
         ASSERT_TRUE( project->loadProject(dir, name) );
+        if ( (minor == 5) && !resaved ) {
+            ASSERT_TRUE( project->saveProject(dir, QString::fromUtf8("clone-2.5-resaved.ntp"), 0, eProjectFileFormatText) );
+        }
         NodePtr rotoPaint = project->getNodeByName(rotoPaintName);
         ASSERT_TRUE( rotoPaint && rotoPaint->getRotoContext() );
         RotoStrokeItemPtr loaded = std::dynamic_pointer_cast<RotoStrokeItem>( rotoPaint->getRotoContext()->getItemByName(strokeName) );
@@ -585,6 +610,31 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
         ASSERT_TRUE( bool(blackOutside) );
         EXPECT_EQ( savedBlackOutside, blackOutside->getValue() );
         EXPECT_NEAR( (minor == 5) ? kBright : kDark, redAt(renderAt(rotoPaint, 2.), 54, 55), 1e-6 );
+        // where it scales its source down, the clone of a 2.5 project filters it as the Transform of Natron 2.5 did,
+        // with supersampling (#2521); a stroke of a later project without the parameter gets the default, Exact
+        KnobChoicePtr downscale = std::dynamic_pointer_cast<KnobChoice>( loaded->getKnobByName("cloneDownscaleFiltering") );
+        ASSERT_TRUE( bool(downscale) );
+        if ( !downscale->hasOption_mt_safe("supersampling") ) {
+            continue; // a Transform plug-in without Downscale Filtering: skipped below
+        }
+        checkedDownscale = true;
+        const std::string defaultDownscale = downscale->getEntry( downscale->getDefaultValue(0) ).id;
+        const std::string expectedDownscale = (minor == 5) ? "supersampling" : defaultDownscale;
+        EXPECT_EQ( expectedDownscale, downscale->getActiveEntry().id );
+        if (minor != 5) {
+            EXPECT_EQ("exact", expectedDownscale) << "the default of the Transform plug-in";
+        }
+        KnobChoicePtr transformDownscale = std::dynamic_pointer_cast<KnobChoice>( loaded->getEffectNode()->getKnobByName("downscaleFiltering") );
+        ASSERT_TRUE( bool(transformDownscale) );
+        EXPECT_EQ( expectedDownscale, transformDownscale->getActiveEntry().id ) << "the stroke's Transform";
+        RotoStrokeItemPtr loadedSolid = std::dynamic_pointer_cast<RotoStrokeItem>( rotoPaint->getRotoContext()->getItemByName(solidName) );
+        ASSERT_TRUE( bool(loadedSolid) );
+        KnobChoicePtr solidDownscale = std::dynamic_pointer_cast<KnobChoice>( loadedSolid->getKnobByName("cloneDownscaleFiltering") );
+        ASSERT_TRUE( bool(solidDownscale) );
+        EXPECT_EQ( defaultDownscale, solidDownscale->getActiveEntry().id ) << "a solid stroke, which has no Transform";
+    }
+    if (!checkedDownscale) {
+        GTEST_SKIP() << "the Transform plug-in has no Downscale Filtering: the checks of #2521 did not run";
     }
 }
 
