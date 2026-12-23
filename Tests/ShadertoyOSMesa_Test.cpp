@@ -26,11 +26,11 @@
 // depends on OSMesa and on the shader compiler. The shaders, and not Shadertoy's presets, are in this
 // file, so that a change to a preset in openfx-misc doesn't change the references.
 //
-// Without Shadertoy, or with a Shadertoy built without OSMesa (e.g. the natron_testing builds of
-// ci.yml, which are not even loaded without an OpenGL renderer that the Tests binary uses: the CI
-// runners have only llvmpipe), the tests are skipped, unless NATRON_TESTS_REQUIRE_OSMESA=1, where
-// they fail: the release builds (tools/jenkins, whose openfx-misc always has the OSMesa Shadertoy)
-// set it, so that a missing OSMesa can't go unnoticed.
+// Without Shadertoy, or with a Shadertoy built without OSMesa (which is not even loaded without an
+// OpenGL renderer that the Tests binary uses), the tests are skipped, unless
+// NATRON_TESTS_REQUIRE_OSMESA=1, where they fail: the release builds (tools/jenkins, whose
+// openfx-misc always has the OSMesa Shadertoy) and the Linux and Windows jobs of ci.yml (whose
+// natron_testing openfx-misc has it too) set it, so that a missing OSMesa can't go unnoticed.
 //
 // With NATRON_TESTS_OSMESA_OUTPUT_DIR set, each render is also written to <that dir>/<name>.pfm, to
 // look at the renders or make new references.

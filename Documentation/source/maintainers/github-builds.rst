@@ -106,9 +106,9 @@ runs ``ctest`` (the ``Tests`` google-test binary, the Python-driven
   ``tools/test_check_overlays.py``, ``tools/tutorials`` and the documentation's
   plug-in tutorials). The tests use the ``natron_testing``
   builds of openfx-io (its Ubuntu 24.04 zip) and openfx-misc (its Rocky Linux 9 zip) and
-  OpenColorIO-Configs 2.6. openfx-misc's Shadertoy is built without OSMesa,
-  so the ``ShadertoyOSMesaTest.*`` renders skip in the Linux and Windows jobs;
-  the package workflows run them.
+  OpenColorIO-Configs 2.6. openfx-misc's Shadertoy is built with OSMesa, as in
+  the packages, so the Linux and Windows jobs run the ``ShadertoyOSMesaTest.*``
+  renders, and fail if they can't (``NATRON_TESTS_REQUIRE_OSMESA=1``).
 - **Windows** (``win-test``): ``windows-latest`` with MSYS2 UCRT64 and the stock
   MSYS2 packages (Qt 5, PySide2, MSYS2's Python), gcc and Ninja. It doesn't
   need Natron's package repository, which only the plug-ins and the Windows
@@ -120,9 +120,9 @@ runs ``ctest`` (the ``Tests`` google-test binary, the Python-driven
   ``tools/sdk-pins.txt`` (the one the DMGs are built with, see `The macOS
   SDK`_), downloaded and restored by ``macos_sdk.sh``: the job never
   installs or upgrades a port, and saves no cache of it. The tests use the
-  ``natron_testing`` macOS arm64 build of openfx-io. openfx-misc publishes no
-  macOS build, so the tests that need it skip (``RenderSoak*`` and many
-  ``headless.*`` ones).
+  ``natron_testing`` macOS arm64 build of openfx-io. openfx-misc's macOS arm64
+  testing build is not downloaded, so the tests that need it skip
+  (``RenderSoak*`` and many ``headless.*`` ones).
 
 The jobs run on pull requests against ``master`` and ``RB-*``, on their merge groups, and on pushes
 to ``master``, ``RB-*`` and ``v*`` tags only: a topic branch is built once,
