@@ -57,9 +57,10 @@ env:
   # the Windows package whose file list and DLLs the new portable tree is compared with: the last one
   # built by these scripts (MINGW64, qmake)
   BASELINE_INSTALLER_URL: 'https://github.com/NatronGitHub/Natron/releases/download/v2.6.0-alpha1/Natron-RB-2.6-202305242302-b9a9b81-Windows-x86_64.zip'
-  # how long the artifacts are kept: 14 days for the weekly runs (enough to compare two of them), the
-  # repository's maximum (90) for the manual and tag runs
-  ARTIFACT_RETENTION_DAYS: ${{ github.event_name == 'schedule' && '14' || '90' }}
+  # how long the artifacts are kept: 14 days for every run, as in the other package workflows
+  # (enough to compare two weekly runs; the packages that a run publishes are release assets, and
+  # a stable tag's are attached by hand within that time)
+  ARTIFACT_RETENTION_DAYS: 14
   # the OpenColorIO-Configs tag whose blender config the tests use (Natron-Tests' OCIO references
   # name blender's color spaces; Natron no longer bundles blender, the tag archive still has it).
   # Keep in sync with natron_ocio_configs_revision in tools/jenkins/release-ref.sh

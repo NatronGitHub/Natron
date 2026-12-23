@@ -120,6 +120,14 @@
 #   source-archive.sh check [-u SF_USER] [-L LISTING] DIR...
 #       After the upload: fails if a file of the manifests is not on the mirror (or has another
 #       size than the manifest gives).
+#   source-archive.sh staged DIR...
+#       Read-only, over HTTPS, without an account (linux_sdk.yml's plan job, before it builds an SDK
+#       image, on the "collect -S" output of the commit): fails unless the mirror has, for each
+#       DIR, the <id>/SOURCES-MANIFEST-<platform>.txt that stage wrote, and that it lists every
+#       source of DIR's manifest (a file by its sha256, or by its name if DIR doesn't pin it; a
+#       git source by its name and commit). The folder <id>/ is uploaded after the upstream files
+#       (stage's rsync commands), so it says that the whole source was uploaded; check, after the
+#       upload, checks every file.
 #   source-archive.sh prune [-u SF_USER] [-L LISTING] PUBLISHED_COMMIT...
 #       Prints the sftp commands that delete the Natron-<commit> and <repo>-<commit> folders whose
 #       commit has no package left on GitHub (PUBLISHED_COMMIT: the commits, or their 7-character
@@ -306,6 +314,23 @@ pacman_owners() {
         awk '{ i = index($0, " is owned by ") } i { split(substr($0, i + 13), a, " "); print substr($0, 1, i - 1) "\t" a[1] }' || true
 }
 
+# test_build FILE WHAT COMMIT NOR OTHERS: append to FILE the paragraph about a WHAT (package,
+# archive) that nobody published, a test build whose source is its commit (NOR: other published
+# copies, "\nnor ..."; OTHERS: what the manifest lists besides the commit)
+test_build() {
+    cat >> "$1" <<EOF
+If this $2 is not an asset of a release of NatronGitHub/Natron
+($GH_FILES)$4,
+for example a workflow artifact of a run that published nothing, it is a
+test build, not distributed: its source is the commit
+$3 of https://github.com/NatronGitHub/Natron,
+with its submodules, and the other sources ($5)
+that its SOURCES-MANIFEST.txt lists. The rest of this file is about the
+published ${2}s.
+
+EOF
+}
+
 # write_sources_txt FILE ID PLATFORM VERSION: the directions to the source of a package or, with -S,
 # of an SDK archive or the Windows package repository zip; with -i (an ID that is not Natron's), of
 # a plug-in repository's bundle
@@ -315,10 +340,16 @@ write_sources_txt() {
     src="Natron at this commit, with its submodules and build scripts (tools/)"
     if [ "$SDK" = 1 ]; then
         what=archive libs=port
+        # (the same: an SDK that macos_sdk.yml or build_pacman_repo.yml built and nobody published;
+        # the Linux SDK image is published as soon as it is built, its source first)
         cat > "$1" <<EOF
 Natron's $platform build SDK, commit ${id##*-}:
 where to get the source code
 
+EOF
+        test_build "$1" archive "${id##*-}" "
+nor the Linux SDK image ghcr.io/natrongithub/natron-sdk-rockylinux9" "the upstream archives"
+        cat >> "$1" <<EOF
 This archive contains the libraries and tools that Natron and its plug-ins
 are built with, under the GNU GPL, the GNU LGPL, the MPL 2.0, the CeCILL-C
 and other licences. The complete corresponding source code of everything in
@@ -349,10 +380,16 @@ the bundle is conveyed under GPL-3.0, which all its GPL-2.0 and LGPL code
 allows):
 EOF
     else
+        # (every package run uploads its packages as workflow artifacts, and only some of those
+        # runs publish them: the first paragraph says what an unpublished one is)
         cat > "$1" <<EOF
 Natron ${version:-(development build)}, commit ${id##*-}, $platform package:
 where to get the source code
 
+EOF
+        test_build "$1" package "${id##*-}" "" "the plug-in repositories at their
+commits, the upstream archives"
+        cat >> "$1" <<EOF
 This package contains Natron, OFX plug-ins and libraries under the GNU GPL,
 the GNU LGPL, the MPL 2.0, the CeCILL-C and other licences (see the licences
 in the package). The complete corresponding source code of everything in this
@@ -1399,6 +1436,41 @@ cmd_check() {
     echo "every source of the manifests is on $where"
 }
 
+cmd_staged() {
+    local d id platform url work bad=0
+    [ $# -gt 0 ] || die "usage: staged DIR..."
+    work=$(mktemp -d)
+    for d in "$@"; do
+        [ -f "$d/SOURCES-MANIFEST.txt" ] || { rm -rf "$work"; die "$d has no SOURCES-MANIFEST.txt"; }
+        id=$(awk -F'\t' '$1 == "id" { print $2 }' "$d/SOURCES-MANIFEST.txt")
+        platform=$(awk -F'\t' '$1 == "platform" { print $2 }' "$d/SOURCES-MANIFEST.txt")
+        url="$SF_DOWNLOAD/$id/SOURCES-MANIFEST-$platform.txt"
+        if ! fetch "$work/remote" "$url"; then
+            echo "not staged: $url can't be downloaded (the source of $id for $platform isn't on SourceForge yet, or SourceForge is unreachable)" >&2
+            bad=1
+            continue
+        fi
+        # what DIR lists that the mirror's manifest doesn't
+        awk -F'\t' 'NR == FNR {
+                if ($1 == "file") { sha[$3] = 1; name[$2] = 1 }
+                if ($1 == "git") git[$2 "\t" $4] = 1
+                next
+            }
+            $1 == "file" && !($3 != "-" ? ($3 in sha) : ($2 in name)) { print "not on the mirror: " $2 }
+            $1 == "git" && !(($2 "\t" $4) in git) { print "not on the mirror: git " $2 " " $4 }' \
+            "$work/remote" "$d/SOURCES-MANIFEST.txt" > "$work/missing"
+        if [ -s "$work/missing" ]; then
+            echo "staged for another source list: $url lacks:" >&2
+            cat "$work/missing" >&2
+            bad=1
+        fi
+        rm -f "$work/remote"
+    done
+    rm -rf "$work"
+    [ "$bad" = 0 ] || die "stage and upload the source first (sdk-source-mirror.rst), then run this again"
+    echo "the mirror has the source of every manifest"
+}
+
 cmd_prune() {
     local user="" listing="" opt work dir c p keep gh=0 tag=$GH_SOURCES days=30
     OPTIND=1
@@ -1461,7 +1533,7 @@ cmd_create_sources_release() {
 }
 
 case "${1:-}" in
-    collect|stage|upload|publish|check|prune) c=$1; shift; "cmd_$c" "$@" ;;
+    collect|stage|upload|publish|check|staged|prune) c=$1; shift; "cmd_$c" "$@" ;;
     sources-release) shift; cmd_sources_release "$@" ;;
     create-sources-release) shift; cmd_create_sources_release "$@" ;;
     *) sed -n '/^# Commands:/,/^# Tested by/p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;

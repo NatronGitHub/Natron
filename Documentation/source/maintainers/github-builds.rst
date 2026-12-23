@@ -314,9 +314,13 @@ is how Natron's workflows apply them:
   and the tests use those commits, and the publishing job records the key,
   adding ``sdk.macos-<arch>`` (the SDK) or ``windows_repo`` (the package
   repository version), and ``osmesa``.
-- The weekly workflow artifacts are kept 14 days (90 for the manual and tag
-  runs of ``build_installer.yml``); the published packages are on
-  ``natron-weekly`` (`The natron-weekly pre-release`_) and ``natron_testing``.
+- The package workflows' artifacts are kept 14 days, whatever the run; the
+  published packages are on ``natron-weekly`` (`The natron-weekly
+  pre-release`_), ``natron_testing`` and the tags' pre-releases (a stable
+  tag's are attached by hand, from the artifacts). An artifact that is not
+  also a release asset is a test build, not distributed: the ``SOURCES.txt``
+  of every package and SDK archive says first that such a copy has its
+  source at its commit (:doc:`sdk-source-mirror`).
 
 The SDK releases
 ----------------
@@ -480,7 +484,11 @@ All of Natron's dependencies are built in the Rocky Linux 9 SDK Docker image
   version) and printed them; a later change of the definition on RB-2.6
   makes them stale again at the next forward merge.
 - **Only linux_sdk.yml builds the image**, by hand on the branch that changes
-  its definition (or on any branch, with ``rebuild``). It builds the image of
+  its definition (or on any branch, with ``rebuild``), once the maintainer
+  has staged and uploaded the source of that commit to SourceForge: the image
+  is public as soon as it is pushed, so its source comes first, and the
+  ``plan`` job fails, before anything is built, unless the mirror has it
+  (``source-archive.sh staged``, :doc:`sdk-source-mirror`). It builds the image of
   the key when the registry has none (``:<key>-amd64`` and ``:<key>-arm64``,
   and ``:<key>``, multi-arch), or always with ``rebuild``: from scratch, with
   the newest Rocky Linux 9 base image and packages, without the layer cache.
@@ -490,7 +498,11 @@ All of Natron's dependencies are built in the Rocky Linux 9 SDK Docker image
   keeps the tag, and fails if the image of the key has changed since). A later
   ``rebuild`` moves ``:<key>-<arch>``, never a pinned image. The image is
   public: anyone can ``docker pull`` it without logging in; only pushing needs
-  a token. The registry's images are never deleted.
+  a token. The registry's SDK images are never deleted (only the stages are,
+  below): they are the exception to the 30-day retention of the SDKs (`The
+  SDK releases`_), and so are the older versions that a moved tag
+  (``:<key>-<arch>``, ``:<key>``, ``:latest``, ``:buildcache-<arch>-<stage>``)
+  leaves untagged.
 - **Stages.** The whole SDK takes longer than the 6 hours a GitHub-hosted job
   may run, so ``tools/docker/natron-sdk-rockylinux/split-stages.sh`` splits
   its Dockerfile into stages (``STAGE_ENDS="git libheif ffmpeg"``), each built
@@ -501,7 +513,25 @@ All of Natron's dependencies are built in the Rocky Linux 9 SDK Docker image
   cache (``:buildcache-<arch>-<stage>``), which every build updates (the SDK
   is only built by hand, on the branch that changes it). Changing
   ``STAGE_ENDS`` changes the hash, and the number of ``sdk_stage<N>`` jobs in
-  ``linux_sdk.yml`` must match it.
+  ``linux_sdk.yml`` must match it. Once ``sdk_final`` has pushed the final
+  images, the ``delete_stages`` job deletes the run's stage images
+  (``linux_sdk.sh delete-stages -x <key>``): only the next stage of the same
+  build reads them, and they carry no directions to their source. It deletes
+  a package version only if all its tags are stage tags, with the untagged
+  platform and attestation manifests of its index, those first and the index
+  last (a run stopped halfway leaves the index, which the next run finds),
+  except the manifests that another key's stage index also lists (two keys
+  whose first stages are the same share them). A version already deleted
+  counts as deleted. ``GITHUB_TOKEN`` deletes them with the Admin role that
+  GitHub gives by default, in the package's *Manage Actions access*, to the
+  repository whose workflow published the package; if that role is missing,
+  the job warns and the SDK is unaffected. ``linux_sdk.sh delete-stages``
+  (read-only, a dry run) lists the stage images of every key, and ``-x``
+  deletes them: the maintainer runs it for the leftovers, with ``gh auth
+  refresh -s read:packages,delete:packages``, only while no ``linux_sdk.yml``
+  run is building (``gh run list -w linux_sdk.yml -s in_progress``), since
+  it also deletes the stages that a running build still reads. A re-run of
+  a stage job after the deletion rebuilds it from the layer cache.
 - **The directions to its source.** ``build.sh`` runs
   ``tools/license/source-archive.sh collect -S`` and puts its
   ``SOURCES.txt`` into the image as ``/opt/Natron-sdk/SOURCES.txt``, with
@@ -793,7 +823,7 @@ The plug-ins and the Windows package need packages that MSYS2 doesn't have, or
 that Natron patches (``tools/MINGW-packages``: ``mingw-w64-natron_*``,
 ``osmesa``, ``freetype`` and ``qt5-base`` with Natron's fixes, …).
 ``build_pacman_repo.yml`` builds them into a pacman repository, by hand or on
-``v*`` tags, and uploads it as an artifact. It isn't published automatically:
+``v*`` tags, and uploads it as an artifact (kept 14 days). It isn't published automatically:
 
 1. Change ``tools/MINGW-packages`` and bump
    ``tools/MINGW-packages/windows_pacman_repo_version.txt`` (``YYYYMMDD-N``).
@@ -1132,15 +1162,16 @@ the new SDKs in its job summary.
   runs the pull-request CI with the new pins.
 - *Publishing and retention.* An SDK is the artifacts ``<id>`` (the archive
   of the builds, its SHA-256 and the directions to its source) and
-  ``<id>-full`` (with its own SHA-256) of the run that built it, kept 90
+  ``<id>-full`` (with its own SHA-256) of the run that built it, kept 30
   days. On a push to RB-2.6 or RB-2.7 that changes ``tools/sdk-pins.txt``,
   the ``publish`` job copies the SDKs that the branch's lines pin and that
   are still artifacts to the
   ``macos-sdk`` release, the full archive first (`The SDK
   releases`_), with ``<id>.SOURCES.txt`` and ``<id>.sources.tar.xz``, then
   prunes it: the SDKs older than 30 days go, except the two newest of each
-  architecture and every SDK that a line of ``tools/sdk-pins.txt`` (of any
-  branch) pins. The SDK of a
+  architecture (so the newest SDK of each architecture stays, whatever its
+  age, after its artifact has expired) and every SDK that a line of
+  ``tools/sdk-pins.txt`` (of any branch) pins. The SDK of a
   release is never deleted: a ``v*`` tag's ``tools/sdk-pins.txt`` records
   the SDK that the release was built with, and the retention keeps the SDKs
   that the tags pin, for the release's bug-fix builds.
@@ -1546,7 +1577,7 @@ Natron's GitHub releases are made from tags:
   tag's runs, publish their source, then attach them by hand, as below.
 - **Every** ``v*`` **tag** also runs ``ci.yml`` (Debug and Release),
   ``build_pacman_repo.yml`` and ``build_installer.yml`` (whose artifacts
-  are then kept 90 days).
+  are kept 14 days: attach a stable tag's packages within that time).
 - **Before a pre-release tag**, collect the CHANGELOG lines of the merged pull
   requests (see :ref:`maint-changelog`). The source tarballs of the Linux SDK
   are mirrored on SourceForge, so that a release can be rebuilt when a

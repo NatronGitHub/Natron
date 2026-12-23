@@ -109,6 +109,29 @@ check "macos: an architecture that isn't given is left alone" "" "$(deleted maco
 check "find: complete archives of the prefix, newest first" "2026-10-15T10:06:00Z natron-sdk-macos-arm64-cccc
 2026-10-01T10:06:00Z natron-sdk-macos-arm64-bbbb
 2026-09-01T10:06:00Z natron-sdk-macos-arm64-aaaa" "$(run find macos-sdk natron-sdk-macos-arm64-)"
+# 5b. the two newest SDKs of each architecture are never deleted, however old: the ids and the ERE of
+# macos_sdk_build.yml and linux_sdk.yml's prune jobs, three years later, nothing pinned
+SDK_ERE='[0-9a-f]+(-[0-9]+-[0-9]+)?'
+assets <<'EOF'
+2026-09-01T00:00:00Z natron-sdk-macos-arm64-0123456789abcdef-20260901-11.tar.zst +
+2026-10-01T00:00:00Z natron-sdk-macos-arm64-0123456789abcdef-20261001-12.tar.zst +
+2026-11-01T00:00:00Z natron-sdk-macos-arm64-fedcba9876543210-20261101-13.tar.zst +
+2026-08-01T00:00:00Z natron-sdk-macos-x86_64-0123456789abcdef-20260801-10.tar.zst +
+2026-09-01T00:00:00Z natron-sdk-linux-aarch64-0123456789abcdef-20260901-21.tar.zst +
+EOF
+years=$((SDK_RELEASE_NOW + 3 * 365 * 86400))
+check "latest SDK: the newest of each architecture kept years later (one of the 2 newest)" \
+"natron-sdk-macos-arm64-0123456789abcdef-20260901-11.tar.zst
+natron-sdk-macos-arm64-0123456789abcdef-20260901-11.tar.zst.sha256" \
+    "$(SDK_RELEASE_NOW=$years deleted -u "$SDK_ERE" macos-sdk natron-sdk-macos-arm64- natron-sdk-macos-x86_64-)"
+check "latest SDK: with -K 1 too, only the newest of each architecture stays" \
+"natron-sdk-macos-arm64-0123456789abcdef-20260901-11.tar.zst
+natron-sdk-macos-arm64-0123456789abcdef-20260901-11.tar.zst.sha256
+natron-sdk-macos-arm64-0123456789abcdef-20261001-12.tar.zst
+natron-sdk-macos-arm64-0123456789abcdef-20261001-12.tar.zst.sha256" \
+    "$(SDK_RELEASE_NOW=$years deleted -K 1 -u "$SDK_ERE" macos-sdk natron-sdk-macos-arm64- natron-sdk-macos-x86_64-)"
+check "latest SDK: a Linux architecture's only archive kept years later" "" \
+    "$(SDK_RELEASE_NOW=$years deleted -u "$SDK_ERE" linux-sdk natron-sdk-linux-aarch64- natron-sdk-linux-x86_64-)"
 
 # 6. Linux: archives in the last 30 days are all kept, however many; a whole file without its
 # .sha256 (a failed upload) is incomplete: find doesn't return it

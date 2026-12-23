@@ -300,7 +300,7 @@ jobs:
             ${{ runner.temp }}/out/natron-sdk.tar.zst
             ${{ runner.temp }}/out/natron-sdk.tar.zst.sha256
             ${{ runner.temp }}/out/sdk-sources/
-          retention-days: 90
+          retention-days: 30
           compression-level: 0
 
       - name: Upload the full SDK
@@ -316,7 +316,7 @@ jobs:
             ${{ runner.temp }}/out/natron-sdk-full.tar.zst
             ${{ runner.temp }}/out/natron-sdk-full.tar.zst.sha256
             ${{ runner.temp }}/out/sdk-sources
-          retention-days: 90
+          retention-days: 30
           compression-level: 0
 
       - name: Upload the state for the next stage

@@ -236,9 +236,32 @@ and the label ``org.natrongithub.sdk.sources``, which names the file and the
 ``Natron-<commit>/`` folder; the macOS SDK artifact of ``macos_sdk.yml``
 has the two files in ``sdk-sources/``, and the zip artifact of
 ``build_pacman_repo.yml`` has its ``SOURCES.txt`` at its root. The
-intermediate stages of a CI SDK build (the ``-stage<N>`` images of the
-Linux SDK, the ``sdk-state`` artifacts of the macOS SDK, kept three days)
-have none: they are parts of the SDK of their hash or key.
+intermediate stages of a CI SDK build have none: they are parts of the SDK
+of their hash or key, and they don't stay: ``linux_sdk.yml`` deletes the
+``-stage<N>`` images of the Linux SDK once the final images are pushed, and
+the ``sdk-state`` artifacts of the macOS SDK are kept three days. The
+registry's layer cache (``:buildcache-<arch>-<stage>``) stays: every build
+reads it, and from now on it holds only layers of SDK builds whose source is
+on the mirror before the build (below). The Linux SDKs built before this rule
+have no folder on the mirror yet: stage their source (each image's
+``/opt/Natron-sdk.sources.tar.xz``, or its ``<id>.sources.tar.xz`` on the
+``linux-sdk`` release, as below).
+
+Every package workflow also uploads its packages as workflow artifacts
+(kept 14 days), and only the runs that publish put them on a release, with
+their source; the same holds for the SDK archives (the macOS SDK artifacts,
+kept 30 days, which a pin publishes on the ``macos-sdk`` release, and the
+Windows package repository zips, kept 14 days). A ``SOURCES.txt`` therefore
+starts with a paragraph for
+the other copies: a package or SDK archive that is not an asset of a
+release of NatronGitHub/Natron (a workflow artifact of a run that published
+nothing: a failed test, a dispatch on another branch, an SDK that was never
+pinned) is a test build, not distributed, whose source is its commit of
+NatronGitHub/Natron, with its submodules, and the other sources that its
+``SOURCES-MANIFEST.txt`` lists. The SDK archive's paragraph leaves out the
+Linux SDK image, which is published as soon as it is built, its source
+first. The plug-in repositories' bundles don't have it: their own
+workflows publish them.
 
 Layout, under ``Third_Party/Sources``:
 
@@ -410,8 +433,30 @@ copy's ``SOURCES-MANIFEST-<platform>.txt`` gives the paths on that copy.
    if that one was published without them). The image, and every archive made
    from it, names the commit that built the image, which can be a commit of a
    pull request's branch (a run dispatched on that branch, whose image RB-2.6
-   then reuses): stage it on the day the image is built, after ``git -C
-   <Natron clone> fetch origin <commit>``, while the branch still has it. For
+   then reuses). The image is public as soon as a stage of it is pushed, so
+   its source goes to the mirror **before** ``linux_sdk.yml`` is dispatched,
+   at the commit to be dispatched: in a clone at that commit (``git -C
+   <Natron clone> fetch origin <commit>`` and a checkout of it), list it
+   for both architectures without building anything, stage it and upload
+   it::
+
+      for a in x86_64 aarch64; do
+          tools/license/source-archive.sh collect -S -p linux -a "$a" -n . \
+              -o /tmp/sdk-sources-$a -s /tmp/sdk-sources-$a/SOURCES.txt
+      done
+      tools/license/source-archive.sh stage -n . -o /tmp/sdk-stage -u <user> \
+          /tmp/sdk-sources-x86_64 /tmp/sdk-sources-aarch64
+      # then the rsync and check commands that stage prints
+
+   (``build.sh`` with ``PREPARE_ONLY=1`` writes the same list, as
+   ``natron-sdk-sources/``, with the build context.) The ``plan`` job of
+   ``linux_sdk.yml`` lists the source of its commit the same way and runs
+   ``source-archive.sh staged`` on it: read-only, over HTTPS, without an
+   account, it fails, and nothing is built, unless the mirror has the
+   folder's ``SOURCES-MANIFEST-linux-sdk-<arch>.txt`` of both architectures
+   and they list every source of the commit's list. A commit pushed after the
+   staging needs its own folder (the upstream files are shared: only the
+   folder is new). For
    an image that has no archive (one built on another branch, or one whose
    archives were pruned after 30 days), take the manifest from the image,
    without running it::
@@ -485,11 +530,12 @@ copy's ``SOURCES-MANIFEST-<platform>.txt`` gives the paths on that copy.
           done
           sed -n -E 's/.* commit ([0-9a-f]{40}):$/\1/p' "$d"/sdk-*/*.SOURCES.txt > "$d/sdk"
           count "$d/sdk" "the SDK archives"
-          # the Linux SDK images: the commit in the label of each <hash>-<arch> image;
-          # an image without the label is an error
+          # the Linux SDK images: the commit in the label of each <hash>-<arch> image and of
+          # each pinned <key>-<YYYYMMDD>-<run>-<arch> one (never moved: an older pinned image
+          # stays when a rebuild moves <key>-<arch>); an image without the label is an error
           img=ghcr.io/natrongithub/natron-sdk-rockylinux9
           gh api --paginate /orgs/NatronGitHub/packages/container/natron-sdk-rockylinux9/versions \
-              --jq '.[].metadata.container.tags[]' | grep -E '^[0-9a-f]{16}-(amd64|arm64)$' > "$d/image-tags"
+              --jq '.[].metadata.container.tags[]' | grep -E '^[0-9a-f]{16}-([0-9]{8}-[0-9]+-)?(amd64|arm64)$' > "$d/image-tags"
           while read -r t; do
               l=$(docker buildx imagetools inspect "$img:$t" --format '{{ index .Image.Config.Labels "org.natrongithub.sdk.sources" }}')
               c=$(sed -n -E 's|.*/Natron-([0-9a-f]{40})/$|\1|p' <<< "$l")
