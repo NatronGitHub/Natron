@@ -89,9 +89,9 @@ waitUntilStarted(const Thread& thread)
     return thread.started;
 }
 
-// Once its task is aborted (quitThread() aborts it too), asks the main thread to run executeOnMainThread() and waits for
-// it, as the viewer schedulers do with the frame they display (ViewerCurrentFrameRequestScheduler,
-// ViewerDisplayScheduler)
+// Once its task is aborted (quitThread() aborts it too), or at once if requestAtOnce, asks the main thread to run
+// executeOnMainThread() and waits for it, as the viewer schedulers do with the frame they display
+// (ViewerCurrentFrameRequestScheduler, ViewerDisplayScheduler)
 class MainThreadRequestThread final
     : public GenericSchedulerThread
 {
@@ -102,10 +102,14 @@ public:
     // what requestExecutionOnMainThread() returned: false if the request was dropped
     std::atomic<bool>* requestRan;
 
+    const bool requestAtOnce;
+
     MainThreadRequestThread(std::atomic<int>* executedCount,
-                            std::atomic<bool>* requestRanFlag)
+                            std::atomic<bool>* requestRanFlag,
+                            bool requestAtOnceFlag = false)
         : executed(executedCount)
         , requestRan(requestRanFlag)
+        , requestAtOnce(requestAtOnceFlag)
     {
     }
 
@@ -123,11 +127,13 @@ private:
     virtual ThreadStateEnum threadLoopOnce(const GenericThreadStartArgsPtr& /*inArgs*/) OVERRIDE FINAL
     {
         started = true;
-        for (int i = 0; i < 5000 && !isBeingAborted(); ++i) {
-            QThread::msleep(1);
+        if (!requestAtOnce) {
+            for (int i = 0; i < 5000 && !isBeingAborted(); ++i) {
+                QThread::msleep(1);
+            }
+            // the main thread is then most likely blocked in its wait
+            QThread::msleep(50);
         }
-        // the main thread is then most likely blocked in its wait
-        QThread::msleep(50);
         *requestRan = requestExecutionOnMainThread( std::make_shared<GenericThreadExecOnMainThreadArgs>() );
 
         return resolveState();
@@ -142,7 +148,376 @@ private:
     }
 };
 
+// Waits until done() or until timeoutMs have passed; returns done(). done() is not called again once it returned true:
+// the threads use it to call resolveState(), which takes a quit only once
+template <typename Done>
+bool
+waitUntil(Done done,
+          int timeoutMs)
+{
+    const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+
+    for (;; ) {
+        if ( done() ) {
+            return true;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        QThread::msleep(1);
+    }
+}
+
+// Runs a task P that ends when told to, then tasks T that record whether they were aborted (#3054)
+class TaskEndThread final
+    : public GenericSchedulerThread
+{
+public:
+    std::atomic<bool> started{false};
+    std::atomic<bool> endTask{false};
+    // P ends without run()'s last check (it returns idle), as if the abort came after that check
+    std::atomic<bool> endWithoutTheLastCheck{false};
+    std::atomic<int> laterTasksStarted{0};
+    std::atomic<int> laterTasksAborted{0};
+    std::atomic<int> laterTasksDone{0};
+
+    virtual ~TaskEndThread() OVERRIDE FINAL
+    {
+        stopThreadBeforeDestruction();
+    }
+
+private:
+    virtual TaskQueueBehaviorEnum tasksQueueBehaviour() const OVERRIDE FINAL
+    {
+        return eTaskQueueBehaviorProcessInOrder;
+    }
+
+    virtual ThreadStateEnum threadLoopOnce(const GenericThreadStartArgsPtr& /*inArgs*/) OVERRIDE FINAL
+    {
+        if (!started) {
+            // the first task, P: it ends, not aborted, when the test says so
+            started = true;
+            waitUntil([this] { return endTask.load(); }, 10000);
+
+            return endWithoutTheLastCheck ? eThreadStateIdle : eThreadStateActive;
+        }
+        // a later task, T: it runs for 300 ms, unless it is aborted
+        ++laterTasksStarted;
+        ThreadStateEnum state = eThreadStateActive;
+        waitUntil([this, &state] { return ( state = resolveState() ) != eThreadStateActive; }, 300);
+        if (state == eThreadStateAborted) {
+            ++laterTasksAborted;
+        }
+        ++laterTasksDone;
+
+        return state;
+    }
+};
+
+// The state of the #3054 test for its hook
+struct AbortRace
+{
+    TaskEndThread* thread = nullptr;
+    std::future<bool> startedLaterTask; // the startTask() of T by another thread
+};
+
+std::atomic<AbortRace*> gAbortRace(nullptr);
+
+// Called by abortThreadedTask() once it has read the state of the thread (active, running P): lets P end, then
+// another thread start T, as if they did both just before the abort requested it, as far as the abort lets them. On
+// the fixed code the abort holds the mutexes that they need, so the two waits run to their timeouts (650 ms)
+void
+letTheTaskEndAndTheNextStart(GenericSchedulerThread* thread)
+{
+    AbortRace* race = gAbortRace.load();
+
+    if ( !race || (thread != race->thread) ) {
+        return;
+    }
+    TaskEndThread* t = race->thread;
+    t->endTask = true;
+    // the thread goes idle after P, unless the abort holds the mutexes it needs for that
+    waitUntil([t] { return t->getThreadState() != GenericSchedulerThread::eThreadStateActive; }, 300);
+    // and resets abortRequested
+    QThread::msleep(50);
+    race->startedLaterTask = std::async(std::launch::async, [t] {
+        return t->startTask( std::make_shared<GenericThreadStartArgs>() );
+    });
+    // T starts, unless the abort holds the mutexes that startTask() needs
+    waitUntil([t] { return t->laterTasksStarted > 0; }, 300);
+}
+
+// Holds run() in its first tasksQueueBehaviour() call, before the thread takes its first task (its state is then
+// still stopped), until the test releases it; its tasks run for 100 ms, unless they are aborted
+class StartingThread final
+    : public GenericSchedulerThread
+{
+public:
+    mutable std::atomic<bool> holding{false};
+    std::atomic<bool> release{false};
+    std::atomic<int> tasksDone{0};
+    std::atomic<int> tasksAborted{0};
+
+    virtual ~StartingThread() OVERRIDE FINAL
+    {
+        release = true;
+        stopThreadBeforeDestruction();
+    }
+
+private:
+    virtual TaskQueueBehaviorEnum tasksQueueBehaviour() const OVERRIDE FINAL
+    {
+        if ( !holding.exchange(true) ) {
+            waitUntil([this] { return release.load(); }, 10000);
+        }
+
+        return eTaskQueueBehaviorProcessInOrder;
+    }
+
+    virtual ThreadStateEnum threadLoopOnce(const GenericThreadStartArgsPtr& /*inArgs*/) OVERRIDE FINAL
+    {
+        ThreadStateEnum state = eThreadStateActive;
+        waitUntil([this, &state] { return ( state = resolveState() ) != eThreadStateActive; }, 100);
+        if (state == eThreadStateAborted) {
+            ++tasksAborted;
+        }
+        ++tasksDone;
+
+        return state;
+    }
+};
+
+// Holds run() in its first tasksQueueBehaviour() call, before the thread takes its first task (its state is then still
+// stopped), while *hold is true; sets *quitRequested when it is asked to quit; its destructor records in
+// *finishedAfterStop whether the thread had finished once stopThreadBeforeDestruction() returned. The flags live in the
+// test, as the thread, and the test thread that releases it, may still run when this object is gone.
+class SlowStartThread final
+    : public GenericSchedulerThread
+{
+public:
+    mutable std::atomic<bool> holding{false};
+
+    SlowStartThread(const std::atomic<bool>* holdFlag,
+                    std::atomic<bool>* quitRequestedFlag,
+                    std::atomic<bool>* finishedAfterStopFlag)
+        : hold(holdFlag)
+        , quitRequested(quitRequestedFlag)
+        , finishedAfterStop(finishedAfterStopFlag)
+    {
+    }
+
+    virtual ~SlowStartThread() OVERRIDE FINAL
+    {
+        stopThreadBeforeDestruction();
+        *finishedAfterStop = isFinished();
+    }
+
+private:
+    const std::atomic<bool>* const hold;
+    std::atomic<bool>* const quitRequested;
+    std::atomic<bool>* const finishedAfterStop;
+
+    virtual void onQuitRequested(bool /*allowRestarts*/) OVERRIDE FINAL
+    {
+        *quitRequested = true;
+    }
+
+    virtual TaskQueueBehaviorEnum tasksQueueBehaviour() const OVERRIDE FINAL
+    {
+        if ( !holding.exchange(true) ) {
+            const std::atomic<bool>* h = hold;
+            waitUntil([h] { return !h->load(); }, 10000);
+        }
+
+        return eTaskQueueBehaviorProcessInOrder;
+    }
+
+    virtual ThreadStateEnum threadLoopOnce(const GenericThreadStartArgsPtr& /*inArgs*/) OVERRIDE FINAL
+    {
+        return resolveState();
+    }
+};
+
+// Its first task runs until it is asked to quit, then waits, once it knows that it stops (resolveState() returned
+// stopped) and before it returns, until the test releases it; its later tasks count themselves
+class StoppingThread final
+    : public GenericSchedulerThread
+{
+public:
+    std::atomic<bool> started{false};
+    std::atomic<bool> stopping{false};
+    std::atomic<bool> release{false};
+    std::atomic<int> laterTasksRun{0};
+
+    virtual ~StoppingThread() OVERRIDE FINAL
+    {
+        release = true;
+        stopThreadBeforeDestruction();
+    }
+
+private:
+    virtual TaskQueueBehaviorEnum tasksQueueBehaviour() const OVERRIDE FINAL
+    {
+        return eTaskQueueBehaviorProcessInOrder;
+    }
+
+    virtual ThreadStateEnum threadLoopOnce(const GenericThreadStartArgsPtr& /*inArgs*/) OVERRIDE FINAL
+    {
+        if ( started.exchange(true) ) {
+            ++laterTasksRun;
+
+            return resolveState();
+        }
+        ThreadStateEnum state = eThreadStateActive;
+        waitUntil([this, &state] { return ( state = resolveState() ) != eThreadStateActive; }, 10000);
+        if (state == eThreadStateStopped) {
+            stopping = true;
+            waitUntil([this] { return release.load(); }, 10000);
+        }
+
+        return state;
+    }
+};
+
 } // anon namespace
+
+// An abort of the active task P that comes as P ends hit the next task T, started meanwhile by another thread
+// (#3054). Two cases:
+// - the abort reads the state while P runs, P ends and T starts before the abort is counted: the abort aborted T, and
+//   was left pending. The abort now reads the state and counts itself under the mutexes that the thread holds when
+//   it takes a task and when it resets abortRequested. The hook in abortThreadedTask(), between its state read and
+//   its count, lets P end and T start, as far as the abort lets them;
+// - the abort is counted after P's last check, and T is started before the thread resets abortRequested: T was
+//   queued behind the pending abort, and never ran, and the thread looked busy for ever. The thread now queues it
+//   when it resets the abort. P ends without run()'s last check, so that the abort comes after it.
+// In both, T runs to its end, unaborted, and no abort is left pending.
+TEST(GenericSchedulerThread, AbortAtTheEndOfATaskDoesNotAbortTheNextOne)
+{
+    for (const bool nextStartedAfterTheAbort : { false, true }) {
+        SCOPED_TRACE(nextStartedAfterTheAbort ? "the next task started after the abort, before the thread resets it"
+                     : "the next task started while the abort reads the state");
+        TaskEndThread thread;
+
+        ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+        ASSERT_TRUE( waitUntilStarted(thread) );
+
+        bool aborted;
+        if (!nextStartedAfterTheAbort) {
+            AbortRace race;
+            race.thread = &thread;
+            gAbortRace = &race;
+            GenericSchedulerThread::setAbortStateReadHookForTesting(&letTheTaskEndAndTheNextStart);
+            {
+                NatronTest::Watchdog watchdog("abortThreadedTask() with its hook");
+                aborted = thread.abortThreadedTask();
+            }
+            GenericSchedulerThread::setAbortStateReadHookForTesting(nullptr);
+            gAbortRace = nullptr;
+            ASSERT_TRUE( race.startedLaterTask.valid() );
+            EXPECT_TRUE( race.startedLaterTask.get() );
+        } else {
+            thread.endWithoutTheLastCheck = true;
+            aborted = thread.abortThreadedTask();
+            EXPECT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+            thread.endTask = true;
+        }
+        // P was active when the abort read the state
+        EXPECT_TRUE(aborted);
+
+        // T runs, and ends
+        waitUntil([&thread] { return thread.laterTasksDone > 0; }, 5000);
+        EXPECT_EQ(1, thread.laterTasksStarted.load()) << "the next task did not run";
+        EXPECT_EQ(1, thread.laterTasksDone.load());
+        EXPECT_EQ(0, thread.laterTasksAborted.load()) << "the abort of the task that ended aborted the next one";
+        waitUntil([&thread] { return !thread.hasTaskQueuedOrActive(); }, 5000);
+        EXPECT_FALSE( thread.hasTaskQueuedOrActive() );
+        EXPECT_FALSE( thread.isBeingAborted() ) << "an abort is left pending, for the task that will come next";
+    }
+}
+
+// An abort of a running thread that has not taken its first task yet (its state is stopped) was counted, and aborted
+// that task once it started. Only an active task is aborted now, as when the thread is idle with a task queued
+TEST(GenericSchedulerThread, AbortBeforeTheFirstTaskDoesNotAbortIt)
+{
+    StartingThread thread;
+
+    ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+    ASSERT_TRUE( waitUntil([&thread] { return thread.holding.load(); }, 5000) );
+    ASSERT_EQ(GenericSchedulerThread::eThreadStateStopped, thread.getThreadState());
+    ASSERT_TRUE( thread.isRunning() );
+    EXPECT_FALSE( thread.abortThreadedTask() ) << "no active task to abort";
+    EXPECT_FALSE( thread.isBeingAborted() );
+    thread.release = true;
+    waitUntil([&thread] { return thread.tasksDone > 0; }, 5000);
+    EXPECT_EQ(1, thread.tasksDone.load());
+    EXPECT_EQ(0, thread.tasksAborted.load()) << "the abort before the first task aborted it";
+    waitUntil([&thread] { return !thread.hasTaskQueuedOrActive(); }, 5000);
+    EXPECT_FALSE( thread.isBeingAborted() );
+}
+
+// The wait for the quit of a thread that has not taken its first task yet (its state is stopped, as the state of a
+// thread that returned from run()) returned at once, and the thread went on calling the virtual functions of its
+// object: a tracking started and stopped at once (the Track Forward button clicked twice), then its node deleted,
+// before its thread took the task, crashed on Windows, where threads start slowly. The wait, and the one before the
+// destruction, now wait for that thread. The thread is held before its first task until 500 ms after the quit.
+TEST(GenericSchedulerThread, QuitBeforeTheFirstTaskWaitsForTheThread)
+{
+    for (const bool destroy : { false, true }) {
+        SCOPED_TRACE(destroy ? "stopThreadBeforeDestruction()" : "waitForThreadToQuit_enforce_blocking()");
+        std::atomic<bool> hold{true};
+        std::atomic<bool> quitRequested{false};
+        std::atomic<bool> finishedAfterStop{false};
+        std::unique_ptr<SlowStartThread> thread( new SlowStartThread(&hold, &quitRequested, &finishedAfterStop) );
+
+        ASSERT_TRUE( thread->startTask( std::make_shared<GenericThreadStartArgs>() ) );
+        ASSERT_TRUE( waitUntil([&thread] { return thread->holding.load(); }, 5000) );
+        ASSERT_EQ( GenericSchedulerThread::eThreadStateStopped, thread->getThreadState() );
+        ASSERT_TRUE( thread->isRunning() );
+        // released only once the quit has been requested, so that the thread is still starting then. The wait that
+        // follows the quit has no hook to release the thread from: 500 ms after the quit, it has most likely started,
+        // and a test thread stalled for longer fails on hold below instead of passing without testing anything
+        std::future<void> release = std::async(std::launch::async, [&hold, &quitRequested] {
+            waitUntil([&quitRequested] { return quitRequested.load(); }, 10000);
+            QThread::msleep(500);
+            hold = false;
+        });
+        NatronTest::Watchdog watchdog("the wait for the quit of a starting thread");
+        if (destroy) {
+            thread.reset();
+            EXPECT_TRUE( finishedAfterStop.load() ) << "the thread ran on after stopThreadBeforeDestruction()";
+        } else {
+            ASSERT_TRUE( thread->quitThread(false) );
+            ASSERT_TRUE( quitRequested.load() );
+            EXPECT_TRUE( hold.load() ) << "the thread was released before the wait";
+            EXPECT_TRUE( thread->waitForThreadToQuit_enforce_blocking() ) << "the wait did not wait";
+            EXPECT_TRUE( thread->isFinished() ) << "the thread ran on after the wait";
+        }
+        release.wait();
+    }
+}
+
+// A second quitThread(true), which allows restarts, that came while the thread stopped after the first one (once
+// resolveState() had taken the quit, before run() returned) forbade the restarts for ever: nothing restored them, and
+// every later startTask() was refused. run() now restores them as it returns, as resolveState() does
+TEST(GenericSchedulerThread, SecondQuitWhileTheThreadStopsAllowsRestarts)
+{
+    StoppingThread thread;
+
+    ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+    ASSERT_TRUE( waitUntilStarted(thread) );
+    NatronTest::Watchdog watchdog("a second quit while the thread stops");
+    ASSERT_TRUE( thread.quitThread(true) );
+    ASSERT_TRUE( waitUntil([&thread] { return thread.stopping.load(); }, 5000) );
+    EXPECT_TRUE( thread.quitThread(true) );
+    thread.release = true;
+    // the thread may return from run() before the wait starts, and the wait then returns at once: only the join is
+    // checked, which holds in either order
+    thread.waitForThreadToQuit_enforce_blocking();
+    ASSERT_TRUE( thread.wait(10000) );
+    EXPECT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) ) << "the second quit forbade the restarts";
+    waitUntil([&thread] { return thread.laterTasksRun > 0; }, 5000);
+    EXPECT_EQ(1, thread.laterTasksRun.load());
+}
 
 // waitForAbortToComplete_enforce_blocking() returned at once, before the abort was processed (#1617)
 TEST(GenericSchedulerThread, WaitForAbortWaits)
@@ -184,29 +559,47 @@ TEST(GenericSchedulerThread, WaitForAbortReturnsWhenThreadQuits)
     EXPECT_FALSE( thread.isBeingAborted() );
 }
 
-// The main thread waits for a scheduler thread to quit (Project::reset(), through Node::quitAnyProcessing_blocking())
-// while that thread waits in requestExecutionOnMainThread() for the main thread: the wait runs the request, which the
-// main thread, blocked, would otherwise never run
-TEST(GenericSchedulerThread, WaitForQuitOnMainThreadRunsMainThreadRequest)
+// The main thread waits for a scheduler thread to quit (Project::reset(), through Node::quitAnyProcessing_blocking()), or
+// for its abort (Node::abortAnyProcessing_blocking()), while that thread waits in requestExecutionOnMainThread() for
+// the main thread: both threads waited for each other (#2699). The wait runs the request, which the main thread,
+// blocked, would otherwise never run (#3025). The thread asks the main thread either before the quit or the abort,
+// so that the wait finds the request when it starts, or 50 ms after the abort, when the main thread most likely waits
+TEST(GenericSchedulerThread, WaitOnMainThreadRunsMainThreadRequest)
 {
-    std::atomic<int> executed{0};
-    std::atomic<bool> requestRan{false};
-    MainThreadRequestThread thread(&executed, &requestRan);
+    for (const bool quit : { true, false }) {
+        for (const bool requestFirst : { true, false }) {
+            SCOPED_TRACE( std::string(quit ? "quit" : "abort") + (requestFirst ? ", the request made before" : ", the request made during the wait") );
+            std::atomic<int> executed{0};
+            std::atomic<bool> requestRan{false};
+            std::atomic<bool> requested{false};
+            MainThreadRequestThread thread(&executed, &requestRan, requestFirst);
+            // a direct connection: called by the thread, once its request is set
+            QObject::connect( &thread, &GenericSchedulerThread::executionOnMainThreadRequested,
+            [&requested](GenericThreadExecOnMainThreadArgsPtr) { requested = true; } );
 
-    ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
-    ASSERT_TRUE( waitUntilStarted(thread) );
+            ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
+            ASSERT_TRUE( waitUntilStarted(thread) );
+            if (requestFirst) {
+                ASSERT_TRUE( waitUntil([&requested] { return requested.load(); }, 5000) );
+            }
 
-    ASSERT_TRUE( thread.quitThread(false) );
-    {
-        NatronTest::Watchdog watchdog("waitForThreadToQuit_enforce_blocking() on the main thread");
-        EXPECT_TRUE( thread.waitForThreadToQuit_enforce_blocking() );
+            if (quit) {
+                ASSERT_TRUE( thread.quitThread(false) );
+                NatronTest::Watchdog watchdog("waitForThreadToQuit_enforce_blocking() on the main thread");
+                EXPECT_TRUE( thread.waitForThreadToQuit_enforce_blocking() );
+            } else {
+                ASSERT_TRUE( thread.abortThreadedTask() );
+                NatronTest::Watchdog watchdog("waitForAbortToComplete_enforce_blocking() on the main thread");
+                EXPECT_TRUE( thread.waitForAbortToComplete_enforce_blocking() );
+            }
+            EXPECT_EQ(executed, 1);
+            EXPECT_TRUE(requestRan);
+            EXPECT_TRUE(thread.executedOnMainThread);
+            // the queued request, delivered now, finds nothing left to run
+            QCoreApplication::sendPostedEvents();
+            EXPECT_EQ(executed, 1);
+        }
     }
-    EXPECT_EQ(executed, 1);
-    EXPECT_TRUE(requestRan);
-    EXPECT_TRUE(thread.executedOnMainThread);
-    // the queued request, delivered now, finds nothing left to run
-    QCoreApplication::sendPostedEvents();
-    EXPECT_EQ(executed, 1);
 }
 
 // The same while the scheduler is destroyed on the main thread (stopThreadBeforeDestruction()): the destructor drops the
@@ -228,26 +621,4 @@ TEST(GenericSchedulerThread, DestroyOnMainThreadDropsMainThreadRequest)
     EXPECT_FALSE(requestRan);
     QCoreApplication::sendPostedEvents();
     EXPECT_EQ(executed, 0);
-}
-
-// The same while the main thread waits for an abort (waitForAbortToComplete_enforce_blocking())
-TEST(GenericSchedulerThread, WaitForAbortOnMainThreadRunsMainThreadRequest)
-{
-    std::atomic<int> executed{0};
-    std::atomic<bool> requestRan{false};
-    MainThreadRequestThread thread(&executed, &requestRan);
-
-    ASSERT_TRUE( thread.startTask( std::make_shared<GenericThreadStartArgs>() ) );
-    ASSERT_TRUE( waitUntilStarted(thread) );
-
-    ASSERT_TRUE( thread.abortThreadedTask() );
-    {
-        NatronTest::Watchdog watchdog("waitForAbortToComplete_enforce_blocking() on the main thread");
-        EXPECT_TRUE( thread.waitForAbortToComplete_enforce_blocking() );
-    }
-    EXPECT_EQ(executed, 1);
-    EXPECT_TRUE(requestRan);
-    EXPECT_TRUE(thread.executedOnMainThread);
-    QCoreApplication::sendPostedEvents();
-    EXPECT_EQ(executed, 1);
 }
