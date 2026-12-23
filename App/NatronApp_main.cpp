@@ -47,6 +47,7 @@
 #endif
 
 #include "Engine/CLArgs.h"
+#include "GuiRecorder/GuiRecorder.h"
 
 NATRON_NAMESPACE_USING
 
@@ -210,6 +211,8 @@ int main(int argc, char *argv[])
         return error.value();
     }
 
+    // the Python API of the GUI part of the Python projects, in both modes
+    GuiRecorder::install();
     if ( args.isBackgroundMode() ) {
         AppManager manager;
 

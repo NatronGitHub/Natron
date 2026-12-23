@@ -1,0 +1,106 @@
+"""NatronGuiRecorder in the GUI: the GUI data that a script records and applies are restored as from a .ntp file (the
+window layout with its splitters and floating window, the settings of a Viewer, the open settings panels, a histogram,
+the Script Editor input, a Python panel and its animated parameter), and a .ntp save keeps them. A Viewer recorded with
+its gain only gets the frame range of the project. GUI data are applied once per project. The .ntp file, opened in a new
+window and saved at once, keeps them too.
+"""
+import os
+import shutil
+import sys
+import tempfile
+import traceback
+
+import NatronEngine
+import NatronGui
+import NatronGuiRecorder
+from natrontest import *
+
+import natronguidata
+
+# the GUI calls the function of a Python panel from the __main__ module
+import __main__
+
+require_plugin(GENERATOR)
+# the layout of a project is restored only with this preference on, as from a .ntp file (the test mode keeps no
+# settings)
+natron.getSettings().getParam("loadProjectWorkspace").setValue(True)
+
+
+def createRecorderTestPanel():
+    """The function of the recorded Python panel: GUI restores the panel by calling it."""
+    global restored_panel
+    try:
+        # in the app that the GUI sets as app
+        restored_panel = natronguidata.create_panel(NatronGui, __main__.app)
+    except Exception:
+        # (the GUI writes the error to the Script Editor of that app only)
+        traceback.print_exc(file=sys.__stderr__)
+        raise
+
+
+__main__.createRecorderTestPanel = createRecorderTestPanel
+restored_panel = None
+
+viewer = viewer_node(app)
+gen = app.createNode(GENERATOR)
+viewer.connectInput(0, gen)
+viewer2 = app.createNode("fr.inria.built-in.Viewer")
+check(viewer2.getScriptName() == natronguidata.GAIN_ONLY_VIEWER, "the second Viewer is %s" % viewer2.getScriptName())
+viewer2.connectInput(0, gen)
+app.getProjectParam("frameRange").set(*natronguidata.PROJECT_FRAME_RANGE)
+wait_idle()
+
+gui = NatronGuiRecorder.ProjectGuiRecorder()
+natronguidata.record(gui, NatronEngine, node=gen.getScriptName())
+gui.apply(app)
+wait_idle()
+# once per project
+try:
+    NatronGuiRecorder.ProjectGuiRecorder().apply(app)
+    check(False, "a second recorder applied GUI data to the project")
+except RuntimeError:
+    pass
+
+# the Viewer has the recorded settings
+v = app.getViewer("Viewer1")
+check_close(v.getGain(), 2., 1e-9, "the gain")
+check_close(v.getGamma(), 1.5, 1e-9, "the gamma")
+check(v.getColorspace() == "Rec.709", "the colorspace %r" % v.getColorspace())
+check(v.isCheckerboardEnabled() and v.isUserRoIEnabled() and not v.isClipToProjectEnabled(), "the viewer switches")
+check(not v.isTimelineVisible() and not v.isPlayerVisible(), "the timeline and the player are shown")
+check(v.isPaused(0) and not v.isPaused(1), "paused %r %r" % (v.isPaused(0), v.isPaused(1)))
+check(v.getChannels() == NatronEngine.Natron.DisplayChannelsEnum.eDisplayChannelsA, "the channels %r" % v.getChannels())
+# the Viewer recorded with its gain only has the frame range of the project
+v2 = app.getViewer(natronguidata.GAIN_ONLY_VIEWER)
+check_close(v2.getGain(), natronguidata.GAIN_ONLY_GAIN, 1e-9, "the gain of %s" % natronguidata.GAIN_ONLY_VIEWER)
+check(v2.getFrameRange() == natronguidata.PROJECT_FRAME_RANGE, "the frame range of %s: %r" % (natronguidata.GAIN_ONLY_VIEWER, v2.getFrameRange()))
+
+# the panes, their splitters and the floating window
+pane1, pane4 = app.getTabWidget("pane1"), app.getTabWidget("pane4")
+check(pane1 is not None and pane4 is not None, "the recorded panes are not open")
+check(pane4.isFloating() and not pane1.isFloating(), "pane4 is not floating, or pane1 is")
+check(app.getTabWidget("pane2").getCurrentIndex() == 1, "the current tab of pane2")
+check(pane1.getSplitterOrientation() == NatronEngine.Natron.OrientationEnum.eOrientationHorizontal, "the splitter of pane1")
+
+# the Python panel
+check(restored_panel is not None, "the Python panel was not created")
+
+# saved, the GUI data are those recorded
+folder = tempfile.mkdtemp(prefix="natron-test-gui-recorder-")
+path = os.path.join(folder, "restored.ntp")
+check(app.saveProjectAs(path, NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatText), "the save failed")
+natronguidata.check_recorded(natronguidata.read(path), node=gen.getScriptName(), exact_sizes=False)
+
+# the .ntp file, opened (in a new window: the project has nodes) and saved at once, keeps them; a copy, since
+# loadProject() of the open project only shows it
+copy = os.path.join(folder, "copy.ntp")
+shutil.copyfile(path, copy)
+restored_panel = None
+loaded = app.loadProject(copy)
+wait_idle()
+check(loaded is not None and loaded.getAppID() != app.getAppID(), "%s was not opened in a new window" % copy)
+check(restored_panel is not None, "the Python panel was not created from the .ntp file")
+back = os.path.join(folder, "back.ntp")
+check(loaded.saveProjectAs(back, NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatText), "the second save failed")
+natronguidata.check_recorded(natronguidata.read(back), node=gen.getScriptName(), exact_sizes=False)
+print("the restored GUI data are saved, and kept by the .ntp file: %s" % folder)

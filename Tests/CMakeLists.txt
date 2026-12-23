@@ -232,6 +232,7 @@ target_link_libraries(Tests
     PRIVATE
         mv
         NatronEngine
+        NatronGuiRecorder
         qhttpserver
         Qt::Core
         Qt::Network

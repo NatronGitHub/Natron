@@ -27,6 +27,7 @@ natron_add_cpu_check(NatronRenderer)
 target_link_libraries(NatronRenderer
     PRIVATE
         NatronEngine
+        NatronGuiRecorder
         Qt::Core
         Qt::Concurrent
         Qt::Network

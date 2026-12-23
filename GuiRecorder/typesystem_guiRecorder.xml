@@ -1,0 +1,100 @@
+<?xml version="1.0"?>
+<!-- ***** BEGIN LICENSE BLOCK *****
+  - This file is part of Natron <https://natrongithub.github.io/>,
+  - Copyright (C) 2018-2027 The Natron developers
+  -
+  - Natron is free software: you can redistribute it and/or modify
+  - it under the terms of the GNU General Public License as published by
+  - the Free Software Foundation; either version 2 of the License, or
+  - (at your option) any later version.
+  -
+  - Natron is distributed in the hope that it will be useful,
+  - but WITHOUT ANY WARRANTY; without even the implied warranty of
+  - MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  - GNU General Public License for more details.
+  -
+  - You should have received a copy of the GNU General Public License
+  - along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
+   - ***** END LICENSE BLOCK ***** -->
+<!-- The NatronGuiRecorder module (GuiRecorder.h): the GUI data that the GUI part of a Python project records -->
+<typesystem package="NatronGuiRecorder">
+
+    <!--Load Engine typesystem (App, Param, RectD, the enums, the templates)-->
+    <!--The recorders that the functions return are converted after the check of the error that they raise
+        (ownedResultOrRaise): the generated conversion of the null result dropped it.-->
+    <load-typesystem name="typesystem_engine.xml" generate="no" />
+
+    <object-type name="WindowRecorder">
+        <modify-function signature="splitter(Natron::OrientationEnum,std::list&lt;int&gt;)">
+            <modify-argument index="return">
+                <define-ownership class="target" owner="target"/>
+            </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
+        </modify-function>
+    </object-type>
+
+    <object-type name="SplitterRecorder">
+        <modify-function signature="splitter(Natron::OrientationEnum,std::list&lt;int&gt;)">
+            <modify-argument index="return">
+                <define-ownership class="target" owner="target"/>
+            </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
+        </modify-function>
+    </object-type>
+
+    <object-type name="ViewerRecorder"/>
+
+    <object-type name="PythonPanelRecorder">
+        <modify-function signature="param(QString,QString,int)">
+            <modify-argument index="return">
+                <define-ownership class="target" owner="target"/>
+            </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
+        </modify-function>
+    </object-type>
+
+    <object-type name="ProjectGuiRecorder">
+        <modify-function signature="mainWindow(int,int,int,int)">
+            <modify-argument index="return">
+                <define-ownership class="target" owner="target"/>
+            </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
+        </modify-function>
+        <modify-function signature="floatingWindow(int,int,int,int)">
+            <modify-argument index="return">
+                <define-ownership class="target" owner="target"/>
+            </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
+        </modify-function>
+        <modify-function signature="viewer(QString)">
+            <modify-argument index="return">
+                <define-ownership class="target" owner="target"/>
+            </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
+        </modify-function>
+        <modify-function signature="pythonPanel(QString,QString,QString)">
+            <modify-argument index="return">
+                <define-ownership class="target" owner="target"/>
+            </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
+        </modify-function>
+    </object-type>
+
+    <inject-code class="target" position="declaration">
+    NATRON_NAMESPACE_USING NATRON_PYTHON_NAMESPACE_USING
+    </inject-code>
+</typesystem>
