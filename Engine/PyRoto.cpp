@@ -349,6 +349,15 @@ BezierCurve::isCurveFinished() const
     return _bezier->isCurveFinished();
 }
 
+bool
+BezierCurve::isOpenBezier() const
+{
+    if ( raiseIfItemDeleted(_bezier) ) {
+        return {};
+    }
+    return _bezier->isOpenBezier();
+}
+
 void
 BezierCurve::addControlPoint(double x,
                              double y)
@@ -1087,6 +1096,17 @@ Roto::createBezier(double x,
         return {};
     }
     return newShape<BezierCurve>( _ctx, [&] { return _ctx->makeBezier(x, y, kRotoBezierBaseName, time, /*isOpenBezier=*/ false, /*selectItem=*/ false); } );
+}
+
+BezierCurve*
+Roto::createOpenBezier(double x,
+                       double y,
+                       double time)
+{
+    if ( raiseIfContextDeleted(_ctx) ) {
+        return {};
+    }
+    return newShape<BezierCurve>( _ctx, [&] { return _ctx->makeBezier(x, y, kRotoOpenBezierBaseName, time, /*isOpenBezier=*/ true, /*selectItem=*/ false); } );
 }
 
 BezierCurve*

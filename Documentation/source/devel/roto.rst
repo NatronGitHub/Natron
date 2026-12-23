@@ -52,6 +52,7 @@ Creating shapes
 To create a new :ref:`BezierCurve<BezierCurve>`, use one of the following functions made available by the :ref:`Roto<Roto>` class:
 
 * :func:`createBezier(x,y,time)<>`
+* :func:`createOpenBezier(x,y,time)<>`, for a curve painted with a brush, which is never closed
 * :func:`createEllipse(x,y,diameter,fromCenter,time)<>`
 * :func:`createRectangle(x,y,size,time)<>`
 

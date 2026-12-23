@@ -3183,7 +3183,8 @@ exportRotoLayer(int indentLevel,
 
             time = cps.front()->getKeyframeTime(false, 0);
 
-            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("bezier = roto.createBezier(0, 0, ") + NUM_TIME(time) + QString::fromUtf8(")") );
+            const QString createFunction = QString::fromUtf8(isBezier->isOpenBezier() ? "createOpenBezier" : "createBezier");
+            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("bezier = roto.") + createFunction + QString::fromUtf8("(0, 0, ") + NUM_TIME(time) + QString::fromUtf8(")") );
             WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("bezier.setScriptName(") + ESC( isBezier->getScriptName() ) + QString::fromUtf8(")") );
             WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("bezier.setLabel(") + ESC( isBezier->getLabel() ) + QString::fromUtf8(")") );
             QString visibleStr = isBezier->isGloballyActivated() ? QString::fromUtf8("True") : QString::fromUtf8("False");

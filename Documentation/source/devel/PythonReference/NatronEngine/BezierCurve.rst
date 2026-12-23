@@ -37,6 +37,7 @@ Functions
 - def :meth:`getOverlayColor<NatronEngine.BezierCurve.getOverlayColor>` ()
 - def :meth:`isCurveFinished<NatronEngine.BezierCurve.isCurveFinished>` ()
 - def :meth:`isFeatherPointBroken<NatronEngine.BezierCurve.isFeatherPointBroken>` (index)
+- def :meth:`isOpenBezier<NatronEngine.BezierCurve.isOpenBezier>` ()
 - def :meth:`isPointBroken<NatronEngine.BezierCurve.isPointBroken>` (index)
 - def :meth:`moveFeatherByIndex<NatronEngine.BezierCurve.moveFeatherByIndex>` (index, time, dx, dy)
 - def :meth:`moveLeftBezierPoint<NatronEngine.BezierCurve.moveLeftBezierPoint>` (index, time, dx, dy)
@@ -388,6 +389,8 @@ Returns the overlay color of this shape as a [R,G,B,A] tuple. Alpha will always 
 
 Returns whether the curve is finished or not. A finished curve will have a Bezier segment between
 the last control point and the first control point and the Bezier will be rendered in the image.
+An open Bezier (see :func:`isOpenBezier()<NatronEngine.BezierCurve.isOpenBezier>`) is never finished, and is rendered
+all the same.
 
 
 
@@ -400,6 +403,21 @@ Returns whether the tangents of the feather point at the given *index* (zero-bas
 see :func:`setFeatherPointBroken<NatronEngine.BezierCurve.setFeatherPointBroken>`.
 
 .. versionadded:: 2.6
+
+
+
+.. method:: BezierCurve.isOpenBezier()
+
+
+    :rtype: :class:`bool`
+
+
+Returns whether the curve is an open Bezier, made by :func:`createOpenBezier()<NatronEngine.Roto.createOpenBezier>` or the
+**Pencil Tool**: it is painted along its curve with its brush, and
+:func:`isCurveFinished()<NatronEngine.BezierCurve.isCurveFinished>` is always False.
+
+.. versionadded:: 2.6
+
 
 
 
@@ -520,7 +538,9 @@ Set the compositing operator for this shape.
     :param finished: :class:`bool`
 
 
-Set whether the curve should be finished or not. See :func:`isCurveFinished()<NatronEngine.BezierCurve.isCurveFinished>`
+Set whether the curve should be finished or not. See :func:`isCurveFinished()<NatronEngine.BezierCurve.isCurveFinished>`.
+It does nothing on an open Bezier (see :func:`isOpenBezier()<NatronEngine.BezierCurve.isOpenBezier>`), which is never
+finished, and is rendered all the same.
 
 
 
