@@ -207,6 +207,10 @@ public:
     /// Mt-Safe actions cache
     ActionsCachePtr actionsCache;
 
+    /// the error log says that a frame of this OpenGL-only plug-in was not rendered because an input was busy: once,
+    /// until one of its frames renders (renderRoI())
+    std::atomic<bool> openGLBusyLogged{false};
+
 #if NATRON_ENABLE_TRIMAP
     /**
      * Store all images being rendered to avoid 2 threads rendering the same portion of an image.

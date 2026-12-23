@@ -4164,6 +4164,11 @@ EffectInstance::getFramesNeeded_public(U64 hash,
     try {
         framesNeeded = getFramesNeeded(time, view);
     } catch (std::exception &e) {
+        if ( isUpstreamOfRefusedGPUWait() ) {
+            // not a failure of the effect: the action was refused upstream of a GPU render action, which renders again
+            // without the GPU (#2701). No message, and no result to cache.
+            throw;
+        }
         if ( !hasPersistentMessage() ) { // plugin may already have set a message
             setPersistentMessage( eMessageTypeError, e.what() );
         }

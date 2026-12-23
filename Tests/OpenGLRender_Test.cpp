@@ -293,6 +293,8 @@ TEST_F(OpenGLRender, HostMaskingWithTheRChannel)
 // first time: its clip preferences are known in the action (#2286).
 TEST_F(OpenGLRender, InputChangedActionRendersUpstreamWithOpenGL)
 {
+    // what the renders print: in background mode, a persistent message is only printed
+    NatronTestPlugin::PrintedMessages printed;
     if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginInputFetcher }) ) {
         return;
     }
@@ -320,7 +322,7 @@ TEST_F(OpenGLRender, InputChangedActionRendersUpstreamWithOpenGL)
         EXPECT_EQ( 0, counter("InputFetcher.fetchFailed") - failed );
         EXPECT_LE( 1, counter("GLDrawNeeded.glRenders") - glRenders ) << "the input was not rendered with OpenGL";
         EXPECT_EQ( 0, counter("GLDrawNeeded.cpuRenders") - cpuRenders );
-        EXPECT_FALSE( needed->hasPersistentMessage() );
+        EXPECT_FALSE( printed.hasPersistentMessage(needed) );
     }
 }
 
@@ -456,6 +458,8 @@ TEST_F(OpenGLRender, TilesRenderUpstreamOnTheCPU)
 // of TileFetcher are rendered on that thread, one after the other, and nothing fails
 TEST_F(OpenGLRender, TilesWithNeededUpstreamRenderOnTheFrameThread)
 {
+    // what the renders print: in background mode, a persistent message is only printed
+    NatronTestPlugin::PrintedMessages printed;
     if ( !canRunTest() ) {
         return;
     }
@@ -487,7 +491,7 @@ TEST_F(OpenGLRender, TilesWithNeededUpstreamRenderOnTheFrameThread)
     EXPECT_EQ( 1, counter("TileFetcher.threads") ) << "the tiles were rendered on several threads";
     EXPECT_LE( 1, counter("GLDrawNeeded.glRenders") - glRenders );
     EXPECT_EQ( 0, counter("GLDrawNeeded.cpuRenders") - cpuRenders );
-    EXPECT_FALSE( gradient->hasPersistentMessage() );
+    EXPECT_FALSE( printed.hasPersistentMessage(gradient) );
     EXPECT_NEAR( (10.5 / 4096.), value(image, 10, 20, 0), kTolerance );
     EXPECT_NEAR( (500.5 / 4096.), value(image, 1000, 500, 1), kTolerance );
 }
@@ -587,6 +591,8 @@ private:
 // error, as when its render is aborted while it waits; the next render may get a context
 TEST_F(OpenGLRender, NeededWithoutContextIsNotAPersistentError)
 {
+    // what the renders print: in background mode, a persistent message is only printed
+    NatronTestPlugin::PrintedMessages printed;
     if ( !canRunTest() ) {
         return;
     }
@@ -600,22 +606,24 @@ TEST_F(OpenGLRender, NeededWithoutContextIsNotAPersistentError)
         AllContextsLeased leased;
         ASSERT_TRUE( leased.ok() );
         EXPECT_FALSE( NatronTestPlugin::renderFrame(needed, 1.) ) << "rendered without OpenGL";
-        EXPECT_FALSE( needed->hasPersistentMessage() ) << "a busy pool is a persistent error";
+        EXPECT_FALSE( printed.hasPersistentMessage(needed) ) << "a busy pool is a persistent error";
         // aborted
         AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(true, 0);
         abortInfo->setAborted();
         EXPECT_FALSE( NatronTestPlugin::renderFrame(needed, 2., true, abortInfo) );
-        EXPECT_FALSE( needed->hasPersistentMessage() ) << "an aborted render is a persistent error";
+        EXPECT_FALSE( printed.hasPersistentMessage(needed) ) << "an aborted render is a persistent error";
     }
     // with a free context, it renders
     EXPECT_TRUE( NatronTestPlugin::renderFrame(needed, 3.) );
-    EXPECT_FALSE( needed->hasPersistentMessage() );
+    EXPECT_FALSE( printed.hasPersistentMessage(needed) );
 }
 
 // The same with a CPU node downstream (TileFetcher, which fails when it can't fetch its input): its render fails too,
 // for this render only, without a persistent error either ("Unknown failure reason." was posted on it)
 TEST_F(OpenGLRender, NeededWithoutContextFailsQuietlyDownstream)
 {
+    // what the renders print: in background mode, a persistent message is only printed
+    NatronTestPlugin::PrintedMessages printed;
     if ( !canRunTest() ) {
         return;
     }
@@ -632,12 +640,12 @@ TEST_F(OpenGLRender, NeededWithoutContextFailsQuietlyDownstream)
         AllContextsLeased leased;
         ASSERT_TRUE( leased.ok() );
         EXPECT_FALSE( NatronTestPlugin::renderFrame(fetcher, 1., true, AbortableRenderInfoPtr(), &window) ) << "rendered without OpenGL";
-        EXPECT_FALSE( needed->hasPersistentMessage() );
-        EXPECT_FALSE( fetcher->hasPersistentMessage() ) << "a busy pool upstream is a persistent error downstream";
+        EXPECT_FALSE( printed.hasPersistentMessage(needed) );
+        EXPECT_FALSE( printed.hasPersistentMessage(fetcher) ) << "a busy pool upstream is a persistent error downstream";
     }
     EXPECT_TRUE( NatronTestPlugin::renderFrame(fetcher, 2., true, AbortableRenderInfoPtr(), &window) );
-    EXPECT_FALSE( needed->hasPersistentMessage() );
-    EXPECT_FALSE( fetcher->hasPersistentMessage() );
+    EXPECT_FALSE( printed.hasPersistentMessage(needed) );
+    EXPECT_FALSE( printed.hasPersistentMessage(fetcher) );
 }
 
 namespace {
@@ -777,6 +785,8 @@ TEST_F(OpenGLRender, DeferredCloneDestroyedWithItsNode)
 // upstream plug-in that can use OpenGL (but doesn't need it), the 2 thread functions asked for.
 TEST_F(OpenGLRender, ThreadFunctionsWithNeededUpstreamRunOnOneThread)
 {
+    // what the renders print: in background mode, a persistent message is only printed
+    NatronTestPlugin::PrintedMessages printed;
     if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ kThreadFetcher }) ) {
         return;
     }
@@ -796,7 +806,7 @@ TEST_F(OpenGLRender, ThreadFunctionsWithNeededUpstreamRunOnOneThread)
         const RectI window(0, 0, 64, 64);
         ImagePtr image = NatronTestPlugin::renderFrame(fetcher, 1., true, AbortableRenderInfoPtr(), &window);
         ASSERT_TRUE(image) << "the render failed";
-        EXPECT_FALSE( fetcher->hasPersistentMessage() );
+        EXPECT_FALSE( printed.hasPersistentMessage(fetcher) );
         if (needed) {
             EXPECT_EQ( 1, counter("ThreadFetcher.numCPUs") );
             EXPECT_EQ( 1, counter("ThreadFetcher.nThreads") ) << "not the number of threads launched";
@@ -816,6 +826,8 @@ TEST_F(OpenGLRender, ThreadFunctionsWithNeededUpstreamRunOnOneThread)
 // tree do (#2130)
 TEST_F(OpenGLRender, RotoPaintInternalNodesWithNeededUpstream)
 {
+    // what the renders print: in background mode, a persistent message is only printed
+    NatronTestPlugin::PrintedMessages printed;
     if ( !canRunTest() || !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE, PLUGINID_OFX_ROTO, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
         return;
     }
@@ -855,7 +867,7 @@ TEST_F(OpenGLRender, RotoPaintInternalNodesWithNeededUpstream)
     const RectI window(0, 0, 256, 256);
     EXPECT_TRUE( NatronTestPlugin::renderFrame(rotoPaint, 1., true, AbortableRenderInfoPtr(), &window) );
     EXPECT_LE( 1, counter("GLDrawNeeded.glRenders") - glRenders );
-    EXPECT_FALSE( rotoPaint->hasPersistentMessage() );
+    EXPECT_FALSE( printed.hasPersistentMessage(rotoPaint) );
 }
 
 // The children of a multi-instance node (the tracks of a tracker of a Natron 1 project, TrackerPM instances) read the

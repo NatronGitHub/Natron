@@ -357,8 +357,8 @@ private:
  * so only without a stream or without the device's stream-ordered allocator, else it frees with cuMemFreeAsync on its
  * own stream), so a thread that holds one follows the rules above: the renders upstream of its action may wait, and
  * its plug-in lock is released for them. An OpenGL
- * render action takes its context last, after its render locks (and the queues of the actions it is nested in), and
- * the outermost OpenGL action of the thread gives it back (OpenGLActionContext,
+ * render action takes its context last, after its render locks and its effect's clip preferences (and the queues of
+ * the actions it is nested in), and the outermost OpenGL action of the thread gives it back (OpenGLActionContext,
  * openfx HostSupport's ContextPool): the thread may wait for a context with its render locks held, but a thread that
  * holds a context waits for nothing that may wait for a context: no render lock, no pixels that another thread renders,
  * no other thread's work, so contexts and render locks can't deadlock (openfx HostSupport's rule for its contexts and
@@ -674,8 +674,17 @@ public:
         return tCurrent && tCurrent->_waitRefused;
     }
 
+    /// true if a render upstream of this action would have waited
+    bool refused() const
+    {
+        return _waitRefused;
+    }
+
     /// Instead of waiting upstream of the GPU render action that this thread runs
     [[noreturn]] static void refuseWait();
+
+    /// The same without throwing: the caller fails its render, and renderRoI() then throws GPURenderWouldWait
+    static void markWaitRefused();
 
 private:
     static thread_local GPURenderAction* tCurrent;
@@ -703,7 +712,7 @@ public:
 };
 
 void
-GPURenderAction::refuseWait()
+GPURenderAction::markWaitRefused()
 {
     assert(tCurrent);
     // The GPU render actions downstream, if this one is nested in another one, hold the context too: the wait would
@@ -712,8 +721,54 @@ GPURenderAction::refuseWait()
         action->_waitRefused = true;
         action->_effect->setThreadLocalOpenGLInputTextureFailed();
     }
+}
+
+void
+GPURenderAction::refuseWait()
+{
+    markWaitRefused();
     throw GPURenderWouldWait();
 }
+
+/**
+ * @brief Holds, while it exists, the clip preferences lock of an effect (EffectInstance::getClipPreferencesLock()) for
+ * reading, taken by tryLock() (#2701).
+ **/
+class ClipPreferencesHold
+{
+public:
+    explicit ClipPreferencesHold(QReadWriteLock* lock)
+        : _lock(lock)
+    {
+    }
+
+    ~ClipPreferencesHold()
+    {
+        if (_lock) {
+            _lock->unlock();
+        }
+    }
+
+    ClipPreferencesHold(const ClipPreferencesHold&) = delete;
+    ClipPreferencesHold& operator=(const ClipPreferencesHold&) = delete;
+
+    /// Locks lock for reading: waits for it outside a GPU render action, else only tries it. NULL if not locked (a GPU
+    /// render action of this thread, and another thread holds it for writing or waits for it), else lock.
+    static QReadWriteLock* lockForRender(QReadWriteLock* lock)
+    {
+        if ( !GPURenderAction::isRunning() ) {
+            lock->lockForRead();
+
+            return lock;
+        }
+
+        // (a recursive lock that this thread holds for reading is taken again at once, also with a writer waiting)
+        return lock->tryLockForRead() ? lock : nullptr;
+    }
+
+private:
+    QReadWriteLock* const _lock;
+};
 
 /**
  * @brief In renderRoI(): restores the transform concatenations of the thread-local render args of the effect when
@@ -753,6 +808,18 @@ bool
 EffectInstance::isRenderLockHeldByThisThread()
 {
     return RenderLock::current() != nullptr;
+}
+
+void
+EffectInstance::lockForReadInAction(QReadWriteLock* lock)
+{
+    assert(lock);
+    if ( !GPURenderAction::isRunning() ) {
+        lock->lockForRead();
+    } else if ( !lock->tryLockForRead() ) {
+        // (a recursive lock that this thread holds for reading is taken again at once, also with a writer waiting)
+        GPURenderAction::refuseWait();
+    }
 }
 
 EffectInstance::RenderRoIRetCode
@@ -1281,10 +1348,30 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     // (ofxhOpenGLRender.h), whose CPU rule is canRenderOnCPU().
     // The same CPU retry after a failed render with another GPU API (GPURender.h): the render again without that API
     // picks the next one in the order, or the CPU, or fails with a message (chooseGPUApi()).
+    bool ownGPUWaitRefused = false; // a render upstream of the OpenGL action of this render would have waited
     const auto renderAgainWithoutGPU = [&](GPUApi failed) -> RenderRoIRetCode {
         if ( GPURenderAction::waitWasRefused() ) {
             // not a failure of this render: the GPU render action downstream renders again without the GPU
             throw GPURenderWouldWait();
+        }
+        if ( (failed == GPUApi::OpenGL) && ownGPUWaitRefused && (openGLSupport != ePluginOpenGLRenderSupportYes) ) {
+            // A plug-in that can't render on the CPU, whose OpenGL action could not render an input without waiting
+            // (see GPURenderAction): not a failure of OpenGL, nor of the node. It fails for this render only, without a
+            // persistent message, as without a context: the next render may go on. (Rendering again with OpenGL at
+            // once would not help: this thread would take back the context that it gives back, before the render that
+            // the input waits for, which waits for that context, wakes up.) The error log says why the frame is
+            // missing, as for the other failures of a render that are not the node's (a render that doesn't respond),
+            // once until a frame of the node renders: renders of a busy input, while a parameter is dragged, would add
+            // one entry per frame
+            if ( !_imp->openGLBusyLogged.exchange(true) ) {
+                appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( getNode()->getFullyQualifiedName().c_str() ), QDateTime::currentDateTime(),
+                                                 tr("Frame %1 was not rendered: this node can only render with OpenGL, and an input that its "
+                                                    "OpenGL render needed was busy (with another render, or a parameter change). "
+                                                    "Render the frame again.").arg(args.time) );
+            }
+            OpenGLFrameLease::setNeededRenderGotNoContext();
+
+            return eRenderRoIRetCodeFailed;
         }
         if ( (failed == GPUApi::OpenGL) && (openGLSupport != ePluginOpenGLRenderSupportYes) ) {
             // The plug-in can only use GPU or doesn't support GPU
@@ -2331,6 +2418,25 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
             GPURenderAction::refuseWait();
         }
 
+        // The clip preferences of the effect, before the context (#2701): its actions in the OpenGL action take them
+        // again at once (the lock is recursive), and never wait with the context held, nor are they refused. Only the
+        // main instance's is written (OfxEffectInstance::onMetadataRefreshed()): a render clone's actions never wait
+        // for theirs. Upstream of an OpenGL action, only tried, as the render locks.
+        std::optional<ClipPreferencesHold> preferencesHold;
+        if (useOpenGL) {
+            if ( QReadWriteLock * preferencesLock = getClipPreferencesLock() ) {
+                if ( !ClipPreferencesHold::lockForRender(preferencesLock) ) {
+                    pluginLock.reset();
+                    nodeLock.reset();
+                    if (useRenderClone) {
+                        releaseRenderInstance(renderInstance);
+                    }
+                    GPURenderAction::refuseWait();
+                }
+                preferencesHold.emplace(preferencesLock);
+            }
+        }
+
         // The OpenGL context of the action, last in the lock order (see RenderLock): the thread's (a nested action),
         // else one of the frame's device, for which a frame render may wait with the render locks held.
         std::optional<OpenGLActionContext> glActionContext;
@@ -2538,6 +2644,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                                               outputClipPrefComps,
                                               neededComps,
                                               processChannels);
+            ownGPUWaitRefused = gpuRenderAction && gpuRenderAction->refused();
         }
         // the textures freed and the context given back (by the outermost OpenGL action) before the render locks (and
         // the instance); the session of a
@@ -2795,6 +2902,10 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
 #endif
 
     assert( !outputPlanes->empty() );
+    // a frame rendered: the error log may say again that a frame was not rendered (renderAgainWithoutGPU)
+    if ( _imp->openGLBusyLogged.load(std::memory_order_relaxed) ) {
+        _imp->openGLBusyLogged = false;
+    }
 
     return eRenderRoIRetCodeOk;
 } // renderRoI
@@ -2863,6 +2974,25 @@ EffectInstance::renderRoIInternal(EffectInstance* self,
     }
 
 
+
+    // In an OpenGL action and upstream of one, the clip preferences of the effect from before its first action here
+    // (the frame range, then the Begin Sequence Render action) to after the End one (#2701): the actions in between
+    // take them again at once, and none of them is refused, which would leave a Begin without its End
+    // ("kOfxImageEffectActionEndSequenceRender action will be called on the instance", ofxImageEffect.h). Elsewhere
+    // each action takes them: the tiles of a FullySafeFrame effect, on other threads, wait for them, and a lock held
+    // here would make them wait for this thread behind a writer.
+    std::optional<ClipPreferencesHold> preferencesHold;
+    if ( GPURenderAction::isRunning() ) {
+        if ( QReadWriteLock * preferencesLock = self->getClipPreferencesLock() ) {
+            if ( !ClipPreferencesHold::lockForRender(preferencesLock) ) {
+                // renderRoI() fails, and the GPU render action downstream renders again without the GPU
+                GPURenderAction::markWaitRefused();
+
+                return eRenderRoIStatusRenderFailed;
+            }
+            preferencesHold.emplace(preferencesLock);
+        }
+    }
 
     double firstFrame, lastFrame;
     self->getFrameRange_public(nodeHash, &firstFrame, &lastFrame);

@@ -480,6 +480,8 @@ compareImages(const Image& a,
 // the odd-sized image, so that neither that node nor the nodes above it render.
 TEST(ViewerDownscale, ZoomOutFromNodeCacheRendersNoNode)
 {
+    // what the renders print: in background mode, a persistent message is only printed
+    NatronTestPlugin::PrintedMessages printed;
     if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginParams }) ) {
         return;
     }
@@ -522,7 +524,7 @@ TEST(ViewerDownscale, ZoomOutFromNodeCacheRendersNoNode)
     // the test plug-ins write their output: a node whose output contained NaN values (uninitialised memory) would
     // have a persistent warning
     for (const NodePtr& node : { generator, filterA, filterB }) {
-        EXPECT_FALSE( node->hasPersistentMessage() ) << node->getScriptName_mt_safe();
+        EXPECT_FALSE( printed.hasPersistentMessage(node) ) << node->getScriptName_mt_safe();
     }
 }
 
@@ -601,6 +603,8 @@ TEST(ViewerDownscale, ZoomOutOfOpaqueImageStaysOpaque)
 // mipmap level 0 caches A; rendering C at levels 1 and 2 then renders C only.
 TEST(ViewerDownscale, NodeCachedAtFinerScaleIsNotRenderedAgain)
 {
+    // what the renders print: in background mode, a persistent message is only printed
+    NatronTestPlugin::PrintedMessages printed;
     if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginParams }) ) {
         return;
     }
@@ -643,7 +647,7 @@ TEST(ViewerDownscale, NodeCachedAtFinerScaleIsNotRenderedAgain)
     }
     // no NaN values from uninitialised memory (see ZoomOutFromNodeCacheRendersNoNode)
     for (const NodePtr& node : { generator, filterA, filterB, filterC }) {
-        EXPECT_FALSE( node->hasPersistentMessage() ) << node->getScriptName_mt_safe();
+        EXPECT_FALSE( printed.hasPersistentMessage(node) ) << node->getScriptName_mt_safe();
     }
 }
 

@@ -275,6 +275,7 @@ public:
     virtual bool isViewAware() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual EffectInstance::ViewInvarianceLevel isViewInvariant() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool supportsConcurrentOpenGLRenders() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual QReadWriteLock* getClipPreferencesLock() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual void setSupportsConcurrentOpenGLRenders() OVERRIDE FINAL;
     virtual OFX::Host::OpenGL::Attachment* getOpenGLAttachment() OVERRIDE FINAL;
     virtual const OFX::Host::OpenGL::Context* getAttachedOpenGLContext() const OVERRIDE FINAL;

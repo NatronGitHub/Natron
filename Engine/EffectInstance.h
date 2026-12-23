@@ -34,6 +34,8 @@
 #include <new> // std::bad_alloc
 #include <vector>
 
+#include <QReadWriteLock>
+
 #include "Global/GlobalDefines.h"
 #include "Global/KeySymbols.h"
 
@@ -943,6 +945,28 @@ public:
     /// The calling thread holds a render lock (the lock of a node or of an Unsafe plug-in, see RenderLock in
     /// EffectInstanceRenderRoI.cpp)
     static bool isRenderLockHeldByThisThread();
+
+    /**
+     * @brief Locks lock for reading, around an action on this thread (the clip preferences of an OFX effect, which
+     * the main thread writes in OfxEffectInstance::onMetadataRefreshed()). In an OpenGL render action of this thread,
+     * or upstream of one, where the thread holds an OpenGL context and nothing may wait (see GPURenderAction in
+     * EffectInstanceRenderRoI.cpp), the lock is only tried (#2701): when it is not free (a writer holds it, or waits
+     * for it, which blocks the new readers), the GPU render action renders the frame again without the GPU, as when
+     * an input can't be rendered without waiting; this throws then (a std::bad_alloc, as GPURenderAction::refuseWait()).
+     * Unlock it with lock->unlock().
+     **/
+    static void lockForReadInAction(QReadWriteLock* lock);
+
+    /**
+     * @brief The lock that the actions of the effect take for reading (lockForReadInAction()), around its clip
+     * preferences (OfxEffectInstance), or NULL. A render holds it from before its OpenGL context to the end of its
+     * OpenGL action, and, upstream of an OpenGL action, from before the Begin Sequence Render action to after the End
+     * one, so that the actions in between take it again at once (it is recursive) and are never refused (#2701).
+     **/
+    virtual QReadWriteLock* getClipPreferencesLock() const
+    {
+        return nullptr;
+    }
 
     /// The lock of the Unsafe plug-in that the render action of the calling thread holds, for the threads of the
     /// multi-thread suite that the action starts (SpawnedThreadRenderLock): NULL if it holds none

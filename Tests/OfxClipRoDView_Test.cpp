@@ -222,6 +222,8 @@ TEST_F(OfxClipRoDView, JoinViewsRoDPerView)
 // actions, at each view
 TEST_F(OfxClipRoDView, ClipRoDOfEachView)
 {
+    // what the renders print: in background mode, a persistent message is only printed
+    NatronTestPlugin::PrintedMessages printed;
     if ( !NatronTestPlugin::requireTestPlugins({ kClipRoDViewPluginID, kNatronTestPluginParamRoD }) ) {
         return;
     }
@@ -246,11 +248,11 @@ TEST_F(OfxClipRoDView, ClipRoDOfEachView)
     }
     // the test plug-ins write their output: a node whose output contained NaN values (uninitialised memory,
     // #2571) would have a persistent warning
-    EXPECT_FALSE( reader->hasPersistentMessage() );
+    EXPECT_FALSE( printed.hasPersistentMessage(reader) );
     for (int inputNb = 0; inputNb < join->getNInputs(); ++inputNb) {
         NodePtr generator = join->getInput(inputNb);
         ASSERT_TRUE( bool(generator) ) << "input " << inputNb;
-        EXPECT_FALSE( generator->hasPersistentMessage() ) << "input " << inputNb;
+        EXPECT_FALSE( printed.hasPersistentMessage(generator) ) << "input " << inputNb;
     }
 }
 

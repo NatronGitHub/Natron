@@ -749,7 +749,12 @@ starts upstream take the locks of the upstream nodes after all of them.
      - Held for reading during the actions (render, sequence render, regions
        of interest, identity, …), on any thread; written on the main thread by
        ``OfxEffectInstance::onMetadataRefreshed()``, which releases the GIL
-       first. A waiting writer blocks the new readers.
+       first. A waiting writer blocks the new readers. An OpenGL render takes
+       those of its effect before the context and holds them through its
+       OpenGL action; upstream of an OpenGL action, the actions only try them
+       (``EffectInstance::lockForReadInAction()``), and a render holds them
+       from before its Begin Sequence Render action to after its End one
+       (``EffectInstance::getClipPreferencesLock()``).
    * - **The plug-in's own mutexes**
      - The OFX multi-thread suite mutexes (``OfxHost::mutexLock()``)
      - Locked by the plug-in in its actions. Before the GIL:
@@ -879,16 +884,29 @@ The context comes last because a frame never holds one for its whole render:
 the frames that render on the CPU are never capped by the number of contexts,
 and an OpenGL action can wait for one with its render locks held.
 
-**Known not to work**: a thread that holds a context can still wait on a clip
-preferences lock. A render X, in the render action of an effect E that renders
-on its main instance, as most do (render clones have their own lock), holding
-E's clip preferences for reading, fetches an image upstream from an OpenGL
-node and waits for a context. The main thread refreshes E's metadata
+The clip preferences of the effects upstream of an OpenGL action come after the
+context too: upstream of an OpenGL action, the actions only try them for
+reading (``EffectInstance::lockForReadInAction()``), and the GPU action renders
+again without the GPU when they are not free. A render there holds the clip
+preferences of its effect from before its first action (the frame range, then
+the Begin Sequence Render action) to after its End Sequence Render action, so
+that a writer that comes in between refuses none of them: an End would
+otherwise be missing after its Begin. The OpenGL effect's own clip
+preferences come before the context: its render takes them for reading after
+its render locks and before the context, waiting for them as its actions on
+the CPU do (it holds no context yet), and holds them through its OpenGL
+action, whose actions then take them again at once (the lock is recursive).
+A parameter change of the effect during its OpenGL render then waits for the
+render, as it waits for a render action on the CPU. Waiting for the clip
+preferences of an effect upstream could close a cycle: a
+render X, in the render action of an effect E that renders on its main
+instance, as most do (render clones have their own lock), holds E's clip
+preferences for reading and fetches an image upstream from an OpenGL node,
+whose action waits for a context. The main thread refreshes E's metadata
 (``OfxEffectInstance::onMetadataRefreshed()``, after a parameter change) and
 waits for E's write lock, behind X. A render Y that holds the context X wants
-fetches E's image in its OpenGL action: E's identity or regions-of-interest
-action takes E's clip preferences for reading, which waits behind the main
-thread's write. Each of the three waits for the next.
+fetches E's image in its OpenGL action: E's actions take E's clip preferences
+for reading, which waited behind the main thread's write.
 
 The plug-in's own locks are invisible to Natron here too: one that holds its
 own mutex across ``clipGetImage``, while another of its renders holds a
