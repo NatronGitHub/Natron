@@ -59,7 +59,7 @@ class ParseTest(unittest.TestCase):
              ('Release notes',
               '- A heading that CHANGELOG.md does not have.')])
         self.assertEqual(section.unparsed,
-                         ['* a bullet with the wrong marker'])
+                         ['+ a bullet with the wrong marker'])
 
     def test_none(self):
         section = cc.parse_changelog_section(_read('pr_none.md'))
@@ -86,6 +86,36 @@ class ParseTest(unittest.TestCase):
                          [('Changes', '- Viewer: a. - detail.'),
                           ('Changes', '- Python: b.')])
         self.assertEqual(section.unparsed, [])
+
+    def test_indented_bullets(self):
+        # The shape of openfx-arena's descriptions: each bullet is an entry.
+        body = ('### CHANGELOG\n\n#### Changes\n * Text: a.\n'
+                ' * ReadSVG: b,\n   on two lines.\n   - detail.\n'
+                ' * ReadPSD: c.\n- Polaroid: d.\n\t- detail.\n')
+        section = cc.parse_changelog_section(body)
+        self.assertEqual([(e.heading, e.text) for e in section.entries],
+                         [('Changes', '- Text: a.'),
+                          ('Changes', '- ReadSVG: b, on two lines. - detail.'),
+                          ('Changes', '- ReadPSD: c.'),
+                          ('Changes', '- Polaroid: d. - detail.')])
+        self.assertEqual(section.unparsed, [])
+
+    def test_horizontal_rule_ends_the_section(self):
+        for rule in ('***', '* * *', '- - -', '_ _ _', '*  * * *', '---'):
+            section = cc.parse_changelog_section(
+                f'### CHANGELOG\nChanges:\n- A.\n\n{rule}\n- B.\n')
+            self.assertEqual([e.text for e in section.entries], ['- A.'], rule)
+            self.assertEqual(section.unparsed, [], rule)
+
+    def test_heading_aliases(self):
+        for name, heading in (('Fixed', 'Changes'), ('Changed', 'Changes'),
+                              ('Plug-ins', 'Plugins')):
+            for line in (f'### {name}', f'**{name}**', f'{name}:'):
+                section = cc.parse_changelog_section(
+                    f'### CHANGELOG\n\n{line}\n- A.\n')
+                self.assertEqual(
+                    [(e.heading, e.text) for e in section.entries],
+                    [(heading, '- A.')], line)
 
     def test_several_headings(self):
         body = ('### CHANGELOG\nChanges:\n- Real.\n'
@@ -117,6 +147,32 @@ class ParseTest(unittest.TestCase):
         self.assertEqual([e.text for e in section.entries], ['- A.', '- B.'])
         self.assertEqual(section.unparsed, ['Assisted-by: X'])
 
+    def test_other_formats(self):
+        section = cc.parse_changelog_section(_read('pr_other_formats.md'))
+        self.assertEqual([(e.heading, e.text) for e in section.entries], [
+            ('Changes', '- Viewer: a fix.'),
+            ('Changes', '- Viewer: a fix that goes on on the next line.'),
+            ('New features', '- Python: a function.'),
+            ('Changes', '- Roto: a change.'),
+            ('Changes', '- Tracker: another default.'),
+        ])
+        self.assertEqual(section.unparsed, ['**Not a heading**'])
+        self.assertFalse(section.none)
+        self.assertTrue(
+            cc.parse_changelog_section('### CHANGELOG\n\n* none\n').none)
+
+    def test_heading_with_a_colon_ends_the_section(self):
+        for heading in ('### Tests:', '## Notes:', '# Notes:', '## Fixes:'):
+            section = cc.parse_changelog_section(
+                f'### CHANGELOG\n\nChanges:\n- A.\n\n{heading}\n- B.\n')
+            self.assertEqual([(e.heading, e.text) for e in section.entries],
+                             [('Changes', '- A.')], heading)
+            self.assertEqual(section.unparsed, [], heading)
+        section = cc.parse_changelog_section(
+            '### CHANGELOG\n\n### Fixes:\n- A.\n#### Added:\n- B.\n')
+        self.assertEqual([(e.heading, e.text) for e in section.entries],
+                         [('Changes', '- A.'), ('New features', '- B.')])
+
     def test_line_before_any_heading(self):
         section = cc.parse_changelog_section('### CHANGELOG\n- Orphan.\n')
         self.assertEqual([(e.heading, e.text) for e in section.entries],
@@ -146,6 +202,63 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(cc.with_reference('- A, Natron#1500.', repo, 7),
                          '- A, Natron#1500. (openfx-io#7)')
 
+    def test_named_repository_and_html_entity(self):
+        arena = 'NatronGitHub/openfx-arena'
+        self.assertEqual(
+            cc.with_reference('- Text: as openfx-io #194.', arena, 7),
+            '- Text: as openfx-io #194. (openfx-arena#7)')
+        self.assertEqual(
+            cc.with_reference('- Text: Natron #12, #3', arena, 7),
+            '- Text: Natron #12, openfx-arena#3')
+        self.assertEqual(
+            cc.with_reference('- Text: draws &#40;.', arena, 7),
+            '- Text: draws &#40;. (openfx-arena#7)')
+        self.assertEqual(
+            cc.with_reference('- Read: needs openfx-io #194', cc.MAIN_REPO, 7),
+            '- Read: needs openfx-io #194 #7')
+
+    def test_name_of_the_own_repository(self):
+        for text in ('- A, Natron #12.', '- A, NatronGitHub/Natron #12.'):
+            self.assertEqual(cc.with_reference(text, cc.MAIN_REPO, 7), text)
+        self.assertEqual(
+            cc.with_reference('- A, someone/Natron #12.', cc.MAIN_REPO, 7),
+            '- A, someone/Natron #12. #7')
+        for text in ('- A, openfx-io #12.', '- A, NatronGitHub/openfx-io #12.'):
+            self.assertEqual(
+                cc.with_reference(text, 'NatronGitHub/openfx-io', 7),
+                '- A, openfx-io#12.')
+
+    def test_other_repository_names(self):
+        for name in ('openfx', 'osmesa-install', 'OpenFX-IO'):
+            text = f'- A, {name} #12.'
+            self.assertEqual(cc.with_reference(text, cc.MAIN_REPO, 7),
+                             f'{text} #7')
+            self.assertEqual(
+                cc.with_reference(text, 'NatronGitHub/openfx-misc', 7),
+                f'{text} (openfx-misc#7)')
+        # The own name, in another case.
+        self.assertEqual(
+            cc.with_reference('- A, natron #12.', cc.MAIN_REPO, 7),
+            '- A, natron #12.')
+        self.assertEqual(
+            cc.with_reference('- A, natrongithub/OpenFX-IO #12.',
+                              'NatronGitHub/openfx-io', 7),
+            '- A, openfx-io#12.')
+
+    def test_repository_with_its_owner(self):
+        arena = 'NatronGitHub/openfx-arena'
+        self.assertEqual(
+            cc.with_reference('- A, NatronGitHub/openfx-io #194.', arena, 7),
+            '- A, NatronGitHub/openfx-io #194. (openfx-arena#7)')
+        self.assertEqual(
+            cc.with_reference('- A, NatronGitHub/openfx-io #194.',
+                              cc.MAIN_REPO, 7),
+            '- A, NatronGitHub/openfx-io #194. #7')
+        # not a repository
+        self.assertEqual(
+            cc.with_reference('- Roto/RotoPaint #12.', cc.MAIN_REPO, 7),
+            '- Roto/RotoPaint #12.')
+
 
 class InsertTest(unittest.TestCase):
 
@@ -163,7 +276,7 @@ class InsertTest(unittest.TestCase):
         self.assertEqual(
             [(p.pr, p.message) for p in problems],
             [('#1803', 'no "### CHANGELOG" section'),
-             ('#1810', 'line not parsed: * a bullet with the wrong marker'),
+             ('#1810', 'line not parsed: + a bullet with the wrong marker'),
              ('#1810', 'heading "Release notes" is not a section of the '
               'topmost version of CHANGELOG.md: - A heading that '
               'CHANGELOG.md does not have. #1810')])
