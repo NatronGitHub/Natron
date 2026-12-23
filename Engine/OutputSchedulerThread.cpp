@@ -55,6 +55,7 @@
 #include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppManager.h"
 #include "Engine/AppInstance.h"
+#include "Engine/BlockingBackgroundRender.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/Image.h"
 #include "Engine/KnobFile.h"
@@ -1116,10 +1117,52 @@ OutputSchedulerThread::stopRender()
     bool wasAborted = isBeingAborted();
 
 
+    {
+        // The end of the render (endRender()) after the afterRender callback (onRenderStopped()), also if it throws, and
+        // before renderFinished(): DefaultScheduler makes the next render of the node wait, posts the end to the main
+        // thread (the values held during the render are set there), and a blocking render returns
+        class RenderEnd
+        {
+        public:
+            explicit RenderEnd(OutputSchedulerThread* scheduler)
+                : _scheduler(scheduler)
+            {
+            }
+
+            ~RenderEnd()
+            {
+                try {
+                    _scheduler->endRender();
+                } catch (const std::exception& e) {
+                    qDebug() << "Rendering finished:" << e.what();
+                } catch (...) {
+                    // nothing may leave a destructor (C.36, E.16)
+                    qDebug() << "Rendering finished: unknown exception";
+                }
+            }
+
+            RenderEnd(const RenderEnd&) = delete;
+            RenderEnd& operator=(const RenderEnd&) = delete;
+
+        private:
+            OutputSchedulerThread* const _scheduler;
+        };
+        const RenderEnd renderEnd(this);
+
+        onRenderStopped(wasAborted);
+    }
+
     ///Notify everyone that the render is finished
     _imp->engine->s_renderFinished(wasAborted ? 1 : 0);
-
-    onRenderStopped(wasAborted);
+    // then renderEnded(), queued to the main thread after the renderFinished() queued there and after the end posted by
+    // endRender(): the render queue (AppInstance::onQueuedRenderEnded()) starts its next render once the held values
+    // are set (posted to the engine: dropped if it is deleted first)
+    {
+        RenderEngine* const engine = _imp->engine;
+        QMetaObject::invokeMethod( engine, [engine] {
+            engine->s_renderEnded();
+        }, Qt::QueuedConnection );
+    }
 
     // When playing once disable auto-restart
     if (!wasAborted && _imp->engine->getPlaybackMode() == ePlaybackModeOnce) {
@@ -2612,6 +2655,10 @@ DefaultScheduler::aboutToStartRender()
         }
     }
 
+    // from now on, the values set on the node (e.g. by a render callback) are set when the render ends, after the
+    // values that the beforeRender callback set
+    effect->setDiskRenderInProgress(true);
+
     return true;
 } // DefaultScheduler::aboutToStartRender
 
@@ -2630,8 +2677,7 @@ DefaultScheduler::onRenderStopped(bool aborted)
         appPTR->writeToOutputPipe(longText, QString::fromUtf8(kRenderingFinishedStringShort), true);
     }
 
-    effect->notifyRenderFinished();
-
+    // The values that afterRender sets are held too, after those set during the render, so they win (endRender())
     bool nameOnly = false;
     std::string cb = effect->getNode()->getAfterRenderCallback(&nameOnly);
     if ( !cb.empty() ) {
@@ -2660,6 +2706,36 @@ DefaultScheduler::onRenderStopped(bool aborted)
         }
     }
 } // DefaultScheduler::onRenderStopped
+
+void
+DefaultScheduler::endRender()
+{
+    OutputEffectInstancePtr effect = _effect.lock();
+    if (!effect) {
+        return;
+    }
+    // The next render of the node waits (takeFinishedRender()). When no value was held during the render, this thread
+    // ends the render to disk and starts it (launchRenderIfNothingHeld()). Otherwise onRenderEnded(), posted to the
+    // effect (dropped if it is deleted first), ends the render to disk on the main thread, sets the values held during
+    // it, and starts that next render. By the event loop, or by a blocking render
+    // (AppInstancePrivate::renderBlockingOnMainThread(), which runs none), which returns once it has run it: the
+    // controller is notified after the post.
+    unsigned serial = 0;
+    BlockingBackgroundRender* const controller = effect->takeFinishedRender(&serial);
+    OutputEffectInstance* const output = effect.get();
+    effect->postToMainThread([output, serial] {
+        output->onRenderEnded(serial);
+    });
+    if (gTestDelayUs > 0) {
+        // test hook: the main thread runs onRenderEnded() before this thread looks for held values, and before the
+        // blocking render is notified
+        QThread::usleep( (unsigned long)gTestDelayUs );
+    }
+    effect->launchRenderIfNothingHeld(serial);
+    if (controller) {
+        controller->notifyFinished();
+    }
+}
 
 ////////////////////////////////////////////////////////////
 ////////////////////////////////////////////////////////////

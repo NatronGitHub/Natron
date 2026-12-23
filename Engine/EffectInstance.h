@@ -397,6 +397,45 @@ public:
     }
 
     /**
+     * @brief Whether the node renders to disk: a writer or a DiskCache node, whose renders are not interactive and
+     * not aborted by a value change upstream.
+     **/
+    bool isDiskRenderNode() const WARN_UNUSED_RETURN;
+
+    /**
+     * @brief Set by the scheduler of a render to disk of this node (a writer, a Write node or a DiskCache node) from
+     * the start of the render (after beforeRender) to its end (OutputEffectInstance::launchRenderIfNothingHeld() on the
+     * scheduler thread when no value was held, else OutputEffectInstance::onRenderEnded() on the main thread), on this
+     * node and on the Write node that contains it or the writer that it contains: the values that their parameters get
+     * meanwhile (e.g. a render callback that changes the file name or the channels) are queued, so that every frame of
+     * the render is written with the settings it started with, and they are set when it ends
+     * (applyValuesQueuedDuringDiskRender()).
+     **/
+    void setDiskRenderInProgress(bool inProgress);
+    virtual bool isDiskRenderInProgress() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+
+    /**
+     * @brief Sets the values queued during a render to disk of this node (setDiskRenderInProgress()), once it ended.
+     * Main thread only.
+     **/
+    void applyValuesQueuedDuringDiskRender();
+
+    /**
+     * @brief Whether values set during a render to disk of this node still wait to be set, on this node, the Write
+     * node that contains it or the writer that it contains (a viewer renders one of them: they are set at the end of
+     * its render, Node::dequeueActions())
+     **/
+    bool hasValuesHeldDuringDiskRender() const WARN_UNUSED_RETURN;
+
+    /**
+     * @brief Called once the values of this node are set (Node::dequeueActions()): a render of this node, or of the
+     * Read or Write node that contains it, that waits for them starts
+     * (OutputEffectInstance::launchRenderWaitingForHeldValues()).
+     * Main thread only.
+     **/
+    void startRenderWaitingForHeldValues();
+
+    /**
      * @brief Basically returns true for PLUGINID_OFX_WRITEFFMPEG
      **/
     virtual bool isVideoWriter() const WARN_UNUSED_RETURN
@@ -906,6 +945,7 @@ public:
     virtual void unlock(const std::shared_ptr<Image> & entry) OVERRIDE FINAL;
     virtual bool canSetValue() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual void abortAnyEvaluation(bool keepOldestRender = true) OVERRIDE FINAL;
+    virtual void abortAnyEvaluationForValueChange() OVERRIDE FINAL;
     virtual double getCurrentTime() const OVERRIDE WARN_UNUSED_RETURN;
     virtual ViewIdx getCurrentView() const OVERRIDE WARN_UNUSED_RETURN;
     virtual bool getCanTransform() const
@@ -2429,6 +2469,9 @@ private:
     friend class ReadNode;
     friend class WriteNode;
     friend class ImageBitMapMarker_RAII;
+
+    // abortAnyEvaluation() and abortAnyEvaluationForValueChange(): the latter keeps the renders to disk (keepDiskRenders)
+    void abortOutputRenders(bool keepOldestRender, bool keepDiskRenders);
 
     enum RenderRoIStatusEnum
     {

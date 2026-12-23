@@ -750,7 +750,9 @@ public Q_SLOTS:
 
     void onBackgroundRenderProcessFinished();
 
-    void onQueuedRenderFinished(int retCode);
+    // the end of a render of the render queue (RenderEngine::renderEnded())
+    void onQueuedRenderEnded();
+
 
 Q_SIGNALS:
 

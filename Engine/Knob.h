@@ -28,6 +28,7 @@
 
 #include "Global/Macros.h"
 
+#include <functional>
 #include <vector>
 #include <string>
 #include <set>
@@ -1196,6 +1197,9 @@ public:
      **/
     virtual bool dequeueValuesSet(bool disableEvaluation) = 0;
 
+    // Whether values set while they couldn't be (during a render) wait for dequeueValuesSet()
+    virtual bool hasQueuedValues() const = 0;
+
     /**
      * @brief Returns the current time if attached to a timeline or the time being rendered
      **/
@@ -1811,6 +1815,36 @@ public:
     void removeDependenciesOfListeners();
     virtual void getAllExpressionDependenciesRecursive(std::set<NodePtr>& nodes) const OVERRIDE FINAL;
     virtual void getListeners(KnobI::ListenerDimsMap& listeners) const OVERRIDE FINAL;
+
+    /**
+     * @brief Whether a parameter that listens to this one (a link, an alias or an expression), directly or through
+     * others, is one of a node that renders to disk (KnobHolder::isDiskRenderInProgress()): a value set on this one
+     * would change it during the render. Such a value is held as those of that node until the render ends.
+     **/
+    bool isListenedToByDiskRender() const WARN_UNUSED_RETURN;
+
+    /**
+     * @brief The parameters whose values were held because of isListenedToByDiskRender(), and which no render to disk
+     * listens to any more: their values are to be set now (EffectInstance::applyValuesQueuedDuringDiskRender()).
+     **/
+    static std::vector<KnobIPtr> takeKnobsHeldForDiskRender();
+
+    /**
+     * @brief Whether a value is held because of isListenedToByDiskRender(), for any render to disk.
+     **/
+    static bool hasKnobsHeldForDiskRender() WARN_UNUSED_RETURN;
+
+    /**
+     * @brief Counts the renders to disk in progress (EffectInstance::setDiskRenderInProgress()): while there is none,
+     * isListenedToByDiskRender() is false at once, without walking the listeners.
+     **/
+    static void countDiskRender(bool started);
+
+protected:
+    // isListenedToByDiskRender(), and if so, remember this parameter for takeKnobsHeldForDiskRender()
+    bool holdForDiskRender();
+
+public:
     virtual void clearExpressionsResults(int /*dimension*/) OVERRIDE {}
 
     void incrementExpressionRecursionLevel() const;
@@ -2316,6 +2350,10 @@ public:
     virtual void cloneDefaultValues(KnobI* other) OVERRIDE FINAL;
     virtual bool cloneAndCheckIfChanged(KnobI* other, int dimension = -1, int otherDimension = -1) OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool dequeueValuesSet(bool disableEvaluation) OVERRIDE FINAL;
+    virtual bool hasQueuedValues() const OVERRIDE FINAL
+    {
+        return getQueuedValuesCount() > 0;
+    }
 
     ///MT-safe
     void setMinimum(const T& mini, int dimension = 0);
@@ -2855,6 +2893,13 @@ public:
     virtual void abortAnyEvaluation(bool keepOldestRender = true) { Q_UNUSED(keepOldestRender); }
 
     /**
+     * @brief Like abortAnyEvaluation(), for a change of a value of this holder: the renders to disk (Write nodes) go on,
+     * and their frames that start after the change use the new value, as with an animated parameter. A change of the
+     * graph (a connection, a deactivated node) still aborts them, with abortAnyEvaluation().
+     **/
+    virtual void abortAnyEvaluationForValueChange() {}
+
+    /**
      * @brief Dequeues all values set in the queues for all knobs
      **/
     bool dequeueValuesSet();
@@ -2958,6 +3003,12 @@ public:
 
     bool isSetValueCurrentlyPossible() const;
 
+    // Whether this holder (an effect) renders to disk (EffectInstance::setDiskRenderInProgress())
+    virtual bool isDiskRenderInProgress() const
+    {
+        return false;
+    }
+
     void getAllExpressionDependenciesRecursive(std::set<NodePtr>& nodes) const;
 
     // Called by a parameter of this holder each time it gets an expression that reads another parameter, or a
@@ -3036,6 +3087,12 @@ public:
      * render (AppInstance::startWritersRendering()), calls this while it waits.
      **/
     static void handleChangesPostedToMainThread();
+
+    /**
+     * @brief Runs call on the main thread, after the events posted to it before, as an event that
+     * handleChangesPostedToMainThread() handles too: a blocking render runs it while it waits. Dropped with the holder.
+     **/
+    void postToMainThread(const std::function<void()>& call);
 
 
     /**

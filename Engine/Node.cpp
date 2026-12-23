@@ -7212,8 +7212,12 @@ Node::dequeueActions()
         _imp->nodeIsDequeuing = true;
     }
     bool hasChanged = false;
-    if (_imp->effect) {
+    // the values of a node rendering to disk are set when its render ends
+    // (EffectInstance::applyValuesQueuedDuringDiskRender()), not between two of its frames
+    if ( _imp->effect && !_imp->effect->isDiskRenderInProgress() ) {
         hasChanged |= _imp->effect->dequeueValuesSet();
+    }
+    if (_imp->effect) {
         NodeGroup* isGroup = dynamic_cast<NodeGroup*>( _imp->effect.get() );
         if (isGroup) {
             isGroup->dequeueConnexions();
@@ -7284,6 +7288,10 @@ Node::dequeueActions()
             //There might be multiple threads waiting
             _imp->nodeIsDequeuingCond.wakeAll();
         }
+    }
+    // a render to disk of this node that waited for its values set during the last one
+    if (_imp->effect) {
+        _imp->effect->startRenderWaitingForHeldValues();
     }
 } // Node::dequeueActions
 

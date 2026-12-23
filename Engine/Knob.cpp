@@ -38,6 +38,7 @@
 #include <cstring> // memcpy
 #include <iostream>
 #include <memory>
+#include <mutex>
 
 #include <QDataStream>
 #include <QEvent>
@@ -5735,6 +5736,148 @@ KnobHelper::getListeners(KnobI::ListenerDimsMap & listeners) const
     listeners = _imp->listeners;
 }
 
+namespace {
+bool
+listenedToByDiskRender(const KnobI* knob,
+                       std::set<const KnobI*>* visited)
+{
+    if ( !visited->insert(knob).second ) {
+        return false;
+    }
+    KnobI::ListenerDimsMap listeners;
+    knob->getListeners(listeners);
+    for (KnobI::ListenerDimsMap::const_iterator it = listeners.begin(); it != listeners.end(); ++it) {
+        bool listening = false;
+        for (const KnobI::ListenerDim& dim : it->second) {
+            listening |= dim.isListening;
+        }
+        const KnobIPtr listener = it->first.lock();
+        if (!listening || !listener) {
+            continue;
+        }
+        const KnobHolder* holder = listener->getHolder();
+        if ( ( holder && holder->isDiskRenderInProgress() ) || listenedToByDiskRender(listener.get(), visited) ) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// The parameters of holdForDiskRender(), with the number of holds of each (the sets and dequeues that found it held:
+// any change keeps the entry, takeKnobsHeldForDiskRender()). The weak pointers are compared by owner and locked outside
+// the mutex, so that no knob is destroyed (its last shared pointer released) while it is held (CP.22)
+struct KnobHeldForDiskRender
+{
+    KnobIWPtr knob;
+    unsigned holds;
+};
+
+std::mutex knobsHeldForDiskRenderMutex;
+std::vector<KnobHeldForDiskRender> knobsHeldForDiskRender;
+// The renders to disk in progress
+std::atomic<int> diskRendersInProgress(0);
+
+bool
+sameKnob(const KnobIWPtr& a,
+         const KnobIWPtr& b)
+{
+    return !a.owner_before(b) && !b.owner_before(a);
+}
+} // anonymous namespace
+
+// static
+void
+KnobHelper::countDiskRender(bool started)
+{
+    diskRendersInProgress += started ? 1 : -1;
+    assert(diskRendersInProgress >= 0);
+}
+
+bool
+KnobHelper::isListenedToByDiskRender() const
+{
+    if (diskRendersInProgress == 0) {
+        return false;
+    }
+    std::set<const KnobI*> visited;
+
+    return listenedToByDiskRender(this, &visited);
+}
+
+bool
+KnobHelper::holdForDiskRender()
+{
+    if ( !isListenedToByDiskRender() ) {
+        return false;
+    }
+    const KnobIWPtr self = shared_from_this();
+    std::lock_guard<std::mutex> l(knobsHeldForDiskRenderMutex);
+    for (KnobHeldForDiskRender& held : knobsHeldForDiskRender) {
+        if ( sameKnob(held.knob, self) ) {
+            ++held.holds;
+
+            return true;
+        }
+    }
+    knobsHeldForDiskRender.push_back( KnobHeldForDiskRender{self, 1} );
+
+    return true;
+}
+
+// static
+bool
+KnobHelper::hasKnobsHeldForDiskRender()
+{
+    std::lock_guard<std::mutex> l(knobsHeldForDiskRenderMutex);
+
+    return !knobsHeldForDiskRender.empty();
+}
+
+// static
+std::vector<KnobIPtr>
+KnobHelper::takeKnobsHeldForDiskRender()
+{
+    std::vector<KnobHeldForDiskRender> held;
+    {
+        std::lock_guard<std::mutex> l(knobsHeldForDiskRenderMutex);
+        held = knobsHeldForDiskRender;
+    }
+    // gone, or no longer listened to by a render to disk, with the knob (null when gone)
+    std::vector<std::pair<KnobHeldForDiskRender, KnobIPtr> > done;
+    for (const KnobHeldForDiskRender& entry : held) {
+        KnobIPtr knob = entry.knob.lock();
+        const KnobHelper* helper = dynamic_cast<const KnobHelper*>( knob.get() );
+        if ( helper && helper->isListenedToByDiskRender() ) {
+            continue;
+        }
+        if (!helper) {
+            knob.reset();
+        }
+        done.push_back( std::make_pair(entry, knob) );
+    }
+    std::vector<KnobIPtr> knobs;
+    {
+        std::lock_guard<std::mutex> l(knobsHeldForDiskRenderMutex);
+        for (const std::pair<KnobHeldForDiskRender, KnobIPtr>& d : done) {
+            std::vector<KnobHeldForDiskRender>::iterator it = std::find_if( knobsHeldForDiskRender.begin(), knobsHeldForDiskRender.end(), [&d](const KnobHeldForDiskRender & k) {
+                return sameKnob(k.knob, d.first.knob);
+            } );
+            // A value held since the copy above was held for a render to disk that started meanwhile: the entry stays,
+            // for the end of that render, and so do its values
+            if ( ( it == knobsHeldForDiskRender.end() ) || (it->holds != d.first.holds) ) {
+                continue;
+            }
+            knobsHeldForDiskRender.erase(it);
+            if (d.second) {
+                knobs.push_back(d.second);
+            }
+        }
+    }
+
+    return knobs;
+}
+
 double
 KnobHelper::getCurrentTime() const
 {
@@ -7161,18 +7304,55 @@ public:
     int nbChangesRequiringMetadataRefresh = 0;
     const bool discardRendering;
 };
+
+// What KnobHolder::postToMainThread() posts: a call to run on the main thread
+class MainThreadCallEvent
+    : public QEvent
+{
+public:
+    static QEvent::Type eventType()
+    {
+        static const QEvent::Type type = static_cast<QEvent::Type>( QEvent::registerEventType() );
+
+        return type;
+    }
+
+    explicit MainThreadCallEvent(const std::function<void()>& call_)
+        : QEvent( eventType() )
+        , call(call_)
+    {
+    }
+
+    const std::function<void()> call;
+};
 } // anonymous namespace
 
 void
 KnobHolder::handleChangesPostedToMainThread()
 {
     assert( QThread::currentThread() == qApp->thread() );
+    // (each type in the order of posting)
     QCoreApplication::sendPostedEvents( nullptr, EndChangesEvent::eventType() );
+    QCoreApplication::sendPostedEvents( nullptr, MainThreadCallEvent::eventType() );
+}
+
+void
+KnobHolder::postToMainThread(const std::function<void()>& call)
+{
+    // The event is handled on the thread of the holder, which must be the main one
+    assert( thread() == qApp->thread() );
+    QCoreApplication::postEvent( this, new MainThreadCallEvent(call) );
 }
 
 bool
 KnobHolder::event(QEvent* e)
 {
+    if ( e->type() == MainThreadCallEvent::eventType() ) {
+        assert( QThread::currentThread() == qApp->thread() );
+        static_cast<MainThreadCallEvent*>(e)->call();
+
+        return true;
+    }
     if ( e->type() != EndChangesEvent::eventType() ) {
         return QObject::event(e);
     }

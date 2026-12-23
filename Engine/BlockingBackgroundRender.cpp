@@ -63,7 +63,7 @@ BlockingBackgroundRender::blockingRender(bool enableRenderStats,
     _writer->renderFullSequence(true, enableRenderStats, this, first, last, frameStep);
     // Wait for notifyFinished(), also with multithreading off (the noRenderThreads=-1 setting): the sequence
     // is rendered by the scheduler thread of the writer anyway, and the request queued by renderFullSequence()
-    // points to this object until OutputEffectInstance::notifyRenderFinished() has called notifyFinished()
+    // points to this object until DefaultScheduler::endRender() has called notifyFinished()
     // (#2019).
     while (_running) {
         _runningCond.wait( locker.mutex() );

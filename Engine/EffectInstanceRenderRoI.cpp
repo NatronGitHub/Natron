@@ -3064,7 +3064,7 @@ EffectInstance::renderRoIInternal(EffectInstance* self,
     // renders: the viewer, and the Output node of a group, the tree root of the group's preview render.)
     // Begin and End get the same value, and a frame step of 1 (a single frame is rendered).
     EffectInstancePtr rootEffect = frameArgs->treeRoot ? frameArgs->treeRoot->getEffectInstance() : EffectInstancePtr();
-    const bool isDiskRender = rootEffect && ( rootEffect->isWriter() || dynamic_cast<DiskCacheNode*>( rootEffect.get() ) );
+    const bool isDiskRender = rootEffect && rootEffect->isDiskRenderNode();
     const bool isInteractiveRender = !appPTR->isBackground() && !isDiskRender;
 
     if (callBegin) {

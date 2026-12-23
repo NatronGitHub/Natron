@@ -426,6 +426,12 @@ protected:
      **/
     virtual void onRenderStopped(bool /*aborted*/) {}
 
+    /**
+     * @brief Called by stopRender() after onRenderStopped() (the afterRender callback), also if it throws, and before
+     * renderFinished(): the end of the render
+     **/
+    virtual void endRender() {}
+
     RenderEngine* getEngine() const;
 
 private:
@@ -512,6 +518,7 @@ private:
     virtual bool aboutToStartRender() OVERRIDE FINAL;
     virtual FrameOrderRenderPtr createFrameOrderRender() const OVERRIDE FINAL;
     virtual void onRenderStopped(bool aborted) OVERRIDE FINAL;
+    virtual void endRender() OVERRIDE FINAL;
     OutputEffectInstanceWPtr _effect;
     mutable QMutex _currentTimeMutex;
     int _currentTime;
@@ -841,6 +848,13 @@ Q_SIGNALS:
     void renderFinished(int retCode);
 
     /**
+     * Emitted on the main thread after renderFinished(), once a render has ended: for a writer, its afterRender
+     * callback has run and the values held during it are set (OutputEffectInstance::onRenderEnded()). stopRender()
+     * queues it to the main thread after renderFinished() and the end that DefaultScheduler::endRender() posts
+     **/
+    void renderEnded();
+
+    /**
      * @brief Emitted when the render of a writer fails, before renderFinished(), with the error message.
      * The render ends with renderFinished(), whose retCode may be 0 (e.g. when the writer could not finish
      * its file).
@@ -888,6 +902,8 @@ private:
     void s_renderStarted(bool forward) { Q_EMIT renderStarted(forward); }
 
     void s_renderFinished(int retCode) { Q_EMIT renderFinished(retCode); }
+
+    void s_renderEnded() { Q_EMIT renderEnded(); }
 
     void s_renderFailed(const QString& errorMessage) { Q_EMIT renderFailed(errorMessage); }
 

@@ -3258,7 +3258,7 @@ AppInstance::startWritersRendering(bool doBlockingRender,
             item.process = std::make_shared<ProcessHandler>(savePath, item.work.writer);
             QObject::connect( item.process.get(), SIGNAL(processFinished(int)), this, SLOT(onBackgroundRenderProcessFinished()) );
         } else {
-            QObject::connect(item.work.writer->getRenderEngine().get(), SIGNAL(renderFinished(int)), this, SLOT(onQueuedRenderFinished(int)), Qt::UniqueConnection);
+            QObject::connect(item.work.writer->getRenderEngine().get(), SIGNAL(renderEnded()), this, SLOT(onQueuedRenderEnded()), Qt::UniqueConnection);
         }
 
         bool canPause = !item.work.writer->isVideoWriter();
@@ -3452,7 +3452,8 @@ AppInstancePrivate::renderBlockingOnMainThread(std::list<RenderQueueItem>& items
         }
     }
     renders.waitForFinished();
-    // the changes posted by the end of the renders
+    // the changes posted by the end of the renders, and their ends (OutputEffectInstance::onRenderEnded()), which set the
+    // values held on the nodes rendered to disk during their renders (EffectInstance::setDiskRenderInProgress())
     KnobHolder::handleChangesPostedToMainThread();
 
     // The effects released by the render threads during the render (a node deleted meanwhile) are destroyed on the
@@ -3490,8 +3491,11 @@ AppInstancePrivate::startRenderingFullSequence(bool blocking,
     }
 }
 
+// After the end of the render (OutputEffectInstance::onRenderEnded()), its afterRender callback and the values held
+// during it set: the next queued render, which may be one of the same writer, starts with them. The renderFinished()
+// signal comes before that end.
 void
-AppInstance::onQueuedRenderFinished(int /*retCode*/)
+AppInstance::onQueuedRenderEnded()
 {
     RenderEngine* engine = qobject_cast<RenderEngine*>( sender() );
 
@@ -3504,6 +3508,7 @@ AppInstance::onQueuedRenderFinished(int /*retCode*/)
     }
     startNextQueuedRender( effect.get() );
 }
+
 
 void
 AppInstance::removeRenderFromQueue(OutputEffectInstance* writer)
@@ -3525,8 +3530,8 @@ AppInstance::removeRendersOfClosedProject()
     // Project::closeProject_blocking()). All the items refer to writers of this project, or of a Precomp node of
     // this project (a Precomp's pre-render is queued here, its writer belongs to the Precomp's own instance, which
     // the Precomp node quits when it is deleted with the project):
-    // - an active render in this process was stopped: its renderFinished() signal is queued to the main thread,
-    //   and the writer (with its RenderEngine) may be deleted before onQueuedRenderFinished() runs, so the render
+    // - an active render in this process was stopped: its end is posted to the writer on the main thread
+    //   (OutputEffectInstance::onRenderEnded()), and the writer may be deleted before it runs, so the render
     //   would stay active forever (hasRenderInProgress(), app.waitForRenders(), the next renders queued behind
     //   it, #1575): remove it;
     // - a queued render was never started, and its writer is deleted: remove it, whether it would run in this
