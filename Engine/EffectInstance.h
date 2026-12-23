@@ -29,9 +29,12 @@
 #include "Global/Macros.h"
 
 #include <list>
+#include <memory>
 #include <bitset>
 #include <new> // std::bad_alloc
 #include <vector>
+
+#include <QReadWriteLock>
 
 #include "Global/GlobalDefines.h"
 #include "Global/KeySymbols.h"
@@ -115,6 +118,8 @@
 #define kReaderParamNameOriginalFrameRange "originalFrameRange"
 
 NATRON_NAMESPACE_ENTER
+
+class RenderLock; // EffectInstanceRenderRoI.cpp
 
 /**
  * @brief An input of an OpenGL render couldn't be given to it (#1945): the base of GPURenderWouldWait
@@ -941,6 +946,70 @@ public:
     /// The calling thread holds a render lock (the lock of a node or of an Unsafe plug-in, see RenderLock in
     /// EffectInstanceRenderRoI.cpp)
     static bool isRenderLockHeldByThisThread();
+
+    /**
+     * @brief Locks lock for reading, around an action on this thread (the clip preferences of an OFX effect, which
+     * the main thread writes in OfxEffectInstance::onMetadataRefreshed()). In an OpenGL render action of this thread,
+     * or upstream of one, where the thread holds an OpenGL context and nothing may wait (see GPURenderAction in
+     * EffectInstanceRenderRoI.cpp), the lock is only tried (#2701): when it is not free (a writer holds it, or waits
+     * for it, which blocks the new readers), the GPU render action renders the frame again without the GPU, as when
+     * an input can't be rendered without waiting; this throws then (a std::bad_alloc, as GPURenderAction::refuseWait()).
+     * Unlock it with lock->unlock().
+     **/
+    static void lockForReadInAction(QReadWriteLock* lock);
+
+    /**
+     * @brief The lock that the actions of the effect take for reading (lockForReadInAction()), around its clip
+     * preferences (OfxEffectInstance), or NULL. A render holds it from before its OpenGL context to the end of its
+     * OpenGL action, and, upstream of an OpenGL action, from before the Begin Sequence Render action to after the End
+     * one, so that the actions in between take it again at once (it is recursive) and are never refused (#2701).
+     **/
+    virtual QReadWriteLock* getClipPreferencesLock() const
+    {
+        return nullptr;
+    }
+
+    /// The lock of the Unsafe plug-in that the render action of the calling thread holds, for the threads of the
+    /// multi-thread suite that the action starts (SpawnedThreadRenderLock): NULL if it holds none
+    static RenderLock* getRenderLockForSpawnedThreads();
+
+    /**
+     * @brief On a thread of the multi-thread suite, while it runs a thread function (OfxHost::multiThread()): the
+     * thread holds the lock of the Unsafe plug-in whose render action started it, for that action, with the action's
+     * thread (#2697), and its renders upstream release it and take it again, as on the action's thread (see RenderLock
+     * in EffectInstanceRenderRoI.cpp). Constructed while the action's thread holds the lock, from
+     * getRenderLockForSpawnedThreads() on that thread (NULL: nothing).
+     **/
+    class SpawnedThreadRenderLock
+    {
+    public:
+        explicit SpawnedThreadRenderLock(RenderLock* spawnerLock);
+        ~SpawnedThreadRenderLock();
+        SpawnedThreadRenderLock(const SpawnedThreadRenderLock&) = delete;
+        SpawnedThreadRenderLock& operator=(const SpawnedThreadRenderLock&) = delete;
+
+    private:
+        const std::unique_ptr<RenderLock> _lock;
+    };
+
+    /**
+     * @brief On the thread of a render action, while it waits for the threads of the multi-thread suite that it
+     * started: releases the hold of this thread on lock, the lock of the Unsafe plug-in that the threads hold for the
+     * action (getRenderLockForSpawnedThreads() on this thread, given to their SpawnedThreadRenderLock; NULL: nothing),
+     * and takes it again when destroyed (#2697).
+     **/
+    class SpawnerRenderLockRelease
+    {
+    public:
+        explicit SpawnerRenderLockRelease(RenderLock* lock);
+        ~SpawnerRenderLockRelease();
+        SpawnerRenderLockRelease(const SpawnerRenderLockRelease&) = delete;
+        SpawnerRenderLockRelease& operator=(const SpawnerRenderLockRelease&) = delete;
+
+    private:
+        RenderLock* const _lock;
+        const bool _released;
+    };
 
     void getThreadLocalInputImages(InputImagesMap* images) const;
 

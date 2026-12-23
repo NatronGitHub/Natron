@@ -34,6 +34,7 @@
 #include <cstdint>
 #include <cmath> // exp, hypot
 #include <cstring> // for std::memcpy, std::memset
+#include <optional>
 #include <sstream> // stringstream
 #include <utility> // pair
 
@@ -3075,7 +3076,18 @@ convertNatronImageToCairoImageForComponents(unsigned char* cairoImg,
 
     dstPix += ( (roi.y1 - dstBounds.y1) * stride + (roi.x1 - dstBounds.x1) );
 
-    Image::ReadAccess acc = image->getReadRights();
+    // for writing, though it only reads: RotoStrokeItem::renderSingleStroke() holds the lock of the image for writing,
+    // and a thread that holds a QReadWriteLock for writing can't lock it for reading
+    Image::WriteAccess acc = image->getWriteRights();
+    // without alpha (2 or 3 channels), the colour channel that holds the coverage best (-1 if the colour is black there)
+    int colourChannel = -1;
+    if (srcNComps < 4) {
+        for (int c = 0; c < srcNComps; ++c) {
+            if ( (shapeColor[c] > 0) && ( (colourChannel < 0) || (shapeColor[c] > shapeColor[colourChannel]) ) ) {
+                colourChannel = c;
+            }
+        }
+    }
 
     for (int y = 0; y < roi.height(); ++y, dstPix += stride) {
         const PIX* srcPix = (const PIX*)acc.pixelAt(roi.x1, roi.y1 + y);
@@ -3090,12 +3102,25 @@ convertNatronImageToCairoImageForComponents(unsigned char* cairoImg,
             if (dstNComps == 1) {
                 dstPix[x] = (float)srcPix[x * srcNComps] * (255.f / maxValue);
             } else if (dstNComps == 4) {
-                if (srcNComps == 4) {
-                    //We are in the !buildUp case, do exactly the opposite that is done in convertNatronImageToCairoImageForComponents
-                    dstPix[x * dstNComps + 0] = shapeColor[2] == 0 ? 0 : (float)(srcPix[x * srcNComps + 2] * (255.f / maxValue) ) / shapeColor[2];
-                    dstPix[x * dstNComps + 1] = shapeColor[1] == 0 ? 0 : (float)(srcPix[x * srcNComps + 1] * (255.f / maxValue) ) / shapeColor[1];
-                    dstPix[x * dstNComps + 2] = shapeColor[0] == 0 ? 0 : (float)(srcPix[x * srcNComps + 0] * (255.f / maxValue) ) / shapeColor[0];
-                    dstPix[x * dstNComps + 3] = 255; //(float)srcPix[x * srcNComps + 3] * (255.f / maxValue);
+                if (srcNComps >= 2) {
+                    // We are in the !buildUp case, do exactly the opposite that is done in
+                    // convertCairoImageToNatronImageForInverted_noColor(): Cairo draws grey levels (the coverage), which
+                    // that function writes to alpha, and multiplied by the colour of the stroke to the colour channels.
+                    // The coverage is read back from alpha (4 channels), or from the channel of the largest component
+                    // of the colour over that component (2 or 3 channels), as copyImageToCoverage() does, and rounded
+                    // to the level it came from, so that the parts painted so far are kept whatever the colour, and an
+                    // RGB or two-channel stroke image is read at its own offsets (it asserted, and read the wrong pixels).
+                    float coverage = 0.f;
+                    if (srcNComps == 4) {
+                        coverage = (float)srcPix[x * srcNComps + 3] * (255.f / maxValue);
+                    } else if (colourChannel >= 0) {
+                        coverage = (float)( srcPix[x * srcNComps + colourChannel] * (255.f / maxValue) / shapeColor[colourChannel] );
+                    }
+                    const unsigned char level = (unsigned char)std::min(std::max(coverage + 0.5f, 0.f), 255.f);
+                    dstPix[x * dstNComps + 0] = level;
+                    dstPix[x * dstNComps + 1] = level;
+                    dstPix[x * dstNComps + 2] = level;
+                    dstPix[x * dstNComps + 3] = 255;
                 } else {
                     assert(srcNComps == 1);
                     float pix = (float)srcPix[x];
@@ -3163,12 +3188,12 @@ convertNatronImageToCairoImage(unsigned char* cairoImg,
 // RotoStrokeItem::renderSingleStroke()): its alpha (1 or 4 channels); without alpha (2 or 3 channels, colour times the
 // alpha), the channel of the largest component of the colour of the stroke over that component, 0 if the colour is black
 static void
-copyImageToCoverage(const Image& image,
+copyImageToCoverage(Image* image,
                     const RectI& bounds,
                     const double shapeColor[3],
                     std::vector<float>* coverage)
 {
-    const int nComps = (int)image.getComponentsCount();
+    const int nComps = (int)image->getComponentsCount();
     int channel = 0;
     double scale = 1.;
 
@@ -3182,7 +3207,8 @@ copyImageToCoverage(const Image& image,
         }
         scale = (shapeColor[channel] > 0.) ? 1. / shapeColor[channel] : 0.;
     }
-    Image::ReadAccess acc = image.getReadRights();
+    // for writing, though it only reads, as in convertNatronImageToCairoImageForComponents()
+    Image::WriteAccess acc = image->getWriteRights();
 
     for (int y = bounds.y1; y < bounds.y2; ++y) {
         float* dst = &(*coverage)[(std::size_t)(y - bounds.y1) * bounds.width()];
@@ -3216,6 +3242,8 @@ RotoStrokeItem::renderSingleStroke(const RectD& pointsBbox,
     ImagePremultiplicationEnum premult = node->getEffectInstance()->getPremult();
     bool copyFromImage = false;
     bool mipmapLevelChanged = false;
+    // the lock of the stroke image of the previous ticks for writing, held to the end of the drawing (below)
+    std::optional<Image::WriteAccess> strokeImageLock;
     if (!source) {
         source.reset( new Image(components,
                                 pointsBbox,
@@ -3273,12 +3301,39 @@ RotoStrokeItem::renderSingleStroke(const RectD& pointsBbox,
             (*image)->downscaleMipmap( otherRoD, oldBounds, (*image)->getMipmapLevel(), source->getMipmapLevel(), false, source.get() );
             *image = source;
         } else {
-            RectD otherRoD = (*image)->getRoD();
-            RectI oldBounds = (*image)->getBounds();
             RectD mergeRoD = pointsBbox;
-            mergeRoD.merge(otherRoD);
+            mergeRoD.merge( source->getRoD() );
+            // The image of the previous ticks may be held by an OfxImage of a render that still runs (the image that
+            // getOrRenderLastStrokeImage() returned to it), which pins it (Image::BufferPin) and doesn't lock it
+            // (#2556): its buffer must not change, nor its pixels while the plug-in reads them. The stroke is then
+            // drawn into a copy, which becomes the stroke image. The image's lock for writing from the last check of
+            // the pins to the end of the drawing: no OfxImage pins it meanwhile (a BufferPin takes the lock for
+            // reading), and a render that got it unpinned reads it before or after the stroke is drawn. The drawing
+            // reads the stroke's knobs under that lock (build-up, opacity, the 2.5-brush switch, and the brush size,
+            // spacing, hardness, visible portion and pressure in renderStroke()), which may evaluate a Python
+            // expression and take the GIL (CP.22). No cycle: the only threads that lock this image are the renders of
+            // the paint stroke and this drawing, which take it for short times only and never while they hold the GIL
+            // or a knob lock.
+            bool pinned = source->isPinned();
+            if (!pinned) {
+                // (before the lock: ensureBounds() takes it for reading first)
+                source->ensureBounds(pixelPointsBbox, true, false, &pinned);
+            }
+            if (!pinned) {
+                strokeImageLock.emplace( source.get() );
+                pinned = source->isPinned();
+                if (pinned) {
+                    strokeImageLock.reset();
+                }
+            }
+            if (pinned) {
+                ImagePtr copy;
+                source->copyAndResize(pixelPointsBbox, true, false, &copy);
+                source = copy;
+                *image = source;
+                strokeImageLock.emplace( source.get() );
+            }
             source->setRoD(mergeRoD);
-            source->ensureBounds(pixelPointsBbox, true);
         }
         copyFromImage = true;
     }
@@ -3304,7 +3359,7 @@ RotoStrokeItem::renderSingleStroke(const RectD& pointsBbox,
         // the brush in floating point (#2398), over the alpha of the stroke painted so far
         std::vector<float> coverage( (std::size_t)pixelPointsBbox.width() * pixelPointsBbox.height(), 0.f );
         if (copyFromImage) {
-            copyImageToCoverage(*source, pixelPointsBbox, shapeColor, &coverage);
+            copyImageToCoverage(source.get(), pixelPointsBbox, shapeColor, &coverage);
         }
         distToNext = RotoContextPrivate::renderStrokeCoverage(strokes, distToNext, this, doBuildUp, opacity, time, mipmapLevel, pixelPointsBbox, &coverage);
         convertCoverageToNatronImage<float, 1>(coverage, source.get(), pixelPointsBbox, shapeColor, 1., false);

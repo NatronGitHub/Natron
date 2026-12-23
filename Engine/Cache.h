@@ -34,10 +34,11 @@
 #include <functional>
 #include <list>
 #include <map>
+#include <memory>
 #include <set>
 #include <cstddef>
 #include <utility>
-#include <algorithm> // min, max
+#include <algorithm> // min, max, find
 #include <limits>
 #include <string>
 #include <stdexcept>
@@ -514,6 +515,9 @@ private:
          when we call get() and we want this function to be const.*/
     mutable CacheContainer _memoryCache;
     mutable CacheContainer _diskCache;
+    // the entries that swapOrInsert() replaced, while they live (an OfxImage holds them, #2556), and their
+    // replacement, protected by _lock
+    std::list<std::pair<std::weak_ptr<EntryType>, std::weak_ptr<EntryType> > > _replacedEntries;
     const std::string _cacheName;
     const unsigned int _version;
 
@@ -1084,42 +1088,104 @@ private:
 
 public:
 
-    void swapOrInsert(const EntryTypePtr& entryToBeEvicted,
-                      const EntryTypePtr& newEntry)
+    /**
+     * @brief Replaces entryToBeEvicted by newEntry in the cache, or inserts newEntry if entryToBeEvicted is no longer
+     * there. When another call already replaced entryToBeEvicted (two threads that grow the same image, which an
+     * OfxImage holds, each with a copy, #2556), its replacement stays, and newEntry is not inserted: one entry per
+     * image. Returns the entry that the cache holds for entryToBeEvicted: newEntry, or the replacement that another
+     * call made, which the caller uses in its place.
+     **/
+    EntryTypePtr swapOrInsert(const EntryTypePtr& entryToBeEvicted,
+                              const EntryTypePtr& newEntry)
     {
         QMutexLocker locker(&_lock);
 
-        const typename EntryType::key_type& key = entryToBeEvicted->getKey();
-        typename EntryType::hash_type hash = entryToBeEvicted->getHashKey();
-        ///find a matching value in the internal memory container
-        CacheIterator memoryCached = _memoryCache(hash);
-        if ( memoryCached != _memoryCache.end() ) {
-            std::list<EntryTypePtr> & ret = getValueFromIterator(memoryCached);
-            for (typename std::list<EntryTypePtr>::iterator it = ret.begin(); it != ret.end(); ++it) {
-                if ( ( (*it)->getKey() == key ) && ( (*it)->getParams() == entryToBeEvicted->getParams() ) ) {
-                    ret.erase(it);
+        // forget the replaced entries that are gone: nobody can pass them here any more
+        for (auto it = _replacedEntries.begin(); it != _replacedEntries.end(); ) {
+            if ( it->first.expired() ) {
+                it = _replacedEntries.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        EntryTypePtr replaced = entryToBeEvicted;
+        while ( !eraseFromCache_locked(replaced) ) {
+            // not (or no longer) in the cache: replaced by another call, or evicted
+            EntryTypePtr replacement;
+            for (const auto& r : _replacedEntries) {
+                if (r.first.lock() == replaced) {
+                    replacement = r.second.lock();
                     break;
                 }
             }
-            ///Append it
-            ret.push_back(newEntry);
+            if (!replacement) {
+                break;
+            }
+            if ( isInCache_locked(replacement) ) {
+                return replacement;
+            }
+            replaced = replacement;
+        }
+
+        typename EntryType::hash_type hash = newEntry->getHashKey();
+        CacheIterator memoryCached = _memoryCache(hash);
+        if ( memoryCached != _memoryCache.end() ) {
+            getValueFromIterator(memoryCached).push_back(newEntry);
         } else {
-            ///Look in disk cache
-            CacheIterator diskCached = _diskCache(hash);
-            if ( diskCached != _diskCache.end() ) {
-                ///Remove the old entry
-                std::list<EntryTypePtr> & ret = getValueFromIterator(diskCached);
+            _memoryCache.insert(hash, newEntry);
+        }
+        _replacedEntries.emplace_back(entryToBeEvicted, newEntry);
+        if (replaced != entryToBeEvicted) {
+            _replacedEntries.emplace_back(replaced, newEntry);
+        }
+
+        return newEntry;
+    }
+
+private:
+
+    /// Under _lock: removes entry from the memory or the disk cache, and returns true if it was there
+    bool eraseFromCache_locked(const EntryTypePtr& entry)
+    {
+        typename EntryType::hash_type hash = entry->getHashKey();
+        for (CacheContainer * container : { &_memoryCache, &_diskCache }) {
+            CacheIterator cached = (*container)(hash);
+            if ( cached != container->end() ) {
+                std::list<EntryTypePtr> & ret = getValueFromIterator(cached);
                 for (typename std::list<EntryTypePtr>::iterator it = ret.begin(); it != ret.end(); ++it) {
-                    if ( ( (*it)->getKey() == key ) && ( (*it)->getParams() == entryToBeEvicted->getParams() ) ) {
+                    if (*it == entry) {
                         ret.erase(it);
-                        break;
+                        if ( ret.empty() ) {
+                            container->erase(cached);
+                        }
+
+                        return true;
                     }
                 }
             }
-            ///Insert in mem cache
-            _memoryCache.insert(hash, newEntry);
         }
+
+        return false;
     }
+
+    /// Under _lock: true if entry is in the memory or the disk cache
+    bool isInCache_locked(const EntryTypePtr& entry)
+    {
+        typename EntryType::hash_type hash = entry->getHashKey();
+        for (CacheContainer * container : { &_memoryCache, &_diskCache }) {
+            CacheIterator cached = (*container)(hash);
+            if ( cached != container->end() ) {
+                const std::list<EntryTypePtr> & ret = getValueFromIterator(cached);
+                if ( std::find(ret.begin(), ret.end(), entry) != ret.end() ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+public:
 
     /**
      * @brief Look-up the cache for an entry whose key matches the 'key' and 'params'.

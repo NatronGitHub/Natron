@@ -964,15 +964,79 @@ TEST_F(RotoPaintStrokeRenderTest, Natron25BrushIsHidden)
 }
 
 // The interactive render of a stroke (RotoStrokeItem::renderSingleStroke(), while it is painted) adds each new part of
-// the stroke over the image painted so far, whose alpha it reads back. Without alpha (an RGB image), it read the red
-// channel over the red of the colour: for a green stroke, nothing, and each part erased what was painted before it in
-// its bounding box. A green stroke from x = 20 to x = 40 in two parts: pixel 22, painted by the first part only,
-// stays painted after the second.
-TEST_F(RotoPaintStrokeRenderTest, InteractiveStrokeOnAnRGBImageKeepsWhatIsPainted)
+// the stroke over the image painted so far, whose coverage it reads back. A stroke from x = 20 to x = 40 in two parts:
+// pixel 22, painted by the first part only, stays painted after the second, whatever the colour and the channels of the
+// image. With the float brush, an RGB image (no alpha) was read in the red channel over the red of the colour: for a
+// green stroke, nothing, and each part erased what was painted before it in its bounding box. With the Natron 2.5 brush
+// (the strokes of Natron 2.5 projects), the image is converted to a Cairo image before each part and back afterwards:
+// the conversion read the blue channel over the blue of the colour (a colour with no blue, or black, erased the parts
+// painted so far), and an RGB image failed an assertion and was read at the offsets of an RGBA image.
+TEST_F(RotoPaintStrokeRenderTest, InteractiveStrokeKeepsWhatIsPainted)
 {
     NodePtr background = makeBackground(kDarkBackground);
     ASSERT_TRUE( bool(background) );
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 12., line(20., 50., 40., 50.));
+    ASSERT_TRUE( bool(stroke) );
+    const auto part = [](double x1, double x2) {
+        std::list<std::pair<Point, double> > points;
+        for (double x = x1; x <= x2; x += 2.) {
+            Point p = { x, 50. };
+            points.push_back( std::make_pair(p, 1.) );
+        }
+        return points;
+    };
+    struct Case
+    {
+        const char* name;
+        bool rgba;
+        double green; // the colour is (0, green, 0)
+    };
+    const Case cases[] = {
+        { "green on RGB", false, 1. },
+        { "green on RGBA", true, 1. },
+        { "black on RGBA", true, 0. },
+    };
+    for (const bool natron25Brush : { false, true }) {
+        stroke->getNatron25BrushKnob()->setValue(natron25Brush);
+        for (const Case& c : cases) {
+            SCOPED_TRACE( std::string(natron25Brush ? "Natron 2.5 brush, " : "float brush, ") + c.name );
+            stroke->setColor(1., 0., c.green, 0.);
+            const ImagePlaneDesc& comps = c.rgba ? ImagePlaneDesc::getRGBAComponents() : ImagePlaneDesc::getRGBComponents();
+            const int nComps = c.rgba ? 4 : 3;
+            ImagePtr image;
+            double distToNext = stroke->renderSingleStroke(RectD(10., 40., 40., 60.), part(20., 30.), 0, 1., comps, eImageBitDepthFloat, 0., &image);
+            ASSERT_TRUE( image && ( (int)image->getComponentsCount() == nComps ) );
+            const auto at = [&](int x, int channel) {
+                Image::ReadAccess access = image->getReadRights();
+
+                return reinterpret_cast<const float*>( access.pixelAt(x, 50) )[channel];
+            };
+            const auto expectPainted = [&](int x, const char* what) {
+                EXPECT_NEAR(c.green, at(x, 1), 1e-6) << what << ", green";
+                if (c.rgba) {
+                    EXPECT_NEAR(1., at(x, 3), 1e-6) << what << ", alpha";
+                }
+            };
+            expectPainted(22, "the first part");
+            stroke->renderSingleStroke(RectD(22., 40., 50., 60.), part(30., 40.), 0, 1., comps, eImageBitDepthFloat, distToNext, &image);
+            expectPainted(22, "the first part, after the second part");
+            expectPainted(38, "the second part");
+        }
+    }
+}
+
+// #2556: the image of the parts of a stroke painted so far may be held by an OfxImage of a render that still runs (the
+// image that Node::getOrRenderLastStrokeImage() returned to it), which pins it (Image::BufferPin) and doesn't lock
+// it. The next part is painted into a copy, which becomes the stroke image: the held image keeps its buffer, its bounds
+// and its pixels. It was grown in place, which a pin forbids (an assertion failed in a Debug build, and the part was
+// painted past the bounds of the image in a Release build), and painted while the plug-in read it. Without a pin, the
+// next part is painted into the image itself. With the float brush, and with the Natron 2.5 brush (the strokes of Natron 2.5
+// projects), whose drawing converts the image to and from a Cairo image while it holds the image's write lock.
+TEST_F(RotoPaintStrokeRenderTest, InteractiveStrokeDoesNotChangeAPinnedImage)
+{
+    NodePtr background = makeBackground(kDarkBackground);
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 12., line(20., 50., 60., 50.));
     ASSERT_TRUE( bool(stroke) );
     stroke->setColor(1., 0., 1., 0.);
     const auto part = [](double x1, double x2) {
@@ -983,19 +1047,60 @@ TEST_F(RotoPaintStrokeRenderTest, InteractiveStrokeOnAnRGBImageKeepsWhatIsPainte
         }
         return points;
     };
-    ImagePtr image;
-    const ImagePlaneDesc& rgb = ImagePlaneDesc::getRGBComponents();
-    double distToNext = stroke->renderSingleStroke(RectD(10., 40., 40., 60.), part(20., 30.), 0, 1., rgb, eImageBitDepthFloat, 0., &image);
-    ASSERT_TRUE( image && (image->getComponentsCount() == 3) );
-    const auto greenAt = [&](int x) {
+    const auto greenAt = [](const ImagePtr & image, int x) {
         Image::ReadAccess access = image->getReadRights();
+        const float* pix = reinterpret_cast<const float*>( access.pixelAt(x, 50) );
 
-        return reinterpret_cast<const float*>( access.pixelAt(x, 50) )[1];
+        return pix ? pix[1] : -1.f;
     };
-    EXPECT_NEAR(1., greenAt(22), 1e-6) << "the first part";
-    stroke->renderSingleStroke(RectD(22., 40., 50., 60.), part(30., 40.), 0, 1., rgb, eImageBitDepthFloat, distToNext, &image);
-    EXPECT_NEAR(1., greenAt(22), 1e-6) << "after the second part";
-    EXPECT_NEAR(1., greenAt(38), 1e-6) << "the second part";
+    const auto pixels = [](const ImagePtr & image) {
+        Image::ReadAccess access = image->getReadRights();
+        const RectI& bounds = image->getBounds();
+        std::vector<float> ret;
+        for (int y = bounds.y1; y < bounds.y2; ++y) {
+            const float* row = reinterpret_cast<const float*>( access.pixelAt(bounds.x1, y) );
+            ret.insert(ret.end(), row, row + (std::size_t)bounds.width() * 3);
+        }
+
+        return ret;
+    };
+    for (const bool natron25Brush : { false, true }) {
+        SCOPED_TRACE(natron25Brush ? "Natron 2.5 brush" : "float brush");
+        stroke->getNatron25BrushKnob()->setValue(natron25Brush);
+        ImagePtr image;
+        const ImagePlaneDesc& rgb = ImagePlaneDesc::getRGBComponents();
+        double distToNext = stroke->renderSingleStroke(RectD(10., 40., 40., 60.), part(20., 30.), 0, 1., rgb, eImageBitDepthFloat, 0., &image);
+        ASSERT_TRUE( image && (image->getComponentsCount() == 3) );
+        const ImagePtr held = image;
+        const RectI heldBounds = held->getBounds();
+        const std::vector<float> heldPixels = pixels(held);
+        {
+            const Image::BufferPin pin(held);
+            // the next part, outside the bounds of the held image
+            distToNext = stroke->renderSingleStroke(RectD(22., 40., 50., 60.), part(30., 40.), 0, 1., rgb, eImageBitDepthFloat, distToNext, &image);
+            EXPECT_NE(held, image) << "the next part was painted into the held image";
+            EXPECT_EQ( heldBounds, held->getBounds() );
+            EXPECT_TRUE( heldPixels == pixels(held) ) << "the pixels of the held image changed";
+            EXPECT_TRUE( image->getBounds().contains( RectI(10, 40, 50, 60) ) );
+            EXPECT_NEAR(1., greenAt(image, 22), 1e-6) << "the first part, in the copy";
+            EXPECT_NEAR(1., greenAt(image, 38), 1e-6) << "the second part";
+
+            // the held image is no longer the stroke image: a part within the bounds is painted into the copy itself
+            const ImagePtr copy = image;
+            distToNext = stroke->renderSingleStroke(RectD(30., 40., 50., 60.), part(40., 42.), 0, 1., rgb, eImageBitDepthFloat, distToNext, &image);
+            EXPECT_EQ(copy, image);
+        }
+        // within the bounds of a pinned stroke image: a copy too, as the plug-in reads its pixels
+        const ImagePtr current = image;
+        const std::vector<float> currentPixels = pixels(current);
+        {
+            const Image::BufferPin pin(current);
+            stroke->renderSingleStroke(RectD(30., 40., 50., 60.), part(42., 44.), 0, 1., rgb, eImageBitDepthFloat, distToNext, &image);
+            EXPECT_NE(current, image);
+            EXPECT_TRUE( currentPixels == pixels(current) ) << "the pixels of the held image changed";
+            EXPECT_NEAR(1., greenAt(image, 44), 1e-6);
+        }
+    }
 }
 
 // A Blur stroke saved in a project and loaded again renders as it did: the project restored the effect into the

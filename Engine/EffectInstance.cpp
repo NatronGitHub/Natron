@@ -53,6 +53,7 @@
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/BlockingBackgroundRender.h"
+#include "Engine/Cache.h"
 #include "Engine/DiskCacheNode.h"
 #include "Engine/Image.h"
 #include "Engine/ImageParams.h"
@@ -1554,7 +1555,57 @@ getOrCreateFromCacheInternal(const ImageKey & key,
          */
 
 
-        (*image)->ensureBounds( params->getBounds() );
+        bool pinned = false;
+        (*image)->ensureBounds( params->getBounds(), false, false, &pinned );
+        if (pinned) {
+            // An OfxImage holds the image (Image::BufferPin), whose buffer must not change, and the render that holds
+            // it may wait for this thread (#2556): a resized copy replaces it in the cache, as in renderRoI()
+            *image = growPinnedImage( *image, params->getBounds(), false, false );
+        }
+    }
+}
+
+ImagePtr
+replaceCachedImage(const ImagePtr& image,
+                   const ImagePtr& replacement)
+{
+    // the cache that holds an image changes when the image is replaced: getCacheAPI() is const only for the image
+    Cache<Image>* cache = const_cast<Cache<Image>*>( dynamic_cast<const Cache<Image>*>( image->getCacheAPI() ) );
+
+    return cache ? cache->swapOrInsert(image, replacement) : replacement;
+}
+
+ImagePtr
+growPinnedImage(const ImagePtr& image,
+                const RectI& bounds,
+                bool fillWithBlackAndTransparent,
+                bool setBitmapTo1)
+{
+    ImagePtr current = image;
+    for (;;) {
+        ImagePtr resized;
+#if NATRON_ENABLE_TRIMAP
+        // the pixels that renders of current are rendering stay so in the copy, which gets them when those renders end
+        if ( !current->copyAndResizeForReplacementIfNeeded(bounds, fillWithBlackAndTransparent, setBitmapTo1, &resized) ) {
+            return current;
+        }
+        Image::setReplacedImage(resized, current);
+#else
+        if ( !current->copyAndResizeIfNeeded(bounds, fillWithBlackAndTransparent, setBitmapTo1, &resized) ) {
+            return current;
+        }
+#endif
+        ImagePtr cached = replaceCachedImage(current, resized);
+        if (cached == resized) {
+            return resized;
+        }
+        // another thread replaced it first: grow its image, in place unless an OfxImage holds it too
+        bool pinned = false;
+        cached->ensureBounds(bounds, fillWithBlackAndTransparent, setBitmapTo1, &pinned);
+        if (!pinned) {
+            return cached;
+        }
+        current = cached;
     }
 }
 
@@ -4164,6 +4215,11 @@ EffectInstance::getFramesNeeded_public(U64 hash,
     try {
         framesNeeded = getFramesNeeded(time, view);
     } catch (std::exception &e) {
+        if ( isUpstreamOfRefusedGPUWait() ) {
+            // not a failure of the effect: the action was refused upstream of a GPU render action, which renders again
+            // without the GPU (#2701). No message, and no result to cache.
+            throw;
+        }
         if ( !hasPersistentMessage() ) { // plugin may already have set a message
             setPersistentMessage( eMessageTypeError, e.what() );
         }

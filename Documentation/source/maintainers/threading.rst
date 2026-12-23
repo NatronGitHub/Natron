@@ -245,10 +245,12 @@ a group.
   thread renders with a GPU, so a GPU context is never current on two threads
   and the result doesn't depend on the threads (see
   :ref:`maint-gpu-contexts`).
-- They don't have the render locks nor the GPU-action state of the thread that
-  started them, which holds them and waits for the spawned threads. An
+- They don't have the node render locks nor the GPU-action state of the thread
+  that started them, which holds them and waits for the spawned threads. An
   upstream render on a spawned thread waits as usual, for render locks and for
-  pixels.
+  pixels. The threads of the multi-thread suite started by the render action of
+  an Unsafe plug-in hold its plug-in lock with the action's thread, and release
+  it for their upstream renders (see :ref:`maint-render-locks`).
 - No thread is spawned, and the work runs on the calling thread, while it
   holds an OpenGL context (so that it waits for nothing) and when a plug-in
   upstream can't render on the CPU (``upstreamNeedsGPU``: only the frame's
@@ -717,8 +719,9 @@ starts upstream take the locks of the upstream nodes after all of them.
        instance), and held for the whole action. Along the graph, from
        downstream to upstream.
    * - **Plug-in lock** (Unsafe plug-ins)
-     - ``Plugin::getPluginLock()`` (a ``QRecursiveMutex``, shared by all the
-       instances of the plug-in)
+     - ``Plugin::getPluginLock()`` (a ``PluginRenderLock``, shared by all the
+       instances of the plug-in, held by a render action on its thread and on
+       the threads of the multi-thread suite it starts)
      - After the node lock. Released while the thread renders upstream or
        waits for the pixels of other threads (``UpstreamRenderLockRelease``),
        except in an OpenGL action or upstream of one, and **taken again** when
@@ -742,7 +745,12 @@ starts upstream take the locks of the upstream nodes after all of them.
      - Held for reading during the actions (render, sequence render, regions
        of interest, identity, …), on any thread; written on the main thread by
        ``OfxEffectInstance::onMetadataRefreshed()``, which releases the GIL
-       first. A waiting writer blocks the new readers.
+       first. A waiting writer blocks the new readers. An OpenGL render takes
+       those of its effect before the context and holds them through its
+       OpenGL action; upstream of an OpenGL action, the actions only try them
+       (``EffectInstance::lockForReadInAction()``), and a render holds them
+       from before its Begin Sequence Render action to after its End one
+       (``EffectInstance::getClipPreferencesLock()``).
    * - **The plug-in's own mutexes**
      - The OFX multi-thread suite mutexes (``OfxHost::mutexLock()``)
      - Locked by the plug-in in its actions. Before the GIL:
@@ -802,6 +810,19 @@ waiting upstream could deadlock two renders. The code of an Unsafe plug-in
 still never runs on two threads at once, but a render of another node of the
 plug-in may run while an action waits in ``clipGetImage``.
 
+The plug-in lock is held by the render action, not by a thread
+(``PluginRenderLock``). The threads of the multi-thread suite that the action
+starts hold it with the action's thread, each one once, from before the
+action's thread may release it to the end of its thread function
+(``EffectInstance::SpawnedThreadRenderLock``, taken in
+``OfxHost::multiThread()`` before the action's thread waits for them). Their
+upstream renders release it and take it back, as on the action's thread, and
+the action's thread releases its own hold while it waits for them
+(``SpawnerRenderLockRelease``). The lock is free when no thread holds it for
+the action: then no code of the action runs, and another render action of the
+plug-in may run, as when the action waits in ``clipGetImage``. Taking it for
+the action that holds it never waits.
+
 The plug-in lock is taken back while the action still holds its clip
 preferences and any mutex that the plug-in locked across ``clipGetImage``
 (`CP.22 <https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#rconc-unknown>`_):
@@ -859,16 +880,29 @@ The context comes last because a frame never holds one for its whole render:
 the frames that render on the CPU are never capped by the number of contexts,
 and an OpenGL action can wait for one with its render locks held.
 
-**Known not to work**: a thread that holds a context can still wait on a clip
-preferences lock. A render X, in the render action of an effect E that renders
-on its main instance, as most do (render clones have their own lock), holding
-E's clip preferences for reading, fetches an image upstream from an OpenGL
-node and waits for a context. The main thread refreshes E's metadata
+The clip preferences of the effects upstream of an OpenGL action come after the
+context too: upstream of an OpenGL action, the actions only try them for
+reading (``EffectInstance::lockForReadInAction()``), and the GPU action renders
+again without the GPU when they are not free. A render there holds the clip
+preferences of its effect from before its first action (the frame range, then
+the Begin Sequence Render action) to after its End Sequence Render action, so
+that a writer that comes in between refuses none of them: an End would
+otherwise be missing after its Begin. The OpenGL effect's own clip
+preferences come before the context: its render takes them for reading after
+its render locks and before the context, waiting for them as its actions on
+the CPU do (it holds no context yet), and holds them through its OpenGL
+action, whose actions then take them again at once (the lock is recursive).
+A parameter change of the effect during its OpenGL render then waits for the
+render, as it waits for a render action on the CPU. Waiting for the clip
+preferences of an effect upstream could close a cycle: a
+render X, in the render action of an effect E that renders on its main
+instance, as most do (render clones have their own lock), holds E's clip
+preferences for reading and fetches an image upstream from an OpenGL node,
+whose action waits for a context. The main thread refreshes E's metadata
 (``OfxEffectInstance::onMetadataRefreshed()``, after a parameter change) and
 waits for E's write lock, behind X. A render Y that holds the context X wants
-fetches E's image in its OpenGL action: E's identity or regions-of-interest
-action takes E's clip preferences for reading, which waits behind the main
-thread's write. Each of the three waits for the next.
+fetches E's image in its OpenGL action: E's actions take E's clip preferences
+for reading, which waited behind the main thread's write.
 
 The plug-in's own locks are invisible to Natron here too: one that holds its
 own mutex across ``clipGetImage``, while another of its renders holds a
@@ -884,14 +918,19 @@ release the GIL first: the render that holds the context may need it.
 Spawned threads and the plug-in lock
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Spawned threads don't have the render locks of the thread that started them
-(see :ref:`spawned threads <maint-spawned-threads>`), so the plug-in lock that
-thread holds is not released for their upstream renders. **Known not to work**:
-an Unsafe plug-in whose render action calls ``multiThread()``, with thread
-functions that fetch an image that was not rendered before the action from a
-node of the same plug-in upstream, deadlocks. The thread function waits for the
-plug-in lock, which the action's thread holds while it waits for its thread
-functions.
+The threads of the multi-thread suite hold the plug-in lock of the Unsafe
+plug-in whose render action started them, for that action (see
+:ref:`maint-render-locks`): a thread function that renders another node of the
+plug-in upstream releases its hold, and the render upstream takes the lock once
+no thread of the action holds it, the action's thread waiting for its thread
+functions without it. **Known not to work**: a thread function that waits for
+another one (a barrier) while that one renders upstream keeps its hold, and the
+render upstream waits for it: the plug-in's own synchronisation, which Natron
+can't see, as with its own mutexes. The tile threads of an
+``eRenderSafetyFullySafeFrame`` effect have no render lock of their own and
+need none: the effect holds no render lock, and the locks that the starting
+thread holds downstream were released (the plug-in locks) or come before the
+upstream ones in the order (the node locks).
 
 Short data mutexes
 ~~~~~~~~~~~~~~~~~~
@@ -910,7 +949,59 @@ the order is:
   ``nodesLock`` (``NodeGroup.cpp``); the input redirections are applied without
   ``inputsMutex`` (``Node::getInputInternal()``).
 - **Images being rendered**: ``imagesBeingRenderedMutex`` is never held while
-  blocking on an ``ImageBeingRendered::lock`` (``EffectInstancePrivate.h``).
+  blocking on an ``ImageBeingRendered::lock`` (``EffectInstancePrivate.h``);
+  it may be taken while that lock is held (``clearPixelsThatNoRenderOwns()``).
+- **Images**: an image's lock (``Image::ReadAccess``, ``Image::WriteAccess``,
+  and the bitmap of the pixels being rendered) is held only around Natron's own
+  reads and writes of it. An ``OfxImage``, which a plug-in keeps across
+  ``clipGetImage``, holds an ``Image::BufferPin`` instead, and so does a plug-in
+  that waits in its render action for its earlier frames (a sequential one,
+  such as WriteFFmpeg), which therefore needs no copy of its source images:
+  the buffer can't be resized in place, but the other threads render the other
+  pixels of the image meanwhile. A lock held there made them wait for a
+  plug-in that waited for them. A pinned image that must grow is copied, and
+  the grown copy replaces it in the cache (``growPinnedImage()``,
+  ``Cache::swapOrInsert()``); when two threads grow it at the same time, the
+  second one grows the first one's copy, so that the image has one entry.
+  A render grows a cached image that is too small before it marks the pixels
+  that it renders, so that it marks them in the image that it renders into.
+  This costs:
+
+  - memory: the old buffer stays alive, outside the cache's count once it is
+    replaced, until the last ``OfxImage`` releases it, next to the grown copy;
+  - pixels: the pixels that a render was writing into the old image when it
+    was copied stay marked as being rendered in the copy
+    (``Image::copyAndResizeForReplacementIfNeeded()``), and that render gives
+    them to the copy, rendered or not, when it ends
+    (``Image::forwardRenderedPixels()``), and wakes up the renders that wait
+    for them there. Growing an image no longer makes a render render again
+    the pixels that another render is writing, and a render in frame order (a
+    sequential plug-in) sees no frame rendered again out of order for that
+    reason. (The pixels left to render are a few rectangles around those not
+    rendered, which may include pixels that another render is writing: a render
+    may render those again, with the same values.) The copy reads those pixels
+    while they are written, a race that is harmless: the values copied are
+    replaced before anything reads them. The links between the images are weak
+    references, which keep no image alive: each copy has the list of the images
+    that it replaced, directly or through other copies, and is a replacement of
+    each of them (``Image::setReplacedImage()``), so that a render gives its
+    pixels to the newest copy when a copy between them is gone, and a render
+    waiting for pixels in the copy waits while a render of one of those images
+    runs. A render that finds pixels still being rendered once no render of
+    the image or of the images it replaced runs marks them as not rendered, and
+    renders them (``waitForImageBeingRenderedElsewhere()``): no pixel stays
+    marked as being rendered for good. The copy is made, and the pixels left to
+    render are read and marked, under the old image's ``_replacementsMutex``,
+    which is taken after ``ImageBeingRendered::lock`` and
+    ``imagesBeingRenderedMutex`` and before the image's lock, and never with
+    another image's ``_replacementsMutex``: a render that marks its pixels
+    after the copy knows that the copy doesn't have them.
+
+  The stroke image of a paint stroke being drawn is not cached, and the render
+  of the previous tick may hold it: the next tick draws into a copy, which
+  becomes the stroke image (``RotoStrokeItem::renderSingleStroke()``), and
+  holds the image's lock for writing while it draws, so that no ``OfxImage``
+  pins it then.
 - **The cache**: ``Cache``'s ``_lock`` before ``CacheCleanerThread``'s
   ``_requestQueueMutex`` (``Cache.h``); in ``CacheCleanerThread`` and
   ``DeleterThread``, ``mustQuitMutex`` before the queue's mutex.

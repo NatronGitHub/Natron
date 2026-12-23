@@ -424,6 +424,66 @@ TEST_F(ImageCacheTest, GrownImageIsCountedWithItsBitmap)
     EXPECT_EQ( baseline, _cache->getMemoryCacheSize() );
 }
 
+// #2556: an image that an OfxImage holds (Image::BufferPin) grows as a copy that replaces it in the cache
+// (Cache::swapOrInsert()). Two threads that grow it at the same time each make a copy: the second swap keeps the first
+// copy, the one that replaced the image, and returns it, instead of adding its own (two entries for one image, rendered
+// twice). A copy of the first copy replaces it, and the second swap of the image then returns that one.
+TEST_F(ImageCacheTest, SecondSwapOfAPinnedImageKeepsTheFirstCopy)
+{
+    const ImageKey key = makeKey(_holderA, 0x4000);
+    ImagePtr image = createImage(key, 0);
+    ASSERT_TRUE( bool(image) );
+    image->allocateMemory();
+    const U64 hashKey = image->getHashKey();
+    const RectI bigger(0, 0, 32, 32);
+    ImagePtr copy1;
+    ImagePtr copy2;
+    {
+        const Image::BufferPin pin(image);
+        bool pinned = false;
+        EXPECT_FALSE( image->ensureBounds(bigger, false, false, &pinned) );
+        EXPECT_TRUE(pinned) << "a pinned image grew in place";
+        ASSERT_TRUE( image->copyAndResizeIfNeeded(bigger, false, false, &copy1) );
+        ASSERT_TRUE( image->copyAndResizeIfNeeded(bigger, false, false, &copy2) );
+    }
+    EXPECT_EQ( copy1, _cache->swapOrInsert(image, copy1) );
+    EXPECT_FALSE( isInCache(image) );
+    EXPECT_EQ( copy1, _cache->swapOrInsert(image, copy2) ) << "the second swap did not return the first copy";
+    EXPECT_TRUE( isInCache(copy1) );
+    EXPECT_FALSE( isInCache(copy2) ) << "two entries for one image";
+    {
+        const std::list<U64> hashes = hashesInCache();
+        EXPECT_EQ( 1, std::count(hashes.begin(), hashes.end(), hashKey) );
+    }
+
+    // a copy of the first copy replaces it: a later swap of the image returns the latest copy
+    ImagePtr copy3;
+    ASSERT_TRUE( copy1->copyAndResizeIfNeeded(RectI(0, 0, 48, 48), false, false, &copy3) );
+    EXPECT_EQ( copy3, _cache->swapOrInsert(copy1, copy3) );
+    ImagePtr copy4;
+    ASSERT_TRUE( image->copyAndResizeIfNeeded(bigger, false, false, &copy4) );
+    EXPECT_EQ( copy3, _cache->swapOrInsert(image, copy4) );
+    EXPECT_FALSE( isInCache(copy4) );
+    {
+        const std::list<U64> hashes = hashesInCache();
+        EXPECT_EQ( 1, std::count(hashes.begin(), hashes.end(), hashKey) );
+    }
+
+    // the image evicted, not replaced: the swap inserts the copy
+    ImagePtr other = createImage(makeKey(_holderA, 0x4001), 0);
+    ASSERT_TRUE( bool(other) );
+    other->allocateMemory();
+    _cache->removeEntry(other);
+    ImagePtr otherCopy;
+    ASSERT_TRUE( other->copyAndResizeIfNeeded(bigger, false, false, &otherCopy) );
+    EXPECT_EQ( otherCopy, _cache->swapOrInsert(other, otherCopy) );
+    EXPECT_TRUE( isInCache(otherCopy) );
+
+    image.reset();
+    _cache->removeAllEntriesForHolderPublic(_holderA.get(), true);
+    _cache->waitForDeleterThread();
+}
+
 // A shrink reported to the cache larger than its memory count leaves the count at 0, as the destruction of an entry
 // does, instead of wrapping it around
 TEST_F(ImageCacheTest, ShrinkBelowZeroStopsAtZero)

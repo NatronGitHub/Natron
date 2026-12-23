@@ -468,9 +468,10 @@ renderSequence(const NATRON_NAMESPACE::NodePtr& output,
 
 /**
  * @brief The fixture of the GPU render tests, failures included: when a test ends, no OfxImage nor OfxTexture of its
- * renders is left (OfxImageCommon::liveCount() is back to its value when it started). One that is left holds a lock
- * of its image, and the next write to that image (a render of that cache entry) would wait for it forever, far from
- * the cause: a reference to a host image that HostSupport, a GPU session or Natron didn't release.
+ * renders is left (OfxImageCommon::liveCount() is back to its value when it started). One that is left pins its image
+ * (Image::BufferPin) forever: the image stays in the cache, every render that grows it makes a copy, and a texture
+ * keeps its context's memory, far from the cause: a reference to a host image that HostSupport, a GPU session or
+ * Natron didn't release.
  **/
 class NoImageLeftTest
     : public ::testing::Test
@@ -490,6 +491,80 @@ protected:
 private:
     int _liveImages = 0;
 };
+/**
+ * @brief What the renders print on stdout, from all the threads, while it lives (gtest's own messages printed meanwhile
+ * included). The tests run in background mode, where Node::setPersistentMessage() prints the message ("Persistent
+ * message: <node> <type>: <content>") instead of keeping it, so that Node::hasPersistentMessage() is always false there:
+ * a test checks the printed messages instead. One at a time (gtest captures stdout once). Each check reads what was
+ * printed since the construction, and prints it again, so that it stays in the test's log.
+ **/
+class PrintedMessages
+{
+public:
+    PrintedMessages()
+    {
+        testing::internal::CaptureStdout();
+    }
+
+    ~PrintedMessages()
+    {
+        read(false);
+    }
+
+    PrintedMessages(const PrintedMessages&) = delete;
+    PrintedMessages& operator=(const PrintedMessages&) = delete;
+
+    /// what was printed since the construction
+    const std::string& output()
+    {
+        return read(true);
+    }
+
+    /// true if a persistent message was set since the construction, on any node
+    bool hasPersistentMessage()
+    {
+        return output().find("Persistent message: ") != std::string::npos;
+    }
+
+    /// true if a persistent message was set since the construction on node (or on its Read or Write node)
+    bool hasPersistentMessage(const NATRON_NAMESPACE::NodePtr& node)
+    {
+        NATRON_NAMESPACE::NodePtr shown = node->getIOContainer();
+        if (!shown) {
+            shown = node;
+        }
+        const std::string prefix = "Persistent message: " + shown->getFullyQualifiedName();
+        const std::string& printed = output();
+        for (std::string::size_type at = printed.find(prefix); at != std::string::npos; at = printed.find(prefix, at + 1) ) {
+            const std::string::size_type next = at + prefix.size();
+            if ( (next < printed.size()) && (printed[next] == ' ') ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+private:
+    const std::string& read(bool again)
+    {
+        if (_capturing) {
+            const std::string printed = testing::internal::GetCapturedStdout();
+            _output += printed;
+            std::cout << printed;
+            _capturing = again;
+            if (again) {
+                testing::internal::CaptureStdout();
+            }
+        }
+
+        return _output;
+    }
+
+    std::string _output;
+    bool _capturing = true;
+};
+
 } // namespace NatronTestPlugin
 
 #endif // NATRON_TESTS_OFXTESTPLUGIN_H

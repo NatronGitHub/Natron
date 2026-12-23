@@ -211,9 +211,12 @@ struct OfxEffectInstancePrivate
     // preferencesLock guards the clip preferences (components, depth, PAR of the clips) and the effect
     // preferences (frame rate, fielding, premult, continuous, frame varying) set by onMetadataRefreshed().
     // Actions read them with the lock held for reading, on any thread; onMetadataRefreshed() writes them on the
-    // main thread. Lock order: preferencesLock before the Python GIL. A render action holds it for reading and
-    // may need the GIL (a Python expression); the main thread may hold the GIL when it refreshes the metadata (a
-    // param.set() in a script): onMetadataRefreshed() releases the GIL before it locks for writing (#1862),
+    // main thread. Lock order: preferencesLock before the Python GIL; before the OpenGL context of the effect's own
+    // OpenGL render (taken in EffectInstance::renderRoI(), and taken again at once by its actions, the lock being
+    // recursive); after it upstream of an OpenGL action, where the actions only try it (ActionPreferencesLocker,
+    // #2701). A render action holds it for reading and may need the GIL (a Python expression); the main thread may hold
+    // the GIL when it refreshes the metadata (a param.set() in a script): onMetadataRefreshed() releases the GIL before
+    // it locks for writing (#1862),
     // see CP.21 (https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#rconc-lock) and CP.22
     // (https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#rconc-unknown).
     mutable QReadWriteLock preferencesLock;
@@ -619,6 +622,32 @@ public:
 
     ParametricChanges_RAII(const ParametricChanges_RAII&) = delete;
     ParametricChanges_RAII& operator=(const ParametricChanges_RAII&) = delete;
+};
+
+// The clip preferences read during an action, while it exists (EffectInstance::lockForReadInAction()): only tried in
+// an OpenGL render action or upstream of one, where the thread holds an OpenGL context. A writer waiting for the lock
+// (onMetadataRefreshed(), on the main thread) blocks the new readers, and it waits for a render that may wait for that
+// context (#2701). In the effect's own OpenGL action the try always succeeds: renderRoI() took the lock before the
+// context, and the lock is recursive.
+class ActionPreferencesLocker
+{
+public:
+    explicit ActionPreferencesLocker(QReadWriteLock* lock)
+        : _lock(lock)
+    {
+        EffectInstance::lockForReadInAction(_lock);
+    }
+
+    ~ActionPreferencesLocker()
+    {
+        _lock->unlock();
+    }
+
+    ActionPreferencesLocker(const ActionPreferencesLocker&) = delete;
+    ActionPreferencesLocker& operator=(const ActionPreferencesLocker&) = delete;
+
+private:
+    QReadWriteLock* const _lock;
 };
 
 NATRON_NAMESPACE_ANONYMOUS_EXIT
@@ -2074,7 +2103,7 @@ OfxEffectInstance::getRegionOfDefinition(U64 /*hash*/,
                 result.status = _imp->effect->getRegionOfDefinitionAction(time, actionScale, view, result.rod);
             } else {
                 ///Take the preferences lock so that it cannot be modified throughout the action.
-                QReadLocker preferencesLocker(&_imp->preferencesLock);
+                const ActionPreferencesLocker preferencesLocker(&_imp->preferencesLock);
                 result.status = _imp->effect->getRegionOfDefinitionAction(time, actionScale, view, result.rod);
             }
 
@@ -2202,7 +2231,7 @@ OfxEffectInstance::calcDefaultRegionOfDefinition(U64 /*hash*/,
             // retimer context - defaults to the union of the RoD of the 'Source' input clip at the frame directly preceding the value of the 'SourceTime' double parameter and the frame directly after it
 
             // the following ofxh function does the job
-            QReadLocker preferencesLocker(&_imp->preferencesLock);
+            const ActionPreferencesLocker preferencesLocker(&_imp->preferencesLock);
             ofxRod = _imp->effect->calcDefaultRegionOfDefinition(time, scale.toOfxPointD(), view);
         } else {
             ofxRod = _imp->effect->calcDefaultRegionOfDefinition(time, scale.toOfxPointD(), view);
@@ -2260,7 +2289,7 @@ OfxEffectInstance::getRegionsOfInterest(double time,
         rectToOfxRectD(renderWindow, &roi);
 
         ///Take the preferences lock so that it cannot be modified throughout the action.
-        QReadLocker preferencesLocker(&_imp->preferencesLock);
+        const ActionPreferencesLocker preferencesLocker(&_imp->preferencesLock);
         assert(_imp->effect);
         stat = _imp->effect->getRegionOfInterestAction( (OfxTime)time, scale.toOfxPointD(), view,
                                                         roi, inputRois );
@@ -2325,7 +2354,7 @@ OfxEffectInstance::getFramesNeeded(double time,
             assert(_imp->effect);
 
             ///Take the preferences lock so that it cannot be modified throughout the action.
-            QReadLocker preferencesLocker(&_imp->preferencesLock);
+            const ActionPreferencesLocker preferencesLocker(&_imp->preferencesLock);
             stat = _imp->effect->getFrameViewsNeeded( (OfxTime)time, view, inputRanges );
         }
 
@@ -2356,7 +2385,7 @@ OfxEffectInstance::getFramesNeeded(double time,
             assert(_imp->effect);
 
             ///Take the preferences lock so that it cannot be modified throughout the action.
-            QReadLocker preferencesLocker(&_imp->preferencesLock);
+            const ActionPreferencesLocker preferencesLocker(&_imp->preferencesLock);
             stat = _imp->effect->getFrameNeededAction( (OfxTime)time, inputRanges );
         }
         if ( (stat != kOfxStatOK) && (stat != kOfxStatReplyDefault) ) {
@@ -2409,7 +2438,7 @@ OfxEffectInstance::getFrameRange(double *first,
         assert(_imp->effect);
 
         ///Take the preferences lock so that it cannot be modified throughout the action.
-        QReadLocker preferencesLocker(&_imp->preferencesLock);
+        const ActionPreferencesLocker preferencesLocker(&_imp->preferencesLock);
         st = _imp->effect->getTimeDomainAction(range);
     }
     if (st == kOfxStatOK) {
@@ -2483,7 +2512,7 @@ OfxEffectInstance::isIdentity(double time,
             stat = _imp->effect->isIdentityAction(inputTimeOfx, field, ofxRoI, scale.toOfxPointD(), identityView, identityPlane, inputclip);
         } else {
             ///Take the preferences lock so that it cannot be modified throughout the action.
-            QReadLocker preferencesLocker(&_imp->preferencesLock);
+            const ActionPreferencesLocker preferencesLocker(&_imp->preferencesLock);
             stat = _imp->effect->isIdentityAction(inputTimeOfx, field, ofxRoI, scale.toOfxPointD(), identityView, identityPlane, inputclip);
         }
         if (identityView != view || identityPlane != kFnOfxImagePlaneColour) {
@@ -2574,7 +2603,7 @@ OfxEffectInstance::beginSequenceRender(double first,
         void* oglData = glContextData;
 
         ///Take the preferences lock so that it cannot be modified throughout the action.
-        QReadLocker preferencesLocker(&_imp->preferencesLock);
+        const ActionPreferencesLocker preferencesLocker(&_imp->preferencesLock);
         stat = effectInstance()->beginRenderAction(first, last, step,
                                                    interactive, scale.toOfxPointD(),
                                                    isSequentialRender, isRenderResponseToUserInteraction,
@@ -2618,7 +2647,7 @@ OfxEffectInstance::endSequenceRender(double first,
         void* oglData = glContextData;
 
         ///Take the preferences lock so that it cannot be modified throughout the action.
-        QReadLocker preferencesLocker(&_imp->preferencesLock);
+        const ActionPreferencesLocker preferencesLocker(&_imp->preferencesLock);
         stat = effectInstance()->endRenderAction(first, last, step,
                                                  interactive, scale.toOfxPointD(),
                                                  isSequentialRender, isRenderResponseToUserInteraction,
@@ -2759,7 +2788,7 @@ OfxEffectInstance::render(const RenderActionArgs& args)
         }
 
         ///Take the preferences lock so that it cannot be modified throughout the action.
-        QReadLocker preferencesLocker(&_imp->preferencesLock);
+        const ActionPreferencesLocker preferencesLocker(&_imp->preferencesLock);
         stat = _imp->effect->renderAction( (OfxTime)args.time,
                                            field,
                                            ofxRoI,
@@ -4036,6 +4065,12 @@ OfxEffectInstance::onScriptNameChanged(const std::string& fullyQualifiedName)
     _imp->effect->getProps().setStringProperty(kNatronOfxImageEffectPropProjectId, appID);
     _imp->effect->getProps().setStringProperty(kNatronOfxImageEffectPropGroupId, groupprefix);
     _imp->effect->getProps().setStringProperty(kNatronOfxImageEffectPropInstanceId, scriptname);
+}
+
+QReadWriteLock*
+OfxEffectInstance::getClipPreferencesLock() const
+{
+    return &_imp->preferencesLock;
 }
 
 bool

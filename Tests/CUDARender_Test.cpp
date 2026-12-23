@@ -441,6 +441,8 @@ TEST_F(CUDARender, FailedRenderIsRetriedWithoutCUDA)
 // (the CPU), with no message for a plug-in that can render on the CPU, and the device stays enabled (it isn't lost)
 TEST_F(CUDARender, AllocationFailureRendersWithoutCUDA)
 {
+    // what the renders print: in background mode, a persistent message is only printed
+    NatronTestPlugin::PrintedMessages printed;
     CUDAScope cuda;
     if ( !cuda.ok() ) {
         return;
@@ -462,7 +464,7 @@ TEST_F(CUDARender, AllocationFailureRendersWithoutCUDA)
     EXPECT_EQ( 0, counter("GPUApis.CUDA") - cudaRenders ) << "the session couldn't give the plug-in its output";
     EXPECT_EQ( 1, counter("GPUApis.CPU") - cpu );
     EXPECT_NEAR( kNatronTestGPUApisCPU, value(image, 10, 10, 0), kTolerance ) << "rendered again on the CPU";
-    EXPECT_FALSE( node->hasPersistentMessage() );
+    EXPECT_FALSE( printed.hasPersistentMessage(node) );
     EXPECT_FALSE( cudaBackend()->isDisabled(0) ) << "an allocation failure doesn't disable the device";
 
     // the next frame renders with CUDA again
@@ -704,6 +706,8 @@ TEST_F(CUDARender, MixedTreeWithOpenGLAndCPU)
 // which is disabled or not available" (the frame wanted no OpenGL: these plug-ins were not looked for).
 TEST_F(CUDARender, NoCPUPluginUnderTilesAndThreadFunctions)
 {
+    // what the renders print: in background mode, a persistent message is only printed
+    NatronTestPlugin::PrintedMessages printed;
     CUDAScope cuda;
     if ( !cuda.ok() || !NatronTestPlugin::requireTestPlugins({ kGPUApisNoCPU }) ||
          !NatronTestPlugin::requireTestPlugins({ kTileFetcher, kNatronTestPluginGenerator }) ) {
@@ -732,7 +736,7 @@ TEST_F(CUDARender, NoCPUPluginUnderTilesAndThreadFunctions)
         EXPECT_LE( 2, counter("TileFetcher.renders") - renders ) << "not several tiles";
         EXPECT_EQ( 1, counter("TileFetcher.threads") ) << "the tiles were rendered on several threads";
         EXPECT_EQ( 0, counter("GPUApisNoCPU.CPU") - cpu );
-        EXPECT_FALSE( noCPU->hasPersistentMessage() );
+        EXPECT_FALSE( printed.hasPersistentMessage(noCPU) );
         EXPECT_NEAR( kNatronTestGPUApisCUDA, value(image, 10, 20, 0), kTolerance );
         EXPECT_NEAR( kNatronTestGPUApisCUDA, value(image, 1000, 500, 1), kTolerance );
     }
@@ -751,7 +755,7 @@ TEST_F(CUDARender, NoCPUPluginUnderTilesAndThreadFunctions)
     EXPECT_EQ( 0, counter("GPUApis.fetchOnSpawnedThread") ) << "the thread function ran on a spawned thread";
     EXPECT_EQ( 0, counter("GPUApis.fetchFailed") - fetchFailed );
     EXPECT_EQ( 1, counter("GPUApisNoCPU.CUDA") - cudaRenders );
-    EXPECT_FALSE( up->hasPersistentMessage() );
+    EXPECT_FALSE( printed.hasPersistentMessage(up) );
     EXPECT_NEAR( kNatronTestGPUApisCUDA, value(image, 10, 10, 0), kTolerance );
     EXPECT_NEAR( kNatronTestGPUApisCUDA, value(image, 10, 10, 3), kTolerance ) << "Source, rendered with CUDA";
 }

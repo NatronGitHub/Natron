@@ -207,6 +207,10 @@ public:
     /// Mt-Safe actions cache
     ActionsCachePtr actionsCache;
 
+    /// the error log says that a frame of this OpenGL-only plug-in was not rendered because an input was busy: once,
+    /// until one of its frames renders (renderRoI())
+    std::atomic<bool> openGLBusyLogged{false};
+
 #if NATRON_ENABLE_TRIMAP
     /**
      * Store all images being rendered to avoid 2 threads rendering the same portion of an image.
@@ -260,17 +264,22 @@ public:
      * @brief Take a reference on img for this thread, and mark as being rendered (PIXEL_UNAVAILABLE) the
      * portions of roi that are neither rendered nor being rendered by another thread. They are returned in
      * restToRender, and must be released with releaseImageRects(), then the reference dropped with
-     * unmarkImageAsBeingRendered().
+     * unmarkImageAsBeingRendered(). knownReplacements is the number of copies that had replaced img in the cache
+     * then (Image::markForRenderingCountingReplacements()), for releaseImageRects().
      **/
-    void markImageAsBeingRendered(const ImagePtr & img, const RectI& roi, std::list<RectI>* restToRender, bool *renderedElsewhere);
+    void markImageAsBeingRendered(const ImagePtr & img, const RectI& roi, std::list<RectI>* restToRender, bool *renderedElsewhere,
+                                  std::size_t* knownReplacements);
 
     /**
      * @brief Mark as rendered (if rendered is true) or as not rendered the rectangles of img that this thread
      * marked with markImageAsBeingRendered(), and wake up the threads waiting for them.
      * When the rectangles were rendered, this must be called before waitForImageBeingRenderedElsewhere():
      * otherwise they are still PIXEL_UNAVAILABLE, and the thread would wait for its own pixels (#811).
+     * The copies that replaced img in the cache after the rectangles were marked (growPinnedImage(), from
+     * knownReplacements on) have them as being rendered too: they get them, rendered or not, and their waiting
+     * threads are woken up (Image::forwardRenderedPixels()).
      **/
-    void releaseImageRects(const ImagePtr & img, const std::list<RectI>& rects, bool rendered);
+    void releaseImageRects(const ImagePtr & img, const std::list<RectI>& rects, bool rendered, std::size_t knownReplacements);
 
     /**
      * @brief Wait while other threads are rendering portions of roi in img.
@@ -279,6 +288,18 @@ public:
      * the caller must then render them itself.
      **/
     bool waitForImageBeingRenderedElsewhere(const RectI & roi, const ImagePtr & img);
+
+    /// true if a thread renders into img, or into an image that img replaced in the cache (Image::getReplacedImages()),
+    /// which gives img its pixels (other than the calling thread, which holds one reference on img)
+    bool othersRender(const ImagePtr & img);
+
+    /// unless othersRender(img), atomically with respect to the renders that mark pixels of img (ibr is its entry), sets
+    /// the pixels of roi still being rendered to "not rendered" (waitForImageBeingRenderedElsewhere()); returns
+    /// othersRender(img)
+    bool clearPixelsThatNoRenderOwns(const ImagePtr & img, const ImageBeingRenderedPtr & ibr, const RectI & roi);
+
+    /// wake up the threads that wait for pixels of img (waitForImageBeingRenderedElsewhere())
+    void wakeWaitingRenders(const ImagePtr & img);
 
     /// Drop the reference taken by markImageAsBeingRendered()
     void unmarkImageAsBeingRendered(const ImagePtr & img);
@@ -473,6 +494,20 @@ private:
     void checkMetadata(NodeMetadata &metadata);
 };
 
+
+/**
+ * @brief Replaces image by replacement in the image cache (Cache::swapOrInsert()), if image is in one. Returns the image
+ * that the cache holds for it: replacement, or the one that another thread put there first (#2556), or replacement if
+ * image is in no cache.
+ **/
+ImagePtr replaceCachedImage(const ImagePtr& image, const ImagePtr& replacement);
+
+/**
+ * @brief Grows image, which an OfxImage holds (Image::BufferPin), to contain bounds: a grown copy replaces it in the
+ * cache (#2556). Returns the image of the cache that replaces it, grown: the copy, or the image that another thread put
+ * there first, grown in place, or copied again if it is pinned too.
+ **/
+ImagePtr growPinnedImage(const ImagePtr& image, const RectI& bounds, bool fillWithBlackAndTransparent, bool setBitmapTo1);
 
 NATRON_NAMESPACE_EXIT
 
