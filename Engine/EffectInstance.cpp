@@ -5700,7 +5700,10 @@ EffectInstance::getPreferredMetadata_public(NodeMetadata& metadata)
     if (stat == eStatusFailed) {
         return stat;
     }
-    if (!getNode()->isNodeDisabled()) {
+    // Not at the current frame: the metadata is computed once for every frame, so a node outside its lifetime at the
+    // frame where it is computed (a project saved there) still gets its plug-in's clip preferences, which it needs at
+    // the frames of its lifetime
+    if ( !getNode()->isNodeDisabledIgnoringLifetime() ) {
         // call syncPrivateData if necessary
         bool mustSyncPrivateData;
         {

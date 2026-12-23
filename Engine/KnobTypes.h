@@ -687,6 +687,26 @@ public:
     }
 
     /**
+     * @brief The plug-in keeps the selected option when its new options lack it, appended after them (an OpenFX
+     * Choice param with kNatronOfxParamPropChoiceKeepsMissingOption, as the layer menus of the Support library's
+     * keepMissingOption): a load of eOptionRestorationMatch whose saved option is missing appends it to the options
+     * and selects it, so that the plug-in reads that option and keeps it, as when the input loses the layer
+     * (choiceRestoration(), setMissingOptionFromScript()). The options that the plug-in sets then replace it, and the
+     * missing option stays the active entry if they lack it (findAndSetOldChoice()); if the plug-in sets none before
+     * the load has finished, the option is removed again (removeMissingOptionAppendedAtLoad()). Off by default: the
+     * value is then always one of the plug-in's options.
+     **/
+    void setAppendsMissingOptionAtLoad(bool append)
+    {
+        _appendsMissingOptionAtLoad = append;
+    }
+
+    bool appendsMissingOptionAtLoad() const
+    {
+        return _appendsMissingOptionAtLoad;
+    }
+
+    /**
      * @brief index if it is the index of an option, else 0, the first option (for eOptionRestorationIndex: the main
      * view of a view param).
      **/
@@ -873,9 +893,25 @@ public:
      * options of the keyframes that the load kept for the options that the plug-in sets (restoreKeyframeOptions()).
      * A keyframe whose saved option is still missing then gets the default, with a warning in the load log
      * (MissingKeyframeOption::defaultAtLoadEnd). A menu with fixed options whose active entry is still missing (the
-     * load gave it the default, choiceRestoration()) gets a warning too.
+     * load gave it the default, choiceRestoration()) gets a warning too. With removeAppendedOption, the missing option
+     * that the load appended is removed first if the plug-in didn't keep it (removeMissingOptionAppendedAtLoad());
+     * without, it stays, with its flag (a disabled instance: Node::isNodeDisabledIgnoringLifetime()). True if the value
+     * changed: the caller tells the plug-in, which saw the old value.
      **/
-    void forgetSavedOption();
+    bool forgetSavedOption(bool removeAppendedOption);
+
+    /**
+     * @brief The load has finished (forgetSavedOption()), or it loaded the knobs of an instance that the plug-in has
+     * already created and the plug-in has been told (a preset, Node::removeMissingOptionsNotKeptAfterLoad()): the
+     * missing option that the load appended (setAppendsMissingOptionAtLoad()) is removed if the options are fixed (the
+     * plug-in set none on the instance meanwhile), and the value is then the saved index if it is an option, else the
+     * default, as when the load doesn't append it. Otherwise it stays one of the options until the plug-in sets them
+     * again. True if the value changed, without telling the plug-in (a restoration): the caller tells it.
+     **/
+    bool removeMissingOptionAppendedAtLoad();
+
+    // whether the load appended a missing option that removeMissingOptionAppendedAtLoad() hasn't handled yet
+    bool hasMissingOptionAppendedAtLoad() const;
 
     /// set the KnobChoice value from the label
     ValueChangedReturnCodeEnum setValueFromID(const std::string & value,
@@ -903,6 +939,18 @@ private:
     virtual void onKnobAboutToAlias(const KnobIPtr& slave) OVERRIDE FINAL;
 
     void findAndSetOldChoice();
+
+    // Appends optionID, the missing saved option, to the options and returns its index, when the knob appends a
+    // missing option at the load (setAppendsMissingOptionAtLoad()); savedIndex is the value that the load restored.
+    // -1 otherwise. The caller holds _entriesMutex, emits entryAppended() once it has released it, then sets the value.
+    int appendMissingOptionAtLoad_locked(const std::string& optionID, int savedIndex);
+    // The options that the plug-in sets, or that the host copies, replace the option that the load appended. The
+    // caller holds _entriesMutex.
+    void forgetMissingOptionAppendedAtLoad_locked()
+    {
+        _missingOptionAppendedAtLoad = false;
+        _savedIndexAtLoad = -1;
+    }
 
     // the index of the entry that matches optionID (choiceMatch(), or for eOptionRestorationExactIDOrDefault the exact
     // ID, else, if caseInsensitive, the only ID that differs by letter case only), -1 if none; the caller holds
@@ -1034,6 +1082,11 @@ private:
     // a warning when the load has finished if it is still missing in fixed options (forgetSavedOption()); protected by
     // _entriesMutex
     bool _missingAtLoad = false;
+    bool _appendsMissingOptionAtLoad = false; // setAppendsMissingOptionAtLoad()
+    // the last entry is the missing option that the load appended (appendMissingOptionAtLoad_locked()), and the value
+    // that the load restored; protected by _entriesMutex
+    bool _missingOptionAppendedAtLoad = false;
+    int _savedIndexAtLoad = -1;
     bool _restoringValue; // the value is set by a restoration (RestoringValueScope), main thread only
 
     // A keyframe whose option is missing (the plug-in removed it, or a loaded project has an option that the menu

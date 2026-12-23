@@ -1305,6 +1305,24 @@ public:
 private:
     std::vector<std::pair<KnobIPtr, std::string> > _knobs; // and their states before (knobStateString())
 };
+
+// The knobs of an instance that the plug-in has already created were loaded (a preset, the saved values over those of
+// a script, the state before a preset), and the plug-in was told: a menu whose plug-in set no options since loses the
+// missing option that the load appended, which no load end removes (KnobChoice::removeMissingOptionAppendedAtLoad(),
+// Node::removeMissingOptionsNotKeptAfterLoad()). Returns the menus whose value changed; the caller tells the plug-in.
+std::vector<KnobIPtr>
+removeMissingOptionsAppendedAtLoad(const KnobsVec& knobs)
+{
+    std::vector<KnobIPtr> changed;
+    for (const KnobIPtr& knob : knobs) {
+        KnobChoice* isChoice = dynamic_cast<KnobChoice*>( knob.get() );
+        if ( isChoice && isChoice->removeMissingOptionAppendedAtLoad() ) {
+            changed.push_back(knob);
+        }
+    }
+
+    return changed;
+}
 } // anonymous namespace
 
 void
@@ -1328,6 +1346,7 @@ Node::loadPreset(const NodeSerialization & preset,
     // dimension) is skipped, as for a paste, instead of throwing out of the undo stack (#1612).
     restoreSerializationLinks(preset);
     notifyKnobChangesSince(states, &preset);
+    removeMissingOptionsNotKeptAfterLoad();
 }
 
 void
@@ -1340,6 +1359,12 @@ Node::loadSavedValuesOverScript(const NodeSerialization & serialization)
         loadKnobs( serialization, false, NodePtr(), serialization.isSavedByNatron26OrLater() );
     }
     notifyKnobChangesSince(states, &serialization);
+    // in a project load or the creation of a node tree, the end of the load does it, once the inputs are connected
+    // (forgetSavedChoiceOptions())
+    const AppInstancePtr app = getApp();
+    if ( app && !app->getProject()->isLoadingProject() && !app->isCreatingNodeTree() ) {
+        removeMissingOptionsNotKeptAfterLoad();
+    }
 }
 
 void
@@ -1375,6 +1400,7 @@ Node::loadStateBeforePreset(const NodeSerialization & before,
     // the expressions and links of the old state, as loadPreset() restores the preset's
     restoreSerializationLinks(before);
     notifyKnobChangesSince(states, &before);
+    removeMissingOptionsNotKeptAfterLoad();
 }
 
 namespace {
@@ -1506,6 +1532,13 @@ Node::notifyKnobsChangedSinceCreateInstance()
     if ( knobs.empty() ) {
         return;
     }
+    notifyKnobsChangedByLoad(knobs, time);
+}
+
+void
+Node::notifyKnobsChangedByLoad(const std::vector<KnobIPtr>& knobs,
+                               double time)
+{
     // As the clips of a loaded project (kProjectLoadChangeReason): kOfxChangePluginEdited, not kOfxChangeUserEdited,
     // on which plug-ins apply the side effects of a user edit (resetting other parameters, for instance)
     KnobsValuesChangedGroup_RAII group( _imp->effect.get() ); // ended also on exceptions
@@ -1543,6 +1576,40 @@ Node::notifyKnobChangesSince(const KnobStates& states,
         }
     }
     notifyKnobChanges(changed, loaded);
+}
+
+void
+Node::removeMissingOptionsNotKeptAfterLoad()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    const auto appended = [](const KnobIPtr & knob) {
+        const KnobChoice* isChoice = dynamic_cast<const KnobChoice*>( knob.get() );
+
+        return isChoice && isChoice->hasMissingOptionAppendedAtLoad();
+    };
+    const KnobsVec& knobs = getKnobs();
+    if ( std::none_of(knobs.begin(), knobs.end(), appended) || isNodeDisabledIgnoringLifetime() ) {
+        // (a disabled instance keeps the option, as at the end of a load: forgetSavedChoiceOptions())
+        return;
+    }
+    // The plug-in has been told of the loaded values (the value changes of loadKnobs(), or notifyKnobChangesSince()
+    // for the decoder or encoder of a Read or Write node): as at the end of a project load, it computes its clip
+    // preferences, even if no clip preferences slave parameter changed, in which a layer menu sets its options again,
+    // even to the same ones, to keep the option (openfx's kNatronOfxParamPropChoiceKeepsMissingOption)
+    try {
+        forceRefreshAllInputRelatedData();
+    } catch (const std::exception& e) {
+        std::cerr << getFullyQualifiedName() << ": the clip preferences after a load failed: " << e.what() << std::endl;
+    } catch (...) {
+        std::cerr << getFullyQualifiedName() << ": the clip preferences after a load failed" << std::endl;
+    }
+    const std::vector<KnobIPtr> changed = removeMissingOptionsAppendedAtLoad( getKnobs() );
+    if ( isReadOrWriteNode( getEffectInstance() ) ) {
+        // as of the loaded values (notifyKnobChangesSince())
+        notifyKnobChanges(changed, NULL);
+    } else {
+        notifyMenusChangedAtLoadEnd(changed);
+    }
 }
 
 void
@@ -6274,6 +6341,16 @@ Node::onEffectKnobValueChanged(KnobI* what,
                 (*it)->incrementKnobsAge_internal();
                 (*it)->computeHashDownstream(markedNodes);
             }
+            // The nodes inside (an encoder, in a Write node) computed their metadata with the group's old state: once
+            // it is enabled, they get their plug-ins' getClipPreferences action, which they didn't get while it was
+            // disabled (EffectInstance::getPreferredMetadata_public()), in which a layer menu sets its options (and
+            // keeps the missing option that a load appended, Node::forgetSavedChoiceOptions()); once it is disabled,
+            // they get the default metadata. Compute them again, on both changes, as the group itself does (its
+            // Disable parameter is a metadata slave)
+            if ( app && ( QThread::currentThread() == qApp->thread() ) && !app->getProject()->isLoadingProject() &&
+                 !app->isCreatingNodeTree() ) {
+                isGroup->forceComputeInputDependentDataOnAllTrees();
+            }
         }
     } else if ( what == _imp->nodeLabelKnob.lock().get() ) {
         Q_EMIT nodeExtraLabelChanged( QString::fromUtf8( _imp->nodeLabelKnob.lock()->getValue().c_str() ) );
@@ -6822,16 +6899,31 @@ Node::isLifetimeActivated(int *firstFrame,
 bool
 Node::isNodeDisabled() const
 {
+    return isNodeDisabled_internal(true);
+}
+
+bool
+Node::isNodeDisabledIgnoringLifetime() const
+{
+    return isNodeDisabled_internal(false);
+}
+
+bool
+Node::isNodeDisabled_internal(bool atCurrentFrame) const
+{
     KnobBoolPtr b = _imp->disableNodeKnob.lock();
     bool thisDisabled = b ? b->getValue() : false;
-    NodeGroup* isContainerGrp = dynamic_cast<NodeGroup*>( getGroup().get() );
+    const NodeGroupPtr isContainerGrp = std::dynamic_pointer_cast<NodeGroup>( getGroup() );
 
     if (isContainerGrp) {
-        return thisDisabled || isContainerGrp->getNode()->isNodeDisabled();
+        return thisDisabled || isContainerGrp->getNode()->isNodeDisabled_internal(atCurrentFrame);
     }
     NodePtr ioContainer = getIOContainer();
     if (ioContainer) {
-        return ioContainer->isNodeDisabled();
+        return ioContainer->isNodeDisabled_internal(atCurrentFrame);
+    }
+    if (!atCurrentFrame) {
+        return thisDisabled;
     }
 
     int lifeTimeFirst, lifeTimeEnd;

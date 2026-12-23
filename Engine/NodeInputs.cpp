@@ -2055,12 +2055,54 @@ Node::createRenderArgsForInstanceChanged()
 void
 Node::forgetSavedChoiceOptions()
 {
+    std::vector<KnobIPtr> changed;
     const KnobsVec& knobs = getKnobs();
-    for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
-        KnobChoice* isChoice = dynamic_cast<KnobChoice*>( it->get() );
-        if (isChoice) {
-            isChoice->forgetSavedOption();
+    // An instance that isn't rendered because the user disabled it (its Disable parameter, a disabled Group or Read
+    // or Write node that contains it) gets no getClipPreferences action
+    // (EffectInstance::getPreferredMetadata_public()), where a layer menu sets its options: its menus keep the missing
+    // option that the load appended, which the plug-in reads and keeps once it renders it again, as when the input
+    // loses the layer
+    const bool removeAppendedOptions = !isNodeDisabledIgnoringLifetime();
+    {
+        // what the load restores (the loaded values, the defaults of missing options) is not reported to the caller's
+        // KnobHolder::ValueChangesRecorder, if any (ProjectPrivate::restoreFromSerialization()); what the plug-in then
+        // changes is
+        KnobHolder::ValueChangesRecorder notRecorded(NULL);
+        for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+            KnobChoice* isChoice = dynamic_cast<KnobChoice*>( it->get() );
+            if ( isChoice && isChoice->forgetSavedOption(removeAppendedOptions) ) {
+                changed.push_back(*it);
+            }
         }
+    }
+    notifyMenusChangedAtLoadEnd(changed);
+}
+
+void
+Node::notifyMenusChangedAtLoadEnd(const std::vector<KnobIPtr>& knobs)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    const EffectInstancePtr effect = _imp->effect;
+    if ( knobs.empty() || !effect ) {
+        return;
+    }
+    const double time = getApp()->getTimeLine()->currentFrame();
+    try {
+        {
+            // as onInputsRestoredAfterProjectLoad()
+            ParallelRenderArgsSetterPtr frameRenderArgs;
+            if ( !effect->getParallelRenderArgsTLS() ) {
+                frameRenderArgs = createRenderArgsForInstanceChanged();
+            }
+            notifyKnobsChangedByLoad(knobs, time);
+        }
+        effect->clearRenderInstances();
+        incrementKnobsAge();
+        forceRefreshAllInputRelatedData();
+    } catch (const std::exception& e) {
+        std::cerr << getFullyQualifiedName() << ": instanceChanged at the end of the load failed: " << e.what() << std::endl;
+    } catch (...) {
+        std::cerr << getFullyQualifiedName() << ": instanceChanged at the end of the load failed" << std::endl;
     }
 }
 

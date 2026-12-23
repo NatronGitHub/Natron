@@ -245,6 +245,18 @@ private:
     // kOfxChangePluginEdited for each, as for the clips of a loaded project, in one bracket.
     void notifyKnobsChangedSinceCreateInstance();
 
+    // kOfxActionInstanceChanged with kOfxChangePluginEdited for each of knobs, at time, in one bracket
+    // (notifyKnobsChangedSinceCreateInstance(), notifyMenusChangedAtLoadEnd())
+    void notifyKnobsChangedByLoad(const std::vector<KnobIPtr>& knobs, double time);
+
+    // Knobs were loaded onto the instance that the plug-in has already created (a preset, the state before a preset,
+    // the saved values over those of a script outside a load), and the plug-in was told: as at the end of a load, it
+    // computes its clip preferences, where a menu whose missing option the load appended keeps it if the plug-in sets
+    // its options, even to the same ones; the others lose it (KnobChoice::removeMissingOptionAppendedAtLoad()), and the
+    // plug-in is told of their new values. A disabled instance (isNodeDisabledIgnoringLifetime()) keeps it, as at the
+    // end of a load (forgetSavedChoiceOptions())
+    void removeMissingOptionsNotKeptAfterLoad();
+
     // The choice whose value saved is, if saved is the helper string of a multi-plane choice of Natron 2.0-2.2 (the
     // name of the choice in the saved project, which may have been renamed since, plus "Choice"), or null.
     // savedChoiceName receives the name of the choice in the saved project.
@@ -1233,9 +1245,25 @@ public:
 
     /**
      * @brief The load that restored the knobs (a project, a node tree created from a serialization) has finished:
-     * the menus restored by their saved index forget their saved option (KnobChoice::forgetSavedOption()).
+     * the menus restored by their saved index forget their saved option (KnobChoice::forgetSavedOption()). The plug-in
+     * is told of the menus whose value that changes (notifyMenusChangedAtLoadEnd()).
      **/
     void forgetSavedChoiceOptions();
+
+    /**
+     * @brief The load gave the plug-in, which has created its instance, other values of knobs (menus that lost the
+     * missing option that the load appended, KnobChoice::removeMissingOptionAppendedAtLoad()) without telling it: it
+     * gets kOfxActionInstanceChanged for each, in one bracket, and the node gets a new age and refreshes its input
+     * related data, which the plug-in computed from the old values. The reason is kOfxChangePluginEdited, as for the
+     * knobs of a loaded project (notifyKnobsChangedSinceCreateInstance()), not kOfxChangeUserEdited, which a preset's
+     * values get (notifyKnobChanges()): the value is the host's restoration of the loaded one, not a user's choice,
+     * and plug-ins apply a user edit's side effects (resetting other parameters) on kOfxChangeUserEdited. The values
+     * that the plug-in changes then are recorded by the caller's KnobHolder::ValueChangesRecorder, if any (the
+     * restoration itself is not: it is the loaded value). An exception from the plug-in's actions is logged, not
+     * thrown: the callers run at the end of a load, some in a destructor
+     * (AppInstance::notifyInputsConnectedInNodeTree()), and the next nodes are told all the same.
+     **/
+    void notifyMenusChangedAtLoadEnd(const std::vector<KnobIPtr>& knobs);
 
     /**
      * @brief A render thread storage on the tree of this node, at the current frame, as for an instance changed action
@@ -1245,7 +1273,13 @@ public:
 
     bool onEffectKnobValueChanged(KnobI* what, ValueChangedReasonEnum reason);
 
+    // Not rendered at the current frame: disabled (its Disable parameter, or a disabled Group or Read or Write node
+    // that contains it), or outside its lifetime
     bool isNodeDisabled() const;
+
+    // Disabled at every frame (isNodeDisabled() without the lifetime): the metadata, which doesn't depend on the
+    // frame, is the plug-in's only if this is false (EffectInstance::getPreferredMetadata_public())
+    bool isNodeDisabledIgnoringLifetime() const;
 
     void setNodeDisabled(bool disabled);
 
@@ -1337,6 +1371,9 @@ public:
     void findPluginFormatKnobs();
 
 private:
+
+    // isNodeDisabled(), with the lifetime at the current frame or without
+    bool isNodeDisabled_internal(bool atCurrentFrame) const;
 
     void initializeDefaultKnobs(bool loadingSerialization);
 

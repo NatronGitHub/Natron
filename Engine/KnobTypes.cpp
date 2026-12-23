@@ -1112,6 +1112,7 @@ KnobChoice::populateChoices(const std::vector<ChoiceOption> &entries,
         oldEntries.swap(_entries);
         _entries = entries;
         _displayOrder = validDisplayOrder( displayOrder, entries.size() );
+        forgetMissingOptionAppendedAtLoad_locked();
         for (std::size_t i = 0; i < _entries.size(); ++i) {
 
             // The ID cannot be empty, this is the only way to uniquely identify the choice.
@@ -1153,6 +1154,7 @@ KnobChoice::resetChoices()
         QMutexLocker l(&_entriesMutex);
         oldEntries.swap(_entries);
         _displayOrder.clear();
+        forgetMissingOptionAppendedAtLoad_locked();
     }
     if ( keyframesFollowOptionIDs() ) {
         // the keyframes keep their options, for the options that the plug-in adds next
@@ -1173,6 +1175,8 @@ KnobChoice::appendChoice(const ChoiceOption& entry)
         QMutexLocker l(&_entriesMutex);
         oldEntries = _entries;
         _entries.push_back(entry);
+        // (the option that the load appended is one of the options now: the plug-in appends its own after it)
+        forgetMissingOptionAppendedAtLoad_locked();
         if ( !_displayOrder.empty() ) {
             _displayOrder.push_back( (int)_entries.size() - 1 );
         }
@@ -1313,6 +1317,19 @@ KnobChoice::setMissingOptionFromScript(const ChoiceOption& option)
     if ( (_optionRestoration == eOptionRestorationSavedIndex) && isOption_locked(index) ) {
         _currentEntry = _entries[index];
         _savedOptionID = option.id;
+
+        return;
+    }
+    // a plug-in that may keep the option reads it, as after an .ntp load (choiceRestoration())
+    const int appended = animated ? -1 : appendMissingOptionAtLoad_locked(option.id, index);
+    if (appended >= 0) {
+        l.unlock();
+        Q_EMIT entryAppended();
+        setValue(appended, ViewSpec::all(), 0);
+        // the appended option is the active entry, so that it is selected again when the plug-in sets its options
+        // (setValue() doesn't set it while the script runs)
+        l.relock();
+        _currentEntry = option;
 
         return;
     }
@@ -1778,9 +1795,11 @@ KnobChoice::getSavedOptionID() const
     return _savedOptionID;
 }
 
-void
-KnobChoice::forgetSavedOption()
+bool
+KnobChoice::forgetSavedOption(bool removeAppendedOption)
 {
+    // first: the value may change
+    const bool changed = removeAppendedOption && removeMissingOptionAppendedAtLoad();
     // read the default before locking _entriesMutex (it locks the values)
     const int defaultIndex = getDefaultValue(0);
     // the keyframes whose saved option is still missing: they get the default, as at the load of a removed option
@@ -1904,6 +1923,106 @@ KnobChoice::forgetSavedOption()
         warnMissingOption(missingOption, (value == defaultIndex) ? eMissingOptionUsingDefault : eMissingOptionUsingFirst, used,
                           inputNotConnected);
     }
+
+    return changed;
+}
+
+int
+KnobChoice::appendMissingOptionAtLoad_locked(const std::string& optionID,
+                                             int savedIndex)
+{
+    if ( !_appendsMissingOptionAtLoad || (_optionRestoration != eOptionRestorationMatch) || optionID.empty() ) {
+        return -1;
+    }
+    if (_missingOptionAppendedAtLoad) {
+        // a script that sets the option again: the option that it appended, not another one
+        return (_entries.back().id == optionID) ? (int)_entries.size() - 1 : -1;
+    }
+    // the saved file has the ID of the option, not its label
+    _entries.push_back( ChoiceOption(optionID, optionID, std::string()) );
+    const int index = (int)_entries.size() - 1;
+    if ( !_displayOrder.empty() ) {
+        _displayOrder.push_back(index);
+    }
+    _missingOptionAppendedAtLoad = true;
+    _savedIndexAtLoad = savedIndex;
+
+    return index;
+}
+
+bool
+KnobChoice::hasMissingOptionAppendedAtLoad() const
+{
+    QMutexLocker k(&_entriesMutex);
+
+    return _missingOptionAppendedAtLoad;
+}
+
+bool
+KnobChoice::removeMissingOptionAppendedAtLoad()
+{
+    // read the value and the default before locking _entriesMutex (they lock the values)
+    const int value = getValue();
+    const int defaultIndex = getDefaultValue(0);
+    int replacement = -1;
+    ChoiceOption missing;
+    {
+        QMutexLocker k(&_entriesMutex);
+        if (!_missingOptionAppendedAtLoad) {
+            return false;
+        }
+        const int savedIndex = _savedIndexAtLoad;
+        forgetMissingOptionAppendedAtLoad_locked();
+        if (!_fixedOptions) {
+            // the host may add options (kNatronOfxParamPropChoiceHostCanAddOptions), or the plug-in set its own options
+            // before a script appended it (setMissingOptionFromScript()) and has not set them since: it stays one of
+            // the options, as the plug-in keeps it, until the plug-in sets them again
+            return false;
+        }
+        // the options of the describe, which the plug-in didn't replace (it set none on the instance during the load):
+        // the value as without the appended option
+        const int appended = (int)_entries.size() - 1;
+        missing = _entries.back();
+        _entries.pop_back();
+        if ( !_displayOrder.empty() ) {
+            _displayOrder.erase( std::remove( _displayOrder.begin(), _displayOrder.end(), appended ), _displayOrder.end() );
+            _displayOrder = validDisplayOrder( _displayOrder, _entries.size() );
+        }
+        if (value == appended) {
+            // the value as when the load doesn't append the option: a saved index that is an option stays, as in
+            // Natron 2.5 ("the host should only store the index"); otherwise the default, with a warning
+            // (forgetSavedOption())
+            if ( isOption_locked(savedIndex) ) {
+                replacement = savedIndex;
+            } else {
+                replacement = replacementIndex_locked(defaultIndex, NULL);
+                _missingAtLoad = (replacement >= 0);
+            }
+        }
+    }
+    if (replacement >= 0) {
+        // a restoration, as findAndSetOldChoice()
+        RestoringValueScope restoring(this);
+        blockValueChanges();
+        beginChanges();
+        setValue(replacement);
+        unblockValueChanges();
+        endChanges();
+    }
+    {
+        // setValue() made the option at replacement the active entry (onInternalValueChanged()): the missing option
+        // stays the active entry
+        QMutexLocker k(&_entriesMutex);
+        if (replacement >= 0) {
+            _currentEntry = ChoiceOption(missing.id);
+        }
+    }
+    if (_signalSlotHandler) {
+        _signalSlotHandler->s_helpChanged();
+    }
+    Q_EMIT populated();
+
+    return (replacement >= 0);
 }
 
 bool
@@ -2470,12 +2589,24 @@ KnobChoice::choiceRestoration(KnobChoice* knob,
     const int defaultIndex = getDefaultValue(0);
     const int savedIndex = getValue();
     const bool strChoice = (_optionRestoration == eOptionRestorationExactIDOrDefault);
+    const bool animated = isAnimated(0);
     bool replaced = false; // the default, or the first option, replaces a removed option of a StrChoice param
+    bool appended = false; // the missing option was appended to the options (appendMissingOptionAtLoad_locked())
     MissingOptionEnum what = eMissingOptionUsingDefault;
     ChoiceOption used;
     ChoiceOption missing; // the missing option of another menu, which stays its active entry
     {
         QMutexLocker k(&_entriesMutex);
+        if ( (id < 0) && !strChoice && !animated && !optionID.empty() ) {
+            // A plug-in that may keep the option (a layer menu whose input doesn't have the layer, which it keeps as it
+            // does when the input loses it) reads it: it is appended to the options and selected until the plug-in
+            // sets its own (setAppendsMissingOptionAtLoad()).
+            const int index = appendMissingOptionAtLoad_locked(optionID, savedIndex);
+            if (index >= 0) {
+                id = index;
+                appended = true;
+            }
+        }
         if ( (id < 0) && !_entries.empty() && ( strChoice || ( !optionID.empty() && !isOption_locked(savedIndex) ) ) ) {
             // The option is missing: "it is recommended that the host use the default value" (OFX StrChoice params),
             // or the first option if the default is not one of the options (as HostSupport's
@@ -2503,6 +2634,10 @@ KnobChoice::choiceRestoration(KnobChoice* knob,
         }
     }
 
+    if (appended) {
+        // the plug-in's options get it before the value (OfxParamToKnob::onChoiceMenuEntryAppended())
+        Q_EMIT entryAppended();
+    }
     if (id >= 0) {
         setValue(id, ViewSpec::all(), 0, eValueChangedReasonNatronInternalEdited, NULL, true);
     }
