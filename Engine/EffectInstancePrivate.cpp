@@ -940,6 +940,12 @@ EffectInstance::Implementation::getTLSData() const
 }
 
 EffectInstance::EffectTLSDataPtr
+EffectInstance::Implementation::peekTLSData() const
+{
+    return tlsData->getTLSData();
+}
+
+EffectInstance::EffectTLSDataPtr
 EffectInstance::Implementation::getOrCreateTLSData() const
 {
     ParallelRenderArgsSetter::useTLSOf(_publicInterface);

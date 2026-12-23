@@ -132,7 +132,7 @@ TEST(ImageKeyTest, Equality) {
     SequenceTime time1 = 0;
     ViewIdx view1(0);
     double pa1 = 1.;
-    ImageKey key1(0, randomHashKey1, false, time1, view1, pa1, false, false);
+    ImageKey key1(0, randomHashKey1, false, time1, view1, pa1, false, false, false);
     U64 keyHash1 = key1.getHash();
 
 
@@ -141,7 +141,7 @@ TEST(ImageKeyTest, Equality) {
     SequenceTime time2 = time1;
     ViewIdx view2(view1);
     double pa2 = pa1;
-    ImageKey key2(0, randomHashKey2, false, time2, view2, pa2, false, false);
+    ImageKey key2(0, randomHashKey2, false, time2, view2, pa2, false, false, false);
     U64 keyHash2 = key2.getHash();
     ASSERT_TRUE(keyHash1 == keyHash2);
 }
@@ -153,7 +153,7 @@ TEST(ImageKeyTest, Difference) {
     SequenceTime time1 = 0;
     ViewIdx view1(0);
     double pa1 = 1.;
-    ImageKey key1(0, randomHashKey1, false, time1, view1, pa1, false, false);
+    ImageKey key1(0, randomHashKey1, false, time1, view1, pa1, false, false, false);
     U64 keyHash1 = key1.getHash();
 
 
@@ -163,7 +163,7 @@ TEST(ImageKeyTest, Difference) {
     SequenceTime time2 = time1;
     ViewIdx view2(view1);
     double pa2 = pa1;
-    ImageKey key2(0, randomHashKey2, false, time2, view2, pa2, false, false);
+    ImageKey key2(0, randomHashKey2, false, time2, view2, pa2, false, false, false);
     U64 keyHash2 = key2.getHash();
     ASSERT_TRUE(keyHash1 != keyHash2);
 }

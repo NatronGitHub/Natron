@@ -180,6 +180,12 @@ public:
     ///When true, this is a hint for plug-ins that the render will be used for draft such as previewing while scrubbing the timeline
     bool draftMode : 1;
 
+    ///Set on the root of the render of a node preview (Node::makePreviewImage()) when it is an OpenFX effect: the render
+    ///of its output is a thumbnail (OFX 1.5.1 kOfxImageEffectPropThumbnailRender, "a low-resolution image for use in the
+    ///host's user interface"). The nodes upstream render ordinary images. The plug-in may answer its actions differently
+    ///then (render a badge, be an identity, need fewer frames): their results and its images are cached apart.
+    bool isThumbnailRender : 1;
+
     ///The support for tiles is local to a render and may change depending on GPU usage or other parameters
     bool tilesSupported : 1;
 

@@ -771,7 +771,7 @@ TEST(ViewerDownscale, CoarserImageLacksPixelsTheFinerImageDoesNotCover)
     NodePtr node = nodes.create(kNatronTestPluginParams);
     ASSERT_TRUE( bool(node) );
     EffectInstancePtr effect = node->getEffectInstance();
-    const ImageKey key( node.get(), 0x2595259525952596ULL, false, 1., ViewIdx(0), 1., false, false );
+    const ImageKey key( node.get(), 0x2595259525952596ULL, false, 1., ViewIdx(0), 1., false, false, false );
     const RectD rod(0., 0., 201., 101.);
     const ImagePlaneDesc rgba = ImagePlaneDesc::getRGBAComponents();
     // the finer image, rendered over its bottom-left corner only
@@ -829,7 +829,7 @@ TEST(ViewerDownscale, DiskCacheImageAtFinerScaleIsDownscaledOnDisk)
     NodePtr diskCache = nodes.create(PLUGINID_NATRON_DISKCACHE);
     ASSERT_TRUE( bool(diskCache) );
     EffectInstancePtr effect = diskCache->getEffectInstance();
-    const ImageKey key( diskCache.get(), 0x2595259525952595ULL, false, 1., ViewIdx(0), 1., false, false );
+    const ImageKey key( diskCache.get(), 0x2595259525952595ULL, false, 1., ViewIdx(0), 1., false, false, false );
     const RectD rod(0., 0., 201., 101.);
     const ImagePlaneDesc rgba = ImagePlaneDesc::getRGBAComponents();
     {

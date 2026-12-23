@@ -1667,6 +1667,9 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     // at full scale (#1123). ImageKey has no mipmap level, so this flag is what distinguishes these images.
     // (It used to be set from renderMappedMipmapLevel == 0, which is also true for a real full-scale render.)
     const bool fullScaleWithDownscaleInputs = renderFullScaleThenDownscale && !renderScaleOneUpstreamIfRenderScaleSupportDisabled;
+    // The output of a thumbnail render (a node preview) is cached apart: the plug-in may render it otherwise
+    // (kOfxImageEffectPropThumbnailRender). Both keys below have it: the draft and non-draft images of a thumbnail.
+    const bool thumbnail = frameArgs->isThumbnailRender;
 
     std::unique_ptr<ImageKey> key( new ImageKey(getNode().get(),
                                                   nodeHash,
@@ -1675,7 +1678,8 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                                                   args.view,
                                                   1.,
                                                   draftModeSupported && frameArgs->draftMode,
-                                                  fullScaleWithDownscaleInputs) );
+                                                  fullScaleWithDownscaleInputs,
+                                                  thumbnail) );
     std::unique_ptr<ImageKey> nonDraftKey( new ImageKey(getNode().get(),
                                                           nodeHash,
                                                           isFrameVaryingOrAnimated,
@@ -1683,7 +1687,8 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                                                           args.view,
                                                           1.,
                                                           false,
-                                                          fullScaleWithDownscaleInputs) );
+                                                          fullScaleWithDownscaleInputs,
+                                                          thumbnail) );
 
     bool isDuringPaintStroke = isDuringPaintStrokeCreationThreadLocal();
 

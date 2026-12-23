@@ -168,7 +168,7 @@ protected:
 
     ImageKey makeKey(U64 nodeHash) const
     {
-        return ImageKey(_holder.get(), nodeHash, false, 0., ViewIdx(0), 1., false, false);
+        return ImageKey(_holder.get(), nodeHash, false, 0., ViewIdx(0), 1., false, false, false);
     }
 
     // Creates an image stored on disk in the cache, rendered (in whole, or only renderedPart of it), and moves it to

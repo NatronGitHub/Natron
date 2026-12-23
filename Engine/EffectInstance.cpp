@@ -3926,6 +3926,11 @@ EffectInstance::isIdentity_public(bool useIdentityCache, // only set to true whe
         return true;
     }
 
+    // a thumbnail render may get another answer from the plug-in (OFX kOfxImageEffectPropThumbnailRender: "turning
+    // itself off in kOfxImageEffectActionIsIdentity"): not from or into the cache of the ordinary renders
+    if ( useIdentityCache && isThumbnailRenderThreadLocal() ) {
+        useIdentityCache = false;
+    }
     if (useIdentityCache) {
         double timeF = 0.;
         bool foundInCache = _imp->actionsCache->getIdentityResult(hash, time, view, inputNb, inputView, &timeF);
@@ -4100,7 +4105,9 @@ EffectInstance::getRegionOfDefinition_public(U64 hash,
         // already failed during this request
         return eStatusFailed;
     }
-    bool foundInCache = _imp->actionsCache->getRoDResult(hash, time, view, mipmapLevel, rod);
+    // the RoD of a thumbnail render may differ (see isIdentity_public()): neither from nor into the cache
+    const bool useActionsCache = !isThumbnailRenderThreadLocal();
+    bool foundInCache = useActionsCache && _imp->actionsCache->getRoDResult(hash, time, view, mipmapLevel, rod);
     if (foundInCache) {
         if (isProjectFormat) {
             *isProjectFormat = false;
@@ -4163,7 +4170,9 @@ EffectInstance::getRegionOfDefinition_public(U64 hash,
 
             if ( rod->isNull() ) {
                 // RoD is empty, which means output is black and transparent
-                _imp->actionsCache->setRoDResult( hash, time, view, mipmapLevel, RectD() );
+                if (useActionsCache) {
+                    _imp->actionsCache->setRoDResult( hash, time, view, mipmapLevel, RectD() );
+                }
 
                 return ret;
             }
@@ -4177,7 +4186,9 @@ EffectInstance::getRegionOfDefinition_public(U64 hash,
         assert(rod->x1 <= rod->x2 && rod->y1 <= rod->y2);
 
         //if (!isDuringStrokeCreation) {
-        _imp->actionsCache->setRoDResult(hash, time, view,  mipmapLevel, *rod);
+        if (useActionsCache) {
+            _imp->actionsCache->setRoDResult(hash, time, view,  mipmapLevel, *rod);
+        }
 
         //}
         return ret;
@@ -4207,7 +4218,10 @@ EffectInstance::getFramesNeeded_public(U64 hash,
 {
     NON_RECURSIVE_ACTION();
     FramesNeededMap framesNeeded;
-    bool foundInCache = _imp->actionsCache->getFramesNeededResult(hash, time, view, mipmapLevel, &framesNeeded);
+    // the frames needed by a thumbnail render may differ (OFX kOfxImageEffectPropThumbnailRender: "disabling temporal
+    // inputs"): neither from nor into the cache
+    const bool useActionsCache = !isThumbnailRenderThreadLocal();
+    bool foundInCache = useActionsCache && _imp->actionsCache->getFramesNeededResult(hash, time, view, mipmapLevel, &framesNeeded);
     if (foundInCache) {
         return framesNeeded;
     }
@@ -4225,7 +4239,9 @@ EffectInstance::getFramesNeeded_public(U64 hash,
         }
     }
 
-    _imp->actionsCache->setFramesNeededResult(hash, time, view, mipmapLevel, framesNeeded);
+    if (useActionsCache) {
+        _imp->actionsCache->setFramesNeededResult(hash, time, view, mipmapLevel, framesNeeded);
+    }
 
     return framesNeeded;
 }
@@ -5078,6 +5094,17 @@ EffectInstance::isDuringPaintStrokeCreationThreadLocal() const
     }
 
     return getNode()->isDuringPaintStrokeCreation();
+}
+
+bool
+EffectInstance::isThumbnailRenderThreadLocal() const
+{
+    // Only the root of a render is a thumbnail, and the root gets its render args at once, also from a setter that sets
+    // up its tree when it is used: read them without setting up a pending tree (ParallelRenderArgsSetter::useTLSOf()),
+    // which every RoD, identity and frames needed would then do.
+    EffectTLSDataPtr tls = _imp->peekTLSData();
+
+    return tls && !tls->frameArgs.empty() && tls->frameArgs.back()->isThumbnailRender;
 }
 
 void

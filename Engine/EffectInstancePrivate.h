@@ -182,7 +182,7 @@ public:
 
 private:
     ///Thread-local storage living through the render_public action and used by getImage to retrieve all parameters,
-    ///through getTLSData() and getOrCreateTLSData() only
+    ///through getTLSData(), getOrCreateTLSData() and peekTLSData() only
     std::shared_ptr<TLSHolder<EffectInstance::EffectTLSData> > tlsData;
 
 public:
@@ -192,6 +192,11 @@ public:
 
     /// The thread-local storage of this thread, created if there is none
     EffectTLSDataPtr getOrCreateTLSData() const;
+
+    /// The thread-local storage of this thread, or nullptr, without setting up a pending tree first: only for the
+    /// render args that a ParallelRenderArgsSetter gives its root at once (ParallelRenderArgs::isThumbnailRender), read
+    /// where setting up the tree would cost what eTreeSetupWhenUsed saves (every RoD, identity and frames needed)
+    EffectTLSDataPtr peekTLSData() const;
 
     mutable QReadWriteLock duringInteractActionMutex; //< protects duringInteractAction
     bool duringInteractAction; //< true when we're running inside an interact action

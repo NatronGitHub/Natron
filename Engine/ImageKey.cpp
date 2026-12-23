@@ -42,6 +42,7 @@ ImageKey::ImageKey()
     , _draftMode(false)
     , _frameVaryingOrAnimated(false)
     , _fullScaleWithDownscaleInputs(false)
+    , _thumbnail(false)
 {
 }
 
@@ -53,7 +54,8 @@ ImageKey::ImageKey(const CacheEntryHolder* holder,
                    ViewIdx view,
                    double pixelAspect,
                    bool draftMode,
-                   bool fullScaleWithDownscaleInputs)
+                   bool fullScaleWithDownscaleInputs,
+                   bool thumbnail)
     : KeyHelper<U64>(holder)
     , _nodeHashKey(nodeHashKey)
     , _time(time)
@@ -62,6 +64,7 @@ ImageKey::ImageKey(const CacheEntryHolder* holder,
     , _draftMode(draftMode)
     , _frameVaryingOrAnimated(frameVaryingOrAnimated)
     , _fullScaleWithDownscaleInputs(fullScaleWithDownscaleInputs)
+    , _thumbnail(thumbnail)
 {
 }
 
@@ -76,6 +79,7 @@ ImageKey::fillHash(Hash64* hash) const
     hash->append(_pixelAspect);
     hash->append(_draftMode);
     hash->append(_fullScaleWithDownscaleInputs);
+    hash->append(_thumbnail);
 }
 
 bool
@@ -87,13 +91,15 @@ ImageKey::operator==(const ImageKey & other) const
                _view == other._view &&
                _pixelAspect == other._pixelAspect &&
                _draftMode == other._draftMode &&
-               _fullScaleWithDownscaleInputs == other._fullScaleWithDownscaleInputs;
+               _fullScaleWithDownscaleInputs == other._fullScaleWithDownscaleInputs &&
+               _thumbnail == other._thumbnail;
     } else {
         return _nodeHashKey == other._nodeHashKey &&
                _view == other._view &&
                _pixelAspect == other._pixelAspect &&
                _draftMode == other._draftMode &&
-               _fullScaleWithDownscaleInputs == other._fullScaleWithDownscaleInputs;
+               _fullScaleWithDownscaleInputs == other._fullScaleWithDownscaleInputs &&
+               _thumbnail == other._thumbnail;
     }
 }
 

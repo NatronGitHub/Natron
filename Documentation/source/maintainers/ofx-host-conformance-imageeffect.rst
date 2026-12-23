@@ -507,7 +507,7 @@ N: Engine/OfxClipInstance.cpp. HS: ofxhClip.cpp.
    * - 5.11
      - `ofxImageEffect.h:440-517 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L440-L517>`__ Begin/EndSequenceRender inArgs: FrameRange, FrameStep, IsInteractive, RenderScale, SequentialRenderStatus, InteractiveRenderStatus, ThumbnailRender (opt.); Begin also NoSpatialAwareness (`ofxImageEffect.h:1184 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1184>`__)
      - MUST
-     - HS ``Instance::beginRenderAction()`` and ``Instance::endRenderAction()`` set all of them. End has kOfxImageEffectPropThumbnailRender, which `ofxImageEffect.h:495 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L495>`__ lists as optional there, with the value of ``isThumbnailRender()`` ("false" in Natron, see 5.19).
+     - HS ``Instance::beginRenderAction()`` and ``Instance::endRenderAction()`` set all of them. End has kOfxImageEffectPropThumbnailRender, which `ofxImageEffect.h:495 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L495>`__ lists as optional there, with the value of ``isThumbnailRender()`` ("true" in the render of a node preview, see 5.19).
      - OK
    * - 5.12
      - `ofxImageEffect.h:451 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L451>`__ and `ofxImageEffect.h:490 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L490>`__ kOfxImageEffectPropFrameStep "generally ... 1 ... or 0.5"; `ofxImageEffect.h:1082-1090 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1082-L1090>`__ "can be any positive value"
@@ -547,8 +547,8 @@ N: Engine/OfxClipInstance.cpp. HS: ofxhClip.cpp.
    * - 5.19
      - `ofxImageEffect.h:1197-1222 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1197-L1222>`__ ThumbnailRender, optional, in RoD/RoI/FramesNeeded/ClipPrefs/IsIdentity/Begin/Render/End
      - MAY
-     - HS adds it to RoD, RoI, FramesNeeded, IsIdentity, Begin, Render and End (``setThumbnailRenderArg()``), but not to GetClipPreferences: Natron's own clip-prefs path passes NULL inArgs (``OfxImageEffectInstance::getClipPreferences_safe()``), and the upstream headers are inconsistent about the property there. The value is always "false": Natron never opens a ``ThumbnailRenderScope`` (no match in Engine or Gui), even for node-graph previews.
-     - PARTIAL: Natron never marks previews as thumbnail renders; not in GetClipPreferences
+     - HS adds it to RoD, RoI, FramesNeeded, IsIdentity, Begin, Render and End (``setThumbnailRenderArg()``), with the value of ``Instance::isThumbnailRender()``, which Natron overrides (``OfxImageEffectInstance::isThumbnailRender()``): "true" in the render of a node preview, for the previewed OpenFX effect only (``Node::makePreviewImage()`` sets ``ParallelRenderArgs::isThumbnailRender`` on the root of its render before its first action, so that the preview is sized by the RoD of the thumbnail render; the tile threads of that render share these render args); the nodes upstream render the ordinary images of its inputs. In a thumbnail render, the RoD, IsIdentity and FramesNeeded of the effect don't use the actions cache, and its images are cached under their own key (``ImageKey::_thumbnail``), so that the answers of the plug-in in one kind of render are never used by the other. Not in GetClipPreferences: Natron computes the clip preferences of a node once for all its renders, with NULL inArgs (``OfxImageEffectInstance::getClipPreferences_safe()``), and the 1.5.1 header lists the property in the outArgs of that action. Tests ``OfxThumbnailRender.*``.
+     - OK
    * - 5.20
      - `ofxImageEffect.h:1142-1165 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1142-L1165>`__ RenderScale in Render, Begin, End, IsIdentity, RoD, RoI (and InstanceChanged and interacts, on the other pages)
      - MUST
@@ -720,8 +720,8 @@ HS ofxhImageEffect.cpp: the suite functions, gathered in ``gImageEffectSuite``. 
    * - 8.3
      - `ofxImageEffect.h:587-594 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L587-L594>`__ kOfxImageEffectPropPluginHandle "The plugin handle passed to the initial 'describe' action"
      - DEFAULT
-     - HS ofxhImageEffect.cpp ``Instance::Instance`` sets it to the ``OfxPlugin*`` struct, not to the descriptor handle passed to kOfxActionDescribe. The spec wording is ambiguous; long-standing HS behaviour. The property is "plugin instance, (read only)" (`ofxImageEffect.h:590 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L590>`__), and HS declares it read-only for the plug-in (ofxhImageEffect.cpp ``effectInstanceStuff``); under Natron's ``ePluginReadOnlyWarn`` policy a plug-in write is accepted with a one-time warning (core R2).
-     - PARTIAL (ambiguous)
+     - HS ofxhImageEffect.cpp ``Instance::Instance`` sets it to the ``OfxPlugin*`` struct, not to the descriptor handle passed to kOfxActionDescribe. The spec wording is ambiguous; this long-standing HS behaviour is Natron's reading (see :ref:`ofx-host-conformance-ambiguities`). The property is "plugin instance, (read only)" (`ofxImageEffect.h:590 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L590>`__), and HS declares it read-only for the plug-in (ofxhImageEffect.cpp ``effectInstanceStuff``); under Natron's ``ePluginReadOnlyWarn`` policy a plug-in write is accepted with a one-time warning (core R2).
+     - OK (Natron's reading of an ambiguous text, see :ref:`ofx-host-conformance-ambiguities`)
    * - 8.4
      - `ofxCoordSystem.rst:282-285 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxCoordSystem.rst?plain=1#L282-L285>`__ a single temporal coordinate system
      - MUST
@@ -739,9 +739,9 @@ Verdict counts
    * - verdict
      - count
    * - OK
-     - 92
+     - 94
    * - PARTIAL
-     - 14
+     - 12
    * - WRONG
      - 2
    * - MISSING
@@ -782,9 +782,5 @@ Spec-only
 9. **The FPS is not zeroed for continuous clips** (4.8, PARTIAL). **Deliberate, won't fix.**
 
 10. **The default output premultiplication differs from the spec default** (3.12, PARTIAL). It is shared with HS and is deliberate, won't fix.
-
-11. **ThumbnailRender is always "false"** (5.19, PARTIAL): node previews are not marked as thumbnail renders, and the property is not in the GetClipPreferences inArgs, which Natron passes as NULL.
-
-12. **kOfxImageEffectPropPluginHandle is the OfxPlugin\*, not the describe handle** (8.3, PARTIAL, ambiguous wording).
 
 NEXT items met: HostSupport descriptor inheritance of SupportsTiles (an upstream HostSupport bug), which is correct in this HostSupport (2.8). kOfxImageEffectPluginPropObsolete: plug-ins that set it are loaded but not offered for new nodes; Natron does not read the Natron extension kNatronOfxImageEffectPropDeprecated.

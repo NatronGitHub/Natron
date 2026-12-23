@@ -3474,7 +3474,8 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
                                                   view,
                                                   /*pixelAspect=*/ 1.,
                                                   /*draftMode=*/ false,
-                                                  /*fullScaleWithDownscaleInputs=*/ false) );
+                                                  /*fullScaleWithDownscaleInputs=*/ false,
+                                                  /*thumbnail=*/ false) );
 
     {
         QReadLocker k(&_imp->cacheAccessMutex);

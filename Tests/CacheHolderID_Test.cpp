@@ -143,7 +143,7 @@ struct PersistentEntries
     FrameEntryPtr texture;
 
     explicit PersistentEntries(const NodePtr& node)
-        : imageKey( node.get(), node->getHashValue(), false, 0., ViewIdx(0), 1., false, false )
+        : imageKey( node.get(), node->getHashValue(), false, 0., ViewIdx(0), 1., false, false, false )
         , frameKey( node.get(), 1, node->getHashValue(), 1., 1., (int)eViewerColorSpaceSRGB, (int)eImageBitDepthByte,
                     (int)eDisplayChannelsRGB, ViewIdx(0), TextureRect(0, 0, 16, 16, 1, 1.), 0, "Input1",
                     ImagePlaneDesc::getRGBAComponents(), std::string(), false, false )
@@ -239,7 +239,7 @@ TEST_F(CacheHolderID, CleanupOfDestroyedNodeKeepsEntriesOfNewNodeWithSameName)
     ASSERT_TRUE( noPressure.isValid() );
     // The hash of the node: a request queued for a change of its hash can't remove the entries
     const U64 nodeHash = node->getHashValue();
-    const ImageKey imageKey(node.get(), nodeHash, false, 0., ViewIdx(0), 1., false, false);
+    const ImageKey imageKey(node.get(), nodeHash, false, 0., ViewIdx(0), 1., false, false, false);
     {
         ImagePtr image;
         ASSERT_FALSE( appPTR->getImageOrCreate_diskCache(imageKey, makeImageParams(), &image) );

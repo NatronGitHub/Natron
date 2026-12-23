@@ -4632,23 +4632,6 @@ Node::makePreviewImage(SequenceTime time,
 
     effect->clearPersistentMessage(false);
 
-    StatusEnum stat = effect->getRegionOfDefinition_public(nodeHash, time, RenderScale::identity, ViewIdx(0), &rod, &isProjectFormat);
-    if ( (stat == eStatusFailed) || rod.isNull() ) {
-        return false;
-    }
-    assert( !rod.isNull() );
-    double yZoomFactor = (double)*height / (double)rod.height();
-    double xZoomFactor = (double)*width / (double)rod.width();
-    double closestPowerOf2X = xZoomFactor >= 1 ? 1 : ipow( 2, (int)-std::ceil( std::log(xZoomFactor) / M_LN2 ) );
-    double closestPowerOf2Y = yZoomFactor >= 1 ? 1 : ipow( 2, (int)-std::ceil( std::log(yZoomFactor) / M_LN2 ) );
-    int closestPowerOf2 = std::max(closestPowerOf2X, closestPowerOf2Y);
-    unsigned int mipmapLevel = std::min(std::log( (double)closestPowerOf2 ) / std::log(2.), 5.);
-
-    const RenderScale scale = RenderScale::fromMipmapLevel(mipmapLevel);
-
-    const double par = effect->getAspectRatio(-1);
-    const RectI renderWindow = rod.toPixelEnclosing(mipmapLevel, par);
-
     RenderingFlagSetter flagIsRendering(rootNode);
 
 
@@ -4672,6 +4655,33 @@ Node::makePreviewImage(SequenceTime time,
                                                   false, // isAnalysis
                                                   true, // isDraft
                                                   RenderStatsPtr() );
+        // The preview of an OpenFX effect is a thumbnail render of its output (OFX 1.5.1
+        // kOfxImageEffectPropThumbnailRender: "a low-resolution image for use in the host's user interface"); the nodes
+        // upstream render the ordinary images of its inputs. The flag is set before the first action of the preview:
+        // the region of definition that sizes the preview is the one the plug-in gives in a thumbnail render.
+        if ( effect->isOpenFX() ) {
+            ParallelRenderArgsPtr rootArgs = effect->getParallelRenderArgsTLS();
+            if (rootArgs) {
+                rootArgs->isThumbnailRender = true;
+            }
+        }
+        StatusEnum stat = effect->getRegionOfDefinition_public(nodeHash, time, RenderScale::identity, ViewIdx(0), &rod, &isProjectFormat);
+        if ( (stat == eStatusFailed) || rod.isNull() ) {
+            return false;
+        }
+        assert( !rod.isNull() );
+        double yZoomFactor = (double)*height / (double)rod.height();
+        double xZoomFactor = (double)*width / (double)rod.width();
+        double closestPowerOf2X = xZoomFactor >= 1 ? 1 : ipow( 2, (int)-std::ceil( std::log(xZoomFactor) / M_LN2 ) );
+        double closestPowerOf2Y = yZoomFactor >= 1 ? 1 : ipow( 2, (int)-std::ceil( std::log(yZoomFactor) / M_LN2 ) );
+        int closestPowerOf2 = std::max(closestPowerOf2X, closestPowerOf2Y);
+        unsigned int mipmapLevel = std::min(std::log( (double)closestPowerOf2 ) / std::log(2.), 5.);
+
+        const RenderScale scale = RenderScale::fromMipmapLevel(mipmapLevel);
+
+        const double par = effect->getAspectRatio(-1);
+        const RectI renderWindow = rod.toPixelEnclosing(mipmapLevel, par);
+
         FrameRequestMap request;
         stat = EffectInstance::computeRequestPass(time, ViewIdx(0), mipmapLevel, rod, rootNode, request);
         if (stat == eStatusFailed) {
@@ -7466,7 +7476,10 @@ Node::shouldCacheOutput(bool isFrameVaryingOrAnimated,
             }
 
             if ( isPreviewEnabled() && !appPTR->isBackground() ) {
-                ///The node has a preview, meaning the image will be computed several times between previews & actual renders. Cache it.
+                // The node has a preview, refreshed after each change: cache its output, so that the image of a
+                // preview and the images of the Viewer's renders are rendered once. For an OpenFX node, the image of
+                // the preview is a thumbnail render, cached apart from the Viewer's (makePreviewImage()): the preview
+                // and the Viewer each find their own image of the node again, and share the images of its inputs.
                 return true;
             }
 

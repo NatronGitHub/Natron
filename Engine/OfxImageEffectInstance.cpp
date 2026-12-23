@@ -541,6 +541,14 @@ OfxImageEffectInstance::getFrameRate() const
     return getOfxEffectInstance()->getApp()->getProjectFrameRate();
 }
 
+bool
+OfxImageEffectInstance::isThumbnailRender() const
+{
+    OfxEffectInstancePtr effect = getOfxEffectInstance();
+
+    return effect && effect->isThumbnailRenderThreadLocal();
+}
+
 /// This is called whenever a param is changed by the plugin so that
 /// the recursive instanceChangedAction will be fed the correct frame
 double

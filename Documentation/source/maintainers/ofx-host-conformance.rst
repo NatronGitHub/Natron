@@ -65,8 +65,8 @@ newer OFX API version. Natron advertises OFX API 1.5
         - 2
       * - :ref:`Image effects <ofx-host-conformance-imageeffect>`
         - 111
-        - 92
-        - 14
+        - 94
+        - 12
         - 2
         - 0
         - 2
@@ -81,8 +81,8 @@ newer OFX API version. Natron advertises OFX API 1.5
         - 0
       * - **Total**
         - 387
-        - 339
-        - 31
+        - 341
+        - 29
         - 2
         - 0
         - 12
@@ -353,6 +353,14 @@ pages, which link here from these rows.
   after the other, each with a partial window (the identity split during paint
   strokes, the tiles missing from the cache, separate viewer requests), as a
   plug-in that supports tiles accepts.
+- **Image effects 8.3, kOfxImageEffectPropPluginHandle.** "The plugin handle
+  passed to the initial 'describe' action. [...] This value will be the same
+  for all instances of a plugin" (`ofxImageEffect.h:587-594 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L587-L594>`__). The
+  "plugin handle" can be read as the descriptor handle that kOfxActionDescribe
+  gets, or as the plug-in's ``OfxPlugin`` structure, which the binary hands to
+  the host. Natron, like HostSupport for as long as it has had the property,
+  gives the ``OfxPlugin*``: it is the same for all instances of the plug-in, as
+  the text asks.
 - **Interacts I2, PixelScale on HiDPI screens.** kOfxInteractPropPixelScale is
   "The size of a real screen pixel under the interact's canonical projection"
   (`ofxInteract.h:50-56 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxInteract.h#L50-L56>`__), and the DrawSuite says that "The host should adjust for screen
