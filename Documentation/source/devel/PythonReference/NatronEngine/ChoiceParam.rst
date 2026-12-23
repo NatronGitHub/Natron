@@ -85,11 +85,14 @@ The view parameters of OpenFX plug-ins (the view chooser and view pair parameter
 are choice parameters whose options are the views of the project, and whose value is the index of a view.
 A view chooser has one dimension, a view pair two, one menu each: pass the *dimension* to the functions that take
 one. The options follow the views of the project (Project Settings, Views): a chosen view keeps its index when it is
-renamed, and gets its new index when other views are added, removed or reordered; a chosen view that is removed is
-replaced by the main view (the first one). A dimension that is animated, driven by an expression or linked to another
-parameter keeps its indices when the views change. :func:`getValue()<NatronEngine.ChoiceParam.getValue>` returns the
-saved index, also when it is not a view of the project (e.g. a default of 1 in a single-view project): the plug-in
-reads it, and the menu shows it, as the main view, and it is a view again when the project has that many views.
+renamed (renamed and moved in one change, it takes the place of its new name), and gets its new index when other
+views are added, removed or reordered; a chosen view that is removed is
+replaced by the main view (the first one). The keyframes of an animated dimension follow their views in the same
+way, and undoing the change of the views gives them their views back. A dimension driven by an expression or linked
+to another parameter keeps its indices when the views change: an expression computes an index, not a view.
+:func:`getValue()<NatronEngine.ChoiceParam.getValue>` returns the saved index, also when it is not a view of the
+project (e.g. a default of 1 in a single-view project): the plug-in reads it, and the menu shows it, as the main
+view, and it is a view again when the project has that many views.
 A project saves the name and the index of the chosen view in each dimension, and loads them back as it loads an
 ordinary menu: the view of that name, wherever it is in the project's views, and the saved index if the project has
 no view of that name. This also applies when a node is pasted into a project with other views, and to a view
