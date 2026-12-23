@@ -281,21 +281,19 @@ backTraceSigSegvHandler(int sig,
     int i, trace_size = 0;
     ucontext_t *uc = (ucontext_t *)secret;
 
+    // installed for SIGSEGV only (setSigSegvSignal())
+    Q_UNUSED(sig);
     // all the threads, when the tests ask for it (NATRON_BACKTRACE_COMMAND); below, the crashing thread only
-    DebuggerBacktrace::printFatal(sig == SIGSEGV ? "SIGSEGV" : "signal");
+    DebuggerBacktrace::printFatal("SIGSEGV");
 
-    /* Do something useful with siginfo_t */
-    if (sig == SIGSEGV) {
-        QThread* curThread = QThread::currentThread();
-        std::string threadName;
-        if (curThread) {
-            threadName = (qApp && qApp->thread() == curThread) ? "Main" : curThread->objectName().toStdString();
-        }
-        std::cerr << "Caught segmentation fault (SIGSEGV) from thread "  << threadName << "(" << curThread << "), faulty address is " <<
-            faultInstructionAddress(uc) << " from " << info->si_addr << std::endl;
-    } else {
-        printf("Got signal %d#92;n", sig);
+    QThread* curThread = QThread::currentThread();
+    std::string threadName;
+    if (curThread) {
+        threadName = (qApp && qApp->thread() == curThread) ? "Main" : curThread->objectName().toStdString();
     }
+    // the instruction that faulted, and the address that it accessed (e.g. a small offset from a null pointer)
+    std::cerr << "Caught segmentation fault (SIGSEGV) from thread "  << threadName << "(" << curThread << ") at instruction " <<
+              faultInstructionAddress(uc) << ", accessing address " << info->si_addr << std::endl;
 
     trace_size = backtrace(trace, NATRON_UNIX_BACKTRACE_STACK_DEPTH);
     /* overwrite sigaction with caller's address */
