@@ -2190,6 +2190,9 @@ struct PyPlugFunctions
 };
 
 static PyPlugFunctions* gPyPlugFunctions = 0;
+// While Project::exportToPython() writes the project: its project paths, through which the values of the file
+// parameters are written (filePathToSave(), as the .ntp file saves them, #3097)
+static const SavedPathFolders* gSavedPathFolders = 0;
 
 // Which values exportKnobValues() writes when a dimension is not animated
 enum ExportedValuesEnum
@@ -2493,6 +2496,11 @@ exportKnobValues(int indentLevel,
                     }
                 } else if (isStr) {
                     std::string v = isStr->getValue(i, ViewIdx(0), true);
+                    // the file parameters of the nodes, as the .ntp file saves them (ProjectSerialization::initialize())
+                    if ( gSavedPathFolders && dynamic_cast<const EffectInstance*>( knob->getHolder() ) &&
+                         ( dynamic_cast<KnobFile * >(isStr) || dynamic_cast<KnobOutputFile * >(isStr) ) ) {
+                        v = filePathToSave(*gSavedPathFolders, v);
+                    }
                     WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(") + ESC(v)  + QString::fromUtf8(")") );
                 } else if (isDouble) {
                     double v = isDouble->getValue(i, ViewIdx(0), true);
@@ -3944,13 +3952,18 @@ exportGroupInternal(int indentLevel,
             KnobStringBase* pluginIDKnob = pluginIDKnobName ? dynamic_cast<KnobStringBase*>( (*it)->getKnobByName(pluginIDKnobName).get() ) : 0;
             KnobStringBase* fileKnob = pluginIDKnobName ? dynamic_cast<KnobStringBase*>( (*it)->getKnobByName(kOfxImageEffectFileParamName).get() ) : 0;
             if (pluginIDKnob && fileKnob) {
+                // the file as the script sets it (exportKnobValues())
+                std::string file = fileKnob->getValue();
+                if (gSavedPathFolders) {
+                    file = filePathToSave(*gSavedPathFolders, file);
+                }
                 const QString prop = QString::fromUtf8(NATRON_ENGINE_PYTHON_MODULE_NAME ".StringNodeCreationProperty(");
                 createProperties = QString::fromUtf8(", {\"" kCreateNodeArgsPropNodeInitialParamValues "\": ") + prop + QString::fromUtf8("[") +
                                    ESC( std::string(pluginIDKnobName) ) + QString::fromUtf8(", ") + ESC( std::string(kOfxImageEffectFileParamName) ) + QString::fromUtf8("]), ") +
                                    ESC( QString::fromUtf8(kCreateNodeArgsPropParamValue "_") + QString::fromUtf8(pluginIDKnobName) ) + QString::fromUtf8(": ") +
                                    prop + ESC( pluginIDKnob->getValue() ) + QString::fromUtf8("), ") +
                                    ESC( QString::fromUtf8(kCreateNodeArgsPropParamValue "_" kOfxImageEffectFileParamName) ) + QString::fromUtf8(": ") +
-                                   prop + ESC( fileKnob->getValue() ) + QString::fromUtf8(")}");
+                                   prop + ESC(file) + QString::fromUtf8(")}");
             }
         }
 
@@ -4362,7 +4375,7 @@ exportProjectSettings(int indentLevel,
             // computer) before running the script, as the .ntp loader does: add the other project paths to them
             // (projectPathsToSave()). The project's own [OCIO], which a session with a built-in configuration (or
             // none) keeps, replaces the empty [OCIO] that such a session gives, as an .ntp load keeps it.
-            std::list<std::vector<std::string> > table = projectPathsToSave(*project);
+            std::list<std::vector<std::string> > table = projectPathsToSave( *project, gSavedPathFolders ? gSavedPathFolders->projectFolder : std::string() );
             std::string ownOCIO;
             bool hasOwnOCIO = false;
             for (std::list<std::vector<std::string> >::iterator row = table.begin(); row != table.end(); ++row) {
@@ -4427,14 +4440,30 @@ exportProjectScript(Project* project,
 
 // Project's member, defined here to use the PyPlug exporter above. Main thread only (gExportedBytes).
 QString
-Project::exportToPython()
+Project::exportToPython(const std::string& projectFolder)
 {
     QString output;
     QString definitions;
+    const SavedPathFolders folders = savedPathFolders(*this, projectFolder);
+    // gSavedPathFolders while the script is written
+    struct SavedPathFoldersScope
+    {
+        explicit SavedPathFoldersScope(const SavedPathFolders* folders)
+        {
+            gSavedPathFolders = folders;
+        }
 
-    exportWithPyPlugFunctions([this](QTextStream& ts) {
-        exportProjectScript(this, ts);
-    }, output, definitions);
+        ~SavedPathFoldersScope()
+        {
+            gSavedPathFolders = 0;
+        }
+    };
+    {
+        const SavedPathFoldersScope scope(&folders);
+        exportWithPyPlugFunctions([this](QTextStream & ts) {
+            exportProjectScript(this, ts);
+        }, output, definitions);
+    }
     // the functions of the PyPlugs, before they are called
     output.append(definitions);
     // the loader runs the file with "app" set to the project's app (see AppInstance::runPythonProjectScript())

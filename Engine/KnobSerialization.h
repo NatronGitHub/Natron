@@ -364,6 +364,10 @@ struct ValueSerialization
     // saved as "HasMaster": the state of the knob when it was saved from one (initForSave()), as the file has it when
     // it was loaded, so that a loaded serialization saved again keeps its link (see PlaceholderNode)
     bool _hasMaster = false;
+    // the value that a project file saves instead of the knob's, for a file path in a folder of a project path
+    // (KnobSerialization::setFilePathsToSave())
+    bool _hasSavedString = false;
+    std::string _savedString;
 
     ValueSerialization();
 
@@ -465,7 +469,7 @@ public:
             ar & ::boost::serialization::make_nvp("Value", v);
             ar & ::boost::serialization::make_nvp("Default", defV);
         } else if (isString) {
-            std::string v = loadedValue ? isString->getRawValue(_dimension) : isString->getValue(_dimension);
+            std::string v = _hasSavedString ? _savedString : ( loadedValue ? isString->getRawValue(_dimension) : isString->getValue(_dimension) );
             std::string defV = isString->getDefaultValue(_dimension);
             ar & ::boost::serialization::make_nvp("Value", v);
             ar & ::boost::serialization::make_nvp("Default", defV);
@@ -1296,6 +1300,13 @@ public:
             _expressions.push_back( std::make_pair(it->_expression, it->_exprHasRetVar) );
         }
     }
+
+    /**
+     * @brief For a project file: the value of each dimension of a file parameter (KnobFile, KnobOutputFile) that the
+     * save writes, pathToSave() of its value (a path in the folder of a project path is saved through it, e.g.
+     * [Project]/a.exr), if it differs. The knob itself doesn't change.
+     **/
+    void setFilePathsToSave(const std::function<std::string(const std::string&)>& pathToSave);
 
     /// Whether a dimension was saved with a link (or as an alias) or an expression (storeKnobLinks(), restoreExpressions())
     bool hasLinksOrExpressions() const

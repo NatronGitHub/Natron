@@ -588,6 +588,32 @@ setAsideFailedAutoSave(const QString& autoSavePath)
     return Project::tr("The auto-save %1 was renamed to %2: it is no longer offered for restoration.").arg(autoSavePath, target);
 }
 
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+// The folder of a project file given by a relative path (App.saveProjectAs("shots/p.ntp")), made absolute and clean,
+// with its trailing separator: it is relative to the working directory, which may change, and it becomes the project's
+// path and [Project]. No folder (App.saveProjectAs("p.ntp")) is the working directory if emptyIsWorkingDirectory
+// (a save that is not an auto-save, which has no folder when the project has none).
+QString
+absoluteProjectFolder(const QString& path,
+                      bool emptyIsWorkingDirectory)
+{
+    if ( path.isEmpty() ? !emptyIsWorkingDirectory : !QDir::isRelativePath(path) ) {
+        return path;
+    }
+    // as written if it has ".." (hasParentFolderName()), which removing "name/.." as text could make another folder
+    QString folder = QDir::current().absoluteFilePath(path);
+    if ( !Project::hasParentFolderName( path.toStdString() ) ) {
+        folder = QDir::cleanPath(folder);
+    }
+    if ( !folder.endsWith( QLatin1Char('/') ) ) {
+        folder += QLatin1Char('/');
+    }
+
+    return folder;
+}
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
 bool
 Project::loadProject(const QString & path,
                      const QString & name,
@@ -606,13 +632,15 @@ Project::restoreAutoSave(const QString & path,
 }
 
 bool
-Project::loadProjectImpl(const QString & path,
+Project::loadProjectImpl(const QString & pathArg,
                          const QString & name,
                          bool isUntitledAutosave,
                          bool attemptToLoadAutosave,
                          bool isNamedAutoSave,
                          const std::optional<MissingPluginsActionEnum>& missingPluginsAction)
 {
+    const QString path = absoluteProjectFolder(pathArg, /*emptyIsWorkingDirectory=*/ false);
+
     reset(false, true);
     _imp->autoSaveDisabled = false;
     // read by ProjectPrivate::restoreFromSerialization()
@@ -1232,7 +1260,7 @@ Project::isSaveInProgress() const
 }
 
 bool
-Project::saveProject_imp(const QString & path,
+Project::saveProject_imp(const QString & pathArg,
                          const QString & name,
                          bool autoS,
                          bool updateProjectProperties,
@@ -1243,6 +1271,7 @@ Project::saveProject_imp(const QString & path,
     // A background auto-save (see autoSave()) may be dropped: the project will be saved again later.
     // Any other save (user save, Save As, saveTemp, render save) must not be dropped silently (#825).
     const bool isBackgroundAutoSave = autoS && updateProjectProperties;
+    const QString path = absoluteProjectFolder(pathArg, !autoS);
     const bool isMainThread = ( QThread::currentThread() == qApp->thread() );
 
     if (errorMessage) {
@@ -1674,6 +1703,9 @@ Project::saveProjectInternal(const QString & path,
 
     ///Fix file paths before saving.
     const QString oldProjectPath = QString::fromUtf8( _imp->getProjectPath().c_str() );
+    // [Project] of the file, which its load sets: also for a copy, saved in another folder without changing the project
+    // (AppInstance::saveTemp()); the values of the file parameters are saved through it (filePathToSave())
+    const std::string savedProjectFolder = QFileInfo(filePath).absolutePath().toStdString();
     if (!autoSave && updateProjectProperties) {
         _imp->autoSetProjectDirectory(path);
         _imp->saveDate->setValue( timeStr.toStdString() );
@@ -1700,7 +1732,7 @@ Project::saveProjectInternal(const QString & path,
         }
         oArchive << boost::serialization::make_nvp("Background_project", bgProject);
         ProjectSerialization projectSerializationObj( getApp() );
-        projectSerializationObj.initialize(this, autoSave);
+        projectSerializationObj.initialize(this, autoSave, savedProjectFolder);
         oArchive << boost::serialization::make_nvp("Project", projectSerializationObj);
         if (guiDataWithoutGui) {
             // as ProjectGui::save()
@@ -1738,7 +1770,7 @@ Project::saveProjectInternal(const QString & path,
             std::ostream ofile(&streamBuf);
             if (fileFormat == eProjectFileFormatPython) {
                 // a script that rebuilds the project (see exportToPython()), in UTF-8, the same on every system
-                const QByteArray utf8 = exportToPython().toUtf8();
+                const QByteArray utf8 = exportToPython(savedProjectFolder).toUtf8();
                 ofile.write( utf8.constData(), utf8.size() );
             } else if (fileFormat == eProjectFileFormatText) {
                 boost::archive::xml_oarchive oArchive(ofile);
@@ -4484,6 +4516,13 @@ Project::fixFilePath(const std::string& projectPathName,
     }
 
     canonicalizePath(filePath);
+    // also a file that doesn't exist, which canonicalizePath() leaves as it is: with [Project] = "/p/." (a project saved
+    // through "/p/./a.ntp"), "[Project]/b.exr" is "/p/b.exr", not "/p/./b.exr", which would be saved as "[Project]/./b.exr";
+    // but not a path with "..", which the system resolves after a symbolic link, as 2.5 left it
+    const QString expanded = QString::fromUtf8( filePath.c_str() );
+    if ( QDir::isAbsolutePath(expanded) && !hasParentFolderName(filePath) ) {
+        filePath = QDir::cleanPath(expanded).toStdString();
+    }
 
     if ( newProjectPath.empty() ) {
         return true; //keep it absolute if the variables points to nothing
@@ -4531,6 +4570,67 @@ Project::isRelative(const std::string& str)
 #endif
 }
 
+// str with the project paths of env expanded, and, if it is then relative, after the folder of [Project]. Returns
+// false if str is a relative path and [Project] has no value (an unsaved project), leaving it relative.
+static bool
+expandAndMakeAbsolute(const std::map<std::string, std::string>& envvar,
+                      std::string& str)
+{
+    Project::expandVariable(envvar, str);
+    if ( str.empty() || isUri(str) || !Project::isRelative(str) ) {
+        return true;
+    }
+    ///If it doesn't start with an env var but is relative, prepend the project env var
+    std::map<std::string, std::string>::const_iterator foundProject = envvar.find(NATRON_PROJECT_ENV_VAR_NAME);
+    if ( foundProject != envvar.end() ) {
+        if ( foundProject->second.empty() ) {
+            return false;
+        }
+        const char& c = foundProject->second[foundProject->second.size() - 1];
+        bool addTrailingSlash = c != '/' && c != '\\';
+        std::string copy = foundProject->second;
+        if (addTrailingSlash) {
+            copy += '/';
+        }
+        copy += str;
+        str = copy;
+    }
+
+    return true;
+}
+
+void
+Project::expandFilePath(std::string& str) const
+{
+    std::map<std::string, std::string> envvar;
+
+    getEnvironmentVariables(envvar);
+    expandAndMakeAbsolute(envvar, str);
+}
+
+bool
+Project::hasParentFolderName(const std::string& path)
+{
+    std::size_t start = 0;
+
+    while (start <= path.size()) {
+#ifdef __NATRON_WIN32__
+        std::size_t end = path.find_first_of("/\\", start);
+#else
+        std::size_t end = path.find('/', start);
+#endif
+        if (end == std::string::npos) {
+            end = path.size();
+        }
+        if ( path.compare(start, end - start, "..") == 0 ) {
+            return true;
+        }
+        start = end + 1;
+    }
+
+    return false;
+}
+
 void
 Project::canonicalizePath(std::string& str)
 {
@@ -4538,29 +4638,11 @@ Project::canonicalizePath(std::string& str)
 
     getEnvironmentVariables(envvar);
 
-    expandVariable(envvar, str);
+    if ( !expandAndMakeAbsolute(envvar, str) ) {
+        return;
+    }
 
     if ( !str.empty() && !isUri(str) ) {
-        ///Now check if the string is relative
-
-        if ( isRelative(str) ) {
-            ///If it doesn't start with an env var but is relative, prepend the project env var
-            std::map<std::string, std::string>::iterator foundProject = envvar.find(NATRON_PROJECT_ENV_VAR_NAME);
-            if ( foundProject != envvar.end() ) {
-                if ( foundProject->second.empty() ) {
-                    return;
-                }
-                const char& c = foundProject->second[foundProject->second.size() - 1];
-                bool addTrailingSlash = c != '/' && c != '\\';
-                std::string copy = foundProject->second;
-                if (addTrailingSlash) {
-                    copy += '/';
-                }
-                copy += str;
-                str = copy;
-            }
-        }
-
         ///Canonicalize
         QFileInfo info( QString::fromUtf8( str.c_str() ) );
         QString canonical =  info.canonicalFilePath();

@@ -70,6 +70,17 @@ Then use it in the file browser:
 The path is now relative. If you move the files, select the project path in
 the project settings, click *Edit...* and choose the new folder.
 
+A path chosen without a project path, but in the folder of the project file or
+of one of your project paths, is saved through it too (through the project
+path of the longest folder that contains it), and shows that way once the
+project is opened again. Before the match, ``.`` is removed from the path, and
+on Windows ``\`` becomes ``/``. A path with ``..`` is saved as it is written,
+and no path is saved through a project path, or the folder of a project, that
+is written with ``..``: on macOS and Linux, after a symbolic link to a folder,
+``..`` is the parent of the folder the link points to, which the system finds.
+Symbolic links are not followed: a path written through a symbolic link, or
+with another letter case, stays a full path.
+
 Favorites
 ---------
 

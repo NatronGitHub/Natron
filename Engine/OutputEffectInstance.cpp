@@ -409,6 +409,9 @@ OutputEffectInstance::reportStats(int time,
             QtCompat::removeFileExtension(qfileName);
             qfileName.append( QString::fromUtf8("-stats.txt") );
             filename = qfileName.toStdString();
+            // with the project paths expanded, as the encoder gets its file: a project saves a file in its folder as
+            // [Project]/out.exr (#3097); its symbolic links are not resolved, as in 2.5, which wrote the path as given
+            getApp()->getProject()->expandFilePath(filename);
         }
     }
 

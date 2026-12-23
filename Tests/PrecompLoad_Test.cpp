@@ -40,14 +40,19 @@
 #include <gtest/gtest.h>
 
 #include <QtCore/QByteArray>
+#include <QtCore/QDir>
+#include <QtCore/QFile>
 #include <QtCore/QString>
 #include <QtCore/QTemporaryDir>
+
+#include <ofxNatron.h> // kNatronOfxParamStringSublabelName
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/KnobFile.h"
+#include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/PlaceholderNode.h"
@@ -143,13 +148,17 @@ protected:
         _precompName = precompNode->getScriptName_mt_safe();
     }
 
-    // Saves the project with the Precomp node in main.ntp and loads main.ntp.
+    // Saves the project with the Precomp node in main.ntp and loads main.ntp. sub.ntp is in the folder of main.ntp:
+    // the save writes it through [Project] (#3097), which the Precomp node expands.
     void saveAndLoadPrecomp(PrecompNodePtr* precomp)
     {
         saveProject( QString::fromUtf8("main.ntp") );
         ASSERT_TRUE( _app->getProject()->loadProject( _dir, QString::fromUtf8("main.ntp") ) );
         NodePtr precompNode = _app->getProject()->getNodeByName(_precompName);
         ASSERT_TRUE( bool(precompNode) );
+        KnobFilePtr file = std::dynamic_pointer_cast<KnobFile>( precompNode->getKnobByName("projectFilename") );
+        ASSERT_TRUE( bool(file) );
+        EXPECT_EQ( std::string("[Project]/sub.ntp"), file->getValue() );
         *precomp = std::dynamic_pointer_cast<PrecompNode>( precompNode->getEffectInstance() );
         ASSERT_TRUE( bool(*precomp) );
     }
@@ -254,6 +263,51 @@ TEST_F(PrecompLoadTest, WriteNode)
         EXPECT_EQ( writer->getPluginID(), std::string(PLUGINID_OFX_WRITEOIIO) );
     }
 }
+
+#ifndef __NATRON_WIN32__
+// A Precomp whose project file is a symbolic link loads it through the link, as Natron 2.5 did: the link's folder is
+// the [Project] of the Precomp's project, and the sublabel shows the link's name. The expansion of the project paths
+// (#3097) resolved the link (QFileInfo::canonicalFilePath()). A path with ".." after a link to a folder names the
+// file that the system finds, as in 2.5, not the one that removing "link/.." as text would give (QDir::cleanPath()).
+// POSIX only: QFile::link() makes a .lnk file on Windows.
+TEST_F(PrecompLoadTest, SymbolicLinkIsNotResolved)
+{
+    NodePtr dot = createNode( PLUGINID_NATRON_DOT, _app->getProject() );
+    ASSERT_TRUE(dot);
+    ASSERT_TRUE( QDir(_dir).mkdir( QString::fromUtf8("v") ) );
+    ASSERT_TRUE( QDir(_dir).mkpath( QString::fromUtf8("a/b") ) );
+    QString savedPath;
+    ASSERT_TRUE( _app->getProject()->saveProject( _dir + QString::fromUtf8("v/"), QString::fromUtf8("v012.ntp"), &savedPath ) );
+    // latest/../x.ntp, with latest -> a/b, is a/x.ntp for the system, and x.ntp once ".." removes "latest" as text
+    dot->setScriptName("SystemDot");
+    ASSERT_TRUE( _app->getProject()->saveProject( _dir + QString::fromUtf8("a/"), QString::fromUtf8("x.ntp"), &savedPath ) );
+    dot->setScriptName("TextDot");
+    ASSERT_TRUE( _app->getProject()->saveProject( _dir, QString::fromUtf8("x.ntp"), &savedPath ) );
+    dot.reset();
+    // sub.ntp, which createPrecomp() uses, -> v/v012.ntp
+    ASSERT_TRUE( QFile::link( _dir + QString::fromUtf8("v/v012.ntp"), _dir + QString::fromUtf8("sub.ntp") ) );
+    ASSERT_TRUE( QFile::link( _dir + QString::fromUtf8("a/b"), _dir + QString::fromUtf8("latest") ) );
+
+    PrecompNodePtr precomp;
+    createPrecomp(&precomp);
+    if ( HasFatalFailure() ) {
+        return;
+    }
+    ASSERT_TRUE( bool( precompProjectNode(precomp, "Dot1") ) );
+    EXPECT_EQ( QDir::cleanPath(_dir).toStdString(), QDir::cleanPath( precomp->getPrecompApp()->getProject()->getProjectPath() ).toStdString() );
+    KnobStringPtr sublabel = std::dynamic_pointer_cast<KnobString>( precomp->getKnobByName(kNatronOfxParamStringSublabelName) );
+    ASSERT_TRUE( bool(sublabel) );
+    EXPECT_EQ( std::string("sub.ntp"), sublabel->getValue() );
+
+    NodePtr precompNode = _app->getProject()->getNodeByName(_precompName);
+    ASSERT_TRUE(precompNode);
+    KnobFilePtr file = std::dynamic_pointer_cast<KnobFile>( precompNode->getKnobByName("projectFilename") );
+    ASSERT_TRUE(file);
+    file->setValue( (_dir + QString::fromUtf8("latest/../x.ntp")).toStdString() );
+    EXPECT_TRUE( bool( precompProjectNode(precomp, "SystemDot") ) ) << "a/x.ntp was not loaded";
+    EXPECT_FALSE( bool( precompProjectNode(precomp, "TextDot") ) ) << "x.ntp was loaded";
+}
+#endif // __NATRON_WIN32__
 
 // A Precomp whose project has a node whose plug-in is missing (#2134): the project loads with a placeholder for that
 // node (see PlaceholderNode), so the rest of the Precomp's project is there, and what reads the node fails to render

@@ -14,6 +14,13 @@ This parameter is used to specify an input file (i.e: a file that already exist)
 A path that uses ``[Project]`` is refused (:class:`ValueError`) while the project has never been saved: see
 :ref:`StringParamBase<stringBaseProjectPath>`.
 
+:meth:`getValue()<NatronEngine.StringParamBase.getValue>` returns the value as the project saved it, without expanding
+its project paths: once the project is loaded, a file in the project's folder, or in the folder of another project
+path, starts with that project path (``[Project]/plates/a.exr``), even if it was set as an absolute path.
+To get the full path, replace the project path by its folder, from the table of the project's ``projectPaths``
+parameter: ``dict(app.getProjectParam("projectPaths").getTable())`` gives the folder of each project path by its
+name, ``Project`` included. A folder may itself start with another project path, such as ``[Project]/shots``.
+
 Functions
 ^^^^^^^^^
 

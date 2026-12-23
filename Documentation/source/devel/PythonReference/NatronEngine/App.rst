@@ -660,6 +660,9 @@ inform the user of various information, warnings or errors.
     :meth:`saveProject<NatronEngine.App.saveProject>`. It doesn't change the format of the project.
     Project variables in *filename*, such as ``[Project]``, are expanded, as in
     :meth:`saveProject<NatronEngine.App.saveProject>`.
+    The file paths in the copy go through the ``[Project]`` of the copy, the folder it is saved in,
+    which is the ``[Project]`` it has when it is opened: a file of the project that is not in that
+    folder is saved by its full path, so that the copy finds the same files as the project.
     This function returns *True* if it saved successfully, *False* otherwise.
 
     .. versionadded:: 2.6

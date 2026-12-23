@@ -406,7 +406,7 @@ NodeSerialization::copyKnobSerializations()
             *it = (*it)->clone();
         }
     }
-    // the nodes of a Group, the tracks of a multi-instance: copies too, which share nothing with the saved node
+    // the nodes of a Group, the tracks of a multi-instance: the save may change their copies too (setFilePathsToSave())
     for (std::list<NodeSerializationPtr>::iterator it = _children.begin(); it != _children.end(); ++it) {
         if (*it) {
             NodeSerializationPtr copy = std::make_shared<NodeSerialization>(**it);

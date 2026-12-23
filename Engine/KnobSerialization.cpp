@@ -161,6 +161,33 @@ ValueSerialization::setMasterFrom(const KnobIPtr & knob,
 }
 
 void
+KnobSerialization::setFilePathsToSave(const std::function<std::string(const std::string&)>& pathToSave)
+{
+    // (a knob without a holder is the one of a serialization that was loaded and is saved again: its raw value, as
+    // ValueSerialization::save() writes it)
+    const KnobFile* isFile = dynamic_cast<const KnobFile*>( _knob.get() );
+    const KnobOutputFile* isOutputFile = dynamic_cast<const KnobOutputFile*>( _knob.get() );
+    if (!isFile && !isOutputFile) {
+        return;
+    }
+    KnobStringBase* isString = dynamic_cast<KnobStringBase*>( _knob.get() );
+    assert(isString);
+    if (!isString) {
+        return;
+    }
+    const bool loadedValue = !_knob->getHolder();
+    for (std::size_t i = 0; i < _values.size(); ++i) {
+        const int dim = static_cast<int>(i);
+        const std::string value = loadedValue ? isString->getRawValue(dim) : isString->getValue(dim);
+        const std::string saved = pathToSave(value);
+        if (saved != value) {
+            _values[i]._hasSavedString = true;
+            _values[i]._savedString = saved;
+        }
+    }
+}
+
+void
 ValueSerialization::setChoiceExtraLabel(const std::string& label)
 {
     assert(_serialization);
