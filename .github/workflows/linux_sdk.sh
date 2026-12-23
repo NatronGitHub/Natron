@@ -29,24 +29,24 @@
 #   linux_sdk.sh tag ARCH ID      print the tag of the image of the SDK ID that is never moved
 #                                 (<key>-<YYYYMMDD>-<run>-<docker arch>)
 #   linux_sdk.sh docker-arch ARCH print the docker architecture of ARCH (amd64, arm64)
-#   linux_sdk.sh delete-stages [-x] [KEY]
-#                                 list the stage images of the SDK of KEY (every key without KEY)
-#                                 in the registry, the package versions whose tags are all stage
-#                                 tags (<key>-<docker arch>-stage<N>), with the untagged platform
-#                                 and attestation manifests of their image indexes; -x deletes them
-#                                 (dry run without -x). A version that has any other tag is never
-#                                 deleted, nor is a manifest that a kept version lists (tagged or
-#                                 not: final and dated images, :latest, other keys' stages, the
-#                                 older versions of a moved tag). Children are deleted before
-#                                 their index, and a 404 counts as deleted; nothing is deleted if
-#                                 a manifest can't be read. gh needs read:packages (and
+#   linux_sdk.sh delete-stages [-x] [-d DAYS] [-n MAX] [KEY]
+#                                 list the stage images (:<key>-<docker arch>-stage<N>) in the
+#                                 registry: the package versions whose tags are all stage tags, of
+#                                 KEY, or last pushed DAYS days ago or more (with neither: every
+#                                 stage), with the untagged platform and attestation manifests of
+#                                 their image indexes; -x deletes them (dry run without -x), at
+#                                 most MAX versions (whole stages; the first one even if it has
+#                                 more), and says how many stages are left. Kept: every version
+#                                 that has another tag (final and dated images, :latest, the layer
+#                                 cache), and every manifest that a kept version lists (tagged or
+#                                 not), a stage included. Children are deleted before their index,
+#                                 and a 404 counts as deleted. Nothing is deleted if a manifest or
+#                                 the runs can't be read, or while another linux_sdk.yml run is
+#                                 queued or in progress (it may read the stages; GITHUB_RUN_ID,
+#                                 the run itself, doesn't count). gh needs read:packages (and
 #                                 delete:packages for -x), or a GITHUB_TOKEN with packages: write
-#                                 whose repository has the Admin role in the package's Manage
-#                                 Actions access. The stages are needed only until the final
-#                                 image of their build is pushed (linux_sdk.yml deletes its own
-#                                 then). Run it without KEY only while no linux_sdk.yml run is
-#                                 building (gh run list -w linux_sdk.yml -s in_progress): it
-#                                 deletes the stages that a running build still reads.
+#                                 and actions: read whose repository has the Admin role in the
+#                                 package's Manage Actions access. linux_sdk_prune.yml runs it.
 set -euo pipefail
 
 PREFIX=natron-sdk-linux-
@@ -129,23 +129,53 @@ docker-arch)
     docker_arch "$arch"
     ;;
 delete-stages)
-    run=false
-    if [ "${1:-}" = -x ]; then run=true; shift; fi
+    run=false days='' max=''
+    while getopts xd:n: opt; do
+        case $opt in
+        x) run=true ;;
+        d) [[ $OPTARG =~ ^[0-9]+$ ]] || { echo "linux_sdk.sh delete-stages: DAYS is a number of days, not $OPTARG" >&2; exit 2; }
+            days=$OPTARG ;;
+        n) [[ $OPTARG =~ ^[1-9][0-9]*$ ]] || { echo "linux_sdk.sh delete-stages: MAX is a number of versions, not $OPTARG" >&2; exit 2; }
+            max=$OPTARG ;;
+        *) exit 2 ;;
+        esac
+    done
+    shift $((OPTIND - 1))
     key=''
     if [ $# -gt 0 ]; then
         [[ $1 =~ ^[0-9a-f]{16}$ ]] || { echo "linux_sdk.sh delete-stages: KEY is 16 hex digits, not $1" >&2; exit 2; }
         key=$1
     fi
+    # (neither KEY nor -d: every stage, whatever its age)
+    [ -n "$key" ] || [ -n "$days" ] || days=0
+    # (STAGES_NOW: the time, in seconds since 1970, for linux_sdk_test.sh)
+    cutoff=$(( ${STAGES_NOW:-$(date +%s)} - ${days:-0} * 86400 ))
     any_stage='^[0-9a-f]{16}-(amd64|arm64)-stage[0-9]+$'
     key_stage="^$key-(amd64|arm64)-stage[0-9]+\$"
     owner=${GITHUB_REPOSITORY_OWNER:-NatronGitHub}
+    gh_repo=${GITHUB_REPOSITORY:-$owner/Natron}
     pkg=natron-sdk-rockylinux9
     repo=$(echo "$owner" | tr '[:upper:]' '[:lower:]')/$pkg
     if [ "$(gh api "users/$owner" --jq .type)" = Organization ]; then api=orgs/$owner; else api=users/$owner; fi
     api=$api/packages/container/$pkg/versions
-    # every version: "<id> <digest> <tags, comma-separated>"
-    versions=$(gh api --paginate "$api?per_page=100" --jq '.[] | [.id, .name, ((.metadata.container.tags // []) | join(","))] | @tsv')
+    # every version: "<id> <digest> <last update, in seconds since 1970> <tags, comma-separated>"
+    versions=$(gh api --paginate "$api?per_page=100" --jq '.[] | [.id, .name, (.updated_at | fromdateiso8601), ((.metadata.container.tags // []) | join(","))] | @tsv')
     [ -n "$versions" ] || { echo "::error::no package versions in ghcr.io/$repo: nothing deleted" >&2; exit 1; }
+    # busy: exit (nothing deleted) while another linux_sdk.yml run may read the stages
+    busy() {
+        local s other
+        for s in queued in_progress requested waiting pending; do
+            other=$(gh api "repos/$gh_repo/actions/workflows/linux_sdk.yml/runs?status=$s&per_page=100" \
+                --jq ".workflow_runs[] | select(.id != ${GITHUB_RUN_ID:-0}) | .id" < /dev/null) ||
+                { echo "::error::cannot list the linux_sdk.yml runs of $gh_repo: nothing deleted" >&2; exit 1; }
+            if [ -n "$other" ]; then
+                echo "::notice::the linux_sdk.yml run $(tr '\n' ' ' <<< "$other")is $s, and may read the stages: nothing deleted (the next prune deletes them)"
+                exit 0
+            fi
+        done
+    }
+    # (first before the reads, which take a while; again just before the deletions)
+    [ "$run" != true ] || busy
     # (the manifests: an anonymous pull token, the package being public)
     if ! token=$(curl -fsS "https://ghcr.io/token?scope=repository:$repo:pull" < /dev/null | jq -er .token) || [ -z "$token" ]; then
         echo "::error::no registry token for ghcr.io/$repo: nothing deleted (an index can't be deleted without its children)" >&2
@@ -157,13 +187,22 @@ delete-stages)
         curl -fsS -H "Authorization: Bearer $token" -H "Accept: $accept" \
             "https://ghcr.io/v2/$repo/manifests/$1" < /dev/null | jq -r '.manifests[]? | "\(.digest) \(.mediaType)"'
     }
-    # the stage versions to delete: all their tags are stage tags (of KEY)
+    # The stage versions to delete: all their tags are stage tags, of KEY, or last pushed DAYS
+    # days ago or more (a build of another branch may still read the newer ones: a stage job that
+    # is re-run reads the stage before it).
     sel="" images=" " n=0
-    while IFS=$'\t' read -r vid digest tags; do
+    while IFS=$'\t' read -r vid digest updated tags; do
         [ -n "$tags" ] || continue
         t=$(tr ',' '\n' <<< "$tags")
         grep -Evq "$any_stage" <<< "$t" && continue
-        [ -z "$key" ] || ! grep -Evq "$key_stage" <<< "$t" || continue
+        if [ -n "$key" ] && ! grep -Evq "$key_stage" <<< "$t"; then
+            :
+        elif [ -n "$days" ] && [ "$updated" -le "$cutoff" ]; then
+            :
+        else
+            echo "kept $vid $digest $tags (${key:+not of $key${days:+, and }}${days:+less than $days days old})"
+            continue
+        fi
         c=$(children "$digest") || { echo "::error::cannot read the manifest of $tags ($digest): nothing deleted" >&2; exit 1; }
         sel+="$vid $digest $tags $(awk '{print $1}' <<< "$c" | tr '\n' ' ')"$'\n'
         images+="$(awk '$2 !~ /index|list/ {print $1}' <<< "$c" | tr '\n' ' ')"
@@ -173,7 +212,7 @@ delete-stages)
     # of a moved tag), except the images that an index lists, which list nothing.
     shared=" "
     for tagged in yes no; do
-        while IFS=$'\t' read -r vid digest tags; do
+        while IFS=$'\t' read -r vid digest updated tags; do
             [[ $sel != *"$vid $digest "* ]] || continue
             if [ $tagged = yes ]; then [ -n "$tags" ] || continue; else [ -z "$tags" ] || continue; fi
             [ $tagged = yes ] || [[ $images != *" $digest "* ]] || continue
@@ -199,6 +238,7 @@ delete-stages)
         done <<< "$sel"
         sel=$left
     done
+    [ "$run" != true ] || [ -z "$sel" ] || busy
     done_=" "
     # del "<id> <digest> <what>": delete one version (a 404, already gone, is done)
     del() {
@@ -211,6 +251,9 @@ delete-stages)
         if ! err=$(gh api -X DELETE "$api/$id" 2>&1 < /dev/null > /dev/null); then
             case $err in
             *"HTTP 404"*) echo "  already gone" ;;
+            *"rate limit"*|*"HTTP 429"*)
+                echo "::error::the GitHub API refused to delete the package version $id: rate limited ($err); the next prune resumes" >&2
+                exit 1 ;;
             *)
                 echo "::error::cannot delete the package version $id of ghcr.io/$repo: $err" >&2
                 echo "(the token needs delete:packages; GITHUB_TOKEN, the Admin role of this repository in the package's Manage Actions access)" >&2
@@ -218,18 +261,31 @@ delete-stages)
             esac
         fi
     }
+    total=$(grep -c . <<< "$sel" || true) i=0
     while read -r vid digest tags c; do
         [ -n "$vid" ] || continue
-        # the children first, the index last: a run stopped halfway leaves the index, which the
-        # next run finds again with what is left of its children
+        # only the untagged children that no kept version lists: a child that has a tag of its
+        # own is kept
+        lines=""
         for d in $c; do
             [[ $shared != *" $d "* ]] || continue
-            # only an untagged version: a child that has a tag of its own is kept
-            line=$(awk -F'\t' -v d="$d" -v t="$tags" '$2 == d && $3 == "" { print $1 " " $2 " (untagged, of " t ")" }' <<< "$versions")
-            [ -z "$line" ] || del "$line"
+            lines+=$(awk -F'\t' -v d="$d" -v t="$tags" '$2 == d && $4 == "" { print $1 " " $2 " (untagged, of " t ")" }' <<< "$versions")$'\n'
         done
+        # (whole stages, at most MAX versions; the first stage even if it has more)
+        if [ -n "$max" ] && [ "$n" -gt 0 ] && [ $((n + $(grep -c . <<< "$lines" || true) + 1)) -gt "$max" ]; then
+            break
+        fi
+        i=$((i + 1))
+        # the children first, the index last: a run stopped halfway leaves the index, which the
+        # next run finds again with what is left of its children
+        while read -r line; do
+            [ -z "$line" ] || del "$line"
+        done <<< "$lines"
         del "$vid $digest $tags"
     done <<< "$sel"
+    if [ "$i" -lt "$total" ]; then
+        echo "::notice::stopped at $max package versions (-n): $((total - i)) stage images left for the next prune"
+    fi
     echo "$n package versions$([ "$run" = true ] || echo " (dry run: -x deletes them)")"
     ;;
 *)

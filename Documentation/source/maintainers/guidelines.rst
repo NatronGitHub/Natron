@@ -791,6 +791,14 @@ publish weekly packages or SDKs.
   branch), or that a release tag's copy of it pins, is never deleted,
   whatever its age. Only the SDK workflows build and update them (see `CI and
   packages`_).
+- The intermediate stage images of the Linux SDK on GHCR
+  (``:<key>-<arch>-stage<N>``) are pruned automatically: once the SDK
+  workflow has pushed its final images, it deletes its own stages and those
+  that failed or cancelled builds left 2 days ago or more, and a weekly run
+  deletes what a prune left, at most 200 package versions per run. The prune
+  never deletes an SDK image or a manifest that a kept image lists, and
+  deletes nothing while another SDK build is queued or running (see "The SDK
+  image" in :doc:`github-builds`).
 - A full SDK is osmesa-install's OSMesa/LLVM archive plus the repository's
   SDK archive (Natron's macOS SDK has OSMesa and LLVM inside).
 - The plug-in repositories with external dynamic dependencies (openfx-io,

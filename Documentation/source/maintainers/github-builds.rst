@@ -513,27 +513,51 @@ All of Natron's dependencies are built in the Rocky Linux 9 SDK Docker image
   cache (``:buildcache-<arch>-<stage>``), which every build updates (the SDK
   is only built by hand, on the branch that changes it). Changing
   ``STAGE_ENDS`` changes the hash, and the number of ``sdk_stage<N>`` jobs in
-  ``linux_sdk.yml`` must match it. Once ``sdk_final`` has pushed the final
-  images, the ``delete_stages`` job deletes the run's stage images
-  (``linux_sdk.sh delete-stages -x <key>``): only the next stage of the same
-  build reads them, and they carry no directions to their source. It deletes
-  a package version only if all its tags are stage tags, with the untagged
-  platform and attestation manifests of its index, those first and the index
-  last (a run stopped halfway leaves the index, which the next run finds),
-  except the manifests that a kept version also lists: another key's stage
-  (two keys whose first stages are the same share them), a final or dated
-  image, ``:latest``, or the older version of a moved tag. If a manifest
-  can't be read, nothing is deleted. A version already deleted counts as
-  deleted. ``GITHUB_TOKEN`` deletes them with the Admin role that
-  GitHub gives by default, in the package's *Manage Actions access*, to the
-  repository whose workflow published the package; if that role is missing,
-  the job warns and the SDK is unaffected. ``linux_sdk.sh delete-stages``
-  (read-only, a dry run) lists the stage images of every key, and ``-x``
-  deletes them: the maintainer runs it for the leftovers, with ``gh auth
-  refresh -s read:packages,delete:packages``, only while no ``linux_sdk.yml``
-  run is building (``gh run list -w linux_sdk.yml -s in_progress``), since
-  it also deletes the stages that a running build still reads. A re-run of
-  a stage job after the deletion rebuilds it from the layer cache.
+  ``linux_sdk.yml`` must match it. Only the next stage of the same build
+  reads a stage, and the stages carry no directions to their source, so they
+  are pruned automatically: once ``sdk_final`` has pushed the final images,
+  the ``delete_stages`` job (``linux_sdk_prune.yml``, ``linux_sdk.sh
+  delete-stages -x -d 2 -n 200 <key>``) deletes the stages of the run's key,
+  and those of every other key last pushed 2 days ago or more, which a build
+  that failed or was cancelled left. A stage's age counts from its last
+  push, not from the end of its run: the stages of a run that failed an hour
+  ago are deleted if they were pushed 2 days earlier. A newer stage of
+  another key stays, since a stage job that is re-run reads the stage before
+  it; once the stage before it is deleted, a re-run of that job fails, and a
+  new dispatch rebuilds the missing stages from the layer cache.
+
+  The prune deletes a package version only if all its tags are stage tags,
+  with the untagged platform and attestation manifests of its index, those
+  first and the index last (a run stopped halfway leaves the index, which
+  the next prune finds). It keeps every other version: the final and dated
+  SDK images, ``:latest`` and the layer cache. The registry's SDK images are
+  never pruned (the 30-day retention applies only to the archives on the
+  ``linux-sdk`` release, see above). It also keeps every manifest that a kept
+  version lists: another key's stage (two keys whose first stages are the
+  same share them), a final or dated image, ``:latest``, or the older
+  version of a moved tag; a stage that a kept version lists is kept with its
+  own manifests. It deletes nothing while another ``linux_sdk.yml`` run is
+  queued or in progress (that run may read the stages; the next prune
+  deletes them), checked before and again just before the first deletion,
+  or if it can't read a manifest or the runs. A build dispatched while a
+  prune is deleting can still find a stage of its key that the prune then
+  deletes, and fail at the next stage: dispatch it again. A version already
+  deleted counts as deleted, and the job's log lists every version it
+  deletes, and every stage it keeps for its age.
+
+  Each deletion is one request of the 1,000 an hour that ``GITHUB_TOKEN``
+  may make, which every workflow of the repository shares, so a prune
+  deletes at most 200 package versions (whole stages: an index with its
+  manifests) and says how many stages it left; the next prune deletes them.
+  ``linux_sdk_prune.yml`` also runs weekly, on Wednesdays, for what a prune
+  left (the stages 2 days old or more). ``GITHUB_TOKEN`` deletes them with
+  the Admin role of NatronGitHub/Natron in the package's *Manage Actions
+  access*; without it, the job fails, and so does the ``linux_sdk.yml`` run
+  that called it, but its SDK images and pin lines are unaffected. To see
+  what is left, dispatch ``Linux SDK stage prune`` (``linux_sdk_prune.yml``)
+  by hand: it is a dry run by default, which lists what it would delete;
+  unchecking ``dry_run`` deletes it, with the same checks (``min_age_days``
+  0: every stage, whatever its age; ``max_deletions``: the limit).
 - **The directions to its source.** ``build.sh`` runs
   ``tools/license/source-archive.sh collect -S`` and puts its
   ``SOURCES.txt`` into the image as ``/opt/Natron-sdk/SOURCES.txt``, with

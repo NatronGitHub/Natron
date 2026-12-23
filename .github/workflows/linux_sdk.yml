@@ -14,7 +14,9 @@ name: Linux SDK
 #   arch's image with a tag that is never moved, :<key>-<YYYYMMDD>-<run>-<arch>, and prints the
 #   lines of tools/sdk-pins.txt that pin them by digest for the branch (linux_sdk.sh branch; the
 #   job summary), which the branch commits (the lines of RB-2.7: in a pull request on RB-2.6).
-#   Once the final images are pushed, it deletes the stage images of the key (delete_stages).
+#   Once the final images are pushed, it deletes the stage images of the key, and those that
+#   failed or cancelled builds left 2 days ago or more (delete_stages, linux_sdk_prune.yml, which
+#   also runs weekly).
 #   The images are public from their first push, so the maintainer stages and uploads the source
 #   of the commit to SourceForge first, and plan fails before building if it isn't there
 #   (source-archive.sh staged; sdk-source-mirror.rst).
@@ -199,33 +201,22 @@ jobs:
         docker buildx imagetools create -t "$IMAGE:$HASH" "$IMAGE:$HASH-amd64" "$IMAGE:$HASH-arm64"
         docker buildx imagetools inspect "$IMAGE:$HASH"
 
-  # the stage images of this run (:<key>-<arch>-stage<N>), once its final images are pushed: only the
-  # next stage of the same build reads them (the layer cache is :buildcache-*), and they are GPL
-  # builds without directions to their source. Deleting with GITHUB_TOKEN needs the Admin role of
-  # this repository in the package's Manage Actions access, which GitHub gives by default to the
-  # repository whose workflow published the package; without it the step warns and the SDK is
-  # unaffected (linux_sdk.sh delete-stages, run by the maintainer, deletes the leftovers)
+  # the stage images (:<key>-<arch>-stage<N>), once this run's final images are pushed: this run's
+  # key's, and those of the builds that failed or were cancelled, last pushed 2 days ago or more
+  # (linux_sdk_prune.yml). Only the next stage of the same build reads them (the layer cache is
+  # :buildcache-*), and they are GPL builds without directions to their source. Nothing is deleted
+  # while another run of this workflow is queued or in progress. Deleting with GITHUB_TOKEN needs
+  # the Admin role of this repository in the package's Manage Actions access.
   delete_stages:
     needs: [plan, sdk_final]
     if: ${{ !cancelled() && needs.sdk_final.result == 'success' }}
-    runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
-    steps:
-    - uses: actions/checkout@v7
-      with:
-        persist-credentials: false
-        sparse-checkout: .github/workflows/linux_sdk.sh
-        sparse-checkout-cone-mode: false
-    - name: Delete the stage images
-      continue-on-error: true
-      env:
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        HASH: ${{ needs.plan.outputs.hash }}
-      run: |
-        .github/workflows/linux_sdk.sh delete-stages -x "$HASH" ||
-            { echo "::warning::the stage images of $HASH were not deleted (see above): check that this repository has the Admin role in the package's Manage Actions access, then run linux_sdk.sh delete-stages -x $HASH"; exit 1; }
+      actions: read
+    uses: ./.github/workflows/linux_sdk_prune.yml
+    with:
+      key: ${{ needs.plan.outputs.hash }}
 
   # the tags that are never moved, and the lines of tools/sdk-pins.txt, in the job summary
   pins:

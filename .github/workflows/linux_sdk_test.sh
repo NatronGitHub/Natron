@@ -86,7 +86,7 @@ check "docker-arch" "amd64 arm64" "$("$script" docker-arch x86_64) $("$script" d
 #  7 i3 a final image (dated tag): c5           8 i4 k2-arm64-stage3, recent: c2
 #  9 i5 k1-arm64-stage1, recent: c5 c6         10 c5  11 c6
 # 12 u1 untagged (the older version of a moved tag): c6
-# 13 i6 k2-amd64-stage1, old, pinned by RB-2.6: c7   14 c7
+# 13 i6 k2-amd64-stage1, old: c7                14 c7
 # 15 i7 k2-amd64-stage2, old: c8                16 c8
 # 17 the layer cache (buildcache-amd64-1), old: its layers, which are not versions
 k1=0123456789abcdef k2=fedcba9876543210
@@ -135,12 +135,6 @@ manifest 15 16; manifest 17 L
 for n in 2 3 4 6 10 11 14 16; do
     jq -n '{schemaVersion: 2, mediaType: "application/vnd.oci.image.manifest.v1+json", config: {}, layers: []}' > "$tmp/manifests/$(dg "$n")"
 done
-echo '[{"name":"RB-2.6"},{"name":"RB-2.7"},{"name":"master"}]' > "$tmp/fx/branches.json"
-echo '[{"name":"v2.5.0"},{"name":"v2.6.0"},{"name":"tutorials"}]' > "$tmp/fx/tags.json"
-d13=$(dg 13)
-printf '# pins\nRB-2.6 linux-x86_64 natron-sdk-linux-x86_64-%s-20261201-1 %s\n' "$k2" "${d13#sha256:}" > "$tmp/fx/pins-RB-2.6"
-printf 'RB-2.7 macos-arm64 natron-sdk-macos-arm64-%s-20261201-1 %s\n' "$k2" "$(printf '%064d' 5)" > "$tmp/fx/pins-RB-2.7"
-echo "# no pins yet" > "$tmp/fx/pins-v2.6.0"
 echo '{"total_count":1,"workflow_runs":[{"id":42,"status":"queued","name":"Linux SDK"}]}' > "$tmp/fx/runs-42"
 api=orgs/NatronGitHub/packages/container/natron-sdk-rockylinux9/versions
 runs=repos/NatronGitHub/Natron/actions/workflows/linux_sdk.yml/runs
@@ -159,18 +153,13 @@ runs=repos/NatronGitHub/Natron/actions/workflows/linux_sdk.yml/runs
     echo 'case $method:$ep in'
     echo 'GET:users/NatronGitHub) echo "{\"type\":\"Organization\"}" > "$fx/user"; out "$fx/user" ;;'
     echo "GET:$api?per_page=100) out \"\$fx/versions.json\" ;;"
-    echo 'GET:repos/NatronGitHub/Natron/branches?per_page=100) [ -z "${GH_NO_REFS:-}" ] || fail "Server Error (HTTP 500)"; out "$fx/branches.json" ;;'
-    echo 'GET:repos/NatronGitHub/Natron/tags?per_page=100) out "$fx/tags.json" ;;'
-    echo 'GET:repos/NatronGitHub/Natron/contents/tools/sdk-pins.txt?ref=*)'
-    echo '    r=${ep##*=}; [ "${GH_PINS_FAIL:-}" != "$r" ] || fail "Server Error (HTTP 502)"'
-    echo '    case $r in RB-2.6|RB-2.7|v2.5.0|v2.6.0) ;; *) fail "stub: not a release branch or tag: $r" ;; esac'
-    echo '    [ -f "$fx/pins-$r" ] || fail "Not Found (HTTP 404)"; cat "$fx/pins-$r" ;;'
     echo "GET:$runs?status=*)"
     echo '    [ -z "${GH_NO_RUNS:-}" ] || fail "Server Error (HTTP 500)"'
     echo '    s=${ep#*status=}; s=${s%%&*}'
     echo '    if [ "${GH_RUN_STATUS:-}" = "$s" ]; then out "$fx/runs-42"; else echo "{\"total_count\":0,\"workflow_runs\":[]}" > "$fx/none"; out "$fx/none"; fi ;;'
     echo "DELETE:$api/*)"
     echo '    [ -z "${GH_REFUSE:-}" ] || fail "Forbidden (HTTP 403)"'
+    echo '    [ -z "${GH_RATE:-}" ] || fail "API rate limit exceeded for installation ID 1. (HTTP 403)"'
     echo '    [ "${GH_GONE:-}" != "${ep##*/}" ] || fail "Not Found (HTTP 404)"'
     echo '    echo "${ep##*/}" >> "$deleted" ;;'
     echo '*) fail "stub: $method $ep" ;;'
@@ -191,31 +180,53 @@ ds() { : > "$tmp/deleted"; env -u GITHUB_REPOSITORY_OWNER -u GITHUB_REPOSITORY P
 # "<status> <the ids deleted, in order>"
 dsx() { local s=0; ds -x "$@" > "$tmp/out" || s=$?; echo "$s $(tr '\n' ' ' < "$tmp/deleted" | sed 's/ $//')"; }
 unset GITHUB_RUN_ID
-check "delete-stages: a dry run of KEY, children first" "would delete 2 $(dg 2) (untagged, of $k1-amd64-stage1)
+check "delete-stages: a dry run, of KEY and of the stages 2 days old, children first" "kept 8 $(dg 8) $k2-arm64-stage3 (not of $k1, and less than 2 days old)
+would delete 2 $(dg 2) (untagged, of $k1-amd64-stage1)
 would delete 1 $(dg 1) $k1-amd64-stage1
 would delete 9 $(dg 9) $k1-arm64-stage1
-3 package versions (dry run: -x deletes them)" "$(ds "$k1")"
+would delete 14 $(dg 14) (untagged, of $k2-amd64-stage1)
+would delete 13 $(dg 13) $k2-amd64-stage1
+would delete 16 $(dg 16) (untagged, of $k2-amd64-stage2)
+would delete 15 $(dg 15) $k2-amd64-stage2
+7 package versions (dry run: -x deletes them)" "$(ds -d 2 "$k1")"
 check "delete-stages: a dry run deletes nothing" "" "$(cat "$tmp/deleted")"
 # kept: c2 (i4, a kept stage, lists it), c4 (a tag of its own), c5 (a final image lists it), c6
 # (an untagged index lists it), the layer cache (no stage tag)
-check "delete-stages: KEY; what a kept version lists is kept" "0 2 1 9" "$(dsx "$k1")"
+check "delete-stages: KEY and the old stages; what a kept version lists is kept" "0 2 1 9 14 13 16 15" "$(dsx -d 2 "$k1")"
+check "delete-stages: KEY only" "0 2 1 9" "$(dsx "$k1")"
+check "delete-stages: the old stages only" "0 2 1 14 13 16 15" "$(dsx -d 2)"
 check "delete-stages: every stage, each version once" "0 2 3 1 8 9 14 13 16 15" "$(dsx)"
 # the final image 7 also lists the stage 8: 8 is kept, and so is its child c2
 manifest 7 10 8
 check "delete-stages: a stage that a kept version lists is kept, with its children" "0 2 1 9 14 13 16 15 1" \
     "$(dsx) $(grep -c "kept 8 $(dg 8) $k2-arm64-stage3: a kept version lists it" "$tmp/out")"
 manifest 7 10
+# at most MAX versions, whole stages: i1 and its two children, then the 4 other stages are left
+check "delete-stages: at most MAX versions, whole stages" "0 2 3 1 1" "$(dsx -n 3) $(grep -c '4 stage images left' "$tmp/out")"
+check "delete-stages: the first stage even if it has more than MAX versions" "0 2 3 1" "$(dsx -n 1)"
+check "delete-stages: MAX large enough, nothing left" "0 2 3 1 8 9 14 13 16 15 0" "$(dsx -n 9) $(grep -c 'left for the next prune' "$tmp/out" || true)"
+check "delete-stages: MAX not a positive number" "2" "$(ds -x -n 0 > /dev/null; echo $?)"
 check "delete-stages: not a key" "2" "$(ds -x 0123 > /dev/null; echo $?)"
+check "delete-stages: not a number of days" "2" "$(ds -x -d 2d > /dev/null; echo $?)"
 check "delete-stages: a version already gone (404) counts as deleted" "0 2 1 8 9 14 13 16 15" "$(GH_GONE=3 dsx)"
 s=0; out=$(GH_REFUSE=1 ds -x) || s=$?
 check "delete-stages: a refused deletion fails, with gh's message" "1 1" "$s $(grep -c 'HTTP 403' <<< "$out")"
+s=0; out=$(GH_RATE=1 ds -x) || s=$?
+check "delete-stages: a rate-limited deletion fails, without the token hint" "1 1 0" \
+    "$s $(grep -c 'rate limited' <<< "$out") $(grep -c 'delete:packages' <<< "$out" || true)"
 check "delete-stages: no registry token, nothing deleted" "1 " "$(NO_TOKEN=1 dsx)"
 check "delete-stages: a token response without a token, nothing deleted" "1 " "$(NULL_TOKEN=1 dsx)"
+check "delete-stages: the runs can't be listed, nothing deleted" "1 " "$(GH_NO_RUNS=1 dsx)"
+check "delete-stages: a dry run doesn't read the runs" "0" "$(GH_NO_RUNS=1 ds > /dev/null; echo $?)"
+# another linux_sdk.yml run (42) is queued or in progress; GITHUB_RUN_ID, the run itself
+check "delete-stages: another run is queued, nothing deleted" "0  1" "$(GH_RUN_STATUS=queued dsx) $(grep -c 'run 42 is queued' "$tmp/out")"
+check "delete-stages: another run is waiting, nothing deleted" "0 " "$(GH_RUN_STATUS=waiting dsx)"
+check "delete-stages: the run itself doesn't count" "0 2 3 1 8 9 14 13 16 15" "$(GITHUB_RUN_ID=42 GH_RUN_STATUS=in_progress dsx)"
 mv "$tmp/manifests/$(dg 8)" "$tmp/i4"
 check "delete-stages: a stage whose manifest can't be read, nothing deleted" "1 " "$(dsx)"
 mv "$tmp/i4" "$tmp/manifests/$(dg 8)"
 mv "$tmp/manifests/$(dg 12)" "$tmp/u1"
-check "delete-stages: a kept untagged index whose manifest can't be read, nothing deleted" "1 " "$(dsx "$k1")"
+check "delete-stages: a kept untagged index whose manifest can't be read, nothing deleted" "1 " "$(dsx -d 2)"
 mv "$tmp/u1" "$tmp/manifests/$(dg 12)"
 mv "$tmp/manifests/$(dg 7)" "$tmp/i3"
 check "delete-stages: a kept final image whose manifest can't be read, nothing deleted" "1 " "$(dsx "$k1")"

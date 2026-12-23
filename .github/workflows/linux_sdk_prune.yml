@@ -1,0 +1,89 @@
+name: Linux SDK stage prune
+
+# Deletes the stage images of the Linux SDK (ghcr.io/<owner>/natron-sdk-rockylinux9:<key>-<arch>-stage<N>,
+# linux_sdk_stage.yml) from the registry: linux_sdk.sh delete-stages. Only the next stage of the same
+# build reads a stage, and the stages carry no directions to their source.
+# - linux_sdk.yml calls it once its final images are pushed: the stages of its key, and the stages of
+#   every key last pushed min_age_days days ago or more (those of a build that failed or was
+#   cancelled; a newer one may still be re-run, and a re-run stage job reads the stage before it).
+# - Weekly, for what a prune left (another run was in progress, the limit below, or a failure): the
+#   stages last pushed 2 days ago or more.
+# - By hand (workflow_dispatch): a dry run by default, which lists what it would delete.
+# It keeps every other version (the final and dated SDK images, :latest, the layer cache) and every
+# manifest that a kept version lists. It deletes nothing while another linux_sdk.yml run is queued
+# or in progress (it may read the stages; the next prune deletes them), or if it can't read a
+# manifest or the runs. It deletes at most max_deletions package versions (200; whole stages) per
+# run, since every deletion is one request of GITHUB_TOKEN's 1,000 an hour, which the repository's
+# other workflows share; the next prune deletes the rest. Deleting with GITHUB_TOKEN needs this
+# repository's Admin role in the package's Manage Actions access.
+on:
+  workflow_call:
+    inputs:
+      key:
+        description: 'The SDK definition key (linux_sdk.sh key) whose stages are deleted whatever their age'
+        type: string
+        default: ''
+      min_age_days:
+        type: string
+        default: '2'
+      dry_run:
+        type: boolean
+        default: false
+  schedule:
+  # Wednesdays at 03:17 UTC, away from the weekly runs of the weekend
+  - cron: '17 3 * * 3'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Only list what would be deleted'
+        type: boolean
+        default: true
+      min_age_days:
+        description: 'Delete the stages last pushed this many days ago or more (0: every stage)'
+        type: string
+        default: '2'
+      max_deletions:
+        description: 'Delete at most this many package versions (whole stages)'
+        type: string
+        default: '200'
+
+permissions:
+  contents: read
+
+jobs:
+  prune:
+    # (a fork has no package of its own to prune)
+    if: github.event_name != 'schedule' || github.repository == 'NatronGitHub/Natron'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+      actions: read
+    # (one prune at a time; a 404 counts as deleted anyway). GitHub keeps one pending job per group:
+    # a third prune started while one runs and one waits cancels the waiting one, and if that was
+    # the delete_stages job of linux_sdk.yml, that SDK run ends "cancelled", although its images
+    # are pushed; the next prune deletes what it would have
+    concurrency:
+      group: linux-sdk-prune
+      cancel-in-progress: false
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+        sparse-checkout: .github/workflows/linux_sdk.sh
+        sparse-checkout-cone-mode: false
+    - name: Delete the stage images
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # (schedule: no inputs, a deleting run of the stages 2 days old)
+        DRY_RUN: ${{ inputs.dry_run == true }}
+        KEY: ${{ inputs.key }}
+        DAYS: ${{ inputs.min_age_days || '2' }}
+        MAX: ${{ inputs.max_deletions || '200' }}
+      run: |
+        args=(-d "$DAYS" -n "$MAX")
+        [ "$DRY_RUN" = true ] || args=(-x "${args[@]}")
+        [ -z "$KEY" ] || args+=("$KEY")
+        echo "linux_sdk.sh delete-stages ${args[*]}"
+        .github/workflows/linux_sdk.sh delete-stages "${args[@]}"
