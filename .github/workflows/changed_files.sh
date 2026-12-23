@@ -37,7 +37,7 @@ set -uo pipefail
 # path from the repository root; KEPT are the paths under them that it keeps. Keep both in sync with
 # the "paths:" list of ci.yml's push trigger (changed_files_test.sh checks it).
 IGNORED='^(Documentation/.*|README\.md|INSTALL_[^/]*\.md|BUGS\.md|CONTRIBUTING\.md|CODE_OF_CONDUCT\.md|OpenColorIO-Configs-README\.md|skills/.*|\.github/ISSUE_TEMPLATE/.*|\.github/PULL_REQUEST_TEMPLATE\.md|\.github/dependabot\.yml|\.readthedocs\.yaml|tools/tart/.*)$'
-KEPT='^(tools/tart/(provision|check-minos)\.sh|Documentation/source/_ext/(test_)?natron_plugin_tutorials\.py)$'
+KEPT='^(tools/tart/(provision|check-minos)\.sh|Documentation/source/_ext/(test_)?natron_plugin_tutorials\.py|Documentation/source/guide/tutorial_project\.py)$'
 # C or C++ code for the ci:skip Windows rule: a C, C++, Objective-C or Objective-C++ source or header
 # (the included sources .inc, .inl, .ipp, .tcc and .tpp too), a Windows resource or manifest, a
 # CMakeLists.txt or .cmake file, or a file under .github; a submodule pointer (gitlink, mode 160000) is
