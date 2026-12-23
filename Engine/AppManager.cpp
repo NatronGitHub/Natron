@@ -2329,10 +2329,10 @@ AppManager::registerPlugin(const QString& resourcesPath,
                            bool isDeprecated,
                            bool replaceSameVersion)
 {
-    QRecursiveMutex* pluginMutex = nullptr;
+    PluginRenderLock* pluginMutex = nullptr;
 
     if (mustCreateMutex) {
-        pluginMutex = new QRecursiveMutex();
+        pluginMutex = new PluginRenderLock();
     }
     Plugin* plugin = new Plugin(binary, resourcesPath, pluginID, pluginLabel, pluginIconPath, groupIconPath, groups, pluginMutex, major, minor,
                                 isReader, isWriter, isDeprecated);

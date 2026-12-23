@@ -58,6 +58,7 @@
 #define kNatronTestPluginRenderLockUnsafe "net.natron.test.RenderLockUnsafe"
 #define kNatronTestPluginRenderLockInstanceSafe "net.natron.test.RenderLockInstanceSafe"
 #define kNatronTestPluginRenderLockUnsafeGL "net.natron.test.RenderLockUnsafeGL"
+#define kNatronTestPluginRenderLockUnsafeGL2 "net.natron.test.RenderLockUnsafeGL2"
 #define kNatronTestPluginTileFetcher "net.natron.test.TileFetcher"
 
 NATRON_NAMESPACE_USING
@@ -131,12 +132,14 @@ bool
 requireRenderLockPlugins()
 {
     if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginRenderLockUnsafe,
-                                                 kNatronTestPluginRenderLockInstanceSafe, kNatronTestPluginRenderLockUnsafeGL }) ) {
+                                                 kNatronTestPluginRenderLockInstanceSafe, kNatronTestPluginRenderLockUnsafeGL,
+                                                 kNatronTestPluginRenderLockUnsafeGL2 }) ) {
         return false;
     }
-    for (const char* label : { "Unsafe", "InstanceSafe", "UnsafeGL", "Test" }) {
-        for (const char* counter : { ".inRender", ".waitTimeout", ".fetched", ".renderedByFetcher", ".renderedElsewhere", ".overlap", ".concurrent",
-                                     ".glRenders", ".textureErrMemory", ".glThreadFunctions", ".glSpawnedThreads" }) {
+    for (const char * label : { "Unsafe", "InstanceSafe", "UnsafeGL", "UnsafeGL2", "Test" }) {
+        for (const char * counter : { ".inRender", ".waitTimeout", ".fetched", ".renderedByFetcher", ".renderedElsewhere", ".overlap", ".concurrent",
+                                      ".glRenders", ".textureErrMemory", ".glThreadFunctions", ".glSpawnedThreads", ".threadFetchSpawned",
+                                      ".threadBusy" }) {
             NatronTestPlugin::setCounter(std::string("RenderLock.") + label + counter, 0);
         }
         for (int time : kRenderLockTimes) {
@@ -335,6 +338,69 @@ TEST(OfxRenderLock, PixelsRenderedElsewhere)
     EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.Unsafe.waitTimeout") );
     EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.Unsafe.overlap") );
     EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.Unsafe.concurrent") );
+}
+
+// Generator -> U1 (Unsafe plug-in P) -> U2 (P): the render action of U2 at frame 1 calls multiThread(), whose first
+// thread function, on another thread, fetches the frame 101 of U1, which was not rendered before the action. Its render
+// needs P's lock, which the thread of U2's action held while it waited for its thread functions: the thread function
+// waited for it forever (#2697). The thread functions now hold P's lock for the action, and release it while they
+// render upstream, as the action's thread does. The second thread function runs code of U2's action for 300 ms
+// meanwhile: U1's action, which needs P's lock, must not run then (kOfxImageEffectRenderUnsafe). On both paths of
+// multiThread(): the thread pool, and threads of their own when the useThreadPool setting is off.
+TEST(OfxRenderLock, ThreadFunctionRendersAnotherNodeOfThePlugin)
+{
+    if ( !requireRenderLockPlugins() ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr u1 = nodes.create(kNatronTestPluginRenderLockUnsafe);
+    NodePtr u2 = nodes.create(kNatronTestPluginRenderLockUnsafe);
+    ASSERT_TRUE( connect(generator, u1) );
+    ASSERT_TRUE( connect(u1, u2) );
+    ASSERT_TRUE( setFetchTime(u2, 1.) );
+    ASSERT_TRUE( setWaitFor(u2, "-") );
+    KnobBoolPtr threadFetch = std::dynamic_pointer_cast<KnobBool>( u2->getKnobByName("threadFetch") );
+    ASSERT_TRUE(threadFetch);
+    threadFetch->setValue(true);
+
+    int nThreadsToRender = 0;
+    int nThreadsPerEffect = 0;
+    appPTR->getNThreadsSettings(&nThreadsToRender, &nThreadsPerEffect);
+    appPTR->setNThreadsPerEffect(2);
+    const bool oldUseThreadPool = appPTR->getUseThreadPool();
+    bool spawned = true;
+    for (int useThreadPool = 1; useThreadPool >= 0; --useThreadPool) {
+        SCOPED_TRACE(useThreadPool ? "thread pool" : "threads of their own");
+        appPTR->setUseThreadPool( (bool)useThreadPool );
+        appPTR->clearAllCaches(); // U1(101) and U2(1) render at each pass
+        for (const char * counter : { ".fetched", ".renderedByFetcher", ".threadFetchSpawned", ".threadBusy" }) {
+            NatronTestPlugin::setCounter(std::string("RenderLock.Unsafe") + counter, 0);
+        }
+        const int rendersBefore = renders("Unsafe", 101);
+
+        std::atomic<int> finished(0);
+        RenderThread render(u2, 1., finished);
+        waitOrExit(finished, 1);
+        EXPECT_TRUE( render.join() );
+        if (NatronTestPlugin::counter("RenderLock.Unsafe.threadFetchSpawned") == 0) {
+            spawned = false; // one CPU, or the pool is busy
+            continue;
+        }
+        // U1(101) rendered by the thread function, and fetched
+        EXPECT_EQ( 1, renders("Unsafe", 101) - rendersBefore );
+        EXPECT_EQ( 1, NatronTestPlugin::counter("RenderLock.Unsafe.fetched") );
+        EXPECT_EQ( 1, NatronTestPlugin::counter("RenderLock.Unsafe.renderedByFetcher") );
+        EXPECT_EQ( 1, NatronTestPlugin::counter("RenderLock.Unsafe.threadBusy") );
+        EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.Unsafe.overlap") );
+        // the action of U1 ran while no code of the action of U2 did, on any of its threads
+        EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.Unsafe.concurrent") );
+    }
+    appPTR->setUseThreadPool(oldUseThreadPool);
+    appPTR->setNThreadsPerEffect(nThreadsPerEffect);
+    if (!spawned) {
+        GTEST_SKIP() << "a thread function ran on the thread of the action (one CPU, or the thread pool is busy)";
+    }
 }
 
 // The same deadlocks with an OpenGL render of an Unsafe plug-in, which holds its plug-in lock and the OpenGL context

@@ -64,6 +64,7 @@
 #include "Engine/GPUContextPool.h"
 #include "Engine/GPURender.h"
 #include "Engine/GraphDepthGuard.h"
+#include "Engine/Plugin.h"
 #include "Engine/PluginMemory.h"
 #include "Engine/Project.h"
 #include "Engine/RenderStats.h"
@@ -326,7 +327,6 @@ private:
 };
 #endif // #if NATRON_ENABLE_TRIMAP
 
-namespace {
 /**
  * @brief A render lock that a thread holds while it runs the render action of an effect (#1614). Each lock guards
  * the plug-in code of the render action, not data:
@@ -377,25 +377,37 @@ namespace {
  *   wait for it: the thread holds no context, and a queue makes no one wait). A buffer API's action nested in an
  *   OpenGL action is inside that GPURenderAction: its renders upstream don't wait either.
  *
- * Known exceptions, where a render can still wait upstream with render locks held by the thread
- * that started it: the threads of the OFX multi-thread suite and the tile threads of an eRenderSafetyFullySafeFrame
- * effect, which have no RenderLock nor GPURenderAction of their own. They don't run while the starting thread holds an
- * OpenGL context (above).
+ * The plug-in lock (PluginRenderLock) is held by the render action, not by a thread: the threads of the OFX
+ * multi-thread suite that the action starts hold it with the action's thread (#2697), each one once, from before
+ * the action's thread can release it (OfxHost::multiThread()) to the end of its thread function, in a RenderLock of
+ * its own (SpawnedThreadRenderLock), which its renders upstream release and take again as on the action's thread.
+ * The action's thread releases its own hold while it waits for them (SpawnerRenderLockRelease). The lock is free
+ * when no thread holds it for the action: no code of the action runs then, as when its thread waits in clipGetImage,
+ * and another render action of the plug-in may run. Without that, a thread function that rendered another node of the
+ * plug-in upstream waited for the lock, which the action's thread held while it waited for the thread function.
+ * A thread function that waits for another one (a barrier) while that one renders upstream still deadlocks: the lock
+ * stays held by the waiting one (the plug-in's own synchronisation, which Natron can't see, as with its own mutexes).
+ * The tile threads of an eRenderSafetyFullySafeFrame effect have no render lock of their own, and need none: such an
+ * effect holds no render lock, and the render locks downstream that its thread holds were released (the plug-in
+ * locks) or come before the locks upstream in the order (the node locks). Neither runs while the starting thread holds
+ * an OpenGL context (above).
  **/
 class RenderLock
 {
 public:
     enum class Mode
     {
-        eLock, // wait for the mutex
-        eTryLock // don't wait: owns() is false if another thread holds it
+        eLock, // wait for the lock
+        eTryLock // don't wait: owns() is false if another thread (or render action) holds it
     };
 
+    /// The lock of a node
     RenderLock(QMutex* mutex,
                bool releasable,
                Mode mode = Mode::eLock)
         : _mutex(mutex)
-        , _recursiveMutex(nullptr)
+        , _pluginLock(nullptr)
+        , _owner(nullptr)
         , _releasable(releasable)
         , _locked(false)
         , _previous(tCurrent)
@@ -404,16 +416,38 @@ public:
         tCurrent = this;
     }
 
-    RenderLock(QRecursiveMutex* mutex,
+    /// The lock of an Unsafe plug-in, for the render action of this thread: the action that already holds it on this
+    /// thread, if any (a render upstream of an OpenGL action, which doesn't release it), else this one
+    RenderLock(PluginRenderLock* pluginLock,
                bool releasable,
                Mode mode = Mode::eLock)
         : _mutex(nullptr)
-        , _recursiveMutex(mutex)
+        , _pluginLock(pluginLock)
+        , _owner( ownerOnThisThread(pluginLock, this) )
         , _releasable(releasable)
         , _locked(false)
         , _previous(tCurrent)
     {
         lock(mode);
+        tCurrent = this;
+    }
+
+    struct SpawnedThread {};
+
+    /// On a thread of the multi-thread suite: the plug-in lock of the render action that started it, held for that
+    /// action (see SpawnedThreadRenderLock). The action's thread holds it: taken at once.
+    RenderLock(SpawnedThread,
+               const RenderLock& spawner)
+        : _mutex(nullptr)
+        , _pluginLock(spawner._pluginLock)
+        , _owner(spawner._owner)
+        , _releasable(spawner._releasable)
+        , _locked(false)
+        , _previous(tCurrent)
+    {
+        assert(_pluginLock && spawner._locked);
+        lock(Mode::eTryLock);
+        assert(_locked);
         tCurrent = this;
     }
 
@@ -455,18 +489,39 @@ public:
         return _locked;
     }
 
+    /// true for the lock of an Unsafe plug-in
+    bool isPluginLock() const
+    {
+        return _pluginLock != nullptr;
+    }
+
 private:
+    static PluginRenderLock::Owner ownerOnThisThread(const PluginRenderLock* pluginLock,
+                                                     const RenderLock* lock)
+    {
+        for (const RenderLock * held = tCurrent; held; held = held->_previous) {
+            if ( (held->_pluginLock == pluginLock) && held->_locked ) {
+                return held->_owner;
+            }
+        }
+
+        return lock;
+    }
+
     void lock(Mode mode)
     {
         assert(!_locked);
-        if (mode == Mode::eTryLock) {
-            _locked = _mutex ? _mutex->tryLock() : _recursiveMutex->tryLock();
-        } else {
-            if (_mutex) {
-                _mutex->lock();
+        if (_pluginLock) {
+            if (mode == Mode::eTryLock) {
+                _locked = _pluginLock->tryLock(_owner);
             } else {
-                _recursiveMutex->lock();
+                _pluginLock->lock(_owner);
+                _locked = true;
             }
+        } else if (mode == Mode::eTryLock) {
+            _locked = _mutex->tryLock();
+        } else {
+            _mutex->lock();
             _locked = true;
         }
     }
@@ -477,23 +532,70 @@ private:
             return;
         }
         _locked = false;
-        if (_mutex) {
-            _mutex->unlock();
+        if (_pluginLock) {
+            _pluginLock->unlock(_owner);
         } else {
-            _recursiveMutex->unlock();
+            _mutex->unlock();
         }
     }
 
     static thread_local RenderLock* tCurrent;
 
-    QMutex* const _mutex;
-    QRecursiveMutex* const _recursiveMutex;
+    QMutex* const _mutex; // the lock of a node, or NULL
+    PluginRenderLock* const _pluginLock; // the lock of an Unsafe plug-in, or NULL
+    const PluginRenderLock::Owner _owner; // the render action that holds _pluginLock
     const bool _releasable;
     bool _locked;
     RenderLock* const _previous;
 };
 
 thread_local RenderLock* RenderLock::tCurrent = nullptr;
+
+RenderLock*
+EffectInstance::getRenderLockForSpawnedThreads()
+{
+    RenderLock* lock = RenderLock::current();
+
+    // the plug-in lock of the action that runs on this thread: a released one is that of an action downstream,
+    // waiting in clipGetImage, whose code doesn't run here
+    return ( lock && lock->isPluginLock() && lock->owns() ) ? lock : nullptr;
+}
+
+EffectInstance::SpawnedThreadRenderLock::SpawnedThreadRenderLock(RenderLock* spawnerLock)
+    : _lock( spawnerLock ? new RenderLock(RenderLock::SpawnedThread(), *spawnerLock) : nullptr )
+{
+}
+
+EffectInstance::SpawnedThreadRenderLock::~SpawnedThreadRenderLock()
+{
+}
+
+namespace {
+// the lock that the spawned threads hold, given to SpawnerRenderLockRelease: still the current one of this thread (what
+// the action pushed since has been popped)
+RenderLock*
+checkedSpawnerLock(RenderLock* lock)
+{
+    assert( lock == EffectInstance::getRenderLockForSpawnedThreads() );
+
+    return lock;
+}
+} // anonymous namespace
+
+EffectInstance::SpawnerRenderLockRelease::SpawnerRenderLockRelease(RenderLock* lock)
+    : _lock( checkedSpawnerLock(lock) )
+    , _released(_lock && _lock->release())
+{
+}
+
+EffectInstance::SpawnerRenderLockRelease::~SpawnerRenderLockRelease()
+{
+    if (_released) {
+        _lock->relock();
+    }
+}
+
+namespace {
 
 /**
  * @brief In renderRoI(): releases the plug-in lock of the downstream render action that called renderRoI() on this

@@ -29,6 +29,7 @@
 #include "Global/Macros.h"
 
 #include <list>
+#include <memory>
 #include <bitset>
 #include <new> // std::bad_alloc
 #include <vector>
@@ -114,6 +115,8 @@
 #define kReaderParamNameOriginalFrameRange "originalFrameRange"
 
 NATRON_NAMESPACE_ENTER
+
+class RenderLock; // EffectInstanceRenderRoI.cpp
 
 /**
  * @brief An input of an OpenGL render couldn't be given to it (#1945): the base of GPURenderWouldWait
@@ -940,6 +943,48 @@ public:
     /// The calling thread holds a render lock (the lock of a node or of an Unsafe plug-in, see RenderLock in
     /// EffectInstanceRenderRoI.cpp)
     static bool isRenderLockHeldByThisThread();
+
+    /// The lock of the Unsafe plug-in that the render action of the calling thread holds, for the threads of the
+    /// multi-thread suite that the action starts (SpawnedThreadRenderLock): NULL if it holds none
+    static RenderLock* getRenderLockForSpawnedThreads();
+
+    /**
+     * @brief On a thread of the multi-thread suite, while it runs a thread function (OfxHost::multiThread()): the
+     * thread holds the lock of the Unsafe plug-in whose render action started it, for that action, with the action's
+     * thread (#2697), and its renders upstream release it and take it again, as on the action's thread (see RenderLock
+     * in EffectInstanceRenderRoI.cpp). Constructed while the action's thread holds the lock, from
+     * getRenderLockForSpawnedThreads() on that thread (NULL: nothing).
+     **/
+    class SpawnedThreadRenderLock
+    {
+    public:
+        explicit SpawnedThreadRenderLock(RenderLock* spawnerLock);
+        ~SpawnedThreadRenderLock();
+        SpawnedThreadRenderLock(const SpawnedThreadRenderLock&) = delete;
+        SpawnedThreadRenderLock& operator=(const SpawnedThreadRenderLock&) = delete;
+
+    private:
+        const std::unique_ptr<RenderLock> _lock;
+    };
+
+    /**
+     * @brief On the thread of a render action, while it waits for the threads of the multi-thread suite that it
+     * started: releases the hold of this thread on lock, the lock of the Unsafe plug-in that the threads hold for the
+     * action (getRenderLockForSpawnedThreads() on this thread, given to their SpawnedThreadRenderLock; NULL: nothing),
+     * and takes it again when destroyed (#2697).
+     **/
+    class SpawnerRenderLockRelease
+    {
+    public:
+        explicit SpawnerRenderLockRelease(RenderLock* lock);
+        ~SpawnerRenderLockRelease();
+        SpawnerRenderLockRelease(const SpawnerRenderLockRelease&) = delete;
+        SpawnerRenderLockRelease& operator=(const SpawnerRenderLockRelease&) = delete;
+
+    private:
+        RenderLock* const _lock;
+        const bool _released;
+    };
 
     void getThreadLocalInputImages(InputImagesMap* images) const;
 

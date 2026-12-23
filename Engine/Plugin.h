@@ -29,9 +29,11 @@
 #include "Global/Macros.h"
 
 #include <atomic>
+#include <cassert>
 #include <vector>
 #include <set>
 #include <map>
+#include <condition_variable>
 #include <mutex>
 #include <string>
 #include <array>
@@ -49,6 +51,70 @@ NATRON_NAMESPACE_USING
 #endif
 
 NATRON_NAMESPACE_ENTER
+
+/**
+ * @brief The render lock of an Unsafe plug-in (kOfxImageEffectRenderUnsafe: "only a single 'render' call can be made
+ * at any time among all instances", ofxImageEffect.h), shared by all its instances (Plugin::getPluginLock()). It is
+ * held by a render action (its owner, see RenderLock in EffectInstanceRenderRoI.cpp), on the thread that runs the
+ * action and on the threads of the multi-thread suite that the action starts (#2697): each of them holds it once
+ * while it runs code of the action, and releases it while it renders upstream. The lock is free when no thread holds
+ * it for its owner: another render action may then take it. A thread of the owner never waits for it while the owner
+ * holds it, and a lock that is free or held by the owner is taken at once.
+ **/
+class PluginRenderLock
+{
+public:
+    /// The render action that holds the lock (the RenderLock of the action's thread)
+    typedef const void* Owner;
+
+    PluginRenderLock() = default;
+    PluginRenderLock(const PluginRenderLock&) = delete;
+    PluginRenderLock& operator=(const PluginRenderLock&) = delete;
+
+    /// Waits until the lock is free or held by owner, then holds it once more for owner
+    void lock(Owner owner)
+    {
+        std::unique_lock<std::mutex> l(_mutex);
+        _released.wait(l, [this, owner]() { return !_owner || (_owner == owner); });
+        _owner = owner;
+        ++_holds;
+    }
+
+    /// The same without waiting: false if another owner holds the lock
+    bool tryLock(Owner owner)
+    {
+        std::lock_guard<std::mutex> l(_mutex);
+        if ( _owner && (_owner != owner) ) {
+            return false;
+        }
+        _owner = owner;
+        ++_holds;
+
+        return true;
+    }
+
+    /// One hold less for owner, which holds it: the lock is free when its owner holds it no more
+    void unlock(Owner owner)
+    {
+        {
+            std::lock_guard<std::mutex> l(_mutex);
+            assert( (_owner == owner) && (_holds > 0) );
+            (void)owner;
+            if (--_holds > 0) {
+                return;
+            }
+            _owner = nullptr;
+        }
+        _released.notify_all();
+    }
+
+private:
+    std::mutex _mutex; // a leaf: guards the two members below, never held while waiting for anything else
+    std::condition_variable _released;
+    Owner _owner = nullptr; // NULL when free
+    int _holds = 0; // the holds of _owner
+};
+
 
 class PluginGroupNode
 {
@@ -173,7 +239,7 @@ class Plugin
     QString _pythonModule;
     OFX::Host::ImageEffect::ImageEffectPlugin* _ofxPlugin;
     OFX::Host::ImageEffect::Descriptor* _ofxDescriptor;
-    QRecursiveMutex* _lock;
+    PluginRenderLock* _lock;
 
     int _majorVersion;
     int _minorVersion;
@@ -264,7 +330,7 @@ public:
            const QString & iconFilePath,
            const QStringList & groupIconFilePath,
            const QStringList & grouping,
-           QRecursiveMutex* lock,
+           PluginRenderLock* lock,
 
            int majorVersion,
            int minorVersion,
@@ -383,7 +449,7 @@ public:
 
     bool getToolsetScript() const;
 
-    QRecursiveMutex* getPluginLock() const;
+    PluginRenderLock* getPluginLock() const;
 
     LibraryBinary* getLibraryBinary() const;
 

@@ -249,10 +249,12 @@ a group.
   thread renders with a GPU, so a GPU context is never current on two threads
   and the result doesn't depend on the threads (see
   :ref:`maint-gpu-contexts`).
-- They don't have the render locks nor the GPU-action state of the thread that
-  started them, which holds them and waits for the spawned threads. An
+- They don't have the node render locks nor the GPU-action state of the thread
+  that started them, which holds them and waits for the spawned threads. An
   upstream render on a spawned thread waits as usual, for render locks and for
-  pixels.
+  pixels. The threads of the multi-thread suite started by the render action of
+  an Unsafe plug-in hold its plug-in lock with the action's thread, and release
+  it for their upstream renders (see :ref:`maint-render-locks`).
 - No thread is spawned, and the work runs on the calling thread, while it
   holds an OpenGL context (so that it waits for nothing) and when a plug-in
   upstream can't render on the CPU (``upstreamNeedsGPU``: only the frame's
@@ -721,8 +723,9 @@ starts upstream take the locks of the upstream nodes after all of them.
        instance), and held for the whole action. Along the graph, from
        downstream to upstream.
    * - **Plug-in lock** (Unsafe plug-ins)
-     - ``Plugin::getPluginLock()`` (a ``QRecursiveMutex``, shared by all the
-       instances of the plug-in)
+     - ``Plugin::getPluginLock()`` (a ``PluginRenderLock``, shared by all the
+       instances of the plug-in, held by a render action on its thread and on
+       the threads of the multi-thread suite it starts)
      - After the node lock. Released while the thread renders upstream or
        waits for the pixels of other threads (``UpstreamRenderLockRelease``),
        except in an OpenGL action or upstream of one, and **taken again** when
@@ -806,6 +809,19 @@ waiting upstream could deadlock two renders. The code of an Unsafe plug-in
 still never runs on two threads at once, but a render of another node of the
 plug-in may run while an action waits in ``clipGetImage``.
 
+The plug-in lock is held by the render action, not by a thread
+(``PluginRenderLock``). The threads of the multi-thread suite that the action
+starts hold it with the action's thread, each one once, from before the
+action's thread may release it to the end of its thread function
+(``EffectInstance::SpawnedThreadRenderLock``, taken in
+``OfxHost::multiThread()`` before the action's thread waits for them). Their
+upstream renders release it and take it back, as on the action's thread, and
+the action's thread releases its own hold while it waits for them
+(``SpawnerRenderLockRelease``). The lock is free when no thread holds it for
+the action: then no code of the action runs, and another render action of the
+plug-in may run, as when the action waits in ``clipGetImage``. Taking it for
+the action that holds it never waits.
+
 The plug-in lock is taken back while the action still holds its clip
 preferences and any mutex that the plug-in locked across ``clipGetImage``
 (`CP.22 <https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#rconc-unknown>`_):
@@ -888,14 +904,19 @@ release the GIL first: the render that holds the context may need it.
 Spawned threads and the plug-in lock
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Spawned threads don't have the render locks of the thread that started them
-(see :ref:`spawned threads <maint-spawned-threads>`), so the plug-in lock that
-thread holds is not released for their upstream renders. **Known not to work**:
-an Unsafe plug-in whose render action calls ``multiThread()``, with thread
-functions that fetch an image that was not rendered before the action from a
-node of the same plug-in upstream, deadlocks. The thread function waits for the
-plug-in lock, which the action's thread holds while it waits for its thread
-functions.
+The threads of the multi-thread suite hold the plug-in lock of the Unsafe
+plug-in whose render action started them, for that action (see
+:ref:`maint-render-locks`): a thread function that renders another node of the
+plug-in upstream releases its hold, and the render upstream takes the lock once
+no thread of the action holds it, the action's thread waiting for its thread
+functions without it. **Known not to work**: a thread function that waits for
+another one (a barrier) while that one renders upstream keeps its hold, and the
+render upstream waits for it: the plug-in's own synchronisation, which Natron
+can't see, as with its own mutexes. The tile threads of an
+``eRenderSafetyFullySafeFrame`` effect have no render lock of their own and
+need none: the effect holds no render lock, and the locks that the starting
+thread holds downstream were released (the plug-in locks) or come before the
+upstream ones in the order (the node locks).
 
 Short data mutexes
 ~~~~~~~~~~~~~~~~~~
