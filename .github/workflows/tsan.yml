@@ -27,7 +27,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  OCIO_CONFIG_VERSION: 2.6_r1
+  OCIO_CONFIG_VERSION: 2.6_r2
   # The suites left out of the run of the whole Tests binary, each with its reason; the rest of
   # Tests runs, so that a new test is covered:
   # - DeepGraphRender.VeryDeep*: too slow under ThreadSanitizer (VeryDeepChain takes more than five

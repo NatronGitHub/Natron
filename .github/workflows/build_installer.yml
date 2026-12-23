@@ -64,7 +64,7 @@ env:
   # the OpenColorIO-Configs tag whose blender config the tests use (Natron-Tests' OCIO references
   # name blender's color spaces; Natron no longer bundles blender, the tag archive still has it).
   # Keep in sync with natron_ocio_configs_revision in tools/jenkins/release-ref.sh
-  OCIO_CONFIG_VERSION: 2.6_r1
+  OCIO_CONFIG_VERSION: 2.6_r2
 
 jobs:
   # the inputs of the build key, resolved first: the build and the tests use these commits, and

@@ -190,16 +190,16 @@ git submodule update --init --recursive
 
 ### Download OpenColorIO-Configs
 
-The OCIO configs used to be a submodule. Because of the size of their repository, they are now a tarball release, which you can download [here](https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6_r1.tar.gz).
+The OCIO configs used to be a submodule. Because of the size of their repository, they are now a tarball release, which you can download [here](https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6_r2.tar.gz).
 Unpack it at the root of the Natron repository.
 
-***note:*** *If it is named something like: `OpenColorIO-Configs-Natron-v2.6_r1` rename it to `OpenColorIO-Configs`*
+***note:*** *If it is named something like: `OpenColorIO-Configs-Natron-v2.6_r2` rename it to `OpenColorIO-Configs`*
 
 
 ```
-wget https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6_r1.tar.gz
-tar -xvzf Natron-v2.6_r1.tar.gz
-mv OpenColorIO-Configs-Natron-v2.6_r1 OpenColorIO-Configs
+wget https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6_r2.tar.gz
+tar -xvzf Natron-v2.6_r2.tar.gz
+mv OpenColorIO-Configs-Natron-v2.6_r2 OpenColorIO-Configs
 ```
 
 ***note:*** In order to reclaim disk space, you may keep only the following subfolders: natron and nuke-default, which Natron bundles, and blender, which the tests use (Natron no longer bundles it). This command removes everything else, in any POSIX shell:
@@ -360,9 +360,9 @@ Get Natron:
 ```
 git clone https://github.com/NatronGitHub/Natron && cd Natron
 git submodule update --init --recursive
-wget https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6_r1.tar.gz
-tar xzf Natron-v2.6_r1.tar.gz
-mv OpenColorIO-Configs-Natron-v2.6_r1 OpenColorIO-Configs
+wget https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6_r2.tar.gz
+tar xzf Natron-v2.6_r2.tar.gz
+mv OpenColorIO-Configs-Natron-v2.6_r2 OpenColorIO-Configs
 ```
 
 Build:

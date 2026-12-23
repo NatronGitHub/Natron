@@ -55,7 +55,7 @@ Caching.
 Color management: Natron installs two OpenColorIO configurations, *natron*
 (the default) and *nuke-default*. The *blender* configuration, the default of
 Natron 2.5 and earlier, is a separate download, which projects made with it
-need: see :ref:`ocio-blender-config`.
+may need: see :ref:`ocio-blender-config`.
 
 .. toctree::
    :maxdepth: 2

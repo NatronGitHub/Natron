@@ -730,12 +730,12 @@ If you add a new macOS build/packaging dependency, add it to the early check in
 
 ## Download OpenColorIO-Configs
 
-The OCIO configs used to be a submodule. Because of the size of their repository, they are now a tarball release, which you can download [here](https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6_r1.tar.gz).
+The OCIO configs used to be a submodule. Because of the size of their repository, they are now a tarball release, which you can download [here](https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6_r2.tar.gz).
 Unpack it at the root of the Natron source tree:
 
 ```Shell
-curl -L https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6_r1.tar.gz | tar zxf -
-mv OpenColorIO-Configs-Natron-v2.6_r1 OpenColorIO-Configs
+curl -L https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6_r2.tar.gz | tar zxf -
+mv OpenColorIO-Configs-Natron-v2.6_r2 OpenColorIO-Configs
 ```
 
 ## Building with CMake
