@@ -10,6 +10,7 @@ Natron binaries include components from the following libraries:
 * Cairo (LGPL 2.1 or MPL 1.1; these binaries convey it under the GPL 3.0, as LGPL 2.1 section 3 allows) http://cairographics.org/
 * GLAD (MIT) http://glad.dav1d.de/
 * GLFW (libpng/zlib license) http://www.glfw.org/
+* OpenColorIO-Configs (BSD 3-Clause) https://github.com/NatronGitHub/OpenColorIO-Configs (the natron and nuke-default OpenColorIO configurations; natron was donated to Natron by Troy Sobotka, nuke-default comes from the Sony Pictures Imageworks OpenColorIO configurations)
 * openfx (Modified BSD) https://github.com/ofxa/openfx
 * openfx-io (GPL 2.0 or later) https://github.com/NatronGitHub/openfx-io
 * openfx-misc (GPL 2.0 or later) https://github.com/NatronGitHub/openfx-misc

@@ -563,7 +563,7 @@ doesn't bundle it, the OpenColorIO-Configs tag archive has it)::
 
     # in the Natron source tree: the OpenColorIO-Configs tag of the tests
     configs=$(mktemp -d /tmp/ocio-tests.XXXXXX)/OpenColorIO-Configs
-    .github/workflows/download_test_data.sh ocio 2.6_r1 "$configs"
+    .github/workflows/download_test_data.sh ocio 2.6_r2 "$configs"
     git clone https://github.com/NatronGitHub/Natron-Tests.git /tmp/Natron-Tests
     cd /tmp/Natron-Tests/integration
     APP=.../Natron.app

@@ -62,6 +62,7 @@ OCIO_CONFIGS_URL=https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Nat
 case "$OCIO_CONFIGS_VERSION" in
     2.6) OCIO_CONFIGS_SHA256=a48dd92dc75eac6b036c3217cb9768f6b6b8294852377aeba80a7f6092963faf ;;
     2.6_r1) OCIO_CONFIGS_SHA256=d7e0a91cba5d8c04739c36ef646220508afd46f84ad2ddc09094b7be749fa37b ;;
+    2.6_r2) OCIO_CONFIGS_SHA256=7becdb6ace1c2532f7a456fa6e372d626a16dd0d3d8b1f9191ae2c38ce19843b ;;
     3.0) OCIO_CONFIGS_SHA256=1d760f6a97fa0b44f69bdfe7d8e9949957fe4ccd1389b3059630094649ff249e ;;
     *) (>&2 echo "Error: build-natron.sh has no sha256 for OpenColorIO-Configs Natron-v${OCIO_CONFIGS_VERSION}"); exit 1 ;;
 esac
@@ -122,13 +123,13 @@ if [ "${IO_GIT_HASH:-}" = "" ] || [ "${MISC_GIT_HASH:-}" = "" ] || [ "${ARENA_GI
 fi
 
 
-# the bundled configs (CMakeLists.txt's NATRON_OCIO_CONFIGS): with 2.6_r1, the minimal default
+# the bundled configs (CMakeLists.txt's NATRON_OCIO_CONFIGS): since 2.6_r1, the minimal default
 # natron and nuke-default; blender, the default of the older versions, is a release asset of
 # OpenColorIO-Configs (the tag archive still has it, and the tests use it from there)
 OCIO_CONFIGS=()
 case "$OCIO_CONFIGS_VERSION" in
     2.0) OCIO_CONFIGS+=(blender nuke-default) ;;
-    2.6_r1) OCIO_CONFIGS+=(natron nuke-default) ;;
+    2.6_r1|2.6_r2) OCIO_CONFIGS+=(natron nuke-default) ;;
     *) OCIO_CONFIGS+=(blender natron nuke-default) ;;
 esac
 

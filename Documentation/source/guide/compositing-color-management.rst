@@ -93,6 +93,35 @@ Natron installation:
   log curves: AlexaV3LogC, SLog3, REDLog, CLog...), and no looks. Use it to
   exchange projects and files with a facility that uses Nuke's defaults.
 
+Both are distributed under the BSD 3-Clause license, like OpenColorIO
+itself; their license is in the **Third-Party components** tab of Natron's
+**About** window, as *OpenColorIO-Configs*. *natron*
+started as a configuration that Troy Sobotka donated to Natron, and
+*nuke-default* comes from Sony Pictures Imageworks' original OpenColorIO
+configurations; the repository's README says where each comes from.
+
+Projects made with Natron 2.5 may name colorspaces of its *blender* or
+*nuke-default* configurations. When such a project is opened with *natron*,
+the default configuration, the old names that have the same transform as a
+colorspace of *natron* are aliases of it: ``sRGB``, ``nuke_rec709``,
+``Cineon``, ``V-Log``, ``AlexaV3LogC`` and ``SLog3`` of *blender*, and
+``sRGB``, ``sRGBf``, ``rec709``, ``Cineon``, ``Gamma2.2``, ``Gamma2.4``,
+``BT1886``, ``AlexaV3LogC``, ``SLog3`` and ``Log3G10`` of *nuke-default*.
+They match within 1.2e-4 (relative above 1), in both directions, for encoded
+values from 0 to 1, as in every integer file, and for the linear values that
+these encode. Outside that range they differ: the sRGB, Rec.709 and Cineon
+curves of *natron* clip encoded values to 0 to 1, where the old ones continue
+down to -0.125 and up to 1.125 (4.875 for ``sRGBf`` and for *blender*'s
+``sRGB``); its Gamma 2.2 and 2.4 pass negative values through, where
+*nuke-default*'s give 0; and its camera log curves continue beyond -0.125 to
+1.125, where the old look-up tables clamp. *natron* also has, under the same
+names and with the same transforms, the linear and raw colorspaces of both
+(``Linear``, ``Raw`` and ``Non-Color`` in *blender*, ``linear`` and ``raw`` in
+*nuke-default*) and *blender*'s ``V-Log - V-Gamut``. The other colorspaces of
+these configurations, and the displays, views and looks of *blender*, have no
+equivalent in *natron*; *blender*'s ``Linear ACES``, for example, uses another
+matrix than *natron*'s ``ACES2065-1``.
+
 No ACES configuration is bundled. To work in ACES, use a configuration built
 into OpenColorIO, or download one, as a custom configuration (see below).
 
@@ -105,11 +134,11 @@ Natron 2.5 and earlier used the **blender** configuration by default: the
 configuration of older Blender versions, with ``Linear`` as the working
 space, the Filmic colorspaces and views, and the Filmic and film emulation
 looks. Natron no longer bundles it, but it is still available, as the
-`OpenColorIO-Configs-blender-Natron-v2.6_r1.zip
-<https://github.com/NatronGitHub/OpenColorIO-Configs/releases/download/Natron-v2.6_r1/OpenColorIO-Configs-blender-Natron-v2.6_r1.zip>`_
-download. Projects made with it name its colorspaces (``sRGB``,
-``Filmic Log Encoding``...) and looks, which the bundled configurations
-don't have: install it to render them as before.
+`OpenColorIO-Configs-blender-Natron-v2.6_r2.zip
+<https://github.com/NatronGitHub/OpenColorIO-Configs/releases/download/Natron-v2.6_r2/OpenColorIO-Configs-blender-Natron-v2.6_r2.zip>`_
+download. Projects made with it name its colorspaces (``Filmic Log
+Encoding``...) and looks, most of which the bundled configurations don't have
+(see the aliases above): install it to render them as before.
 
 To install it, unzip the download, then select **Custom config** as the
 OpenColorIO configuration in the preferences (see below), and the
@@ -122,7 +151,7 @@ of configurations (not on macOS, where that folder is inside the signed
 application).
 
 Select it as the global configuration only for projects that use it
-throughout. The *natron* and *blender* configurations share only two
+throughout. The *natron* and *blender* configurations share only two main
 colorspace names, ``ACES2065-1`` and ``V-Log - V-Gamut``. A colorspace that is
 a role of *natron*, such as its working space, is saved under the role's name
 (``scene_linear``) and takes the colorspace of that role in *blender*, which is
