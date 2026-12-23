@@ -32,12 +32,12 @@
 NATRON_NAMESPACE_ENTER
 
 // Natron reports keys to interacts (OFX overlays and parameter interacts, kOfxPropKeySym) with the
-// symbols of fromQtKey(), and sets the Meta bit of kNatronOfxInteractPropKeyModifiers from
-// Qt::MetaModifier (ofxKeyModifiersFromNatron()). ofxNatron.h extension 13 says: "a host must set the
-// bits consistently with the key symbols it reports", and the Meta bit is "set while a key that the
-// host would report in kOfxPropKeySym with one of the key symbols of that modifier is down [...]
-// Meta (kOfxKey_Meta_L/R)". "No other key sets a bit: [...] nor the keys reported as
-// kOfxKey_Super_L/R or kOfxKey_Hyper_L/R".
+// symbols of fromQtKey(), and sets the Meta bit of kOfxInteractPropKeyModifiers from
+// Qt::MetaModifier (ofxKeyModifiersFromNatron()). ofxInteract.h (proposed OFX 1.6) says: "a host must set the
+// bits consistently with the key symbols it reports", and a bit is "set while a key that the host
+// would report in kOfxPropKeySym with one of the key symbols of that modifier is down [...]
+// kOfxKeyModifierMeta: Meta, reported as kOfxKey_Meta_L or kOfxKey_Meta_R". "No other key sets a
+// bit: [...] nor the keys reported as kOfxKey_Super_L/R or kOfxKey_Hyper_L/R".
 // - xcb (X11): when Qt::MetaModifier is the Super modifier (the usual case, Mod4), Qt itself reports
 //   the Super keys as Qt::Key_Meta (QXcbKeyboard::resolveMaskConflicts() sets m_superAsMeta, which
 //   QXkbCommon::keysymToQtKey() uses). If a layout has a separate Meta modifier, Qt::MetaModifier is
