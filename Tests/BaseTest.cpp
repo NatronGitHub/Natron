@@ -139,6 +139,13 @@ BaseTest::TearDown()
     appPTR->setNumberOfThreads(0);
     ///Caches may have launched some threads to delete images, wait for them to be done
     QThreadPool::globalInstance()->waitForDone();
+    // The next tests get an empty project with the default format and frame range, as after
+    // NatronTest::ProjectResetScope: these tests set the format (200x200 and others) and the frame range, and left
+    // their nodes, so that a later test that renders a window of a generator in the default HD format, such as
+    // CUDARender.NoCPUPluginUnderTilesAndThreadFunctions, failed when it ran after them.
+    if ( AppInstancePtr app = getApp() ) {
+        app->getProject()->resetProject();
+    }
 }
 
 NodePtr
@@ -697,4 +704,37 @@ TEST_F(BaseTest, SimpleNodeConnections) {
     disconnectNodes(generator, writer, true);
     disconnectNodes(generator, writer, false);
     connectNodes(generator, writer, 0, true);
+}
+
+// BaseTest::TearDown() resets the project, so that a test does not get the nodes, the format and the frame range that
+// the tests before it left (GenerateDot and the ProjectFormat* tests leave them), whatever the order the tests run in.
+TEST_F(BaseTest, TearDownResetsTheProject)
+{
+    ProjectPtr project = getApp()->getProject();
+    KnobIPtr frameRange = project->getKnobByName("frameRange");
+    ASSERT_TRUE( bool(frameRange) );
+    KnobInt* range = dynamic_cast<KnobInt*>( frameRange.get() );
+    ASSERT_TRUE(range);
+    KnobIPtr formatKnob = project->getKnobByName("outputFormat");
+    ASSERT_TRUE( bool(formatKnob) );
+    KnobChoice* formatChoice = dynamic_cast<KnobChoice*>( formatKnob.get() );
+    ASSERT_TRUE(formatChoice);
+    Format defaultFormat;
+    ASSERT_TRUE( project->getProjectFormatAtIndex(formatChoice->getDefaultValue(0), &defaultFormat) );
+    ASSERT_NE( 64, defaultFormat.width() );
+
+    // what the tests of BaseTest leave: a node, a small format and a frame range
+    ASSERT_TRUE( bool( createNode(_generatorPluginID) ) );
+    resetProjectFormat( project, Format(0, 0, 64, 48, "BaseTestTearDown", 1.) );
+    range->setValue(range->getDefaultValue(0) + 2, ViewSpec::all(), 0);
+    range->setValue(range->getDefaultValue(1) + 6, ViewSpec::all(), 1);
+    ASSERT_FALSE( project->getNodes().empty() );
+    expectProjectFormat(project, 64, 48, 1.);
+
+    TearDown();
+
+    EXPECT_TRUE( project->getNodes().empty() ) << project->getNodes().size() << " nodes left after TearDown()";
+    expectProjectFormat( project, defaultFormat.width(), defaultFormat.height(), defaultFormat.getPixelAspectRatio() );
+    EXPECT_EQ( range->getDefaultValue(0), range->getValue(0) );
+    EXPECT_EQ( range->getDefaultValue(1), range->getValue(1) );
 }

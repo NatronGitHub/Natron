@@ -713,6 +713,16 @@ TEST_F(CUDARender, NoCPUPluginUnderTilesAndThreadFunctions)
          !NatronTestPlugin::requireTestPlugins({ kTileFetcher, kNatronTestPluginGenerator }) ) {
         return;
     }
+    // the generator's RoD is the project format, which the windows rendered below fit in, whatever the tests before
+    // this one left; destroyed last, the scope resets the project after the nodes
+    NatronTest::ProjectResetScope resetProject;
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    project->setAutoSetProjectFormatEnabled(true); // setOrAddProjectFormat() only changes a format that may be auto-set
+    project->setOrAddProjectFormat( Format(0, 0, 1024, 512, "CUDARender", 1.) );
+    Format format;
+    project->getProjectDefaultFormat(&format);
+    ASSERT_TRUE( (format.width() == 1024) && (format.height() == 512) ) << format.width() << "x" << format.height();
     {
         NatronTest::NodeScope nodes;
         NodePtr generator = nodes.create(kNatronTestPluginGenerator);
