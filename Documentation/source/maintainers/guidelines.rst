@@ -1289,12 +1289,15 @@ Reviews
   external comments once, all together, with the cycle's push. When a
   reviewer finds a fix incomplete, its thread is reopened with the next
   cycle's post.
-- **Unresolved findings become issues.** A bug or a question that a pull
-  request or its review finds and does not resolve itself (a declined
-  finding, a pre-existing bug, an open decision) becomes an issue: labelled
-  ``type:bug`` for a bug, ``decision-needed`` for anything that needs the
-  maintainer's input (a question or a decision); the final reconciled review
-  links it.
+- **Found bugs are fixed, not filed.** A bug that a pull request or its
+  review finds on the way (a pre-existing bug, a finding that is a bug) is
+  fixed in the same pull request, in its own commit with its test, so that
+  solving issues creates no new ones. Where `Pull requests`_ asks for a
+  separate pull request (an Engine change, a shared submodule), the fix goes
+  into a pull request that this one is stacked on or bumps. Only what the
+  pull request can't resolve becomes an issue: an upstream bug, drafted as
+  described under `Issues`_, or a question or a decision for the maintainer,
+  labelled ``decision-needed``; the final reconciled review links it.
 - **Weekly code review, after the weekly runs,** in every repository. It
   starts on Sundays at 07:43 (Paris time) and waits until the repository's
   weekly runs have finished, polling at most every 15 minutes, until 15:00 at
@@ -2051,3 +2054,8 @@ and the rule each one replaced, so that the rules themselves need no dates:
        switch, and a refactor of a GPU kernel keeps the output within a few
        ulp on the same device. The compatibility options and the
        ``<PLUGIN>_<XX>_COMPAT`` blocks get no GPU path.
+   * - 2026-12-23
+     - A bug that a pull request or its review finds is fixed in the same
+       pull request, in its own commit with its test; only an upstream bug or
+       a question for the maintainer becomes an issue (it replaced
+       "unresolved findings become issues", 2026-11-29).
