@@ -194,6 +194,8 @@ public:
 
     NodeClipBoard& getNodeClipBoard();
     virtual void reloadStylesheets() OVERRIDE FINAL;
+    virtual void reloadScriptEditorColors() OVERRIDE FINAL;
+    virtual void repaintAllWidgets() OVERRIDE FINAL;
     virtual void reloadScriptEditorFonts() OVERRIDE FINAL;
 
     void clearNodeClipBoard();
@@ -222,6 +224,7 @@ public Q_SLOTS:
 
     void onFontconfigCacheUpdateFinished();
     void onFontconfigTimerTriggered();
+    void onAppearanceTimerTriggered();
 
 #ifdef Q_OS_DARWIN
 Q_SIGNALS:

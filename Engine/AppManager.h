@@ -650,7 +650,17 @@ public:
 
     int isProjectAlreadyOpened(const std::string& projectFilePath) const;
 
+    // A change of an appearance preference (Settings::onKnobValueChanged()). The GUI applies it at the next pass of
+    // the event loop, once for all the changes made until then: the colour selector makes one per mouse move, and
+    // restyling every widget of the application takes much longer than that.
+    // the colours of the application stylesheet and palette, and the stylesheet file
     virtual void reloadStylesheets() {}
+
+    // the colours of the syntax highlighting of the Script Editor
+    virtual void reloadScriptEditorColors() {}
+
+    // the colours that the widgets read when they paint (timeline, curve editor, dope sheet, sliders)
+    virtual void repaintAllWidgets() {}
 
 #ifdef __NATRON_WIN32__
     void registerUNCPath(const QString& path, const QChar& driveLetter);

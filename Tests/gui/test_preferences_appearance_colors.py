@@ -1,7 +1,14 @@
-# Preferences (found with #3252, https://github.com/NatronGitHub/Natron/issues/3252): the colours of
-# Preferences > Appearance apply as soon as they are changed. The Expression colour (the background of a
-# parameter driven by an expression) is one of the colours of the application stylesheet: changing it gives the
-# stylesheet its new value, as the other stylesheet colours do.
+# Preferences (#3252, https://github.com/NatronGitHub/Natron/issues/3252): the colours of Preferences > Appearance
+# apply as soon as they are changed, without restyling the application once per change.
+# - The colour selector makes one change per mouse move: the changes made in one pass of the event loop restyle
+#   every widget once, at the next pass, with the last colour. Restyling takes seconds with the Preferences
+#   window open (thousands of widgets), so restyling for each change made a click take seconds.
+# - Changes that give the same stylesheet (a colour changed and set back) restyle nothing.
+# - The colours read when the widgets paint (curve editor, timeline...) and those of the Script Editor change
+#   no stylesheet colour: they restyle nothing either, and apply all the same (the timeline paints again, the
+#   Script Editor highlights its text in the new colours).
+# - The Expression colour (the background of a parameter driven by an expression) is one of the colours of the
+#   application stylesheet: changing it gives the stylesheet its new value, as the other stylesheet colours do.
 import NatronGuiTest
 from natrontest import *
 
@@ -23,12 +30,40 @@ def set_color(name, r, g, b):
 
 
 def values(name):
+    """The red, green and blue values of the colour preference name."""
     param = settings.getParam(name)
     return [param.getValue(i) for i in range(3)]
 
 
 def restore(name, rgb_values):
+    """Sets the colour preference name back to rgb_values, as values(name) gave them."""
     settings.getParam(name).set(rgb_values[0], rgb_values[1], rgb_values[2], 1.)
+
+
+class Events(QtCore.QObject):
+    """Counts the events of one type that a widget gets."""
+
+    def __init__(self, event_type):
+        super(Events, self).__init__()
+        self.event_type = event_type
+        self.count = 0
+
+    def eventFilter(self, obj, event):
+        if event.type() == self.event_type:
+            self.count += 1
+        return False
+
+
+def only_widget(class_name):
+    """The widget of class Natron::class_name, of which there is one."""
+    found = find_widgets(lambda w: w.metaObject().className() == "Natron::" + class_name)
+    check(len(found) == 1, "%s widgets: %d" % (class_name, len(found)))
+    return found[0]
+
+
+def close_rgb(color, r, g, b):
+    """Whether the QColor color is the 8-bit colour (r, g, b), within rounding."""
+    return max(abs(color.red() - r), abs(color.green() - g), abs(color.blue() - b)) <= 1
 
 
 expr = values("exprColor")
@@ -38,3 +73,92 @@ check(rgb(21, 43, 65) in qapp.styleSheet(), "the stylesheet doesn't have the new
 restore("exprColor", expr)
 wait_idle()
 check(rgb(21, 43, 65) not in qapp.styleSheet(), "the stylesheet still has the changed Expression colour")
+
+open_preferences()
+show_preferences_page("Appearance")
+window = preferences_window()
+changes = Events(QtCore.QEvent.StyleChange)  # the restyles (Qt sends it when the stylesheet changes)
+window.installEventFilter(changes)
+sunken = values("sunken")
+
+# one change: the window is restyled, and the stylesheet has the colour
+set_color("sunken", 30, 31, 32)
+wait_idle()
+once = changes.count
+check(once > 0, "a change of the Sunken colour didn't restyle the Preferences window")
+check(rgb(30, 31, 32) in qapp.styleSheet(), "the stylesheet doesn't have the new Sunken colour")
+
+# 20 changes in one pass of the event loop, as a drag in the colour selector queues them: restyled once, after
+changes.count = 0
+for i in range(20):
+    set_color("sunken", 40 + i, 41, 42)
+check(changes.count == 0, "restyled %d times during the changes, before the event loop ran" % changes.count)
+wait_idle()
+check(changes.count == once, "20 changes restyled the window %d times, one change %d times" % (changes.count, once))
+check(rgb(59, 41, 42) in qapp.styleSheet(), "the stylesheet doesn't have the last Sunken colour")
+
+# changed and set back in one pass: the same stylesheet, nothing restyled
+changes.count = 0
+set_color("sunken", 1, 2, 3)
+set_color("sunken", 59, 41, 42)
+wait_idle()
+check(changes.count == 0, "the same stylesheet restyled the window %d times" % changes.count)
+
+# the colours read when painting and those of the Script Editor: nothing restyled, the stylesheet is the same
+sheet = qapp.styleSheet()
+for name in ("curveEditorBG", "timelineBG", "keywordColor"):
+    before = values(name)
+    changes.count = 0
+    set_color(name, 5, 6, 7)
+    wait_idle()
+    check(changes.count == 0, "a change of %s restyled the window %d times" % (name, changes.count))
+    check(qapp.styleSheet() == sheet, "a change of %s changed the stylesheet" % name)
+    restore(name, before)
+    wait_idle()
+
+
+# and they apply: the timeline paints again with its new background colour (without the Preferences window, which
+# is restyled for a stylesheet colour, nothing else would repaint it)...
+timeline = only_widget("TimeLineGui")
+paints = Events(QtCore.QEvent.Paint)
+timeline.installEventFilter(paints)
+wait_idle()
+paints.count = 0
+wait_idle()
+idle = paints.count
+before = values("timelineBG")
+set_color("timelineBG", 5, 6, 7)
+wait_idle()
+check(paints.count > idle, "the timeline painted %d times after a change of its colour, %d times idle"
+      % (paints.count, idle))
+timeline.removeEventFilter(paints)
+restore("timelineBG", before)
+wait_idle()
+
+# ... and the Script Editor highlights the keywords in their new colour
+editor = only_widget("InputScriptTextEdit")
+editor.setPlainText("def f():\n    pass\n")
+
+
+def keyword_color():
+    """The colour of the first word of the Script Editor input, a keyword."""
+    block = editor.document().firstBlock()
+    ranges = block.layout().formats() if hasattr(block.layout(), "formats") else block.layout().additionalFormats()
+    found = [f.format.foreground().color() for f in ranges if f.start == 0 and f.length >= 3]
+    check(len(found) == 1, "formats of the keyword: %d" % len(found))
+    return found[0]
+
+
+before = values("keywordColor")
+set_color("keywordColor", 5, 6, 7)
+wait_idle()
+color = keyword_color()
+check(close_rgb(color, 5, 6, 7), "the keyword is in %s after a change of the keyword colour" % color.name())
+restore("keywordColor", before)
+wait_idle()
+check(not close_rgb(keyword_color(), 5, 6, 7), "the keyword is still in the changed colour")
+
+window.removeEventFilter(changes)
+restore("sunken", sunken)
+preferences_button("Discard").click()
+wait_idle()

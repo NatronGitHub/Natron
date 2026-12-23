@@ -2790,11 +2790,25 @@ Settings::onKnobValueChanged(KnobI* k,
                   ( k == _textColor.get() ) ||
                   ( k == _altTextColor.get() ) ||
                   ( k == _exprColor.get() ) ||
-                  ( k == _timelinePlayheadColor.get() ) ||
+                  ( k == _interpolatedColor.get() ) ||
+                  ( k == _keyframeColor.get() ) ) ) {
+        // the colours of the application stylesheet and palette (Gui::loadStyleSheet())
+        appPTR->reloadStylesheets();
+    } else if ( !_restoringSettings &&
+                ( ( k == _keywordColor.get() ) ||
+                  ( k == _operatorColor.get() ) ||
+                  ( k == _curLineColor.get() ) ||
+                  ( k == _braceColor.get() ) ||
+                  ( k == _defClassColor.get() ) ||
+                  ( k == _stringsColor.get() ) ||
+                  ( k == _commentsColor.get() ) ||
+                  ( k == _selfColor.get() ) ||
+                  ( k == _numbersColor.get() ) ) ) {
+        appPTR->reloadScriptEditorColors();
+    } else if ( !_restoringSettings &&
+                ( ( k == _timelinePlayheadColor.get() ) ||
                   ( k == _timelineBoundsColor.get() ) ||
                   ( k == _timelineBGColor.get() ) ||
-                  ( k == _interpolatedColor.get() ) ||
-                  ( k == _keyframeColor.get() ) ||
                   ( k == _trackerKeyframeColor.get() ) ||
                   ( k == _cachedFrameColor.get() ) ||
                   ( k == _diskCachedFrameColor.get() ) ||
@@ -2806,17 +2820,9 @@ Settings::onKnobValueChanged(KnobI* k,
                   ( k == _dopeSheetEditorKnobSectionBackgroundColor.get() ) ||
                   ( k == _dopeSheetEditorScaleColor.get() ) ||
                   ( k == _dopeSheetEditorGridColor.get() ) ||
-                  ( k == _keywordColor.get() ) ||
-                  ( k == _operatorColor.get() ) ||
-                  ( k == _curLineColor.get() ) ||
-                  ( k == _braceColor.get() ) ||
-                  ( k == _defClassColor.get() ) ||
-                  ( k == _stringsColor.get() ) ||
-                  ( k == _commentsColor.get() ) ||
-                  ( k == _selfColor.get() ) ||
-                  ( k == _sliderColor.get() ) ||
-                  ( k == _numbersColor.get() ) ) ) {
-        appPTR->reloadStylesheets();
+                  ( k == _sliderColor.get() ) ) ) {
+        // read when the widgets paint: not in the stylesheet, which a restyle of every widget would apply
+        appPTR->repaintAllWidgets();
     } else if ( k == _qssFile.get() ) {
         appPTR->reloadStylesheets();
     } else if ( k == _hostName.get() ) {
