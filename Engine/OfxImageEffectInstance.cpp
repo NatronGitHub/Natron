@@ -1248,9 +1248,12 @@ OfxImageEffectInstance::editBegin(const std::string & name)
 {
     // name: "label to attach to any undo/redo string"
     // The spec (ofxParam.h) allows edit blocks in kOfxActionInstanceChanged and in the interact actions. Natron only
-    // supports undo blocks on the Qt main thread: a block opened on another thread (e.g. by a kOfxActionInstanceChanged
-    // that Natron calls off the main thread, where the changes are not grouped) is ignored, and could otherwise be ended
-    // by the main thread while that action runs.
+    // supports undo blocks on the Qt main thread: a block opened on another thread is ignored, and could otherwise be
+    // ended by the main thread while the action that opened it runs. Natron calls kOfxActionInstanceChanged on the main
+    // thread (a value set on another thread is handled there, KnobHolder::endChanges()), except for the tracker's
+    // pattern-matching mode, whose tracking threads call it for the track buttons (TrackMarkerPM::trackMarker(), through
+    // EffectInstance::onKnobValueChanged_public(), which doesn't assert the main thread as KnobHolder's does; see
+    // threading.rst).
     if ( QThread::currentThread() != qApp->thread() ) {
         static std::once_flag warned;
         std::call_once(warned, [] {

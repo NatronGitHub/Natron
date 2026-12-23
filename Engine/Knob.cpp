@@ -8090,7 +8090,8 @@ KnobHolder::onKnobValueChanged_public(KnobI* k,
                                       ViewSpec view,
                                       bool originatedFromMainThread)
 {
-    ///cannot run in another thread.
+    // Main thread only: a value set on another thread is handled there (endChanges()). EffectInstance overrides this
+    // without the assertion, for the tracker's pattern-matching threads (TrackMarkerPM::trackMarker()).
     assert( QThread::currentThread() == qApp->thread() );
     if (!_imp->knobsInitialized) {
         return false;
