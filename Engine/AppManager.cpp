@@ -3902,6 +3902,8 @@ addedPythonModules()
 
     return modules;
 }
+
+AppManager::ProjectGuiPythonWriter projectGuiPythonWriter = nullptr;
 } // anonymous namespace
 
 void
@@ -3909,6 +3911,18 @@ AppManager::addBuiltinPythonModule(const char* name,
                                    PythonModuleInitFunction init)
 {
     addedPythonModules().push_back( std::make_pair(name, init) );
+}
+
+void
+AppManager::setProjectGuiPythonWriter(ProjectGuiPythonWriter writer)
+{
+    projectGuiPythonWriter = writer;
+}
+
+AppManager::ProjectGuiPythonWriter
+AppManager::getProjectGuiPythonWriter()
+{
+    return projectGuiPythonWriter;
 }
 
 void
