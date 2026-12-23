@@ -2016,6 +2016,20 @@ Project::saveProjectInternal(const QString & path,
         QThread::msleep(200 * attempt);
     }
 
+    if (fileFormat == eProjectFileFormatPython) {
+        // The Python format has no window layout and no viewer settings: say that the file lacks them (#1937), in the
+        // GUI, which has them, and in background mode if the loaded file had them (it keeps them for the .ntp saves)
+        const std::shared_ptr<ProjectGuiSerialization> kept = _imp->guiDataWithoutGui;
+        const bool hasDroppedGuiData = !getApp()->isBackground() ||
+                                       ( kept && ( !kept->getViewersProjections().empty() || !kept->getGuiLayout()._windows.empty() ||
+                                                   !kept->getGuiLayout()._layout.empty() ) );
+        if (hasDroppedGuiData) {
+            getApp()->appendPlainTextToScriptEditor( tr("%1: the Python project format doesn't keep the window layout and the viewer settings: "
+                                                        "they are not saved in this file (save a .%2 project to keep them).")
+                                                     .arg( filePath, QString::fromUtf8(NATRON_PROJECT_FILE_EXT) ).toStdString() );
+        }
+    }
+
     if ( !backupErrors.isEmpty() && warnings ) {
         // The project was saved, but its previous versions may not have been kept
         warnings->append( tr("The project was saved to %1, but its backups could not be updated:").arg(filePath) );

@@ -214,7 +214,9 @@ Limitations
   NatronRenderer doesn't create Viewers: it keeps those of a project, and a Python project sets
   their positions and inputs with
   :meth:`Group.setViewerWithoutGui()<NatronEngine.Group.setViewerWithoutGui>` when the Viewer is
-  *None*.
+  *None*. Saving a project that has a window layout or viewer settings as Python (in the GUI, or a
+  *.ntp* file with them in NatronRenderer) writes in the Script Editor, or on the standard output,
+  that the file doesn't keep them.
 - What the script of a PyPlug does when it makes a node, and its callbacks. The script writes each
   PyPlug node, edited or not, as a Group with all its parameters and its nodes, PyPlugs inside it
   included, then makes it that PyPlug again with
