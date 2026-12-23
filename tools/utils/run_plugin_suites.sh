@@ -27,7 +27,8 @@
 #   NAME-plugins-<repository>.log   its output (the tail of each failed test's log included)
 #   NAME-plugins-<repository>.txt   its summary.txt (openfx-gmic's: a "<test>: PASS|FAIL|SKIP, <n> s"
 #                                   line per test, or KNOWN FAIL or UNEXPECTED PASS for a test of its
-#                                   known_failures/; openfx-misc's: pytest's last report line)
+#                                   known_failures/; openfx-misc's: pytest's last report line,
+#                                   then a "<test>: PASS|FAIL|SKIP, <n> s" line per GUI test)
 #   NAME-plugins-<repository>/      its work directory: each test's log, screenshots, outputs and
 #                                   test HOME (with the plug-in's own files), not Natron's caches
 # Exit status: 0 if every suite passed, 1 if a suite failed or there is none, 2 on a usage error.
