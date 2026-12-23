@@ -1988,6 +1988,34 @@ protected:
 
     void setGuiCurveHasChanged(ViewSpec view, int dimension, bool changed);
     bool hasGuiCurveChanged(ViewSpec view, int dimension) const;
+
+    /**
+     * @brief Whether an edit of the keyframes changes the GUI curve (during a render, or during a render to disk that
+     * listens to this parameter: holdForDiskRender()) rather than the internal one.
+     * Before an edit of the internal curve, the values queued during the last render are set when a set would set
+     * them (setQueuedValuesBeforeKeyframeEdit(), as Knob<T>::setValue()): they are applied after the render, when the
+     * main thread handles Node::dequeueActions(), and would otherwise be applied after the edit (#1955).
+     **/
+    bool useGuiCurveForKeyframeEdit();
+
+    /**
+     * @brief The same for Knob<T>::setKeyFrame() and onKeyFrameSet() (Set Key, a pasted key), which also use the GUI
+     * curve of a knob without a holder.
+     **/
+    bool useGuiCurveForKeyFrameSet();
+
+    /**
+     * @brief Sets the values queued during the last render (dequeueValuesSet()) before an edit of the internal curve,
+     * when a set would set them: not during a render (a parameter without a GUI edits its internal curve then).
+     **/
+    void setQueuedValuesBeforeKeyframeEdit();
+
+    /**
+     * @brief Whether the curve that a keyframe edit changes (the GUI curve if useGuiCurve, see
+     * useGuiCurveForKeyframeEdit(), else the internal one) is animated.
+     **/
+    bool isEditedCurveAnimated(bool useGuiCurve, ViewSpec view, int dimension) const;
+
     void clearExpressionsResultsIfNeeded(std::map<int, Natron::ValueChangedReasonEnum>& modifiedDimensions);
 
     /**
