@@ -21,6 +21,8 @@
 //   created afterwards with the same name.
 // - #1855: two live nodes never share a cache ID, in any group or project of the process, so that the cleanup of
 //   one never removes the entries of the other; a project opened again keeps its cache IDs.
+// - #2173: two projects opened one after the other (in one session or in two) don't share cache IDs either: the
+//   entries that the disk cache and the viewer cache keep for one are not removed by the other, nor given to it.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -38,7 +40,9 @@
 
 #include <gtest/gtest.h>
 
+#include <QtCore/QFile>
 #include <QtCore/QTemporaryDir>
+#include <QtCore/QThread>
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
@@ -128,6 +132,64 @@ pasteNode(const NodeSerializationPtr& serialization,
     }
 
     return node;
+}
+
+// The entries of a node in the disk cache and in the viewer cache, the two caches restored in the next session
+struct PersistentEntries
+{
+    ImageKey imageKey;
+    FrameKey frameKey;
+    ImagePtr image;
+    FrameEntryPtr texture;
+
+    explicit PersistentEntries(const NodePtr& node)
+        : imageKey( node.get(), node->getHashValue(), false, 0., ViewIdx(0), 1., false, false )
+        , frameKey( node.get(), 1, node->getHashValue(), 1., 1., (int)eViewerColorSpaceSRGB, (int)eImageBitDepthByte,
+                    (int)eDisplayChannelsRGB, ViewIdx(0), TextureRect(0, 0, 16, 16, 1, 1.), 0, "Input1",
+                    ImagePlaneDesc::getRGBAComponents(), std::string(), false, false )
+    {
+    }
+
+    // Puts the entries in the caches
+    void create()
+    {
+        ASSERT_FALSE( appPTR->getImageOrCreate_diskCache(imageKey, makeImageParams(), &image) );
+        ASSERT_TRUE( bool(image) );
+        image->allocateMemory();
+        const RectI bounds(0, 0, 16, 16);
+        FrameParamsPtr params = std::make_shared<FrameParams>(bounds, (int)eImageBitDepthByte, bounds, ImagePtr());
+        ASSERT_FALSE( appPTR->getTextureOrCreate(frameKey, params, NULL, &texture) );
+        ASSERT_TRUE( bool(texture) );
+        texture->allocateMemory();
+    }
+
+    // The entries that a lookup with these keys finds
+    std::list<ImagePtr> images() const
+    {
+        std::list<ImagePtr> ret;
+        appPTR->getImage_diskCache(imageKey, &ret);
+
+        return ret;
+    }
+
+    std::list<FrameEntryPtr> textures() const
+    {
+        std::list<FrameEntryPtr> ret;
+        appPTR->getTexture(frameKey, &ret);
+
+        return ret;
+    }
+};
+
+// A new project, whose creation time differs from the given one, as for any two projects created at different times
+void
+newProjectCreatedAfter(const ProjectPtr& project,
+                       qint64 creationTime)
+{
+    do {
+        QThread::msleep(2);
+        project->resetProject();
+    } while (project->getProjectCreationTime() == creationTime);
 }
 
 // Each cache ID of the nodes of the projects, with the first node that has it: a failure names both nodes
@@ -323,4 +385,131 @@ TEST(CacheIDUnique, ProjectOpenedAgainKeepsItsCacheIDs)
     NodePtr loaded = project->getNodeByName(scriptName);
     ASSERT_TRUE( bool(loaded) );
     EXPECT_EQ( cacheID, loaded->getCacheID() );
+}
+
+// #2173: the cache IDs were unique within one process only. Two projects with a node of the same name, opened one
+// after the other, gave it the same cache ID, also in another session (the disk cache and the viewer cache are
+// restored when Natron starts). A change of the node of the second project then removed the entries of the first
+// project's node from these caches. The hashes of their images differ (they include the creation time of the
+// project), so the second project never finds the first one's images. Viewer nodes exist only with a GUI (a project's
+// Viewers are data in background mode, AppInstance::createNodeInternal()), so the test puts a texture of the Dot in
+// the viewer cache and removes the textures of the second project's Dot as a change of a Viewer does
+// (Node::removeAllImagesFromCacheWithMatchingIDAndDifferentKey()).
+TEST(CacheIDUnique, TwoProjectsInSequence)
+{
+    NatronTest::ProjectResetScope resetProject; // removes the nodes, also when an ASSERT fails
+    // No trim of the caches, whatever memory the machine has free (MemoryPressureMonitor)
+    NatronTest::ScopedMemoryPressure noPressure(eMemoryPressureLevelNormal);
+    ASSERT_TRUE( noPressure.isValid() );
+    appPTR->waitForCacheThreads();
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const QString name = QString::fromUtf8("first.ntp");
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    newProjectCreatedAfter( project, project->getProjectCreationTime() );
+
+    // The first project, saved with the entries of its node in the caches, then closed (the entries stay)
+    NodePtr first = NatronTest::createNode(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE( bool(first) );
+    const std::string scriptName = first->getScriptName();
+    const std::string firstCacheID = first->getCacheID();
+    PersistentEntries firstEntries(first);
+    firstEntries.create();
+    if ( HasFatalFailure() ) {
+        return;
+    }
+    ASSERT_TRUE( project->saveProject(dir, name, 0) );
+    const qint64 firstCreationTime = project->getProjectCreationTime();
+    first.reset();
+    newProjectCreatedAfter(project, firstCreationTime);
+
+    // The second project, with the same graph
+    NodePtr second = NatronTest::createNode(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE( bool(second) );
+    ASSERT_EQ( scriptName, second->getScriptName() );
+    EXPECT_NE( firstCacheID, second->getCacheID() );
+    {
+        const PersistentEntries secondEntries(second);
+        EXPECT_TRUE( secondEntries.images().empty() ) << "the second project got the image of the first one";
+        EXPECT_TRUE( secondEntries.textures().empty() ) << "the second project got the texture of the first one";
+    }
+    // A change of the node of the second project removes the entries of its node that have another hash: from the
+    // disk cache, and from the viewer cache as for a Viewer
+    second->incrementKnobsAge();
+    appPTR->removeAllTexturesFromCacheWithMatchingIDAndDifferentKey( second.get(), second->getHashValue() );
+    appPTR->waitForCacheThreads();
+    second.reset();
+
+    // The first project opened again finds the entries of its node
+    ASSERT_TRUE( project->loadProject(dir, name) );
+    NodePtr loaded = project->getNodeByName(scriptName);
+    ASSERT_TRUE( bool(loaded) );
+    EXPECT_EQ( firstCacheID, loaded->getCacheID() );
+    const PersistentEntries loadedEntries(loaded);
+    const std::list<ImagePtr> images = loadedEntries.images();
+    EXPECT_EQ( 1u, images.size() ) << "the change of the second project removed the disk cache entry of the first one";
+    EXPECT_TRUE( !images.empty() && images.front() == firstEntries.image );
+    const std::list<FrameEntryPtr> textures = loadedEntries.textures();
+    EXPECT_EQ( 1u, textures.size() ) << "the change of the second project removed the viewer cache entry of the first "
+                                        "one";
+    EXPECT_TRUE( !textures.empty() && textures.front() == firstEntries.texture );
+
+    // Its entries are removed, also when an EXPECT failed: the next tests must not see them
+    appPTR->removeAllCacheEntriesForHolder(loaded.get(), true);
+}
+
+// #2173: the cache IDs that Natron 2.5 saved have no prefix of the project (they are the fully qualified names of the
+// nodes): the nodes get new ones, with the prefix, the same each time the project is opened (2.6 doesn't restore the
+// disk caches of 2.5, whose cache version differs). A node copied from another project gets a new one too.
+TEST(CacheIDUnique, CacheIDsOfOtherProjectsAreReplaced)
+{
+#ifdef NATRON_TESTS_DATA_DIR
+    const QString dataFile = QString::fromUtf8(NATRON_TESTS_DATA_DIR "/ProjectFileFormat-2.5.ntp");
+#else
+    const QString dataFile;
+#endif
+    if ( dataFile.isEmpty() || !QFile::exists(dataFile) ) {
+        NatronTest::skip("Tests/data not found");
+
+        return;
+    }
+    NatronTest::ProjectResetScope resetProject; // removes the nodes, also when an ASSERT fails
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const QString name = QString::fromUtf8("p.ntp");
+    ASSERT_TRUE( QFile::copy( dataFile, dir + name ) );
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+
+    std::map<std::string, std::string> firstLoad; // fully qualified name -> cache ID
+    for (int pass = 0; pass < 2; ++pass) {
+        SCOPED_TRACE(pass ? "opened again" : "opened");
+        ASSERT_TRUE( project->loadProject(dir, name) );
+        const std::string prefix = project->getCacheIDPrefix();
+        NodesList nodes;
+        project->getNodes_recursive(nodes, false);
+        ASSERT_FALSE( nodes.empty() );
+        for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+            const std::string fullName = (*it)->getFullyQualifiedName();
+            EXPECT_EQ( prefix + fullName, (*it)->getCacheID() );
+            if (pass == 0) {
+                firstLoad[fullName] = (*it)->getCacheID();
+            } else {
+                EXPECT_EQ( firstLoad[fullName], (*it)->getCacheID() ) << fullName;
+            }
+        }
+    }
+
+    // A Dot of this project, copied into a new project
+    NodePtr dot = project->getNodeByName("Dot1");
+    ASSERT_TRUE( bool(dot) );
+    const std::string otherProjectCacheID = dot->getCacheID();
+    NodeSerializationPtr serialization = std::make_shared<NodeSerialization>(dot);
+    dot.reset();
+    newProjectCreatedAfter( project, project->getProjectCreationTime() );
+    NodePtr copy = pasteNode(serialization, project);
+    ASSERT_TRUE( bool(copy) );
+    EXPECT_EQ( project->getCacheIDPrefix() + copy->getFullyQualifiedName(), copy->getCacheID() );
+    EXPECT_NE( otherProjectCacheID, copy->getCacheID() );
 }

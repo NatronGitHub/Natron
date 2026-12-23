@@ -227,6 +227,62 @@ TEST(MissingPlugins, LoadFailsOrDeletesOrKeepsPlaceholders)
     }
 }
 
+// A placeholder saves the cache ID that its node holds, as the other nodes do, not the one of the file (#2173): in a
+// file whose cache IDs lack the prefix of the project (as Natron 2.5 saves them), every node, the placeholder included,
+// gets a cache ID with the prefix, and saving the project writes it. The placeholder used to write the file's cache
+// ID, so that a project with placeholders saved a different file than the same project with its plug-ins.
+TEST(MissingPlugins, PlaceholderSavesItsCacheID)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    NatronTest::ProjectResetScope resetProject;
+    const QByteArray cacheIDTag("<CacheID>");
+    QByteArray unprefixedB; // the cache ID of B in the file, without the prefix
+
+    {
+        NodePtr a = NatronTest::createNode(PLUGINID_NATRON_DOT);
+        NodePtr b = NatronTest::createNode(PLUGINID_NATRON_DOT);
+        ASSERT_TRUE(a && b);
+        a->setScriptName("A");
+        b->setScriptName("B");
+        ASSERT_TRUE( b->connectInput(a, 0) );
+        // the cache ID that the node got when it was made (such as Dot2), which a rename keeps
+        const std::string prefix = project->getCacheIDPrefix();
+        const std::string cacheIDB = b->getCacheID();
+        ASSERT_EQ( 0, cacheIDB.compare(0, prefix.size(), prefix) ) << cacheIDB;
+        unprefixedB = cacheIDTag + cacheIDB.substr( prefix.size() ).c_str() + "</CacheID>";
+    }
+    QString savedPath;
+    const QString name = QString::fromUtf8("cacheid.ntp");
+    ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatText ) );
+    QByteArray contents = withMissingPlugin(NatronTest::readFile(dir + name), "B", PLUGINID_NATRON_DOT);
+    contents.replace( cacheIDTag + project->getCacheIDPrefix().c_str(), cacheIDTag );
+    ASSERT_TRUE( contents.contains(unprefixedB) ) << contents.constData();
+    ASSERT_TRUE( NatronTest::writeFile(dir + name, contents) );
+    project->resetProject();
+
+    const LoadResult result = load(project, dir, name, eMissingPluginsActionPlaceholder);
+    ASSERT_TRUE(result.loaded) << result.output;
+    NodePtr a = project->getNodeByName("A");
+    NodePtr b = project->getNodeByName("B");
+    ASSERT_TRUE(a && b);
+    ASSERT_TRUE( isPlaceholder(b) );
+    const std::string prefix = project->getCacheIDPrefix();
+    EXPECT_EQ( prefix + "A", a->getCacheID() );
+    EXPECT_EQ( prefix + "B", b->getCacheID() );
+
+    ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatText ) );
+    const QByteArray saved = NatronTest::readFile(dir + name);
+    for (const NodePtr& node : { a, b }) {
+        EXPECT_TRUE( saved.contains( cacheIDTag + node->getCacheID().c_str() + "</CacheID>" ) )
+                << node->getScriptName() << "\n" << saved.constData();
+    }
+    EXPECT_FALSE( saved.contains(unprefixedB) ) << saved.constData();
+    project->resetProject();
+}
+
 // A placeholder fails to render, and so does what is downstream, with a message that names the node and its
 // plug-in; the rest of the project renders.
 TEST(MissingPlugins, PlaceholderFailsToRender)

@@ -890,6 +890,12 @@ public:
         return _key;
     }
 
+    /// Gives the entry to another holder: only the Cache does it, with its lock locked (see Cache::giveToHolderOfKey())
+    void setCacheHolderID(const std::string& holderID)
+    {
+        _key.setCacheHolderID(holderID);
+    }
+
     const std::string& getFilePath() const
     {
         return _data.getFilePath();

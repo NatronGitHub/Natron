@@ -96,14 +96,18 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
 {
     if (n) {
         if ( PlaceholderNode* placeholder = dynamic_cast<PlaceholderNode*>( n->getEffectInstance().get() ) ) {
-            // the node it stands for, as the project file has it, with the name, the connections, the links and the
-            // expressions it has now
+            // the node it stands for, as the project file has it, with the name, the connections, the links, the
+            // expressions and the cache ID it has now (the file's cache ID is replaced when it lacks the prefix of
+            // the project, or when another node holds it: see Node::initNodeScriptName()). The children that it keeps
+            // (the nodes of a missing Group or PyPlug, the tracks of a multi-instance) keep the file's cache IDs until
+            // the plug-in is back: they are not live nodes, and the load with the plug-in replaces their IDs.
             if ( const NodeSerializationPtr saved = placeholder->getSavedNode() ) {
                 placeholder->refreshSavedLinksAndExpressions();
                 *this = *saved;
                 _node = n;
                 _nodeLabel = n->getLabel_mt_safe();
                 _nodeScriptName = n->getScriptName_mt_safe();
+                _cacheID = n->getCacheID();
                 _inputs.clear();
                 // the inputs of a project of Natron 1 are by index, those of the plug-in by label: lost
                 if ( serializeInputs && saved->getOldInputs().empty() ) {

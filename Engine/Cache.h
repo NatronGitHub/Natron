@@ -683,7 +683,17 @@ public:
         ///lock the cache before reading it.
         QMutexLocker locker(&_lock);
 
-        return getInternal(key, returnValue);
+        std::list<EntryTypePtr> entries;
+        if ( !getInternal(key, &entries) ) {
+            return false;
+        }
+        // The caller may use any of them (e.g. downscale a finer one)
+        for (typename std::list<EntryTypePtr>::const_iterator it = entries.begin(); it != entries.end(); ++it) {
+            giveToHolderOfKey(*it, key);
+        }
+        returnValue->splice(returnValue->end(), entries);
+
+        return true;
     } // get
 
 private:
@@ -1226,17 +1236,16 @@ public:
             ///Be atomic, so it cannot be created by another thread in the meantime
             QMutexLocker getlocker(&_getLock);
             std::list<EntryTypePtr> entries;
-            bool didGetSucceed;
             {
                 QMutexLocker locker(&_lock);
-                didGetSucceed = getInternal(key, &entries);
-            }
-            if (didGetSucceed) {
-                for (typename std::list<EntryTypePtr>::iterator it = entries.begin(); it != entries.end(); ++it) {
-                    if (*(*it)->getParams() == *params) {
-                        *returnValue = *it;
+                if ( getInternal(key, &entries) ) {
+                    for (typename std::list<EntryTypePtr>::iterator it = entries.begin(); it != entries.end(); ++it) {
+                        if (*(*it)->getParams() == *params) {
+                            giveToHolderOfKey(*it, key);
+                            *returnValue = *it;
 
-                        return true;
+                            return true;
+                        }
                     }
                 }
             }
@@ -1901,7 +1910,7 @@ public:
         {
             QMutexLocker locker(&_lock);
             const auto isRemoved = [&holderID, time](const EntryTypePtr& entry) {
-                return entry->getKey().getCacheHolderID() == holderID && entry->getTime() == time;
+                return entry->getKey().hasCacheHolderID(holderID) && entry->getTime() == time;
             };
             removeEntriesIf(_memoryCache, isRemoved, &toDelete);
             removeEntriesIf(_diskCache, isRemoved, &toDelete);
@@ -1968,7 +1977,7 @@ private:
                                       std::list<EntryTypePtr>* toDelete)
     {
         removeEntriesIf(container, [&holderID, nodeHash, removeAll](const EntryTypePtr& entry) {
-            return entry->getKey().getCacheHolderID() == holderID &&
+            return entry->getKey().hasCacheHolderID(holderID) &&
                    (removeAll || entry->getKey().getTreeVersion() != nodeHash);
         }, toDelete);
     }
@@ -2016,13 +2025,30 @@ private:
         for (ConstCacheIterator it = container.begin(); it != container.end(); ++it) {
             const std::list<EntryTypePtr> & entries = getValueFromIterator(it);
             for (typename std::list<EntryTypePtr>::const_iterator entry = entries.begin(); entry != entries.end(); ++entry) {
-                if ( (*entry)->getKey().getCacheHolderID() == holderID ) {
+                if ( (*entry)->getKey().hasCacheHolderID(holderID) ) {
                     occupied += (*entry)->size();
                 }
             }
         }
 
         return occupied;
+    }
+
+    /**
+     * @brief A holder uses an entry that it found with its key: the entry is now the holder's. Keys are equal without
+     * their holders, so the entry may be that of another holder, e.g. a destroyed node identical to a new one (same
+     * plug-in, parameters and inputs): the removal of the destroyed node's entries, queued on the cleaner thread,
+     * would remove the entry that the new node uses (#2303). _lock must be locked, as when the cleaner thread removes
+     * the entries of a holder: the entry is either removed before the lookup, which then misses it, or moved to the
+     * new holder before the removal, which then keeps it.
+     **/
+    static void giveToHolderOfKey(const EntryTypePtr& entry,
+                                  const typename EntryType::key_type & key)
+    {
+        const std::string holderID = key.getCacheHolderID();
+        if ( !holderID.empty() && !entry->getKey().hasCacheHolderID(holderID) ) {
+            entry->setCacheHolderID(holderID);
+        }
     }
 
     bool getInternal(const typename EntryType::key_type & key,
