@@ -1100,7 +1100,9 @@ zink, llvmpipe, so it would run on the graphics card where Direct3D 12 or
 Vulkan works: ``Natron.exe`` and ``NatronRenderer.exe`` set
 ``GALLIUM_DRIVER=llvmpipe`` at start-up when ``bin/`` has an
 ``opengl32.dll`` and the user didn't set ``GALLIUM_DRIVER``
-(``Global/SoftwareOpenGL.h``).
+(``Global/SoftwareOpenGL.h``). The ``natron-tests`` job prints the OpenGL
+renderer that each plug-in GUI test got, from Qt's log, and fails unless
+they are all llvmpipe.
 
 The ``natron-tests`` job then runs Natron-Tests on Natron as users get it:
 on a fresh runner that never had MSYS2 (``windows-latest``, or
@@ -1530,10 +1532,7 @@ the installation guide tells users. Natron.exe then makes Qt use that
 unless the user set it, in ``App/NatronApp_main.cpp`` when the
 ``opengl32.dll`` it loaded is not the system's): Qt's dynamic OpenGL would
 otherwise test the system's ``opengl32.dll`` only, and the process would mix
-the two. The ARM64 zip has no software OpenGL yet, so there the GUI tests
-skip, and skips are allowed
-(``PLUGIN_SUITES_ALLOW_SKIP=1``): failures still fail the job, and
-openfx-misc's suite fails any skip. The x86_64 DMG's plug-in suites run on two
+the two. The x86_64 DMG's plug-in suites run on two
 macOS runners (see `The DMGs on GitHub`_): its headless job on
 ``macos-26-intel`` skips their GUI tests and allows skips, and its GUI job on
 ``macos-26`` (under Rosetta) runs them in full and fails on any skip; the GUI
