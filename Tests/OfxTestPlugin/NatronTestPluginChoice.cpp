@@ -104,11 +104,6 @@
 
 #include "NatronTestPluginRegistry.h"
 
-#ifndef kNatronOfxParamPropChoiceKeepsMissingOption
-// (ofxNatron.h of openfx before the property)
-#define kNatronOfxParamPropChoiceKeepsMissingOption "NatronOfxParamPropChoiceKeepsMissingOption"
-#endif
-
 namespace {
 OfxHost* gHost = 0;
 const OfxPropertySuiteV1* gPropSuite = 0;

@@ -2092,15 +2092,6 @@ OfxImageEffectDescriptor::paramDefine(const char *paramType,
     // kOfxParamPropUseHostOverlayHandle on every parameter except groups and pages.
     OFX::Host::Param::Descriptor *ret = OFX::Host::Param::SetDescriptor::paramDefine(paramType, name);
 
-    if ( ret && (std::strcmp(paramType, kOfxParamTypeChoice) == 0) ) {
-        // the Natron extension that the plug-in sets on a menu whose missing option it keeps (OfxChoiceInstance), which
-        // HostSupport declares only from the openfx version that defines it (createProperty() keeps a declared one)
-        const OFX::Host::Property::PropSpec keepsMissingOption = {
-            kNatronOfxParamPropChoiceKeepsMissingOption, OFX::Host::Property::eInt, 1, false, "0"
-        };
-        ret->getProperties().createProperty(keepsMissingOption);
-    }
-
     if (std::strcmp(paramType, kOfxParamTypeDouble2D) == 0) {
         // the type is still HostSupport's default here (kOfxParamDoubleTypePlain)
         updateHasHostOverlayHandle(*ret);

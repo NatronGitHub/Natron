@@ -44,14 +44,6 @@ CLANG_DIAG_ON(deprecated)
 #include <ofxInteract.h>
 #include <ofxhParametricParam.h>
 #include <ofxhInteract.h>
-#include <ofxNatron.h>
-
-#ifndef kNatronOfxParamPropChoiceKeepsMissingOption
-// The Natron extension of openfx's ofxNatron.h that a plug-in sets on a Choice param whose missing option it keeps
-// (the same name). Defined here, and declared on the Choice param descriptors (OfxImageEffectDescriptor::paramDefine()),
-// until the openfx submodule has it.
-#define kNatronOfxParamPropChoiceKeepsMissingOption "NatronOfxParamPropChoiceKeepsMissingOption"
-#endif
 
 #include "Engine/KnobTypes.h"
 #include "Engine/RemovedViewChoices.h"
