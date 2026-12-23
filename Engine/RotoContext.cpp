@@ -3082,6 +3082,15 @@ convertNatronImageToCairoImageForComponents(unsigned char* cairoImg,
     dstPix += ( (roi.y1 - dstBounds.y1) * stride + (roi.x1 - dstBounds.x1) );
 
     Image::ReadAccess acc = image->getReadRights();
+    // without alpha (2 or 3 channels), the colour channel that holds the coverage best (-1 if the colour is black there)
+    int colourChannel = -1;
+    if (srcNComps < 4) {
+        for (int c = 0; c < srcNComps; ++c) {
+            if ( (shapeColor[c] > 0) && ( (colourChannel < 0) || (shapeColor[c] > shapeColor[colourChannel]) ) ) {
+                colourChannel = c;
+            }
+        }
+    }
 
     for (int y = 0; y < roi.height(); ++y, dstPix += stride) {
         const PIX* srcPix = (const PIX*)acc.pixelAt(roi.x1, roi.y1 + y);
@@ -3096,12 +3105,25 @@ convertNatronImageToCairoImageForComponents(unsigned char* cairoImg,
             if (dstNComps == 1) {
                 dstPix[x] = (float)srcPix[x * srcNComps] * (255.f / maxValue);
             } else if (dstNComps == 4) {
-                if (srcNComps == 4) {
-                    //We are in the !buildUp case, do exactly the opposite that is done in convertNatronImageToCairoImageForComponents
-                    dstPix[x * dstNComps + 0] = shapeColor[2] == 0 ? 0 : (float)(srcPix[x * srcNComps + 2] * (255.f / maxValue) ) / shapeColor[2];
-                    dstPix[x * dstNComps + 1] = shapeColor[1] == 0 ? 0 : (float)(srcPix[x * srcNComps + 1] * (255.f / maxValue) ) / shapeColor[1];
-                    dstPix[x * dstNComps + 2] = shapeColor[0] == 0 ? 0 : (float)(srcPix[x * srcNComps + 0] * (255.f / maxValue) ) / shapeColor[0];
-                    dstPix[x * dstNComps + 3] = 255; //(float)srcPix[x * srcNComps + 3] * (255.f / maxValue);
+                if (srcNComps >= 2) {
+                    // We are in the !buildUp case, do exactly the opposite that is done in
+                    // convertCairoImageToNatronImageForInverted_noColor(): Cairo draws grey levels (the coverage), which
+                    // that function writes to alpha, and multiplied by the colour of the stroke to the colour channels.
+                    // The coverage is read back from alpha (4 channels), or from the channel of the largest component
+                    // of the colour over that component (2 or 3 channels), as copyImageToCoverage() does, and rounded
+                    // to the level it came from, so that the parts painted so far are kept whatever the colour, and an
+                    // RGB or two-channel stroke image is read at its own offsets (it asserted, and read the wrong pixels).
+                    float coverage = 0.f;
+                    if (srcNComps == 4) {
+                        coverage = (float)srcPix[x * srcNComps + 3] * (255.f / maxValue);
+                    } else if (colourChannel >= 0) {
+                        coverage = (float)( srcPix[x * srcNComps + colourChannel] * (255.f / maxValue) / shapeColor[colourChannel] );
+                    }
+                    const unsigned char level = (unsigned char)std::min(std::max(coverage + 0.5f, 0.f), 255.f);
+                    dstPix[x * dstNComps + 0] = level;
+                    dstPix[x * dstNComps + 1] = level;
+                    dstPix[x * dstNComps + 2] = level;
+                    dstPix[x * dstNComps + 3] = 255;
                 } else {
                     assert(srcNComps == 1);
                     float pix = (float)srcPix[x];
