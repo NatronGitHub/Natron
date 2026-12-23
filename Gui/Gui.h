@@ -318,6 +318,8 @@ public:
 
     void loadProjectGui(const ProjectGuiSerialization& obj) const;
 
+    void saveProjectGui(ProjectGuiSerialization* obj) const;
+
     void saveProjectGui(boost::archive::xml_oarchive & archive);
     void saveProjectGui(PortableBinaryOArchive & archive);
 

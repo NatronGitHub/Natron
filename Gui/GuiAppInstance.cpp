@@ -838,6 +838,17 @@ GuiAppInstance::loadProjectGui(const ProjectGuiSerialization& obj) const
     }
 }
 
+bool
+GuiAppInstance::getProjectGuiSerialization(ProjectGuiSerialization* obj) const
+{
+    if (!_imp->_gui) {
+        return false;
+    }
+    _imp->_gui->saveProjectGui(obj);
+
+    return true;
+}
+
 void
 GuiAppInstance::saveProjectGui(boost::archive::xml_oarchive & archive)
 {

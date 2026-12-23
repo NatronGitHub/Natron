@@ -1595,6 +1595,13 @@ Gui::loadProjectGui(const ProjectGuiSerialization& obj) const
 }
 
 void
+Gui::saveProjectGui(ProjectGuiSerialization* obj) const
+{
+    assert(_imp->_projectGui);
+    obj->initialize(_imp->_projectGui);
+}
+
+void
 Gui::saveProjectGui(boost::archive::xml_oarchive & archive)
 {
     assert(_imp->_projectGui);
