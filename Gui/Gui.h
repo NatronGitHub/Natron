@@ -316,6 +316,8 @@ public:
     void loadProjectGui(bool isAutosave, boost::archive::xml_iarchive & obj) const;
     void loadProjectGui(bool isAutosave, PortableBinaryIArchive & obj) const;
 
+    void loadProjectGui(const ProjectGuiSerialization& obj) const;
+
     void saveProjectGui(boost::archive::xml_oarchive & archive);
     void saveProjectGui(PortableBinaryOArchive & archive);
 

@@ -340,6 +340,16 @@ public:
     /// while a Python project runs, its file has GUI data.
     void onGuiDataSet();
 
+    /**
+     * @brief Applies the GUI data of the project that a Python project recorded (NatronGuiRecorder): the GUI
+     * restores them as from a .ntp file (AppInstance::loadProjectGui()); without a GUI, the project keeps them, to
+     * save them with it, as those of a .ntp file. Once per project (see hasGuiDataFromCode()).
+     **/
+    void loadGuiData(const std::shared_ptr<ProjectGuiSerialization>& obj);
+
+    /// whether loadGuiData() was called since the project was loaded or reset (it can't be called again)
+    bool hasGuiDataFromCode() const WARN_UNUSED_RETURN;
+
     /// Whether something in the project file was not loaded, so that saving would lose it (set before
     /// afterProjectLoad; warnings don't set it). See App.projectLoadedWithErrors() in App.rst.
     bool fileLoadedWithErrors() const WARN_UNUSED_RETURN;

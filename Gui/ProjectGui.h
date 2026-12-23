@@ -74,6 +74,9 @@ public:
     template<class Archive>
     void load(bool isAutosave, Archive & ar);
 
+    /// restores the GUI data obj (of a .ntp file, or recorded by a Python project)
+    void restore(bool isAutosave, const ProjectGuiSerialization& obj);
+
     void registerNewColorPicker(KnobColorPtr knob);
 
     void removeColorPicker(KnobColorPtr knob);

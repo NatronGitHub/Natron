@@ -111,6 +111,8 @@ public:
     // Null if the file had none. Main thread only (background mode has no auto-save): saves don't run
     // concurrently, nor during a load.
     std::shared_ptr<ProjectGuiSerialization> guiDataWithoutGui;
+    // GUI data were given in code (Project::loadGuiData()) since the project was loaded or reset: once only. Main thread only
+    bool guiDataLoadedFromCode = false;
     bool fileLoadedWithErrors = false; //< see Project::fileLoadedWithErrors(), protected by projectLock
     QDateTime ageSinceLastSave; //< the last time the user saved
     QDateTime lastAutoSave; //< the last time since autosave

@@ -51,6 +51,7 @@
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h" // NodeGroup, NodeCollection, NodesList
 #include "Engine/Project.h"
+#include "Engine/ProjectGuiSerialization.h"
 #include "Engine/Settings.h"
 #include "Engine/Utils.h" // convertFromPlainText
 #include "Engine/ViewerInstance.h"
@@ -1584,6 +1585,13 @@ Gui::loadProjectGui(bool isAutosave, PortableBinaryIArchive & obj) const
 {
     assert(_imp->_projectGui);
     _imp->_projectGui->load(isAutosave, obj);
+}
+
+void
+Gui::loadProjectGui(const ProjectGuiSerialization& obj) const
+{
+    assert(_imp->_projectGui);
+    _imp->_projectGui->restore(false, obj);
 }
 
 void

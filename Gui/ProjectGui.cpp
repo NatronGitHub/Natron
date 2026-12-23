@@ -300,12 +300,70 @@ ProjectGui::save(Archive & archive) const
 template void ProjectGui::save<boost::archive::xml_oarchive>(boost::archive::xml_oarchive & archive) const;
 template void ProjectGui::save<PortableBinaryOArchive>(PortableBinaryOArchive & archive) const;
 
+// restores the settings of a Viewer
+static void
+restoreViewerData(Gui* gui,
+                  ViewerInstance* viewer,
+                  const ViewerData& data,
+                  double leftBound,
+                  double rightBound)
+{
+    ViewerTab* tab = gui->getViewerTabForInstance(viewer);
+    if (!tab) {
+        return;
+    }
+    tab->setProjection(data.zoomLeft, data.zoomBottom, data.zoomFactor, 1.);
+    tab->setChannels(data.channels);
+    tab->setColorSpace(data.colorSpace);
+    tab->setGain(data.gain);
+    tab->setGamma(data.gamma);
+    tab->setUserRoIEnabled(data.userRoIenabled);
+    tab->setAutoContrastEnabled(data.autoContrastEnabled);
+    tab->setUserRoI(data.userRoI);
+    tab->setClipToProject(data.isClippedToProject);
+    tab->setRenderScaleActivated(data.renderScaleActivated);
+    tab->setMipmapLevel(data.mipmapLevel);
+    tab->setCompositingOperator( (ViewerCompositingOperatorEnum)data.wipeCompositingOp );
+    tab->setZoomOrPannedSinceLastFit(data.zoomOrPanSinceLastFit);
+    tab->setTopToolbarVisible(data.topToolbarVisible);
+    tab->setLeftToolbarVisible(data.leftToolbarVisible);
+    tab->setRightToolbarVisible(data.rightToolbarVisible);
+    tab->setPlayerVisible(data.playerVisible);
+    tab->setInfobarVisible(data.infobarVisible);
+    tab->setTimelineVisible(data.timelineVisible);
+    tab->setCheckerboardEnabled(data.checkerboardEnabled);
+    tab->setFullFrameProcessing(data.isFullFrameProcessEnabled);
+    if ( !data.layerName.empty() ) {
+        tab->setCurrentLayers( QString::fromUtf8( data.layerName.c_str() ), QString::fromUtf8( data.alphaLayerName.c_str() ) );
+    }
+
+    if (data.isPauseEnabled[0] && data.isPauseEnabled[1]) {
+        tab->setViewerPaused(true, true);
+    } else if (data.isPauseEnabled[0] && !data.isPauseEnabled[1]) {
+        tab->setViewerPaused(true, false);
+    }
+    if (data.aChoice >= 0) {
+        tab->setInputA(data.aChoice);
+    }
+    if (data.bChoice >= 0) {
+        tab->setInputB(data.bChoice);
+    }
+    if (data.version >= VIEWER_DATA_REMOVES_FRAME_RANGE_LOCK) {
+        tab->setFrameRange(data.leftBound, data.rightBound);
+        tab->setFrameRangeEdited(leftBound != data.leftBound || rightBound != data.rightBound);
+    } else {
+        tab->setFrameRange(leftBound, rightBound);
+        tab->setFrameRangeEdited(false);
+    }
+    if (!data.fpsLocked) {
+        tab->setDesiredFps(data.fps);
+    }
+    tab->setFPSLocked(data.fpsLocked);
+} // restoreViewerData
+
 static
 void
 loadNodeGuiSerialization(Gui* gui,
-                         const std::map<std::string, ViewerData > & viewersProjections,
-                         double leftBound,
-                         double rightBound,
                          const NodeGuiSerialization& serialization)
 {
     const std::string & name = serialization.getFullySpecifiedName();
@@ -355,68 +413,13 @@ loadNodeGuiSerialization(Gui* gui,
         }
     }
 
-    ViewerInstance* viewer = nGui->getNode()->isEffectViewer();
-    if (viewer) {
-        std::map<std::string, ViewerData >::const_iterator found = viewersProjections.find(name);
-        if ( found != viewersProjections.end() ) {
-            ViewerTab* tab = gui->getApp()->getGui()->getViewerTabForInstance(viewer);
-            tab->setProjection(found->second.zoomLeft, found->second.zoomBottom, found->second.zoomFactor, 1.);
-            tab->setChannels(found->second.channels);
-            tab->setColorSpace(found->second.colorSpace);
-            tab->setGain(found->second.gain);
-            tab->setGamma(found->second.gamma);
-            tab->setUserRoIEnabled(found->second.userRoIenabled);
-            tab->setAutoContrastEnabled(found->second.autoContrastEnabled);
-            tab->setUserRoI(found->second.userRoI);
-            tab->setClipToProject(found->second.isClippedToProject);
-            tab->setRenderScaleActivated(found->second.renderScaleActivated);
-            tab->setMipmapLevel(found->second.mipmapLevel);
-            tab->setCompositingOperator( (ViewerCompositingOperatorEnum)found->second.wipeCompositingOp );
-            tab->setZoomOrPannedSinceLastFit(found->second.zoomOrPanSinceLastFit);
-            tab->setTopToolbarVisible(found->second.topToolbarVisible);
-            tab->setLeftToolbarVisible(found->second.leftToolbarVisible);
-            tab->setRightToolbarVisible(found->second.rightToolbarVisible);
-            tab->setPlayerVisible(found->second.playerVisible);
-            tab->setInfobarVisible(found->second.infobarVisible);
-            tab->setTimelineVisible(found->second.timelineVisible);
-            tab->setCheckerboardEnabled(found->second.checkerboardEnabled);
-            tab->setFullFrameProcessing(found->second.isFullFrameProcessEnabled);
-            if ( !found->second.layerName.empty() ) {
-                tab->setCurrentLayers( QString::fromUtf8( found->second.layerName.c_str() ), QString::fromUtf8( found->second.alphaLayerName.c_str() ) );
-            }
-
-            if (found->second.isPauseEnabled[0] && found->second.isPauseEnabled[1]) {
-                tab->setViewerPaused(true, true);
-            } else if (found->second.isPauseEnabled[0] && !found->second.isPauseEnabled[1]) {
-                tab->setViewerPaused(true, false);
-            }
-            if (found->second.aChoice >= 0) {
-                tab->setInputA(found->second.aChoice);
-            }
-            if (found->second.bChoice >= 0) {
-                tab->setInputB(found->second.bChoice);
-            }
-            if (found->second.version >= VIEWER_DATA_REMOVES_FRAME_RANGE_LOCK) {
-                tab->setFrameRange(found->second.leftBound, found->second.rightBound);
-                tab->setFrameRangeEdited(leftBound != found->second.leftBound || rightBound != found->second.rightBound);
-            } else {
-                tab->setFrameRange(leftBound, rightBound);
-                tab->setFrameRangeEdited(false);
-            }
-            if (!found->second.fpsLocked) {
-                tab->setDesiredFps(found->second.fps);
-            }
-            tab->setFPSLocked(found->second.fpsLocked);
-        }
-    }
-
     if ( serialization.isSelected() ) {
         gui->getNodeGraph()->selectNode(nGui, true);
     }
 
     const std::list<NodeGuiSerializationPtr> & nodesGuiSerialization = serialization.getChildren();
     for (std::list<NodeGuiSerializationPtr>::const_iterator it = nodesGuiSerialization.begin(); it != nodesGuiSerialization.end(); ++it) {
-        loadNodeGuiSerialization(gui, viewersProjections, leftBound, rightBound, **it);
+        loadNodeGuiSerialization(gui, **it);
     }
 } // loadNodeGuiSerialization
 
@@ -427,15 +430,32 @@ ProjectGui::load(bool isAutosave,  Archive & archive)
     ProjectGuiSerialization obj;
 
     archive >> boost::serialization::make_nvp("ProjectGui", obj);
+    restore(isAutosave, obj);
+}
 
+// explicit template instantiations
+template void ProjectGui::load<boost::archive::xml_iarchive>(bool isAutosave, boost::archive::xml_iarchive & archive);
+template void ProjectGui::load<PortableBinaryIArchive>(bool isAutosave, PortableBinaryIArchive & archive);
+
+void
+ProjectGui::restore(bool isAutosave,
+                    const ProjectGuiSerialization& obj)
+{
+    const std::list<NodeGuiSerialization> & nodesGuiSerialization = obj.getSerializedNodesGui();
+    for (std::list<NodeGuiSerialization>::const_iterator it = nodesGuiSerialization.begin(); it != nodesGuiSerialization.end(); ++it) {
+        loadNodeGuiSerialization(_gui, *it);
+    }
+
+    // the Viewers, by the names that ProjectGuiSerialization::initialize() saves
     const std::map<std::string, ViewerData > & viewersProjections = obj.getViewersProjections();
     double leftBound, rightBound;
     _project.lock()->getFrameRange(&leftBound, &rightBound);
-
-
-    const std::list<NodeGuiSerialization> & nodesGuiSerialization = obj.getSerializedNodesGui();
-    for (std::list<NodeGuiSerialization>::const_iterator it = nodesGuiSerialization.begin(); it != nodesGuiSerialization.end(); ++it) {
-        loadNodeGuiSerialization(_gui, viewersProjections, leftBound, rightBound,  *it);
+    for (std::map<std::string, ViewerData >::const_iterator it = viewersProjections.begin(); it != viewersProjections.end(); ++it) {
+        NodePtr node = getInternalProject()->getNodeByFullySpecifiedName(it->first);
+        ViewerInstance* viewer = node ? node->isEffectViewer() : 0;
+        if (viewer) {
+            restoreViewerData(_gui, viewer, it->second, leftBound, rightBound);
+        }
     }
 
 
@@ -601,11 +621,7 @@ ProjectGui::load(bool isAutosave,  Archive & archive)
 
     _gui->getScriptEditor()->setInputScript( QString::fromUtf8( obj.getInputScript().c_str() ) );
     _gui->centerAllNodeGraphsWithTimer();
-} // load
-
-// explicit template instantiations
-template void ProjectGui::load<boost::archive::xml_iarchive>(bool isAutosave, boost::archive::xml_iarchive & archive);
-template void ProjectGui::load<PortableBinaryIArchive>(bool isAutosave, PortableBinaryIArchive & archive);
+} // restore
 
 NodesGuiList
 ProjectGui::getVisibleNodes() const
