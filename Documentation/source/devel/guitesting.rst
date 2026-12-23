@@ -721,6 +721,11 @@ during a test.
    ``test_exit_after_playback_stop_reset`` use it to check that Natron still exits cleanly. Outside a test, or with
    0 (the default), the quit does not wait.
 
+   At every quit of a test, held or not, each registered panel must have dropped its pointer to the main window once
+   the window is closing, those in no pane (the progress panel until a render first shows it) included: a panel
+   that still has it fails the test (exit status 1, whatever the test's own status, a skip included), since its
+   timers would use the closing window.
+
 .. function:: skip(reason)
 
    Stop the test and report it as skipped (exit status 77), e.g. when a plug-in it needs is missing.

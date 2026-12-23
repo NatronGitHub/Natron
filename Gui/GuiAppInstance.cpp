@@ -275,6 +275,7 @@ GuiAppInstance::aboutToQuit()
         _imp->_gui->setGuiAboutToClose(true);
 
         _imp->_gui->notifyGuiClosing();
+        GuiTest::checkPanelsAtGuiClosing( _imp->_gui );
         GuiTest::holdQuitAfterGuiClosing(false);
 
         AppInstance::aboutToQuit();

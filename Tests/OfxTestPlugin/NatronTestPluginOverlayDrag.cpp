@@ -23,9 +23,10 @@
 // any drag (Tests/gui/test_overlay_key_undo.py). The pen up that ends a drag is counted ("OverlayDrag.penUp",
 // Tests/gui/test_overlay_time.py). It is an identity, unless its parameter "delay" is set: then its render takes that
 // many milliseconds (and leaves the output as the host gives it), so that the viewer renders while the overlay sets the
-// parameters, which queues them (#1955). When its parameter "rodDelay" is set, its region of definition is the project's
-// extent, which it reads from the host after that many milliseconds off the main thread, so that a viewer render
-// still asks the host for it while the application quits (Tests/gui/test_exit_viewer_render_running.py).
+// parameters, which queues them (#1955). When its parameter "rodDelay" is set, its region of definition is the
+// project's extent, which it reads from the host after that many milliseconds off the main thread, so that a viewer
+// render still asks the host for it while the application quits (Tests/gui/test_exit_viewer_render_running.py), or so
+// that a Write render lasts (Tests/gui/test_exit_write_render_running.py).
 
 #include <chrono>
 #include <cstring>
