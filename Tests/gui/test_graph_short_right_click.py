@@ -2,16 +2,25 @@
 # and leaves it open, even when the pointer moves by a few pixels before the release, and a press-drag-release onto an
 # item still triggers it, in the menu or in a plug-in submenu. The menu opens on the press, with its first item
 # ("Create node") under the pointer: Qt 5's QMenu triggered that item on the release after any move with the button
-# held (QTBUG-57849). Natron's Menu applies Qt 6's rule: the moves don't count until the pointer has moved past
-# QApplication::startDragDistance() (Manhattan length) or more than 6 moves have come. As with the real mouse, the
-# first move into the menu comes with an Enter event (NatronGuiTest.penEvent() sends it), after which Qt ignores the
-# first move it sees: each case starts with a move at the press point, and repeats its last move.
+# held (QTBUG-57849). Qt 6's QMenu (qtbase 4292ad0292e7) and, with Qt 5, Natron's Menu apply the same rule: the moves
+# don't count until the pointer has moved past QApplication::startDragDistance() (Manhattan length) from where it was
+# when the menu opened, or more than 6 moves have come. As with the real mouse, the first move into the menu comes
+# with an Enter event (NatronGuiTest.penEvent() sends it), after which Qt ignores the first move it sees.
+# With Qt 5, the events are sent to the widgets, and Natron's Menu reads the test's pointer (GuiTest::cursorPos()):
+# each case starts with a move at the press point, and repeats its last move. With Qt 6, QMenu reads Qt's own record
+# of the pointer, which only the window system's events update: the events go through QGuiApplication
+# (penEvent(windowSystem=True)), which, as for the real mouse, drops a move to the position of the previous one, so
+# that the move at the press point and the repeated moves don't count. The submenus differ: with Qt 6 the rule
+# applies to a submenu too, from where the pointer was when it opened, while Natron's Menu leaves Qt 5's behaviour
+# there (Gui/Menu.h), so a release just inside a submenu triggers its item with Qt 5 only.
 import time
 
 import NatronGuiTest
 from natrontest import *
 
 QtCore, QtGui, QtWidgets = qt_modules()
+
+QT6 = QtCore.qVersion().split(".")[0] != "5"
 
 X, Y = 200, 150  # an empty area of the node graph
 MENU = "testShortRightClickMenu"  # the objectName given to the menu, for NatronGuiTest.penEvent()
@@ -28,7 +37,7 @@ def pointer_global():
 def pen(menu, name, event_type, global_pos):
     """A synthetic mouse event (with the right button held for a move) at global_pos in menu."""
     local = menu.mapFromGlobal(global_pos)
-    NatronGuiTest.penEvent(name, event_type, local.x(), local.y(), button="right")
+    NatronGuiTest.penEvent(name, event_type, local.x(), local.y(), button="right", windowSystem=QT6)
 
 
 def first_item(menu):
@@ -70,6 +79,11 @@ def right_click(handler):
         menu.setObjectName(MENU)
         handler(menu, result)
         result["open"] = menu.isVisible()
+        for _ in range(3):  # a submenu that is open, then the menu
+            popup = QtWidgets.QApplication.activePopupWidget()
+            if not isinstance(popup, QtWidgets.QMenu):
+                break
+            popup.close()
         if menu.isVisible():
             menu.close()
         return None
@@ -86,9 +100,9 @@ def right_click(handler):
 
     NatronGuiTest.clearDialogLog()
     NatronGuiTest.setDialogAnswers([in_menu, node_dialog])
-    NatronGuiTest.penEvent("NodeGraph", "move", X, Y, button="none")
-    NatronGuiTest.penEvent("NodeGraph", "press", X, Y, button="right")  # the menu runs in the press
-    NatronGuiTest.penEvent("NodeGraph", "release", X, Y, button="right")
+    NatronGuiTest.penEvent("NodeGraph", "move", X, Y, button="none", windowSystem=QT6)
+    NatronGuiTest.penEvent("NodeGraph", "press", X, Y, button="right", windowSystem=QT6)  # the menu runs in the press
+    NatronGuiTest.penEvent("NodeGraph", "release", X, Y, button="right", windowSystem=QT6)
     wait_idle()
     NatronGuiTest.setDialogAnswers([])
     check("open" in result, "the right-click opened no menu: %r" % NatronGuiTest.getDialogLog())
@@ -124,8 +138,9 @@ half = distance // 2
 
 # a short right-click, with no move or moves within the drag distance: the menu stays open
 JITTER = [(1, 0), (0, 0)] * 4
-for offsets in ([], [(1, 0)], [(half, distance - half)] * 2, [(distance, 0)] * 2,
-                JITTER[:6]):  # 7 moves within the drag distance, the first one with the Enter
+# 7 moves within the drag distance, the first one with the Enter (Qt 5: the move at the press point is the first)
+SHORT_JITTER = JITTER[:7] if QT6 else JITTER[:6]
+for offsets in ([], [(1, 0)], [(half, distance - half)] * 2, [(distance, 0)] * 2, SHORT_JITTER):
     result = right_click(moves(offsets))
     check(result["open"] and "dialog" not in result,
           "a right-click with the moves %r (drag distance %d) closed the menu and opened %r"
@@ -133,7 +148,7 @@ for offsets in ([], [(1, 0)], [(half, distance - half)] * 2, [(distance, 0)] * 2
 
 # a press-drag-release onto the first item, one pixel past the drag distance, or after more than 6 moves after the
 # Enter (8 in all): it triggers "Create node"
-for offsets in ([(distance + 1, 0)] * 2, [(half + 1, distance - half)] * 2, JITTER[:7]):
+for offsets in ([(distance + 1, 0)] * 2, [(half + 1, distance - half)] * 2, JITTER[:len(SHORT_JITTER) + 1]):
     result = right_click(moves(offsets))
     check(not result["open"] and result.get("dialog"),
           "a press-drag-release with the moves %r (drag distance %d) did not trigger \"Create node\": %r"
@@ -141,31 +156,47 @@ for offsets in ([(distance + 1, 0)] * 2, [(half + 1, distance - half)] * 2, JITT
 
 
 # a press-drag onto a plug-in submenu (Other, whose parent widget is the main window), and a release on its first
-# item, 3 px from where the pointer was when the submenu opened (it is moved there, as next to its item in the menu):
-# it triggers that item
-def into_submenu(menu, result):
-    other = [a for a in menu.actions() if a.menu() is not None and a.text().replace("&", "") == "Other"]
-    check(other, "no Other submenu in %r" % [a.text() for a in menu.actions()])
-    submenu = other[0].menu()
-    geometry = menu.actionGeometry(other[0])
-    on_other = menu.mapToGlobal(QtCore.QPoint(geometry.right() - 1, geometry.center().y()))
-    result["submenu"] = True  # the next answer is the submenu's
-    for p in (pointer_global(), on_other, on_other):
-        pen(menu, MENU, "move", p)
-    check(wait_for(submenu.isVisible), "the Other submenu did not open")
-    submenu.setObjectName(SUBMENU)
-    action, first = first_item(submenu)
-    result["item"] = action.text()
-    target = on_other + QtCore.QPoint(3, 0)
-    put_first_item_at(submenu, target - QtCore.QPoint(1, first.height() // 2))
-    check(submenu.actionAt(submenu.mapFromGlobal(target)) == action, "the first item of the submenu is not at %r"
-          % submenu.mapFromGlobal(target))
-    for event_type in ("move", "move", "release"):  # the first move comes with the Enter
-        pen(submenu, SUBMENU, event_type, target)
+# item, dx px to the right of where the pointer was when the submenu opened (it is moved there, as next to its item in
+# the menu)
+def into_submenu(dx):
+    def handler(menu, result):
+        other = [a for a in menu.actions() if a.menu() is not None and a.text().replace("&", "") == "Other"]
+        check(other, "no Other submenu in %r" % [a.text() for a in menu.actions()])
+        submenu = other[0].menu()
+        geometry = menu.actionGeometry(other[0])
+        on_other = menu.mapToGlobal(QtCore.QPoint(geometry.right() - 1, geometry.center().y()))
+        result["submenu"] = True  # the next answer is the submenu's
+        for p in (pointer_global(), on_other, on_other):
+            pen(menu, MENU, "move", p)
+        check(wait_for(submenu.isVisible), "the Other submenu did not open")
+        submenu.setObjectName(SUBMENU)
+        action, first = first_item(submenu)
+        result["item"] = action.text()
+        target = on_other + QtCore.QPoint(dx, 0)
+        put_first_item_at(submenu, target - QtCore.QPoint(1, first.height() // 2))
+        check(submenu.actionAt(submenu.mapFromGlobal(target)) == action, "the first item of the submenu is not at %r"
+              % submenu.mapFromGlobal(target))
+        for event_type in ("move", "move", "release"):  # the first move comes with the Enter
+            pen(submenu, SUBMENU, event_type, target)
+    return handler
 
 
+# past the drag distance: it triggers that item
 before = len(app.getChildren())
-result = right_click(into_submenu)
+result = right_click(into_submenu(distance + 3))
 check(not result["open"] and len(app.getChildren()) == before + 1,
-      "a press-drag-release onto %r in the Other submenu did not create it: %r, %d nodes before, %d after"
-      % (result["item"], result, before, len(app.getChildren())))
+      "a press-drag-release %d px into the Other submenu onto %r did not create it: %r, %d nodes before, %d after"
+      % (distance + 3, result["item"], result, before, len(app.getChildren())))
+
+# 3 px from where the submenu opened: Qt 5 (Natron's Menu) triggers the item; Qt 6 ignores the release, and the menus
+# stay open
+before = len(app.getChildren())
+result = right_click(into_submenu(3))
+if QT6:
+    check(result["open"] and "dialog" not in result and len(app.getChildren()) == before,
+          "with Qt 6, a press-drag-release 3 px into the Other submenu onto %r closed the menu or created a node: %r, "
+          "%d nodes before, %d after" % (result["item"], result, before, len(app.getChildren())))
+else:
+    check(not result["open"] and len(app.getChildren()) == before + 1,
+          "a press-drag-release 3 px into the Other submenu onto %r did not create it: %r, %d nodes before, %d after"
+          % (result["item"], result, before, len(app.getChildren())))

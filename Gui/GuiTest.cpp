@@ -60,10 +60,12 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPushButton>
+#include <QStyleHints>
 #include <QTextEdit>
 #include <QTreeWidget>
 #include <QUndoStack>
 #include <QWheelEvent>
+#include <QWindow>
 
 #include "Global/Enums.h"
 #include "Global/GlobalDefines.h"
@@ -95,6 +97,12 @@
 
 #define NATRON_GUI_TEST_PYTHON_MODULE_NAME "NatronGuiTest"
 
+// QtGui's entry point for a mouse event of the window system (synchronous delivery), which QTest's mouse functions
+// use (qtestmouse.h declares it, in Qt 5.15 and Qt 6): see penEvent()'s windowSystem argument.
+Q_GUI_EXPORT void qt_handleMouseEvent(QWindow* window, const QPointF& local, const QPointF& global,
+                                      Qt::MouseButtons state, Qt::MouseButton button, QEvent::Type type,
+                                      Qt::KeyboardModifiers mods, int timestamp);
+
 NATRON_NAMESPACE_ENTER
 
 namespace {
@@ -124,6 +132,7 @@ struct GuiTestState
     Qt::DropActions dragActions; // its supported actions (QDrag::supportedActions() is set by QDrag::exec() only)
     QPointer<QWidget> dragOver; // the widget the drag is over (for DragEnter/DragLeave)
     bool dragAccepted; // whether dragOver accepted the last DragEnter/DragMove (else it gets no Drop)
+    int windowSystemTimestamp; // the timestamp of the last penEvent(windowSystem=True), in ms
     int quitHoldMs; // see holdQuitAfterGuiClosing()
     bool quitHoldAfterProjectReset;
 
@@ -143,6 +152,7 @@ struct GuiTestState
         , dragActions(Qt::MoveAction)
         , dragOver()
         , dragAccepted(false)
+        , windowSystemTimestamp(0)
         , quitHoldMs(0)
         , quitHoldAfterProjectReset(false)
     {
@@ -1367,15 +1377,16 @@ py_penEvent(PyObject* /*self*/,
             PyObject* args,
             PyObject* kwds)
 {
-    static const char* kwlist[] = { "target", "type", "x", "y", "button", "modifiers", 0 };
+    static const char* kwlist[] = { "target", "type", "x", "y", "button", "modifiers", "windowSystem", 0 };
     const char* targetName = 0;
     const char* typeStr = 0;
     double x = 0., y = 0.;
     const char* buttonStr = "left";
     const char* modsStr = "";
+    int windowSystem = 0;
 
-    if ( !PyArg_ParseTupleAndKeywords(args, kwds, "ssdd|ss", const_cast<char**>(kwlist),
-                                      &targetName, &typeStr, &x, &y, &buttonStr, &modsStr) ) {
+    if ( !PyArg_ParseTupleAndKeywords(args, kwds, "ssdd|ssp", const_cast<char**>(kwlist),
+                                      &targetName, &typeStr, &x, &y, &buttonStr, &modsStr, &windowSystem) ) {
         return 0;
     }
     QPointF pos;
@@ -1401,14 +1412,25 @@ py_penEvent(PyObject* /*self*/,
     } else if (type == "release") {
         evType = QEvent::MouseButtonRelease;
         pressed &= ~Qt::MouseButtons(button);
-    } else if (type == "doubleclick") {
+    } else if ( (type == "doubleclick") && !windowSystem ) {
         // the second press of a double click (Qt sends press, release, double click, release)
         evType = QEvent::MouseButtonDblClick;
         pressed |= button;
     } else {
-        PyErr_Format(PyExc_ValueError, "unknown pen event type %s (press, doubleclick, move or release)", typeStr);
+        PyErr_Format(PyExc_ValueError, "unknown pen event type %s (press, doubleclick, move or release; "
+                                       "no doubleclick with windowSystem=True)", typeStr);
 
         return 0;
+    }
+    QWindow* handle = 0;
+    if (windowSystem) {
+        handle = w->window()->windowHandle();
+        if ( !handle || state().drag ) {
+            PyErr_Format(PyExc_RuntimeError, "penEvent(windowSystem=True): %s", handle ? "a drag is in progress" :
+                         "the window of the target has no native window");
+
+            return 0;
+        }
     }
     const QPoint global = w->mapToGlobal( pos.toPoint() );
     // the substitute of QCursor::pos() in test mode
@@ -1435,8 +1457,20 @@ py_penEvent(PyObject* /*self*/,
 
         Py_RETURN_NONE;
     }
-    QMouseEvent e( evType, pos, QPointF(global), button, pressed, mods );
-    QCoreApplication::sendEvent(w, &e);
+    if (handle) {
+        // Through QGuiApplication, as a mouse event of the window system: Qt updates its own record of the pointer
+        // (QMenu reads it in Qt 6) and its button state, drops a move to the same position, and delivers the event
+        // to the active popup if there is one, else to the widget under the pointer in that window. A press comes
+        // later than the double-click interval after the previous one, so that Qt never makes it a double click.
+        int& timestamp = state().windowSystemTimestamp;
+        const int doubleClickInterval = QGuiApplication::styleHints()->mouseDoubleClickInterval();
+        timestamp += (evType == QEvent::MouseButtonPress) ? doubleClickInterval + 1 : 1;
+        qt_handleMouseEvent( handle, QPointF( handle->mapFromGlobal(global) ), QPointF(global), pressed, button, evType,
+                             mods, timestamp );
+    } else {
+        QMouseEvent e( evType, pos, QPointF(global), button, pressed, mods );
+        QCoreApplication::sendEvent(w, &e);
+    }
     QCoreApplication::processEvents();
 
     Py_RETURN_NONE;
@@ -2208,7 +2242,7 @@ PyMethodDef guiTestMethods[] = {
       "getTimelineKeyframes() -> list of int\n"
       "The frames of the keyframe marks of the timeline, one per key of a parameter of an open settings panel." },
     { "penEvent", (PyCFunction)(void (*)(void))py_penEvent, METH_VARARGS | METH_KEYWORDS,
-      "penEvent(target, type, x, y, button='left', modifiers='')\n"
+      "penEvent(target, type, x, y, button='left', modifiers='', windowSystem=False)\n"
       "Send a mouse event to target: a viewer (its node script name), at the canvas coordinates (x, y); "
       "the node graph ('nodeGraph' or 'NodeGraph') or another node graph by its object name, at the node "
       "graph coordinates (x, y) (as Effect.getPosition()); the Curve Editor ('curveEditor') at the curve "
@@ -2217,6 +2251,7 @@ PyMethodDef guiTestMethods[] = {
       "coordinates of getTreeItemPosition()). "
       "type is 'press', 'doubleclick', 'move' or 'release'; button is 'left', 'middle', 'right' or 'none' (the button "
       "of a press or release; a move has the pressed buttons); modifiers is e.g. 'Shift+Ctrl'. "
+      "windowSystem=True delivers the event through QGuiApplication, as one of the window system (no doubleclick). "
       "The real cursor is not moved." },
     { "sendKey", py_sendKey, METH_VARARGS,
       "sendKey(target, keys)\n"
