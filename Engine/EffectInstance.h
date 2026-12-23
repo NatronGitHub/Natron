@@ -1573,6 +1573,13 @@ public:
 
     bool isDuringPaintStrokeCreationThreadLocal() const;
 
+    /**
+     * @brief Whether this thread renders a thumbnail of this effect: the output of a node preview (see
+     * ParallelRenderArgs::isThumbnailRender). Its actions then don't use the actions cache, and its images are cached
+     * apart (ImageKey), since the plug-in may answer differently.
+     **/
+    bool isThumbnailRenderThreadLocal() const;
+
     struct PlaneToRender
     {
         //Points to the fullscale image if render scale is not supported by the plug-in, or downscaleImage otherwise

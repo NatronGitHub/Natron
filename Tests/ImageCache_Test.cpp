@@ -97,7 +97,7 @@ protected:
     static ImageKey makeKey(const NodePtr& holder,
                             U64 nodeHash)
     {
-        return ImageKey(holder.get(), nodeHash, false, 0., ViewIdx(0), 1., false, false);
+        return ImageKey(holder.get(), nodeHash, false, 0., ViewIdx(0), 1., false, false, false);
     }
 
     // An image of width x width pixels at the mipmap level

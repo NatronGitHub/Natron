@@ -233,6 +233,7 @@ public:
     }
 
     virtual void onMemoryAllocated(bool diskRestoration) OVERRIDE FINAL;
+    // the key of an image of an ordinary render, not of a thumbnail render (ImageKey::_thumbnail)
     static ImageKey makeKey(const CacheEntryHolder* holder,
                             U64 nodeHashKey,
                             bool frameVaryingOrAnimated,

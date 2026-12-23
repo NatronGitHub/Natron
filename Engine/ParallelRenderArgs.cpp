@@ -1232,6 +1232,7 @@ ParallelRenderArgs::ParallelRenderArgs()
     , isDuringPaintStrokeCreation(false)
     , doNansHandling(true)
     , draftMode(false)
+    , isThumbnailRender(false)
     , tilesSupported(false)
     , frameVaryingOrAnimatedRecursive(-1)
 {

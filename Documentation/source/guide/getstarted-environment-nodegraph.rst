@@ -129,7 +129,8 @@ Previews
 ::::::::
 
 A node can show a thumbnail of its output: check *Preview* in its *Node* tab,
-or select the node and press :kbd:`Alt+P`.
+or select the node and press :kbd:`Alt+P`. An OpenFX plug-in may draw a simpler
+image in its preview than in its output.
 
 
 .. image:: _images/Environment/environment-nodes-preview.gif

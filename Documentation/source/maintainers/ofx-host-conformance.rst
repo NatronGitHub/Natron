@@ -65,8 +65,8 @@ newer OFX API version. Natron advertises OFX API 1.5
         - 2
       * - :ref:`Image effects <ofx-host-conformance-imageeffect>`
         - 111
-        - 92
-        - 14
+        - 93
+        - 13
         - 2
         - 0
         - 2
@@ -81,8 +81,8 @@ newer OFX API version. Natron advertises OFX API 1.5
         - 0
       * - **Total**
         - 387
-        - 339
-        - 31
+        - 340
+        - 30
         - 2
         - 0
         - 12
