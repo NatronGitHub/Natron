@@ -133,15 +133,14 @@ jobs:
           # pacman_repo_run_id, instead of building it locally for hours
           NATRON_REPO_NO_LOCAL_BUILD=1 ${GITHUB_WORKSPACE}/.github/workflows/install_natron_pacman_repo.sh ${GITHUB_WORKSPACE} ${GITHUB_WORKSPACE}/natron_pacman_repo
           # gtest (Google Test, for Tests.exe) is a dependency of natron-build-deps-common 2026.11-6, which
-          # the package repository zips up to 20261126-2 predate: also install it by name (MSYS2's package)
-          # The ARM64 packages bundle the software OpenGL of MSYS2's mesa (build-Windows-installer.sh)
-          MESA=""
-          if [ "${MSYSTEM_CARCH}" = aarch64 ]; then MESA=${MINGW_PACKAGE_PREFIX}-mesa; fi
-          pacman -S --needed --noconfirm --overwrite "*" ${MINGW_PACKAGE_PREFIX}-natron-build-deps-qt5 ${MINGW_PACKAGE_PREFIX}-gtest ${MESA}
+          # the package repository zips up to 20261126-2 predate, and mesa (the software OpenGL that the
+          # packages bundle, build-Windows-installer.sh) one of 2026.11-10, which no published zip has yet:
+          # also install them by name (MSYS2's packages)
+          pacman -S --needed --noconfirm --overwrite "*" ${MINGW_PACKAGE_PREFIX}-natron-build-deps-qt5 ${MINGW_PACKAGE_PREFIX}-gtest ${MINGW_PACKAGE_PREFIX}-mesa
           # With --noconfirm, pacman silently skips a target whose dependencies
           # cannot be resolved and exits 0: check that it was really installed.
-          if ! pacman -Q ${MINGW_PACKAGE_PREFIX}-natron-build-deps-qt5 ${MINGW_PACKAGE_PREFIX}-gtest ${MESA}; then
-            echo "::error::${MINGW_PACKAGE_PREFIX}-natron-build-deps-qt5, ${MINGW_PACKAGE_PREFIX}-gtest or ${MESA:-mesa} could not be installed (unresolvable dependencies, see above)"
+          if ! pacman -Q ${MINGW_PACKAGE_PREFIX}-natron-build-deps-qt5 ${MINGW_PACKAGE_PREFIX}-gtest ${MINGW_PACKAGE_PREFIX}-mesa; then
+            echo "::error::${MINGW_PACKAGE_PREFIX}-natron-build-deps-qt5, ${MINGW_PACKAGE_PREFIX}-gtest or ${MINGW_PACKAGE_PREFIX}-mesa could not be installed (unresolvable dependencies, see above)"
             exit 1
           fi
 
@@ -640,14 +639,14 @@ jobs:
         # Natron's Tests/gui helpers of this commit; a skipped test or a missing plug-in fails
         # (NATRON_TESTS_NO_SKIP=1, set by run_plugin_suites.sh). The runners have no OpenGL driver
         # (the Microsoft Basic Render Driver: Windows' OpenGL 1.1), so the zip's software OpenGL
-        # (bin/mesa/opengl32.dll) is first copied to bin/, as getstarted-installation-windows.rst
+        # (the DLLs of bin/mesa) is first copied to bin/, as getstarted-installation-windows.rst
         # tells users (after the integration suite, which tests the zip as users get it); Natron
         # then tells Qt to use it (#2890). Qt's OpenGL log (QT_LOGGING_RULES=qt.qpa.gl=true; on
         # stderr, not the debugger stream of a program without a console window, with
         # QT_FORCE_STDERR_LOGGING=1) in each test's log says which OpenGL Qt used; the step prints
-        # them and fails unless they are all llvmpipe. Both zips have it
-        # (bin/mesa: on ARM64, MSYS2's Mesa and the DLLs it needs, every one of them copied). The
-        # uploads and the result check after this step still run (their if: has !cancelled()).
+        # them and fails unless they are all llvmpipe. Both zips have it (bin/mesa: MSYS2's Mesa and
+        # the DLLs it needs, every one of them copied). The uploads and the result check after this
+        # step still run (their if: has !cancelled()).
         if: ${{ !cancelled() && steps.natron_tests.outcome == 'success' }}
         timeout-minutes: 60
         run: |
