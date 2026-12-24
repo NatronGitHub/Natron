@@ -2750,7 +2750,10 @@ DefaultScheduler::onRenderStopped(bool aborted)
     if ( !cb.empty() ) {
         const std::string signatureError = renderCallbackSignatureError( cb, nameOnly, "afterRender", "after render", {"aborted", "thisNode", "app"} );
         if ( !signatureError.empty() ) {
+            // the frames are written, but the render fails, as with the other render callbacks (the exit status of
+            // NatronRenderer, the Progress panel)
             effect->getApp()->appendToScriptEditor(signatureError);
+            handleRenderFailure(signatureError);
 
             return;
         }
@@ -2768,8 +2771,17 @@ DefaultScheduler::onRenderStopped(bool aborted)
         std::string script = ss.str();
         try {
             ignore_result( runCallbackWithVariables( QString::fromUtf8( script.c_str() ) ) );
+        } catch (const std::exception& e) {
+            // the render is finished: nothing to abort (notifyCallbackFailure() would), but it fails, unless the node
+            // was deleted during the render
+            if ( effect->getNode()->isActivated() ) {
+                handleRenderFailure( e.what() );
+            }
         } catch (...) {
-            //Ignore expcetions in callback since the render is finished anyway
+            // not a std::exception: stopRender() goes on, to signal the end of the render
+            if ( effect->getNode()->isActivated() ) {
+                handleRenderFailure("Error while rendering: the afterRender callback failed");
+            }
         }
     }
 } // DefaultScheduler::onRenderStopped

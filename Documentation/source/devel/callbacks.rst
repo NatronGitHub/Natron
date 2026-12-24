@@ -94,10 +94,10 @@ From Python, set a callback parameter like any string parameter, e.g.
 ``app.Blur1.onParamChanged.set("myCallback")``, ``app.afterProjectLoad.set("myCallback")`` or
 ``NatronEngine.natron.getSettings().getParam("afterProjectCreated").set("myCallback")``.
 
-An exception raised in *beforeRender*, *beforeFrameRender* or *afterFrameRender*, or a wrong
-signature of one of them, makes the render fail (NatronRenderer then exits with status 1). Errors in
-the other callbacks, *afterRender* included, are printed in the Script Editor (see
-:ref:`debuggingPython`).
+An exception raised in a render callback (*beforeRender*, *beforeFrameRender*, *afterFrameRender* or
+*afterRender*), or a wrong signature of one of them, makes the render fail (NatronRenderer then exits
+with status 1). The frames that *afterRender* follows are already written, and stay. Errors in the
+other callbacks are printed in the Script Editor (see :ref:`debuggingPython`).
 
 Callback persistence
 --------------------
@@ -584,8 +584,9 @@ callbacks are called in this order:
          beforeRender callback with thisNode and app. Then for each frame it calls
          beforeFrameRender with frame, thisNode and app, renders the frame, and calls
          afterFrameRender with frame, thisNode and app. At the end, or when the render is
-         aborted, it calls afterRender with aborted, thisNode and app. An exception in
-         beforeRender, beforeFrameRender or afterFrameRender aborts the render.
+         aborted, it calls afterRender with aborted, thisNode and app, and app.render() returns.
+         An exception in beforeRender, beforeFrameRender or afterFrameRender aborts the render;
+         one in afterRender makes it fail.
    :caption: The render callbacks of a Write node.
 
    sequenceDiagram
@@ -600,9 +601,13 @@ callbacks are called in this order:
            W->>Py: afterFrameRender(frame, thisNode, app)
        end
        W->>Py: afterRender(aborted, thisNode, app)
+       W-->>S: app.render() returns
        Note over Py,W: an exception in beforeRender, beforeFrameRender<br/>or afterFrameRender aborts the render
 
 An exception raised in *beforeRender*, *beforeFrameRender* or *afterFrameRender* aborts the render.
+An exception raised in *afterRender*, or a wrong signature, makes the render fail, but the frames
+are already written. A blocking render (:func:`app.render()<NatronEngine.App.render>` in background
+mode, NatronRenderer) returns after *afterRender* has returned.
 They may run in a render thread, where :meth:`Effect.destroy()<NatronEngine.Effect.destroy>` and the other
 functions that edit the graph (see :doc:`Effect<PythonReference/NatronEngine/Effect>`) raise :class:`RuntimeError`:
 to delete a node there, use :meth:`Effect.destroyLater()<NatronEngine.Effect.destroyLater>`.

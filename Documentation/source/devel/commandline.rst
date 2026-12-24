@@ -489,6 +489,9 @@ renders that a script starts with :func:`app.render()<NatronEngine.App.render>`:
   :func:`app.closeProject()<NatronEngine.App.closeProject>` and
   :func:`app.resetProject()<NatronEngine.App.resetProject>` raise :class:`RuntimeError`, which
   fails the render as any exception in a render callback does.
+- A render callback that raises an exception, or whose signature is wrong (see
+  :ref:`renderCallbacks`), fails the render. With the *afterRender* callback, the frames are
+  already written, and stay.
 - A render at a render scale (:option:`--render-scale`, or the *renderScale* of
   :func:`app.render()<NatronEngine.App.render>`) fails when the writer only writes full-size
   images, or when it has no *Proxy File* or no *Proxy Scale*: Natron prints that the node
