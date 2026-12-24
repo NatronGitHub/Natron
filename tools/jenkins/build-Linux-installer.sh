@@ -710,6 +710,17 @@ done
 # the plug-ins' Libraries included
 python3 -I "$CWD"/../vfx_caps.py package --platform linux "${TMP_PORTABLE_DIR}"
 
+# The SDK has OpenSSL 4. An SDK image updated from OpenSSL 3 keeps libssl.so.3 and libcrypto.so.3
+# for the tools not rebuilt yet; the package copies a library only when something it ships needs
+# it (ldd), so OpenSSL 3 here, in lib/ or in a plug-in's Libraries, means a binary that wasn't
+# rebuilt against OpenSSL 4.
+ossl3=$(find "${TMP_PORTABLE_DIR}" \( -name 'libssl.so.3*' -o -name 'libcrypto.so.3*' \) -print)
+if [ -n "$ossl3" ]; then
+    echo "Error: the package ships OpenSSL 3 (rebuild what needs it against OpenSSL 4):"
+    echo "$ossl3"
+    exit 1
+fi
+
 # Generate documentation
 bash "$CWD"/gen-natron-doc.sh
 
