@@ -82,6 +82,7 @@ private:
     std::list<int> _indexesToMove; //< indexes of the control points
     std::list<std::pair<BezierCPPtr, BezierCPPtr> > _selectedPoints, _pointsToDrag;
     BezierShapeStates _shapes; //< the shapes of the points before the move
+    unsigned int _dragCount; //< RotoPaintInteract::dragCount when made: commands of different drags don't merge
 };
 
 
@@ -132,6 +133,7 @@ private:
     std::list<RotoDrawableItemPtr> _selectedCurves;
     std::list<std::pair<BezierCPPtr, BezierCPPtr> > _selectedPoints;
     BezierShapeStates _shapes; //< the shapes of the points before the transform
+    unsigned int _dragCount; //< RotoPaintInteract::dragCount when made: commands of different drags don't merge
 };
 
 class AddPointUndoCommand
@@ -323,6 +325,7 @@ private:
     bool _left;
     bool _breakTangents;
     bool _symmetric; //< both tangents move, by opposite amounts, as when a point is drawn
+    unsigned int _dragCount; //< RotoPaintInteract::dragCount when made: commands of different drags don't merge
 };
 
 
@@ -355,6 +358,7 @@ private:
     BezierPtr _curve;
     std::pair<BezierCPPtr, BezierCPPtr> _newPoint;
     BezierShapeStates _shapes; //< the shape of the point before the move
+    unsigned int _dragCount; //< RotoPaintInteract::dragCount when made: commands of different drags don't merge
 };
 
 
@@ -445,6 +449,7 @@ private:
     std::list<SmoothCuspCurveData> curves;
     std::pair<double, double> _pixelScale;
     BezierShapeStates _shapes; //< the shapes before the smooth or cusp
+    unsigned int _dragCount; //< RotoPaintInteract::dragCount when made: commands of different drags don't merge
 };
 
 

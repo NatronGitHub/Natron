@@ -542,6 +542,8 @@ public:
     bool evaluateOnKeyUp;  //< if true the next key up will call context->evaluateChange()
     bool iSelectingwithCtrlA;
     int shiftDown;
+    unsigned int dragCount; //< incremented at each press and release of the pen: the undo commands of one drag
+                            //< merge, not those of two drags, or of a drag and a nudge or a menu action
     int ctrlDown;
     int altDown;
     bool lastTabletDownTriggeredEraser;

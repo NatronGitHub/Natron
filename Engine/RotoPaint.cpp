@@ -2494,6 +2494,8 @@ RotoPaint::onOverlayPenDown(double time,
                             PenType pen,
                             KeyboardModifiers /*modifiers*/)
 {
+    // a new drag: its undo commands don't merge with those of the previous one
+    ++_imp->ui->dragCount;
     // the hit tests of the event read the box of the selected points: it is computed once
     SelectedCpsBBoxScope bboxScope(*_imp->ui);
     NodePtr node = getNode();
@@ -3420,6 +3422,8 @@ RotoPaint::onOverlayPenUp(double /*time*/,
                           double /*timestamp*/,
                           KeyboardModifiers /*modifiers*/)
 {
+    // the drag ends: the commands that follow (a nudge, a menu action) don't merge with its commands
+    ++_imp->ui->dragCount;
     RotoContextPtr context = getNode()->getRotoContext();
 
     assert(context);

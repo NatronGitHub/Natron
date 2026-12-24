@@ -74,6 +74,7 @@ MoveControlPointsUndoCommand::MoveControlPointsUndoCommand(const RotoPaintIntera
     , _selectedTool(roto->selectedToolAction )
     , _time(time)
     , _pointsToDrag(toDrag)
+    , _dragCount(roto->dragCount)
 {
     setText( tr("Move control points").toStdString() );
 
@@ -162,6 +163,10 @@ MoveControlPointsUndoCommand::mergeWith(const UndoCommandPtr& other)
     if (!mvCmd) {
         return false;
     }
+    if (mvCmd->_dragCount != _dragCount) {
+        // another press of the pen: a drag of its own, its own undo step
+        return false;
+    }
 
     if ( ( mvCmd->_pointsToDrag.size() != _pointsToDrag.size() ) || (mvCmd->_time != _time) || ( mvCmd->_selectedTool.lock() != _selectedTool.lock() )
          || ( mvCmd->_rippleEditEnabled != _rippleEditEnabled) || ( mvCmd->_featherLinkEnabled != _featherLinkEnabled) ) {
@@ -205,6 +210,7 @@ TransformUndoCommand::TransformUndoCommand(const RotoPaintInteractPtr& roto,
     , _selectedCurves()
     , _selectedPoints()
     , _shapes()
+    , _dragCount(roto->dragCount)
 {
     _matrix = std::make_shared<Transform::Matrix3x3>();
 
@@ -282,6 +288,10 @@ TransformUndoCommand::mergeWith(const UndoCommandPtr& other)
     const TransformUndoCommand* cmd = dynamic_cast<const TransformUndoCommand*>( other.get() );
 
     if (!cmd) {
+        return false;
+    }
+    if (cmd->_dragCount != _dragCount) {
+        // another press of the pen: a drag of its own, its own undo step
         return false;
     }
 
@@ -716,6 +726,7 @@ MoveTangentUndoCommand::MoveTangentUndoCommand(const RotoPaintInteractPtr& roto,
     , _left(left)
     , _breakTangents(breakTangents)
     , _symmetric(symmetric)
+    , _dragCount(roto->dragCount)
 {
     roto->getSelection(&_selectedCurves, &_selectedPoints);
     // the whole shape: with auto-keying, a move at a frame without a keyframe adds one to every point of the shape
@@ -879,6 +890,10 @@ MoveTangentUndoCommand::mergeWith(const UndoCommandPtr &other)
     if (!mvCmd) {
         return false;
     }
+    if (mvCmd->_dragCount != _dragCount) {
+        // another press of the pen: a drag of its own, its own undo step
+        return false;
+    }
     if ( (mvCmd->_tangentBeingDragged != _tangentBeingDragged) || (mvCmd->_left != _left) || (mvCmd->_featherLinkEnabled != _featherLinkEnabled)
          || ( mvCmd->_rippleEditEnabled != _rippleEditEnabled) || (mvCmd->_symmetric != _symmetric) ) {
         return false;
@@ -907,6 +922,7 @@ MoveFeatherBarUndoCommand::MoveFeatherBarUndoCommand(const RotoPaintInteractPtr&
     , _curve()
     , _newPoint(point)
     , _shapes()
+    , _dragCount(roto->dragCount)
 {
     _curve = std::dynamic_pointer_cast<Bezier>( roto->getContext()->getItemByName( point.first->getBezier()->getScriptName() ) );
     assert(_curve);
@@ -1038,6 +1054,10 @@ MoveFeatherBarUndoCommand::mergeWith(const UndoCommandPtr& other)
     const MoveFeatherBarUndoCommand* mvCmd = dynamic_cast<const MoveFeatherBarUndoCommand*>( other.get() );
 
     if (!mvCmd) {
+        return false;
+    }
+    if (mvCmd->_dragCount != _dragCount) {
+        // another press of the pen: a drag of its own, its own undo step
         return false;
     }
     if ( (mvCmd->_newPoint.first != _newPoint.first) || (mvCmd->_newPoint.second != _newPoint.second) ||
@@ -1187,6 +1207,7 @@ SmoothCuspUndoCommand::SmoothCuspUndoCommand(const RotoPaintInteractPtr& roto,
     , curves(data)
     , _pixelScale(pixelScale)
     , _shapes()
+    , _dragCount(roto->dragCount)
 {
     // the whole shapes: with auto-keying, a smooth or cusp at a frame without a keyframe adds one to every point
     for (std::list<SmoothCuspCurveData>::const_iterator it = curves.begin(); it != curves.end(); ++it) {
@@ -1251,6 +1272,10 @@ SmoothCuspUndoCommand::mergeWith(const UndoCommandPtr& other)
     const SmoothCuspUndoCommand* sCmd = dynamic_cast<const SmoothCuspUndoCommand*>( other.get() );
 
     if (!sCmd) {
+        return false;
+    }
+    if (sCmd->_dragCount != _dragCount) {
+        // another press of the pen: a drag of its own, its own undo step
         return false;
     }
     if ( ( sCmd->curves.size() != curves.size() ) ||
