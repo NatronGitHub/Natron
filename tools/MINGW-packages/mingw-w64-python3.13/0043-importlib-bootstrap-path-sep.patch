@@ -1,0 +1,29 @@
+From c6455a87116ebd96b21f7839ce5da9e28fc84182 Mon Sep 17 00:00:00 2001
+From: Christoph Reiter <reiter.christoph@gmail.com>
+Date: Thu, 17 Jun 2021 18:52:30 +0530
+Subject: [PATCH 043/N] importlib: bootstrap path sep
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-authored-by: Алексей <alexey.pawlow@gmail.com>
+Co-authored-by: Naveen M K <naveen521kk@gmail.com>
+---
+ Lib/importlib/_bootstrap_external.py | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/Lib/importlib/_bootstrap_external.py b/Lib/importlib/_bootstrap_external.py
+index fcfe312..67547c3 100644
+--- a/Lib/importlib/_bootstrap_external.py
++++ b/Lib/importlib/_bootstrap_external.py
+@@ -42,6 +42,10 @@
+     path_separators = ['\\', '/']
+ else:
+     path_separators = ['/']
++
++if sys._use_alt_sep:
++    path_separators = path_separators[::-1]
++
+ # Assumption made in _path_join()
+ assert all(len(sep) == 1 for sep in path_separators)
+ path_sep = path_separators[0]

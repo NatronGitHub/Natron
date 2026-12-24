@@ -319,7 +319,7 @@ fi
 
 # python zip
 
-export PY_BIN="$SDK_HOME/bin/python.exe"
+export PY_BIN="$SDK_HOME/bin/python${PYVER}.exe"
 export PYDIR="$PYDIR"
 #. "$CWD"/zip-python.sh
 . "$CWD"/zip-python-mingw.sh

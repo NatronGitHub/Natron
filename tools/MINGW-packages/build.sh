@@ -22,6 +22,8 @@ mingw-w64-libheif-lgpl
 mingw-w64-libtiff-lgpl
 mingw-w64-imagemagick
 mingw-w64-osmesa
+mingw-w64-python3.13
+mingw-w64-pyside2
 "
 for pkg in ${PKGS}; do
     cd "${CWD}/$pkg"
