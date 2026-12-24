@@ -1087,8 +1087,10 @@ Settings::initializeKnobsColorManagement()
 
     _customOcioConfigFile->setHintToolTip( tr("The OpenColorIO configuration used when \"%1\" is selected: the path of a "
                                               "configuration file (config.ocio), or, if the OpenColorIO plug-ins use "
-                                              "OpenColorIO 2.2 or later, the URI of a built-in configuration, such as "
-                                              "ocio://default (ocio://studio-config-latest needs OpenColorIO 2.3).").arg( QString::fromUtf8(NATRON_CUSTOM_OCIO_CONFIG_NAME) ) );
+                                              "OpenColorIO 2.2 or later, the URI of a built-in configuration, by its "
+                                              "versioned name, such as ocio://studio-config-v5.0.0_aces-v2.1_ocio-v2.6 "
+                                              "(OpenColorIO 2.6): ocio://default and the -latest names give another "
+                                              "configuration after an upgrade of OpenColorIO.").arg( QString::fromUtf8(NATRON_CUSTOM_OCIO_CONFIG_NAME) ) );
     _ocioTab->addKnob(_customOcioConfigFile);
 
     _warnOcioConfigKnobChanged = AppManager::createKnob<KnobBool>( this, tr("Warn on OpenColorIO config change") );
