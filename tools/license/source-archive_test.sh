@@ -393,7 +393,9 @@ expect "collect -S windows: Natron's packages, without pacman" "$out/SOURCES-MAN
 if grep -q "^file	MSYS2/" "$out/SOURCES-MANIFEST.txt"; then fail "collect -S windows: an MSYS2 package"; else pass "collect -S windows: no MSYS2 package"; fi
 expect "collect -S windows: SOURCES.txt is an SDK archive's" "$tmp/wsdk-SOURCES.txt" "^Natron's windows-sdk-x86_64 build SDK, commit $commit:$"
 # (the releases page of the test-build paragraph aside)
-if grep -v '^(https://github\.com/NatronGitHub/Natron/releases)$' "$tmp/wsdk-SOURCES.txt" | grep -q -e natron-sources -e "/releases"; then fail "collect -S: an SDK's source on GitHub, which no job uploads"; else pass "collect -S: SourceForge only"; fi
+# (grep -q on a pipe: under pipefail, an early match could kill the first grep, and take the
+# pipeline's failure for no match)
+if grep -q -e natron-sources -e "/releases" < <(grep -v '^(https://github\.com/NatronGitHub/Natron/releases)$' "$tmp/wsdk-SOURCES.txt"); then fail "collect -S: an SDK's source on GitHub, which no job uploads"; else pass "collect -S: SourceForge only"; fi
 expect "collect -S windows: a git source's commit" "$out/SOURCES-MANIFEST.txt" "^git	seexpr	https://github\.com/wdas/SeExpr	[0-9a-f]{7,40}$"
 # in an MSYS2 environment, only its packages (mingw_arch): qt5-base is CLANGARM64's only
 for env in UCRT64 CLANGARM64; do
