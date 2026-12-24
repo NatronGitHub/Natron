@@ -179,6 +179,8 @@ chmod +x "$tmp/bin/gh" "$tmp/bin/curl"
 ds() { : > "$tmp/deleted"; env -u GITHUB_REPOSITORY_OWNER -u GITHUB_REPOSITORY PATH="$tmp/bin:$PATH" "$script" delete-stages "$@" 2>&1; }
 # "<status> <the ids deleted, in order>"
 dsx() { local s=0; ds -x "$@" > "$tmp/out" || s=$?; echo "$s $(tr '\n' ' ' < "$tmp/deleted" | sed 's/ $//')"; }
+# the output without the progress lines (stderr)
+dsq() { ds "$@" | grep -Ev '^(reading the manifests of |  [0-9]+/)'; }
 unset GITHUB_RUN_ID
 check "delete-stages: a dry run, of KEY and of the stages 2 days old, children first" "kept 8 $(dg 8) $k2-arm64-stage3 (not of $k1, and less than 2 days old)
 would delete 2 $(dg 2) (untagged, of $k1-amd64-stage1)
@@ -188,7 +190,15 @@ would delete 14 $(dg 14) (untagged, of $k2-amd64-stage1)
 would delete 13 $(dg 13) $k2-amd64-stage1
 would delete 16 $(dg 16) (untagged, of $k2-amd64-stage2)
 would delete 15 $(dg 15) $k2-amd64-stage2
-7 package versions (dry run: -x deletes them)" "$(ds -d 2 "$k1")"
+7 package versions (dry run: -x deletes them), 0 left for the next prune" "$(dsq -d 2 "$k1")"
+# the progress, on stderr: every version counted once, a line at the end (not a terminal)
+check "delete-stages: the progress on stderr, stdout unchanged" "reading the manifests of 17 package versions...
+  17/17 package versions read
+kept 8 $(dg 8) $k2-arm64-stage3 (not of $k1, and less than 2 days old)" \
+    "$(env -u GITHUB_REPOSITORY_OWNER -u GITHUB_REPOSITORY PATH="$tmp/bin:$PATH" "$script" delete-stages -d 2 "$k1" 2>&1 > /dev/null)
+$(env -u GITHUB_REPOSITORY_OWNER -u GITHUB_REPOSITORY PATH="$tmp/bin:$PATH" "$script" delete-stages -d 2 "$k1" 2> /dev/null | head -1)"
+check "delete-stages: nothing to delete, 0 stages left" "0 package versions (dry run: -x deletes them), 0 left for the next prune" \
+    "$(ds 0000000000000000 | tail -1)"
 check "delete-stages: a dry run deletes nothing" "" "$(cat "$tmp/deleted")"
 # kept: c2 (i4, a kept stage, lists it), c4 (a tag of its own), c5 (a final image lists it), c6
 # (an untagged index lists it), the layer cache (no stage tag)
@@ -202,9 +212,10 @@ check "delete-stages: a stage that a kept version lists is kept, with its childr
     "$(dsx) $(grep -c "kept 8 $(dg 8) $k2-arm64-stage3: a kept version lists it" "$tmp/out")"
 manifest 7 10
 # at most MAX versions, whole stages: i1 and its two children, then the 4 other stages are left
-check "delete-stages: at most MAX versions, whole stages" "0 2 3 1 1" "$(dsx -n 3) $(grep -c '4 stage images left' "$tmp/out")"
+check "delete-stages: at most MAX versions, whole stages" "0 2 3 1 1 1" \
+    "$(dsx -n 3) $(grep -c '4 stage images left for the next prune' "$tmp/out") $(grep -c '^3 package versions, 4 left for the next prune$' "$tmp/out")"
 check "delete-stages: the first stage even if it has more than MAX versions" "0 2 3 1" "$(dsx -n 1)"
-check "delete-stages: MAX large enough, nothing left" "0 2 3 1 8 9 14 13 16 15 0" "$(dsx -n 9) $(grep -c 'left for the next prune' "$tmp/out" || true)"
+check "delete-stages: MAX large enough, nothing left" "0 2 3 1 8 9 14 13 16 15 0" "$(dsx -n 9) $(grep -c 'stage images left for the next prune' "$tmp/out" || true)"
 check "delete-stages: MAX not a positive number" "2" "$(ds -x -n 0 > /dev/null; echo $?)"
 check "delete-stages: not a key" "2" "$(ds -x 0123 > /dev/null; echo $?)"
 check "delete-stages: not a number of days" "2" "$(ds -x -d 2d > /dev/null; echo $?)"

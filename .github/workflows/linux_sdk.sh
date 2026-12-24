@@ -36,7 +36,9 @@
 #                                 stage), with the untagged platform and attestation manifests of
 #                                 their image indexes; -x deletes them (dry run without -x), at
 #                                 most MAX versions (whole stages; the first one even if it has
-#                                 more), and says how many stages are left. Kept: every version
+#                                 more); its last line is "<n> package versions, <m> left for the
+#                                 next prune" (m: the stages that -n stopped before), and the
+#                                 progress of its manifest reads goes to stderr. Kept: every version
 #                                 that has another tag (final and dated images, :latest, the layer
 #                                 cache), and every manifest that a kept version lists (tagged or
 #                                 not), a stage included. Children are deleted before their index,
@@ -187,10 +189,26 @@ delete-stages)
         curl -fsS -H "Authorization: Bearer $token" -H "Accept: $accept" \
             "https://ghcr.io/v2/$repo/manifests/$1" < /dev/null | jq -r '.manifests[]? | "\(.digest) \(.mediaType)"'
     }
+    # progress, on stderr (stdout is unchanged): a counter of the versions done (their manifest
+    # read, or not needed), in place on a terminal, else a line every 25 and at the end
+    count=$(grep -c . <<< "$versions") done_n=0
+    tty=false; [ ! -t 2 ] || tty=true
+    echo "reading the manifests of $count package versions..." >&2
+    progress() {
+        done_n=$((done_n + 1))
+        if [ "$tty" = true ]; then
+            printf '\r  %d/%d' "$done_n" "$count" >&2
+            [ "$done_n" -lt "$count" ] || echo >&2
+        elif [ $((done_n % 25)) = 0 ] || [ "$done_n" = "$count" ]; then
+            echo "  $done_n/$count package versions read" >&2
+        fi
+    }
+    # (before an error in the middle of the count: end the terminal's counter line)
+    mid_count() { [ "$tty" != true ] || [ "$done_n" = 0 ] || echo >&2; }
     # The stage versions to delete: all their tags are stage tags, of KEY, or last pushed DAYS
     # days ago or more (a build of another branch may still read the newer ones: a stage job that
     # is re-run reads the stage before it).
-    sel="" images=" " n=0
+    sel="" images=" " n=0 kept=""
     while IFS=$'\t' read -r vid digest updated tags; do
         [ -n "$tags" ] || continue
         t=$(tr ',' '\n' <<< "$tags")
@@ -200,12 +218,14 @@ delete-stages)
         elif [ -n "$days" ] && [ "$updated" -le "$cutoff" ]; then
             :
         else
-            echo "kept $vid $digest $tags (${key:+not of $key${days:+, and }}${days:+less than $days days old})"
+            # (printed once the counter is done)
+            kept+="kept $vid $digest $tags (${key:+not of $key${days:+, and }}${days:+less than $days days old})"$'\n'
             continue
         fi
-        c=$(children "$digest") || { echo "::error::cannot read the manifest of $tags ($digest): nothing deleted" >&2; exit 1; }
+        c=$(children "$digest") || { mid_count; echo "::error::cannot read the manifest of $tags ($digest): nothing deleted" >&2; exit 1; }
         sel+="$vid $digest $tags $(awk '{print $1}' <<< "$c" | tr '\n' ' ')"$'\n'
         images+="$(awk '$2 !~ /index|list/ {print $1}' <<< "$c" | tr '\n' ' ')"
+        progress
     done <<< "$versions"
     # The manifests that every other version lists are kept: the tagged ones (final and dated
     # images, other stages, :latest, the layer cache), then the untagged ones (the older versions
@@ -215,12 +235,14 @@ delete-stages)
         while IFS=$'\t' read -r vid digest updated tags; do
             [[ $sel != *"$vid $digest "* ]] || continue
             if [ $tagged = yes ]; then [ -n "$tags" ] || continue; else [ -z "$tags" ] || continue; fi
+            progress
             [ $tagged = yes ] || [[ $images != *" $digest "* ]] || continue
-            c=$(children "$digest") || { echo "::error::cannot read the manifest of the kept version $vid ($digest${tags:+, $tags}): nothing deleted" >&2; exit 1; }
+            c=$(children "$digest") || { mid_count; echo "::error::cannot read the manifest of the kept version $vid ($digest${tags:+, $tags}): nothing deleted" >&2; exit 1; }
             shared+="$(awk '{print $1}' <<< "$c" | tr '\n' ' ')"
             images+="$(awk '$2 !~ /index|list/ {print $1}' <<< "$c" | tr '\n' ' ')"
         done <<< "$versions"
     done
+    printf '%s' "$kept"
     # A stage that a kept version lists is kept too, with what it lists (until nothing changes:
     # it may list another stage).
     changed=true
@@ -286,7 +308,7 @@ delete-stages)
     if [ "$i" -lt "$total" ]; then
         echo "::notice::stopped at $max package versions (-n): $((total - i)) stage images left for the next prune"
     fi
-    echo "$n package versions$([ "$run" = true ] || echo " (dry run: -x deletes them)")"
+    echo "$n package versions$([ "$run" = true ] || echo " (dry run: -x deletes them)"), $((total - i)) left for the next prune"
     ;;
 *)
     sed -n '2,/^set -e/{/^#/p;}' "$0" >&2
