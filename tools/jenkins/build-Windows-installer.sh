@@ -340,6 +340,10 @@ if [ -x "${NATRON_PYTHON}" ]; then
     popd
 fi
 
+# Nothing that the package ships may be past its VFX Reference Platform cap (G49: Python, Boost,
+# NumPy, OpenEXR, Imath, OpenColorIO), read from the names of its files
+python3 -I "$CWD"/../vfx_caps.py package --platform windows "${TMP_PORTABLE_DIR}"
+
 
 # Mesa's software OpenGL goes to bin/mesa/, not bin/: a user whose OpenGL driver is not good enough
 # can fall back on it, with the installer's optional component (Natron.iss, sgl), or, with the

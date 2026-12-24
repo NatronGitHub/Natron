@@ -1287,6 +1287,10 @@ fi
 echo "*** Checking that nothing in the app links OpenSSL 3"
 "${CWD}"/check-openssl3.sh "${package}"
 
+# Nothing that the app ships may be past its VFX Reference Platform cap (G49: Python, Boost,
+# NumPy, OpenEXR, Imath, OpenColorIO), read from the names of its files
+python3 -I "${CWD}"/../vfx_caps.py package --platform macos "${package}"
+
 echo "*** Creating the disk image"
 # Make the dmg
 APP_NAME=Natron
