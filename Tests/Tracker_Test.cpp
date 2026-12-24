@@ -712,8 +712,59 @@ TEST(ModelSearch, ProsacStoppingRule)
     EXPECT_EQ(Robust::niter_RANSAC(0.99, 6., 8, 4, 10), 10);
 
     // Non-randomness (eq. (7) of the PROSAC paper): the n - m points outside the sample are inliers to a
-    // wrong model with probability beta, B(n - m, beta): Imin = ceil(4 + 3 + sqrt(1.5 * 2.706)) = 10.
+    // wrong model with probability beta, B(n - m, beta): P(B(6, 0.5) >= 6) = 1/64 < 0.05, P(B(6, 0.5) >= 5) = 7/64,
+    // so Imin = 4 + 6 = 10.
     EXPECT_EQ(Robust::Prosac_Imin(4, 10, 0.5), 10);
+}
+
+// Imin(n) of PROSAC (eq. (8) and (9) of the PROSAC paper) is the smallest i such that P(I >= i) < 0.05, where I - m
+// follows the binomial distribution B(n - m, beta). The normal approximation of B(n - m, beta) gave a smaller Imin for
+// the few points of a manual solve: with 3 points out of a sample of 4 and beta = 0.05, P(B(3, 0.05) >= 1) = 0.143,
+// P(B(3, 0.05) >= 2) = 0.00725, so Imin is 4 + 2 = 6, not ceil(4 + 0.15 + 1.645 * 0.377) = 5 (#2579). Checked
+// against the binomial tail summed directly, and for many points, against the normal approximation.
+// https://github.com/NatronGitHub/Natron/issues/2579
+TEST(ModelSearch, ProsacIminFromTheBinomialTail)
+{
+    EXPECT_EQ(Robust::Prosac_Imin(4, 7, 0.05), 6);
+    EXPECT_EQ(Robust::Prosac_Imin(4, 4, 0.05), 5); // no point out of the sample: no count of inliers is enough
+
+    for (int m = 1; m <= 8; ++m) {
+        for (int nOthers = 0; nOthers <= 12; ++nOthers) {
+            for (double beta : {0.001, 0.01, 0.05, 0.2, 0.5, 0.8}) {
+                // P(B(nOthers, beta) >= k), from the probabilities of each count
+                std::vector<double> pmf(nOthers + 1);
+                for (int k = 0; k <= nOthers; ++k) {
+                    double binomial = 1.;
+                    for (int j = 1; j <= k; ++j) {
+                        binomial = binomial * (nOthers - k + j) / j;
+                    }
+                    pmf[k] = binomial * std::pow(beta, k) * std::pow(1. - beta, nOthers - k);
+                }
+                int expected = m + nOthers + 1;
+                double tail = 0.;
+                for (int k = nOthers; k >= 0; --k) {
+                    tail += pmf[k];
+                    if ( !(tail < 0.05) ) {
+                        break;
+                    }
+                    expected = m + k;
+                }
+                EXPECT_EQ(Robust::Prosac_Imin(m, m + nOthers, beta), expected)
+                        << "m = " << m << ", n = " << m + nOthers << ", beta = " << beta;
+            }
+        }
+    }
+
+    // many points: the normal approximation, within a count
+    for (int n : {200, 1000, 5000}) {
+        for (double beta : {0.01, 0.1, 0.5}) {
+            const int m = 4;
+            const double mu = (n - m) * beta;
+            const double sigma = std::sqrt( (n - m) * beta * (1. - beta) );
+            EXPECT_NEAR(Robust::Prosac_Imin(m, n, beta), m + mu + 1.645 * sigma, 2. + 0.1 * sigma)
+                    << "n = " << n << ", beta = " << beta;
+        }
+    }
 }
 
 // A kernel that counts the samples prosac() draws: prosac() calls ComputeModelFromMinimumSamples(samples, ...)
