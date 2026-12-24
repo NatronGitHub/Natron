@@ -1358,6 +1358,7 @@ GuiAppInstance::chooseMissingPluginsAction(const QString& projectFile,
     const QString shown = nodesForDialog(list.split( QLatin1Char('\n') ), &details);
     QMessageBox box(QMessageBox::Warning, title, text + QString::fromUtf8("\n\n") + shown + QString::fromUtf8("\n\n") + question,
                     QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel, _imp->_gui);
+    GuiTest::setMessageBoxTitle(&box, title);
     if ( !details.isEmpty() ) {
         box.setDetailedText(details);
     }
@@ -1415,6 +1416,7 @@ GuiAppInstance::showPluginVersionsReport(const QString& projectFile,
     const QString shown = nodesForDialog(lines, &details);
     QMessageBox box(QMessageBox::Information, title, text + QString::fromUtf8("\n\n") + shown + QString::fromUtf8("\n\n") + note,
                     QMessageBox::Ok, _imp->_gui);
+    GuiTest::setMessageBoxTitle(&box, title);
     if ( !details.isEmpty() ) {
         box.setDetailedText(details);
     }

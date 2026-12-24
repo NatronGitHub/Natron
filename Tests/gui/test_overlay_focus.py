@@ -222,7 +222,7 @@ def check_drag_pen_up(what, ups, x, y):
 def dialog_during_drag(title, text, class_name):
     """The dialog takes the focus, the button is released over it (the viewer never gets the pen up), and the text
     field has the focus when the dialog closes. The overlays get no action while the dialog shows."""
-    dialogs = find_widgets(lambda w: w.isWindow() and w.isVisible() and w.windowTitle() == title)
+    dialogs = find_dialogs(title)
     check(len(dialogs) == 1, "%d dialogs titled %s" % (len(dialogs), title))
     dialogs[0].setObjectName("OverlayFocusDialog")
     NatronGuiTest.setFocus("OverlayFocusDialog")
@@ -276,7 +276,7 @@ check_drag_pen_up("click in the viewer after the dialog of a drag", ups, cx, cy)
 def dialog_during_drag_focus_back(title, text, class_name):
     """As dialog_during_drag(), but the viewer has the focus again when the dialog closes, as the window's focus
     widget usually gets it back."""
-    dialogs = find_widgets(lambda w: w.isWindow() and w.isVisible() and w.windowTitle() == title)
+    dialogs = find_dialogs(title)
     check(len(dialogs) == 1, "%d dialogs titled %s" % (len(dialogs), title))
     dialogs[0].setObjectName("OverlayFocusDialog")
     NatronGuiTest.setFocus("OverlayFocusDialog")
@@ -330,7 +330,7 @@ check_focus("click in the viewer after the second dialog of a drag, then in the 
 
 def dialog_closed_button_held(title, text, class_name):
     """The dialog takes the focus and gives it back to the viewer, and closes with the button still held."""
-    dialogs = find_widgets(lambda w: w.isWindow() and w.isVisible() and w.windowTitle() == title)
+    dialogs = find_dialogs(title)
     check(len(dialogs) == 1, "%d dialogs titled %s" % (len(dialogs), title))
     dialogs[0].setObjectName("OverlayFocusDialog")
     NatronGuiTest.setFocus("OverlayFocusDialog")

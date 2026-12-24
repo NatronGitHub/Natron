@@ -302,6 +302,27 @@ def redo_shortcut():
     return QtGui.QKeySequence(QtGui.QKeySequence.Redo).toString(QtGui.QKeySequence.PortableText)
 
 
+def line_start_key():
+    """The key that moves the cursor of a line edit to the start of the line on this platform
+    (QKeySequence::MoveToStartOfLine: Home, or Control+Left on macOS, where Home goes to the start of the document)."""
+    QtGui = qt_modules()[1]
+    return QtGui.QKeySequence(QtGui.QKeySequence.MoveToStartOfLine).toString(QtGui.QKeySequence.PortableText)
+
+
+def document_end_key():
+    """The key that moves the cursor of a text edit to the end of its text on this platform
+    (QKeySequence::MoveToEndOfDocument: Ctrl+End, or Command+Down on macOS)."""
+    QtGui = qt_modules()[1]
+    return QtGui.QKeySequence(QtGui.QKeySequence.MoveToEndOfDocument).toString(QtGui.QKeySequence.PortableText)
+
+
+def line_end_key():
+    """The key that moves the cursor of a line edit to the end of the line on this platform
+    (QKeySequence::MoveToEndOfLine: End, or Control+Right on macOS, where End goes to the end of the document)."""
+    QtGui = qt_modules()[1]
+    return QtGui.QKeySequence(QtGui.QKeySequence.MoveToEndOfLine).toString(QtGui.QKeySequence.PortableText)
+
+
 def undo(target="NodeGraph"):
     """Ctrl+Z in target (Edit > Undo, on the undo stack of target), then wait."""
     NatronGuiTest.sendKey(target, "Ctrl+Z")
@@ -431,6 +452,18 @@ def find_widgets(predicate):
     widgets = all_widgets()
     _kept_wrappers.append(widgets)
     return [w for w in widgets if alive(w) and predicate(w)]
+
+
+def dialog_title(window):
+    """The title a dialog was given: its window title, or for a message box on macOS, which ignores its title
+    (QMessageBox::setWindowTitle()), the one that Natron kept (GuiTest::setMessageBoxTitle())."""
+    kept = window.property("_natron_messageBoxTitle")
+    return kept if kept else window.windowTitle()
+
+
+def find_dialogs(title):
+    """The visible windows given the title title (see dialog_title())."""
+    return find_widgets(lambda w: w.isWindow() and w.isVisible() and dialog_title(w) == title)
 
 
 def _has_ancestor(w, predicate):
@@ -702,6 +735,7 @@ def is_visible_in(target, x, y):
 def undo_index(target):
     """The number of commands that can be undone on the undo stack of a panel or of a node's panel."""
     return NatronGuiTest.getUndoStack(target)["index"]
+
 
 
 def key_frames(param, dimension=0):

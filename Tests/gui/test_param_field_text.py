@@ -40,7 +40,7 @@ for param in (plain, rich, rich_py):
 # Ctrl+Return commits the typed text, with one undo step; the focus out after it adds none
 index = undo_index(panel)
 w = click_param_field("tText", "AnimatingTextEdit", count=1)
-field_keys(w, "Ctrl+End")
+field_keys(w, document_end_key())
 type_text(w, " more")
 field_keys(w, "Ctrl+Return")
 committed = plain.get()
@@ -58,7 +58,7 @@ check(plain.get() == committed, "redo: %r" % plain.get())
 # typed text, then a click elsewhere: one undo step
 index = undo_index(panel)
 w = click_param_field("tText", "AnimatingTextEdit", count=1)
-field_keys(w, "Ctrl+End")
+field_keys(w, document_end_key())
 type_text(w, "!")
 click_param_field("tOther", count=1)
 check(plain.get() == committed + "!" and undo_index(panel) == index + 1,

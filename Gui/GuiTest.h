@@ -31,6 +31,7 @@
 #include <QtCore/QString>
 
 class QDrag;
+class QMessageBox;
 class QWidget;
 
 
@@ -78,6 +79,12 @@ QWidget* focusWidget();
  * widget kept by NatronGuiTest.setWindowActive() for a deactivated window).
  **/
 QWidget* windowFocusWidget(const QWidget* window);
+
+/**
+ * @brief Gives box the title title, and keeps it for the dialog records of the tests (NatronGuiTest.getDialogLog()):
+ * on macOS, QMessageBox ignores its title (QMessageBox::setWindowTitle()), as the macOS guidelines require.
+ **/
+void setMessageBoxTitle(QMessageBox* box, const QString& title);
 
 /**
  * @brief The active window: QApplication::activeWindow(), or in test mode without the focus (NATRON_TEST_NO_FOCUS)

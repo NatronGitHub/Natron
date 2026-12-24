@@ -51,6 +51,7 @@
 #include "Gui/GuiAppInstance.h"
 #include "Gui/GuiApplicationManager.h" // appPTR
 #include "Gui/GuiPrivate.h"
+#include "Gui/GuiTest.h"
 #include "Gui/Menu.h"
 #include "Gui/MessageBox.h"
 #include "Gui/NodeGraph.h"
@@ -401,12 +402,14 @@ Gui::onDoDialog(int type,
     if (type == 0) { // error dialog
         QMessageBox critical(QMessageBox::Critical, title, msg, QMessageBox::NoButton, this, Qt::Dialog | Qt::MSWindowsFixedSizeDialogHint | Qt::WindowStaysOnTopHint);
         setQMessageBoxAppropriateFont(&critical);
+        GuiTest::setMessageBoxTitle(&critical, title);
         critical.setWindowFlags(critical.windowFlags() | Qt::WindowStaysOnTopHint);
         critical.setTextFormat(Qt::RichText);   //this is what makes the links clickable
         ignore_result( critical.exec() );
     } else if (type == 1) { // warning dialog
         QMessageBox warning(QMessageBox::Warning, title, msg, QMessageBox::NoButton, this, Qt::Dialog | Qt::MSWindowsFixedSizeDialogHint | Qt::WindowStaysOnTopHint);
         setQMessageBoxAppropriateFont(&warning);
+        GuiTest::setMessageBoxTitle(&warning, title);
         warning.setTextFormat(Qt::RichText);
         warning.setWindowFlags(warning.windowFlags() | Qt::WindowStaysOnTopHint);
         ignore_result( warning.exec() );
@@ -414,6 +417,7 @@ Gui::onDoDialog(int type,
         if (msg.count() < 1000) {
             QMessageBox info(QMessageBox::Information, title, msg, QMessageBox::NoButton, this, Qt::Dialog | Qt::MSWindowsFixedSizeDialogHint | Qt::WindowStaysOnTopHint);
             setQMessageBoxAppropriateFont(&info);
+            GuiTest::setMessageBoxTitle(&info, title);
             info.setTextFormat(Qt::RichText);
             info.setWindowFlags(info.windowFlags() | Qt::WindowStaysOnTopHint);
             ignore_result( info.exec() );
@@ -429,6 +433,7 @@ Gui::onDoDialog(int type,
         QMessageBox ques(QMessageBox::Question, title, msg, QtEnumConvert::toQtStandarButtons(buttons),
                          this, Qt::Dialog | Qt::MSWindowsFixedSizeDialogHint | Qt::WindowStaysOnTopHint);
         setQMessageBoxAppropriateFont(&ques);
+        GuiTest::setMessageBoxTitle(&ques, title);
         ques.setDefaultButton( QtEnumConvert::toQtStandardButton( (StandardButtonEnum)defaultB ) );
         ques.setWindowFlags(ques.windowFlags() | Qt::WindowStaysOnTopHint);
         ignore_result( ques.exec() );

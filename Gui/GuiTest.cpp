@@ -227,6 +227,9 @@ buttonFromName(const QString& name,
     return false;
 }
 
+// the dynamic property where setMessageBoxTitle() keeps the title of a QMessageBox
+const char* const kMessageBoxTitleProperty = "_natron_messageBoxTitle";
+
 void
 recordDialog(const char* type,
              const QString& title,
@@ -407,7 +410,9 @@ handleWindow(QWidget* window)
         return;
     }
     const bool isMenu = (window->windowType() == Qt::Popup);
-    const QString title = window->windowTitle();
+    // the title that setMessageBoxTitle() kept (a QMessageBox has none on macOS), else the window's
+    const QVariant requestedTitle = window->property(kMessageBoxTitleProperty);
+    const QString title = requestedTitle.isValid() ? requestedTitle.toString() : window->windowTitle();
     const QString text = isMenu ? QString::fromUtf8( window->metaObject()->className() ) : dialogText(window);
     std::string answer;
     {
@@ -2598,6 +2603,14 @@ clearFocus(QWidget* w)
         QFocusEvent out(QEvent::FocusOut, Qt::OtherFocusReason);
         QCoreApplication::sendEvent(w, &out);
     }
+}
+
+void
+setMessageBoxTitle(QMessageBox* box,
+                   const QString& title)
+{
+    box->setWindowTitle(title);
+    box->setProperty(kMessageBoxTitleProperty, title);
 }
 
 QPoint

@@ -99,6 +99,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/GuiApplicationManager.h"
 #include "Gui/Gui.h"
 #include "Gui/GuiAppInstance.h"
+#include "Gui/GuiTest.h"
 #include "Gui/NodeGui.h"
 #include "Gui/PythonPanels.h"
 #include "Gui/ViewerTab.h"
@@ -1446,6 +1447,7 @@ SequenceFileDialog::openSelectedFiles()
                     QMessageBox ques(QMessageBox::Question, tr("Existing file"), text, QMessageBox::Yes | QMessageBox::No,
                                      this, Qt::Dialog | Qt::MSWindowsFixedSizeDialogHint | Qt::WindowStaysOnTopHint);
                     Gui::setQMessageBoxAppropriateFont(&ques);
+                    GuiTest::setMessageBoxTitle( &ques, tr("Existing file") );
                     ques.setDefaultButton(QMessageBox::Yes);
                     ques.setWindowFlags(ques.windowFlags() | Qt::WindowStaysOnTopHint);
                     QMessageBox::StandardButton ret = QMessageBox::No;

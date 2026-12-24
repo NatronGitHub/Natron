@@ -55,6 +55,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include "Gui/GuiAppInstance.h"
 #include "Gui/GuiMacros.h"
 #include "Gui/GuiApplicationManager.h"
+#include "Gui/GuiTest.h"
 #include "Gui/NodeGui.h"
 
 #include "Global/QtCompat.h"
@@ -91,6 +92,7 @@ askInsertReformat(QWidget* parent,
     QMessageBox question(QMessageBox::Question, title, text, QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel,
                          parent, Qt::Dialog | Qt::MSWindowsFixedSizeDialogHint);
     Gui::setQMessageBoxAppropriateFont(&question);
+    GuiTest::setMessageBoxTitle(&question, title);
     question.button(QMessageBox::Yes)->setText( QCoreApplication::translate("NodeGraph", "Insert a Reformat") );
     question.button(QMessageBox::No)->setText( QCoreApplication::translate("NodeGraph", "Connect anyway") );
     question.setDefaultButton(QMessageBox::Yes);

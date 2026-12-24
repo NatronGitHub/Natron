@@ -63,7 +63,7 @@ def check_shows(param_name, value, what):
 def type_in_expression(added):
     """A click in the field of tExpr, which shows its expression, and added typed at its end."""
     w = click_param_field("tExpr")
-    keys("tExpr", "End")
+    keys("tExpr", line_end_key())
     type_text(param_field("tExpr"), added)
     return w
 
@@ -160,7 +160,7 @@ for what, round_trip in round_trips:
         typed = EXPR + added + complete
         index = undo_index(panel)
         click_param_field("tExpr")
-        keys("tExpr", "End")
+        keys("tExpr", line_end_key())
         type_text(param_field("tExpr"), added)
         round_trip("tExpr")
         check(param_field("tExpr").text() == EXPR + added and expr.getExpression(0)[0] == EXPR and
@@ -182,7 +182,7 @@ for what, round_trip in round_trips:
     # the field's own text undo still undoes the typed text
     index = undo_index(panel)
     click_param_field("tExpr")
-    keys("tExpr", "End")
+    keys("tExpr", line_end_key())
     type_text(param_field("tExpr"), " *")
     round_trip("tExpr")
     keys("tExpr", "Ctrl+Z")
@@ -235,7 +235,7 @@ for what, round_trip in round_trips:
 # Another popup (a menu of the menu bar, whose action may need the edit) commits the edit, as before
 index = undo_index(panel)
 click_param_field("tExpr")
-keys("tExpr", "End")
+keys("tExpr", line_end_key())
 type_text(param_field("tExpr"), " + 1")
 other_popup_round_trip("tExpr")
 check(expr.getExpression(0)[0] == EXPR + " + 1" and undo_index(panel) == index + 1,
@@ -273,7 +273,7 @@ if synthetic_focus():
     # the new expression
     E30 = "thisNode.tSrc.get() * 30"
     click_param_field("tExpr")
-    keys("tExpr", "End")
+    keys("tExpr", line_end_key())
     type_text(param_field("tExpr"), " + 1")
     window_round_trip("tExpr", lambda: (check(expr.setExpression(E30, False), "setExpression"), wait_idle()))
     check(param_field("tExpr").text() == E30, "the expression changed during a window switch: the field shows %r"
@@ -290,7 +290,7 @@ if synthetic_focus():
     # when the window is activated; a click in the field after that continues the edit
     index = undo_index(panel)
     w = click_param_field("tExpr")
-    keys("tExpr", "End")
+    keys("tExpr", line_end_key())
     type_text(param_field("tExpr"), " + 1")
 
     window_round_trip("tExpr", hover_node_graph)
@@ -337,7 +337,7 @@ if synthetic_focus():
     # expression is set), and the field shows the value when the panel is opened again
     index = undo_index(panel)
     click_param_field("tExpr")
-    keys("tExpr", "End")
+    keys("tExpr", line_end_key())
     type_text(param_field("tExpr"), " + 1")
     window_round_trip("tExpr", lambda: close_settings_panel(node))
     check(expr.getExpression(0)[0] == EXPR + " + 1" and undo_index(panel) == index + 1,
@@ -353,7 +353,7 @@ if synthetic_focus():
 # with the expression, the field shows the value, and the focus out sets nothing (the one undo step is the menu's)
 index = undo_index(panel)
 click_param_field("tExpr")
-keys("tExpr", "End")
+keys("tExpr", line_end_key())
 type_text(param_field("tExpr"), " + 1")
 popup_round_trip("tExpr", "Clear expression")
 check(expr.getExpression(0)[0] == "", "Clear expression with an edit pending: %r" % (expr.getExpression(0)[0],))
