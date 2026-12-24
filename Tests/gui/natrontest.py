@@ -150,12 +150,9 @@ def open_settings_panel(node):
 
 
 def close_settings_panel(node):
-    """Closes the settings panel of node, as its close button does."""
+    """Closes the settings panel of node (in a group too), as its close button does."""
     QtCore = qt_modules()[0]
-    panels = [w for w in all_widgets() if w.objectName() == node.getScriptName()
-              and w.metaObject().className().endswith("NodeSettingsPanel")]
-    check(len(panels) == 1, "%d settings panels named %s" % (len(panels), node.getScriptName()))
-    check(QtCore.QMetaObject.invokeMethod(panels[0], "closePanel"), "closePanel() failed")
+    check(QtCore.QMetaObject.invokeMethod(settings_panel(node), "closePanel"), "closePanel() failed")
     wait_idle()
 
 
@@ -601,6 +598,70 @@ def settings_panel(node):
                           and (w.objectName() == name or w.objectName().endswith("." + name)))
     check(len(panels) == 1, "the settings panel of %s: %r" % (name, [p.objectName() for p in panels]))
     return panels[0]
+
+
+def roto_shapes_tree(node):
+    """The shape list of the open Roto panel of node, named for the NatronGuiTest functions."""
+    QtWidgets = qt_modules()[2]
+    name = "natronTestShapes_" + node.getScriptName()
+    trees = [w for w in settings_panel(node).findChildren(QtWidgets.QTreeWidget)
+             if w.isVisible() and w.parentWidget().metaObject().className() == "Natron::RotoPanel"]
+    check(len(trees) == 1, "the shape lists of the Roto panel of %s: %r" % (node.getScriptName(), trees))
+    trees[0].setObjectName(name)
+    return trees[0]
+
+
+def roto_item_path(item):
+    """The path of a Roto item in the shape list of its Roto panel: its layers' labels and its own ("Layer1/L1/C")."""
+    names = [item.getLabel()]
+    layer = item.getParentLayer()
+    while layer is not None:
+        names.insert(0, layer.getLabel())
+        layer = layer.getParentLayer()
+    return "/".join(names)
+
+
+def roto_items_in(item):
+    """item and, for a layer, every item under it."""
+    items = [item]
+    if hasattr(item, "getChildren"):
+        for child in item.getChildren():
+            items += roto_items_in(child)
+    return items
+
+
+def select_roto_shapes(node, shapes):
+    """Select the shapes, strokes or layers in the shape list of the open Roto panel of node: nothing selected (as a
+    click below the items does), then a click on the first one and a Ctrl+click on each of the others. Selecting a
+    layer selects it and the items under it."""
+    widget = roto_shapes_tree(node)
+    widget.clearSelection()
+    wait_idle()
+    context = node.getRotoContext()
+    for i, shape in enumerate(shapes):
+        click_tree_item(widget.objectName(), roto_item_path(shape), modifiers="Ctrl" if i else "")
+    wait_idle()
+    selected = sorted(i.getScriptName() for i in context.getSelectedItems())
+    expected = sorted(set(i.getScriptName() for s in shapes for i in roto_items_in(s)))
+    check(selected == expected, "the selected items are %r, not %r" % (selected, expected))
+
+
+def group_graph(path):
+    """The node graph of the group whose path is path (Group1.Group2)."""
+    graphs = find_widgets(lambda w: w.metaObject().className() == "Natron::NodeGraph"
+                          and w.objectName() in (path, path.replace(".", "_")))
+    check(len(graphs) == 1, "the node graph of %s: %r" % (path, graphs))
+    return graphs[0]
+
+
+def open_panel_in_group(path, node):
+    """Open the panel of node from the graph of the group whose path is path (Return), as the user does; the group's
+    panel must be open."""
+    app = natron.getGuiInstance(0)
+    app.clearSelection()
+    app.selectNode(node, True)
+    press_key(group_graph(path), "Return")
+    wait_idle()
 
 
 def click_page(node, label):

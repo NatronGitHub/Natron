@@ -555,7 +555,11 @@ private:
 
     QByteArray saveState() const;
 
-    bool restoreState(const QByteArray & state, bool restoreDirectory, bool* directoryRestored);
+    // savedBookmarks: the bookmarks of state (see addBookmarks())
+    bool restoreState(const QByteArray & state, bool restoreDirectory, bool* directoryRestored, QList<QUrl>* savedBookmarks);
+
+    // Adds the folders of the project paths, then those of savedBookmarks that they don't cover, to the bookmarks
+    void addBookmarks(const QList<QUrl>& savedBookmarks);
 
     void createViewerPreviewNode();
 

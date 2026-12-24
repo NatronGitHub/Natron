@@ -48,6 +48,7 @@ CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 
 #include "Engine/Node.h"
+#include "Engine/NodeGroup.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/OutputSchedulerThread.h" // RenderEngine
 #include "Engine/Project.h"
@@ -758,9 +759,17 @@ NodeGraph::copyNodesAndCreateInGroup(const NodesGuiList& nodes,
         getGui()->getApp()->getProject()->getActiveNodesExpandGroups(&allNodes);
 
         std::list<NodeSerializationPtr>::const_iterator itSerialization = clipboard.nodes.begin();
+        const bool atTopLevel = !dynamic_cast<NodeGroup*>( group.get() );
+        // the links get the full names of the nodes inside the copied Groups (NodeGraphPrivate::addPastedInnerNames())
+        std::map<std::string, std::string> linkNames = oldNewScriptNamesMapping;
+        for (std::list<std::pair<std::string, NodeGuiPtr> > ::iterator it = createdNodes.begin(); it != createdNodes.end(); ++it, ++itSerialization) {
+            NodeGraphPrivate::addPastedInnerNames( **itSerialization, it->second->getNode(), &linkNames );
+        }
+        itSerialization = clipboard.nodes.begin();
         for (std::list<std::pair<std::string, NodeGuiPtr> > ::iterator it = createdNodes.begin(); it != createdNodes.end(); ++it, ++itSerialization) {
             it->second->getNode()->storeKnobsLinks(**itSerialization, oldNewScriptNamesMapping);
-            it->second->getNode()->restoreKnobsLinks(allNodes, oldNewScriptNamesMapping, false); // should never fail, but must not throw out of the undo stack (#1612)
+            // should never fail, but must not throw out of the undo stack (#1612)
+            NodeGraphPrivate::restorePastedLinksAndExpressions(**itSerialization, it->second->getNode(), allNodes, linkNames, oldNewScriptNamesMapping, atTopLevel);
         }
 
     }

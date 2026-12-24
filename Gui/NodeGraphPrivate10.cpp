@@ -27,10 +27,14 @@
 #include "NodeGraph.h"
 
 #include <limits>
+#include <map>
+#include <set>
 #include <stdexcept>
 #include <sstream> // stringstream
+#include <vector>
 
 #include "Engine/CreateNodeArgs.h"
+#include "Engine/ExpressionNodeNames.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
@@ -52,13 +56,164 @@
 
 NATRON_NAMESPACE_ENTER
 
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// Restores the expressions saved in knobs (the user parameters inside their pages too) on the parameters of node that
+// have the same names. In them, the names of the top-level nodes that topLevelNames maps (the copies of the pasted
+// nodes) are renamed where an expression names them as app.<name> (app<N>., thisApp.): inside a Group, a bare name or
+// thisGroup.<name> is a node of that Group, which keeps its name.
+void
+restoreKnobExpressions(const std::list<KnobSerializationBasePtr>& knobs,
+                       const NodePtr& node,
+                       const std::map<std::string, std::string>& topLevelNames)
+{
+    for (std::list<KnobSerializationBasePtr>::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+        if ( GroupKnobSerialization * isGrp = dynamic_cast<GroupKnobSerialization * >( it->get() ) ) {
+            restoreKnobExpressions(isGrp->getChildren(), node, topLevelNames);
+        } else if ( KnobSerialization * isRegular = dynamic_cast<KnobSerialization * >( it->get() ) ) {
+            KnobIPtr knob = node->getKnobByName( isRegular->getName() );
+            if (!knob) {
+                continue;
+            }
+            // as saved, then renamed
+            isRegular->restoreExpressions( knob, std::map<std::string, std::string>() );
+            for (int i = 0; i < knob->getDimension(); ++i) {
+                const std::string expr = knob->getExpression(i);
+                const std::string renamed = renameNodesInExpression(expr, topLevelNames, eExpressionNodeNamesQualified);
+                if (renamed != expr) {
+                    knob->restoreExpression( i, renamed, knob->isExpressionUsingRetVariable(i) );
+                }
+            }
+        }
+    }
+}
+
+// Restores the expressions of the nodes inside node, a pasted Group or PyPlug, once all the pasted nodes have their
+// names: an expression copied inside it that names a pasted top-level node uses the name of its copy, whatever the
+// order of the paste, also when the script of a PyPlug made those nodes (#3029), which restored them without the new
+// names. The inner nodes of a PyPlug copied by Natron 2.5, which its script made, keep the script's, and so does a
+// node that the script makes with another plug-in or major version than the copied one (as its values,
+// NodeCollectionSerialization::restoreFromSerialization()). madeByScript: the script of a PyPlug made node.
+void
+restoreInnerExpressions(const NodeSerialization& serialization,
+                        const NodePtr& node,
+                        const std::map<std::string, std::string>& topLevelNames,
+                        bool madeByScript)
+{
+    NodeGroup* isGrp = node->isEffectGroup();
+    if ( !isGrp || ( node->isPyPlug() && !node->isPyPlugFromSavedGroup() && !serialization.isSavedByNatron26OrLater() ) ) {
+        return;
+    }
+    // the nodes inside a PyPlug, and inside a Group or a PyPlug in it, are made by its script
+    madeByScript = madeByScript || ( node->isPyPlug() && !node->isPyPlugFromSavedGroup() );
+    const std::list<NodeSerializationPtr>& children = serialization.getNodesCollection();
+    for (std::list<NodeSerializationPtr>::const_iterator it = children.begin(); it != children.end(); ++it) {
+        NodePtr inner = isGrp->getNodeByName( (*it)->getNodeScriptName() );
+        if (!inner) {
+            continue;
+        }
+        if (madeByScript) {
+            bool copyMadeByScript;
+            const std::string savedPluginID = NodeCollectionSerialization::getPluginIDForCopy(**it, &copyMadeByScript);
+            if ( !NodeCollectionSerialization::isScriptNodeOfSavedPlugin(*inner, **it, savedPluginID) ) {
+                continue;
+            }
+        }
+        const NodeSerialization::KnobValues& values = (*it)->getKnobsValues();
+        restoreKnobExpressions(std::list<KnobSerializationBasePtr>( values.begin(), values.end() ), inner, topLevelNames);
+        const std::list<GroupKnobSerializationPtr>& userPages = (*it)->getUserPages();
+        restoreKnobExpressions(std::list<KnobSerializationBasePtr>( userPages.begin(), userPages.end() ), inner, topLevelNames);
+        restoreInnerExpressions(**it, inner, topLevelNames, madeByScript);
+    }
+}
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+void
+NodeGraphPrivate::addPastedInnerNames(const NodeSerialization& serialization,
+                                      const NodePtr& node,
+                                      std::map<std::string, std::string>* oldNewScriptNamesMapping)
+{
+    NodeGroup* isGrp = node->isEffectGroup();
+    if (!isGrp) {
+        return;
+    }
+    // A link saved inside a Group or a PyPlug names its node by its full name, the copied Group's: the copy's own node
+    // is the one with the same name in the copy (#3029). The copied Group's full name is taken as the copy's with the
+    // copied name, i.e. the copy is in the copied Group's Group, or at the top level.
+    const std::string newFull = node->getFullyQualifiedName();
+    const std::string& oldName = serialization.getNodeScriptName();
+    const std::string& newName = node->getScriptName_mt_safe();
+    std::vector<std::string> oldFulls;
+    if ( newFull.size() >= newName.size() ) {
+        const std::string sameGroup = newFull.substr(0, newFull.size() - newName.size()) + oldName;
+        if (sameGroup != newFull) {
+            oldFulls.push_back(sameGroup);
+        }
+    }
+    if ( (oldName != newFull) && ( oldFulls.empty() || (oldFulls.front() != oldName) ) ) {
+        oldFulls.push_back(oldName);
+    }
+    if ( oldFulls.empty() ) {
+        return;
+    }
+    NodesList innerNodes;
+    isGrp->getNodes_recursive(innerNodes, true);
+    for (NodesList::const_iterator it = innerNodes.begin(); it != innerNodes.end(); ++it) {
+        const std::string innerFull = (*it)->getFullyQualifiedName();
+        if ( innerFull.compare(0, newFull.size(), newFull) != 0 ) {
+            continue;
+        }
+        const std::string rel = innerFull.substr( newFull.size() ); // ".Inner", ".Group.Inner"
+        for (std::vector<std::string>::const_iterator o = oldFulls.begin(); o != oldFulls.end(); ++o) {
+            // a name of the paste is not replaced
+            oldNewScriptNamesMapping->insert( std::make_pair(*o + rel, innerFull) );
+        }
+    }
+}
+
+void
+NodeGraphPrivate::restorePastedLinksAndExpressions(const NodeSerialization& serialization,
+                                                   const NodePtr& node,
+                                                   const NodesList& allNodes,
+                                                   const std::map<std::string, std::string>& linkNames,
+                                                   const std::map<std::string, std::string>& oldNewScriptNamesMapping,
+                                                   bool atTopLevel)
+{
+    NodeGroup* isGrp = node->isEffectGroup();
+    if (!isGrp) {
+        node->restoreKnobsLinks(allNodes, linkNames, false); // may fail
+        // the tracks of a multi-instance node, which pasteNode() stored
+        NodesList children;
+        node->getChildrenMultiInstance(&children);
+        for (NodesList::const_iterator it = children.begin(); it != children.end(); ++it) {
+            (*it)->restoreKnobsLinks(allNodes, linkNames, false); // may fail
+        }
+
+        return;
+    }
+    // A Group or a PyPlug: its links and those of the nodes inside it, which pasteNode() stored, now that every pasted
+    // node has its name (#3029). A link to a node inside a pasted Group goes to the copy's (linkNames has their full
+    // names, addPastedInnerNames()).
+    NodesList innerNodes;
+    isGrp->getNodes_recursive(innerNodes, true);
+    node->restoreKnobsLinks(allNodes, linkNames, false); // may fail
+    for (NodesList::const_iterator it = innerNodes.begin(); it != innerNodes.end(); ++it) {
+        (*it)->restoreKnobsLinks(allNodes, linkNames, false); // may fail
+    }
+    // app.<name>, in an expression inside it, is a top-level node: a pasted one only when the paste is at the top level
+    restoreInnerExpressions( serialization, node, atTopLevel ? oldNewScriptNamesMapping : std::map<std::string, std::string>(), false );
+}
+
+
 
 void
 NodeGraphPrivate::pasteNodesInternal(const NodeClipBoard & clipboard,
                                      const QPointF& scenePos,
                                      bool useUndoCommand,
                                      std::list<std::pair<std::string, NodeGuiPtr> > *newNodes,
-                                     bool* allCreated)
+                                     bool* allCreated,
+                                     const NodeGuiPtr& insertAfter)
 {
     if (allCreated) {
         *allCreated = true;
@@ -184,9 +339,48 @@ NodeGraphPrivate::pasteNodesInternal(const NodeClipBoard & clipboard,
             _publicInterface->getGui()->getApp()->getProject()->getActiveNodesExpandGroups(&allNodes);
 
             //Restore links once all children are created for alias knobs/expressions
+            const bool atTopLevel = !dynamic_cast<NodeGroup*>( group.lock().get() );
+            // the links get the full names of the nodes inside the pasted Groups (the expressions keep the script names)
+            std::map<std::string, std::string> linkNames = oldNewScriptNamesMapping;
+            for (std::list<std::pair<NodeSerializationPtr, NodePtr> > ::iterator it = newNodesMap.begin(); it != newNodesMap.end(); ++it) {
+                addPastedInnerNames(*(it->first), it->second, &linkNames);
+            }
+            // a link that can't be restored writes to the error log, which is shown then, as after a project load
+            std::list<LogEntry> log;
+            appPTR->getErrorLog_mt_safe(&log);
+            const std::size_t logSize = log.size();
             for (std::list<std::pair<NodeSerializationPtr, NodePtr> > ::iterator it = newNodesMap.begin(); it != newNodesMap.end(); ++it) {
                 it->second->storeKnobsLinks(*(it->first), oldNewScriptNamesMapping);
-                it->second->restoreKnobsLinks(allNodes, oldNewScriptNamesMapping, false); // may fail
+                restorePastedLinksAndExpressions(*(it->first), it->second, allNodes, linkNames, oldNewScriptNamesMapping, atTopLevel);
+            }
+            log.clear();
+            appPTR->getErrorLog_mt_safe(&log);
+            if (log.size() > logSize) {
+                appPTR->showErrorLog();
+            }
+        }
+
+        AddMultipleNodesCommand* command = useUndoCommand ? new AddMultipleNodesCommand(_publicInterface, newNodesList) : NULL;
+        if ( insertAfter && (newNodesList.size() == 1) && !dynamic_cast<BackdropGui * >( newNodesList.front().get() ) ) {
+            // A single node pasted with one node selected is placed and connected after it, as a node created then
+            // (#819), and the Reformats that its connections insert go into the paste's undo command. When it is not
+            // connected (it can't be, e.g. a Read pasted after a Read), it stays where it was pasted; as for a created
+            // node, the nodes that moveNodesForIdealPosition() moved to make room for it (the inputs of a selected
+            // output node) stay where they were moved.
+            const NodeGuiPtr pasted = newNodesList.front();
+            const QPointF pastedPos = pasted->getPos_mt_safe();
+            _creationCommand = command;
+            _createdNode = pasted;
+            _publicInterface->moveNodesForIdealPosition(pasted, insertAfter, true);
+            _publicInterface->endNodeCreation(pasted);
+            const NodePtr pastedNode = pasted->getNode();
+            bool connected = !pastedNode->getGuiOutputs().empty();
+            const std::vector<NodeWPtr>& inputs = pastedNode->getGuiInputs();
+            for (std::size_t i = 0; i < inputs.size() && !connected; ++i) {
+                connected = (bool)inputs[i].lock();
+            }
+            if (!connected) {
+                pasted->setPosition( pastedPos.x(), pastedPos.y() );
             }
         }
 
@@ -208,8 +402,8 @@ NodeGraphPrivate::pasteNodesInternal(const NodeClipBoard & clipboard,
 
         // The previews are computed by refreshPreviews when this function returns, now that meta-datas are refreshed
 
-        if (useUndoCommand) {
-            _publicInterface->pushUndoCommand( new AddMultipleNodesCommand(_publicInterface, newNodesList) );
+        if (command) {
+            _publicInterface->pushUndoCommand(command);
         }
     }
 } // pasteNodesInternal
@@ -298,10 +492,6 @@ NodeGraphPrivate::pasteNode(const NodeSerializationPtr & internalSerialization,
         }
     }
 
-    //All nodes that are reachable via expressions
-    NodesList allNodes;
-    _publicInterface->getGui()->getApp()->getProject()->getActiveNodesExpandGroups(&allNodes);
-
     //We don't want the clone to have the same hash as the original
     n->incrementKnobsAge();
     if (guiSerialization) {
@@ -345,12 +535,8 @@ NodeGraphPrivate::pasteNode(const NodeSerializationPtr & internalSerialization,
         std::list<LogEntry> log;
         appPTR->getErrorLog_mt_safe(&log);
         const std::size_t logSize = log.size();
+        // (the links that it stores are restored once every pasted node exists, restorePastedLinksAndExpressions())
         const NodesRestoreStatus status = NodeCollectionSerialization::restoreFromSerialization(nodes, isGrp, false);
-        NodesList innerNodes;
-        isGrp->getNodes_recursive(innerNodes, true);
-        for (NodesList::const_iterator it = innerNodes.begin(); it != innerNodes.end(); ++it) {
-            (*it)->restoreKnobsLinks(allNodes, *oldNewScriptNamesMapping, false); // may fail
-        }
         log.clear();
         appPTR->getErrorLog_mt_safe(&log);
         if ( status.showErrorLog || (log.size() > logSize) ) {
@@ -385,7 +571,6 @@ NodeGraphPrivate::pasteNode(const NodeSerializationPtr & internalSerialization,
                 if ( (*it)->getNodeScriptName() != newChild->getNode()->getScriptName() ) {
                     (*oldNewScriptNamesMapping)[(*it)->getNodeScriptName()] = newChild->getNode()->getScriptName();
                 }
-                allNodes.push_back( newChild->getNode() );
                 newNodesMap.push_back(std::make_pair(*it,newChild->getNode()));
             }
             if ( !nodesUi.empty() ) {
@@ -394,10 +579,11 @@ NodeGraphPrivate::pasteNode(const NodeSerializationPtr & internalSerialization,
         }
         restoreConnections(newNodesSerializations, newNodes, *oldNewScriptNamesMapping);
 
-        //Restore links once all children are created for alias knobs/expressions
+        // The links and expressions of the children of a Group, as saved: once every pasted node exists, the links are
+        // restored and the expressions get the new names of the pasted nodes (restorePastedLinksAndExpressions()). The
+        // tracks of a multi-instance node get the new names as before; their links are restored with the node's.
         for (std::list<std::pair<NodeSerializationPtr, NodePtr> > ::iterator it = newNodesMap.begin(); it != newNodesMap.end(); ++it) {
-            it->second->storeKnobsLinks(*(it->first), *oldNewScriptNamesMapping);
-            it->second->restoreKnobsLinks(allNodes, *oldNewScriptNamesMapping, false); // may fail
+            it->second->storeKnobsLinks( *(it->first), isGrp ? std::map<std::string, std::string>() : *oldNewScriptNamesMapping );
         }
     }
 

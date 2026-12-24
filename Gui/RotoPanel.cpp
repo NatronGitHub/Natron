@@ -2554,6 +2554,12 @@ RotoPanel::onSettingsPanelClosed(bool closed)
         }
         _imp->keyframes.clear();
     } else {
+        // A panel that opens again starts with no shape selected, as in the reference host, whose shape selection
+        // stays while the panel is closed (its Dope Sheet then moves the selected shapes) and is cleared when it opens.
+        if ( !_imp->context->getSelectedItems().empty() ) {
+            _imp->context->clearSelection(RotoItem::eSelectionReasonOther);
+        }
+
         ///rebuild all the keyframe structure
         std::set< std::set<double> > toAdd;
         for (TreeItems::iterator it = _imp->items.begin(); it != _imp->items.end(); ++it) {

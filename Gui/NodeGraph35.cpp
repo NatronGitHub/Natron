@@ -512,7 +512,8 @@ NodeGraph::showMenu(const QPoint & pos)
     } else if (ret == cloneAction) {
         cloneSelectedNodes(scenePos);
     } else if (ret == pasteAction) {
-        pasteNodeClipBoards(scenePos);
+        // At the position where the menu was opened, or, as Ctrl+V, a single node after the selected node (#819):
+        pasteNodeClipBoards(scenePos, true);
     }
 } // NodeGraph::showMenu
 

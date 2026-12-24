@@ -330,12 +330,17 @@ SequenceFileDialog::SequenceFileDialog( QWidget* parent, // necessary to transmi
     std::map<std::string, std::string> projectPaths;
     gui->getApp()->getProject()->getEnvironmentVariables(projectPaths);
     int i = 1;
-    for (std::map<std::string, std::string>::iterator it = projectPaths.begin(); it != projectPaths.end(); ++it, ++i) {
+    for (std::map<std::string, std::string>::iterator it = projectPaths.begin(); it != projectPaths.end(); ++it) {
         std::string varName = '[' + it->first + ']';
+        // [Project], or a path defined through it, has no value until the project is saved (see the tooltip)
+        if ( gui->getApp()->getProject()->usesUnsetProjectPath(varName) ) {
+            continue;
+        }
         _relativeChoice->addItem( QString::fromUtf8( varName.c_str() ) );
         if ( allowRelativePaths && !currentDirectory.compare(0, varName.size(), varName) ) {
             _relativeChoice->setCurrentIndex_no_emit(i);
         }
+        ++i;
     }
     if (!allowRelativePaths) {
         _relativeLabel->hide();
@@ -517,11 +522,14 @@ SequenceFileDialog::SequenceFileDialog( QWidget* parent, // necessary to transmi
         setWindowTitle( tr("Select Directory") );
     }
     bool hasRestoredDir = false;
+    QList<QUrl> savedBookmarks;
     // With --no-settings, the dialog starts with its default state, as with fresh settings
     if ( !appPTR->getCurrentSettings()->isUsingDefaultSettings() ) {
         NatronQSettings settings;
-        restoreState( settings.value( QLatin1String("FileDialog") ).toByteArray(), directoryArgs.empty(), &hasRestoredDir );
+        restoreState( settings.value( QLatin1String("FileDialog") ).toByteArray(), directoryArgs.empty(), &hasRestoredDir, &savedBookmarks );
     }
+    // the project paths are bookmarks also without saved settings, or when they can't be restored
+    addBookmarks(savedBookmarks);
 
     // An empty directory would be the "Computer" level, where a typed file name has no directory to go to (#825)
     if ( !hasRestoredDir && !directoryArgs.empty() ) {
@@ -616,7 +624,8 @@ SequenceFileDialog::saveState() const
 bool
 SequenceFileDialog::restoreState(const QByteArray & state,
                                  bool restoreDirectory,
-                                 bool* directoryRestored)
+                                 bool* directoryRestored,
+                                 QList<QUrl>* savedBookmarks)
 {
     QByteArray sd = state;
     QDataStream stream(&sd, QIODevice::ReadOnly);
@@ -660,41 +669,7 @@ SequenceFileDialog::restoreState(const QByteArray & state,
 
     _sequenceButton->setCurrentIndex(sequenceMode_i);
 
-    std::map<std::string, std::string> envVar;
-    _gui->getApp()->getProject()->getEnvironmentVariables(envVar);
-
-    std::vector<QUrl> stdBookMarks;
-    std::set<QString> stdBookMarkUrlPaths;
-    QStringList expandedVars;
-    for (std::map<std::string, std::string>::iterator it = envVar.begin(); it != envVar.end(); ++it) {
-        QString var( QString::fromUtf8( it->second.c_str() ) );
-        if ( (it->first != NATRON_OCIO_ENV_VAR_NAME) && !var.isEmpty() ) {
-            ///The variable may be nested
-            Project::expandVariable(envVar, it->second);
-            expandedVars.push_back(var);
-            QUrl url = QUrl::fromLocalFile(var);
-            if ( isDirectory(var) ) {
-                stdBookMarks.push_back(url);
-                stdBookMarkUrlPaths.emplace(bookmarkToUrlPath(url));
-            }
-        }
-    }
-
-    // Add bookmarks to paths that are not already covered by the environment variables.
-    for (int i = 0; i < bookmarks.count(); ++i) {
-        const QString urlPath = bookmarkToUrlPath(bookmarks[i]);
-        if (!urlPath.isEmpty() &&
-            stdBookMarkUrlPaths.find(urlPath) == stdBookMarkUrlPaths.end() &&
-            isDirectory(urlPath)) {
-            stdBookMarks.push_back(bookmarks[i]);
-            stdBookMarkUrlPaths.emplace(urlPath);
-        }
-    }
-
-
-    if ( !stdBookMarks.empty() ) {
-        _favoriteView->addUrls( stdBookMarks, _favoriteView->getNUrls() );
-    }
+    *savedBookmarks = bookmarks;
     while (history.count() > 5) {
         history.pop_front();
     }
@@ -716,6 +691,46 @@ SequenceFileDialog::restoreState(const QByteArray & state,
 
     return true;
 } // restoreState
+
+void
+SequenceFileDialog::addBookmarks(const QList<QUrl>& savedBookmarks)
+{
+    // the project paths, expanded (a path may be defined through another one, #3123); not [Project], or a path
+    // defined through it, until the project is saved, as in "Relative to"
+    std::map<std::string, std::string> folders;
+    _gui->getApp()->getProject()->getProjectPathFolders(folders);
+
+    std::vector<QUrl> stdBookMarks;
+    std::set<QString> stdBookMarkUrlPaths;
+    QStringList expandedVars;
+    for (std::map<std::string, std::string>::const_iterator it = folders.begin(); it != folders.end(); ++it) {
+        if ( (it->first != NATRON_OCIO_ENV_VAR_NAME) && !it->second.empty() ) {
+            QString var( QString::fromUtf8( it->second.c_str() ) );
+            expandedVars.push_back(var);
+            QUrl url = QUrl::fromLocalFile(var);
+            if ( isDirectory(var) ) {
+                stdBookMarks.push_back(url);
+                stdBookMarkUrlPaths.emplace(bookmarkToUrlPath(url));
+            }
+        }
+    }
+
+    // Add bookmarks to paths that are not already covered by the environment variables.
+    for (int i = 0; i < savedBookmarks.count(); ++i) {
+        const QString urlPath = bookmarkToUrlPath(savedBookmarks[i]);
+        if (!urlPath.isEmpty() &&
+            stdBookMarkUrlPaths.find(urlPath) == stdBookMarkUrlPaths.end() &&
+            isDirectory(urlPath)) {
+            stdBookMarks.push_back(savedBookmarks[i]);
+            stdBookMarkUrlPaths.emplace(urlPath);
+        }
+    }
+
+
+    if ( !stdBookMarks.empty() ) {
+        _favoriteView->addUrls( stdBookMarks, _favoriteView->getNUrls() );
+    }
+} // addBookmarks
 
 void
 SequenceFileDialog::setFileExtensionOnLineEdit(const QString & ext)
@@ -824,20 +839,24 @@ SequenceFileDialog::getRelativeChoiceProjectPath(std::string& varName,
 {
     int choice = _relativeChoice->activeIndex();
 
-    if (choice == 0) {
+    if (choice <= 0) {
         return false; //< absolute
-    } else {
-        --choice; //we skip the absolute choice
-        std::map<std::string, std::string> projectPaths;
-        _gui->getApp()->getProject()->getEnvironmentVariables(projectPaths);
-        std::map<std::string, std::string>::iterator it = projectPaths.begin();
-        assert( choice < (int)projectPaths.size() );
-        std::advance(it, choice);
-        varName = it->first;
-        varValue = it->second;
-
-        return true;
     }
+    // the item is "[Name]" (the menu leaves out the paths that use an unset [Project])
+    const QString item = _relativeChoice->itemText(choice);
+    const std::string name = item.mid( 1, item.size() - 2 ).toStdString();
+    std::map<std::string, std::string> projectPaths;
+    _gui->getApp()->getProject()->getEnvironmentVariables(projectPaths);
+    std::map<std::string, std::string>::iterator it = projectPaths.find(name);
+    if ( it == projectPaths.end() ) {
+        return false;
+    }
+    varName = it->first;
+    // a path defined through another one, such as [Project]/shots, is made relative to the folder it names (#3123)
+    varValue = it->second;
+    Project::expandVariable(projectPaths, varValue);
+
+    return true;
 }
 
 Qt::SortOrder
@@ -1479,13 +1498,8 @@ SequenceFileDialog::refuseUnsetProjectPath(const std::string& path)
     if ( !_relativePathsAllowed || !_gui->getApp()->getProject()->usesUnsetProjectPath(path) ) {
         return false;
     }
+    // ("Relative to" doesn't offer the paths that use an unset [Project]: the path was typed)
     QString message = Project::unsetProjectPathMessage(path);
-    std::string varName, varValue;
-    // the hint helps only if the path chosen in "Relative to" is [Project] or goes through it
-    if ( getRelativeChoiceProjectPath(varName, varValue) &&
-         _gui->getApp()->getProject()->usesUnsetProjectPath('[' + varName + "]/x") ) {
-        message += QLatin1Char(' ') + tr("Or choose \"Absolute\" in \"Relative to\".");
-    }
     Dialogs::errorDialog( tr("File Path").toStdString(), message.toStdString() );
 
     return true;
