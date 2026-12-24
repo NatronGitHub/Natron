@@ -544,11 +544,12 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME RendererQuitTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_quit_test.py $<TARGET_FILE:NatronRenderer>)
     set_tests_properties(RendererQuitTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 660)
-    # sys.exit() in a NatronRenderer script, or at the -t prompt, unloads the OFX plug-ins once (#1557)
+    # sys.exit() in a NatronRenderer script, or at the -t prompt, unloads the OFX plug-ins once (#1557); a plug-in
+    # directory on the path twice (as "<dir>/." or through a symbolic link) loads them once (#2863). Seven runs.
     add_test(NAME RendererExitUnloadTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_exit_unload_test.py
                 $<TARGET_FILE:NatronRenderer> "${NATRON_TESTS_OFX_PLUGIN_DIR}")
-    set_tests_properties(RendererExitUnloadTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 660)
+    set_tests_properties(RendererExitUnloadTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 840)
     # a node deleted during an app.render() of NatronRenderer, whose effect is released on a render thread, is destroyed
     # before the plug-ins are unloaded, and NatronRenderer exits normally (#2240); a deleted Write node's render is
     # aborted, without running its callbacks (#2524); a Group deleted with a render of its Write queued refuses that
