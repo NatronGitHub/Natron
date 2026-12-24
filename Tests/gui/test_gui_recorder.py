@@ -70,6 +70,8 @@ check(v.isCheckerboardEnabled() and v.isUserRoIEnabled() and not v.isClipToProje
 check(not v.isTimelineVisible() and not v.isPlayerVisible(), "the timeline and the player are shown")
 check(v.isPaused(0) and not v.isPaused(1), "paused %r %r" % (v.isPaused(0), v.isPaused(1)))
 check(v.getChannels() == NatronEngine.Natron.DisplayChannelsEnum.eDisplayChannelsA, "the channels %r" % v.getChannels())
+# (the render that the restored settings start doesn't fit the image again: the Viewer was zoomed)
+check_close(v.getZoom(), 0.5, 1e-9, "the zoom")
 # the Viewer recorded with its gain only has the frame range of the project
 v2 = app.getViewer(natronguidata.GAIN_ONLY_VIEWER)
 check_close(v2.getGain(), natronguidata.GAIN_ONLY_GAIN, 1e-9, "the gain of %s" % natronguidata.GAIN_ONLY_VIEWER)
@@ -103,4 +105,15 @@ check(restored_panel is not None, "the Python panel was not created from the .nt
 back = os.path.join(folder, "back.ntp")
 check(loaded.saveProjectAs(back, NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatText), "the second save failed")
 natronguidata.check_recorded(natronguidata.read(back), node=gen.getScriptName(), exact_sizes=False)
+
+# a zoom set after the restore on a Viewer that was never shown (behind another tab) stays when its tab is shown
+loaded_gui = natron.getGuiInstance(loaded.getAppID())
+hidden = loaded_gui.getViewer(natronguidata.GAIN_ONLY_VIEWER)
+hidden.setZoom(0.25)
+pane1 = loaded_gui.getTabWidget("pane1")
+for index in range(pane1.count()):
+    pane1.setCurrentIndex(index)
+    wait_idle()
+check_close(hidden.getZoom(), 0.25, 1e-9, "the zoom of %s, set before its tab was shown" % natronguidata.GAIN_ONLY_VIEWER)
+
 print("the restored GUI data are saved, and kept by the .ntp file: %s" % folder)

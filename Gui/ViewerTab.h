@@ -390,6 +390,9 @@ public:
 
     void setProjection(double zoomLeft, double zoomBottom, double zoomFactor, double zoomAspectRatio);
 
+    /// the projection of a project being restored (see ViewerGL::restoreProjection())
+    void restoreProjection(double zoomLeft, double zoomBottom, double zoomFactor, double zoomAspectRatio);
+
     bool isViewersSynchroEnabled() const;
 
     void synchronizeOtherViewersProjection();
@@ -578,6 +581,9 @@ public Q_SLOTS:
     void toggleTripleSync(bool toggled);
 
 private:
+
+    ///shows the zoom factor in the zoom menu
+    void refreshZoomComboBox(double zoomFactor);
 
     ///appends the overlays that drawOverlays() drew for node, at time, to getDrawnOverlays()
     void recordDrawnOverlays(const NodePtr& node, const NodeGuiPtr& nodeUi, double time) const;

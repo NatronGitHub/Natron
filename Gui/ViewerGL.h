@@ -315,6 +315,12 @@ public:
 
     void setProjection(double zoomLeft, double zoomBottom, double zoomFactor, double zoomAspectRatio);
 
+    /// setProjection() for a projection restored from a project: until the viewer is first painted, the resizes that the
+    /// restored layout makes keep the bottom-left corner of the projection (a resize keeps the top of the image
+    /// otherwise), so that the viewer shows what it showed when the project was saved, at the size that the layout gives
+    /// it; a projection set after the restore (a zoom, a fit, a synchronized viewer) is kept the same way
+    void restoreProjection(double zoomLeft, double zoomBottom, double zoomFactor, double zoomAspectRatio);
+
     void setUserRoIEnabled(bool b);
 
     void setBuildNewUserRoI(bool b);

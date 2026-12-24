@@ -214,8 +214,8 @@ def check_recorded(data, viewer="Viewer1", node="Dot1", exact_sizes=True):
 
     With exact_sizes False (data restored by the GUI and saved back), the sizes of the splitters may differ from the
     recorded ones by a few pixels each (the GUI fits them to the window), and the windows by what the window system
-    changes: their position and size are only checked to be on the screen. The projection of the viewer is not
-    checked then.
+    changes: their position and size are only checked to be on the screen. The projection of the viewer is the
+    recorded one: the restored viewer keeps it at the size that the restored layout gives it.
     """
     v = data["viewers"].get(viewer)
     _check(v is not None, "no settings for %s: %r" % (viewer, sorted(data["viewers"])))
@@ -228,9 +228,6 @@ def check_recorded(data, viewer="Viewer1", node="Dot1", exact_sizes=True):
         "LeftToolbarVisible": 0, "RightToolbarVisible": 0, "TopToolbarVisible": 0, "PlayerVisible": 0,
         "InfobarVisible": 0, "TimelineVisible": 0,
     }
-    if not exact_sizes:
-        for field in ("zoomLeft", "zoomBottom", "zoomFactor"):
-            del expected[field]
     for field, value in expected.items():
         _check(field in v, "the viewer settings have no %s: %r" % (field, sorted(v)))
         got = v[field]

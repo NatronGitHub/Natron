@@ -312,7 +312,7 @@ restoreViewerData(Gui* gui,
     if (!tab) {
         return;
     }
-    tab->setProjection(data.zoomLeft, data.zoomBottom, data.zoomFactor, 1.);
+    tab->restoreProjection(data.zoomLeft, data.zoomBottom, data.zoomFactor, 1.);
     tab->setChannels(data.channels);
     tab->setColorSpace(data.colorSpace);
     tab->setGain(data.gain);
@@ -444,18 +444,6 @@ ProjectGui::restore(bool isAutosave,
     const std::list<NodeGuiSerialization> & nodesGuiSerialization = obj.getSerializedNodesGui();
     for (std::list<NodeGuiSerialization>::const_iterator it = nodesGuiSerialization.begin(); it != nodesGuiSerialization.end(); ++it) {
         loadNodeGuiSerialization(_gui, *it);
-    }
-
-    // the Viewers, by the names that ProjectGuiSerialization::initialize() saves
-    const std::map<std::string, ViewerData > & viewersProjections = obj.getViewersProjections();
-    double leftBound, rightBound;
-    _project.lock()->getFrameRange(&leftBound, &rightBound);
-    for (std::map<std::string, ViewerData >::const_iterator it = viewersProjections.begin(); it != viewersProjections.end(); ++it) {
-        NodePtr node = getInternalProject()->getNodeByFullySpecifiedName(it->first);
-        ViewerInstance* viewer = node ? node->isEffectViewer() : 0;
-        if (viewer) {
-            restoreViewerData(_gui, viewer, it->second, leftBound, rightBound);
-        }
     }
 
 
@@ -603,6 +591,19 @@ ProjectGui::restore(bool isAutosave,
     bool loadWorkspace = hasWorkspace && ( isAutosave || appPTR->getCurrentSettings()->getLoadProjectWorkspce() );
     if (loadWorkspace) {
         _gui->restoreLayout( true, obj.getVersion() < PROJECT_GUI_SERIALIZATION_MAJOR_OVERHAUL, obj.getGuiLayout() );
+    }
+
+    // the Viewers, by the names that ProjectGuiSerialization::initialize() saves; after the layout, which sizes them (see
+    // ViewerTab::restoreProjection())
+    const std::map<std::string, ViewerData > & viewersProjections = obj.getViewersProjections();
+    double leftBound, rightBound;
+    _project.lock()->getFrameRange(&leftBound, &rightBound);
+    for (std::map<std::string, ViewerData >::const_iterator it = viewersProjections.begin(); it != viewersProjections.end(); ++it) {
+        NodePtr node = getInternalProject()->getNodeByFullySpecifiedName(it->first);
+        ViewerInstance* viewer = node ? node->isEffectViewer() : 0;
+        if (viewer) {
+            restoreViewerData(_gui, viewer, it->second, leftBound, rightBound);
+        }
     }
 
     ///restore the histograms
