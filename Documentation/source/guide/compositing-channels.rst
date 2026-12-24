@@ -239,13 +239,14 @@ Premult and Unpremult
 
 The :ref:`Premult <net.sf.openfx.Premult>` node (**Merge** menu) multiplies the
 color channels by the alpha, and the :ref:`Unpremult <net.sf.openfx.Unpremult>`
-node divides them by the alpha (pixels with a zero alpha are left unchanged).
+node divides them by the alpha where it is between 0 and 1 (the other pixels
+are left unchanged).
 Their **By** parameter selects another channel to use instead of the alpha.
 
 Each image also carries a *premultiplication state*, which tells the nodes
 below whether it is premultiplied, unpremultiplied or opaque. Premult and
-Unpremult set this state. The **Clip Info...** button of the Shuffle, Premult
-and Unpremult nodes shows the state of their inputs and output.
+Unpremult set this state. The **Clip Info...** button of the Shuffle, NoOp,
+Premult and Unpremult nodes shows the state of their inputs and output.
 
 Rules of thumb
 ~~~~~~~~~~~~~~
@@ -322,9 +323,9 @@ Premult** parameter). If the file contains unpremultiplied colors, as PNG
 files do, the Read node premultiplies them after converting their
 colorspace. The **File Premult** parameter of the Read node tells it how the
 file is stored. It is set from the file, but you can change it if the file
-metadata is wrong, for example if the soft edges of an image look too bright
-(it was premultiplied but is read as unpremultiplied) or too dark (the
-opposite).
+metadata is wrong, for example if the soft edges of an image look too dark
+(it was premultiplied but is read as unpremultiplied, so it is premultiplied
+twice) or too bright (the opposite).
 
 The Write node does the reverse: for file formats that store unpremultiplied
 colors, it divides by the alpha before converting the colorspace. Its
