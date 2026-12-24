@@ -100,6 +100,24 @@ class ParseTest(unittest.TestCase):
                           ('Changes', '- Polaroid: d. - detail.')])
         self.assertEqual(section.unparsed, [])
 
+    def test_wrap_at_the_bullets_indentation(self):
+        # A lazy continuation line continues its entry; an indented heading
+        # does not.
+        body = ('### CHANGELOG\n\nChanges:\n  - Viewer: a that\n  wraps.\n'
+                '  - Python: b that\n wraps.\n Plugins:\n  - Blur: c.\n')
+        section = cc.parse_changelog_section(body)
+        self.assertEqual([(e.heading, e.text) for e in section.entries],
+                         [('Changes', '- Viewer: a that wraps.'),
+                          ('Changes', '- Python: b that wraps.'),
+                          ('Plugins', '- Blur: c.')])
+        self.assertEqual(section.unparsed, [])
+        # Nor does an indented bold line that isn't a known heading: it is
+        # reported.
+        section = cc.parse_changelog_section(
+            '### CHANGELOG\n\nChanges:\n * A.\n **Tests**\n * B.\n')
+        self.assertEqual([e.text for e in section.entries], ['- A.', '- B.'])
+        self.assertEqual(section.unparsed, ['**Tests**'])
+
     def test_horizontal_rule_ends_the_section(self):
         for rule in ('***', '* * *', '- - -', '_ _ _', '*  * * *', '---'):
             section = cc.parse_changelog_section(
@@ -227,6 +245,10 @@ class ReferenceTest(unittest.TestCase):
             self.assertEqual(
                 cc.with_reference(text, 'NatronGitHub/openfx-io', 7),
                 '- A, openfx-io#12.')
+        # Its own unspaced reference, in another case, is one too.
+        self.assertEqual(cc.with_reference('- A, OpenFX-IO#12.',
+                                           'NatronGitHub/openfx-io', 7),
+                         '- A, OpenFX-IO#12.')
 
     def test_other_repository_names(self):
         for name in ('openfx', 'osmesa-install', 'OpenFX-IO'):

@@ -256,8 +256,12 @@ def parse_changelog_section(body: str) -> ParsedSection:
         if _NONE_RE.match(line):
             section.none = True
             in_entry = False
-        elif in_entry and indent > entry_indent:
-            # A continuation (or sub-bullet) of the entry: it is indented more.
+        elif in_entry and (indent > entry_indent or (
+                not bullet and indent > 0 and _heading_name(line) is None and
+                not _BOLD_HEADING_RE.match(line))):
+            # A continuation (or sub-bullet) of the entry: a bullet indented
+            # more, or an indented line that is neither a bullet nor a heading
+            # (a bold line that isn't a known heading is reported below).
             section.entries[-1].text += ' ' + line
         elif bullet:
             section.entries.append(Entry(heading, '- ' + bullet.group('text')))
@@ -316,7 +320,8 @@ def with_reference(text: str, repo: str, number: int) -> str:
     text = _BARE_REF_RE.sub(
         lambda m: f'{prefix}#{m.group(1)}' if _is_reference_to(repo, m)
         else m.group(0), text)
-    if re.search(rf'(?<![\w.-]){re.escape(prefix)}#\d+\b', text):
+    if re.search(rf'(?<![\w.-]){re.escape(prefix)}#\d+\b', text,
+                 flags=re.IGNORECASE):
         return text
     return f'{text} ({prefix}#{number})'
 

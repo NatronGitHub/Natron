@@ -285,9 +285,9 @@ users won't notice (refactoring, tests, CI, documentation only) says
 ``tools/utils/collect-changelog.py`` (see below) also reads these formats,
 which the plug-in repositories use:
 
-- ``*`` instead of ``-`` before a line. A line that is indented more than the
-  ``-`` or ``*`` above it continues it; one with the same indentation is a new
-  line.
+- ``*`` instead of ``-`` before a line. A ``-`` or ``*`` line indented more
+  than the one above it continues it, and one indented the same or less is a
+  new line; another indented line continues the line above it.
 - ``### Changes``, ``**Changes**`` or ``**Changes:**`` as a heading. The first
   two only work with the headings above and the names below: another ``###``
   heading (e.g. ``### Tests``) ends the section, as any ``#`` or ``##`` heading
