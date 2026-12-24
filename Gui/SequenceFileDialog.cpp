@@ -212,7 +212,13 @@ SequenceFileDialog::SequenceFileDialog( QWidget* parent, // necessary to transmi
 
     std::string directoryArgs = currentDirectory;
     if ( !directoryArgs.empty() ) {
-        gui->getApp()->getProject()->canonicalizePath(directoryArgs);
+        // through its symbolic links, as written: the file chosen in it keeps them ([Project]/latest/a.exr); a
+        // folder with "..", which the dialog would remove as text, with them resolved, as the system finds it
+        if ( Project::hasParentFolderName(directoryArgs) ) {
+            gui->getApp()->getProject()->canonicalizePath(directoryArgs);
+        } else {
+            gui->getApp()->getProject()->makeAbsolute(directoryArgs);
+        }
     }
 
     setWindowFlags(Qt::Window);
@@ -1844,8 +1850,16 @@ SequenceFileDialog::absoluteFilePathInCurrentDirectory(const QString& filePath) 
 #else
             const Qt::CaseSensitivity cs = Qt::CaseSensitive;
 #endif
-            if ( ret.startsWith(projectDir, cs) ) {
+            // a [Project] written with ".." is not compared clean: after a symbolic link, the system reads ".."
+            // as the parent of the link's target, which removing it as text doesn't name
+            if ( !Project::hasParentFolderName(project->second) && ret.startsWith(projectDir, cs) ) {
                 stdRet = std::string("[" NATRON_PROJECT_ENV_VAR_NAME "]/") + ret.mid( projectDir.size() ).toStdString();
+            } else {
+                // the directory as the dialog gives it, the folder of [Project] as written (or with ".."): compared
+                // through their symbolic links
+                std::map<std::string, std::string> projectOnly;
+                projectOnly[NATRON_PROJECT_ENV_VAR_NAME] = project->second;
+                Project::findReplaceVariable(projectOnly, stdRet);
             }
         }
     }

@@ -445,7 +445,7 @@ KnobGuiFile::onMakeAbsoluteTriggered()
     if ( knob->getHolder() && knob->getHolder()->getApp() ) {
         std::string oldValue = knob->getValue();
         std::string newValue = oldValue;
-        knob->getHolder()->getApp()->getProject()->canonicalizePath(newValue);
+        knob->getHolder()->getApp()->getProject()->makeAbsolute(newValue); // through its links, as written
         pushUndoCommand( new KnobUndoCommand<std::string>( shared_from_this(), oldValue, newValue ) );
     }
 }
@@ -751,7 +751,7 @@ KnobGuiOutputFile::onMakeAbsoluteTriggered()
     if ( knob->getHolder() && knob->getHolder()->getApp() ) {
         std::string oldValue = knob->getValue();
         std::string newValue = oldValue;
-        knob->getHolder()->getApp()->getProject()->canonicalizePath(newValue);
+        knob->getHolder()->getApp()->getProject()->makeAbsolute(newValue); // through its links, as written
         pushUndoCommand( new KnobUndoCommand<std::string>( shared_from_this(), oldValue, newValue ) );
     }
 }
@@ -1130,7 +1130,7 @@ KnobGuiPath::onMakeAbsoluteTriggered()
     if ( knob->getHolder() && knob->getHolder()->getApp() ) {
         std::string oldValue = knob->getValue();
         std::string newValue = oldValue;
-        knob->getHolder()->getApp()->getProject()->canonicalizePath(newValue);
+        knob->getHolder()->getApp()->getProject()->makeAbsolute(newValue); // through its links, as written
         pushUndoCommand( new KnobUndoCommand<std::string>( shared_from_this(), oldValue, newValue ) );
     }
 }
