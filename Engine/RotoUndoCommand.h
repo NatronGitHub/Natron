@@ -340,7 +340,8 @@ public:
                               double dx,
                               double dy,
                               const std::pair<BezierCPPtr, BezierCPPtr> & point,
-                              double time);
+                              double time,
+                              bool allPoints);
 
     virtual ~MoveFeatherBarUndoCommand();
 
@@ -357,6 +358,7 @@ private:
     double _time; //< the time at which the change was made
     BezierPtr _curve;
     std::pair<BezierCPPtr, BezierCPPtr> _newPoint;
+    bool _allPoints; //< every feather point of the shape moves as far along its feather bar (Shift held)
     BezierShapeStates _shapes; //< the shape of the point before the move
     unsigned int _dragCount; //< RotoPaintInteract::dragCount when made: commands of different drags don't merge
 };

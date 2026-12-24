@@ -23,7 +23,7 @@ Basic usage:
     - create a Roto node with :kbd:`O` in the Node Graph (:kbd:`P` creates a RotoPaint node)
     - click in the Viewer to add points; click and drag to add a smooth point
     - click the first point to close the shape, or drag from it to close the shape and set the tangents of that point
-    - for soft edges, drag the feather points out from the shape: the dotted line shows the outer limit of the soft edge
+    - for soft edges, drag the feather points out from the shape: the dotted line shows the outer limit of the soft edge; hold :kbd:`Shift` when you start dragging a feather bar to move all the feather points of the shape by the same distance
     - by default, Roto draws the shape only in the alpha channel (**A** is checked, **R**, **G** and **B** are not), so it does not change the colors of the image; RotoPaint draws in all four channels
 
     .. image:: _images/TheNodes-Draw/nodes_draw_roto03_feather.jpg

@@ -2650,6 +2650,7 @@ RotoPaint::onOverlayPenDown(double time,
                     _imp->ui->handleBezierSelection(nearbyBezier);
                 }
                 _imp->ui->state = eEventStateDraggingFeatherBar;
+                _imp->ui->featherBarDragAllPoints = _imp->ui->shiftDown > 0;
                 didSomething = true;
             } else if (bboxState != eEventStateNone) {
                 _imp->ui->state = bboxState;
@@ -2693,6 +2694,7 @@ RotoPaint::onOverlayPenDown(double time,
                 _imp->ui->featherBarBeingDragged = featherBarSel;
                 _imp->ui->handleControlPointSelection(_imp->ui->featherBarBeingDragged);
                 _imp->ui->state = eEventStateDraggingFeatherBar;
+                _imp->ui->featherBarDragAllPoints = _imp->ui->shiftDown > 0;
                 didSomething = true;
             }
             if (_imp->ui->state == eEventStateNone) {
@@ -3224,7 +3226,10 @@ RotoPaint::onOverlayPenMotion(double time,
         break;
     }
     case eEventStateDraggingFeatherBar: {
-        pushUndoCommand( new MoveFeatherBarUndoCommand(_imp->ui, dx, dy, _imp->ui->featherBarBeingDragged, time) );
+        // with Shift held at the start of the drag, the feather points of the whole shape move as far as the dragged
+        // one (#92)
+        pushUndoCommand( new MoveFeatherBarUndoCommand(_imp->ui, dx, dy, _imp->ui->featherBarBeingDragged, time,
+                                                       _imp->ui->featherBarDragAllPoints) );
         _imp->ui->evaluateOnPenUp = true;
         didSomething = true;
         break;

@@ -326,7 +326,9 @@ to transparent. It can be set in two ways:
   the menu, to give a shape that look.
 - Each point of a Bezier also has a feather point. With **Display Feather**
   on, drag the feather points, or the feather bars that connect them to the
-  shape, to make the feather wider in some places. **Remove Feather** (in the
+  shape, to make the feather wider in some places. Hold :kbd:`Shift` when you
+  start dragging a feather bar to move all the feather points of the shape by
+  the same distance, each along its own bar. **Remove Feather** (in the
   points edition tools, or :kbd:`Shift+E`) puts the feather points back on the
   shape.
 
