@@ -2535,15 +2535,18 @@ exportKnobValues(int indentLevel,
                     WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(") + NUM_INT(v) + QLatin1Char(')') );
                 } else if (isChoice) {
                     // The option that the .ntp file restores: the active entry. If it is not one of the options (a
-                    // project saved with an option that the plug-in no longer has, e.g. a stale label, #2159), the .ntp
-                    // loader keeps the saved index: a menu with fixed options is written by the option at that index.
-                    // A StrChoice param, whose instance no longer has the selected enum, is written by the enum of its
-                    // value too, which the .ntp file stores. A menu whose options come from the inputs (layer menus,
-                    // Shuffle) keeps the saved option, found again once the inputs are there (#2013).
+                    // project saved with an option that the plug-in no longer has, e.g. a stale label, #2159, or a
+                    // layer menu that has the options of its describe while its input is not connected), the .ntp
+                    // loader keeps the saved index and the option: a menu with option IDs is written by both, as a
+                    // menu whose options come from the inputs (layer menus, Shuffle) is, which finds the saved option
+                    // again once the inputs are there (#2013). A StrChoice param, whose instance no longer has the
+                    // selected enum, is written by the enum of its value, which the .ntp file stores, and so is a
+                    // menu without option IDs with fixed options. A PyPlug (Export as PyPlug), which writes no index,
+                    // writes a menu with option IDs and fixed options by the option at its index too (#2159).
                     std::string option = isChoice->getActiveEntry().id;
+                    const bool match = (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationMatch);
                     if ( !pendingOption.empty() ||
-                         ( inProject && !isChoice->hasFixedOptions() &&
-                           (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationMatch) ) ) {
+                         ( inProject && match && ( !isChoice->hasFixedOptions() || !isChoice->isActiveEntryPresentInEntries() ) ) ) {
                         // the index too, which the .ntp file keeps until the options have the saved one: also when
                         // the menu of a project has the option now, if its options can change (a layer menu, whose
                         // options come from the inputs, doesn't have them yet when the script sets it, #3019); not for
@@ -2551,7 +2554,7 @@ exportKnobValues(int indentLevel,
                         // other inputs, where the index would be another layer
                         WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(") + NUM_INT( isChoice->getValue(i, ViewIdx(0), true) ) + QLatin1Char(')') );
                     }
-                    if ( ( isChoice->hasFixedOptions() ||
+                    if ( ( ( isChoice->hasFixedOptions() && ( !match || !inProject ) ) ||
                            (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) ) &&
                          !isChoice->isActiveEntryPresentInEntries() ) {
                         const std::string atIndex = isChoice->getEntryID_mt_safe( isChoice->getValue(i, ViewIdx(0), true) );

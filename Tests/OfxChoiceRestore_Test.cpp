@@ -386,10 +386,11 @@ TEST(OfxChoiceRestore, FixedOptions)
 }
 
 // A project saved with an option that the plug-in no longer has (a stale text, as WriteOIIO's bitDepth "16-bit" of
-// Natron-Tests' Spaceship project) keeps the saved index when the .ntp loads. A Python project wrote the stale text,
-// which ChoiceParam.set() doesn't find, so the .py loaded another option (#2159): a menu with fixed options is now
-// written by the option at the saved index, and .ntp -> .py -> .ntp keeps it. A menu built by the instance (layer
-// menus, Shuffle) keeps writing the saved option, which is found again once its inputs are there (#2013).
+// Natron-Tests' Spaceship project) keeps the saved index when the .ntp loads. A Python project wrote the stale text
+// alone, as Natron 2.5 does, which ChoiceParam.set() doesn't find, so the .py loaded another option (#2159): a menu with
+// option IDs and fixed options is now written by the saved index, then the stale text, as the .ntp file keeps both,
+// and .ntp -> .py -> .ntp keeps the index. A menu built by the instance (layer menus, Shuffle) is written in the same
+// way: the saved option is found again once its inputs are there (#2013).
 TEST(OfxChoiceRestore, StaleOptionRoundTripsThroughPython)
 {
     if ( !NatronTestPlugin::isAvailable(kNatronTestPluginChoiceRestore) ) {
@@ -452,12 +453,32 @@ TEST(OfxChoiceRestore, StaleOptionRoundTripsThroughPython)
     QString savedPath;
     ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("Stale.py"), &savedPath, eProjectFileFormatPython ) );
     const std::string script = NatronTest::readFile( dir + QString::fromUtf8("Stale.py") ).toStdString();
-    // the fixed menu by the option at the saved index, the menu built by the instance by its saved option
-    EXPECT_NE( std::string::npos, script.find("param.set(\"b\")") ) << script;
-    EXPECT_NE( std::string::npos, script.find("param.set(\"16-bit\")") ) << script;
+    // the fixed menu by its saved index and its saved option, the menu built by the instance by its saved option
+    const std::size_t withIDsLines = script.find("getParam(\"withIDs\")");
+    ASSERT_NE(std::string::npos, withIDsLines) << script;
+    const std::size_t withIDsIndex = script.find("param.setValue(1)", withIDsLines);
+    EXPECT_NE(std::string::npos, withIDsIndex) << script;
+    EXPECT_LT( withIDsIndex, script.find("param.set(\"16-bit\")", withIDsLines) ) << script;
+    EXPECT_EQ( std::string::npos, script.find("param.set(\"b\")") ) << script;
+    EXPECT_NE( std::string::npos, script.find("param.set(\"16-bit\")", script.find("getParam(\"dynamic\")")) ) << script;
     const std::size_t noIDsLines = script.find("getParam(\"noIDs\")");
     ASSERT_NE(std::string::npos, noIDsLines) << script;
     EXPECT_EQ( script.find("param.setValue(2)", noIDsLines), script.find("param.set", noIDsLines) ) << script;
+    {
+        // a PyPlug (Export as PyPlug) writes no index: the fixed menu by the option at its saved index, which the
+        // PyPlug loads, not the stale text, which it doesn't find (#2159)
+        QString pyPlug;
+        project->exportGroupToPython( QString::fromUtf8("net.natron.test.Stale"), QString::fromUtf8("Stale"), QString(), QString(),
+                                      QString::fromUtf8("Other"), 1, pyPlug );
+        const std::string text = pyPlug.toStdString();
+        const std::size_t param = text.find("getParam(\"withIDs\")");
+        ASSERT_NE(std::string::npos, param) << text;
+        const std::size_t next = text.find("getParam(", param + 1);
+        const std::string lines = text.substr(param, next == std::string::npos ? std::string::npos : next - param);
+        EXPECT_NE( std::string::npos, lines.find("param.set(\"b\")") ) << text;
+        EXPECT_EQ( std::string::npos, lines.find("16-bit") ) << text;
+        EXPECT_EQ( std::string::npos, lines.find("param.setValue(") ) << text;
+    }
 
     for (const char* fileName : { "Stale.py", "Stale.ntp" }) {
         SCOPED_TRACE(fileName);
@@ -470,7 +491,10 @@ TEST(OfxChoiceRestore, StaleOptionRoundTripsThroughPython)
         KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("withIDs") );
         ASSERT_TRUE( bool(knob) );
         EXPECT_EQ( 1, knob->getValue() );
-        EXPECT_EQ( std::string("b"), knob->getActiveEntry().id );
+        EXPECT_EQ( std::string("b"), knob->getEntry(1).id );
+        // the script keeps the stale option, which the .ntp file saves with the index; its load selects the option
+        // at the index, which is an option (KnobChoice::choiceRestoration())
+        EXPECT_EQ( std::string( (std::string(fileName) == "Stale.py") ? "16-bit" : "b" ), knob->getActiveEntry().id );
         KnobChoicePtr noIDs = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("noIDs") );
         ASSERT_TRUE( bool(noIDs) );
         EXPECT_EQ( 2, noIDs->getValue() );
@@ -2075,6 +2099,85 @@ TEST(OfxChoiceRestore, PythonProjectOfLayerMenuGivesNoWarningBeforeItsInput)
     EXPECT_EQ( 2, knob->getValue() );
     EXPECT_EQ( std::string("z"), knob->getActiveEntry().id );
     EXPECT_TRUE( knob->isActiveEntryPresentInEntries() );
+}
+
+// Regression test: the layer menu of LayerMenuLoadedWithoutItsInputKeepsTheSavedIndex, its value or a keyframe on Z,
+// loaded without its input (the options of its describe, X, Y, W, which it has fixed, and Z missing), then saved as a
+// Python project. The script writes the value by its index and its option Z, which the menu keeps: once the input is
+// connected, the value is on Z, as from the .ntp file. Before, the script wrote the option at the index of Z in the
+// describe (W), and the menu kept W after the input was connected. The keyframe is written by its index, which a
+// script can't give with its option: it gets W, the option at that index when the script runs, then the default (Y)
+// once the input is connected, whose layers don't have W (a known loss, python-projects.rst).
+TEST(OfxChoiceRestore, PythonProjectOfLayerMenuSavedWithoutItsInputKeepsTheOption)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginChoiceRestore, kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    // the nodes with their input, their menu on Z: the value, or a keyframe at the frame 1
+    std::string xml[2];
+    {
+        NodePtr generator = NatronTest::createNode(kNatronTestPluginGenerator);
+        ASSERT_TRUE( bool(generator) );
+        for (int animated = 0; animated < 2; ++animated) {
+            NodePtr node = NatronTest::createNode(kNatronTestPluginChoiceRestore);
+            ASSERT_TRUE( bool(node) );
+            ASSERT_TRUE( node->connectInput(generator, 0) );
+            KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("layers") );
+            ASSERT_TRUE( bool(knob) );
+            ASSERT_EQ( std::string("z"), knob->getEntry(2).id );
+            if (animated) {
+                knob->setValueAtTime(1., 2, ViewSpec::all(), 0);
+            } else {
+                knob->setValue(2);
+            }
+            xml[animated] = NatronTest::saveNode(node);
+        }
+    }
+    project->resetProject();
+    // the same nodes loaded without their input, saved as a Python project
+    std::string nodeNames[2];
+    for (int animated = 0; animated < 2; ++animated) {
+        NodePtr restored = createNode( NatronTest::loadNode(xml[animated]) );
+        ASSERT_TRUE( bool(restored) );
+        ASSERT_FALSE( restored->getInput(0) );
+        nodeNames[animated] = restored->getScriptName_mt_safe();
+        KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( restored->getKnobByName("layers") );
+        ASSERT_TRUE( bool(knob) );
+        ASSERT_EQ( std::string("w"), knob->getEntry(2).id );
+        ASSERT_EQ( 2, knob->getValueAtTime(1.) );
+    }
+    ASSERT_NE(nodeNames[0], nodeNames[1]);
+    const QString name = QString::fromUtf8("LayersWithoutInput.py");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject(dir, name, &savedPath, eProjectFileFormatPython) );
+    const std::string script = NatronTest::readFile(dir + name).toStdString();
+    EXPECT_EQ( std::string::npos, script.find("\"w\"") ) << script;
+
+    ASSERT_TRUE( project->loadProject(dir, name) );
+    NodePtr generator = NatronTest::createNode(kNatronTestPluginGenerator);
+    ASSERT_TRUE( bool(generator) );
+    for (int animated = 0; animated < 2; ++animated) {
+        SCOPED_TRACE(animated ? "keyframe" : "value");
+        NodePtr node = project->getNodeByName(nodeNames[animated]);
+        ASSERT_TRUE( bool(node) );
+        KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("layers") );
+        ASSERT_TRUE( bool(knob) );
+        ASSERT_TRUE( node->connectInput(generator, 0) );
+        if (animated) {
+            EXPECT_EQ( knob->getDefaultValue(0), knob->getValueAtTime(1.) );
+            EXPECT_EQ( std::string("y"), knob->getEntry( knob->getValueAtTime(1.) ).id );
+            continue;
+        }
+        EXPECT_EQ( 2, knob->getValue() );
+        EXPECT_EQ( std::string("z"), knob->getEntry(2).id );
+        EXPECT_EQ( std::string("z"), knob->getActiveEntry().id );
+    }
 }
 
 // Keyframes copied from a Choice param in the Curve Editor or the Dope Sheet and pasted at other times onto another one
