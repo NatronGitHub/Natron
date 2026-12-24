@@ -1,6 +1,6 @@
 ---
 name: macports-natron-upgrade
-description: Upgrade the local Natron MacPorts portfile overlay against upstream MacPorts, and build Natron into a macOS arm64 DMG. Use when asked to update/upgrade the Natron MacPorts ports, run check.sh, reintegrate upstream Portfile changes, resolve failing Natron patchfiles after a MacPorts sync, regenerate Portfile.patch files, or build Natron / produce a DMG via tools/jenkins/launchBuildMain.sh. Enforces that pinned ports (those with a PINNED file: libraw, librsvg, opencolorio, openimageio, freetype, sox) keep their Portfile.
+description: Upgrade the local Natron MacPorts portfile overlay against upstream MacPorts, and build Natron into a macOS arm64 DMG. Use when asked to update/upgrade the Natron MacPorts ports, run check.sh, reintegrate upstream Portfile changes, resolve failing Natron patchfiles after a MacPorts sync, regenerate Portfile.patch files, or build Natron / produce a DMG via tools/jenkins/launchBuildMain.sh. Enforces that pinned ports (those with a PINNED file: libraw, librsvg, opencolorio, openimageio, freetype, sox, py-numpy) keep their Portfile.
 version: 1.0.0
 tags: [skill, macports, natron, portfile, upgrade]
 ---
@@ -52,6 +52,7 @@ These overlay ports (each has a `PINNED` file: `ahead` of upstream, unpin when u
 | `print/freetype` | 2.15.0_2 (ahead of upstream 2.15.0_0) + patches | no HVF when `macosx_deployment_target` is older than 15.4 (`Arena.ofx` failed to load on macOS 14), and a backport of FreeType's unreleased fix 05f343a (reflected text near 45°/135°/225°/315° came out unrotated in openfx-arena's Text); unpin when MacPorts ships a FreeType release that contains 05f343a (2.15.1 or later), after checking that it does: `check.sh` only compares version and revision |
 | `graphics/librsvg` | 2.63.5 (ahead of upstream 2.58.5) + patch | the 2.58 series has no fix for CVE-2026-96889; built with meson and cargo-c as upstream's `librsvg-devel`, without AVIF; unpin when upstream reaches 2.63.5 or a later release with the fix |
 | `audio/sox` | 14.9.0.1, sox_ng (ahead of upstream SoX 14.4.2) | sox_ng, the maintained fork, installed with the SoX names for openfx-arena's AudioCurve; unpin when upstream sox moves to sox_ng 14.9.0.1 or later |
+| `python/py-numpy` | 2.4.6 (older than upstream 2.5.5) | VFX Reference Platform CY2027 (NumPy 2.4); unpin when the platform year of the branch's next release allows upstream's version |
 
 MacPorts never downgrades: if a pinned port was installed in a newer version, `sudo port -f uninstall <port>` and install it again with the same variants.
 
