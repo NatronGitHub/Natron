@@ -90,7 +90,8 @@ try:
         double_click(graph, *node_center(roto))
         delete_base_layer(roto)
         rotos.append(graph + "." + roto_name)
-    show_tab("nodeGraph")
+    graph_pane = show_tab("nodeGraph")
+    check(graph_pane is not None, "no pane shows the node graph")
     # the copy and paste of a PyPlug instance restores its inner nodes from the same saved state as a project: the
     # deleted base layer stays deleted in the copy
     app.clearSelection()
@@ -110,6 +111,14 @@ try:
     NatronGuiTest.sendKey("NodeGraph", "Delete")
     wait_idle()
     check(app.getNode(rotos[1]) is None, "Delete in the node graph left %s" % rotos[1])
+    # the tab of the deleted instance's inner graph goes from the pane, which keeps showing the node graph, whose
+    # history stays the active one (the pane showed another tab, whose history became the active one under the
+    # pointer, and Ctrl+Z undid nothing)
+    current = graph_pane.currentWidget()
+    check(current is not None and current.objectName() == "nodeGraph",
+          "after Delete, the pane of the node graph shows %r" % (current.objectName() if current else None))
+    step = undo_action_text()
+    check(step == "Undo Remove node(s)", "after Delete in the node graph, Edit > Undo is %r" % step)
     undo("NodeGraph")
     check_no_shape(rotos[1], "the undo of the deletion of %s" % rotos[1])
     # outside a PyPlug: a Roto node whose base layer is deleted, and one with a shape

@@ -51,7 +51,7 @@ for redo_keys in REDO_KEYS:
 
 # Several edits typed: Ctrl+Z undoes them one by one, never the committed value
 w = param_field("tPlain", count=1)
-field_keys(w, "End,5,Home,1")
+field_keys(w, ",".join([line_end_key(), "5", line_start_key(), "1"]))
 typed = w.text()
 field_keys(w, "Ctrl+Z")
 field_keys(w, "Ctrl+Z")

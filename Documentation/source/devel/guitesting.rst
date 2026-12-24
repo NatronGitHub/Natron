@@ -404,7 +404,10 @@ The NatronGuiTest module
 
 ``NatronGuiTest`` is a test-only module: it exists only in Natron's test mode (:option:`--test`) and is
 not part of the Natron Python API, which keeps its backward compatibility commitment. It sends
-synthetic Qt events to the widgets; the real mouse cursor and the keyboard are not used.
+synthetic Qt events to the widgets; the real mouse cursor and the keyboard are not used. With the
+synthetic focus (``NATRON_TEST_NO_FOCUS``), the Enter and Leave events that the window system sends for
+the real mouse cursor are dropped, so that the panel under it never takes the undo stack or the focus
+during a test.
 
 .. module:: NatronGuiTest
 
@@ -424,7 +427,7 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    Return the frames of the timeline's keyframe marks, as a list of integers: one per key of a parameter shown in
    an open settings panel, so that a frame where two parameters have a key is listed twice.
 
-.. function:: penEvent(target, type, x, y, button='left', modifiers='')
+.. function:: penEvent(target, type, x, y, button='left', modifiers='', windowSystem=False)
 
    Send a mouse event to *target*: a viewer (its node script name, e.g. ``"Viewer1"``), at the
    canvas coordinates (*x*, *y*) (the coordinates of the image and of the overlays); the node graph
@@ -465,6 +468,14 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    *DragEnter* and *DragLeave* as the pointer goes from a widget to another, *DragMove*, and *Drop* on the
    release, with the modifiers of the event. A widget that refused the *DragEnter* or the last *DragMove*
    gets no *Drop*, only a *DragLeave*.
+   With *windowSystem* ``True``, the event goes through ``QGuiApplication``, as a mouse event of the window
+   system does (``qt_handleMouseEvent()``, which ``QTest`` uses), instead of being sent to the widget: Qt
+   updates its own record of the pointer position and of the buttons, drops a move to the position of the
+   previous one, and gives the event to the open popup, if there is one, else to the widget under the pointer in
+   the target's window. Qt 6's ``QMenu`` needs it: it compares the pointer with Qt's record of where it was when
+   the menu opened. Qt also sends its own *Enter* and *Leave* events then. The press comes later than the
+   double-click interval after the previous one, so Qt never makes it a double click, and *type* can't be
+   ``"doubleclick"``; a drag started by the test takes no such events.
 
 .. function:: drag(target, x0, y0, x1, y1, steps=10, button='left', modifiers='')
 

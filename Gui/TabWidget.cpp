@@ -1171,11 +1171,25 @@ TabWidget::removeTab(int index,
     {
         QMutexLocker l(&_imp->tabWidgetStateMutex);
 
+        // Another tab than the current one (e.g. the graph of a deleted group, shown in the pane of the node graph):
+        // the pane keeps showing its current tab, which the user works in. Making another tab current would show it,
+        // and, under the pointer, make its undo stack the active one (PanelWidget::enterEventBase()).
+        const bool keepCurrent = _imp->currentWidget && (_imp->currentWidget != tab);
         _imp->tabs.erase(_imp->tabs.begin() + index);
         _imp->modifyingTabBar = true;
         _imp->tabBar->removeTab(index);
         _imp->modifyingTabBar = false;
-        if (_imp->tabs.size() > 0) {
+        if (keepCurrent) {
+            // the tab bar shows the same tab, at its new index
+            for (std::size_t i = 0; i < _imp->tabs.size(); ++i) {
+                if (_imp->tabs[i].first == _imp->currentWidget) {
+                    _imp->modifyingTabBar = true;
+                    _imp->tabBar->setCurrentIndex( static_cast<int>(i) );
+                    _imp->modifyingTabBar = false;
+                    break;
+                }
+            }
+        } else if (_imp->tabs.size() > 0) {
             l.unlock();
             int i;
             if (newIndex == -1) {
