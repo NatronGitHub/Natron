@@ -158,7 +158,8 @@ of :doc:`PythonReference/NatronEngine/AnimatedParam`.
     :func:`setExpression()<NatronEngine.AnimatedParam.setExpression>` does not raise an exception
     if the expression is invalid (for example a syntax error or a misspelled node name): it
     returns **False** and doesn't store the expression, so the parameter keeps its own value or
-    animation curve. Always check the return value::
+    animation curve. While a project or a PyPlug loads, the expression is kept all the same, and
+    marked invalid, as in a project saved in the ``.ntp`` format. Always check the return value::
 
         if not app1.Blur1.size.setExpression("Transform1.translate.get()[0]", False, 0):
             print("invalid expression")

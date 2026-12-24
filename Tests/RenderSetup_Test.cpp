@@ -321,3 +321,31 @@ TEST(RenderSetup, RotoPaintRootSetsUpItsTreeAtOnce)
         EXPECT_TRUE( bool(args->openGLLease) ) << node->getScriptName_mt_safe() << " has no OpenGL lease";
     }
 }
+
+// The frame/view requests of a node are a std::map ordered by time, then view (#2811): two views of one frame are
+// two keys, each found by find(). The comparator used to say that each of them was less than the other.
+TEST(RenderSetup, FrameViewRequestsOfTwoViewsOfOneFrame)
+{
+    const FrameView_compare_less less;
+    const FrameViewPair left = { 10., ViewIdx(0) };
+    const FrameViewPair right = { 10., ViewIdx(1) };
+    const FrameViewPair later = { 11., ViewIdx(0) };
+
+    EXPECT_TRUE( less(left, right) );
+    EXPECT_FALSE( less(right, left) );
+    EXPECT_FALSE( less(left, left) );
+    EXPECT_TRUE( less(right, later) );
+    EXPECT_FALSE( less(later, right) );
+
+    NodeFrameViewRequestData frames;
+    frames[right].finalData.finalRoi = RectD(0, 0, 2, 2);
+    frames[left].finalData.finalRoi = RectD(0, 0, 1, 1);
+    frames[later].finalData.finalRoi = RectD(0, 0, 3, 3);
+    frames[left].finalData.finalRoi = RectD(0, 0, 4, 4); // the same key: no duplicate
+    ASSERT_EQ( 3u, frames.size() );
+    ASSERT_NE( frames.end(), frames.find(left) );
+    ASSERT_NE( frames.end(), frames.find(right) );
+    EXPECT_EQ( 4., frames.find(left)->second.finalData.finalRoi.x2 );
+    EXPECT_EQ( 2., frames.find(right)->second.finalData.finalRoi.x2 );
+    EXPECT_EQ( ViewIdx(1), frames.find(right)->first.view );
+}

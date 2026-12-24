@@ -202,7 +202,20 @@ up to date, so that its curve can be shown and edited:
   the master dimension into each slave dimension that listens to it
   (``clone``), then calls the slave's ``evaluateValueChangeInternal`` with the
   reason ``eValueChangedReasonSlaveRefresh``, and recurses into the slave's own
-  listeners;
+  listeners. A slave with two or more dimensions that listen to the change is
+  passed on for all its dimensions, so the walk can come back to a knob it is
+  going through (two dimensions of a knob linked to a knob that is linked to
+  the third one): it keeps, per thread, the knobs and dimensions on its
+  current path and doesn't enter one of them again, so such a cycle ends. A
+  knob reached by two paths is still refreshed by each. A callback that the
+  walk runs starts a new path (``KnobHolder::NewListenerPath``), so that a
+  value it sets is passed on in full: ``KnobHolder::onKnobValueChanged_public``
+  and ``endKnobsValuesChanged_public`` open one, and so does
+  ``EffectInstance::onKnobValueChanged_public``, which overrides the first and
+  runs a node's OpenFX instanceChanged and Python onParamChanged. On a
+  thread other than the main one, ``clearListenersExpressionsResults`` makes
+  the same walk, with its own path, to clear the cached expression results;
+  the listeners are refreshed later, on the main thread;
 - when a keyframe of the master changes, the ``KnobSignalSlotHandler::onMaster*``
   slots copy it into the slave dimensions that are linked to *that* master
   dimension, and re-emit the signal with the slave's dimension. The mapping
@@ -245,8 +258,12 @@ An expression is a Python script attached to one dimension
 ``Knob.cpp``). ``validateExpression`` wraps the script in a Python function
 ``expression<dimension>(frame, view)`` (adding ``ret =`` to a one-line
 expression), runs it once, and rejects it if it fails or if ``ret`` cannot be
-converted to the knob's type. The user-level syntax is described in
-:ref:`paramExpr`.
+converted to the knob's type. A load (an ``.ntp`` project, and Python's
+``setExpression()`` while a project or a PyPlug loads) sets it without
+``failIfInvalid``: the text is kept, the expression is marked invalid, and one
+that only fails at the current frame keeps its function, so that it evaluates at
+the other frames and becomes valid at the first one that succeeds. The
+user-level syntax is described in :ref:`paramExpr`.
 
 To find out what an expression depends on, ``parseListenersFromExpression``
 (``Knob.cpp``) rewrites the calls to ``get``, ``getValue``,
@@ -255,7 +272,16 @@ in the script into calls to ``addAsDependencyOf``, and runs it. Each call lands
 in ``Param::_addAsDependencyOf`` (``Engine/PyParameter.cpp``), which registers
 the expression's knob as a listener of the knob it reads (``addListener`` with
 ``isExpression`` true). Dependencies are therefore found by running the
-script: a knob that is only read in a branch that did not run is missed.
+script: a knob that is only read in a branch that did not run is missed. The
+script runs at the top level, after the expression, at frame 0. Only a call
+that follows a ``.`` is read: a longer name that ends in ``get`` (a function
+``target()``) is not a call of ``get()``. An object that is not a parameter
+there (a dict, whose ``get()`` is another method, or the argument of a
+function of the expression, which doesn't exist at the top level) registers
+nothing, and so does a dimension below -1 (-1 means all the dimensions). The
+script can fail where validation doesn't (an expression that raises at frame 0,
+such as ``1 / frame``): the expression is kept, with what the script
+registered before it failed.
 
 When a knob that an expression reads changes,
 ``refreshListenersAfterValueChange`` does not copy anything: it clears the

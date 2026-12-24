@@ -571,8 +571,8 @@ TEST_F(OfxChoiceOrderTest, AnimatedOptionsChangeAddsNoKeyframe)
 }
 
 // A Choice param whose options have IDs (as an OFX Choice with kOfxParamPropChoiceEnum, or a menu of layers): its
-// keyframes follow their options when the options change. A keyframe whose option is not there keeps its index, and
-// its option (a project saves it), which it gets when the option comes back.
+// keyframes follow their options when the options change. A keyframe whose option is not there gets the default (as
+// the value, #2624), and keeps its option (a project saves it), which it gets when the option comes back.
 TEST_F(OfxChoiceOrderTest, KeyframesFollowOptionIDs)
 {
     SKIP_IF_NO_PLUGIN();
@@ -587,7 +587,7 @@ TEST_F(OfxChoiceOrderTest, KeyframesFollowOptionIDs)
     knob->setValueAtTime(20., 0, ViewSpec::all(), 0); // a
     // a, b: c is missing
     knob->populateChoices( std::vector<ChoiceOption>( entries.begin(), entries.begin() + 2 ) );
-    EXPECT_EQ( 2, knob->getValueAtTime(10.) );
+    EXPECT_EQ( 0, knob->getValueAtTime(10.) ); // the default, a
     EXPECT_EQ( 0, knob->getValueAtTime(20.) );
     const std::map<double, std::string> saved = { { 10., "c" }, { 20., "a" } };
     ASSERT_EQ( 1u, knob->getKeyframeOptionIDs().size() );
@@ -638,7 +638,7 @@ TEST_F(OfxChoiceOrderTest, UndoKeepsMissingKeyframeOptions)
         ASSERT_TRUE( curve->getKeyFrameWithTime(10., &deleted) );
         static_cast<KnobI*>( knob.get() )->deleteValueAtTime(eCurveChangeReasonInternal, 10., ViewSpec::all(), 0, true);
         ASSERT_TRUE( knob->setKeyFrame(deleted, ViewSpec::all(), 0, eValueChangedReasonUserEdited) );
-        EXPECT_EQ( std::string(), knob->getKeyframeOptionIDs()[0][10.] ); // set: index 2 is no option
+        EXPECT_EQ( std::string("a"), knob->getKeyframeOptionIDs()[0][10.] ); // set: the keyframe has the default, a
         states.restore();
         EXPECT_EQ( saved, knob->getKeyframeOptionIDs()[0] );
     }
@@ -654,7 +654,7 @@ TEST_F(OfxChoiceOrderTest, UndoKeepsMissingKeyframeOptions)
         const std::map<double, std::string> transformed = { { 15., "c" }, { 20., "a" }, { 30., "b" } };
         EXPECT_EQ( transformed, knob->getKeyframeOptionIDs()[0] );
         knob->cloneCurve(ViewSpec::all(), 0, old);
-        EXPECT_EQ( std::string(), knob->getKeyframeOptionIDs()[0][10.] ); // no keyframe at the frame 15 now
+        EXPECT_EQ( std::string("a"), knob->getKeyframeOptionIDs()[0][10.] ); // the cloned keyframe, at the default a
         states.restore();
         EXPECT_EQ( saved, knob->getKeyframeOptionIDs()[0] );
     }
@@ -890,6 +890,87 @@ TEST_F(OfxChoiceOrderTest, UndoAndResetDuringRenderKeepAMenuNeverSet)
     EXPECT_EQ( std::string(), knob->getActiveEntryIfSet().id );
     knob->populateChoices(after);
     EXPECT_EQ( std::string(), knob->getPendingOptionID() );
+    knob.reset();
+}
+
+namespace {
+// A holder whose value-change handler selects the 2nd option of a menu when it is reset, as the refresh of a mask channel
+// menu selects Color.A by its ID on an alpha-only input: by a set of the value, or, with byActiveEntry, as
+// Node::refreshChannelSelectors() does, by setting the active entry and the options once the reset has set the default
+// (no set of its own, which a reset queued during a render would queue or dequeue)
+class ResetHandlerHolder
+    : public RenderingHolder
+{
+public:
+    KnobChoice* menu = nullptr;
+    bool byActiveEntry = false;
+    int defaultValue = 0;
+    std::vector<ChoiceOption> options;
+
+protected:
+    virtual bool onKnobValueChanged(KnobI* k,
+                                    ValueChangedReasonEnum reason,
+                                    double /*time*/,
+                                    ViewSpec /*view*/,
+                                    bool /*originatedFromMainThread*/) OVERRIDE FINAL
+    {
+        if ( (k == menu) && (reason == eValueChangedReasonRestoreDefault) ) {
+            if (!byActiveEntry) {
+                menu->setValue(1);
+            } else if (menu->getValue() == defaultValue) {
+                menu->setActiveEntry(options[1]);
+                menu->populateChoices(options);
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+};
+} // anonymous namespace
+
+// A reset whose value-change handler chooses another option than the default keeps that option as its active entry
+// (#3098): the menu kept an empty active entry, whose index was then another option (Color.R) once the menu had more
+// options. A reset queued during a render runs its handlers when the render is over; a handler that sets the value
+// dequeues the menu again, and one that sets the active entry and the options, as refreshChannelSelectors() does,
+// lost its choice to the entry that the reset restored (an empty one, the default's index).
+TEST_F(OfxChoiceOrderTest, ResetKeepsTheOptionItsHandlerChose)
+{
+    SKIP_IF_NO_PLUGIN();
+    ResetHandlerHolder holder;
+    holder.initializeKnobsPublic(); // (the value-change handlers run only after it)
+    KnobChoicePtr knob = AppManager::createKnob<KnobChoice>(&holder, std::string("resetHandler"), 1);
+    holder.menu = knob.get();
+    std::vector<ChoiceOption> alpha;
+    alpha.push_back( ChoiceOption("None") );
+    alpha.push_back( ChoiceOption("Color.A") );
+    std::vector<ChoiceOption> rgba;
+    rgba.push_back( ChoiceOption("None") );
+    rgba.push_back( ChoiceOption("Color.R") );
+    rgba.push_back( ChoiceOption("Color.G") );
+    rgba.push_back( ChoiceOption("Color.B") );
+    rgba.push_back( ChoiceOption("Color.A") );
+    knob->populateChoices(rgba);
+    knob->setDefaultValue(4); // Color.A of an RGBA input
+    holder.defaultValue = 4;
+    holder.options = alpha;
+    for (bool byActiveEntry : { false, true }) {
+        holder.byActiveEntry = byActiveEntry;
+        for (bool rendering : { false, true }) {
+            knob->populateChoices(alpha);
+            knob->setValue(0);
+            holder.setRendering(rendering);
+            knob->resetToDefaultValue(0); // queued during a render
+            holder.setRendering(false);
+            knob->dequeueValuesSet(false);
+            EXPECT_EQ( 1, knob->getValue() ) << "byActiveEntry: " << byActiveEntry << ", rendering: " << rendering;
+            EXPECT_EQ( std::string("Color.A"), knob->getActiveEntryIfSet().id ) << "byActiveEntry: " << byActiveEntry
+                                                                                << ", rendering: " << rendering;
+            knob->populateChoices(rgba);
+            EXPECT_EQ( 4, knob->getValue() ) << "byActiveEntry: " << byActiveEntry << ", rendering: " << rendering;
+        }
+    }
     knob.reset();
 }
 

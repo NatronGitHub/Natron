@@ -28,8 +28,9 @@
 
 #include "Global/Macros.h"
 
-#include <set>
+#include <functional>
 #include <list>
+#include <set>
 
 #include "Global/GlobalDefines.h"
 
@@ -318,6 +319,10 @@ public:
 
     void onKnobsLoaded();
 
+    // A project, a copy or a PyPlug of a Natron older than 2.6 didn't save knob (it had its default value): keep the
+    // value that Natron 2.5 gave it, if it is the Transform center or a CornerPin From or To point
+    void keepNatron25DefaultValue(const KnobIPtr& knob);
+
     void inputChanged(int inputNb);
 
     bool knobChanged(KnobI* k,
@@ -487,7 +492,7 @@ public:
               int end,
               int step,
               const TimeLinePtr& timeline,
-              ViewerInstance* viewer,
+              const ViewerInstancePtr& viewer,
               const mv::AutoTrackPtr& autoTrack,
               const TrackerFrameAccessorPtr& fa,
               const std::vector<TrackMarkerAndOptionsPtr>& tracks,
@@ -513,7 +518,13 @@ public:
     int getStep() const;
 
     TimeLinePtr getTimeLine() const;
-    ViewerInstance* getViewer() const;
+
+    /**
+     * @brief The viewer that the tracking was started from, if any. It can be deleted during the tracking: lock it on
+     * the main thread only, where the viewer is destroyed (~ViewerInstance()), so that its last reference is never
+     * released elsewhere.
+     **/
+    ViewerInstanceWPtr getViewer() const;
 
     int getNumTracks() const;
     const std::vector<TrackMarkerAndOptionsPtr>& getTracks() const;
@@ -565,10 +576,12 @@ public:
         Q_EMIT trackingFinished();
     }
 
-private Q_SLOTS:
-
-    void doRenderCurrentFrameForViewer(ViewerInstance* viewer);
-
+    /**
+     * @brief Sets a function that the tracking thread calls before each frame, just before it checks whether the
+     * tracking was stopped. A test can hold the thread there until it has asked for the stop, so that the stop arrives
+     * before the frame whatever the speed of the machine. An empty function removes it.
+     **/
+    static void setFrameStartHookForTesting(const std::function<void()>& hook);
 
 Q_SIGNALS:
 
@@ -577,8 +590,6 @@ Q_SIGNALS:
     void trackingFinished();
 
     void trackingProgress(double progress);
-
-    void renderCurrentFrameForViewer(ViewerInstance* viewer);
 
 private:
 

@@ -10,14 +10,14 @@ This directory contains various tools to help building and maintaining Natron.
 
   This is the script used to generate the HTML documentation which is shippend with Natron binaries. This script is executed by the jenkins scripts, but it can also be used to preview the result while writing documentation.
   
-  The script requires Python 3.6 or later (set `PYTHON` to choose the interpreter) and GNU sed (`gsed` on macOS); it converts the exported Markdown with `md2rst.py`, next to it. Building the HTML requires [Sphinx](https://www.sphinx-doc.org/). The script regenerates the plug-in pages, the node group pages and `_nodes.rst`, and writes the plug-ins' install path as the macOS application's. It leaves `_prefs.rst` as it is, because the export writes the values of the machine that runs it (thread count, RAM, cache location, GPU devices). Run it on macOS or Linux: it doesn't recognize Windows plug-in paths.
+  The script requires Python 3.6 or later (set `PYTHON` to choose the interpreter) and GNU sed (`gsed` on macOS); it converts the exported Markdown with `md2rst.py`, next to it. Building the HTML requires [Sphinx](https://www.sphinx-doc.org/). The script regenerates the plug-in pages, the node group pages, `_nodes.rst` and `_prefs.rst`, and writes the plug-ins' install path as the macOS application's. The Preferences export it uses describes no machine: the preferences whose tooltips give this machine's values (thread count, RAM, cache and plug-in locations) get neutral texts, and the GPU device checkboxes are left out. Run it on macOS or Linux: it doesn't recognize Windows plug-in paths.
   
   For example, on macOS, if a Natron snapshot or release is installed as `/Applications/Natron.app`, The static docs can be generated in the `html` subdirectory with the following commands:
   ```
   cd <Natron source directory>/Documentation
   natron="/Applications/Natron.app"
   env FONTCONFIG_FILE="$natron/Contents/Resources/etc/fonts/fonts.conf" \
-  OCIO="$natron/Contents/Resources/OpenColorIO-Configs/blender/config.ocio" \
+  OCIO="$natron/Contents/Resources/OpenColorIO-Configs/natron/config.ocio" \
   OFX_PLUGIN_PATH="$natron/Contents/Plugins" \
   NATRON_PLUGIN_PATH="$natron/Contents/Plugins/PyPlugs" \
   bash ../tools/genStaticDocs.sh "$natron/Contents/MacOS/NatronRenderer" /var/tmp/natrondocs .

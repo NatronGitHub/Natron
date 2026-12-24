@@ -79,7 +79,8 @@ public:
     static double noise(const Double3DTuple& p);
     static double noise(const ColorTuple& p);
 
-    // signed noise w/ range -1 to 1 formed with original perlin noise at location (C2 interpolant)
+    // signed noise, mostly between -0.5 and 0.5 and at most about -0.7 to 0.7,
+    // formed with original perlin noise at location (C2 interpolant)
     static double snoise(const Double3DTuple& p);
 
     // vector noise formed with original perlin noise at location (C2 interpolant)
@@ -88,13 +89,14 @@ public:
     // color noise formed with original perlin noise at location (C2 interpolant)
     static Double3DTuple cnoise(const Double3DTuple& p);
 
-    // 4D signed noise w/ range -1 to 1 formed with original perlin noise at location (C2 interpolant)
+    // 4D signed noise, mostly between -0.5 and 0.5 and at most about -0.7 to 0.7,
+    // formed with original perlin noise at location (C2 interpolant)
     static double snoise4(const ColorTuple& p);
 
     // 4D vector noise formed with original perlin noise at location (C2 interpolant)
     static Double3DTuple vnoise4(const ColorTuple& p);
 
-    // 4D color noise formed with original perlin noise at location (C2 interpolant)"
+    // 4D color noise formed with original perlin noise at location (C2 interpolant)
     static Double3DTuple cnoise4(const ColorTuple& p);
 
     // fbm (Fractal Brownian Motion) is a multi-frequency noise function.

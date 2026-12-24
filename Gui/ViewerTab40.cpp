@@ -824,6 +824,22 @@ ViewerTab::setProjection(double zoomLeft,
                          double zoomAspectRatio)
 {
     _imp->viewer->setProjection(zoomLeft, zoomBottom, zoomFactor, zoomAspectRatio);
+    refreshZoomComboBox(zoomFactor);
+}
+
+void
+ViewerTab::restoreProjection(double zoomLeft,
+                             double zoomBottom,
+                             double zoomFactor,
+                             double zoomAspectRatio)
+{
+    _imp->viewer->restoreProjection(zoomLeft, zoomBottom, zoomFactor, zoomAspectRatio);
+    refreshZoomComboBox(zoomFactor);
+}
+
+void
+ViewerTab::refreshZoomComboBox(double zoomFactor)
+{
     QString str = QString::number( std::floor(zoomFactor * 100 + 0.5) );
     str.append( QLatin1Char('%') );
     str.prepend( QString::fromUtf8("  ") );

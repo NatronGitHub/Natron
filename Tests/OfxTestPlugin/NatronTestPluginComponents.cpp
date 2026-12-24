@@ -41,6 +41,8 @@
 // multiple clip depths and multiple clip PARs. While the counter "<plugin>.request" is not 0, their clip preferences
 // request Alpha on Output and on every input but Brush, and 8 bits and a pixel aspect ratio on every clip: 2 if the
 // counter is 1, else 0 (2), -1 (3), infinity (4) or NaN (5).
+// None of them traps kOfxImageEffectActionGetTimeDomain: Tests/OfxFrameRange_Test.cpp relies on it (ComponentsGeneral,
+// ComponentsFilter and ComponentsTransition) for the host's default frame range in each context (#3010).
 
 #include <cstring>
 #include <limits>

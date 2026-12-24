@@ -114,9 +114,9 @@ public:
 
     virtual ~ProcessHandler();
 
-    /// The arguments of the background render process
+    /// The arguments of the background render process; testMode: this process runs a GUI test (Natron --test)
     static QStringList processArguments(const std::string& writerScriptName, const QString& ipcPipe,
-                                        const QString& projectPath);
+                                        const QString& projectPath, bool testMode);
 
     const QString & getProcessLog() const;
     OutputEffectInstance* getWriter() const

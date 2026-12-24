@@ -16,8 +16,10 @@ env FONTCONFIG_FILE=/Applications/Natron.app/Contents/Resources/etc/fonts/fonts.
 
 To generate the html doc, with output in the `html` directory:
 ```
+python3 source/_ext/natron_plugin_tutorials.py
 sphinx-build -b html source html
 ```
+The first command copies the tutorials of the openfx-misc plug-ins, at the commit of `openfx-misc.commit`, into `source/guide/plugin-tutorials` (ignored by git); `--source DIR` copies them from a checkout of openfx-misc. Without it, or without network access, the User Guide shows a short page in their place.
 
 To generate the PDF doc, with output in the `pdf` directory (output is `pdf/Natron.pdf`):
 ```

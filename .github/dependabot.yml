@@ -1,0 +1,23 @@
+# Dependabot version updates: the Python packages of the documentation
+# (Documentation/source/requirements.txt), all in one pull request a week.
+# Security updates are set in the repository settings; the ignore list below
+# applies to them too.
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/Documentation/source"
+    schedule:
+      interval: "weekly"
+    groups:
+      docs:
+        patterns:
+          - "*"
+    ignore:
+      # No Sphinx release allows docutils 0.23 yet (Sphinx 9.0 and 9.1 need
+      # docutils < 0.23): remove when one does.
+      - dependency-name: "docutils"
+        versions: [">=0.23"]
+      # Sphinx 9.1 needs Python 3.12, and local builds use Python 3.11: remove
+      # when the local builds move to Python 3.12.
+      - dependency-name: "sphinx"
+        versions: [">=9.1"]

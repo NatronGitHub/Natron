@@ -1,8 +1,9 @@
 # Regression test for #2744: a layer menu that was never set is not saved, so that it follows the options of its
 # inputs when they change. Picking a menu item in the panel then Undo, Paste Value then Undo, and Reset to default
-# leave such a menu never set. The output layer of a Shuffle without inputs has the options none, then the planes
-# of the project; once a Constant is connected, Color comes first and none is gone. A menu that was set keeps its
-# option there (none, which is missing) and the project saves it.
+# leave such a menu never set. The firstLayer menu of the test plug-in ChoiceRestore (Tests/OfxTestPlugin/
+# NatronTestPluginChoice.cpp) without inputs has the options none, y, w, as the output layer of a Shuffle had them
+# (none, then the planes of the project); once a Generator is connected, x comes first and none is gone. A menu that
+# was set keeps its option there (none, which is missing) and the project saves it.
 import os
 import shutil
 import tempfile
@@ -14,10 +15,10 @@ from natrontest import *
 QtCore, QtGui, QtWidgets = qt_modules()
 TEXT = NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatText
 
-SHUFFLE = "net.sf.openfx.ShufflePlugin"
-CONSTANT = "net.sf.openfx.ConstantPlugin"
-require_plugin(SHUFFLE)
-require_plugin(CONSTANT)
+CHOICE = "net.natron.test.ChoiceRestore"
+GENERATOR = "net.natron.test.Generator"
+require_plugin(CHOICE)
+require_plugin(GENERATOR)
 
 
 def find_combobox(node, param_name):
@@ -58,48 +59,49 @@ try:
         check(len(log) == 1 and log[0]["type"] == "menu" and log[0]["answer"] == item,
               "the right-click menu did not run %r: %r" % (item, log))
 
-    # the source of Paste Value (a parameter can't be pasted on itself): another Shuffle, set to the menu item 1, which
-    # the project always saves (its value is not the default)
-    source = app.createNode(SHUFFLE)
-    check(source is not None, "createNode(%s) failed" % SHUFFLE)
+    # the source of Paste Value (a parameter can't be pasted on itself): another ChoiceRestore, set to the menu item 1,
+    # which the project always saves (its value is not the default)
+    source = app.createNode(CHOICE)
+    check(source is not None, "createNode(%s) failed" % CHOICE)
     open_settings_panel(source)
-    source_box = find_combobox(source, "outputLayer")
+    source_box = find_combobox(source, "firstLayer")
     source_selector = MenuSelector(source_box)  # kept: the connection lives as long as it does
     source_selector.select.emit(1)
     wait_idle()
-    check(source.getParam("outputLayer").getValue() == 1, "the source menu: %d" % source.getParam("outputLayer").getValue())
+    check(source.getParam("firstLayer").getValue() == 1,
+          "the source menu: %d" % source.getParam("firstLayer").getValue())
     menu(source_box, "Copy/Copy Value")
     close_settings_panel(source)
     wait_idle()
 
-    shuffle = app.createNode(SHUFFLE)
-    check(shuffle is not None, "createNode(%s) failed" % SHUFFLE)
-    constant = app.createNode(CONSTANT)
-    check(constant is not None, "createNode(%s) failed" % CONSTANT)
-    panel = shuffle.getScriptName()
-    open_settings_panel(shuffle)
-    layer = shuffle.getParam("outputLayer")
-    box = find_combobox(shuffle, "outputLayer")
+    node = app.createNode(CHOICE)
+    check(node is not None, "createNode(%s) failed" % CHOICE)
+    generator = app.createNode(GENERATOR)
+    check(generator is not None, "createNode(%s) failed" % GENERATOR)
+    panel = node.getScriptName()
+    open_settings_panel(node)
+    layer = node.getParam("firstLayer")
+    box = find_combobox(node, "firstLayer")
     selector = MenuSelector(box)
     check(layer.getValue() == 0 and layer.getOption(0) == "none",
-          "outputLayer without inputs: %d (%s)" % (layer.getValue(), layer.getOption(layer.getValue())))
-    check(layer.getNumOptions() > 1, "outputLayer without inputs has %d options" % layer.getNumOptions())
+          "firstLayer without inputs: %d (%s)" % (layer.getValue(), layer.getOption(layer.getValue())))
+    check(layer.getNumOptions() > 1, "firstLayer without inputs has %d options" % layer.getNumOptions())
 
     def saved_with_inputs(name):
-        """Connect the Constant, save the project as XML, disconnect it; whether the project saves the outputLayer of
-        shuffle (the source's is always saved)."""
-        shuffle.connectInput(0, constant)
+        """Connect the Generator, save the project as XML, disconnect it; whether the project saves the firstLayer of
+        node (the source's is always saved)."""
+        node.connectInput(0, generator)
         wait_idle()
         path = os.path.join(tmp, name + ".ntp")
         check(app.saveProjectCopy(path, TEXT), "saveProjectCopy(%s) failed" % path)
-        shuffle.disconnectInput(0)
+        node.disconnectInput(0)
         wait_idle()
         with open(path) as f:
-            count = f.read().count("<Name>outputLayer</Name>")
-        check(count in (1, 2), "%s: outputLayer saved %d times" % (name, count))
+            count = f.read().count("<Name>firstLayer</Name>")
+        check(count in (1, 2), "%s: firstLayer saved %d times" % (name, count))
         return count == 2
 
-    check(not saved_with_inputs("initial"), "the project saves outputLayer, which was never set")
+    check(not saved_with_inputs("initial"), "the project saves firstLayer, which was never set")
 
     # a menu item picked, then Undo
     selector.select.emit(1)
@@ -107,21 +109,21 @@ try:
     check(layer.getValue() == 1, "the menu item 1 selected %d" % layer.getValue())
     undo(panel)
     check(layer.getValue() == 0, "undo of the menu item: %d" % layer.getValue())
-    check(not saved_with_inputs("undo-pick"), "undo of a menu item: the project saves outputLayer")
+    check(not saved_with_inputs("undo-pick"), "undo of a menu item: the project saves firstLayer")
 
     # Paste Value, then Undo
     menu(box, "Paste Value")
     check(layer.getValue() == 1, "Paste Value: %d" % layer.getValue())
     undo(panel)
     check(layer.getValue() == 0, "undo of Paste Value: %d" % layer.getValue())
-    check(not saved_with_inputs("undo-paste"), "undo of Paste Value: the project saves outputLayer")
+    check(not saved_with_inputs("undo-paste"), "undo of Paste Value: the project saves firstLayer")
 
     # Reset to default, its undo and redo
     selector.select.emit(1)
     wait_idle()
     menu(box, "Reset to default")
     check(layer.getValue() == 0, "Reset to default: %d" % layer.getValue())
-    check(not saved_with_inputs("reset"), "Reset to default: the project saves outputLayer")
+    check(not saved_with_inputs("reset"), "Reset to default: the project saves firstLayer")
     undo(panel)
     check(layer.getValue() == 1, "undo of Reset to default: %d" % layer.getValue())
     redo(panel)
@@ -132,11 +134,11 @@ try:
     layer.setValue(1)
     layer.setValue(0)
     wait_idle()
-    check(saved_with_inputs("set"), "a menu set to none: the project does not save outputLayer")
+    check(saved_with_inputs("set"), "a menu set to none: the project does not save firstLayer")
     selector.select.emit(1)
     wait_idle()
     undo(panel)
     check(layer.getValue() == 0 and saved_with_inputs("set-undo"),
-          "a menu set to none, after a menu item and its undo: the project does not save outputLayer")
+          "a menu set to none, after a menu item and its undo: the project does not save firstLayer")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)

@@ -26,6 +26,7 @@
 #include "NodeGraph.h"
 #include "NodeGraphPrivate.h"
 
+#include <set>
 #include <stdexcept>
 
 GCC_DIAG_UNUSED_PRIVATE_FIELD_OFF
@@ -191,6 +192,8 @@ NodeGraph::event(QEvent* e)
 void
 NodeGraph::popCreateNodeDialog()
 {
+    // the node goes where Tab was pressed, not where the pointer is when the dialog is accepted (a click in its list)
+    _imp->_createNodeDialogScenePos = cursorScenePos();
     NodeCreationDialog* nodeCreation = new NodeCreationDialog(_imp->_lastNodeCreatedName, this);
 
     ///This allows us to have a non-modal dialog: when the user clicks outside of the dialog,
@@ -213,7 +216,7 @@ NodeGraph::onCreateNodeDialogFinished(bool accepted)
             const PluginsMap & allPlugins = appPTR->getPluginsList();
             PluginsMap::const_iterator found = allPlugins.find( res.toStdString() );
             if ( found != allPlugins.end() ) {
-                QPointF posHint = mapToScene( mapFromGlobal( GuiTest::cursorPos() ) );
+                const QPointF& posHint = _imp->_createNodeDialogScenePos;
                 CreateNodeArgs args( res.toStdString(), getGroup() );
                 args.setProperty<double>(kCreateNodeArgsPropNodeInitialPosition, posHint.x(), 0);
                 args.setProperty<double>(kCreateNodeArgsPropNodeInitialPosition, posHint.y(), 1);
@@ -246,13 +249,6 @@ NodeGraph::keyPressEvent(QKeyEvent* e)
     Qt::Key key = (Qt::Key)e->key();
     bool accept = true;
 
-#ifndef NATRON_ENABLE_IO_META_NODES
-    if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphCreateReader, modifiers, key) ) {
-        getGui()->createReader();
-    } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphCreateWriter, modifiers, key) ) {
-        getGui()->createWriter();
-    } else
-#endif
     if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphRemoveNodes, modifiers, key) ) {
         deleteSelection();
     } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphForcePreview, modifiers, key) ) {
@@ -280,6 +276,8 @@ NodeGraph::keyPressEvent(QKeyEvent* e)
         selectAllNodes(false);
     } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectAllVisible, modifiers, key) ) {
         selectAllNodes(true);
+    } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectSimilar, modifiers, key) ) {
+        selectSimilarNodes();
     } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphMakeGroup, modifiers, key) ) {
         createGroupFromSelection();
     } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphExpandGroup, modifiers, key) ) {
@@ -392,10 +390,10 @@ NodeGraph::keyPressEvent(QKeyEvent* e)
     } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphTogglePreview, modifiers, key) ) {
         togglePreviewsForSelectedNodes();
     } else if ( isKeybind(kShortcutGroupGlobal, kShortcutIDActionZoomIn, Qt::NoModifier, key) ) { // zoom in/out doesn't care about modifiers
-        QWheelEvent e(mapFromGlobal( GuiTest::cursorPos() ), GuiTest::cursorPos(), QPoint(), QPoint(0, 120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QWheelEvent e(viewport()->mapFromGlobal( GuiTest::cursorPos() ), GuiTest::cursorPos(), QPoint(), QPoint(0, 120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
         wheelEvent(&e);
     } else if ( isKeybind(kShortcutGroupGlobal, kShortcutIDActionZoomOut, Qt::NoModifier, key) ) { // zoom in/out doesn't care about modifiers
-        QWheelEvent e(mapFromGlobal( GuiTest::cursorPos() ), GuiTest::cursorPos(), QPoint(), QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QWheelEvent e(viewport()->mapFromGlobal( GuiTest::cursorPos() ), GuiTest::cursorPos(), QPoint(), QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
         wheelEvent(&e);
     } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphOpenNodePanel, modifiers, key) ) {
         if (_imp->_selection.size() == 1) {
@@ -427,7 +425,7 @@ NodeGraph::keyPressEvent(QKeyEvent* e)
                         group.push_back(groupingSplit[j]);
                     }
                     if ( isKeybind(group.toStdString(), plugin->getPluginID().toStdString(), modifiers, key) ) {
-                        QPointF hint = mapToScene( mapFromGlobal( GuiTest::cursorPos() ) );
+                        QPointF hint = cursorScenePos();
                         CreateNodeArgs args( plugin->getPluginID().toStdString(), getGroup() );
                         args.setProperty<double>(kCreateNodeArgsPropNodeInitialPosition, hint.x(), 0);
                         args.setProperty<double>(kCreateNodeArgsPropNodeInitialPosition, hint.y(), 1);
@@ -479,6 +477,29 @@ NodeGraph::selectAllNodes(bool onlyInVisiblePortion)
                 (*it)->setUserSelected(true);
                 _imp->_selection.push_back(*it);
             }
+        }
+    }
+}
+
+void
+NodeGraph::selectSimilarNodes()
+{
+    // the nodes of the plug-ins of the selected nodes (whatever their version) join the selection
+    std::set<std::string> pluginIDs;
+
+    // a node destroyed from Python stays in the graph until its deferred deletion: skip it
+    for (NodesGuiList::iterator it = _imp->_selection.begin(); it != _imp->_selection.end(); ++it) {
+        const NodePtr node = (*it)->getNode();
+        if (node) {
+            pluginIDs.insert( node->getPluginID() );
+        }
+    }
+    for (NodesGuiList::iterator it = _imp->_nodes.begin(); it != _imp->_nodes.end(); ++it) {
+        const NodePtr node = (*it)->getNode();
+        if ( node && (*it)->isActive() && (*it)->isVisible() && !(*it)->getIsSelected() &&
+             pluginIDs.count( node->getPluginID() ) ) {
+            (*it)->setUserSelected(true);
+            _imp->_selection.push_back(*it);
         }
     }
 }

@@ -51,7 +51,7 @@ template <typename T>
 bool
 TLSHolder<T>::canCleanupPerThreadData(const QThread* curThread) const
 {
-    std::shared_lock<std::shared_mutex> k(perThreadDataMutex);
+    std::shared_lock<SharedMutex> k(perThreadDataMutex);
 
     if ( perThreadData.empty() ) {
         return true; // cleanup would return true
@@ -69,7 +69,7 @@ TLSHolderBase::CleanupResult
 TLSHolder<T>::cleanupPerThreadData(const QThread* curThread) const
 {
     CleanupResult ret;
-    std::unique_lock<std::shared_mutex> k(perThreadDataMutex);
+    std::unique_lock<SharedMutex> k(perThreadDataMutex);
 
     typename ThreadDataMap::iterator found = perThreadData.find(curThread);
     if ( found != perThreadData.end() ) {
@@ -91,7 +91,7 @@ TLSHolder<T>::getTLSData() const
 
     //Attempt to find an object in the map. It will be there if we already called getOrCreateTLSData() for this thread
     {
-        std::shared_lock<std::shared_mutex> k(perThreadDataMutex);
+        std::shared_lock<SharedMutex> k(perThreadDataMutex);
         const ThreadDataMap& perThreadDataCRef = perThreadData; // take a const ref, since it's a read lock
         typename ThreadDataMap::const_iterator found = perThreadDataCRef.find(curThread);
         if ( found != perThreadDataCRef.end() ) {
@@ -111,7 +111,7 @@ TLSHolder<T>::getOrCreateTLSData() const
     //Attempt to find an object in the map. It will be there if we already called getOrCreateTLSData() for this thread
     //Note that if present, this call is extremely fast as we do not block other threads
     {
-        std::shared_lock<std::shared_mutex> k(perThreadDataMutex);
+        std::shared_lock<SharedMutex> k(perThreadDataMutex);
         const ThreadDataMap& perThreadDataCRef = perThreadData; // take a const ref, since it's a read lock
         typename ThreadDataMap::const_iterator found = perThreadDataCRef.find(curThread);
         if ( found != perThreadDataCRef.end() ) {
@@ -138,7 +138,7 @@ TLSHolder<T>::createTLSDataAfterMiss() const
     std::shared_ptr<T> ret;
     bool inserted;
     {
-        std::unique_lock<std::shared_mutex> k(perThreadDataMutex);
+        std::unique_lock<SharedMutex> k(perThreadDataMutex);
         // the data in the map: a new one, or the one that the lookup missed
         const auto found = perThreadData.insert( std::make_pair(curThread, data) );
         ret = found.first->second.value;

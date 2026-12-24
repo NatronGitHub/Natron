@@ -44,6 +44,7 @@
 
 #include "Engine/AppManager.h"
 #include "Engine/CLArgs.h"
+#include "GuiRecorder/GuiRecorder.h"
 
 NATRON_NAMESPACE_USING
 
@@ -119,6 +120,8 @@ extern "C" {
         return error.value();
     }
 
+    // the Python API of the GUI part of the Python projects
+    GuiRecorder::install();
     AppManager manager;
 
     // coverity[tainted_data]

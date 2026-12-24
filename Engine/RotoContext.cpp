@@ -34,7 +34,9 @@
 #include <cstdint>
 #include <cmath> // exp, hypot
 #include <cstring> // for std::memcpy, std::memset
+#include <optional>
 #include <sstream> // stringstream
+#include <utility> // pair
 
 #include <QLineF>
 #include <QDebug>
@@ -46,6 +48,7 @@
 #include "Engine/RotoContextPrivate.h"
 
 #include "Engine/AppInstance.h"
+#include "Engine/AppManager.h" // pythonGetAttr
 #include "Engine/Bezier.h"
 #include "Engine/BezierCP.h"
 #include "Engine/CreateNodeArgs.h"
@@ -192,20 +195,14 @@ RotoContext::getRotoPaintTreeNodes(NodesList* nodes) const
 
     for (std::list<RotoDrawableItemPtr>::iterator it = items.begin(); it != items.end(); ++it) {
         NodePtr effectNode = (*it)->getEffectNode();
-        NodePtr colorNode = (*it)->getColorNode();
-        NodePtr blendNode = (*it)->getBlendNode();
         NodePtr mergeNode = (*it)->getMergeNode();
         NodePtr timeOffsetNode = (*it)->getTimeOffsetNode();
         NodePtr frameHoldNode = (*it)->getFrameHoldNode();
         if (effectNode) {
             nodes->push_back(effectNode);
         }
-        if (colorNode) {
-            nodes->push_back(colorNode);
-        }
-        if (blendNode) {
-            nodes->push_back(blendNode);
-        }
+        const std::vector<NodePtr> blendNodes = (*it)->getBlendNodes();
+        nodes->insert( nodes->end(), blendNodes.begin(), blendNodes.end() );
         if (mergeNode) {
             nodes->push_back(mergeNode);
         }
@@ -770,6 +767,18 @@ RotoContext::removeItemRecursively(const RotoItemPtr& item,
             }
         }
     }
+    {
+        // Nor is it the last item inserted or locked any longer: the context kept it alive, with its parameters and
+        // internal nodes, until another item was inserted or locked (the undo commands keep the items they remove).
+        // Those are read only by the handlers of itemInserted() and itemLockedChanged(), which have already run.
+        QMutexLocker l(&_imp->rotoContextMutex);
+        if (_imp->lastInsertedItem == item) {
+            _imp->lastInsertedItem.reset();
+        }
+        if (_imp->lastLockedItem == item) {
+            _imp->lastLockedItem.reset();
+        }
+    }
     Q_EMIT itemRemoved(item, (int)reason);
 }
 
@@ -1170,11 +1179,17 @@ RotoContext::save(RotoContextSerialization* obj) const
     obj->_featherLink = _imp->featherLink;
     obj->_rippleEdit = _imp->rippleEdit;
 
-    ///There must always be the base layer
-    assert( !_imp->layers.empty() );
-
-    ///Serializing this layer will recursively serialize everything
-    _imp->layers.front()->save( dynamic_cast<RotoItemSerialization*>(&obj->_baseLayer) );
+    if ( _imp->layers.empty() ) {
+        // no base layer (it was deleted): an empty one, as a new node has (see NodeSerialization, #2540). The cast
+        // only gives the temporary layer its context, which it keeps as a weak pointer: neither the layer nor its
+        // save() modifies the context.
+        const RotoLayer emptyBaseLayer( std::const_pointer_cast<RotoContext>( shared_from_this() ),
+                                        std::string(kRotoLayerBaseName) + "1", RotoLayerPtr() );
+        emptyBaseLayer.save(&obj->_baseLayer);
+    } else {
+        ///Serializing this layer will recursively serialize everything
+        _imp->layers.front()->save( dynamic_cast<RotoItemSerialization*>(&obj->_baseLayer) );
+    }
 
     ///the age of the context is not serialized as the images are wiped from the cache anyway
 
@@ -3061,7 +3076,18 @@ convertNatronImageToCairoImageForComponents(unsigned char* cairoImg,
 
     dstPix += ( (roi.y1 - dstBounds.y1) * stride + (roi.x1 - dstBounds.x1) );
 
-    Image::ReadAccess acc = image->getReadRights();
+    // for writing, though it only reads: RotoStrokeItem::renderSingleStroke() holds the lock of the image for writing,
+    // and a thread that holds a QReadWriteLock for writing can't lock it for reading
+    Image::WriteAccess acc = image->getWriteRights();
+    // without alpha (2 or 3 channels), the colour channel that holds the coverage best (-1 if the colour is black there)
+    int colourChannel = -1;
+    if (srcNComps < 4) {
+        for (int c = 0; c < srcNComps; ++c) {
+            if ( (shapeColor[c] > 0) && ( (colourChannel < 0) || (shapeColor[c] > shapeColor[colourChannel]) ) ) {
+                colourChannel = c;
+            }
+        }
+    }
 
     for (int y = 0; y < roi.height(); ++y, dstPix += stride) {
         const PIX* srcPix = (const PIX*)acc.pixelAt(roi.x1, roi.y1 + y);
@@ -3076,12 +3102,25 @@ convertNatronImageToCairoImageForComponents(unsigned char* cairoImg,
             if (dstNComps == 1) {
                 dstPix[x] = (float)srcPix[x * srcNComps] * (255.f / maxValue);
             } else if (dstNComps == 4) {
-                if (srcNComps == 4) {
-                    //We are in the !buildUp case, do exactly the opposite that is done in convertNatronImageToCairoImageForComponents
-                    dstPix[x * dstNComps + 0] = shapeColor[2] == 0 ? 0 : (float)(srcPix[x * srcNComps + 2] * (255.f / maxValue) ) / shapeColor[2];
-                    dstPix[x * dstNComps + 1] = shapeColor[1] == 0 ? 0 : (float)(srcPix[x * srcNComps + 1] * (255.f / maxValue) ) / shapeColor[1];
-                    dstPix[x * dstNComps + 2] = shapeColor[0] == 0 ? 0 : (float)(srcPix[x * srcNComps + 0] * (255.f / maxValue) ) / shapeColor[0];
-                    dstPix[x * dstNComps + 3] = 255; //(float)srcPix[x * srcNComps + 3] * (255.f / maxValue);
+                if (srcNComps >= 2) {
+                    // We are in the !buildUp case, do exactly the opposite that is done in
+                    // convertCairoImageToNatronImageForInverted_noColor(): Cairo draws grey levels (the coverage), which
+                    // that function writes to alpha, and multiplied by the colour of the stroke to the colour channels.
+                    // The coverage is read back from alpha (4 channels), or from the channel of the largest component
+                    // of the colour over that component (2 or 3 channels), as copyImageToCoverage() does, and rounded
+                    // to the level it came from, so that the parts painted so far are kept whatever the colour, and an
+                    // RGB or two-channel stroke image is read at its own offsets (it asserted, and read the wrong pixels).
+                    float coverage = 0.f;
+                    if (srcNComps == 4) {
+                        coverage = (float)srcPix[x * srcNComps + 3] * (255.f / maxValue);
+                    } else if (colourChannel >= 0) {
+                        coverage = (float)( srcPix[x * srcNComps + colourChannel] * (255.f / maxValue) / shapeColor[colourChannel] );
+                    }
+                    const unsigned char level = (unsigned char)std::min(std::max(coverage + 0.5f, 0.f), 255.f);
+                    dstPix[x * dstNComps + 0] = level;
+                    dstPix[x * dstNComps + 1] = level;
+                    dstPix[x * dstNComps + 2] = level;
+                    dstPix[x * dstNComps + 3] = 255;
                 } else {
                     assert(srcNComps == 1);
                     float pix = (float)srcPix[x];
@@ -3149,12 +3188,12 @@ convertNatronImageToCairoImage(unsigned char* cairoImg,
 // RotoStrokeItem::renderSingleStroke()): its alpha (1 or 4 channels); without alpha (2 or 3 channels, colour times the
 // alpha), the channel of the largest component of the colour of the stroke over that component, 0 if the colour is black
 static void
-copyImageToCoverage(const Image& image,
+copyImageToCoverage(Image* image,
                     const RectI& bounds,
                     const double shapeColor[3],
                     std::vector<float>* coverage)
 {
-    const int nComps = (int)image.getComponentsCount();
+    const int nComps = (int)image->getComponentsCount();
     int channel = 0;
     double scale = 1.;
 
@@ -3168,7 +3207,8 @@ copyImageToCoverage(const Image& image,
         }
         scale = (shapeColor[channel] > 0.) ? 1. / shapeColor[channel] : 0.;
     }
-    Image::ReadAccess acc = image.getReadRights();
+    // for writing, though it only reads, as in convertNatronImageToCairoImageForComponents()
+    Image::WriteAccess acc = image->getWriteRights();
 
     for (int y = bounds.y1; y < bounds.y2; ++y) {
         float* dst = &(*coverage)[(std::size_t)(y - bounds.y1) * bounds.width()];
@@ -3202,6 +3242,8 @@ RotoStrokeItem::renderSingleStroke(const RectD& pointsBbox,
     ImagePremultiplicationEnum premult = node->getEffectInstance()->getPremult();
     bool copyFromImage = false;
     bool mipmapLevelChanged = false;
+    // the lock of the stroke image of the previous ticks for writing, held to the end of the drawing (below)
+    std::optional<Image::WriteAccess> strokeImageLock;
     if (!source) {
         source.reset( new Image(components,
                                 pointsBbox,
@@ -3259,12 +3301,39 @@ RotoStrokeItem::renderSingleStroke(const RectD& pointsBbox,
             (*image)->downscaleMipmap( otherRoD, oldBounds, (*image)->getMipmapLevel(), source->getMipmapLevel(), false, source.get() );
             *image = source;
         } else {
-            RectD otherRoD = (*image)->getRoD();
-            RectI oldBounds = (*image)->getBounds();
             RectD mergeRoD = pointsBbox;
-            mergeRoD.merge(otherRoD);
+            mergeRoD.merge( source->getRoD() );
+            // The image of the previous ticks may be held by an OfxImage of a render that still runs (the image that
+            // getOrRenderLastStrokeImage() returned to it), which pins it (Image::BufferPin) and doesn't lock it
+            // (#2556): its buffer must not change, nor its pixels while the plug-in reads them. The stroke is then
+            // drawn into a copy, which becomes the stroke image. The image's lock for writing from the last check of
+            // the pins to the end of the drawing: no OfxImage pins it meanwhile (a BufferPin takes the lock for
+            // reading), and a render that got it unpinned reads it before or after the stroke is drawn. The drawing
+            // reads the stroke's knobs under that lock (build-up, opacity, the 2.5-brush switch, and the brush size,
+            // spacing, hardness, visible portion and pressure in renderStroke()), which may evaluate a Python
+            // expression and take the GIL (CP.22). No cycle: the only threads that lock this image are the renders of
+            // the paint stroke and this drawing, which take it for short times only and never while they hold the GIL
+            // or a knob lock.
+            bool pinned = source->isPinned();
+            if (!pinned) {
+                // (before the lock: ensureBounds() takes it for reading first)
+                source->ensureBounds(pixelPointsBbox, true, false, &pinned);
+            }
+            if (!pinned) {
+                strokeImageLock.emplace( source.get() );
+                pinned = source->isPinned();
+                if (pinned) {
+                    strokeImageLock.reset();
+                }
+            }
+            if (pinned) {
+                ImagePtr copy;
+                source->copyAndResize(pixelPointsBbox, true, false, &copy);
+                source = copy;
+                *image = source;
+                strokeImageLock.emplace( source.get() );
+            }
             source->setRoD(mergeRoD);
-            source->ensureBounds(pixelPointsBbox, true);
         }
         copyFromImage = true;
     }
@@ -3290,7 +3359,7 @@ RotoStrokeItem::renderSingleStroke(const RectD& pointsBbox,
         // the brush in floating point (#2398), over the alpha of the stroke painted so far
         std::vector<float> coverage( (std::size_t)pixelPointsBbox.width() * pixelPointsBbox.height(), 0.f );
         if (copyFromImage) {
-            copyImageToCoverage(*source, pixelPointsBbox, shapeColor, &coverage);
+            copyImageToCoverage(source.get(), pixelPointsBbox, shapeColor, &coverage);
         }
         distToNext = RotoContextPrivate::renderStrokeCoverage(strokes, distToNext, this, doBuildUp, opacity, time, mipmapLevel, pixelPointsBbox, &coverage);
         convertCoverageToNatronImage<float, 1>(coverage, source.get(), pixelPointsBbox, shapeColor, 1., false);
@@ -3405,7 +3474,8 @@ RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
                                                   view,
                                                   /*pixelAspect=*/ 1.,
                                                   /*draftMode=*/ false,
-                                                  /*fullScaleWithDownscaleInputs=*/ false) );
+                                                  /*fullScaleWithDownscaleInputs=*/ false,
+                                                  /*thumbnail=*/ false) );
 
     {
         QReadLocker k(&_imp->cacheAccessMutex);
@@ -5874,6 +5944,23 @@ RotoContextPrivate::applyAndDestroyMask(cairo_t* cr,
     cairo_pattern_destroy(mesh);
 }
 
+// The Python attribute of the item whose fully qualified name is fullyQualifiedName ("Layer1.Bezier1") in roto, the
+// Python object of the Roto context: the object that has it, roto.Layer1, and its name, Bezier1. An item, a layer
+// included, may be named with a keyword, as in Natron 2.5 (makeNameScriptFriendly()): roto.Layer1.if is a SyntaxError.
+static std::pair<std::string, std::string>
+rotoItemPythonAttr(const std::string& roto,
+                   const std::string& fullyQualifiedName)
+{
+    std::string object = roto;
+    std::size_t start = 0;
+    for (std::size_t dot = fullyQualifiedName.find('.'); dot != std::string::npos; dot = fullyQualifiedName.find('.', start)) {
+        object = NATRON_PYTHON_NAMESPACE::pythonGetAttr( object, fullyQualifiedName.substr(start, dot - start) );
+        start = dot + 1;
+    }
+
+    return std::make_pair( object, fullyQualifiedName.substr(start) );
+}
+
 void
 RotoContext::changeItemScriptName(const std::string& oldFullyQualifiedName,
                                   const std::string& newFullyQUalifiedName)
@@ -5885,8 +5972,11 @@ RotoContext::changeItemScriptName(const std::string& oldFullyQualifiedName,
     std::string nodeName = getNode()->getFullyQualifiedName();
     std::string nodeFullName = appID + "." + nodeName;
     std::string err;
-    std::string declStr = nodeFullName + ".roto." + newFullyQUalifiedName + " = " + nodeFullName + ".roto." + oldFullyQualifiedName + "\n";
-    std::string delStr = "del " + nodeFullName + ".roto." + oldFullyQualifiedName + "\n";
+    const std::pair<std::string, std::string> oldAttr = rotoItemPythonAttr(nodeFullName + ".roto", oldFullyQualifiedName);
+    const std::pair<std::string, std::string> newAttr = rotoItemPythonAttr(nodeFullName + ".roto", newFullyQUalifiedName);
+    std::string declStr = NATRON_PYTHON_NAMESPACE::pythonSetAttr( newAttr.first, newAttr.second,
+                                                                  NATRON_PYTHON_NAMESPACE::pythonGetAttr(oldAttr.first, oldAttr.second) ) + "\n";
+    std::string delStr = NATRON_PYTHON_NAMESPACE::pythonDelAttr(oldAttr.first, oldAttr.second) + "\n";
     std::string script = declStr + delStr;
 
     if ( !appPTR->isBackground() ) {
@@ -5910,7 +6000,8 @@ RotoContext::removeItemAsPythonField(const RotoItemPtr& item)
     std::string nodeName = getNode()->getFullyQualifiedName();
     std::string nodeFullName = appID + "." + nodeName;
     std::string err;
-    std::string script = "del " + nodeFullName + ".roto." + item->getFullyQualifiedName() + "\n";
+    const std::pair<std::string, std::string> attr = rotoItemPythonAttr( nodeFullName + ".roto", item->getFullyQualifiedName() );
+    std::string script = NATRON_PYTHON_NAMESPACE::pythonDelAttr(attr.first, attr.second) + "\n";
     if ( !appPTR->isBackground() && !_imp->isCurrentlyLoading ) {
         getNode()->getApp()->printAutoDeclaredVariable(script);
     }
@@ -6071,8 +6162,9 @@ RotoContext::declareItemAsPythonField(const RotoItemPtr& item)
     }
     RotoLayer* isLayer = dynamic_cast<RotoLayer*>( item.get() );
     std::string err;
-    std::string script = (nodeFullName + ".roto." + item->getFullyQualifiedName() + " = " +
-                          nodeFullName + ".roto.getItemByName(\"" + item->getScriptName() + "\")\n");
+    const std::pair<std::string, std::string> attr = rotoItemPythonAttr( nodeFullName + ".roto", item->getFullyQualifiedName() );
+    std::string script = NATRON_PYTHON_NAMESPACE::pythonSetAttr(attr.first, attr.second,
+                                                                nodeFullName + ".roto.getItemByName(\"" + item->getScriptName() + "\")") + "\n";
     if ( !appPTR->isBackground() && !_imp->isCurrentlyLoading ) {
         getNode()->getApp()->printAutoDeclaredVariable(script);
     }

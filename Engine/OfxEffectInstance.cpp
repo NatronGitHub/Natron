@@ -211,9 +211,12 @@ struct OfxEffectInstancePrivate
     // preferencesLock guards the clip preferences (components, depth, PAR of the clips) and the effect
     // preferences (frame rate, fielding, premult, continuous, frame varying) set by onMetadataRefreshed().
     // Actions read them with the lock held for reading, on any thread; onMetadataRefreshed() writes them on the
-    // main thread. Lock order: preferencesLock before the Python GIL. A render action holds it for reading and
-    // may need the GIL (a Python expression); the main thread may hold the GIL when it refreshes the metadata (a
-    // param.set() in a script): onMetadataRefreshed() releases the GIL before it locks for writing (#1862),
+    // main thread. Lock order: preferencesLock before the Python GIL; before the OpenGL context of the effect's own
+    // OpenGL render (taken in EffectInstance::renderRoI(), and taken again at once by its actions, the lock being
+    // recursive); after it upstream of an OpenGL action, where the actions only try it (ActionPreferencesLocker,
+    // #2701). A render action holds it for reading and may need the GIL (a Python expression); the main thread may hold
+    // the GIL when it refreshes the metadata (a param.set() in a script): onMetadataRefreshed() releases the GIL before
+    // it locks for writing (#1862),
     // see CP.21 (https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#rconc-lock) and CP.22
     // (https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#rconc-unknown).
     mutable QReadWriteLock preferencesLock;
@@ -572,6 +575,81 @@ setUnlicensed(const Node& node,
     }
 }
 
+// The changes of the control points of the parametric params of an effect while an action of its plug-in runs, which
+// may set a curve sampled from an image, one control point per pixel: each param has one change, reported by end(),
+// with its curves refreshed once (KnobI::beginCurvesChanges()), instead of one per control point, each of which
+// would call the instance changed action for the param and refresh its listeners (#2465). The plug-in still reads the
+// control points that it set.
+class ParametricChanges_RAII
+{
+    std::vector<KnobParametricPtr> _knobs;
+
+public:
+    explicit ParametricChanges_RAII(const KnobsVec& knobs)
+    {
+        for (const KnobIPtr& knob : knobs) {
+            KnobParametricPtr parametric = std::dynamic_pointer_cast<KnobParametric>(knob);
+            if (parametric) {
+                parametric->beginCurvesChanges();
+                _knobs.push_back(parametric);
+            }
+        }
+    }
+
+    // Ends the brackets: reports the changes, which calls the instance changed action of the plug-in and the
+    // listeners. Called after the action; a bracket that an exception leaves open is ended by the next call or the
+    // destructor.
+    void end()
+    {
+        while ( !_knobs.empty() ) {
+            KnobParametricPtr knob = _knobs.back();
+            _knobs.pop_back();
+            ignore_result( knob->endCurvesChanges() );
+        }
+    }
+
+    // only when an exception left the action: the destructor must not throw (C.36, C.37)
+    ~ParametricChanges_RAII()
+    {
+        try {
+            end();
+        } catch (const std::exception& e) {
+            qDebug() << "ParametricChanges_RAII: exception at the end of the brackets:" << e.what();
+        } catch (...) {
+            qDebug() << "ParametricChanges_RAII: exception at the end of the brackets";
+        }
+    }
+
+    ParametricChanges_RAII(const ParametricChanges_RAII&) = delete;
+    ParametricChanges_RAII& operator=(const ParametricChanges_RAII&) = delete;
+};
+
+// The clip preferences read during an action, while it exists (EffectInstance::lockForReadInAction()): only tried in
+// an OpenGL render action or upstream of one, where the thread holds an OpenGL context. A writer waiting for the lock
+// (onMetadataRefreshed(), on the main thread) blocks the new readers, and it waits for a render that may wait for that
+// context (#2701). In the effect's own OpenGL action the try always succeeds: renderRoI() took the lock before the
+// context, and the lock is recursive.
+class ActionPreferencesLocker
+{
+public:
+    explicit ActionPreferencesLocker(QReadWriteLock* lock)
+        : _lock(lock)
+    {
+        EffectInstance::lockForReadInAction(_lock);
+    }
+
+    ~ActionPreferencesLocker()
+    {
+        _lock->unlock();
+    }
+
+    ActionPreferencesLocker(const ActionPreferencesLocker&) = delete;
+    ActionPreferencesLocker& operator=(const ActionPreferencesLocker&) = delete;
+
+private:
+    QReadWriteLock* const _lock;
+};
+
 NATRON_NAMESPACE_ANONYMOUS_EXIT
 
 void
@@ -579,13 +657,7 @@ OfxEffectInstance::createOfxImageEffectInstance(OFX::Host::ImageEffect::ImageEff
                                                 OFX::Host::ImageEffect::Descriptor* desc,
                                                 ContextEnum context,
                                                 const NodeSerialization* serialization,
-                                                const CreateNodeArgs& args
-#ifndef NATRON_ENABLE_IO_META_NODES
-                                                ,
-                                                bool allowFileDialogs,
-                                                bool *hasUsedFileDialog
-#endif
-                                                )
+                                                const CreateNodeArgs& args)
 {
     /*Replicate of the code in OFX::Host::ImageEffect::ImageEffectPlugin::createInstance.
        We need to pass more parameters to the constructor . That means we cannot
@@ -611,8 +683,6 @@ OfxEffectInstance::createOfxImageEffectInstance(OFX::Host::ImageEffect::ImageEff
         // Readers don't support render scale otherwise each mipmap level would require a file decoding
         setSupportsRenderScaleMaybe(eSupportsNo);
     }
-
-    std::string images;
 
     // A temporary node out of the project (e.g. to show the plug-in's documentation) is neither checked nor counted.
     if ( plugin->getDescriptor().isSingleInstance() && !args.getProperty<bool>(kCreateNodeArgsPropOutOfProject) ) {
@@ -655,9 +725,9 @@ OfxEffectInstance::createOfxImageEffectInstance(OFX::Host::ImageEffect::ImageEff
         _imp->clipsInfos.resize( clips.size() );
         for (unsigned i = 0; i < clips.size(); ++i) {
             OfxEffectInstancePrivate::ClipsInfo info;
+            info.rotoBrush = clips[i]->getName() == CLIP_OFX_ROTO && getNode()->isRotoNode();
             info.optional = clips[i]->isOptional() || info.rotoBrush;
             info.mask = clips[i]->isMask();
-            info.rotoBrush = clips[i]->getName() == CLIP_OFX_ROTO && getNode()->isRotoNode();
             info.clip = NULL;
             // label, hint, visible are set below
             _imp->clipsInfos[i] = info;
@@ -760,39 +830,32 @@ OfxEffectInstance::createOfxImageEffectInstance(OFX::Host::ImageEffect::ImageEff
             }
 
             getNode()->setValuesFromSerialization(args);
-            
-
-#ifndef NATRON_ENABLE_IO_META_NODES
-            //////////////////////////////////////////////////////
-            ///////For READERS & WRITERS only we open an image file dialog
-            if ( !getApp()->isCreatingPythonGroup() && allowFileDialogs && isReader() && !( serialization && !serialization->isNull() ) && paramValues.empty() ) {
-                images = getApp()->openImageFileDialog();
-            } else if ( !getApp()->isCreatingPythonGroup() && allowFileDialogs && isWriter() && !( serialization && !serialization->isNull() )  && paramValues.empty() ) {
-                images = getApp()->saveImageFileDialog();
-            }
-            if ( !images.empty() ) {
-                *hasUsedFileDialog = true;
-                KnobSerializationPtr defaultFile = createDefaultValueForParam(kOfxImageEffectFileParamName, images);
-                CreateNodeArgs::DefaultValuesList list;
-                list.push_back(defaultFile);
-
-                std::string canonicalFilename = images;
-                getApp()->getProject()->canonicalizePath(canonicalFilename);
-                int firstFrame, lastFrame;
-                Node::getOriginalFrameRangeForReader(getPluginID(), canonicalFilename, &firstFrame, &lastFrame);
-                list.push_back( createDefaultValueForParam(kReaderParamNameOriginalFrameRange, firstFrame, lastFrame) );
-                getNode()->setValuesFromSerialization(list);
-            }
-            //////////////////////////////////////////////////////
-#endif
 
             ///Set default metadata since the OpenFX plug-in may fetch images in its constructor
             setDefaultMetadata();
 
+            // A node of a project that loads has its saved values and its saved age (Node::loadKnobs()): a value that
+            // the plug-in changes in the action is not the saved one, and the knob changed handlers don't run while
+            // the project loads (KnobHolder::endChanges()). Recorded, the changes give the node a new age and mark the
+            // project modified, as those made once the inputs are restored (#2705). Within a recording (a node
+            // created while the inputs are restored), that recording gets them, and gives the ages and the list
+            // (recordings nest without forwarding).
+            const ProjectPtr project = getApp()->getProject();
+            const bool loadingSaved = serialization && !serialization->isNull() && project->isLoadingProject();
+            KnobHolder::ValueChanges* const outer = KnobHolder::ValueChangesRecorder::current();
+            KnobHolder::ValueChanges changesInAction;
             {
                 ///Take the preferences lock so that it cannot be modified throughout the action.
                 QReadLocker preferencesLocker(&_imp->preferencesLock);
+                KnobHolder::ValueChangesRecorder recorder(loadingSaved ? &changesInAction : outer);
                 stat = _imp->effect->createInstanceAction();
+            }
+            if ( loadingSaved && ( (stat == kOfxStatOK) || (stat == kOfxStatReplyDefault) ) ) {
+                if (outer) {
+                    outer->merge(changesInAction);
+                } else {
+                    project->notifyValuesChangedByCreateInstance(changesInAction);
+                }
             }
             setUnlicensed(*getNode(), stat);
             _imp->created = true;
@@ -808,12 +871,10 @@ OfxEffectInstance::createOfxImageEffectInstance(OFX::Host::ImageEffect::ImageEff
             QString message;
             int type;
             NodePtr messageContainer = getNode();
-#ifdef NATRON_ENABLE_IO_META_NODES
             NodePtr ioContainer = messageContainer->getIOContainer();
             if (ioContainer) {
                 messageContainer = ioContainer;
             }
-#endif
             messageContainer->getPersistentMessage(&message, &type);
             if ( message.isEmpty() && (stat == kOfxStatUnlicensed) ) {
                 throw std::runtime_error( unlicensedMessage().toStdString() );
@@ -1732,12 +1793,10 @@ OfxEffectInstance::getInputsWithOutputComponents() const
 static KnobHolder*
 knobsHolderOf(OfxEffectInstance* effect)
 {
-#ifdef NATRON_ENABLE_IO_META_NODES
     const NodePtr container = effect->getNode()->getIOContainer();
     if (container) {
         return container->getEffectInstance().get();
     }
-#endif
 
     return effect;
 }
@@ -2062,7 +2121,7 @@ OfxEffectInstance::getRegionOfDefinition(U64 /*hash*/,
                 result.status = _imp->effect->getRegionOfDefinitionAction(time, actionScale, view, result.rod);
             } else {
                 ///Take the preferences lock so that it cannot be modified throughout the action.
-                QReadLocker preferencesLocker(&_imp->preferencesLock);
+                const ActionPreferencesLocker preferencesLocker(&_imp->preferencesLock);
                 result.status = _imp->effect->getRegionOfDefinitionAction(time, actionScale, view, result.rod);
             }
 
@@ -2190,7 +2249,7 @@ OfxEffectInstance::calcDefaultRegionOfDefinition(U64 /*hash*/,
             // retimer context - defaults to the union of the RoD of the 'Source' input clip at the frame directly preceding the value of the 'SourceTime' double parameter and the frame directly after it
 
             // the following ofxh function does the job
-            QReadLocker preferencesLocker(&_imp->preferencesLock);
+            const ActionPreferencesLocker preferencesLocker(&_imp->preferencesLock);
             ofxRod = _imp->effect->calcDefaultRegionOfDefinition(time, scale.toOfxPointD(), view);
         } else {
             ofxRod = _imp->effect->calcDefaultRegionOfDefinition(time, scale.toOfxPointD(), view);
@@ -2248,7 +2307,7 @@ OfxEffectInstance::getRegionsOfInterest(double time,
         rectToOfxRectD(renderWindow, &roi);
 
         ///Take the preferences lock so that it cannot be modified throughout the action.
-        QReadLocker preferencesLocker(&_imp->preferencesLock);
+        const ActionPreferencesLocker preferencesLocker(&_imp->preferencesLock);
         assert(_imp->effect);
         stat = _imp->effect->getRegionOfInterestAction( (OfxTime)time, scale.toOfxPointD(), view,
                                                         roi, inputRois );
@@ -2313,7 +2372,7 @@ OfxEffectInstance::getFramesNeeded(double time,
             assert(_imp->effect);
 
             ///Take the preferences lock so that it cannot be modified throughout the action.
-            QReadLocker preferencesLocker(&_imp->preferencesLock);
+            const ActionPreferencesLocker preferencesLocker(&_imp->preferencesLock);
             stat = _imp->effect->getFrameViewsNeeded( (OfxTime)time, view, inputRanges );
         }
 
@@ -2344,7 +2403,7 @@ OfxEffectInstance::getFramesNeeded(double time,
             assert(_imp->effect);
 
             ///Take the preferences lock so that it cannot be modified throughout the action.
-            QReadLocker preferencesLocker(&_imp->preferencesLock);
+            const ActionPreferencesLocker preferencesLocker(&_imp->preferencesLock);
             stat = _imp->effect->getFrameNeededAction( (OfxTime)time, inputRanges );
         }
         if ( (stat != kOfxStatOK) && (stat != kOfxStatReplyDefault) ) {
@@ -2385,9 +2444,9 @@ OfxEffectInstance::getFrameRange(double *first,
         return;
     }
     OfxRangeD range;
-    // getTimeDomain should only be called on the 'general', 'reader' or 'generator' contexts.
-    //  see http://openfx.sourceforge.net/Documentation/1.3/ofxProgrammingReference.html#kOfxImageEffectActionGetTimeDomain"
-    // Edit: Also add the 'writer' context as we need the getTimeDomain action to be able to find out the frame range to render.
+    // kOfxImageEffectActionGetTimeDomain (ofxImageEffect.h, https://openfx.readthedocs.io): "Only effects instantiated
+    // in the General Context can have this called on them". Natron also calls it in the reader, writer and generator
+    // contexts, for the frame range to read, write or generate; the other contexts get the default below.
     OfxStatus st = kOfxStatReplyDefault;
     if ( (_imp->context == eContextGeneral) ||
          ( _imp->context == eContextReader) ||
@@ -2397,53 +2456,19 @@ OfxEffectInstance::getFrameRange(double *first,
         assert(_imp->effect);
 
         ///Take the preferences lock so that it cannot be modified throughout the action.
-        QReadLocker preferencesLocker(&_imp->preferencesLock);
+        const ActionPreferencesLocker preferencesLocker(&_imp->preferencesLock);
         st = _imp->effect->getTimeDomainAction(range);
     }
     if (st == kOfxStatOK) {
         *first = range.min;
         *last = range.max;
     } else if (st == kOfxStatReplyDefault) {
-        assert(_imp->effect);
-        //The default is...
-        int nthClip = _imp->effect->getNClips();
-        if (nthClip == 0) {
-            //infinite if there are no non optional input clips.
-            *first = std::numeric_limits<int>::min();
-            *last = std::numeric_limits<int>::max();
-        } else {
-            //the union of all the frame ranges of the non optional input clips.
-            bool firstValidInput = true;
-            *first = std::numeric_limits<int>::min();
-            *last = std::numeric_limits<int>::max();
-
-            int inputsCount = getNInputs();
-
-            ///Uncommented the isOptional() introduces a bugs with Genarts Monster plug-ins when 2 generators
-            ///are connected in the pipeline. They must rely on the time domain to maintain an internal state and apparently
-            ///not taking optional inputs into accounts messes it up.
-            for (int i = 0; i < inputsCount; ++i) {
-                //if (!isInputOptional(i)) {
-                EffectInstancePtr inputEffect = getInput(i);
-                if (inputEffect) {
-                    double f, l;
-                    inputEffect->getFrameRange_public(inputEffect->getRenderHash(), &f, &l);
-                    if (!firstValidInput) {
-                        if ( (f < *first) && (f != std::numeric_limits<int>::min()) ) {
-                            *first = f;
-                        }
-                        if ( (l > *last) && (l != std::numeric_limits<int>::max()) ) {
-                            *last = l;
-                        }
-                    } else {
-                        firstValidInput = false;
-                        *first = f;
-                        *last = l;
-                    }
-                }
-                // }
-            }
-        }
+        // The default, in ofxImageEffect.h: "the union of all the frame ranges of the non optional input clips,
+        // infinite if there are no non optional input clips", for the General context, the only one where the action
+        // is defined: optional inputs (e.g. Mask) don't count. "In all other the host is in strict control over the
+        // temporal duration of the effect": there, every connected input counts, optional ones included.
+        getUnionOfInputFrameRanges( (_imp->context == eContextGeneral) ? eFrameRangeInputsNotOptional : eFrameRangeInputsAll,
+                                    first, last );
     }
 } // getFrameRange
 
@@ -2505,7 +2530,7 @@ OfxEffectInstance::isIdentity(double time,
             stat = _imp->effect->isIdentityAction(inputTimeOfx, field, ofxRoI, scale.toOfxPointD(), identityView, identityPlane, inputclip);
         } else {
             ///Take the preferences lock so that it cannot be modified throughout the action.
-            QReadLocker preferencesLocker(&_imp->preferencesLock);
+            const ActionPreferencesLocker preferencesLocker(&_imp->preferencesLock);
             stat = _imp->effect->isIdentityAction(inputTimeOfx, field, ofxRoI, scale.toOfxPointD(), identityView, identityPlane, inputclip);
         }
         if (identityView != view || identityPlane != kFnOfxImagePlaneColour) {
@@ -2596,7 +2621,7 @@ OfxEffectInstance::beginSequenceRender(double first,
         void* oglData = glContextData;
 
         ///Take the preferences lock so that it cannot be modified throughout the action.
-        QReadLocker preferencesLocker(&_imp->preferencesLock);
+        const ActionPreferencesLocker preferencesLocker(&_imp->preferencesLock);
         stat = effectInstance()->beginRenderAction(first, last, step,
                                                    interactive, scale.toOfxPointD(),
                                                    isSequentialRender, isRenderResponseToUserInteraction,
@@ -2640,7 +2665,7 @@ OfxEffectInstance::endSequenceRender(double first,
         void* oglData = glContextData;
 
         ///Take the preferences lock so that it cannot be modified throughout the action.
-        QReadLocker preferencesLocker(&_imp->preferencesLock);
+        const ActionPreferencesLocker preferencesLocker(&_imp->preferencesLock);
         stat = effectInstance()->endRenderAction(first, last, step,
                                                  interactive, scale.toOfxPointD(),
                                                  isSequentialRender, isRenderResponseToUserInteraction,
@@ -2781,7 +2806,7 @@ OfxEffectInstance::render(const RenderActionArgs& args)
         }
 
         ///Take the preferences lock so that it cannot be modified throughout the action.
-        QReadLocker preferencesLocker(&_imp->preferencesLock);
+        const ActionPreferencesLocker preferencesLocker(&_imp->preferencesLock);
         stat = _imp->effect->renderAction( (OfxTime)args.time,
                                            field,
                                            ofxRoI,
@@ -3399,6 +3424,11 @@ OfxEffectInstance::knobChanged(KnobI* k,
     // paramInstanceChangedAction() fails without calling the plug-in if the parameter doesn't exist or the time is NaN: no
     // bracket then (a bracket has at least one kOfxActionInstanceChanged)
     const bool callsPlugin = effect->getParam( k->getOriginalName() ) && !OFX::IsNaN(time);
+    // the control points that the action sets: one change of each parametric param, after the action
+    std::unique_ptr<ParametricChanges_RAII> parametricChanges;
+    if (callsPlugin) {
+        parametricChanges = std::make_unique<ParametricChanges_RAII>( getKnobs_mt_safe() );
+    }
     if (recursionLevel == 1) {
         SET_CAN_SET_VALUE(true);
         ClipsThreadStorageSetter clipSetter( effect,
@@ -3424,6 +3454,10 @@ OfxEffectInstance::knobChanged(KnobI* k,
             bracket.reset( new InstanceChangedBracket_RAII( this, ofxReason, v, renderScale.toMipmapLevel() ) );
         }
         stat = effect->paramInstanceChangedAction(k->getOriginalName(), ofxReason, (OfxTime)time, renderScale.toOfxPointD());
+    }
+    // the changes of the parametric params during the action, reported after it
+    if (parametricChanges) {
+        parametricChanges->end();
     }
 
     if ( (stat != kOfxStatOK) && (stat != kOfxStatReplyDefault) ) {
@@ -3564,9 +3598,8 @@ OfxEffectInstance::supportsGPURender(GPUApi api) const
     if ( (api == GPUApi::OpenGL) || !effectInstance() ) {
         return GPUSupport::None;
     }
-    const GPUApiBackend* backend = appPTR->getGPUBackend(api);
-
-    return backend ? backend->pluginSupport( *effectInstance() ) : GPUSupport::None;
+    // the instance's properties, which kOfxActionInstanceChanged may change
+    return appPTR->getGPUBackend(api) ? bufferApiSupport( api, effectInstance()->getProps() ) : GPUSupport::None;
 }
 
 bool
@@ -4052,6 +4085,12 @@ OfxEffectInstance::onScriptNameChanged(const std::string& fullyQualifiedName)
     _imp->effect->getProps().setStringProperty(kNatronOfxImageEffectPropInstanceId, scriptname);
 }
 
+QReadWriteLock*
+OfxEffectInstance::getClipPreferencesLock() const
+{
+    return &_imp->preferencesLock;
+}
+
 bool
 OfxEffectInstance::supportsConcurrentOpenGLRenders() const
 {
@@ -4139,12 +4178,10 @@ OfxEffectInstance::onInteractViewportSelectionUpdated(const RectD& rectangle,
     // settings panel is open (so whose overlay is drawn) uses the rectangle, as in RotoPaint.
     // The reader/writer embedded in a Read/Write node has no panel: use the one of that node.
     NodePtr panelNode = getNode();
-#ifdef NATRON_ENABLE_IO_META_NODES
     NodePtr ioContainer = panelNode->getIOContainer();
     if (ioContainer) {
         panelNode = ioContainer;
     }
-#endif
     if ( !k || !panelNode->isSettingsPanelVisible() ) {
         return;
     }

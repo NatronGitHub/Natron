@@ -119,7 +119,7 @@ def _nodes_state(group):
 def dump(a, path):
     project = {}
     for name in ("frameRange", "frameRate", "outputFormat", "comments",
-                 "afterProjectLoad", "lockRange"):
+                 "afterProjectLoad", "lockRange", "defaultLayers"):
         project[name] = _param_state(a.getProjectParam(name))
     # the name of the format, which the loaded project must find again by that name
     fmt = a.getProjectParam("outputFormat")
@@ -153,6 +153,8 @@ try:
     paths = a.getProjectParam("projectPaths")
     paths.setValue(paths.getValue()
                    + "<Name>Footage</Name><Value>/footage</Value>")
+    # a layer of the Default Layers, which the layer menus of the nodes offer
+    a.addProjectLayer(NatronEngine.ImageLayer("Extra", "XY", ["X", "Y"]))
 
     dot = a.createNode("fr.inria.built-in.Dot")
     dot.setScriptName("Source")

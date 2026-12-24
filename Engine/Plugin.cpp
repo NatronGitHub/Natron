@@ -206,7 +206,7 @@ Plugin::getGrouping() const
     return _grouping;
 }
 
-QRecursiveMutex*
+PluginRenderLock*
 Plugin::getPluginLock() const
 {
     return _lock;

@@ -60,6 +60,7 @@ CLANG_DIAG_ON(uninitialized)
 
 #include "Engine/LibraryBinary.h"
 #include "Engine/CreateNodeArgs.h"
+#include "Engine/NatronQSettings.h"
 #include "Engine/Settings.h"
 #include "Engine/Project.h"
 #include "Engine/ViewerInstance.h"
@@ -329,6 +330,34 @@ public:
     }
 };
 
+/**
+ * @brief In GUI test mode (GuiApplicationManager::isGuiTestNoFocus()), drop the Enter and Leave events that the
+ * window system sends to Natron's windows for the real pointer. The tests drive Natron with synthetic pointer
+ * events, which send their own Enter and Leave events to the widgets (GuiTest), while the real pointer is wherever
+ * the person using the desktop left it. Inside Natron the undo stack and the focus follow the pointer
+ * (PanelWidget::enterEventBase()), so an Enter for the real pointer would make the stack of the panel under it
+ * active in the middle of a test: Qt 6 on macOS sends one to the window under the pointer when a popup menu closes.
+ **/
+class RealPointerEnterLeaveFilter
+    : public QObject
+{
+public:
+    explicit RealPointerEnterLeaveFilter(QObject* parent)
+        : QObject(parent)
+    {
+    }
+
+    virtual bool eventFilter(QObject* watched,
+                             QEvent* e) OVERRIDE FINAL
+    {
+        // the window system's Enter and Leave are sent spontaneously to a QWindow (QGuiApplicationPrivate::
+        // processEnterEvent() and processLeaveEvent()), and QWidgetWindow passes them to its widgets
+        const bool enterOrLeave = (e->type() == QEvent::Enter) || (e->type() == QEvent::Leave);
+
+        return enterOrLeave && e->spontaneous() && watched->isWindowType();
+    }
+};
+
 namespace {
 // glad's loader for the viewer's OpenGL: Qt's, for the context current on this thread (a QOpenGLWidget's)
 void*
@@ -424,6 +453,7 @@ GuiApplicationManager::initializeQApp(int &argc,
         QtMac::setupGuiTestNoFocus();
 #endif
         app->installEventFilter( new ShowWithoutActivatingFilter(app) );
+        app->installEventFilter( new RealPointerEnterLeaveFilter(app) );
     }
 
     // use namespace workaround
@@ -825,7 +855,7 @@ GuiApplicationManager::matchesMouseShortcut(const std::string & stdgroup,
 void
 GuiApplicationManager::saveShortcuts() const
 {
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
 
     for (AppShortcuts::const_iterator it = _imp->_actionShortcuts.begin(); it != _imp->_actionShortcuts.end(); ++it) {
         settings.beginGroup(it->first);
@@ -859,7 +889,7 @@ void
 GuiApplicationManager::loadShortcuts()
 {
     bool settingsExistd = getCurrentSettings()->didSettingsExistOnStartup();
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
     int settingsVersion = -1;
 
     if ( settings.contains( QString::fromUtf8("NATRON_SHORTCUTS_DEFAULT_VERSION") ) ) {
@@ -1125,10 +1155,6 @@ GuiApplicationManager::populateShortcuts()
 
 
     ///Nodegraph
-#ifndef NATRON_ENABLE_IO_META_NODES
-    registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphCreateReader, kShortcutDescActionGraphCreateReader, Qt::NoModifier, Qt::Key_R);
-    registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphCreateWriter, kShortcutDescActionGraphCreateWriter, Qt::NoModifier, Qt::Key_W);
-#endif
 
     registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphRearrangeNodes, kShortcutDescActionGraphRearrangeNodes, Qt::NoModifier, Qt::Key_L);
     registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphDisableNodes, kShortcutDescActionGraphDisableNodes, Qt::NoModifier, Qt::Key_D);
@@ -1140,6 +1166,7 @@ GuiApplicationManager::populateShortcuts()
     registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectDown, kShortcutDescActionGraphSelectDown, Qt::ShiftModifier, Qt::Key_Down);
     registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectAll, kShortcutDescActionGraphSelectAll, Qt::ControlModifier, Qt::Key_A);
     registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectAllVisible, kShortcutDescActionGraphSelectAllVisible, Qt::ShiftModifier | Qt::ControlModifier, Qt::Key_A);
+    registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectSimilar, kShortcutDescActionGraphSelectSimilar, Qt::NoModifier, (Qt::Key)0);
     registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphAutoHideInputs, kShortcutDescActionGraphAutoHideInputs, Qt::NoModifier, (Qt::Key)0);
     registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphHideInputs, kShortcutDescActionGraphHideInputs, Qt::NoModifier, (Qt::Key)0);
     registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSwitchInputs, kShortcutDescActionGraphSwitchInputs, Qt::ShiftModifier, Qt::Key_X);

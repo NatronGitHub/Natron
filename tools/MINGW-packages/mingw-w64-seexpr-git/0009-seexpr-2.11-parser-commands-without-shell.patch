@@ -1,0 +1,91 @@
+Generate the parser with CMake commands instead of sed | tee pipelines, which
+need a POSIX shell: with the Ninja generator, a native CMake on Windows runs
+the custom commands with cmd.exe, where "> /dev/null" fails and the parser
+files are never written (Natron#2650). sed is no longer looked for, so that a
+missing sed no longer selects the pregenerated parser. The output is unchanged.
+
+diff --git SeExpr-2.11.orig/src/build/macros.cmake SeExpr-2.11/src/build/macros.cmake
+index ba59f48..c5834d6 100644
+--- SeExpr-2.11.orig/src/build/macros.cmake
++++ SeExpr-2.11/src/build/macros.cmake
+@@ -1,14 +1,16 @@
+ 
++# the script that renames the yy symbols of the generated parser (prefix_parser.cmake, next to this file)
++set(SEEXPR_PREFIX_PARSER_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/prefix_parser.cmake")
++
+ macro(BuildParserScanner FLEX_L_PREFIX BISON_Y_PREFIX PARSER_PREFIX GENERATED_CPPS)
+   ## find our parser generators
+   find_program(BISON_EXE bison)
+   find_program(FLEX_EXE flex)
+-  find_program(SED_EXE sed)
+ 
+-  if((BISON_EXE STREQUAL "BISON_EXE-NOTFOUND") OR (FLEX_EXE STREQUAL "FLEX_EXE-NOTFOUND")  OR (SED_EXE STREQUAL "SED_EXE-NOTFOUND"))
+-    # don't have flex/bison/sed, use pregenerated versions
++  if((BISON_EXE STREQUAL "BISON_EXE-NOTFOUND") OR (FLEX_EXE STREQUAL "FLEX_EXE-NOTFOUND"))
++    # don't have flex/bison, use pregenerated versions
+     set (${GENERATED_CPPS} generated/${BISON_Y_PREFIX}.cpp generated/${FLEX_L_PREFIX}.cpp )
+-  else ((BISON_EXE STREQUAL "BISON_EXE-NOTFOUND") OR (FLEX_EXE STREQUAL "FLEX_EXE-NOTFOUND")  OR (SED_EXE STREQUAL "SED_EXE-NOTFOUND"))
++  else ((BISON_EXE STREQUAL "BISON_EXE-NOTFOUND") OR (FLEX_EXE STREQUAL "FLEX_EXE-NOTFOUND"))
+     ## build the parser from the flex/yacc sources
+     
+     ADD_CUSTOM_COMMAND(
+@@ -21,8 +23,8 @@ macro(BuildParserScanner FLEX_L_PREFIX BISON_Y_PREFIX PARSER_PREFIX GENERATED_CP
+     
+     ADD_CUSTOM_COMMAND(
+       SOURCE "${FLEX_L_PREFIX}In.cpp"
+-      COMMAND "sed"
+-      ARGS -e "'s/${PARSER_PREFIX}wrap(n)/${PARSER_PREFIX}wrap()/g'" -e "'s/yy/${PARSER_PREFIX}/g'" -e "'s/YY/${PARSER_PREFIX}YY/g'"  ${FLEX_L_PREFIX}In.cpp | tee ${FLEX_L_PREFIX}.cpp ${CMAKE_CURRENT_SOURCE_DIR}/generated/${FLEX_L_PREFIX}.cpp > /dev/null
++      COMMAND ${CMAKE_COMMAND} "-DINPUT=${FLEX_L_PREFIX}In.cpp" "-DOUTPUT=${FLEX_L_PREFIX}.cpp" "-DCOPY=${CMAKE_CURRENT_SOURCE_DIR}/generated/${FLEX_L_PREFIX}.cpp" "-DPREFIX=${PARSER_PREFIX}" -DWRAP=ON -P "${SEEXPR_PREFIX_PARSER_SCRIPT}"
++      VERBATIM
+       OUTPUT ${FLEX_L_PREFIX}.cpp
+       DEPENDS ${FLEX_L_PREFIX}In.cpp
+       )
+@@ -37,16 +39,16 @@ macro(BuildParserScanner FLEX_L_PREFIX BISON_Y_PREFIX PARSER_PREFIX GENERATED_CP
+     
+     ADD_CUSTOM_COMMAND(
+       SOURCE "y.tab.h"
+-      COMMAND "sed"
+-      ARGS -e "'s/yy/${PARSER_PREFIX}/g'" -e "'s/YY/${PARSER_PREFIX}YY/g'" y.tab.h | tee  ${BISON_Y_PREFIX}.tab.h ${CMAKE_CURRENT_SOURCE_DIR}/generated/${BISON_Y_PREFIX}.tab.h > /dev/null
++      COMMAND ${CMAKE_COMMAND} "-DINPUT=y.tab.h" "-DOUTPUT=${BISON_Y_PREFIX}.tab.h" "-DCOPY=${CMAKE_CURRENT_SOURCE_DIR}/generated/${BISON_Y_PREFIX}.tab.h" "-DPREFIX=${PARSER_PREFIX}" -P "${SEEXPR_PREFIX_PARSER_SCRIPT}"
++      VERBATIM
+       OUTPUT ${BISON_Y_PREFIX}.tab.h
+       DEPENDS y.tab.h
+       )
+     
+     ADD_CUSTOM_COMMAND(
+       SOURCE "y.tab.c"
+-      COMMAND "sed"
+-      ARGS -e "'s/yy/${PARSER_PREFIX}/g'" -e "'s/YY/${PARSER_PREFIX}YY/g'" y.tab.c | tee ${BISON_Y_PREFIX}.cpp  "${CMAKE_CURRENT_SOURCE_DIR}/generated/${BISON_Y_PREFIX}.cpp" > /dev/null
++      COMMAND ${CMAKE_COMMAND} "-DINPUT=y.tab.c" "-DOUTPUT=${BISON_Y_PREFIX}.cpp" "-DCOPY=${CMAKE_CURRENT_SOURCE_DIR}/generated/${BISON_Y_PREFIX}.cpp" "-DPREFIX=${PARSER_PREFIX}" -P "${SEEXPR_PREFIX_PARSER_SCRIPT}"
++      VERBATIM
+       OUTPUT ${BISON_Y_PREFIX}.cpp
+       DEPENDS y.tab.c ${BISON_Y_PREFIX}.tab.h
+       )
+@@ -54,7 +56,7 @@ macro(BuildParserScanner FLEX_L_PREFIX BISON_Y_PREFIX PARSER_PREFIX GENERATED_CP
+     ## set build files
+     set (${GENERATED_CPPS} ${FLEX_L_PREFIX}.cpp ${BISON_Y_PREFIX}.cpp)
+     #add_custom_target(run ALL DEPENDS ${${GENERATED_CPPS}})
+-  endif( (BISON_EXE STREQUAL "BISON_EXE-NOTFOUND") OR (FLEX_EXE STREQUAL "FLEX_EXE-NOTFOUND")  OR (SED_EXE STREQUAL "SED_EXE-NOTFOUND"))
++  endif( (BISON_EXE STREQUAL "BISON_EXE-NOTFOUND") OR (FLEX_EXE STREQUAL "FLEX_EXE-NOTFOUND"))
+   
+ 
+ endmacro()
+diff --git SeExpr-2.11.orig/src/build/prefix_parser.cmake SeExpr-2.11/src/build/prefix_parser.cmake
+new file mode 100644
+index 0000000..dea2971
+--- /dev/null
++++ SeExpr-2.11/src/build/prefix_parser.cmake
+@@ -0,0 +1,13 @@
++# cmake -DINPUT=<file> -DOUTPUT=<file> -DCOPY=<file> -DPREFIX=<prefix> [-DWRAP=ON] -P prefix_parser.cmake
++# The sed | tee commands that macros.cmake had, without a shell, which the Ninja generator of a
++# native CMake on Windows doesn't have (it runs the commands with cmd.exe): with WRAP,
++# <prefix>wrap(n) becomes <prefix>wrap(); then yy becomes <prefix> and YY <prefix>YY, and the
++# result is written to OUTPUT and to COPY (the pregenerated copy in the source tree).
++file(READ "${INPUT}" _content)
++if(WRAP)
++  string(REPLACE "${PREFIX}wrap(n)" "${PREFIX}wrap()" _content "${_content}")
++endif()
++string(REPLACE "yy" "${PREFIX}" _content "${_content}")
++string(REPLACE "YY" "${PREFIX}YY" _content "${_content}")
++file(WRITE "${OUTPUT}" "${_content}")
++file(WRITE "${COPY}" "${_content}")

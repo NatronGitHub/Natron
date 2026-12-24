@@ -20,8 +20,8 @@ on:
         default: full
   # weekly (Sunday 03:17 UTC, after the plug-in repos' Saturday runs) Debug and Release builds of the
   # default branch. Never skipped, even if the branch didn't change: every job uses rolling toolchains
-  # (MSYS2 and pacman -Syu, apt on the ubuntu-26.04 image, the runner's Xcode, MacPorts upgrades on a
-  # cache miss) and downloads openfx-io's and openfx-misc's natron_testing bundles, none of them pinned.
+  # (MSYS2 and pacman -Syu, apt on the ubuntu-26.04 image, the runner's Xcode) and downloads the
+  # natron_testing builds of openfx-io and openfx-misc (macOS: openfx-io only), none of them pinned.
   schedule:
   - cron: '17 3 * * 0'
   # one run per change: push only on the main and release branches and on tags,
@@ -35,9 +35,12 @@ on:
     # Only the changes that a job builds or runs start a run (tags always do: GitHub applies no path
     # filter to tag pushes). Left out: the documentation (Read the Docs builds it, no job reads it), the
     # root Markdown files (not CHANGELOG.md, which Gui/GuiResources.qrc compiles in), the agent skills,
-    # the issue and pull-request templates, and tools/tart (macOS VM builds) except provision.sh, whose
-    # Mesa version tools/license/check-bundled-licenses_test.sh checks, and check-minos.sh (both are in
-    # the macOS SDK's definition, whose pins unix_test checks). Never leave out a path that a
+    # the issue and pull-request templates, the Dependabot and Read the Docs configurations, and
+    # tools/tart (macOS VM builds) except provision.sh, whose Mesa version
+    # tools/license/check-bundled-licenses_test.sh checks, and check-minos.sh (both are in
+    # the macOS SDK's definition, whose pins unix_test checks); and kept in the documentation, the
+    # script that copies the plug-in tutorials and its unit test, and the User Guide's tutorial helper
+    # (tools/tutorials tests it), which the Linux job runs. Never leave out a path that a
     # step reads (tools/MacPorts: the macOS job; tools/docker, tools/jenkins, tools/MINGW-packages: the
     # licence and package script tests). A later pattern overrides an earlier one. changed_files.sh has
     # the same list, for pull requests and merge groups (changed_files_test.sh checks it).
@@ -53,9 +56,14 @@ on:
       - '!skills/**'
       - '!.github/ISSUE_TEMPLATE/**'
       - '!.github/PULL_REQUEST_TEMPLATE.md'
+      - '!.github/dependabot.yml'
+      - '!.readthedocs.yaml'
       - '!tools/tart/**'
       - 'tools/tart/provision.sh'
       - 'tools/tart/check-minos.sh'
+      - 'Documentation/source/_ext/natron_plugin_tutorials.py'
+      - 'Documentation/source/_ext/test_natron_plugin_tutorials.py'
+      - 'Documentation/source/guide/tutorial_project.py'
   # No path filter on pull requests and merge groups: a workflow that a path filter skips reports no
   # check at all, and a required check that is never reported blocks the pull request and the merge
   # queue. The changes job ("Changed files") skips the build jobs instead when only the paths that
@@ -172,7 +180,7 @@ jobs:
     env:
       CI: 'True'
       PYTHON_VERSION: ${{ matrix.python-version }}
-      OCIO_CONFIG_VERSION: 2.6
+      OCIO_CONFIG_VERSION: 2.6_r2
       MATRIX_OS: ${{ matrix.os }}
       # not CONFIG: MSYS2's pacman scripts read $CONFIG as their configuration file
       CI_CONFIG: ${{ matrix.config }}
@@ -184,6 +192,9 @@ jobs:
       # NATRON_GUI_TESTS=1): the interactive ones too, as they cannot take a user's keyboard and mouse there.
       NATRON_GUI_TESTS: '1'
       NATRON_TEST_INTERACTIVE: '1'
+      # openfx-misc's natron_testing Shadertoy is built with OSMesa: ShadertoyOSMesaTest.* fail instead of skipping
+      # if it can't render on the CPU (Tests/ShadertoyOSMesa_Test.cpp)
+      NATRON_TESTS_REQUIRE_OSMESA: '1'
 
     strategy:
       fail-fast: false
@@ -205,12 +216,14 @@ jobs:
         uses: actions/checkout@v7
         with:
           submodules: recursive
-      - name: Unit tests of the Python tools (tools/utils, tools/md2rst.py, tools/check_overlays.py)
+      - name: Unit tests of the Python tools (tools/utils, tools/md2rst.py, tools/check_overlays.py, tools/tutorials, the docs' plug-in tutorials)
         shell: bash
         run: |
           python3 -m unittest discover -s tools/utils -p 'test_*.py' -v
           python3 -m unittest discover -s tools -p 'test_md2rst.py' -v
           python3 -m unittest discover -s tools -p 'test_check_overlays.py' -v
+          python3 -m unittest discover -s tools/tutorials -p 'test_*.py' -v
+          python3 -m unittest discover -s Documentation/source/_ext -p 'test_natron_plugin_tutorials.py' -v
       - name: Check that the SIGNAL()/SLOT() strings are normalized
         # tools/normalize/README.md: normalize.py, the Qt 5 rules (the normalize_tool test checks
         # it against Qt's own); it needs no build, so it runs first (a few seconds), and it
@@ -233,7 +246,7 @@ jobs:
           fi
       # The licence lists (tools/license: bundled-libraries.txt, components/README.md and
       # Gui/GuiResources.qrc) must agree, else the package jobs fail at their end; and the
-      # package-check, release and workflow scripts' own tests (a few seconds)
+      # package-check, release and workflow scripts' own tests (about 30 s)
       - name: Unit tests of the licence, package and release scripts
         shell: bash
         run: |
@@ -255,6 +268,7 @@ jobs:
           .github/workflows/changed_files_test.sh
           .github/workflows/download_test_data_test.sh
           .github/workflows/tsan_filters_test.sh
+          .github/workflows/with-window-manager_test.sh
           # the SDKs that tools/sdk-pins.txt pins for this branch (the base branch of a pull request;
           # the other branches' lines are ignored) must be built from this commit's SDK definitions
           # (macos_sdk.sh key, linux_sdk.sh key): a change of a definition re-pins them in its pull request
@@ -330,7 +344,7 @@ jobs:
       # NATRON_TEST_LARGE_PROJECT, which this step sets in the weekly and manual runs only, not in pull requests,
       # branch pushes or tags: an opt-in test that needs a download runs only there (maintainer decision,
       # 2026-12-04). The project needs the OFX plug-ins (openfx-io, openfx-misc), so the macOS job, which has
-      # none, doesn't run it.
+      # no openfx-misc, doesn't run it.
       - name: Download the large test project (weekly)
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
@@ -338,8 +352,9 @@ jobs:
           echo "$LARGE_PROJECT_SHA256  Spaceship_Natron_23.ntp" | sha256sum -c
           echo "NATRON_TEST_LARGE_PROJECT=$PWD/Spaceship_Natron_23.ntp" >> "$GITHUB_ENV"
 
-      # openfx-io and openfx-misc (Misc, CImg and Shadertoy). Shadertoy loads only with OpenGL:
-      # headless.destroy_gl_node_during_render accepts the runner's software renderer (Tests/CMakeLists.txt)
+      # openfx-io and openfx-misc (Misc, CImg and Shadertoy). openfx-misc's Shadertoy is built with OSMesa, as in
+      # the packages: ShadertoyOSMesaTest.* render with it on the CPU, and headless.destroy_gl_node_during_render
+      # renders it with OpenGL, on the runner's software renderer (Mesa's llvmpipe, allowed in Tests/CMakeLists.txt).
       - name: Download Plugins
         # The testing bundles (openfx-io's ubuntu_24, openfx-misc's rocky9) carry their libraries
         # but not the system ones (glibc 2.39 or 2.34 or later): they also run on Ubuntu 26.04.
@@ -454,7 +469,7 @@ jobs:
     env:
       CI: 'True'
       PYTHON_VERSION: ${{ matrix.python-version }}
-      OCIO_CONFIG_VERSION: 2.6
+      OCIO_CONFIG_VERSION: 2.6_r2
       MATRIX_OS: ${{ matrix.os }}
       # not CONFIG: MSYS2's pacman scripts read $CONFIG as their configuration file
       CI_CONFIG: ${{ matrix.config }}
@@ -462,6 +477,8 @@ jobs:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_BASEDIR: ${{ github.workspace }}
       CCACHE_MAXSIZE: 1500M
+      # as on Linux: the natron_testing Shadertoy (UCRT64) is built with OSMesa
+      NATRON_TESTS_REQUIRE_OSMESA: '1'
 
     strategy:
       fail-fast: false
@@ -580,9 +597,10 @@ jobs:
 
           # build/Plugins is Natron's own (natron_convert_project.py, #1586): unpack the OFX
           # plug-ins next to it, and fail if a step fails, so that ctest never runs from the
-          # wrong directory and finds no tests (it then exits 0). Shadertoy (openfx-misc) loads
-          # only with OpenGL, and this runner has no OpenGL renderer that Natron can use: here
-          # headless.destroy_gl_node_during_render skips (it runs on Linux, with the software renderer)
+          # wrong directory and finds no tests (it then exits 0). openfx-misc's Shadertoy is built
+          # with OSMesa: ShadertoyOSMesaTest.* render with it on the CPU. This runner has no OpenGL
+          # renderer that Natron can use, so headless.destroy_gl_node_during_render, which needs
+          # Natron's OpenGL rendering, skips here (it runs on Linux, with the software renderer)
           set -e
           ../.github/workflows/download_test_data.sh plugins windows ofx-plugins
 
@@ -595,6 +613,7 @@ jobs:
           # (an MSYS2 Python extension) restores the PATH search.
           # In parallel, as on Linux (each test has its own cache directories; RESOURCE_LOCK and RUN_SERIAL in
           # Tests/CMakeLists.txt keep the tests with shared state apart, and the GUI tests are skipped here)
+          # No GUI tests (NATRON_GUI_TESTS unset): the runners give the viewer no OpenGL context, even with Mesa's opengl32.dll (#2890)
           PYTHONLEGACYWINDOWSDLLLOADING=1 PYTHONHOME=${MINGW_PREFIX} OFX_PLUGIN_PATH=$PWD/ofx-plugins OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio ctest -V --no-tests=error -j"$(nproc)"
 
       - name: Upload ${{ matrix.os }} ${{ matrix.config }} Test Log artifacts
@@ -638,7 +657,7 @@ jobs:
         shell: bash
     env:
       CI: 'True'
-      OCIO_CONFIG_VERSION: 2.6
+      OCIO_CONFIG_VERSION: 2.6_r2
       PYVER: '3.11'
       # not CONFIG: MSYS2's pacman scripts read $CONFIG as their configuration file
       CI_CONFIG: ${{ matrix.config }}
@@ -701,6 +720,12 @@ jobs:
       - name: Download OpenColorIO-Configs
         run: .github/workflows/download_test_data.sh ocio "$OCIO_CONFIG_VERSION" OpenColorIO-Configs
 
+      # openfx-io's arm64 bundle (macOS 14 and later, its libraries inside IO.ofx.bundle), for the tests that
+      # need its readers and writers. openfx-misc's macos_arm64 bundle is not downloaded: the tests that need it
+      # are skipped.
+      - name: Download Plugins
+        run: .github/workflows/download_test_data.sh plugins macos_arm64 Plugins
+
       - name: Build Natron (CMake, ${{ matrix.config }})
         run: |
           # The MacPorts PySide2 has no CMake config files: CMake finds Shiboken2
@@ -723,12 +748,12 @@ jobs:
         id: run-macos-tests
         continue-on-error: true
         run: |
-          # There are no prebuilt openfx-io and openfx-misc bundles for macOS
-          # (the Linux and Windows jobs download them), so the tests that need
-          # them (BaseTest.*, and those that skip without openfx-misc) don't run.
+          # With openfx-io only (BaseTest.* run: SeNoise and the OIIO reader and writer are openfx-io's): the tests
+          # that need openfx-misc are skipped.
           # In parallel, as on Linux and Windows (the GUI tests are skipped here).
+          # No GUI tests (NATRON_GUI_TESTS unset): not enabled on macOS yet (#2907)
           cd build
-          GTEST_FILTER='-BaseTest.*' OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio ctest -V --no-tests=error -j"$(sysctl -n hw.ncpu)"
+          OFX_PLUGIN_PATH=$PWD/../Plugins OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio ctest -V --no-tests=error -j"$(sysctl -n hw.ncpu)"
 
       - name: Upload macOS Test Log artifacts
         if: always()

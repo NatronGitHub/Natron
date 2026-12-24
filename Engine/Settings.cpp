@@ -52,6 +52,7 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/LibraryBinary.h"
 #include "Engine/MemoryInfo.h" // getSystemTotalRAM, isApplication32Bits, printAsRAM
+#include "Engine/NatronQSettings.h"
 #include "Engine/Node.h"
 #include "Engine/GPUContextPool.h"
 #include "Engine/GPURender.h"
@@ -71,7 +72,12 @@
 #include <ofxhPluginCache.h>
 #endif
 
-#define NATRON_DEFAULT_OCIO_CONFIG_NAME "blender"
+#define NATRON_DEFAULT_OCIO_CONFIG_NAME "natron"
+
+// Natron 2.5's default OpenColorIO configuration, no longer bundled: a release asset of NatronGitHub/OpenColorIO-Configs
+// (the tag is OCIO_CONFIG_VERSION in .github/workflows/ci.yml and the one of tools/jenkins/build-natron.sh)
+#define NATRON_OCIO_BLENDER_CONFIG_NAME "blender"
+#define NATRON_OCIO_BLENDER_CONFIG_URL "https://github.com/NatronGitHub/OpenColorIO-Configs/releases/download/Natron-v2.6_r2/OpenColorIO-Configs-blender-Natron-v2.6_r2.zip"
 
 
 #define NATRON_CUSTOM_OCIO_CONFIG_NAME "Custom config"
@@ -82,10 +88,75 @@
 
 NATRON_NAMESPACE_ENTER
 
+namespace {
+// The hints of the Preferences that give this machine's values, without them: the documentation's Preferences page
+// (Settings::makeHTMLDocumentation(false), _prefs.rst) describes no machine. The tooltips add the values.
+QString
+numberOfThreadsDocHint()
+{
+    return Settings::tr("Controls how many threads %1 should use to render. \n"
+                        "-1: Disable multithreading totally (useful for debugging) \n"
+                        "0: Guess the thread count from the number of cores and the available memory (min(num_cores,memory/3.5Gb)).").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) );
+}
+
+QString
+maxRAMPercentDocHint()
+{
+    return Settings::tr("This setting indicates the percentage of the total RAM which can be used by the memory caches.");
+}
+
+QString
+diskCachePathDocHint()
+{
+    return Settings::tr("WARNING: Changing this parameter requires a restart of the application. \n"
+                        "This points to the location where %1 on-disk caches will be. "
+                        "This variable should point to your fastest disk. This parameter can be "
+                        "overridden by the value of the environment variable %2, and by the --cache-dir "
+                        "command-line option.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ).arg( QString::fromUtf8(NATRON_DISK_CACHE_PATH_ENV_VAR) );
+}
+
+// the default location of the OpenFX plug-ins, in the hints of useStdOFXPluginsLocation and extraPluginsSearchPaths
+QString
+useStdOFXPluginsLocationHint(const QString& location)
+{
+    return Settings::tr("When checked, %1 also uses the OpenFX plug-ins found in the default location (%2).").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ).arg(location);
+}
+
+QString
+extraPluginPathsHint(const QString& location)
+{
+    return Settings::tr("Extra search paths where %1 should scan for OpenFX plug-ins. "
+                        "Extra plug-ins search paths can also be specified using the OFX_PLUGIN_PATH environment variable.\n"
+                        "The priority order for system-wide plug-ins, from high to low, is:\n"
+                        "- plugins bundled with the binary distribution of %1 (if \"Prefer bundled plug-ins over "
+                        "system-wide plug-ins\" is checked)\n"
+                        "- plug-ins found in OFX_PLUGIN_PATH\n"
+                        "- plug-ins found in %2, then in the %1 and Nuke folders next to it (if \"Enable default OpenFX "
+                        "plug-ins location\" is checked)\n"
+                        "- plug-ins found in the search paths of this setting\n"
+                        "- plugins bundled with the binary distribution of %1 (if \"Prefer bundled plug-ins over "
+                        "system-wide plug-ins\" is not checked)\n"
+                        "Of two copies of a plug-in with the same ID and version, the one with the higher priority is used; "
+                        "a higher minor version of the same major version is always used, wherever it is.\n"
+                        "Any change will take effect on the next launch of %1.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ).arg(location);
+}
+
+// the default location of the OpenFX plug-ins on each OS (PluginCache), for the documentation
+QString
+stdOFXPluginsLocationDocText()
+{
+    return Settings::tr("/usr/OFX/Plugins on Linux and FreeBSD, /Library/OFX/Plugins on macOS, "
+                        "OFX\\Plugins in the Common Files folder (usually C:\\Program Files\\Common Files\\OFX\\Plugins) on Windows");
+}
+} // anon namespace
+
+// _ocioSetByEnvironment: read before tryLoadOpenColorIOConfig() sets the variable (a render process that Natron
+// starts inherits that value)
 Settings::Settings()
     : KnobHolder( AppInstancePtr() ) // < Settings are process wide and do not belong to a single AppInstance
     , _restoringSettings(false)
     , _ocioRestored(false)
+    , _ocioSetByEnvironment( !qgetenv(NATRON_OCIO_ENV_VAR_NAME).isEmpty() )
     , _settingsExisted(false)
     , _defaultAppearanceOutdated(false)
 {
@@ -205,7 +276,7 @@ Settings::initializeKnobsGeneral()
                                       ".~1~, .~2~, etc., with the number increasing to the number of versions you specify.\n"
                                       "Older files will be named with a higher number. E.g. with the default setting of 2, "
                                       "you will have three versions of your file: *.ntp (last saved), *.ntp.~1~ (second "
-                                      "last saved), *.~2~ (third last saved).") );
+                                      "last saved), *.ntp.~2~ (third last saved).") );
     _generalTab->addKnob(_saveVersions);
 
     _saveAsBinary = AppManager::createKnob<KnobBool>( this, tr("Save projects as binary by default") );
@@ -304,10 +375,8 @@ Settings::initializeKnobsThreading()
     _numberOfThreads = AppManager::createKnob<KnobInt>( this, tr("Number of render threads (0=\"guess\")") );
     _numberOfThreads->setName("noRenderThreads");
 
-    QString numberOfThreadsToolTip = tr("Controls how many threads %1 should use to render. \n"
-                                        "-1: Disable multithreading totally (useful for debugging) \n"
-                                        "0: Guess the thread count from the number of cores and the available memory (min(num_cores,memory/3.5Gb)). The ideal threads count for this hardware is %2.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ).arg( QThread::idealThreadCount() );
-    _numberOfThreads->setHintToolTip( numberOfThreadsToolTip.toStdString() );
+    _numberOfThreads->setHintToolTip( numberOfThreadsDocHint() + QLatin1Char(' ') +
+                                      tr("The ideal threads count for this hardware is %1.").arg( QThread::idealThreadCount() ) );
     _numberOfThreads->disableSlider();
     _numberOfThreads->setMinimum(-1);
     _numberOfThreads->setDisplayMinimum(-1);
@@ -452,7 +521,6 @@ Settings::populateOpenGLRenderers(const std::vector<OpenGLRendererInfo>& rendere
 {
     if ( renderers.empty() ) {
         // no OpenGL rendering: the GPU settings are hidden, and the pool is never asked for a context
-        _availableOpenGLRenderers->setSecret(true);
         _nOpenGLContexts->setSecret(true);
         gpuKnobs(GPUApi::OpenGL).enable->setSecret(true);
 
@@ -467,7 +535,6 @@ Settings::populateOpenGLRenderers(const std::vector<OpenGLRendererInfo>& rendere
         entries.push_back( ChoiceOption( r.label() ) );
     }
     _availableOpenGLRenderers->populateChoices(entries);
-    _availableOpenGLRenderers->setSecret(true);
     // never saved: a Natron 2.5 install sharing these settings keeps its choice
     _sessionOnlyKnobs.insert( _availableOpenGLRenderers.get() );
 
@@ -523,12 +590,13 @@ Settings::populateGPUDevices(GPUApi api)
                     .arg( QString::fromUtf8( backend->softwareAllowedVariable() ) );
         }
         k->setHintToolTip(hint);
-        // a device that can't render is shown, greyed
-        k->setEnabled(0, usable);
-        k->setSecret(devices.size() == 1);
+        // a device that can't render is shown, greyed; a single device has no checkbox. By default, so that Restore
+        // Defaults keeps these states.
+        k->setDefaultAllDimensionsEnabled(usable);
+        k->setSecretByDefault(devices.size() == 1);
     }
     for (std::size_t i = devices.size(); i < knobs.deviceKnobs.size(); ++i) {
-        knobs.deviceKnobs[i]->setSecret(true);
+        knobs.deviceKnobs[i]->setSecretByDefault(true);
     }
 }
 
@@ -603,9 +671,7 @@ Settings::restoreGPUDevices(GPUApi api)
     const std::vector<int> enabled = GPUDevices::enabled(devices, stored,
                                                          [backend](const GPUDeviceInfo& d, const std::string& key) { return backend->matchesByFallback(d, key); },
                                                          &missing,
-                                                         [backend](const GPUDeviceInfo& d) {
-                                                             return !d.software || backend->softwareAllowed();
-                                                         });
+                                                         [backend](const GPUDeviceInfo& d) { return backend->canRender(d); });
     for (const std::string& m : missing) {
         const QString message = tr("The %1 device \"%2\" chosen in the Preferences is not available: rendering on the default device.")
                                 .arg( QString::fromUtf8( gpuApiName(api) ) ).arg( QString::fromUtf8( m.c_str() ) );
@@ -689,6 +755,9 @@ Settings::initializeKnobsGPUApi(GPUApi api)
         _availableOpenGLRenderers = AppManager::createKnob<KnobChoice>( this, tr("OpenGL renderer") );
         _availableOpenGLRenderers->setName("chooseOpenGLRenderer");
         _availableOpenGLRenderers->setHintToolTip( tr("The renderer used to perform OpenGL rendering. Changing the OpenGL renderer requires a restart of the application.") );
+        // Natron 2.5's choice, never shown (populateOpenGLRenderers()): by default, so that the pages of the
+        // documentation leave it out and Restore Defaults keeps it hidden
+        _availableOpenGLRenderers->setSecretByDefault(true);
         _gpuPage->addKnob(_availableOpenGLRenderers);
 
         _nOpenGLContexts = AppManager::createKnob<KnobInt>( this, tr("No. of OpenGL Contexts") );
@@ -739,7 +808,8 @@ Settings::initializeKnobsGPUApi(GPUApi api)
     knobs.devices->setName(names.devices);
     knobs.devices->setHintToolTip( tr("The %1 devices that render, one per line (their identity). "
                                       "Empty: the default device. Set by the device checkboxes below.").arg(apiName) );
-    knobs.devices->setSecret(true);
+    // never shown (the checkboxes are): by default, so that the pages of the documentation leave it out
+    knobs.devices->setSecretByDefault(true);
     _gpuPage->addKnob(knobs.devices);
     // the device checkboxes follow (populateGPUDevices())
 }
@@ -785,7 +855,8 @@ Settings::initializeKnobsProjectSetup()
     _enableMappingFromDriveLettersToUNCShareNames->setHintToolTip( tr("This is only relevant for Windows: If checked, %1 will not convert a path starting with a drive letter from the file dialog to a network share name. You may use this if for example you want to share a same project with several users across facilities with different servers but where users have all the same drive attached to a server.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) );
     _enableMappingFromDriveLettersToUNCShareNames->setName("useDriveLetters");
 #ifndef __NATRON_WIN32__
-    _enableMappingFromDriveLettersToUNCShareNames->setAllDimensionsEnabled(false);
+    // by default, so that Restore Defaults keeps it disabled
+    _enableMappingFromDriveLettersToUNCShareNames->setDefaultAllDimensionsEnabled(false);
 #endif
     _projectsPage->addKnob(_enableMappingFromDriveLettersToUNCShareNames);
 }
@@ -830,13 +901,11 @@ Settings::initializeKnobsUserInterface()
                                             "on the viewer. Turning this off will suspend the notification system.") );
     _uiPage->addKnob(_notifyOnFileChange);
 
-#ifdef NATRON_ENABLE_IO_META_NODES
     _filedialogForWriters = AppManager::createKnob<KnobBool>( this, tr("Prompt with file dialog when creating Write node") );
     _filedialogForWriters->setName("writeUseDialog");
     _filedialogForWriters->setDefaultValue(true);
     _filedialogForWriters->setHintToolTip( tr("When checked, opens-up a file dialog when creating a Write node") );
     _uiPage->addKnob(_filedialogForWriters);
-#endif
 
 
     _renderOnEditingFinished = AppManager::createKnob<KnobBool>( this, tr("Refresh viewer only when editing is finished") );
@@ -886,12 +955,15 @@ Settings::initializeKnobsUserInterface()
                                                "will use your current layout.") );
     _uiPage->addKnob(_loadProjectsWorkspace);
 
-#ifdef Q_OS_WIN
-    _enableConsoleWindow = AppManager::createKnob<KnobBool>( this, tr("Enable console window") );
+    // on every OS, disabled outside Windows (as useDriveLetters), so that the documentation, wherever it is generated,
+    // has it
+    _enableConsoleWindow = AppManager::createKnob<KnobBool>( this, tr("Enable console window (Windows only)") );
     _enableConsoleWindow->setName("enableConsoleWindow");
-    _enableConsoleWindow->setHintToolTip( tr("When checked show console window on Windows.") );
-    _uiPage->addKnob(_enableConsoleWindow);
+    _enableConsoleWindow->setHintToolTip( tr("This is only relevant for Windows: when checked, %1 shows its console window.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) );
+#ifndef Q_OS_WIN
+    _enableConsoleWindow->setDefaultAllDimensionsEnabled(false); // by default: Restore Defaults keeps it disabled
 #endif
+    _uiPage->addKnob(_enableConsoleWindow);
 } // Settings::initializeKnobsUserInterface
 
 void
@@ -916,12 +988,15 @@ Settings::initializeKnobsColorManagement()
     configs.push_back(ChoiceOption(NATRON_CUSTOM_OCIO_CONFIG_NAME));
     _ocioConfigKnob->populateChoices(configs);
     _ocioConfigKnob->setDefaultValue(defaultIndex, 0);
-    _ocioConfigKnob->setHintToolTip( tr("Select the OpenColorIO configuration you would like to use globally for all "
-                                        "operators and plugins that use OpenColorIO, by setting the \"OCIO\" "
-                                        "environment variable. Only nodes created after changing this parameter will take "
-                                        "it into account, and it is better to restart the application after changing it. "
-                                        "When \"%1\" is selected, the "
-                                        "\"Custom OpenColorIO config file\" parameter is used.").arg( QString::fromUtf8(NATRON_CUSTOM_OCIO_CONFIG_NAME) ) );
+    _ocioConfigKnob->setHintToolTip( tr("The global OpenColorIO configuration, given to the nodes that use OpenColorIO "
+                                        "through the \"OCIO\" environment variable. The Read and Write nodes and most "
+                                        "OCIO nodes have their own \"OCIO Config File\" parameter, which defaults to this "
+                                        "configuration; OCIOFileTransform and OCIOCDLTransform always use this one. Restart "
+                                        "%2 after changing it. Changing it resets no colorspace: in a project made with "
+                                        "another configuration, a node whose saved colorspace is not in this one fails to "
+                                        "render until a colorspace of this configuration is chosen for it. When \"%1\" is "
+                                        "selected, the \"Custom OpenColorIO configuration file\" parameter is used.")
+                                     .arg( QString::fromUtf8(NATRON_CUSTOM_OCIO_CONFIG_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) ) );
 
     _ocioTab->addKnob(_ocioConfigKnob);
 
@@ -955,6 +1030,10 @@ Settings::initializeKnobsColorManagement()
                                           "suggested answer is to keep it. A custom config whose file exists is kept without asking. "
                                           "If the default config is not bundled, a warning is shown only when the selected config "
                                           "cannot be used.\n"
+                                          "A config that the saved preferences select but that is not installed (such as blender, "
+                                          "which is no longer bundled) is not replaced: a message says how to install it, also when "
+                                          "this setting is unchecked (its \"Do Not Show This Again\" keeps the configuration used "
+                                          "instead).\n"
                                           "Checking \"Do Not Show This Again\" in the question unchecks this setting.")
                                        .arg( QString::fromUtf8(NATRON_APPLICATION_NAME),
                                              QString::fromUtf8(NATRON_DEFAULT_OCIO_CONFIG_NAME),
@@ -1157,6 +1236,33 @@ Settings::initializeKnobsNodeGraphColors()
     _useAntiAliasing->setHintToolTip( tr("When checked, the node graph will be painted using anti-aliasing. Unchecking it may increase performance. "
                                          " Changing this requires a restart of Natron") );
     _nodegraphColorsTab->addKnob(_useAntiAliasing);
+
+    _linkColor = AppManager::createKnob<KnobColor>(this, tr("Link color"), 3);
+    _linkColor->setName("linkColor");
+    _linkColor->setSimplified(true);
+    _linkColor->setHintToolTip( tr("The color of the links (the arrows that connect the nodes) in the node graph. "
+                                   "Selected, highlighted and rendering links keep their own colors.") );
+    _nodegraphColorsTab->addKnob(_linkColor);
+
+    _linkWidth = AppManager::createKnob<KnobDouble>( this, tr("Link thickness") );
+    _linkWidth->setName("linkWidth");
+    _linkWidth->setHintToolTip( tr("The width of the links in the node graph, in pixels at zoom 1, scaled with the "
+                                   "interface on high-DPI screens like the nodes.") );
+    _linkWidth->disableSlider();
+    _linkWidth->setMinimum(0.5);
+    _linkWidth->setMaximum(20.);
+    _nodegraphColorsTab->addKnob(_linkWidth);
+
+    _dotDiameter = AppManager::createKnob<KnobInt>( this, tr("Dot diameter") );
+    _dotDiameter->setName("dotDiameter");
+    _dotDiameter->setHintToolTip( tr("The diameter of the Dot nodes in the node graph, in pixels at zoom 1, scaled with "
+                                     "the interface on high-DPI screens like the nodes. Their click area and their links "
+                                     "follow it. A change never moves the centre of a Dot, so the links that were "
+                                     "straight stay straight.") );
+    _dotDiameter->disableSlider();
+    _dotDiameter->setMinimum(4);
+    _dotDiameter->setMaximum(60);
+    _nodegraphColorsTab->addKnob(_dotDiameter);
 
 
     _defaultNodeColor = AppManager::createKnob<KnobColor>(this, tr("Default node color"), 3);
@@ -1456,6 +1562,15 @@ Settings::initializeKnobsNodeGraph()
                                                 "with the inputs and output nodes.") );
     _nodegraphTab->addKnob(_snapNodesToConnections);
 
+    _connectionHintsWithoutModifier = AppManager::createKnob<KnobBool>( this, tr("Connection hints without Ctrl") );
+    _connectionHintsWithoutModifier->setName("connectionHintsWithoutModifier");
+    _connectionHintsWithoutModifier->setHintToolTip( tr("When checked, dragging a node near another node or onto a link shows "
+                                                        "the connection hints, and releasing it makes the connection, "
+                                                        "without holding Ctrl (Cmd on macOS). "
+                                                        "When unchecked, the hints show only while Ctrl is held. "
+                                                        "The merge hint always needs Ctrl+Shift.") );
+    _nodegraphTab->addKnob(_connectionHintsWithoutModifier);
+
 
     _maxUndoRedoNodeGraph = AppManager::createKnob<KnobInt>( this, tr("Maximum undo/redo for the node graph") );
     _maxUndoRedoNodeGraph->setName("maxUndoRedo");
@@ -1485,10 +1600,16 @@ Settings::initializeKnobsNodeGraph()
     _useInputAForMergeAutoConnect = AppManager::createKnob<KnobBool>( this, tr("Merge node connect to A input") );
     _useInputAForMergeAutoConnect->setName("mergeConnectToA");
     _useInputAForMergeAutoConnect->setHintToolTip( tr("If checked, upon creation of a new Merge node, or any other node with inputs named "
-                                                      "A and B, input A is be preferred "
+                                                      "A and B, input A is preferred "
                                                       "for auto-connection. Shuffle ignores this setting: it connects the input it outputs by default (B). "
                                                       "When the node is disabled, B is always output, whether this is checked or not.") );
     _nodegraphTab->addKnob(_useInputAForMergeAutoConnect);
+
+    _singleClickOpensPanel = AppManager::createKnob<KnobBool>( this, tr("Single click opens the settings panel") );
+    _singleClickOpensPanel->setName("singleClickOpensPanel");
+    _singleClickOpensPanel->setHintToolTip( tr("When checked, a click on a node in the node graph also opens its settings "
+                                               "panel, as a double click does. A Shift+click only changes the selection.") );
+    _nodegraphTab->addKnob(_singleClickOpensPanel);
 } // Settings::initializeKnobsNodeGraph
 
 void
@@ -1512,8 +1633,7 @@ Settings::initializeKnobsCaching()
     _maxRAMPercent->disableSlider();
     _maxRAMPercent->setMinimum(0);
     _maxRAMPercent->setMaximum(100);
-    QString ramHint( tr("This setting indicates the percentage of the total RAM which can be used by the memory caches. "
-                        "This system has %1 of RAM.").arg( printAsRAM( getSystemTotalRAM() ) ) );
+    QString ramHint( maxRAMPercentDocHint() + QLatin1Char(' ') + tr("This system has %1 of RAM.").arg( printAsRAM( getSystemTotalRAM() ) ) );
     if ( isApplication32Bits() && (getSystemTotalRAM() > 4ULL * 1024ULL * 1024ULL * 1024ULL) ) {
         ramHint.append( QString::fromUtf8("\n") );
         ramHint.append( tr("The version of %1 you are running is 32 bits, which means the available RAM "
@@ -1578,11 +1698,7 @@ Settings::initializeKnobsCaching()
     _diskCachePath->setMultiPath(false);
 
     QString defaultLocation = StandardPaths::writableLocation(StandardPaths::eStandardLocationCache);
-    QString diskCacheTt( tr("WARNING: Changing this parameter requires a restart of the application. \n"
-                            "This points to the location where %1 on-disk caches will be. "
-                            "This variable should point to your fastest disk. This parameter can be "
-                            "overridden by the value of the environment variable %2, and by the --cache-dir "
-                            "command-line option.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ).arg( QString::fromUtf8(NATRON_DISK_CACHE_PATH_ENV_VAR) ) );
+    const QString diskCacheTt = diskCachePathDocHint();
 
     QString diskCacheTt2( tr("If the parameter is left empty or the location set is invalid, "
                              "the default location will be used. The default location is: %1").arg(defaultLocation) );
@@ -1631,25 +1747,12 @@ Settings::initializeKnobsPlugins()
 
     _useStdOFXPluginsLocation = AppManager::createKnob<KnobBool>( this, tr("Enable default OpenFX plugins location") );
     _useStdOFXPluginsLocation->setName("useStdOFXPluginsLocation");
-    _useStdOFXPluginsLocation->setHintToolTip( tr("When checked, %1 also uses the OpenFX plug-ins found in the default location (%2).").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ).arg( QString::fromUtf8( searchPath.c_str() ) ) );
+    _useStdOFXPluginsLocation->setHintToolTip( useStdOFXPluginsLocationHint( QString::fromUtf8( searchPath.c_str() ) ) );
     _pluginsTab->addKnob(_useStdOFXPluginsLocation);
 
     _extraPluginPaths = AppManager::createKnob<KnobPath>( this, tr("OpenFX plug-ins search path") );
     _extraPluginPaths->setName("extraPluginsSearchPaths");
-    _extraPluginPaths->setHintToolTip( tr("Extra search paths where %1 should scan for OpenFX plug-ins. "
-                                          "Extra plug-ins search paths can also be specified using the OFX_PLUGIN_PATH environment variable.\n"
-                                          "The priority order for system-wide plug-ins, from high to low, is:\n"
-                                          "- plugins bundled with the binary distribution of %1 (if \"Prefer bundled plug-ins over "
-                                          "system-wide plug-ins\" is checked)\n"
-                                          "- plug-ins found in OFX_PLUGIN_PATH\n"
-                                          "- plug-ins found in %2, then in the %1 and Nuke folders next to it (if \"Enable default OpenFX "
-                                          "plug-ins location\" is checked)\n"
-                                          "- plug-ins found in the search paths of this setting\n"
-                                          "- plugins bundled with the binary distribution of %1 (if \"Prefer bundled plug-ins over "
-                                          "system-wide plug-ins\" is not checked)\n"
-                                          "Of two copies of a plug-in with the same ID and version, the one with the higher priority is used; "
-                                          "a higher minor version of the same major version is always used, wherever it is.\n"
-                                          "Any change will take effect on the next launch of %1.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ).arg( QString::fromUtf8( searchPath.c_str() ) ) );
+    _extraPluginPaths->setHintToolTip( extraPluginPathsHint( QString::fromUtf8( searchPath.c_str() ) ) );
     _extraPluginPaths->setMultiPath(true);
     _pluginsTab->addKnob(_extraPluginPaths);
 
@@ -1792,18 +1895,13 @@ Settings::setDefaultValues()
 
     // General/User Interface
     _notifyOnFileChange->setDefaultValue(true);
-#ifdef NATRON_ENABLE_IO_META_NODES
-    //_filedialogForWriters
-#endif
     _renderOnEditingFinished->setDefaultValue(false);
     _linearPickers->setDefaultValue(true, 0);
     _maxPanelsOpened->setDefaultValue(10, 0);
     _useCursorPositionIncrements->setDefaultValue(true);
     //_defaultLayoutFile
     _loadProjectsWorkspace->setDefaultValue(false);
-#ifdef Q_OS_WIN
     _enableConsoleWindow->setDefaultValue(false);
-#endif
 
     // Color-Management
     //_ocioConfigKnob
@@ -1845,11 +1943,13 @@ Settings::setDefaultValues()
     _autoScroll->setDefaultValue(false);
     _autoTurbo->setDefaultValue(false);
     _snapNodesToConnections->setDefaultValue(true);
+    _connectionHintsWithoutModifier->setDefaultValue(false);
     _useBWIcons->setDefaultValue(false);
     _maxUndoRedoNodeGraph->setDefaultValue(20, 0);
     _disconnectedArrowLength->setDefaultValue(30);
     _hideOptionalInputsAutomatically->setDefaultValue(true);
     _useInputAForMergeAutoConnect->setDefaultValue(true);
+    _singleClickOpensPanel->setDefaultValue(false);
     _usePluginIconsInNodeGraph->setDefaultValue(true);
     _useAntiAliasing->setDefaultValue(true);
 
@@ -1989,6 +2089,11 @@ Settings::setDefaultValues()
 
 
     // Appearance/Node Graph
+    _linkColor->setDefaultValue(0., 0);
+    _linkColor->setDefaultValue(0., 1);
+    _linkColor->setDefaultValue(0., 2);
+    _linkWidth->setDefaultValue(kNodeGraphDefaultLinkWidth);
+    _dotDiameter->setDefaultValue(15);
     _defaultNodeColor->setDefaultValue(0.7, 0);
     _defaultNodeColor->setDefaultValue(0.7, 1);
     _defaultNodeColor->setDefaultValue(0.7, 2);
@@ -2122,7 +2227,7 @@ Settings::restorePluginSettings()
         return;
     }
     const PluginsMap& plugins = appPTR->getPluginsList();
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
 
     for (PluginsMap::const_iterator it = plugins.begin(); it != plugins.end(); ++it) {
         if ( it->first.empty() ) {
@@ -2184,7 +2289,7 @@ void
 Settings::savePluginsSettings()
 {
     const PluginsMap& plugins = appPTR->getPluginsList();
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
 
     for (PluginsMap::const_iterator it = plugins.begin(); it != plugins.end(); ++it) {
         assert(it->second.size() > 0);
@@ -2235,7 +2340,7 @@ Settings::saveSettings(const std::vector<KnobI*>& knobs,
         savePluginsSettings();
     }
     std::vector<KnobI*> changedKnobs;
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
 
     settings.setValue(QString::fromUtf8(kQSettingsSoftwareMajorVersionSettingName), NATRON_VERSION_MAJOR);
     for (U32 i = 0; i < knobs.size(); ++i) {
@@ -2316,7 +2421,7 @@ Settings::saveSettings(const std::vector<KnobI*>& knobs,
 void
 Settings::restoreKnobsFromSettings(const std::vector<KnobI*>& knobs)
 {
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
 
     for (U32 i = 0; i < knobs.size(); ++i) {
         KnobStringBase* isString = dynamic_cast<KnobStringBase*>(knobs[i]);
@@ -2354,6 +2459,19 @@ Settings::restoreKnobsFromSettings(const std::vector<KnobI*>& knobs)
 
                         if (found >= 0) {
                             isChoice->setValue(found, ViewSpec::all(), j);
+                        }
+                        if ( isChoice == _ocioConfigKnob.get() ) {
+                            // A configuration that is not installed (Natron 2.5's default, blender, which 2.6 no
+                            // longer bundles): the knob keeps its default, the saved name stays in the settings
+                            // (not saved over) until the user selects another configuration, and the user is told
+                            // (doOCIOStartupCheckIfNeeded(), restoreSettings()).
+                            if ( (found < 0) && !value.empty() ) {
+                                _missingOcioConfig = value;
+                                _sessionOnlyKnobs.insert(isChoice);
+                            } else if ( !_missingOcioConfig.empty() ) {
+                                _missingOcioConfig.clear();
+                                _sessionOnlyKnobs.erase(isChoice);
+                            }
                         }
                     } else {
                         isInt->setValue(settings.value(qDimName).toInt(), ViewSpec::all(), j);
@@ -2394,8 +2512,13 @@ Settings::restoreSettings(bool useDefault)
     }
 
     if (!_ocioRestored) {
-        ///Load even though there's no settings!
+        // once, also without settings (onKnobValueChanged() doesn't load it while the settings are restored, so that
+        // a configuration that fails is reported once)
         tryLoadOpenColorIOConfig();
+    }
+    // the user interface tells it in doOCIOStartupCheckIfNeeded(), once its window exists
+    if ( isMissingOcioConfigReported() && appPTR->isBackground() ) {
+        Dialogs::warningDialog( "OpenColorIO", getMissingOcioConfigMessage().toStdString() );
     }
 
     // Restore the OpenGL devices
@@ -2481,7 +2604,15 @@ Settings::tryLoadOpenColorIOConfig()
     }
     if ( !configFile.isEmpty() ) {
         if ( !isOcioBuiltinConfigUri(configFile) && !QFile::exists(configFile) )  {
-            Dialogs::errorDialog( "OpenColorIO", tr("%1: No such file.").arg(configFile).toStdString() );
+            QString error = tr("%1: No such file.").arg(configFile);
+            if ( QDir::fromNativeSeparators(configFile).endsWith( QString::fromUtf8("/" NATRON_OCIO_BLENDER_CONFIG_NAME "/config.ocio") ) ) {
+                // e.g. the blender configuration of an earlier installation, which this version doesn't bundle
+                error += QLatin1Char('\n');
+                error += tr("The blender OpenColorIO configuration is not bundled with this version of %1: "
+                            "download and unzip %2, and select the config.ocio file of its blender folder.")
+                         .arg( QString::fromUtf8(NATRON_APPLICATION_NAME), QString::fromUtf8(NATRON_OCIO_BLENDER_CONFIG_URL) );
+            }
+            Dialogs::errorDialog( "OpenColorIO", error.toStdString() );
 
             return false;
         }
@@ -2570,6 +2701,12 @@ Settings::onKnobValueChanged(KnobI* k,
     if ( (reason == eValueChangedReasonUserEdited) && !isDeviceKnob ) {
         _sessionOnlyKnobs.erase(k); // the user chose this value: save it (the device checkboxes: <api>Devices is)
     }
+    if ( (k == _ocioConfigKnob.get()) && !_missingOcioConfig.empty() ) {
+        // another configuration was chosen (by the user, Python or init.py): it replaces the missing one, and is saved
+        // (restoreKnobsFromSettings() changes the knob only when the saved one is installed, and handles it)
+        _missingOcioConfig.clear();
+        _sessionOnlyKnobs.erase(k);
+    }
 
     if ( k == _maxViewerDiskCacheGB.get() ) {
         if (!_restoringSettings) {
@@ -2610,12 +2747,15 @@ Settings::onKnobValueChanged(KnobI* k,
         } else {
             _customOcioConfigFile->setAllDimensionsEnabled(false);
         }
-        tryLoadOpenColorIOConfig();
+        // while the settings are restored, restoreSettings() loads the configuration once, after both knobs are set
+        if (!_restoringSettings) {
+            tryLoadOpenColorIOConfig();
+        }
     } else if ( k == _useThreadPool.get() ) {
         bool useTP = _useThreadPool->getValue();
         appPTR->setUseThreadPool(useTP);
     } else if ( k == _customOcioConfigFile.get() ) {
-        if ( _customOcioConfigFile->isEnabled(0) ) {
+        if ( _customOcioConfigFile->isEnabled(0) && !_restoringSettings ) {
             tryLoadOpenColorIOConfig();
             // No "requires a restart" warning here: the file is not saved yet, and restarting now
             // would lose it (#841). warnChangedKnobs() gives it when the preferences are saved.
@@ -2706,7 +2846,7 @@ Settings::onKnobValueChanged(KnobI* k,
             }
             if ( enabled.empty() ) {
                 enabled = GPUDevices::enabled( devices, std::vector<std::string>(), GPUDevices::FallbackMatch(), nullptr,
-                                               [backend](const GPUDeviceInfo& d) { return !d.software || backend->softwareAllowed(); } );
+                                               [backend](const GPUDeviceInfo& d) { return backend->canRender(d); } );
             }
             knobs.devices->setValue(keys);
             applyGPUDevices(deviceApi, enabled);
@@ -2926,6 +3066,24 @@ Settings::isAutoScrollEnabled() const
 QString
 Settings::makeHTMLDocumentation(bool genHTML) const
 {
+    // the markdown export (genHTML false) is the page of the documentation (tools/genStaticDocs.sh, _prefs.rst): it
+    // describes no machine, so it has the hints without this machine's values and no GPU device. The HTML page is
+    // the live one of this Natron (DocumentationManager), with this machine's values.
+    const bool forThisMachine = genHTML;
+    // QStandardPaths::CacheLocation, with the organization and application names of AppManager
+    const QString diskCacheDocHint = diskCachePathDocHint() + QLatin1Char('\n') +
+                                     tr("If the parameter is left empty or the location set is invalid, "
+                                        "the default location will be used. The default location is the cache folder of the user: "
+                                        "$XDG_CACHE_HOME/%1/%2 (usually ~/.cache/%1/%2) on Linux and FreeBSD, ~/Library/Caches/%1/%2 on macOS, "
+                                        "and %LOCALAPPDATA%\\%1\\%2\\cache on Windows.")
+                                     .arg( QString::fromUtf8(NATRON_ORGANIZATION_NAME) ).arg( QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    const std::map<const KnobI*, QString> docHints = {
+        { _numberOfThreads.get(), numberOfThreadsDocHint() },
+        { _maxRAMPercent.get(), maxRAMPercentDocHint() },
+        { _diskCachePath.get(), diskCacheDocHint },
+        { _useStdOFXPluginsLocation.get(), useStdOFXPluginsLocationHint( stdOFXPluginsLocationDocText() ) },
+        { _extraPluginPaths.get(), extraPluginPathsHint( stdOFXPluginsLocationDocText() ) },
+    };
     QString ret;
     QString markdown;
     QTextStream ts(&ret);
@@ -2939,9 +3097,15 @@ Settings::makeHTMLDocumentation(bool genHTML) const
         if ( (*it)->getDefaultIsSecret() ) {
             continue;
         }
+        GPUApi deviceApi = GPUApi::OpenGL;
+        if ( !forThisMachine && isGPUDeviceKnob(it->get(), &deviceApi) ) {
+            continue;
+        }
         //QString knobScriptName = QString::fromUtf8( (*it)->getName().c_str() );
         QString knobLabel = convertFromPlainTextToMarkdown( QString::fromStdString( (*it)->getLabel() ), genHTML, false );
-        QString knobHint = convertFromPlainTextToMarkdown( QString::fromStdString( (*it)->getHintToolTip() ), genHTML, false );
+        const std::map<const KnobI*, QString>::const_iterator docHint = docHints.find( it->get() );
+        const QString hint = ( !forThisMachine && ( docHint != docHints.end() ) ) ? docHint->second : QString::fromStdString( (*it)->getHintToolTip() );
+        QString knobHint = convertFromPlainTextToMarkdown(hint, genHTML, false);
         KnobPage* isPage = dynamic_cast<KnobPage*>( it->get() );
         KnobSeparator* isSep = dynamic_cast<KnobSeparator*>( it->get() );
         if (isPage) {
@@ -3064,7 +3228,7 @@ Settings::removeSettingsFile()
     // When saving is off (--no-settings, --test which implies it, or --setting), the settings file
     // is not the session's: leave it alone (#1728).
     if ( _saveSettings->getValue() ) {
-        QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        NatronQSettings settings;
 
         if ( !QFile::remove( settings.fileName() ) ) {
             qDebug() << "Failed to remove settings ( " << settings.fileName() << " ).";
@@ -3075,6 +3239,25 @@ Settings::removeSettingsFile()
 void
 Settings::restoreDefault()
 {
+    // The GPU settings that this machine's GPUs hide (populateOpenGLRenderers(), populateGPUDevices(),
+    // refreshTexturesModeVisibility()) are not hidden by default, so that the documentation page describes no machine:
+    // the reset below, which gives each preference its default hidden state, must not show them.
+    std::vector<std::pair<KnobIPtr, bool> > availability;
+    const KnobIPtr availabilityKnobs[] = { _nOpenGLContexts, _texturesMode, _preferMetalTextures };
+    for (const KnobIPtr& k : availabilityKnobs) {
+        if (k) {
+            availability.push_back( std::make_pair( k, k->getIsSecret() ) );
+        }
+    }
+    for (GPUApi api : gpuApis()) {
+        const GPUApiKnobs& apiKnobs = gpuKnobs(api);
+        for (const KnobIPtr& k : { KnobIPtr(apiKnobs.enable), KnobIPtr(apiKnobs.active) }) {
+            if (k) {
+                availability.push_back( std::make_pair( k, k->getIsSecret() ) );
+            }
+        }
+    }
+
     beginChanges();
     const KnobsVec & knobs = getKnobs();
     for (U32 i = 0; i < knobs.size(); ++i) {
@@ -3084,6 +3267,9 @@ Settings::restoreDefault()
         for (int j = 0; j < knobs[i]->getDimension(); ++j) {
             knobs[i]->resetToDefaultValue(j);
         }
+    }
+    for (const std::pair<KnobIPtr, bool>& a : availability) {
+        a.first->setSecret(a.second);
     }
     setCachingLabels();
     endChanges();
@@ -3320,6 +3506,18 @@ Settings::getDeepGroupColor(float *r,
     *b = _defaultDeepGroupColor->getValue(2);
 }
 
+bool
+Settings::areConnectionHintsWithoutModifier() const
+{
+    return _connectionHintsWithoutModifier->getValue();
+}
+
+bool
+Settings::isSingleClickOpeningSettingsPanel() const
+{
+    return _singleClickOpensPanel->getValue();
+}
+
 int
 Settings::getDisconnectedArrowLength() const
 {
@@ -3453,6 +3651,23 @@ Settings::doOCIOStartupCheckIfNeeded()
         return;
     }
 
+    if ( !_missingOcioConfig.empty() ) {
+        if ( !isMissingOcioConfigReported() ) {
+            return; // $OCIO is used, not the preferences
+        }
+        // not a choice between configurations: the saved one is not installed, tell it whether the check is on or not
+        QString message = getMissingOcioConfigMessage();
+        message += QLatin1Char(' ');
+        message += tr("Check \"Do Not Show This Again\" to keep the configuration that is used now (%1).").arg( QString::fromUtf8( _ocioConfigKnob->getActiveEntry().id.c_str() ) );
+        bool stopAsking = false;
+        Dialogs::warningDialog( "OpenColorIO", message.toStdString(), &stopAsking );
+        if ( stopAsking && !appPTR->isDialogsDisabled() ) {
+            acceptMissingOcioConfigReplacement();
+        }
+
+        return;
+    }
+
     if (docheck && mainInstance) {
         int entry_i = _ocioConfigKnob->getValue();
         std::vector<ChoiceOption> entries = _ocioConfigKnob->getEntries_mt_safe();
@@ -3546,6 +3761,78 @@ Settings::doOCIOStartupCheckIfNeeded()
     }
 } // Settings::doOCIOStartupCheckIfNeeded
 
+QString
+Settings::getMissingOcioConfigMessage() const
+{
+    if ( _missingOcioConfig.empty() ) {
+        return QString();
+    }
+    const QString name = QString::fromUtf8( _missingOcioConfig.c_str() );
+    const QString appName = QString::fromUtf8(NATRON_APPLICATION_NAME);
+    QString used = QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+    if ( used.isEmpty() ) {
+        used = tr("none");
+    }
+    const bool isBlender = (_missingOcioConfig == NATRON_OCIO_BLENDER_CONFIG_NAME);
+    const QString configsDir = QDir::toNativeSeparators( QDir::cleanPath( getDefaultOcioConfigsDir() ) );
+    QString message = tr("The OpenColorIO configuration \"%1\" selected in the preferences is not installed: "
+                         "it is not one of the configurations bundled with this version of %2.\n"
+                         "%2 uses this configuration instead: %3\n"
+                         "The OpenColorIO nodes of projects made with \"%1\" may not find their color spaces "
+                         "until it is installed.").arg( name, appName, used );
+    message += QLatin1String("\n\n");
+    if (isBlender) {
+        message += tr("To install it, download and unzip %1, then select \"%2\" as the OpenColorIO configuration "
+                      "in the Color Management preferences, and the config.ocio file of the unzipped blender "
+                      "folder as the custom OpenColorIO configuration file; or set the OCIO environment "
+                      "variable to that file.").arg( QString::fromUtf8(NATRON_OCIO_BLENDER_CONFIG_URL),
+                                                     QString::fromUtf8(NATRON_CUSTOM_OCIO_CONFIG_NAME) );
+    } else {
+        message += tr("If it was added to the configurations folder of an earlier installation, select its config.ocio "
+                      "file as the custom OpenColorIO configuration file, with \"%1\" as the OpenColorIO "
+                      "configuration in the Color Management preferences; or set the OCIO environment variable to "
+                      "that file.").arg( QString::fromUtf8(NATRON_CUSTOM_OCIO_CONFIG_NAME) );
+    }
+#ifndef __NATRON_OSX__
+    if ( !configsDir.isEmpty() ) {
+        message += QLatin1Char(' ');
+        message += tr("Putting its folder into %1 instead, if you can write to it, adds it to the menu and brings "
+                      "this choice back.").arg(configsDir);
+    }
+#endif
+    message += QLatin1String("\n\n");
+    message += tr("The preferences keep \"%1\" until another configuration is selected.").arg(name);
+
+    return message;
+} // Settings::getMissingOcioConfigMessage
+
+bool
+Settings::isMissingOcioConfigReported() const
+{
+    return !_missingOcioConfig.empty() && !_ocioSetByEnvironment;
+}
+
+void
+Settings::acceptMissingOcioConfigReplacement()
+{
+    if ( _missingOcioConfig.empty() ) {
+        return;
+    }
+    _missingOcioConfig.clear();
+    _sessionOnlyKnobs.erase( _ocioConfigKnob.get() );
+    saveSetting( _ocioConfigKnob.get() );
+}
+
+void
+Settings::restoreMissingOcioConfig(const std::string& name)
+{
+    if ( name.empty() ) {
+        return;
+    }
+    _missingOcioConfig = name;
+    _sessionOnlyKnobs.insert( _ocioConfigKnob.get() );
+}
+
 bool
 Settings::didSettingsExistOnStartup() const
 {
@@ -3595,7 +3882,7 @@ Settings::appendPythonGroupsPath(const std::string& path)
     if ( isUsingDefaultSettings() ) {
         return; // --no-settings (and --test): the path is not saved in the user's preferences
     }
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
     settings.setValue( QString::fromUtf8( _templatesPluginPaths->getName().c_str() ), QVariant( QString::fromUtf8( _templatesPluginPaths->getValue(0).c_str() ) ) );
 }
 
@@ -3664,6 +3951,34 @@ bool
 Settings::isNodeGraphAntiAliasingEnabled() const
 {
     return _useAntiAliasing->getValue();
+}
+
+void
+Settings::getLinkColor(double* r,
+                       double* g,
+                       double* b) const
+{
+    *r = _linkColor->getValue(0);
+    *g = _linkColor->getValue(1);
+    *b = _linkColor->getValue(2);
+}
+
+double
+Settings::getLinkWidth() const
+{
+    return _linkWidth->getValue();
+}
+
+int
+Settings::getDotDiameter() const
+{
+    return _dotDiameter->getValue();
+}
+
+bool
+Settings::isNodeGraphLinkKnob(const KnobI* knob) const
+{
+    return (knob == _linkColor.get() ) || (knob == _linkWidth.get() ) || (knob == _dotDiameter.get() );
 }
 
 void
@@ -4099,13 +4414,7 @@ Settings::isRenderQueuingEnabled() const
 bool
 Settings::isFileDialogEnabledForNewWriters() const
 {
-#ifdef NATRON_ENABLE_IO_META_NODES
-
     return _filedialogForWriters->getValue();
-#else
-
-    return true;
-#endif
 }
 
 bool

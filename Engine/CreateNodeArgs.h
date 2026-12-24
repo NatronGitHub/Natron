@@ -269,8 +269,10 @@ class CreateNodeArgs
             *propPtr = propTemplate;
         } else {
             propTemplate = std::dynamic_pointer_cast<Property<T> >(*propPtr);
+            if (!propTemplate) { // a property of another type
+                throw std::invalid_argument("CreateNodeArgs::createPropertyInternal(): Invalid property type for " + name);
+            }
         }
-        assert(propTemplate);
         return propTemplate;
     }
 
@@ -339,15 +341,25 @@ public:
     template <typename T>
     void setProperty(const std::string& name, const T& value, int index = 0, bool failIfNotExisting = true)
     {
+        if (index < 0) {
+            throw std::invalid_argument("CreateNodeArgs::setProperty(): Invalid index for " + name);
+        }
         std::shared_ptr<Property<T> > propTemplate;
         propTemplate = getProp<T>(name, failIfNotExisting);
         if (!propTemplate) {
-            propTemplate = createProperty<T>(name, value);
+            propTemplate = createPropertyInternal<T>(name);
         }
-        if (index >= (int)propTemplate->value.size()) {
-            propTemplate->value.resize(index + 1);
+        std::vector<T>& values = propTemplate->value;
+        if ( index < (int)values.size() ) {
+            values[index] = value;
+        } else {
+            // grown by push_back(), not resize(): gcc 13 warned (-Warray-bounds) in std::vector<bool>::resize(),
+            // inlined from every setProperty<bool>() (#2771)
+            while ( (int)values.size() < index ) {
+                values.push_back( T() );
+            }
+            values.push_back(value);
         }
-        propTemplate->value[index] = value;
 
     }
 

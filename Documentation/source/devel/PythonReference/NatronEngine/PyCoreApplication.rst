@@ -445,6 +445,8 @@ with *check.py*::
     crash (e.g. 139 for a segmentation fault): a test that relies on its result can also write
     it to a file before calling :func:`quit`.
 
+.. versionadded:: 2.6
+
 .. method:: PyCoreApplication.setOnProjectLoadedCallback(pythonFunctionName)
 
     :param: :class:`str`

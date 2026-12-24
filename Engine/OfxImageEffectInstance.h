@@ -205,6 +205,11 @@ public:
     // For an instance, this is the frame rate of the project the effect is in.
     virtual double getFrameRate() const OVERRIDE FINAL WARN_UNUSED_RETURN;
 
+    // OFX 1.5.1 kOfxImageEffectPropThumbnailRender in the inArgs of the actions: whether the calling thread renders a
+    // thumbnail of this effect (a node preview, EffectInstance::isThumbnailRenderThreadLocal()). HostSupport's default
+    // only sees its own scope on the calling thread, not the tiles and thread functions of the render.
+    virtual bool isThumbnailRender() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+
     /// This is called whenever a param is changed by the plugin so that
     /// the recursive instanceChangedAction will be fed the correct frame
     virtual double getFrameRecursive() const OVERRIDE FINAL WARN_UNUSED_RETURN;

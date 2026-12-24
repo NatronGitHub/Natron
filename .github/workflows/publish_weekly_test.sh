@@ -12,7 +12,8 @@ mkdir -p "$tmp/bin"
 # logged as "TAG upload|delete NAME", "TAG edit ARGS" (an uploaded LATEST_WEEKLY-*.txt is kept in $tmp; the upload
 # of a file named GH_FAKE_FAIL fails); a release with a $tmp/missing-TAG file doesn't exist (view fails) until
 # "gh release create TAG", logged as "TAG create ARGS"; gh api repos/{owner}/{repo}/commits/TAG: the
-# commit in $tmp/commit-TAG (fails if missing)
+# commit in $tmp/commit-TAG (fails if missing); gh release download TAG -p PATTERN... -D DIR: the
+# files of $tmp/dl-TAG that match (fails if none, or no such directory)
 cat > "$tmp/bin/gh" << 'EOF'
 #!/bin/bash
 if [ "$1" = api ]; then
@@ -41,6 +42,17 @@ upload) for f in "$@"; do
         case $(basename "$f") in LATEST_WEEKLY*) cp "$f" "$GH_FAKE/" ;; esac
     done ;;
 edit) echo "$tag edit $*" >> "$GH_FAKE/log" ;;
+download) pats=() dir=.
+    while [ $# -gt 0 ]; do case $1 in -p) pats+=("$2"); shift 2 ;; -D) dir=$2; shift 2 ;; *) shift ;; esac; done
+    [ -d "$GH_FAKE/dl-$tag" ] || exit 1
+    mkdir -p "$dir"; n=0
+    for g in "$GH_FAKE/dl-$tag"/*; do
+        for p in "${pats[@]}"; do
+            # shellcheck disable=SC2053 # a glob
+            if [[ ${g##*/} == $p ]]; then cp "$g" "$dir/"; n=1; fi
+        done
+    done
+    [ $n = 1 ] ;;
 delete-asset) echo "$tag delete $1" >> "$GH_FAKE/log" ;;
 *) exit 1 ;;
 esac
@@ -172,8 +184,8 @@ touch "$tmp/missing-natron_testing" "$tmp/missing-natron-weekly"
 : > "$tmp/log"
 "$here/publish_weekly.sh" "$b" Linux-x86_64 "$f/$b.tar.xz" > /dev/null
 if grep -q -F "natron_testing create --prerelease --title Natron RB-2.6 builds for testing --notes " "$tmp/log" &&
-    grep "^natron_testing create" "$tmp/log" | grep -q -F "Source code: SOURCES.txt in each package, and the folder Natron-<commit> (the commit of its -commit.txt) of $src/, uploaded on the day of each weekly or on-demand run." &&
-    grep "^natron-weekly create" "$tmp/log" | grep -q -F "Source code: SOURCES.txt in each package, and the folder Natron-<commit> (the commit in its name) of $src/, uploaded on the day of each weekly or on-demand run."; then
+    grep "^natron_testing create" "$tmp/log" | grep -q -F "Source code: SOURCES.txt in each package; the assets Natron-<commit>-* (the commit of its -commit.txt) of the natron-sources release, with the upstream files on the natron-sources-upstream-<N> releases, uploaded with the packages; and the folder Natron-<commit> of $src/." &&
+    grep "^natron-weekly create" "$tmp/log" | grep -q -F "Source code: SOURCES.txt in each package; the assets Natron-<commit>-* (the commit in its name) of the natron-sources release, with the upstream files on the natron-sources-upstream-<N> releases, uploaded with the packages; and the folder Natron-<commit> of $src/."; then
     echo "PASS new natron_testing and natron-weekly: the source code in their notes"
 else
     echo "FAIL new releases' notes:"; cat "$tmp/log"; fails=$((fails + 1))
@@ -187,7 +199,7 @@ else
     echo "FAIL no warning for a tag whose commit is unknown:"; cat "$tmp/out"; fails=$((fails + 1))
 fi
 check "a new pre-release of a tag, its commit unknown: GITHUB_SHA's source code in its notes" \
-    "v2.6.0-rc1 create --verify-tag --prerelease --title v2.6.0-rc1 --notes Natron v2.6.0-rc1 (pre-release). Source code: SOURCES.txt in each package, and $src/Natron-$GITHUB_SHA/" \
+    "v2.6.0-rc1 create --verify-tag --prerelease --title v2.6.0-rc1 --notes Natron v2.6.0-rc1 (pre-release). Source code: SOURCES.txt in each package; the assets Natron-$GITHUB_SHA-* of the release sources-v2.6.0-rc1 (https://github.com/o/r/releases/tag/sources-v2.6.0-rc1), with the upstream files on the natron-sources-upstream-<N> releases; and $src/Natron-$GITHUB_SHA/" \
     "v2.6.0-rc1 upload $b.tar.xz"
 # (a dispatched run on a branch: GITHUB_SHA is the branch's head, not the tag's commit)
 touch "$tmp/missing-v2.6.0-rc2"
@@ -200,6 +212,82 @@ else
     echo "PASS a tag whose commit is known: no warning"
 fi
 check "a new pre-release of a tag: the source code of the tag's commit in its notes" \
-    "v2.6.0-rc2 create --verify-tag --prerelease --title v2.6.0-rc2 --notes Natron v2.6.0-rc2 (pre-release). Source code: SOURCES.txt in each package, and $src/Natron-fedcba9876543210fedcba9876543210fedcba98/"
+    "v2.6.0-rc2 create --verify-tag --prerelease --title v2.6.0-rc2 --notes Natron v2.6.0-rc2 (pre-release). Source code: SOURCES.txt in each package; the assets Natron-fedcba9876543210fedcba9876543210fedcba98-* of the release sources-v2.6.0-rc2 (https://github.com/o/r/releases/tag/sources-v2.6.0-rc2), with the upstream files on the natron-sources-upstream-<N> releases; and $src/Natron-fedcba9876543210fedcba9876543210fedcba98/"
+
+# -S: the package's corresponding source to GitHub (a stub of source-archive.sh), then the prune
+# of natron-sources with the published commits (gh release download: the files of $tmp/dl-TAG)
+cat > "$tmp/bin/source-archive.sh" << 'EOF'
+#!/bin/bash
+echo "source-archive $*" >> "$GH_FAKE/log"
+[ "$1" != sources-release ] || echo "sources-$2"
+[ "$1" != "${SA_FAKE_FAIL:-}" ]
+EOF
+chmod +x "$tmp/bin/source-archive.sh"
+export SOURCE_ARCHIVE_SH=$tmp/bin/source-archive.sh
+mkdir -p "$tmp/src" "$tmp/dl-natron_testing"
+echo id > "$tmp/src/SOURCES-MANIFEST.txt"
+printf '%s\n' "$GITHUB_SHA" x > "$tmp/dl-natron_testing/Natron-RB-2.6-Linux-x86_64-commit.txt"
+echo "2026-12-01T00:00:00Z Natron-RB-2.6-Linux-x86_64-20261201-bbbbbbb.tar.xz" > "$tmp/assets-natron-weekly"
+b=Natron-RB-2.6-202612060317-0123456-Linux-x86_64
+: > "$tmp/log"
+"$here/publish_weekly.sh" -S "$tmp/src" "$b" Linux-x86_64 "$f/$b.tar.xz" > /dev/null
+check "-S: the source to GitHub, then natron-sources pruned with the published commits" \
+    "source-archive publish -n https://github.com/o/r $tmp/src" \
+    "source-archive prune -G $GITHUB_SHA bbbbbbb"
+before "-S: the source before the package" "source-archive publish -n https://github.com/o/r $tmp/src" \
+    "natron_testing upload Natron-RB-2.6-Linux-x86_64.tar.xz"
+before "-S: the prune after the package's feed" "natron-weekly upload LATEST_WEEKLY-Linux-x86_64.txt" \
+    "source-archive prune -G $GITHUB_SHA bbbbbbb"
+: > "$tmp/log"
+if SA_FAKE_FAIL=publish "$here/publish_weekly.sh" -S "$tmp/src" "$b" Linux-x86_64 "$f/$b.tar.xz" > /dev/null 2>&1; then
+    echo "FAIL -S, the source not published: the job passed"; fails=$((fails + 1))
+else
+    echo "PASS -S, the source not published: the job fails"
+fi
+absent "-S, the source not published: no package published" 'upload'
+rm -r "$tmp/dl-natron_testing"
+: > "$tmp/log"
+"$here/publish_weekly.sh" -S "$tmp/src" "$b" Linux-x86_64 "$f/$b.tar.xz" > "$tmp/out" 2>&1 || true
+check "-S, a list that can't be read: the source published" "source-archive publish -n https://github.com/o/r $tmp/src"
+absent "-S, a list that can't be read: nothing pruned" 'prune'
+if grep -q "::warning::cannot list the published commits" "$tmp/out"; then echo "PASS -S: a warning"; else echo "FAIL -S: no warning:"; cat "$tmp/out"; fails=$((fails + 1)); fi
+: > "$tmp/log"
+"$here/publish_weekly.sh" "$b" Linux-x86_64 "$f/$b.tar.xz" > /dev/null
+absent "without -S: no source published" 'source-archive'
+: > "$tmp/log"
+"$here/attach_to_prerelease.sh" -S "$tmp/src" v2.6.0-rc2 "$f/$b.tar.xz" > /dev/null
+before "a tag with -S: the source (source-archive.sh -t: on sources-<tag>), before the package" \
+    "source-archive publish -t v2.6.0-rc2 -n https://github.com/o/r $tmp/src" "v2.6.0-rc2 upload $b.tar.xz"
+absent "a tag with -S: no source asset on the tag's release" 'v2\.6\.0-rc2 upload Natron-[0-9a-f]{40}-'
+# a stable tag without -S (a release job that only attaches test results): its notes name its sources' release too
+touch "$tmp/missing-v2.6.0"
+: > "$tmp/log"
+"$here/attach_to_prerelease.sh" v2.6.0 "$f/$b.tar.xz" > /dev/null 2>&1
+if grep "^v2.6.0 create" "$tmp/log" | grep -q -F "the release sources-v2.6.0 (https://github.com/o/r/releases/tag/sources-v2.6.0)"; then
+    echo "PASS a stable tag's notes: its sources' release"
+else
+    echo "FAIL a stable tag's notes:"; cat "$tmp/log"; fails=$((fails + 1))
+fi
+: > "$tmp/log"
+if SA_FAKE_FAIL=publish "$here/attach_to_prerelease.sh" -S "$tmp/src" v2.6.0-rc2 "$f/$b.tar.xz" > /dev/null 2>&1; then
+    echo "FAIL a tag with -S, the source not published: accepted"; fails=$((fails + 1))
+else
+    echo "PASS a tag with -S, the source not published: fails"
+fi
+absent "a tag with -S, the source not published: no package uploaded" 'upload'
+touch "$tmp/missing-v2.6.0-rc3"
+: > "$tmp/log"
+SA_FAKE_FAIL=publish "$here/attach_to_prerelease.sh" -S "$tmp/src" v2.6.0-rc3 "$f/$b.tar.xz" > /dev/null 2>&1 || true
+absent "a tag with -S, the source not published: its release not created either" 'create'
+if "$here/attach_to_prerelease.sh" -S "$tmp/src" natron-weekly "$f/$b.tar.xz" > /dev/null 2>&1; then
+    echo "FAIL -S with a tag other than vX.Y.Z: accepted"; fails=$((fails + 1))
+else
+    echo "PASS -S with a tag other than vX.Y.Z: refused"
+fi
+if "$here/attach_to_prerelease.sh" -S "$tmp/src" -r "$b" Natron-RB-2.6-Linux-x86_64 natron_testing "$f/$b.tar.xz" > /dev/null 2>&1; then
+    echo "FAIL -S with -r: accepted"; fails=$((fails + 1))
+else
+    echo "PASS -S with -r: refused"
+fi
 
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

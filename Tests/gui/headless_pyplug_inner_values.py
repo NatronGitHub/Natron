@@ -12,6 +12,7 @@ plug-in, keeps the script's values, and that is not an error of the load. A proj
 PyPlug than the one found loads the instance from the nodes that it saved, with their values. In a project saved by
 Natron 2.5 the saved values go over the script's. A Python project (.py), which writes each PyPlug instance as its
 Group, restores the whole state of its nodes too.
+Skipped without openfx-misc's Roto, Merge, Transform and CornerPin (the PyPlug has a Roto node and a Tracker).
 """
 import os
 import re
@@ -21,6 +22,7 @@ import NatronEngine
 from NatronEngine import natron
 
 import natronheadless
+import natronrunner
 from natronheadless import check
 
 PYPLUG = "fr.natron.test.InnerValues"
@@ -107,7 +109,8 @@ def write(path, text):
 
 
 def main(app):
-    natronheadless.require_plugins("net.sf.openfx.RotoPlugin", "net.sf.openfx.MergePlugin")
+    natronheadless.require_plugins("net.sf.openfx.RotoPlugin", "net.sf.openfx.MergePlugin",
+                                   *natronheadless.TRACKER_PLUGINS)
     for plugin in (PYPLUG, OUTER):
         check(plugin in natron.getPluginIDs(), "%s not found: is Tests/data/pyplugs in NATRON_PLUGIN_PATH?" % plugin)
     # version 1 (version 2 is installed too)
@@ -193,9 +196,7 @@ def main(app):
 
         # saved by Natron 2.5, which didn't save every parameter with an expression: the saved values go over the
         # script's, which keeps its expression and the value that was set back to its default
-        text_25, count = re.subn(r"<VersionMinor>6</VersionMinor>", "<VersionMinor>5</VersionMinor>", text, count=1)
-        check(count == 1, "no VersionMinor in the saved project")
-        app = load(app, write(os.path.join(tmp, "natron-2.5.ntp"), text_25))
+        app = load(app, write(os.path.join(tmp, "natron-2.5.ntp"), natronrunner.saved_by_natron25(text)))
         check(not app.projectLoadedWithErrors(), "the Natron 2.5 project loaded with errors")
         expected = dict(EDITED_STATE, otherMaskInvert=True, otherMix=("thisGroup.amount.get()", 0.75))
         check(state(app, edited_name) == expected, "Natron 2.5: %s" % (state(app, edited_name),))

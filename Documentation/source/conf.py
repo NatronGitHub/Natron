@@ -33,11 +33,29 @@ extensions = [
     'natron_mermaid',
     # math: KaTeX (sphinxcontrib.katex) in the HTML if installed, else MathJax
     'natron_katex',
-    # SVG figures in the PDF: converted by rsvg-convert if installed, else their text
+    # SVG and GIF figures in the PDF: converted by rsvg-convert and ImageMagick
+    # if installed, else their text
     'natron_svg',
     # the OpenFX documentation (see below)
     'natron_openfx',
 ]
+
+# -- The tutorials of the openfx-misc plug-ins (User Guide > Tutorials) ---------
+# Markdown pages, copied from openfx-misc into guide/plugin-tutorials/ (not
+# tracked by git) by _ext/natron_plugin_tutorials.py, which Read the Docs runs
+# before the build, and read by MyST (myst-parser). Without them, or without
+# myst-parser, guide/plugin-tutorials/ holds a page that says where they are.
+try:
+    import myst_parser  # noqa: F401
+    extensions.append('myst_parser')
+    # $...$ and $$...$$ math, []{#anchor} anchors, the GitHub anchors of the
+    # headings (#the-title), and the mermaid and math fenced blocks of GitHub
+    myst_enable_extensions = ['dollarmath', 'attrs_inline']
+    myst_heading_anchors = 6
+    myst_fence_as_directive = ['mermaid', 'math']
+    _myst = True
+except ImportError:
+    _myst = False
 
 # -- Mermaid diagrams (see _ext/natron_mermaid.py and the Maintainers Guide,
 # "Contributing" > "Diagrams") ---------------------------------------------------
@@ -61,6 +79,11 @@ if breathe_projects:  # only when the OpenFX pages are included
 breathe_default_project = 'ofx_reference'
 breathe_default_members = ('members', 'protected-members', 'private-members', 'undoc-members')
 rst_epilog = _openfx['rst_epilog']
+
+# The tutorials of the openfx-misc plug-ins (see above), after the OpenFX copy:
+# the other Markdown files of the source directory are excluded.
+import natron_plugin_tutorials
+_plugin_tutorials = natron_plugin_tutorials.prepare(os.path.dirname(os.path.abspath(__file__)), _myst)
 
 # Add any paths that contain templates here, relative to this directory.
 #templates_path = ['_templates']
@@ -111,7 +134,8 @@ version = '.'.join(release.split('.')[0:2])
 
 # List of patterns, relative to source directory, that match files and
 # directories to ignore when looking for source files.
-exclude_patterns = [] + _openfx.get('exclude_patterns', [])
+exclude_patterns = (_openfx.get('exclude_patterns', [])
+                    + _plugin_tutorials['exclude_patterns'])
 
 # The reST default role (used for this markup: `text`) to use for all documents.
 #default_role = None
@@ -177,6 +201,25 @@ if html_theme == 'furo':
         return furo.navigation.get_navigation_tree(toctree_html)
 
     furo._compute_navigation_tree = _collapsed_navigation_tree
+
+    # Furo shows the table of contents of each page in its right sidebar, and
+    # its style sheet draws a red error box over a ".. contents::" directive;
+    # the build itself says nothing. Stop the build on such a directive
+    # instead, so that a local build or the Read the Docs build of a pull
+    # request fails.
+    from docutils import nodes as _nodes
+    from sphinx.errors import ExtensionError as _ExtensionError
+
+    def _no_contents_directive(app, doctree):
+        for topic in doctree.findall(_nodes.topic):
+            if 'contents' in topic['classes']:
+                raise _ExtensionError(
+                    '%s: remove the ".. contents::" directive: Furo already '
+                    'shows the table of contents of the page in its sidebar'
+                    % app.env.doc2path(app.env.docname))
+
+    def setup(app):
+        app.connect('doctree-read', _no_contents_directive)
 else:
     # alabaster 0.7.13 or later (the Linux SDK has 0.7.16): its colour options
     # are copied into its style sheet, so they can be the palette variables of
@@ -330,8 +373,11 @@ mypreamble=r'''\providecommand{\code}[1]{}
 % pdflatex (inputenc utf8) stops on Unicode characters that no loaded font
 % encoding provides. Sphinx maps a few of them (e.g. U+2192, U+2713) in running
 % text, but not these, and none in code blocks. Declare the ones the sources
-% use: math symbols and arrows, the modifier-letter apostrophe, and the
-% Vietnamese horned letters (approximated, as T5 fonts are not loaded).
+% use (the plug-in pages and the openfx-misc tutorials too): math symbols,
+% arrows, primes and the minus sign, the modifier-letter apostrophe, the
+% Vietnamese horned letters (approximated, as T5 fonts are not loaded), the
+% invisible left-to-right mark, the blank braille pattern used as a space,
+% and the heart.
 \DeclareUnicodeCharacter{2264}{\ensuremath{\leq}}
 \DeclareUnicodeCharacter{2265}{\ensuremath{\geq}}
 \DeclareUnicodeCharacter{2260}{\ensuremath{\neq}}
@@ -340,6 +386,24 @@ mypreamble=r'''\providecommand{\code}[1]{}
 \DeclareUnicodeCharacter{02BC}{\textquoteright}
 \DeclareUnicodeCharacter{01A1}{o\kern-.1em\textquoteright}
 \DeclareUnicodeCharacter{01B0}{u\kern-.1em\textquoteright}
+\DeclareUnicodeCharacter{2212}{\ensuremath{-}}
+\DeclareUnicodeCharacter{2248}{\ensuremath{\approx}}
+\DeclareUnicodeCharacter{221A}{\ensuremath{\surd}}
+\DeclareUnicodeCharacter{03C6}{\ensuremath{\varphi}}
+\DeclareUnicodeCharacter{03C0}{\ensuremath{\pi}}
+\DeclareUnicodeCharacter{2032}{\ensuremath{^{\prime}}}
+\DeclareUnicodeCharacter{2033}{\ensuremath{^{\prime\prime}}}
+\DeclareUnicodeCharacter{21A9}{\ensuremath{\hookleftarrow}}
+\DeclareUnicodeCharacter{200E}{}
+\DeclareUnicodeCharacter{2800}{~}
+\DeclareUnicodeCharacter{2764}{\ensuremath{\heartsuit}}
+% Sphinx 9 wraps the content of every table cell in a varwidth box, which
+% drops the \raggedright of the tabularcolumns specs (the parameter tables of
+% the plug-in pages): each cell starts with \sphinxAtStartPar, so make the
+% cells of the long tables ragged right there.
+\usepackage{etoolbox}
+\AtBeginEnvironment{longtable}{\let\natronOrigAtStartPar\sphinxAtStartPar
+  \def\sphinxAtStartPar{\raggedright\natronOrigAtStartPar}}
 '''
 latex_elements = {
 # The paper size ('letterpaper' or 'a4paper').

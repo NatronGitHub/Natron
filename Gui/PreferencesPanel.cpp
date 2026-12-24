@@ -488,6 +488,7 @@ public:
     Button* okB;
     std::vector<KnobI*> changedKnobs;
     std::map<KnobI*, std::vector<QVariant> > shownValues; // the values when the window was shown, for Discard
+    std::string shownMissingOcioConfig; // Settings::getMissingOcioConfig() when the window was shown, for Discard
     bool pluginSettingsChanged;
     bool defaultsRestored; // Restore defaults was clicked: Save removes the settings file first (#1808)
     bool closeIsOK;
@@ -532,6 +533,7 @@ public:
         , okB(0)
         , changedKnobs(0)
         , shownValues()
+        , shownMissingOcioConfig()
         , pluginSettingsChanged(false)
         , defaultsRestored(false)
         , closeIsOK(false)
@@ -1386,6 +1388,7 @@ PreferencesPanel::showEvent(QShowEvent* e)
         for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
             _imp->shownValues[it->get()] = getKnobValues( it->get() );
         }
+        _imp->shownMissingOcioConfig = settings->getMissingOcioConfig();
     }
     _imp->pluginSettingsChanged = false;
     _imp->defaultsRestored = false;
@@ -1409,6 +1412,8 @@ PreferencesPanel::closeEvent(QCloseEvent*)
                 }
             }
             settings->endChanges();
+            // selecting another OpenColorIO configuration replaced the missing one: Discard keeps it in the preferences
+            settings->restoreMissingOcioConfig(_imp->shownMissingOcioConfig);
         }
         if (_imp->pluginSettingsChanged) {
             // Restore the flags the plug-ins had when the panel was shown, and their checkboxes. Not

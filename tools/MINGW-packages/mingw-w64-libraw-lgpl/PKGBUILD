@@ -7,7 +7,7 @@ provides=("${MINGW_PACKAGE_PREFIX}-natron_${_realname}-lgpl")
 replaces=("${MINGW_PACKAGE_PREFIX}-natron_${_realname}-lgpl")
 conflicts=("${MINGW_PACKAGE_PREFIX}-natron_${_realname}-lgpl" "${MINGW_PACKAGE_PREFIX}-${_realname}-lgpl")
 pkgver=0.22.3
-pkgrel=4
+pkgrel=5
 pkgdesc="Library for reading RAW files obtained from digital photo cameras (mingw-w64)"
 arch=('any')
 mingw_arch=('ucrt64' 'clangarm64')
@@ -16,11 +16,13 @@ license=("LGPL2.1" "CDDL")   # no demosaic pack: for COMMERCIAL builds
 makedepends=("${MINGW_PACKAGE_PREFIX}-cc"
              "${MINGW_PACKAGE_PREFIX}-pkg-config"
              "${MINGW_PACKAGE_PREFIX}-autotools")
-# cc-libs and omp: libstdc++ and libgomp on UCRT64 (gcc), libc++ and libomp on CLANGARM64 (#1494)
+# the DLLs that libraw.dll imports: cc-libs (libstdc++ on UCRT64, libc++ on CLANGARM64), lcms2, libjpeg-turbo
+# (lossy DNG) and zlib (deflate DNG). No OpenMP: LibRaw uses it on Windows only with MSVC or LIBRAW_FORCE_OPENMP
+# (libraw/libraw_types.h), so it is disabled. No Jasper: LibRaw 0.22.3 has no JPEG 2000 code.
 depends=("${MINGW_PACKAGE_PREFIX}-cc-libs"
-         "${MINGW_PACKAGE_PREFIX}-omp"
          "${MINGW_PACKAGE_PREFIX}-lcms2"
-         "${MINGW_PACKAGE_PREFIX}-jasper")
+         "${MINGW_PACKAGE_PREFIX}-libjpeg-turbo"
+         "${MINGW_PACKAGE_PREFIX}-zlib")
 options=('staticlibs' 'strip')
 # LGPL build of LibRaw for COMMERCIAL Natron builds (NATRON_LICENSE=COMMERCIAL uses $MINGW_PREFIX/libraw-lgpl).
 # Same tree as natron_libraw-gpl3 (patch-libraw-0.22.3-gpl-demosaic-packs.diff, from
@@ -52,14 +54,11 @@ build() {
   cd "${srcdir}/build-${MINGW_CHOST}"
 
   CPPFLAGS+=" -DLIBRAW_BUILDLIB -D__STDC_LIMIT_MACROS"
-  # libtool doesn't pass clang's -fopenmp to the link of the DLL: link libomp explicitly, as MSYS2's libraw does
-  if [[ ${MINGW_PACKAGE_PREFIX} == *-clang-* ]]; then
-    LDFLAGS+=" -lomp"
-  fi
   ../${_realname}-${pkgver}/configure \
       --prefix=${MINGW_PREFIX}/libraw-lgpl \
       --build=${MINGW_CHOST} \
       --host=${MINGW_CHOST} \
+      --disable-openmp \
       --enable-lcms
 
   make -j${MKJOBS}

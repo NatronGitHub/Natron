@@ -90,6 +90,23 @@ Nodes for checking values
    analyze the darkest and brightest pixels of the sequence, and use their
    values as the **Black Point** and **White Point** of a Grade node.
 
+   To read the value of one pixel precisely, set the rectangle to that pixel
+   (**Bottom Left** at its coordinates, **Size** 1 by 1) and click
+   **Analyze Frame**: **Mean** is then the value of the pixel, which an
+   expression or a script can read. From Python, with ``stats`` the
+   ImageStatistics node (for example ``stats = app.ImageStatistics1``)::
+
+       stats.getParam("bottomLeft").set(x, y)
+       stats.getParam("size").set(1, 1)
+       stats.getParam("analyzeFrame").trigger()
+       mean = stats.getParam("statMean")
+       print([mean.getValue(i) for i in range(4)])
+
+   A Python script of the user interface can also read the pixels shown by a
+   Viewer, with :meth:`PyViewer.getPixel() <NatronGui.PyViewer.getPixel>`.
+   Asked on the pixls.us forum: `How to sample image data from a node?
+   <https://discuss.pixls.us/t/how-to-sample-image-data-from-a-node/24955>`__, by dhemberg.
+
 :ref:`MatteMonitor <net.sf.openfx.MatteMonitorPlugin>` (**Keyer** menu)
    Makes alpha values that are almost, but not exactly, 0 or 1 clearly
    visible, to check a matte. See :doc:`compositing-keying`.

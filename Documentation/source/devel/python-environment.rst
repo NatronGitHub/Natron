@@ -170,3 +170,37 @@ Linux, QtQml on macOS and Windows, and QtAxContainer (ActiveX) on Windows. Impor
 
 Don't install another PySide or PyQt into Natron's Python: the bindings must be the ones that
 Natron was built with.
+
+Running another Python from Natron
+----------------------------------
+
+Natron sets these environment variables for its own Python, and the programs that it starts
+inherit them: the scripts of the RunScript node, and the commands run from a Natron script with
+``subprocess`` or ``os.system()``:
+
+- ``PYTHONPATH``, with the standard library bundled with Natron first;
+- ``PYTHONNOUSERSITE``, which disables the user site-packages directory (see above);
+- ``QT_API``, which tells qtpy which PySide to use (see `Qt bindings`_).
+
+A Python of the system then reads the standard library of another Python version, and usually
+fails at once, for example with ``failed to get the Python codec of the filesystem encoding``. To
+run a Python script with the system Python, remove these variables first. On Linux and macOS, start
+the script with this line (``env -S`` needs GNU coreutils 8.30 or later on Linux)::
+
+    #!/usr/bin/env -S -u PYTHONPATH -u PYTHONNOUSERSITE -u QT_API python3
+
+or run ``python3 -E script.py``, which ignores all the ``PYTHON*`` variables (``QT_API`` stays set:
+unset it if the script uses qtpy). From a Natron script, pass an environment without them::
+
+    import os, subprocess
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("PYTHONPATH", "PYTHONNOUSERSITE", "QT_API")}
+    subprocess.run(["python3", "/path/to/script.py"], env=env, check=True)
+
+Natron keeps the ``PYTHONPATH`` that it was started with after its own directories, so removing the
+variable also removes your own directories: set them again in *env* if the script needs them. On
+Windows, clear the variables in the batch file before calling Python (``set PYTHONPATH=``,
+``set PYTHONNOUSERSITE=``, ``set QT_API=``).
+
+Asked on the pixls.us forum: `Natron RunScript doesn't like python
+<https://discuss.pixls.us/t/natron-runscript-doesnt-like-python/31991>`__, by jasonmads.

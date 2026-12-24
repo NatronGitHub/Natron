@@ -937,13 +937,7 @@ OfxHost::getPluginContextAndDescribe(OFX::Host::ImageEffect::ImageEffectPlugin* 
 
 AbstractOfxEffectInstancePtr
 OfxHost::createOfxEffect(NodePtr node,
-                         const CreateNodeArgs& args
-#ifndef NATRON_ENABLE_IO_META_NODES
-                         ,
-                         bool allowFileDialogs,
-                         bool *hasUsedFileDialog
-#endif
-                         )
+                         const CreateNodeArgs& args)
 {
     assert(node);
     const Plugin* natronPlugin = node->getPlugin();
@@ -966,10 +960,6 @@ OfxHost::createOfxEffect(NodePtr node,
     }
 
     hostSideEffect->createOfxImageEffectInstance(plugin, desc, ctx, serialization.get(), args
-#ifndef NATRON_ENABLE_IO_META_NODES
-                                                 , allowFileDialogs,
-                                                 hasUsedFileDialog
-#endif
                                                  );
 
     return hostSideEffect;
@@ -1335,11 +1325,11 @@ OfxHost::loadOFXPlugins(IOPluginsMap* readersMap,
             if (api == GPUApi::OpenGL) {
                 continue;
             }
-            const GPUApiBackend* backend = appPTR->getGPUBackend(api);
-            if (backend) {
-                natronPlugin->setGPUSupport( api, backend->descriptorSupport( p->getDescriptor().getProps() ) );
+            const GPUSupport support = bufferApiSupport( api, p->getDescriptor().getProps() );
+            if ( appPTR->getGPUBackend(api) ) {
+                natronPlugin->setGPUSupport(api, support);
             }
-            if (bufferApiSupport( api, p->getDescriptor().getProps() ) != GPUSupport::None) {
+            if (support != GPUSupport::None) {
                 declared |= gpuApiBit(api);
             }
         }
@@ -1769,7 +1759,8 @@ threadFunctionWrapper(OfxThreadFunctionV1 func,
                       OfxImageEffectInstance* effect,
                       GPURenderSession* gpuSession,
                       void *customArg,
-                      QSemaphore* tlsCopied = nullptr)
+                      QSemaphore* tlsCopied = nullptr,
+                      RenderLock* spawnerRenderLock = nullptr)
 {
     SemaphoreReleaser copied(tlsCopied);
 #ifdef DEBUG
@@ -1781,6 +1772,9 @@ threadFunctionWrapper(OfxThreadFunctionV1 func,
     OfxHost::OfxHostDataTLSPtr tls = appPTR->getOFXHost()->getTLSData();
 
     const CopiedTLS_RAII copiedTLS(spawnerThread); // the copy may throw
+    // the lock of the Unsafe plug-in whose action started this thread, held for the action with its thread (#2697):
+    // taken before the action's thread may release it (it waits for tlsCopied first)
+    const EffectInstance::SpawnedThreadRenderLock renderLock(spawnerRenderLock);
     copied.release();
     // pushed after the copy, and popped below: nothing but the try block in between
     tls->threadIndexes.push_back( (int)threadIndex );
@@ -1820,7 +1814,8 @@ public:
               GPURenderSession* gpuSession,
               void *customArg,
               OfxStatus *stat,
-              QSemaphore* tlsCopied = nullptr)
+              QSemaphore* tlsCopied = nullptr,
+              RenderLock* spawnerRenderLock = nullptr)
         : QThread()
         , AbortableThread(this)
         , _func(func)
@@ -1832,6 +1827,7 @@ public:
         , _customArg(customArg)
         , _stat(stat)
         , _tlsCopied(tlsCopied)
+        , _spawnerRenderLock(spawnerRenderLock)
     {
         setThreadName("Multi-thread suite");
     }
@@ -1842,7 +1838,8 @@ public:
         _started = true;
         assert(*_stat == kOfxStatFailed);
         try {
-            *_stat = threadFunctionWrapper(_func, _threadIndex, _threadMax, _spawnerThread, _effect, _gpuSession, _customArg, _tlsCopied);
+            *_stat = threadFunctionWrapper(_func, _threadIndex, _threadMax, _spawnerThread, _effect, _gpuSession, _customArg, _tlsCopied,
+                                           _spawnerRenderLock);
         } catch (...) {
             *_stat = kOfxStatErrMemory; // the wrapper catches the exceptions of func: the copy of the storage failed
         }
@@ -1858,6 +1855,7 @@ private:
     void *_customArg;
     OfxStatus *_stat;
     QSemaphore* _tlsCopied; // see threadFunctionWrapper()
+    RenderLock* _spawnerRenderLock; // likewise
     std::atomic<bool> _started{false}; // set first in run()
 
 public:
@@ -1969,6 +1967,13 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
     GPURenderSession* const gpuSession = effect ? GPURenderSessionThread::find(*effect) : nullptr;
     bool useThreadPool = appPTR->getUseThreadPool();
     std::vector<OfxStatus> status(nThreads, kOfxStatFailed); // the return status of each thread function
+    // The lock of the Unsafe plug-in whose render action calls this, if any: the spawned threads hold it for the action
+    // with this thread, which releases its own hold while it waits for them (#2697). Otherwise a thread function that
+    // renders another node of the plug-in upstream waits for the lock, which this thread holds while it waits for the
+    // thread function. The spawned threads take it before this thread can release it: they hold it once they have
+    // copied the thread-local storage (tlsCopied), which this thread waits for first.
+    RenderLock* const spawnerRenderLock = EffectInstance::getRenderLockForSpawnedThreads();
+    QSemaphore tlsCopied; // released by each launched thread once it copied the storage of this thread
 
     if (useThreadPool) {
         // The thread functions run at the same time: they may wait for each other (e.g. at a barrier). The last one
@@ -1980,8 +1985,8 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
         assert(nThreads >= 2);
         const unsigned int last = nThreads - 1;
         QSemaphore poolFunctionsDone; // released by each thread function run by the pool
-        QSemaphore tlsCopied; // released by each launched thread once it copied the storage of this thread
         int poolFunctions = 0;
+        bool tlsWaited = false;
         std::vector<std::unique_ptr<OfxThread> > threads; // the threads of their own
         OfxStatus launchStatus = kOfxStatOK;
         try {
@@ -1990,7 +1995,8 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
                 const bool inPool = QThreadPool::globalInstance()->tryStart([&, i]() {
                     // released in all cases: multiThread() waits for it (E.6)
                     try {
-                        status[i] = threadFunctionWrapper(func, i, nThreads, spawnerThread, effect, gpuSession, customArg, &tlsCopied);
+                        status[i] = threadFunctionWrapper(func, i, nThreads, spawnerThread, effect, gpuSession, customArg, &tlsCopied,
+                                                          spawnerRenderLock);
                     } catch (...) {
                         status[i] = kOfxStatErrMemory; // the wrapper catches the exceptions of func
                     }
@@ -1999,7 +2005,8 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
                 if (inPool) {
                     ++poolFunctions;
                 } else {
-                    threads.push_back( std::make_unique<OfxThread>(func, i, nThreads, spawnerThread, effect, gpuSession, customArg, &status[i], &tlsCopied) );
+                    threads.push_back( std::make_unique<OfxThread>(func, i, nThreads, spawnerThread, effect, gpuSession, customArg, &status[i], &tlsCopied,
+                                                                   spawnerRenderLock) );
                     threads.back()->start();
                     if ( !threads.back()->isRunning() && !threads.back()->started() ) {
                         // the system could not create the thread: its function never runs, and its status stays
@@ -2014,6 +2021,7 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
             // (threadFunctionWrapper()), which the thread function may change (e.g. clipGetImage) (#2208). (Spawned and
             // spawner are the same thread here: the wrapper neither copies nor cleans up its storage.)
             tlsCopied.acquire( poolFunctions + (int)threads.size() );
+            tlsWaited = true;
             status[last] = threadFunctionWrapper(func, last, nThreads, spawnerThread, effect, gpuSession, customArg);
         } catch (...) {
             // Out of memory while launching them (or any other failure): the thread functions launched so far still
@@ -2021,6 +2029,11 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
             // accepted, the render can't go on without memory anyway.
             launchStatus = kOfxStatErrMemory;
         }
+        if (!tlsWaited) {
+            tlsCopied.acquire( poolFunctions + (int)threads.size() );
+        }
+        // the thread functions hold the plug-in lock for the action meanwhile (see spawnerRenderLock)
+        const EffectInstance::SpawnerRenderLockRelease renderLockReleased(spawnerRenderLock);
         // the thread functions use the local variables of this function: wait for all of them
         poolFunctionsDone.acquire(poolFunctions);
         for (const std::unique_ptr<OfxThread>& thread : threads) {
@@ -2037,15 +2050,24 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
             // all created before any starts: if one can't be, none runs
             threads.reserve(nThreads);
             for (unsigned int i = 0; i < nThreads; ++i) {
-                threads.push_back( std::make_unique<OfxThread>(func, i, nThreads, spawnerThread, effect, gpuSession, customArg, &status[i]) );
+                threads.push_back( std::make_unique<OfxThread>(func, i, nThreads, spawnerThread, effect, gpuSession, customArg, &status[i], &tlsCopied,
+                                                               spawnerRenderLock) );
             }
         } catch (const std::bad_alloc &) {
             return kOfxStatErrMemory;
         }
+        int launched = 0;
         for (const std::unique_ptr<OfxThread>& thread : threads) {
             thread->start();
+            // not when the system could not create it: its function never runs, nor copies the storage
+            if ( thread->isRunning() || thread->started() ) {
+                ++launched;
+            }
         }
         appPTR->fetchAndAddNRunningThreads( (int)nThreads );
+        tlsCopied.acquire(launched);
+        // the thread functions hold the plug-in lock for the action meanwhile (see spawnerRenderLock)
+        const EffectInstance::SpawnerRenderLockRelease renderLockReleased(spawnerRenderLock);
         // a thread that the system could not create returns at once, and its status stays kOfxStatFailed
         for (const std::unique_ptr<OfxThread>& thread : threads) {
             thread->wait();

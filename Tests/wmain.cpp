@@ -23,6 +23,7 @@
 #include "Engine/AppManager.h"
 #include "Engine/CLArgs.h"
 #include "Engine/GPURenderCUDA.h"
+#include "GuiRecorder/GuiRecorder.h"
 
 #if defined(NATRON_HAVE_CUDA) && defined(NATRON_TESTS_FAKE_CUDA_LIBRARY)
 #ifdef _WIN32
@@ -120,6 +121,8 @@ GTEST_API_ int main(int argc, char **argv)
     }
 #endif
 
+    // the Python API of the GUI part of the Python projects
+    GuiRecorder::install();
     AppManager manager;
 
     {

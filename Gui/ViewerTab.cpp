@@ -109,6 +109,9 @@ ViewerTab::ViewerTab(const std::list<NodeGuiPtr> & existingNodesContext,
     , _imp( new ViewerTabPrivate(this, node) )
 {
     installEventFilter(this);
+    if (gui) {
+        _imp->app = gui->getApp();
+    }
 
     std::string nodeName =  node->getNode()->getFullyQualifiedName();
     for (std::size_t i = 0; i < nodeName.size(); ++i) {

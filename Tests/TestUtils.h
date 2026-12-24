@@ -41,6 +41,7 @@
 #include <list>
 #include <map>
 #include <memory>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -59,6 +60,7 @@
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/KnobTypes.h"
+#include "Engine/LibraryBinary.h"
 #include "Engine/LogEntry.h"
 #include "Engine/MemoryPressure.h"
 #include "Engine/Node.h"
@@ -66,6 +68,7 @@
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/Settings.h"
+#include "Engine/ViewerInstance.h"
 
 namespace NatronTest {
 // The name of the current test, "Suite.Name" (empty outside a test, e.g. in an environment set-up)
@@ -185,6 +188,41 @@ createNode(const std::string& pluginID,
     }
     NATRON_NAMESPACE::CreateNodeArgs args(pluginID, group);
     args.setProperty<bool>(kCreateNodeArgsPropNodeGroupDisableCreateInitialNodes, initialNodes == GroupInitialNodes::eNone);
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+    args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+
+    return app->createNode(args);
+}
+
+// The Viewer plug-in is not registered in background mode (AppManager::loadBuiltinNodePlugins()): the tests register
+// it, for internal use only, and create the Viewer out of the project (in the project, AppInstance::createNode() keeps
+// the Viewers of background mode without a node).
+inline NATRON_NAMESPACE::NodePtr
+createHeadlessViewer(const NATRON_NAMESPACE::AppInstancePtr& app)
+{
+    static NATRON_NAMESPACE::Plugin* plugin = 0;
+
+    if (!plugin) {
+        try {
+            plugin = NATRON_NAMESPACE::appPTR->getPluginBinary(QString::fromUtf8(PLUGINID_NATRON_VIEWER), -1, -1, false);
+        } catch (const std::exception &) {
+        }
+    }
+
+    if (!plugin) {
+        std::map<std::string, void (*)()> functions;
+        functions.insert(std::make_pair("BuildEffect", (void (*)()) & NATRON_NAMESPACE::ViewerInstance::BuildEffect));
+        plugin = NATRON_NAMESPACE::appPTR->registerPlugin(QString(), QStringList() << QString::fromUtf8("Other") << QString::fromUtf8("Test"),
+                                                          QString::fromUtf8(PLUGINID_NATRON_VIEWER), QString::fromUtf8("TestViewer"),
+                                                          QString(), QStringList(), false, false, new NATRON_NAMESPACE::LibraryBinary(functions), false,
+                                                          NATRON_NAMESPACE::ViewerInstance::kMajorVersion, NATRON_NAMESPACE::ViewerInstance::kMinorVersion, false);
+        plugin->setForInternalUseOnly(true);
+    }
+
+    NATRON_NAMESPACE::CreateNodeArgs args(PLUGINID_NATRON_VIEWER, app->getProject());
+    args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
+    args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
     args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
     args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
     args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
@@ -369,7 +407,8 @@ public:
 
     // Registers the PyPlug <pyPlugDir>/<moduleName>.py as the plug-in pluginID, a toolset if toolset (then imported, as
     // the PyPlug scan imports the toolsets at startup; a PyPlug is imported when its node is created), with the major
-    // version that its getVersion() returns. Null on failure.
+    // version that its getVersion() returns. It replaces a plug-in registered before with the same ID and version (that
+    // of a previous test, deactivated). Null on failure.
     NATRON_NAMESPACE::Plugin* registerPyPlug(const std::string& pluginID,
                                              const std::string& moduleName,
                                              bool toolset = false,
@@ -387,7 +426,7 @@ public:
         const QString module = QString::fromUtf8( moduleName.c_str() );
         NATRON_NAMESPACE::Plugin* plugin = NATRON_NAMESPACE::appPTR->registerPlugin( dir, QStringList() << QString::fromUtf8("Other") << QString::fromUtf8("Test"),
                                                                                      QString::fromUtf8( pluginID.c_str() ), module, QString(), QStringList(),
-                                                                                     false, false, 0, false, version, 0, false );
+                                                                                     false, false, 0, false, version, 0, false, true );
         if (!plugin) {
             ADD_FAILURE() << "could not register " << pluginID;
 
@@ -440,10 +479,10 @@ writeFile(const QString& path,
     return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && (file.write(contents) == contents.size());
 }
 
-// Makes the contents of a project file saved as text by this Natron those of a project saved by Natron 2.5, which
-// Project::isLoadingProjectOlderThan26() tells apart: false if the saved Natron version is not found once
+// Makes the header of a project file saved as text by this Natron say that Natron 2.5 saved it
+// (Project::isLoadingProjectOlderThan26()), and only the header: false if the saved Natron version is not found once
 [[nodiscard]] inline bool
-markSavedByNatron25(QByteArray* contents)
+markHeaderSavedByNatron25(QByteArray* contents)
 {
     const QByteArray thisMinor = "<VersionMinor>" + QByteArray::number(NATRON_VERSION_MINOR) + "</VersionMinor>";
 
@@ -453,6 +492,27 @@ markSavedByNatron25(QByteArray* contents)
     contents->replace( thisMinor, QByteArray("<VersionMinor>5</VersionMinor>") );
 
     return true;
+}
+
+// Makes the contents of a project file saved as text by this Natron those of a project saved by Natron 2.5: its header
+// (markHeaderSavedByNatron25()), and its nodes, whose archive has the version of Natron 2.5, 15, without the fields of
+// the later versions (NodeSerialization::isSavedByNatron26OrLater() is false). False if the saved Natron version is not
+// found once, or if there is no node.
+[[nodiscard]] inline bool
+markSavedByNatron25(QByteArray* contents)
+{
+    std::string text = contents->toStdString();
+    // the first node of the archive has the version of the class
+    const std::regex nodeClass("(<item class_id=\"[0-9]+\" tracking_level=\"0\" version=\")[0-9]+(\">\\s*<Plugin_label>)");
+    if ( !std::regex_search(text, nodeClass) ) {
+        return false;
+    }
+    text = std::regex_replace(text, nodeClass, "$0115$02", std::regex_constants::format_first_only);
+    text = std::regex_replace( text, std::regex("<(ConvertedPyPlug[A-Za-z]*|SubGraphEditable)>[^<]*</\\1>|<(ConvertedPyPlug[A-Za-z]*|SubGraphEditable)/>"),
+                               std::string() );
+    *contents = QByteArray( text.c_str(), (int)text.size() );
+
+    return markHeaderSavedByNatron25(contents);
 }
 
 // The number of entries of the error log (AppManager::getErrorLog_mt_safe()) whose message contains text
@@ -507,11 +567,11 @@ loadNode(const std::string& xml)
 
 #ifdef KNOB_SERIALIZATION_VERSION
 // (for the tests that include Engine/KnobSerialization.h first)
-// xml (a saved node or project) as a version without the option IDs of the keyframes saved it (RB-2.6 before them,
-// KnobSerialization 15; Natron 2.5 is 14): the keyframe strings ("KeyframeStrings") of the Choice params are empty,
-// which loads them as those versions do (KnobChoice::restoreKeyframeOptions()). The files of those versions have no
-// such element, and save the strings of the String params in another one ("StringsAnimation", with class information):
-// the tests of the older readers load files that these versions saved (Tests/data/StringAnimation-*.ntp).
+// xml (a saved node or project) as if it had no option IDs of its keyframes: the keyframe strings ("KeyframeStrings")
+// of the Choice params are empty, which loads them by their indices, as the files of Natron 2.5 (KnobSerialization 14)
+// load (KnobChoice::restoreKeyframeOptions()). The files of Natron 2.5 have no such element, and save the strings of the
+// String params in another one ("StringsAnimation", with class information): the tests of the older readers load files
+// that Natron 2.5 saved (Tests/data/StringAnimation-2.5.ntp).
 inline std::string
 withoutKeyframeIDs(std::string xml)
 {

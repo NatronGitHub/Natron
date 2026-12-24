@@ -184,9 +184,11 @@ put in a set or used as dictionary keys::
 The hash doesn't change when the node is destroyed, and an Effect whose node was destroyed
 is only equal to itself.
 
-Up to Natron 2.5, ``==`` compared the Python objects, and was always *False* for two calls to
-:func:`getNode()<NatronEngine.Group.getNode>`: with these versions, compare the
-:func:`getScriptName()<NatronEngine.Effect.getScriptName>` of nodes of the same group instead.
+.. versionchanged:: 2.6
+   Two Effect objects of the same node are equal. Up to Natron 2.5, ``==`` compared the Python objects,
+   and was always *False* for two calls to :func:`getNode()<NatronEngine.Group.getNode>`: with these
+   versions, compare the :func:`getScriptName()<NatronEngine.Effect.getScriptName>` of nodes of the same
+   group instead.
 
 For convenience some GUI functionalities have been made accessible via the Effect class
 to control the GUI of the node (on the node graph):
@@ -338,8 +340,10 @@ different pixel aspect ratios and the pixel aspect ratio of *input* differs from
 inputs, it creates a Reformat node (openfx-misc's ``net.sf.openfx.Reformat``) that resamples *input* to that pixel
 aspect ratio (the smallest one, if the other inputs already differ), keeping its displayed size and what lies outside
 of its format, connects *input* to it and it to *inputNumber*, and returns it. *input* is resampled even if its pixel
-aspect ratio is the smaller one, which loses some of its resolution. The image keeps its place if its format starts at
-(0, 0); otherwise, it is moved so that its format starts there. The Reformat is placed between the two nodes, and its
+aspect ratio is the smaller one, which loses some of its resolution. The image keeps its place, also when its format
+doesn't start at (0, 0) (within half an output pixel), if the Reformat plug-in has the *Keep Origin* parameter
+(``keepOrigin``), which this function turns on; with an older Reformat plug-in, an image whose format doesn't start at
+(0, 0) is moved so that its format starts there. The Reformat is placed between the two nodes, and its
 label says what it does (e.g. "Reformat1 (PAR 2 to 1)"). When no Reformat is needed, it connects *input* directly and
 returns None.
 
@@ -352,6 +356,8 @@ Example::
     reformat = merge.connectInputWithReformat(1, anamorphicRead)
     if reformat is not None:
         print("inserted " + reformat.getScriptName())
+
+.. versionadded:: 2.6
 
 
 
@@ -482,6 +488,9 @@ if the edit fails then, its error is printed.
     Same as :func:`getAvailableLayers(inputNb)<NatronEngine.Effect.getAvailableLayers>`, at the given
     *time* and *view*. A negative *view* gives an empty list.
 
+    .. versionadded:: 2.6
+       Before, only the current frame of the timeline and the first view.
+
 .. method:: Effect.getBitDepth()
 
     :rtype: :class:`ImageBitDepthEnum<NatronEngine.Natron.ImageBitDepthEnum>`
@@ -494,6 +503,8 @@ if the edit fails then, its error is printed.
 
     Returns the node of which this node is a clone (see :func:`setCloneOf()<NatronEngine.Effect.setCloneOf>`),
     or None if it is not a clone.
+
+    .. versionadded:: 2.6
 
 .. method:: Effect.getColor()
 
@@ -531,6 +542,8 @@ thread.
     frame range of its inputs, and an infinite range (the minimum and maximum 32-bit integers)
     if it has no input. The frame range of this node is computed at each call.
 
+    .. versionadded:: 2.6
+
 .. method:: Effect.getFrameRate()
 
     :rtype: :class:`float`
@@ -546,6 +559,8 @@ thread.
     of the project. It can be passed as the *group* of :func:`App.createNode()<NatronEngine.App.createNode>`
     to create a node next to this one. In the GUI, the App is an :class:`App<NatronEngine.App>`, not a
     :class:`GuiApp<NatronGui.GuiApp>`: use ``natron.getGuiInstance()`` for the GUI functions.
+
+    .. versionadded:: 2.6
 
 .. method:: Effect.getInput(inputNumber)
 
@@ -642,6 +657,8 @@ Returns the ID of the plug-in that this node instantiate.
     connections), even if it is connected through several of its inputs. Use
     :func:`getInput(inputNumber)<NatronEngine.Effect.getInput>` on each of them to know through which
     inputs it is connected.
+
+    .. versionadded:: 2.6
 
 .. method:: Effect.getPosition()
 
@@ -792,6 +809,8 @@ Convenience function to return the user page parameter if this Effect has one.
     A project saved as Python keeps the clones of the nodes of the same group; a clone of a node in
     another group is saved with the links of its parameters only.
 
+    .. versionadded:: 2.6
+
 .. method:: Effect.setColor(r, g, b)
 
 
@@ -925,6 +944,8 @@ keeps them, and so does a PyPlug written by *Export as PyPlug* for such a Group 
 stays a Group. Raises a ValueError if this node is not a Group, or is a PyPlug that was not
 converted to a Group.
 
+.. versionadded:: 2.6
+
 
 .. method:: Effect.setSavedGroupPyPlug(pluginID, version, pythonModule)
 
@@ -935,7 +956,9 @@ converted to a Group.
 Makes this Group the PyPlug *pluginID* of version *version*, whose script is *pythonModule* (its
 file name, which is looked for in the PyPlug search paths, or its path), with the nodes that the
 Group has: a script of that file name that is another PyPlug (of another ID) is not used. The
-scripts that Natron writes give the file name only, e.g. ``Glow.py``. It is meant for the scripts
+scripts that Natron writes give the file name only, e.g. ``Glow.py``, unless the PyPlug's script
+is not found from it: they then give the path that the node has, as a ``.ntp`` project saves it
+(e.g. a project from another computer, where the PyPlug is not installed). It is meant for the scripts
 that Natron writes: a project saved as a Python script, and a PyPlug written by *Export as PyPlug*,
 create each PyPlug node as a Group, create its nodes, then call this function, so that the node
 keeps its version whichever version of the PyPlug is installed, as a ``.ntp`` project keeps it. The
@@ -946,5 +969,7 @@ Raises a ValueError if this node is not a Group, if it is already a PyPlug, if *
 *pythonModule* is empty, or if *version* is negative. Raises a RuntimeError if the node was
 deleted or belongs to no application, or, as the other functions that edit the graph, if it is
 called from another thread than the main thread.
+
+.. versionadded:: 2.6
 
 

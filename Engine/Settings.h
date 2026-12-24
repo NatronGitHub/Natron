@@ -46,6 +46,10 @@
 
 NATRON_NAMESPACE_ENTER
 
+// the default of the "Link thickness" preference (the width of the links of the node graph, in logical pixels), which
+// the drawing of thick links also compares with
+constexpr double kNodeGraphDefaultLinkWidth = 2.;
+
 /*The current settings in the preferences menu.*/
 class Settings
     : public KnobHolder
@@ -222,6 +226,12 @@ public:
 
     int getDisconnectedArrowLength() const;
 
+    // whether dragging a node in the node graph shows the connection hints without Ctrl
+    bool areConnectionHintsWithoutModifier() const;
+
+    // whether a click on a node in the node graph opens its settings panel
+    bool isSingleClickOpeningSettingsPanel() const;
+
     void getGeneratorColor(float *r, float *g, float *b) const;
     void getReaderColor(float *r, float *g, float *b) const;
     void getWriterColor(float *r, float *g, float *b) const;
@@ -286,8 +296,55 @@ public:
      * @brief If the OCIO startup check parameter is set to true, warn the user if the OCIO config is different
      * from the default one, and offer to switch to it. A custom config whose file exists is never questioned.
      * This can only be called once the 1st AppInstance has been loaded otherwise dialogs could not be created.
+     * If the saved preferences select a configuration that is not installed, it shows getMissingOcioConfigMessage()
+     * instead, whether the check is on or not (unless isMissingOcioConfigReported() is false); its "Do Not Show This
+     * Again" calls acceptMissingOcioConfigReplacement().
      **/
     void doOCIOStartupCheckIfNeeded();
+
+    /**
+     * @brief The OpenColorIO configuration that the saved preferences select and that is not installed (for example
+     * "blender", the default of Natron 2.5, which Natron 2.6 no longer bundles), or an empty string. The preferences
+     * keep its name until another configuration is selected (by the user, Python or init.py), and the configuration of
+     * the menu's default is used meanwhile.
+     **/
+    const std::string& getMissingOcioConfig() const
+    {
+        return _missingOcioConfig;
+    }
+
+    /**
+     * @brief The message that tells the user that getMissingOcioConfig() is not installed, which configuration is
+     * used instead, and how to install it; an empty string if there is no missing configuration.
+     **/
+    QString getMissingOcioConfigMessage() const;
+
+    /**
+     * @brief Whether the user is told about getMissingOcioConfig(): not when the OCIO environment variable was set
+     * before Natron started, since it is used instead of the preferences.
+     **/
+    bool isMissingOcioConfigReported() const;
+
+    /**
+     * @brief Whether the OCIO environment variable was set before Natron started (Natron sets it to the configuration
+     * of the preferences otherwise).
+     **/
+    bool isOcioSetByEnvironment() const
+    {
+        return _ocioSetByEnvironment;
+    }
+
+    /**
+     * @brief The user keeps the configuration that is used instead of getMissingOcioConfig(): it replaces the missing
+     * one in the saved preferences.
+     **/
+    void acceptMissingOcioConfigReplacement();
+
+    /**
+     * @brief Sets getMissingOcioConfig() back, after the Preferences panel's Discard has undone the change that
+     * cleared it: the preferences keep that name again. An empty name does nothing.
+     **/
+    void restoreMissingOcioConfig(const std::string& name);
 
     /**
      * @brief Returns true if the QSettings existed prior to loading the settings
@@ -335,6 +392,16 @@ public:
     bool isPluginIconActivatedOnNodeGraph() const;
 
     bool isNodeGraphAntiAliasingEnabled() const;
+
+    // the links (arrows) of the node graph: their color and width
+    void getLinkColor(double* r, double* g, double* b) const;
+    double getLinkWidth() const;
+
+    // the diameter of the Dot nodes in the node graph
+    int getDotDiameter() const;
+
+    // whether knob is one of the preferences of the links (and Dots) of the node graph, which NodeGraph redraws
+    bool isNodeGraphLinkKnob(const KnobI* knob) const;
 
     void getSunkenColor(double* r, double* g, double* b) const;
     void getBaseColor(double* r, double* g, double* b) const;
@@ -548,18 +615,14 @@ private:
     KnobPagePtr _uiPage;
     KnobBoolPtr _notifyOnFileChange;
 
-#ifdef NATRON_ENABLE_IO_META_NODES
     KnobBoolPtr _filedialogForWriters;
-#endif
     KnobBoolPtr _renderOnEditingFinished;
     KnobBoolPtr _linearPickers;
     KnobIntPtr _maxPanelsOpened;
     KnobBoolPtr _useCursorPositionIncrements;
     KnobFilePtr _defaultLayoutFile;
     KnobBoolPtr _loadProjectsWorkspace;
-#ifdef Q_OS_WIN
-    KnobBoolPtr _enableConsoleWindow;
-#endif
+    KnobBoolPtr _enableConsoleWindow; ///< on every OS, for the documentation; used only on Windows
 
     // Color-Management
     KnobPagePtr _ocioTab;
@@ -617,6 +680,8 @@ private:
     KnobBoolPtr _useBWIcons;
     KnobIntPtr _maxUndoRedoNodeGraph;
     KnobIntPtr _disconnectedArrowLength;
+    KnobBoolPtr _singleClickOpensPanel;
+    KnobBoolPtr _connectionHintsWithoutModifier;
     KnobBoolPtr _hideOptionalInputsAutomatically;
     KnobBoolPtr _useInputAForMergeAutoConnect;
     KnobBoolPtr _usePluginIconsInNodeGraph;
@@ -697,6 +762,9 @@ private:
 
     // Appearance/Node Graph
     KnobPagePtr _nodegraphColorsTab;
+    KnobColorPtr _linkColor;
+    KnobDoublePtr _linkWidth;
+    KnobIntPtr _dotDiameter;
     KnobColorPtr _defaultNodeColor;
     KnobColorPtr _defaultBackdropColor;
     KnobColorPtr _defaultGeneratorColor;
@@ -715,10 +783,13 @@ private:
     std::vector<ChoiceOption> _knownHostNames;
     bool _restoringSettings;
     bool _ocioRestored;
+    bool _ocioSetByEnvironment;
     bool _settingsExisted;
     bool _usingDefaultSettings = false;
     // set by an answer that --no-dialogs gave, for this session only: never saved
     std::set<KnobI*> _sessionOnlyKnobs;
+    // the saved OpenColorIO configuration that is not installed (see getMissingOcioConfig())
+    std::string _missingOcioConfig;
     bool _defaultAppearanceOutdated;
 };
 

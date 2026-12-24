@@ -40,6 +40,31 @@
 NATRON_NAMESPACE_ENTER;
 NATRON_PYTHON_NAMESPACE_ENTER;
 
+/**
+ * @brief The context manager returned by Param.curvesChanges(): "with param.curvesChanges():" calls
+ * Param.beginCurvesChanges() on entry and Param.endCurvesChanges() on exit, also when an exception is raised.
+ * The Python __enter__ and __exit__ functions are added in the typesystem.
+ **/
+class CurvesChanges
+{
+    KnobIWPtr _knob;
+    bool _open;
+
+public:
+
+    explicit CurvesChanges(const KnobIPtr& knob);
+
+    // a context manager entered and never exited (e.g. __enter__() called by hand) ends its bracket
+    ~CurvesChanges();
+
+    CurvesChanges(const CurvesChanges&) = delete;
+    CurvesChanges& operator=(const CurvesChanges&) = delete;
+
+    void begin();
+
+    void end();
+};
+
 class Param
 {
 protected:
@@ -151,6 +176,25 @@ public:
      **/
     bool getIsAnimationEnabled() const;
     void setAnimationEnabled(bool e);
+
+    /**
+     * @brief Starts a bracket of changes of the curves of the parameter: its keyframes, or the control points of a
+     * ParametricParam. Until endCurvesChanges() ends the outermost bracket, the automatic derivatives of the keyframes
+     * are computed once, and the changes of the parameter are one change: its callbacks (onParamChanged, the
+     * instance changed action of an OpenFX plug-in) are called once, at the end.
+     **/
+    void beginCurvesChanges();
+
+    /**
+     * @brief Ends a bracket of beginCurvesChanges(). Raises RuntimeError if no bracket is open.
+     **/
+    void endCurvesChanges();
+
+    /**
+     * @brief "with param.curvesChanges():": a context manager that calls beginCurvesChanges() and endCurvesChanges(),
+     * also when the block raises an exception.
+     **/
+    CurvesChanges* curvesChanges();
 
     /**
      * @brief Controls whether the next parameter defined after this parameter should add a new line or not.
@@ -579,6 +623,35 @@ public:
      * @brief Get the display maximum for the given dimension
      **/
     double getDisplayMaximum(int dimension) const;
+
+    /**
+     * @brief Set the axis (the width or height of the node's input, or of the project format without an input) that
+     * the values of the given dimension are normalised against, as those of a param of a deprecated OpenFX Normalised
+     * type (kOfxParamDoubleTypeNormalisedX...), which a copy of it on a group (an alias, Pick...) keeps: the values are
+     * stored as they are, and shown and dragged in pixels.
+     **/
+    void setValueIsNormalized(Natron::ValueIsNormalizedEnum state, int dimension = 0);
+
+    /**
+     * @brief Get the axis that the values of the given dimension are normalised against, eValueIsNormalizedNone if
+     * they are not normalised.
+     **/
+    Natron::ValueIsNormalizedEnum getValueIsNormalized(int dimension = 0) const;
+
+    /**
+     * @brief Set the axis (as setValueIsNormalized()) that the default value of the given dimension is normalised
+     * against (a param of a deprecated OpenFX Normalised type, or a default in normalised coordinates, which a copy of
+     * it on a group keeps), so that restoreDefaultValue() gives the value in pixels. eValueIsNormalizedNone: the
+     * default values of every dimension are not normalised, unless the dimension has no axis already (then nothing
+     * changes, so that a copy one dimension at a time keeps the states). User params only.
+     **/
+    void setDefaultValueIsNormalized(Natron::ValueIsNormalizedEnum axis, int dimension = 0);
+
+    /**
+     * @brief Get the axis that the default value of the given dimension is normalised against (the axis of the value
+     * if it is normalised), eValueIsNormalizedNone if the default values are not normalised or the dimension has none.
+     **/
+    Natron::ValueIsNormalizedEnum getDefaultValueIsNormalized(int dimension = 0) const;
 
     /**
      * @brief Adds this Param as a dependency of the given Param. This is used mainly by the GUI to notify the user

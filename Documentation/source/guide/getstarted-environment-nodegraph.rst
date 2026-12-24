@@ -10,6 +10,14 @@ Navigating inside the Node Graph
 - Frame the nodes: press :kbd:`F`. If nodes are selected, the view is framed
   on them, otherwise on all the nodes.
 - Find a node by name: :kbd:`Ctrl+F`.
+- Select all the nodes of the same kind as the selected ones (all the Blur
+  nodes, for example): :menuselection:`Edit --> Select Similar Nodes` in the
+  right-click menu. Give it a shortcut in the
+  :ref:`Shortcut Editor <getstarted-environment-shortcut-editor>`.
+- Open the settings panel of a node: double-click it, or click it with
+  :kbd:`Ctrl` (:kbd:`Cmd` on macOS). With *Single click opens the settings
+  panel* checked in :menuselection:`Edit --> Preferences --> Nodegraph`, a
+  click opens it too.
 
 .. image:: _images/Environment/environment-big-node-graph.gif
 
@@ -19,6 +27,23 @@ Navigator
    to change the part of the graph that is displayed.
 
 .. image:: _images/Environment/environment-mini-node-graph.gif
+
+Connection hints and links
+==========================
+
+Drag a node with :kbd:`Ctrl` held (:kbd:`Cmd` on macOS) near another node or
+onto a link: a green hint shows the connection that releasing it makes. With
+:kbd:`Ctrl+Shift`, dropping it onto another node merges the two. With
+*Connection hints without Ctrl* checked in :menuselection:`Edit -->
+Preferences --> Nodegraph`, the connection hints show without :kbd:`Ctrl`.
+
+The links (the arrows that connect the nodes) are drawn with the color and the
+width set in :menuselection:`Edit --> Preferences --> Appearance --> Node
+Graph`: *Link color* and *Link thickness*. The thickness is in pixels at zoom
+1, scaled with the interface on high-DPI screens, as the nodes are. Thicker or
+lighter links are easier to see. Selected links are drawn in white (in black
+if the link color is light), the connection hints in green and the links of a
+rendering node in orange.
 
 
 
@@ -65,7 +90,11 @@ A Dot is a small node that only passes its input through. Use Dots to bend
 the connections, so that they run vertically or horizontally instead of
 diagonally. To add a Dot on a connection, hold :kbd:`Ctrl` (:kbd:`Cmd` on
 macOS): a handle appears in the middle of each connection. Click a handle to
-insert a Dot there. You can also create a Dot with the :kbd:`.` key.
+insert a Dot there. You can also create a Dot with the :kbd:`.` key. Set the
+size of the Dots with *Dot diameter* in :menuselection:`Edit --> Preferences
+--> Appearance --> Node Graph`. A change of diameter never moves the centre of
+a Dot, so the links that were straight stay straight, and a project shows its
+Dots at the same places whatever the diameter.
 
 .. image:: _images/Environment/environment-dot-drag.gif
 
@@ -100,7 +129,8 @@ Previews
 ::::::::
 
 A node can show a thumbnail of its output: check *Preview* in its *Node* tab,
-or select the node and press :kbd:`Alt+P`.
+or select the node and press :kbd:`Alt+P`. An OpenFX plug-in may draw a simpler
+image in its preview than in its output.
 
 
 .. image:: _images/Environment/environment-nodes-preview.gif

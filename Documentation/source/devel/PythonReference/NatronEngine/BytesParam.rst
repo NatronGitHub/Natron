@@ -19,6 +19,8 @@ Its value is a Python ``bytes`` object, which may contain any byte, including NU
 
 Only plug-ins create Bytes parameters: there is no ``createBytesParam()``.
 
+.. versionadded:: 2.6
+
 Functions
 ^^^^^^^^^
 

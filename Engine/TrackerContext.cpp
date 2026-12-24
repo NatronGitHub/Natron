@@ -26,6 +26,7 @@
 #include "TrackerContext.h"
 
 #include <limits>
+#include <mutex>
 #include <set>
 #include <sstream> // stringstream
 #include <utility> // pair
@@ -40,6 +41,7 @@ CLANG_DIAG_ON(uninitialized)
 
 
 #include "Engine/AppInstance.h"
+#include "Engine/AppManager.h" // isPythonIdentifier
 #include "Engine/EffectInstance.h"
 #include "Engine/Image.h"
 #include "Engine/Node.h"
@@ -101,6 +103,34 @@ TrackerContext::~TrackerContext()
 {
 }
 
+// The Tracker's copies of the Transform center and the CornerPin From and To points have the normalised defaults of the
+// plug-ins' params, which a reset converts to pixels (#3160). Natron 2.5 kept the defaults as values: its reset gave
+// the normalised value (0.5 for the center, 0 or 1 for a corner) in pixels, which equals that default, so its
+// projects, its copies (the clipboard) and its PyPlugs don't save it. A node of those keeps that value (and the next
+// save writes it, as it is no longer the default); the values that they saved replace it. Only a dimension at its
+// default gets it: a value that a user or a script set stays, as Natron 2.5 never changed a knob that a file didn't
+// save.
+void
+TrackerContext::keepNatron25DefaultValue(const KnobIPtr& knob)
+{
+    KnobDoublePtr point = std::dynamic_pointer_cast<KnobDouble>(knob);
+    if ( !point || !point->getDefaultValuesAreNormalized() ) {
+        return;
+    }
+    bool isPoint = ( point == _imp->center.lock() );
+    for (int i = 0; !isPoint && i < 4; ++i) {
+        isPoint = ( point == _imp->fromPoints[i].lock() ) || ( point == _imp->toPoints[i].lock() );
+    }
+    if (!isPoint) {
+        return;
+    }
+    for (int d = 0; d < point->getDimension(); ++d) {
+        if ( !point->hasModifications(d) ) {
+            ignore_result( point->setValue(point->getDefaultValue(d), ViewSpec::all(), d, eValueChangedReasonNatronInternalEdited, NULL) );
+        }
+    }
+}
+
 void
 TrackerContext::load(const TrackerContextSerialization& serialization)
 {
@@ -117,11 +147,40 @@ TrackerContext::load(const TrackerContextSerialization& serialization)
         removeMarker(oldMarkers[i]);
     }
 
+    // A track's script name, read from the project, becomes a Python variable
+    // (declareItemAsPythonField()): one that is not a Python identifier, or
+    // that an earlier track has, is replaced with a new name, as for a new
+    // track. Checked before the lock: isPythonIdentifier() takes the GIL.
+    // A keyword is kept: TrackMarker::setScriptName() allows them, in Natron
+    // 2.5 too (makeNameScriptFriendly()), and they are not code (their Python
+    // attribute is set with setattr()).
+    std::set<std::string> savedNames, names;
+    for (std::list<TrackSerialization>::const_iterator it = serialization._tracks.begin(); it != serialization._tracks.end(); ++it) {
+        savedNames.insert( it->getScriptName() );
+    }
+    std::vector<std::string> scriptNames;
+    for (std::list<TrackSerialization>::const_iterator it = serialization._tracks.begin(); it != serialization._tracks.end(); ++it) {
+        std::string scriptName = it->getScriptName();
+        const bool isName = NATRON_PYTHON_NAMESPACE::isPythonIdentifier(scriptName) || NATRON_PYTHON_NAMESPACE::isKeyword(scriptName);
+        if ( !isName || (names.count(scriptName) != 0) ) {
+            int no = 1;
+            do {
+                std::stringstream ss;
+                ss << kTrackBaseName << no;
+                scriptName = ss.str();
+                ++no;
+            } while ( (names.count(scriptName) != 0) || (savedNames.count(scriptName) != 0) );
+        }
+        names.insert(scriptName);
+        scriptNames.push_back(scriptName);
+    }
+
     std::vector<TrackMarkerPtr> newMarkers;
     {
         QMutexLocker k(&_imp->trackerContextMutex);
 
-        for (std::list<TrackSerialization>::const_iterator it = serialization._tracks.begin(); it != serialization._tracks.end(); ++it) {
+        std::vector<std::string>::const_iterator itName = scriptNames.begin();
+        for (std::list<TrackSerialization>::const_iterator it = serialization._tracks.begin(); it != serialization._tracks.end(); ++it, ++itName) {
             TrackMarkerPtr marker;
             if ( it->usePatternMatching() ) {
                 marker = TrackMarkerPM::create(thisShared);
@@ -129,7 +188,7 @@ TrackerContext::load(const TrackerContextSerialization& serialization)
                 marker = TrackMarker::create(thisShared);
             }
             marker->initializeKnobsPublic();
-            marker->load(*it);
+            marker->load(*it, *itName);
             _imp->markers.push_back(marker);
             newMarkers.push_back(marker);
         }
@@ -541,13 +600,17 @@ TrackerContext::isTrackingQueuedOrActive() const
 void
 TrackerContext::abortTracking()
 {
+    // a tracking that was asked for and did not start yet is dropped: abortThreadedTask() does nothing while the
+    // thread is idle (#2239). The thread takes a task and becomes active under the same lock, so a task that
+    // clearQueuedTasks() doesn't drop is aborted.
+    _imp->scheduler.clearQueuedTasks();
     _imp->scheduler.abortThreadedTask();
 }
 
 void
 TrackerContext::abortTracking_blocking()
 {
-    _imp->scheduler.abortThreadedTask();
+    abortTracking();
     _imp->scheduler.waitForAbortToComplete_enforce_blocking();
 }
 
@@ -1129,7 +1192,7 @@ TrackerContext::removeItemAsPythonField(const TrackMarkerPtr& item)
     std::string nodeName = getNode()->getFullyQualifiedName();
     std::string nodeFullName = appID + "." + nodeName;
     std::string err;
-    std::string script = "del " + nodeFullName + ".tracker." + item->getScriptName_mt_safe() + "\n";
+    std::string script = NATRON_PYTHON_NAMESPACE::pythonDelAttr(nodeFullName + ".tracker", item->getScriptName_mt_safe() ) + "\n";
 
     if ( !appPTR->isBackground() && !_imp->isLoading ) {
         getNode()->getApp()->printAutoDeclaredVariable(script);
@@ -1148,15 +1211,15 @@ TrackerContext::declareItemAsPythonField(const TrackMarkerPtr& item)
     std::string err;
     std::string itemName = item->getScriptName_mt_safe();
     std::stringstream ss;
+    // a track may be named with a keyword (see load()): app1.Tracker1.tracker.if is a SyntaxError
+    const std::string tracker = nodeFullName + ".tracker";
+    const std::string track = NATRON_PYTHON_NAMESPACE::pythonGetAttr(tracker, itemName);
 
-    ss << nodeFullName << ".tracker." << itemName << " = ";
-    ss << nodeFullName << ".tracker.getTrackByName(\"" << itemName + "\")\n";
-
+    ss << NATRON_PYTHON_NAMESPACE::pythonSetAttr(tracker, itemName, tracker + ".getTrackByName(\"" + itemName + "\")") << "\n";
 
     const KnobsVec& knobs = item->getKnobs();
     for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
-        ss << nodeFullName << ".tracker." << itemName << "." << (*it)->getName() << " = ";
-        ss << nodeFullName << ".tracker." << itemName << ".getParam(\"" << (*it)->getName() << "\")\n";
+        ss << NATRON_PYTHON_NAMESPACE::pythonSetAttr(track, (*it)->getName(), track + ".getParam(\"" + (*it)->getName() + "\")") << "\n";
     }
     std::string script = ss.str();
     if ( !appPTR->isBackground() && !_imp->isLoading ) {
@@ -1314,6 +1377,7 @@ TrackerContext::solveTransformParams()
     _imp->lastSolveRequest.allMarkers = markers;
     _imp->lastSolveRequest.keyframes = keyframes;
     _imp->lastSolveRequest.robustModel = robustModel;
+    _imp->lastSolveRequest.fittingErrorKind = trackerFittingErrorOfMajor( node->getEffectInstance()->getMajorVersion() );
     _imp->lastSolveRequest.maxFittingError = maxFittingError;
 
     switch (transformType) {
@@ -1586,7 +1650,7 @@ struct TrackArgsPrivate
     int start, end;
     int step;
     TimeLinePtr timeline;
-    ViewerInstance* viewer;
+    ViewerInstanceWPtr viewer;
     mv::AutoTrackPtr libmvAutotrack;
     TrackerFrameAccessorPtr fa;
     std::vector<TrackMarkerAndOptionsPtr> tracks;
@@ -1602,7 +1666,7 @@ struct TrackArgsPrivate
         , end(0)
         , step(1)
         , timeline()
-        , viewer(0)
+        , viewer()
         , libmvAutotrack()
         , fa()
         , tracks()
@@ -1622,7 +1686,7 @@ TrackArgs::TrackArgs(int start,
                      int end,
                      int step,
                      const TimeLinePtr& timeline,
-                     ViewerInstance* viewer,
+                     const ViewerInstancePtr& viewer,
                      const mv::AutoTrackPtr& autoTrack,
                      const TrackerFrameAccessorPtr& fa,
                      const std::vector<TrackMarkerAndOptionsPtr>& tracks,
@@ -1720,7 +1784,7 @@ TrackArgs::getTimeLine() const
     return _imp->timeline;
 }
 
-ViewerInstance*
+ViewerInstanceWPtr
 TrackArgs::getViewer() const
 {
     return _imp->viewer;
@@ -1816,8 +1880,6 @@ TrackScheduler::TrackScheduler(TrackerParamsProvider* paramsProvider,
     : GenericSchedulerThread()
     , _imp( new TrackSchedulerPrivate(paramsProvider, node) )
 {
-    QObject::connect( this, SIGNAL(renderCurrentFrameForViewer(ViewerInstance*)), this, SLOT(doRenderCurrentFrameForViewer(ViewerInstance*)) );
-
     setThreadName("TrackScheduler");
 }
 
@@ -1825,9 +1887,7 @@ TrackScheduler::~TrackScheduler()
 {
     // Stop the thread here, not in ~GenericSchedulerThread(): there, this object is no longer a TrackScheduler, while
     // the running thread still calls its virtual functions (GenericSchedulerThread::run())
-    if ( quitThread(false) ) {
-        waitForThreadToQuit_enforce_blocking();
-    }
+    stopThreadBeforeDestruction();
 }
 
 bool
@@ -1863,12 +1923,55 @@ TrackSchedulerPrivate::trackStepFunctor(int trackIndex,
 
 NATRON_NAMESPACE_ANONYMOUS_ENTER
 
+// See TrackScheduler::setFrameStartHookForTesting()
+std::mutex frameStartHookMutex;
+std::function<void()> frameStartHook;
+
+void
+callFrameStartHookForTesting()
+{
+    std::function<void()> hook;
+    {
+        std::lock_guard<std::mutex> lock(frameStartHookMutex);
+        hook = frameStartHook;
+    }
+    if (hook) {
+        hook();
+    }
+}
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+void
+TrackScheduler::setFrameStartHookForTesting(const std::function<void()>& hook)
+{
+    std::lock_guard<std::mutex> lock(frameStartHookMutex);
+    frameStartHook = hook;
+}
+
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// Calls f with the viewer on the main thread, if the viewer still exists then. The tracking thread never locks the
+// viewer: the viewer can be deleted during the tracking, and its last reference must be released on the main thread,
+// where it is destroyed (#3133).
+void
+callOnViewerInMainThread(const ViewerInstanceWPtr& viewer,
+                         const std::function<void (ViewerInstance&)>& f)
+{
+    QMetaObject::invokeMethod(qApp, [viewer, f]() {
+        ViewerInstancePtr v = viewer.lock();
+        if (v) {
+            f(*v);
+        }
+    }, Qt::QueuedConnection);
+}
+
 class IsTrackingFlagSetter_RAII
 {
     Q_DECLARE_TR_FUNCTIONS(TrackScheduler)
 
 private:
-    ViewerInstance* _v;
+    ViewerInstanceWPtr _v;
     EffectInstancePtr _effect;
     TrackScheduler* _base;
     bool _reportProgress;
@@ -1880,7 +1983,7 @@ public:
                               TrackScheduler* base,
                               int step,
                               bool reportProgress,
-                              ViewerInstance* viewer,
+                              const ViewerInstanceWPtr& viewer,
                               bool doPartialUpdates)
         : _v(viewer)
         , _effect(effect)
@@ -1892,15 +1995,19 @@ public:
             _base->emit_trackingStarted(step);
         }
 
-        if (viewer && doPartialUpdates) {
-            viewer->setDoingPartialUpdates(doPartialUpdates);
+        if (doPartialUpdates) {
+            callOnViewerInMainThread(viewer, [](ViewerInstance& v) {
+                v.setDoingPartialUpdates(true);
+            });
         }
     }
 
     ~IsTrackingFlagSetter_RAII()
     {
-        if (_v && _doPartialUpdates) {
-            _v->setDoingPartialUpdates(false);
+        if (_doPartialUpdates) {
+            callOnViewerInMainThread(_v, [](ViewerInstance& v) {
+                v.setDoingPartialUpdates(false);
+            });
         }
         if (_effect && _reportProgress) {
             _base->emit_trackingFinished();
@@ -1919,7 +2026,7 @@ TrackScheduler::threadLoopOnce(const GenericThreadStartArgsPtr& inArgs)
 
     ThreadStateEnum state = eThreadStateActive;
     TimeLinePtr timeline = args->getTimeLine();
-    ViewerInstance* viewer =  args->getViewer();
+    const ViewerInstanceWPtr viewer = args->getViewer();
     int end = args->getEnd();
     int start = args->getStart();
     int cur = start;
@@ -1945,6 +2052,7 @@ TrackScheduler::threadLoopOnce(const GenericThreadStartArgsPtr& inArgs)
     // than just render the whole viewer RoI
     const bool doPartialUpdates = numTracks < TRACKER_MAX_TRACKS_FOR_PARTIAL_VIEWER_UPDATE;
     int lastValidFrame = frameStep > 0 ? start - 1 : start + 1;
+    const int noFrameTracked = lastValidFrame;
     bool reportProgress = numTracks > 1 || framesCount > 1;
     EffectInstancePtr effect = _imp->getNode()->getEffectInstance();
     timeval lastProgressUpdateTime;
@@ -1965,6 +2073,13 @@ TrackScheduler::threadLoopOnce(const GenericThreadStartArgsPtr& inArgs)
             return TrackSchedulerPrivate::trackStepFunctor(i, *args, cur);
         };
         while (cur != end) {
+            callFrameStartHookForTesting();
+            // Check for abortion, also before the first frame: an abort can come before the tracking starts (#2239)
+            state = resolveState();
+            if ( (state == eThreadStateAborted) || (state == eThreadStateStopped) ) {
+                break;
+            }
+
             ///Launch parallel thread for each track using the global thread pool
             QFuture<bool> future = QtConcurrent::mapped( trackIndexes,
                                                          track );
@@ -2017,32 +2132,30 @@ TrackScheduler::threadLoopOnce(const GenericThreadStartArgsPtr& inArgs)
 
 
             ///Ok all tracks are finished now for this frame, refresh viewer if needed
-            if (isUpdateViewerOnTrackingEnabled && viewer) {
+            if ( isUpdateViewerOnTrackingEnabled && !viewer.expired() ) {
                 //This will not refresh the viewer since when tracking, renderCurrentFrame()
                 //is not called on viewers, see Gui::onTimeChanged
                 timeline->seekFrame(cur, true, 0, eTimelineChangeReasonOtherSeek);
 
                 if (enoughTimePassedToReportProgress) {
+                    std::list<RectD> updateRects;
                     if (doPartialUpdates) {
-                        std::list<RectD> updateRects;
                         args->getRedrawAreasNeeded(cur, &updateRects);
-                        viewer->setPartialUpdateParams(updateRects, isCenterViewerEnabled);
-                    } else {
-                        viewer->clearPartialUpdateParams();
                     }
-                    Q_EMIT renderCurrentFrameForViewer(viewer);
+                    callOnViewerInMainThread(viewer, [doPartialUpdates, updateRects, isCenterViewerEnabled](ViewerInstance& v) {
+                        if (doPartialUpdates) {
+                            v.setPartialUpdateParams(updateRects, isCenterViewerEnabled);
+                        } else {
+                            v.clearPartialUpdateParams();
+                        }
+                        v.renderCurrentFrame(true);
+                    });
                 }
             }
 
             if (enoughTimePassedToReportProgress && reportProgress && effect) {
                 ///Notify we progressed of 1 frame
                 Q_EMIT trackingProgress(progress);
-            }
-
-            // Check for abortion
-            state = resolveState();
-            if ( (state == eThreadStateAborted) || (state == eThreadStateStopped) ) {
-                break;
             }
         } // while (cur != end) {
     } // IsTrackingFlagSetter_RAII
@@ -2073,7 +2186,9 @@ TrackScheduler::threadLoopOnce(const GenericThreadStartArgsPtr& inArgs)
 
     //Now that tracking is done update viewer once to refresh the whole visible portion
 
-    if ( _imp->paramsProvider && _imp->paramsProvider->getUpdateViewer() ) {
+    // not if no frame was tracked (an abort before the first frame, an empty range): the timeline would move to the frame
+    // before the start
+    if ( _imp->paramsProvider && _imp->paramsProvider->getUpdateViewer() && (lastValidFrame != noFrameTracked) ) {
         //Refresh all viewers to the current frame
         timeline->seekFrame(lastValidFrame, true, 0, eTimelineChangeReasonOtherSeek);
     }
@@ -2094,13 +2209,6 @@ TrackScheduler::threadLoopOnce(const GenericThreadStartArgsPtr& inArgs)
 
     return state;
 } // >::threadLoopOnce
-
-void
-TrackScheduler::doRenderCurrentFrameForViewer(ViewerInstance* viewer)
-{
-    assert( QThread::currentThread() == qApp->thread() );
-    viewer->renderCurrentFrame(true);
-}
 
 NATRON_NAMESPACE_EXIT
 

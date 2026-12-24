@@ -1176,23 +1176,4 @@ OpenGLBackend::setEnabledDevices(const std::vector<int>& enabled)
     _pool->setDevices(enabled, maxContexts);
 }
 
-GPUSupport
-OpenGLBackend::descriptorSupport(const OFX::Host::Property::Set& props) const
-{
-    const std::string& str = props.getStringProperty(kOfxImageEffectPropOpenGLRenderSupported);
-    if (str == "needed") {
-        return GPUSupport::Needed;
-    } else if (str == "true") {
-        return (props.getStringProperty(kOfxImageEffectPropCPURenderSupported) == "false") ? GPUSupport::Needed : GPUSupport::Yes;
-    }
-
-    return GPUSupport::None;
-}
-
-GPUSupport
-OpenGLBackend::pluginSupport(const OFX::Host::ImageEffect::Instance& effect) const
-{
-    return descriptorSupport( effect.getProps() );
-}
-
 NATRON_NAMESPACE_EXIT

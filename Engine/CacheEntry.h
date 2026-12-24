@@ -32,6 +32,7 @@
 #include <cassert>
 #include <cstdio> // for std::remove
 #include <cstring> // for std::memcpy
+#include <new> // for std::bad_alloc
 #include <stdexcept>
 #include <vector>
 #ifndef _WIN32
@@ -521,11 +522,27 @@ public:
                 _backingFile.swap(other._backingFile);
                 _path = other._path;
             } else {
-                _backingFile->resize( other._buffer->size() * sizeof(DataType) );
+                // The data stays in the file, grown to the size of other (Image::ensureBounds(), #2901), with its disk
+                // space allocated before it is written, as in allocateMMAP() (#192). If that fails (the disk is full),
+                // the file is mapped again at its former size, with its data (the caller keeps its bounds).
+                const std::size_t oldBytes = _backingFile->size();
+                const std::size_t bytes = other._buffer->size() * sizeof(DataType);
+                try {
+                    _backingFile->resize(bytes);
+                    _backingFile->reserve(0, bytes);
+                } catch (const std::exception& e) {
+                    qDebug() << e.what();
+                    try {
+                        _backingFile->resize(oldBytes);
+                    } catch (const std::exception& e2) {
+                        qDebug() << e2.what();
+                    }
+                    throw std::bad_alloc();
+                }
                 assert( _backingFile->data() );
                 const char* src = (const char*)other._buffer->getData();
                 char* dst = (char*)_backingFile->data();
-                std::memcpy( dst, src, other._buffer->size() * sizeof(DataType) );
+                std::memcpy(dst, src, bytes);
             }
         }
     }
@@ -551,14 +568,13 @@ public:
         }
     }
 
-    void restoreBufferFromFile(const std::string & path, std::size_t dataOffset, AbstractCacheEntryBase* entry, bool isTileCache)
+    // tileCacheFile: the file of the tile cache that holds the data at dataOffset, null if the cache is not tiled
+    void restoreBufferFromFile(const std::string & path, std::size_t dataOffset, AbstractCacheEntryBase* entry,
+                               const TileCacheFilePtr& tileCacheFile)
     {
         _entry = entry;
-        if (isTileCache) {
-            _cacheFile = entry->getTileCacheFile(path, dataOffset);
-            if (!_cacheFile) {
-                throw std::runtime_error("Unexisting file " + path);
-            }
+        if (tileCacheFile) {
+            _cacheFile = tileCacheFile;
             _cacheFileDataOffset = dataOffset;
         }
         _path = path;
@@ -874,6 +890,12 @@ public:
         return _key;
     }
 
+    /// Gives the entry to another holder: only the Cache does it, with its lock locked (see Cache::giveToHolderOfKey())
+    void setCacheHolderID(const std::string& holderID)
+    {
+        _key.setCacheHolderID(holderID);
+    }
+
     const std::string& getFilePath() const
     {
         return _data.getFilePath();
@@ -1082,6 +1104,18 @@ public:
 
 protected:
 
+    /// The cache counts this entry by the data size of its params, not by size() (sizeForCacheAccounting()): its
+    /// data is in a file of a non-tiled cache. The bitmap of an Image is then not counted.
+    bool isCountedByParams() const
+    {
+        return isCountedByParams( _data.getStorageMode() );
+    }
+
+    /// the same, for data stored in storage
+    bool isCountedByParams(StorageModeEnum storage) const
+    {
+        return (storage == eStorageModeDisk) && _cache && !_cache->isTileCache();
+    }
 
     void swapBuffer(CacheEntryHelper<DataType, KeyType, ParamsType>& other)
     {
@@ -1112,11 +1146,7 @@ private:
      **/
     std::size_t sizeForCacheAccounting(StorageModeEnum storage) const
     {
-        if ( (storage == eStorageModeDisk) && _cache && !_cache->isTileCache() ) {
-            return getSizeInBytesFromParams();
-        }
-
-        return size();
+        return isCountedByParams(storage) ? getSizeInBytesFromParams() : size();
     }
 
     virtual TileCacheFilePtr allocTile(std::size_t *dataOffset) OVERRIDE FINAL
@@ -1208,7 +1238,18 @@ private:
         if (!isTileCache && !CacheAPI::fileExists(path) ) {
             throw std::runtime_error("Cache restore, no such file: " + path);
         }
-        _data.restoreBufferFromFile(path, offset, this, isTileCache);
+        TileCacheFilePtr tileCacheFile;
+        if (isTileCache) {
+            // the getTileCacheFile() of this class (final), not a virtual call through the Buffer's entry: gcc 13
+            // devirtualized that one speculatively to the override of another entry type that shares the Buffer
+            // (FrameEntry's, in Cache<Image>::restore()), and warned (-Warray-bounds) that it read that type from an
+            // Image (#2771)
+            tileCacheFile = getTileCacheFile(path, offset);
+            if (!tileCacheFile) {
+                throw std::runtime_error("Unexisting file " + path);
+            }
+        }
+        _data.restoreBufferFromFile(path, offset, this, tileCacheFile);
     }
 
 protected:

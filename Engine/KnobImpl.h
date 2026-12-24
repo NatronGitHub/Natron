@@ -460,6 +460,7 @@ Knob<T>::evaluateExpression_pod(double time,
         //Strings should always fall here
         *value = 0.;
     }
+    Py_DECREF(ret); //< new ref
 
     return true;
 }
@@ -1208,12 +1209,12 @@ Knob<T>::setValue(const T & v,
     } // if ( holder && (reason == eValueChangedReasonPluginEdited) && getKnobGuiPointer() && getCanUndo() ) {
 
 
-    if ( holder && !holder->isSetValueCurrentlyPossible() ) {
+    if ( holder && ( !holder->isSetValueCurrentlyPossible() || holdForDiskRender() ) ) {
         ///If we cannot set value, queue it
         if ( holder && getEvaluateOnChange() ) {
             //We explicitly abort rendering now and do not wait for it to be done in EffectInstance::evaluate()
             //because the actual value change (which will call evaluate()) may arise well later
-            holder->abortAnyEvaluation();
+            holder->abortAnyEvaluationForValueChange();
         }
 
         KnobHelper::ValueChangedReturnCodeEnum returnValue;
@@ -1662,12 +1663,12 @@ Knob<T>::setValueAtTime(double time,
     keyframeSet_virtual(dimension, time);
 
 
-    if ( holder && !holder->isSetValueCurrentlyPossible() ) {
+    if ( holder && ( !holder->isSetValueCurrentlyPossible() || holdForDiskRender() ) ) {
         ///If we cannot set value, queue it
         if ( holder && getEvaluateOnChange() ) {
             //We explicitly abort rendering now and do not wait for it to be done in EffectInstance::evaluate()
             //because the actual value change (which will call evaluate()) may arise well later
-            holder->abortAnyEvaluation();
+            holder->abortAnyEvaluationForValueChange();
         }
 
         QueuedSetValueAtTimePtr qv = std::make_shared<QueuedSetValueAtTime>( time, view, dimension, v, *newKey, reason, isValueChangesBlocked() );
@@ -3115,6 +3116,11 @@ template <typename T>
 bool
 Knob<T>::dequeueValuesSet(bool disableEvaluation)
 {
+    if ( holdForDiskRender() ) {
+        // still held, also when the values were queued for another reason: set when the render ends
+        // (KnobHelper::takeKnobsHeldForDiskRender())
+        return false;
+    }
     std::map<int, ValueChangedReasonEnum> dimensionChanged;
     bool ret = false;
     std::size_t queuedCount = 0;

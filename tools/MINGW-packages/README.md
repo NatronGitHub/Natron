@@ -58,9 +58,9 @@ Clone the Natron source in the MSYS2 UCRT64 shell, and download the OpenColorIO 
 git clone https://github.com/NatronGitHub/Natron
 cd Natron
 git submodule update --init --recursive
-wget https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6.tar.gz
-tar xvf Natron-v2.6.tar.gz
-mv OpenColorIO-Configs-Natron-v2.6 OpenColorIO-Configs
+wget https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6_r2.tar.gz
+tar xvf Natron-v2.6_r2.tar.gz
+mv OpenColorIO-Configs-Natron-v2.6_r2 OpenColorIO-Configs
 ```
 
 Then open ``CMakeLists.txt`` from the Natron source folder in Qt Creator and select the ``Natron UCRT64`` kit. Under ``Projects`` => ``Natron UCRT64`` => ``Run`` => ``Environment``, add ``PYTHONHOME`` with the value ``C:\msys64\ucrt64``, and ``PYTHONLEGACYWINDOWSDLLLOADING`` with the value ``1`` (MSYS2's Python otherwise ignores ``PATH`` when it loads its DLLs, see #1147). Natron also needs ``C:\msys64\ucrt64\bin`` in ``PATH`` to find its DLLs.
@@ -175,13 +175,13 @@ For CLANGARM64, run the workflow with `msystem` set to `CLANGARM64` (or `both`):
    A fork can upload the zip to a release with the same tag on the fork. A branch or tag that pins a version older than 30 days, and not among the two newest, loses its zip: it then needs a rebuilt one (RB-2.5's `20240516-1` was already missing on 2026-11-30).
 5. Run "Build Installer" on the branch and check that it finds the zip and that the plug-ins load. Then merge the branch.
 
-Until the new zip is published, every installer run on that branch fails, unless it is given the artifact of step 2 with `pacman_repo_run_id`. Publish the zip before merging: the weekly run (below) can't take an artifact.
+Until the new zip is published, every installer run on that branch fails, unless it is given the artifact of step 2 (kept 14 days) with `pacman_repo_run_id`. Publish the zip before merging: the weekly run (below) can't take an artifact.
 
 ### The weekly installer build
 
 `build_installer.yml` also runs every Sunday at 06:17 UTC (`schedule:`; GitHub runs it on the default branch, RB-2.6), in UCRT64 and CLANGARM64 (x86_64 and ARM64 packages), GPL only, like the tag runs. It is never skipped, even if the branch didn't change, because `setup-msys2` updates MSYS2 (`update: true`) on every run: the weekly run is what finds an MSYS2 change that breaks the installer (e.g. a soname bump under the pinned packages, see "When to rebuild the package repository") before a release does.
 
-It uses the published zips of the pinned version (`natron_package_repo-<version>.zip` and `natron_package_repo-clangarm64-<version>.zip`), like the tag runs, and fails with an error naming the zip if it isn't on the `windows-mingw-package-repo` release. It doesn't build the package repository itself: that would add 1 to 3 hours of Windows runner time to the installer's (up to 5 hours), every week, and would test packages that are not the ones a release ships. Publishing the zip (step 4 above) fixes such a failure. The installer (`<name>-Setup.exe`), the portable zip (its files at its root, no Setup.exe in it), the test results, the unit-test failures and the comparison with the previous installer are workflow artifacts, kept 14 days for the weekly runs (90 days for the manual and tag runs); on pre-release tags, the installer, the portable zip and the test results are also attached to the GitHub pre-release. A manual run cancels the previous manual run of the same branch, but never a weekly or tag run.
+It uses the published zips of the pinned version (`natron_package_repo-<version>.zip` and `natron_package_repo-clangarm64-<version>.zip`), like the tag runs, and fails with an error naming the zip if it isn't on the `windows-mingw-package-repo` release. It doesn't build the package repository itself: that would add 1 to 3 hours of Windows runner time to the installer's (up to 5 hours), every week, and would test packages that are not the ones a release ships. Publishing the zip (step 4 above) fixes such a failure. The installer (`<name>-Setup.exe`), the portable zip (its files at its root, no Setup.exe in it), the test results, the unit-test failures and the comparison with the previous installer are workflow artifacts, kept 14 days; on pre-release tags, the installer, the portable zip and the test results are also attached to the GitHub pre-release. A manual run cancels the previous manual run of the same branch, but never a weekly or tag run.
 
 Nothing builds the package repository itself on a schedule (`build_pacman_repo.yml` runs by hand and for `v*` tags), so a PKGBUILD that breaks against a newer MSYS2 is only seen at its next rebuild.
 
@@ -191,7 +191,6 @@ Native ARM64 Natron (#1494) uses MSYS2's CLANGARM64 environment: clang, libc++, 
 
 What is built differently there:
 - `qt5-base`: Natron's, with the QMutex fix (see the table above).
-- `natron_libraw-*`: `-lomp` is added to the link with clang, as MSYS2's libraw does.
 - `natron_libtiff-lgpl`: `prepare()` runs `autoreconf -fiv` with clang, as MSYS2's libtiff does (libtool's clang support).
 - `build-Windows-installer.sh`: Setup.exe is compiled with `/DNatronArch=arm64`.
 

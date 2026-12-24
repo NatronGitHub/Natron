@@ -399,6 +399,8 @@ the last control point and the first control point and the Bezier will be render
 Returns whether the tangents of the feather point at the given *index* (zero-based) are broken,
 see :func:`setFeatherPointBroken<NatronEngine.BezierCurve.setFeatherPointBroken>`.
 
+.. versionadded:: 2.6
+
 
 
 .. method:: BezierCurve.isPointBroken(index)
@@ -408,6 +410,8 @@ see :func:`setFeatherPointBroken<NatronEngine.BezierCurve.setFeatherPointBroken>
 
 Returns whether the tangents of the control point at the given *index* (zero-based) are broken,
 see :func:`setPointBroken<NatronEngine.BezierCurve.setPointBroken>`.
+
+.. versionadded:: 2.6
 
 
 
@@ -569,6 +573,8 @@ Breaks the tangents of the feather point at the given *index* (zero-based), or a
 if *broken* is False, as :func:`setPointBroken<NatronEngine.BezierCurve.setPointBroken>` does for the
 control point. The Viewer breaks the tangents of the control point and of its feather point together.
 
+.. versionadded:: 2.6
+
 
 
 .. method:: BezierCurve.setOpacity(opacity, time)
@@ -626,3 +632,5 @@ if *broken* is False. The tangents of a point that is not broken are realigned w
 they are read and rendered: e.g. a point at (50, 20) whose tangents
 :func:`setPointAtIndex<NatronEngine.BezierCurve.setPointAtIndex>` set to (30, 35) and (75, 20)
 keeps them only if they are broken. The broken state is not animated, and is saved with the project.
+
+.. versionadded:: 2.6

@@ -90,9 +90,8 @@ natron.quit(0)
 PYPLUG_VERSION = b"<PythonModuleVersion>%d</PythonModuleVersion>"
 # the line of the project load (ProjectPrivate::restoreFromSerialization()) for the updated PyPlug
 PYPLUG_UPDATED = "uses the installed version 2; the project, saved by a Natron older than 2.6, has version 1."
-# the minor Natron version of the saved project (that of the Natron that runs the test), and that of an older project
+# the minor Natron version of the saved project (that of the Natron that runs the test)
 SAVED_BY = re.compile(rb"<VersionMinor>\d+</VersionMinor>")
-SAVED_BY_25 = b"<VersionMinor>5</VersionMinor>"
 
 # The first line of each case's -l script: the lock of the loaded project exists
 CHECK_LOCK = """
@@ -148,8 +147,9 @@ def main(argv):
         if len(SAVED_BY.findall(saved)) != 1:
             print("FAILED: the saved project does not have its Natron version (%s) once" % SAVED_BY.pattern.decode())
             return 1
-        # an older project, saved by Natron 2.5 with version 1 of the PyPlug
-        saved = SAVED_BY.sub(SAVED_BY_25, saved.replace(PYPLUG_VERSION % 2, PYPLUG_VERSION % 1))
+        # an older project, saved by Natron 2.5 (its header and its nodes) with version 1 of the PyPlug
+        saved = natronrunner.saved_by_natron25(saved.decode("utf-8")).encode("utf-8")
+        saved = saved.replace(PYPLUG_VERSION % 2, PYPLUG_VERSION % 1)
         with open(project, "wb") as f:
             f.write(saved)
         ok = True

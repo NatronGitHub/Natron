@@ -26,6 +26,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <algorithm>
 #include <iostream>
 #include <list>
@@ -59,10 +60,12 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPushButton>
+#include <QStyleHints>
 #include <QTextEdit>
 #include <QTreeWidget>
 #include <QUndoStack>
 #include <QWheelEvent>
+#include <QWindow>
 
 #include "Global/Enums.h"
 #include "Global/GlobalDefines.h"
@@ -88,10 +91,17 @@
 #include "Gui/NodeGui.h"
 #include "Gui/TimeLineGui.h"
 #include "Gui/QtEnumConvert.h"
+#include "Gui/SpinBox.h" // KnobSpinBox::endKeptEdits()
 #include "Gui/ViewerGL.h"
 #include "Gui/ViewerTab.h"
 
 #define NATRON_GUI_TEST_PYTHON_MODULE_NAME "NatronGuiTest"
+
+// QtGui's entry point for a mouse event of the window system (synchronous delivery), which QTest's mouse functions
+// use (qtestmouse.h declares it, in Qt 5.15 and Qt 6): see penEvent()'s windowSystem argument.
+Q_GUI_EXPORT void qt_handleMouseEvent(QWindow* window, const QPointF& local, const QPointF& global,
+                                      Qt::MouseButtons state, Qt::MouseButton button, QEvent::Type type,
+                                      Qt::KeyboardModifiers mods, int timestamp);
 
 NATRON_NAMESPACE_ENTER
 
@@ -119,8 +129,10 @@ struct GuiTestState
     std::vector<std::pair<QPointer<QWidget>, QPointer<QWidget> > > deactivated;
     std::vector<QPointer<QWidget> > openedSubmenus; // submenus opened by a menu answer (not answered again)
     QPointer<QDrag> drag; // the drag of GuiTest::execDrag(), until it is dropped
+    Qt::DropActions dragActions; // its supported actions (QDrag::supportedActions() is set by QDrag::exec() only)
     QPointer<QWidget> dragOver; // the widget the drag is over (for DragEnter/DragLeave)
     bool dragAccepted; // whether dragOver accepted the last DragEnter/DragMove (else it gets no Drop)
+    int windowSystemTimestamp; // the timestamp of the last penEvent(windowSystem=True), in ms
     int quitHoldMs; // see holdQuitAfterGuiClosing()
     bool quitHoldAfterProjectReset;
 
@@ -137,8 +149,10 @@ struct GuiTestState
         , deactivated()
         , openedSubmenus()
         , drag()
+        , dragActions(Qt::MoveAction)
         , dragOver()
         , dragAccepted(false)
+        , windowSystemTimestamp(0)
         , quitHoldMs(0)
         , quitHoldAfterProjectReset(false)
     {
@@ -212,6 +226,9 @@ buttonFromName(const QString& name,
 
     return false;
 }
+
+// the dynamic property where setMessageBoxTitle() keeps the title of a QMessageBox
+const char* const kMessageBoxTitleProperty = "_natron_messageBoxTitle";
 
 void
 recordDialog(const char* type,
@@ -393,7 +410,9 @@ handleWindow(QWidget* window)
         return;
     }
     const bool isMenu = (window->windowType() == Qt::Popup);
-    const QString title = window->windowTitle();
+    // the title that setMessageBoxTitle() kept (a QMessageBox has none on macOS), else the window's
+    const QVariant requestedTitle = window->property(kMessageBoxTitleProperty);
+    const QString title = requestedTitle.isValid() ? requestedTitle.toString() : window->windowTitle();
     const QString text = isMenu ? QString::fromUtf8( window->metaObject()->className() ) : dialogText(window);
     std::string answer;
     {
@@ -1226,9 +1245,10 @@ updateHovered(QWidget* w,
 // FocusOut and FocusIn events, as when the user clicks or types in another widget. They are synthetic: the
 // window is not activated and QApplication::focusWidget() does not change (NATRON_TEST_NO_FOCUS), but the
 // widgets react as usual, e.g. the node graph becomes the "last focused graph" (paste, render with F7) and a
-// panel's undo stack becomes active.
+// panel's undo stack becomes active. reason is that of the FocusIn (Qt::MouseFocusReason for the focus of a wheel).
 void
-updateFocused(QWidget* w)
+updateFocused(QWidget* w,
+              Qt::FocusReason reason = Qt::OtherFocusReason)
 {
     QPointer<QWidget>& focused = state().focused;
 
@@ -1253,8 +1273,35 @@ updateFocused(QWidget* w)
         QFocusEvent out(QEvent::FocusOut, Qt::OtherFocusReason);
         QCoreApplication::sendEvent(old.data(), &out);
     }
-    QFocusEvent in(QEvent::FocusIn, Qt::OtherFocusReason);
+    QFocusEvent in(QEvent::FocusIn, reason);
     QCoreApplication::sendEvent(w, &in);
+    if (focused != w) {
+        // w refused the focus in its FocusIn (GuiTest::clearFocus()), as a field does for the focus of a wheel
+        return;
+    }
+    // as Gui::onFocusChanged() at a real focus change: the edit kept by another field ends
+    KnobSpinBox::endKeptEdits(w);
+}
+
+// The synthetic focus given to w (with a FocusIn of reason), as the real focus in an active window. In a window
+// deactivated by setWindowActive(), the widget gets it only when the window is activated again (setFocus() in an
+// inactive window activates nothing).
+void
+giveSyntheticFocus(QWidget* w,
+                   Qt::FocusReason reason)
+{
+    QWidget* window = w->window();
+    bool inDeactivated = false;
+    std::vector<std::pair<QPointer<QWidget>, QPointer<QWidget> > >& deactivated = state().deactivated;
+    for (std::size_t i = 0; i < deactivated.size(); ++i) {
+        if ( deactivated[i].first == window ) {
+            deactivated[i].second = w;
+            inDeactivated = true;
+        }
+    }
+    if (!inDeactivated) {
+        updateFocused(w, reason);
+    }
 }
 
 // A synthetic WindowActivate, once, to the widget of a press in a window that is not active, as the window
@@ -1287,7 +1334,7 @@ sendDragEvent(QWidget* w,
     QPointer<QWidget>& over = state().dragOver;
     bool& accepted = state().dragAccepted;
     const QMimeData* data = drag->mimeData();
-    const Qt::DropActions actions = drag->supportedActions();
+    const Qt::DropActions actions = state().dragActions;
     const Qt::MouseButtons buttons = state().pressedButtons;
 
     while ( w && !w->acceptDrops() && !w->isWindow() ) {
@@ -1335,15 +1382,16 @@ py_penEvent(PyObject* /*self*/,
             PyObject* args,
             PyObject* kwds)
 {
-    static const char* kwlist[] = { "target", "type", "x", "y", "button", "modifiers", 0 };
+    static const char* kwlist[] = { "target", "type", "x", "y", "button", "modifiers", "windowSystem", 0 };
     const char* targetName = 0;
     const char* typeStr = 0;
     double x = 0., y = 0.;
     const char* buttonStr = "left";
     const char* modsStr = "";
+    int windowSystem = 0;
 
-    if ( !PyArg_ParseTupleAndKeywords(args, kwds, "ssdd|ss", const_cast<char**>(kwlist),
-                                      &targetName, &typeStr, &x, &y, &buttonStr, &modsStr) ) {
+    if ( !PyArg_ParseTupleAndKeywords(args, kwds, "ssdd|ssp", const_cast<char**>(kwlist),
+                                      &targetName, &typeStr, &x, &y, &buttonStr, &modsStr, &windowSystem) ) {
         return 0;
     }
     QPointF pos;
@@ -1369,14 +1417,25 @@ py_penEvent(PyObject* /*self*/,
     } else if (type == "release") {
         evType = QEvent::MouseButtonRelease;
         pressed &= ~Qt::MouseButtons(button);
-    } else if (type == "doubleclick") {
+    } else if ( (type == "doubleclick") && !windowSystem ) {
         // the second press of a double click (Qt sends press, release, double click, release)
         evType = QEvent::MouseButtonDblClick;
         pressed |= button;
     } else {
-        PyErr_Format(PyExc_ValueError, "unknown pen event type %s (press, doubleclick, move or release)", typeStr);
+        PyErr_Format(PyExc_ValueError, "unknown pen event type %s (press, doubleclick, move or release; "
+                                       "no doubleclick with windowSystem=True)", typeStr);
 
         return 0;
+    }
+    QWindow* handle = 0;
+    if (windowSystem) {
+        handle = w->window()->windowHandle();
+        if ( !handle || state().drag ) {
+            PyErr_Format(PyExc_RuntimeError, "penEvent(windowSystem=True): %s", handle ? "a drag is in progress" :
+                         "the window of the target has no native window");
+
+            return 0;
+        }
     }
     const QPoint global = w->mapToGlobal( pos.toPoint() );
     // the substitute of QCursor::pos() in test mode
@@ -1403,8 +1462,20 @@ py_penEvent(PyObject* /*self*/,
 
         Py_RETURN_NONE;
     }
-    QMouseEvent e( evType, pos, QPointF(global), button, pressed, mods );
-    QCoreApplication::sendEvent(w, &e);
+    if (handle) {
+        // Through QGuiApplication, as a mouse event of the window system: Qt updates its own record of the pointer
+        // (QMenu reads it in Qt 6) and its button state, drops a move to the same position, and delivers the event
+        // to the active popup if there is one, else to the widget under the pointer in that window. A press comes
+        // later than the double-click interval after the previous one, so that Qt never makes it a double click.
+        int& timestamp = state().windowSystemTimestamp;
+        const int doubleClickInterval = QGuiApplication::styleHints()->mouseDoubleClickInterval();
+        timestamp += (evType == QEvent::MouseButtonPress) ? doubleClickInterval + 1 : 1;
+        qt_handleMouseEvent( handle, QPointF( handle->mapFromGlobal(global) ), QPointF(global), pressed, button, evType,
+                             mods, timestamp );
+    } else {
+        QMouseEvent e( evType, pos, QPointF(global), button, pressed, mods );
+        QCoreApplication::sendEvent(w, &e);
+    }
     QCoreApplication::processEvents();
 
     Py_RETURN_NONE;
@@ -1636,17 +1707,29 @@ py_draftRender(PyObject* /*self*/,
     return PyBool_FromLong( gui && gui->isDraftRenderEnabled() );
 }
 
-// setFocus(target): a programmatic QWidget::setFocus() on target (as for penEvent()), resolved through its focus
-// proxies: what a Python callback or Natron's code can do during a drag, which no user action can. With the synthetic
-// focus, the synthetic focus moves as the real one would (in a window deactivated by setWindowActive(), only when it
-// is activated again).
+// setFocus(target, reason='other'): a programmatic QWidget::setFocus() on target (as for penEvent()), resolved through
+// its focus proxies: what a Python callback or Natron's code can do during a drag, which no user action can. With
+// reason 'mouse', the focus that Qt gives for a mouse wheel over a widget that accepts it (Qt::WheelFocus), which the
+// harness's wheel events don't give (they are not spontaneous). With the synthetic focus, the synthetic focus moves as
+// the real one would (in a window deactivated by setWindowActive(), only when it is activated again).
 PyObject*
 py_setFocus(PyObject* /*self*/,
             PyObject* args)
 {
     const char* targetName = 0;
+    const char* reasonName = "other";
 
-    if ( !PyArg_ParseTuple(args, "s", &targetName) ) {
+    if ( !PyArg_ParseTuple(args, "s|s", &targetName, &reasonName) ) {
+        return 0;
+    }
+    Qt::FocusReason reason;
+    if (std::strcmp(reasonName, "other") == 0) {
+        reason = Qt::OtherFocusReason;
+    } else if (std::strcmp(reasonName, "mouse") == 0) {
+        reason = Qt::MouseFocusReason;
+    } else {
+        PyErr_Format(PyExc_ValueError, "setFocus(): unknown reason %s (other, mouse)", reasonName);
+
         return 0;
     }
     QWidget* w = findTarget(targetName);
@@ -1657,9 +1740,9 @@ py_setFocus(PyObject* /*self*/,
         w = w->focusProxy();
     }
     if ( GuiApplicationManager::isGuiTestNoFocus() ) {
-        GuiTest::focusGivenByMouse(w); // the same rule as the focus that the mouse gives
+        giveSyntheticFocus(w, reason); // the same rule as the focus that the mouse gives
     } else {
-        w->setFocus(Qt::OtherFocusReason);
+        w->setFocus(reason);
     }
     QCoreApplication::processEvents();
 
@@ -1708,10 +1791,12 @@ py_setWindowActive(PyObject* /*self*/,
     } else if ( it != s.deactivated.end() ) {
         QPointer<QWidget> focus = it->second;
         s.deactivated.erase(it);
-        if (focus && !s.focused) {
+        if ( focus && !s.focused && focus->isVisible() ) {
+            // as QApplication::setActiveWindow(): no FocusIn for a widget hidden meanwhile
             s.focused = focus;
             QFocusEvent in(QEvent::FocusIn, Qt::ActiveWindowFocusReason);
             QCoreApplication::sendEvent(focus.data(), &in);
+            KnobSpinBox::endKeptEdits( focus.data() ); // as Gui::onFocusChanged()
         }
     }
     QCoreApplication::processEvents();
@@ -1914,6 +1999,20 @@ py_clearMessageLog(PyObject* /*self*/,
 
 // ----------------------------------------------------------------- Node Graph (#2316)
 
+// the node UI of the node named nodeName (its fully qualified name), or NULL with a Python error set
+NodeGuiPtr
+nodeGuiFromName(const char* nodeName)
+{
+    GuiAppInstancePtr app = std::dynamic_pointer_cast<GuiAppInstance>( appPTR->getTopLevelInstance() );
+    NodePtr node = app ? app->getNodeByFullySpecifiedName(nodeName) : NodePtr();
+    NodeGuiPtr nodeUi = node ? std::dynamic_pointer_cast<NodeGui>( node->getNodeGui() ) : NodeGuiPtr();
+    if (!nodeUi) {
+        PyErr_Format(PyExc_ValueError, "no node named %s in a node graph", nodeName);
+    }
+
+    return nodeUi;
+}
+
 // getEdgeLine(node, inputNb): the arrow of an input of a node (inputNb >= 0), or its output arrow (-1), as
 // ((x1, y1), (x2, y2)) in the node graph coordinates of penEvent() (those of Effect.getPosition()): (x1, y1)
 // is the end at the node (the arrow head of an input), (x2, y2) the other end (the source node, or the tail
@@ -1929,15 +2028,11 @@ py_getEdgeLine(PyObject* /*self*/,
     if ( !PyArg_ParseTuple(args, "si", &nodeName, &inputNb) ) {
         return 0;
     }
-    GuiAppInstancePtr app = std::dynamic_pointer_cast<GuiAppInstance>( appPTR->getTopLevelInstance() );
-    NodePtr node = app ? app->getNodeByFullySpecifiedName(nodeName) : NodePtr();
-    NodeGuiPtr nodeUi = node ? std::dynamic_pointer_cast<NodeGui>( node->getNodeGui() ) : NodeGuiPtr();
+    NodeGuiPtr nodeUi = nodeGuiFromName(nodeName);
     if (!nodeUi) {
-        PyErr_Format(PyExc_ValueError, "no node named %s in a node graph", nodeName);
-
         return 0;
     }
-    if ( (inputNb < -1) || ( inputNb >= node->getNInputs() ) ) {
+    if ( (inputNb < -1) || ( inputNb >= nodeUi->getNode()->getNInputs() ) ) {
         PyErr_Format(PyExc_ValueError, "%s has no input %d", nodeName, inputNb);
 
         return 0;
@@ -1952,6 +2047,90 @@ py_getEdgeLine(PyObject* /*self*/,
     const QPointF p2 = root ? edge->mapToItem( root, edge->line().p2() ) : edge->mapToScene( edge->line().p2() );
 
     return Py_BuildValue( "((dd)(dd))", p1.x(), p1.y(), p2.x(), p2.y() );
+}
+
+// the arrow of an input of a node, from the arguments (node, inputNb), or NULL with a Python error set
+Edge*
+inputArrowFromArgs(PyObject* args)
+{
+    const char* nodeName = 0;
+    int inputNb = 0;
+
+    if ( !PyArg_ParseTuple(args, "si", &nodeName, &inputNb) ) {
+        return 0;
+    }
+    NodeGuiPtr nodeUi = nodeGuiFromName(nodeName);
+    if (!nodeUi) {
+        return 0;
+    }
+    const bool hasInput = (inputNb >= 0) && ( inputNb < nodeUi->getNode()->getNInputs() );
+    Edge* edge = hasInput ? nodeUi->getInputArrow(inputNb) : 0;
+    if (!edge) {
+        PyErr_Format(PyExc_ValueError, "%s has no input %d", nodeName, inputNb);
+    }
+
+    return edge;
+}
+
+// isEdgeDashed(node, inputNb): whether the arrow of an input of a node is drawn dashed.
+PyObject*
+py_isEdgeDashed(PyObject* /*self*/,
+                PyObject* args)
+{
+    Edge* edge = inputArrowFromArgs(args);
+
+    return edge ? PyBool_FromLong( edge->isDashed() ) : 0;
+}
+
+// isEdgeFaded(node, inputNb): whether the arrow of an input of a node is drawn faded (an optional input).
+PyObject*
+py_isEdgeFaded(PyObject* /*self*/,
+               PyObject* args)
+{
+    Edge* edge = inputArrowFromArgs(args);
+
+    return edge ? PyBool_FromLong( edge->isFaded() ) : 0;
+}
+
+// getEdgeStyle(node, inputNb): how the arrow of an input of a node (or its output arrow, -1, or the connection hint
+// of its node graph to an input, -2, or from an output, -3) is drawn.
+PyObject*
+py_getEdgeStyle(PyObject* /*self*/,
+                PyObject* args)
+{
+    const char* nodeName = 0;
+    int inputNb = 0;
+
+    if ( !PyArg_ParseTuple(args, "si", &nodeName, &inputNb) ) {
+        return 0;
+    }
+    NodeGuiPtr nodeUi = nodeGuiFromName(nodeName);
+    if (!nodeUi) {
+        return 0;
+    }
+    if ( (inputNb < -3) || ( inputNb >= nodeUi->getNode()->getNInputs() ) ) {
+        PyErr_Format(PyExc_ValueError, "%s has no input %d", nodeName, inputNb);
+
+        return 0;
+    }
+    Edge* edge;
+    if (inputNb >= 0) {
+        edge = nodeUi->getInputArrow(inputNb);
+    } else if (inputNb == -1) {
+        edge = nodeUi->getOutputArrow();
+    } else {
+        edge = nodeUi->getDagGui()->getHintEdge(inputNb == -2);
+    }
+    if (!edge) {
+        PyErr_Format(PyExc_ValueError, "%s has no arrow %d", nodeName, inputNb);
+
+        return 0;
+    }
+    const QColor& c = edge->getDefaultColor();
+
+    return Py_BuildValue( "{s:d,s:(dddd),s:d}", "width", edge->pen().widthF(),
+                          "color", c.redF(), c.greenF(), c.blueF(), c.alphaF(),
+                          "dpiScale", appPTR->getLogicalDPIXRATIO() );
 }
 
 // getVisibleRect(graph="NodeGraph"): the part of a node graph shown in its view, as (x, y, width, height) in
@@ -2068,7 +2247,7 @@ PyMethodDef guiTestMethods[] = {
       "getTimelineKeyframes() -> list of int\n"
       "The frames of the keyframe marks of the timeline, one per key of a parameter of an open settings panel." },
     { "penEvent", (PyCFunction)(void (*)(void))py_penEvent, METH_VARARGS | METH_KEYWORDS,
-      "penEvent(target, type, x, y, button='left', modifiers='')\n"
+      "penEvent(target, type, x, y, button='left', modifiers='', windowSystem=False)\n"
       "Send a mouse event to target: a viewer (its node script name), at the canvas coordinates (x, y); "
       "the node graph ('nodeGraph' or 'NodeGraph') or another node graph by its object name, at the node "
       "graph coordinates (x, y) (as Effect.getPosition()); the Curve Editor ('curveEditor') at the curve "
@@ -2077,6 +2256,7 @@ PyMethodDef guiTestMethods[] = {
       "coordinates of getTreeItemPosition()). "
       "type is 'press', 'doubleclick', 'move' or 'release'; button is 'left', 'middle', 'right' or 'none' (the button "
       "of a press or release; a move has the pressed buttons); modifiers is e.g. 'Shift+Ctrl'. "
+      "windowSystem=True delivers the event through QGuiApplication, as one of the window system (no doubleclick). "
       "The real cursor is not moved." },
     { "sendKey", py_sendKey, METH_VARARGS,
       "sendKey(target, keys)\n"
@@ -2098,9 +2278,10 @@ PyMethodDef guiTestMethods[] = {
       "draftRender() -> bool\n"
       "Whether the viewers render in draft mode, as during a drag of an overlay." },
     { "setFocus", py_setFocus, METH_VARARGS,
-      "setFocus(target)\n"
+      "setFocus(target, reason='other')\n"
       "A programmatic setFocus() on target (as for penEvent()), as a Python callback or Natron's code can do during a "
-      "drag, which no user action can; the synthetic focus follows." },
+      "drag, which no user action can; the synthetic focus follows. reason 'mouse' gives the focus that Qt gives for a "
+      "mouse wheel (Qt::MouseFocusReason)." },
     { "setWindowActive", py_setWindowActive, METH_VARARGS,
       "setWindowActive(target, active)\n"
       "Deactivate the window of target (active False), as when the user switches to another application: its focus "
@@ -2138,6 +2319,19 @@ PyMethodDef guiTestMethods[] = {
       "The arrow of the input inputNb of node (its fully qualified name), or its output arrow (inputNb -1), in "
       "the node graph coordinates of penEvent(): (x1, y1) is the end at the node, (x2, y2) the other end. "
       "None if the arrow is hidden." },
+    { "isEdgeDashed", py_isEdgeDashed, METH_VARARGS,
+      "isEdgeDashed(node, inputNb) -> bool\n"
+      "Whether the arrow of the input inputNb of node (its fully qualified name) is drawn dashed." },
+    { "isEdgeFaded", py_isEdgeFaded, METH_VARARGS,
+      "isEdgeFaded(node, inputNb) -> bool\n"
+      "Whether the arrow of the input inputNb of node (its fully qualified name) is drawn faded, as that of an "
+      "optional input." },
+    { "getEdgeStyle", py_getEdgeStyle, METH_VARARGS,
+      "getEdgeStyle(node, inputNb) -> dict\n"
+      "How the arrow of the input inputNb of node (its fully qualified name), its output arrow (inputNb -1), or the "
+      "connection hint of its node graph to an input (-2) or from an output (-3), is drawn when it is not selected, "
+      "highlighted or rendering: width (the pen width), color (r, g, b, a), from 0 to 1, and dpiScale (the interface "
+      "scale that the width preference is multiplied by)." },
     { "getVisibleRect", py_getVisibleRect, METH_VARARGS,
       "getVisibleRect(graph='NodeGraph') -> (x, y, width, height)\n"
       "The part of a node graph (as for penEvent()) shown in its view, in the node graph coordinates of "
@@ -2217,7 +2411,31 @@ const char* guiTestPythonSource =
     "        penEvent(target, 'move', x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 'none', modifiers)\n"
     "    penEvent(target, 'release', x1, y1, button, modifiers)\n"
     "\n"
+    "class _StderrTee(object):\n"
+    "    \"\"\"The sys.stderr of a test: it writes to the terminal and keeps the text, for stderrText().\"\"\"\n"
+    "    def __init__(self, stream):\n"
+    "        self._stream = stream\n"
+    "        self.value = ''\n"
+    "    def write(self, txt):\n"
+    "        self.value += txt\n"
+    "        return self._stream.write(txt)\n"
+    "    def __getattr__(self, name):\n"
+    "        return getattr(self._stream, name)\n"
+    "\n"
+    "_stderr = None\n"
+    "\n"
+    "def stderrText():\n"
+    "    \"\"\"What was written to sys.stderr since the test started or since clearStderrText(), the Python\n"
+    "    tracebacks that Natron prints included (not what C++ code writes to the standard error).\"\"\"\n"
+    "    return _stderr.value if _stderr is not None else ''\n"
+    "\n"
+    "def clearStderrText():\n"
+    "    \"\"\"Forget what stderrText() returns.\"\"\"\n"
+    "    if _stderr is not None:\n"
+    "        _stderr.value = ''\n"
+    "\n"
     "def _run(path, timeout=0):\n"
+    "    global _stderr\n"
     "    import faulthandler, os, sys, traceback\n"
     "    import NatronGui\n"
     "    saved = (sys.stdout, sys.stderr)\n"
@@ -2225,7 +2443,8 @@ const char* guiTestPythonSource =
     "    if sys.__stdout__ is not None:\n"
     "        sys.stdout = sys.__stdout__\n"
     "    if sys.__stderr__ is not None:\n"
-    "        sys.stderr = sys.__stderr__\n"
+    "        _stderr = _StderrTee(sys.__stderr__)\n"
+    "        sys.stderr = _stderr\n"
     "    status = 1\n"
     "    if timeout > 0 and sys.__stderr__ is not None:\n"
     "        # if the main thread is blocked, so that the watchdog timer can't fire: print the\n"
@@ -2367,20 +2586,31 @@ focusGivenByMouse(QWidget* w)
     if ( !w || !appPTR || !appPTR->isTestMode() || !GuiApplicationManager::isGuiTestNoFocus() ) {
         return;
     }
-    // as the real focus in an active window. In a window deactivated by setWindowActive(), the widget gets it only
-    // when the window is activated again (setFocus() in an inactive window activates nothing).
-    QWidget* window = w->window();
-    bool inDeactivated = false;
-    std::vector<std::pair<QPointer<QWidget>, QPointer<QWidget> > >& deactivated = state().deactivated;
-    for (std::size_t i = 0; i < deactivated.size(); ++i) {
-        if ( deactivated[i].first == window ) {
-            deactivated[i].second = w;
-            inDeactivated = true;
-        }
+    giveSyntheticFocus(w, Qt::OtherFocusReason);
+}
+
+void
+clearFocus(QWidget* w)
+{
+    w->clearFocus();
+    if ( !appPTR || !appPTR->isTestMode() || !GuiApplicationManager::isGuiTestNoFocus() ) {
+        return;
     }
-    if (!inDeactivated) {
-        updateFocused(w);
+    // with the synthetic focus, w has no real focus, and its clearFocus() sends nothing: the FocusOut that Qt sends
+    QPointer<QWidget>& focused = state().focused;
+    if (focused == w) {
+        focused.clear();
+        QFocusEvent out(QEvent::FocusOut, Qt::OtherFocusReason);
+        QCoreApplication::sendEvent(w, &out);
     }
+}
+
+void
+setMessageBoxTitle(QMessageBox* box,
+                   const QString& title)
+{
+    box->setWindowTitle(title);
+    box->setProperty(kMessageBoxTitleProperty, title);
 }
 
 QPoint
@@ -2410,6 +2640,47 @@ focusWidget()
     }
 
     return QApplication::focusWidget();
+}
+
+QWidget*
+windowFocusWidget(const QWidget* window)
+{
+    if (!window) {
+        return 0;
+    }
+    if ( appPTR && appPTR->isTestMode() && GuiApplicationManager::isGuiTestNoFocus() ) {
+        const GuiTestState& s = state();
+        for (std::size_t i = 0; i < s.deactivated.size(); ++i) {
+            if (s.deactivated[i].first == window) {
+                return s.deactivated[i].second.data();
+            }
+        }
+
+        return ( s.focused && (s.focused->window() == window) ) ? s.focused.data() : 0;
+    }
+
+    return window->focusWidget();
+}
+
+QWidget*
+activeWindow()
+{
+    if ( appPTR && appPTR->isTestMode() && GuiApplicationManager::isGuiTestNoFocus() ) {
+        const GuiTestState& s = state();
+        if (!s.focused) {
+            return 0;
+        }
+        QWidget* window = s.focused->window();
+        for (std::size_t i = 0; i < s.deactivated.size(); ++i) {
+            if (s.deactivated[i].first == window) {
+                return 0;
+            }
+        }
+
+        return window;
+    }
+
+    return QApplication::activeWindow();
 }
 
 bool
@@ -2443,19 +2714,21 @@ mouseButtons()
 }
 
 void
-execDrag(QDrag* drag)
+execDrag(QDrag* drag,
+         Qt::DropActions supportedActions)
 {
     if ( appPTR && appPTR->isTestMode() ) {
         if ( state().drag && (state().drag != drag) ) {
             state().drag->deleteLater();
         }
         state().drag = drag;
+        state().dragActions = supportedActions;
         state().dragOver.clear();
         state().dragAccepted = false;
 
         return;
     }
-    drag->exec();
+    drag->exec(supportedActions);
 }
 
 void

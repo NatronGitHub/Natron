@@ -473,8 +473,8 @@ File > Open (``Gui::openProjectInternal``), the command line and
          refreshes the clip preferences and the hashes, and notifyInputsRestored
          calls the inputs restored action of each effect, upstream first.
          Back in loadProjectInternal, the keyframes of non-animating knobs are
-         dropped, the GUI data are read, and finishLoad runs the afterProjectLoad
-         callback.
+         dropped, the GUI data are read, finishLoad creates the lock file, and
+         the afterProjectLoad callback runs once the load flag is cleared.
    :caption: Loading an .ntp project.
 
    sequenceDiagram
@@ -499,14 +499,16 @@ File > Open (``Gui::openProjectInternal``), the command line and
        PP->>N: NodeCollection::forceComputeInputDependentDataOnAllTrees()
        PP->>AI: notifyInputsRestored(): onInputsRestoredAfterProjectLoad()
        PR->>PR: dropKeyFramesOfNonAnimatingKnobs(), loadProjectGui()
-       PR->>PR: finishLoad(): lock file, afterProjectLoad callback
+       PR->>PR: finishLoad(): lock file, pending events
+       PR->>PP: runOnProjectLoadCallback(): afterProjectLoad [no flag]
 
 1. ``Project::loadProjectImpl`` resets the project (``reset``), proposes a
    recent auto-save instead of the file (not in background or test mode, not
    with ``--no-dialogs``), and calls ``loadPythonProjectInternal`` for a
    Python project (below) or ``loadProjectInternal``.
-2. ``Project::loadProjectInternal`` sets ``isLoadingProject`` for the whole
-   load, detects the format (text or binary), and reads the archive into a
+2. ``Project::loadProjectInternal`` sets ``isLoadingProject`` until
+   ``finishLoad`` has returned (the ``afterProjectLoad`` callback runs after
+   it), detects the format (text or binary), and reads the archive into a
    ``ProjectSerialization`` with ``isLoadingProjectInternal`` set. Reading
    creates no node: only the serialization objects, which hold the saved
    values (a ``KnobSerialization`` holds a temporary knob of the saved type),
@@ -525,8 +527,11 @@ File > Open (``Gui::openProjectInternal``), the command line and
       with the serialization), after asking which version of a PyPlug to use,
       and a placeholder (``PLUGINID_NATRON_PLACEHOLDER``) if the plug-in is
       missing. The nodes of a Group are restored right after the Group, by a
-      recursive call; those of a PyPlug are made by its script, and get the
-      saved values on top (``loadKnobs`` with ``createNodes`` false). Then,
+      recursive call; those of a PyPlug are made by its script
+      (``Node::load`` records the values that their plug-ins saw in their
+      create instance action, ``Node::recordKnobsSeenByCreateInstance``), and
+      get the saved values on top (``loadKnobs``, with ``createNodes`` false);
+      their plug-ins are told of the values that differ in step 4b. Then,
       for the nodes of this collection: the links to a master node
       (``slaveAllKnobs``), the inputs (``NodeCollection::connectNodes``, by
       input label, or by index for Natron 1 files), the Viewers kept in
@@ -549,8 +554,16 @@ File > Open (``Gui::openProjectInternal``), the command line and
       matches;
    b. ``AppInstance::notifyInputsRestored`` calls
       ``Node::onInputsRestoredAfterProjectLoad`` on every effect with a
-      connected input, upstream first (see
-      :ref:`maint-lifecycle-tree`);
+      connected input, and on every node made by a PyPlug's script, upstream
+      first (see :ref:`maint-lifecycle-tree`). A node made by a PyPlug's
+      script first gets one instance changed action per parameter whose value
+      differs from what its create instance action saw, with
+      ``kOfxChangePluginEdited`` (the reason of the clips of a loaded project),
+      in one bracket, before those of the clips; its Python ``onParamChanged``
+      callbacks get ``userEdited`` false. The values compared are those that
+      the plug-in reads: the keyframes of an animated parameter, else the
+      value at the current frame, so that a parameter driven by an expression
+      or a link that varies with time is compared at the current frame only;
    c. the menus restored by index forget their saved option, the project gets
       its name, path and save time, and the errors of the links are thrown
       at the end, once everything else is restored.
@@ -563,13 +576,14 @@ File > Open (``Gui::openProjectInternal``), the command line and
    (``dropKeyFramesOfNonAnimatingKnobs``), the GUI part is read
    (``AppInstance::loadProjectGui``; in background mode it is kept, to be
    saved again), the format and the version are set, and ``finishLoad``
-   creates the lock file, runs the ``afterProjectLoad`` callback
-   (``ProjectPrivate::runOnProjectLoadCallback``) and processes the pending
-   events. Then ``isLoadingProject`` ends, and ``loadProjectImpl`` refreshes
-   the Viewers and previews. The ``afterProjectLoad`` callback therefore runs
-   while ``isLoadingProject`` is still set: its knob changes call no action,
-   give no new knobs age, set no keyframe and start no render (a ``.py``
-   project runs it after its script, without the flag).
+   creates the lock file and processes the pending events. Then
+   ``isLoadingProject`` ends, and ``loadProjectImpl`` runs the
+   ``afterProjectLoad`` callback (``ProjectPrivate::runOnProjectLoadCallback``)
+   and refreshes the Viewers and previews. The callback runs without the
+   flag, as after the script of a ``.py`` project: its knob changes call the
+   ``knobChanged`` actions, give new knobs ages, start renders and the
+   auto-save, and mark the project as modified; it can save the project, and
+   the nodes it creates are new nodes, not nodes of the file.
 
 **Knobs changed during the load.** While ``isLoadingProject`` is set,
 ``KnobHolder::endChanges`` calls no ``knobChanged`` action, increments no

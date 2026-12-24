@@ -111,6 +111,8 @@ public:
     // Null if the file had none. Main thread only (background mode has no auto-save): saves don't run
     // concurrently, nor during a load.
     std::shared_ptr<ProjectGuiSerialization> guiDataWithoutGui;
+    // GUI data were given in code (Project::loadGuiData()) since the project was loaded or reset: once only. Main thread only
+    bool guiDataLoadedFromCode = false;
     bool fileLoadedWithErrors = false; //< see Project::fileLoadedWithErrors(), protected by projectLock
     QDateTime ageSinceLastSave; //< the last time the user saved
     QDateTime lastAutoSave; //< the last time since autosave
@@ -160,6 +162,12 @@ public:
     mutable QMutex isLoadingProjectMutex;
     bool isLoadingProject; //< true when the project is loading
     bool isLoadingProjectInternal; //< true when loading the internal project (not gui)
+    // While the project loads: the nodes whose plug-in changed saved values in its create instance action, and those
+    // whose saved animated values it tried to set (Project::notifyValuesChangedByCreateInstance(), #2705), in the order
+    // of the changes. restoreFromSerialization() lists them with the changes of the "inputs restored" step. Main thread
+    // only.
+    std::vector<NodeWPtr> createInstanceChangedNodes;
+    std::vector<NodeWPtr> createInstanceAnimatedNotSetNodes;
     mutable QMutex isSavingProjectMutex;
     bool isSavingProject; //< true when the project is saving
     QWaitCondition isSavingProjectCond; //< signaled when isSavingProject becomes false

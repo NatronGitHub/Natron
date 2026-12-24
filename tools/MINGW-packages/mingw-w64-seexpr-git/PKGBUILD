@@ -6,7 +6,7 @@ pkgname="${MINGW_PACKAGE_PREFIX}-natron_${_realname}-git"
 # the full commit (what the git source is checked against: a git source has no checksum, SKIP)
 gitcommit=a5f02bb03199630759b0b94a64f37ce56c08675a #v1-2.11
 pkgver=86.a5f02bb
-pkgrel=8
+pkgrel=9
 pkgdesc="Arithmetic expression language"
 arch=('any')
 mingw_arch=('ucrt64' 'clangarm64')
@@ -14,7 +14,7 @@ url="https://github.com/wdas/SeExpr"
 license=('Apache2')
 provides=("${MINGW_PACKAGE_PREFIX}-${_realname}")
 conflicts=("${MINGW_PACKAGE_PREFIX}-${_realname}")
-makedepends=("${MINGW_PACKAGE_PREFIX}-cmake" "${MINGW_PACKAGE_PREFIX}-cc" "git" "bison" "flex")  # bison and flex generate the parser
+makedepends=("${MINGW_PACKAGE_PREFIX}-cmake" "${MINGW_PACKAGE_PREFIX}-ninja" "${MINGW_PACKAGE_PREFIX}-cc" "git" "bison" "flex")  # bison and flex generate the parser
 options=('strip')
 source=(
         "${_realname}"::"git+https://github.com/wdas/SeExpr#commit=${gitcommit}"
@@ -26,6 +26,7 @@ source=(
         0006-seexpr-2.11-cmake_version.patch
         0007-seexpr-2.11-float-to-unsigned-cast.patch
         0008-seexpr-2.11-flex-buffer-state.patch
+        0009-seexpr-2.11-parser-commands-without-shell.patch
        )
 sha256sums=(
             'SKIP'
@@ -37,6 +38,7 @@ sha256sums=(
             'd1953182418af85977fa906ee88986b2843c6cb0fbdba1f799d642d476658ba0'
             'e54b42a3844b3d66e044f9c8e53192c709b90e3cf5225fa2e296759d872912d9'
             '788f4494b01852c27a799fa5f9c33ec1fbe75d174762a91f9d0f5e88dfd91199'
+            '4b595561388d1b7ab151ea9b76601390b899c2f6535c74a7c0caacafeede7ae5'
            )
 
 pkgver() {
@@ -54,6 +56,8 @@ prepare() {
   patch -p1 -i ${srcdir}/0006-seexpr-2.11-cmake_version.patch
   patch -p1 -i ${srcdir}/0007-seexpr-2.11-float-to-unsigned-cast.patch
   patch -p1 -i ${srcdir}/0008-seexpr-2.11-flex-buffer-state.patch
+  # the parser commands as CMake commands, which need no POSIX shell (Ninja runs them with cmd.exe)
+  patch -p1 -i ${srcdir}/0009-seexpr-2.11-parser-commands-without-shell.patch
 }
 
 build() {
@@ -62,14 +66,14 @@ build() {
 
   MSYS2_ARG_CONV_EXCL="-DCMAKE_INSTALL_PREFIX=" \
   ${MINGW_PREFIX}/bin/cmake \
-    -G"MSYS Makefiles" \
+    -G Ninja \
     -DCMAKE_INSTALL_PREFIX=${MINGW_PREFIX} \
     ../${_realname}
 
-  make
+  ${MINGW_PREFIX}/bin/cmake --build .
 }
 
 package() {
   cd build-${MINGW_CHOST}
-  make DESTDIR=${pkgdir} install
+  DESTDIR="${pkgdir}" ${MINGW_PREFIX}/bin/cmake --install .
 }

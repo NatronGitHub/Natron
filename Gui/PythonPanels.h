@@ -28,6 +28,8 @@
 
 #include "Global/Macros.h"
 
+#include <list>
+
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
 // Include order matters here to keep shiboken happy.
@@ -228,6 +230,24 @@ public:
     void closeCurrentTab();
 
     QString getScriptName() const;
+
+    /// the orientation of the splitter that holds the pane (eOrientationHorizontal: side by side), or
+    /// RuntimeError if the pane fills its window
+    Natron::OrientationEnum getSplitterOrientation() const;
+
+    /// the sizes, in pixels, of the two sides of the splitter that holds the pane (empty if the pane fills its window)
+    std::list<int> getSplitterSizes() const;
+
+    /// sets them (two positive sizes); RuntimeError if the pane fills its window
+    void setSplitterSizes(const std::list<int>& sizes);
+
+    /// whether the pane is in a floating window
+    bool isFloating() const;
+
+    /// the position and the size of the window of the pane (the main window or a floating window): [x, y, width, height]
+    std::list<int> getWindowGeometry() const;
+
+    void setWindowGeometry(int x, int y, int width, int height);
 };
 
 NATRON_PYTHON_NAMESPACE_EXIT;

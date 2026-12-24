@@ -88,9 +88,30 @@ the mask and **Mix** controls, they have:
 
 Each **Mask** input (and each input that only takes an alpha) comes with a
 checkbox, named after the input, and a channel menu. The checkbox is checked
-when the input is connected; uncheck it to ignore the input. The menu selects
+when the input is connected (in a group, also when the input of the group that
+leads to it is connected); uncheck it to ignore the input. The menu selects
 the channel used as the mask, from any layer of that input (``Color.A`` by
-default); **None** is the same as disconnecting the input.
+default). Choosing **None** unchecks the checkbox, which is the same as
+disconnecting the input. With the checkbox checked, **None** gives the node a
+mask without an image, which masks the node's effect out everywhere: most nodes
+then output their input unchanged. A project keeps the checkbox as it was
+saved, and so do a copy and a PyPlug made by Export as PyPlug, except a project
+saved by Natron 2.5 or earlier, which checks the checkbox of every connected
+input when it opens, as Natron 2.5 does.
+
+In a project saved by Natron 2.5 or earlier, a menu left at its default keeps
+the default of Natron 2.5, the fifth entry of the menu, until you choose a
+channel (resetting the menu to its default keeps it). An input that has no
+fifth entry, such as an alpha-only or RGB mask, gets **None** with the checkbox
+checked, so that the node's effect is masked out, as in Natron 2.5. When the
+input gets a fifth entry, for example when the matte is or becomes RGBA, the
+menu selects it, ``Color.A``, and keeps ``Color.A`` from then on, also on an
+alpha-only input. Choose a channel to use the mask; to apply the node's effect
+everywhere, uncheck the checkbox (a script that sets the menu to **None** also
+unchecks it, as in Natron 2.5). Nodes added to the project get ``Color.A``.
+Once Natron 2.6 has saved or copied the nodes, their menus follow the rules of
+Natron 2.6: a **None** stays **None**, and a menu that was saved at its
+default gets ``Color.A``.
 
 Nodes that handle several layers themselves, such as Read, Write and
 Shuffle, have their own layer parameters instead:

@@ -26,6 +26,7 @@
 #include "NodeGraph.h"
 #include "NodeGraphPrivate.h"
 
+#include <algorithm>
 #include <map>
 #include <vector>
 #include <stdexcept>
@@ -36,6 +37,9 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QThread>
 #include <QVBoxLayout>
 #include <QKeyEvent>
+#include <QCloseEvent>
+#include <QGuiApplication>
+#include <QScreen>
 #include <QApplication>
 #include <QCheckBox>
 #include <QRegularExpression>
@@ -119,7 +123,8 @@ NodeGraph::getNodesWithinBackdrop(const NodeGuiPtr& bd) const
     QMutexLocker l(&_imp->_nodesMutex);
 
     for (NodesGuiList::const_iterator it = _imp->_nodes.begin(); it != _imp->_nodes.end(); ++it) {
-        QRectF nodeBbox = (*it)->mapToScene( (*it)->boundingRect() ).boundingRect();
+        // the layout box, so that a Dot belongs to the same Backdrops whatever the Dot diameter preference
+        QRectF nodeBbox = (*it)->mapToScene( (*it)->layoutRect() ).boundingRect();
         if ( bbox.contains(nodeBbox) ) {
             ret.push_back(*it);
         }
@@ -235,25 +240,16 @@ NodeGraph::renameNode()
     realPos = node->mapFromParent(realPos);
     //qDebug() << "fromParent" << realPos.x() << realPos.y();
     realPos = node->mapToScene(realPos);
+    // mapFromScene() gives the viewport's coordinates, which the frame of the view offsets from the view's own
     QPoint global = this->mapFromScene(realPos);
-    global = this->mapToGlobal(global);
+    global = viewport()->mapToGlobal(global);
     //qDebug() << "toGlobal" << global.x() << global.y();
     EditNodeNameDialog* dialog = new EditNodeNameDialog(node, this);
 
-    {
-        QSize sizeH = dialog->sizeHint();
-        global.rx() -= sizeH.width() / 2;
-        global.ry() += sizeH.height() / 2;
-        realPos = global;
-        //qDebug() << realPos.x() << realPos.y();
-    }
     QObject::connect( dialog, SIGNAL(rejected()), this, SLOT(onNodeNameEditDialogFinished()) );
     QObject::connect( dialog, SIGNAL(accepted()), this, SLOT(onNodeNameEditDialogFinished()) );
-    dialog->move( realPos.x(), realPos.y() );
-    if ( !GuiApplicationManager::isGuiTestNoFocus() ) {
-        dialog->raise();
-    }
-    dialog->show();
+    // the field centred horizontally on the top left corner of the node, its top half of its height below it
+    dialog->popup( QPoint( global.x(), global.y() + dialog->sizeHint().height() ) );
 }
 
 void
@@ -500,11 +496,13 @@ EditNodeNameDialog::EditNodeNameDialog(const NodeGuiPtr& node,
     QVBoxLayout* mainLayout = new QVBoxLayout(this);
 
     mainLayout->setContentsMargins(0, 0, 0, 0);
-    setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
+    // A popup, not a dialog: some window managers place the dialogs themselves and ignore move() (#3140)
+    setWindowFlags(Qt::Popup);
     _imp->field = new LineEdit(this);
     _imp->field->setText( QString::fromUtf8( node->getNode()->getLabel().c_str() ) );
     _imp->field->selectAll(); // typing replaces the name
     mainLayout->addWidget(_imp->field);
+    _imp->field->setFocus();
 }
 
 EditNodeNameDialog::~EditNodeNameDialog()
@@ -512,10 +510,48 @@ EditNodeNameDialog::~EditNodeNameDialog()
 }
 
 void
+EditNodeNameDialog::popup(const QPoint& center)
+{
+    // its size when shown (a window is at least 200 pixels wide), not its size hint
+    adjustSize();
+    QPoint p( center.x() - width() / 2, center.y() - height() / 2 );
+    // A popup is not placed by the window manager, which would have kept it on the screen: near an edge of the
+    // screen, it moves inside it, as a menu does
+    QScreen* screen = QGuiApplication::screenAt(center);
+
+    if (!screen) {
+        // the node is off every screen (scrolled out of the view): the screen of the window the dialog is for
+        screen = parentWidget() ? parentWidget()->screen() : QGuiApplication::primaryScreen();
+    }
+    if (screen) {
+        const QRect available = screen->availableGeometry();
+        const QSize size = this->size();
+        p.setX( std::max( available.left(), std::min(p.x(), available.right() + 1 - size.width()) ) );
+        p.setY( std::max( available.top(), std::min(p.y(), available.bottom() + 1 - size.height()) ) );
+    }
+    move(p);
+    if ( !GuiApplicationManager::isGuiTestNoFocus() ) {
+        raise();
+    }
+    show();
+}
+
+void
 EditNodeNameDialog::done(int r)
 {
     _imp->done = true;
     QDialog::done(r);
+}
+
+void
+EditNodeNameDialog::closeEvent(QCloseEvent* e)
+{
+    // a popup closes at a click outside of it (in another window too): that commits the typed name, as Return
+    // does, instead of the rejection of QDialog::closeEvent(); Escape still cancels (keyPressEvent())
+    if (!_imp->done) {
+        accept();
+    }
+    e->accept();
 }
 
 void
@@ -700,12 +736,13 @@ NodeGraph::copyNodesAndCreateInGroup(const NodesGuiList& nodes,
         _imp->copyNodesInternal(nodes, clipboard);
 
         std::map<std::string, std::string> oldNewScriptNamesMapping;
+        std::list<NodeSerializationPtr> failedChildren;
         std::list<NodeSerializationPtr>::const_iterator itOther = clipboard.nodes.begin();
         for (std::list<NodeGuiSerializationPtr>::const_iterator it = clipboard.nodesUI.begin();
              it != clipboard.nodesUI.end(); ++it, ++itOther) {
-            NodeGuiPtr node = _imp->pasteNode( *itOther, *it, QPointF(0, 0), group, std::string(), false, &oldNewScriptNamesMapping);
-            if (!node) {
-                // e.g. its create-instance action failed (#2794)
+            NodeGuiPtr node = _imp->pasteNode( *itOther, *it, QPointF(0, 0), group, std::string(), false, &oldNewScriptNamesMapping, &failedChildren);
+            if ( !node || !failedChildren.empty() ) {
+                // e.g. its create-instance action failed (#2794), or that of a node inside it, a group (#2822)
                 return false;
             }
             oldNewScriptNamesMapping[(*itOther)->getNodeScriptName()] = node->getNode()->getScriptName();

@@ -25,6 +25,8 @@
 
 #include "KnobUndoCommand.h"
 
+#include <algorithm> // min
+#include <optional>
 #include <stdexcept>
 #include <sstream> // stringstream
 #include <QDebug>
@@ -712,7 +714,12 @@ RestoreDefaultsCommand::RestoreDefaultsCommand(bool isNodeReset,
 {
     for (std::list<KnobIPtr>::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
         _knobs.push_back(*it);
-        _clones.push_back( MultipleKnobEditsUndoCommand::createCopyForKnob(*it) );
+        KnobState state;
+        state.copy = MultipleKnobEditsUndoCommand::createCopyForKnob(*it);
+        for (int i = 0; i < (*it)->getDimension(); ++i) {
+            state.expressions.emplace_back( (*it)->getExpression(i), (*it)->isExpressionUsingRetVariable(i) );
+        }
+        _states.push_back( std::move(state) );
     }
 
     KnobIPtr first = _knobs.front().lock();
@@ -733,7 +740,7 @@ RestoreDefaultsCommand::RestoreDefaultsCommand(bool isNodeReset,
 void
 RestoreDefaultsCommand::undo()
 {
-    assert( _clones.size() == _knobs.size() );
+    assert( _states.size() == _knobs.size() );
 
     std::list<SequenceTime> times;
     KnobIPtr first = _knobs.front().lock();
@@ -743,24 +750,42 @@ RestoreDefaultsCommand::undo()
         app = holder->getApp();
     }
     assert(app);
-    std::list<KnobIPtr>::iterator itClone = _clones.begin();
-    for (std::list<KnobIWPtr>::const_iterator it = _knobs.begin(); it != _knobs.end(); ++it, ++itClone) {
+    // one group of changes, which ends also if a handler (a plug-in, a Python callback) throws
+    std::optional<KnobChanges_RAII> changes;
+    changes.emplace(holder);
+    std::list<KnobIPtr> restored;
+    std::list<KnobState>::iterator itState = _states.begin();
+    for (std::list<KnobIWPtr>::const_iterator it = _knobs.begin(); it != _knobs.end(); ++it, ++itState) {
         KnobIPtr itKnob = it->lock();
         if (!itKnob) {
             // The Knob probably doesn't exist anymore.
             // We won't need the clone, so we may as well release it (we own it).
-            itClone->reset();
+            itState->copy.reset();
 
             continue;
         }
-        if (!*itClone) {
+        if (!itState->copy) {
             assert(false); // We own the clone, so it should always be valid
 
             continue;
         }
-        itKnob->cloneAndUpdateGui( itClone->get() );
+        itKnob->cloneAndUpdateGui( itState->copy.get() );
+        // the expressions that the reset cleared (the copy has none, see KnobState)
+        const int nDims = std::min( static_cast<int>( itState->expressions.size() ), itKnob->getDimension() );
+        for (int i = 0; i < nDims; ++i) {
+            const std::pair<std::string, bool>& expr = itState->expressions[i];
+            if ( !expr.first.empty() && ( (itKnob->getExpression(i) != expr.first) ||
+                                          (itKnob->isExpressionUsingRetVariable(i) != expr.second) ) ) {
+                try {
+                    itKnob->setExpression(i, expr.first, expr.second, false);
+                } catch (const std::exception& e) {
+                    qDebug() << "Reset to default: the undo could not restore an expression:" << e.what();
+                }
+            }
+        }
+        restored.push_back(itKnob);
 
-        if ( itKnob->getHolder()->getApp() ) {
+        if ( itKnob->getHolder() && itKnob->getHolder()->getApp() ) {
             int dim = itKnob->getDimension();
             for (int i = 0; i < dim; ++i) {
                 if ( (i == _targetDim) || (_targetDim == -1) ) {
@@ -775,11 +800,21 @@ RestoreDefaultsCommand::undo()
             }
         }
     }
-    app->addMultipleKeyframeIndicatorsAdded(times, true);
+    if (app) {
+        app->addMultipleKeyframeIndicatorsAdded(times, true);
+    }
     // the selected Roto items that kept their own value get it back (#2533)
     _itemStates.restore();
 
-    holder->incrHashAndEvaluate(true, true);
+    if (holder) {
+        // cloneAndUpdateGui() calls no knob changed handler: as the reset did, the holder gets one per knob, in one
+        // group of changes, e.g. an OpenFX effect gets the kOfxActionInstanceChanged of the parameters that come
+        // back, and the project rebuilds the layer menus of the nodes for its Default Layers (#2788). An undo is a
+        // user edit (kOfxChangeUserEdited "includes undo/redos", OFX 1.5.1 ofxCore.h, kOfxActionBeginInstanceChanged).
+        holder->callKnobsChangedHandlers(restored, eValueChangedReasonUserEdited, holder->getCurrentTime(), false);
+        changes.reset();
+        holder->incrHashAndEvaluate(true, true);
+    }
     if ( app ) {
         app->redrawAllViewers();
     }
@@ -796,8 +831,10 @@ RestoreDefaultsCommand::redo()
 
     if (holder) {
         app = holder->getApp();
-        holder->beginChanges();
     }
+    // (as in undo())
+    std::optional<KnobChanges_RAII> changes;
+    changes.emplace(holder);
 
     std::list<KnobIPtr> knobs;
     for (std::list<KnobIWPtr>::iterator it = _knobs.begin(); it != _knobs.end(); ++it) {
@@ -846,9 +883,7 @@ RestoreDefaultsCommand::redo()
     }
 
 
-    if ( holder && holder->getApp() ) {
-        holder->endChanges();
-    }
+    changes.reset();
 
     if (_isNodeReset && isEffect) {
         isEffect->purgeCaches();

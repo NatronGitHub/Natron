@@ -31,6 +31,8 @@
 #include <stdexcept>
 #include <string>
 
+#include <QtCore/QDebug>
+
 #include "Engine/EffectInstance.h"
 #include "Engine/Node.h"
 #include "Engine/Project.h"
@@ -44,9 +46,11 @@
 NATRON_NAMESPACE_ENTER
 NATRON_PYTHON_NAMESPACE_ENTER
 
-// While a Python project's script runs, records that the Python API changes a knob (what: its value, default or
-// state, AppInstance::KnobSetByScriptEnum): the decoder of a Read node keeps what the script set when it reads its
-// file (AppInstance::runPythonProjectScript())
+// Records that the Python API changes a knob (what: its value, default or state, AppInstance::KnobSetByScriptEnum),
+// for AppInstance::recordKnobSetByProjectScript(): while a Python project's script runs, what the script set and in
+// which order (the decoder of a Read node keeps it when it reads its file, and the decoders of a project written by
+// hand are told of it, AppInstance::runPythonProjectScript()), and in any script that creates nodes, the knobs whose
+// state it set
 template <typename K>
 static void
 recordSetByProjectScript(const std::shared_ptr<K>& knob,
@@ -356,6 +360,81 @@ Param::getCanAnimate() const
         return false;
     }
     return knob->canAnimate();
+}
+
+void
+Param::beginCurvesChanges()
+{
+    KnobIPtr knob = knobOrRaise( getInternalKnob() );
+
+    if (!knob) {
+        return;
+    }
+    knob->beginCurvesChanges();
+}
+
+void
+Param::endCurvesChanges()
+{
+    KnobIPtr knob = knobOrRaise( getInternalKnob() );
+
+    if (!knob) {
+        return;
+    }
+    if ( !knob->endCurvesChanges() ) {
+        PyErr_SetString(PyExc_RuntimeError, "Param.endCurvesChanges(): no bracket of beginCurvesChanges() is open");
+    }
+}
+
+CurvesChanges*
+Param::curvesChanges()
+{
+    KnobIPtr knob = knobOrRaise( getInternalKnob() );
+
+    if (!knob) {
+        return nullptr;
+    }
+
+    return new CurvesChanges(knob);
+}
+
+CurvesChanges::CurvesChanges(const KnobIPtr& knob)
+    : _knob(knob)
+    , _open(false)
+{
+}
+
+CurvesChanges::~CurvesChanges()
+{
+    try {
+        end();
+    } catch (const std::exception& e) {
+        qDebug() << "Param.curvesChanges(): exception while ending the bracket:" << e.what();
+    } catch (...) {
+        qDebug() << "Param.curvesChanges(): exception while ending the bracket";
+    }
+}
+
+void
+CurvesChanges::begin()
+{
+    KnobIPtr knob = _knob.lock();
+
+    if (knob && !_open) {
+        knob->beginCurvesChanges();
+        _open = true;
+    }
+}
+
+void
+CurvesChanges::end()
+{
+    KnobIPtr knob = _knob.lock();
+
+    if (knob && _open) {
+        _open = false;
+        ignore_result( knob->endCurvesChanges() );
+    }
 }
 
 bool
@@ -771,7 +850,8 @@ Param::_addAsDependencyOf(int fromExprDimension,
     if ( (fromExprDimension < 0) || ( fromExprDimension >= expressionKnob->getDimension() ) ) {
         return;
     }
-    if ( (thisDimension != -1) && (thisDimension != 0) && ( thisDimension >= getValueCallerKnob->getDimension() ) ) {
+    // -1: all the dimensions; a dimension out of range, getValue(-2) or getValue(5), reads nothing
+    if ( (thisDimension < -1) || ( thisDimension >= getValueCallerKnob->getDimension() ) ) {
         return;
     }
     if (getValueCallerKnob == expressionKnob) {
@@ -796,42 +876,49 @@ AnimatedParam::setExpression(const QString& expr,
     const std::string oldExpression = thisKnob->getExpression(dimension);
     const bool oldHasRetVariable = thisKnob->isExpressionUsingRetVariable(dimension);
     const bool oldIsValid = thisKnob->isExpressionValid(dimension, 0);
+    KnobHolder* holder = thisKnob->getHolder();
+    AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
+    // While a project or a PyPlug loads (the script of a Python project, of a PyPlug or a toolset, a PyPlug of an .ntp
+    // project), the expression is set as an .ntp load sets it: an invalid one keeps its text, and one that fails at the
+    // current frame only also keeps its function, which evaluates at the other frames (#2078). It still returns False.
+    const bool loading = app && ( app->isCreatingPythonGroup() || app->getProject()->isLoadingProject() ||
+                                  app->getProject()->isRunningPythonProjectScript() );
     bool ok = false;
+    std::string error;
     try {
         recordForUndoGroup(thisKnob);
-        thisKnob->setExpression(dimension, expr.toStdString(), hasRetVariable, true);
-        ok = true;
+        thisKnob->setExpression(dimension, expr.toStdString(), hasRetVariable, !loading);
+        ok = !loading || thisKnob->isExpressionValid(dimension, &error);
     } catch (const std::exception& e) {
-        // Keep returning False (no exception, for the scripts that test the result), but say why,
-        // else the failure is easy to miss (#1250)
-        KnobHolder* holder = thisKnob->getHolder();
-        AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
-        if (app) {
-            std::string name = thisKnob->getName();
-            EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
-            if ( effect && effect->getNode() ) {
-                name = effect->getNode()->getFullyQualifiedName() + '.' + name;
-            }
-            // In GUI sessions, the error starts with the whole generated script (with two lines per
-            // node of the group): only keep the Python error
-            std::string error = e.what();
-            const std::string pythonError("Python error:\n");
-            std::size_t found = error.find(pythonError);
-            if (found != std::string::npos) {
-                error = error.substr( found + pythonError.size() );
-            }
-            app->appendToScriptEditor( QString::fromUtf8("setExpression(): invalid expression on %1 (dimension %2): %3")
-                                       .arg( QString::fromUtf8( name.c_str() ) )
-                                       .arg(dimension)
-                                       .arg( QString::fromUtf8( error.c_str() ) ).toStdString() );
-        }
+        error = e.what();
     } catch (...) {
+    }
+    // Keep returning False (no exception, for the scripts that test the result), but say why, else the failure is easy
+    // to miss (#1250)
+    if ( !ok && app && !error.empty() ) {
+        std::string name = thisKnob->getName();
+        EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
+        if ( effect && effect->getNode() ) {
+            name = effect->getNode()->getFullyQualifiedName() + '.' + name;
+        }
+        // In GUI sessions, the error starts with the whole generated script (with two lines per
+        // node of the group): only keep the Python error
+        const std::string pythonError("Python error:\n");
+        std::size_t found = error.find(pythonError);
+        if (found != std::string::npos) {
+            error = error.substr( found + pythonError.size() );
+        }
+        app->appendToScriptEditor( QString::fromUtf8("setExpression(): invalid expression on %1 (dimension %2): %3")
+                                   .arg( QString::fromUtf8( name.c_str() ) )
+                                   .arg(dimension)
+                                   .arg( QString::fromUtf8( error.c_str() ) ).toStdString() );
     }
 
     // The value of the parameter changes with its expression: tell its holder (e.g. kOfxActionInstanceChanged for an
     // OpenFX plug-in, and the onParamChanged callback) and re-render, as the GUI does (SetExpressionCommand), with the
     // reason of setValue() (#1336). As setValue(), only if something changed, e.g. an invalid expression of a loaded
-    // project that the same text makes valid again. A failed setExpression() also removes the previous expression.
+    // project that the same text makes valid again. Outside a load, a failed setExpression() also removes the previous
+    // expression.
     const std::string newExpression = thisKnob->getExpression(dimension);
     if ( (newExpression != oldExpression) ||
          ( !newExpression.empty() && ( (thisKnob->isExpressionUsingRetVariable(dimension) != oldHasRetVariable) ||
@@ -1503,6 +1590,53 @@ DoubleParam::restoreDefaultValue(int dimension)
 }
 
 void
+DoubleParam::setValueIsNormalized(ValueIsNormalizedEnum state,
+                                  int dimension)
+{
+    KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
+    // only a user param, as setMaximum(): the OFX conversion of a plug-in's param relies on its normalisation, and a
+    // project saves it only for user params
+    if ( !hasDimension(knob, dimension) || !knob->isUserKnob() ) {
+        return;
+    }
+    knob->setValueIsNormalized(dimension, state);
+}
+
+ValueIsNormalizedEnum
+DoubleParam::getValueIsNormalized(int dimension) const
+{
+    KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
+    if ( !hasDimension(knob, dimension) ) {
+        return eValueIsNormalizedNone;
+    }
+
+    return knob->getValueIsNormalized(dimension);
+}
+
+void
+DoubleParam::setDefaultValueIsNormalized(ValueIsNormalizedEnum axis,
+                                         int dimension)
+{
+    KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
+    // only a user param, as setValueIsNormalized()
+    if ( !hasDimension(knob, dimension) || !knob->isUserKnob() ) {
+        return;
+    }
+    knob->setDefaultValueIsNormalized(dimension, axis);
+}
+
+ValueIsNormalizedEnum
+DoubleParam::getDefaultValueIsNormalized(int dimension) const
+{
+    KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
+    if ( !hasDimension(knob, dimension) ) {
+        return eValueIsNormalizedNone;
+    }
+
+    return knob->getDefaultValueIsNormalized(dimension);
+}
+
+void
 DoubleParam::setMinimum(double minimum,
                         int dimension)
 {
@@ -1926,6 +2060,20 @@ ChoiceParam::get(double frame) const
     return knob->getValueAtTime(frame, 0);
 }
 
+// A script chose the option index of knob (-1: none), which may not have changed its value: tell the node (a mask
+// channel of a project of Natron 2.5, Node::onMaskChannelChosenByScript())
+static void
+notifyChosenByScript(const KnobChoicePtr& knob,
+                     int index)
+{
+    const EffectInstance* effect = dynamic_cast<const EffectInstance*>( knob->getHolder() );
+    const NodePtr node = effect ? effect->getNode() : NodePtr();
+
+    if (node) {
+        node->onMaskChannelChosenByScript(knob, index);
+    }
+}
+
 void
 ChoiceParam::set(int x)
 {
@@ -1935,6 +2083,7 @@ ChoiceParam::set(int x)
     }
     recordForUndoGroup(knob);
     knob->setValue(x, ViewSpec::current(), 0);
+    notifyChosenByScript(knob, x);
 }
 
 void
@@ -1947,6 +2096,7 @@ ChoiceParam::set(int x,
     }
     recordForUndoGroup(knob);
     knob->setValueAtTime(frame, x, ViewSpec::current(), 0);
+    notifyChosenByScript(knob, x);
 }
 
 void
@@ -1976,6 +2126,7 @@ ChoiceParam::set(const QString& label,
         const int index = knob->uniqueLabelIndex_mt_safe(choiceID);
         if (index >= 0) {
             knob->setValue(index, ViewSpec::current(), dimension);
+            notifyChosenByScript(knob, index);
 
             return;
         }
@@ -1983,6 +2134,7 @@ ChoiceParam::set(const QString& label,
     KnobHelper::ValueChangedReturnCodeEnum s = knob->setValueFromID(choiceID, dimension);
 
     Q_UNUSED(s);
+    notifyChosenByScript( knob, knob->matchOption_mt_safe(choiceID) );
     // (the active entry is the one of the first dimension)
     if ( app && app->isCreatingPythonGroup() && (dimension == 0) &&
          ( (knob->getOptionRestoration() == KnobChoice::eOptionRestorationMatch) ||
@@ -1990,10 +2142,12 @@ ChoiceParam::set(const QString& label,
            (knob->getOptionRestoration() == KnobChoice::eOptionRestorationSavedIndex) ) &&
          ( KnobChoice::choiceMatch(choiceID, knob->getEntries_mt_safe(), 0) < 0 ) ) {
         // A PyPlug or a Python project file: the option may not exist yet, e.g. a layer of an input that is
-        // connected later. Keep it, as the .ntp loader does (KnobChoice::choiceRestoration()): it is
-        // selected when the options are refreshed (KnobChoice::findAndSetOldChoice()). The options of a
-        // StrChoice param are fixed by the plug-in: an option that it removed leaves the value unchanged.
-        knob->setActiveEntry( ChoiceOption(choiceID) );
+        // connected later. Keep it, as the .ntp loader does (KnobChoice::choiceRestoration()), with the default
+        // value meanwhile if the value is not an option: it is selected when the options are refreshed
+        // (KnobChoice::findAndSetOldChoice()); a menu without option IDs whose options stay those of the describe
+        // keeps the option at its index (#3038). The options of a StrChoice param are fixed by the plug-in: an
+        // option that it removed leaves the value unchanged.
+        knob->setMissingOptionFromScript( ChoiceOption(choiceID) );
     }
     if ( (knob->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) && !knob->hasOption_mt_safe(choiceID) ) {
         // a StrChoice param matches its enums (KnobChoice::matchOption_mt_safe()): say that an enum that it doesn't have changed nothing
@@ -2022,6 +2176,7 @@ ChoiceParam::setValue(int value,
     }
     recordForUndoGroup(knob);
     knob->setValue(value, ViewSpec::current(), dimension);
+    notifyChosenByScript(knob, value);
 }
 
 int
@@ -2072,6 +2227,7 @@ ChoiceParam::setValue(const QString& option)
     }
     recordForUndoGroup(knob);
     knob->setValue(index, ViewSpec::current(), 0);
+    notifyChosenByScript(knob, index);
 }
 
 int
@@ -2100,10 +2256,8 @@ ChoiceParam::setValueAtTime(const QString& option,
         // the parameters of a Roto shape (Bezier.getCompositingOperatorParam()) have no holder
         KnobHolder* holder = knob->getHolder();
         AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
-        // the menus whose keyframes the export writes by ID, as restoreKeyframeOptions() (knownOptions) and the
-        // exporter (exportKnobValues()) decide it
-        const bool knownOptions = (knob->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) ||
-                                  ( (knob->getOptionRestoration() == KnobChoice::eOptionRestorationMatch) && knob->hasFixedOptions() );
+        // the menus whose keyframes the export writes by ID
+        const bool knownOptions = knob->hasKnownOptions();
         // a label that several options have is not a removed option: refused, as setValue() refuses it (no keyframe
         // that would keep the label as its option ID)
         const std::string optionString = option.toStdString();
@@ -2127,6 +2281,7 @@ ChoiceParam::setValueAtTime(const QString& option,
     }
     recordForUndoGroup(knob);
     knob->setValueAtTime(time, index, ViewSpec::current(), dimension);
+    notifyChosenByScript(knob, index);
 }
 
 QString
@@ -2163,6 +2318,7 @@ ChoiceParam::setValueAtTime(int value,
     }
     recordForUndoGroup(knob);
     knob->setValueAtTime(time, value, ViewSpec::current(), dimension);
+    notifyChosenByScript(knob, value);
 }
 
 void
@@ -2526,6 +2682,65 @@ checkProjectPathIsSet(const KnobStringBasePtr& knob,
     return false;
 }
 
+// A table parameter (the project's paths, views and layers, a multi-path parameter) refuses a value that is not a
+// table, which its readers can't decode: it raises ValueError and returns false (#3136). The script of a PyPlug being
+// created, and a project being loaded, set the value they have, as Natron 2.5 did, with a warning: a .ntp load
+// (isLoadingProject()), and the script of a project saved as Python, which may write such a value back and would no
+// longer open (it runs as a Python group, isCreatingPythonGroup(), see AppInstance::runPythonProjectScript()). Then
+// the checks of checkProjectPathIsSet().
+static bool
+checkValueFromScript(const KnobStringBasePtr& knob,
+                     const QString& value)
+{
+    KnobTable* table = dynamic_cast<KnobTable*>( knob.get() );
+    KnobPath* path = dynamic_cast<KnobPath*>(table);
+    if ( table && ( !path || path->isMultiPath() ) ) {
+        std::list<std::vector<std::string> > rows;
+        try {
+            table->decodeFromKnobTableFormat(value.toStdString(), &rows);
+        } catch (const std::exception& e) {
+            KnobHolder* holder = knob->getHolder();
+            AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
+            if ( !app || ( !app->isCreatingPythonGroup() && !app->getProject()->isLoadingProject() ) ) {
+                PyErr_SetString( PyExc_ValueError, e.what() );
+
+                return false;
+            }
+            std::string name = knob->getName();
+            EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
+            if ( effect && effect->getNode() ) {
+                name = effect->getNode()->getFullyQualifiedName() + '.' + name;
+            }
+            app->appendPlainTextToScriptEditor( QString::fromUtf8("Warning: %1: %2; the value is set as the script has it")
+                                                .arg( QString::fromUtf8( name.c_str() ), QString::fromUtf8( e.what() ) ).toStdString() );
+        }
+    }
+
+    return checkProjectPathIsSet(knob, value);
+}
+
+// Sets the value of knob. A text that the Python API sets, as a callback (KnobString::isCallbackNameOnly()), runs as in
+// Natron 2.5, unless the script of a file that Natron 2.6 or later saved is running (a PyPlug that it exported, a
+// Python project). The stricter rule is set before the text changes and the looser one only after, so that no thread
+// that reads the callback ever sees a text with a looser rule than its own.
+static void
+setValueFromScript(const KnobStringBasePtr& knob,
+                   const std::string& value)
+{
+    KnobString* isString = dynamic_cast<KnobString*>( knob.get() );
+    KnobHolder* holder = isString ? isString->getHolder() : 0;
+    AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
+    const bool nameOnly = app && app->isRunningScriptOfNatron26File();
+
+    if (isString && nameOnly) {
+        isString->setCallbackNameOnly(true);
+    }
+    knob->setValue(value, ViewSpec::current(), 0);
+    if (isString && !nameOnly) {
+        isString->setCallbackNameOnly(false);
+    }
+}
+
 void
 StringParamBase::set(const QString& x)
 {
@@ -2534,11 +2749,11 @@ StringParamBase::set(const QString& x)
         return;
     }
 
-    if ( !checkProjectPathIsSet(knob, x) ) {
+    if ( !checkValueFromScript(knob, x) ) {
         return;
     }
     recordForUndoGroup(knob);
-    knob->setValue(x.toStdString(), ViewSpec::current(), 0);
+    setValueFromScript( knob, x.toStdString() );
 }
 
 void
@@ -2550,7 +2765,7 @@ StringParamBase::set(const QString& x,
         return;
     }
 
-    if ( !checkProjectPathIsSet(knob, x) ) {
+    if ( !checkValueFromScript(knob, x) ) {
         return;
     }
     recordForUndoGroup(knob);
@@ -2576,11 +2791,11 @@ StringParamBase::setValue(const QString& value)
         return;
     }
 
-    if ( !checkProjectPathIsSet(knob, value) ) {
+    if ( !checkValueFromScript(knob, value) ) {
         return;
     }
     recordForUndoGroup(knob);
-    knob->setValue(value.toStdString(), ViewSpec::current(), 0);
+    setValueFromScript( knob, value.toStdString() );
 }
 
 QString
@@ -2603,7 +2818,7 @@ StringParamBase::setValueAtTime(const QString& value,
         return;
     }
 
-    if ( !checkProjectPathIsSet(knob, value) ) {
+    if ( !checkValueFromScript(knob, value) ) {
         return;
     }
     recordForUndoGroup(knob);
@@ -2617,7 +2832,7 @@ StringParamBase::setDefaultValue(const QString& value)
     if (!knob) {
         return;
     }
-    if ( !checkProjectPathIsSet(knob, value) ) {
+    if ( !checkValueFromScript(knob, value) ) {
         return;
     }
 

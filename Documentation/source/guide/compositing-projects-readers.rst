@@ -339,6 +339,21 @@ menus of the nodes. See :doc:`compositing-channels`, and
 :ref:`channels-layer-conversion` for what a node gets from a layer with
 fewer than four channels, such as a depth pass.
 
+The layers of an image editor and the layers of an OpenEXR file are not the
+same thing. In a Photoshop (PSD) or GIMP (XCF) file, the layers are images
+stacked with blending modes: ReadPSD gives each one as a layer, without its
+blending mode, and its **Default** layer is the composite image (the one saved
+in a PSD file, or the visible layers of an XCF file merged with their modes).
+To change one layer, rebuild the composite in Natron with Merge nodes. In a
+multi-layer OpenEXR file, the layers are the channels of one image, such as
+the passes of a 3D render. The pages of a multi-page TIFF file are layers only
+if they have a name of their own; otherwise, only the first page is read. To
+bring the layers of another image editor into Natron, save them as a PSD file,
+or each one as a separate file. Asked on the pixls.us forum: `Can Natron use
+image layers from Darktable or Gimp?
+<https://discuss.pixls.us/t/can-natron-use-image-layers-from-darktable-or-gimp/33976>`__, by
+blueskies7.
+
 To write several layers in one file, check **All Planes** in WriteOIIO and
 write to OpenEXR.
 

@@ -1947,7 +1947,23 @@ Node::onInputChanged(int inputNb,
                                                   false, // isFrameRender
                                                   ParallelRenderArgsSetter::TreeSetupEnum::eTreeSetupWhenUsed );
 
-        _imp->effect->onInputChanged(inputNb);
+        // KnobHolder::endChanges() gives no new age for the knobs that the action changes, since this node is changing
+        // its input, and its hash changes with the input: the hash of the old input would come back with the new values
+        // (#2705). Recorded, a change that affects the render gives the node a new age; the nodes that follow the knob
+        // get theirs from their own changes.
+        KnobHolder::ValueChanges changesInAction;
+        {
+            KnobHolder::ValueChangesRecorder recorder(&changesInAction);
+            _imp->effect->onInputChanged(inputNb);
+        }
+        // and for the recording around this call, if any (the recorders nest without forwarding)
+        KnobHolder::ValueChanges* const outer = KnobHolder::ValueChangesRecorder::current();
+        if (outer) {
+            outer->merge(changesInAction);
+        }
+        if ( changesInAction.significant.count( _imp->effect.get() ) ) {
+            incrementKnobsAge();
+        }
         _imp->inputsModified.insert(inputNb);
 
         // If the effect has render clones, kill them as the plug-in might have changed its internal state
@@ -2039,13 +2055,64 @@ Node::createRenderArgsForInstanceChanged()
 void
 Node::forgetSavedChoiceOptions()
 {
+    std::vector<KnobIPtr> changed;
     const KnobsVec& knobs = getKnobs();
-    for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
-        KnobChoice* isChoice = dynamic_cast<KnobChoice*>( it->get() );
-        if (isChoice) {
-            isChoice->forgetSavedOption();
+    // An instance that isn't rendered because the user disabled it (its Disable parameter, a disabled Group or Read
+    // or Write node that contains it) gets no getClipPreferences action
+    // (EffectInstance::getPreferredMetadata_public()), where a layer menu sets its options: its menus keep the missing
+    // option that the load appended, which the plug-in reads and keeps once it renders it again, as when the input
+    // loses the layer
+    const bool removeAppendedOptions = !isNodeDisabledIgnoringLifetime();
+    {
+        // what the load restores (the loaded values, the defaults of missing options) is not reported to the caller's
+        // KnobHolder::ValueChangesRecorder, if any (ProjectPrivate::restoreFromSerialization()); what the plug-in then
+        // changes is
+        KnobHolder::ValueChangesRecorder notRecorded(NULL);
+        for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+            KnobChoice* isChoice = dynamic_cast<KnobChoice*>( it->get() );
+            if ( isChoice && isChoice->forgetSavedOption(removeAppendedOptions) ) {
+                changed.push_back(*it);
+            }
         }
     }
+    for (std::map<int, MaskSelector>::iterator it = _imp->maskSelectors.begin(); it != _imp->maskSelectors.end(); ++it) {
+        it->second.keepRestoredEnabled = false;
+    }
+    notifyMenusChangedAtLoadEnd(changed);
+}
+
+void
+Node::notifyMenusChangedAtLoadEnd(const std::vector<KnobIPtr>& knobs)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    const EffectInstancePtr effect = _imp->effect;
+    if ( knobs.empty() || !effect ) {
+        return;
+    }
+    const double time = getApp()->getTimeLine()->currentFrame();
+    try {
+        {
+            // as onInputsRestoredAfterProjectLoad()
+            ParallelRenderArgsSetterPtr frameRenderArgs;
+            if ( !effect->getParallelRenderArgsTLS() ) {
+                frameRenderArgs = createRenderArgsForInstanceChanged();
+            }
+            notifyKnobsChangedByLoad(knobs, time);
+        }
+        effect->clearRenderInstances();
+        incrementKnobsAge();
+        forceRefreshAllInputRelatedData();
+    } catch (const std::exception& e) {
+        std::cerr << getFullyQualifiedName() << ": instanceChanged at the end of the load failed: " << e.what() << std::endl;
+    } catch (...) {
+        std::cerr << getFullyQualifiedName() << ": instanceChanged at the end of the load failed" << std::endl;
+    }
+}
+
+bool
+Node::wantsInputsRestoredAfterProjectLoad() const
+{
+    return !_imp->knobsSeenByCreateInstance.empty() || _imp->effect->wantsInputsRestoredAfterProjectLoad();
 }
 
 void
@@ -2053,7 +2120,8 @@ Node::onInputsRestoredAfterProjectLoad()
 {
     assert( QThread::currentThread() == qApp->thread() );
     // most effects (Dot, Viewer, Group, GroupInput/Output, effects without an input node) have nothing to do
-    if ( !_imp->effect->wantsInputsRestoredAfterProjectLoad() ) {
+    const bool effectWants = _imp->effect->wantsInputsRestoredAfterProjectLoad();
+    if ( !effectWants && _imp->knobsSeenByCreateInstance.empty() ) {
         return;
     }
 
@@ -2064,7 +2132,11 @@ Node::onInputsRestoredAfterProjectLoad()
         if ( !_imp->effect->getParallelRenderArgsTLS() ) {
             frameRenderArgs = createRenderArgsForInstanceChanged();
         }
-        _imp->effect->onInputsRestoredAfterProjectLoad();
+        // the parameters first: the clips' actions then see the plug-in in the state of the loaded values
+        notifyKnobsChangedSinceCreateInstance();
+        if (effectWants) {
+            _imp->effect->onInputsRestoredAfterProjectLoad();
+        }
     }
 
     // As in onInputChanged(): the plug-in might have changed its internal state, kill the render clones, and redraw

@@ -63,8 +63,27 @@ NATRON_NAMESPACE_ENTER
 
 NATRON_NAMESPACE_ANONYMOUS_ENTER
 
-// Append to names, once each, the names of the nodes of app whose effects are in holders, as the user sees them: the
-// Write or Read node rather than the reader or writer it embeds.
+// Append to names, once, the name of node if it is a node of app, as the user sees it: the Write or Read node rather
+// than the reader or writer it embeds.
+void
+appendNodeName(NodePtr node,
+               const AppInstance* app,
+               std::vector<std::string>* names)
+{
+    if ( !node || (node->getApp().get() != app) ) {
+        return;
+    }
+    NodePtr container = node->getIOContainer();
+    if (container) {
+        node = container;
+    }
+    const std::string name = node->getFullyQualifiedName();
+    if ( std::find(names->begin(), names->end(), name) == names->end() ) {
+        names->push_back(name);
+    }
+}
+
+// the same for the nodes whose effects are in holders
 void
 appendNodeNames(const std::set<KnobHolder*>& holders,
                 const AppInstance* app,
@@ -72,20 +91,18 @@ appendNodeNames(const std::set<KnobHolder*>& holders,
 {
     for (std::set<KnobHolder*>::const_iterator h = holders.begin(); h != holders.end(); ++h) {
         EffectInstance* effect = dynamic_cast<EffectInstance*>(*h);
-        NodePtr node = effect ? effect->getNode() : NodePtr();
-        if ( !node || (node->getApp().get() != app) ) {
-            continue;
-        }
-#ifdef NATRON_ENABLE_IO_META_NODES
-        NodePtr container = node->getIOContainer();
-        if (container) {
-            node = container;
-        }
-#endif
-        const std::string name = node->getFullyQualifiedName();
-        if ( std::find(names->begin(), names->end(), name) == names->end() ) {
-            names->push_back(name);
-        }
+        appendNodeName(effect ? effect->getNode() : NodePtr(), app, names);
+    }
+}
+
+// the names of the nodes that still exist, in their order (see appendNodeName())
+void
+appendNodeNames(const std::vector<NodeWPtr>& nodes,
+                const AppInstance* app,
+                std::vector<std::string>* names)
+{
+    for (const NodeWPtr& node : nodes) {
+        appendNodeName(node.lock(), app, names);
     }
 }
 
@@ -209,6 +226,9 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
 {
     /*1st OFF RESTORE THE PROJECT KNOBS*/
     NodesRestoreStatus status;
+    // filled while the nodes are created (Project::notifyValuesChangedByCreateInstance()), listed below
+    createInstanceChangedNodes.clear();
+    createInstanceAnimatedNotSetNodes.clear();
     bool pyPlugsUpdated = false; // a PyPlug of the file has the installed version, not the saved one
     std::vector<std::string> linksErrors;
     {
@@ -285,7 +305,10 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
                             }
                         }
                     } else {
-                        projectKnobs[i]->clone( (*it)->getKnob() );
+                        const KnobIPtr& knob = projectKnobs[i];
+                        loadKnobWithCallbackRule(*knob, **it, [&knob, &it]() {
+                            knob->clone( (*it)->getKnob() );
+                        });
                     }
                     //}
                     break;
@@ -415,17 +438,23 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
     // project is marked as modified, and the nodes are listed in the Script Editor (stdout in background mode).
     std::vector<std::string> changedDuringLoad; // the nodes whose saved values changed, in the order of the changes
     std::vector<std::string> animatedNotSet; // the nodes whose saved animated values a plug-in tried to set
+    // first the changes that the plug-ins made in their create instance actions, which come after the saved values
+    // too (Project::notifyValuesChangedByCreateInstance(), #2705): their nodes have their new age already
+    {
+        const AppInstance* app = _publicInterface->getApp().get();
+        appendNodeNames(createInstanceChangedNodes, app, &changedDuringLoad);
+        appendNodeNames(createInstanceAnimatedNotSetNodes, app, &animatedNotSet);
+        createInstanceChangedNodes.clear();
+        createInstanceAnimatedNotSetNodes.clear();
+    }
     {
         RoDFailureScope rodFailures; // see above
         const AppInstancePtr app = _publicInterface->getApp();
         NodesList nodes;
         _publicInterface->getNodes_recursive(nodes, true);
-        app->notifyInputsRestored(nodes, [&app, &changedDuringLoad, &animatedNotSet](const NodePtr& node) {
-            KnobHolder::ValueChanges changes;
-            {
-                KnobHolder::ValueChangesRecorder recorder(&changes);
-                node->onInputsRestoredAfterProjectLoad();
-            }
+        // what the plug-ins changed (recorded): the nodes listed, and those whose render or metadata changed given a new
+        // age and refreshed
+        const auto handle = [&app, &changedDuringLoad, &animatedNotSet](const KnobHolder::ValueChanges & changes) {
             appendNodeNames(changes.persistent, app.get(), &changedDuringLoad);
             appendNodeNames(changes.animatedNotSet, app.get(), &animatedNotSet);
             for (std::set<KnobHolder*>::const_iterator h = changes.significant.begin(); h != changes.significant.end(); ++h) {
@@ -436,13 +465,28 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
                     changed->forceRefreshAllInputRelatedData();
                 }
             }
+        };
+        app->notifyInputsRestored(nodes, [&handle](const NodePtr & node) {
+            KnobHolder::ValueChanges changes;
+            {
+                KnobHolder::ValueChangesRecorder recorder(&changes);
+                node->onInputsRestoredAfterProjectLoad();
+            }
+            handle(changes);
 
             return !changes.significant.empty();
         });
-        // the load has finished: the menus restored by index don't need their saved option any more
-        for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
-            (*it)->forgetSavedChoiceOptions();
+        // the load has finished: the menus restored by index don't need their saved option any more. A menu that loses
+        // the missing option that the load appended gets another value, which the plug-in is told of: what the plug-in
+        // changes then is handled as above (what the load end restores is not recorded, Node::forgetSavedChoiceOptions())
+        KnobHolder::ValueChanges changes;
+        {
+            KnobHolder::ValueChangesRecorder recorder(&changes);
+            for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+                (*it)->forgetSavedChoiceOptions();
+            }
         }
+        handle(changes);
     }
 
     QDateTime time = QDateTime::currentDateTime();
@@ -605,13 +649,14 @@ std::string
 ProjectPrivate::runOnProjectSaveCallback(const std::string& filename,
                                          bool autoSave)
 {
-    std::string onProjectSave = _publicInterface->getOnProjectSaveCB();
+    bool nameOnly = false;
+    std::string onProjectSave = _publicInterface->getOnProjectSaveCB(&nameOnly);
 
     if ( !onProjectSave.empty() ) {
         std::vector<std::string> args;
         std::string error;
         try {
-            NATRON_PYTHON_NAMESPACE::getFunctionArguments(onProjectSave, &error, &args);
+            NATRON_PYTHON_NAMESPACE::getFunctionArguments(onProjectSave, &error, &args, nameOnly);
         } catch (const std::exception& e) {
             _publicInterface->getApp()->appendToScriptEditor( std::string("Failed to get signature of onProjectSave callback: ")
                                                               + e.what() );
@@ -635,7 +680,10 @@ ProjectPrivate::runOnProjectSaveCallback(const std::string& filename,
             std::string appID = _publicInterface->getApp()->getAppIDString();
             std::stringstream ss;
             ss << _publicInterface->getApp()->getAppVariableAssignment();
-            ss << "ret = " << onProjectSave << "(\"" << filename << "\"," << appID << ",";
+            // the file name as a literal: quotes and backslashes in it are part of the name, not code (#2785)
+            ss << "ret = " << onProjectSave << "("
+               << NATRON_PYTHON_NAMESPACE::pythonStringLiteral( QString::fromUtf8( filename.c_str() ) ).toStdString() << ","
+               << appID << ",";
             if (autoSave) {
                 ss << "True)\n";
             } else {
@@ -661,6 +709,7 @@ ProjectPrivate::runOnProjectSaveCallback(const std::string& filename,
                 std::string filePath = filename;
                 if (ret) {
                     filePath = NATRON_PYTHON_NAMESPACE::PyStringToStdString(ret);
+                    Py_DECREF(ret); // a new reference
                     std::string script = "del ret\n";
                     bool ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, 0);
                     assert(ok);
@@ -688,13 +737,14 @@ ProjectPrivate::runOnProjectCloseCallback()
     if ( !Py_IsInitialized() ) {
         return;
     }
-    std::string onProjectClose = _publicInterface->getOnProjectCloseCB();
+    bool nameOnly = false;
+    std::string onProjectClose = _publicInterface->getOnProjectCloseCB(&nameOnly);
 
     if ( !onProjectClose.empty() ) {
         std::vector<std::string> args;
         std::string error;
         try {
-            NATRON_PYTHON_NAMESPACE::getFunctionArguments(onProjectClose, &error, &args);
+            NATRON_PYTHON_NAMESPACE::getFunctionArguments(onProjectClose, &error, &args, nameOnly);
         } catch (const std::exception& e) {
             _publicInterface->getApp()->appendToScriptEditor( std::string("Failed to get signature of onProjectClose callback: ")
                                                               + e.what() );
@@ -747,13 +797,14 @@ ProjectPrivate::showNatron25AlphaToColorIfOn()
 void
 ProjectPrivate::runOnProjectLoadCallback()
 {
-    std::string cb = _publicInterface->getOnProjectLoadCB();
+    bool nameOnly = false;
+    std::string cb = _publicInterface->getOnProjectLoadCB(&nameOnly);
 
     if ( !cb.empty() ) {
         std::vector<std::string> args;
         std::string error;
         try {
-            NATRON_PYTHON_NAMESPACE::getFunctionArguments(cb, &error, &args);
+            NATRON_PYTHON_NAMESPACE::getFunctionArguments(cb, &error, &args, nameOnly);
         } catch (const std::exception& e) {
             _publicInterface->getApp()->appendToScriptEditor( std::string("Failed to get signature of onProjectLoaded callback: ")
                                                               + e.what() );

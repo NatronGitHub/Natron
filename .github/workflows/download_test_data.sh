@@ -10,16 +10,21 @@
 #     unzipped into DIR (created if needed), for PLATFORM:
 #     - linux: openfx-io's ubuntu_24 bundle, openfx-misc's rocky9 one (openfx-misc no longer updates
 #       its ubuntu_24 bundle);
-#     - windows: the windows_ucrt64 bundles of both.
+#     - windows: the windows_ucrt64 bundles of both;
+#     - macos_arm64: openfx-io's macos_arm64 bundle only (macOS 14 and later, arm64, its libraries inside
+#       IO.ofx.bundle): openfx-misc's is not downloaded, so the tests that need it skip there.
 #     Misc, CImg and Shadertoy (in openfx-misc's bundle) are needed by the RotoPaint, Tracker, Shuffle,
-#     Merge... tests; Shadertoy loads only with OpenGL.
+#     Merge... tests; openfx-misc's Linux and Windows Shadertoy is built with OSMesa, as in the packages,
+#     so it also renders without OpenGL (ShadertoyOSMesaTest.*).
+#     No checksum is checked (openfx-misc publishes none): curl -f and wget fail on an HTTP error, and
+#     unzip on a truncated or corrupt archive (its CRCs).
 #
 # With wget where there is one (Linux, MSYS2), else curl (macOS), both retrying. Exits non-zero on any
 # failure. Runs under bash 3.2 (macOS). Test: .github/workflows/download_test_data_test.sh
 set -euo pipefail
 
 usage() {
-    echo "usage: $0 ocio VERSION DIR | plugins linux|windows DIR" >&2
+    echo "usage: $0 ocio VERSION DIR | plugins linux|windows|macos_arm64 DIR" >&2
     exit 2
 }
 
@@ -55,6 +60,7 @@ plugins)
     case $2 in
     linux) bundles="openfx-io/openfx-io-build-ubuntu_24-testing openfx-misc/openfx-misc-build-rocky9-testing" ;;
     windows) bundles="openfx-io/openfx-io-build-windows_ucrt64-testing openfx-misc/openfx-misc-build-windows_ucrt64-testing" ;;
+    macos_arm64) bundles="openfx-io/openfx-io-build-macos_arm64-testing" ;;
     *) usage ;;
     esac
     dir=$3

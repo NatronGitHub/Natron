@@ -28,6 +28,7 @@
 #include <stdexcept>
 
 #include "Gui/GuiApplicationManager.h"
+#include "Gui/GuiTest.h"
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
 #include <QToolTip>
@@ -35,6 +36,7 @@ CLANG_DIAG_OFF(uninitialized)
 GCC_DIAG_UNUSED_PRIVATE_FIELD_OFF
 // /opt/local/include/QtGui/qmime.h:119:10: warning: private field 'type' is not used [-Wunused-private-field]
 #include <QHelpEvent>
+#include <QMouseEvent>
 GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
@@ -52,6 +54,45 @@ Menu::Menu(QWidget* parent)
 {
     setFont( QApplication::font() ); // necessary, or the labels will get the default font size
 }
+
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+void
+Menu::showEvent(QShowEvent* e)
+{
+    // Qt 5 sends the show event before it puts the menu on the popup stack: an open popup menu is the parent
+    // menu of a submenu (whatever the submenu's parent widget, e.g. the main window for the plug-in menus)
+    const bool isSubmenu = qobject_cast<QMenu*>( QApplication::activePopupWidget() ) != 0;
+    _ignoreMoves = ( GuiTest::mouseButtons() != Qt::NoButton ) && !isSubmenu;
+    _motions = 0;
+    _openingCursorPos = GuiTest::cursorPos();
+    QMenu::showEvent(e);
+}
+
+void
+Menu::mousePressEvent(QMouseEvent* e)
+{
+    _ignoreMoves = false; // a click in the menu
+    QMenu::mousePressEvent(e);
+}
+
+void
+Menu::mouseMoveEvent(QMouseEvent* e)
+{
+    if (_ignoreMoves) {
+        ++_motions;
+        if ( (_motions <= 6) &&
+             ( (e->globalPos() - _openingCursorPos).manhattanLength() <= QApplication::startDragDistance() ) ) {
+            // QMenu doesn't see the move, so it doesn't take the button as pressed in the menu, and ignores its release
+            e->accept();
+
+            return;
+        }
+        _ignoreMoves = false; // a press-drag-release onto an item
+    }
+    QMenu::mouseMoveEvent(e);
+}
+
+#endif // QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
 
 MenuWithToolTips::MenuWithToolTips(QWidget* parent)
     : Menu(parent)

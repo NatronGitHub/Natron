@@ -47,6 +47,7 @@
 #endif
 
 #include "Engine/CLArgs.h"
+#include "GuiRecorder/GuiRecorder.h"
 
 NATRON_NAMESPACE_USING
 
@@ -64,6 +65,52 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 
 #ifdef Q_OS_WIN
 #include <QSettings> // for console settings
+
+#include <windows.h>
+#include <cwchar> // wcsrchr, _wcsicmp
+
+// Natron.exe imports opengl32.dll, so the process gets bin\opengl32.dll when there is one (Mesa's software renderer,
+// copied there from bin\mesa, see getstarted-installation-windows.rst), and the system's otherwise. Qt's dynamic
+// OpenGL loads the desktop opengl32.dll from the system directory only: with a bin\opengl32.dll, the process would
+// have two of them, Qt's test of the system's fails, and the viewer gets no OpenGL context (#2890). Tell Qt to use
+// the opengl32.dll that the process has, so that the viewer, the plug-ins' overlays (which call opengl32.dll
+// directly) and the OpenGL renders all use the same one. Each variable is set only if the user didn't set it: a user's
+// QT_OPENGL alone (desktop, or software, which then also uses that opengl32.dll) still gets the right DLL.
+// (Programs that Natron starts inherit both variables; NatronRenderer doesn't use Qt's OpenGL.)
+namespace {
+void
+useLoadedOpenGL()
+{
+    HMODULE gl = GetModuleHandleW(L"opengl32.dll");
+    if (!gl) {
+        return;
+    }
+    wchar_t glPath[MAX_PATH];
+    wchar_t systemDir[MAX_PATH];
+    const DWORD n = GetModuleFileNameW(gl, glPath, MAX_PATH);
+    const UINT m = GetSystemDirectoryW(systemDir, MAX_PATH);
+    if ( (n == 0) || (n >= MAX_PATH) || (m == 0) || (m >= MAX_PATH) ) {
+        return;
+    }
+    wchar_t* slash = std::wcsrchr(glPath, L'\\');
+    if (!slash) {
+        return;
+    }
+    *slash = L'\0';
+    if (_wcsicmp(glPath, systemDir) == 0) {
+        return; // the system's opengl32.dll: Qt chooses as usual
+    }
+    if ( !qEnvironmentVariableIsSet("QT_OPENGL") ) {
+        qputenv("QT_OPENGL", "desktop"); // no test of the system's OpenGL
+    }
+    if ( !qEnvironmentVariableIsSet("QT_OPENGL_DLL") ) {
+        // LoadLibrary("opengl32"): the module already loaded, not the system's. The name must be "opengl32", without
+        // ".dll": Qt 5.15's QWindowsOpengl32DLL::init (qwindowsglcontext.cpp) compares it with "opengl32", and any other
+        // name makes it also load the system's opengl32.dll, which would give the process two of them again.
+        qputenv("QT_OPENGL_DLL", "opengl32");
+    }
+}
+} // anonymous namespace
 
 // g++ knows nothing about wmain
 // https://sourceforge.net/p/mingw-w64/wiki2/Unicode%20apps/
@@ -164,6 +211,8 @@ int main(int argc, char *argv[])
         return error.value();
     }
 
+    // the Python API of the GUI part of the Python projects, in both modes
+    GuiRecorder::install();
     if ( args.isBackgroundMode() ) {
         AppManager manager;
 
@@ -179,6 +228,9 @@ int main(int argc, char *argv[])
             return manager.exitStatus();
         }
     } else {
+#ifdef Q_OS_WIN
+        useLoadedOpenGL();
+#endif
         GuiApplicationManager manager;
 
         // coverity[tainted_data]

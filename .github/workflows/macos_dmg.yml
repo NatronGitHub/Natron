@@ -2,14 +2,15 @@ name: macOS DMG
 
 # The macOS DMG of Natron for one architecture, built on a GitHub-hosted runner of that
 # architecture and tested there with Natron-Tests. Called by macos_x86_64.yml (macos-15-intel) and
-# macos_arm64.yml (macos-15), which attach the DMG to pre-releases.
+# macos_arm64.yml (macos-15), whose macos_dmg_publish.yml then tests the DMG on macOS 15 and
+# publishes it, and by macos_sdk_build.yml (a DMG with each new SDK, never published).
 #
 # Runners: the build runner is at most one macOS release above the deployment target
 # (NATRON_MACOS_RELEASE_MIN, 14.0: macOS 15, with Xcode 16.4 and its macOS 15.5 SDK, see
 # macos_sdk.sh): building for the previous macOS release is the well-supported case, while SDKs,
 # toolchains and MacPorts binary archives two releases ahead are not. The build runners (and
 # XCODE_APP in macos_sdk_definition.sh) must move when the target moves. The tests may run on a newer macOS
-# (macos-26, macos-26-intel; the callers also run them on macOS 15). GitHub has no macOS 14 image any more: the GitHub-built arm64 DMG
+# (macos-26, macos-26-intel; macos_dmg_publish.yml also runs them on macOS 15). GitHub has no macOS 14 image any more: the GitHub-built arm64 DMG
 # was checked once in a clean macOS 14 tart VM (tools/tart/natron-test.sh, #2047), which is not
 # part of the release path; repeat that after a change of the SDK or of the deployment target.
 #
@@ -75,6 +76,9 @@ on:
       sdk:
         description: 'The SDK that built the DMG (natron-sdk-macos-<arch>-<key>-<YYYYMMDD>-<run>), for the build key'
         value: ${{ jobs.dmg.outputs.sdk }}
+      dmg:
+        description: 'The id of the DMG artifact (Natron-macOS-<arch>-dmg), empty if no DMG was built, whatever the tests gave'
+        value: ${{ jobs.dmg.outputs.dmg }}
 
 permissions:
   contents: read
@@ -120,6 +124,7 @@ jobs:
     timeout-minutes: 300
     outputs:
       sdk: ${{ needs.resolve.outputs.sdk }}
+      dmg: ${{ steps.dmg-artifact.outputs.artifact-id }}
     permissions:
       contents: read
       actions: read
@@ -293,6 +298,7 @@ jobs:
           tools/tart/check-system-libs.sh "$DMG_DIR/$DMG_NAME.dmg"
 
       - name: Upload the DMG
+        id: dmg-artifact
         uses: actions/upload-artifact@v7
         with:
           overwrite: true
@@ -300,6 +306,27 @@ jobs:
           path: ${{ env.DMG_DIR }}/*.dmg
           retention-days: 14
           compression-level: 0
+
+      # its corresponding source (Contents/Resources/sources: SOURCES.txt, the manifest, the
+      # Portfiles), which the publishing jobs, on Linux runners, send to GitHub
+      # (source-archive.sh publish) before they publish the DMG
+      - name: Extract the directions to the DMG's source
+        run: |
+          mnt=$(mktemp -d); hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mnt" "$DMG_DIR/$DMG_NAME.dmg"
+          trap 'hdiutil detach -quiet "$mnt"' EXIT
+          mkdir -p "$RUNNER_TEMP/dmg-sources"
+          cp -R "$mnt"/*.app/Contents/Resources/sources/. "$RUNNER_TEMP/dmg-sources/"
+          test -s "$RUNNER_TEMP/dmg-sources/SOURCES-MANIFEST.txt"
+
+      - name: Upload the directions to the DMG's source
+        uses: actions/upload-artifact@v7
+        with:
+          overwrite: true
+          name: Natron-macOS-${{ inputs.arch }}-sources
+          path: ${{ runner.temp }}/dmg-sources/
+          # (a port's files/ may hold a dotfile: the archive of the sources must have it too)
+          include-hidden-files: true
+          retention-days: 14
 
       - name: Upload the minos list
         # also when the minos check fails: it lists the files (and so the ports) built for a newer macOS

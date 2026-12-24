@@ -137,8 +137,11 @@ public:
     // With overScriptValues, the node was made by the script of a PyPlug, and the serialization is the whole state that
     // the node had when it was saved: a knob that the serialization doesn't have gets its default value, and the
     // expressions and links that it doesn't have are removed (the alias links made by the script are kept).
+    // With creatingNode, the node is being created from the serialization (a project load, a paste: load()): a Tracker
+    // point that a file of Natron 2.5 didn't save gets the value that Natron 2.5 gave it (#3160).
     void loadKnobs(const NodeSerialization & serialization, bool updateKnobGui = false,
-                   const NodePtr& loadedEmbeddedNode = NodePtr(), bool overScriptValues = false);
+                   const NodePtr& loadedEmbeddedNode = NodePtr(), bool overScriptValues = false,
+                   bool creatingNode = false);
 
     // The Engine part of loading a preset onto this node, and of its Redo (LoadNodePresetsCommand::redo()): loads the
     // preset's values (loadKnobs()), rebuilds the user knobs, calls afterLoad (the command's multi-instance children),
@@ -148,14 +151,10 @@ public:
 
     // The Engine part of the Undo of a preset (LoadNodePresetsCommand::undo()): loads before, the state of the node
     // before the preset (makeDetachedNodeSerialization() with the knobs at their defaults, so that those get their
-    // defaults back), after removing the expressions and links that before doesn't have (dropLinksMissingFrom()); then
-    // as loadPreset() (#2660).
+    // values, defaults and hidden and enabled states of then back), as the whole state of the node (loadKnobs() with
+    // overScriptValues: the expressions and links that before doesn't have are removed, and so are the alias links that
+    // it doesn't have); then as loadPreset() (#2660).
     void loadStateBeforePreset(const NodeSerialization & before, const std::function<void()>& afterLoad = std::function<void()>());
-
-    // Before a state of the node is loaded again (the Undo of a preset): removes the expressions and links of the knobs
-    // (user knobs excepted) that the state has none for, which loadKnobs() and restoreSerializationLinks() would leave
-    // (#2660).
-    void dropLinksMissingFrom(const NodeSerialization & state);
 
     // Once a serialization (a preset, or the state that its Undo restores) is loaded onto this node: restores its
     // expressions and links (storeKnobsLinks(), restoreKnobsLinks()) to the active nodes of the project; a link that
@@ -171,6 +170,14 @@ public:
     // that a project saved for a node that a PyPlug's script made): notifyKnobChanges() for each knob whose state
     // changed since states; loaded: the serialization that was loaded (#2423)
     void notifyKnobChangesSince(const KnobStates& states, const NodeSerialization* loaded = NULL);
+
+    // The values that a project saved for this node, which the script of the PyPlug that contains it made, over the
+    // script's values: an archive saved by Natron 2.6 or later (NodeSerialization::isSavedByNatron26OrLater()) is the
+    // whole state of the node (loadKnobs() with overScriptValues), an older one only replaces the values it has. A Read
+    // (Write) node is then told of those that changed (notifyKnobChangesSince()), with its menus blocked during the
+    // load, as loadPreset() does; this also happens outside a project load (a paste or a duplicate of the PyPlug),
+    // where the plug-in handles the changes.
+    void loadSavedValuesOverScript(const NodeSerialization & serialization);
 
     // Tells this Read (Write) node and its decoder (encoder) that knobs got new values, as a user edit. The file name,
     // then the decoder choice, are told first, as the user's changes of them are: a change of them may replace the
@@ -226,6 +233,29 @@ public:
                            bool throwOnFailure);
 
 private:
+
+    // A node that the script of a PyPlug makes while a project loads: its OpenFX plug-in saw the values of the knobs
+    // that it declared in its create instance action, and no instance changed action follows the values that the script
+    // and then the project set (none while a PyPlug is created or a project loads). Records those values
+    // (Node::load()).
+    void recordKnobsSeenByCreateInstance();
+
+    // Tells the plug-in of the knobs whose values differ from those that recordKnobsSeenByCreateInstance() recorded,
+    // once the links and expressions are restored, and forgets them (#2796): kOfxActionInstanceChanged with
+    // kOfxChangePluginEdited for each, as for the clips of a loaded project, in one bracket.
+    void notifyKnobsChangedSinceCreateInstance();
+
+    // kOfxActionInstanceChanged with kOfxChangePluginEdited for each of knobs, at time, in one bracket
+    // (notifyKnobsChangedSinceCreateInstance(), notifyMenusChangedAtLoadEnd())
+    void notifyKnobsChangedByLoad(const std::vector<KnobIPtr>& knobs, double time);
+
+    // Knobs were loaded onto the instance that the plug-in has already created (a preset, the state before a preset,
+    // the saved values over those of a script outside a load), and the plug-in was told: as at the end of a load, it
+    // computes its clip preferences, where a menu whose missing option the load appended keeps it if the plug-in sets
+    // its options, even to the same ones; the others lose it (KnobChoice::removeMissingOptionAppendedAtLoad()), and the
+    // plug-in is told of their new values. A disabled instance (isNodeDisabledIgnoringLifetime()) keeps it, as at the
+    // end of a load (forgetSavedChoiceOptions())
+    void removeMissingOptionsNotKeptAfterLoad();
 
     // The choice whose value saved is, if saved is the helper string of a multi-plane choice of Natron 2.0-2.2 (the
     // name of the choice in the saved project, which may have been renamed since, plus "Choice"), or null.
@@ -399,6 +429,10 @@ public:
     ViewerInstance* isEffectViewer() const;
     NodeGroup* isEffectGroup() const;
 
+    /// The decoder (encoder) of this node if it is a Read (Write) node, null if it has none yet (no file name) or for
+    /// another node
+    NodePtr getEmbeddedPluginNode() const;
+
     /**
      * @brief Returns a pointer to the rotoscoping context if the node is in the paint context, otherwise NULL.
      **/
@@ -442,6 +476,11 @@ public:
     int getMaskChannel(int inputNb, const std::list<ImagePlaneDesc>& availableLayers, ImagePlaneDesc* comps) const;
 
     int isMaskChannelKnob(const KnobI* knob) const;
+
+    /**
+     * @brief The checkbox of the mask (or channel selector) of the input inputNb, null if it has none
+     **/
+    KnobBoolPtr getMaskEnabledKnob(int inputNb) const;
 
     /**
      * @brief Returns whether masking is enabled or not
@@ -781,8 +820,9 @@ public:
     void setGuiDataWithoutGui(const NodeGuiSerialization& data);
 
 
-    std::string getKnobChangedCallback() const;
-    std::string getInputChangedCallback() const;
+    // the node's callbacks; nameOnly (if not null): KnobString::isCallbackNameOnly()
+    std::string getKnobChangedCallback(bool* nameOnly = 0) const;
+    std::string getInputChangedCallback(bool* nameOnly = 0) const;
 
     /**
      * @brief This is used exclusively by nodes in the underlying graph of the implementation of the RotoPaint.
@@ -1169,10 +1209,8 @@ public:
 
     NodePtr getMasterNode() const;
 
-#ifdef NATRON_ENABLE_IO_META_NODES
     //When creating a Reader or Writer node, this is a pointer to the "bundle" node that the user actually see.
     NodePtr getIOContainer() const;
-#endif
 
     /**
      * @brief Attempts to lock an image for render. If it successfully obtained the lock,
@@ -1193,7 +1231,9 @@ public:
 
     /**
      * @brief Called once on each node of a project that was just loaded, when all its nodes, links and input
-     * connections are restored and the clip preferences are computed, before the first render: calls
+     * connections are restored and the clip preferences are computed, before the first render: tells the plug-in of
+     * the knobs that changed since its create instance action, in a node that a PyPlug's script made
+     * (notifyKnobsChangedSinceCreateInstance()), then calls
      * EffectInstance::onInputsRestoredAfterProjectLoad() if EffectInstance::wantsInputsRestoredAfterProjectLoad(), with
      * the render thread storage of the caller if it covers this node (see createRenderArgsForInstanceChanged()).
      * The knob changed handlers aren't called while a project is loading: the caller records the holders whose knob
@@ -1203,10 +1243,37 @@ public:
     void onInputsRestoredAfterProjectLoad();
 
     /**
+     * @brief Whether onInputsRestoredAfterProjectLoad() does something:
+     * EffectInstance::wantsInputsRestoredAfterProjectLoad(), or the values that the plug-in saw in its create instance
+     * action, in a node that a PyPlug's script made while the project loaded (recordKnobsSeenByCreateInstance()).
+     **/
+    bool wantsInputsRestoredAfterProjectLoad() const WARN_UNUSED_RETURN;
+
+    // Forgets the values recorded by recordKnobsSeenByCreateInstance(): the load ended without telling the plug-in
+    void forgetKnobsSeenByCreateInstance();
+
+    /**
      * @brief The load that restored the knobs (a project, a node tree created from a serialization) has finished:
-     * the menus restored by their saved index forget their saved option (KnobChoice::forgetSavedOption()).
+     * the menus restored by their saved index forget their saved option (KnobChoice::forgetSavedOption()), and the
+     * mask checkboxes restored from a file of Natron 2.6 follow their inputs again (refreshMaskEnabledNess()). The
+     * plug-in is told of the menus whose value that changes (notifyMenusChangedAtLoadEnd()).
      **/
     void forgetSavedChoiceOptions();
+
+    /**
+     * @brief The load gave the plug-in, which has created its instance, other values of knobs (menus that lost the
+     * missing option that the load appended, KnobChoice::removeMissingOptionAppendedAtLoad()) without telling it: it
+     * gets kOfxActionInstanceChanged for each, in one bracket, and the node gets a new age and refreshes its input
+     * related data, which the plug-in computed from the old values. The reason is kOfxChangePluginEdited, as for the
+     * knobs of a loaded project (notifyKnobsChangedSinceCreateInstance()), not kOfxChangeUserEdited, which a preset's
+     * values get (notifyKnobChanges()): the value is the host's restoration of the loaded one, not a user's choice,
+     * and plug-ins apply a user edit's side effects (resetting other parameters) on kOfxChangeUserEdited. The values
+     * that the plug-in changes then are recorded by the caller's KnobHolder::ValueChangesRecorder, if any (the
+     * restoration itself is not: it is the loaded value). An exception from the plug-in's actions is logged, not
+     * thrown: the callers run at the end of a load, some in a destructor
+     * (AppInstance::notifyInputsConnectedInNodeTree()), and the next nodes are told all the same.
+     **/
+    void notifyMenusChangedAtLoadEnd(const std::vector<KnobIPtr>& knobs);
 
     /**
      * @brief A render thread storage on the tree of this node, at the current frame, as for an instance changed action
@@ -1216,7 +1283,21 @@ public:
 
     bool onEffectKnobValueChanged(KnobI* what, ValueChangedReasonEnum reason);
 
+    /**
+     * @brief A script chose the option chosenIndex of the choice knob (ChoiceParam.set(), setValue(),
+     * setValueAtTime()), whether the value changed or not: a mask channel that a project of Natron 2.5 left at None
+     * with its checkbox checked is then unchecked when None is chosen, as a set of None did in Natron 2.5.0. Any
+     * thread; the change is made on the main thread.
+     **/
+    void onMaskChannelChosenByScript(const KnobIPtr& knob, int chosenIndex);
+
+    // Not rendered at the current frame: disabled (its Disable parameter, or a disabled Group or Read or Write node
+    // that contains it), or outside its lifetime
     bool isNodeDisabled() const;
+
+    // Disabled at every frame (isNodeDisabled() without the lifetime): the metadata, which doesn't depend on the
+    // frame, is the plug-in's only if this is false (EffectInstance::getPreferredMetadata_public())
+    bool isNodeDisabledIgnoringLifetime() const;
 
     void setNodeDisabled(bool disabled);
 
@@ -1309,6 +1390,9 @@ public:
 
 private:
 
+    // isNodeDisabled(), with the lifetime at the current frame or without
+    bool isNodeDisabled_internal(bool atCurrentFrame) const;
+
     void initializeDefaultKnobs(bool loadingSerialization);
 
     void findPluginFormatKnobs(const KnobsVec & knobs, bool loadingSerialization);
@@ -1320,10 +1404,6 @@ private:
     void createInfoPage();
 
     void createHostMixKnob(const KnobPagePtr& mainPage);
-
-#ifndef NATRON_ENABLE_IO_META_NODES
-    void createWriterFrameStepKnob(const KnobPagePtr& mainPage);
-#endif
 
     void createMaskSelectors(const std::vector<std::pair<bool, bool> >& hasMaskChannelSelector,
                              const std::vector<std::string>& inputLabels,
@@ -1426,12 +1506,13 @@ public:
 
     const std::string& getLabel() const;
     std::string getLabel_mt_safe() const;
-    std::string getBeforeRenderCallback() const;
-    std::string getBeforeFrameRenderCallback() const;
-    std::string getAfterRenderCallback() const;
-    std::string getAfterFrameRenderCallback() const;
-    std::string getAfterNodeCreatedCallback() const;
-    std::string getBeforeNodeRemovalCallback() const;
+    // the node's callbacks; nameOnly (if not null): KnobString::isCallbackNameOnly()
+    std::string getBeforeRenderCallback(bool* nameOnly = 0) const;
+    std::string getBeforeFrameRenderCallback(bool* nameOnly = 0) const;
+    std::string getAfterRenderCallback(bool* nameOnly = 0) const;
+    std::string getAfterFrameRenderCallback(bool* nameOnly = 0) const;
+    std::string getAfterNodeCreatedCallback(bool* nameOnly = 0) const;
+    std::string getBeforeNodeRemovalCallback(bool* nameOnly = 0) const;
 
     void onFileNameParameterChanged(KnobI* fileKnob);
 
@@ -1598,11 +1679,34 @@ public:
      **/
     bool addUserComponents(const ImagePlaneDesc& comps, const KnobChoicePtr& layerMenu = KnobChoicePtr());
 
+    // The output plane menu, where addUserComponents() selects a new plane by default: kNatronOfxParamOutputChannels,
+    // else the output channel selector; null if the node has neither
+    KnobChoicePtr getOutputPlaneMenu() const;
+
     void getUserCreatedComponents(std::list<ImagePlaneDesc>* comps);
 
     bool hasAtLeastOneChannelToProcess() const;
 
     void removeParameterFromPython(const std::string& parameterName);
+
+    enum PythonAttributeEnum
+    {
+        ePythonAttributeNone = 0, // no attribute, or no Python object of the node (no script name yet, no Python)
+        ePythonAttributeParam, // a parameter (Param) whose script name is the one given (any parameter if it is empty)
+        ePythonAttributeOther // another attribute: a node of the group, a method of Effect, another parameter...
+    };
+
+    /**
+     * @brief What the Python attribute attrName of this node is. The Python object of the node, e.g. app1.Group1.Blur1,
+     * is that of its container for the decoder or encoder of a Read or Write node, as in declarePythonFields().
+     **/
+    PythonAttributeEnum getPythonAttribute(const std::string& attrName, const std::string& paramScriptName) const;
+
+    /**
+     * @brief Moves the Python attribute oldAttrName of this node, if it is the parameter whose script name is
+     * paramScriptName, to newAttrName, or deletes it if newAttrName is empty. Nothing happens otherwise.
+     **/
+    void movePythonAttributeOfParam(const std::string& oldAttrName, const std::string& newAttrName, const std::string& paramScriptName);
 
     double getHostMixingValue(double time, ViewIdx view) const;
 
@@ -1657,6 +1761,34 @@ public:
     void getStreamWarnings(std::map<StreamWarningEnum, QString>* warnings) const;
 
     void refreshEnabledKnobsLabel(const ImagePlaneDesc& layer);
+
+    /**
+     * @brief After a script (a Python project, a PyPlug, a toolset) during which Node::onEffectKnobValueChanged()
+     * didn't derive these states from the values that it set: gives the knobs whose state the script didn't set
+     * (stateSetByScript() false) the states that the handlers derive from the final values: the enabled state of the
+     * checkbox of each mask (disabled when its channel is None), the hidden state of the R, G, B, A checkboxes (all
+     * hidden when the output is All, else those of the channels that the output layer lacks) and, when the output is
+     * All, of the layer menus (the output's and the inputs'); not when All is at its default (processAllPlanes is All
+     * by default for a plug-in that renders all the requested planes) and the script set neither All nor the output
+     * layer menu, as a script that Natron 2.5 exported for them at their defaults: Natron 2.5 then changed none of
+     * these states. A script that Natron 2.6 or later wrote sets these states, also the default ones
+     * (exportKnobValues() in NodeGroup.cpp, getStateDerivedFromSelectors()), so that they are those that an .ntp load
+     * restores; one that Natron 2.5 exported (a PyPlug), or a hand-written one, doesn't (#3026). A knob counts as set
+     * by the script if the script set its visible or its enabled state. The labels of the R, G, B, A checkboxes come
+     * from the metadata (refreshEnabledKnobsLabel()). Values don't change.
+     **/
+    void refreshStatesDerivedFromSelectors(const std::function<bool(const KnobIPtr&)>& stateSetByScript);
+
+    /// Which state of a knob refreshStatesDerivedFromSelectors() derives
+    enum DerivedStateEnum
+    {
+        eDerivedStateNone, // none: not one of these knobs
+        eDerivedStateVisible, // the hidden state: a R, G, B, A checkbox, a layer menu
+        eDerivedStateEnabled, // the enabled state: the checkbox of a mask
+    };
+
+    /// The state of knob that refreshStatesDerivedFromSelectors() derives
+    DerivedStateEnum getStateDerivedFromSelectors(const KnobI* knob) const;
 
 private:
 

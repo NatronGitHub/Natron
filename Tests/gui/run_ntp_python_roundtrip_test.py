@@ -43,7 +43,8 @@ Without a project (or with --builtin): the built-in corpus, which needs no
 OpenFX plug-in other than Natron's test plug-ins (Tests/OfxTestPlugin, see
 --ofx-path; without them, Tests/data/ViewParams-2.5.ntp is skipped): the
 project of run_project_python_test.py, built by natronprojectpython.py (as
-text .ntp and as Python), and the projects of Tests/data.
+text .ntp and as Python), and the projects of Tests/data. The test PyPlugs of
+Tests/data/pyplugs are added to NATRON_PLUGIN_PATH.
 
 Options:
   --debugger         run NatronRenderer under natron-lldb.sh (or set
@@ -83,6 +84,7 @@ import natronrunner
 
 TIMEOUT = 600  # seconds, for each run of NatronRenderer (BayMax takes the longest)
 DATA_DIR = os.path.join(os.path.dirname(natronrunner.HERE), "data")
+PYPLUGS_DIR = os.path.join(DATA_DIR, "pyplugs")
 DEFAULT_ALLOWLIST = os.path.join(natronrunner.HERE, "ntp_python_roundtrip_allowlist.txt")
 # The difference of a project whose Python project doesn't load (step 3)
 LOAD_FAILURE_PATH = "/(PythonProjectLoad)"
@@ -502,6 +504,9 @@ def main(argv):
     tmp_dir = os.path.realpath(tempfile.mkdtemp(prefix="natron-ntp-python-roundtrip-"))
     try:
         env = natronrunner.natron_env(tmp_dir)
+        # the test PyPlugs (Tests/data/pyplugs), which Tests/data/PyPlugInnerLayout-2.6.ntp uses
+        env["NATRON_PLUGIN_PATH"] = os.pathsep.join(
+            [p for p in env.get("NATRON_PLUGIN_PATH", "").split(os.pathsep) if p] + [PYPLUGS_DIR])
         if options.ofx_path:
             env["OFX_PLUGIN_PATH"] = os.pathsep.join(
                 [options.ofx_path] + [p for p in env.get("OFX_PLUGIN_PATH", "").split(os.pathsep) if p])

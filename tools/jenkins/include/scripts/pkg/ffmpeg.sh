@@ -15,13 +15,17 @@ FFMPEG_SITE="https://ffmpeg.org/releases"
 # Windows (--disable-autodetect, no harfbuzz; 3: the hardware encoders); change it when they
 # change, so that SDKs rebuild.
 FFMPEG_SDK_VERSION="${FFMPEG_VERSION}+idct10sat+dnxqscale+natronmini3"
+# FFMPEG_LGPL=1 also builds the LGPL variant (ffmpeg-lgpl), which only COMMERCIAL builds use. They
+# are not done on Linux (launchBuildMain.sh refuses them), so the SDK has only ffmpeg-gpl2. Set it
+# to 1 here, not in the environment, so that the SDK key changes with it.
+FFMPEG_LGPL=0
 if download_step; then
     download "$FFMPEG_SITE" "$FFMPEG_TAR" "$FFMPEG_SHA256"
 fi
 if build_step && { force_build || { [ "${REBUILD_FFMPEG:-}" = "1" ]; }; }; then
     rm -rf "$SDK_HOME"/ffmpeg-* || true
 fi
-if build_step && { force_build || { [ ! -d "$SDK_HOME/ffmpeg-gpl2" ] || [ ! -d "$SDK_HOME/ffmpeg-lgpl" ] || [ "$(env PKG_CONFIG_PATH=$SDK_HOME/ffmpeg-gpl2/lib/pkgconfig:$PKG_CONFIG_PATH pkg-config --modversion libavcodec)" != "$FFMPEG_VERSION_LIBAVCODEC" ] || [ "$(cat "$SDK_HOME/share/natron-sdk/ffmpeg.version" 2>/dev/null)" != "$FFMPEG_SDK_VERSION" ]; }; }; then
+if build_step && { force_build || { [ ! -d "$SDK_HOME/ffmpeg-gpl2" ] || { [ "$FFMPEG_LGPL" = 1 ] && [ ! -d "$SDK_HOME/ffmpeg-lgpl" ]; } || [ "$(env PKG_CONFIG_PATH=$SDK_HOME/ffmpeg-gpl2/lib/pkgconfig:$PKG_CONFIG_PATH pkg-config --modversion libavcodec)" != "$FFMPEG_VERSION_LIBAVCODEC" ] || [ "$(cat "$SDK_HOME/share/natron-sdk/ffmpeg.version" 2>/dev/null)" != "$FFMPEG_SDK_VERSION" ]; }; }; then
     start_build
     untar "$SRC_PATH/$FFMPEG_TAR"
     pushd "ffmpeg-${FFMPEG_VERSION}"
@@ -107,11 +111,14 @@ if build_step && { force_build || { [ ! -d "$SDK_HOME/ffmpeg-gpl2" ] || [ ! -d "
     ffmpeg_check_hw_encoders
     make -j${MKJOBS}
     make install
-    make distclean
-    env CFLAGS="$BF" CXXFLAGS="$BF" ./configure --prefix="$SDK_HOME/ffmpeg-lgpl" --libdir="$SDK_HOME/ffmpeg-lgpl/lib" --enable-shared --disable-static "${LGPL_SETTINGS[@]}"
-    ffmpeg_check_license "LGPL version 2.1 or later"
-    ffmpeg_check_hw_encoders
-    make install
+    if [ "$FFMPEG_LGPL" = 1 ]; then
+        make distclean
+        env CFLAGS="$BF" CXXFLAGS="$BF" ./configure --prefix="$SDK_HOME/ffmpeg-lgpl" --libdir="$SDK_HOME/ffmpeg-lgpl/lib" --enable-shared --disable-static "${LGPL_SETTINGS[@]}"
+        ffmpeg_check_license "LGPL version 2.1 or later"
+        ffmpeg_check_hw_encoders
+        make -j${MKJOBS}
+        make install
+    fi
     mkdir -p "$SDK_HOME/share/natron-sdk"
     echo "$FFMPEG_SDK_VERSION" > "$SDK_HOME/share/natron-sdk/ffmpeg.version"
     popd

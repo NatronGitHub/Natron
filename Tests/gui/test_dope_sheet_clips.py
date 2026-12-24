@@ -148,26 +148,19 @@ try:
     edit("moving the TimeOffset clip", 5, offset_y, 8, {"offset": 3})
     edit("moving the FrameRange clip", 13, range_y, 11, {"range": (10, 12)})
 
-    # N with the FrameRange clip selected (a click on it) opens the rename dialog; a click elsewhere, which
-    # deactivates the dialog, renames the node, with one undo step on the Dope Sheet's undo stack
+    # N with the FrameRange clip selected (a click on it) opens the rename dialog, a popup; a click elsewhere, which
+    # closes it, renames the node, with one undo step on the Dope Sheet's undo stack
     QtCore, QtGui, QtWidgets = qt_modules()
 
     label = frame_range.getLabel()
     click(DS, 13, range_y)
-    NatronGuiTest.sendKey(DS, "N")
-    wait_idle()
-    dialogs = rename_dialogs()
-    check(len(dialogs) == 1, "N in the Dope Sheet did not open the rename dialog: %r" % dialogs)
-    field = dialogs[0].findChild(QtWidgets.QLineEdit)
+    dialog = open_rename_dialog(DS)
+    field = dialog.findChild(QtWidgets.QLineEdit)
     check(field.selectedText() == label,
           "the rename field opens with %r selected, not %r" % (field.selectedText(), label))
     type_text(field, "RangeRenamed")
     n = undo_index(DS)
-    if os.environ.get("NATRON_TEST_NO_FOCUS", "") not in ("", "0"):
-        # no window is active: send the activation change that the click makes
-        QtWidgets.QApplication.sendEvent(dialogs[0], QtCore.QEvent(QtCore.QEvent.ActivationChange))
-    else:
-        dialogs[0].parentWidget().window().activateWindow()
+    click_outside(dialog)
     wait_until(lambda: not rename_dialogs(), 5.0)
     check(not rename_dialogs(), "a click elsewhere left the rename dialog open")
     check(frame_range.getLabel() == "RangeRenamed", "a click elsewhere did not rename the FrameRange: %r"

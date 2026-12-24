@@ -25,6 +25,8 @@
 
 #include "KnobGuiTable.h"
 
+#include <algorithm> // sort
+#include <functional> // greater
 #include <sstream> // stringstream
 
 #include <QHBoxLayout>
@@ -223,7 +225,8 @@ KnobGuiTable::createWidget(QHBoxLayout* layout)
     _imp->table->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     _imp->table->setAttribute(Qt::WA_MacShowFocusRect, 0);
     _imp->table->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    _imp->table->setDragDropMode(QAbstractItemView::InternalMove);
+    // the rows of a single-column table move by drag and drop (createItem()); TableView accepts only its own drags
+    _imp->table->setDragDropMode(QAbstractItemView::DragDrop);
     _imp->table->header()->setStretchLastSection(true);
     _imp->table->setUniformRowHeights(true);
     _imp->table->setItemDelegate( new KnobTableItemDelegate(knob, _imp->table) );
@@ -316,7 +319,8 @@ KnobGuiTablePrivate::createItem(const KnobTablePtr& knob,
             }
 
             if (values.size() == 1) {
-                flags |= Qt::ItemIsDragEnabled | Qt::ItemIsDropEnabled | Qt::ItemIsUserCheckable;
+                // dragged to reorder the rows; a drop goes between the rows, not onto a cell (TableView::dropEvent())
+                flags |= Qt::ItemIsDragEnabled;
             }
         }
         TableItem* cell = new TableItem;
@@ -432,20 +436,27 @@ KnobGuiTable::onRemoveButtonClicked()
     }
 
 
-    for (int i = 0; i < selection.size(); ++i) {
+    // the selected rows from the last one, so that the rows before each are still in place: a selection may have
+    // gaps, and selectedRows() is in the order of the selection
+    std::vector<int> rows;
+    rows.reserve( selection.size() );
+    for (QModelIndexList::const_iterator it = selection.begin(); it != selection.end(); ++it) {
+        rows.push_back( it->row() );
+    }
+    std::sort( rows.begin(), rows.end(), std::greater<int>() );
+    for (std::vector<int>::const_iterator it = rows.begin(); it != rows.end(); ++it) {
         QStringList removedRow;
-        if ( (selection[0].row() >= 0) && ( selection[0].row() < (int)_imp->items.size() ) ) {
-            Row& r = _imp->items[selection[0].row()];
+        if ( (*it >= 0) && ( *it < static_cast<int>( _imp->items.size() ) ) ) {
+            Row& r = _imp->items[*it];
             for (std::size_t i = 0; i < r.items.size(); ++i) {
                 removedRow.push_back( r.items[i]->text() );
             }
-            _imp->items.erase( _imp->items.begin() + selection[0].row() );
+            _imp->items.erase( _imp->items.begin() + *it );
+            _imp->model->removeRows(*it);
         }
 
         entryRemoved(removedRow);
     }
-
-    _imp->model->removeRows( selection.front().row(), selection.size() );
 
 
     std::string oldTable = knob->getValue();
@@ -467,6 +478,8 @@ KnobGuiTable::updateGUI(int /*dimension*/)
     knob->getTable(&table);
 
     _imp->model->clear();
+    // clear() keeps the rows: a shorter table (an undone Add..., a value set by a script) kept empty rows at its end
+    _imp->model->setRowCount(0);
     _imp->items.clear();
     int i = 0;
     for (std::list<std::vector<std::string> >::const_iterator it = table.begin(); it != table.end(); ++it, ++i) {
@@ -526,22 +539,35 @@ KnobGuiTable::onItemAboutToDrop()
 void
 KnobGuiTable::onItemDropped()
 {
-    _imp->items.clear();
+    // the rows in their new order
+    const int rowCount = _imp->table->rowCount();
+    const int colCount = _imp->table->columnCount();
 
-    ///Rebuild the mapping
-    int rowCount = _imp->table->rowCount();
-    int colCount = _imp->table->columnCount();
+    _imp->items.assign( rowCount, Row() );
     for (int i = 0; i < rowCount; ++i) {
         Row& r = _imp->items[i];
         r.items.resize(colCount);
         for (int j = 0; j < colCount; ++j) {
             r.items[j] = _imp->table->item(i, j);
+            assert(r.items[j]);
         }
     }
     _imp->dragAndDropping = false;
 
-    //Now refresh the knob balue
-    onItemDataChanged(0);
+    KnobTablePtr knob = std::dynamic_pointer_cast<KnobTable>( getKnob() );
+    assert(knob);
+    if (!knob) {
+        return;
+    }
+    std::string oldTable = knob->getValue();
+    std::string newTable = _imp->encodeTable(knob);
+    if (newTable == oldTable) {
+        return;
+    }
+    // rows moved: their own undo step
+    KnobUndoCommand<std::string>* command = new KnobUndoCommand<std::string>( shared_from_this(), oldTable, newTable);
+    command->setMergeable(false);
+    pushUndoCommand(command);
 }
 
 void

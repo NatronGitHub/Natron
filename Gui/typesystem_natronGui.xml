@@ -233,6 +233,11 @@
                 %CPPSELF.%FUNCTION_NAME(%1,%2);
             </inject-code>
         </modify-function>
+        <modify-function signature="getSplitterOrientation()const">
+            <inject-code class="target" position="beginning">
+                <insert-template name="enumResultOrRaise"/>
+            </inject-code>
+        </modify-function>
     </object-type>
 
     <inject-code class="target" position="declaration">

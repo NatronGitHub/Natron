@@ -1,0 +1,65 @@
+# RendererVersionCommit (Tests/CMakeLists.txt): "NatronRenderer -v" reports the commit and the branch
+# that it was built from (Global/GitVersion.h, cmake/NatronGitVersion.cmake): NATRON_GIT_COMMIT and
+# NATRON_GIT_BRANCH when the build sets them (the packages), else the HEAD of the checkout SOURCE_DIR
+# and its branch. Skipped ("SKIP:") when SOURCE_DIR has no .git and the build sets no commit; a
+# .git that git can't read fails it (as the build then reports no commit).
+# A commit made since the last build fails it: build again.
+foreach(v RENDERER SOURCE_DIR)
+    if(NOT DEFINED ${v})
+        message(FATAL_ERROR "RendererVersionCommit.cmake: ${v} is not set")
+    endif()
+endforeach()
+
+set(commit "${NATRON_GIT_COMMIT}")
+set(branch "${NATRON_GIT_BRANCH}")
+if(NOT EXISTS "${SOURCE_DIR}/.git")
+    if(commit STREQUAL "")
+        message("SKIP: ${SOURCE_DIR} is not a git checkout, and the build sets no NATRON_GIT_COMMIT")
+        return()
+    endif()
+elseif(commit STREQUAL "" OR branch STREQUAL "")
+    # (as cmake/NatronGitVersion.cmake: SOURCE_DIR's own checkout, and a git that reads it, else fail)
+    # (GIT_EXECUTABLE: the build's git, the one that generated the header; else the first on the PATH)
+    if(NOT GIT_EXECUTABLE)
+        find_program(GIT_EXECUTABLE git)
+    endif()
+    if(NOT GIT_EXECUTABLE)
+        message(FATAL_ERROR "${SOURCE_DIR} is a git checkout, but git is missing")
+    endif()
+    # git_rev_parse(<var> <args>...): the output of git rev-parse <args> in SOURCE_DIR, or fail
+    function(git_rev_parse var)
+        execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${SOURCE_DIR}" rev-parse ${ARGN}
+            OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE status OUTPUT_STRIP_TRAILING_WHITESPACE)
+        if(NOT status EQUAL 0)
+            message(FATAL_ERROR "git rev-parse ${ARGN} fails in ${SOURCE_DIR} (another owner? see git config safe.directory): ${err}")
+        endif()
+        set(${var} "${out}" PARENT_SCOPE)
+    endfunction()
+    # (empty exactly at the top of a work tree: no path comparison, see NatronGitVersion.cmake)
+    git_rev_parse(git_cdup --show-cdup)
+    if(NOT git_cdup STREQUAL "")
+        message(FATAL_ERROR "${SOURCE_DIR} has a .git, but git's checkout is ${SOURCE_DIR}/${git_cdup}")
+    endif()
+    git_rev_parse(git_head --verify --quiet HEAD)
+    git_rev_parse(git_ref --abbrev-ref HEAD)
+    if(commit STREQUAL "")
+        set(commit "${git_head}")
+    endif()
+    if(branch STREQUAL "")
+        set(branch "${git_ref}")
+    endif()
+endif()
+
+execute_process(COMMAND "${RENDERER}" -v OUTPUT_VARIABLE out ERROR_VARIABLE err
+    RESULT_VARIABLE status TIMEOUT 120)
+if(NOT status EQUAL 0)
+    message(FATAL_ERROR "${RENDERER} -v: exit status ${status}\n${out}${err}")
+endif()
+if(NOT out MATCHES " at commit ([^ ]*) on branch ([^ \n]*)")
+    message(FATAL_ERROR "${RENDERER} -v gives no commit:\n${out}")
+endif()
+if(NOT CMAKE_MATCH_1 STREQUAL commit OR NOT CMAKE_MATCH_2 STREQUAL branch)
+    message(FATAL_ERROR "${RENDERER} -v reports commit '${CMAKE_MATCH_1}' on branch '${CMAKE_MATCH_2}', "
+        "not '${commit}' on '${branch}' (a commit made since the last build? build again):\n${out}")
+endif()
+message("${out}")

@@ -70,12 +70,7 @@ public:
                                               OFX::Host::ImageEffect::Descriptor* desc,
                                               ContextEnum context,
                                               const NodeSerialization* serialization,
-                                              const CreateNodeArgs& args
-#ifndef NATRON_ENABLE_IO_META_NODES
-                                              , bool allowFileDialogs,
-                                              bool *hasUsedFileDialog
-#endif
-                                              ) = 0;
+                                              const CreateNodeArgs& args) = 0;
     static QStringList makePluginGrouping(const std::string & pluginIdentifier,
                                           int versionMajor, int versionMinor,
                                           const std::string & pluginLabel,
@@ -107,12 +102,7 @@ public:
                                       OFX::Host::ImageEffect::Descriptor* desc,
                                       ContextEnum context,
                                       const NodeSerialization* serialization,
-                                      const CreateNodeArgs& args
-#ifndef NATRON_ENABLE_IO_META_NODES
-                                      , bool allowFileDialogs,
-                                      bool *hasUsedFileDialog
-#endif
-                                      ) OVERRIDE FINAL;
+                                      const CreateNodeArgs& args) OVERRIDE FINAL;
 
     OfxImageEffectInstance* effectInstance() WARN_UNUSED_RETURN;
     const OfxImageEffectInstance* effectInstance() const WARN_UNUSED_RETURN;
@@ -285,6 +275,7 @@ public:
     virtual bool isViewAware() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual EffectInstance::ViewInvarianceLevel isViewInvariant() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool supportsConcurrentOpenGLRenders() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual QReadWriteLock* getClipPreferencesLock() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual void setSupportsConcurrentOpenGLRenders() OVERRIDE FINAL;
     virtual OFX::Host::OpenGL::Attachment* getOpenGLAttachment() OVERRIDE FINAL;
     virtual const OFX::Host::OpenGL::Context* getAttachedOpenGLContext() const OVERRIDE FINAL;

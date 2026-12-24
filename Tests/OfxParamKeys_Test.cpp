@@ -22,7 +22,9 @@
 //   index is "set to -1 if no key was found" (ofxParam.h);
 // - paramDeleteKey: "kOfxStatErrBadIndex - no key at the given time";
 // - the parametric suite: "kOfxStatErrBadIndex - the curve index was invalid", and "the curve index or
-//   the control point index was invalid" (ofxParametricParam.h).
+//   the control point index was invalid" (ofxParametricParam.h);
+// - and its handles: "kOfxStatErrBadHandle - if the parameter handle was invalid" (ofxParametricParam.h),
+//   for a NULL handle, a pointer that is not a param, or a param that is not parametric.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -31,6 +33,11 @@
 // ***** END PYTHON BLOCK *****
 
 #include "Global/Macros.h"
+
+#include <cstddef>
+#include <map>
+#include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -41,6 +48,8 @@
 
 #include "Engine/AppManager.h"
 #include "Engine/Node.h"
+#include "Engine/OfxEffectInstance.h"
+#include "Engine/OfxImageEffectInstance.h"
 
 #include "OfxTestPlugin.h"
 
@@ -74,6 +83,19 @@ protected:
         OFX::Host::Param::Instance* p = NatronTestPlugin::ofxParam(_node, name);
 
         return p ? (OfxParamHandle)p->getHandle() : 0;
+    }
+
+    // the handle of a parameter descriptor of the plug-in, or NULL
+    OfxParamHandle paramDescriptor(const char* name)
+    {
+        OfxEffectInstance* effect = _node ? dynamic_cast<OfxEffectInstance*>( _node->getEffectInstance().get() ) : 0;
+        if ( !effect || !effect->effectInstance() ) {
+            return 0;
+        }
+        const std::map<std::string, OFX::Host::Param::Descriptor*>& params = effect->effectInstance()->getDescriptor().getParams();
+        std::map<std::string, OFX::Host::Param::Descriptor*>::const_iterator found = params.find(name);
+
+        return ( found != params.end() ) ? (OfxParamHandle)found->second->getHandle() : 0;
     }
 
     bool skipped()
@@ -195,6 +217,53 @@ TEST_F(OfxParamKeysTest, ParametricBadIndex)
     }
     EXPECT_EQ( kOfxStatOK, suite->parametricParamGetNControlPoints(p, 0, 0., &n) );
     EXPECT_EQ(1, n);
+}
+
+// Each function of the parametric suite, on a handle that is not a parametric param: kOfxStatErrBadHandle,
+// no crash. A non-parametric descriptor gave kOfxStatErrBadIndex (its curve count is 0); a pointer that
+// is not a param crashed before HostSupport's param magic number (openfx c4440285).
+TEST_F(OfxParamKeysTest, ParametricBadHandle)
+{
+    if ( skipped() ) {
+        return;
+    }
+    ::OfxHost* host = OFX::Host::ImageEffect::gImageEffectHost->getHandle();
+    const OfxParametricParameterSuiteV1* suite = (const OfxParametricParameterSuiteV1*)host->fetchSuite(host->host, kOfxParametricParameterSuite, 1);
+    OfxParamHandle parametric = param("parametricFrom");
+    OfxParamHandle parametricDescriptor = paramDescriptor("parametricFrom");
+    OfxParamHandle doubleInstance = param("doubleFrom");
+    OfxParamHandle doubleDescriptor = paramDescriptor("doubleFrom");
+    ASSERT_TRUE(suite && parametric && parametricDescriptor && doubleInstance && doubleDescriptor);
+    // the handles are right: the parametric ones work
+    int n = -1;
+    EXPECT_EQ( kOfxStatOK, suite->parametricParamGetNControlPoints(parametric, 0, 0., &n) );
+    EXPECT_EQ( kOfxStatOK, suite->parametricParamGetNControlPoints(parametricDescriptor, 0, 0., &n) );
+
+    // memory that is not a param: zeros, as large as a param (its magic number is at the start)
+    std::vector<unsigned char> zeros(sizeof(OFX::Host::Param::Instance), 0);
+    const struct
+    {
+        const char* what;
+        OfxParamHandle handle;
+    } bad[] = {
+        { "NULL", 0 },
+        { "zeroed memory", (OfxParamHandle)&zeros[0] },
+        { "the property set of the parametric param", (OfxParamHandle)NatronTestPlugin::ofxParam(_node, "parametricFrom")->getPropHandle() },
+        { "a double param instance", doubleInstance },
+        { "a double param descriptor", doubleDescriptor },
+    };
+    for (std::size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+        OfxParamHandle h = bad[i].handle;
+        double value = 0., key = 0., keyValue = 0.;
+        n = -1;
+        EXPECT_EQ( kOfxStatErrBadHandle, suite->parametricParamGetValue(h, 0, 0., 0.5, &value) ) << bad[i].what;
+        EXPECT_EQ( kOfxStatErrBadHandle, suite->parametricParamGetNControlPoints(h, 0, 0., &n) ) << bad[i].what;
+        EXPECT_EQ( kOfxStatErrBadHandle, suite->parametricParamGetNthControlPoint(h, 0, 0., 0, &key, &keyValue) ) << bad[i].what;
+        EXPECT_EQ( kOfxStatErrBadHandle, suite->parametricParamSetNthControlPoint(h, 0, 0., 0, 0.5, 0.5, false) ) << bad[i].what;
+        EXPECT_EQ( kOfxStatErrBadHandle, suite->parametricParamAddControlPoint(h, 0, 0., 0.25, 0.25, false) ) << bad[i].what;
+        EXPECT_EQ( kOfxStatErrBadHandle, suite->parametricParamDeleteControlPoint(h, 0, 0) ) << bad[i].what;
+        EXPECT_EQ( kOfxStatErrBadHandle, suite->parametricParamDeleteAllControlPoints(h, 0) ) << bad[i].what;
+    }
 }
 
 #endif

@@ -33,21 +33,24 @@
 #include "Global/Macros.h"
 
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
+
+#include "Global/PythonUtils.h"
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/Curve.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
-#include "Engine/ImagePlaneDesc.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/Project.h"
 #include "Engine/ViewIdx.h"
 
+#include "OfxTestPlugin.h"
 #include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
@@ -375,33 +378,117 @@ TEST_F(KnobSlaveTest, PartialUnlinkKeepsIgnoreMasterPersistence)
 
 // A menu that was never set, unlinked from a master that was never set either (Unlink, Declone), stays a menu that was
 // never set: the link and the unlink copy the master's state (KnobChoice::cloneExtraDataAndCheckIfChanged()), which gave
-// it the option that the master showed as its active entry. A layer menu (Shuffle's output layer, "none" until its inputs
-// are connected) then kept "none" as a missing option once its inputs were connected, which the project files save
-// as a chosen option (#2744, as #2729).
+// it the option that the master showed as its active entry. A layer menu whose first option is "none" until its inputs
+// are connected (the test plug-in's firstLayer, as Shuffle's output layer was) then kept "none" as a missing option
+// once its inputs were connected, which the project files save as a chosen option (#2744, as #2729).
 TEST(KnobSlaveChoice, UnlinkedMenuThatWasNeverSetStaysSo)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_SHUFFLE, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginChoiceRestore, kNatronTestPluginGenerator }) ) {
         return;
     }
     NatronTest::NodeScope nodes;
-    NodePtr master = nodes.create(PLUGINID_OFX_SHUFFLE);
-    NodePtr shuffle = nodes.create(PLUGINID_OFX_SHUFFLE);
-    NodePtr constant = nodes.create(PLUGINID_OFX_CONSTANT);
-    ASSERT_TRUE(master && shuffle && constant);
-    KnobChoicePtr masterLayer = std::dynamic_pointer_cast<KnobChoice>( master->getKnobByName("outputLayer") );
-    KnobChoicePtr layer = std::dynamic_pointer_cast<KnobChoice>( shuffle->getKnobByName("outputLayer") );
+    NodePtr master = nodes.create(kNatronTestPluginChoiceRestore);
+    NodePtr node = nodes.create(kNatronTestPluginChoiceRestore);
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    ASSERT_TRUE(master && node && generator);
+    KnobChoicePtr masterLayer = std::dynamic_pointer_cast<KnobChoice>( master->getKnobByName("firstLayer") );
+    KnobChoicePtr layer = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("firstLayer") );
     ASSERT_TRUE(masterLayer && layer);
-    const std::string color = ImagePlaneDesc::getRGBAComponents().getPlaneOption().id;
-    ASSERT_NE( color, layer->getEntryID_mt_safe(0) ); // the options without the inputs
+    ASSERT_EQ( std::string("none"), layer->getEntryID_mt_safe(0) ); // the options without the inputs
 
     ASSERT_TRUE( layer->slaveTo(0, masterLayer, 0) );
     layer->unSlave(0, true /*copyState*/);
     EXPECT_EQ( std::string(), layer->getActiveEntryIfSet().id ) << "the unlinked menu was never set";
 
-    for (int i = 0; i < shuffle->getNInputs(); ++i) {
-        ASSERT_TRUE( shuffle->connectInput(constant, i) );
+    for (int i = 0; i < node->getNInputs(); ++i) {
+        ASSERT_TRUE( node->connectInput(generator, i) );
     }
-    ASSERT_EQ( color, layer->getEntryID_mt_safe(0) );
+    ASSERT_EQ( std::string("x"), layer->getEntryID_mt_safe(0) );
     EXPECT_EQ( std::string(), layer->getPendingOptionID() );
-    EXPECT_EQ( color, layer->getActiveEntry().id );
+    EXPECT_EQ( std::string("x"), layer->getActiveEntry().id );
+}
+
+// Two dimensions of a knob (scale.y and scale.z) linked to a knob s, itself linked to the other dimension (scale.x):
+// no dimension is linked to itself. A change of scale.x was passed on to s, then from s to scale for all its
+// dimensions (two of them listen to s), and from scale back to s, forever, until the stack overflowed (#3031): on the
+// main thread, where the listeners are refreshed, and on another thread, where only their cached expression results
+// are cleared, the listeners being refreshed later on the main thread (#2698).
+TEST(KnobSlaveCycle, AChangeThroughListenersLinkedAcrossDimensionsEnds)
+{
+    for (const bool onAnotherThread : { false, true }) {
+        SCOPED_TRACE(onAnotherThread ? "set on another thread" : "set on the main thread");
+        NatronTest::NodeScope nodes;
+        NodePtr dot = nodes.create(PLUGINID_NATRON_DOT);
+        ASSERT_TRUE( bool(dot) );
+        KnobDoublePtr scale = AppManager::createKnob<KnobDouble>(dot->getEffectInstance().get(), std::string("scale"), 3);
+        scale->setName("scale");
+        KnobDoublePtr s = AppManager::createKnob<KnobDouble>(dot->getEffectInstance().get(), std::string("s"), 1);
+        s->setName("s");
+        ASSERT_TRUE( scale->slaveTo(1, s, 0) );
+        ASSERT_TRUE( scale->slaveTo(2, s, 0) );
+        ASSERT_TRUE( s->slaveTo(0, scale, 0) );
+
+        if (onAnotherThread) {
+            std::thread setter([&scale] {
+                scale->setValue(2., ViewSpec::all(), 0);
+            });
+            setter.join();
+            KnobHolder::handleChangesPostedToMainThread();
+        } else {
+            scale->setValue(2., ViewSpec::all(), 0);
+        }
+        EXPECT_EQ( 2., scale->getValue(0) );
+        EXPECT_EQ( 2., s->getValue(0) );
+        EXPECT_EQ( 2., scale->getValue(1) );
+        EXPECT_EQ( 2., scale->getValue(2) );
+    }
+}
+
+// The walk of the listeners doesn't enter again a knob and dimension that it is going through (above), but a callback
+// that it runs starts a walk of its own: a node's Python onParamChanged that, when the slave changes, clamps the
+// master to 10 (feedback from a slave to its master, which converges) gets the clamped value passed on to the
+// master's listeners, the slave included. For a node (EffectInstance::onKnobValueChanged_public()), the walk of the
+// clamped value was cut, and the slave kept the value from before the clamp (#3031).
+TEST(KnobSlaveCycle, ACallbackOfTheWalkPassesOnWhatItSets)
+{
+    // the globals of this test are deleted at its end, also when an ASSERT fails
+    struct PythonGlobals_RAII
+    {
+        ~PythonGlobals_RAII()
+        {
+            std::string error;
+            ignore_result( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                               "for natronTestName in [n for n in globals() if n.startswith('natronTestClamp')]:\n"
+                               "    del globals()[natronTestName]\n"
+                               "globals().pop('natronTestName', None)\n", &error, 0) );
+        }
+    } pythonGlobals;
+    // a node with an onParamChanged callback: a Params test plug-in (a Dot has no callbacks)
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginParams }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kNatronTestPluginParams);
+    ASSERT_TRUE( bool(node) );
+    KnobDoublePtr master = std::dynamic_pointer_cast<KnobDouble>( node->getKnobByName("doubleFrom") );
+    KnobDoublePtr slave = std::dynamic_pointer_cast<KnobDouble>( node->getKnobByName("doubleTo") );
+    KnobDoublePtr other = std::dynamic_pointer_cast<KnobDouble>( node->getKnobByName("double2DTo") );
+    ASSERT_TRUE(master && slave && other);
+    ASSERT_TRUE( slave->slaveTo(0, master, 0) );
+    ASSERT_TRUE( other->slaveTo(0, master, 0) );
+
+    std::string error;
+    const std::string script =
+        "natronTestClampNode = " + node->getApp()->getAppIDString() + ".getNode('" + node->getScriptName() + "')\n"
+        "def natronTestClampOnParam(thisParam, thisNode, thisGroup, app, userEdited):\n"
+        "    if thisParam.getScriptName() == 'doubleTo' and thisParam.getValue() > 10:\n"
+        "        thisNode.doubleFrom.setValue(10)\n"
+        "natronTestClampNode.getParam('onParamChanged').setValue('natronTestClampOnParam')\n";
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, 0) ) << error;
+
+    master->setValue(15., ViewSpec::all(), 0);
+    EXPECT_EQ( 10., master->getValue(0) ) << "the callback clamps the master";
+    // the copies that the links keep of the master's value (KnobHelper::clone())
+    EXPECT_EQ( 10., slave->getRawValue(0) ) << "the slave has the clamped value";
+    EXPECT_EQ( 10., other->getRawValue(0) ) << "the other listener has the clamped value";
 }

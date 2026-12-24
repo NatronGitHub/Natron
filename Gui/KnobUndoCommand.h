@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <map>
+#include <utility>
 #include <vector>
 
 #include <QDebug>
@@ -148,6 +149,12 @@ private:
 
         const ValueChangedReasonEnum reason = !refreshUI ? eValueChangedReasonUserEdited : eValueChangedReasonNatronGuiEdited;
         const double time = ( holder && holder->getApp() ) ? holder->getApp()->getTimeLine()->currentFrame() : 0.;
+        // the callback text that the edit replaced runs again as it did (KnobString::isCallbackNameOnly()): a stricter
+        // rule is set before the text changes, a looser one only after
+        KnobString* isString = dynamic_cast<KnobString*>( knob.get() );
+        if (isString && _callbackNameOnly) {
+            isString->setCallbackNameOnly(true);
+        }
 
         knob->beginChanges();
         // one value change for all the dimensions, reported with all the old values, as setValue() reports it: the key
@@ -191,6 +198,9 @@ private:
 
         change.end();
         knob->endChanges();
+        if (isString) {
+            isString->setCallbackNameOnly(_callbackNameOnly);
+        }
         // the selected Roto items that kept their own value get it back (#2533)
         _itemStates.restore();
         if (modifiedKeyFrame) {
@@ -232,6 +242,8 @@ private:
             // the selected Roto items that keep their own value, which the edit replaces (#2533)
             _itemStates.record(knob);
             _choiceEntry.record(knob);
+            const KnobString* isString = dynamic_cast<const KnobString*>( knob.get() );
+            _callbackNameOnly = isString && isString->isCallbackNameOnly();
         }
 
         assert( (int)_oldValue.size() == knob->getDimension() || _dimension != -1 );
@@ -286,6 +298,12 @@ private:
 
         change.end();
         knob->endChanges();
+        // a callback text typed in the GUI runs as in Natron 2.5, as one that a script sets (KnobString::isCallbackNameOnly()):
+        // the looser rule, set only once the text has changed
+        KnobString* isString = dynamic_cast<KnobString*>( knob.get() );
+        if (isString) {
+            isString->setCallbackNameOnly(false);
+        }
 
         if (modifiedKeyFrames) {
             knobUI->getGui()->getCurveEditor()->getCurveWidget()->refreshSelectedKeysAndUpdate();
@@ -348,6 +366,7 @@ private:
     double _time; // the time of the change: the current time at the first redo
     RotoItemKnobStates _itemStates; // the selected Roto items that kept their own value before the change
     ChoiceActiveEntryState _choiceEntry; // the active entry of a menu before the change
+    bool _callbackNameOnly = false; // KnobString::isCallbackNameOnly() before the change
 };
 
 
@@ -457,7 +476,15 @@ private:
     bool _isNodeReset;
     int _targetDim;
     std::list<KnobIWPtr> _knobs;
-    std::list<KnobIPtr> _clones;  // owned by this
+    // the state of each knob of _knobs before the reset: a copy (made with createKnobCopy(), owned by this) holds its
+    // values and animation; the copy has no holder, so no expression: each dimension's expression, and whether it uses
+    // the ret variable, are kept apart, as PythonUndoGroupCommand does
+    struct KnobState
+    {
+        KnobIPtr copy;
+        std::vector<std::pair<std::string, bool> > expressions;
+    };
+    std::list<KnobState> _states;
     RotoItemKnobStates _itemStates; // the selected Roto items that kept their own value before the reset
 };
 

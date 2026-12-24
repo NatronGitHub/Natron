@@ -11,21 +11,24 @@ newer OFX API version. Natron advertises OFX API 1.5
 
 .. note::
 
-   These pages describe Natron RB-2.6 at commit 01c7767d1 (2026-12-03), with
-   HostSupport at commit c7ffe369. They come from an audit of Natron 7dea437a6
-   and HostSupport 93c21ed7 (2026-11-19). The rows of the deviations fixed
-   after the audit were checked again at 01c7767d1. The Natron line numbers of
-   the interacts, GPU and packaging page are those of 01c7767d1; on the other
-   pages, those of the rows not checked again are the audit's. On every page,
-   the HostSupport line numbers are those of HostSupport 2bddf052, and image
-   effects rows 6 and 8.3 and colour management row C4 describe HostSupport
-   2bddf052. The rows of the :ref:`spec ambiguities <ofx-host-conformance-ambiguities>`, image
-   effects 4.2 and the interacts rows I19, I23 and I29 were checked again at 4ff1d0c1fc,
-   with the changes that come with these rows; their code references are by function name.
-   So were core A14, image effects 1.14, 2.11, 3.10, 3.13, 4.9, 4.10 and 7.5, parameters T14
-   and R2, and interacts I1 and I16, at 1f63198177, with the changes that come with these rows.
-   Core P2, S2, L4, D2 and D3, and packaging K4 and K14, were checked again with HostSupport
-   38108492; their HostSupport line numbers are those of 38108492.
+   These pages describe Natron RB-2.6 and its HostSupport (the ``libs/OpenFX``
+   submodule). They come from an audit of Natron 7dea437a6 and HostSupport
+   93c21ed7 (2026-11-19); the rows of the deviations fixed since then were
+   checked again with their fixes. Code references name the file and the
+   function, method or variable, not line numbers, so that they stay valid when
+   the code moves. Every name they give was checked against Natron RB-2.6 at
+   70773e0132 (2026-12-20), with HostSupport at b405a80f.
+   Packaging K14, image effects 7.1 and 7.6 and parameters S5 were checked
+   again with HostSupport fa19ba4a.
+   The rows of the maintainer decisions (core L2, image effects 3.6, 3.8, 4.8
+   and 6.4, interacts I2, I19 and I29, parameters L5, the GPU re-probe) were
+   checked again against the code at 93e031983b (2026-12-22), and the spec
+   texts they quote against openfx ``main`` at 51de5a7e, where the quoted
+   sentences are unchanged since 1.5.1. The headers on ``main`` no longer
+   state the property defaults (for example kOfxParamPropInteractSizeAspect
+   1.0, kOfxParamPropInteractMinimumSize 10,10 and
+   kOfxImageEffectPluginPropHostFrameThreading 1); Natron keeps the defaults
+   of 1.5.1.
 
    Verdict counts per area, over the table rows. A row with a mixed verdict is
    counted by its first word. The image-effect page has one row without a
@@ -62,8 +65,8 @@ newer OFX API version. Natron advertises OFX API 1.5
         - 2
       * - :ref:`Image effects <ofx-host-conformance-imageeffect>`
         - 111
-        - 92
-        - 14
+        - 94
+        - 12
         - 2
         - 0
         - 2
@@ -78,8 +81,8 @@ newer OFX API version. Natron advertises OFX API 1.5
         - 0
       * - **Total**
         - 387
-        - 339
-        - 31
+        - 341
+        - 29
         - 2
         - 0
         - 12
@@ -102,7 +105,7 @@ Scope
   Reference and Guide pages in ``Documentation/sources/``.
 - **Code:** Natron RB-2.6, HostSupport (the ``libs/OpenFX`` submodule, from
   NatronGitHub/openfx) and Natron's own extensions in
-  ``libs/OpenFX_extensions``, at the commits of the note at the top.
+  ``libs/OpenFX_extensions``, as described in the note at the top.
 
 The pages are split into four areas:
 
@@ -149,10 +152,10 @@ Keeping these pages up to date
   the table at the top of this page, and the area page's own counts section
   ("Verdict counts", or "Counts" on the parameters page; the core page has
   none).
-- **Line numbers** in the code references are those of the commit at which
-  the row was written or last checked (see the note at the top); they are not
-  updated when the code moves. When you re-check a row, update its code
-  references, and the commit in the note.
+- **Code references** name a file and a function, method or variable (a
+  property table such as ``effectDescriptorStuff``, for instance), never a line
+  number, which goes stale as soon as the code moves. When you re-check a row,
+  check that the names it gives still exist and still do what the row says.
 - **Deliberate deviations** are marked "deliberate, won't fix". If one of them
   is changed after all, update its row like a fixed issue.
 - **New spec versions:** when Natron moves to a newer OFX API, add rows
@@ -201,7 +204,8 @@ in :ref:`ofx-host-conformance-ambiguities`.
      - A PAR mismatch is resampled only by a Reformat that the Node Graph
        proposes or that Python inserts, to the other inputs' PAR rather than
        the smallest of all (project loads and later upstream PAR changes keep
-       it) (PARTIAL).
+       it) (PARTIAL). Host-side resampling, which would cover every case, is
+       deferred past 2.6.
    * - Image effects 4.10
      - Fielded clips are rendered as full frames: no field extraction, no render
        of each field (PARTIAL).
@@ -260,8 +264,7 @@ plug-ins or projects.
   without multi-resolution support get their connection refused rather than
   padded inputs. Image effects 5.4, 5.21.
 - GetTimeDomain is also called in the Generator (and Reader and Writer)
-  contexts, and its default includes optional inputs, for GenArts plug-ins.
-  Image effects 5.7.
+  contexts, for the frame range to generate, read or write. Image effects 5.7.
 - A project that already has several instances of a single-instance plug-in
   loads them all, with a warning, and moving nodes into or out of a group
   creates the copy before it deletes the original. Image effects 2.1.
@@ -297,12 +300,26 @@ pages, which link here from these rows.
   actions and renders if the output of the effect is being viewed)"
   (`ofxTimeLine.h:32-46 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxTimeLine.h#L32-L46>`__). Natron takes the instance changed actions as the side effects that
   the plug-in waits for: gotoTime waits for every instance changed action of
-  the time change, from any thread, outside the instance's action lock. It is
+  the time change, outside the instance's action lock, on the main thread and
+  on the plug-in's own threads, with one exception, a deviation from that
+  sentence: called in an instance changed action, it doesn't wait for the
+  calling instance's own (see below). It is
   not reentrant: a gotoTime called while one is in progress returns
   kOfxStatFailed, so it can't deadlock on itself. When it returns, getTime
   gives the new time and every parameter has its value at that time. The
   viewer renders are started, not waited for: the host renders when it needs
-  to.
+  to. A gotoTime called from one of the plug-in's own threads waits at most
+  2 seconds for the main thread to start the time change, then returns
+  kOfxStatFailed ("the change failed for some host specific reason") without
+  moving the timeline: a main thread that doesn't start it is busy, maybe
+  waiting for the caller, and waiting longer could hang both. In a render
+  action of the instance and in a thread function of the multithread suite,
+  which must not wait for the main thread, gotoTime returns kOfxStatFailed at
+  once (see the row). A gotoTime called
+  in an instance changed action moves the timeline at once, but the calling
+  instance's own kOfxChangeTime actions run after that action returns, as for
+  every value change made in an action; the values that the rest of the
+  action reads without a time are already those at the new time.
 - **Image effects 3.6, default components in the General context.** The output
   gets "RGBA if any of the inputs is RGBA - otherwise A if the effect has any
   inputs - otherwise RGBA if there are no inputs" (`ofxClipPreferences.rst:165-170 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxClipPreferences.rst?plain=1#L165-L170>`__), which leaves out
@@ -336,6 +353,14 @@ pages, which link here from these rows.
   after the other, each with a partial window (the identity split during paint
   strokes, the tiles missing from the cache, separate viewer requests), as a
   plug-in that supports tiles accepts.
+- **Image effects 8.3, kOfxImageEffectPropPluginHandle.** "The plugin handle
+  passed to the initial 'describe' action. [...] This value will be the same
+  for all instances of a plugin" (`ofxImageEffect.h:587-594 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L587-L594>`__). The
+  "plugin handle" can be read as the descriptor handle that kOfxActionDescribe
+  gets, or as the plug-in's ``OfxPlugin`` structure, which the binary hands to
+  the host. Natron, like HostSupport for as long as it has had the property,
+  gives the ``OfxPlugin*``: it is the same for all instances of the plug-in, as
+  the text asks.
 - **Interacts I2, PixelScale on HiDPI screens.** kOfxInteractPropPixelScale is
   "The size of a real screen pixel under the interact's canonical projection"
   (`ofxInteract.h:50-56 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxInteract.h#L50-L56>`__), and the DrawSuite says that "The host should adjust for screen
@@ -368,7 +393,9 @@ pages, which link here from these rows.
   pen motions of the hover also without the focus. An overlay that
   appears while its viewer has the focus (its node created, activated or
   enabled, its settings panel opened) gets GainFocus then if the viewer's
-  window is the active one; otherwise when the window is activated again. The overlays get
+  window (the main window, or the floating window of a detached pane) is the
+  active one; otherwise when that window is activated again, and in any case
+  before its first key or pen action. The overlays get
   LoseFocus when the focus goes, after the pen up when it goes during a drag
   (never in the middle of the drag), once the dialog is gone when it goes while
   a dialog shows (even if the focus came back before the dialog closed: then

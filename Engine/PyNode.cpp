@@ -40,6 +40,7 @@
 #include <QThread>
 #include <QTimer>
 
+#include "Engine/SavedPaths.h"
 #include "Engine/Node.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/KnobFile.h"
@@ -58,13 +59,13 @@
 NATRON_NAMESPACE_ENTER
 NATRON_PYTHON_NAMESPACE_ENTER
 
-// The functions of an Effect whose node was destroyed (freed, e.g. by Effect.destroy() outside an undo group) or
-// deleted (kept for undo) raise RuntimeError (see raiseIfNodeDeleted()). identity: getScriptName(), getLabel() and
-// getPluginID(), which still answer for a deleted node.
-static bool
+bool
 raiseIfEffectDeleted(const Effect* effect,
-                     bool identity = false)
+                     bool identity)
 {
+    if (!effect) {
+        return false;
+    }
     const NodePtr node = effect->getInternalNode();
 
     if (identity && node) {
@@ -74,23 +75,15 @@ raiseIfEffectDeleted(const Effect* effect,
     return raiseIfNodeDeleted(node.get(), true);
 }
 
-// The user parameters of a destroyed or deleted node can't be created or removed. The holder of an Effect is the
-// EffectInstance of its node, freed with it: only the Effect's weak pointer to the node can tell.
-static bool
-raiseIfHolderDeleted(const UserParamHolder* holder)
-{
-    const Effect* effect = dynamic_cast<const Effect*>(holder);
-
-    return effect && raiseIfEffectDeleted(effect);
-}
-
 // Creating or removing a user parameter edits the node that other threads (the renders) use: on the main thread
-// only (#2515). function: the name of the Python function, for the error.
+// only (#2515). function: the name of the Python function, for the error. The user parameters of a destroyed or
+// deleted node can't be created or removed: the holder of an Effect is the EffectInstance of its node, freed with it,
+// and only the Effect's weak pointer to the node can tell.
 static bool
 raiseIfHolderCantChange(const UserParamHolder* holder,
                         const char* function)
 {
-    return raiseIfNotMainThread(function) || raiseIfHolderDeleted(holder);
+    return raiseIfNotMainThread(function) || raiseIfEffectDeleted( dynamic_cast<const Effect*>(holder) );
 }
 
 ImageLayer::ImageLayer(const QString& layerName,
@@ -1074,6 +1067,7 @@ Effect::createParamWrapperForKnob(const KnobIPtr& knob)
     KnobParametricPtr isParametric = std::dynamic_pointer_cast<KnobParametric>(knob);
     KnobSeparatorPtr isSep = std::dynamic_pointer_cast<KnobSeparator>(knob);
     KnobBytesPtr isBytes = std::dynamic_pointer_cast<KnobBytes>(knob);
+    KnobStringBasePtr isStringBase = std::dynamic_pointer_cast<KnobStringBase>(knob);
 
     if (isInt) {
         switch (dims) {
@@ -1087,7 +1081,8 @@ Effect::createParamWrapperForKnob(const KnobIPtr& knob)
 
             return new Int3DParam(isInt);
         default:
-            break;
+            // e.g. a rectangle (4 values): its values by dimension (getValue(dimension), setValue(value, dimension))
+            return new IntParam(isInt);
         }
     } else if (isDouble) {
         switch (dims) {
@@ -1101,7 +1096,9 @@ Effect::createParamWrapperForKnob(const KnobIPtr& knob)
 
             return new Double3DParam(isDouble);
         default:
-            break;
+            // e.g. a rectangle (4 values), the Extra Matrix of a Roto node and of its shapes (9 values): its values by
+            // dimension (getValue(dimension), setValue(value, dimension)), as a Python project sets them (#2456)
+            return new DoubleParam(isDouble);
         }
     } else if (isBool) {
         return new BooleanParam(isBool);
@@ -1129,6 +1126,10 @@ Effect::createParamWrapperForKnob(const KnobIPtr& knob)
         return new SeparatorParam(isSep);
     } else if (isBytes) {
         return new BytesParam(isBytes);
+    } else if (isStringBase) {
+        // A string parameter without a class of its own, the project's Default Layers (KnobLayers): its value is the
+        // encoded table, which a project saved as Python restores
+        return new StringParamBase(isStringBase);
     }
 
     return NULL;
@@ -1312,12 +1313,18 @@ Effect::endChanges()
 
 IntParam*
 UserParamHolder::createIntParam(const QString& name,
-                                const QString& label)
+                                const QString& label,
+                                int dimension)
 {
     if ( raiseIfHolderCantChange(this, "createIntParam()") ) {
         return {};
     }
-    KnobIntPtr knob = _holder->createIntKnob(name.toStdString(), label.toStdString(), 1);
+    if (dimension < 1) {
+        PyErr_SetString(PyExc_ValueError, "createIntParam: the dimension must be 1 or more");
+
+        return nullptr;
+    }
+    KnobIntPtr knob = _holder->createIntKnob(name.toStdString(), label.toStdString(), dimension);
 
     if (knob) {
         KnobPagePtr userPage = _holder->getOrCreateUserPageKnob();
@@ -1325,7 +1332,8 @@ UserParamHolder::createIntParam(const QString& name,
             userPage->addKnob(knob);
         }
 
-        return new IntParam(knob);
+        // a Int2DParam or a Int3DParam for 2 or 3 dimensions, as createInt2DParam() and createInt3DParam()
+        return dynamic_cast<IntParam*>( Effect::createParamWrapperForKnob(knob) );
     } else {
         return 0;
     }
@@ -1375,12 +1383,18 @@ UserParamHolder::createInt3DParam(const QString& name,
 
 DoubleParam*
 UserParamHolder::createDoubleParam(const QString& name,
-                                   const QString& label)
+                                   const QString& label,
+                                   int dimension)
 {
     if ( raiseIfHolderCantChange(this, "createDoubleParam()") ) {
         return {};
     }
-    KnobDoublePtr knob = _holder->createDoubleKnob(name.toStdString(), label.toStdString(), 1);
+    if (dimension < 1) {
+        PyErr_SetString(PyExc_ValueError, "createDoubleParam: the dimension must be 1 or more");
+
+        return nullptr;
+    }
+    KnobDoublePtr knob = _holder->createDoubleKnob(name.toStdString(), label.toStdString(), dimension);
 
     if (knob) {
         KnobPagePtr userPage = _holder->getOrCreateUserPageKnob();
@@ -1388,7 +1402,8 @@ UserParamHolder::createDoubleParam(const QString& name,
             userPage->addKnob(knob);
         }
 
-        return new DoubleParam(knob);
+        // a Double2DParam or a Double3DParam for 2 or 3 dimensions, as createDouble2DParam() and createDouble3DParam()
+        return dynamic_cast<DoubleParam*>( Effect::createParamWrapperForKnob(knob) );
     } else {
         return 0;
     }
@@ -1992,7 +2007,7 @@ Effect::setConvertedPyPlugInfo(const QString& pluginID,
     }
     // as a .ntp load does (Node::load()): the node stays a Group, whose PyPlug was edited
     node->setPluginIDAndVersionForGui( groupingList, label.toStdString(), pluginID.toStdString(), description.toStdString(),
-                                       iconFilePath.toStdString(), static_cast<unsigned int>( std::max(version, 0) ) );
+                                       pyPlugIconToLoad( pluginID.toStdString(), version, iconFilePath.toStdString() ), static_cast<unsigned int>( std::max(version, 0) ) );
     node->setPyPlugEdited(true);
 }
 

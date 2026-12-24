@@ -32,6 +32,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -252,4 +253,24 @@ TEST(AppTLS, CreateAfterAMissedLookupReturnsTheDataOfTheThread)
         EXPECT_EQ( data, holder->getTLSData() );
     });
     EXPECT_NE( std::string::npos, output.find("TLSHolder::getOrCreateTLSData(): the lookup missed the storage of thread") ) << output;
+}
+
+// A holder destroyed while a thread that never cleans up its storage (the main thread) had data in it stayed in AppTLS
+// as an expired pointer, which every tile and every job of a thread pool then went through, twice: each render was
+// slower than the previous ones, by the number of effects ever created and deleted (#2615). The cleanup of a thread
+// removes them.
+TEST(AppTLS, CleanupRemovesTheDestroyedHolders)
+{
+    runOnThreadAndCleanup([]() {}); // the expired holders of the earlier tests go
+    const std::size_t before = appPTR->getAppTLS()->getRegisteredHoldersCount();
+    {
+        std::vector<std::shared_ptr<TLSHolder<TestData> > > holders;
+        for (int i = 0; i < 100; ++i) {
+            holders.push_back( std::make_shared<TLSHolder<TestData> >() );
+            ASSERT_TRUE( bool( holders.back()->getOrCreateTLSData() ) ); // data of this thread, which keeps it
+        }
+        EXPECT_EQ( before + 100, appPTR->getAppTLS()->getRegisteredHoldersCount() );
+    }
+    runOnThreadAndCleanup([]() {}); // e.g. the end of a tile of a render
+    EXPECT_EQ( before, appPTR->getAppTLS()->getRegisteredHoldersCount() ) << "the destroyed holders stayed";
 }

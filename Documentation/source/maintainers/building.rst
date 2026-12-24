@@ -227,8 +227,12 @@ relative RPATHs resolve and where ``build-OSX-installer.sh`` runs it).
 
 With ``PORTABLE``, a missing OpenColorIO config is an error, and so is an empty
 ``NATRON_OCIO_CONFIGS_DIR``, so that a release can't silently ship without
-them; with ``FHS`` a missing config is a warning. Set
-``NATRON_OCIO_CONFIGS`` to the configs to bundle, e.g.
+them; with ``FHS`` a missing config is a warning. ``NATRON_OCIO_CONFIGS``
+lists the configs to bundle, ``natron;nuke-default`` by default (*blender*,
+Natron 2.5's default, is a release asset of OpenColorIO-Configs, not bundled).
+A build directory whose cache still has the old default list,
+``blender;natron;nuke-default``, gets the new one when it is reconfigured;
+any other list is kept. Set it, e.g.
 ``-DNATRON_OCIO_CONFIGS="blender;nuke-default"`` with the OCIO 2.0 configs,
 which have no ``natron`` config (``build-natron.sh`` drops it the same way).
 

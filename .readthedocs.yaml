@@ -43,6 +43,9 @@ build:
     # rsvg-convert, which converts the SVG figures to PDF for the PDF build
     # (see Documentation/source/_ext/natron_svg.py)
     - librsvg2-bin
+    # ImageMagick, which converts the GIF figures to PNG for the PDF build
+    # (see Documentation/source/_ext/natron_svg.py)
+    - imagemagick
   jobs:
     post_install:
       # mermaid.js (HTML), mermaid-cli (PDF, ePub) and KaTeX's style sheet
@@ -51,6 +54,11 @@ build:
       # If this fails, the diagrams are shown as source, and the KaTeX style
       # sheet comes from a CDN.
       - cd Documentation && PUPPETEER_CHROME_SKIP_DOWNLOAD=true npm ci --no-audit --no-fund || true
+    pre_build:
+      # The tutorials of the openfx-misc plug-ins, at the commit of
+      # Documentation/openfx-misc.commit, into guide/plugin-tutorials/. If
+      # openfx-misc can't be fetched, that page says where the tutorials are.
+      - python3 Documentation/source/_ext/natron_plugin_tutorials.py
 
 # The OpenFX Programming Guide and Reference come from this submodule.
 submodules:

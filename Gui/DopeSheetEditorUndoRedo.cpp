@@ -25,13 +25,13 @@
 
 #include "DopeSheetEditorUndoRedo.h"
 
+#include <algorithm>
 #include <stdexcept>
+#include <vector>
 
 #include <QDebug>
 
-#ifndef NATRON_ENABLE_IO_META_NODES
-#include "Engine/AppInstance.h"
-#endif
+#include "Engine/Curve.h"
 #include "Engine/Knob.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
@@ -116,11 +116,7 @@ moveGroupNode(DopeSheetEditor* model,
         NodeGroup* isChildGroup = (*it)->isEffectGroup();
 
         // Move readers
-#ifndef NATRON_ENABLE_IO_META_NODES
-        if ( ReadNode::isBundledReader( pluginID, node->getApp()->wasProjectCreatedWithLowerCaseIDs() ) ) {
-#else
         if (pluginID == PLUGINID_NATRON_READ) {
-#endif
             moveReader(*it, dt);
         } else if (pluginID == PLUGINID_OFX_TIMEOFFSET) {
             moveTimeOffset(*it, dt);
@@ -922,6 +918,19 @@ DSSetSelectedKeysInterpolationCommand::redo()
 void
 DSSetSelectedKeysInterpolationCommand::setInterpolation(bool undo)
 {
+    // the derivatives of the keyframes of each knob are refreshed once, and each knob has one change
+    std::vector<KnobIPtr> knobs;
+    for (std::list<DSKeyInterpolationChange>::iterator it = _changes.begin(); it != _changes.end(); ++it) {
+        DSKnobPtr knobContext = it->_key->context.lock();
+        if (!knobContext) {
+            continue;
+        }
+        KnobIPtr knob = knobContext->getKnobGui()->getKnob();
+        if ( std::find(knobs.begin(), knobs.end(), knob) == knobs.end() ) {
+            knobs.push_back(knob);
+            knob->beginCurvesChanges();
+        }
+    }
     for (std::list<DSKeyInterpolationChange>::iterator it = _changes.begin(); it != _changes.end(); ++it) {
         KeyframeTypeEnum interp = undo ? it->_oldInterpType : it->_newInterpType;
         DSKnobPtr knobContext = it->_key->context.lock();
@@ -935,6 +944,21 @@ DSSetSelectedKeysInterpolationCommand::setInterpolation(bool undo)
                                                                      it->_key->key.getTime(),
                                                                      interp,
                                                                      &it->_key->key);
+    }
+    for (const KnobIPtr& knob : knobs) {
+        ignore_result( knob->endCurvesChanges() );
+    }
+    // the keyframes returned in the brackets may have had the derivatives from before their refresh: read them again
+    for (std::list<DSKeyInterpolationChange>::iterator it = _changes.begin(); it != _changes.end(); ++it) {
+        DSKnobPtr knobContext = it->_key->context.lock();
+        if (!knobContext) {
+            continue;
+        }
+        CurvePtr curve = knobContext->getKnobGui()->getKnob()->getCurve( ViewIdx(0), knobContext->getDimension() );
+        KeyFrame k;
+        if ( curve && curve->getKeyFrameWithTime(it->_key->key.getTime(), &k) ) {
+            it->_key->key = k;
+        }
     }
 
     _model->refreshSelectionBboxAndRedrawView();

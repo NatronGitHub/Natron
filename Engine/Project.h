@@ -32,6 +32,7 @@
 
 #include <map>
 #include <optional>
+#include <string>
 #include <vector>
 
 CLANG_DIAG_OFF(deprecated)
@@ -221,6 +222,16 @@ public:
     bool isLoadingProjectOlderThan26() const;
 
     /**
+     * @brief While a project loads: the plug-in of one of its nodes changed knob values in its create instance action
+     * (OfxEffectInstance::createOfxImageEffectInstance(), #2705), after the node got its saved values and its saved
+     * age. As for the changes made once the inputs are restored (ProjectPrivate::restoreFromSerialization()), the nodes
+     * whose render or metadata knobs changed get a new age, hence a new hash, so that no image cached for the saved
+     * values is used; the nodes whose saved knobs changed are listed when the load has finished, and the project is
+     * marked as modified.
+     **/
+    void notifyValuesChangedByCreateInstance(const KnobHolder::ValueChanges& changes);
+
+    /**
      * @brief The nodes of the project, also in its Groups, whose plug-in (OpenFX, built-in or PyPlug) has a newer major
      * installed (activated and not deprecated) than the node's, in the order of the nodes, and the decoders (encoders)
      * of its Read (Write) nodes. Not the nodes inside a PyPlug, which are the PyPlug's: the PyPlug node itself is
@@ -329,6 +340,16 @@ public:
     /// while a Python project runs, its file has GUI data.
     void onGuiDataSet();
 
+    /**
+     * @brief Applies the GUI data of the project that a Python project recorded (NatronGuiRecorder): the GUI
+     * restores them as from a .ntp file (AppInstance::loadProjectGui()); without a GUI, the project keeps them, to
+     * save them with it, as those of a .ntp file. Once per project (see hasGuiDataFromCode()).
+     **/
+    void loadGuiData(const std::shared_ptr<ProjectGuiSerialization>& obj);
+
+    /// whether loadGuiData() was called since the project was loaded or reset (it can't be called again)
+    bool hasGuiDataFromCode() const WARN_UNUSED_RETURN;
+
     /// Whether something in the project file was not loaded, so that saving would lose it (set before
     /// afterProjectLoad; warnings don't set it). See App.projectLoadedWithErrors() in App.rst.
     bool fileLoadedWithErrors() const WARN_UNUSED_RETURN;
@@ -343,7 +364,8 @@ public:
 
     /**
      * @brief Whether filePath is a project saved as a Python script (eProjectFileFormatPython): its first or
-     * second line is NATRON_PROJECT_PYTHON_MAGIC. loadProject() loads such a file by running it.
+     * second line is NATRON_PROJECT_PYTHON_MAGIC. loadProject() loads such a file by running it if its name has the
+     * .py extension, and refuses it otherwise.
      **/
     static bool isPythonProjectFile(const QString& filePath) WARN_UNUSED_RETURN;
 
@@ -353,6 +375,13 @@ public:
      * the file systems of macOS and Windows; other .py files are Python scripts (hasPythonFileExtension()).
      **/
     static bool isProjectFile(const QString& filePath) WARN_UNUSED_RETURN;
+
+    /**
+     * @brief The user name written in the project's author fields: the first of candidates that is neither null nor
+     * empty (the account name, then the environment variables that name the user), else lastResort. The account name
+     * is null when the user ID has no entry in the password database (a container run with a numeric --user).
+     **/
+    static std::string chooseUserName(const std::vector<const char*>& candidates, const std::string& lastResort) WARN_UNUSED_RETURN;
 
     // Whether the suffix of filePath is NATRON_PYTHON_FILE_EXT (resp. NATRON_PROJECT_FILE_EXT), case-insensitively
     static bool hasPythonFileExtension(const QString& filePath) WARN_UNUSED_RETURN;
@@ -470,6 +499,14 @@ public:
 
     qint64 getProjectCreationTime() const;
 
+    /**
+     * @brief The start of the cache IDs of the nodes of this project (see Node::getCacheID()), made from its creation
+     * time, which is saved in the project file. The viewer cache and the disk cache keep their entries across sessions,
+     * by cache ID: the cache IDs of two projects must differ, else a node of one removes the entries of the node with
+     * the same name in the other one (#2173).
+     **/
+    std::string getCacheIDPrefix() const;
+
 
     /**
      * @brief Called exclusively by the Node class when it needs to retrieve the shared ptr
@@ -482,6 +519,12 @@ public:
      * @brief Remove all the autosave files from the disk.
      **/
     static void clearAutoSavesDir();
+
+    /**
+     * @brief Removes the auto-saves of the folder dirPath, as clearAutoSavesDir() does for the auto-saves folder.
+     **/
+    static void clearAutoSaves(const QString& dirPath);
+
     void removeLastAutosave();
 
     /**
@@ -533,19 +576,26 @@ public:
     void getEnvironmentVariables(std::map<std::string, std::string>& env) const;
 
     /**
-     * @brief Expands the environment variables in the given string that are found in env
+     * @brief Expands the project path variable of env that str starts with, as long as there is one (a variable's
+     * value may start with another variable, up to NATRON_PROJECT_ENV_VAR_MAX_RECURSION times). "[Name]" alone is the
+     * value of Name, "[Name]rest" is the value followed by rest; an unknown [Name] stays as it is. The second
+     * function expands one variable and returns true if str started with it.
      **/
     static void expandVariable(const std::map<std::string, std::string>& env, std::string& str);
     static bool expandVariable(const std::string& varName, const std::string& varValue, std::string& str);
 
     /**
-     * @brief Try to find in str a variable from env. The longest match is replaced by the variable name.
+     * @brief Replaces the start of str by [Name], for the variable of env with the longest value that is str itself or
+     * a folder that contains it, matched on whole folder names ('/' or '\'): with [Project] = /a/b, /a/b gives
+     * [Project], /a/b/x gives [Project]/x, and /a/bc stays as it is. Values that start with a variable are not
+     * expanded first.
      **/
     static void findReplaceVariable(const std::map<std::string, std::string>& env, std::string& str);
 
     /**
-     * @brief Make the given string relative to the given variable.
-     * If the path indicated by varValue doesn't exist then str will be unchanged.
+     * @brief Makes the path str relative to the folder varValue, as [varName]...: the folder itself gives [varName],
+     * a path in it [varName]/rest, and any other path [varName]/<relative path> (e.g. [varName]/../x). str is
+     * unchanged when varValue is empty or when there is no relative path (another drive or share on Windows).
      **/
     static void makeRelativeToVariable(const std::string& varName, const std::string& varValue, std::string& str);
     static bool isRelative(const std::string& str);
@@ -560,9 +610,19 @@ public:
 
     /**
      * @brief Tries to find any variable that str could start with and simplify the given path with the longest
-     * variable matching. It internally uses findReplaceVariable
+     * variable matching. It internally uses findReplaceVariable, with the folders of getProjectPathFolders(), and with
+     * str expanded first (unless it uses an unset [Project]): [Project]/shots/a.exr is [Shots]/a.exr when [Shots] is
+     * [Project]/shots. A str that no project path contains is left as it is, and so is one through a project path
+     * whose folder is as long as the one found (the same folder: [Shots] = [Project] keeps [Shots]).
      **/
     void simplifyPath(std::string& str);
+
+    /**
+     * @brief The folders of the project paths, by name: each value expanded (a project path defined through another
+     * one, such as [Shots] = [Project]/shots, is its folder), without those that use an unset [Project], which have
+     * no folder (usesUnsetProjectPath())
+     **/
+    void getProjectPathFolders(std::map<std::string, std::string>& folders) const;
 
     /**
      * @brief Same as simplifyPath but will only try with the [Project] variable
@@ -591,11 +651,12 @@ public:
     double getProjectFrameRate() const;
 
     KnobPathPtr getEnvVarKnob() const;
-    std::string getOnProjectLoadCB() const;
-    std::string getOnProjectSaveCB() const;
-    std::string getOnProjectCloseCB() const;
-    std::string getOnNodeCreatedCB() const;
-    std::string getOnNodeDeleteCB() const;
+    // the project's callbacks; nameOnly (if not null): KnobString::isCallbackNameOnly()
+    std::string getOnProjectLoadCB(bool* nameOnly = 0) const;
+    std::string getOnProjectSaveCB(bool* nameOnly = 0) const;
+    std::string getOnProjectCloseCB(bool* nameOnly = 0) const;
+    std::string getOnNodeCreatedCB(bool* nameOnly = 0) const;
+    std::string getOnNodeDeleteCB(bool* nameOnly = 0) const;
 
     bool isProjectClosing() const;
 
@@ -725,8 +786,10 @@ private:
     // for with a version that is not installed
     std::list<PyPlugVersionNode> loadPythonProjectInternal(const QString & path, const QString & name) WARN_UNUSED_RETURN;
 
-    // The end of both loads: takes the project lock (a lock file), unless an auto-save was loaded, runs the
-    // afterProjectLoad callback and processes the pending events
+    // The end of both loads: takes the project lock (a lock file), unless an auto-save was loaded, and processes the
+    // pending events, while an .ntp project still counts as loading (isLoadingProject()). The afterProjectLoad callback
+    // (ProjectPrivate::runOnProjectLoadCallback()) runs after the load, in loadProjectImpl(), once the project no
+    // longer counts as loading.
     void finishLoad(bool isAutoSave);
 
     QString saveProjectInternal(const QString & path, const QString & name, bool autosave, bool updateProjectProperties, QStringList* warnings,
@@ -769,8 +832,6 @@ private:
                                     double time,
                                     ViewSpec view,
                                     bool originatedFromMainThread)  OVERRIDE FINAL;
-
-    void save(ProjectSerialization* serializationObject) const;
 
     NodesRestoreStatus load(const ProjectSerialization & obj, const QString& name, const QString& path) WARN_UNUSED_RETURN;
 

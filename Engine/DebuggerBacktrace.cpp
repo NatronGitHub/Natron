@@ -32,8 +32,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring> // memcpy
+#include <cwchar> // wcslen
 #include <functional>
 #include <mutex>
+#include <string>
 #include <thread>
 
 #ifdef _WIN32
@@ -57,6 +59,7 @@ namespace {
 const std::string* g_command = nullptr;
 #ifdef _WIN32
 char* g_commandLine = nullptr; // the writable command line of CreateProcessA, made once: print() doesn't allocate
+wchar_t* g_environment = nullptr; // the environment of the command (environmentWithoutBundledPython()), or null
 LPTOP_LEVEL_EXCEPTION_FILTER g_previousFilter = nullptr;
 #endif
 void (*g_previousAbortHandler)(int) = SIG_DFL;
@@ -114,7 +117,8 @@ runCommand()
     }
     PROCESS_INFORMATION process;
     ZeroMemory( &process, sizeof(process) );
-    if ( !CreateProcessA(NULL, g_commandLine, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &process) ) {
+    if ( !CreateProcessA(NULL, g_commandLine, NULL, NULL, TRUE, g_environment ? CREATE_UNICODE_ENVIRONMENT : 0,
+                         g_environment, NULL, &startup, &process) ) {
         std::fprintf(stderr, "DebuggerBacktrace: could not start the command (error %lu)\n", (unsigned long)GetLastError());
 
         return -1;
@@ -133,7 +137,44 @@ runCommand()
 #endif
 }
 
-#ifndef _WIN32
+#ifdef _WIN32
+// The environment block of the command: this process's, with PYTHONPATH without the directories of the bundled Python,
+// if Python setup added them (setupPythonEnv()); else null (the command gets this process's environment). A debugger
+// whose Python differs from the bundled one (a gdb of another MSYS2 snapshot) can't start its Python with their
+// standard library ("Fatal Python error: init_sys_streams") and prints nothing. It is made once, by install(): unlike
+// the shell commands of Linux and macOS, which run with the environment of the crash, the command gets the variables as
+// they were at install() (print() allocates nothing).
+wchar_t*
+environmentWithoutBundledPython()
+{
+    std::string value;
+
+    if ( !NATRON_PYTHON_NAMESPACE::pythonPathWithoutBundledPython(&value) ) {
+        return nullptr;
+    }
+    // setupPythonEnv() set PYTHONPATH with putenv(), in the ANSI code page
+    std::wstring pythonPath;
+    if ( !value.empty() ) {
+        const int n = MultiByteToWideChar(CP_ACP, 0, value.c_str(), -1, NULL, 0);
+        if (n <= 1) {
+            return nullptr; // not converted: the command inherits the environment, rather than losing PYTHONPATH
+        }
+        pythonPath.assign(n, L'\0');
+        MultiByteToWideChar(CP_ACP, 0, value.c_str(), -1, &pythonPath[0], n);
+        pythonPath.resize(n - 1);
+    }
+    LPWCH environment = GetEnvironmentStringsW();
+    if (!environment) {
+        return nullptr;
+    }
+    const std::wstring block = environmentWithPythonPath(environment, pythonPath);
+    FreeEnvironmentStringsW(environment);
+    wchar_t* ret = new wchar_t[block.size()];
+    std::memcpy( ret, block.data(), block.size() * sizeof(wchar_t) );
+
+    return ret;
+}
+#else
 // The shell commands that give the command PYTHONPATH without the directories of the bundled Python, if Python setup
 // added them (setupPythonEnv()): with their standard library, a debugger built with another Python version can't run
 // its Python (Rocky Linux 9's gdb, with Python 3.9, ends with "Fatal Python error" and prints nothing, where Natron's
@@ -207,6 +248,59 @@ expandCommand(const std::string& command,
     return ret;
 }
 
+std::wstring
+environmentWithPythonPath(const wchar_t* environment,
+                          const std::wstring& pythonPath)
+{
+    // a variable's place before (< 0), at (0) or after (> 0) PYTHONPATH: its name (up to the first '=' after the
+    // first character: "=C:=C:\\..." is the current directory of C:) compared with "PYTHONPATH" as CompareStringOrdinal()
+    // compares them, ignoring the case, with a shorter name first
+    const auto compareWithPythonPath = [](const wchar_t* variable) {
+        const wchar_t kName[] = L"PYTHONPATH";
+        std::size_t i = 0;
+        for (; kName[i]; ++i) {
+            wchar_t c = variable[i];
+            if ( (i == 0) || (c != L'=') ) {
+                if ( (c >= L'a') && (c <= L'z') ) {
+                    c = c - L'a' + L'A';
+                }
+                if (c != kName[i]) {
+                    return (c < kName[i]) ? -1 : 1;
+                }
+            } else {
+                return -1; // the name ends here: a prefix of PYTHONPATH
+            }
+        }
+
+        return (variable[i] == L'=') ? 0 : 1; // PYTHONPATH, or a longer name (PYTHONPATH0, PYTHONPATHS)
+    };
+    const std::wstring entry = pythonPath.empty() ? std::wstring() : L"PYTHONPATH=" + pythonPath;
+    std::wstring block;
+    bool inserted = entry.empty();
+
+    for (const wchar_t * variable = environment; *variable; ) {
+        const std::size_t length = std::wcslen(variable);
+        const int order = compareWithPythonPath(variable);
+        if ( !inserted && (order >= 0) ) {
+            block.append( entry.c_str(), entry.size() + 1 );
+            inserted = true;
+        }
+        if (order != 0) { // the old PYTHONPATH is left out
+            block.append(variable, length + 1);
+        }
+        variable += length + 1;
+    }
+    if (!inserted) {
+        block.append( entry.c_str(), entry.size() + 1 );
+    }
+    if ( block.empty() ) {
+        block.push_back(L'\0'); // an empty block is two null characters
+    }
+    block.push_back(L'\0');
+
+    return block;
+}
+
 void
 install(const std::string& command)
 {
@@ -222,6 +316,7 @@ install(const std::string& command)
     g_command = new std::string( expandCommand(command, pid) ); // never deleted (see g_command)
     g_commandLine = new char[g_command->size() + 1];
     std::memcpy( g_commandLine, g_command->c_str(), g_command->size() + 1 );
+    g_environment = environmentWithoutBundledPython(); // never deleted (see g_command)
 #else
     g_command = new std::string( pythonPathCommands() + expandCommand(command, pid) ); // never deleted (see g_command)
 #endif

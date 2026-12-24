@@ -725,13 +725,8 @@ ManageUserParamsDialog::onSelectionChanged()
         for (std::list<TreeItem>::iterator it = _imp->items.begin(); it != _imp->items.end(); ++it) {
             if (it->item == item) {
                 KnobPage* isPage = dynamic_cast<KnobPage*>( it->knob.get() );
-                KnobGroup* isGroup = dynamic_cast<KnobGroup*>( it->knob.get() );
-                if (isPage) {
-                    if ( !isPage->isUserKnob() ) {
-                        canDelete = false;
-                        canEdit = false;
-                    }
-                } else if (isGroup) {
+                if ( isPage && !isPage->isUserKnob() ) {
+                    canDelete = false;
                     canEdit = false;
                 }
                 break;

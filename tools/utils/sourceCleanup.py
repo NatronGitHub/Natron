@@ -27,7 +27,10 @@ def clean_typesystem_cpp_sources(typesystem, out):
                 f.write(prog.sub("\\1\\2", l))
             f.truncate()
 
-    if package.lower() == "natrongui":
+    # The modules that are linked with NatronEngine's into the same executable (NatronGui, NatronGuiRecorder) don't
+    # define its type tables (nor QtCore's) again, and their cleanTypesAttributes() has another name.
+    renamed = {"natrongui": "cleanGuiTypesAttributes", "natronguirecorder": "cleanGuiRecorderTypesAttributes"}
+    if package.lower() in renamed:
         with open(os.path.normpath(os.path.join(out, package, sources[0])), "r+") as f:
             lines = f.readlines()
             f.seek(0)
@@ -39,7 +42,7 @@ def clean_typesystem_cpp_sources(typesystem, out):
                     l.endswith("SbkNatronEngineTypeStructs;\n") or
                     l.endswith("SbkNatronEngineTypeConverters;\n")):
                     continue
-                f.write(l.replace("cleanTypesAttributes", "cleanGuiTypesAttributes"))
+                f.write(l.replace("cleanTypesAttributes", renamed[package.lower()]))
             f.truncate()
 
 

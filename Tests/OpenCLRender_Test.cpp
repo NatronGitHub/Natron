@@ -405,6 +405,8 @@ TEST_F(OpenCLRender, NestedAndThreadedFetches)
 // seconds on Apple's OpenCL.
 TEST_F(OpenCLRender, NoCPUPluginUnderTilesRendersOnTheFrameThread)
 {
+    // what the renders print: in background mode, a persistent message is only printed
+    NatronTestPlugin::PrintedMessages printed;
     if ( !canRunTest() ||
          !NatronTestPlugin::requireTestPlugins({ kTileFetcher, kNatronTestPluginGenerator, kGPUApisNoCPUNoGL }) ) {
         return;
@@ -439,7 +441,7 @@ TEST_F(OpenCLRender, NoCPUPluginUnderTilesRendersOnTheFrameThread)
         EXPECT_EQ( 1, counter("TileFetcher.threads") ) << "the tiles were rendered on several threads";
         EXPECT_LE( 1, counter(label + ".OpenCL") - cl );
         EXPECT_EQ( 0, counter(label + ".CPU") - cpu );
-        EXPECT_FALSE( noCPU->hasPersistentMessage() );
+        EXPECT_FALSE( printed.hasPersistentMessage(noCPU) );
         EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 10, 20, 0), kTolerance );
         EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 1000, 500, 1), kTolerance );
     }
@@ -450,6 +452,8 @@ TEST_F(OpenCLRender, NoCPUPluginUnderTilesRendersOnTheFrameThread)
 // thread, where it renders with OpenCL (nested, on its own queue). On a spawned thread it failed with a message.
 TEST_F(OpenCLRender, NoCPUPluginFetchedByAThreadFunctionRendersOnTheFrameThread)
 {
+    // what the renders print: in background mode, a persistent message is only printed
+    NatronTestPlugin::PrintedMessages printed;
     if ( !canRunTest() ) {
         return;
     }
@@ -470,7 +474,7 @@ TEST_F(OpenCLRender, NoCPUPluginFetchedByAThreadFunctionRendersOnTheFrameThread)
     EXPECT_EQ( 0, counter("GPUApis.fetchFailed") - fetchFailed );
     EXPECT_EQ( 1, counter("GPUApisNoCPU.OpenCL") - cl );
     EXPECT_EQ( 0, counter("GPUApis.CPU") - cpu );
-    EXPECT_FALSE( up->hasPersistentMessage() );
+    EXPECT_FALSE( printed.hasPersistentMessage(up) );
     EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 10, 10, 0), kTolerance );
     EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 10, 10, 3), kTolerance ) << "Source, rendered with OpenCL";
 }

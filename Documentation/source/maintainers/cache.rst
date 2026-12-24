@@ -165,10 +165,21 @@ load computes them from the saved knobs ages: see :ref:`maint-lifecycle-tree`
 and :ref:`maint-lifecycle-load`.
 
 The knobs age is saved in the project file, together with a per-node cache
-ID, so that the disk caches still match after the project is reopened. After a
-load, the first change replaces the age with a random 64-bit value
-(``advanceKnobsAge``), so that two sessions that edit the same saved project
-don't produce the same hashes for different images.
+ID, so that the disk caches still match after the project is reopened. The
+cache ID identifies the owner of the node's cache entries: it is the node's
+fully qualified name when it was created, after a prefix made from the
+project's creation time (``Project::getCacheIDPrefix``), so that two projects
+whose nodes have the same names, opened one after the other, don't remove
+each other's entries from the disk caches. No two live nodes of a process have
+the same cache ID (``AppManager::reserveCacheID``). A saved cache ID without
+the project's prefix (saved by Natron 2.5, or copied from another project) is
+replaced when the node is loaded. Two project files with the same creation
+time (a copy saved with *Save As*, or a file copied in a file manager) share
+their cache IDs, as they share their image hashes: editing one can remove the
+entries that the other saved in the disk caches, which then renders them
+again. After a load, the first change replaces the age with a random 64-bit
+value (``advanceKnobsAge``), so that two sessions that edit the same saved
+project don't produce the same hashes for different images.
 
 Removing stale entries
 ----------------------
@@ -185,6 +196,18 @@ the earlier requests. A request therefore keeps the entries of the latest
 hash queued for the node, not those of the hash it was queued with, which
 would remove the images just rendered. A node has at most one of these
 requests waiting in each cache's queue.
+
+The hash of an entry doesn't include its owner, so a node can find the
+entries of another node with the same hash: an identical node (same plug-in,
+parameters, inputs and script name), for example one created after a node was
+destroyed. An entry that a node gets from the cache (``get`` or
+``getOrCreate``) becomes that node's (``Cache::giveToHolderOfKey``), with the
+cache lock held, as when the cleaner thread removes entries: the removal of
+the destroyed node's entries, still queued, then keeps the entries that the
+new node uses, and the removal of its own entries no longer misses them. An
+entry has one owner, the last node that got it: two live identical nodes (the
+same project file opened in two windows) hand their entries back and forth,
+and an edit of one removes entries that the other then renders again.
 
 Memory pressure
 ---------------

@@ -29,6 +29,7 @@
 #include <QRandomGenerator>
 #include <QWriteLocker>
 
+#include "Engine/SavedPaths.h"
 #include "Engine/AppInstance.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/LibraryBinary.h"
@@ -42,6 +43,7 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/ProjectSerialization.h" // ProjectBeingLoadedInfo
+#include "Engine/RotoContext.h"
 #include "Engine/GenericSchedulerThreadWatcher.h"
 #include "Engine/GPUContextPool.h"
 
@@ -58,9 +60,7 @@ Node::load(const CreateNodeArgs& args)
     assert(!_imp->effect);
     _imp->isPartOfProject = !args.getProperty<bool>(kCreateNodeArgsPropOutOfProject);
 
-#ifdef NATRON_ENABLE_IO_META_NODES
     _imp->ioContainer = args.getProperty<NodePtr>(kCreateNodeArgsPropMetaNodeContainer);
-#endif
 
     NodeCollectionPtr group = getGroup();
     std::string multiInstanceParentName = args.getProperty<std::string>(kCreateNodeArgsPropMultiInstanceParentName);
@@ -84,9 +84,6 @@ Node::load(const CreateNodeArgs& args)
     NodeSerializationPtr serialization = args.getProperty<NodeSerializationPtr>(kCreateNodeArgsPropNodeSerialization);
 
     bool isSilentCreation = args.getProperty<bool>(kCreateNodeArgsPropSilent);
-#ifndef NATRON_ENABLE_IO_META_NODES
-    bool hasUsedFileDialog = false;
-#endif
 
     bool hasDefaultFilename = false;
     {
@@ -117,7 +114,6 @@ Node::load(const CreateNodeArgs& args)
         }
 
 
-#ifdef NATRON_ENABLE_IO_META_NODES
         NodePtr ioContainer = _imp->ioContainer.lock();
         if (ioContainer) {
             ReadNode* isReader = dynamic_cast<ReadNode*>( ioContainer->getEffectInstance().get() );
@@ -131,7 +127,6 @@ Node::load(const CreateNodeArgs& args)
                 }
             }
         }
-#endif
         initNodeScriptName(serialization.get(), QString::fromUtf8(argFixedName.c_str()));
 
         _imp->effect->initializeData();
@@ -156,7 +151,7 @@ Node::load(const CreateNodeArgs& args)
             } else if ( WriteNode* isWriter = dynamic_cast<WriteNode*>( _imp->effect.get() ) ) {
                 loadedEmbeddedNode = isWriter->getEmbeddedWriter();
             }
-            loadKnobs(*serialization, false, loadedEmbeddedNode);
+            loadKnobs(*serialization, false, loadedEmbeddedNode, false /*overScriptValues*/, true /*creatingNode*/);
             // a PyPlug converted to a Group: Export as PyPlug proposes the ID, version, label... of the PyPlug (#1754)
             if ( !serialization->getConvertedPyPlugID().empty() ) {
                 QMutexLocker k(&_imp->pyPluginInfoMutex);
@@ -164,7 +159,7 @@ Node::load(const CreateNodeArgs& args)
                 _imp->pyPlugInfo.pyPlugVersion = (int)serialization->getConvertedPyPlugVersion();
                 _imp->pyPlugInfo.pyPlugLabel = serialization->getConvertedPyPlugLabel();
                 _imp->pyPlugInfo.pyPlugDesc = serialization->getConvertedPyPlugDescription();
-                _imp->pyPlugInfo.pyPlugIconFilePath = serialization->getConvertedPyPlugIconFilePath();
+                _imp->pyPlugInfo.pyPlugIconFilePath = pyPlugIconToLoad( serialization->getConvertedPyPlugID(), (int)serialization->getConvertedPyPlugVersion(), serialization->getConvertedPyPlugIconFilePath() );
                 const QStringList grouping = QString::fromUtf8( serialization->getConvertedPyPlugGrouping().c_str() )
                                              .split( QLatin1Char('/'), Qt::SkipEmptyParts );
                 _imp->pyPlugInfo.pyPlugGrouping.clear();
@@ -177,35 +172,17 @@ Node::load(const CreateNodeArgs& args)
 
 
 
-#ifndef NATRON_ENABLE_IO_META_NODES
-        std::string images;
-        if (_imp->effect->isReader() && canOpenFileDialog) {
-            images = getApp()->openImageFileDialog();
-        } else if (_imp->effect->isWriter() && canOpenFileDialog) {
-            images = getApp()->saveImageFileDialog();
-        }
-        if ( !images.empty() ) {
-            hasUsedFileDialog = true;
-            KnobSerializationPtr defaultFile = createDefaultValueForParam(kOfxImageEffectFileParamName, images);
-            CreateNodeArgs::DefaultValuesList list;
-            list.push_back(defaultFile);
-
-            std::string canonicalFilename = images;
-            getApp()->getProject()->canonicalizePath(canonicalFilename);
-            int firstFrame, lastFrame;
-            Node::getOriginalFrameRangeForReader(getPluginID(), canonicalFilename, &firstFrame, &lastFrame);
-            list.push_back( createDefaultValueForParam(kReaderParamNameOriginalFrameRange, firstFrame, lastFrame) );
-            setValuesFromSerialization(args);
-        }
-#endif
     } else {
         //ofx plugin
-#ifndef NATRON_ENABLE_IO_META_NODES
-        _imp->effect = appPTR->createOFXEffect(thisShared, args, canOpenFileDialog, &hasUsedFileDialog);
-#else
         _imp->effect = appPTR->createOFXEffect(thisShared, args);
-#endif
         assert(_imp->effect);
+        // Made by the script of a PyPlug while a project loads: the plug-in, which saw the values it was created with
+        // in its create instance action, is told of the values that the script and the project set once the inputs are
+        // restored (#2796). A decoder (encoder) is told of them by its Read (Write) node (#2423).
+        if ( (!serialization || serialization->isNull()) && getApp()->isCreatingPythonGroup() &&
+             getApp()->getProject()->isLoadingProject() && !_imp->effect->isReader() && !_imp->effect->isWriter() ) {
+            recordKnobsSeenByCreateInstance();
+        }
     }
 
     _imp->effect->initializeOverlayInteract();
@@ -466,6 +443,20 @@ Node::Implementation::restoreUserKnobsRecursive(const std::list<KnobSerializatio
                     }
                     k->setMinimumsAndMaximums(minimums, maximums);
                     k->setDisplayMinimumsAndMaximums(dminimums, dmaximums);
+                    // a copy of a param of a deprecated OpenFX Normalised type (#3043); none in older files
+                    for (int i = 0; i < std::min( k->getDimension(), static_cast<int>( data->valueIsNormalized.size() ) ); ++i) {
+                        const int state = data->valueIsNormalized[i];
+                        if ( (state == eValueIsNormalizedX) || (state == eValueIsNormalizedY) ) {
+                            k->setValueIsNormalized( i, static_cast<ValueIsNormalizedEnum>(state) );
+                        }
+                    }
+                    // and of its default values, which a reset reads
+                    for (int i = 0; i < std::min( k->getDimension(), static_cast<int>( data->defaultValueIsNormalized.size() ) ); ++i) {
+                        const int axis = data->defaultValueIsNormalized[i];
+                        if ( (axis == eValueIsNormalizedX) || (axis == eValueIsNormalizedY) ) {
+                            k->setDefaultValueIsNormalized( i, static_cast<ValueIsNormalizedEnum>(axis) );
+                        }
+                    }
                 }
                 knob = k;
 
@@ -840,6 +831,17 @@ Node::doDestroyNodeInternalEnd(bool autoReconnect)
         isGrp->clearNodesBlocking();
     }
 
+    // The internal nodes of the shapes and strokes of a Roto or RotoPaint node are in the project (the items create them
+    // with no group, RotoDrawableItem::createNodes()), not in the node: they go with it. They stayed in the project until
+    // it closed, and since the Python attribute of the node leaked its RotoContext, until Natron quit (#2615).
+    if (_imp->rotoContext) {
+        NodesList internalNodes;
+        _imp->rotoContext->getRotoPaintTreeNodes(&internalNodes);
+        for (const NodePtr& internalNode : internalNodes) {
+            internalNode->destroyNode(false /*blockingDestroy: they render only for it, and it no longer does*/, false /*autoReconnect*/);
+        }
+    }
+
 
     ///Quit any rendering
     OutputEffectInstance* isOutput = dynamic_cast<OutputEffectInstance*>( _imp->effect.get() );
@@ -870,6 +872,37 @@ Node::doDestroyNodeInternalEnd(bool autoReconnect)
 
     if (app) {
         app->recheckInvalidExpressions();
+    }
+
+    // The node goes for good: the expressions that read its knobs no longer depend on them, else the dependencies
+    // would outlive the knobs (KnobHelper::clearExpression()). deactivate() keeps them, for an undo that activates the
+    // node again. It also leaves the expressions of the parameters of the node's Group valid, for that undo: they are
+    // now invalid, as a project load that deletes the node makes them (unlinkDependentsOfDeletedNode()). After the
+    // check above, which would have found the node again.
+    {
+        const KnobHolder* parentGroup = dynamic_cast<const NodeGroup*>( getGroup().get() );
+        const KnobsVec knobs = getKnobs();
+        for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+            KnobHelper* knob = dynamic_cast<KnobHelper*>( it->get() );
+            if (!knob) {
+                continue;
+            }
+            KnobI::ListenerDimsMap listeners;
+            knob->getListeners(listeners);
+            for (KnobI::ListenerDimsMap::const_iterator l = listeners.begin(); l != listeners.end(); ++l) {
+                const KnobIPtr listener = l->first.lock();
+                if ( !listener || !parentGroup || (listener->getHolder() != parentGroup) ) {
+                    continue;
+                }
+                for (std::size_t dim = 0; dim < l->second.size(); ++dim) {
+                    if ( l->second[dim].isListening && l->second[dim].isExpr && !listener->getExpression( (int)dim ).empty() ) {
+                        listener->setExpressionInvalid( (int)dim, false, tr("Missing node %1 in expression.")
+                                                        .arg( QString::fromUtf8( getFullyQualifiedName().c_str() ) ).toStdString() );
+                    }
+                }
+            }
+            knob->removeDependenciesOfListeners();
+        }
     }
 
     // The Python variable of the node is not deleted here: deactivate() deleted it (above, or when the node was

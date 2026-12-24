@@ -31,19 +31,49 @@
 #include <stdexcept>
 
 #include <QDebug>
+#include <QFileInfo>
 
 #include "Engine/AppInstance.h"
+#include "Engine/AppManager.h"
 #include "Engine/Knob.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/PlaceholderNode.h"
+#include "Engine/Plugin.h"
 #include "Engine/RotoLayer.h"
 #include "Engine/NodeGroupSerialization.h"
 #include "Engine/RotoContext.h"
+#include "Engine/SavedPaths.h"
 
 NATRON_NAMESPACE_ENTER
+
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// Whether node is inside a PyPlug, or inside a Group or a PyPlug inside one: the nodes that the script of a PyPlug
+// makes. It is also true for a few nodes that the project makes instead (a node that a script added to the PyPlug's
+// graph, the nodes of an edited PyPlug or of one loaded from its saved Group): for those, the empty base layer that
+// they save loads as the one that a new Roto node has, as if they had saved none.
+bool
+hasPyPlugAncestor(const Node& node)
+{
+    NodeCollectionPtr collection = node.getGroup();
+    while (const NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>(collection)) {
+        const NodePtr groupNode = group->getNode();
+        if (!groupNode) {
+            return false;
+        }
+        if ( groupNode->isPyPlug() ) {
+            return true;
+        }
+        collection = groupNode->getGroup();
+    }
+
+    return false;
+}
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
 
 NodeSerialization::NodeSerialization(const NodePtr & n,
                                      bool serializeInputs)
@@ -66,14 +96,18 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
 {
     if (n) {
         if ( PlaceholderNode* placeholder = dynamic_cast<PlaceholderNode*>( n->getEffectInstance().get() ) ) {
-            // the node it stands for, as the project file has it, with the name, the connections, the links and the
-            // expressions it has now
+            // the node it stands for, as the project file has it, with the name, the connections, the links, the
+            // expressions and the cache ID it has now (the file's cache ID is replaced when it lacks the prefix of
+            // the project, or when another node holds it: see Node::initNodeScriptName()). The children that it keeps
+            // (the nodes of a missing Group or PyPlug, the tracks of a multi-instance) keep the file's cache IDs until
+            // the plug-in is back: they are not live nodes, and the load with the plug-in replaces their IDs.
             if ( const NodeSerializationPtr saved = placeholder->getSavedNode() ) {
                 placeholder->refreshSavedLinksAndExpressions();
                 *this = *saved;
                 _node = n;
                 _nodeLabel = n->getLabel_mt_safe();
                 _nodeScriptName = n->getScriptName_mt_safe();
+                _cacheID = n->getCacheID();
                 _inputs.clear();
                 // the inputs of a project of Natron 1 are by index, those of the plug-in by label: lost
                 if ( serializeInputs && saved->getOldInputs().empty() ) {
@@ -137,9 +171,11 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
                     continue;
                 }
 
-                // (a menu that has a saved option that it doesn't have yet keeps it, whatever its value)
+                // (a menu that has a saved option that it doesn't have yet keeps it, whatever its value: a pending
+                // option, or the option of a menu restored by its saved index, KnobSerialization)
                 const KnobChoice* isChoice = dynamic_cast<const KnobChoice*>( knobs[i].get() );
-                if ( !knobs[i]->hasModificationsForSerialization() && ( !isChoice || isChoice->getPendingOptionID().empty() ) ) {
+                if ( !knobs[i]->hasModificationsForSerialization() &&
+                     ( !isChoice || ( isChoice->getPendingOptionID().empty() && isChoice->getSavedOptionID().empty() ) ) ) {
                     continue;
                 }
             }
@@ -166,7 +202,7 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
         _pluginID = n->getPluginID();
 
         if ( !n->hasPyPlugBeenEdited() ) {
-            _pythonModule = n->getPluginPythonModule();
+            _pythonModule = pyPlugModuleToSave( n->getPluginPythonModule() );
             _pythonModuleVersion = n->getMajorVersion();
             if ( const NodeGroup* group = n->isEffectGroup() ) {
                 _subGraphEditable = group->isSubGraphEditable();
@@ -178,7 +214,7 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
                 _convertedPyPlugVersion = n->getPyPlugMajorVersion();
                 _convertedPyPlugLabel = n->getPyPlugLabel();
                 _convertedPyPlugDescription = n->getPyPlugDescription();
-                _convertedPyPlugIconFilePath = n->getPyPlugIconFilePath();
+                _convertedPyPlugIconFilePath = pyPlugIconToSave( _convertedPyPlugID, _convertedPyPlugVersion, n->getPyPlugIconFilePath() );
                 _convertedPyPlugGrouping = n->getPyPlugGroupingString();
             }
         }
@@ -197,7 +233,10 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
         }
 
         RotoContextPtr roto = n->getRotoContext();
-        if ( roto && !roto->isEmpty() ) {
+        // A Roto node without a layer (its base layer was removed) saves no Roto context, except a node that the script
+        // of a PyPlug makes: it saves an empty base layer, which replaces the layer and the shapes that the script makes
+        // when the project loads (#2540). The file format doesn't change: Natron 2.5 reads it.
+        if ( roto && ( !roto->isEmpty() || hasPyPlugAncestor(*n) ) ) {
             _hasRotoContext = true;
             roto->save(&_rotoContext);
         } else {
@@ -297,6 +336,14 @@ makeDetachedNodeSerialization(const NodePtr& node,
     } catch (...) {
         return NodeSerializationPtr();
     }
+    // the callbacks keep how they run (KnobString::isCallbackNameOnly()), which the archive doesn't save
+    for (const KnobSerializationPtr& saved : detached->getKnobsValues()) {
+        KnobString* copy = dynamic_cast<KnobString*>( saved->getKnob().get() );
+        const KnobString* live = dynamic_cast<const KnobString*>( node->getKnobByName( saved->getName() ).get() );
+        if (copy && live) {
+            copy->setCallbackNameOnly( live->isCallbackNameOnly() );
+        }
+    }
 
     return detached;
 }
@@ -320,6 +367,12 @@ makeDetachedKnobSerialization(const KnobIPtr& knob)
     } catch (...) {
         return KnobSerializationPtr();
     }
+    // as in makeDetachedNodeSerialization()
+    KnobString* copy = dynamic_cast<KnobString*>( detached->getKnob().get() );
+    const KnobString* live = dynamic_cast<const KnobString*>( knob.get() );
+    if (copy && live) {
+        copy->setCallbackNameOnly( live->isCallbackNameOnly() );
+    }
 
     return detached;
 }
@@ -337,6 +390,92 @@ knobStateString(const KnobIPtr& knob)
     }
 
     return ss.str();
+}
+
+std::string
+pyPlugModuleToSave(const std::string& modulePath)
+{
+    if ( modulePath.empty() ) {
+        return modulePath;
+    }
+    const QString path = QString::fromUtf8( modulePath.c_str() );
+    const QString fileName = NodeCollectionSerialization::pyPlugFileName(path);
+    if ( fileName.isEmpty() || (fileName == path) ) {
+        return modulePath;
+    }
+    // (a script that isn't here keeps its path: no need to look for it in the plug-in folders)
+    const QString canonical = QFileInfo(path).canonicalFilePath();
+    if ( canonical.isEmpty() ) {
+        return modulePath;
+    }
+    const QString found = NodeCollectionSerialization::findPyPlugScript( fileName.toStdString() );
+    if ( !found.isEmpty() && (QFileInfo(found).canonicalFilePath() == canonical) ) {
+        return fileName.toStdString();
+    }
+
+    return modulePath;
+}
+
+namespace {
+// the icon of the installed PyPlug pyPlugID (empty if it isn't installed); exactVersion: only of that major version
+// (getPluginBinary() gives another installed version otherwise)
+QString
+installedPyPlugIcon(const std::string& pyPlugID,
+                    int version,
+                    bool exactVersion)
+{
+    if ( pyPlugID.empty() ) {
+        return QString();
+    }
+    try {
+        const Plugin* plugin = appPTR->getPluginBinary(QString::fromUtf8( pyPlugID.c_str() ), version, -1, false, false);
+        if ( plugin && ( !exactVersion || (plugin->getMajorVersion() == version) ) && !plugin->getPythonModule().isEmpty() ) {
+            return plugin->getIconFilePath();
+        }
+    } catch (const std::exception&) {
+        // not installed
+    }
+
+    return QString();
+}
+} // anon namespace
+
+std::string
+pyPlugIconToSave(const std::string& pyPlugID,
+                 int version,
+                 const std::string& iconFilePath)
+{
+    if ( iconFilePath.empty() ) {
+        return iconFilePath;
+    }
+    const QFileInfo icon( QString::fromUtf8( iconFilePath.c_str() ) );
+    if ( icon.canonicalFilePath().isEmpty() ) {
+        return iconFilePath;
+    }
+    const QString installed = installedPyPlugIcon(pyPlugID, version, true);
+    if ( !installed.isEmpty() && (QFileInfo(installed).canonicalFilePath() == icon.canonicalFilePath()) ) {
+        return icon.fileName().toStdString();
+    }
+
+    return iconFilePath;
+}
+
+std::string
+pyPlugIconToLoad(const std::string& pyPlugID,
+                 int version,
+                 const std::string& savedIcon)
+{
+    const QString saved = QString::fromUtf8( savedIcon.c_str() );
+    if ( saved.isEmpty() || saved.contains( QLatin1Char('/') ) || saved.contains( QLatin1Char('\\') ) ) {
+        return savedIcon; // a path (a project saved before 2.6.0, or an icon that isn't the installed PyPlug's)
+    }
+    // (another installed major version of the PyPlug too: its icon of that name)
+    const QString installed = installedPyPlugIcon(pyPlugID, version, false);
+    if ( !installed.isEmpty() && (QFileInfo(installed).fileName() == saved) ) {
+        return installed.toStdString();
+    }
+
+    return savedIcon;
 }
 
 NATRON_NAMESPACE_EXIT

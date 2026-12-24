@@ -258,7 +258,7 @@ TEST(ProcessHandler, FailedToStartFinishesTheRender)
 TEST(ProcessHandler, RenderUsesTheCacheFolder)
 {
     const QString project = QString::fromUtf8("project.ntp");
-    const QStringList args = ProcessHandler::processArguments("Write1", QString::fromUtf8("pipe"), project);
+    const QStringList args = ProcessHandler::processArguments("Write1", QString::fromUtf8("pipe"), project, false);
     const int i = args.indexOf( QString::fromUtf8("--cache-dir") );
     ASSERT_GE(i, 0);
     ASSERT_LT(i + 1, args.size());
@@ -268,6 +268,20 @@ TEST(ProcessHandler, RenderUsesTheCacheFolder)
     ASSERT_GE(j, 0);
     ASSERT_LT(j + 1, args.size());
     EXPECT_EQ( QString::fromUtf8("placeholder"), args[j + 1] );
+    EXPECT_EQ( project, args.back() );
+    // outside a GUI test, the render reads the user's settings
+    EXPECT_FALSE( args.contains( QString::fromUtf8("--no-settings") ) );
+}
+
+// #2974: the render processes of a GUI test (Natron --test, which implies --no-settings) get --no-settings, before
+// the project, so that they neither read nor write the user's settings, as the test's own process
+TEST(ProcessHandler, GuiTestRenderUsesNoSettings)
+{
+    const QString project = QString::fromUtf8("project.ntp");
+    const QStringList args = ProcessHandler::processArguments("Write1", QString::fromUtf8("pipe"), project, true);
+    const int i = args.indexOf( QString::fromUtf8("--no-settings") );
+    ASSERT_GE(i, 0);
+    EXPECT_LT( i, args.size() - 1 );
     EXPECT_EQ( project, args.back() );
 }
 

@@ -648,6 +648,7 @@ InsertNodeCommand::redo()
 ResizeBackdropCommand::ResizeBackdropCommand(const NodeGuiPtr& bd,
                                              int w,
                                              int h,
+                                             int drag,
                                              QUndoCommand *parent)
     : QUndoCommand(parent)
     , _bd(bd)
@@ -655,6 +656,7 @@ ResizeBackdropCommand::ResizeBackdropCommand(const NodeGuiPtr& bd,
     , _h(h)
     , _oldW(0)
     , _oldH(0)
+    , _drag(drag)
 {
     // The node rectangle, not boundingRect(), which includes the outline pen width: undo would
     // restore a slightly larger backdrop (#1744, as #1071 for the nodes)
@@ -689,7 +691,8 @@ ResizeBackdropCommand::mergeWith(const QUndoCommand *command)
     if (!rCmd) {
         return false;
     }
-    if (rCmd->_bd != _bd) {
+    // the steps of one drag, not two drags of the same backdrop (#1744)
+    if ( (rCmd->_bd != _bd) || (rCmd->_drag != _drag) ) {
         return false;
     }
     _w = rCmd->_w;
@@ -1976,15 +1979,17 @@ InlineGroupCommand::inlineGroups()
             }
         }
         PastedNodes newNodes;
+        bool allPasted = false;
         {
             // The group is deactivated in redo(), right after its nodes are copied out of it: the
             // copies of a single-instance OFX plug-in are not refused (as in GroupFromSelectionCommand).
             OfxEffectInstance::AllowExtraSingleInstances allowMovingSingleInstances;
-            _graph->pasteCliboard(cb, &newNodes);
+            allPasted = _graph->pasteCliboard(cb, &newNodes);
         }
         pastedGroups.push_back( std::make_pair(groupGui, newNodes) );
-        if ( newNodes.size() != cb.nodes.size() ) {
-            // createNode() said why a node was not pasted (e.g. its create-instance action failed)
+        if ( !allPasted || ( newNodes.size() != cb.nodes.size() ) ) {
+            // createNode() said why a node, or a node inside one (a group in the group, #2822), was not pasted (e.g.
+            // its create-instance action failed)
             for (PastedGroups::const_iterator itG = pastedGroups.begin(); itG != pastedGroups.end(); ++itG) {
                 for (PastedNodes::const_iterator itN = itG->second.begin(); itN != itG->second.end(); ++itN) {
                     itN->second->getNode()->destroyNode(false, false);

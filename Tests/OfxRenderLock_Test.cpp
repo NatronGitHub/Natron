@@ -39,11 +39,15 @@
 #include <cstdlib>
 #include <future>
 #include <iostream>
+#include <list>
 #include <map>
 #include <string>
 #include <thread>
 #include <utility>
 #include <vector>
+
+#include <QMutex>
+#include <QReadWriteLock>
 
 #include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppManager.h"
@@ -58,6 +62,8 @@
 #define kNatronTestPluginRenderLockUnsafe "net.natron.test.RenderLockUnsafe"
 #define kNatronTestPluginRenderLockInstanceSafe "net.natron.test.RenderLockInstanceSafe"
 #define kNatronTestPluginRenderLockUnsafeGL "net.natron.test.RenderLockUnsafeGL"
+#define kNatronTestPluginRenderLockUnsafeGL2 "net.natron.test.RenderLockUnsafeGL2"
+#define kNatronTestPluginRenderLockUnsafeGLNeeded "net.natron.test.RenderLockUnsafeGLNeeded"
 #define kNatronTestPluginTileFetcher "net.natron.test.TileFetcher"
 
 NATRON_NAMESPACE_USING
@@ -131,12 +137,16 @@ bool
 requireRenderLockPlugins()
 {
     if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginRenderLockUnsafe,
-                                                 kNatronTestPluginRenderLockInstanceSafe, kNatronTestPluginRenderLockUnsafeGL }) ) {
+                                                 kNatronTestPluginRenderLockInstanceSafe, kNatronTestPluginRenderLockUnsafeGL,
+                                                 kNatronTestPluginRenderLockUnsafeGL2 }) ) {
         return false;
     }
-    for (const char* label : { "Unsafe", "InstanceSafe", "UnsafeGL", "Test" }) {
-        for (const char* counter : { ".inRender", ".waitTimeout", ".fetched", ".renderedByFetcher", ".renderedElsewhere", ".overlap", ".concurrent",
-                                     ".glRenders", ".textureErrMemory", ".glThreadFunctions", ".glSpawnedThreads" }) {
+    for (const char * label : { "Unsafe", "InstanceSafe", "UnsafeGL", "UnsafeGL2", "UnsafeGLNeeded", "Test" }) {
+        for (const char * counter : {
+                 ".inRender", ".waitTimeout", ".fetched", ".renderedByFetcher", ".renderedElsewhere", ".overlap", ".concurrent",
+                 ".glRenders", ".textureErrMemory", ".glThreadFunctions", ".glSpawnedThreads", ".threadFetchSpawned",
+                 ".threadBusy", ".beginSequence", ".endSequence"
+             }) {
             NatronTestPlugin::setCounter(std::string("RenderLock.") + label + counter, 0);
         }
         for (int time : kRenderLockTimes) {
@@ -195,12 +205,15 @@ waitOrExit(const std::atomic<int>& finished,
     }
     if (finished < count) {
         ADD_FAILURE() << "deadlock: the renders did not finish in " << kDeadlockTime.count() << " s (#1614); exiting";
+        // also on stderr: a PrintedMessages may hold stdout
+        std::cerr << "deadlock: the renders did not finish in " << kDeadlockTime.count() << " s (#1614); exiting" << std::endl;
         std::cout.flush();
         std::cerr.flush();
         std::fflush(0);
         std::_Exit(EXIT_FAILURE);
     }
 }
+
 } // anonymous namespace
 
 // Generator -> U1 (Unsafe plug-in P) -> S (Instance-safe) -> U2 (P), with two frames rendered at the same time:
@@ -337,6 +350,69 @@ TEST(OfxRenderLock, PixelsRenderedElsewhere)
     EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.Unsafe.concurrent") );
 }
 
+// Generator -> U1 (Unsafe plug-in P) -> U2 (P): the render action of U2 at frame 1 calls multiThread(), whose first
+// thread function, on another thread, fetches the frame 101 of U1, which was not rendered before the action. Its render
+// needs P's lock, which the thread of U2's action held while it waited for its thread functions: the thread function
+// waited for it forever (#2697). The thread functions now hold P's lock for the action, and release it while they
+// render upstream, as the action's thread does. The second thread function runs code of U2's action for 300 ms
+// meanwhile: U1's action, which needs P's lock, must not run then (kOfxImageEffectRenderUnsafe). On both paths of
+// multiThread(): the thread pool, and threads of their own when the useThreadPool setting is off.
+TEST(OfxRenderLock, ThreadFunctionRendersAnotherNodeOfThePlugin)
+{
+    if ( !requireRenderLockPlugins() ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr u1 = nodes.create(kNatronTestPluginRenderLockUnsafe);
+    NodePtr u2 = nodes.create(kNatronTestPluginRenderLockUnsafe);
+    ASSERT_TRUE( connect(generator, u1) );
+    ASSERT_TRUE( connect(u1, u2) );
+    ASSERT_TRUE( setFetchTime(u2, 1.) );
+    ASSERT_TRUE( setWaitFor(u2, "-") );
+    KnobBoolPtr threadFetch = std::dynamic_pointer_cast<KnobBool>( u2->getKnobByName("threadFetch") );
+    ASSERT_TRUE(threadFetch);
+    threadFetch->setValue(true);
+
+    int nThreadsToRender = 0;
+    int nThreadsPerEffect = 0;
+    appPTR->getNThreadsSettings(&nThreadsToRender, &nThreadsPerEffect);
+    appPTR->setNThreadsPerEffect(2);
+    const bool oldUseThreadPool = appPTR->getUseThreadPool();
+    bool spawned = true;
+    for (int useThreadPool = 1; useThreadPool >= 0; --useThreadPool) {
+        SCOPED_TRACE(useThreadPool ? "thread pool" : "threads of their own");
+        appPTR->setUseThreadPool( (bool)useThreadPool );
+        appPTR->clearAllCaches(); // U1(101) and U2(1) render at each pass
+        for (const char * counter : { ".fetched", ".renderedByFetcher", ".threadFetchSpawned", ".threadBusy" }) {
+            NatronTestPlugin::setCounter(std::string("RenderLock.Unsafe") + counter, 0);
+        }
+        const int rendersBefore = renders("Unsafe", 101);
+
+        std::atomic<int> finished(0);
+        RenderThread render(u2, 1., finished);
+        waitOrExit(finished, 1);
+        EXPECT_TRUE( render.join() );
+        if (NatronTestPlugin::counter("RenderLock.Unsafe.threadFetchSpawned") == 0) {
+            spawned = false; // one CPU, or the pool is busy
+            continue;
+        }
+        // U1(101) rendered by the thread function, and fetched
+        EXPECT_EQ( 1, renders("Unsafe", 101) - rendersBefore );
+        EXPECT_EQ( 1, NatronTestPlugin::counter("RenderLock.Unsafe.fetched") );
+        EXPECT_EQ( 1, NatronTestPlugin::counter("RenderLock.Unsafe.renderedByFetcher") );
+        EXPECT_EQ( 1, NatronTestPlugin::counter("RenderLock.Unsafe.threadBusy") );
+        EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.Unsafe.overlap") );
+        // the action of U1 ran while no code of the action of U2 did, on any of its threads
+        EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.Unsafe.concurrent") );
+    }
+    appPTR->setUseThreadPool(oldUseThreadPool);
+    appPTR->setNThreadsPerEffect(nThreadsPerEffect);
+    if (!spawned) {
+        GTEST_SKIP() << "a thread function ran on the thread of the action (one CPU, or the thread pool is busy)";
+    }
+}
+
 // The same deadlocks with an OpenGL render of an Unsafe plug-in, which holds its plug-in lock and the OpenGL context
 // during the action (#1998): the renders upstream of the action must not wait. Each test renders the frame on the
 // CPU after its OpenGL render could not fetch its input (kOfxStatErrMemory), as when an input texture can't be
@@ -368,6 +444,46 @@ requireOpenGLRenderLock(NatronTest::ScopedOpenGLRendering& enabler)
 
     return true;
 }
+
+// Waits (10 s at most) until another thread holds mutex
+bool
+waitUntilLocked(QMutex& mutex)
+{
+    const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while ( mutex.tryLock() ) {
+        mutex.unlock();
+        if (std::chrono::steady_clock::now() > deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for( std::chrono::milliseconds(1) );
+    }
+
+    return true;
+}
+
+// While it exists, the pool has one OpenGL context, on its first device
+class OneOpenGLContext
+{
+public:
+    explicit OneOpenGLContext(GPUContextPool* pool)
+        : _pool(pool)
+        , _devices( pool->devices() )
+    {
+        _pool->setDevices(std::vector<int>( 1, _devices.front() ), 1);
+    }
+
+    ~OneOpenGLContext()
+    {
+        _pool->setDevices( _devices, appPTR->getCurrentSettings()->getMaxOpenGLContexts() );
+    }
+
+    OneOpenGLContext(const OneOpenGLContext&) = delete;
+    OneOpenGLContext& operator=(const OneOpenGLContext&) = delete;
+
+private:
+    GPUContextPool* const _pool;
+    const std::vector<int> _devices;
+};
 } // anonymous namespace
 
 // the tests of the suite check that no OfxImage of their renders is left (NoImageLeftTest)
@@ -509,6 +625,7 @@ TEST_F(OfxRenderLockGPU, RefusedWaitInAnUpstreamAction)
     ASSERT_TRUE( setWaitFor(n, "-") );
     ASSERT_TRUE( setFetchTime(u2, 1.) );
 
+    NatronTestPlugin::PrintedMessages printed;
     std::atomic<int> finished(0);
     // frame 202 of X: holds the node lock of X in its action, until the OpenGL action of U2 runs
     RenderThread render202(x, 202., finished, false /*allowGPURendering*/);
@@ -530,7 +647,7 @@ TEST_F(OfxRenderLockGPU, RefusedWaitInAnUpstreamAction)
     // N, and the fetch of N(101) by the CPU render of U2
     EXPECT_EQ( 2, NatronTestPlugin::counter("RenderLock.UnsafeGL.fetched") );
     // the refused fetch is not a failure of N
-    EXPECT_FALSE( n->hasPersistentMessage() );
+    EXPECT_FALSE( printed.hasPersistentMessage() );
     EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.UnsafeGL.overlap") );
     EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.UnsafeGL.concurrent") );
 }
@@ -551,19 +668,7 @@ TEST_F(OfxRenderLockGPU, FrameWaitsForTheContextAfterItsLocks)
     }
     GPUContextPool* pool = appPTR->getGPUContextPool();
     ASSERT_TRUE(pool);
-    struct OneContext
-    {
-        GPUContextPool* pool;
-        std::vector<int> devices;
-        explicit OneContext(GPUContextPool* p)
-            : pool(p)
-            , devices( p->devices() )
-        {
-            pool->setDevices(std::vector<int>( 1, devices.front() ), 1);
-        }
-
-        ~OneContext() { pool->setDevices( devices, appPTR->getCurrentSettings()->getMaxOpenGLContexts() ); }
-    } oneContext(pool);
+    OneOpenGLContext oneContext(pool);
     ASSERT_EQ( 1, pool->maxContexts() );
 
     NatronTest::NodeScope nodes;
@@ -652,4 +757,449 @@ TEST_F(OfxRenderLockGPU, TilesFetchedInAnOpenGLActionRenderOnItsThread)
     EXPECT_EQ( 1, NatronTestPlugin::counter("RenderLock.UnsafeGL.fetched") );
     EXPECT_LE( 2, NatronTestPlugin::counter("TileFetcher.renders") - tileRenders ) << "not several tiles";
     EXPECT_EQ( 1, NatronTestPlugin::counter("TileFetcher.threads") ) << "the tiles were rendered on several threads";
+}
+
+// The two-frame cycle of #2687, with one OpenGL context. Generator -> N (Unsafe plug-in P2, OpenGL) -> TileFetcher (a
+// CPU filter rendered in tiles in parallel, fully safe) -> G (Unsafe plug-in P, OpenGL):
+// - the OpenGL render of frame 1 of G holds the context in G's action, which waits until the test lets it go on;
+// - the frame render of N at frame 101, with OpenGL, takes the node lock of N and P2's lock, then waits for the
+//   context (FrameWaitsForTheContextAfterItsLocks);
+// - G's action then fetches a region of frame 101 of TileFetcher, whose middle is cached, so that the rest is several
+//   tiles, which render N(101): they need the node lock of N.
+// The tiles ran on threads of the pool, which waited for that lock: G waited for its tiles, which waited for the
+// frame of N, which waited for G's context. The tiles now run on the thread that holds the context, where the renders
+// upstream of the OpenGL action only try their locks: G's fetch fails, G renders the frame again on the CPU without
+// the context, which N then gets.
+TEST_F(OfxRenderLockGPU, TilesOfAnOpenGLActionDontWaitForAFrameThatWaitsForItsContext)
+{
+    NatronTest::ScopedOpenGLRendering enabler;
+    if ( !requireOpenGLRenderLock(enabler) || !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginTileFetcher }) ) {
+        return;
+    }
+    GPUContextPool* pool = appPTR->getGPUContextPool();
+    ASSERT_TRUE(pool);
+    OneOpenGLContext oneContext(pool);
+    ASSERT_EQ( 1, pool->maxContexts() );
+
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr n = nodes.create(kNatronTestPluginRenderLockUnsafeGL2);
+    NodePtr tiles = nodes.create(kNatronTestPluginTileFetcher);
+    NodePtr g = nodes.create(kNatronTestPluginRenderLockUnsafeGL);
+    ASSERT_TRUE( connect(generator, n) );
+    ASSERT_TRUE( connect(n, tiles) );
+    ASSERT_TRUE( connect(tiles, g) );
+    ASSERT_EQ( ePluginOpenGLRenderSupportYes, n->getCurrentOpenGLRenderSupport() );
+    ASSERT_EQ( ePluginOpenGLRenderSupportYes, g->getCurrentOpenGLRenderSupport() );
+    ASSERT_TRUE( setFetchTime(g, 1.) );
+    // until the test sets "RenderLock.Test.inRender"
+    ASSERT_TRUE( setWaitFor(g, "Test") );
+    KnobIntPtr fetchSize = std::dynamic_pointer_cast<KnobInt>( g->getKnobByName("fetchSize") );
+    ASSERT_TRUE(fetchSize);
+    fetchSize->setValue(512);
+    // the middle of frame 101 of TileFetcher cached first (and kept: no eviction), so that the rest of the region is
+    // several rectangles
+    KnobBoolPtr forceCaching = std::dynamic_pointer_cast<KnobBool>( tiles->getKnobByName("forceCaching") );
+    ASSERT_TRUE(forceCaching);
+    forceCaching->setValue(true);
+    NatronTest::ScopedMemoryPressure noEviction(eMemoryPressureLevelNormal);
+    ASSERT_TRUE( noEviction.isValid() );
+    appPTR->waitForCacheThreads();
+    const RectI middle(200, 200, 300, 300);
+    ASSERT_TRUE( NatronTestPlugin::renderFrame(tiles, 101., false, AbortableRenderInfoPtr(), &middle) );
+    NatronTestPlugin::setCounter("TileFetcher.threads", 0);
+    const int tileRenders = NatronTestPlugin::counter("TileFetcher.renders");
+    // (the render of the middle may render N with OpenGL)
+    NatronTestPlugin::setCounter("RenderLock.UnsafeGL2.glRenders", 0);
+
+    std::atomic<int> finished(0);
+    // frame 1 of G, with OpenGL: holds the context in its action
+    RenderThread renderG(g, 1., finished, true, true /*isFrameRender*/);
+    EXPECT_TRUE( waitForCounter("RenderLock.UnsafeGL.inRender") );
+    // frame 101 of N, with OpenGL: takes its locks, then waits for the context
+    RenderThread renderN(n, 101., finished, true, true /*isFrameRender*/);
+    EXPECT_TRUE( waitUntilLocked( n->getRenderInstancesSharedMutex() ) ) << "N did not take its node lock";
+    EXPECT_EQ( 0, finished.load() ) << "N waits for the context with its locks, G for the test";
+    EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.UnsafeGL2.glRenders") );
+    NatronTestPlugin::setCounter("RenderLock.Test.inRender", 1);
+    waitOrExit(finished, 2);
+    EXPECT_TRUE( renderG.join() );
+    EXPECT_TRUE( renderN.join() );
+    EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.UnsafeGL.waitTimeout") );
+    // G's OpenGL render could not fetch TileFetcher(101) without waiting, and G rendered the frame again on the CPU,
+    // which fetched it
+    EXPECT_EQ( 1, NatronTestPlugin::counter("RenderLock.UnsafeGL.glRenders") );
+    EXPECT_EQ( 1, NatronTestPlugin::counter("RenderLock.UnsafeGL.textureErrMemory") );
+    EXPECT_EQ( 1, NatronTestPlugin::counter("RenderLock.UnsafeGL.fetched") );
+    EXPECT_LE( 2, NatronTestPlugin::counter("TileFetcher.renders") - tileRenders ) << "not several tiles";
+    // N rendered with the context once G gave it back
+    EXPECT_EQ( 1, NatronTestPlugin::counter("RenderLock.UnsafeGL2.glRenders") );
+    EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.UnsafeGL.overlap") );
+    EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.UnsafeGL2.overlap") );
+}
+
+namespace {
+// Waits (10 s at most) until another thread holds lock for writing, or waits for it: a thread that doesn't hold it
+// for reading can then no longer read it
+bool
+waitUntilWriterWaits(QReadWriteLock* lock)
+{
+    const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while ( lock->tryLockForRead() ) {
+        lock->unlock();
+        if (std::chrono::steady_clock::now() > deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for( std::chrono::milliseconds(1) );
+    }
+
+    return true;
+}
+
+// #2701, with one OpenGL context. Generator -> G1 (Unsafe plug-in P2, OpenGL) -> E (Unsafe plug-in P, CPU) -> Y (Unsafe
+// plug-in P', OpenGL); E and Y ask for no region of their input, so that only their actions fetch it:
+// - the OpenGL render of frame 1 of Y holds the context in Y's action, which waits until the test lets it go on;
+// - the frame render X of E at frame 5, on the CPU, holds E's clip preferences for reading in E's action, which
+//   fetches G1(5) ("fetchOffset" 0: OpenGL renders only the frame of the render that fetches it): its OpenGL action
+//   waits for the context;
+// - another thread (the main thread, after a parameter change) refreshes the metadata of E: it waits for the write
+//   lock of E's clip preferences, behind X;
+// - Y's action fetches E(101): E's actions take E's clip preferences for reading, behind the waiting writer.
+// Y waited for the writer, which waited for X, which waited for Y's context. Upstream of an OpenGL action, the clip
+// preferences are now only tried: Y's fetch fails, Y renders the frame again on the CPU without the context.
+// With cacheActionsOfE, the RoD and identity of E(101) are in its actions cache, as when a viewer has computed them:
+// the first action of E that the fetch runs is then Get Frames Needed, whose refusal must not be a failure of E, nor
+// be cached as an empty result. With yNeedsOpenGL, Y is RenderLockUnsafeGLNeeded, which can't render on the CPU: its
+// frame fails, for this render only, without a persistent message (not "ran out of GPU memory").
+void
+clipPreferencesUpstreamOfAnOpenGLAction(bool cacheActionsOfE,
+                                        bool yNeedsOpenGL = false)
+{
+    NatronTest::ScopedOpenGLRendering enabler;
+    if ( !requireOpenGLRenderLock(enabler) ) {
+        return;
+    }
+    // after OpenGL: the plug-in scan doesn't offer a plug-in that needs OpenGL without a usable OpenGL renderer at
+    // startup, as in the Tests entry of ctest, which runs every test without the software renderer
+    if ( yNeedsOpenGL && !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginRenderLockUnsafeGLNeeded }) ) {
+        return;
+    }
+    GPUContextPool* pool = appPTR->getGPUContextPool();
+    ASSERT_TRUE(pool);
+    OneOpenGLContext oneContext(pool);
+    ASSERT_EQ( 1, pool->maxContexts() );
+
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr g1 = nodes.create(kNatronTestPluginRenderLockUnsafeGL2);
+    NodePtr e = nodes.create(kNatronTestPluginRenderLockUnsafe);
+    NodePtr y = nodes.create(yNeedsOpenGL ? kNatronTestPluginRenderLockUnsafeGLNeeded : kNatronTestPluginRenderLockUnsafeGL);
+    const std::string yCounter = std::string("RenderLock.") + (yNeedsOpenGL ? "UnsafeGLNeeded" : "UnsafeGL");
+    ASSERT_TRUE( connect(generator, g1) );
+    ASSERT_TRUE( connect(g1, e) );
+    ASSERT_TRUE( connect(e, y) );
+    ASSERT_EQ( ePluginOpenGLRenderSupportYes, g1->getCurrentOpenGLRenderSupport() );
+    ASSERT_EQ( yNeedsOpenGL ? ePluginOpenGLRenderSupportNeeded : ePluginOpenGLRenderSupportYes, y->getCurrentOpenGLRenderSupport() );
+    ASSERT_TRUE( setFetchTime(e, 5.) );
+    // E's action waits until the test sets "RenderLock.Go.inRender"
+    ASSERT_TRUE( setWaitFor(e, "Go") );
+    KnobBoolPtr noRoI = std::dynamic_pointer_cast<KnobBool>( e->getKnobByName("noRoI") );
+    ASSERT_TRUE(noRoI);
+    noRoI->setValue(true);
+    KnobDoublePtr fetchOffset = std::dynamic_pointer_cast<KnobDouble>( e->getKnobByName("fetchOffset") );
+    ASSERT_TRUE(fetchOffset);
+    fetchOffset->setValue(0.);
+    ASSERT_TRUE( setFetchTime(y, 1.) );
+    // Y's action waits until the test sets "RenderLock.Test.inRender"
+    ASSERT_TRUE( setWaitFor(y, "Test") );
+    NatronTestPlugin::setCounter("RenderLock.Go.inRender", 0);
+    EffectInstancePtr effectE = e->getEffectInstance();
+    ASSERT_TRUE(effectE);
+    QReadWriteLock* preferencesE = effectE->getClipPreferencesLock();
+    ASSERT_TRUE(preferencesE);
+    if (cacheActionsOfE) {
+        RectD rod;
+        ASSERT_EQ( eStatusOK, effectE->getRegionOfDefinition_public(effectE->getHash(), 101., RenderScale::identity, ViewIdx(0), &rod,
+                                                                    nullptr) );
+        double inputTime;
+        ViewIdx inputView;
+        int inputNb;
+        EXPECT_FALSE( effectE->isIdentity_public(true, effectE->getHash(), 101., RenderScale::identity,
+                                                 rod.toPixelEnclosing(0, effectE->getAspectRatio(-1) ), ViewIdx(0), &inputTime, &inputView,
+                                                 &inputNb) );
+    }
+
+    NatronTestPlugin::PrintedMessages printed;
+    std::list<LogEntry> logBefore;
+    appPTR->getErrorLog_mt_safe(&logBefore);
+    // the renders of frame yTime of Y and xTime of E, as above; returns whether Y's frame rendered
+    const auto contendedRender = [&](double yTime,
+                                     double xTime) -> bool {
+        for (const char * counter : { "RenderLock.Go.inRender", "RenderLock.Test.inRender", "RenderLock.Unsafe.inRender" }) {
+            NatronTestPlugin::setCounter(counter, 0);
+        }
+        NatronTestPlugin::setCounter(yCounter + ".inRender", 0);
+        EXPECT_TRUE( setFetchTime(y, yTime) );
+        EXPECT_TRUE( setFetchTime(e, xTime) );
+        const int gl2Renders = NatronTestPlugin::counter("RenderLock.UnsafeGL2.glRenders");
+        std::atomic<int> finished(0);
+        // frame yTime of Y (1), with OpenGL: holds the context in its action
+        RenderThread renderY(y, yTime, finished, true, true /*isFrameRender*/);
+        EXPECT_TRUE( waitForCounter( (yCounter + ".inRender").c_str() ) );
+        // frame xTime of E (5): in E's action, fetches G1(xTime), whose OpenGL action waits for the context, with G1's
+        // node lock held
+        RenderThread renderX(e, xTime, finished, true, true /*isFrameRender*/);
+        EXPECT_TRUE( waitForCounter("RenderLock.Unsafe.inRender") );
+        NatronTestPlugin::setCounter("RenderLock.Go.inRender", 1);
+        EXPECT_TRUE( waitUntilLocked( g1->getRenderInstancesSharedMutex() ) ) << "X renders G1(" << xTime << ")";
+        EXPECT_EQ( 0, finished.load() ) << "X waits for the context in E's action, Y for the test";
+        EXPECT_EQ( gl2Renders, NatronTestPlugin::counter("RenderLock.UnsafeGL2.glRenders") );
+        // the metadata of E refreshed on another thread: waits for X
+        std::atomic<bool> refreshed(false);
+        std::thread writer([effectE, &refreshed, &finished]() {
+            effectE->setDefaultMetadata();
+            refreshed = true;
+            ++finished;
+        });
+        EXPECT_TRUE( waitUntilWriterWaits(preferencesE) );
+        EXPECT_FALSE(refreshed) << "the metadata refresh doesn't wait for X";
+        // Y's action fetches E(yTime + 100)
+        NatronTestPlugin::setCounter("RenderLock.Test.inRender", 1);
+        waitOrExit(finished, 3);
+        writer.join();
+        EXPECT_TRUE( renderX.join() );
+
+        return renderY.join();
+    };
+    // the entries of the error log for Y since the test started, with their messages
+    const auto yLogEntries = [&logBefore, &y]() {
+        std::list<LogEntry> log;
+        appPTR->getErrorLog_mt_safe(&log);
+        std::list<QString> entries;
+        std::size_t i = 0;
+        for (const LogEntry& entry : log) {
+            if ( ( i++ >= logBefore.size() ) && ( entry.context == QString::fromUtf8( y->getFullyQualifiedName().c_str() ) ) ) {
+                entries.push_back(entry.message);
+            }
+        }
+
+        return entries;
+    };
+    EXPECT_EQ( !yNeedsOpenGL, contendedRender(1., 5.) );
+    EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.Unsafe.waitTimeout") );
+    EXPECT_EQ( 0, NatronTestPlugin::counter(yCounter + ".waitTimeout") );
+    // Y's OpenGL render could not fetch E(101) without waiting, and Y rendered the frame again on the CPU, which
+    // fetched it (or, if Y needs OpenGL, the frame failed)
+    EXPECT_EQ( 1, NatronTestPlugin::counter(yCounter + ".glRenders") );
+    EXPECT_EQ( 1, NatronTestPlugin::counter(yCounter + ".textureErrMemory") );
+    EXPECT_EQ( yNeedsOpenGL ? 0 : 1, NatronTestPlugin::counter(yCounter + ".fetched") );
+    // G1(5) rendered with the context once Y gave it back, and fetched by E: X(5), then E(101) for the CPU render of Y,
+    // which fetches nothing (its fetch time is 5)
+    EXPECT_LE( 1, NatronTestPlugin::counter("RenderLock.UnsafeGL2.glRenders") );
+    EXPECT_EQ( 1, NatronTestPlugin::counter("RenderLock.Unsafe.fetched") );
+    EXPECT_EQ( yNeedsOpenGL ? 0 : 1, renders("Unsafe", 101) ) << "E(101) rendered once, by the CPU render of Y";
+    // every Begin Sequence Render action has its End
+    EXPECT_EQ( NatronTestPlugin::counter("RenderLock.Unsafe.beginSequence"), NatronTestPlugin::counter("RenderLock.Unsafe.endSequence") );
+    EXPECT_EQ( NatronTestPlugin::counter(yCounter + ".beginSequence"), NatronTestPlugin::counter(yCounter + ".endSequence") );
+    EXPECT_FALSE( printed.hasPersistentMessage() ) << "no persistent message on Y nor E";
+    // the error log says why the frame of Y is missing, if it is
+    std::list<QString> yEntries = yLogEntries();
+    EXPECT_EQ(yNeedsOpenGL ? 1u : 0u, yEntries.size()) << "the error log entries of Y";
+    for (const QString& message : yEntries) {
+        EXPECT_TRUE( message.startsWith( QString::fromUtf8("Frame 1 was not rendered: this node can only render with OpenGL") ) )
+                << message.toStdString();
+    }
+    if (yNeedsOpenGL) {
+        // once until a frame of Y renders: the next frame that fails adds no entry
+        EXPECT_FALSE( contendedRender(2., 6.) );
+        EXPECT_EQ( 1u, yLogEntries().size() ) << "the error log entries of Y, after a second frame that was not rendered";
+        // a frame of Y that renders, with no wait and no fetch
+        ASSERT_TRUE( setWaitFor(y, "-") );
+        ASSERT_TRUE( setFetchTime(y, -1.) );
+        EXPECT_TRUE( NatronTestPlugin::renderFrame(y, 3., true, AbortableRenderInfoPtr(), nullptr, 0, true, true /*isFrameRender*/) );
+        ASSERT_TRUE( setWaitFor(y, "Test") );
+        // then a frame that fails adds one
+        EXPECT_FALSE( contendedRender(4., 7.) );
+        yEntries = yLogEntries();
+        EXPECT_EQ( 2u, yEntries.size() ) << "the error log entries of Y, after a frame of Y rendered";
+        EXPECT_TRUE( !yEntries.empty() && yEntries.back().startsWith( QString::fromUtf8("Frame 4 was not rendered") ) );
+    }
+    // the refused Get Frames Needed was not cached: E(101) asks for the frame 101 of its input again
+    FramesNeededMap framesNeeded = effectE->getFramesNeeded_public(effectE->getHash(), 101., ViewIdx(0), 0);
+    EXPECT_EQ( 1u, framesNeeded.size() );
+    EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.Unsafe.overlap") );
+    EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.Unsafe.concurrent") );
+}
+} // anonymous namespace
+
+TEST_F(OfxRenderLockGPU, ClipPreferencesUpstreamOfAnOpenGLActionWithAWriterWaiting)
+{
+    clipPreferencesUpstreamOfAnOpenGLAction(false);
+}
+
+TEST_F(OfxRenderLockGPU, ClipPreferencesUpstreamOfAnOpenGLActionWithItsRoDCached)
+{
+    clipPreferencesUpstreamOfAnOpenGLAction(true);
+}
+
+TEST_F(OfxRenderLockGPU, ClipPreferencesUpstreamOfAnOpenGLActionThatNeedsOpenGL)
+{
+    clipPreferencesUpstreamOfAnOpenGLAction(false, true /*yNeedsOpenGL*/);
+}
+
+// #2701, the OpenGL effect's own clip preferences. Generator -> Y (Unsafe plug-in, OpenGL): the OpenGL render of
+// frame 1 of Y waits in its render action until the test lets it go on, while another thread refreshes the metadata of
+// Y (a parameter of Y changed during its render): the writer waits for the render action. In the OpenGL action, Y's
+// actions only try the lock: its End Sequence Render action, after the render action, was refused behind the writer,
+// and the render failed ("out of memory") with a Begin Sequence Render action and no End. The render now holds Y's
+// clip preferences from before its context to the end of its OpenGL action (renderRoI()), and from its first action to
+// its End Sequence Render action (renderRoIInternal()), so that its actions take them again at once: the render works
+// with OpenGL, and the writer refreshes the metadata after it.
+TEST_F(OfxRenderLockGPU, OwnClipPreferencesOfAnOpenGLActionWithAWriterWaiting)
+{
+    NatronTest::ScopedOpenGLRendering enabler;
+    if ( !requireOpenGLRenderLock(enabler) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr y = nodes.create(kNatronTestPluginRenderLockUnsafeGL);
+    ASSERT_TRUE( connect(generator, y) );
+    ASSERT_EQ( ePluginOpenGLRenderSupportYes, y->getCurrentOpenGLRenderSupport() );
+    ASSERT_TRUE( setFetchTime(y, 1.) );
+    // Y's action waits until the test sets "RenderLock.Test.inRender"
+    ASSERT_TRUE( setWaitFor(y, "Test") );
+    EffectInstancePtr effectY = y->getEffectInstance();
+    ASSERT_TRUE(effectY);
+    QReadWriteLock* preferencesY = effectY->getClipPreferencesLock();
+    ASSERT_TRUE(preferencesY);
+
+    NatronTestPlugin::PrintedMessages printed;
+    std::atomic<int> finished(0);
+    RenderThread renderY(y, 1., finished, true, true /*isFrameRender*/);
+    EXPECT_TRUE( waitForCounter("RenderLock.UnsafeGL.inRender") );
+    std::atomic<bool> refreshed(false);
+    std::thread writer([effectY, &refreshed, &finished]() {
+        effectY->setDefaultMetadata();
+        refreshed = true;
+        ++finished;
+    });
+    EXPECT_TRUE( waitUntilWriterWaits(preferencesY) );
+    EXPECT_FALSE(refreshed) << "the metadata refresh doesn't wait for the render action of Y";
+    NatronTestPlugin::setCounter("RenderLock.Test.inRender", 1);
+    waitOrExit(finished, 2);
+    writer.join();
+    EXPECT_TRUE( renderY.join() );
+    EXPECT_TRUE(refreshed);
+    EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.UnsafeGL.waitTimeout") );
+    // rendered with OpenGL, which fetched its input
+    EXPECT_EQ( 1, NatronTestPlugin::counter("RenderLock.UnsafeGL.glRenders") );
+    EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.UnsafeGL.textureErrMemory") );
+    EXPECT_EQ( 1, NatronTestPlugin::counter("RenderLock.UnsafeGL.fetched") );
+    EXPECT_EQ( 1, renders("UnsafeGL", 1) );
+    EXPECT_LE( 1, NatronTestPlugin::counter("RenderLock.UnsafeGL.beginSequence") );
+    EXPECT_EQ( NatronTestPlugin::counter("RenderLock.UnsafeGL.beginSequence"), NatronTestPlugin::counter("RenderLock.UnsafeGL.endSequence") );
+    EXPECT_FALSE( printed.hasPersistentMessage() );
+}
+
+// The same, with the writer waiting when the OpenGL render of Y starts, after the actions that it runs on the CPU (the
+// request pass, and the render of its input): Generator -> X (Unsafe) -> Y (Unsafe, OpenGL, with an input RoI, so that
+// Natron renders X(1) before Y's OpenGL action). The render of X(1) waits until the test lets it go on; meanwhile a thread holds Y's clip preferences
+// for reading (as an action of Y would), and the writer waits behind it. The OpenGL render of Y now waits for the
+// writer before it takes the context (renderRoI()), then renders with OpenGL. With one OpenGL context, the test
+// checks that the context is free while Y waits (a wait with the context held is the #2701 hazard itself). (Only tried from its first action in
+// renderRoIInternal(), the lock was refused, and the render failed. Waiting before the context doesn't deadlock: the
+// render holds no context yet, and the writer waits only for the readers.)
+TEST_F(OfxRenderLockGPU, OpenGLRenderWaitsForAWriterOfItsClipPreferencesBeforeItsContext)
+{
+    NatronTest::ScopedOpenGLRendering enabler;
+    if ( !requireOpenGLRenderLock(enabler) ) {
+        return;
+    }
+    GPUContextPool* pool = appPTR->getGPUContextPool();
+    ASSERT_TRUE(pool);
+    OneOpenGLContext oneContext(pool);
+    ASSERT_EQ( 1, pool->maxContexts() );
+    // whether the one context is free: the test thread gets it (without waiting) and gives it back
+    const char otherFrame = 0;
+    const auto contextIsFree = [pool, &otherFrame]() {
+        int device = -1;
+        OFX::Host::OpenGL::Context* c = pool->acquire(&otherFrame, &device, false);
+        if (c) {
+            pool->release(&otherFrame, device);
+        }
+
+        return c != nullptr;
+    };
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr x = nodes.create(kNatronTestPluginRenderLockUnsafe);
+    NodePtr y = nodes.create(kNatronTestPluginRenderLockUnsafeGL);
+    ASSERT_TRUE( connect(generator, x) );
+    ASSERT_TRUE( connect(x, y) );
+    ASSERT_EQ( ePluginOpenGLRenderSupportYes, y->getCurrentOpenGLRenderSupport() );
+    // X's action at frame 1 waits until the test sets "RenderLock.Go.inRender"
+    ASSERT_TRUE( setFetchTime(x, 1.) );
+    ASSERT_TRUE( setWaitFor(x, "Go") );
+    NatronTestPlugin::setCounter("RenderLock.Go.inRender", 0);
+    ASSERT_TRUE( setFetchTime(y, 1.) );
+    ASSERT_TRUE( setWaitFor(y, "-") );
+    KnobBoolPtr inputRoI = std::dynamic_pointer_cast<KnobBool>( y->getKnobByName("inputRoI") );
+    ASSERT_TRUE(inputRoI);
+    inputRoI->setValue(true);
+    EffectInstancePtr effectY = y->getEffectInstance();
+    ASSERT_TRUE(effectY);
+    QReadWriteLock* preferencesY = effectY->getClipPreferencesLock();
+    ASSERT_TRUE(preferencesY);
+
+    NatronTestPlugin::PrintedMessages printed;
+    std::atomic<int> finished(0);
+    RenderThread renderY(y, 1., finished, true, true /*isFrameRender*/);
+    // Y renders its input X(1) before its OpenGL action
+    EXPECT_TRUE( waitForCounter("RenderLock.Unsafe.inRender") );
+    std::atomic<bool> reading(false);
+    std::atomic<bool> stopReading(false);
+    std::thread reader([preferencesY, &reading, &stopReading]() {
+        preferencesY->lockForRead();
+        reading = true;
+        while (!stopReading) {
+            std::this_thread::sleep_for( std::chrono::milliseconds(1) );
+        }
+        preferencesY->unlock();
+    });
+    while (!reading) {
+        std::this_thread::sleep_for( std::chrono::milliseconds(1) );
+    }
+    std::atomic<bool> refreshed(false);
+    std::thread writer([effectY, &refreshed, &finished]() {
+        effectY->setDefaultMetadata();
+        refreshed = true;
+        ++finished;
+    });
+    EXPECT_TRUE( waitUntilWriterWaits(preferencesY) );
+    NatronTestPlugin::setCounter("RenderLock.Go.inRender", 1);
+    // X(1) goes on, fetches its input and ends: Y goes on to its OpenGL render
+    EXPECT_TRUE( waitForCounter("RenderLock.Unsafe.fetched") ) << "X(1) did not fetch its input";
+    // Y waits for the writer, which waits for the reader: Y doesn't end meanwhile (a refused render would end at once)
+    const std::chrono::steady_clock::time_point until = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    while ( (finished == 0) && (std::chrono::steady_clock::now() < until) ) {
+        std::this_thread::sleep_for( std::chrono::milliseconds(1) );
+    }
+    EXPECT_EQ( 0, finished.load() ) << "the OpenGL render of Y did not wait for the writer";
+    EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.UnsafeGL.glRenders") );
+    EXPECT_TRUE( contextIsFree() ) << "the OpenGL render of Y waits for the writer with the context held";
+    stopReading = true;
+    reader.join();
+    waitOrExit(finished, 2);
+    writer.join();
+    EXPECT_TRUE( renderY.join() );
+    EXPECT_TRUE(refreshed);
+    EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.Unsafe.waitTimeout") );
+    // rendered with OpenGL, which fetched its input
+    EXPECT_EQ( 1, NatronTestPlugin::counter("RenderLock.UnsafeGL.glRenders") );
+    EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.UnsafeGL.textureErrMemory") );
+    EXPECT_EQ( 1, NatronTestPlugin::counter("RenderLock.UnsafeGL.fetched") );
+    EXPECT_EQ( 1, renders("UnsafeGL", 1) );
+    EXPECT_EQ( NatronTestPlugin::counter("RenderLock.UnsafeGL.beginSequence"), NatronTestPlugin::counter("RenderLock.UnsafeGL.endSequence") );
+    EXPECT_FALSE( printed.hasPersistentMessage() );
 }

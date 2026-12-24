@@ -97,7 +97,7 @@ protected:
     static ImageKey makeKey(const NodePtr& holder,
                             U64 nodeHash)
     {
-        return ImageKey(holder.get(), nodeHash, false, 0., ViewIdx(0), 1., false, false);
+        return ImageKey(holder.get(), nodeHash, false, 0., ViewIdx(0), 1., false, false, false);
     }
 
     // An image of width x width pixels at the mipmap level
@@ -231,6 +231,45 @@ TEST_F(ImageCacheTest, RemovingTheEntriesOfADestroyedNodeKeepsThoseOfAnIdentical
     EXPECT_FALSE( isInCache(imageAFirst) );
     EXPECT_FALSE( isInCache(imageASecond) ) << "the image of the destroyed node, behind one of the live node, was kept";
     EXPECT_EQ( imageBFirst->size() + imageBSecond->size(), ramOccupiedBy(_holderB) );
+}
+
+// #2303: the hash of an image doesn't include its node, so a new node identical to a destroyed one (same plug-in,
+// parameters and inputs) finds the destroyed node's images in the cache. The removal of the destroyed node's images,
+// queued on the cleaner thread, then removed the images that the new node got, which it rendered again. An image that a
+// node gets from the cache, with get() or getOrCreate(), is now the node's.
+TEST_F(ImageCacheTest, AnImageThatAnIdenticalNodeGotIsKeptWhenTheDestroyedNodeIsCleanedUp)
+{
+    const U64 lookedUpHash = 0xAAAAAAAAAAAAAAAAULL; // found with get(), as renderRoI() does
+    const U64 reusedHash = 0xBBBBBBBBBBBBBBBBULL; // found with getOrCreate()
+    const U64 unusedHash = 0xCCCCCCCCCCCCCCCCULL; // not asked for by the new node
+    ImagePtr lookedUp = createImage(makeKey(_holderA, lookedUpHash), 0, 16.);
+    ImagePtr reused = createImage(makeKey(_holderA, reusedHash), 0, 32.);
+    ImagePtr unused = createImage(makeKey(_holderA, unusedHash), 0, 64.);
+    ASSERT_TRUE(lookedUp && reused && unused);
+    for (const ImagePtr& image : { lookedUp, reused, unused }) {
+        image->allocateMemory(); // for their sizes
+    }
+
+    // _holderA is destroyed: its images are removed later, by the cleaner thread (as in Node::destroyNode()), which
+    // runs only after _holderB, identical, has asked for its images
+    _cache->setCleanerThreadPaused(true);
+    _cache->removeAllEntriesForHolderPublic(_holderA.get(), false);
+    _holderA->destroyNode(true, false);
+    _holderA.reset();
+    {
+        std::list<ImagePtr> found;
+        ASSERT_TRUE( _cache->get(makeKey(_holderB, lookedUpHash), &found) );
+        ASSERT_EQ( (std::size_t)1, found.size() );
+        EXPECT_EQ( lookedUp, found.front() );
+        EXPECT_EQ( reused, createImage(makeKey(_holderB, reusedHash), 0, 32.) );
+    }
+    _cache->setCleanerThreadPaused(false);
+    _cache->waitForDeleterThread(); // also waits for the cleaner thread
+
+    EXPECT_TRUE( isInCache(lookedUp) ) << "the image that the new node got with get() was removed with the destroyed node's";
+    EXPECT_TRUE( isInCache(reused) ) << "the image that the new node got with getOrCreate() was removed with the destroyed node's";
+    EXPECT_FALSE( isInCache(unused) );
+    EXPECT_EQ( lookedUp->size() + reused->size(), ramOccupiedBy(_holderB) );
 }
 
 // #2222: a node's hash changes twice in a row (its input is connected, then a parameter is set), and the node renders
@@ -422,6 +461,66 @@ TEST_F(ImageCacheTest, GrownImageIsCountedWithItsBitmap)
     _cache->removeAllEntriesForHolderPublic(_holderA.get(), true);
     _cache->waitForDeleterThread();
     EXPECT_EQ( baseline, _cache->getMemoryCacheSize() );
+}
+
+// #2556: an image that an OfxImage holds (Image::BufferPin) grows as a copy that replaces it in the cache
+// (Cache::swapOrInsert()). Two threads that grow it at the same time each make a copy: the second swap keeps the first
+// copy, the one that replaced the image, and returns it, instead of adding its own (two entries for one image, rendered
+// twice). A copy of the first copy replaces it, and the second swap of the image then returns that one.
+TEST_F(ImageCacheTest, SecondSwapOfAPinnedImageKeepsTheFirstCopy)
+{
+    const ImageKey key = makeKey(_holderA, 0x4000);
+    ImagePtr image = createImage(key, 0);
+    ASSERT_TRUE( bool(image) );
+    image->allocateMemory();
+    const U64 hashKey = image->getHashKey();
+    const RectI bigger(0, 0, 32, 32);
+    ImagePtr copy1;
+    ImagePtr copy2;
+    {
+        const Image::BufferPin pin(image);
+        bool pinned = false;
+        EXPECT_FALSE( image->ensureBounds(bigger, false, false, &pinned) );
+        EXPECT_TRUE(pinned) << "a pinned image grew in place";
+        ASSERT_TRUE( image->copyAndResizeIfNeeded(bigger, false, false, &copy1) );
+        ASSERT_TRUE( image->copyAndResizeIfNeeded(bigger, false, false, &copy2) );
+    }
+    EXPECT_EQ( copy1, _cache->swapOrInsert(image, copy1) );
+    EXPECT_FALSE( isInCache(image) );
+    EXPECT_EQ( copy1, _cache->swapOrInsert(image, copy2) ) << "the second swap did not return the first copy";
+    EXPECT_TRUE( isInCache(copy1) );
+    EXPECT_FALSE( isInCache(copy2) ) << "two entries for one image";
+    {
+        const std::list<U64> hashes = hashesInCache();
+        EXPECT_EQ( 1, std::count(hashes.begin(), hashes.end(), hashKey) );
+    }
+
+    // a copy of the first copy replaces it: a later swap of the image returns the latest copy
+    ImagePtr copy3;
+    ASSERT_TRUE( copy1->copyAndResizeIfNeeded(RectI(0, 0, 48, 48), false, false, &copy3) );
+    EXPECT_EQ( copy3, _cache->swapOrInsert(copy1, copy3) );
+    ImagePtr copy4;
+    ASSERT_TRUE( image->copyAndResizeIfNeeded(bigger, false, false, &copy4) );
+    EXPECT_EQ( copy3, _cache->swapOrInsert(image, copy4) );
+    EXPECT_FALSE( isInCache(copy4) );
+    {
+        const std::list<U64> hashes = hashesInCache();
+        EXPECT_EQ( 1, std::count(hashes.begin(), hashes.end(), hashKey) );
+    }
+
+    // the image evicted, not replaced: the swap inserts the copy
+    ImagePtr other = createImage(makeKey(_holderA, 0x4001), 0);
+    ASSERT_TRUE( bool(other) );
+    other->allocateMemory();
+    _cache->removeEntry(other);
+    ImagePtr otherCopy;
+    ASSERT_TRUE( other->copyAndResizeIfNeeded(bigger, false, false, &otherCopy) );
+    EXPECT_EQ( otherCopy, _cache->swapOrInsert(other, otherCopy) );
+    EXPECT_TRUE( isInCache(otherCopy) );
+
+    image.reset();
+    _cache->removeAllEntriesForHolderPublic(_holderA.get(), true);
+    _cache->waitForDeleterThread();
 }
 
 // A shrink reported to the cache larger than its memory count leaves the count at 0, as the destruction of an entry

@@ -182,7 +182,7 @@ public:
 
 private:
     ///Thread-local storage living through the render_public action and used by getImage to retrieve all parameters,
-    ///through getTLSData() and getOrCreateTLSData() only
+    ///through getTLSData(), getOrCreateTLSData() and peekTLSData() only
     std::shared_ptr<TLSHolder<EffectInstance::EffectTLSData> > tlsData;
 
 public:
@@ -193,8 +193,18 @@ public:
     /// The thread-local storage of this thread, created if there is none
     EffectTLSDataPtr getOrCreateTLSData() const;
 
+    /// The thread-local storage of this thread, or nullptr, without setting up a pending tree first: only for the
+    /// render args that a ParallelRenderArgsSetter gives its root at once (ParallelRenderArgs::isThumbnailRender), read
+    /// where setting up the tree would cost what eTreeSetupWhenUsed saves (every RoD, identity and frames needed)
+    EffectTLSDataPtr peekTLSData() const;
+
     mutable QReadWriteLock duringInteractActionMutex; //< protects duringInteractAction
     bool duringInteractAction; //< true when we're running inside an interact action
+
+    // a render to disk of this node, or of the writer that it contains, is going on (setDiskRenderInProgress())
+    std::atomic<bool> diskRenderInProgress{false};
+    // this node's render to disk is counted in KnobHelper::countDiskRender()
+    std::atomic<bool> diskRenderCounted{false};
 
     ///Current chunks of memory held by the plug-in
     mutable QMutex pluginMemoryChunksMutex;
@@ -206,6 +216,10 @@ public:
 
     /// Mt-Safe actions cache
     ActionsCachePtr actionsCache;
+
+    /// the error log says that a frame of this OpenGL-only plug-in was not rendered because an input was busy: once,
+    /// until one of its frames renders (renderRoI())
+    std::atomic<bool> openGLBusyLogged{false};
 
 #if NATRON_ENABLE_TRIMAP
     /**
@@ -250,7 +264,8 @@ public:
     mutable QMutex mustSyncPrivateDataMutex; //!< protects mustSyncPrivateData
 
 public:
-    void runChangedParamCallback(KnobI* k, bool userEdited, const std::string & callback);
+    // nameOnly: KnobString::isCallbackNameOnly() of the callback's knob
+    void runChangedParamCallback(KnobI* k, bool userEdited, const std::string & callback, bool nameOnly);
 
     void setDuringInteractAction(bool b);
 
@@ -259,17 +274,22 @@ public:
      * @brief Take a reference on img for this thread, and mark as being rendered (PIXEL_UNAVAILABLE) the
      * portions of roi that are neither rendered nor being rendered by another thread. They are returned in
      * restToRender, and must be released with releaseImageRects(), then the reference dropped with
-     * unmarkImageAsBeingRendered().
+     * unmarkImageAsBeingRendered(). knownReplacements is the number of copies that had replaced img in the cache
+     * then (Image::markForRenderingCountingReplacements()), for releaseImageRects().
      **/
-    void markImageAsBeingRendered(const ImagePtr & img, const RectI& roi, std::list<RectI>* restToRender, bool *renderedElsewhere);
+    void markImageAsBeingRendered(const ImagePtr & img, const RectI& roi, std::list<RectI>* restToRender, bool *renderedElsewhere,
+                                  std::size_t* knownReplacements);
 
     /**
      * @brief Mark as rendered (if rendered is true) or as not rendered the rectangles of img that this thread
      * marked with markImageAsBeingRendered(), and wake up the threads waiting for them.
      * When the rectangles were rendered, this must be called before waitForImageBeingRenderedElsewhere():
      * otherwise they are still PIXEL_UNAVAILABLE, and the thread would wait for its own pixels (#811).
+     * The copies that replaced img in the cache after the rectangles were marked (growPinnedImage(), from
+     * knownReplacements on) have them as being rendered too: they get them, rendered or not, and their waiting
+     * threads are woken up (Image::forwardRenderedPixels()).
      **/
-    void releaseImageRects(const ImagePtr & img, const std::list<RectI>& rects, bool rendered);
+    void releaseImageRects(const ImagePtr & img, const std::list<RectI>& rects, bool rendered, std::size_t knownReplacements);
 
     /**
      * @brief Wait while other threads are rendering portions of roi in img.
@@ -278,6 +298,18 @@ public:
      * the caller must then render them itself.
      **/
     bool waitForImageBeingRenderedElsewhere(const RectI & roi, const ImagePtr & img);
+
+    /// true if a thread renders into img, or into an image that img replaced in the cache (Image::getReplacedImages()),
+    /// which gives img its pixels (other than the calling thread, which holds one reference on img)
+    bool othersRender(const ImagePtr & img);
+
+    /// unless othersRender(img), atomically with respect to the renders that mark pixels of img (ibr is its entry), sets
+    /// the pixels of roi still being rendered to "not rendered" (waitForImageBeingRenderedElsewhere()); returns
+    /// othersRender(img)
+    bool clearPixelsThatNoRenderOwns(const ImagePtr & img, const ImageBeingRenderedPtr & ibr, const RectI & roi);
+
+    /// wake up the threads that wait for pixels of img (waitForImageBeingRenderedElsewhere())
+    void wakeWaitingRenders(const ImagePtr & img);
 
     /// Drop the reference taken by markImageAsBeingRendered()
     void unmarkImageAsBeingRendered(const ImagePtr & img);
@@ -454,20 +486,38 @@ private:
                         const EffectInstancePtr& treeRoot)  WARN_UNUSED_RETURN;
 
     /*
-     * @brief The nodes inside the trees of the Roto and RotoPaint nodes (the nodes that
-     * Node::usesAlpha0ToConvertFromRGBToRGBA() marks, the OpenFX Roto nodes included, but not the Roto and RotoPaint
-     * nodes themselves, which copy the channels that they don't draw from their Bg as it is) get their RGB and
-     * alpha-only color inputs as RGBA if their output is RGBA, as Merge 2 asked for its inputs, whatever components
-     * the plug-in asks for (openfx-misc's Merge 3 asks for their own): Natron converts an RGB input with alpha 0 (the
-     * marker), so that a Roto over an RGB image draws its alpha, and an alpha-only input as the project converts it
-     * (Project::getAlphaToColor()), (a, a, a, a) in a project of Natron 2.5 (#3053), (0, 0, 0, a), as Merge 3 reads
-     * it, otherwise. Other nodes are unchanged.
+     * @brief Gives some nodes whose output is RGBA their alpha-only color inputs as RGBA, as Merge 2 asked for its
+     * inputs, whatever components the plug-in asks for (openfx-misc's Merge 3, KeyMix 2 and AddMix ask for their own),
+     * so that they render as in Natron 2.5; Natron converts them as the project does (Project::getAlphaToColor()). Not
+     * the Roto and RotoPaint nodes themselves, which copy the channels that they don't draw from their Bg as it is.
+     * - In a project with "Natron 2.5 Alpha to Color": Merge, KeyMix and AddMix (readsAlphaOnlyInputsItself()),
+     *   (a, a, a, a) (#3059), also the nodes that the project didn't save, the new ones and those inside the bundled
+     *   PyPlugs. The other plug-ins get what they ask for, as in Natron 2.5.
+     * - Inside the trees of the Roto and RotoPaint nodes (the nodes that Node::usesAlpha0ToConvertFromRGBToRGBA()
+     *   marks, the OpenFX Roto nodes included): (a, a, a, a) with the setting (#3053), (0, 0, 0, a), as Merge 3 reads
+     *   it, otherwise; and their RGB inputs, which Natron converts with alpha 0 (the marker), so that a Roto over an RGB
+     *   image draws its alpha.
+     * checkMetadata() then maps them to the components that the plug-in supports on that input.
      */
-    void mapRotoTreeColorInputsToRGBA(NodeMetadata &metadata);
+    void mapColorInputsToRGBA(NodeMetadata &metadata);
 
     void checkMetadata(NodeMetadata &metadata);
 };
 
+
+/**
+ * @brief Replaces image by replacement in the image cache (Cache::swapOrInsert()), if image is in one. Returns the image
+ * that the cache holds for it: replacement, or the one that another thread put there first (#2556), or replacement if
+ * image is in no cache.
+ **/
+ImagePtr replaceCachedImage(const ImagePtr& image, const ImagePtr& replacement);
+
+/**
+ * @brief Grows image, which an OfxImage holds (Image::BufferPin), to contain bounds: a grown copy replaces it in the
+ * cache (#2556). Returns the image of the cache that replaces it, grown: the copy, or the image that another thread put
+ * there first, grown in place, or copied again if it is pinned too.
+ **/
+ImagePtr growPinnedImage(const ImagePtr& image, const RectI& bounds, bool fillWithBlackAndTransparent, bool setBitmapTo1);
 
 NATRON_NAMESPACE_EXIT
 

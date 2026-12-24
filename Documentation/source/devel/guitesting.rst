@@ -150,7 +150,9 @@ context). Configure with ``-DNATRON_BUILD_GUI_TESTS=OFF`` (a CMake option, unlik
 ``Tests/OfxTestPlugin`` are on their ``OFX_PLUGIN_PATH``,
 before the user's one (with CMake older than 3.22, before the ``OFX_PLUGIN_PATH`` of the configure
 step); a test that needs another plug-in (e.g. openfx-misc's Transform) is skipped
-when that plug-in is not found.
+when that plug-in is not found. The built-in Tracker is always listed, but it is made of
+openfx-misc's Transform and CornerPin: a test that creates or loads a Tracker requires
+``TRACKER_PLUGINS`` (``natronheadless.py``, also in ``natrontest.py``).
 
 A test that needs no user interface is a headless test instead: ``Tests/gui/headless_<name>.py``,
 run by ``NatronRenderer --no-settings --cache-dir <folder> -t`` (the Natron settings are neither restored from the
@@ -260,26 +262,30 @@ and work as usual. The test mode also isolates the test from the user's session:
   item triggered), so that the real code runs. A modal dialog or menu that gets no answer is
   **unexpected**: it is printed, closed so that it does not block, and the test fails, even if it is
   skipped afterwards;
-- the settings are not written to the user's preferences: the Natron settings, the plug-in
+- the settings are neither read from nor written to the user's preferences: the Natron settings, the plug-in
   settings (which are not read either: the plug-ins keep their defaults), the shortcuts, the window geometry, the file dialog state, the Tab dialog's plug-in ranking, the colour palette and the
-  cache version are not saved, and the other settings (e.g. the recent files) go to a temporary
-  directory of the run, removed when Natron exits;
+  cache version are not saved, and all the settings (these, and the others, e.g. the recent files) are
+  read from and written to a temporary directory of the run, in the INI format, removed when Natron exits.
+  Natron's own settings (all but the recent files) don't read the system-wide settings files either. A
+  test that sets one of them for Natron to read writes it there:
+  ``QtCore.QSettings(QtCore.QSettings.IniFormat, QtCore.QSettings.UserScope, "INRIA", "Natron")``.
+  The renders in a separate process that a test starts run with :option:`--no-settings`, so they don't
+  save the Natron settings either. The one setting still read from the
+  user's preferences is the Windows option that opens a console window at startup, which Natron reads
+  before it knows that it runs a test;
 - the dialogs are recorded (:func:`NatronGuiTest.getDialogLog`).
 
 The test mode does not isolate everything:
 
 - a test run by hand (not through ``ctest``) uses the user's disk cache and OpenFX plug-in cache,
   unless :option:`--cache-dir` is given or ``NATRON_DISK_CACHE_PATH`` is set (``ctest`` gives a folder
-  of the build tree);
+  of the build tree). Without them, the renders in a separate process that such a test starts, which
+  are not in test mode, also record the cache version of the default cache folder in the user's
+  preferences, as any :option:`--no-settings` render does: run the tests by hand with
+  :option:`--cache-dir`;
 - a test that opens a project file, and is ended by the watchdog or a crash, leaves that project's
   ``.lock`` file: give the tests copies of the projects;
 - ``NATRON_TEST_NO_FOCUS=0`` (set explicitly) lets the windows take the focus;
-- the settings that Natron reads with ``QSettings(organization, application)`` (e.g. the Tab dialog's
-  plug-in ranking, the window geometry, the colour palette) come from the user's preferences, in the
-  native format, which the test mode does not redirect: it only stops writing them. A test that depends
-  on them can point ``QSettings.NativeFormat`` at the settings directory of its run
-  (``QtCore.QSettings.setPath()``), which works where the native settings are files (Linux and the other
-  Unix systems), not on macOS or Windows;
 - debug builds do not trap floating point exceptions in test mode: the OpenGL driver's threads (e.g.
   Mesa llvmpipe's, under Xvfb) inherit the trapping, and their shaders raise exceptions.
 
@@ -398,7 +404,10 @@ The NatronGuiTest module
 
 ``NatronGuiTest`` is a test-only module: it exists only in Natron's test mode (:option:`--test`) and is
 not part of the Natron Python API, which keeps its backward compatibility commitment. It sends
-synthetic Qt events to the widgets; the real mouse cursor and the keyboard are not used.
+synthetic Qt events to the widgets; the real mouse cursor and the keyboard are not used. With the
+synthetic focus (``NATRON_TEST_NO_FOCUS``), the Enter and Leave events that the window system sends for
+the real mouse cursor are dropped, so that the panel under it never takes the undo stack or the focus
+during a test.
 
 .. module:: NatronGuiTest
 
@@ -418,7 +427,7 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    Return the frames of the timeline's keyframe marks, as a list of integers: one per key of a parameter shown in
    an open settings panel, so that a frame where two parameters have a key is listed twice.
 
-.. function:: penEvent(target, type, x, y, button='left', modifiers='')
+.. function:: penEvent(target, type, x, y, button='left', modifiers='', windowSystem=False)
 
    Send a mouse event to *target*: a viewer (its node script name, e.g. ``"Viewer1"``), at the
    canvas coordinates (*x*, *y*) (the coordinates of the image and of the overlays); the node graph
@@ -459,6 +468,14 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    *DragEnter* and *DragLeave* as the pointer goes from a widget to another, *DragMove*, and *Drop* on the
    release, with the modifiers of the event. A widget that refused the *DragEnter* or the last *DragMove*
    gets no *Drop*, only a *DragLeave*.
+   With *windowSystem* ``True``, the event goes through ``QGuiApplication``, as a mouse event of the window
+   system does (``qt_handleMouseEvent()``, which ``QTest`` uses), instead of being sent to the widget: Qt
+   updates its own record of the pointer position and of the buttons, drops a move to the position of the
+   previous one, and gives the event to the open popup, if there is one, else to the widget under the pointer in
+   the target's window. Qt 6's ``QMenu`` needs it: it compares the pointer with Qt's record of where it was when
+   the menu opened. Qt also sends its own *Enter* and *Leave* events then. The press comes later than the
+   double-click interval after the previous one, so Qt never makes it a double click, and *type* can't be
+   ``"doubleclick"``; a drag started by the test takes no such events.
 
 .. function:: drag(target, x0, y0, x1, y1, steps=10, button='left', modifiers='')
 
@@ -499,13 +516,18 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    Whether the viewers render in draft mode, as they do during the drag of an overlay: ``False`` once the
    drag is over.
 
-.. function:: setFocus(target)
+.. function:: setFocus(target, reason='other')
 
    A programmatic ``QWidget::setFocus()`` on *target* (as for :func:`penEvent`), resolved through its
    focus proxies: what a Python callback or Natron's own code can do, e.g. during a drag, which no user
    action can (a pointer held down keeps the focus where the drag started). With the synthetic focus, the
    synthetic focus moves as the real one would; in a window deactivated by :func:`setWindowActive`, the
-   widget gets it when the window is activated again.
+   widget gets it when the window is activated again. With *reason* ``'mouse'``, the focus is the one that
+   Qt gives for a mouse wheel over a widget that takes the wheel focus (``Qt::MouseFocusReason``), which
+   the harness's wheel events don't give, since they are not spontaneous; the reason applies only in an
+   active window. The numeric fields, which refuse the focus of a wheel in their ``focusInEvent()`` through
+   ``GuiTest::clearFocus()``, lose the synthetic focus too; a widget that calls ``QWidget::clearFocus()``
+   keeps it.
 
 .. function:: setWindowActive(target, active)
 
@@ -522,6 +544,24 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    :func:`penEvent`: (*x1*, *y1*) is the end at the node (the arrow head of an input), (*x2*, *y2*) the other end
    (the source node, or the tail of an unconnected input). ``None`` if the arrow is hidden. A drag from a point
    of an input arrow to a node connects the input to that node, and to an empty area disconnects it.
+
+.. function:: isEdgeDashed(node, inputNb)
+
+   Return whether the arrow of the input *inputNb* of *node* (its fully qualified name) is drawn dashed, as those
+   of the inputs that a Viewer doesn't show.
+
+.. function:: isEdgeFaded(node, inputNb)
+
+   Return whether the arrow of the input *inputNb* of *node* (its fully qualified name) is drawn faded, as those
+   of the optional inputs that aren't dashed.
+
+.. function:: getEdgeStyle(node, inputNb)
+
+   Return how the arrow of the input *inputNb* of *node* (its fully qualified name), its output arrow if
+   *inputNb* is -1, or the connection hint of the node graph of *node* to an input (-2) or from an output (-3),
+   is drawn when it is not selected, highlighted or rendering, as a dict: ``width`` (the width of its pen),
+   ``color`` (``(r, g, b, a)``, from 0 to 1), which the *Link thickness* and *Link color* preferences set, and
+   ``dpiScale``, the interface scale that the *Link thickness* is multiplied by.
 
 .. function:: getVisibleRect(graph='NodeGraph')
 
@@ -593,6 +633,19 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
 
    Clear the list returned by :func:`getMessageLog`.
 
+.. function:: stderrText()
+
+   Return, as a string, what Python wrote to ``sys.stderr`` since the test started or since the last
+   :func:`clearStderrText`, such as the traceback of an expression that fails when it is evaluated. What
+   C++ code writes to the standard error is not included. The text is still printed to the terminal.
+   ``check_no_traceback()`` of ``natrontest.py`` fails if the text has a traceback, and then clears it.
+   When Natron has no ``sys.__stderr__`` (no terminal), nothing is kept: the text is empty, and
+   ``check_no_traceback()`` checks nothing.
+
+.. function:: clearStderrText()
+
+   Clear the text returned by :func:`stderrText`.
+
 .. function:: getWidgetPosition(target, x, y)
 
    Return ``(wx, wy, width, height)``: the position in the *target* widget of the target coordinates
@@ -649,7 +702,9 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    Skip the test (exit status 77) unless the environment variable ``NATRON_TEST_INTERACTIVE`` is ``1``.
    A test that needs the real keyboard focus or mouse (which the synthetic events of this module do not
    use) calls it first, and has the line ``# NatronGuiTest: interactive``, which gives it the ctest label
-   ``gui-interactive`` (in addition to ``gui``). They are meant for a display that no user works on, e.g. a
+   ``gui-interactive`` (in addition to ``gui``), and ``ctest`` runs it with the real focus
+   (``NATRON_TEST_NO_FOCUS=0``; set it too to run the test by hand: under the synthetic focus, the
+   default in test mode, it fails). They are meant for a display that no user works on, e.g. a
    CI job under Xvfb that sets the variable, or a virtual machine; on a desktop, they only run when the
    user opts in, because they take the keyboard and mouse. The Linux job of ``.github/workflows/ci.yml``
    sets ``NATRON_TEST_INTERACTIVE=1``.

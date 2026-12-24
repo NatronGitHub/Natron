@@ -212,6 +212,8 @@ struct ViewerGL::Implementation
     QPointF userRoIPressPos; //< in canonical coords: the press point of a drag that draws or edits the region of interest
     RectD userRoIAtPress; //< the region of interest at that press (edge, corner and centre drags)
     ZoomContext zoomCtx; /*!< All zoom related variables are packed into this object. */
+    // a projection restored from a project (ViewerGL::restoreProjection()), until the first paint; protected by zoomCtxMutex
+    bool projectionToRestore = false;
     mutable QMutex zoomCtxMutex; /// protectx zoomCtx*
     QMutex clipToDisplayWindowMutex;
     bool clipToDisplayWindow;

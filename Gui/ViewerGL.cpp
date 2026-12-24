@@ -205,7 +205,9 @@ ViewerGL::resizeGL(int w,
         QMutexLocker l(&_imp->zoomCtxMutex);
         oldWidth = _imp->zoomCtx.screenWidth();
         oldHeight = _imp->zoomCtx.screenHeight();
-        _imp->zoomCtx.setScreenSize(zoomWidth, zoomHeight, /*alignTop=*/ true, /*alignRight=*/ false);
+        // until the first paint of a projection restored from a project, the bottom-left corner of the current
+        // projection stays (see restoreProjection()); the top of the image otherwise
+        _imp->zoomCtx.setScreenSize(zoomWidth, zoomHeight, /*alignTop=*/ !_imp->projectionToRestore, /*alignRight=*/ false);
         zoomSinceLastFit = _imp->zoomOrPannedSinceLastFit;
     }
     glCheckError();
@@ -276,6 +278,11 @@ ViewerGL::paintGL()
     //if app is closing, just return
     if ( !_imp->viewerTab->getGui() ) {
         return;
+    }
+    {
+        // shown at its size: later resizes keep the top of the image (see restoreProjection())
+        QMutexLocker l(&_imp->zoomCtxMutex);
+        _imp->projectionToRestore = false;
     }
     glCheckError();
     _imp->viewerTab->clearDrawnOverlays();
@@ -3576,6 +3583,21 @@ ViewerGL::setProjection(double zoomLeft,
     QMutexLocker l(&_imp->zoomCtxMutex);
     _imp->zoomCtx.setZoom(zoomLeft, zoomBottom, zoomFactor, zoomAspectRatio);
     Q_EMIT zoomChanged(100 * zoomFactor);
+}
+
+void
+ViewerGL::restoreProjection(double zoomLeft,
+                            double zoomBottom,
+                            double zoomFactor,
+                            double zoomAspectRatio)
+{
+    // always running in the main thread
+    assert( qApp && qApp->thread() == QThread::currentThread() );
+    {
+        QMutexLocker l(&_imp->zoomCtxMutex);
+        _imp->projectionToRestore = true;
+    }
+    setProjection(zoomLeft, zoomBottom, zoomFactor, zoomAspectRatio);
 }
 
 RectD

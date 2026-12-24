@@ -22,8 +22,8 @@ Summary
 
 In 2.6, an expression is a Python function. Natron wraps the text that the
 user typed into a function definition, runs it once to check it, and then,
-every time the value is needed and not in the cache, runs a one-line Python
-script that calls that function. Every evaluation takes the Python Global
+every time the value is needed and not in the cache, calls that function,
+which the parameter keeps. Every evaluation takes the Python Global
 Interpreter Lock (GIL), so the expressions of all render threads run one
 after the other, and a long Python script on the main thread holds them all
 back. The result cache that 2.6 added makes most of these evaluations rare,
@@ -369,12 +369,12 @@ must set ``ret`` itself. The body is indented, preceded by the variable
 declarations of `declarePythonVariables <r-declare_>`_ (``app``,
 ``thisApp``, ``thisGroup``, ``thisNode``, ``thisParam``, ``random``,
 ``randomInt``, ``curve``, ``dimension``, and the nodes of the group that the
-expression names), and defined as ``def expressionN(frame, view):``. The
-function is stored as an attribute of the parameter's Python object, for
-example ``app1.Blur1.size.expression0``. Validation then calls it once at
-the current frame and converts the result to the knob's type. The text that
-Natron keeps and runs later is just the call,
-``ret = app1.Blur1.size.expression0``.
+expression names), and defined as ``def expressionN(frame, view):``, which
+returns ``ret``. Validation calls it once at the current frame and converts
+the result to the knob's type, and the ``Expr`` keeps a reference to the
+function, which every later evaluation calls. Where the parameter has a
+Python attribute of its own, the function is also an attribute of it, for
+example ``app1.Blur1.size.expression0``, where scripts may call it.
 
 The dependencies
 ~~~~~~~~~~~~~~~~
@@ -396,14 +396,15 @@ Evaluation, threads and the GIL
 Every evaluation goes through `Knob<T>::evaluateExpression <r-evaluate_>`_,
 which takes the GIL with a ``PythonGILLocker``, seeds the random generator
 from the time and the dimension, and calls `executeExpression
-<r-execute_>`_. That builds the string ``ret = app1.Blur1.size.expression0(
-<time>, <view>)`` and runs it with ``PyRun_String`` in a fresh dictionary of
-locals, so that the expression does not overwrite the user's variables in
-``__main__``; it then reads ``ret`` from that dictionary, and
+<r-execute_>`_. That calls the function with the time and the view, as
+validation does: ``frame`` is an ``int`` at a whole frame, or within 4
+ulp of one (``"F" + str(frame)`` and ``list[frame]`` work), and the exact
+``float`` time at a sub-frame. Its variables are its own, so that the
+expression does not overwrite the user's variables in ``__main__``, and
 `catchErrors <r-catch_>`_ turns a Python exception into the knob's error
-message. Each evaluation therefore parses and compiles a one-line script,
-runs the variable declarations of the function, and runs the expression,
-whose own parameter reads are calls through the Shiboken bindings.
+message. Each evaluation therefore runs the variable declarations of the
+function, and the expression, whose own parameter reads are calls through
+the Shiboken bindings.
 
 The GIL makes all of this serial. Any thread may evaluate an expression: the
 main thread for the GUI, render threads when a plug-in reads a parameter,
@@ -607,9 +608,8 @@ Speed
 ~~~~~
 
 The speed is estimated here from the code, and the plan below measures
-it. A Python evaluation in 2.6 compiles a one-line script
-with ``PyRun_String``, calls a function that first runs about ten variable
-assignments plus one ``hasattr`` test per node the expression names, and
+it. A Python evaluation in 2.6 calls a function that first runs about ten
+variable assignments plus one ``hasattr`` test per node the expression names, and
 then runs the expression, each of whose parameter reads is a call through
 Shiboken that builds a Python tuple. That is of the order of tens of
 microseconds, :math:`t_\mathrm{py} \approx 20` to :math:`60\,\mu\mathrm{s}`
@@ -747,7 +747,7 @@ new.
          returns the curve or static value. If it has one, it looks up the
          result cache under the ExpressionResultKey and returns a hit. On a
          miss it dispatches on the language. Python takes the GIL and runs
-         the expression function with PyRun_String. ExprTk checks out a
+         the expression function. ExprTk checks out a
          compiled copy from the expression's pool, compiling one if the
          pool is empty, sets frame, view and dimension, resets random,
          evaluates, and checks the copy back in. Both results are converted
@@ -762,7 +762,7 @@ new.
        C -- yes --> R["return the cached value"]
        C -- no --> L{"Expr::language"}
        L -- Python --> P1["take the GIL"]
-       P1 --> P2["PyRun_String:<br/>ret = ….expressionN(frame, view)"]
+       P1 --> P2["call expressionN(frame, view)"]
        P2 --> P3["Python reads other<br/>parameters with get()"]
        P3 --> K["convert to T, clamp"]
        L -- ExprTk --> E1["check out a compiled copy<br/>(compile if none)"]

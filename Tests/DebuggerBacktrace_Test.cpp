@@ -30,6 +30,7 @@
 #include "Global/Macros.h"
 
 #include <cstdlib>
+#include <initializer_list>
 #include <memory>
 #include <csignal>
 #include <cstdio>
@@ -232,6 +233,58 @@ TEST(DebuggerBacktrace, ExpandCommand)
     EXPECT_EQ( "", DebuggerBacktrace::expandCommand("", 1234) );
 }
 
+namespace {
+// The environment block of these variables: each one ended by a null character, the block by another one
+std::wstring
+environmentBlock(std::initializer_list<const wchar_t*> variables)
+{
+    std::wstring block;
+
+    for (const wchar_t * v : variables) {
+        block.append(v);
+        block.push_back(L'\0');
+    }
+    if ( block.empty() ) {
+        block.push_back(L'\0');
+    }
+    block.push_back(L'\0');
+
+    return block;
+}
+} // anon namespace
+
+// The environment of the command on Windows (#2766): PYTHONPATH replaced, inserted where the sorted block wants it,
+// or removed; the other variables kept, in their order. A pure function, so this runs on every platform.
+TEST(DebuggerBacktrace, EnvironmentWithPythonPath)
+{
+    using DebuggerBacktrace::environmentWithPythonPath;
+    const std::wstring path = L"C:\\it's a dir;D:\\x";
+    const std::wstring entry = L"PYTHONPATH=" + path;
+
+    // replaced, the name compared without case; the current directories ("=C:=C:\\...") stay first
+    EXPECT_EQ( environmentBlock( { L"=C:=C:\\w", L"ALLUSERSPROFILE=a", L"Path=p", entry.c_str(), L"TEMP=t" } ),
+               environmentWithPythonPath(environmentBlock( { L"=C:=C:\\w", L"ALLUSERSPROFILE=a", L"Path=p",
+                                                             L"PythonPath=old", L"TEMP=t" } ).c_str(), path) );
+    // inserted, before the first name that comes after it
+    EXPECT_EQ( environmentBlock( { L"=C:=C:\\w", L"PYTHONHOME=h", entry.c_str(), L"TEMP=t" } ),
+               environmentWithPythonPath(environmentBlock( { L"=C:=C:\\w", L"PYTHONHOME=h", L"TEMP=t" } ).c_str(),
+                                         path) );
+    // inserted at the end, or in an empty block
+    EXPECT_EQ( environmentBlock( { L"A=1", entry.c_str() } ),
+               environmentWithPythonPath(environmentBlock( { L"A=1" } ).c_str(), path) );
+    EXPECT_EQ( environmentBlock( { entry.c_str() } ), environmentWithPythonPath(environmentBlock( {} ).c_str(), path) );
+    // a longer name comes after it, whatever its next character, and is kept; a shorter one comes before
+    EXPECT_EQ( environmentBlock( { L"PYTHON=p", entry.c_str(), L"PYTHONPATH0=0", L"pythonpath_x=x" } ),
+               environmentWithPythonPath(environmentBlock( { L"PYTHON=p", L"PYTHONPATH0=0", L"PYTHONPATH=old",
+                                                             L"pythonpath_x=x" } ).c_str(), path) );
+    // removed, for an empty PYTHONPATH; the block of no variable is two null characters
+    EXPECT_EQ( environmentBlock( { L"A=1", L"PYTHONPATH0=0" } ),
+               environmentWithPythonPath(environmentBlock( { L"A=1", L"pythonpath=old", L"PYTHONPATH0=0" } ).c_str(),
+                                         std::wstring()) );
+    EXPECT_EQ( std::wstring(2, L'\0'),
+               environmentWithPythonPath(environmentBlock( { L"PYTHONPATH=old" } ).c_str(), std::wstring()) );
+}
+
 // print() runs the command between its two lines, at most kMaxBacktraces - 1 times, and printFatal() once more
 TEST(DebuggerBacktrace, PrintRunsTheCommand)
 {
@@ -275,25 +328,29 @@ TEST(DebuggerBacktrace, AbortRunsTheCommand)
 }
 
 #ifndef _WIN32
-// A SIGABRT on the thread that is in print() (a corrupted process aborts there too) doesn't deadlock: the command,
-// which sends it while print() waits for it, still ends, print() returns, and the process aborts later. The signal goes
-// to the printing thread when it is the only one able to take it; on another thread, it waits for print() and prints.
+// A SIGABRT sent while a thread is in print() (a corrupted process aborts there too) doesn't deadlock: the command,
+// which sends it while print() waits for it, still ends, and print() ends its backtrace. kill sends it to the process,
+// and any thread may take it. On the printing thread, the handler returns at once: print() returns, and the process
+// aborts later. On another thread, the handler waits until print() has ended its backtrace, then prints its own, whose
+// command sends a second SIGABRT, which kills the process: maybe before the printing thread writes another line.
 TEST(DebuggerBacktrace, AbortDuringPrintDoesNotDeadlock)
 {
+    const char* const kExpected = "NATRON BACKTRACE BEGIN: a test(.|\n)*NATRON BACKTRACE END(.|\n)*"
+                                  "(print\\(\\) returned|NATRON BACKTRACE BEGIN: SIGABRT)";
     const ThreadsafeDeathTests threadsafe;
     EXPECT_EXIT( {
         DebuggerBacktrace::install("kill -ABRT %p; sleep 1");
         DebuggerBacktrace::print("a test");
         std::fprintf(stderr, "print() returned\n");
         std::abort();
-    }, testing::KilledBySignal(SIGABRT), "NATRON BACKTRACE BEGIN: a test(.|\n)*print\\(\\) returned" );
+    }, testing::KilledBySignal(SIGABRT), kExpected );
 }
 #endif
 
-#ifndef _WIN32
 // The command has PYTHONPATH without the directories of the bundled Python, also in a death test, which the parent
 // started with the PYTHONPATH that it set up, and with the directories of the user, quoted: the Python of the gdb of
-// Rocky Linux 9 (3.9) does not start with the standard library that Natron's Linux packages bundle (3.11)
+// Rocky Linux 9 (3.9) does not start with the standard library that Natron's Linux packages bundle (3.11), nor a
+// Windows gdb whose Python differs from the bundled one (#2766)
 TEST(DebuggerBacktrace, TheCommandHasNoBundledPythonPath)
 {
     std::string expected;
@@ -305,10 +362,19 @@ TEST(DebuggerBacktrace, TheCommandHasNoBundledPythonPath)
     const QString& path = pathFile.path();
     ASSERT_FALSE( path.isEmpty() );
     // a directory of the user, before the bundled ones of this process (the child drops those)
+#ifdef _WIN32
+    const std::string userDir = "C:\\it's a dir";
+    const char pathSep = ';';
+    // (the redirection first: a PYTHONPATH that ends with a digit before ">>" would redirect that handle; cmd.exe
+    // prints "%PYTHONPATH%" if it is not set)
+    const std::string command = "cmd /c >> \"" + QDir::toNativeSeparators(path).toStdString() + "\" echo %PYTHONPATH%";
+#else
     const std::string userDir = "/tmp/it's a dir";
-    const QByteArray pythonPath = qgetenv("PYTHONPATH");
-    qputenv( "PYTHONPATH", QByteArray(userDir.c_str()) + ':' + pythonPath );
+    const char pathSep = ':';
     const std::string command = "printf '%s\\n' \"${PYTHONPATH-(unset)}\" >> '" + path.toStdString() + "'";
+#endif
+    const QByteArray pythonPath = qgetenv("PYTHONPATH");
+    qputenv( "PYTHONPATH", QByteArray(userDir.c_str()) + pathSep + pythonPath );
     EXPECT_EXIT( {
         DebuggerBacktrace::install(command);
         DebuggerBacktrace::print("a test");
@@ -317,9 +383,8 @@ TEST(DebuggerBacktrace, TheCommandHasNoBundledPythonPath)
     qputenv("PYTHONPATH", pythonPath);
     const QStringList lines = linesOf(path);
     ASSERT_EQ( 1, lines.size() ) << lines.join( QString::fromUtf8(", ") ).toStdString();
-    EXPECT_EQ( expected.empty() ? userDir : userDir + ':' + expected, lines[0].toStdString() );
+    EXPECT_EQ( expected.empty() ? userDir : userDir + pathSep + expected, lines[0].toStdString() );
 }
-#endif
 
 // With the gdb command of the soak test: gdb attaches to the process that aborts on a thread (on Linux, with ptrace_scope
 // 1 too), prints the frames of that thread, and the process still aborts

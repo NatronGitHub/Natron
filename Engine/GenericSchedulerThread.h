@@ -230,6 +230,17 @@ public:
      **/
     bool isBeingAborted() const;
 
+    typedef void (*AbortStateReadHook)(GenericSchedulerThread* thread);
+
+    /**
+     * @brief Tests only: if hook is not null, every abortThreadedTask() call of a running thread calls it once it has
+     * read the thread state, before it decides whether to request the abort, even when it then requests none (#3054).
+     * The hook is process-wide, called for every scheduler thread: it filters on its argument. It is called with
+     * mutexes of the thread held: it must not call the functions of the thread other than getThreadState() and
+     * isRunning(), nor wait without a timeout for another thread that calls them.
+     **/
+    static void setAbortStateReadHookForTesting(AbortStateReadHook hook);
+
 Q_SIGNALS:
 
     /**
@@ -277,6 +288,15 @@ private Q_SLOTS:
 protected:
 
     /**
+     * @brief Stops the thread and waits for it: the destructor of each most-derived class calls it first. The running
+     * thread calls the virtual functions of this object (tasksQueueBehaviour(), threadLoopOnce()), and in
+     * ~GenericSchedulerThread() the object is no longer of its class, and the members of its class are destroyed.
+     * On the main thread, it drops the request of a thread that waits in requestExecutionOnMainThread() (what
+     * executeOnMainThread() works on may be gone), where waitForThreadToQuit_enforce_blocking() runs it.
+     **/
+    void stopThreadBeforeDestruction();
+
+    /**
      * @brief How to pick the task to process from the consumer thread
      **/
     virtual TaskQueueBehaviorEnum tasksQueueBehaviour() const = 0;
@@ -305,6 +325,7 @@ protected:
      * @brief Must be implemented to execute the work of the thread for 1 loop. This function will be called in a infinite loop by the thread
      * @return The state of the thread. By default should be eThreadStateActive. If threadLoopOnce might be long, you can periodically check
      * resolveState() to figure out if the user aborted the computation or not, in which case you need to return the value it returned.
+     * Returning eThreadStateIdle is allowed: the task ended, and run() skips its last resolveState() check for it.
      **/
     virtual ThreadStateEnum threadLoopOnce(const GenericThreadStartArgsPtr& inArgs) = 0;
 
@@ -320,12 +341,14 @@ protected:
     ThreadStateEnum resolveState();
 
     /**
-     * @brief Requests the function executeOnMainThread to be called on the main-thread with the given arguments.
-     * This function is blocking and will return only when the client code in executeOnMainThread has returned.
+     * @brief Requests the function executeOnMainThread to be called on the main-thread with the given (non-null) arguments.
+     * This function is blocking and will return only when the client code in executeOnMainThread has returned (it then
+     * returns true), or when stopThreadBeforeDestruction(), called on the main thread, dropped the request (false: the
+     * object is being destroyed, the thread must stop at once).
      * You may only call this function from this thread, i.e: the thread that is running the run() function.
      * You may only call this function whilst the thread state is eThreadStateActive
      **/
-    void requestExecutionOnMainThread(const GenericThreadExecOnMainThreadArgsPtr& inArgs);
+    bool requestExecutionOnMainThread(const GenericThreadExecOnMainThreadArgsPtr& inArgs);
 
 private:
 

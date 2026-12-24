@@ -29,9 +29,12 @@
 #include "Global/Macros.h"
 
 #include <list>
+#include <memory>
 #include <bitset>
 #include <new> // std::bad_alloc
 #include <vector>
+
+#include <QReadWriteLock>
 
 #include "Global/GlobalDefines.h"
 #include "Global/KeySymbols.h"
@@ -68,6 +71,7 @@
 #define PLUGINID_OFX_TIMEOFFSET   "net.sf.openfx.timeOffset"
 #define PLUGINID_OFX_FRAMEHOLD    "net.sf.openfx.FrameHold"
 #define PLUGINID_OFX_RETIME       "net.sf.openfx.Retime"
+#define PLUGINID_OFX_SWITCH       "net.sf.openfx.switchPlugin"
 #define PLUGINID_OFX_FRAMERANGE   "net.sf.openfx.FrameRange"
 #define PLUGINID_OFX_RUNSCRIPT    "fr.inria.openfx.RunScript"
 #define PLUGINID_OFX_READFFMPEG   "fr.inria.openfx.ReadFFmpeg"
@@ -114,6 +118,8 @@
 #define kReaderParamNameOriginalFrameRange "originalFrameRange"
 
 NATRON_NAMESPACE_ENTER
+
+class RenderLock; // EffectInstanceRenderRoI.cpp
 
 /**
  * @brief An input of an OpenGL render couldn't be given to it (#1945): the base of GPURenderWouldWait
@@ -389,6 +395,45 @@ public:
     {
         return false;
     }
+
+    /**
+     * @brief Whether the node renders to disk: a writer or a DiskCache node, whose renders are not interactive and
+     * not aborted by a value change upstream.
+     **/
+    bool isDiskRenderNode() const WARN_UNUSED_RETURN;
+
+    /**
+     * @brief Set by the scheduler of a render to disk of this node (a writer, a Write node or a DiskCache node) from
+     * the start of the render (after beforeRender) to its end (OutputEffectInstance::launchRenderIfNothingHeld() on the
+     * scheduler thread when no value was held, else OutputEffectInstance::onRenderEnded() on the main thread), on this
+     * node and on the Write node that contains it or the writer that it contains: the values that their parameters get
+     * meanwhile (e.g. a render callback that changes the file name or the channels) are queued, so that every frame of
+     * the render is written with the settings it started with, and they are set when it ends
+     * (applyValuesQueuedDuringDiskRender()).
+     **/
+    void setDiskRenderInProgress(bool inProgress);
+    virtual bool isDiskRenderInProgress() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+
+    /**
+     * @brief Sets the values queued during a render to disk of this node (setDiskRenderInProgress()), once it ended.
+     * Main thread only.
+     **/
+    void applyValuesQueuedDuringDiskRender();
+
+    /**
+     * @brief Whether values set during a render to disk of this node still wait to be set, on this node, the Write
+     * node that contains it or the writer that it contains (a viewer renders one of them: they are set at the end of
+     * its render, Node::dequeueActions())
+     **/
+    bool hasValuesHeldDuringDiskRender() const WARN_UNUSED_RETURN;
+
+    /**
+     * @brief Called once the values of this node are set (Node::dequeueActions()): a render of this node, or of the
+     * Read or Write node that contains it, that waits for them starts
+     * (OutputEffectInstance::launchRenderWaitingForHeldValues()).
+     * Main thread only.
+     **/
+    void startRenderWaitingForHeldValues();
 
     /**
      * @brief Basically returns true for PLUGINID_OFX_WRITEFFMPEG
@@ -900,6 +945,7 @@ public:
     virtual void unlock(const std::shared_ptr<Image> & entry) OVERRIDE FINAL;
     virtual bool canSetValue() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual void abortAnyEvaluation(bool keepOldestRender = true) OVERRIDE FINAL;
+    virtual void abortAnyEvaluationForValueChange() OVERRIDE FINAL;
     virtual double getCurrentTime() const OVERRIDE WARN_UNUSED_RETURN;
     virtual ViewIdx getCurrentView() const OVERRIDE WARN_UNUSED_RETURN;
     virtual bool getCanTransform() const
@@ -940,6 +986,70 @@ public:
     /// The calling thread holds a render lock (the lock of a node or of an Unsafe plug-in, see RenderLock in
     /// EffectInstanceRenderRoI.cpp)
     static bool isRenderLockHeldByThisThread();
+
+    /**
+     * @brief Locks lock for reading, around an action on this thread (the clip preferences of an OFX effect, which
+     * the main thread writes in OfxEffectInstance::onMetadataRefreshed()). In an OpenGL render action of this thread,
+     * or upstream of one, where the thread holds an OpenGL context and nothing may wait (see GPURenderAction in
+     * EffectInstanceRenderRoI.cpp), the lock is only tried (#2701): when it is not free (a writer holds it, or waits
+     * for it, which blocks the new readers), the GPU render action renders the frame again without the GPU, as when
+     * an input can't be rendered without waiting; this throws then (a std::bad_alloc, as GPURenderAction::refuseWait()).
+     * Unlock it with lock->unlock().
+     **/
+    static void lockForReadInAction(QReadWriteLock* lock);
+
+    /**
+     * @brief The lock that the actions of the effect take for reading (lockForReadInAction()), around its clip
+     * preferences (OfxEffectInstance), or NULL. A render holds it from before its OpenGL context to the end of its
+     * OpenGL action, and, upstream of an OpenGL action, from before the Begin Sequence Render action to after the End
+     * one, so that the actions in between take it again at once (it is recursive) and are never refused (#2701).
+     **/
+    virtual QReadWriteLock* getClipPreferencesLock() const
+    {
+        return nullptr;
+    }
+
+    /// The lock of the Unsafe plug-in that the render action of the calling thread holds, for the threads of the
+    /// multi-thread suite that the action starts (SpawnedThreadRenderLock): NULL if it holds none
+    static RenderLock* getRenderLockForSpawnedThreads();
+
+    /**
+     * @brief On a thread of the multi-thread suite, while it runs a thread function (OfxHost::multiThread()): the
+     * thread holds the lock of the Unsafe plug-in whose render action started it, for that action, with the action's
+     * thread (#2697), and its renders upstream release it and take it again, as on the action's thread (see RenderLock
+     * in EffectInstanceRenderRoI.cpp). Constructed while the action's thread holds the lock, from
+     * getRenderLockForSpawnedThreads() on that thread (NULL: nothing).
+     **/
+    class SpawnedThreadRenderLock
+    {
+    public:
+        explicit SpawnedThreadRenderLock(RenderLock* spawnerLock);
+        ~SpawnedThreadRenderLock();
+        SpawnedThreadRenderLock(const SpawnedThreadRenderLock&) = delete;
+        SpawnedThreadRenderLock& operator=(const SpawnedThreadRenderLock&) = delete;
+
+    private:
+        const std::unique_ptr<RenderLock> _lock;
+    };
+
+    /**
+     * @brief On the thread of a render action, while it waits for the threads of the multi-thread suite that it
+     * started: releases the hold of this thread on lock, the lock of the Unsafe plug-in that the threads hold for the
+     * action (getRenderLockForSpawnedThreads() on this thread, given to their SpawnedThreadRenderLock; NULL: nothing),
+     * and takes it again when destroyed (#2697).
+     **/
+    class SpawnerRenderLockRelease
+    {
+    public:
+        explicit SpawnerRenderLockRelease(RenderLock* lock);
+        ~SpawnerRenderLockRelease();
+        SpawnerRenderLockRelease(const SpawnerRenderLockRelease&) = delete;
+        SpawnerRenderLockRelease& operator=(const SpawnerRenderLockRelease&) = delete;
+
+    private:
+        RenderLock* const _lock;
+        const bool _released;
+    };
 
     void getThreadLocalInputImages(InputImagesMap* images) const;
 
@@ -1179,10 +1289,25 @@ protected:
 
     /**
      * @brief Can be derived to get the frame range wherein the plugin is capable of producing frames.
-     * By default it merges the frame range of the inputs.
+     * By default it is the union of the frame ranges of the connected inputs but the masks
+     * (getUnionOfInputFrameRanges()).
      * In case of failure the plugin should return eStatusFailed.
      **/
     virtual void getFrameRange(double *first, double *last);
+
+    // the inputs that getUnionOfInputFrameRanges() counts
+    enum FrameRangeInputsEnum
+    {
+        eFrameRangeInputsAll, // every input: the default of OpenFX effects in the contexts other than General
+        eFrameRangeInputsNotMasks, // the inputs but the masks: Natron's default for its built-in nodes
+        eFrameRangeInputsNotOptional, // the non-optional inputs: the OpenFX default in the General context
+    };
+
+    /**
+     * @brief The union of the frame ranges of the connected inputs that count: the first of the firsts and the last of
+     * the lasts, so an infinite input makes it infinite. Infinite if no connected input counts.
+     **/
+    void getUnionOfInputFrameRanges(FrameRangeInputsEnum counted, double *first, double *last);
 
     /**
      * @brief Returns true if the value of renderScale is supported for the given the value of supportsRS.
@@ -1232,6 +1357,14 @@ public:
 
     void setCurrentViewportForOverlays_public(OverlaySupport* viewport);
     OverlaySupport* getCurrentViewportForOverlays() const;
+
+    /**
+     * @brief The viewport is being destroyed (its viewer is deleted): if it is the calling viewport of the overlays
+     * (setCurrentViewportForOverlays_public()), they have none any more, instead of a pointer to the destroyed
+     * viewport. The viewers set it before each overlay action, but a plug-in also reads it outside the actions (the
+     * interact properties from a parameter change, or a timer), and so do the built-in overlays (#2753).
+     **/
+    void forgetViewportForOverlays(OverlaySupport* viewport);
 
 protected:
 
@@ -1479,6 +1612,13 @@ public:
     void updateThreadLocalRenderTime(double time);
 
     bool isDuringPaintStrokeCreationThreadLocal() const;
+
+    /**
+     * @brief Whether this thread renders a thumbnail of this effect: the output of a node preview (see
+     * ParallelRenderArgs::isThumbnailRender). Its actions then don't use the actions cache, and its images are cached
+     * apart (ImageKey), since the plug-in may answer differently.
+     **/
+    bool isThumbnailRenderThreadLocal() const;
 
     struct PlaneToRender
     {
@@ -2329,6 +2469,9 @@ private:
     friend class ReadNode;
     friend class WriteNode;
     friend class ImageBitMapMarker_RAII;
+
+    // abortAnyEvaluation() and abortAnyEvaluationForValueChange(): the latter keeps the renders to disk (keepDiskRenders)
+    void abortOutputRenders(bool keepOldestRender, bool keepDiskRenders);
 
     enum RenderRoIStatusEnum
     {

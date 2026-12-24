@@ -34,6 +34,7 @@
         <file alias="LICENSE-Little-CMS.txt">../tools/license/components/LICENSE-Little-CMS.txt</file>
         <file alias="LICENSE-MPL-2.0.txt">../tools/license/components/LICENSE-MPL-2.0.txt</file>
         <file alias="LICENSE-Mesa.txt">../tools/license/components/LICENSE-Mesa.txt</file>
+        <file alias="LICENSE-OpenColorIO-Configs.txt">../tools/license/components/LICENSE-OpenColorIO-Configs.txt</file>
         <file alias="LICENSE-OpenColorIO.txt">../tools/license/components/LICENSE-OpenColorIO.txt</file>
         <file alias="LICENSE-OpenEXR.txt">../tools/license/components/LICENSE-OpenEXR.txt</file>
         <file alias="LICENSE-OpenImageIO.txt">../tools/license/components/LICENSE-OpenImageIO.txt</file>

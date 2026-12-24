@@ -7,7 +7,8 @@
 # next to an output arrow, and for the connections that Natron makes: a node dropped onto another one
 # (Ctrl+Shift+drag), which creates a Merge, and a node created with another one selected (also a PyPlug), which
 # connects it (a Tracker or a Write too).
-# Needs openfx-misc (Rectangle, Merge, Reformat, NoOp), and NatronTestPassThrough (Tests/data/pyplugs).
+# Needs openfx-misc (Rectangle, Merge, Reformat, NoOp), and NatronTestPassThrough (Tests/data/pyplugs); the Tracker case
+# also needs openfx-misc's Transform and CornerPin, which the Tracker creates inside it.
 # NatronGuiTest: timeout 240 (about 70 s on Linux under Xvfb: many drags, dialogs and node creations)
 import NatronGuiTest
 from natrontest import *
@@ -364,14 +365,13 @@ check(merge3.connectInput(a3, x_node), "could not connect A of the third Merge")
 wait_idle()
 
 
-def create_with_tab(selected, keys=None, text=None):
+def create_with_tab(selected, keys=None, text=None, answers=()):
     """Selects selected, creates a node with Tab and the keys typed (or the text set) in the dialog, and returns the
-    nodes created."""
+    nodes created. answers are the answers of the questions of the creation."""
     app.selectNode(selected, True)
     wait_idle()
     before = set(n.getScriptName() for n in app.getChildren())
-    NatronGuiTest.sendKey("NodeGraph", "Tab")
-    wait_idle()
+    open_tab_dialog(answers)
     if keys is not None:
         NatronGuiTest.sendKey("NodeCreationDialogLineEdit", keys)
     else:
@@ -395,9 +395,7 @@ def check_questions_for(node, merges, pars):
 
 
 def create_reformat_below_x(answer):
-    NatronGuiTest.clearDialogLog()
-    NatronGuiTest.setDialogAnswers([answer, answer])
-    created = create_with_tab(x_node, "R, E, F, O, R, M, A, T")
+    created = create_with_tab(x_node, "R, E, F, O, R, M, A, T", answers=[answer, answer])
     check(len(created) >= 1 and created[0].getPluginID() == REFORMAT,
           "Tab created %r" % [(n.getScriptName(), n.getPluginID()) for n in created])
     new = [n for n in created if input_name(n, 0) == x_name]
@@ -443,9 +441,7 @@ for m in (merge4, merge5):
           "could not connect %s" % m.getScriptName())
 a4, a5 = input_index(merge4, "A"), input_index(merge5, "A")
 wait_idle()
-NatronGuiTest.clearDialogLog()
-NatronGuiTest.setDialogAnswers(["cancel", "cancel"])
-created = create_with_tab(src, text="NatronTestPassThrough")
+created = create_with_tab(src, text="NatronTestPassThrough", answers=["cancel", "cancel"])
 pyplugs = [n for n in created if n.getPluginID() == PYPLUG]
 check(len(pyplugs) == 1, "Tab created %r" % [(n.getScriptName(), n.getPluginID()) for n in created])
 pyplug = pyplugs[0]
@@ -474,41 +470,116 @@ ana_out = anamorphic_reformat(850, 100, ana_src)
 out_merge = app.createNode(MERGE)
 out_merge.setPosition(330, 470)  # not under the navigator, at the lower right of the view
 oa, ob = input_index(out_merge, "A"), input_index(out_merge, "B")
-# its B (PAR 1) next to where it is dropped: the outline of the dropped node includes its arrows, which must not
-# enclose the output arrow
+# its B (PAR 1), placed once the drop is known (below)
 b_src = app.createNode(RECTANGLE)
-b_src.setPosition(1000, 150)
 check(out_merge.connectInput(ob, b_src), "could not connect B of the Merge")
 app.selectNode(ana_out, True)
 wait_idle()
 out_line = NatronGuiTest.getEdgeLine(ana_out.getScriptName(), -1)
 check(out_line is not None, "the output arrow of %s is hidden" % ana_out.getScriptName())
+
+
+def merge_arrow_lines():
+    """The lines of the unconnected input arrows of the Merge (B excluded), which show while it is selected, as while
+    it is dragged."""
+    lines = []
+    for i in range(out_merge.getMaxInputCount()):
+        line = NatronGuiTest.getEdgeLine(out_merge.getScriptName(), i)
+        if i != ob and line is not None:
+            lines.append(line)
+    return lines
+
+
 # the top of the arrows of the Merge (the unconnected inputs show while it is dragged), above its centre
 app.selectNode(out_merge, True)
 wait_idle()
 merge_center_y = node_center(out_merge)[1]
-merge_top = merge_center_y - out_merge.getSize()[1] / 2.
-for i in range(out_merge.getMaxInputCount()):
-    line = NatronGuiTest.getEdgeLine(out_merge.getScriptName(), i)
-    if i != ob and line is not None:
-        merge_top = min(merge_top, line[0][1], line[1][1])
+merge_top = min([merge_center_y - out_merge.getSize()[1] / 2.] + [p[1] for line in merge_arrow_lines() for p in line])
 above = merge_center_y - merge_top
+# the outline of the Merge and its arrows (10 px around them) is dropped so that its top crosses the middle of the
+# output arrow, which goes from its tip (tx, ty) up to the centre of the Reformat
+(tx, ty), (cx, cy) = out_line
+drop_y = (ty + cy) / 2. + 10 + above
+# B next to the drop: connected, so that its arrow is not part of the outline, which must not enclose the output
+# arrow; the Merge snaps to the line of its B input when it comes within 20 px of it, times the DPI ratio
+# (Preferences, "Snap to node"), and the height of the nodes depends on the platform's fonts: the B source is 60 px
+# above the line of the drop, which the drag comes to from below
+b_src.setPosition(1000, drop_y - 60 - b_src.getSize()[1] / 2.)
+# The Node Graph takes the arrow that crosses the outline of the dropped node nearest to its centre, an input arrow
+# before an output arrow: no other arrow may cross that outline (the Merge, its unconnected arrows and 10 px around
+# them), or the drop may go to it. The B arrows from the first anamorphic Reformat down to the Merges of the PyPlug
+# step (above) cross the place of the drop, nearer to its centre than the output arrow or not, depending on the size
+# of the nodes (the platform's fonts): those Merges are removed first. The unconnected arrows of the Merge show while
+# it is selected, as while it is dragged.
+for m in (merge4, merge5):
+    m.destroy()
+app.selectNode(out_merge, True)
+wait_idle()
+# The outline, from the end points of the arrows, is a little smaller than the one of the Node Graph, which unites the
+# bounding rectangles of the arrows (their heads and the width of their pens, a few pixels): the check uses 15 px
+# around it instead of the Node Graph's 10, so that it is at least as strict as the Node Graph.
+(mx, my), (mw, mh) = node_center(out_merge), out_merge.getSize()
+arrow_points = [p for line in merge_arrow_lines() for p in line]
+xs = [mx - mw / 2., mx + mw / 2.] + [p[0] for p in arrow_points]
+ys = [my - mh / 2., my + mh / 2.] + [p[1] for p in arrow_points]
+margin = 15
+drop_rect = (min(xs) - mx + tx - margin, min(ys) - my + drop_y - margin,
+             max(xs) - mx + tx + margin, max(ys) - my + drop_y + margin)
+
+
+def segment_crosses_rect(p, q, rect):
+    """Whether the segment pq crosses or touches the rectangle (x1, y1, x2, y2) (Liang-Barsky clipping)."""
+    t0, t1 = 0., 1.
+    dx, dy = q[0] - p[0], q[1] - p[1]
+    for pk, qk in ((-dx, p[0] - rect[0]), (dx, rect[2] - p[0]), (-dy, p[1] - rect[1]), (dy, rect[3] - p[1])):
+        if pk == 0:
+            if qk < 0:
+                return False
+        else:
+            t = qk / pk
+            if pk < 0:
+                t0 = max(t0, t)
+            else:
+                t1 = min(t1, t)
+            if t0 > t1:
+                return False
+    return True
+
+
+def arrows_across_drop():
+    """The visible arrows, other than the output arrow of ana_out and the arrows of the Merge, that cross the outline
+    of the Merge at the drop."""
+    found = []
+    for n in app.getChildren():
+        if n.getScriptName() in (out_merge.getScriptName(), b_src.getScriptName()):
+            continue
+        for i in range(-1, n.getMaxInputCount()):
+            if n.getScriptName() == ana_out.getScriptName() and i == -1:
+                continue
+            line = NatronGuiTest.getEdgeLine(n.getScriptName(), i)
+            if line is not None and segment_crosses_rect(line[0], line[1], drop_rect):
+                found.append((n.getScriptName(), i, line, input_name(n, i) if i >= 0 else None))
+    return found
+
+
+crossing = arrows_across_drop()
+check(not crossing, "other arrows cross the outline %r of the drop next to the output arrow: %r" % (drop_rect, crossing))
 app.clearSelection()
 wait_idle()
 start = out_merge.getPosition()
 for answer in ("cancel", "yes"):
     out_merge.setPosition(*start)
     wait_idle()
-    # the output arrow goes from its tip (tx, ty) up to the centre of the Reformat; the outline of the Merge and its
-    # arrows (10 px around them) is dropped so that its top crosses the middle of the output arrow, below the input
-    # arrow of the Reformat, which the Node Graph would take first; pressed left of the centre, away from the arrow
-    # of its B input
-    (tx, ty), (cx, cy) = out_line
+    # below the input arrow of the Reformat, which the Node Graph would take first; pressed left of the centre, away
+    # from the arrow of its B input
     x0, y0 = node_center(out_merge)
     NatronGuiTest.clearDialogLog()
     NatronGuiTest.setDialogAnswers([answer])
-    NatronGuiTest.drag("NodeGraph", x0 - 30, y0 + 5, tx - 30, (ty + cy) / 2. + 10 + above + 5, steps=20, modifiers="Ctrl")
+    NatronGuiTest.drag("NodeGraph", x0 - 30, y0 + 5, tx - 30, drop_y + 5, steps=20, modifiers="Ctrl")
     wait_idle()
+    dropped = node_center(out_merge)
+    check(abs(dropped[0] - tx) <= 1 and abs(dropped[1] - drop_y) <= 1,
+          "the Merge was dropped at %r, not at %r" % (dropped, (tx, drop_y)))
     check(len(NatronGuiTest.getDialogLog()) == 1, "the drop next to the output arrow %r at %r (%g above) asked nothing; A is %r"
           % (out_line, node_center(out_merge), above, input_name(out_merge, oa)))
     check_question(ana_out, out_merge)
@@ -522,7 +593,11 @@ check(out_merge.getInput(oa) is None and app.getNode(name) is None,
 
 # The NodeGroups that are not Groups (a Tracker, a Write) are connected and placed when they are created, as before:
 # created with Tab and a Rectangle selected, each one gets it as its input and sits below it
-created_groups = [("fr.inria.built-in.Tracker", "Tracker")]
+created_groups = []
+if all(p in natron.getPluginIDs() for p in TRACKER_PLUGINS):
+    created_groups.append(("fr.inria.built-in.Tracker", "Tracker"))
+else:
+    print("no Transform or CornerPin plug-in (openfx-misc), which the Tracker needs: the Tracker case is left out")
 if any(natron.getPluginIDs(w) for w in ("fr.inria.openfx.WriteOIIO", "fr.inria.openfx.WritePNG")):
     created_groups.append(("fr.inria.built-in.Write", "Write"))
 else:

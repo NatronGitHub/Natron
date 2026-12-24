@@ -2,12 +2,9 @@
 # ranked by the plug-ins' Tab weights (the "<plug-in ID><major version>_tab_weight" settings, which a node created
 # with the dialog increments), read when the dialog opens: a plug-in with a higher weight comes before the other
 # matches of its kind (equal label, starts with the query, contains its letters), and the order of the others does
-# not change. The weights are read with QSettings(organization, application), in the native format: the test
-# points that format to the settings directory of its run (see Test mode in Documentation/source/devel/guitesting.rst)
-# so that its weights are not the user's, and is skipped where that has no effect (macOS, where the native settings
-# are not files, and Windows, where they are in the registry).
-import os
-
+# not change. In test mode, Natron reads the weights from the settings directory of the run, in the INI format, not
+# from the user's settings (#2974, see Test mode in Documentation/source/devel/guitesting.rst): the test writes them
+# there, on every platform. Before #2974, the Tab dialog read the user's weights, in the native format.
 import NatronGuiTest
 from natrontest import *
 
@@ -17,13 +14,9 @@ DOT = "fr.inria.built-in.Dot"  # label "Dot", major version 1
 DISKCACHE = "fr.inria.built-in.DiskCache"  # label "DiskCache", major version 1
 QUERY = "D"  # both start with it
 
-run_settings = QtCore.QSettings().fileName()  # <directory of the run>/INRIA/Natron.ini
-check("NatronGuiTest-settings-" in run_settings, "the settings of the run are %s" % run_settings)
-run_dir = os.path.dirname(os.path.dirname(run_settings))
-QtCore.QSettings.setPath(QtCore.QSettings.NativeFormat, QtCore.QSettings.UserScope, run_dir)
-settings = QtCore.QSettings("INRIA", "Natron")  # NATRON_ORGANIZATION_NAME, NATRON_APPLICATION_NAME
-if not settings.fileName().startswith(run_dir + os.sep):
-    NatronGuiTest.skip("the Tab weights are in the user's settings here (%s)" % settings.fileName())
+# NATRON_ORGANIZATION_NAME, NATRON_APPLICATION_NAME: <directory of the run>/INRIA/Natron.ini
+settings = QtCore.QSettings(QtCore.QSettings.IniFormat, QtCore.QSettings.UserScope, "INRIA", "Natron")
+check("NatronGuiTest-settings-" in settings.fileName(), "the settings of the run are %s" % settings.fileName())
 
 
 def visible_widget(name):
@@ -36,10 +29,7 @@ def visible_widget(name):
 def completions(query):
     """The completions that the Tab dialog lists for query, in their order (then the dialog is closed)."""
     click("NodeGraph", 300, 300)
-    NatronGuiTest.sendKey("NodeGraph", "Tab")
-    wait_idle()
-    dialog = visible_widget("nodeCreationDialog")
-    check(dialog is not None, "Tab did not open the node creation dialog")
+    dialog = open_tab_dialog()
     NatronGuiTest.sendKey("NodeCreationDialogLineEdit", ", ".join(query))
     wait_idle()
     lists = [w for w in dialog.findChildren(QtWidgets.QListView) if w.isVisible()]

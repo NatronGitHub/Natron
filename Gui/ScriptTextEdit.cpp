@@ -41,6 +41,7 @@ CLANG_DIAG_OFF(uninitialized)
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 
+#include "Engine/AppManager.h" // pythonGetAttr
 #include "Engine/Node.h"
 #include "Engine/Image.h"
 #include "Engine/Settings.h"
@@ -557,10 +558,9 @@ InputScriptTextEdit::dropEvent(QDropEvent* e)
         if (fromKnob) {
             EffectInstance* isEffect = dynamic_cast<EffectInstance*>( fromKnob->getHolder() );
             if (isEffect) {
-                QString toAppend;
-                toAppend.append( QString::fromUtf8( isEffect->getNode()->getFullyQualifiedName().c_str() ) );
-                toAppend.append( QLatin1Char('.') );
-                toAppend.append( QString::fromUtf8( fromKnob->getName().c_str() ) );
+                // a user parameter may be named with a keyword: Group1.if is a SyntaxError
+                const std::string param = NATRON_PYTHON_NAMESPACE::pythonGetAttr( isEffect->getNode()->getFullyQualifiedName(), fromKnob->getName() );
+                QString toAppend = QString::fromUtf8( param.c_str() );
                 toAppend.append( QString::fromUtf8(".get()") );
                 if (fromKnob->getDimension() > 1) {
                     toAppend.append( QLatin1Char('[') );

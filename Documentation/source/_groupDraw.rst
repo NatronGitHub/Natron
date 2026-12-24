@@ -9,8 +9,10 @@ The following sections contain documentation about every node in the Draw group.
     :maxdepth: 1
 
     plugins/net.sf.openfx.DiscBlades.rst
+    plugins/net.sf.openfx.GrainPlugin.rst
     plugins/fr.inria.LightWrap.rst
     plugins/net.sf.cimg.CImgNoise.rst
+    plugins/net.sf.openfx.NoisePlugin.rst
     plugins/net.sf.cimg.CImgPlasma.rst
     plugins/net.sf.openfx.Radial.rst
     plugins/net.sf.openfx.Ramp.rst
@@ -20,5 +22,6 @@ The following sections contain documentation about every node in the Draw group.
     plugins/fr.inria.built-in.RotoPaint.rst
     plugins/net.sf.openfx.SeGrain.rst
     plugins/net.sf.openfx.SeNoise.rst
+    plugins/net.sf.openfx.SectorStar.rst
     plugins/net.fxarena.openfx.Text.rst
 

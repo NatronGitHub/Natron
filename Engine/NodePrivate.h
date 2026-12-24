@@ -81,12 +81,26 @@ public:
     mutable QMutex compsMutex;
     //Stores the components available at build time of the choice menu
     std::vector<std::pair<ImagePlaneDesc, NodeWPtr> > compsAvailable;
+    // the channel was left at its default by a project older than Natron 2.6: it is the 5th entry of the menu, as in
+    // Natron 2.5 (None when the menu has none), not Color.A (Node::refreshChannelSelectors()). Not saved: it stays set
+    // during the session, so that an input connected or changed later gets the channel that Natron 2.5 gave it, until
+    // the menu first has a 5th entry (Color.A of an RGBA input, which the mask then keeps, also on an alpha-only input,
+    // as in Natron 2.5) or the user or a script chooses a channel (Node::onEffectKnobValueChanged(); a reset to the
+    // default keeps it).
+    bool natron25Default;
+    // the checkbox was restored from a project or a copy saved by Natron 2.6 or later (Node::loadKnobs()): the inputs
+    // that the load connects don't change it (Node::refreshMaskEnabledNess()), so that a mask whose channel is None
+    // stays unchecked, as it was saved. Cleared when the load has finished (Node::forgetSavedChoiceOptions()). A
+    // project saved by Natron 2.5 checks every connected mask, as Natron 2.5 does. Not saved.
+    bool keepRestoredEnabled;
 
     MaskSelector()
         : enabled()
         , channel()
         , compsMutex()
         , compsAvailable()
+        , natron25Default(false)
+        , keepRestoredEnabled(false)
     {
     }
 
@@ -99,6 +113,8 @@ public:
     {
         enabled = other.enabled;
         channel = other.channel;
+        natron25Default = other.natron25Default;
+        keepRestoredEnabled = other.keepRestoredEnabled;
         QMutexLocker k(&compsMutex);
         compsAvailable = other.compsAvailable;
     }
@@ -189,10 +205,7 @@ public:
         , masterNodeMutex()
         , masterNode()
         , nodeLinks()
-#ifdef NATRON_ENABLE_IO_META_NODES
         , ioContainer()
-#endif
-        , frameIncrKnob()
         , nodeSettingsPage()
         , nodeLabelKnob()
         , previewEnabledKnob()
@@ -305,9 +318,9 @@ public:
 
     void runOnNodeDeleteCB();
 
-    void runOnNodeCreatedCBInternal(const std::string& cb, bool userEdited);
+    void runOnNodeCreatedCBInternal(const std::string& cb, bool userEdited, bool nameOnly);
 
-    void runOnNodeDeleteCBInternal(const std::string& cb);
+    void runOnNodeDeleteCBInternal(const std::string& cb, bool nameOnly);
 
 
     void appendChild(const NodePtr& child);
@@ -329,6 +342,10 @@ public:
     AppInstanceWPtr app; // pointer to the app: needed to access the application's default-project's format
     bool isPartOfProject;
     bool knobsInitialized;
+    // the values of the knobs that the OpenFX plug-in declared, as it saw them in its create instance action, in a node
+    // that a PyPlug's script made while a project loaded: it is told of those that differ once the inputs are restored
+    // (Node::recordKnobsSeenByCreateInstance(), main thread only, #2796)
+    std::vector<std::pair<KnobIWPtr, std::string> > knobsSeenByCreateInstance;
     std::atomic<bool> inputsInitialized; // written by the main thread, read by render threads
     mutable QMutex outputsMutex;
     NodesWList outputs, guiOutputs;
@@ -357,8 +374,8 @@ public:
     std::string scriptName; //node name internally and as visible to python
     std::string label; // node label as visible in the GUI
 
-    ///The cacheID is the first script name that was given to a node
-    ///it is then used in the cache to identify images that belong to this node
+    ///The cacheID is the first fully qualified name that was given to a node, after the prefix of its project
+    ///(Project::getCacheIDPrefix(), #2173); it is then used in the cache to identify images that belong to this node
     ///In order for the cache to be persistent, the cacheID is serialized with the node
     ///and 2 live nodes of this process (in any group or project) cannot have the same cacheID. A node is never
     ///assigned a retired cacheID either: that of a node destroyed by this process while its project was open
@@ -401,12 +418,9 @@ public:
     NodeWPtr masterNode; //< this points to the master when the node is a clone
     KnobLinkList nodeLinks; //< these point to the parents of the params links
 
-#ifdef NATRON_ENABLE_IO_META_NODES
     //When creating a Reader or Writer node, this is a pointer to the "bundle" node that the user actually see.
     NodeWPtr ioContainer;
-#endif
 
-    KnobIntWPtr frameIncrKnob;
     KnobPageWPtr nodeSettingsPage;
     KnobStringWPtr nodeLabelKnob;
     KnobBoolWPtr previewEnabledKnob;
@@ -437,6 +451,11 @@ public:
     FormatKnob pluginFormatKnobs;
     KnobBoolWPtr processAllLayersKnob;
     std::map<int, ChannelSelector> channelsSelectors;
+    // While a script runs (Node::onEffectKnobValueChanged()), until refreshStatesDerivedFromSelectors(): the script set
+    // processAllLayersKnob or the output layer menu, whose handler, which didn't run, hid the R, G, B, A checkboxes and the
+    // layer menus with All on, as Natron 2.5's did (#3026). Set only when the node is listed for the derivation
+    // (AppInstance::addNodeWithStatesNotDerived()), on the main thread.
+    bool outputSelectorSetByScript = false;
     std::map<int, MaskSelector> maskSelectors;
     RotoContextPtr rotoContext; //< valid when the node has a rotoscoping context (i.e: paint context)
     TrackerContextPtr trackContext;

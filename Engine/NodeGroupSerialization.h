@@ -180,14 +180,14 @@ public:
 
     /**
      * @brief Whether the installed script of the PyPlug that serialization saved (its PythonModule, not empty) makes
-     * the node, rather than the nodes saved with it (#2950): its script is found and can be imported and, if
-     * savedWholeGroup (a project saved by Natron 2.6 or later, or a copy of a node), its version is the saved one, and
-     * so are those of the PyPlugs saved inside it. Otherwise the node is a Group with the saved nodes, which keeps its
-     * PyPlug ID and version (AppInstance::setSavedGroupPyPlug()). installedID and installedVersion (if not null) get
-     * the installed PyPlug, or are left unchanged if it is not found or its script can't be imported.
+     * the node, rather than the nodes saved with it (#2950): its script is found and can be imported and, if the node's
+     * archive has the whole Group (NodeSerialization::isSavedByNatron26OrLater(): saved by Natron 2.6 or later, a
+     * project or a copy), its version is the saved one, and so are those of the PyPlugs saved inside it. Otherwise the
+     * node is a Group with the saved nodes, which keeps its PyPlug ID and version (AppInstance::setSavedGroupPyPlug()).
+     * installedID and installedVersion (if not null) get the installed PyPlug, or are left unchanged if it is not found
+     * or its script can't be imported.
      **/
     static bool isMadeByInstalledScript(const NodeSerialization& serialization,
-                                        bool savedWholeGroup,
                                         std::string* installedID,
                                         int* installedVersion);
 
@@ -206,6 +206,17 @@ public:
      **/
     static std::string getPluginIDForCopy(const NodeSerialization& serialization,
                                           bool* madeByScript);
+
+    /**
+     * @brief Whether node, which the script of a PyPlug made, gets the values saved for the node of its name
+     * (saved): the script made it with the saved plug-in, savedPluginID (the saved plug-in ID; for a copy,
+     * getPluginIDForCopy()),
+     * and, unless it is a PyPlug (whose version is checked on its own), with the saved major version (#2488). A node
+     * made with another plug-in or major version keeps the script's values, expressions and links.
+     **/
+    static bool isScriptNodeOfSavedPlugin(const Node& node,
+                                          const NodeSerialization& saved,
+                                          const std::string& savedPluginID);
 
     /**
      * @brief The script (.py) of the PyPlug that a project saved as savedModule (a path, or a file name, with or

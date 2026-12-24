@@ -50,6 +50,7 @@
 #include "Gui/Gui.h"
 #include "Gui/GuiAppInstance.h"
 #include "Gui/GuiApplicationManager.h"
+#include "Gui/GuiTest.h"
 #include "Gui/Menu.h"
 #include "Gui/NodeGui.h"
 #include "Gui/NodeGraphTextItem.h"
@@ -110,6 +111,7 @@ NodeGraph::NodeGraph(Gui* gui,
     }
 
     QObject::connect( &_imp->autoScrollTimer, SIGNAL(timeout()), this, SLOT(onAutoScrollTimerTriggered()) );
+    QObject::connect( appPTR->getCurrentSettings().get(), SIGNAL(settingChanged(KnobI*)), this, SLOT(onSettingChanged(KnobI*)) );
 
 
     setMouseTracking(true);
@@ -376,6 +378,18 @@ NodeGraph::visibleWidgetRect() const
     return viewport()->rect();
 }
 
+QPointF
+NodeGraph::mapGlobalToScene(const QPoint& global) const
+{
+    return mapToScene( viewport()->mapFromGlobal(global) );
+}
+
+QPointF
+NodeGraph::cursorScenePos() const
+{
+    return mapGlobalToScene( GuiTest::cursorPos() );
+}
+
 NodeGuiPtr
 NodeGraph::createNodeGUI(const NodePtr & node,
                          const CreateNodeArgs& args)
@@ -466,6 +480,40 @@ QUndoStack*
 NodeGraph::getUndoStack() const
 {
     return _imp->_undoStack;
+}
+
+Edge*
+NodeGraph::getHintEdge(bool input) const
+{
+    return input ? _imp->_hintInputEdge : _imp->_hintOutputEdge;
+}
+
+void
+NodeGraph::onSettingChanged(KnobI* knob)
+{
+    if ( !appPTR->getCurrentSettings()->isNodeGraphLinkKnob(knob) ) {
+        return;
+    }
+    // the Dots first, then the links, which go from the centre of their nodes
+    for (NodesGuiList::iterator it = _imp->_nodes.begin(); it != _imp->_nodes.end(); ++it) {
+        DotGui* isDot = dynamic_cast<DotGui*>( it->get() );
+        if (isDot) {
+            isDot->refreshDiameter();
+        }
+    }
+    for (NodesGuiList::iterator it = _imp->_nodes.begin(); it != _imp->_nodes.end(); ++it) {
+        const std::vector<Edge*>& inputs = (*it)->getInputsArrows();
+        for (std::size_t i = 0; i < inputs.size(); ++i) {
+            if (inputs[i]) {
+                inputs[i]->refreshAppearance();
+            }
+        }
+        if ( (*it)->getOutputArrow() ) {
+            (*it)->getOutputArrow()->refreshAppearance();
+        }
+    }
+    _imp->_hintInputEdge->refreshAppearance();
+    _imp->_hintOutputEdge->refreshAppearance();
 }
 
 NATRON_NAMESPACE_EXIT

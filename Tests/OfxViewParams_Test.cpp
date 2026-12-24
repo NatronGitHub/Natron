@@ -374,6 +374,230 @@ TEST_F(OfxViewParamsTest, ProjectViewsChange)
     // the chosen view removed
     setViews({ "Right", "Left" });
     EXPECT_EQ( 0, getView("view") );
+
+    // and back (the undo of its removal): chosen again
+    setViews({ "Right", "Middle", "Left" });
+    EXPECT_EQ( 1, getView("view") );
+    EXPECT_EQ( std::string("Middle"), knob("view")->getActiveEntry().id );
+
+    // removed, another view chosen meanwhile, and back: the other view stays
+    setViews({ "Right", "Left" });
+    knob("view")->setValue(1); // Left
+    setViews({ "Right", "Middle", "Left" });
+    EXPECT_EQ( 2, getView("view") );
+
+    // removed, then another view renamed to its name: not the undo of the removal, the main view stays
+    knob("view")->setValue(1); // Middle
+    setViews({ "Right", "Left" });
+    EXPECT_EQ( 0, getView("view") );
+    setViews({ "Right", "Middle" });
+    EXPECT_EQ( 0, getView("view") );
+    setViews({ "Right", "Middle", "Left" });
+    EXPECT_EQ( 0, getView("view") );
+
+    // removed, another view renamed to its name, then both undone: chosen again
+    knob("view")->setValue(1); // Middle
+    setViews({ "Right", "Left" });
+    setViews({ "Right", "Middle" });
+    EXPECT_EQ( 0, getView("view") );
+    setViews({ "Right", "Left" });
+    EXPECT_EQ( 0, getView("view") );
+    setViews({ "Right", "Middle", "Left" });
+    EXPECT_EQ( 1, getView("view") );
+    EXPECT_EQ( std::string("Middle"), knob("view")->getActiveEntry().id );
+
+    // removed, then the view that replaced it removed too, then both undone: chosen again
+    setViews({ "Right", "Left" });
+    EXPECT_EQ( std::string("Right"), knob("view")->getActiveEntry().id );
+    setViews({ "Left" });
+    EXPECT_EQ( std::string("Left"), knob("view")->getActiveEntry().id );
+    setViews({ "Right", "Left" });
+    EXPECT_EQ( std::string("Right"), knob("view")->getActiveEntry().id );
+    setViews({ "Right", "Middle", "Left" });
+    EXPECT_EQ( 1, getView("view") );
+    EXPECT_EQ( std::string("Middle"), knob("view")->getActiveEntry().id );
+
+    // removed, then the view that replaced it renamed, then both undone: chosen again
+    setViews({ "Right", "Left" });
+    setViews({ "Top", "Left" });
+    EXPECT_EQ( std::string("Top"), knob("view")->getActiveEntry().id );
+    setViews({ "Right", "Left" });
+    EXPECT_EQ( std::string("Right"), knob("view")->getActiveEntry().id );
+    setViews({ "Right", "Middle", "Left" });
+    EXPECT_EQ( 1, getView("view") );
+    EXPECT_EQ( std::string("Middle"), knob("view")->getActiveEntry().id );
+
+    // removed, another view renamed to its name and removed too, then the three edits undone: the undo of the second
+    // removal keeps the main view, and the undo of the first one chooses the view again
+    setViews({ "Right", "Left" });
+    setViews({ "Right", "Middle" });
+    setViews({ "Right" });
+    EXPECT_EQ( 0, getView("view") );
+    setViews({ "Right", "Middle" });
+    EXPECT_EQ( 0, getView("view") );
+    setViews({ "Right", "Left" });
+    EXPECT_EQ( 0, getView("view") );
+    setViews({ "Right", "Middle", "Left" });
+    EXPECT_EQ( 1, getView("view") );
+    EXPECT_EQ( std::string("Middle"), knob("view")->getActiveEntry().id );
+
+    // removed, another view renamed to its name, then the chosen view and the renamed one removed together (one edit),
+    // then the three edits undone: the undo of the edit that removed two views takes both back
+    setViews({ "Right", "Middle", "Left", "Top" });
+    EXPECT_EQ( 1, getView("view") );
+    setViews({ "Right", "Left", "Top" });
+    setViews({ "Right", "Middle", "Top" });
+    EXPECT_EQ( std::string("Right"), knob("view")->getActiveEntry().id );
+    setViews({ "Top" });
+    EXPECT_EQ( std::string("Top"), knob("view")->getActiveEntry().id );
+    setViews({ "Right", "Middle", "Top" });
+    EXPECT_EQ( std::string("Right"), knob("view")->getActiveEntry().id );
+    setViews({ "Right", "Left", "Top" });
+    EXPECT_EQ( std::string("Right"), knob("view")->getActiveEntry().id );
+    setViews({ "Right", "Middle", "Left", "Top" });
+    EXPECT_EQ( 1, getView("view") );
+    EXPECT_EQ( std::string("Middle"), knob("view")->getActiveEntry().id );
+}
+
+// The keyframes of an animated view param follow their views when the views change, as a value does: a keyframe on a
+// view that moves gets its new index, one on a renamed view keeps its index, one on a removed view gets the main view
+// (with the warning of a value), and the undo of the change (the views set back) gives each keyframe its view again,
+// also a removed view's. A dimension driven by an expression keeps its index.
+TEST_F(OfxViewParamsTest, KeyframesFollowTheirViews)
+{
+    SKIP_IF_NO_PLUGIN();
+    // the value of view at time, as the plug-in reads it
+    const auto viewAt = [this](const char* name, double time) {
+        int v = -1;
+        EXPECT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetValueAtTime(param(name), time, &v) ) << name;
+
+        return v;
+    };
+    // the values of the view pair at time, as the plug-in reads them
+    const auto viewsAt = [this](double time) {
+        int v1 = -1, v2 = -1;
+        EXPECT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetValueAtTime(param("views"), time, &v1, &v2) );
+
+        return std::vector<int>{ v1, v2 };
+    };
+    knob("view")->setValueAtTime(1., 1, ViewSpec::all(), 0); // Right
+    knob("view")->setValueAtTime(10., 0, ViewSpec::all(), 0); // Left
+    // the second view of the pair animated, the first one static
+    knob("views")->setValue(1, ViewSpec::all(), 0); // Right
+    knob("views")->setValueAtTime(1., 0, ViewSpec::all(), 1); // Left
+    knob("views")->setValueAtTime(10., 1, ViewSpec::all(), 1); // Right
+    // view2: 1 (Right) by an expression
+    knob("view2")->setExpression(0, "1", false /*hasRetVariable*/, true /*failIfInvalid*/);
+    ASSERT_EQ( 1, getView("view2") );
+
+    // moved: the same views
+    setViews({ "Right", "Left" });
+    EXPECT_EQ( 0, viewAt("view", 1.) );
+    EXPECT_EQ( 1, viewAt("view", 10.) );
+    EXPECT_EQ( 0, knob("view")->getValueAtTime(1., 0) );
+    EXPECT_EQ( 1, knob("view")->getValueAtTime(10., 0) );
+    EXPECT_EQ( (std::vector<int>{ 0, 1 }), viewsAt(1.) );
+    EXPECT_EQ( (std::vector<int>{ 0, 0 }), viewsAt(10.) );
+    EXPECT_EQ( 1, getView("view2") ) << "an expression keeps its index";
+    // undone
+    setViews({ "Left", "Right" });
+    EXPECT_EQ( 1, viewAt("view", 1.) );
+    EXPECT_EQ( 0, viewAt("view", 10.) );
+    EXPECT_EQ( (std::vector<int>{ 1, 0 }), viewsAt(1.) );
+    EXPECT_EQ( (std::vector<int>{ 1, 1 }), viewsAt(10.) );
+
+    // renamed: the same indices
+    setViews({ "Left", "Middle" });
+    EXPECT_EQ( 1, viewAt("view", 1.) );
+    EXPECT_EQ( 0, viewAt("view", 10.) );
+    setViews({ "Left", "Right" });
+
+    // a view inserted: the same views
+    setViews({ "Left", "Center", "Right" });
+    EXPECT_EQ( 2, viewAt("view", 1.) );
+    EXPECT_EQ( 0, viewAt("view", 10.) );
+    EXPECT_EQ( (std::vector<int>{ 2, 0 }), viewsAt(1.) );
+    EXPECT_EQ( (std::vector<int>{ 2, 2 }), viewsAt(10.) );
+
+    // Right removed: its keyframes get the main view, with the warning of a value (once per dimension)
+    const std::string warning("(view): the view \"Right\" does not exist, using the main view \"Left\".");
+    const int warnings = NatronTest::errorLogCount(warning);
+    setViews({ "Left", "Center" });
+    EXPECT_EQ( 0, viewAt("view", 1.) );
+    EXPECT_EQ( 0, viewAt("view", 10.) );
+    EXPECT_EQ( (std::vector<int>{ 0, 0 }), viewsAt(1.) );
+    EXPECT_EQ( (std::vector<int>{ 0, 0 }), viewsAt(10.) );
+    EXPECT_EQ( warnings + 1, NatronTest::errorLogCount(warning) );
+    // undone: each keyframe on its view again, the removed view's included, and the keyframes that were on the main
+    // view stay there
+    setViews({ "Left", "Center", "Right" });
+    EXPECT_EQ( 2, viewAt("view", 1.) );
+    EXPECT_EQ( 0, viewAt("view", 10.) );
+    EXPECT_EQ( (std::vector<int>{ 2, 0 }), viewsAt(1.) );
+    EXPECT_EQ( (std::vector<int>{ 2, 2 }), viewsAt(10.) );
+    // and the insertion undone
+    setViews({ "Left", "Right" });
+    EXPECT_EQ( 1, viewAt("view", 1.) );
+    EXPECT_EQ( 0, viewAt("view", 10.) );
+    EXPECT_EQ( (std::vector<int>{ 1, 0 }), viewsAt(1.) );
+    EXPECT_EQ( (std::vector<int>{ 1, 1 }), viewsAt(10.) );
+    EXPECT_EQ( 1, getView("view2") ) << "an expression keeps its index";
+    EXPECT_EQ( 2, knob("view")->getKeyFramesCount(ViewIdx(0), 0) ) << "no keyframe added or removed";
+}
+
+// A view renamed and moved in one change of the views (Python sets the whole list): the view renamed takes the place
+// of its new name, the view moved its new place, for a value and a keyframe alike.
+TEST_F(OfxViewParamsTest, RenamedAndMovedViews)
+{
+    SKIP_IF_NO_PLUGIN();
+    knob("view")->setValue(1, ViewSpec::all(), 0); // Right
+    knob("views")->setValue(0, ViewSpec::all(), 0); // Left
+    knob("views")->setValueAtTime(1., 1, ViewSpec::all(), 1); // Right
+    knob("views")->setValueAtTime(10., 0, ViewSpec::all(), 1); // Left
+    setViews({ "Right2", "Left" });
+    EXPECT_EQ( 0, getView("view") ) << "Right, renamed Right2";
+    EXPECT_EQ( std::string("Right2"), knob("view")->getActiveEntry().id );
+    EXPECT_EQ( 1, knob("views")->getValue(0) ) << "Left, moved";
+    EXPECT_EQ( 0, knob("views")->getValueAtTime(1., 1) ) << "Right, renamed Right2";
+    EXPECT_EQ( 1, knob("views")->getValueAtTime(10., 1) ) << "Left, moved";
+    setViews({ "Left", "Right" });
+    EXPECT_EQ( 1, getView("view") );
+    EXPECT_EQ( 0, knob("views")->getValue(0) );
+    EXPECT_EQ( 1, knob("views")->getValueAtTime(1., 1) );
+    EXPECT_EQ( 0, knob("views")->getValueAtTime(10., 1) );
+}
+
+// The keyframes of the "view" menu of a OneView node follow their views, by name, as those of an OpenFX view param do
+// (KeyframesFollowTheirViews), the undo of a removal gives a keyframe its view again, and a change of the views adds
+// no keyframe at the current time (keyframes at 2 and 10, the current time is 1).
+TEST_F(OfxViewParamsTest, OneViewKeyframesFollowTheirViews)
+{
+    CreateNodeArgs args( PLUGINID_NATRON_ONEVIEW, _app->getProject() );
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    const NodePtr oneView = _app->createNode(args);
+    ASSERT_TRUE( bool(oneView) );
+    const KnobChoicePtr view = std::dynamic_pointer_cast<KnobChoice>( oneView->getKnobByName("view") );
+    ASSERT_TRUE( bool(view) );
+    setViews({ "Left", "Right" });
+    view->setValueAtTime(2., 1, ViewSpec::all(), 0); // Right
+    view->setValueAtTime(10., 0, ViewSpec::all(), 0); // Left
+    setViews({ "Right", "Left" });
+    EXPECT_EQ( 0, view->getValueAtTime(2., 0) );
+    EXPECT_EQ( 1, view->getValueAtTime(10., 0) );
+    setViews({ "Left", "Center", "Right" });
+    EXPECT_EQ( 2, view->getValueAtTime(2., 0) );
+    EXPECT_EQ( 0, view->getValueAtTime(10., 0) );
+    setViews({ "Left", "Center" }); // Right removed: the main view
+    EXPECT_EQ( 0, view->getValueAtTime(2., 0) );
+    EXPECT_EQ( 0, view->getValueAtTime(10., 0) );
+    setViews({ "Left", "Center", "Right" }); // undone
+    EXPECT_EQ( 2, view->getValueAtTime(2., 0) );
+    EXPECT_EQ( 0, view->getValueAtTime(10., 0) );
+    setViews({ "Left", "Right" });
+    EXPECT_EQ( 1, view->getValueAtTime(2., 0) );
+    EXPECT_EQ( 0, view->getValueAtTime(10., 0) );
+    EXPECT_EQ( 2, view->getKeyFramesCount(ViewIdx(0), 0) ) << "no keyframe added or removed";
+    oneView->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
 }
 
 // The project saves the view indices as the value of a choice param, and loads them back, every dimension of the

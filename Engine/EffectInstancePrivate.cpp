@@ -35,11 +35,15 @@
 #include <sstream> // stringstream
 #include <thread>
 
+#include <QDebug>
+
 #include "Engine/AppInstance.h"
+#include "Engine/AppManager.h" // appPTR, getFunctionArguments(), pythonGetAttr
 #include "Engine/GraphDepthGuard.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/ParallelRenderArgs.h"
+#include "Engine/PythonObjectRef.h"
 #include "Engine/ViewIdx.h"
 
 
@@ -493,7 +497,8 @@ EffectInstance::Implementation::Implementation(const Implementation& other)
 void
 EffectInstance::Implementation::runChangedParamCallback(KnobI* k,
                                                         bool userEdited,
-                                                        const std::string & callback)
+                                                        const std::string & callback,
+                                                        bool nameOnly)
 {
     std::vector<std::string> args;
     std::string error;
@@ -502,7 +507,7 @@ EffectInstance::Implementation::runChangedParamCallback(KnobI* k,
         return;
     }
     try {
-        NATRON_PYTHON_NAMESPACE::getFunctionArguments(callback, &error, &args);
+        NATRON_PYTHON_NAMESPACE::getFunctionArguments(callback, &error, &args, nameOnly);
     } catch (const std::exception& e) {
         _publicInterface->getApp()->appendToScriptEditor( tr("Failed to get signature of onParamChanged callback: %1").arg( QString::fromUtf8( e.what() ) ).toStdString() );
 
@@ -553,22 +558,31 @@ EffectInstance::Implementation::runChangedParamCallback(KnobI* k,
     }
 
     bool alreadyDefined = false;
-    PyObject* nodeObj = NATRON_PYTHON_NAMESPACE::getAttrRecursive(thisNodeVar, NATRON_PYTHON_NAMESPACE::getMainModule(), &alreadyDefined);
-    if (!nodeObj || !alreadyDefined) {
+    const PythonObjectRef nodeObj = NATRON_PYTHON_NAMESPACE::getAttrRecursive(thisNodeVar, NATRON_PYTHON_NAMESPACE::getMainModule(), &alreadyDefined);
+    if ( !nodeObj.get() || !alreadyDefined ) {
         return;
     }
 
     {
         PythonGILLocker pgl;
         
-        if (!PyObject_HasAttrString( nodeObj, k->getName().c_str() ) ) {
+        if (!PyObject_HasAttrString( nodeObj.get(), k->getName().c_str() ) ) {
             return;
         }
     }
 
+    // thisParam, as the expressions get it (KnobHelperPrivate::declarePythonVariables()): the attribute of the node
+    // when it is this parameter, the object that thisNode.<name> gives, so that the callbacks of Natron 2.5 can test
+    // thisParam == thisNode.<name> (Param has no __eq__, and getParam() makes a new object at each call); the
+    // parameter by its script name otherwise, since a parameter named after another Python attribute of its node (a
+    // method of Effect such as getParam, a node of its group) has no attribute of its own, and the attribute of that
+    // name is that other object (#2615). The name may be a Python keyword (Node::declarePythonFields())
+    const std::string& name = k->getName();
+    const std::string thisParamVar = ( _publicInterface->getNode()->getPythonAttribute(name, name) == Node::ePythonAttributeParam ) ?
+                                     NATRON_PYTHON_NAMESPACE::pythonGetAttr(thisNodeVar, name) :
+                                     thisNodeVar + ".getParam(\"" + name + "\")";
     std::stringstream ss;
-    ss << callback << "(" << thisNodeVar << "." << k->getName() << "," << thisNodeVar << "," << thisGroupVar << "," << appID
-       << ",";
+    ss << callback << "(" << thisParamVar << "," << thisNodeVar << "," << thisGroupVar << "," << appID << ",";
     if (userEdited) {
         ss << "True";
     } else {
@@ -599,8 +613,10 @@ EffectInstance::Implementation::setDuringInteractAction(bool b)
 
 #if NATRON_ENABLE_TRIMAP
 void
-EffectInstance::Implementation::markImageAsBeingRendered(const ImagePtr & img, const RectI& roi, std::list<RectI>* restToRender, bool *renderedElsewhere)
+EffectInstance::Implementation::markImageAsBeingRendered(const ImagePtr & img, const RectI& roi, std::list<RectI>* restToRender, bool *renderedElsewhere,
+                                                         std::size_t* knownReplacements)
 {
+    *knownReplacements = 0;
     if ( !img->usesBitMap() ) {
         return;
     }
@@ -621,18 +637,17 @@ EffectInstance::Implementation::markImageAsBeingRendered(const ImagePtr & img, c
         ++ibr->refCount;
     }
 
-    // Look for the pixels left to render and mark them, atomically with respect to the other threads
+    // Look for the pixels left to render and mark them, atomically with respect to the other threads, and to the copies
+    // of img (Image::markForRenderingCountingReplacements())
     QMutexLocker k2(&ibr->lock);
-    img->getRestToRender_trimap(roi, *restToRender, renderedElsewhere);
-    for (std::list<RectI>::const_iterator it = restToRender->begin(); it!=restToRender->end();++it) {
-        img->markForRendering(*it);
-    }
+    *knownReplacements = img->markForRenderingCountingReplacements(roi, restToRender, renderedElsewhere);
 }
 
 void
 EffectInstance::Implementation::releaseImageRects(const ImagePtr & img,
                                                   const std::list<RectI>& rects,
-                                                  bool rendered)
+                                                  bool rendered,
+                                                  std::size_t knownReplacements)
 {
     if ( !img->usesBitMap() || rects.empty() ) {
         return;
@@ -645,6 +660,18 @@ EffectInstance::Implementation::releaseImageRects(const ImagePtr & img,
             img->clearBitmap(*it);
         }
     }
+    wakeWaitingRenders(img);
+    // after the marks above: a copy made from now on has them (#2556)
+    std::list<ImagePtr> forwardedTo;
+    img->forwardRenderedPixels(rects, rendered, knownReplacements, &forwardedTo);
+    for (std::list<ImagePtr>::const_iterator it = forwardedTo.begin(); it != forwardedTo.end(); ++it) {
+        wakeWaitingRenders(*it);
+    }
+}
+
+void
+EffectInstance::Implementation::wakeWaitingRenders(const ImagePtr & img)
+{
     ImageBeingRenderedPtr ibr;
     {
         QMutexLocker k(&imagesBeingRenderedMutex);
@@ -657,6 +684,47 @@ EffectInstance::Implementation::releaseImageRects(const ImagePtr & img,
         QMutexLocker kk(&ibr->lock);
         ibr->cond.wakeAll();
     }
+}
+
+bool
+EffectInstance::Implementation::othersRender(const ImagePtr & img)
+{
+    QMutexLocker k(&imagesBeingRenderedMutex);
+    ImageBeingRenderedMap::iterator found = imagesBeingRendered.find(img);
+    if ( (found != imagesBeingRendered.end()) && (found->second->refCount > 1) ) {
+        return true;
+    }
+    // the renders of the images that img replaced give it the pixels that they render (Image::forwardRenderedPixels()),
+    // before they drop their reference
+    const std::vector<ImagePtr> replaced = img->getReplacedImages();
+    for (std::vector<ImagePtr>::const_iterator it = replaced.begin(); it != replaced.end(); ++it) {
+        found = imagesBeingRendered.find(*it);
+        if ( (found != imagesBeingRendered.end()) && (found->second->refCount > 0) ) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool
+EffectInstance::Implementation::clearPixelsThatNoRenderOwns(const ImagePtr & img,
+                                                            const ImageBeingRenderedPtr & ibr,
+                                                            const RectI & roi)
+{
+    // ibr->lock, which a render that marks pixels of img holds (markImageAsBeingRendered()), then
+    // imagesBeingRenderedMutex (othersRender()): nobody blocks on ibr->lock while holding imagesBeingRenderedMutex
+    QMutexLocker k(&ibr->lock);
+    if ( othersRender(img) ) {
+        return true;
+    }
+    if ( const std::size_t cleared = img->clearPixelsBeingRendered(roi) ) {
+        // no render should leave pixels being rendered: a lost hand-over to a copy (Image::forwardRenderedPixels())
+        qDebug() << _publicInterface->getScriptName_mt_safe().c_str() << ":" << cleared
+                 << "pixels marked as being rendered by no render were marked as not rendered";
+    }
+
+    return false;
 }
 
 bool
@@ -681,16 +749,26 @@ EffectInstance::Implementation::waitForImageBeingRenderedElsewhere(const RectI &
     img->getRestToRender_trimap(roiInBounds, restToRender, &isBeingRenderedElseWhere);
     bool ab = _publicInterface->aborted();
     // ibr->lock is not held while reading the bitmap (which takes the image lock): a wake-up can be
-    // missed, hence the timed wait.
-    while (ibr && !ab && isBeingRenderedElseWhere && ibr->refCount > 1) {
-        {
+    // missed, hence the timed wait. The pixels may also be rendered into an image that img replaced (#2556), whose
+    // render gives them to img (othersRender()). Once no other thread renders, the bitmap is read once more: the last
+    // one marked its pixels before it dropped its reference. Pixels still being rendered then have no render that owns
+    // them, which no render should leave: they are marked "not rendered", for the caller to render, rather than make
+    // every render of these pixels fail.
+    while (ibr && !ab && isBeingRenderedElseWhere) {
+        bool others = othersRender(img);
+        if (others) {
             QMutexLocker kk(&ibr->lock);
             ibr->cond.wait(kk.mutex(), 50);
+        } else {
+            others = clearPixelsThatNoRenderOwns(img, ibr, roiInBounds);
         }
         restToRender.clear();
         isBeingRenderedElseWhere = false;
         img->getRestToRender_trimap(roiInBounds, restToRender, &isBeingRenderedElseWhere);
         ab = _publicInterface->aborted();
+        if (!others) {
+            break;
+        }
     }
 
     return restToRender.empty() && !isBeingRenderedElseWhere && !ab;
@@ -858,6 +936,12 @@ EffectInstance::Implementation::getTLSData() const
 {
     ParallelRenderArgsSetter::useTLSOf(_publicInterface);
 
+    return tlsData->getTLSData();
+}
+
+EffectInstance::EffectTLSDataPtr
+EffectInstance::Implementation::peekTLSData() const
+{
     return tlsData->getTLSData();
 }
 

@@ -22,6 +22,9 @@
 #                 a python3 with pytest (which drives openfx-misc's suite).
 #                 PLUGIN_SUITES_TIMEOUT (seconds, default 3600) limits all the plug-in suites
 #
+# The tests use the blender OpenColorIO config (Natron-Tests' OCIO references name its color
+# spaces), which the archive doesn't bundle: OCIO_CONFIGS_SRC is an OpenColorIO-Configs folder that
+# has it; by default, the tag archive of this tree's OpenColorIO-Configs version is downloaded.
 # DOCKER (default: docker) can be set to podman. TEST=TestFoo or TESTCUSTOM=TestBar run a single
 # test (see runTests.sh); the results are then named <name>-partial-<test>-*.
 # runTests.sh reports the tests listed in Natron-Tests' integration/known_failures/common.txt and linux.txt as
@@ -53,11 +56,11 @@ while getopts "o:n:Hph" opt; do
         n) NATRON_TESTS_SRC=$OPTARG ;;
         H) HOST=true ;;
         p) PLUGINS=true ;;
-        *) sed -n 2,37p "$0"; exit 1 ;;
+        *) sed -n 2,40p "$0"; exit 1 ;;
     esac
 done
 shift $((OPTIND - 1))
-[ $# = 1 ] && [ -f "$1" ] || { sed -n 2,37p "$0"; exit 1; }
+[ $# = 1 ] && [ -f "$1" ] || { sed -n 2,40p "$0"; exit 1; }
 PLUGIN_SUITES=$(cd "$(dirname "$0")/../utils" && pwd)/run_plugin_suites.sh
 ARCHIVE=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 NAME=$(basename "$ARCHIVE" .tar.xz)
@@ -107,7 +110,8 @@ dnf clean all > /dev/null
 useradd -m natron
 '
 # Extracts the archive into $H, runs the suite as $U (through su if RUNAS is set, i.e. as root in
-# the container) and writes the results to $OUTD. IN has archive.tar.xz and Natron-Tests.
+# the container) and writes the results to $OUTD. IN has archive.tar.xz, Natron-Tests and
+# OpenColorIO-Configs.
 # shellcheck disable=SC2016
 RUN='set -euo pipefail
 cd "$H"
@@ -125,12 +129,12 @@ done)
 status=0
 [ -z "$missing" ] || { echo "Error: missing system libraries:"; echo "$missing"; status=1; }
 # cmd is parsed again by su or bash: quote the paths (TMPDIR may contain spaces in host mode)
-qH=$(printf %q "$H"); qU=$(printf %q "$U"); qP=$(printf %q "$P")
+qH=$(printf %q "$H"); qU=$(printf %q "$U"); qP=$(printf %q "$P"); qO=$(printf %q "$IN/OpenColorIO-Configs/blender/config.ocio")
 cmd="cd Natron-Tests/integration && env -i HOME=$qH USER=$qU LOGNAME=$qU SHELL=/bin/bash \
     LANG=C.UTF-8 PATH=/usr/bin:/bin:/usr/sbin:/sbin \
     ${TEST:+TEST=\"$TEST\"} ${TESTCUSTOM:+TESTCUSTOM=\"$TESTCUSTOM\"} \
     NATRON_DISK_CACHE_PATH=$qH/NatronTmpCacheDir \
-    OCIO=$qP/Resources/OpenColorIO-Configs/blender/config.ocio \
+    OCIO=$qO \
     FFMPEG=$qP/bin/ffmpeg COMPARE=$qP/bin/idiff \
     timeout -s KILL $TEST_TIMEOUT /bin/bash runTests.sh $qP/NatronRenderer"
 if [ -n "$RUNAS" ]; then
@@ -175,7 +179,7 @@ if [ "$PLUGINS" = true ]; then
     qN=$(printf %q "$NAME"); qC=$(printf %q "$NATRON_COMMIT"); qI=$(printf %q "$IN")
     pcmd="cd $qH && env -i HOME=$qH USER=$qU LOGNAME=$qU SHELL=/bin/bash \
         LANG=C.UTF-8 PATH=/usr/bin:/bin:/usr/sbin:/sbin ${NATRON_COMMIT:+NATRON_COMMIT=$qC} \
-        OCIO=$qP/Resources/OpenColorIO-Configs/blender/config.ocio \
+        OCIO=$qO \
         timeout -s TERM -k 60 $PLUGIN_SUITES_TIMEOUT xvfb-run -a -s \"-screen 0 1920x1200x24\" /bin/bash $qI/run_plugin_suites.sh \
         $qH/Natron-Tests $qP $qP/Plugins/OFX/Natron $qH/plugin-results $qN"
     pstatus=0
@@ -195,12 +199,22 @@ exit "$status"'
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/natron-test.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 status=0
+if [ -z "${OCIO_CONFIGS_SRC:-}" ]; then
+    # shellcheck source=../jenkins/release-ref.sh
+    . "$(dirname "$0")/../jenkins/release-ref.sh"
+    OCIO_CONFIGS_SRC=$WORK/OpenColorIO-Configs
+    "$(dirname "$0")/../../.github/workflows/download_test_data.sh" ocio \
+        "$(natron_ocio_configs_version "" "$(dirname "$0")/../..")" "$OCIO_CONFIGS_SRC"
+fi
+OCIO_CONFIGS_SRC=$(cd "$OCIO_CONFIGS_SRC" && pwd)
+[ -f "$OCIO_CONFIGS_SRC/blender/config.ocio" ] || { echo "Error: $OCIO_CONFIGS_SRC has no blender/config.ocio"; exit 1; }
 if [ "$HOST" = true ]; then
     # RUN writes only in $WORK (HOME too); the archive and Natron-Tests are only read
     mkdir "$WORK/in" "$WORK/home"
     ln -s "$ARCHIVE" "$WORK/in/archive.tar.xz"
     ln -s "$NATRON_TESTS_SRC" "$WORK/in/Natron-Tests"
     ln -s "$PLUGIN_SUITES" "$WORK/in/run_plugin_suites.sh"
+    ln -s "$OCIO_CONFIGS_SRC" "$WORK/in/OpenColorIO-Configs"
     # env -i: neither the missing-library check nor the suite sees this shell's environment
     # (e.g. a LD_LIBRARY_PATH that would hide a library missing from the archive)
     env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=C.UTF-8 NAME="$NAME" TEST_TIMEOUT="$TEST_TIMEOUT" TEST="${TEST:-}" TESTCUSTOM="${TESTCUSTOM:-}" \
@@ -211,7 +225,8 @@ else
     # no port is published and nothing is written outside $WORK; the archive and Natron-Tests are read-only
     # shellcheck disable=SC2086 # DOCKER may have options, e.g. "podman --connection NAME"
     $DOCKER run --rm --pull always \
-        -v "$ARCHIVE:/in/archive.tar.xz:ro" -v "$NATRON_TESTS_SRC:/in/Natron-Tests:ro" -v "$PLUGIN_SUITES:/in/run_plugin_suites.sh:ro" -v "$WORK:/out" \
+        -v "$ARCHIVE:/in/archive.tar.xz:ro" -v "$NATRON_TESTS_SRC:/in/Natron-Tests:ro" -v "$PLUGIN_SUITES:/in/run_plugin_suites.sh:ro" \
+        -v "$OCIO_CONFIGS_SRC:/in/OpenColorIO-Configs:ro" -v "$WORK:/out" \
         -e NAME="$NAME" -e TEST_TIMEOUT="$TEST_TIMEOUT" -e TEST="${TEST:-}" -e TESTCUSTOM="${TESTCUSTOM:-}" \
         -e PLUGINS="$PLUGINS" -e NATRON_COMMIT="$NATRON_COMMIT" -e PLUGIN_SUITES_TIMEOUT="$PLUGIN_SUITES_TIMEOUT" -e IN=/in -e OUTD=/out -e H=/home/natron -e U=natron -e RUNAS=natron \
         "$TEST_IMAGE" bash -c "$SETUP$RUN" || status=$?

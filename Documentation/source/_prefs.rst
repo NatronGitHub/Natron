@@ -24,13 +24,13 @@ When activated Natron will auto-save projects that have never been saved and wil
 
 Number of versions created (for backup) when saving newer versions of a file.
 
-This option keeps saved versions of your file in the same directory, adding .\ :sub:`1`, .\ :sub:`2`, etc., with the number increasing to the number of versions you specify.
+This option keeps saved versions of your file in the same directory, adding .~1~, .~2~, etc., with the number increasing to the number of versions you specify.
 
-Older files will be named with a higher number. E.g. with the default setting of 2, you will have three versions of your file: \*.ntp (last saved), \*.ntp.\ :sub:`1` (second last saved), \*.\ :sub:`2` (third last saved).
+Older files will be named with a higher number. E.g. with the default setting of 2, you will have three versions of your file: \*.ntp (last saved), \*.ntp.~1~ (second last saved), \*.ntp.~2~ (third last saved).
 
 **Save projects as binary by default**
 
-The format of new projects, when they are saved for the first time. Binary projects are faster to save and to parse, and smaller, but can only be opened by Natron 2.6 and later. Text (XML) projects can also be opened by Natron 2.5 and earlier, and are human-readable and diffable.
+The format of new projects, when they are saved for the first time. Binary projects are faster to save and to parse, and smaller, but can only be opened by Natron 2.6 and later. Text (XML) projects are human-readable and diffable. Natron 2.5 and earlier cannot open the projects saved by Natron 2.6, in either format.
 
 A project keeps its format: a project opened from a text file is saved as text, and a binary project as binary. “Save As...” can change the format of a project.
 
@@ -97,11 +97,7 @@ GPU Rendering
 
 **Active OpenGL renderer**
 
-The currently active OpenGL renderer.
-
-**OpenGL renderer**
-
-The renderer used to perform OpenGL rendering. Changing the OpenGL renderer requires a restart of the application.
+The OpenGL devices that render.
 
 **No. of OpenGL Contexts**
 
@@ -110,6 +106,34 @@ The number of OpenGL contexts created to perform OpenGL rendering. Each OpenGL c
 **OpenGL Rendering**
 
 Select whether to activate OpenGL rendering or not. If disabled, even though a Project enable GPU rendering, it will not be activated.
+
+**Active Metal devices**
+
+The Metal devices that render.
+
+**Metal Rendering**
+
+Select whether to activate Metal rendering or not. If disabled, even though a Project enable GPU rendering, it will not be activated.
+
+**Prefer Metal textures**
+
+When a plug-in can take its images both as Metal buffers and as Metal textures, give it textures. Off by default: buffers avoid a copy and a wait per input on Apple Silicon. A plug-in that only takes textures always gets them; an image larger than 16384 pixels is never a texture.
+
+**Active CUDA devices**
+
+The CUDA devices that render.
+
+**CUDA Rendering**
+
+Select whether to activate CUDA rendering or not. If disabled, even though a Project enable GPU rendering, it will not be activated.
+
+**Active OpenCL devices**
+
+The OpenCL devices that render.
+
+**OpenCL Rendering**
+
+Select whether to activate OpenCL rendering or not. If disabled, even though a Project enable GPU rendering, it will not be activated.
 
 Project Setup
 -------------
@@ -178,16 +202,20 @@ When set, Natron uses the given layout file as default layout for new projects. 
 
 When checked, when loading a project, the workspace (windows layout) will also be loaded, otherwise it will use your current layout.
 
+**Enable console window (Windows only)**
+
+This is only relevant for Windows: when checked, Natron shows its console window.
+
 Color Management
 ----------------
 
 **OpenColorIO configuration**
 
-Select the OpenColorIO configuration you would like to use globally for all operators and plugins that use OpenColorIO, by setting the “OCIO” environment variable. Only nodes created after changing this parameter will take it into account, and it is better to restart the application after changing it. When “Custom config” is selected, the “Custom OpenColorIO config file” parameter is used.
+The global OpenColorIO configuration, given to the nodes that use OpenColorIO through the “OCIO” environment variable. The Read and Write nodes and most OCIO nodes have their own “OCIO Config File” parameter, which defaults to this configuration; OCIOFileTransform and OCIOCDLTransform always use this one. Restart Natron after changing it. Changing it resets no colorspace: in a project made with another configuration, a node whose saved colorspace is not in this one fails to render until a colorspace of this configuration is chosen for it. When “Custom config” is selected, the “Custom OpenColorIO configuration file” parameter is used.
 
 **Custom OpenColorIO configuration file**
 
-OpenColorIO configuration file (config.ocio) to use when “Custom config” is selected as the OpenColorIO config.
+The OpenColorIO configuration used when “Custom config” is selected: the path of a configuration file (config.ocio), or, if the OpenColorIO plug-ins use OpenColorIO 2.2 or later, the URI of a built-in configuration, such as ocio://default (ocio://studio-config-latest needs OpenColorIO 2.3).
 
 **Warn on OpenColorIO config change**
 
@@ -195,9 +223,11 @@ Show a warning dialog when changing the OpenColorIO config to remember that a re
 
 **Warn on startup if OpenColorIO config is not the default**
 
-When the Natron user interface starts, check the OpenColorIO config selected above, and offer to switch to the default config (blender) if another config is selected.
+When the Natron user interface starts, check the OpenColorIO config selected above, and offer to switch to the default config (natron) if another config is selected.
 
 If the selected config is invalid, or if “Custom config” is selected but the custom OpenColorIO configuration file is not set or does not exist, the suggested answer is to switch to the default config (the custom file path is kept). If another bundled config is selected, the suggested answer is to keep it. A custom config whose file exists is kept without asking. If the default config is not bundled, a warning is shown only when the selected config cannot be used.
+
+A config that the saved preferences select but that is not installed (such as blender, which is no longer bundled) is not replaced: a message says how to install it, also when this setting is unchecked (its “Do Not Show This Again” keeps the configuration used instead).
 
 Checking “Do Not Show This Again” in the question unchecks this setting.
 
@@ -230,9 +260,9 @@ The maximum size that may be used by the DiskCache node on disk (in GiB)
 
 WARNING: Changing this parameter requires a restart of the application.
 
-This points to the location where Natron on-disk caches will be. This variable should point to your fastest disk. This parameter can be overridden by the value of the environment variable NATRON_DISK_CACHE_PATH.
+This points to the location where Natron on-disk caches will be. This variable should point to your fastest disk. This parameter can be overridden by the value of the environment variable NATRON_DISK_CACHE_PATH, and by the --cache-dir command-line option.
 
-If the parameter is left empty or the location set is invalid, the default location will be used.
+If the parameter is left empty or the location set is invalid, the default location will be used. The default location is the cache folder of the user: $XDG_CACHE_HOME/INRIA/Natron (usually ~/.cache/INRIA/Natron) on Linux and FreeBSD, ~/Library/Caches/INRIA/Natron on macOS, and %LOCALAPPDATA%\\INRIA\\Natron\\cache on Windows.
 
 **Wipe Disk Cache**
 
@@ -283,6 +313,10 @@ This may have to be disabled when using a remote display connection to Linux fro
 
 When disabled, overlays for all the non-minimized open properties panels are displayed. When enabled, overlays are displayed only for the render path for the current viewer inputs.
 
+**Draw shadows on plug-in overlays drawn without OpenGL**
+
+Some plug-ins draw their viewer overlays (handles, outlines, labels) with the OpenFX DrawSuite instead of OpenGL. When this is checked, the lines and the text of these overlays get a dark drop shadow, like Natron’s own overlays and the OpenGL overlays of most plug-ins, so that they stay visible on any image. It also applies to the OpenGL overlays of plug-ins that draw them with the DrawSuite emulation of the OpenFX Support library. Other OpenGL overlays draw their own shadows.
+
 Nodegraph
 ---------
 
@@ -314,7 +348,7 @@ When checked, any diconnected mask input of a node in the nodegraph will be visi
 
 **Merge node connect to A input**
 
-If checked, upon creation of a new Merge node, or any other node with inputs named A and B, input A is be preferred for auto-connection. When the node is disabled, B is always output, whether this is checked or not.
+If checked, upon creation of a new Merge node, or any other node with inputs named A and B, input A is preferred for auto-connection. Shuffle ignores this setting: it connects the input it outputs by default (B). When the node is disabled, B is always output, whether this is checked or not.
 
 Plug-ins
 --------
@@ -331,7 +365,7 @@ When checked, and if “Use bundled plug-ins” is also checked, plug-ins bundle
 
 **Enable default OpenFX plugins location**
 
-When checked, Natron also uses the OpenFX plug-ins found in the default location (/Library/OFX/Plugins).
+When checked, Natron also uses the OpenFX plug-ins found in the default location (/usr/OFX/Plugins on Linux and FreeBSD, /Library/OFX/Plugins on macOS, OFX\\Plugins in the Common Files folder (usually C:\\Program Files\\Common Files\\OFX\\Plugins) on Windows).
 
 **OpenFX plug-ins search path**
 
@@ -343,7 +377,7 @@ The priority order for system-wide plug-ins, from high to low, is:
 
 - plug-ins found in OFX_PLUGIN_PATH
 
-- plug-ins found in /Library/OFX/Plugins, then in the Natron and Nuke folders next to it (if “Enable default OpenFX plug-ins location” is checked)
+- plug-ins found in /usr/OFX/Plugins on Linux and FreeBSD, /Library/OFX/Plugins on macOS, OFX\\Plugins in the Common Files folder (usually C:\\Program Files\\Common Files\\OFX\\Plugins) on Windows, then in the Natron and Nuke folders next to it (if “Enable default OpenFX plug-ins location” is checked)
 
 - plug-ins found in the search paths of this setting
 

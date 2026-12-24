@@ -29,6 +29,7 @@
 #include "Global/Macros.h"
 
 #include <algorithm>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <stdexcept>
@@ -84,15 +85,21 @@ GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_ON
 #define KNOB_SERIALIZATION_REMOVE_SLAVED_TRACKS 12
 #define KNOB_SERIALIZATION_REMOVE_DEFAULT_VALUES 13
 #define KNOB_SERIALIZATION_CHANGE_PLANES_SERIALIZATION 14
-// the option ID of every dimension of a choice ("ChoiceLabel", then "DimensionChoiceLabels" for a choice of more than
-// one dimension, the view pair of an OpenFX plug-in), which a view param is restored by (KnobChoice::restoreIndices())
-#define KNOB_SERIALIZATION_INTRODUCES_DIMENSION_CHOICE_LABELS 15
-// the string of every keyframe, by keyframe time, one map per dimension ("KeyframeStrings", after the values): the option
-// ID of each keyframe of a choice, next to the index curve, which stays as before (a loaded keyframe gets the option of
-// its ID: KnobChoice::restoreKeyframeOptions()); the string of each keyframe of a String knob at its exact time, which
-// older versions saved by integer time, of the first dimension only ("StringsAnimation")
-#define KNOB_SERIALIZATION_INTRODUCES_KEYFRAME_STRINGS 16
-#define KNOB_SERIALIZATION_VERSION KNOB_SERIALIZATION_INTRODUCES_KEYFRAME_STRINGS
+// Natron 2.6 (one version for all the changes since Natron 2.5, which saves 14; the development builds that saved 15 or
+// 16 before the release are not read):
+// - the option ID of every dimension of a choice ("ChoiceLabel", then "DimensionChoiceLabels" for a choice of more
+//   than one dimension, the view pair of an OpenFX plug-in), which a view param is restored by
+//   (KnobChoice::restoreIndices());
+// - the string of every keyframe, by keyframe time, one map per dimension ("KeyframeStrings", after the values): the
+//   option ID of each keyframe of a choice, next to the index curve, which stays as before (a loaded keyframe gets the
+//   option of its ID: KnobChoice::restoreKeyframeOptions()); the string of each keyframe of a String knob at its exact
+//   time, which older versions saved by integer time, of the first dimension only ("StringsAnimation");
+// - the axis that each dimension of a Double user knob is normalised against ("ValueIsNormalized", after its display
+//   range: a copy of a param of a deprecated OpenFX Normalised type, KnobDouble::getValueIsNormalized()), and the axis
+//   that its default value is normalised against ("DefaultValueIsNormalized",
+//   KnobDouble::getDefaultValueIsNormalized()).
+#define KNOB_SERIALIZATION_NATRON26 15
+#define KNOB_SERIALIZATION_VERSION KNOB_SERIALIZATION_NATRON26
 
 #define VALUE_SERIALIZATION_INTRODUCES_CHOICE_LABEL 2
 #define VALUE_SERIALIZATION_INTRODUCES_EXPRESSIONS 3
@@ -226,12 +233,12 @@ public:
     std::string _choiceString; // the option ID of the value (of the first dimension), or its pending option
     // The option ID of the value of every dimension (the first one is _choiceString), "" for an index that is not an
     // option. The first one is the pending option of a menu that doesn't have it yet (KnobChoice::getPendingOptionID():
-    // a layer of an input that is not there), whatever the index. Empty when the file is older than KNOB_SERIALIZATION_INTRODUCES_DIMENSION_CHOICE_LABELS: a view param
+    // a layer of an input that is not there), whatever the index. Empty when the file is older than KNOB_SERIALIZATION_NATRON26: a view param
     // is then restored by its indices only.
     std::vector<std::string> _dimensionChoiceStrings;
     // The option ID of every keyframe of every dimension, by keyframe time ("" for an index that is not an option). Empty
     // when no dimension is animated, for a view param (whose keyframes are view indices), and when the file is older than
-    // KNOB_SERIALIZATION_INTRODUCES_KEYFRAME_STRINGS: the keyframes then keep their saved indices
+    // KNOB_SERIALIZATION_NATRON26: the keyframes then keep their saved indices
     // (KnobChoice::restoreKeyframeOptions()).
     KnobSerializationDimensionKeyframeStrings _keyframeChoiceStrings;
     std::vector<std::string> _entries;
@@ -287,6 +294,10 @@ public:
     double max;
     double dmin;
     double dmax;
+    // the ValueIsNormalizedEnum of each dimension of a KnobDouble; empty for the other knobs and the older files
+    std::vector<int> valueIsNormalized;
+    // the same for the default values (KnobDouble::getDefaultValueIsNormalized())
+    std::vector<int> defaultValueIsNormalized;
 };
 
 /*
@@ -754,6 +765,10 @@ private:
                     ar & ::boost::serialization::make_nvp("Max", vdata->max);
                     ar & ::boost::serialization::make_nvp("DMin", vdata->dmin);
                     ar & ::boost::serialization::make_nvp("DMax", vdata->dmax);
+                    if (isDouble) {
+                        ar & ::boost::serialization::make_nvp("ValueIsNormalized", vdata->valueIsNormalized);
+                        ar & ::boost::serialization::make_nvp("DefaultValueIsNormalized", vdata->defaultValueIsNormalized);
+                    }
                 } else if (fdata) {
                     ar & ::boost::serialization::make_nvp("Sequences", fdata->useSequences);
                 } else if (pdata) {
@@ -799,6 +814,11 @@ private:
         _values.resize(_dimension);
         _knob = created;
         _knob->setName(name);
+        KnobString* isCallback = dynamic_cast<KnobString*>( _knob.get() );
+        if (isCallback) {
+            // a callback text that Natron 2.6 or later saved must be a function name, one of Natron 2.5 runs as there
+            isCallback->setCallbackNameOnly(version > KNOB_SERIALIZATION_CHANGE_PLANES_SERIALIZATION);
+        }
 
         bool secret;
         ar & ::boost::serialization::make_nvp("Secret", secret);
@@ -846,7 +866,7 @@ private:
             ///Don't load animation for input image files: they no longer hold keyframes
             // in the Reader context, the script name must be kOfxImageEffectFileParamName, @see kOfxImageEffectContextReader
             const bool loadsAnimation = !isFile || ( isFile && (isFile->getName() != kOfxImageEffectFileParamName) );
-            if (version >= KNOB_SERIALIZATION_INTRODUCES_KEYFRAME_STRINGS) {
+            if (version >= KNOB_SERIALIZATION_NATRON26) {
                 KnobSerializationDimensionKeyframeStrings strings;
                 ar & ::boost::serialization::make_nvp("KeyframeStrings", strings);
                 if (loadsAnimation) {
@@ -860,7 +880,7 @@ private:
                     isStringAnimated->loadLegacyAnimation(strings);
                 }
             }
-        } else if ( isChoice && (version >= KNOB_SERIALIZATION_INTRODUCES_KEYFRAME_STRINGS) ) {
+        } else if ( isChoice && (version >= KNOB_SERIALIZATION_NATRON26) ) {
             ChoiceExtraData* cData = dynamic_cast<ChoiceExtraData*>(_extraData);
             assert(cData);
             KnobSerializationDimensionKeyframeStrings ids;
@@ -901,7 +921,7 @@ private:
                 if (cData) {
                     ar & ::boost::serialization::make_nvp("ChoiceLabel", cData->_choiceString);
                     cData->_dimensionChoiceStrings.clear();
-                    if (version >= KNOB_SERIALIZATION_INTRODUCES_DIMENSION_CHOICE_LABELS) {
+                    if (version >= KNOB_SERIALIZATION_NATRON26) {
                         std::vector<std::string> others;
                         if (_dimension > 1) {
                             ar & ::boost::serialization::make_nvp("DimensionChoiceLabels", others);
@@ -958,6 +978,10 @@ private:
                     if (version >= KNOB_SERIALIZATION_INTRODUCES_DISPLAY_MIN_MAX) {
                         ar & ::boost::serialization::make_nvp("DMin", extraData->dmin);
                         ar & ::boost::serialization::make_nvp("DMax", extraData->dmax);
+                    }
+                    if ( isDbl && (version >= KNOB_SERIALIZATION_NATRON26) ) {
+                        ar & ::boost::serialization::make_nvp("ValueIsNormalized", extraData->valueIsNormalized);
+                        ar & ::boost::serialization::make_nvp("DefaultValueIsNormalized", extraData->defaultValueIsNormalized);
                     }
                     _extraData = extraData;
                 }
@@ -1090,6 +1114,15 @@ public:
             const std::string pending = isChoice->getPendingOptionID();
             if ( !pending.empty() && !extraData->_dimensionChoiceStrings.empty() ) {
                 extraData->_dimensionChoiceStrings[0] = pending;
+            } else if ( !extraData->_dimensionChoiceStrings.empty() ) {
+                // the option of a menu restored by its saved index, which a load or a script set and the menu doesn't
+                // have yet (KnobChoice::getSavedOptionID()): the menu shows the option at the index until the plug-in
+                // adds it (#2728). A copy taken in between (a decoder that a Python project creates again from the
+                // state of its node, #2723) keeps it, and the copy's load selects it once the plug-in adds it.
+                const std::string saved = isChoice->getSavedOptionID();
+                if ( !saved.empty() && (extraData->_dimensionChoiceStrings[0] != saved) ) {
+                    extraData->_dimensionChoiceStrings[0] = saved;
+                }
             }
             extraData->_choiceString = extraData->_dimensionChoiceStrings.empty() ? std::string() : extraData->_dimensionChoiceStrings[0];
             extraData->_keyframeChoiceStrings = isChoice->getKeyframeOptionIDs();
@@ -1114,6 +1147,10 @@ public:
                     extraData->max = isDbl->getMaximum();
                     extraData->dmin = isDbl->getDisplayMinimum();
                     extraData->dmax = isDbl->getDisplayMaximum();
+                    for (int i = 0; i < isDbl->getDimension(); ++i) {
+                        extraData->valueIsNormalized.push_back( static_cast<int>( isDbl->getValueIsNormalized(i) ) );
+                        extraData->defaultValueIsNormalized.push_back( static_cast<int>( isDbl->getDefaultValueIsNormalized(i) ) );
+                    }
                 } else if (isInt) {
                     extraData->min = isInt->getMinimum();
                     extraData->max = isInt->getMaximum();
@@ -1488,6 +1525,16 @@ std::list<KnobSerializationPtr> copyKnobSerializations(const std::list<KnobSeria
  * the serialization of a menu.
  **/
 bool restoreChoiceByOptionID(KnobChoice& knob, const KnobSerialization& serialization);
+
+/**
+ * @brief Runs load(), which loads serialization into knob. A string knob gets the stricter rule of
+ * KnobString::isCallbackNameOnly() (true) while its text changes, so that no thread runs the new text with the rule of
+ * the old one, then the loaded rule: that of the serialization's knob, which is the knob that was saved for a
+ * serialization made in memory (an undo, a duplicate), and for a serialization read from a file, true if Natron 2.6 or
+ * later saved it (a version above 14, that of Natron 2.5: KnobSerialization::load()). A text that load() left as it
+ * was (a PyPlug's) keeps its own rule.
+ **/
+void loadKnobWithCallbackRule(KnobI& knob, const KnobSerialization& serialization, const std::function<void()>& load);
 
 NATRON_NAMESPACE_EXIT
 

@@ -15,3 +15,4 @@ is part of the API, and how a script checks the version of Natron.
     api-stability.rst
     PythonReference/NatronEngine/index.rst
     PythonReference/NatronGui/index.rst
+    PythonReference/NatronGuiRecorder/index.rst

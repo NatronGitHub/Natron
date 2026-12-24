@@ -433,12 +433,18 @@ public:
     KnobButtonPtr getExportAsPyPlugButton() const;
     KnobButtonPtr getConvertToGroupButton() const;
 
+    /// Refreshes the metadata of the Group, which has its Output node's (getPreferredMetadata()), once the Group is created.
+    /// Main thread only.
+    void refreshMetadataOfGroup();
+
 Q_SIGNALS:
 
     void graphEditableChanged(bool);
 
 private:
 
+    // the output of the Group is that of its Output node's input
+    virtual StatusEnum getPreferredMetadata(NodeMetadata& metadata) OVERRIDE FINAL;
     virtual void initializeKnobs() OVERRIDE;
     virtual bool knobChanged(KnobI * k, ValueChangedReasonEnum reason,
                              ViewSpec /*view*/,

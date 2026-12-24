@@ -541,6 +541,14 @@ OfxImageEffectInstance::getFrameRate() const
     return getOfxEffectInstance()->getApp()->getProjectFrameRate();
 }
 
+bool
+OfxImageEffectInstance::isThumbnailRender() const
+{
+    OfxEffectInstancePtr effect = getOfxEffectInstance();
+
+    return effect && effect->isThumbnailRenderThreadLocal();
+}
+
 /// This is called whenever a param is changed by the plugin so that
 /// the recursive instanceChangedAction will be fed the correct frame
 double
@@ -870,7 +878,6 @@ OfxImageEffectInstance::newParam(const std::string &paramName,
     // owned here until it is returned to HostSupport, so that it is deleted if anything below throws (#1609)
     std::unique_ptr<OFX::Host::Param::Instance> instanceOwner(instance);
 
-#ifdef NATRON_ENABLE_IO_META_NODES
     /**
      * For readers/writers embedded in a ReadNode or WriteNode, the holder will be the ReadNode and WriteNode
      * but to ensure that all functions such as getKnobByName actually work, we add them to the knob vector so that
@@ -879,7 +886,6 @@ OfxImageEffectInstance::newParam(const std::string &paramName,
     if ( knob->getHolder() != getOfxEffectInstance().get() ) {
         getOfxEffectInstance()->addKnob(knob);
     }
-#endif
 
     OfxParamToKnob* ptk = dynamic_cast<OfxParamToKnob*>(instance);
     assert(ptk);
@@ -1033,7 +1039,6 @@ OfxImageEffectInstance::addParamsToTheirParents()
                             sep = AppManager::createKnob<KnobSeparator>( knobHolder, std::string() );
                             assert(sep);
                             sep->setName(separatorName);
-#ifdef NATRON_ENABLE_IO_META_NODES
                             /**
                              * For readers/writers embedded in a ReadNode or WriteNode, the holder will be the ReadNode and WriteNode
                              * but to ensure that all functions such as getKnobByName actually work, we add them to the knob vector so that
@@ -1042,7 +1047,6 @@ OfxImageEffectInstance::addParamsToTheirParents()
                             if ( knobHolder != getOfxEffectInstance().get() ) {
                                 getOfxEffectInstance()->addKnob(sep);
                             }
-#endif
                         }
                         parentIsGroup->addKnob(sep);
                     }
@@ -1168,7 +1172,6 @@ OfxImageEffectInstance::addParamsToTheirParents()
                         sep = AppManager::createKnob<KnobSeparator>( knobHolder, std::string() );
                         assert(sep);
                         sep->setName(separatorName);
-#ifdef NATRON_ENABLE_IO_META_NODES
                         /**
                          * For readers/writers embedded in a ReadNode or WriteNode, the holder will be the ReadNode and WriteNode
                          * but to ensure that all functions such as getKnobByName actually work, we add them to the knob vector so that
@@ -1177,7 +1180,6 @@ OfxImageEffectInstance::addParamsToTheirParents()
                         if ( knobHolder != getOfxEffectInstance().get() ) {
                             getOfxEffectInstance()->addKnob(sep);
                         }
-#endif
                     }
                     pageKnob->addKnob(sep);
                 }
@@ -1226,7 +1228,6 @@ OfxImageEffectInstance::getParamsEditHolder() const
 {
     EffectInstancePtr effect = getOfxEffectInstance();
 
-#ifdef NATRON_ENABLE_IO_META_NODES
     // The knobs of a reader/writer embedded in a Read/Write node belong to that node (see
     // OfxParamToKnob::getKnobHolder()), which creates the undo commands of their changes: the
     // multiple edits of the plug-in must be grouped there. Cheaper than getKnobHolder(), since
@@ -1238,7 +1239,6 @@ OfxImageEffectInstance::getParamsEditHolder() const
             return ioContainer->getEffectInstance();
         }
     }
-#endif
 
     return effect;
 }

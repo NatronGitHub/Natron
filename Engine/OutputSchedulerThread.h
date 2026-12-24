@@ -340,6 +340,13 @@ Q_SIGNALS:
 
 protected:
 
+    /**
+     * @brief Stops the scheduler thread, then the render threads, and waits for them: the destructor of each
+     * most-derived class calls it first, since these threads call the virtual functions of this object
+     * (stopThreadBeforeDestruction()). ~OutputSchedulerThread() stops the render threads too, too late for them.
+     **/
+    void stopThreadsBeforeDestruction();
+
 
     /**
      * @brief Called whenever there are images available to process in the buffer.
@@ -418,6 +425,12 @@ protected:
      * @brief Callback when stopRender() is called
      **/
     virtual void onRenderStopped(bool /*aborted*/) {}
+
+    /**
+     * @brief Called by stopRender() after onRenderStopped() (the afterRender callback), also if it throws, and before
+     * renderFinished(): the end of the render
+     **/
+    virtual void endRender() {}
 
     RenderEngine* getEngine() const;
 
@@ -505,6 +518,7 @@ private:
     virtual bool aboutToStartRender() OVERRIDE FINAL;
     virtual FrameOrderRenderPtr createFrameOrderRender() const OVERRIDE FINAL;
     virtual void onRenderStopped(bool aborted) OVERRIDE FINAL;
+    virtual void endRender() OVERRIDE FINAL;
     OutputEffectInstanceWPtr _effect;
     mutable QMutex _currentTimeMutex;
     int _currentTime;
@@ -564,6 +578,13 @@ public:
     ViewerCurrentFrameRequestScheduler(ViewerInstance* viewer);
 
     virtual ~ViewerCurrentFrameRequestScheduler();
+
+    /**
+     * @brief Stops the scheduler thread, waits for the renders on the global thread pool, then stops the backup
+     * thread. The destructor calls it; RenderEngine calls it before it deletes either of its schedulers, since the
+     * renders read the sequential scheduler. A second call does nothing. Main thread only.
+     **/
+    void stopThreadsBeforeDestruction();
 
     void renderCurrentFrame(bool enableRenderStats, bool canAbort);
 
@@ -827,6 +848,13 @@ Q_SIGNALS:
     void renderFinished(int retCode);
 
     /**
+     * Emitted on the main thread after renderFinished(), once a render has ended: for a writer, its afterRender
+     * callback has run and the values held during it are set (OutputEffectInstance::onRenderEnded()). stopRender()
+     * queues it to the main thread after renderFinished() and the end that DefaultScheduler::endRender() posts
+     **/
+    void renderEnded();
+
+    /**
      * @brief Emitted when the render of a writer fails, before renderFinished(), with the error message.
      * The render ends with renderFinished(), whose retCode may be 0 (e.g. when the writer could not finish
      * its file).
@@ -874,6 +902,8 @@ private:
     void s_renderStarted(bool forward) { Q_EMIT renderStarted(forward); }
 
     void s_renderFinished(int retCode) { Q_EMIT renderFinished(retCode); }
+
+    void s_renderEnded() { Q_EMIT renderEnded(); }
 
     void s_renderFailed(const QString& errorMessage) { Q_EMIT renderFailed(errorMessage); }
 

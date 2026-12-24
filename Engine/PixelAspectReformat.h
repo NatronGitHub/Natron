@@ -88,9 +88,11 @@ Box computeBox(const RectI& inputFormat, double inputPAR, double targetPAR);
  * ratio inputPAR, to targetPAR: type "To Box", box = computeBox(), "Force This Shape" on, Resize Type "Distort"
  * (the box has the displayed size of the input, so the image keeps its place; "None" would be an identity,
  * which passes the input image with its own PAR), not centred, and "Preserve BBox" on (if the plug-in has it), so
- * that what lies outside of the format is kept. Reformat maps the input format onto a box at (0, 0): the image keeps
- * its place if its format starts at (0, 0), and moves by the origin of its format otherwise (Reformat has no
- * parameter to offset the box). Returns false if a parameter is missing.
+ * that what lies outside of the format is kept, and "Keep Origin" on (if the plug-in has it: openfx-misc's Reformat
+ * since openfx-misc#807; an earlier build of Reformat 3 doesn't), so that the box starts at the lower-left corner of
+ * the input format, rounded to the output pixels: the image keeps its place, within half an output pixel, also when
+ * its format doesn't start at (0, 0). Without it, Reformat maps the input format onto a box at (0, 0), and the image
+ * moves by the origin of its format. Returns false if a parameter is missing.
  **/
 bool configure(const NodePtr& reformat, const RectI& inputFormat, double inputPAR, double targetPAR);
 

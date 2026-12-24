@@ -29,6 +29,7 @@
 #include <cassert>
 #include <cstring> // for std::memcpy, std::memset
 #include <limits>
+#include <set>
 #include <stdexcept>
 
 #include <QDebug>
@@ -799,7 +800,8 @@ Image::makeKey(const CacheEntryHolder* holder,
                bool draftMode,
                bool fullScaleWithDownscaleInputs)
 {
-    return ImageKey(holder, nodeHashKey, frameVaryingOrAnimated, time, view, 1., draftMode, fullScaleWithDownscaleInputs);
+    return ImageKey(holder, nodeHashKey, frameVaryingOrAnimated, time, view, 1., draftMode, fullScaleWithDownscaleInputs,
+                    false /*thumbnail*/);
 }
 
 ImageParamsPtr
@@ -1086,12 +1088,27 @@ Image::copyAndResizeIfNeeded(const RectI& newBounds,
     if ( getBounds().contains(newBounds) ) {
         return false;
     }
+    copyAndResize(newBounds, fillWithBlackAndTransparent, setBitmapTo1, output);
+
+    return true;
+}
+
+void
+Image::copyAndResize(const RectI& newBounds,
+                     bool fillWithBlackAndTransparent,
+                     bool setBitmapTo1,
+                     ImagePtr* output)
+{
     assert(output);
 
     QReadLocker k(&_entryLock);
     RectI merge = newBounds;
     merge.merge(_bounds);
 
+    // The copy reads, under the lock for reading only, pixels that a render may be writing at the same time: the
+    // pixels that it marked for rendering, in an image that an OfxImage holds (Image::BufferPin, #2556). A data race
+    // in the C++ sense (CP.2), harmless here: those pixels are marked "not rendered" in the copy below, so nothing
+    // reads the values copied, and the copy is a plain memory copy, which can't trap on any value.
     resizeInternal(this, _bounds, merge, fillWithBlackAndTransparent, setBitmapTo1, usesBitMap(), output);
 #if NATRON_ENABLE_TRIMAP
     if ( (*output)->usesBitMap() ) {
@@ -1101,19 +1118,242 @@ Image::copyAndResizeIfNeeded(const RectI& newBounds,
         (*output)->_bitmap.clearPixelsBeingRendered();
     }
 #endif
+}
+
+#if NATRON_ENABLE_TRIMAP
+bool
+Image::copyAndResizeForReplacementIfNeeded(const RectI& newBounds,
+                                           bool fillWithBlackAndTransparent,
+                                           bool setBitmapTo1,
+                                           ImagePtr* output)
+{
+    assert(output);
+    // before the lock of the image (see _replacementsMutex): the renders of this image that mark pixels meanwhile
+    // either marked them before the copy of the bitmap, and give them to the copy (forwardRenderedPixels()), or after,
+    // and know that they don't
+    QMutexLocker l(&_replacementsMutex);
+    {
+        QReadLocker k(&_entryLock);
+        if ( _bounds.contains(newBounds) ) {
+            return false;
+        }
+        RectI merge = newBounds;
+        merge.merge(_bounds);
+        // As in copyAndResize(), the copy reads, without synchronisation, pixels that a render is writing (CP.2): those
+        // that it marked for rendering, still marked so in the copy, which gets them again from that render when it
+        // ends (forwardRenderedPixels()): nothing reads the values copied
+        resizeInternal(this, _bounds, merge, fillWithBlackAndTransparent, setBitmapTo1, usesBitMap(), output);
+    }
+    if ( (*output)->usesBitMap() ) {
+        _replacements.push_back(*output);
+    }
 
     return true;
+}
+
+std::size_t
+Image::markForRenderingCountingReplacements(const RectI& roi,
+                                            std::list<RectI>* restToRender,
+                                            bool* isBeingRenderedElsewhere)
+{
+    // the rest to render too, so that no copy is made between the read of the bitmap and the marks: it would have
+    // these pixels as not rendered, and this render, which counts it, would not give them to it
+    QMutexLocker l(&_replacementsMutex);
+
+    getRestToRender_trimap(roi, *restToRender, isBeingRenderedElsewhere);
+    for (std::list<RectI>::const_iterator it = restToRender->begin(); it != restToRender->end(); ++it) {
+        markForRendering(*it);
+    }
+
+    return _replacements.size();
+}
+
+std::vector<ImagePtr>
+Image::getReplacements(std::size_t first) const
+{
+    std::vector<ImagePtr> replacements;
+    QMutexLocker l(&_replacementsMutex);
+
+    for (std::size_t i = first; i < _replacements.size(); ++i) {
+        if ( ImagePtr r = _replacements[i].lock() ) {
+            replacements.push_back(r);
+        }
+    }
+
+    return replacements;
+}
+
+void
+Image::forwardRenderedPixels(const std::list<RectI>& rects,
+                             bool rendered,
+                             std::size_t firstReplacement,
+                             std::list<ImagePtr>* forwardedTo) const
+{
+    // Each copy is a replacement of all the images that it replaced (setReplacedImage()), so that it gets the pixels
+    // when a copy between them is gone. A copy made from a copy after this image's list was read is in that copy's
+    // list, which is read after that copy got the pixels: the copies of the copies that got pixels are visited too,
+    // each copy once. A copy takes the pixels from this image, where the render wrote them.
+    std::list<ImagePtr> toVisit;
+    {
+        const std::vector<ImagePtr> replacements = getReplacements(firstReplacement);
+        toVisit.insert( toVisit.end(), replacements.begin(), replacements.end() );
+    }
+    // strong references: a copy freed during the walk can't leave its address to another image, which would be skipped
+    std::set<ImagePtr> visited;
+    while ( !toVisit.empty() ) {
+        const ImagePtr copy = toVisit.front();
+        toVisit.pop_front();
+        if ( (copy.get() == this) || !visited.insert(copy).second ) {
+            continue;
+        }
+        bool taken = false;
+        copy->takeForwardedPixels(*this, rects, rendered, &taken);
+        if (taken) {
+            forwardedTo->push_back(copy);
+            // its copies made after it inherited the pixels have them too, and the earlier ones (made before it got
+            // them from this image) have them as being rendered as well: all of them, from the first
+            const std::vector<ImagePtr> replacements = copy->getReplacements(0);
+            toVisit.insert( toVisit.end(), replacements.begin(), replacements.end() );
+        }
+    }
+}
+
+void
+Image::takeForwardedPixels(const Image& src,
+                           const std::list<RectI>& rects,
+                           bool rendered,
+                           bool* taken)
+{
+    assert(&src != this);
+    // the lock of this image for writing, then the source's for reading, as pasteFrom()
+    QWriteLocker k(&_entryLock);
+    QReadLocker k2(&src._entryLock);
+    if ( !_useBitmap || (getComponentsCount() != src.getComponentsCount()) || (_bitDepth != src._bitDepth) ) {
+        return;
+    }
+    const std::size_t pixelSize = (std::size_t)_depthBytesSize * _nbComponents;
+    for (std::list<RectI>::const_iterator it = rects.begin(); it != rects.end(); ++it) {
+        const RectI roi = it->intersect(_bounds).intersect(src._bounds);
+        for (int y = roi.y1; y < roi.y2; ++y) {
+            char* bm = _bitmap.getBitmapAt(roi.x1, y);
+            for (int x = roi.x1; x < roi.x2; ) {
+                if (bm[x - roi.x1] != PIXEL_UNAVAILABLE) {
+                    ++x;
+                    continue;
+                }
+                // a run of pixels still being rendered, inherited from src: only src's render marks them here
+                int end = x;
+                while ( (end < roi.x2) && (bm[end - roi.x1] == PIXEL_UNAVAILABLE) ) {
+                    bm[end - roi.x1] = rendered ? 1 : 0;
+                    ++end;
+                }
+                if (rendered) {
+                    const unsigned char* from = src.pixelAt(x, y);
+                    unsigned char* to = pixelAt(x, y);
+                    assert(from && to);
+                    if (from && to) {
+                        std::memcpy(to, from, (std::size_t)(end - x) * pixelSize);
+                    }
+                }
+                *taken = true;
+                x = end;
+            }
+        }
+    }
+}
+
+std::vector<ImagePtr>
+Image::getReplacedImages() const
+{
+    std::vector<ImagePtr> replaced;
+    QMutexLocker l(&_replacementsMutex);
+
+    for (std::vector<std::weak_ptr<Image> >::const_iterator it = _replacedImages.begin(); it != _replacedImages.end(); ++it) {
+        if ( ImagePtr r = it->lock() ) {
+            replaced.push_back(r);
+        }
+    }
+
+    return replaced;
+}
+
+void
+Image::setReplacedImage(const ImagePtr& copy,
+                        const ImagePtr& replaced)
+{
+    assert(copy && replaced && copy != replaced);
+    // one _replacementsMutex at a time
+    std::vector<ImagePtr> older = replaced->getReplacedImages();
+    {
+        QMutexLocker l(&copy->_replacementsMutex);
+        copy->_replacedImages.assign( older.begin(), older.end() );
+        copy->_replacedImages.push_back(replaced);
+    }
+    // replaced has it already (copyAndResizeForReplacementIfNeeded()). A render that marked one of the older images
+    // before this gives it its pixels (the copy has them as being rendered, through replaced), and one that marks it
+    // after this knows that the copy doesn't have them
+    for (std::vector<ImagePtr>::const_iterator it = older.begin(); it != older.end(); ++it) {
+        QMutexLocker l(&(*it)->_replacementsMutex);
+        (*it)->_replacements.push_back(copy);
+    }
+}
+
+std::size_t
+Image::clearPixelsBeingRendered(const RectI& roi)
+{
+    if (!_useBitmap) {
+        return 0;
+    }
+    QWriteLocker k(&_entryLock);
+    const RectI r = roi.intersect(_bounds);
+    std::size_t n = 0;
+    if ( r.isNull() ) {
+        return 0;
+    }
+    for (int y = r.y1; y < r.y2; ++y) {
+        char* bm = _bitmap.getBitmapAt(r.x1, y);
+        for (int x = 0; x < r.x2 - r.x1; ++x) {
+            if (bm[x] == PIXEL_UNAVAILABLE) {
+                bm[x] = 0;
+                ++n;
+            }
+        }
+    }
+
+    return n;
+}
+
+#endif // NATRON_ENABLE_TRIMAP
+
+Image::BufferPin::BufferPin(const ImagePtr& img)
+    : GenericAccess()
+    , img(img)
+{
+    assert(img);
+    // the lock for reading, so that no ensureBounds() resizes the image meanwhile (it checks _bufferPins with the lock
+    // for writing)
+    QReadLocker k(&img->_entryLock);
+    ++img->_bufferPins;
+    bounds = img->_bounds;
+}
+
+Image::BufferPin::~BufferPin()
+{
+    --img->_bufferPins;
 }
 
 bool
 Image::ensureBounds(const RectI& newBounds,
                     bool fillWithBlackAndTransparent,
-                    bool setBitmapTo1)
+                    bool setBitmapTo1,
+                    bool* pinned)
 {
+    if (pinned) {
+        *pinned = false;
+    }
     // newBounds may be the bounds of this image's own parameters (getOrCreateFromCacheInternal()), which another
     // thread's ensureBounds() changes under the write lock: read it under a lock. The read lock first, so that an
-    // image already big enough doesn't wait for its readers (Image::ReadAccess, which a downstream render may hold
-    // while it waits for this thread).
+    // image already big enough doesn't wait for its readers (Image::ReadAccess).
     {
         QReadLocker k(&_entryLock);
         if ( _bounds.contains(newBounds) ) {
@@ -1125,6 +1365,16 @@ Image::ensureBounds(const RectI& newBounds,
         // another thread grew it meanwhile
         return false;
     }
+    // A BufferPin (an OfxImage) uses the buffer: a plug-in may hold it while it waits for this thread, so don't wait
+    // for it to go (#2556): the caller resizes a copy instead
+    if (_bufferPins.load() > 0) {
+        assert(pinned); // see the declaration
+        if (pinned) {
+            *pinned = true;
+        }
+
+        return false;
+    }
     RectI merge = newBounds;
     merge.merge(_bounds);
 
@@ -1132,18 +1382,19 @@ Image::ensureBounds(const RectI& newBounds,
     resizeInternal(this, _bounds, merge, fillWithBlackAndTransparent, setBitmapTo1, false, &tmpImg);
 
 
-    ///Change the size of the current buffer
+    ///Change the size of the current buffer. An image stored on disk stays there, in its file grown to the new size
+    ///(#2901). First, so that the image keeps its bounds if it throws (std::bad_alloc).
+    swapBuffer(*tmpImg);
     _bounds = merge;
     _params->setBounds(merge);
     assert( _bounds.contains(newBounds) );
-    swapBuffer(*tmpImg);
     if ( usesBitMap() ) {
         const std::size_t oldBitmapSize = _bitmapSize.load();
         _bitmap.swap(tmpImg->_bitmap);
         _bitmapSize.store( _bitmap.getBounds().area() );
         // swapBuffer() reported the new buffer with the old bitmap: the cache subtracts the whole size() when the
-        // image leaves it
-        if (_cache) {
+        // image leaves it. Not for an image whose file the cache counts by its params, without the bitmap (#2901).
+        if ( _cache && !isCountedByParams() ) {
             _cache->notifyEntrySizeChanged( oldBitmapSize, _bitmapSize.load() );
         }
     }

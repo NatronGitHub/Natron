@@ -70,15 +70,19 @@ if [ "$FAIL" = "0" ]; then
         printStatusMessage "*** Error: $TMP_PATH/$TESTDIR has no integration/runTests.sh: use a Natron-Tests with the integration/ and parity/ layout"
         exit 1
     fi
+    # the blender OpenColorIO config, whose color spaces Natron-Tests' OCIO references name: Natron
+    # doesn't bundle it, the OpenColorIO-Configs tag archive that build-natron.sh unpacked has it
+    source release-ref.sh
+    OCIO_CONFIGS_VERSION=${OCIO_CONFIGS_VERSION:-$(natron_ocio_configs_version "${NATRON_GIT_BRANCH:-}" "$TMP_PATH/Natron")}
+    ocio="$SRC_PATH/OpenColorIO-Configs-Natron-v${OCIO_CONFIGS_VERSION}/blender/config.ocio"
+    if [ ! -f "$ocio" ]; then
+        printStatusMessage "*** Error: OCIO file $ocio is missing"
+    fi
     pushd "$TMP_PATH/$TESTDIR/integration"
 
     if [ "$PKGOS" = "Linux" ]; then
         rm -rf ~/.cache/INRIA/Natron || true
         mkdir -p ~/.cache/INRIA/Natron/{ViewerCache,DiskCache} || true
-        ocio="$TMP_PORTABLE_DIR/Resources/OpenColorIO-Configs/blender/config.ocio"
-        if [ ! -f "$ocio" ]; then
-            printStatusMessage "*** Error: OCIO file $ocio is missing"
-        fi
         bin="$TMP_PORTABLE_DIR/bin/NatronRenderer"
         if [ ! -f "$bin" ]; then
             printStatusMessage "*** Error: NatronRenderer binary $bin is missing"
@@ -89,10 +93,6 @@ if [ "$FAIL" = "0" ]; then
         # (the tests run the portable tree, TMP_PORTABLE_DIR, from which the zip is made)
         rm -rf "$LOCALAPPDATA\\INRIA\\Natron" || true
         mkdir -p "$LOCALAPPDATA\\INRIA\\Natron\\cache\\"{ViewerCache,DiskCache} || true
-        ocio="$TMP_PORTABLE_DIR/Resources/OpenColorIO-Configs/blender/config.ocio"
-        if [ ! -f "$ocio" ]; then
-            echo "*** Error: OCIO file $ocio is missing"
-        fi
         bin="$TMP_PORTABLE_DIR/bin/NatronRenderer.exe"
         if [ ! -f "$bin" ]; then
             echo "*** Error: NatronRenderer binary $bin is missing" >> "$ULOG"
@@ -111,10 +111,6 @@ if [ "$FAIL" = "0" ]; then
     elif [ "$PKGOS" = "OSX" ]; then
         rm -rf "$HOME/Library/Caches/INRIA/Natron" || true
         mkdir -p "$HOME/Library/Caches/INRIA/Natron"/{ViewerCache,DiskCache} || true
-        ocio="${TMP_PORTABLE_DIR}.app/Contents/Resources/OpenColorIO-Configs/blender/config.ocio"
-        if [ ! -f "$ocio" ]; then
-            echo "*** Error: OCIO file $ocio is missing"
-        fi
         bin="${TMP_PORTABLE_DIR}.app/Contents/MacOS/NatronRenderer"
         if [ ! -f "$bin" ]; then
             echo "*** Error: NatronRenderer binary $bin is missing"

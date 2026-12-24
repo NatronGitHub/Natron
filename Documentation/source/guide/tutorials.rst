@@ -6,6 +6,7 @@ Tutorials
 
 .. toctree::
    :maxdepth: 2
+   :glob:
 
    tutorials-imagesequence
    tutorials-hsvtool
@@ -18,3 +19,4 @@ Tutorials
    tutorials-motiongraphics
    tutorials-tracking
    tutorials-evaluating-script-structure
+   plugin-tutorials/*

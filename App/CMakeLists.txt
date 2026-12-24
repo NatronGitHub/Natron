@@ -165,6 +165,7 @@ endif()
 target_link_libraries(Natron
     PRIVATE
         NatronGui
+        NatronGuiRecorder
         Python3::Python
 )
 target_include_directories(Natron

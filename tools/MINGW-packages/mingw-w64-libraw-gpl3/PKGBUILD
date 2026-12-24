@@ -8,7 +8,7 @@ provides=("${MINGW_PACKAGE_PREFIX}-natron_${_realname}-gpl3")
 replaces=("${MINGW_PACKAGE_PREFIX}-natron_${_realname}-gpl3" "${MINGW_PACKAGE_PREFIX}-natron_libraw-gpl2")
 conflicts=("${MINGW_PACKAGE_PREFIX}-natron_${_realname}-gpl3" "${MINGW_PACKAGE_PREFIX}-${_realname}-gpl3" "${MINGW_PACKAGE_PREFIX}-natron_libraw-gpl2")
 pkgver=0.22.3
-pkgrel=5
+pkgrel=6
 pkgdesc="Library for reading RAW files obtained from digital photo cameras (mingw-w64)"
 arch=('any')
 mingw_arch=('ucrt64' 'clangarm64')
@@ -17,11 +17,13 @@ license=("GPL3")   # LGPL + CDDL, but GPL-3+ with the GPL2 and GPL3 demosaic pac
 makedepends=("${MINGW_PACKAGE_PREFIX}-cc"
              "${MINGW_PACKAGE_PREFIX}-pkg-config"
              "${MINGW_PACKAGE_PREFIX}-autotools")
-# cc-libs and omp: libstdc++ and libgomp on UCRT64 (gcc), libc++ and libomp on CLANGARM64 (#1494)
+# the DLLs that libraw.dll imports: cc-libs (libstdc++ on UCRT64, libc++ on CLANGARM64), lcms2, libjpeg-turbo
+# (lossy DNG) and zlib (deflate DNG). No OpenMP: LibRaw uses it on Windows only with MSVC or LIBRAW_FORCE_OPENMP
+# (libraw/libraw_types.h), so it is disabled. No Jasper: LibRaw 0.22.3 has no JPEG 2000 code.
 depends=("${MINGW_PACKAGE_PREFIX}-cc-libs"
-         "${MINGW_PACKAGE_PREFIX}-omp"
          "${MINGW_PACKAGE_PREFIX}-lcms2"
-         "${MINGW_PACKAGE_PREFIX}-jasper")
+         "${MINGW_PACKAGE_PREFIX}-libjpeg-turbo"
+         "${MINGW_PACKAGE_PREFIX}-zlib")
 options=('staticlibs' 'strip')
 # LibRaw 0.19+ dropped the GPL demosaic packs: patch-libraw-0.22.3-gpl-demosaic-packs.diff restores them
 # (from https://github.com/devernay/LibRaw/commit/56970694). Both are built: GPL2 (AHD-Mod, AFD, VCD, Mixed,
@@ -57,14 +59,11 @@ build() {
   cd "${srcdir}/build-${MINGW_CHOST}"
 
   CPPFLAGS+=" -DLIBRAW_BUILDLIB -D__STDC_LIMIT_MACROS"
-  # libtool doesn't pass clang's -fopenmp to the link of the DLL: link libomp explicitly, as MSYS2's libraw does
-  if [[ ${MINGW_PACKAGE_PREFIX} == *-clang-* ]]; then
-    LDFLAGS+=" -lomp"
-  fi
   ../${_realname}-${pkgver}/configure \
       --prefix=${MINGW_PREFIX}/libraw-gpl3 \
       --build=${MINGW_CHOST} \
       --host=${MINGW_CHOST} \
+      --disable-openmp \
       --enable-lcms \
       --enable-demosaic-pack-gpl2="${srcdir}/${_realname}-demosaic-pack-GPL2-0.18.8" \
       --enable-demosaic-pack-gpl3="${srcdir}/${_realname}-demosaic-pack-GPL3-0.18.8"

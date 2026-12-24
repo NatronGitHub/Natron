@@ -70,12 +70,11 @@ GCC_DIAG_ON(unused-parameter)
 #define NODE_SERIALIZATION_SERIALIZE_PYTHON_MODULE_ALWAYS 13
 #define NODE_SERIALIZATION_SERIALIZE_PAGE_INDEX 14
 #define NODE_SERIALIZATION_INTRODUCES_TRACKER_CONTEXT 15
-#define NODE_SERIALIZATION_INTRODUCES_CONVERTED_PYPLUG 16 // the PyPlug ID, version, label... of a PyPlug converted to a Group (#1754)
-// The 2.6 development builds of 2026-12-13 converted the Clamp of a Tracker saved before it to Deringing (#2865); the
-// Tracker has majors instead (kTrackerNodeMajorVersion1, #2916), and nothing is converted: the version stays, so that
-// their projects load
-#define NODE_SERIALIZATION_TRACKER_TRANSFORM_2 17
-#define NODE_SERIALIZATION_CURRENT_VERSION NODE_SERIALIZATION_TRACKER_TRANSFORM_2
+// The changes since Natron 2.5, which saved version 15, in one version, since no release saved the versions between
+// (a version that no release saved changes in place): the PyPlug ID, version, label... of a PyPlug converted to a Group
+// (#1754), and whether the Group of a PyPlug node is editable (SubGraphEditable, #2865)
+#define NODE_SERIALIZATION_NATRON26 16
+#define NODE_SERIALIZATION_CURRENT_VERSION NODE_SERIALIZATION_NATRON26
 
 NATRON_NAMESPACE_ENTER
 
@@ -220,7 +219,7 @@ public:
     // of this Natron.
     bool isSavedByNatron26OrLater() const
     {
-        return _archiveVersion >= NODE_SERIALIZATION_INTRODUCES_CONVERTED_PYPLUG;
+        return _archiveVersion >= NODE_SERIALIZATION_NATRON26;
     }
 
     const std::vector<std::string> & getOldInputs() const
@@ -546,7 +545,7 @@ private:
         if (version >= NODE_SERIALIZATION_INTRODUCES_CACHE_ID) {
             ar & ::boost::serialization::make_nvp("CacheID", _cacheID);
         }
-        if (version >= NODE_SERIALIZATION_INTRODUCES_CONVERTED_PYPLUG) {
+        if (version >= NODE_SERIALIZATION_NATRON26) {
             ar & ::boost::serialization::make_nvp("ConvertedPyPlugID", _convertedPyPlugID);
             ar & ::boost::serialization::make_nvp("ConvertedPyPlugVersion", _convertedPyPlugVersion);
             ar & ::boost::serialization::make_nvp("ConvertedPyPlugLabel", _convertedPyPlugLabel);
@@ -554,8 +553,7 @@ private:
             ar & ::boost::serialization::make_nvp("ConvertedPyPlugDescription", _convertedPyPlugDescription);
             ar & ::boost::serialization::make_nvp("ConvertedPyPlugIconFilePath", _convertedPyPlugIconFilePath);
         }
-        // (in place in version 17, which no release saved)
-        if ( (version >= NODE_SERIALIZATION_TRACKER_TRANSFORM_2) && !_pythonModule.empty() ) {
+        if ( (version >= NODE_SERIALIZATION_NATRON26) && !_pythonModule.empty() ) {
             ar & ::boost::serialization::make_nvp("SubGraphEditable", _subGraphEditable);
         }
     } // loadAfterScriptName

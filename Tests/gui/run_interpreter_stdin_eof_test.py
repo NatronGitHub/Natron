@@ -35,9 +35,14 @@ the prompt still starts. A raising --onload script does the same, and a missing 
 Before, the status was 0, so a test script that raised before natron.quit() passed. natron.quit(0) at the prompt
 still exits with status 0.
 
+The arguments that follow the script were refused (status 1). They are now accepted, and the script reads them in
+sys.argv, which stays the command line of NatronRenderer, as in 2.5.0, after the script's path. Natron's own
+options there (--onload) stay Natron's; after a "--", all the arguments are the script's.
+
 Exit status: 0 on success, 1 on failure.
 """
 
+import ast
 import os
 import subprocess
 import sys
@@ -58,6 +63,16 @@ if sys.platform == "win32":
         if os.path.isdir(d):
             os.add_dll_directory(d)
 sys.stdout.write("SCRIPT_DONE\\n"); sys.stdout.flush()
+"""
+
+# (SCRIPT first: the prompt that follows needs it on Windows)
+ARGV_SCRIPT = SCRIPT + """
+sys.stdout.write("ARGV=%r\\n" % (sys.argv,)); sys.stdout.flush()
+"""
+
+ONLOAD_SCRIPT = """
+import sys
+sys.stdout.write("ONLOAD_" + "DONE\\n"); sys.stdout.flush()
 """
 
 RAISING_SCRIPT = """
@@ -166,6 +181,32 @@ def main():
                                  extra_args=("--onload", missing))
         if status != 1:
             sys.stdout.write("FAIL: missing --onload script: status %s (expected 1)\n%s\n" % (status, output[-4000:]))
+            failed = True
+
+        # 6. arguments after the script: they were refused; sys.argv is still the command line of Natron, as in 2.5.0,
+        # with the script's arguments after its path; --onload there is Natron's; after "--", all are the script's
+        # (2026-out contains -o, which was taken as the -o option)
+        argv_script = os.path.join(tmp, "argv.py")
+        with open(argv_script, "w") as f:
+            f.write(ARGV_SCRIPT)
+        onload = os.path.join(tmp, "onload.py")
+        with open(onload, "w") as f:
+            f.write(ONLOAD_SCRIPT)
+        extra = ("out", "2026-out", "--onload", onload, "--", "-c", "a b", "--")
+        with open(os.devnull, "rb") as devnull:
+            status, output = run(renderer, argv_script, os.path.join(tmp, "argv.log"), devnull,
+                                 extra_args=extra)
+        argv = None
+        for line in output.splitlines():
+            if line.startswith("ARGV="):
+                argv = ast.literal_eval(line[len("ARGV="):])
+        expected = [argv_script] + list(extra)
+        ok = (argv is not None and argv_script in argv
+              and argv[argv.index(argv_script):] == expected
+              and os.path.basename(argv[0]).lower().startswith("natron"))
+        if status != 0 or not ok or "ONLOAD_DONE" not in output:
+            sys.stdout.write("FAIL: script arguments: status %s (expected 0), sys.argv %r, expected Natron's command"
+                             " line, ending with %r\n%s\n" % (status, argv, expected, output[-4000:]))
             failed = True
 
     if not failed:

@@ -112,7 +112,11 @@ RotoStrokeItem::~RotoStrokeItem()
             _imp->strokeDotPatterns[i] = 0;
         }
     }
-    deactivateNodes();
+    // Not while its RotoContext is destroyed with its items: the internal nodes go with them (~Node() deactivates them),
+    // and deactivating them now would reach the context, which is gone (#2615)
+    if ( getContext() ) {
+        deactivateNodes();
+    }
 }
 
 RotoStrokeType
@@ -339,7 +343,6 @@ void
 RotoStrokeItem::endPaintStrokeCreation()
 {
     NodePtr effectNode = getEffectNode();
-    NodePtr colorNode = getColorNode();
     NodePtr mergeNode = getMergeNode();
     NodePtr timeOffsetNode = getTimeOffsetNode();
     NodePtr frameHoldNode = getFrameHoldNode();
@@ -348,7 +351,7 @@ RotoStrokeItem::endPaintStrokeCreation()
         effectNode->setWhileCreatingPaintStroke(false);
         effectNode->incrementKnobsAge();
     }
-    for (const NodePtr& node : { colorNode, getBlendNode() }) {
+    for (const NodePtr& node : getBlendNodes()) {
         if (node) {
             node->setWhileCreatingPaintStroke(false);
             node->incrementKnobsAge();

@@ -28,9 +28,11 @@
 
 #include "Global/Macros.h"
 
+#include <atomic>
 #include <vector>
 #include <string>
 #include <map>
+#include <set>
 
 CLANG_DIAG_OFF(deprecated)
 #include <QCoreApplication>
@@ -259,6 +261,56 @@ public:
         _valueIsNormalized[dimension] = state;
     }
 
+    /**
+     * @brief The axis along which a normalised default value of a dimension whose value is not normalised
+     * (setDefaultValuesAreNormalized()) is denormalized: by default X for dimension 0 and Y for dimension 1.
+     * A 1D size or position in Y (kOfxParamDoubleTypeY, kOfxParamDoubleTypeYAbsolute) sets eValueIsNormalizedY.
+     **/
+    void setDefaultValueAxis(int dimension,
+                             Natron::ValueIsNormalizedEnum axis)
+    {
+        _defaultValueAxis[dimension] = axis;
+    }
+
+    Natron::ValueIsNormalizedEnum getDefaultValueAxis(int dimension) const
+    {
+        return _defaultValueAxis[dimension];
+    }
+
+    /**
+     * @brief The axis that the default value of a dimension is normalised against, eValueIsNormalizedNone if the
+     * default values are not normalised (getDefaultValuesAreNormalized()) or the dimension has no axis: the axis of the
+     * value if it is normalised (getValueIsNormalized(): a param of a deprecated OpenFX Normalised type, whose default
+     * is normalised as its value), else getDefaultValueAxis(). What a project saves for a user knob, a copy of a
+     * plug-in's param (createDuplicateOnHolder()).
+     **/
+    Natron::ValueIsNormalizedEnum getDefaultValueIsNormalized(int dimension) const
+    {
+        if (!_defaultValuesAreNormalized) {
+            return Natron::eValueIsNormalizedNone;
+        }
+        const Natron::ValueIsNormalizedEnum valueAxis = getValueIsNormalized(dimension);
+
+        return (valueAxis != Natron::eValueIsNormalizedNone) ? valueAxis : _defaultValueAxis[dimension];
+    }
+
+    /**
+     * @brief The default values are normalised (setDefaultValuesAreNormalized()), the one of dimension against axis
+     * (setDefaultValueAxis()). eValueIsNormalizedNone makes the default values of every dimension not normalised,
+     * unless dimension has no axis already (getDefaultValueIsNormalized()): then it changes nothing, so that the
+     * states of a knob copied one dimension at a time are kept.
+     **/
+    void setDefaultValueIsNormalized(int dimension,
+                                     Natron::ValueIsNormalizedEnum axis)
+    {
+        if (axis != Natron::eValueIsNormalizedNone) {
+            _defaultValuesAreNormalized = true;
+            _defaultValueAxis[dimension] = axis;
+        } else if (getDefaultValueIsNormalized(dimension) != Natron::eValueIsNormalizedNone) {
+            _defaultValuesAreNormalized = false;
+        }
+    }
+
     void setSpatial(bool spatial)
     {
         _spatial = spatial;
@@ -373,6 +425,8 @@ private:
     /// - kOfxParamDoubleTypeNormalisedXY - normalised to the project's X and Y size (2D only),
     /// - kOfxParamDoubleTypeNormalisedXYAbsolute - normalised to the projects X and Y size, and is an absolute position on the image plane,
     std::vector<Natron::ValueIsNormalizedEnum> _valueIsNormalized;
+    // see setDefaultValueAxis()
+    std::vector<Natron::ValueIsNormalizedEnum> _defaultValueAxis;
 
     ///For double params respecting the kOfxParamCoordinatesNormalised
     ///This tells us that only the default value is stored normalized.
@@ -533,9 +587,10 @@ public:
 
     /**
      * @brief The saved option of a menu whose options come from the inputs or the host (not hasFixedOptions(), not a
-     * StrChoice param or a view param, e.g. a layer menu), which the menu doesn't have yet: the active entry, selected once the options have it
-     * (findAndSetOldChoice()). Empty if there is none. The project files keep it: ChoiceLabel in a .ntp
-     * (KnobSerialization), param.set() in a .py.
+     * StrChoice param or a view param, e.g. a layer menu), or of a menu with fixed options that has none yet (an option
+     * that a script set before the plug-in's create instance action), which the menu doesn't have yet: the active entry,
+     * selected once the options have it (findAndSetOldChoice()). Empty if there is none. The project files keep it:
+     * ChoiceLabel in a .ntp (KnobSerialization), param.set() in a .py.
      **/
     std::string getPendingOptionID() const;
 
@@ -551,10 +606,18 @@ public:
     /// the knob gets (the clone functions), so that the copy of a menu that was never set isn't set either.
     ChoiceOption getActiveEntryIfSet() const;
     void setActiveEntry(const ChoiceOption& opt);
+    /// A script (a Python project, a PyPlug) sets option, which the menu doesn't have, as an .ntp load restores a saved
+    /// option (choiceRestorationId()): a menu restored by its saved index (eOptionRestorationSavedIndex) whose value is
+    /// one of its options keeps the option at that index, and gets option back if the plug-in sets other options while
+    /// the node is loaded (restoreSavedOption()); another menu keeps option as its active entry, which the options found
+    /// later select (findAndSetOldChoice()), and gets the default value (or the first option) if its value is not one of
+    /// its options.
+    void setMissingOptionFromScript(const ChoiceOption& option);
     /// Gives the menu back an active entry that a value set has replaced (an undo, a reset: see ChoiceActiveEntryState).
     /// A set queued during a render makes the option of its value the active entry when the render is over: opt then
-    /// replaces it again, unless more values were queued after this call (onQueuedValuesDequeued()).
-    void restoreActiveEntry(const ChoiceOption& opt);
+    /// replaces it again, unless more values were queued after this call, or the value is then other than
+    /// valueAfterQueuedValues (-1: any value) (see onQueuedValuesDequeued()).
+    void restoreActiveEntry(const ChoiceOption& opt, int valueAfterQueuedValues = -1);
 
     int getNumEntries() const;
 
@@ -576,8 +639,14 @@ public:
      **/
     enum OptionRestorationEnum
     {
-        // choiceMatch(): the option ID, else a similar ID or label. An option that is not found stays the
-        // active entry (shown as missing in the menu) until the options are refreshed.
+        // choiceMatch(): the option ID, else a similar ID or label. An option that is not found stays the active
+        // entry (shown as missing in the menu), which the options set later select (e.g. a layer menu, whose options
+        // come from the inputs). A missing option gives the default value (or the first option, if the default is
+        // not one), as for a StrChoice param, so that the plug-in reads neither another option nor an index that is
+        // not an option: when the plug-in or Natron sets options that don't have the selected one
+        // (findAndSetOldChoice()), and at the load if the saved index is not an option. A load keeps a saved index
+        // that is an option, as Natron 2.5, but only until the options are set again (the instance, the inputs):
+        // then the missing option gives the default too.
         eOptionRestorationMatch = 0,
         // OFX StrChoice params, whose value is the option ID: "finds and selects the option with the
         // corresponding enum". An option that is not found (removed by the plug-in) gives the default
@@ -599,7 +668,8 @@ public:
         // (hasFixedOptions()): "plugins can change the *text* of options strings in new versions with no
         // compatibility impact, since the host should only store the index" (ofxParameter.rst). A loaded project
         // restores the saved index, whatever the text of its option now (#1876); a saved index that is not an option
-        // falls back to the match of the saved option, as eOptionRestorationMatch. The knobs are loaded before the
+        // falls back to the match of the saved option, as eOptionRestorationMatch, and to the default if that option
+        // is missing (the plug-in removed options). The knobs are loaded before the
         // plug-in creates its instance and before the inputs are connected, and the plug-in may then set other
         // options: the saved option is kept (restoreSavedOption()) until the load has finished
         // (forgetSavedOption()), or until a value that the load didn't set. Setting the options again follows the
@@ -615,6 +685,26 @@ public:
     OptionRestorationEnum getOptionRestoration() const
     {
         return _optionRestoration;
+    }
+
+    /**
+     * @brief The plug-in keeps the selected option when its new options lack it, appended after them (an OpenFX
+     * Choice param with kNatronOfxParamPropChoiceKeepsMissingOption, as the layer menus of the Support library's
+     * keepMissingOption): a load of eOptionRestorationMatch whose saved option is missing appends it to the options
+     * and selects it, so that the plug-in reads that option and keeps it, as when the input loses the layer
+     * (choiceRestoration(), setMissingOptionFromScript()). The options that the plug-in sets then replace it, and the
+     * missing option stays the active entry if they lack it (findAndSetOldChoice()); if the plug-in sets none before
+     * the load has finished, the option is removed again (removeMissingOptionAppendedAtLoad()). Off by default: the
+     * value is then always one of the plug-in's options.
+     **/
+    void setAppendsMissingOptionAtLoad(bool append)
+    {
+        _appendsMissingOptionAtLoad = append;
+    }
+
+    bool appendsMissingOptionAtLoad() const
+    {
+        return _appendsMissingOptionAtLoad;
     }
 
     /**
@@ -673,8 +763,9 @@ public:
     /**
      * @brief A keyframe at time whose option optionID is not one of the options, as a loaded project has it (a Python
      * project, ChoiceParam.setValueAtTime()): the keyframe gets the default, or the first option, keeps optionID
-     * (it gets the option if the plug-in adds it), and a warning goes to the load log. For a menu whose options are
-     * known when the project loads: a StrChoice param, or a menu with option IDs and fixed options (hasFixedOptions()).
+     * (it gets the option if the plug-in adds it), and a warning goes to the load log: when the load has finished if an
+     * input of the node is not connected (the option may come with it), as in an .ntp load (restoreKeyframeOptions()),
+     * else now. For a menu whose options are known when the project loads (hasKnownOptions()).
      **/
     void setKeyframeOfMissingOption(double time, int dimension, const std::string& optionID);
 
@@ -727,15 +818,17 @@ public:
      * @brief The option optionID, from a project or Python, does not exist (#2072): print a warning, and write it in
      * the log, naming the node, the parameter, optionID and the option used instead (what).
      **/
-    void warnMissingOption(const std::string& optionID, MissingOptionEnum what, const ChoiceOption& used) const;
+    void warnMissingOption(const std::string& optionID, MissingOptionEnum what, const ChoiceOption& used,
+                           bool inputNotConnected = false) const;
 
     /**
      * @brief As warnMissingOption(), for the keyframe at time of a loaded project: its option optionID does not exist,
      * or, if optionID is empty (a file that saved no option IDs), its index savedIndex is not an option. what is
-     * eMissingOptionUsingDefault or eMissingOptionUsingFirst.
+     * eMissingOptionUsingDefault or eMissingOptionUsingFirst. inputNotConnected (for both): an input of the node is
+     * not connected, the option may come with it, which the warning says instead of "does not exist".
      **/
     void warnMissingKeyframeOption(double time, const std::string& optionID, int savedIndex, MissingOptionEnum what,
-                                   const ChoiceOption& used) const;
+                                   const ChoiceOption& used, bool inputNotConnected = false) const;
 
     /**
      * @brief When set the menu will have a "New" entry which the user can select to create a new entry on its own.
@@ -772,20 +865,54 @@ public:
     }
 
     /**
+     * @brief Whether the options are known when a project loads: a StrChoice param
+     * (eOptionRestorationExactIDOrDefault), or a menu with option IDs and fixed options (eOptionRestorationMatch,
+     * hasFixedOptions()). A saved option that is not one of them was removed. The loader (restoreKeyframeOptions()),
+     * the Python exporter (which writes the keyframes of such a menu by option ID) and ChoiceParam.setValueAtTime()
+     * (which then calls setKeyframeOfMissingOption()) decide it here.
+     **/
+    bool hasKnownOptions() const
+    {
+        return (_optionRestoration == eOptionRestorationExactIDOrDefault) ||
+               ( (_optionRestoration == eOptionRestorationMatch) && _fixedOptions );
+    }
+
+    /**
      * @brief eOptionRestorationSavedIndex: the menu was restored by its saved index, among the options that the
      * plug-in described; the plug-in now sets other options while the node is loaded: the saved option becomes the
      * active entry again, so that the new options find it as eOptionRestorationMatch does.
      **/
     void restoreSavedOption();
 
+    /// The saved option that restoreSavedOption() gives back (a menu restored by its saved index, during a load, or
+    /// set by a script to an option that it doesn't have, setMissingOptionFromScript()), empty if there is none.
+    std::string getSavedOptionID() const;
+
     /**
      * @brief The load (of a project, a PyPlug, a pasted node...) has finished, its inputs connected: the saved option
      * of eOptionRestorationSavedIndex is not needed any more (Node::forgetSavedChoiceOptions()), nor are the saved
      * options of the keyframes that the load kept for the options that the plug-in sets (restoreKeyframeOptions()).
      * A keyframe whose saved option is still missing then gets the default, with a warning in the load log
-     * (MissingKeyframeOption::defaultAtLoadEnd).
+     * (MissingKeyframeOption::defaultAtLoadEnd). A menu with fixed options whose active entry is still missing (the
+     * load gave it the default, choiceRestoration()) gets a warning too. With removeAppendedOption, the missing option
+     * that the load appended is removed first if the plug-in didn't keep it (removeMissingOptionAppendedAtLoad());
+     * without, it stays, with its flag (a disabled instance: Node::isNodeDisabledIgnoringLifetime()). True if the value
+     * changed: the caller tells the plug-in, which saw the old value.
      **/
-    void forgetSavedOption();
+    bool forgetSavedOption(bool removeAppendedOption);
+
+    /**
+     * @brief The load has finished (forgetSavedOption()), or it loaded the knobs of an instance that the plug-in has
+     * already created and the plug-in has been told (a preset, Node::removeMissingOptionsNotKeptAfterLoad()): the
+     * missing option that the load appended (setAppendsMissingOptionAtLoad()) is removed if the options are fixed (the
+     * plug-in set none on the instance meanwhile), and the value is then the saved index if it is an option, else the
+     * default, as when the load doesn't append it. Otherwise it stays one of the options until the plug-in sets them
+     * again. True if the value changed, without telling the plug-in (a restoration): the caller tells it.
+     **/
+    bool removeMissingOptionAppendedAtLoad();
+
+    // whether the load appended a missing option that removeMissingOptionAppendedAtLoad() hasn't handled yet
+    bool hasMissingOptionAppendedAtLoad() const;
 
     /// set the KnobChoice value from the label
     ValueChangedReturnCodeEnum setValueFromID(const std::string & value,
@@ -814,6 +941,18 @@ private:
 
     void findAndSetOldChoice();
 
+    // Appends optionID, the missing saved option, to the options and returns its index, when the knob appends a
+    // missing option at the load (setAppendsMissingOptionAtLoad()); savedIndex is the value that the load restored.
+    // -1 otherwise. The caller holds _entriesMutex, emits entryAppended() once it has released it, then sets the value.
+    int appendMissingOptionAtLoad_locked(const std::string& optionID, int savedIndex);
+    // The options that the plug-in sets, or that the host copies, replace the option that the load appended. The
+    // caller holds _entriesMutex.
+    void forgetMissingOptionAppendedAtLoad_locked()
+    {
+        _missingOptionAppendedAtLoad = false;
+        _savedIndexAtLoad = -1;
+    }
+
     // the index of the entry that matches optionID (choiceMatch(), or for eOptionRestorationExactIDOrDefault the exact
     // ID, else, if caseInsensitive, the only ID that differs by letter case only), -1 if none; the caller holds
     // _entriesMutex
@@ -821,6 +960,11 @@ private:
 
     // isActiveEntryPresentInEntries(); the caller holds _entriesMutex
     bool isActiveEntryPresentInEntries_locked() const;
+
+    // Whether the menu keeps an active entry that is not one of its options as pending (getPendingOptionID()): not a
+    // menu restored by its index or a StrChoice param, and not a menu with fixed options, except one that has no option
+    // yet; the caller holds _entriesMutex
+    bool keepsPendingOption_locked() const;
 
     // restoreIndices(): each dimension that is not animated gets the option of its ID in optionIDs, if any
     // (restorationIndex_locked()), and keeps its index otherwise
@@ -830,11 +974,13 @@ private:
     // (choiceRestorationId()). A saved ID that is not an option is kept by the keyframe (_missingKeyframeOptions):
     // if the options are known when the project loads (a StrChoice param, or hasFixedOptions()), the keyframe gets the
     // default, with a warning; otherwise (the options may come later, e.g. from the inputs) it keeps the saved index
-    // until they come (remapKeyframeOptions()). A keyframe without a saved ID (an older file) keeps its index,
+    // until they come (remapKeyframeOptions()), or gets the default if that index is not an option, as the static
+    // value. A keyframe without a saved ID (an older file) keeps its index,
     // except in a StrChoice param, where an index that is not an option gives the default, with a warning. The
     // plug-in may set other options while the node loads (restoreSavedOption()): until the load has finished
     // (forgetSavedOption()), those indices are kept, and the keyframe of a menu restored by its saved index
-    // (eOptionRestorationSavedIndex) finds its saved option, as the static value does.
+    // (eOptionRestorationSavedIndex) finds its saved option, as the static value does; a kept index of an older file
+    // that is still not an option then gets the default, with a warning (#2486).
     void restoreKeyframeOptions(const KeyframeOptionIDs& keyframeOptionIDs);
 
     // Whether the keyframes follow their option IDs when the options change (remapKeyframeOptions()): a menu whose
@@ -846,8 +992,8 @@ private:
     // populateChoices() and resetChoices() of a menu whose keyframes follow their option IDs, whose options were
     // oldEntries: each keyframe gets the option of its ID (keyframeOptionID_locked()). If the new options don't have
     // it, the keyframe keeps its ID (_missingKeyframeOptions), so that it gets the option again when the plug-in adds
-    // it back; meanwhile it has the default (eOptionRestorationExactIDOrDefault, as the value: findAndSetOldChoice()),
-    // or keeps its index. A keyframe whose index was not an option keeps it. The curves get the new indices at once,
+    // it back; meanwhile it has the default, as the value (findAndSetOldChoice()), or the first option, or keeps its
+    // index while there are no options. A keyframe whose index was not an option keeps it. The curves get the new indices at once,
     // also during a render, where a set would be queued (the next change of the options must read them).
     // A restoration (the options changed, a load) changes the param silently; an edit (setKeyframeOptionIDs())
     // changes it as a set does: the plug-in, the callbacks and the expressions that read it get the new options.
@@ -863,6 +1009,10 @@ private:
     // MissingKeyframeOption::defaultAtLoadEnd of the keyframe of dim at time
     bool defaultAtLoadEnd_locked(int dim, double time) const;
 
+    // an input of the node of the knob, neither a mask nor optional, is not connected: the options that the plug-in
+    // sets may still change (#3152)
+    bool hasUnconnectedInput() const;
+
     // the curve of the keyframes of dim: the GUI curve on the main thread while the sets are queued (it has their
     // keyframes, addQueuedKeyFrameToGuiCurve()), else the internal curve
     CurvePtr keyframeCurve(int dim) const;
@@ -875,6 +1025,22 @@ private:
     // How a loaded choice finds its option: savedIndex if its option is optionID, else the option that matches
     // optionID (matchOption_locked()), -1 if none; the caller holds _entriesMutex
     int restorationIndex_locked(int savedIndex, const std::string& optionID, ChoiceOption* matchedEntry) const;
+    // whether index is the index of an option; the caller holds _entriesMutex
+    bool isOption_locked(int index) const
+    {
+        return (index >= 0) && ( index < (int)_entries.size() );
+    }
+    // The option that replaces a missing one, as for an OFX StrChoice param ("it is recommended that the host use the
+    // default value"): defaultIndex if it is an option, else the first option (what, if not NULL, says which one); -1
+    // if there are no options. The caller holds _entriesMutex.
+    int replacementIndex_locked(int defaultIndex, MissingOptionEnum* what) const;
+
+    // A menu without an active option whose value is one of its options, and is not animated, gets the option at its
+    // value, which it keeps when its options change: a group param made the alias of a node's menu (the Output Layer of
+    // the ZMask PyPlug, which its script sets before the Invert node inside has its layers), when the alias is made and
+    // when the node's menu first gets its options. Without an active entry, a refresh of the node's layers (an input
+    // connected) kept the index, which then selected another layer (#2542).
+    void selectOptionAtValueIfUnset();
 
     // displayOrder if it is a permutation of 0..nEntries-1 other than the identity, else an empty vector (the
     // natural order)
@@ -889,6 +1055,8 @@ private:
     // default option
     virtual void onDefaultValueRestored(int dimension) OVERRIDE FINAL;
     virtual void onQueuedValuesDequeued(std::size_t queuedCount) OVERRIDE FINAL;
+    // the value of the first dimension, not a master's
+    int getOwnValue();
     // the active entry of a clone (the clone functions): returns whether it changed
     bool cloneActiveEntry(const KnobChoice* other, int dimension, int otherDimension);
 
@@ -909,12 +1077,22 @@ private:
     // restoreActiveEntry() during a render: the entry, and the number of values queued then (0: none), protected by
     // _entriesMutex
     ChoiceOption _entryAfterQueuedValues;
+    int _valueAfterQueuedValues = -1; // the value for which it is given back (-1: any)
     std::size_t _queuedValuesAtRestore = 0;
     bool _addNewChoice;
     static const std::string _typeNameStr;
     bool _isCascading;
     bool _fixedOptions; // setFixedOptions()
     std::string _savedOptionID; // restoreSavedOption(), protected by _entriesMutex
+    // the load replaced the missing active entry by the default (choiceRestoration(), setMissingOptionFromScript()):
+    // a warning when the load has finished if it is still missing in fixed options (forgetSavedOption()); protected by
+    // _entriesMutex
+    bool _missingAtLoad = false;
+    bool _appendsMissingOptionAtLoad = false; // setAppendsMissingOptionAtLoad()
+    // the last entry is the missing option that the load appended (appendMissingOptionAtLoad_locked()), and the value
+    // that the load restored; protected by _entriesMutex
+    bool _missingOptionAppendedAtLoad = false;
+    int _savedIndexAtLoad = -1;
     bool _restoringValue; // the value is set by a restoration (RestoringValueScope), main thread only
 
     // A keyframe whose option is missing (the plug-in removed it, or a loaded project has an option that the menu
@@ -936,11 +1114,16 @@ private:
         // it while the node loads, and gets the default, with a warning, if the option is still missing when the load
         // has finished (forgetSavedOption()), as a removed option does.
         bool defaultAtLoadEnd = false;
+        // The load gave the keyframe the default, as its option is not one of the options of the menu, while an input
+        // was not connected (restoreKeyframeOptions(), setKeyframeOfMissingOption()): the warning comes when the load
+        // has finished (forgetSavedOption()), if the option is still missing then, as for the value. Not copied to
+        // another knob.
+        bool warnAtLoadEnd = false;
 
         bool operator==(const MissingKeyframeOption& other) const
         {
             return (id == other.id) && (index == other.index) && (provisional == other.provisional) &&
-                   (defaultAtLoadEnd == other.defaultAtLoadEnd);
+                   (defaultAtLoadEnd == other.defaultAtLoadEnd) && (warnAtLoadEnd == other.warnAtLoadEnd);
         }
     };
     std::vector<std::map<double, MissingKeyframeOption> > _missingKeyframeOptions; // protected by _entriesMutex
@@ -1233,6 +1416,32 @@ public:
         return !_multiLine;
     }
 
+    /**
+     * @brief Whether the text, as a Python callback (onParamChanged...), must be a function name: it was read from a
+     * file that Natron 2.6 or later saved (a project, a node copy, a preset, a PyPlug), and it is then never run
+     * otherwise. Any other text runs as in Natron 2.5, which evaluated any expression: one from a file of Natron 2.5
+     * or older, or set from the GUI or the Python API (NATRON_PYTHON_NAMESPACE::getFunctionArguments()).
+     **/
+    bool isCallbackNameOnly() const
+    {
+        return _callbackNameOnly;
+    }
+
+    void setCallbackNameOnly(bool nameOnly)
+    {
+        _callbackNameOnly = nameOnly;
+    }
+
+    /// The text, as a Python callback, and in nameOnly (if not null) isCallbackNameOnly()
+    std::string getCallback(bool* nameOnly)
+    {
+        if (nameOnly) {
+            *nameOnly = _callbackNameOnly;
+        }
+
+        return getValue();
+    }
+
 private:
 
     virtual bool canAnimate() const OVERRIDE FINAL;
@@ -1245,6 +1454,7 @@ private:
     bool _customHtmlText;
     bool _isLabel;
     bool _isCustom;
+    std::atomic<bool> _callbackNameOnly{false}; // read on render threads (the render callbacks)
 };
 
 /******************************KnobBytes**************************************/
@@ -1464,9 +1674,16 @@ GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
 GCC_DIAG_SUGGEST_OVERRIDE_ON
 
+    // protects the brackets of changes of the curves (beginCurvesChanges())
     mutable QMutex _curvesMutex;
     std::vector<CurvePtr> _curves, _defaultCurves;
     std::vector<RGBAColourD> _curvesColor;
+    // The brackets of beginCurvesChanges() and the curves changed in them, whose curveChanged() signal is emitted when
+    // the outermost bracket ends. Unlike the value changes that KnobHelper collects, which are only those of the thread
+    // that opened the bracket, the signal is deferred on every thread: it only tells the interface to redraw the
+    // curves, which it does once, at the end.
+    int _curvesChangesBrackets;
+    std::set<int> _curvesChangedInBrackets;
 public:
 
     static KnobHelper * BuildKnob(KnobHolder* holder,
@@ -1542,6 +1759,14 @@ public:
 
     void loadParametricCurves(const std::list<Curve > & curves);
 
+    /**
+     * @brief A bracket of changes of the control points (see KnobI::beginCurvesChanges()): until the outermost bracket
+     * ends, the derivatives of the curves are refreshed once, and curveChanged() is emitted once for each curve that
+     * changed, at the end (a curve sampled from an image may set one control point per pixel).
+     **/
+    virtual void beginCurvesChanges() OVERRIDE FINAL;
+    virtual bool endCurvesChanges() OVERRIDE FINAL;
+
 Q_SIGNALS:
 
 
@@ -1560,6 +1785,8 @@ private:
     virtual void cloneExtraData(KnobI* other, int dimension = -1, int otherDimension = -1) OVERRIDE FINAL;
     virtual bool cloneExtraDataAndCheckIfChanged(KnobI* other, int dimension = -1, int otherDimension = -1) OVERRIDE FINAL;
     virtual void cloneExtraData(KnobI* other, double offset, const RangeD* range, int dimension = -1, int otherDimension = -1) OVERRIDE FINAL;
+    /// emits curveChanged(dimension), or, in a bracket of changes (beginCurvesChanges()), at its end
+    void notifyCurveChanged(int dimension);
     static const std::string _typeNameStr;
 };
 

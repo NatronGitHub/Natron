@@ -173,10 +173,12 @@ public:
     ////////////  Note that ParametricParam , GroupParam, PageParam, ButtonParam, FileParam, OutputFileParam,
     ////////////  PathParam cannot animate at all.
 
-    IntParam* createIntParam(const QString& name, const QString& label);
+    // dimension: the number of values, e.g. 4 for a rectangle (2 or 3: as createInt2DParam(), createInt3DParam())
+    IntParam* createIntParam(const QString& name, const QString& label, int dimension = 1);
     Int2DParam* createInt2DParam(const QString& name, const QString& label);
     Int3DParam* createInt3DParam(const QString& name, const QString& label);
-    DoubleParam* createDoubleParam(const QString& name, const QString& label);
+    // dimension: as createIntParam()
+    DoubleParam* createDoubleParam(const QString& name, const QString& label, int dimension = 1);
     Double2DParam* createDouble2DParam(const QString& name, const QString& label);
     Double3DParam* createDouble3DParam(const QString& name, const QString& label);
     BooleanParam* createBooleanParam(const QString& name, const QString& label);
@@ -502,6 +504,14 @@ private:
     // before the inputs change: records them for an undo group (App.beginUndoGroup())
     void recordInputsForUndoGroup();
 };
+
+/**
+ * @brief The functions of the Effect of a destroyed node (freed, e.g. by Effect.destroy() outside an undo group) or of
+ * a deleted one (kept for undo) refuse to run: raiseIfNodeDeleted() for the node of effect, a destroyed node included.
+ * False if effect is null: not a node (e.g. the App, as a Group: Group::getNode()). identity: false for a deleted node,
+ * whose getScriptName(), getLabel() and getPluginID() still answer. The GIL must be held.
+ **/
+bool raiseIfEffectDeleted(const Effect* effect, bool identity = false);
 
 /**
  * @brief The hash of an Effect in Python (hash-function in typesystem_engine.xml): Effects that are equal

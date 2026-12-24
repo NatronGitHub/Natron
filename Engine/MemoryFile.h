@@ -28,6 +28,7 @@
 
 #include "Global/Macros.h"
 
+#include <memory>
 #include <string>
 
 #include "Global/GlobalDefines.h"
@@ -124,7 +125,11 @@ public:
      * WARNING: Any pointer held to data() previously to calling resize()
      * will be garbage after calling this.
      *
-     * This function might throw an exception upon failure to map the file or truncate the file.
+     * This function might throw an exception upon failure to map the file or truncate the file. After a throw:
+     * - on Linux and macOS, a file that can't grow (a full disk) keeps its size and is mapped again: data() and
+     *   size() are those of the file as it was (or NULL and 0 if it can't be mapped again);
+     * - on Windows, and after a failed mapping, there is no mapping: data() is NULL and size() is 0. The caller maps
+     *   the file again with another resize() (e.g. to its former size).
      **/
     void resize(size_t new_size);
 
@@ -170,7 +175,7 @@ public:
 
 private:
 
-    MemoryFilePrivate* _imp;
+    std::unique_ptr<MemoryFilePrivate> _imp;
 };
 
 NATRON_NAMESPACE_EXIT

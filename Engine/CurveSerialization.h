@@ -157,6 +157,13 @@ Curve::serialize(Archive & ar,
                  const unsigned int /*version*/)
 {
     std::lock_guard<std::recursive_mutex> l(_imp->_lock);
+    if (Archive::is_saving::value) {
+        // the derivatives that a bracket of changes left to refresh (beginChanges())
+        refreshPendingDerivatives_internal();
+    } else {
+        // all the keyframes are replaced
+        _imp->clearKeyFrames();
+    }
     const int nonFiniteBefore = CurveSerializationDetail::nonFiniteValuesRead;
     ar & ::boost::serialization::make_nvp("KeyFrameSet", _imp->keyFrames);
     if ( Archive::is_loading::value && (CurveSerializationDetail::nonFiniteValuesRead != nonFiniteBefore) ) {

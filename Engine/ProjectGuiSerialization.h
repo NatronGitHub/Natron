@@ -49,6 +49,7 @@ GCC_DIAG_ON(unused-parameter)
 // clang-format on
 #endif
 
+#include "Global/Enums.h"
 #include "Engine/RectD.h"
 
 #include "Engine/NodeGuiSerialization.h"
@@ -145,6 +146,75 @@ struct ViewerData
     int leftBound, rightBound;
     int aChoice, bChoice;
     unsigned int version;
+
+    /// the name of channels in the project files ("RGB", "R", "G", "B", "A", "Luminance", "Matte"), or ""
+    static std::string channelsName(DisplayChannelsEnum channels)
+    {
+        switch (channels) {
+        case eDisplayChannelsRGB:
+
+            return "RGB";
+        case eDisplayChannelsR:
+
+            return "R";
+        case eDisplayChannelsG:
+
+            return "G";
+        case eDisplayChannelsB:
+
+            return "B";
+        case eDisplayChannelsA:
+
+            return "A";
+        case eDisplayChannelsY:
+
+            return "Luminance";
+        case eDisplayChannelsMatte:
+
+            return "Matte";
+        default:
+
+            return "";
+        }
+    }
+
+    // the settings of a new Viewer
+    ViewerData()
+        : zoomLeft(0.)
+        , zoomBottom(0.)
+        , zoomFactor(1.)
+        , userRoIenabled(false)
+        , userRoI()
+        , isClippedToProject(true)
+        , isFullFrameProcessEnabled(false)
+        , autoContrastEnabled(false)
+        , gain(1.)
+        , gamma(1.)
+        , renderScaleActivated(false)
+        , mipmapLevel(0) // the proxy is off
+        , colorSpace("sRGB")
+        , channels("RGB")
+        , layerName()
+        , alphaLayerName()
+        , zoomOrPanSinceLastFit(false)
+        , wipeCompositingOp(0)
+        , leftToolbarVisible(true)
+        , rightToolbarVisible(true)
+        , topToolbarVisible(true)
+        , playerVisible(true)
+        , infobarVisible(true)
+        , timelineVisible(true)
+        , checkerboardEnabled(false)
+        , isPauseEnabled{false, false}
+        , fps(24.)
+        , fpsLocked(true)
+        , leftBound(1)
+        , rightBound(1)
+        , aChoice(-1)
+        , bChoice(-1)
+        , version(VIEWER_DATA_SERIALIZATION_VERSION)
+    {
+    }
 
     friend class ::boost::serialization::access;
     template<class Archive>
@@ -827,6 +897,52 @@ public:
     const std::string& getInputScript() const
     {
         return _scriptEditorInput;
+    }
+
+    // The GUI data that a Python project records (NatronGuiRecorder), of the current version
+    void setCurrentVersion()
+    {
+        _version = PROJECT_GUI_SERIALIZATION_VERSION;
+    }
+
+    GuiLayoutSerialization & getGuiLayout()
+    {
+        return _layoutSerialization;
+    }
+
+    std::map<std::string, ViewerData > & getViewersProjections()
+    {
+        return _viewersData;
+    }
+
+    std::list<std::string> & getHistograms()
+    {
+        return _histograms;
+    }
+
+    std::list<std::string> & getOpenedPanels()
+    {
+        return _openedPanelsOrdered;
+    }
+
+    std::list<std::string> & getOpenedPanelsMinimized()
+    {
+        return _openedPanelsMinimizedOrdered;
+    }
+
+    std::list<std::string> & getOpenedPanelsHideUnmodified()
+    {
+        return _openedPanelsHideUnmodifiedOrdered;
+    }
+
+    void setInputScript(const std::string& script)
+    {
+        _scriptEditorInput = script;
+    }
+
+    std::list<PythonPanelSerializationPtr> & getPythonPanels()
+    {
+        return _pythonPanels;
     }
 
     unsigned int getVersion() const

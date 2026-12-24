@@ -460,12 +460,15 @@ moveKeys(CurveGui* curve,
     BezierCPCurveGui* isBezierCurve = dynamic_cast<BezierCPCurveGui*>(curve);
 
     if (isBezierCurve) {
+        std::list<std::pair<double, double> > moves;
         for (std::size_t i = 0; i < vect.size(); ++i) {
             const MoveKeysCommand::KeyToMove& k = vect[i];
             double oldTime = k.key->key.getTime();
             k.key->key.setTime(oldTime + dt);
-            isBezierCurve->getBezier()->moveKeyframe( oldTime, k.key->key.getTime() );
+            moves.push_back( std::make_pair( oldTime, k.key->key.getTime() ) );
         }
+        // (in an order where none lands on a keyframe that has not moved yet, #2720)
+        isBezierCurve->getBezier()->moveKeyframes(moves);
     } else if (isKnobCurve) {
         KnobIPtr knob = isKnobCurve->getInternalKnob();
         if (!knob) {
@@ -634,6 +637,8 @@ SetKeysInterpolationCommand::setNewInterpolation(bool undo)
                 if ( std::find(differentKnobs.begin(), differentKnobs.end(), k) == differentKnobs.end() ) {
                     differentKnobs.push_back(k);
                     k->beginChanges();
+                    // the derivatives of the keyframes are refreshed once, and the knob has one change
+                    k->beginCurvesChanges();
                 }
             }
         } else {
@@ -674,7 +679,18 @@ SetKeysInterpolationCommand::setNewInterpolation(bool undo)
     }
 
     for (std::list<KnobI*>::iterator it = differentKnobs.begin(); it != differentKnobs.end(); ++it) {
+        ignore_result( (*it)->endCurvesChanges() );
         (*it)->endChanges();
+    }
+    // the keyframes returned in the brackets may have had the derivatives from before their refresh: read them again
+    for (std::list<KeyInterpolationChange >::iterator it = _keys.begin(); it != _keys.end(); ++it) {
+        if ( std::dynamic_pointer_cast<KnobCurveGui>(it->key->curve) ) {
+            CurvePtr curve = it->key->curve->getInternalCurve();
+            KeyFrame k;
+            if ( curve && curve->getKeyFrameWithTime(it->key->key.getTime(), &k) ) {
+                it->key->key = k;
+            }
+        }
     }
     for (std::list<RotoContextPtr>::iterator it = rotoToEvaluate.begin(); it != rotoToEvaluate.end(); ++it) {
         (*it)->evaluateChange();
@@ -924,6 +940,10 @@ TransformKeysCommand::TransformKeysCommand(CurveWidget* widget,
                 _oldOptions.record(knob);
             }
         }
+        const BezierCPCurveGui* isBezierCurve = dynamic_cast<const BezierCPCurveGui*>( it->first.get() );
+        if (isBezierCurve) {
+            _oldShapes.record( isBezierCurve->getBezier() );
+        }
         for (std::list<KeyPtr>::const_iterator k = it->second.begin(); k != it->second.end(); ++k) {
             _oldKeys.push_back( std::make_pair( *k, (*k)->key ) );
         }
@@ -991,13 +1011,14 @@ transform(const Transform::Matrix3x3& matrix,
             }
         }
     } else if (isBezierCurve) {
+        std::list<std::pair<double, double> > moves;
         for (std::list<KeyPtr>::const_iterator it = keyframes.begin(); it != keyframes.end(); ++it) {
             double oldTime = (*it)->key.getTime();
             transformKeyFrame(&(*it)->key, matrix);
-            //transformKeyFrame(&(*it)->prevKey,*_matrix);
-            //transformKeyFrame(&(*it)->nextKey,*_matrix);
-            isBezierCurve->getBezier()->moveKeyframe( oldTime, (*it)->key.getTime() );
+            moves.push_back( std::make_pair( oldTime, (*it)->key.getTime() ) );
         }
+        // (in an order where none lands on a keyframe that has not moved yet, #2720)
+        isBezierCurve->getBezier()->moveKeyframes(moves);
     }
 }
 
@@ -1043,17 +1064,27 @@ TransformKeysCommand::transformKeys(const Transform::Matrix3x3& matrix,
         for (std::list<std::pair<KeyPtr, KeyFrame> >::const_iterator it = _oldKeys.begin(); it != _oldKeys.end(); ++it) {
             _newKeys.push_back( std::make_pair( it->first, it->first->key ) );
         }
+        for (SelectedKeys::const_iterator it = _keys.begin(); it != _keys.end(); ++it) {
+            const BezierCPCurveGui* isBezierCurve = dynamic_cast<const BezierCPCurveGui*>( it->first.get() );
+            if (isBezierCurve) {
+                _newShapes.record( isBezierCurve->getBezier() );
+            }
+        }
     }
     const std::map<CurveGuiPtr, CurvePtr>& curves = undo ? _oldCurves : _newCurves;
+    // the shapes too: a keyframe that the transform put onto another one replaced it, which the inverse transform
+    // doesn't give back (#2720)
+    const BezierShapeStates& shapes = undo ? _oldShapes : _newShapes;
     for (SelectedKeys::iterator it = _keys.begin(); it != _keys.end(); ++it) {
         std::map<CurveGuiPtr, CurvePtr>::const_iterator saved = curves.find(it->first);
         if ( saved != curves.end() ) {
             KnobCurveGui* isKnobCurve = dynamic_cast<KnobCurveGui*>( it->first.get() );
             isKnobCurve->getInternalKnob()->cloneCurve(ViewSpec::all(), isKnobCurve->getDimension(), *saved->second);
-        } else {
+        } else if ( shapes.empty() || !dynamic_cast<BezierCPCurveGui*>( it->first.get() ) ) {
             transform(matrix, it->first.get(), it->second);
         }
     }
+    shapes.restore();
     // the keyframes get back the missing options that they kept (cloneCurve() keeps only those of the same keyframes)
     if (undo) {
         _oldOptions.restore();
@@ -1077,6 +1108,9 @@ TransformKeysCommand::transformKeys(const Transform::Matrix3x3& matrix,
 
     for (std::list<RotoContextPtr>::iterator it = rotoToEvaluate.begin(); it != rotoToEvaluate.end(); ++it) {
         (*it)->evaluateChange();
+    }
+    if (_firstRedoCalled || _updateOnFirstRedo) {
+        _oldShapes.evaluate(); // the Roto nodes of the shapes, which rotoToEvaluate doesn't list
     }
 
     _widget->setSelectedKeys(_keys);
@@ -1124,6 +1158,7 @@ TransformKeysCommand::mergeWith(const QUndoCommand * command)
         _newCurves.clear();
         _newKeys.clear();
         _newOptions = ChoiceKeyframeOptionStates();
+        _newShapes = BezierShapeStates();
 
         return true;
     } else {
