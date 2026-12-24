@@ -809,8 +809,7 @@ AppManagerPrivate::softwareOpenGLAdvice(const QString& natronDir)
 {
     const QString appName = QLatin1String(NATRON_APPLICATION_NAME);
     const QDir dir(natronDir);
-    // The software renderer is the DLLs of bin\mesa (MSYS2's opengl32.dll, libgallium_wgl.dll and the DLLs that they
-    // need, libLLVM among them, see genDllVersions.sh):
+    // The software renderer is the DLLs of bin\mesa (opengl32.dll and the libgallium_wgl.dll that it loads):
     // build-Windows-installer.sh bundles them in the portable tree, Setup.exe installs bin\mesa with the rest of bin, and
     // its "sgl" component, which copies them to bin, exists when they are there (Natron.iss).
     const QStringList dlls = QDir( dir.filePath( QLatin1String("bin/mesa") ) ).entryList(QStringList() << QLatin1String("*.dll"), QDir::Files, QDir::Name);
@@ -834,7 +833,7 @@ AppManagerPrivate::softwareOpenGLAdvice(const QString& natronDir)
                .arg( appName, dlls.join( QLatin1String(", ") ) );
     }
     if ( missing.size() < dlls.size() ) {
-        // a part of the renderer was copied (e.g. opengl32.dll without the libgallium_wgl.dll and libLLVM that it needs)
+        // a part of the renderer was copied (e.g. opengl32.dll without the libgallium_wgl.dll that it loads)
         return tr("To fix this, also copy %2 from the \"bin\\mesa\" folder of %1 to its \"bin\" folder: the software OpenGL "
                   "renderer that comes with %1 needs every DLL of \"bin\\mesa\".").arg( appName, missing.join( QLatin1String(", ") ) );
     }

@@ -218,7 +218,7 @@ It uses the published zips of the pinned version (`natron_package_repo-<version>
 
 Nothing builds the package repository itself on a schedule (`build_pacman_repo.yml` runs by hand and for `v*` tags), so a PKGBUILD that breaks against a newer MSYS2 is only seen at its next rebuild.
 
-The software OpenGL renderer of the packages, on both environments (`bin/mesa`, the installer's "OpenGL Software Renderer" component, #2847), is MSYS2's `mesa` package, a dependency of `natron-build-deps-common`: its `opengl32.dll`, its `libgallium_wgl.dll` and the DLLs they need that `bin/` doesn't have, LLVM's DLL among them (`genDllVersions.sh`, `MESA_ROOT`).
+The software OpenGL renderer of the packages, on both environments (`bin/mesa`, the installer's "OpenGL Software Renderer" component, #2847), is not an MSYS2 package: it is osmesa-install's Mesa WGL build (`opengl32.dll` and `libgallium_wgl.dll`, LLVM linked statically, only Windows system DLLs needed), which `build-Windows-installer.sh` downloads by its pinned URL and sha256.
 
 ## Windows on ARM64 (CLANGARM64)
 

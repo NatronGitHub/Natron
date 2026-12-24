@@ -49,7 +49,6 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/GPUContextPool.h"
 #include "Engine/Settings.h"
-#include "Global/SoftwareOpenGL.h"
 
 #include "TestUtils.h"
 
@@ -506,53 +505,10 @@ sourceFile(const char* path)
 }
 } // namespace
 
-// Mesa's software renderer, once copied to bin, renders on the CPU (llvmpipe), not on the graphics card through its
-// d3d12 or zink driver, unless the user chose a driver (#2847). Not Windows-specific, so that it runs everywhere.
-TEST(OpenGLRenderers, BundledMesaRendersOnTheCPU)
-{
-    QTemporaryDir tmp;
-    ASSERT_TRUE( tmp.isValid() );
-    QDir dir( tmp.path() );
-    ASSERT_TRUE( dir.mkpath( QLatin1String("bin/mesa") ) );
-    const QString bin = dir.filePath( QLatin1String("bin") );
-    touch( dir.filePath( QLatin1String("bin/mesa/opengl32.dll") ) );
-
-    // the environment's GALLIUM_DRIVER, restored however the test ends
-    struct RestoreGalliumDriver
-    {
-        const bool wasSet = qEnvironmentVariableIsSet("GALLIUM_DRIVER");
-        const QByteArray saved = qgetenv("GALLIUM_DRIVER");
-        ~RestoreGalliumDriver()
-        {
-            if (wasSet) {
-                qputenv("GALLIUM_DRIVER", saved);
-            } else {
-                qunsetenv("GALLIUM_DRIVER");
-            }
-        }
-    } restore;
-    qunsetenv("GALLIUM_DRIVER");
-
-    // the system's OpenGL (the renderer only in bin\mesa): nothing set
-    EXPECT_FALSE( preferMesaSoftwareRenderer(bin) );
-    EXPECT_FALSE( qEnvironmentVariableIsSet("GALLIUM_DRIVER") );
-
-    // the renderer copied to bin: llvmpipe
-    touch( dir.filePath( QLatin1String("bin/opengl32.dll") ) );
-    EXPECT_TRUE( preferMesaSoftwareRenderer(bin) );
-    EXPECT_EQ( qgetenv("GALLIUM_DRIVER"), QByteArray("llvmpipe") );
-
-    // the user's choice stays
-    qputenv("GALLIUM_DRIVER", "d3d12");
-    EXPECT_FALSE( preferMesaSoftwareRenderer(bin) );
-    EXPECT_EQ( qgetenv("GALLIUM_DRIVER"), QByteArray("d3d12") );
-}
-
 // The software-renderer advice names what the Natron folder has (#2876), in the layouts that the packages have:
-// build-Windows-installer.sh puts Mesa's DLLs in bin\mesa of the portable tree (MSYS2's opengl32.dll, libgallium_wgl.dll
-// and the DLLs that they need, such as libLLVM), the portable zip is that tree, and Setup.exe installs all of bin,
-// bin\mesa included, plus its uninstaller unins000.exe; its component, whose name the advice quotes, copies the DLLs of
-// bin\mesa to bin.
+// build-Windows-installer.sh puts Mesa's DLLs in bin\mesa of the portable tree (osmesa-install's opengl32.dll and
+// libgallium_wgl.dll), the portable zip is that tree, and Setup.exe installs all of bin, bin\mesa included, plus its
+// uninstaller unins000.exe; its component, whose name the advice quotes, copies the DLLs of bin\mesa to bin.
 TEST(OpenGLRenderers, SoftwareOpenGLAdviceMatchesThePackage)
 {
     // the packaging facts that the advice relies on
@@ -564,13 +520,13 @@ TEST(OpenGLRenderers, SoftwareOpenGLAdviceMatchesThePackage)
     const QRegularExpressionMatch component = componentRe.match(iss);
     ASSERT_TRUE( component.hasMatch() ) << "no sgl component in Natron.iss";
     const QString componentName = QLatin1Char('"') + component.captured(1) + QLatin1String("\" component");
-    EXPECT_TRUE( sourceFile("tools/jenkins/build-Windows-installer.sh").contains( QLatin1String("/bin/mesa/") ) )
-            << "build-Windows-installer.sh no longer puts Mesa in bin/mesa";
+    const QString installer = sourceFile("tools/jenkins/build-Windows-installer.sh");
+    EXPECT_TRUE( installer.contains( QLatin1String("cp \"$mesa_wgl_dir/opengl32.dll\" \"$mesa_wgl_dir/libgallium_wgl.dll\" \"${TMP_PORTABLE_DIR}/bin/mesa/\"") ) )
+            << "build-Windows-installer.sh no longer copies osmesa-install's opengl32.dll and libgallium_wgl.dll to bin/mesa";
 
-    // what build-Windows-installer.sh puts there from MSYS2's mesa 26.3, UCRT64 and CLANGARM64 alike (genDllVersions.sh)
+    // what build-Windows-installer.sh puts there, on x86-64 and ARM64 alike (osmesa-install's Mesa WGL build)
     QStringList mesa;
-    mesa << QLatin1String("libgallium_wgl.dll") << QLatin1String("libLLVM-23.dll") << QLatin1String("libSPIRV-Tools.dll")
-         << QLatin1String("libsystre-0.dll") << QLatin1String("libtre-5.dll") << QLatin1String("opengl32.dll");
+    mesa << QLatin1String("libgallium_wgl.dll") << QLatin1String("opengl32.dll");
     mesa.sort(Qt::CaseSensitive); // the order of the advice's lists (QDir::Name)
     for (int installed = 0; installed < 2; ++installed) {
         SCOPED_TRACE( installed ? "Setup.exe" : "portable zip" );
@@ -590,7 +546,7 @@ TEST(OpenGLRenderers, SoftwareOpenGLAdviceMatchesThePackage)
         EXPECT_FALSE( advice.contains(componentName) ) << advice.toStdString();
         EXPECT_FALSE( advice.contains( QLatin1String("Package manager") ) ) << advice.toStdString();
 
-        // with Mesa in bin\mesa (and its licences, which aren't DLLs)
+        // with Mesa in bin\mesa (its licences go to docs/licenses/mesa-wgl)
         ASSERT_TRUE( dir.mkpath( QLatin1String("bin/mesa") ) );
         for (const QString& dll : mesa) {
             touch( dir.filePath(QLatin1String("bin/mesa/") + dll) );

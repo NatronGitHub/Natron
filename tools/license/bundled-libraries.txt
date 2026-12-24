@@ -16,13 +16,10 @@
 ^libomp|^libc\+\+|^libunwind                                       ; LLVM runtimes ; LICENSE-LLVM.txt
 ^libmd4c                                                           ; md4c ; LICENSE-md4c.txt
 
-# The software OpenGL renderer of the Windows packages, in bin/mesa: Mesa's WGL driver (MSYS2's mesa
-# package) and the LLVM, SPIRV-Tools and TRE DLLs that it needs (their MSYS2 packages' licence files
-# are also in docs/licenses)
-^opengl32\.dll$|^libgallium_wgl\.dll$                               ; Mesa software OpenGL renderer ; LICENSE-Mesa.txt
-^libLLVM-[0-9]                                                     ; Mesa software OpenGL renderer ; LICENSE-LLVM.txt
-^libSPIRV-Tools                                                    ; SPIRV-Tools ; LICENSE-Apache-2.0.txt
-^libsystre-|^libtre-                                               ; TRE ; LICENSE-TRE.txt
+# The software OpenGL renderer of the Windows packages, in bin/mesa: osmesa-install's Mesa WGL build,
+# with LLVM (and on x86_64 winpthreads) linked statically (its own licence files are also in
+# docs/licenses/mesa-wgl)
+^opengl32\.dll$|^libgallium_wgl\.dll$                               ; Mesa software OpenGL renderer ; LICENSE-Mesa.txt LICENSE-LLVM.txt
 
 # openfx-io
 ^libOpenImageIO                                                    ; OpenImageIO ; LICENSE-OpenImageIO.txt

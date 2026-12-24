@@ -2,7 +2,7 @@
 # Unit test of check-bundled-licenses.sh, on made-up packages and licence lists, and on the real
 # lists (bundled-libraries.txt, components/README.md and Gui/GuiResources.qrc must agree), and
 # checks that components/LICENSE-Mesa.txt is the licence of the Mesa of the Linux SDK, the Windows
-# osmesa package and the macOS SDK. Run it after changing check-bundled-licenses.sh or the lists (BASH_UNDER_TEST=/bin/bash runs the
+# osmesa package, the macOS SDK and the Windows WGL builds. Run it after changing check-bundled-licenses.sh or the lists (BASH_UNDER_TEST=/bin/bash runs the
 # script with another bash, e.g. macOS' bash 3.2).
 set -euo pipefail
 
@@ -130,19 +130,21 @@ else
 fi
 
 # LICENSE-Mesa.txt is the licence of the Mesa that Shadertoy links (the Linux SDK's, the Windows
-# osmesa package's and the macOS SDK's, tools/tart/provision.sh): bump it with Mesa (docs/license.rst,
-# licenses/ and the notices of the new version)
+# osmesa package's and the macOS SDK's, tools/tart/provision.sh) and the Windows WGL builds'
+# (MESA_WGL_TAG of build-Windows-installer.sh): bump it with Mesa (docs/license.rst, licenses/ and
+# the notices of the new version)
 root=$(cd "$here/../.." && pwd)
 mesa_lic=$(sed -n '1s/^Mesa \([0-9.]*\) .*/\1/p' "$here/components/LICENSE-Mesa.txt")
 mesa_linux=$(sed -n 's/^OSMESA_VERSION=\([0-9.]*\).*/\1/p' "$root/tools/jenkins/include/scripts/pkg/osmesa.sh")
 mesa_windows=$(sed -n 's/^_osmesa=\([0-9.]*\).*/\1/p' "$root/tools/MINGW-packages/mingw-w64-osmesa/PKGBUILD")
 mesa_macos=$(sed -n 's/^osmesa_version=\([0-9.]*\).*/\1/p' "$root/tools/tart/provision.sh")
+mesa_wgl=$(sed -n 's/^MESA_WGL_TAG=osmesa-mesa-\([0-9.]*\)-.*/\1/p' "$root/tools/jenkins/build-Windows-installer.sh")
 if [ -n "$mesa_lic" ] && [ "$mesa_lic" = "$mesa_linux" ] && [ "$mesa_lic" = "$mesa_windows" ] &&
-       [ "$mesa_lic" = "$mesa_macos" ] &&
+       [ "$mesa_lic" = "$mesa_macos" ] && [ "$mesa_lic" = "$mesa_wgl" ] &&
        grep -q -x 'docs/license.rst' "$here/components/LICENSE-Mesa.txt"; then
     echo "PASS LICENSE-Mesa.txt is the licence of Mesa $mesa_lic"
 else
-    echo "FAIL LICENSE-Mesa.txt: Mesa '$mesa_lic', the Linux SDK has '$mesa_linux', the Windows osmesa package '$mesa_windows', the macOS SDK '$mesa_macos' (and the file must have Mesa's docs/license.rst)"
+    echo "FAIL LICENSE-Mesa.txt: Mesa '$mesa_lic', the Linux SDK has '$mesa_linux', the Windows osmesa package '$mesa_windows', the macOS SDK '$mesa_macos', the Windows WGL builds '$mesa_wgl' (and the file must have Mesa's docs/license.rst)"
     failed=1
 fi
 

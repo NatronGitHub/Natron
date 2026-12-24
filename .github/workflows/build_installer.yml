@@ -147,14 +147,12 @@ jobs:
           # pacman_repo_run_id, instead of building it locally for hours
           NATRON_REPO_NO_LOCAL_BUILD=1 ${GITHUB_WORKSPACE}/.github/workflows/install_natron_pacman_repo.sh ${GITHUB_WORKSPACE} ${GITHUB_WORKSPACE}/natron_pacman_repo
           # gtest (Google Test, for Tests.exe) is a dependency of natron-build-deps-common 2026.11-6, which
-          # the package repository zips up to 20261126-2 predate, and mesa (the software OpenGL that the
-          # packages bundle, build-Windows-installer.sh) one of 2026.11-10, which no published zip has yet:
-          # also install them by name (MSYS2's packages)
-          pacman -S --needed --noconfirm --overwrite "*" ${MINGW_PACKAGE_PREFIX}-natron-build-deps-${SDK_FLAVOUR} ${MINGW_PACKAGE_PREFIX}-gtest ${MINGW_PACKAGE_PREFIX}-mesa
+          # the package repository zips up to 20261126-2 predate: also install it by name (MSYS2's package)
+          pacman -S --needed --noconfirm --overwrite "*" ${MINGW_PACKAGE_PREFIX}-natron-build-deps-${SDK_FLAVOUR} ${MINGW_PACKAGE_PREFIX}-gtest
           # With --noconfirm, pacman silently skips a target whose dependencies
           # cannot be resolved and exits 0: check that it was really installed.
-          if ! pacman -Q ${MINGW_PACKAGE_PREFIX}-natron-build-deps-${SDK_FLAVOUR} ${MINGW_PACKAGE_PREFIX}-gtest ${MINGW_PACKAGE_PREFIX}-mesa; then
-            echo "::error::${MINGW_PACKAGE_PREFIX}-natron-build-deps-${SDK_FLAVOUR}, ${MINGW_PACKAGE_PREFIX}-gtest or ${MINGW_PACKAGE_PREFIX}-mesa could not be installed (unresolvable dependencies, see above)"
+          if ! pacman -Q ${MINGW_PACKAGE_PREFIX}-natron-build-deps-${SDK_FLAVOUR} ${MINGW_PACKAGE_PREFIX}-gtest; then
+            echo "::error::${MINGW_PACKAGE_PREFIX}-natron-build-deps-${SDK_FLAVOUR} or ${MINGW_PACKAGE_PREFIX}-gtest could not be installed (unresolvable dependencies, see above)"
             exit 1
           fi
 
@@ -662,18 +660,20 @@ jobs:
         # then tells Qt to use it (#2890). Qt's OpenGL log (QT_LOGGING_RULES=qt.qpa.gl=true; on
         # stderr, not the debugger stream of a program without a console window, with
         # QT_FORCE_STDERR_LOGGING=1) in each test's log says which OpenGL Qt used; the step prints
-        # them and fails unless they are all llvmpipe. Both zips have it (bin/mesa: MSYS2's Mesa and
-        # the DLLs it needs, every one of them copied). The uploads and the result check after this
-        # step still run (their if: has !cancelled()).
+        # them and fails unless they are all llvmpipe. Both zips have it (bin/mesa: osmesa-install's
+        # Mesa WGL build, opengl32.dll and libgallium_wgl.dll, both copied). The uploads and the
+        # result check after this step still run (their if: has !cancelled()).
         if: ${{ !cancelled() && steps.natron_tests.outcome == 'success' }}
         timeout-minutes: 60
         run: |
           APP=/c/nt/${NAME}
           SYS=$(cygpath -u -S)
-          if [ ! -f "${APP}/bin/mesa/opengl32.dll" ]; then
-            echo "::error::the zip has no bin/mesa/opengl32.dll"; exit 1
-          fi
-          # (every DLL of bin/mesa: a Mesa opengl32.dll may need others, such as libgallium_wgl.dll)
+          for f in opengl32.dll libgallium_wgl.dll; do
+            if [ ! -f "${APP}/bin/mesa/${f}" ]; then
+              echo "::error::the zip has no bin/mesa/${f}"; exit 1
+            fi
+          done
+          # (every DLL of bin/mesa, as users are told to)
           cp "${APP}"/bin/mesa/*.dll "${APP}/bin/"
           # pytest, which drives openfx-misc's suite, in a virtual environment of the Python of the
           # step above (not Natron's)
@@ -689,7 +689,7 @@ jobs:
           taskkill -f -im Natron.exe -t > /dev/null 2>&1 || true
           taskkill -f -im NatronRenderer.exe -t > /dev/null 2>&1 || true
           # the OpenGL renderers that the GUI tests got, from Qt's log: the zip's software OpenGL must run on the
-          # CPU (llvmpipe), not on the runner's GPU through Mesa's d3d12 or zink driver (Global/SoftwareOpenGL.h)
+          # CPU (llvmpipe), not on the Microsoft Basic Render Driver (the system's opengl32.dll)
           gl=$(grep -rh --include=log.txt 'qt.qpa.gl: create OpenGL:' results/"${NAME}"-plugins-* | sed 's/ default ContextFormat.*//' | sort | uniq -c || true)
           echo "OpenGL renderers of the GUI tests:"
           echo "${gl}"
