@@ -521,9 +521,10 @@ The workflows are described in :doc:`github-builds`; the rules are:
   OpenEXR 3.5, OpenColorIO 2.6, gcc 14.2). The pinned macOS SDKs, and the
   packages built with them, conform too (Python 3.11, Boost 1.91, OpenEXR
   3.5, OpenColorIO 2.6, NumPy 2.4); the Python 3.13
-  and 3.14 that MacPorts installs there are build tools only. OpenColorIO is
-  an overlay port, but OpenEXR and NumPy come from upstream MacPorts without
-  a pin, so a macOS SDK update must check their versions. The qt6 SDKs,
+  and 3.14 that MacPorts installs there are build tools only. OpenColorIO and
+  NumPy are overlay ports (NumPy pinned to 2.4), but OpenEXR comes from
+  upstream MacPorts without a pin, so a macOS SDK update must check its
+  version. The qt6 SDKs,
   which only RB-2.7's Qt 6 builds use, conform as well, with Python 3.13 as
   the Python that they ship on macOS and Linux, except for Qt and PySide6
   6.12, the Qt 6 exception above. The Windows Qt 5 packages conform too:
