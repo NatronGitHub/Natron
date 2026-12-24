@@ -12,9 +12,11 @@ section such as:
     #### New features
     - Python: `Effect.foo()` does bar. #1234
 
-or with "none" when the PR needs no entry. The lines are grouped under
-headings ("Heading:" lines or "#### Heading" sub-headings; a "### Heading"
-or "**Heading**" line only if it is a known heading) that name the
+or with "none" when the PR needs no entry (a reason may follow, in
+parentheses, or after a colon on a line without a bullet). The lines
+are grouped under headings ("Heading:" lines or "#### Heading"
+sub-headings; a "### Heading" or "**Heading**" line only if it is a
+known heading) that name the
 "### Heading" sections of the topmost version of CHANGELOG.md (for 2.6.0:
 New features, Known issues, Changes, Plugins), compared without regard to
 case. HEADING_ALIASES are other names of these headings (e.g. "Fixes"), and
@@ -104,7 +106,10 @@ _COLON_HEADING_RE = re.compile(r'^(?:\*\*)?(?P<name>[^-*#\s][^:]*?):(?:\*\*)?$')
 _BOLD_HEADING_RE = re.compile(r'^\*\*(?P<name>[^*:]+)\*\*$')
 _LEVEL3_HEADING_RE = re.compile(r'^###\s+(?P<name>.+?)\s*#*$')
 _BULLET_RE = re.compile(r'^[-*]\s+(?P<text>\S.*)$')
-_NONE_RE = re.compile(r'^(?:[-*]\s+)?none\.?$', re.IGNORECASE)
+# "none", optionally with its reason: "none (tests only)", "none: tests only".
+# The colon form has no bullet: "- None: ..." is a line about an option None.
+_NONE_RE = re.compile(
+    r'^(?:(?:[-*]\s+)?none(?:\.|\s*\(.*\)\.?)?|none:\s.*)$', re.IGNORECASE)
 _FENCE_RE = re.compile(r'^\s*(```|~~~)')
 # The line that ends every PR description, after its CHANGELOG section
 # (guidelines.rst, "Commits"): not a CHANGELOG line.

@@ -71,6 +71,27 @@ class ParseTest(unittest.TestCase):
         self.assertTrue(section.none)
         self.assertEqual(section.entries, [])
 
+    def test_none_with_a_reason(self):
+        for line in ('none (tests only)', 'None (both bugs are in weekly '
+                     'builds only).', 'none: tests only', '- none (CI)'):
+            with self.subTest(line=line):
+                section = cc.parse_changelog_section(
+                    f'### CHANGELOG\n\n{line}\n\nAssisted-by: X/Y\n')
+                self.assertTrue(section.none)
+                self.assertEqual(section.unparsed, [])
+        # A line about an option named None is a line, not "none".
+        section = cc.parse_changelog_section(
+            '### CHANGELOG\nPlugins:\n- None: an option.\n')
+        self.assertFalse(section.none)
+        self.assertEqual(len(section.entries), 1)
+        # A line that only starts with the word is not "none".
+        section = cc.parse_changelog_section(
+            '### CHANGELOG\nChanges:\n- None of the nodes crash. #5\n'
+            'nonexistent\n')
+        self.assertFalse(section.none)
+        self.assertEqual(section.unparsed, ['nonexistent'])
+        self.assertEqual(len(section.entries), 1)
+
     def test_missing(self):
         self.assertFalse(
             cc.parse_changelog_section(_read('pr_missing.md')).found)

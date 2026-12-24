@@ -275,7 +275,9 @@ holds its lines, each under the heading of ``CHANGELOG.md`` it belongs to
 (for 2.6.0: ``New features``, ``Known issues``, ``Changes``, ``Plugins``),
 written either as ``Changes:`` or as ``#### Changes``. A pull request that
 users won't notice (refactoring, tests, CI, documentation only) says
-``none``::
+``none``, which a reason may follow (``none (tests only)``, or ``none: tests
+only`` on a line without a bullet). ``Fixes #N`` lines go before the
+section, not inside it::
 
     ### CHANGELOG
 
