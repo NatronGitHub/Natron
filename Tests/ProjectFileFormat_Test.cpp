@@ -1064,11 +1064,12 @@ TEST(ProjectFileFormat, Natron25Project)
     project->resetProject();
 }
 
-// The projects of Natron 2.5 (KnobSerialization 14) and of RB-2.6 before the keyframe strings (15) save the strings of
-// the keyframes of a String param by integer time ("StringsAnimation", Tests/data/StringAnimation.py): they load with
+// The projects of Natron 2.5 (KnobSerialization 14) save the strings of the keyframes of a String param by integer time
+// ("StringsAnimation"; Tests/data/StringAnimation-2.5.ntp is ProjectFileFormat-2.5.ntp with its param myString animated
+// by hand in the layout that Natron 2.5 writes, its curve values the stale indices of older versions): they load with
 // their strings, the keyframe at 12.5 included, whose string was saved at 12, and the keyframe at 3, inserted between
 // the others (#1290: its curve value is wrong in the 2.5 file). Saved again, then loaded, they keep them, at the exact
-// times ("KeyframeStrings").
+// times ("KeyframeStrings", KnobSerialization 15).
 TEST(ProjectFileFormat, OlderStringAnimation)
 {
     if ( dataDir().isEmpty() ) {
@@ -1085,7 +1086,7 @@ TEST(ProjectFileFormat, OlderStringAnimation)
         const char* file;
         const char* node;
     };
-    const Case cases[] = { { "StringAnimation-2.5.ntp", "Group1" }, { "StringAnimation-2.6.ntp", "Dot1" } };
+    const Case cases[] = { { "StringAnimation-2.5.ntp", "Group1" } };
     for (const Case& c : cases) {
         SCOPED_TRACE(c.file);
         QTemporaryDir tmpDir;
@@ -1111,6 +1112,19 @@ TEST(ProjectFileFormat, OlderStringAnimation)
                 const QByteArray again = readFile( dir + QString::fromUtf8("again.ntp") );
                 EXPECT_FALSE( again.contains("StringsAnimation") );
                 EXPECT_TRUE( again.contains("<KeyframeStrings>") );
+                // the knobs and the nodes of Natron 2.6 each have one serialization version for all their changes
+                // since Natron 2.5, which saved 14 and 15 (#3080): the version of the first knob and of the first
+                // node, whose class versions are saved with them
+                const QRegularExpressionMatch nodeVersion =
+                    QRegularExpression( QString::fromUtf8("version=\"([0-9]+)\">\\s*<Plugin_label>") )
+                    .match( QString::fromUtf8(again) );
+                ASSERT_TRUE( nodeVersion.hasMatch() );
+                EXPECT_EQ( QString::fromUtf8("16"), nodeVersion.captured(1) );
+                const QRegularExpressionMatch knobVersion =
+                    QRegularExpression( QString::fromUtf8("version=\"([0-9]+)\">\\s*<Name>[^<]*</Name>\\s*<Type>") )
+                    .match( QString::fromUtf8(again) );
+                ASSERT_TRUE( knobVersion.hasMatch() );
+                EXPECT_EQ( QString::fromUtf8("15"), knobVersion.captured(1) );
             }
         }
         project->resetProject();
@@ -2096,4 +2110,16 @@ TEST(ProjectFileFormat, LoadEventsDeferQuit)
     }
     EXPECT_EQ( 0, appPTR->getNestedEventLoopsCount() );
     project->resetProject();
+}
+
+// The user name saved in the project's author fields (#3003): when the user ID has no entry in the password
+// database (getpwuid() returns null, as in a container run with a numeric --user), it comes from the environment,
+// then from the numeric user ID, and is never empty. Natron used to crash at startup there.
+TEST(ProjectFileFormat, UserNameFallback)
+{
+    EXPECT_EQ( "alice", Project::chooseUserName( { "alice", "bob", "carol" }, "1000" ) );
+    EXPECT_EQ( "bob", Project::chooseUserName( { nullptr, "bob", "carol" }, "1000" ) );
+    EXPECT_EQ( "carol", Project::chooseUserName( { "", nullptr, "carol" }, "1000" ) );
+    EXPECT_EQ( "1000", Project::chooseUserName( { nullptr, "", nullptr }, "1000" ) );
+    EXPECT_EQ( "1000", Project::chooseUserName( {}, "1000" ) );
 }

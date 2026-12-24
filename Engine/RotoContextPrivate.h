@@ -79,6 +79,7 @@ CLANG_DIAG_ON(uninitialized)
 #define kRotoPaintFrameHoldMajorVersion 1
 #define kRotoPaintMergeMajorVersion 3
 #define kRotoPaintRotoMajorVersion 1
+#define kRotoPaintSwitchMajorVersion 1
 #define kRotoPaintTimeOffsetMajorVersion 2
 #define kRotoPaintTransformMajorVersion 2
 
@@ -844,9 +845,16 @@ public:
      * that operator, blends the tree upstream (A) with colorNode, a Constant of the colour of the item (B, opaque),
      * and the merge copies the result where the item is (it is masked by the item): see
      * RotoDrawableItem::refreshNodesConnections(). They are created when the item first gets a blending mode.
+     *
+     * When the operator is animated from blending modes to other operators (#2475), both trees are made, and the
+     * merge picks one at each frame: blendMaskNode, a Merge (copy, masked by the item), copies the blend of blendNode
+     * over the tree upstream where the item is, and switchNode, a Switch keyed with the operator, gives the merge
+     * blendMaskNode at the frames of a blending mode, where the merge copies it, and the effect node at the others,
+     * where it merges it with the operator of the frame.
      */
     NodePtr effectNode;
     NodePtr colorNode, blendNode;
+    NodePtr blendMaskNode, switchNode;
     NodePtr mergeNode;
     NodePtr timeOffsetNode, frameHoldNode;
     double overlayColor[4]; //< the color the shape overlay should be drawn with, defaults to smooth red
@@ -909,6 +917,8 @@ public:
         : effectNode()
         , colorNode()
         , blendNode()
+        , blendMaskNode()
+        , switchNode()
         , mergeNode()
         , timeOffsetNode()
         , frameHoldNode()

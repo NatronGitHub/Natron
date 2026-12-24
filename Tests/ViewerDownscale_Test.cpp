@@ -20,7 +20,7 @@
 // frames at one level, a coarser level (zooming out) uses the same frame at the finer level if it's already cached
 // (the node cache downscales it), without rendering the graph, and the downscaled image is the image rendered at that
 // level. The same holds for any node rendered at a render scale below 1, not only the Viewer's input.
-// Also the progress that a playback of the same headless Viewer reports (ViewerPlayback).
+// Also the progress that a playback of the same headless Viewer reports, and the frame it starts from (ViewerPlayback).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -31,9 +31,13 @@
 #include "Global/Macros.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstdlib>
+#include <functional>
+#include <limits>
 #include <list>
 #include <map>
 #include <memory>
@@ -54,7 +58,6 @@
 #include "Engine/EffectInstance.h"
 #include "Engine/Image.h"
 #include "Engine/KnobTypes.h"
-#include "Engine/LibraryBinary.h"
 #include "Engine/Node.h"
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/Plugin.h"
@@ -309,42 +312,6 @@ renderViewerFrame(ViewerInstance* viewer,
     return viewer->renderViewer(ViewIdx(0), false, true, viewerHash, true, NodePtr(), true, args, ViewerCurrentFrameRequestSchedulerStartArgsPtr(), stats);
 }
 
-// The Viewer plug-in is not registered in background mode (AppManager::loadBuiltinNodePlugins()): the test registers
-// it, for internal use only, and creates the Viewer out of the project (in the project, AppInstance::createNode() keeps
-// the Viewers of background mode without a node).
-
-NodePtr
-createHeadlessViewer(const AppInstancePtr& app)
-{
-    static Plugin* plugin = 0;
-
-    if (!plugin) {
-        try {
-            plugin = appPTR->getPluginBinary(QString::fromUtf8(PLUGINID_NATRON_VIEWER), -1, -1, false);
-        } catch (const std::exception &) {
-        }
-    }
-
-    if (!plugin) {
-        std::map<std::string, void (*)()> functions;
-        functions.insert(std::make_pair("BuildEffect", (void (*)()) & ViewerInstance::BuildEffect));
-        plugin = appPTR->registerPlugin(QString(), QStringList() << QString::fromUtf8("Other") << QString::fromUtf8("Test"),
-                                        QString::fromUtf8(PLUGINID_NATRON_VIEWER), QString::fromUtf8("ViewerDownscaleTestViewer"),
-                                        QString(), QStringList(), false, false, new LibraryBinary(functions), false,
-                                        ViewerInstance::kMajorVersion, ViewerInstance::kMinorVersion, false);
-        plugin->setForInternalUseOnly(true);
-    }
-
-    CreateNodeArgs args(PLUGINID_NATRON_VIEWER, app->getProject());
-    args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
-    args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
-    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
-    args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
-    args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
-
-    return app->createNode(args);
-}
-
 // The project of the tests, with an odd size (so that the coarser levels have pixels across the edges of the
 // image), restored at the end of the test
 class OddProjectFormat
@@ -379,7 +346,7 @@ class TestViewer
 public:
     TestViewer(const AppInstancePtr& app,
                const NodePtr& input)
-        : _node( createHeadlessViewer(app) )
+        : _node( NatronTest::createHeadlessViewer(app) )
         , _ui( app->getTimeLine() )
     {
         if (_node) {
@@ -514,6 +481,8 @@ compareImages(const Image& a,
 // the odd-sized image, so that neither that node nor the nodes above it render.
 TEST(ViewerDownscale, ZoomOutFromNodeCacheRendersNoNode)
 {
+    // what the renders print: in background mode, a persistent message is only printed
+    NatronTestPlugin::PrintedMessages printed;
     if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginParams }) ) {
         return;
     }
@@ -556,7 +525,7 @@ TEST(ViewerDownscale, ZoomOutFromNodeCacheRendersNoNode)
     // the test plug-ins write their output: a node whose output contained NaN values (uninitialised memory) would
     // have a persistent warning
     for (const NodePtr& node : { generator, filterA, filterB }) {
-        EXPECT_FALSE( node->hasPersistentMessage() ) << node->getScriptName_mt_safe();
+        EXPECT_FALSE( printed.hasPersistentMessage(node) ) << node->getScriptName_mt_safe();
     }
 }
 
@@ -635,6 +604,8 @@ TEST(ViewerDownscale, ZoomOutOfOpaqueImageStaysOpaque)
 // mipmap level 0 caches A; rendering C at levels 1 and 2 then renders C only.
 TEST(ViewerDownscale, NodeCachedAtFinerScaleIsNotRenderedAgain)
 {
+    // what the renders print: in background mode, a persistent message is only printed
+    NatronTestPlugin::PrintedMessages printed;
     if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginParams }) ) {
         return;
     }
@@ -677,7 +648,7 @@ TEST(ViewerDownscale, NodeCachedAtFinerScaleIsNotRenderedAgain)
     }
     // no NaN values from uninitialised memory (see ZoomOutFromNodeCacheRendersNoNode)
     for (const NodePtr& node : { generator, filterA, filterB, filterC }) {
-        EXPECT_FALSE( node->hasPersistentMessage() ) << node->getScriptName_mt_safe();
+        EXPECT_FALSE( printed.hasPersistentMessage(node) ) << node->getScriptName_mt_safe();
     }
 }
 
@@ -800,7 +771,7 @@ TEST(ViewerDownscale, CoarserImageLacksPixelsTheFinerImageDoesNotCover)
     NodePtr node = nodes.create(kNatronTestPluginParams);
     ASSERT_TRUE( bool(node) );
     EffectInstancePtr effect = node->getEffectInstance();
-    const ImageKey key( node.get(), 0x2595259525952596ULL, false, 1., ViewIdx(0), 1., false, false );
+    const ImageKey key( node.get(), 0x2595259525952596ULL, false, 1., ViewIdx(0), 1., false, false, false );
     const RectD rod(0., 0., 201., 101.);
     const ImagePlaneDesc rgba = ImagePlaneDesc::getRGBAComponents();
     // the finer image, rendered over its bottom-left corner only
@@ -858,7 +829,7 @@ TEST(ViewerDownscale, DiskCacheImageAtFinerScaleIsDownscaledOnDisk)
     NodePtr diskCache = nodes.create(PLUGINID_NATRON_DISKCACHE);
     ASSERT_TRUE( bool(diskCache) );
     EffectInstancePtr effect = diskCache->getEffectInstance();
-    const ImageKey key( diskCache.get(), 0x2595259525952595ULL, false, 1., ViewIdx(0), 1., false, false );
+    const ImageKey key( diskCache.get(), 0x2595259525952595ULL, false, 1., ViewIdx(0), 1., false, false, false );
     const RectD rod(0., 0., 201., 101.);
     const ImagePlaneDesc rgba = ImagePlaneDesc::getRGBAComponents();
     {
@@ -996,4 +967,497 @@ TEST(ViewerPlayback, ProgressIsThePartOfTheRangeShown)
     for (const std::pair<const int, double>& p : progress->byFrame) {
         EXPECT_DOUBLE_EQ(p.first / 4., p.second) << "frame " << p.first;
     }
+}
+
+namespace {
+// The frames that a playback of a headless Viewer shows (RenderEngine::frameRendered, emitted by the scheduler thread)
+struct ShownFrames
+{
+    std::mutex mutex;
+    std::condition_variable cond;
+    std::vector<int> frames;
+    bool ended = false; // a run ended, not aborted
+    int finished = 0; // the runs that finished, ended or aborted
+    // a frame at which the scheduler thread, which emits frameRendered, waits once until the main thread sets
+    // released (INT_MIN: none)
+    int holdAt = std::numeric_limits<int>::min();
+    bool held = false;
+    bool released = false;
+    bool heldUntilReleased = false; // the wait at holdAt ended with released, not on its timeout
+};
+
+// Records the frames shown by engine's playback while it exists
+class ShownFramesRecorder
+{
+public:
+    explicit ShownFramesRecorder(const RenderEnginePtr& engine)
+        : shown( std::make_shared<ShownFrames>() )
+    {
+        std::shared_ptr<ShownFrames> s = shown;
+        _r.reset( new NatronTest::ConnectionGuard( QObject::connect( engine.get(), &RenderEngine::frameRendered, [s](int time, double) {
+            std::unique_lock<std::mutex> l(s->mutex);
+            s->frames.push_back(time);
+            if ( (time == s->holdAt) && !s->held ) {
+                s->held = true;
+                s->cond.notify_all();
+                s->heldUntilReleased = s->cond.wait_for( l, std::chrono::seconds(10), [&s] { return s->released; } );
+            }
+        } ) ) );
+        _f.reset( new NatronTest::ConnectionGuard( QObject::connect( engine.get(), &RenderEngine::renderFinished, [s](int retCode) {
+            std::lock_guard<std::mutex> l(s->mutex);
+            s->ended = s->ended || (retCode == 0);
+            ++s->finished;
+        } ) ) );
+    }
+
+    std::vector<int> frames()
+    {
+        std::lock_guard<std::mutex> l(shown->mutex);
+
+        return shown->frames;
+    }
+
+    // Processes the events until the playback ends, or has shown count frames (count > 0); false on a timeout
+    bool waitFor(std::size_t count)
+    {
+        return processEventsUntil([count](const ShownFrames& s) {
+            return s.ended || ( (count > 0) && (s.frames.size() >= count) );
+        });
+    }
+
+    // Processes the events until a run ended or done(the frames shown) is true; false on a timeout
+    bool waitForFrames(const std::function<bool(const std::vector<int>&)>& done)
+    {
+        return processEventsUntil([&done](const ShownFrames& s) { return s.ended || done(s.frames); });
+    }
+
+    // Processes the events until the scheduler thread waits at holdAt; false on a timeout
+    bool waitForHold()
+    {
+        return processEventsUntil([](const ShownFrames& s) { return s.held; });
+    }
+
+    // Processes the events until count runs have finished (ended or aborted, e.g. by stopPlayback()), so that no frame
+    // of them is shown after this recorder is gone; false on a timeout
+    bool waitForFinished(int count = 1)
+    {
+        return processEventsUntil([count](const ShownFrames& s) { return s.finished >= count; });
+    }
+
+    int finished()
+    {
+        std::lock_guard<std::mutex> l(shown->mutex);
+
+        return shown->finished;
+    }
+
+    bool heldUntilReleased()
+    {
+        std::lock_guard<std::mutex> l(shown->mutex);
+
+        return shown->heldUntilReleased;
+    }
+
+    std::shared_ptr<ShownFrames> shown;
+
+private:
+    // the scheduler thread displays each frame from the main thread's events, which are processed while waiting
+    bool processEventsUntil(const std::function<bool(const ShownFrames&)>& done)
+    {
+        QElapsedTimer timer;
+        timer.start();
+        for (;;) {
+            {
+                std::lock_guard<std::mutex> l(shown->mutex);
+                if ( done(*shown) ) {
+                    return true;
+                }
+            }
+            if (timer.elapsed() > 30000) {
+                return false;
+            }
+            QCoreApplication::processEvents();
+            QThread::msleep(1);
+        }
+    }
+
+    std::unique_ptr<NatronTest::ConnectionGuard> _r, _f;
+};
+} // anon namespace
+
+// A playback started while the timeline is out of the Viewer's frame range (#2856) starts at the nearest end of the
+// range (In before it, Out after it), in either direction, not at the frame of the timeline, then goes on as its
+// playback mode does at that end: played once, from after Out forward (or from before In backward) it shows that one
+// frame and ends. Before the fix, it showed the timeline's frame first, then went on in the range. Once mode ends;
+// Loop and Bounce are stopped after the frames checked.
+TEST(ViewerPlayback, StartOutOfTheRangeShowsTheRange)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    ASSERT_TRUE( bool(generator) );
+    TestViewer viewer(app, generator);
+    ASSERT_TRUE( viewer.isValid() );
+    RenderEnginePtr engine = viewer.viewer()->getRenderEngine();
+    ASSERT_TRUE( bool(engine) );
+    const int previousMode = (int)engine->getPlaybackMode();
+    const SequenceTime previousTime = app->getTimeLine()->currentFrame();
+
+    const struct
+    {
+        const char* name;
+        PlaybackModeEnum mode;
+        int first, last; // the viewer's range
+        int timelineFrame;
+        RenderDirectionEnum direction;
+        std::vector<int> shown; // all the frames shown (Once), or the first ones
+    } cases[] = {
+        { "once, forward, before the range", ePlaybackModeOnce, 1, 4, -2, eRenderDirectionForward, { 1, 2, 3, 4 } },
+        { "once, forward, after the range", ePlaybackModeOnce, 1, 4, 10, eRenderDirectionForward, { 4 } },
+        { "once, backward, before the range", ePlaybackModeOnce, 1, 4, -2, eRenderDirectionBackward, { 1 } },
+        { "once, backward, after the range", ePlaybackModeOnce, 1, 4, 10, eRenderDirectionBackward, { 4, 3, 2, 1 } },
+        { "once, forward, before a range of one frame", ePlaybackModeOnce, 3, 3, -2, eRenderDirectionForward, { 3 } },
+        { "once, backward, after a range of one frame", ePlaybackModeOnce, 3, 3, 10, eRenderDirectionBackward, { 3 } },
+        { "loop, forward, after the range", ePlaybackModeLoop, 1, 4, 10, eRenderDirectionForward, { 4, 1, 2, 3, 4 } },
+        { "loop, backward, before the range", ePlaybackModeLoop, 1, 4, -2, eRenderDirectionBackward, { 1, 4, 3, 2, 1 } },
+        { "bounce, forward, after the range", ePlaybackModeBounce, 1, 4, 10, eRenderDirectionForward, { 4, 3, 2, 1, 2 } },
+        { "bounce, backward, before the range", ePlaybackModeBounce, 1, 4, -2, eRenderDirectionBackward, { 1, 2, 3, 4, 3 } },
+    };
+    for (const auto& c : cases) {
+        viewer.ui().firstFrame = c.first;
+        viewer.ui().lastFrame = c.last;
+        engine->setPlaybackMode( (int)c.mode );
+        app->getTimeLine()->seekFrame(c.timelineFrame, false, NULL, eTimelineChangeReasonOtherSeek);
+        std::vector<int> shown;
+        {
+            ShownFramesRecorder recorder(engine);
+            engine->renderFromCurrentFrame( false, std::vector<ViewIdx>( 1, ViewIdx(0) ), c.direction );
+            const bool once = (c.mode == ePlaybackModeOnce);
+            EXPECT_TRUE( recorder.waitFor(once ? 0 : c.shown.size()) ) << c.name << ": the playback did not end";
+            engine->stopPlayback();
+            EXPECT_TRUE( recorder.waitForFinished() ) << c.name << ": the playback did not finish";
+            shown = recorder.frames();
+            if (!once) {
+                shown.resize( std::min( shown.size(), c.shown.size() ) );
+            }
+        }
+        EXPECT_EQ(c.shown, shown) << c.name;
+        if (c.mode == ePlaybackModeOnce) {
+            // the timeline follows the playback into the range, to the last frame shown
+            EXPECT_EQ( c.shown.back(), (int)app->getTimeLine()->currentFrame() ) << c.name;
+        }
+    }
+    engine->setPlaybackMode(previousMode);
+    app->getTimeLine()->seekFrame(previousTime, false, NULL, eTimelineChangeReasonOtherSeek);
+}
+
+// The restarts of a playback (RenderEngine::renderCurrentFrame() during the playback, as a seek or a parameter change
+// does) and the viewer's range (#2856):
+// - a seek out of the range during the playback shows the frame sought (it is not moved into the range, which only a
+//   start does), then the playback goes on as from that frame: past the end in the direction of the playback, in Once
+//   mode, it ends; before it, the playback goes on from that end itself, not one frame past it. A seek goes on in
+//   the direction the playback was going after the frame displayed: a bounce that has turned around goes on the
+//   new way;
+// - after the In or Out point moved during the playback, leaving the frame displayed out of the range, a restart goes
+//   on from the nearest end of the range, as a start does: in Once mode, if that end is the last one in the direction
+//   of the playback, it shows that frame and ends, else it plays the range on;
+// - a restart before the first frame of a start out of the range is shown (a parameter change at once, the timeline
+//   still where the start found it) starts at the nearest end of the range too, as the start does.
+// The first run waits at a frame shown until the main thread has changed the timeline or the range and restarted it.
+TEST(ViewerPlayback, RestartAndTheRange)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    ASSERT_TRUE( bool(generator) );
+    TestViewer viewer(app, generator);
+    ASSERT_TRUE( viewer.isValid() );
+    RenderEnginePtr engine = viewer.viewer()->getRenderEngine();
+    ASSERT_TRUE( bool(engine) );
+    const int previousMode = (int)engine->getPlaybackMode();
+    const SequenceTime previousTime = app->getTimeLine()->currentFrame();
+
+    const int none = std::numeric_limits<int>::min();
+    const struct
+    {
+        const char* name;
+        PlaybackModeEnum mode;
+        RenderDirectionEnum direction; // the playback starts in the range 1-4, at 1 forward, at 4 backward
+        int holdAt; // the frame shown when the main thread changes the timeline or the range
+        int seekTo; // the frame sought then, or none
+        int newFirst, newLast; // the In and Out points set then
+        std::vector<int> shown; // all the frames shown (Once), or the first ones
+    } cases[] = {
+        // 1 and 2 shown, then a seek to 10 (Once, forward: it ends there). A seek is not moved into the range (only a
+        // start is)
+        { "once, forward, seek after", ePlaybackModeOnce, eRenderDirectionForward, 2, 10, 1, 4, { 1, 2, 10 } },
+        // a seek to -2, then on from 1, the In point itself, not from 2
+        { "once, forward, seek before", ePlaybackModeOnce, eRenderDirectionForward, 2, -2, 1, 4, { 1, 2, -2, 1, 2, 3, 4 } },
+        // a seek to 10 playing backward, then on from 4, the Out point itself, not from 3
+        { "once, backward, seek after", ePlaybackModeOnce, eRenderDirectionBackward, 3, 10, 1, 4, { 4, 3, 10, 4, 3, 2, 1 } },
+        // a seek to 10: the bounce turns at 4, the Out point itself, not at 3
+        { "bounce, forward, seek after", ePlaybackModeBounce, eRenderDirectionForward, 2, 10, 1, 4, { 1, 2, 10, 4, 3, 2 } },
+        // a seek to -2 in a loop, then on from 1, the In point itself, not from 2
+        { "loop, forward, seek before", ePlaybackModeLoop, eRenderDirectionForward, 2, -2, 1, 4, { 1, 2, -2, 1, 2, 3 } },
+        // a seek to 10 in a backward loop, then on from 4, the Out point itself, not from 3
+        { "loop, backward, seek after", ePlaybackModeLoop, eRenderDirectionBackward, 3, 10, 1, 4, { 4, 3, 10, 4, 3, 2 } },
+        // a seek to -2 in a backward bounce: it turns at 1, the In point itself, not at 2
+        { "bounce, backward, seek before", ePlaybackModeBounce, eRenderDirectionBackward, 3, -2, 1, 4, { 4, 3, -2, 1, 2, 3 } },
+        // the Out point moved to 2 while frame 3 is shown: on from 2, the nearest end, which ends a forward playback
+        // played once
+        { "once, forward, Out moved before", ePlaybackModeOnce, eRenderDirectionForward, 3, none, 1, 2, { 1, 2, 3, 2 } },
+        // the Out point moved to 2 while frame 3 is shown: on from 2, the nearest end, through the rest of the range
+        { "once, backward, Out moved before", ePlaybackModeOnce, eRenderDirectionBackward, 3, none, 1, 2, { 4, 3, 2, 1 } },
+        // the In point moved to 3 while frame 2 is shown: on from 3, the nearest end, which ends a backward playback
+        // played once
+        { "once, backward, In moved after", ePlaybackModeOnce, eRenderDirectionBackward, 2, none, 3, 4, { 4, 3, 2, 3 } },
+        // the In point moved to 3 while frame 2 is shown: on from 3, the nearest end, through the rest of the range
+        { "once, forward, In moved after", ePlaybackModeOnce, eRenderDirectionForward, 2, none, 3, 4, { 1, 2, 3, 4 } },
+        // the Out point moved to 2 while frame 3 is shown: on from 2, the nearest end, then the loop goes on at 1
+        { "loop, forward, Out moved before", ePlaybackModeLoop, eRenderDirectionForward, 3, none, 1, 2, { 1, 2, 3, 2, 1, 2 } },
+        // the Out point moved to 3 while frame 4 is shown: on from 3, the nearest end, where the bounce turns
+        { "bounce, forward, Out moved before", ePlaybackModeBounce, eRenderDirectionForward, 4, none, 1, 3, { 1, 2, 3, 4, 3, 2, 1 } },
+        // a seek to 3 while frame 1 is shown, in a bounce started backward that turns there: on forward from 3, the way
+        // the bounce goes after 1, not backward, the way it started
+        { "bounce, backward, seek, turned", ePlaybackModeBounce, eRenderDirectionBackward, 1, 3, 1, 4, { 4, 3, 2, 1, 3, 4, 3 } },
+    };
+    for (const auto& c : cases) {
+        const bool forward = (c.direction == eRenderDirectionForward);
+        const bool once = (c.mode == ePlaybackModeOnce);
+        engine->setPlaybackMode( (int)c.mode );
+        viewer.ui().firstFrame = 1;
+        viewer.ui().lastFrame = 4;
+        app->getTimeLine()->seekFrame(forward ? 1 : 4, false, NULL, eTimelineChangeReasonOtherSeek);
+        std::vector<int> shown;
+        {
+            ShownFramesRecorder recorder(engine);
+            recorder.shown->holdAt = c.holdAt;
+            engine->renderFromCurrentFrame( false, std::vector<ViewIdx>( 1, ViewIdx(0) ), c.direction );
+            // the main thread processes its events meanwhile: the viewer shows each frame from them
+            EXPECT_TRUE( recorder.waitForHold() ) << c.name << ": frame " << c.holdAt << " was not shown";
+            viewer.ui().firstFrame = c.newFirst;
+            viewer.ui().lastFrame = c.newLast;
+            if (c.seekTo != none) {
+                app->getTimeLine()->seekFrame(c.seekTo, false, NULL, eTimelineChangeReasonOtherSeek);
+            }
+            engine->renderCurrentFrame(false, true);
+            engine->onCurrentFrameRenderRequestPosted(); // now, while the first run waits
+            {
+                std::lock_guard<std::mutex> l(recorder.shown->mutex);
+                recorder.shown->released = true;
+            }
+            recorder.shown->cond.notify_all();
+            // the restarted run ends (Once), or has shown the frames checked
+            EXPECT_TRUE( recorder.waitFor(once ? 0 : c.shown.size()) ) << c.name << ": the playback did not end";
+            EXPECT_TRUE( recorder.heldUntilReleased() ) << c.name << ": the hold at frame " << c.holdAt << " timed out";
+            // the restarted run, if it goes on, is stopped, and finished before the recorder is gone
+            const int finished = recorder.finished();
+            engine->stopPlayback();
+            if (!once) {
+                EXPECT_TRUE( recorder.waitForFinished(finished + 1) ) << c.name << ": the playback did not finish";
+            }
+            shown = recorder.frames();
+            if (!once) {
+                shown.resize( std::min( shown.size(), c.shown.size() ) );
+            }
+        }
+        EXPECT_EQ(c.shown, shown) << c.name;
+    }
+    engine->setPlaybackMode( (int)ePlaybackModeOnce );
+    {
+        // range 1-4, started forward from 10 and restarted before any frame is shown: the headless viewer shows each
+        // frame from the main thread's events, which are not processed until the restart. The restart waits until the
+        // start runs (a start still queued would make it return early, rendering nothing new). It exercises the
+        // restart path only when the start's first frame is not yet waiting to be shown; if it is, the start shows
+        // it, and the case expects the same frames without exercising that path
+        viewer.ui().firstFrame = 1;
+        viewer.ui().lastFrame = 4;
+        app->getTimeLine()->seekFrame(10, false, NULL, eTimelineChangeReasonOtherSeek);
+        std::vector<int> shown;
+        {
+            ShownFramesRecorder recorder(engine);
+            engine->renderFromCurrentFrame( false, std::vector<ViewIdx>( 1, ViewIdx(0) ), eRenderDirectionForward );
+            QElapsedTimer timer;
+            timer.start();
+            while ( !engine->isDoingSequentialRender() && (timer.elapsed() < 10000) ) {
+                QThread::msleep(1);
+            }
+            EXPECT_TRUE( engine->isDoingSequentialRender() ) << "restart before the first frame: the start did not run";
+            engine->renderCurrentFrame(false, true);
+            engine->onCurrentFrameRenderRequestPosted();
+            EXPECT_TRUE( recorder.waitFor(0) ) << "restart before the first frame: the playback did not end";
+            engine->stopPlayback();
+            EXPECT_TRUE( recorder.waitForFinished() ) << "restart before the first frame: the playback did not finish";
+            shown = recorder.frames();
+        }
+        // the nearest end, 4, once
+        EXPECT_EQ( std::vector<int>({ 4 }), shown ) << "restart before the first frame";
+    }
+    engine->setPlaybackMode(previousMode);
+    app->getTimeLine()->seekFrame(previousTime, false, NULL, eTimelineChangeReasonOtherSeek);
+}
+
+namespace {
+// The frames of shown from the last one before J, the frame at index atJ, without the repeats (the backward start shows
+// the frame displayed when J came), and without the frames that the forward playback had already requested when J
+// came, however many: from the last frame before the first backward step in the Viewer's range 3-8
+std::vector<int>
+framesFromTheBackwardStart(const std::vector<int>& shown,
+                           std::size_t atJ)
+{
+    std::vector<int> sinceJ;
+
+    for (std::size_t j = (atJ > 0 ? atJ - 1 : 0); j < shown.size(); ++j) {
+        if ( sinceJ.empty() || (sinceJ.back() != shown[j]) ) {
+            sinceJ.push_back(shown[j]);
+        }
+    }
+    std::size_t firstBackward = 0;
+    while ( (firstBackward + 1 < sinceJ.size()) &&
+            (sinceJ[firstBackward + 1] == ( (sinceJ[firstBackward] >= 8) ? 3 : sinceJ[firstBackward] + 1 )) ) {
+        ++firstBackward;
+    }
+
+    return std::vector<int>( sinceJ.begin() + firstBackward, sinceJ.end() );
+}
+} // anon namespace
+
+// J (play backward) during a forward playback, as ViewerTab::startBackward() does it (stopPlayback(), then a backward
+// start, queued while the forward playback is being aborted), with a parameter change right after it (#2452): the
+// playback goes on backward, frame after frame, in a loop through the Viewer's range 3-8, at the pace of the frame
+// rate, and doesn't stall. Repeated, since the parameter change may come while the start is queued, while it starts,
+// or once it has shown a frame; with a pause of a few milliseconds between J and the change in some iterations.
+TEST(ViewerPlayback, BackwardStartWithAParameterChangeGoesOn)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginParams }) ) {
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr params = nodes.create(kNatronTestPluginParams);
+    ASSERT_TRUE(generator && params);
+    ASSERT_TRUE( params->connectInput(generator, 0) );
+    KnobDoublePtr knob = std::dynamic_pointer_cast<KnobDouble>( params->getKnobByName("doubleFrom") );
+    ASSERT_TRUE( bool(knob) );
+    TestViewer viewer(app, params);
+    ASSERT_TRUE( viewer.isValid() );
+    viewer.ui().firstFrame = 3;
+    viewer.ui().lastFrame = 8;
+    RenderEnginePtr engine = viewer.viewer()->getRenderEngine();
+    ASSERT_TRUE( bool(engine) );
+    const int previousMode = (int)engine->getPlaybackMode();
+    const double previousFps = engine->getDesiredFPS();
+    const SequenceTime previousTime = app->getTimeLine()->currentFrame();
+    engine->setPlaybackMode( (int)ePlaybackModeLoop );
+    engine->setDesiredFPS(25.);
+    const std::vector<ViewIdx> views( 1, ViewIdx(0) );
+    const char* iterations = std::getenv("NATRON_TEST_BACKWARD_RESTART_ITERATIONS");
+    const int count = iterations ? std::atoi(iterations) : 8;
+    for (int i = 0; i < count; ++i) {
+        app->getTimeLine()->seekFrame(3, false, NULL, eTimelineChangeReasonOtherSeek);
+        std::vector<int> shown;
+        std::size_t atJ = 0;
+        bool goesOn = false;
+        {
+            ShownFramesRecorder recorder(engine);
+            engine->renderFromCurrentFrame(false, views, eRenderDirectionForward);
+            // the forward playback shows 3 frames, from 3: 3, 4, 5
+            EXPECT_TRUE( recorder.waitFor(3) ) << "iteration " << i << ": the forward playback did not show 3 frames";
+            // J
+            engine->stopPlayback();
+            engine->renderFromCurrentFrame(false, views, eRenderDirectionBackward);
+            atJ = recorder.frames().size();
+            if (i % 3 == 1) {
+                QThread::msleep(i % 7);
+            } else if (i % 3 == 2) {
+                QCoreApplication::processEvents();
+            }
+            // the parameter change: an abort, then a render of the current frame, posted
+            knob->setValue( 0.5 + 0.01 * (i + 1) );
+            // 5 frames after the first backward step, however many frames of the forward playback came first
+            goesOn = recorder.waitForFrames([atJ](const std::vector<int>& frames) {
+                return framesFromTheBackwardStart(frames, atJ).size() >= 6;
+            });
+            const int finished = recorder.finished();
+            engine->stopPlayback();
+            EXPECT_TRUE( recorder.waitForFinished(finished + 1) ) << "iteration " << i << ": the playback did not finish";
+            shown = recorder.frames();
+        }
+        const std::vector<int> backward = framesFromTheBackwardStart(shown, atJ);
+        std::string text;
+        for (int f : shown) {
+            text += std::to_string(f) + " ";
+        }
+        EXPECT_TRUE(goesOn) << "iteration " << i << ": the backward playback stalled, frames shown: " << text << "(J after " << atJ << ")";
+        EXPECT_GE( backward.size(), 6u ) << "iteration " << i << ": frames shown: " << text << "(J after " << atJ << ")";
+        for (std::size_t j = 1; j < backward.size(); ++j) {
+            const int expected = (backward[j - 1] <= 3) ? 8 : backward[j - 1] - 1;
+            EXPECT_EQ(expected, backward[j]) << "iteration " << i << ": not backward at " << j << ", frames shown: " << text << "(J after " << atJ << ")";
+        }
+    }
+    engine->setPlaybackMode(previousMode);
+    engine->setDesiredFPS(previousFps);
+    app->getTimeLine()->seekFrame(previousTime, false, NULL, eTimelineChangeReasonOtherSeek);
+}
+
+// A Viewer's render engine destroyed while it plays and renders the current frame, with no quitEngine() first:
+// both of its schedulers run (the playback, ViewerDisplayScheduler, and the current-frame renders,
+// ViewerCurrentFrameRequestScheduler, on the global thread pool and on its backup thread), and each stops its threads
+// in its own destructor, the current-frame threads before either scheduler is deleted (#2754). Their threads wait for
+// the main thread to show their frames while the main thread, in ~RenderEngine(), waits for them: the destructor drops
+// those requests (#3025). The engine is a second engine of the Viewer, destroyed once a frame has been shown, so that
+// its threads run.
+TEST(ViewerPlayback, EngineDestroyedWhilePlayingAndRenderingTheCurrentFrame)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    ASSERT_TRUE( bool(generator) );
+    TestViewer viewer(app, generator);
+    ASSERT_TRUE( viewer.isValid() );
+    viewer.ui().firstFrame = 1;
+    viewer.ui().lastFrame = 100;
+    OutputEffectInstancePtr output = std::dynamic_pointer_cast<OutputEffectInstance>( viewer.viewer()->getNode()->getEffectInstance() );
+    ASSERT_TRUE( bool(output) );
+    const SequenceTime previousTime = app->getTimeLine()->currentFrame();
+    for (int i = 0; i < 5; ++i) {
+        app->getTimeLine()->seekFrame(1, false, NULL, eTimelineChangeReasonOtherSeek);
+        std::unique_ptr<RenderEngine> engine( new ViewerRenderEngine(output) );
+        engine->setPlaybackMode( (int)ePlaybackModeLoop );
+        // emitted by the playback's scheduler thread when it shows a frame: the threads run when it is
+        std::shared_ptr<std::atomic<int> > shown = std::make_shared<std::atomic<int> >(0);
+        QObject::connect( engine.get(), &RenderEngine::frameRendered, [shown](int, double) {
+            ++*shown;
+        } );
+        engine->renderFromCurrentFrame( false, std::vector<ViewIdx>( 1, ViewIdx(0) ), eRenderDirectionForward );
+        engine->renderCurrentFrameNotAsPlayback(false, true);
+        QElapsedTimer timer;
+        timer.start();
+        while ( (*shown == 0) && (timer.elapsed() < 30000) ) {
+            QCoreApplication::processEvents();
+            QThread::msleep(1);
+        }
+        ASSERT_LT( 0, shown->load() ) << "no frame shown (iteration " << i << ")";
+        // current-frame renders on the global thread pool, still running when the engine is destroyed
+        for (int j = 0; j < 4; ++j) {
+            engine->renderCurrentFrameNotAsPlayback(false, true);
+        }
+        NatronTest::Watchdog watchdog("ViewerPlayback.EngineDestroyedWhilePlayingAndRenderingTheCurrentFrame: ~RenderEngine()");
+        engine.reset(); // also disconnects frameRendered
+    }
+    app->getTimeLine()->seekFrame(previousTime, false, NULL, eTimelineChangeReasonOtherSeek);
 }

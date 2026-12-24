@@ -8,7 +8,7 @@ name: macOS DMG tests
 # (plugins/*/run_tests.sh, PLUGIN_SUITES=1) on the app's bundled plug-ins: the plug-in
 # repositories' CI doesn't run them, Natron's package workflows do. Called by macos_dmg.yml (the DMG it builds, for
 # macos_x86_64.yml on the latest Intel runner and macos_arm64.yml on the latest arm64 runner),
-# macos_arm64.yml and macos_x86_64.yml (that DMG on macOS 15, with the name suffix -macos15), and
+# macos_dmg_publish.yml (that DMG on macOS 15, with the name suffix -macos15), and
 # macos_arm64.yml (a DMG given to it, e.g. one built with tools/tart), with the DMG as an artifact
 # of the calling run. The results are kept as an artifact for 14 days.
 # part (run-natron-tests.sh's TESTS_PART) splits the tests between two runners: macos_dmg.yml runs
@@ -48,6 +48,10 @@ permissions:
 
 jobs:
   test:
+    # whenever the caller runs this workflow, even after a failed job further up (the macOS 15 tests
+    # after a failed build whose DMG exists): the callers' own if decides, and a skipped job would
+    # pass wait_for_job.sh as one that got no runner
+    if: ${{ !cancelled() }}
     name: Natron-Tests on the DMG (${{ inputs.runner }}${{ inputs.part != 'all' && format(', {0}', inputs.part) || '' }})
     runs-on: ${{ inputs.runner }}
     # the GUI part runs only the plug-in suites (at most an hour, PLUGIN_SUITES_TIMEOUT)

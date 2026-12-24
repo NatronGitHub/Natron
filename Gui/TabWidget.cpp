@@ -51,6 +51,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include <QSplitter>
 CLANG_DIAG_ON(deprecated)
 
+#include "Engine/AppManager.h" // pythonSetAttr
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/Node.h"
 #include "Engine/Project.h"
@@ -899,7 +900,8 @@ TabWidget::moveProgressPanelHere()
 
 TabWidget*
 TabWidget::splitInternal(bool autoSave,
-                         Qt::Orientation orientation)
+                         Qt::Orientation orientation,
+                         bool newPaneFirst)
 {
     QWidget* parent = parentWidget();
     FloatingWidget* parentIsFloating = 0;
@@ -944,7 +946,7 @@ TabWidget::splitInternal(bool autoSave,
     TabWidget* newTab = new TabWidget(_imp->gui, newSplitter);
     _imp->gui->registerPane(newTab);
     newTab->setObjectName_mt_safe( _imp->gui->getAvailablePaneName() );
-    newSplitter->insertChild_mt_safe(-1, newTab);
+    newSplitter->insertChild_mt_safe(newPaneFirst ? 0 : -1, newTab);
 
     /*Resize the whole thing so each split gets the same size*/
     QSize splitterSize;
@@ -997,6 +999,30 @@ TabWidget*
 TabWidget::splitVertically(bool autoSave)
 {
     return splitInternal(autoSave, Qt::Vertical);
+}
+
+TabWidget*
+TabWidget::paneForDrop(DropRectType type)
+{
+    switch (type) {
+    case eDropRectLeftSplit:
+
+        return splitInternal(true, Qt::Horizontal, true);
+    case eDropRectRightSplit:
+
+        return splitInternal(true, Qt::Horizontal);
+    case eDropRectTopSplit:
+
+        return splitInternal(true, Qt::Vertical, true);
+    case eDropRectBottomSplit:
+
+        return splitInternal(true, Qt::Vertical);
+    case eDropRectAll:
+    case eDropRectNone:
+    default:
+
+        return this;
+    }
 }
 
 bool
@@ -1068,10 +1094,11 @@ TabWidget::insertTab(int index,
         _imp->tabBar->updateGeometry(); //< necessary
         _imp->modifyingTabBar = false;
 
+        // not the current tab: a hidden child of this pane, which makeCurrentTab() shows in its layout when the tab
+        // is selected (shown here, it was a stray widget over its parent)
         QWidget* w = widget->getWidget();
-        if ( !w->isVisible() ) {
-            w->setVisible(true);
-        }
+        w->setParent(this);
+        w->setVisible(false);
 
         l.unlock();
         _imp->declareTabToPython( widget, object->getScriptName() );
@@ -1144,11 +1171,25 @@ TabWidget::removeTab(int index,
     {
         QMutexLocker l(&_imp->tabWidgetStateMutex);
 
+        // Another tab than the current one (e.g. the graph of a deleted group, shown in the pane of the node graph):
+        // the pane keeps showing its current tab, which the user works in. Making another tab current would show it,
+        // and, under the pointer, make its undo stack the active one (PanelWidget::enterEventBase()).
+        const bool keepCurrent = _imp->currentWidget && (_imp->currentWidget != tab);
         _imp->tabs.erase(_imp->tabs.begin() + index);
         _imp->modifyingTabBar = true;
         _imp->tabBar->removeTab(index);
         _imp->modifyingTabBar = false;
-        if (_imp->tabs.size() > 0) {
+        if (keepCurrent) {
+            // the tab bar shows the same tab, at its new index
+            for (std::size_t i = 0; i < _imp->tabs.size(); ++i) {
+                if (_imp->tabs[i].first == _imp->currentWidget) {
+                    _imp->modifyingTabBar = true;
+                    _imp->tabBar->setCurrentIndex( static_cast<int>(i) );
+                    _imp->modifyingTabBar = false;
+                    break;
+                }
+            }
+        } else if (_imp->tabs.size() > 0) {
             l.unlock();
             int i;
             if (newIndex == -1) {
@@ -1169,6 +1210,17 @@ TabWidget::removeTab(int index,
             }
         }
         //tab->setParent(_imp->gui);
+    }
+
+    if (isPyPanel) {
+        // A removed Python panel lives on while Python holds a reference to it: hide it and make it a
+        // child of the Gui, as the other tabs below, so that ~Gui() deletes it with the panels in no
+        // pane, before the Gui data that ~PyPanel() updates. Left a child of this pane, it would be
+        // deleted with the pane, after that data, and Natron would hang at exit.
+        w->setVisible(false);
+        if (_imp->gui) {
+            w->setParent(_imp->gui);
+        }
     }
 
     // Note: The tab may get destroyed inside this call if the python variable on the app
@@ -1379,17 +1431,7 @@ TabWidget::dropEvent(QDropEvent* e)
     ScriptObject* obj;
     _imp->gui->findExistingTab(name.toStdString(), &w, &obj);
     if (w && obj) {
-        TabWidget* where = 0;
-        if (_imp->transparentFloatingWidget->getDropType() == eDropRectLeftSplit) {
-            splitHorizontally();
-            where = this;
-        } else if (_imp->transparentFloatingWidget->getDropType() == eDropRectRightSplit) {
-            where = splitHorizontally();
-        } else {
-            where = this;
-        }
-        assert(where);
-        moveTab(w, obj, where);
+        moveTab( w, obj, paneForDrop( _imp->transparentFloatingWidget->getDropType() ) );
     }
     _imp->drawDropRect = false;
     setFrameShape(QFrame::NoFrame);
@@ -1492,6 +1534,9 @@ getDropRectType(const TabWidget* pane,
 
     if ( (localPos.x() < 0) || (localPos.x() >= w) || (localPos.y() < 0) || (localPos.y() >= h) ) {
         return TabWidget::eDropRectNone;
+    } else if ( pane->count() == 0 ) {
+        // a split of an empty pane would leave an empty pane (e.g. the only tab of a pane dropped back on it)
+        return TabWidget::eDropRectAll;
     } else if ( header && header->geometry().contains( localPos.toPoint() ) ) {
         return TabWidget::eDropRectAll;
     } else if (localPos.x() / (double)w < TAB_DRAG_WIDGET_PERCENT_FOR_SPLITTING) {
@@ -1667,23 +1712,7 @@ TabWidget::stopDragTab(const QPoint & globalPos)
         if (topLvlTabWidget) {
             TabWidget::DropRectType dropType = getDropRectType(topLvlTabWidget, globalPos);
 
-            TabWidget* where = 0;
-            if (dropType == eDropRectLeftSplit) {
-                topLvlTabWidget->splitHorizontally();
-                where = topLvlTabWidget;
-            } else if (dropType == eDropRectRightSplit) {
-                where = topLvlTabWidget->splitHorizontally();
-            } else if (dropType == eDropRectTopSplit) {
-                topLvlTabWidget->splitVertically();
-                where =  topLvlTabWidget;
-            } else if (dropType == eDropRectBottomSplit) {
-                where = topLvlTabWidget->splitVertically();
-            } else {
-                where = topLvlTabWidget;
-            }
-            assert(where);
-
-            where->appendTab(draggedPanel, obj);
+            topLvlTabWidget->paneForDrop(dropType)->appendTab(draggedPanel, obj);
             foundTabWidgetUnderneath = true;
         }
     }
@@ -2040,10 +2069,11 @@ void
 TabWidget::setObjectName_mt_safe(const QString & str)
 {
     std::string strs = str.toStdString();
-    if ( NATRON_PYTHON_NAMESPACE::isKeyword(strs) ) {
+    // the name becomes a Python variable (below): an empty one closes the pane
+    if ( !strs.empty() && !NATRON_PYTHON_NAMESPACE::isPythonIdentifier(strs) ) {
         // Report the error instead of throwing: this is called from Qt slots (e.g. splitting a pane),
         // through which an exception must not propagate (#1046, #1436).
-        _imp->gui->getApp()->appendToScriptEditor("TabWidget::setObjectName_mt_safe: " + strs + " is a Python keyword");
+        _imp->gui->getApp()->appendToScriptEditor("TabWidget::setObjectName_mt_safe: " + strs + " is not a Python identifier, or is a keyword");
 
         return;
     }
@@ -2202,24 +2232,13 @@ TabWidgetPrivate::declareTabToPython(PanelWidget* widget,
     if (!isViewer && !isPanel) {
         return;
     }
-    if ( NATRON_PYTHON_NAMESPACE::isKeyword(tabName) ) {
-        // Report the error instead of throwing: this is called while adding a tab, from Qt slots
-        // and from the Python API, through which an exception must not propagate (#1046).
-        gui->getApp()->appendToScriptEditor("TabWidget::declareTabToPython: " + tabName + " is a Python keyword");
-
-        return;
-    }
-
     std::string paneName = _publicInterface->objectName_mt_safe().toStdString();
     std::string appID = gui->getApp()->getAppIDString();
+    // a Python panel may be named with a keyword (PyPanel(), makeNameScriptFriendly()): app1.pane1.if is a
+    // SyntaxError (a viewer can't be: onTabScriptNameChanged())
+    const std::string getter = appID + ( isViewer ? ".getViewer('" : ".getUserPanel('" ) + tabName + "')";
     std::stringstream ss;
-    ss << appID << "." << paneName << "." << tabName << " = " << appID << ".";
-    if (isViewer) {
-        ss << "getViewer('";
-    } else {
-        ss << "getUserPanel('";
-    }
-    ss << tabName << "')\n";
+    ss << NATRON_PYTHON_NAMESPACE::pythonSetAttr(appID + "." + paneName, tabName, getter) << "\n";
 
     std::string script = ss.str();
     std::string err;
@@ -2251,7 +2270,7 @@ TabWidgetPrivate::removeTabToPython(PanelWidget* widget,
     // been renamed (setObjectName_mt_safe() binds the new name to a new PyTabWidget, without the tab
     // variables), or declareTabToPython() may have failed.
     ss << "if hasattr(" << appID << ", '" << paneName << "') and hasattr(" << appID << "." << paneName << ", '" << tabName << "'):\n";
-    ss << "    del " << appID << "." << paneName << "." << tabName << "\n";
+    ss << "    " << NATRON_PYTHON_NAMESPACE::pythonDelAttr(appID + "." + paneName, tabName) << "\n";
 
     std::string err;
     std::string script = ss.str();

@@ -25,6 +25,7 @@
 
 #include "TrackerContextPrivate.h"
 
+#include <cmath> // isfinite
 #include <sstream> // stringstream
 
 #include "Engine/AppInstance.h"
@@ -39,6 +40,7 @@
 #include "Engine/TrackMarker.h"
 #include "Engine/TrackerNode.h"
 #include "Engine/TrackerContext.h"
+#include "Engine/ViewerInstance.h"
 
 // clang-format off
 #if ( ( __GNUC__ * 100) + __GNUC_MINOR__) >= 408
@@ -546,7 +548,7 @@ TrackerContextPrivate::TrackerContextPrivate(TrackerContext* publicInterface,
 
     KnobDoublePtr  fittingErrorKnob = AppManager::createKnob<KnobDouble>(effect.get(), tr(kTrackerParamFittingErrorLabel), 1);
     fittingErrorKnob->setName(kTrackerParamFittingError);
-    fittingErrorKnob->setHintToolTip( tr(kTrackerParamFittingErrorHint) );
+    fittingErrorKnob->setHintToolTip( (trackerFittingErrorOfMajor(trackerMajorVersion) == eTrackerFittingErrorDistance) ? tr(kTrackerParamFittingErrorHint) : tr(kTrackerParamFittingErrorHintNatron25) );
     fittingErrorKnob->setEvaluateOnChange(false);
     fittingErrorKnob->setAddNewLine(false);
     fittingErrorKnob->setAllDimensionsEnabled(false);
@@ -558,7 +560,8 @@ TrackerContextPrivate::TrackerContextPrivate(TrackerContext* publicInterface,
     fittingErrorWarnAboveKnob->setHintToolTip( tr(kTrackerParamFittingErrorWarnValueHint) );
     fittingErrorWarnAboveKnob->setAnimationEnabled(false);
     fittingErrorWarnAboveKnob->setEvaluateOnChange(false);
-    fittingErrorWarnAboveKnob->setDefaultValue(1);
+    // a Tracker 1 keeps the default of Natron 2.5, 1 on the Fitting Error of Natron 2.5 (projects don't save a default)
+    fittingErrorWarnAboveKnob->setDefaultValue( (trackerMajorVersion >= kTrackerNodeMajorVersion) ? 2. : 1. );
     transformPage->addKnob(fittingErrorWarnAboveKnob);
     fittingErrorWarnIfAbove = fittingErrorWarnAboveKnob;
 
@@ -1214,9 +1217,10 @@ TrackerContext::trackMarkers(const std::list<TrackMarkerPtr>& markers,
         return;
     }
 
-    ViewerInstance* viewer = 0;
-    if (overlayInteract) {
-        viewer = overlayInteract->getInternalViewerNode();
+    ViewerInstancePtr viewer;
+    ViewerInstance* viewerNode = overlayInteract ? overlayInteract->getInternalViewerNode() : 0;
+    if (viewerNode) {
+        viewer = std::dynamic_pointer_cast<ViewerInstance>( viewerNode->shared_from_this() );
     }
 
 
@@ -1674,6 +1678,7 @@ template <typename MODELTYPE>
 void
 searchForModel(const bool dataSetIsManual,
                const bool robustModel,
+               const TrackerFittingErrorEnum fittingError,
                const std::vector<Point>& x1,
                const std::vector<Point>& x2,
                int w1,
@@ -1723,6 +1728,9 @@ searchForModel(const bool dataSetIsManual,
                                           , RMS);
         throwProsacError( ret, KernelType::MinimumSamples() );
     }
+    if (RMS && (fittingError == eTrackerFittingErrorNatron25) && dataSetIsManual) {
+        *RMS = kernel.Natron25FittingError(robustModel);
+    }
 }
 
 void
@@ -1739,7 +1747,7 @@ TrackerContextPrivate::computeTranslationFromNPoints(const bool dataSetIsManual,
 {
     Robust::Vec2 model = Robust::Vec2::Zero();
 
-    searchForModel<Robust::Translation2DSolver>(dataSetIsManual, robustModel, x1, x2, w1, h1, w2, h2, &model, RMS);
+    searchForModel<Robust::Translation2DSolver>(dataSetIsManual, robustModel, eTrackerFittingErrorDistance, x1, x2, w1, h1, w2, h2, &model, RMS);
     translation->x = model(0);
     translation->y = model(1);
 }
@@ -1747,6 +1755,7 @@ TrackerContextPrivate::computeTranslationFromNPoints(const bool dataSetIsManual,
 void
 TrackerContextPrivate::computeSimilarityFromNPoints(const bool dataSetIsManual,
                                                     const bool robustModel,
+                                                    const TrackerFittingErrorEnum fittingError,
                                                     const std::vector<Point>& x1,
                                                     const std::vector<Point>& x2,
                                                     int w1,
@@ -1760,7 +1769,7 @@ TrackerContextPrivate::computeSimilarityFromNPoints(const bool dataSetIsManual,
 {
     Robust::Vec4 model = Robust::Vec4::Zero();
 
-    searchForModel<Robust::Similarity2DSolver>(dataSetIsManual, robustModel, x1, x2, w1, h1, w2, h2, &model, RMS);
+    searchForModel<Robust::Similarity2DSolver>(dataSetIsManual, robustModel, fittingError, x1, x2, w1, h1, w2, h2, &model, RMS);
     Robust::Similarity2DSolver::rtsFromVec4(model, &translation->x, &translation->y, scale, rotate);
     *rotate = Transform::toDegrees(*rotate);
 }
@@ -1768,6 +1777,7 @@ TrackerContextPrivate::computeSimilarityFromNPoints(const bool dataSetIsManual,
 void
 TrackerContextPrivate::computeHomographyFromNPoints(const bool dataSetIsManual,
                                                     const bool robustModel,
+                                                    const TrackerFittingErrorEnum fittingError,
                                                     const std::vector<Point>& x1,
                                                     const std::vector<Point>& x2,
                                                     int w1,
@@ -1783,7 +1793,7 @@ TrackerContextPrivate::computeHomographyFromNPoints(const bool dataSetIsManual,
     std::vector<bool> inliers;
 #endif
 
-    searchForModel<Robust::Homography2DSolver>(dataSetIsManual, robustModel, x1, x2, w1, h1, w2, h2, &model, RMS
+    searchForModel<Robust::Homography2DSolver>(dataSetIsManual, robustModel, fittingError, x1, x2, w1, h1, w2, h2, &model, RMS
 #ifdef DEBUG
                                                         , &inliers
 #endif
@@ -1823,7 +1833,7 @@ TrackerContextPrivate::computeFundamentalFromNPoints(const bool dataSetIsManual,
 {
     Robust::Mat3 model = Robust::Mat3::Zero();
 
-    searchForModel<Robust::FundamentalSolver>(dataSetIsManual, robustModel, x1, x2, w1, h1, w2, h2, &model, RMS);
+    searchForModel<Robust::FundamentalSolver>(dataSetIsManual, robustModel, eTrackerFittingErrorDistance, x1, x2, w1, h1, w2, h2, &model, RMS);
 
     *fundamental = Transform::Matrix3x3( model(0, 0), model(0, 1), model(0, 2),
                                          model(1, 0), model(1, 1), model(1, 2),
@@ -1953,6 +1963,7 @@ TrackerContextPrivate::computeTransformParamsFromTracksAtTime(double refTime,
                                                               int jitterPeriod,
                                                               bool jitterAdd,
                                                               bool robustModel,
+                                                              TrackerFittingErrorEnum fittingError,
                                                               const std::vector<TrackMarkerPtr>& allMarkers)
 {
 
@@ -2000,7 +2011,7 @@ TrackerContextPrivate::computeTransformParamsFromTracksAtTime(double refTime,
             computeTranslationFromNPoints(dataSetIsUserManual, robustModel, x1, x2, w1, h1, w2, h2, &data.translation);
         } else {
             data.hasRotationAndScale = true;
-            computeSimilarityFromNPoints(dataSetIsUserManual, robustModel, x1, x2, w1, h1, w2, h2, &data.translation, &data.rotation, &data.scale, &data.rms);
+            computeSimilarityFromNPoints(dataSetIsUserManual, robustModel, fittingError, x1, x2, w1, h1, w2, h2, &data.translation, &data.rotation, &data.scale, &data.rms);
         }
     } catch (...) {
         data.valid = false;
@@ -2015,6 +2026,7 @@ TrackerContextPrivate::computeCornerPinParamsFromTracksAtTime(double refTime,
                                                               int jitterPeriod,
                                                               bool jitterAdd,
                                                               bool robustModel,
+                                                              TrackerFittingErrorEnum fittingError,
                                                               const std::vector<TrackMarkerPtr>& allMarkers)
 {
     RectD rodRef = getInputRoDAtTime(refTime);
@@ -2065,7 +2077,7 @@ TrackerContextPrivate::computeCornerPinParamsFromTracksAtTime(double refTime,
     } else {
         const bool dataSetIsUserManual = true;
         try {
-            computeHomographyFromNPoints(dataSetIsUserManual, robustModel, x1, x2, w1, h1, w2, h2, &data.h, &data.rms);
+            computeHomographyFromNPoints(dataSetIsUserManual, robustModel, fittingError, x1, x2, w1, h1, w2, h2, &data.h, &data.rms);
             data.nbEnabledPoints = 4;
         } catch (...) {
             data.valid = false;
@@ -2416,11 +2428,16 @@ TrackerContextPrivate::computeCornerParamsFromTracksEnd(double refTime,
 
         // Add the error to the curve and check if we need to turn on the RMS warning
         {
-            KeyFrame kf(dataAtTime.time, dataAtTime.rms);
-            if (dataAtTime.rms >= maxFittingError) {
+            if ( !std::isfinite(dataAtTime.rms) ) {
+                // the model sends a track to infinity: no keyframe, which the curve could not show, but the warning
                 mustShowFittingWarn = true;
+            } else {
+                KeyFrame kf(dataAtTime.time, dataAtTime.rms);
+                if (dataAtTime.rms >= maxFittingError) {
+                    mustShowFittingWarn = true;
+                }
+                tmpFittingErrorCurve.addKeyFrame(kf);
             }
-            tmpFittingErrorCurve.addKeyFrame(kf);
         }
 
 
@@ -2527,6 +2544,7 @@ TrackerContextPrivate::computeCornerParamsFromTracks()
                                                           lastSolveRequest.jitterPeriod,
                                                           lastSolveRequest.jitterAdd,
                                                           lastSolveRequest.robustModel,
+                                                          lastSolveRequest.fittingErrorKind,
                                                           lastSolveRequest.allMarkers);
         };
         lastSolveRequest.cpWatcher->setFuture( QtConcurrent::mapped( lastSolveRequest.keyframes, compute ) );
@@ -2540,7 +2558,7 @@ TrackerContextPrivate::computeCornerParamsFromTracks()
         int nKeys = (int)lastSolveRequest.keyframes.size();
         int keyIndex = 0;
         for (std::set<double>::const_iterator it = lastSolveRequest.keyframes.begin(); it != lastSolveRequest.keyframes.end(); ++it, ++keyIndex) {
-            CornerPinData data = computeCornerPinParamsFromTracksAtTime(lastSolveRequest.refTime, *it, lastSolveRequest.jitterPeriod, lastSolveRequest.jitterAdd, lastSolveRequest.robustModel, lastSolveRequest.allMarkers);
+            CornerPinData data = computeCornerPinParamsFromTracksAtTime(lastSolveRequest.refTime, *it, lastSolveRequest.jitterPeriod, lastSolveRequest.jitterAdd, lastSolveRequest.robustModel, lastSolveRequest.fittingErrorKind, lastSolveRequest.allMarkers);
             if (data.valid) {
                 validResults.push_back(data);
             }
@@ -2637,11 +2655,16 @@ TrackerContextPrivate::computeTransformParamsFromTracksEnd(double refTime,
     for (QList<TransformData>::const_iterator itResults = validResults.begin(); itResults != validResults.end(); ++itResults) {
         const TransformData& dataAtTime = *itResults;
         {
-            KeyFrame kf(dataAtTime.time, dataAtTime.rms);
-            if (dataAtTime.rms >= maxFittingError) {
+            if ( !std::isfinite(dataAtTime.rms) ) {
+                // the model sends a track to infinity: no keyframe, which the curve could not show, but the warning
                 mustShowFittingWarn = true;
+            } else {
+                KeyFrame kf(dataAtTime.time, dataAtTime.rms);
+                if (dataAtTime.rms >= maxFittingError) {
+                    mustShowFittingWarn = true;
+                }
+                tmpFittingErrorCurve.addKeyFrame(kf);
             }
-            tmpFittingErrorCurve.addKeyFrame(kf);
         }
         if (!dataAtTime.hasRotationAndScale) {
             // no rotation or scale: simply extract the translation
@@ -2742,6 +2765,7 @@ TrackerContextPrivate::computeTransformParamsFromTracks()
                                                           lastSolveRequest.jitterPeriod,
                                                           lastSolveRequest.jitterAdd,
                                                           lastSolveRequest.robustModel,
+                                                          lastSolveRequest.fittingErrorKind,
                                                           lastSolveRequest.allMarkers);
         };
         lastSolveRequest.tWatcher->setFuture( QtConcurrent::mapped( lastSolveRequest.keyframes, compute ) );
@@ -2755,7 +2779,7 @@ TrackerContextPrivate::computeTransformParamsFromTracks()
         int nKeys = lastSolveRequest.keyframes.size();
         int keyIndex = 0;
         for (std::set<double>::const_iterator it = lastSolveRequest.keyframes.begin(); it != lastSolveRequest.keyframes.end(); ++it, ++keyIndex) {
-            TransformData data = computeTransformParamsFromTracksAtTime(lastSolveRequest.refTime, *it, lastSolveRequest.jitterPeriod, lastSolveRequest.jitterAdd, lastSolveRequest.robustModel, lastSolveRequest.allMarkers);
+            TransformData data = computeTransformParamsFromTracksAtTime(lastSolveRequest.refTime, *it, lastSolveRequest.jitterPeriod, lastSolveRequest.jitterAdd, lastSolveRequest.robustModel, lastSolveRequest.fittingErrorKind, lastSolveRequest.allMarkers);
             if (data.valid) {
                 validResults.push_back(data);
             }

@@ -14,10 +14,6 @@ The same rules hold for the plug-in repositories (openfx, openfx-supportext,
 openfx-misc, openfx-io, openfx-arena, openfx-gmic): hosted runners are scarce,
 macOS ones above all, so CI is kept small.
 
-.. contents::
-   :local:
-   :depth: 2
-
 .. _maint-ci:
 
 Overview
@@ -31,23 +27,26 @@ Overview
      - When
      - What
    * - *Tests* (``ci.yml``)
-     - pull requests that are ready for review, pushes to ``master``,
+     - pull requests that are ready for review, merge groups, pushes to ``master``,
        ``RB-*`` and ``v*`` tags; Sunday 03:17 UTC; by hand
      - builds Natron with CMake and runs ``ctest`` on Linux, Windows and
        macOS
    * - *Linux packages* (``linux_packages.yml``)
      - Sunday 04:47 UTC; by hand; pre-release tags
      - the Linux portable archives (x86_64 and aarch64) in the pinned SDK
-       image, Natron-Tests on them, the ``natron_testing`` pre-release
+       image, Natron-Tests on them, the ``natron_testing`` pre-release, the
+       tutorial projects (`The tutorial projects`_)
    * - *Linux SDK* (``linux_sdk.yml``, ``linux_sdk_stage.yml``)
      - by hand; pushes to RB-2.6 that change ``tools/sdk-pins.txt``
      - the Rocky Linux 9 SDK image and its pin lines; on a pin change, the
        ``linux-sdk`` release (`The SDK image`_)
-   * - *macOS x86_64 DMG* (``macos_x86_64.yml``, ``macos_dmg.yml``)
+   * - *macOS x86_64 DMG* (``macos_x86_64.yml``, ``macos_dmg.yml``,
+       ``macos_dmg_publish.yml``)
      - Sunday 05:17 UTC; by hand; pre-release tags
      - the x86_64 DMG with the pinned SDK, Natron-Tests on it, the
        ``natron_testing`` pre-release
-   * - *macOS arm64 DMG* (``macos_arm64.yml``, ``macos_dmg.yml``)
+   * - *macOS arm64 DMG* (``macos_arm64.yml``, ``macos_dmg.yml``,
+       ``macos_dmg_publish.yml``)
      - Sunday 05:47 UTC; by hand; pre-release tags
      - the arm64 DMG with the pinned SDK, Natron-Tests on it, the
        ``natron_testing`` pre-release
@@ -105,9 +104,13 @@ runs ``ctest`` (the ``Tests`` google-test binary, the Python-driven
 - **Linux** (``unix_test``): Ubuntu 24.04 with its Qt 5, PySide2 5.15.13 and
   Python 3.12 (pinned: Ubuntu 26.04 no longer ships PySide2), gcc and Ninja.
   Before building, it runs the unit tests of the Python tools (``python3 -m unittest discover -s
-  tools/utils -p 'test_*.py'``). The tests use the ``natron_testing``
-  builds of openfx-io and openfx-misc (Ubuntu 24.04 zips) and
-  OpenColorIO-Configs 2.6.
+  tools/utils -p 'test_*.py'``, then those of ``tools/test_md2rst.py``,
+  ``tools/test_check_overlays.py``, ``tools/tutorials`` and the documentation's
+  plug-in tutorials). The tests use the ``natron_testing``
+  builds of openfx-io (its Ubuntu 24.04 zip) and openfx-misc (its Rocky Linux 9 zip) and
+  OpenColorIO-Configs 2.6. openfx-misc's Shadertoy is built with OSMesa, as in
+  the packages, so the Linux and Windows jobs run the ``ShadertoyOSMesaTest.*``
+  renders, and fail if they can't (``NATRON_TESTS_REQUIRE_OSMESA=1``).
 - **Windows** (``win-test``): ``windows-latest`` with MSYS2 UCRT64 and the stock
   MSYS2 packages (Qt 5, PySide2, MSYS2's Python), gcc and Ninja. It doesn't
   need Natron's package repository, which only the plug-ins and the Windows
@@ -115,14 +118,15 @@ runs ``ctest`` (the ``Tests`` google-test binary, the Python-driven
   openfx-misc.
 - **macOS** (``macos-test``): macOS 15 arm64, the system (Xcode) clang,
   MacPorts' CMake and Ninja and MacPorts libraries (Python 3.11, PySide2), never Homebrew, which the job
-  takes off the ``PATH``. ``/opt/local`` is restored from a cache keyed on the
-  MacPorts version, the overlay (``tools/MacPorts``), the port list and
-  ``MACPORTS_CACHE_VERSION`` (bump it to drop the cache). There are no prebuilt
-  macOS plug-ins, so ``BaseTest.*`` is filtered out, and the tests that need
-  openfx-io or openfx-misc skip (the ``Renderer*`` tests, ``RenderSoak*``
-  and several ``headless.*`` ones).
+  takes off the ``PATH``. ``/opt/local`` is the pinned arm64 macOS SDK of
+  ``tools/sdk-pins.txt`` (the one the DMGs are built with, see `The macOS
+  SDK`_), downloaded and restored by ``macos_sdk.sh``: the job never
+  installs or upgrades a port, and saves no cache of it. The tests use the
+  ``natron_testing`` macOS arm64 build of openfx-io. openfx-misc's macOS arm64
+  testing build is not downloaded, so the tests that need it skip
+  (``RenderSoak*`` and many ``headless.*`` ones).
 
-The jobs run on pull requests against ``master`` and ``RB-*``, and on pushes
+The jobs run on pull requests against ``master`` and ``RB-*``, on their merge groups, and on pushes
 to ``master``, ``RB-*`` and ``v*`` tags only: a topic branch is built once,
 through its pull request. In addition:
 
@@ -312,9 +316,13 @@ is how Natron's workflows apply them:
   and the tests use those commits, and the publishing job records the key,
   adding ``sdk.macos-<arch>`` (the SDK) or ``windows_repo`` (the package
   repository version), and ``osmesa``.
-- The weekly workflow artifacts are kept 14 days (90 for the manual and tag
-  runs of ``build_installer.yml``); the published packages are on
-  ``natron-weekly`` (`The natron-weekly pre-release`_) and ``natron_testing``.
+- The package workflows' artifacts are kept 14 days, whatever the run; the
+  published packages are on ``natron-weekly`` (`The natron-weekly
+  pre-release`_), ``natron_testing`` and the tags' pre-releases (a stable
+  tag's are attached by hand, from the artifacts). An artifact that is not
+  also a release asset is a test build, not distributed: the ``SOURCES.txt``
+  of every package and SDK archive says first that such a copy has its
+  source at its commit (:doc:`sdk-source-mirror`).
 
 The SDK releases
 ----------------
@@ -478,7 +486,11 @@ All of Natron's dependencies are built in the Rocky Linux 9 SDK Docker image
   version) and printed them; a later change of the definition on RB-2.6
   makes them stale again at the next forward merge.
 - **Only linux_sdk.yml builds the image**, by hand on the branch that changes
-  its definition (or on any branch, with ``rebuild``). It builds the image of
+  its definition (or on any branch, with ``rebuild``), once the maintainer
+  has staged and uploaded the source of that commit to SourceForge: the image
+  is public as soon as it is pushed, so its source comes first, and the
+  ``plan`` job fails, before anything is built, unless the mirror has it
+  (``source-archive.sh staged``, :doc:`sdk-source-mirror`). It builds the image of
   the key when the registry has none (``:<key>-amd64`` and ``:<key>-arm64``,
   and ``:<key>``, multi-arch), or always with ``rebuild``: from scratch, with
   the newest Rocky Linux 9 base image and packages, without the layer cache.
@@ -488,7 +500,11 @@ All of Natron's dependencies are built in the Rocky Linux 9 SDK Docker image
   keeps the tag, and fails if the image of the key has changed since). A later
   ``rebuild`` moves ``:<key>-<arch>``, never a pinned image. The image is
   public: anyone can ``docker pull`` it without logging in; only pushing needs
-  a token. The registry's images are never deleted.
+  a token. The registry's SDK images are never deleted (only the stages are,
+  below): they are the exception to the 30-day retention of the SDKs (`The
+  SDK releases`_), and so are the older versions that a moved tag
+  (``:<key>-<arch>``, ``:<key>``, ``:latest``, ``:buildcache-<arch>-<stage>``)
+  leaves untagged.
 - **Stages.** The whole SDK takes longer than the 6 hours a GitHub-hosted job
   may run, so ``tools/docker/natron-sdk-rockylinux/split-stages.sh`` splits
   its Dockerfile into stages (``STAGE_ENDS="git libheif ffmpeg"``), each built
@@ -499,7 +515,25 @@ All of Natron's dependencies are built in the Rocky Linux 9 SDK Docker image
   cache (``:buildcache-<arch>-<stage>``), which every build updates (the SDK
   is only built by hand, on the branch that changes it). Changing
   ``STAGE_ENDS`` changes the hash, and the number of ``sdk_stage<N>`` jobs in
-  ``linux_sdk.yml`` must match it.
+  ``linux_sdk.yml`` must match it. Once ``sdk_final`` has pushed the final
+  images, the ``delete_stages`` job deletes the run's stage images
+  (``linux_sdk.sh delete-stages -x <key>``): only the next stage of the same
+  build reads them, and they carry no directions to their source. It deletes
+  a package version only if all its tags are stage tags, with the untagged
+  platform and attestation manifests of its index, those first and the index
+  last (a run stopped halfway leaves the index, which the next run finds),
+  except the manifests that another key's stage index also lists (two keys
+  whose first stages are the same share them). A version already deleted
+  counts as deleted. ``GITHUB_TOKEN`` deletes them with the Admin role that
+  GitHub gives by default, in the package's *Manage Actions access*, to the
+  repository whose workflow published the package; if that role is missing,
+  the job warns and the SDK is unaffected. ``linux_sdk.sh delete-stages``
+  (read-only, a dry run) lists the stage images of every key, and ``-x``
+  deletes them: the maintainer runs it for the leftovers, with ``gh auth
+  refresh -s read:packages,delete:packages``, only while no ``linux_sdk.yml``
+  run is building (``gh run list -w linux_sdk.yml -s in_progress``), since
+  it also deletes the stages that a running build still reads. A re-run of
+  a stage job after the deletion rebuilds it from the layer cache.
 - **The directions to its source.** ``build.sh`` runs
   ``tools/license/source-archive.sh collect -S`` and puts its
   ``SOURCES.txt`` into the image as ``/opt/Natron-sdk/SOURCES.txt``, with
@@ -567,7 +601,7 @@ each manual run, each package workflow replaces its own assets
   and aarch64), ``Natron-RB-2.6-Linux-<arch>-commits.txt`` (the commits of
   Natron and of the bundled plug-ins) and, last, ``natron_testing-commit.txt``
   (the Natron commit; the tag itself doesn't move);
-- ``macos_arm64.yml`` and ``macos_x86_64.yml``:
+- ``macos_arm64.yml`` and ``macos_x86_64.yml`` (through ``macos_dmg_publish.yml``):
   ``Natron-RB-2.6-macOS-arm64.dmg`` and ``Natron-RB-2.6-macOS-x86_64.dmg``;
 - ``build_installer.yml``: ``Natron-RB-2.6-Windows-<arch>-Setup.exe`` and
   ``Natron-RB-2.6-Windows-<arch>.zip`` (x86_64 and arm64);
@@ -600,10 +634,16 @@ are the same in every workflow:
 Each workflow publishes one run at a time (the publish job's ``concurrency``
 group, one per workflow). The runs themselves are grouped per workflow, event
 and ref, so a weekly run and a manual run can build at the same time; the
-second to finish waits for the first to publish. ``gh release upload
---clobber`` deletes an asset and then uploads its replacement, so a publish
-that fails or is cancelled can leave an asset missing until the next run, and
-a download during a publish may fail.
+second to finish waits for the first to publish. Each new file is uploaded
+under a temporary name, ``uploading-<run>-<name>``, and replaces the asset of
+its name only once every file of the publish is up (``sdk_release.sh
+replace``): the old assets are renamed ``replaced-<run>-<name>``, the new ones
+get their names, then the old ones are deleted, and a failed rename puts the
+old ones back. A publish that fails leaves the previous assets in place, with
+the new files as ``uploading-<run>-<name>`` next to them; a run cancelled
+during the few seconds of the swap may leave some names as
+``replaced-<run>-<name>``. The next publish of those names deletes these
+leftovers. Only a download during the swap may fail.
 
 A ``macos_arm64.yml`` run with the ``dmg`` input (a DMG built elsewhere,
 e.g. in a ``tools/tart`` VM) builds nothing and never publishes to
@@ -631,8 +671,100 @@ one ``<date>-<commit>``). natron_testing keeps only the latest, under its
 stable names. Each package job publishes to both releases through
 ``.github/workflows/publish_weekly.sh``, which uploads the build key last on
 natron-weekly, where it marks the build as complete (on natron_testing it goes
-up with the package). ``publish_weekly_test.sh`` tests it with a fake ``gh``,
-in ``ci.yml``.
+up with the package). With ``-S``, it first sends the package's
+corresponding source to the ``natron-sources`` and
+``natron-sources-upstream-<N>`` releases (a failure stops the job before the
+package is uploaded) and, last, deletes the ``natron-sources`` folders of the
+commits that have nothing published any more (:doc:`sdk-source-mirror`).
+``publish_weekly_test.sh`` tests it with a fake ``gh``, in ``ci.yml``.
+
+.. _maint-tutorial-projects:
+
+The tutorial projects
+~~~~~~~~~~~~~~~~~~~~~
+
+Each tutorial comes with a project that the reader downloads: a zip file with
+the ``.ntp`` files (a start and an end state, or one), the assets that its
+generator makes and empty folders for the footage that the page says where to
+download. A generator is a Python script, ``make_<name>.py``, kept in git next
+to its tutorial, that builds the project under NatronRenderer, headless; no
+``.ntp`` is kept in git. Every file path in a tutorial project is relative to
+it (``[Project]/...``).
+
+The ``tutorials`` job of ``linux_packages.yml`` makes them with the x86_64
+archive's NatronRenderer, so that they are saved in the format of that build.
+``tools/tutorials/make_tutorial_projects.py`` finds the generators of
+Natron's ``Documentation/`` and of the four bundled plug-in repositories (at
+the commits of the build key, or their ``Natron-<version>`` tags on a release
+tag): every ``make_*.py`` whose path has "tutorial" in it, outside hidden
+folders and submodules. It runs each one in a new empty folder (NatronRenderer
+``-t`` passes no argument to the script, so a generator saves its files in the
+current folder). The zip files that the generator writes are its tutorials'
+downloads; a generator that writes none has its whole folder zipped as
+``<name>.zip``. ``tools/tutorials/check_tutorial_project.py`` then checks
+every ``.ntp`` of every zip file: it fails on an absolute path in the file's
+bytes (the folders of the run, the home folder, NatronRenderer's folder, or a
+path under a usual root such as ``/home/`` or ``C:\Users\``), and it loads
+the project with NatronRenderer, from the folder where the zip file is
+extracted, failing if the load fails or reports errors, or if a file
+parameter that is not at its default value holds a path that doesn't start
+with a ``[Variable]``. It loads the project with a new home folder, so that
+the user's settings, ``init.py`` and plug-in paths play no part. The names of
+the zip files may use only letters, digits, ``.``, ``_`` and ``-``, because
+they become release asset names; a run that finds no generator at all fails.
+
+A project saved by a plain ``app.saveProject()`` or ``app.saveProjectAs()``
+fails the byte check today: Natron saves the absolute folders of the
+``[Project]`` and ``[OCIO]`` variables in it (and the install paths of the
+PyPlugs it uses). A generator must remove them: empty ``[OCIO]`` in the
+``projectPaths`` project parameter before saving, then empty the saved
+``[Project]`` value in the file, and load the result again to check it.
+openfx-misc's tutorial generators share these steps in
+``doc/tutorial_project.py``. The User Guide's own tutorials have theirs next
+to their pages, ``Documentation/source/guide/make_<page>-tutorial.py`` for
+``tutorials-<page>.rst``, and share
+``Documentation/source/guide/tutorial_project.py``, which is kept in step
+with openfx-misc's. These generators write no zip file, so the runner zips
+their folder as ``<page>-tutorial.zip``, the same names as openfx-misc's
+``<plug-in>-tutorial.zip``; each folder holds a ``README.txt`` that says
+which files stand in for the reader's own and where those go. Both helpers
+work the same way: ``start_project`` saves the empty project before the
+nodes are created, so that ``[Project]`` is the project's folder while the
+Read nodes are made; ``finish_project`` saves it with no absolute path (it
+calls ``clear_ocio_path``, saves, then calls ``clear_project_path``); and
+``load_project`` loads it again and checks it. These helpers don't remove
+the install path of a PyPlug, so a tutorial project that uses a PyPlug needs
+that step too; none of the current ones does.
+
+Both scripts are tested by ``test_tutorial_projects.py``
+(with a fake NatronRenderer), in ``ci.yml``. Run them locally with a built
+NatronRenderer::
+
+    python3 tools/tutorials/make_tutorial_projects.py run \
+        --renderer /path/to/NatronRenderer --out /tmp/tutorials \
+        Documentation /path/to/openfx-misc
+    python3 tools/tutorials/check_tutorial_project.py \
+        --renderer /path/to/NatronRenderer /tmp/tutorials/<tutorial>.zip
+
+The ``tutorials_publish`` job publishes them when every generator passed,
+and only the zip files that ``tutorials.txt`` lists:
+
+- On RB-2.6's weekly and manual runs, once the natron_testing job has
+  published the packages: each ``<tutorial>.zip`` replaces
+  ``Natron-RB-2.6-tutorials-<tutorial>.zip`` on natron_testing, and goes to
+  natron-weekly as ``Natron-RB-2.6-tutorials-<YYYYMMDD>-<commit>-<tutorial>.zip``,
+  pruned as the packages (30 days, the two newest kept). Each has its
+  ``.sha256``. A tutorial that is no longer made is deleted from
+  natron_testing; its dated copies on natron-weekly age out with the prune.
+- On a ``v<X.Y>.*`` tag (the pre-release tags, and the run by hand on a
+  stable tag): the zip files are attached to the release of the tag, and
+  replace those of the rolling ``tutorials-<X.Y>`` pre-release, under their
+  stable names ``<tutorial>.zip``, which the tutorial pages link
+  (``https://github.com/NatronGitHub/Natron/releases/download/tutorials-2.6/<tutorial>.zip``).
+  A tutorial that is no longer made is deleted from ``tutorials-<X.Y>``. A
+  stable tag doesn't run ``linux_packages.yml`` by itself: its run by hand on
+  the tag (see `Releases`_) is the one that replaces the ``tutorials-<X.Y>``
+  zip files.
 
 The update feeds
 ~~~~~~~~~~~~~~~~
@@ -701,7 +833,7 @@ The plug-ins and the Windows package need packages that MSYS2 doesn't have, or
 that Natron patches (``tools/MINGW-packages``: ``mingw-w64-natron_*``,
 ``osmesa``, ``freetype`` and ``qt5-base`` with Natron's fixes, …).
 ``build_pacman_repo.yml`` builds them into a pacman repository, by hand or on
-``v*`` tags, and uploads it as an artifact. It isn't published automatically:
+``v*`` tags, and uploads it as an artifact (kept 14 days). It isn't published automatically:
 
 1. Change ``tools/MINGW-packages`` and bump
    ``tools/MINGW-packages/windows_pacman_repo_version.txt`` (``YYYYMMDD-N``).
@@ -858,7 +990,10 @@ Every macOS release DMG is built on GitHub: ``macos_arm64.yml`` builds the
 arm64 DMG on ``macos-15`` runners and ``macos_x86_64.yml`` the x86_64 DMG on
 ``macos-15-intel`` runners, both for macOS 14.0, with a MacPorts and OSMesa
 SDK built for macOS 14.0. Both call ``macos_dmg.yml`` with their architecture
-and runners:
+and runners (steps 1 to 3 below), then ``macos_dmg_publish.yml`` with their
+architecture (the macOS 15 tests of step 3, and steps 4 and 5), apart from
+``macos_dmg.yml`` because ``macos_sdk_build.yml`` also calls that one, and its
+DMGs are never published:
 
 - *Runners.* The build runner is pinned (``macos-15``, never ``macos-latest``)
   and is at most one macOS release above the deployment target, with Xcode
@@ -940,17 +1075,21 @@ and runners:
    agent can't reach the window server, and restarting it doesn't help. The
    GUI job's results are the artifact ``Natron-macOS-x86_64-gui-tests``
    (``<dmg>-gui-plugins-<repository>.*``); both jobs must pass.
-   ``test-macos15`` (in ``macos_arm64.yml`` and ``macos_x86_64.yml``) then runs
-   the same tests on macOS 15, with results named ``<dmg>-macos15-tests.txt``
-   etc. The ``macos15`` job (``wait_for_job.sh``, on a Linux runner) is its
-   verdict: it fails if the tests ran on a runner and failed, and passes if
-   they passed or if the job got no runner (none assigned after 3 hours on
-   arm64, 2.5 hours on x86_64, which leaves the tests time to run within the
-   gate's 350 minutes, under GitHub's 6-hour job limit; or the job ended without one). It polls the job instead of
-   needing it, so publishing doesn't wait for a job queued for want of a
-   runner; its late result, if any, is ignored. The run itself stays open
-   until that job runs or GitHub drops it (up to 24 hours), which only delays
-   the next run of the same event on the same ref (``concurrency``).
+   ``test-macos15`` (in ``macos_dmg_publish.yml``, which ``macos_arm64.yml``
+   and ``macos_x86_64.yml`` call with their architecture after
+   ``macos_dmg.yml``) then runs the same tests on macOS 15, with results
+   named ``<dmg>-macos15-tests.txt`` etc., once the DMG is built, even when
+   the tests on the latest macOS failed. The ``macos15`` job
+   (``wait_for_job.sh``, on a Linux runner) is its verdict: it fails if the
+   tests ran on a runner and failed, and passes if they passed or if the job
+   got no runner (none assigned after 3 hours on arm64, 2.5 hours on x86_64,
+   which leaves the tests time to run within the gate's 350 minutes, under
+   GitHub's 6-hour job limit; or the job ended without one). It polls the job
+   instead of needing it, so publishing doesn't wait for a job queued for
+   want of a runner; its late result, if any, is ignored. The run itself
+   stays open until that job runs or GitHub drops it (up to 24 hours), which
+   only delays the next run of the same event on the same ref
+   (``concurrency``).
 4. **release**: on pre-release tags only, if ``macos15`` passed, the DMG and
    the test results are attached to the GitHub pre-release.
 5. **natron_testing**: on RB-2.6, weekly and by hand, if ``macos15`` passed,
@@ -1039,15 +1178,16 @@ the new SDKs in its job summary.
   runs the pull-request CI with the new pins.
 - *Publishing and retention.* An SDK is the artifacts ``<id>`` (the archive
   of the builds, its SHA-256 and the directions to its source) and
-  ``<id>-full`` (with its own SHA-256) of the run that built it, kept 90
+  ``<id>-full`` (with its own SHA-256) of the run that built it, kept 30
   days. On a push to RB-2.6 or RB-2.7 that changes ``tools/sdk-pins.txt``,
   the ``publish`` job copies the SDKs that the branch's lines pin and that
   are still artifacts to the
   ``macos-sdk`` release, the full archive first (`The SDK
   releases`_), with ``<id>.SOURCES.txt`` and ``<id>.sources.tar.xz``, then
   prunes it: the SDKs older than 30 days go, except the two newest of each
-  architecture and every SDK that a line of ``tools/sdk-pins.txt`` (of any
-  branch) pins. The SDK of a
+  architecture (so the newest SDK of each architecture stays, whatever its
+  age, after its artifact has expired) and every SDK that a line of
+  ``tools/sdk-pins.txt`` (of any branch) pins. The SDK of a
   release is never deleted: a ``v*`` tag's ``tools/sdk-pins.txt`` records
   the SDK that the release was built with, and the retention keeps the SDKs
   that the tags pin, for the release's bug-fix builds.
@@ -1238,9 +1378,15 @@ tests). After the integration suite, the same jobs run every plug-in suite,
 ``run-natron-tests.sh`` with ``PLUGIN_SUITES=1`` on macOS; a step of
 ``natron-tests`` on Windows), with ``NATRON_TESTS_NO_SKIP=1``: a skipped test
 or a plug-in missing from the package fails the job, and nothing is
-published. The Windows runners have no OpenGL that Natron's viewer can use
-(not even with the x86_64 zip's ``bin/mesa/opengl32.dll``, which the step
-copies to ``bin/``), so there the GUI tests skip, and skips are allowed
+published. The Windows runners have no OpenGL driver, so the step first
+copies the zip's software OpenGL, the DLLs of ``bin/mesa/``, to ``bin/``, as
+the installation guide tells users. Natron.exe then makes Qt use that
+``opengl32.dll`` (``QT_OPENGL=desktop`` and ``QT_OPENGL_DLL=opengl32``, each
+unless the user set it, in ``App/NatronApp_main.cpp`` when the
+``opengl32.dll`` it loaded is not the system's): Qt's dynamic OpenGL would
+otherwise test the system's ``opengl32.dll`` only, and the process would mix
+the two. The ARM64 zip has no software OpenGL yet, so there the GUI tests
+skip, and skips are allowed
 (``PLUGIN_SUITES_ALLOW_SKIP=1``): failures still fail the job, and
 openfx-misc's suite fails any skip. The x86_64 DMG's plug-in suites run on two
 macOS runners (see `The DMGs on GitHub`_): its headless job on
@@ -1339,11 +1485,10 @@ Other workflows
   listed in ``TSAN_EXCLUDED``, each with its reason (those too slow under
   ThreadSanitizer, the very deep graphs, and a test that compares render
   times), and with the large project of the weekly ``Tests`` run; the GPU
-  suites run on their own, on Mesa's software OpenGL, PoCL's CPU OpenCL and
-  the tests' fake CUDA driver, as in the ``Tests`` workflow; the overlay
-  drawing suites run on their own under Xvfb with Mesa's software OpenGL, and
-  so do, without a display, the search path suite and the deep graph suite
-  (for the runner's memory). The job fails if an excluded pattern no longer
+  suites, the overlay drawing suite among them, run on their own without a
+  display, on Mesa's software OpenGL, PoCL's CPU OpenCL and the tests' fake
+  CUDA driver, as in the ``Tests`` workflow, and so do the search path suite
+  and the deep graph suite (for the runner's memory). The job fails if an excluded pattern no longer
   matches a test, if fewer tests ran than ``Tests`` lists (without its
   disabled tests), or if a test (or a part of one) of a run of its own
   skipped. When ``xvfb-run`` fails after ``Tests`` passed, the run doesn't
@@ -1417,6 +1562,17 @@ Natron's GitHub releases are made from tags:
           git -C $r push origin Natron-2.6.0-rc1
       done
       git tag -a v2.6.0-rc1 -m "Natron 2.6.0-rc1" && git push origin v2.6.0-rc1
+      GH_REPO=NatronGitHub/Natron tools/license/source-archive.sh create-sources-release v2.6.0-rc1
+
+  The last command, run at once with ``gh`` logged in as a maintainer, makes
+  the release ``sources-v2.6.0-rc1`` that the tag's packages need: their
+  jobs publish their source there before them, and fail before attaching
+  anything when it is missing (re-run them once it exists). It is a
+  pre-release, so it is never the latest release, with its tag at the
+  commit of ``v2.6.0-rc1``; CI can't make it, as GitHub refuses CI's
+  ``GITHUB_TOKEN`` a tag at an older commit once a workflow file has changed
+  since. Its tag starts no workflow. Do the same for a stable tag
+  (``create-sources-release v2.6.0``).
 
   For a stable release (``v2.6.0``), regenerate and commit Natron's plug-in
   pages before tagging Natron, and commit the plug-in repositories' new
@@ -1424,13 +1580,20 @@ Natron's GitHub releases are made from tags:
 
   ``tools/tart/natron-build.sh -b v2.6.0-rc1`` makes the same release build
   locally. A stable tag (``v2.6.0``) only triggers ``build_installer.yml``:
-  run ``linux_packages.yml`` and the macOS workflows by hand on the tag. ``linux_packages.yml`` attaches
-  every archive it built, with the test results, whatever they are; the
-  macOS workflows and ``build_installer.yml`` attach nothing unless their
-  Natron-Tests job passed.
+  run ``linux_packages.yml`` and the macOS workflows by hand on the tag (the
+  ``linux_packages.yml`` run also replaces the tutorial projects of
+  ``tutorials-<X.Y>``, see `The tutorial projects`_).
+  ``linux_packages.yml`` attaches every archive it built, with the test
+  results, whatever they are, after their source (``attach_to_prerelease.sh
+  -S``). On a pre-release tag, the macOS workflows and
+  ``build_installer.yml`` attach their packages, after their source, only
+  if their Natron-Tests job passed. On a stable tag they attach nothing
+  (their ``release`` jobs run only on a pre-release tag's push): take the
+  DMGs, the Windows zips and ``Setup.exe`` files from the artifacts of the
+  tag's runs, publish their source, then attach them by hand, as below.
 - **Every** ``v*`` **tag** also runs ``ci.yml`` (Debug and Release),
   ``build_pacman_repo.yml`` and ``build_installer.yml`` (whose artifacts
-  are then kept 90 days).
+  are kept 14 days: attach a stable tag's packages within that time).
 - **Before a pre-release tag**, collect the CHANGELOG lines of the merged pull
   requests (see :ref:`maint-changelog`). The source tarballs of the Linux SDK
   are mirrored on SourceForge, so that a release can be rebuilt when a
@@ -1445,11 +1608,39 @@ Natron's GitHub releases are made from tags:
   with the plug-in branch heads of that moment). If a test fails, withdraw
   the DMGs from the release until it is fixed (see "Test a DMG on a bare
   macOS 14" in ``tools/tart/README.md``).
-- **For each release, before it is announced**, stage and upload the source
-  code of its packages to SourceForge, and keep the "Source code:" line in the
-  release notes (see "The corresponding source of the packages" in
-  :doc:`sdk-source-mirror`); the sources of the packages of the weekly and
-  on-demand runs are uploaded on the day of each run.
+- **For each release, before it is announced**, check that the release
+  ``sources-<tag>`` (``sources-v2.6.0``) has the ``Natron-<commit>-*``
+  assets of its packages, which the jobs that attach the packages upload
+  before them (``attach_to_prerelease.sh -S``; the release of the tag itself
+  has no source archive),
+  stage and upload the source code of its packages to SourceForge, and keep
+  the "Source code:" line in the release notes (see "The corresponding
+  source of the packages" in :doc:`sdk-source-mirror`); the sources of the
+  packages of the weekly and on-demand runs go to GitHub with them, and to
+  SourceForge on the day of each run. A package attached by hand (on a
+  stable tag: the Windows packages and the DMGs) has its source published
+  first, on a Mac, with ``gh`` logged in as a maintainer, from a checkout
+  of the tag (``publish -t`` sends it to ``sources-<tag>``, made when tagging)::
+
+      export GH_REPO=NatronGitHub/Natron
+      tag=v2.6.0 n=https://github.com/NatronGitHub/Natron
+      sa=tools/license/source-archive.sh
+      # a Windows zip: its docs/sources (the Setup.exe of the same build has the same)
+      unzip -q Natron-<version>-Windows-<arch>.zip 'docs/sources/*' -d win-<arch>
+      "$sa" publish -t "$tag" -n "$n" win-<arch>/docs/sources
+      # a DMG: its Contents/Resources/sources (or the artifact
+      # Natron-macOS-<arch>-sources of the run that built it)
+      m=$(mktemp -d)
+      hdiutil attach -quiet -readonly -nobrowse -mountpoint "$m" Natron-<version>-macOS-<arch>.dmg
+      cp -R "$m"/*.app/Contents/Resources/sources mac-<arch>
+      hdiutil detach -quiet "$m"
+      "$sa" publish -t "$tag" -n "$n" mac-<arch>
+      # then the packages
+      gh release upload "$tag" <the packages and their test results>
+
+  Each ``publish`` ends with ``every source of the manifests is on
+  GitHub``; attach a package only after its own. ``sources-v2.6.0`` stays a
+  pre-release: the next command makes ``v2.6.0`` the latest release.
 - **To publish a stable release**, once its packages are attached and
   tested, turn its pre-release into the latest release::
 

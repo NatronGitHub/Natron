@@ -463,13 +463,16 @@ NodeViewerContextPrivate::addToolBarTool(const std::string& toolID,
         toolTip.append( QString::fromUtf8("<p>") );
         toolTip += QString::fromUtf8( hintToolTip.c_str() );
         toolTip.append( QString::fromUtf8("</p>") );
-        if ( !roleShortcutID.empty() ) {
-            std::list<QKeySequence> keybinds = getKeybind( shortcutGroup, QString::fromUtf8( toolID.c_str() ) );
-            if (keybinds.size() >= 1) {
-                toolTip += QString::fromUtf8("<p><b>");
-                toolTip += tr("Keyboard shortcut: %1").arg( keybinds.front().toString(QKeySequence::NativeText) );
-                toolTip += QString::fromUtf8("</b></p>");
-            }
+        // the shortcut of the tool, else that of its role (the tool button: RotoPaint's are on the roles, which they
+        // cycle through)
+        std::list<QKeySequence> keybinds = getKeybind( shortcutGroup, QString::fromUtf8( toolID.c_str() ) );
+        if ( ( keybinds.empty() || keybinds.front().isEmpty() ) && !roleShortcutID.empty() ) {
+            keybinds = getKeybind( shortcutGroup, QString::fromUtf8( roleShortcutID.c_str() ) );
+        }
+        if ( !keybinds.empty() && !keybinds.front().isEmpty() ) {
+            toolTip += QString::fromUtf8("<p><b>");
+            toolTip += tr("Keyboard shortcut: %1").arg( keybinds.front().toString(QKeySequence::NativeText) );
+            toolTip += QString::fromUtf8("</b></p>");
         }
         action->setToolTip(toolTip);
     }

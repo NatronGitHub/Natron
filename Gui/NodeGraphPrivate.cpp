@@ -52,6 +52,7 @@ NodeGraphPrivate::NodeGraphPrivate(NodeGraph* p,
     : _publicInterface(p)
     , group(group)
     , _lastMousePos()
+    , _mousePressPos()
     , _lastSelectionStartPointScene()
     , _evtState(eEventStateNone)
     , _magnifiedNode()
@@ -63,6 +64,7 @@ NodeGraphPrivate::NodeGraphPrivate(NodeGraph* p,
     , _nodesTrash()
     , _nodeCreationShortcutEnabled(false)
     , _lastNodeCreatedName()
+    , _createNodeDialogScenePos()
     , _root(NULL)
     , _nodeRoot(NULL)
     , _cacheSizeText(NULL)
@@ -71,6 +73,7 @@ NodeGraphPrivate::NodeGraphPrivate(NodeGraph* p,
     , _navigator(NULL)
     , _undoStack(NULL)
     , _menu(NULL)
+    , _menuScenePos()
     , _tL(NULL)
     , _tR(NULL)
     , _bR(NULL)
@@ -84,6 +87,7 @@ NodeGraphPrivate::NodeGraphPrivate(NodeGraph* p,
     , _hintInputEdge(NULL)
     , _hintOutputEdge(NULL)
     , _backdropResized()
+    , _backdropResizeDrag(0)
     , _selection()
     , cursorSet(false)
     , _nodesWithinBDAtPenDown()
@@ -104,7 +108,7 @@ NodeGraphPrivate::NodeGraphPrivate(NodeGraph* p,
 QPoint
 NodeGraphPrivate::getPyPlugUnlockPos() const
 {
-    return QPoint(_publicInterface->width() - unlockIcon.width() - 10,   10);
+    return QPoint(_publicInterface->viewport()->width() - unlockIcon.width() - 10,   10);
 }
 
 void

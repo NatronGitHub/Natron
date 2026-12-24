@@ -161,7 +161,10 @@ pixel.
 
 These shortcuts work while the mouse is over the Viewer, and can be changed in
 the Shortcut Editor (**Edit > Preferences > User Interface > Shortcut
-Editor**).
+Editor**). The tooltip of each button of the Viewer toolbar that has a shortcut
+gives it as it was when the node's toolbar appeared in the Viewer: a change
+made later in the Shortcut Editor shows in the tooltips of the nodes created
+afterwards, and in all of them once the project is reopened.
 
 The other buttons of the Viewer toolbar are:
 
@@ -324,6 +327,12 @@ perspective. A CornerPin can: it is a
 `homography <https://en.wikipedia.org/wiki/Homography>`_, which covers all
 the perspective transforms of a plane, without lens distortion.
 
+Natron has no planar tracker, which would follow the texture of a whole plane
+instead of a few points. To follow a plane (a screen, a sign, a wall), track
+four or more points on it and use a CornerPin, as described in `Match-moving a
+Roto shape or a texture on a flat surface`_: the CornerPin is the perspective
+transform of the plane.
+
 The number of tracks enabled at a frame limits what can be found at that
 frame. With one track, a Transform or a CornerPin is only a translation. With
 two tracks, both are a similarity. With three tracks, a CornerPin is an
@@ -342,10 +351,20 @@ The correspondences used at a frame come from the tracks that are enabled at
 that frame (the **Enabled** parameter, which can be animated) and that have a
 tracked position at that frame.
 
-**Fitting Error (px)** shows, for each frame, how far in pixels the tracked
-points are from the reference points moved by the computed model (a root mean
-square over all tracks). It estimates the quality of the model. A warning
-("Incorrect model") is shown when it reaches **Warn If Error Is Above**.
+**Fitting Error (px)** shows, for each frame, the distance in pixels
+between the tracked points and the reference points moved by the computed
+model. It is a root mean
+square over all tracks, weighted as the robust solver weights the tracks when
+**Robust Model** is checked, so that a track far from the model counts less.
+It estimates the quality of the model. A warning
+("Incorrect model") is shown when it reaches **Warn If Error Is Above**
+(2 pixels by default).
+The Trackers of the projects and PyPlugs of Natron 2.5 compute it as Natron 2.5
+did, so that their **Warn If Error Is Above** (1 by default) warns as it did: the error of a
+track is about half that distance for a CornerPin, and about a quarter of it
+for a Transform of a landscape image; the root mean square is over the tracks
+close to the model (over all the tracks when none is close), or, with **Robust Model** checked, weighted over all the
+tracks and divided by the square root of the number of tracks.
 
 The transform is computed as a second step, after tracking, over all the
 tracked frames at once (at the end of each tracking run, when **Compute** is

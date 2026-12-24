@@ -75,6 +75,11 @@ public:
         return _isPM;
     }
 
+    const std::string& getScriptName() const
+    {
+        return _scriptName;
+    }
+
 private:
 
     template<class Archive>

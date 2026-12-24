@@ -365,14 +365,10 @@ public:
     // How the plug-in gets the pixels of internalImage
     enum AccessEnum
     {
-        // an output image: the plug-in writes into internalImage, locked for writing while this object lives
+        // an output image: the plug-in writes into internalImage, pinned (Image::BufferPin) while this object lives
         eAccessWrite,
-        // a source image: the plug-in reads internalImage, locked for reading while this object lives
+        // a source image: the plug-in reads internalImage, pinned while this object lives
         eAccessRead,
-        // a source image: the plug-in reads a copy of internalImage, which is not locked once this object is
-        // constructed (GL textures are always locked, as with eAccessRead), so that a plug-in that waits in its render
-        // action for other frames doesn't hold a lock that those frames may need (#248)
-        eAccessReadCopy,
     };
 
     explicit OfxImageCommon(OFX::Host::ImageEffect::ImageBase* ofxImageBase,
@@ -391,9 +387,9 @@ public:
     const std::string& getComponentsString() const;
     NATRON_NAMESPACE::ImagePtr getInternalImage() const;
 
-    /// The OfxImage and OfxTexture objects alive, in the whole process. Each one holds a lock of its image (its
-    /// access), so one that outlives its render (a reference that HostSupport or a GPU session didn't release) leaves
-    /// the image locked: the tests check that the count is back to its value after their renders.
+    /// The OfxImage and OfxTexture objects alive, in the whole process. Each one holds a pin or a lock of its image
+    /// (its access), so one that outlives its render (a reference that HostSupport or a GPU session didn't release)
+    /// leaves the image pinned or locked: the tests check that the count is back to its value after their renders.
     static int liveCount();
 
 private:

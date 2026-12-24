@@ -358,7 +358,17 @@ private:
 
 private:
 
-    TabWidget* splitInternal(bool autoSave, Qt::Orientation orientation);
+    /**
+     * @brief Splits this pane in two, this one and a new empty one, which it returns: after this one, or before it
+     * if newPaneFirst (left or top).
+     **/
+    TabWidget* splitInternal(bool autoSave, Qt::Orientation orientation, bool newPaneFirst = false);
+
+    /**
+     * @brief The pane that a tab dropped on this one with the drop rectangle type goes into: this one, or a new one on
+     * the side of the drop.
+     **/
+    TabWidget* paneForDrop(DropRectType type);
 
     /**
      * @brief If this pane is maximized (Space), shows the panes that its maximize hid: before it floats or closes.

@@ -28,6 +28,7 @@
 #include <cassert>
 #include <sstream> // stringstream
 #include <algorithm> // min, max, find
+#include <cstdlib> // atoi
 #include <map>
 #include <vector>
 #include <list>
@@ -51,6 +52,7 @@
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h" // NodeGroup, NodeCollection, NodesList
 #include "Engine/Project.h"
+#include "Engine/ProjectGuiSerialization.h"
 #include "Engine/Settings.h"
 #include "Engine/Utils.h" // convertFromPlainText
 #include "Engine/ViewerInstance.h"
@@ -68,6 +70,7 @@
 #include "Gui/ProjectGui.h"
 #include "Gui/PropertiesBinWrapper.h"
 #include "Gui/SequenceFileDialog.h"
+#include "Gui/SpinBox.h" // KnobSpinBox::endKeptEdits()
 #include "Gui/Splitter.h"
 #include "Gui/TabWidget.h"
 #include "Gui/ToolButton.h"
@@ -560,53 +563,31 @@ Gui::removeViewerTab(ViewerTab* tab,
         _imp->_activeViewer = 0;
     }
     tab->abortRendering();
-    NodeGraph* graph = 0;
-    NodeGroup* isGrp = 0;
-    NodeCollectionPtr collection;
-    if ( tab->getInternalNode() && tab->getInternalNode()->getNode() ) {
-        NodeCollectionPtr collection = tab->getInternalNode()->getNode()->getGroup();
-        isGrp = dynamic_cast<NodeGroup*>( collection.get() );
-    }
-
-
-    if (isGrp) {
-        NodeGraphI* graph_i = isGrp->getNodeGraph();
-        assert(graph_i);
-        graph = dynamic_cast<NodeGraph*>(graph_i);
-    } else {
-        graph = getNodeGraph();
-    }
-    assert(graph);
-    if (!graph) {
-        throw std::logic_error("");
-    }
-
-    ViewerTab* lastSelectedViewer = graph->getLastSelectedViewer();
-
-    if (lastSelectedViewer == tab) {
-        bool foundOne = false;
-        NodesList nodes;
-        if (collection) {
-            nodes = collection->getNodes();
+    // Every node graph (the main one, a group's) whose last selected viewer, the one its player shortcuts go to, is
+    // this tab gets another viewer of its group, or none: it kept the deleted tab. The tab's group is not known here:
+    // on the path that deletes it (ViewerGL::removeGUI(), from ~ViewerInstance), the tab has no viewer node any more.
+    // The viewer tabs are searched, not the groups' nodes: the viewer node may be being destroyed under the lock of
+    // its group's nodes.
+    std::list<NodeGraph*> graphs = _imp->_groups;
+    graphs.push_front( getNodeGraph() );
+    for (NodeGraph * graph : graphs) {
+        if ( !graph || (graph->getLastSelectedViewer() != tab) ) {
+            continue;
         }
-        for (NodesList::iterator it = nodes.begin(); it != nodes.end(); ++it) {
-            ViewerInstance* isViewer = (*it)->isEffectViewer();
-            if ( !isViewer || ( isViewer == tab->getInternalNode() ) || !(*it)->isActivated() ) {
-                continue;
+        ViewerTab* other = 0;
+        NodeCollectionPtr group = graph->getGroup();
+        if (group) {
+            QMutexLocker l(&_imp->_viewerTabsMutex);
+            for (ViewerTab * t : _imp->_viewerTabs) {
+                ViewerInstance* isViewer = t->getInternalNode();
+                NodePtr node = isViewer ? isViewer->getNode() : NodePtr();
+                if ( (t != tab) && node && node->isActivated() && (node->getGroup() == group) ) {
+                    other = t;
+                    break;
+                }
             }
-            OpenGLViewerI* viewerI = isViewer->getUiContext();
-            assert(viewerI);
-            ViewerGL* glViewer = dynamic_cast<ViewerGL*>(viewerI);
-            assert(glViewer);
-            if (glViewer) {
-                graph->setLastSelectedViewer( glViewer->getViewerTab() );
-            }
-            foundOne = true;
-            break;
         }
-        if (!foundOne) {
-            graph->setLastSelectedViewer(0);
-        }
+        graph->setLastSelectedViewer(other);
     }
 
     ViewerInstance* internalViewer = tab->getInternalNode();
@@ -655,17 +636,34 @@ Gui::removeViewerTab(ViewerTab* tab,
 } // Gui::removeViewerTab
 
 Histogram*
-Gui::addNewHistogram()
+Gui::addNewHistogram(const std::string& scriptName)
 {
     Histogram* h = new Histogram(this);
     QMutexLocker l(&_imp->_histogramsMutex);
-    std::stringstream ss;
+    // the name of another histogram, or of any tab (a Viewer, the node graph...), is taken: registerTab() wouldn't
+    // register it
+    bool used = scriptName.empty() || findExistingTab(scriptName);
 
-    ss << _imp->_nextHistogramIndex;
-
-    h->setScriptName( "histogram" + ss.str() );
-    h->setLabel( "Histogram" + ss.str() );
-    ++_imp->_nextHistogramIndex;
+    for (std::list<Histogram*>::const_iterator it = _imp->_histograms.begin(); !used && it != _imp->_histograms.end(); ++it) {
+        used = (*it)->getScriptName() == scriptName;
+    }
+    if (used) {
+        std::stringstream ss;
+        ss << _imp->_nextHistogramIndex;
+        h->setScriptName( "histogram" + ss.str() );
+        h->setLabel( "Histogram" + ss.str() );
+        ++_imp->_nextHistogramIndex;
+    } else {
+        // the label of histogramN is HistogramN, and the next new histogram is named after it
+        const std::string prefix("histogram");
+        const std::string suffix = scriptName.compare(0, prefix.size(), prefix) == 0 ? scriptName.substr( prefix.size() ) : std::string();
+        const bool numbered = !suffix.empty() && suffix.size() < 9 && suffix.find_first_not_of("0123456789") == std::string::npos;
+        h->setScriptName(scriptName);
+        h->setLabel( numbered ? "Histogram" + suffix : scriptName );
+        if (numbered) {
+            _imp->_nextHistogramIndex = std::max( _imp->_nextHistogramIndex, std::atoi( suffix.c_str() ) + 1 );
+        }
+    }
     _imp->_histograms.push_back(h);
 
     return h;
@@ -1010,36 +1008,6 @@ Gui::findOrCreateToolButton(const PluginGroupNodePtr & plugin)
         pluginsToolButton->setAction( menu->menuAction() );
     }
 
-#ifndef NATRON_ENABLE_IO_META_NODES
-    if ( !plugin->getParent() && ( pluginsToolButton->getLabel() == QString::fromUtf8(PLUGIN_GROUP_IMAGE) ) ) {
-        ///create 2 special actions to create a reader and a writer so the user doesn't have to guess what
-        ///plugin to choose for reading/writing images, let Natron deal with it. THe user can still change
-        ///the behavior of Natron via the Preferences Readers/Writers tabs.
-        QMenu* imageMenu = pluginsToolButton->getMenu();
-        assert(imageMenu);
-        QAction* createReaderAction = new QAction(imageMenu); // deleted with the menu (rebuildPluginsToolButtons())
-        QObject::connect( createReaderAction, SIGNAL(triggered()), this, SLOT(createReader()) );
-        createReaderAction->setText( tr("Read") );
-        QPixmap readImagePix;
-        appPTR->getIcon(NATRON_PIXMAP_READ_IMAGE, TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE), &readImagePix);
-        createReaderAction->setIcon( QIcon(readImagePix) );
-        createReaderAction->setShortcutContext(Qt::WidgetShortcut);
-        createReaderAction->setShortcut( QKeySequence(Qt::Key_R) );
-        imageMenu->addAction(createReaderAction);
-
-        QAction* createWriterAction = new QAction(imageMenu);
-        QObject::connect( createWriterAction, SIGNAL(triggered()), this, SLOT(createWriter()) );
-        createWriterAction->setText( tr("Write") );
-        QPixmap writeImagePix;
-        appPTR->getIcon(NATRON_PIXMAP_WRITE_IMAGE, TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE), &writeImagePix);
-        createWriterAction->setIcon( QIcon(writeImagePix) );
-        createWriterAction->setShortcutContext(Qt::WidgetShortcut);
-        createWriterAction->setShortcut( QKeySequence(Qt::Key_W) );
-        imageMenu->addAction(createWriterAction);
-    }
-#endif
-
-
     //if it has a parent, add the new tool button as a child
     if (parentToolButton) {
         parentToolButton->tryAddChild(pluginsToolButton);
@@ -1199,6 +1167,7 @@ Gui::openProjectInternal(const std::string & absoluteFileName,
 bool
 Gui::saveProject(ProjectFileFormatEnum format)
 {
+    KnobSpinBox::endKeptEdits(0); // a parameter's edit kept in an inactive window is saved
     ProjectPtr project = getApp()->getProject();
 
     if ( project->hasProjectBeenSavedByUser() ) {
@@ -1240,6 +1209,7 @@ bool
 Gui::saveProjectAs(const std::string& filename,
                    ProjectFileFormatEnum format)
 {
+    KnobSpinBox::endKeptEdits(0); // a parameter's edit kept in an inactive window is saved
     std::string fileCopy = filename;
     ProjectPtr project = getApp()->getProject();
     const QString fileName = QString::fromUtf8( fileCopy.c_str() );
@@ -1359,6 +1329,7 @@ Gui::saveProjectAs(ProjectFileFormatEnum defaultFormat)
 void
 Gui::saveAndIncrVersion()
 {
+    KnobSpinBox::endKeptEdits(0); // a parameter's edit kept in an inactive window is saved
     ProjectPtr project = getApp()->getProject();
     QString path = project->getProjectPath();
     QString name = project->getProjectFilename();
@@ -1463,38 +1434,8 @@ Gui::createReader()
         NodeCollectionPtr group = graph->getGroup();
         assert(group);
 
-#ifdef NATRON_ENABLE_IO_META_NODES
         CreateNodeArgs args(PLUGINID_NATRON_READ, group);
         ret = getApp()->createReader(pattern, args);
-#else
-
-        QString qpattern = QString::fromUtf8( pattern.c_str() );
-        std::string patternCpy = pattern;
-        std::string path = SequenceParsing::removePath(patternCpy);
-        _imp->_lastLoadSequenceOpenedDir = QString::fromUtf8( path.c_str() );
-
-        QString ext_qs = QtCompat::removeFileExtension(qpattern).toLower();
-        std::string ext = ext_qs.toStdString();
-        std::map<std::string, std::string>::iterator found = readersForFormat.find(ext);
-        if ( found == readersForFormat.end() ) {
-            errorDialog( tr("Reader").toStdString(), tr("No plugin capable of decoding \"%1\" files was found.").arg(ext_qs).toStdString(), false);
-        } else {
-            CreateNodeArgs args(found->second.c_str(), group);
-            args.addParamDefaultValue(kOfxImageEffectFileParamName, pattern);
-            std::string canonicalFilename = pattern;
-            getApp()->getProject()->canonicalizePath(canonicalFilename);
-            int firstFrame, lastFrame;
-            Node::getOriginalFrameRangeForReader(found->second, canonicalFilename, &firstFrame, &lastFrame);
-            args.paramValues.push_back( createDefaultValueForParam(kReaderParamNameOriginalFrameRange, firstFrame, lastFrame) );
-
-
-            ret = getApp()->createNode(args);
-
-            if (!ret) {
-                return ret;
-            }
-        }
-#endif
     }
 
     return ret;
@@ -1509,11 +1450,7 @@ Gui::createWriter()
     appPTR->getSupportedWriterFileFormats(&filters);
 
     std::string file;
-#ifdef NATRON_ENABLE_IO_META_NODES
     bool useDialogForWriters = appPTR->getCurrentSettings()->isFileDialogEnabledForNewWriters();
-#else
-    bool useDialogForWriters = true;
-#endif
     if (useDialogForWriters) {
         file = popSaveFileDialog( true, filters, _imp->_lastSaveSequenceOpenedDir.toStdString(), true );
         if ( file.empty() ) {
@@ -1666,6 +1603,20 @@ Gui::loadProjectGui(bool isAutosave, PortableBinaryIArchive & obj) const
 {
     assert(_imp->_projectGui);
     _imp->_projectGui->load(isAutosave, obj);
+}
+
+void
+Gui::loadProjectGui(const ProjectGuiSerialization& obj) const
+{
+    assert(_imp->_projectGui);
+    _imp->_projectGui->restore(false, obj);
+}
+
+void
+Gui::saveProjectGui(ProjectGuiSerialization* obj) const
+{
+    assert(_imp->_projectGui);
+    obj->initialize(_imp->_projectGui);
 }
 
 void

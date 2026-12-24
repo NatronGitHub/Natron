@@ -29,6 +29,8 @@
 #include "Global/Macros.h"
 
 #include <list>
+#include <memory>
+#include <vector>
 #include <map>
 #include <algorithm> // min, max
 #include <atomic>
@@ -39,6 +41,7 @@
 CLANG_DIAG_OFF(deprecated)
 #include <QHash>
 CLANG_DIAG_ON(deprecated)
+#include <QMutex>
 #include <QReadWriteLock>
 
 #include "Engine/ImageKey.h"
@@ -230,6 +233,7 @@ public:
     }
 
     virtual void onMemoryAllocated(bool diskRestoration) OVERRIDE FINAL;
+    // the key of an image of an ordinary render, not of a thumbnail render (ImageKey::_thumbnail)
     static ImageKey makeKey(const CacheEntryHolder* holder,
                             U64 nodeHashKey,
                             bool frameVaryingOrAnimated,
@@ -263,15 +267,83 @@ public:
 
     /**
      * @brief Resizes this image so it contains newBounds, copying all the content of the current bounds of the image into
-     * a new buffer. This is not thread-safe and should be called only while under an ImageLocker
+     * a new buffer. This is not thread-safe and should be called only while under an ImageLocker.
+     * The buffer of an image that a BufferPin holds can't change: the image is then left as it is, and *pinned is set
+     * to true (the caller resizes a copy instead, copyAndResizeIfNeeded()). pinned may be NULL only for an image that
+     * no BufferPin holds: one that no OfxImage was given, or one whose lock the caller holds for writing (no BufferPin
+     * is made meanwhile), after it checked isPinned().
      **/
-    bool ensureBounds(const RectI& newBounds, bool fillWithBlackAndTransparent = false, bool setBitmapTo1 = false);
+    bool ensureBounds(const RectI& newBounds, bool fillWithBlackAndTransparent = false, bool setBitmapTo1 = false,
+                      bool* pinned = nullptr);
 
     /**
      * @brief Same as ensureBounds() except that if a resize is needed, it will do the resize in the output image instead to avoid taking the
      * write lock from this image.
      **/
     bool copyAndResizeIfNeeded(const RectI& newBounds, bool fillWithBlackAndTransparent, bool setBitmapTo1, ImagePtr* output);
+
+    /**
+     * @brief The same, always: *output is a copy of this image, whose bounds contain newBounds and those of the image.
+     **/
+    void copyAndResize(const RectI& newBounds, bool fillWithBlackAndTransparent, bool setBitmapTo1, ImagePtr* output);
+
+#if NATRON_ENABLE_TRIMAP
+    /**
+     * @brief Like copyAndResizeIfNeeded(), except that the pixels that renders of this image are rendering
+     * (PIXEL_UNAVAILABLE) stay so in the copy, for a copy that replaces this image in the cache while a BufferPin holds
+     * it (growPinnedImage()): those renders give their pixels to the copy when they end (forwardRenderedPixels()),
+     * nothing that they render is rendered again in the copy, and the renders of the copy wait for those pixels. The
+     * copy is recorded as a replacement of this image together with the copy of the bitmap, under the lock that
+     * markForRenderingCountingReplacements() takes. The caller then calls setReplacedImage(), before any other thread
+     * can see the copy.
+     **/
+    bool copyAndResizeForReplacementIfNeeded(const RectI& newBounds, bool fillWithBlackAndTransparent, bool setBitmapTo1,
+                                             ImagePtr* output);
+
+    /**
+     * @brief Reads the pixels of roi left to render, as getRestToRender_trimap(), marks them as being rendered, and
+     * returns how many copies have replaced this image so far, all under the lock that a copy takes
+     * (copyAndResizeForReplacementIfNeeded()): the copies made later have those pixels as being rendered, and get them
+     * from forwardRenderedPixels() with that number as firstReplacement; the earlier ones have them as not rendered
+     * (their renders render them).
+     **/
+    std::size_t markForRenderingCountingReplacements(const RectI& roi, std::list<RectI>* restToRender, bool* isBeingRenderedElsewhere);
+
+    /**
+     * @brief Once a render of rects into this image has ended and marked them, as rendered or not, gives them to the
+     * copies that replaced this image from firstReplacement on, and to the copies of those copies (each copy is a
+     * replacement of all the images that it replaced, setReplacedImage()), where they are still being rendered:
+     * rendered, with the pixels of this image, or not rendered. Appends each copy given pixels to forwardedTo, whose
+     * waiting renders the caller wakes up.
+     **/
+    void forwardRenderedPixels(const std::list<RectI>& rects, bool rendered, std::size_t firstReplacement,
+                               std::list<ImagePtr>* forwardedTo) const;
+
+    /// the images that this copy replaced in the cache, directly or through other copies, that are still alive
+    std::vector<ImagePtr> getReplacedImages() const;
+
+    /**
+     * @brief Records that copy (copyAndResizeForReplacementIfNeeded() on replaced) replaces replaced and the images
+     * that replaced replaced, and makes it a replacement of those too: their renders give it their pixels even when
+     * replaced is gone (no link keeps an image alive). Before the copy is in the cache.
+     **/
+    static void setReplacedImage(const ImagePtr& copy, const ImagePtr& replaced);
+
+    /**
+     * @brief Sets the pixels of roi still being rendered (PIXEL_UNAVAILABLE) to "not rendered", and returns how many
+     * there were: for pixels that no render owns any more (EffectInstance::Implementation::waitForImageBeingRenderedElsewhere())
+     **/
+    std::size_t clearPixelsBeingRendered(const RectI& roi);
+#endif
+
+    /**
+     * @brief true if a BufferPin holds the image (an OfxImage). Exact under the lock of the image for writing, which a
+     * new BufferPin waits for; a BufferPin that goes away may still count (it doesn't take the lock).
+     **/
+    bool isPinned() const
+    {
+        return _bufferPins.load() > 0;
+    }
 
 private:
 
@@ -491,6 +563,43 @@ public:
 
     typedef std::shared_ptr<WriteAccess> WriteAccessPtr;
 
+    /**
+     * @brief While it lives, the buffer and the bounds of the image don't change (ensureBounds() doesn't resize it in
+     * place), but the image is not locked: other threads may read and write the other pixels of the image, mark them for
+     * rendering and mark them as rendered (#2556). What an OfxImage holds while the plug-in uses the image: a plug-in
+     * keeps its images across clipGetImage, which may wait for other threads, and a lock held there made the threads
+     * that render other parts of the same cached image wait for it. The pixels it may read or write are those that its
+     * render owns: rendered ones, or ones that it marked for rendering (the bitmap of the image, NATRON_ENABLE_TRIMAP).
+     **/
+    class BufferPin
+        : public GenericAccess
+    {
+        const ImagePtr img; // the pin keeps the image alive
+        RectI bounds;
+
+    public:
+
+        explicit BufferPin(const ImagePtr& img);
+        virtual ~BufferPin();
+        BufferPin(const BufferPin&) = delete;
+        BufferPin& operator=(const BufferPin&) = delete;
+
+        /// The bounds of the image, which can't change while this object lives
+        const RectI& getBounds() const
+        {
+            return bounds;
+        }
+
+        /// Access pixels: the pointer must be cast to the appropriate type
+        unsigned char* pixelAt(int x,
+                               int y) const
+        {
+            return img->pixelAt(x, y);
+        }
+    };
+
+    typedef std::shared_ptr<BufferPin> BufferPinPtr;
+
     ReadAccess getReadRights() const
     {
         return ReadAccess(this);
@@ -507,6 +616,7 @@ private:
 
     friend class ReadAccess;
     friend class WriteAccess;
+    friend class BufferPin;
 
     /**
      * These are private accessors to the buffer. They may only exclusively called while under the lock
@@ -532,21 +642,10 @@ private:
     const unsigned char* pixelAt(int x, int y) const;
 
     /**
-     * @brief Locks the image for read/write access.
-     * There can be a deadlock situation in the following situation:
-     * The lock for read is taken when a plugin attempts to
-     * fetch an image from a source clip. But if the plug-in
-     * fetches twice the very same image (likely if this is a tracker on the last frame for example) then it will deadlock
-     * if a clip is not asking for the exact same region because it is likely there is something left to render.
-     *
-     * We detect such calls and ensure that there are no deadlock.
-     *
-     *
-     * NB: We cannot also rely on a mutex based implementation since it can lead to a deadlock in the following situation:
-     * Thread A requests image at time T and locks it
-     * Thread B requests image at time T+1 and locks it
-     * Thread A requests image at time T+1 and hangs
-     * Thread B requests image at time T and hangs
+     * @brief Locks the image for read/write access, for a short time: never while waiting for another thread. What a
+     * plug-in holds across clipGetImage, which may wait for other threads, is a BufferPin, not a lock (#2556): a thread
+     * that held an image locked there made the threads that render other pixels of it wait (to mark them for
+     * rendering, write them, mark them as rendered), and the thread could be waiting for them.
      **/
     void lockForRead() const
     {
@@ -898,14 +997,17 @@ public:
 
     /**
      * @brief Given the channels to process, this function copies from the originalImage the channels
-     * that are not marked to true in processChannels.
+     * that are not marked to true in processChannels. The colour channels copied from an alpha-only originalImage are
+     * 0, except red with eAlphaToColorCopyAlpha (the projects of Natron 2.5, Project::getAlphaToColor()), which
+     * gets the alpha, as Natron 2.5 copied it.
      **/
     void copyUnProcessedChannels( const RectI& roi,
                                   ImagePremultiplicationEnum outputPremult,
                                   ImagePremultiplicationEnum originalImagePremult,
                                   std::bitset<4> processChannels,
                                   const ImagePtr& originalImage,
-                                  bool ignorePremult );
+                                  bool ignorePremult,
+                                  AlphaToColorEnum alphaToColor );
 
     /**
      * @brief Mask the image by the given mask and also disolves it to the originalImg with the given mix.
@@ -1014,6 +1116,10 @@ private:
                                               const bool originalPremult,
                                               const bool ignorePremult);
 
+    // the red of this image: the alpha of alphaImage, an alpha-only image (0 where it has no pixels)
+    template <typename PIX>
+    void copyAlphaToRed(const RectI& roi, const Image& alphaImage);
+
     template <typename PIX, int maxValue>
     void copyUnProcessedChannelsForDepth(bool premult,
                                          const RectI& roi,
@@ -1085,6 +1191,24 @@ private:
     // the size of _bitmap (the area of its bounds), set under the write lock wherever _bitmap changes, so that size()
     // reads it without a lock (see CacheEntryHelper::_dataSize)
     std::atomic<std::size_t> _bitmapSize{0};
+    // the BufferPin objects that hold this image: changed under the lock for reading, read under the lock for writing
+    std::atomic<int> _bufferPins{0};
+#if NATRON_ENABLE_TRIMAP
+    // the copies that replaced this image in the cache while it was pinned, directly or through other copies, in order
+    // (copyAndResizeForReplacementIfNeeded(), setReplacedImage(), forwardRenderedPixels()), and the images that this one
+    // replaced (setReplacedImage()); weak: they keep no image alive. Under _replacementsMutex, which is taken before the
+    // lock of an image, and never with another _replacementsMutex
+    mutable QMutex _replacementsMutex;
+    std::vector<std::weak_ptr<Image> > _replacements;
+    std::vector<std::weak_ptr<Image> > _replacedImages;
+
+    // the live copies in _replacements from first on
+    std::vector<ImagePtr> getReplacements(std::size_t first) const;
+
+    // Copies into this image the pixels of rects that src rendered and that are still being rendered in this image,
+    // inherited from src (forwardRenderedPixels()), and marks them rendered, or not rendered
+    void takeForwardedPixels(const Image& src, const std::list<RectI>& rects, bool rendered, bool* taken);
+#endif
     RectD _rod;     // rod in canonical coordinates (not the same as the OFX::Image RoD, which is in pixel coordinates)
     RectI _bounds;
     double _par;

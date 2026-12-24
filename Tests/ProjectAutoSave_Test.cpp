@@ -51,8 +51,12 @@
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/EffectInstance.h"
+#include "Engine/KnobFile.h"
 #include "Engine/KnobTypes.h"
+#include "Engine/Node.h"
 #include "Engine/Project.h"
+#include "Engine/Settings.h"
 
 #include "TestUtils.h"
 
@@ -298,6 +302,8 @@ testNestedSaveInAutoSaveCallback(bool mainThread)
     const QString nested = dir + QString::fromUtf8("Nested.ntp");
     const QString nestedResult = dir + QString::fromUtf8("nested-result");
     ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    // the nodes that earlier tests left (the save from another thread fixes their file paths: tested below)
+    project->resetProject();
     appPTR->clearErrorLog_mt_safe();
     {
         SlowAutoSave autoSave(dir, name,
@@ -328,6 +334,39 @@ TEST(ProjectAutoSave, NestedSaveInAutoSaveCallback)
 TEST(ProjectAutoSave, NestedSaveInAutoSaveCallbackMainThread)
 {
     testNestedSaveInAutoSaveCallback(true);
+}
+
+// A save from another thread to another folder makes the file paths relative to the project's folder ([Project]) follow
+// it, as on the main thread ("Auto fix relative file-paths", on by default): the parameters of the nodes were read
+// without their lock, and debug builds aborted (Node::getKnobs() is for the main thread, #3084)
+TEST(ProjectAutoSave, SaveFromAnotherThreadFixesRelativePaths)
+{
+    const NatronTest::ProjectResetScope resetProject;
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dirA = tmpDir.path() + QString::fromUtf8("/a/");
+    const QString dirB = tmpDir.path() + QString::fromUtf8("/b/");
+    ASSERT_TRUE( QDir().mkpath(dirA) && QDir().mkpath(dirB) );
+    ASSERT_TRUE( appPTR->getCurrentSettings()->isAutoFixRelativeFilePathEnabled() );
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    // a node with a file parameter, which needs no plug-in
+    NodePtr group = NatronTest::createNode(PLUGINID_NATRON_GROUP, project, NatronTest::GroupInitialNodes::eNone);
+    ASSERT_TRUE(group);
+    KnobFilePtr file = AppManager::createKnob<KnobFile>( group->getEffectInstance().get(), std::string("file") );
+    ASSERT_TRUE(file);
+    ASSERT_TRUE( project->saveProject( dirA, QString::fromUtf8("a.ntp"), 0 ) );
+    file->setValue("[Project]/image.png");
+
+    EXPECT_TRUE( runWithTimeout([&]() { return project->saveProject( dirB, QString::fromUtf8("b.ntp"), 0 ); }, 30) );
+    const std::string expected("[Project]/../a/image.png");
+    EXPECT_EQ( expected, file->getValue() );
+    // and the saved project has it (the paths are fixed before the project is written)
+    QFile saved( dirB + QString::fromUtf8("b.ntp") );
+    ASSERT_TRUE( saved.open(QIODevice::ReadOnly) );
+    EXPECT_TRUE( saved.readAll().contains( expected.c_str() ) ) << "b.ntp doesn't have " << expected;
+    // the handlers of the value changes, which the save posted to the main thread, run now, not in the next test
+    QCoreApplication::processEvents();
 }
 
 // A save from the main thread waiting for the auto-save processes events: if one of them resets
@@ -434,4 +473,71 @@ TEST(ProjectAutoSave, UntitledAutoSaveKeepsProjectPathUnset)
     EXPECT_TRUE( project->usesUnsetProjectPath(projectFile) );
 
     project->resetProject();
+}
+
+// #1744: the auto-save of an untitled project that fails to restore, as at startup after a crash, was offered again at
+// every start (GuiAppInstance::findAndTryLoadUntitledAutoSave()): it is renamed <name>.failed, which is kept (the user
+// can rename it back) but no longer recognised as an auto-save
+TEST(ProjectAutoSave, FailedUntitledAutoSaveIsSetAside)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    // the name of the auto-save of an untitled project (Project::saveProjectInternal()), with a time hash
+    const QString autoSaveName = QString::fromUtf8("Untitled." NATRON_PROJECT_FILE_EXT ".binautosave.1744");
+    ASSERT_NE( -1, Project::findAutoSaveSuffix(autoSaveName) );
+    {
+        QFile f(dir + autoSaveName);
+        ASSERT_TRUE( f.open(QIODevice::WriteOnly) );
+        f.write("not a project");
+    }
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    testing::internal::CaptureStdout();
+    testing::internal::CaptureStderr();
+    const bool loaded = project->loadProject(dir, autoSaveName, true /*isUntitledAutosave*/, false /*attemptToLoadAutosave*/);
+    const std::string output = testing::internal::GetCapturedStdout() + testing::internal::GetCapturedStderr();
+    EXPECT_FALSE(loaded) << output;
+    const QString setAside = autoSaveName + QString::fromUtf8(".failed");
+    EXPECT_FALSE( QFile::exists(dir + autoSaveName) ) << "the auto-save that failed is offered again";
+    EXPECT_TRUE( QFile::exists(dir + setAside) ) << "the auto-save is kept, renamed";
+    EXPECT_EQ( -1, Project::findAutoSaveSuffix(setAside) ) << "it is no longer an auto-save";
+    EXPECT_NE( std::string::npos, output.find(".failed") ) << "the user is told where it is: " << output;
+
+    // a second failure keeps the first one
+    {
+        QFile f(dir + autoSaveName);
+        ASSERT_TRUE( f.open(QIODevice::WriteOnly) );
+        f.write("not a project either");
+    }
+    testing::internal::CaptureStdout();
+    testing::internal::CaptureStderr();
+    EXPECT_FALSE( project->loadProject(dir, autoSaveName, true /*isUntitledAutosave*/, false /*attemptToLoadAutosave*/) );
+    (void)testing::internal::GetCapturedStdout();
+    (void)testing::internal::GetCapturedStderr();
+    EXPECT_TRUE( QFile::exists(dir + setAside) );
+    EXPECT_TRUE( QFile::exists(dir + setAside + QString::fromUtf8("2")) );
+    project->resetProject();
+
+    // answering No to the question about the auto-saves (Project::clearAutoSavesDir(), here on dir) removes the
+    // auto-saves and the temporary files that QSaveFile leaves next to them, not the set-aside ones
+    const QStringList removed = QStringList() << autoSaveName << ( autoSaveName + QString::fromUtf8(".Ab12Cd") )
+                                << QString::fromUtf8("Other." NATRON_PROJECT_FILE_EXT ".autosave.5");
+    const QStringList kept = QStringList() << setAside << ( setAside + QString::fromUtf8("2") )
+                             << QString::fromUtf8("RENDER_SAVE." NATRON_PROJECT_FILE_EXT)
+                             << QString::fromUtf8("notes.txt");
+    Q_FOREACH (const QString& f, removed + kept) {
+        QFile file(dir + f);
+        ASSERT_TRUE( file.exists() || file.open(QIODevice::WriteOnly) ) << f.toStdString();
+    }
+    const bool dialogsDisabled = appPTR->isDialogsDisabled();
+    appPTR->setDialogsDisabled(false); // as in the GUI, where the question is asked
+    Project::clearAutoSaves(dir);
+    appPTR->setDialogsDisabled(dialogsDisabled);
+    Q_FOREACH (const QString& f, removed) {
+        EXPECT_FALSE( QFile::exists(dir + f) ) << f.toStdString() << " is not removed";
+    }
+    Q_FOREACH (const QString& f, kept) {
+        EXPECT_TRUE( QFile::exists(dir + f) ) << f.toStdString() << " is removed";
+    }
 }

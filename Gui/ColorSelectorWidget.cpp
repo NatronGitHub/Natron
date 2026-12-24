@@ -39,6 +39,7 @@ CLANG_DIAG_ON(uninitialized)
 
 #include "Engine/AppManager.h"
 #include "Engine/Lut.h"
+#include "Engine/NatronQSettings.h"
 #include "Gui/Label.h"
 
 #define COLOR_SELECTOR_BUTTON_PROPERTY "ColorButtonType"
@@ -924,8 +925,7 @@ ColorSelectorWidget::initPaletteButtons(QWidget *widget,
 void
 ColorSelectorWidget::updatePaletteButtons()
 {
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME),
-                        QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
     settings.beginGroup( QString::fromUtf8(COLOR_SELECTOR_PALETTE_SETTINGS) );
 
     for (int i = 0; i < _paletteButtons.size(); ++i) {
@@ -956,8 +956,7 @@ ColorSelectorWidget::savePaletteButton(int id)
         return; // a test does not change the user's palette
     }
 
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME),
-                        QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
     settings.beginGroup( QString::fromUtf8(COLOR_SELECTOR_PALETTE_SETTINGS) );
 
     savePaletteButton(settings, id);
@@ -991,8 +990,7 @@ ColorSelectorWidget::savePaletteButtons()
     if ( appPTR->isTestMode() ) {
         return; // a test does not change the user's palette
     }
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME),
-                        QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
     settings.beginGroup( QString::fromUtf8(COLOR_SELECTOR_PALETTE_SETTINGS) );
 
     for (int i = 0; i < _paletteButtons.size(); ++i) {

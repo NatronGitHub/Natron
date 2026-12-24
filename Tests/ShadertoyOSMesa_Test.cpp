@@ -26,10 +26,11 @@
 // depends on OSMesa and on the shader compiler. The shaders, and not Shadertoy's presets, are in this
 // file, so that a change to a preset in openfx-misc doesn't change the references.
 //
-// Without Shadertoy, or with a Shadertoy built without OSMesa (e.g. the natron_testing builds of
-// ci.yml), the tests are skipped, unless NATRON_TESTS_REQUIRE_OSMESA=1, where they fail: the release
-// builds (tools/jenkins, whose openfx-misc always has the OSMesa Shadertoy) set it, so that a
-// missing OSMesa can't go unnoticed.
+// Without Shadertoy, or with a Shadertoy built without OSMesa (which is not even loaded without an
+// OpenGL renderer that the Tests binary uses), the tests are skipped, unless
+// NATRON_TESTS_REQUIRE_OSMESA=1, where they fail: the release builds (tools/jenkins, whose
+// openfx-misc always has the OSMesa Shadertoy) and the Linux and Windows jobs of ci.yml (whose
+// natron_testing openfx-misc has it too) set it, so that a missing OSMesa can't go unnoticed.
 //
 // With NATRON_TESTS_OSMESA_OUTPUT_DIR set, each render is also written to <that dir>/<name>.pfm, to
 // look at the renders or make new references.
@@ -55,13 +56,16 @@
 #include <gtest/gtest.h>
 
 #include <ofxNatron.h>
+#include <ofxhPluginCache.h>
 
 #include <QtCore/QDir>
 #include <QtCore/QString>
 
+#include "Engine/AppManager.h"
 #include "Engine/Image.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
+#include "Engine/Plugin.h"
 
 #include "OfxTestPlugin.h"
 #include "TestUtils.h"
@@ -107,6 +111,47 @@ skipOrFail(const std::string& reason)
     } else {
         NatronTest::skip(reason);
     }
+}
+
+// The directory of the plug-in path (OFX_PLUGIN_PATH, the bundled plug-ins...) that has a
+// Shadertoy.ofx.bundle, or an empty string: if the plug-in is not available anyway, the bundle is
+// there but was not loaded.
+std::string
+shadertoyBundleDir()
+{
+    for ( const std::string& dir : OFX::Host::PluginCache::getPluginCache()->getPluginPath() ) {
+        if ( QDir( QString::fromUtf8( dir.c_str() ) ).exists( QString::fromUtf8("Shadertoy.ofx.bundle") ) ) {
+            return dir;
+        }
+    }
+
+    return std::string();
+}
+
+// Why Shadertoy can't be used, for the skip or failure message.
+std::string
+shadertoyMissingReason()
+{
+    const std::string reason = "plug-in " PLUGINID_OFX_SHADERTOY;
+    Plugin* plugin = nullptr;
+
+    try {
+        plugin = appPTR->getPluginBinary(QString::fromUtf8(PLUGINID_OFX_SHADERTOY), -1, -1, false);
+    } catch (...) {
+        // not registered
+    }
+    std::string notOffered;
+    if ( plugin && plugin->getLibraryBinary() && !plugin->isOffered(&notOffered) ) {
+        return reason + " is loaded but not offered: " + notOffered;
+    }
+    const std::string dir = shadertoyBundleDir();
+    if ( dir.empty() ) {
+        return reason + " not found (needs openfx-misc's Shadertoy.ofx.bundle on the plug-in path, e.g. in OFX_PLUGIN_PATH)";
+    }
+
+    return reason + " not loaded, although " + dir + " has Shadertoy.ofx.bundle: an OpenGL-only Shadertoy (built "
+                    "without OSMesa) is not described without a usable OpenGL renderer (kOfxStatErrMissingHostFeature in the log), "
+                    "or its binary could not be opened (\"couldn't open library\" in the log, e.g. libGL.so.1 missing on Linux)";
 }
 
 // An RGBA float image of kWidth x kHeight, rows from bottom to top (as in a PFM file and in OpenGL).
@@ -217,7 +262,7 @@ protected:
                             const std::string& cpuDriver = "llvmpipe")
     {
         if ( !NatronTest::isPluginAvailable(PLUGINID_OFX_SHADERTOY) ) {
-            skipOrFail("plug-in " PLUGINID_OFX_SHADERTOY " not found (needs openfx-misc's Shadertoy.ofx.bundle in OFX_PLUGIN_PATH)");
+            skipOrFail( shadertoyMissingReason() );
 
             return NodePtr();
         }

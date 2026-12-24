@@ -25,7 +25,10 @@
 #   setWindowActive() fakes the activation);
 # - a dialog that shows while the focus goes from the viewer to a text field: LoseFocus once the dialog is gone, and no
 #   pen motion while the field has the focus (with the synthetic focus only);
-# - the overlays that have the focus from a viewer get LoseFocus when the viewer is deleted.
+# - the overlays that have the focus from a viewer get LoseFocus when the viewer is deleted;
+# - a viewer deleted during a drag, from a dialog's callback or during a drag of a Tracker's track, ends the draft
+#   render of the drag (#2875; both regression guards; the Tracker case needs openfx-misc's Transform and CornerPin,
+#   which the Tracker creates inside it).
 import NatronGuiTest
 from natrontest import *
 
@@ -219,7 +222,7 @@ def check_drag_pen_up(what, ups, x, y):
 def dialog_during_drag(title, text, class_name):
     """The dialog takes the focus, the button is released over it (the viewer never gets the pen up), and the text
     field has the focus when the dialog closes. The overlays get no action while the dialog shows."""
-    dialogs = find_widgets(lambda w: w.isWindow() and w.isVisible() and w.windowTitle() == title)
+    dialogs = find_dialogs(title)
     check(len(dialogs) == 1, "%d dialogs titled %s" % (len(dialogs), title))
     dialogs[0].setObjectName("OverlayFocusDialog")
     NatronGuiTest.setFocus("OverlayFocusDialog")
@@ -273,7 +276,7 @@ check_drag_pen_up("click in the viewer after the dialog of a drag", ups, cx, cy)
 def dialog_during_drag_focus_back(title, text, class_name):
     """As dialog_during_drag(), but the viewer has the focus again when the dialog closes, as the window's focus
     widget usually gets it back."""
-    dialogs = find_widgets(lambda w: w.isWindow() and w.isVisible() and w.windowTitle() == title)
+    dialogs = find_dialogs(title)
     check(len(dialogs) == 1, "%d dialogs titled %s" % (len(dialogs), title))
     dialogs[0].setObjectName("OverlayFocusDialog")
     NatronGuiTest.setFocus("OverlayFocusDialog")
@@ -327,7 +330,7 @@ check_focus("click in the viewer after the second dialog of a drag, then in the 
 
 def dialog_closed_button_held(title, text, class_name):
     """The dialog takes the focus and gives it back to the viewer, and closes with the button still held."""
-    dialogs = find_widgets(lambda w: w.isWindow() and w.isVisible() and w.windowTitle() == title)
+    dialogs = find_dialogs(title)
     check(len(dialogs) == 1, "%d dialogs titled %s" % (len(dialogs), title))
     dialogs[0].setObjectName("OverlayFocusDialog")
     NatronGuiTest.setFocus("OverlayFocusDialog")
@@ -493,3 +496,72 @@ check_focus("viewer deleted during a drag", gained, gained, 0)
 check_drag_pen_up("viewer deleted during a drag", ups + 1, cx + 20, cy)
 pen("NodeGraph", "release", 0, 0)  # the button held since the press
 check_focus("pen released after the viewer was deleted", gained, gained, 0)
+
+# the second viewer deleted from a script while a dialog shows during its drag (#2875): the overlays get no pen up
+# while the dialog shows, but the drag ends with the viewer, and so does the draft render of its pen motions (the
+# viewers render in draft mode during a drag), which would stay on in the other viewers. A regression guard, which
+# passed before the fix of #2875 too (the overlays have the focus here)
+name2 = viewer2.getScriptName()
+show_tab(name2)
+fit_viewer(name2)
+click(name2, cx, cy)
+pen(name2, "press", cx, cy)
+pen(name2, "move", cx + 20, cy)
+check(NatronGuiTest.draftRender(), "no draft render during a drag in the second viewer")
+deleted = []
+
+
+def delete_viewer_during_dialog(title, text, class_name):
+    """The script that the dialog's callback runs deletes the viewer of the drag."""
+    viewer2.destroy()
+    NatronGuiTest.waitIdle(0.5)
+    deleted.append(app.getViewer(name2) is None)
+    return "ok"
+
+
+NatronGuiTest.setDialogAnswers([delete_viewer_during_dialog])
+natron.informationDialog("Viewer deleted during a drag", "Closed by the test, which deletes the viewer first.")
+NatronGuiTest.setDialogAnswers([])
+wait_idle()
+check(deleted == [True], "the viewer was not deleted while the dialog showed: %r" % deleted)
+check(not NatronGuiTest.draftRender(), "the draft render of the drag stayed on after its viewer was deleted")
+pen("NodeGraph", "release", 0, 0)  # the button held since the press
+check(not NatronGuiTest.draftRender(), "draft render after the release that followed the deleted viewer")
+
+# a viewer deleted, with no dialog, during a drag over an overlay that is not an OFX interact (#2875): the built-in
+# Tracker's, dragging its track, which turns the draft render on; the deletion of the viewer ends the drag and the
+# draft render. A regression guard, which passed before the fix too: the press gives the viewer the focus, so the
+# Tracker has it (GainFocus) and the pen up that the deletion sends ends the draft render. The path that the fix changes
+# (a drag while no overlay has the focus from the viewer) can't be reached from a test: every press gives the focus,
+# and a focus that goes during a drag is taken from the overlays only after its pen up
+if not all(p in natron.getPluginIDs() for p in TRACKER_PLUGINS):
+    print("no Transform or CornerPin plug-in (openfx-misc), which the Tracker needs: the Tracker case is left out")
+else:
+    tracker = app.createNode("fr.inria.built-in.Tracker")
+    check(tracker is not None, "createNode(Tracker) failed")
+    check(tracker.connectInput(0, gen), "could not connect the Tracker")
+    # a track under the press, which the Tracker's overlay catches (elsewhere the press starts a selection rectangle,
+    # whose motions go to no overlay)
+    track = tracker.getTrackerContext().createTrack(False)
+    check(track is not None, "createTrack() failed")
+    track.getParam("centerPoint").setValue(cx, 0)
+    track.getParam("centerPoint").setValue(cy, 1)
+    viewer3 = app.createNode("fr.inria.built-in.Viewer")
+    check(viewer3 is not None, "no third viewer")
+    viewer3.disconnectInput(0)
+    check(viewer3.connectInput(0, tracker), "could not connect the third viewer")
+    wait_idle()
+    name3 = viewer3.getScriptName()
+    for n in (first, second, third):
+        close_settings_panel(n)
+    open_settings_panel(tracker)
+    show_tab(name3)
+    fit_viewer(name3)
+    pen(name3, "press", cx, cy)
+    pen(name3, "move", cx + 20, cy)
+    pen(name3, "move", cx + 30, cy)
+    check(NatronGuiTest.draftRender(), "no draft render during a drag of the Tracker's track")
+    viewer3.destroy()
+    wait_idle()
+    check(not NatronGuiTest.draftRender(), "the draft render of a drag stayed on after its viewer was deleted")
+    pen("NodeGraph", "release", 0, 0)  # the button held since the press

@@ -66,20 +66,6 @@ CLANG_DIAG_ON(uninitialized)
 NATRON_NAMESPACE_ENTER
 NATRON_PYTHON_NAMESPACE_ENTER
 
-// A destroyed or deleted (kept for undo) node can't be selected or rendered, nor such a Group used (see
-// raiseIfNodeDeleted())
-static bool
-raiseIfEffectDeleted(const Effect* effect)
-{
-    return effect && raiseIfNodeDeleted(effect->getInternalNode().get(), true);
-}
-
-static bool
-raiseIfGroupDeleted(Group* group)
-{
-    return raiseIfEffectDeleted( dynamic_cast<Effect*>(group) );
-}
-
 GuiApp::GuiApp(const GuiAppInstancePtr& app)
     : App(app)
     , _app(app)
@@ -128,6 +114,14 @@ GuiApp::getActiveTabWidget() const
     }
 
     return new PyTabWidget(tab);
+}
+
+void
+GuiApp::restoreDefaultLayout()
+{
+    if ( !raiseIfNotMainThread("GuiApp.restoreDefaultLayout()") ) {
+        getInternalGuiApp()->getGui()->restoreDefaultLayout();
+    }
 }
 
 bool
@@ -358,7 +352,7 @@ GuiApp::getSelectedNodes(Group* group) const
     std::list<Effect*> ret;
     NodeGraph* graph = 0;
 
-    if ( raiseIfGroupDeleted(group) ) {
+    if ( raiseIfEffectDeleted( dynamic_cast<const Effect*>(group) ) ) {
         return ret;
     }
     if (group) {
@@ -482,7 +476,7 @@ GuiApp::setSelection(const std::list<Effect*>& nodes)
 void
 GuiApp::selectAllNodes(Group* group)
 {
-    if ( raiseIfNotMainThread("GuiApp.selectAllNodes()") || raiseIfGroupDeleted(group) || appPTR->isBackground() ) {
+    if ( raiseIfNotMainThread("GuiApp.selectAllNodes()") || raiseIfEffectDeleted( dynamic_cast<const Effect*>(group) ) || appPTR->isBackground() ) {
         return;
     }
     NodeGraph* graph = 0;
@@ -513,7 +507,7 @@ GuiApp::selectAllNodes(Group* group)
 void
 GuiApp::copySelectedNodes(Group* group)
 {
-    if ( raiseIfNotMainThread("GuiApp.copySelectedNodes()") || raiseIfGroupDeleted(group) || appPTR->isBackground() ) {
+    if ( raiseIfNotMainThread("GuiApp.copySelectedNodes()") || raiseIfEffectDeleted( dynamic_cast<const Effect*>(group) ) || appPTR->isBackground() ) {
         return;
     }
     NodeGraph* graph = 0;
@@ -543,7 +537,7 @@ GuiApp::copySelectedNodes(Group* group)
 void
 GuiApp::pasteNodes(Group* group)
 {
-    if ( raiseIfNotMainThread("GuiApp.pasteNodes()") || raiseIfGroupDeleted(group) || appPTR->isBackground() ) {
+    if ( raiseIfNotMainThread("GuiApp.pasteNodes()") || raiseIfEffectDeleted( dynamic_cast<const Effect*>(group) ) || appPTR->isBackground() ) {
         return;
     }
     NodeGraph* graph = 0;
@@ -604,7 +598,7 @@ GuiApp::deselectNode(Effect* effect)
 void
 GuiApp::clearSelection(Group* group)
 {
-    if ( raiseIfNotMainThread("GuiApp.clearSelection()") || raiseIfGroupDeleted(group) || appPTR->isBackground() ) {
+    if ( raiseIfNotMainThread("GuiApp.clearSelection()") || raiseIfEffectDeleted( dynamic_cast<const Effect*>(group) ) || appPTR->isBackground() ) {
         return;
     }
 
@@ -1172,6 +1166,333 @@ PyViewer::getCurrentView() const
     }
 
     return _viewer->getCurrentView().value();
+}
+
+double
+PyViewer::getGain() const
+{
+    return isViewerActive( getInternalNode() ) ? _viewer->getGain() : 1.;
+}
+
+void
+PyViewer::setGain(double gain)
+{
+    // the thread first, then the value, as the other setters
+    if ( !checkMainThread("PyViewer.setGain()") || !isViewerActive( getInternalNode() ) ) {
+        return;
+    }
+    if ( !(gain > 0.) ) {
+        PyErr_SetString(PyExc_ValueError, "the gain must be positive");
+
+        return;
+    }
+    _viewer->setGain(gain);
+}
+
+double
+PyViewer::getGamma() const
+{
+    return isViewerActive( getInternalNode() ) ? _viewer->getGamma() : 1.;
+}
+
+void
+PyViewer::setGamma(double gamma)
+{
+    // the thread first, then the value, as the other setters
+    if ( !checkMainThread("PyViewer.setGamma()") || !isViewerActive( getInternalNode() ) ) {
+        return;
+    }
+    if ( !(gamma > 0.) ) {
+        PyErr_SetString(PyExc_ValueError, "the gamma must be positive");
+
+        return;
+    }
+    _viewer->setGamma(gamma);
+}
+
+bool
+PyViewer::isAutoContrastEnabled() const
+{
+    return isViewerActive( getInternalNode() ) && _viewer->isAutoContrastEnabled();
+}
+
+void
+PyViewer::setAutoContrastEnabled(bool enabled)
+{
+    if ( checkMainThread("PyViewer.setAutoContrastEnabled()") && isViewerActive( getInternalNode() ) ) {
+        _viewer->setAutoContrastEnabled(enabled);
+    }
+}
+
+QString
+PyViewer::getColorspace() const
+{
+    if ( !isViewerActive( getInternalNode() ) ) {
+        return QString();
+    }
+
+    return QString::fromUtf8( _viewer->getColorSpace().c_str() );
+}
+
+void
+PyViewer::setColorspace(const QString& colorspace)
+{
+    if ( !checkMainThread("PyViewer.setColorspace()") || !isViewerActive( getInternalNode() ) ) {
+        return;
+    }
+    const std::string name = colorspace.toStdString();
+    _viewer->setColorSpace(name);
+    if (_viewer->getColorSpace() != name) {
+        PyErr_SetString( PyExc_ValueError, ("unknown viewer colorspace: " + name).c_str() );
+    }
+}
+
+QString
+PyViewer::getLayer() const
+{
+    return isViewerActive( getInternalNode() ) ? _viewer->getCurrentLayerName() : QString();
+}
+
+void
+PyViewer::setLayer(const QString& layer)
+{
+    if ( checkMainThread("PyViewer.setLayer()") && isViewerActive( getInternalNode() ) ) {
+        _viewer->setCurrentLayers( layer, _viewer->getCurrentAlphaLayerName() );
+    }
+}
+
+QString
+PyViewer::getAlphaChannel() const
+{
+    return isViewerActive( getInternalNode() ) ? _viewer->getCurrentAlphaLayerName() : QString();
+}
+
+void
+PyViewer::setAlphaChannel(const QString& channel)
+{
+    if ( checkMainThread("PyViewer.setAlphaChannel()") && isViewerActive( getInternalNode() ) ) {
+        _viewer->setCurrentLayers(_viewer->getCurrentLayerName(), channel);
+    }
+}
+
+bool
+PyViewer::isCheckerboardEnabled() const
+{
+    return isViewerActive( getInternalNode() ) && _viewer->isCheckerboardEnabled();
+}
+
+void
+PyViewer::setCheckerboardEnabled(bool enabled)
+{
+    if ( checkMainThread("PyViewer.setCheckerboardEnabled()") && isViewerActive( getInternalNode() ) ) {
+        _viewer->setCheckerboardEnabled(enabled);
+    }
+}
+
+bool
+PyViewer::isUserRoIEnabled() const
+{
+    ViewerGL* gl = getViewerGL();
+
+    return gl && gl->isUserRegionOfInterestEnabled();
+}
+
+void
+PyViewer::setUserRoIEnabled(bool enabled)
+{
+    if ( checkMainThread("PyViewer.setUserRoIEnabled()") && isViewerActive( getInternalNode() ) ) {
+        _viewer->setUserRoIEnabled(enabled);
+    }
+}
+
+RectD
+PyViewer::getUserRoI() const
+{
+    ViewerGL* gl = getViewerGL();
+
+    return gl ? gl->getUserRegionOfInterest() : RectD();
+}
+
+void
+PyViewer::setUserRoI(const RectD& roi)
+{
+    if ( !checkMainThread("PyViewer.setUserRoI()") || !isViewerActive( getInternalNode() ) ) {
+        return;
+    }
+    if ( (roi.x1 >= roi.x2) || (roi.y1 >= roi.y2) ) {
+        PyErr_SetString(PyExc_ValueError, "the region of interest must not be empty");
+
+        return;
+    }
+    _viewer->setUserRoI(roi);
+}
+
+bool
+PyViewer::isClipToProjectEnabled() const
+{
+    return isViewerActive( getInternalNode() ) && _viewer->isClippedToProject();
+}
+
+void
+PyViewer::setClipToProjectEnabled(bool enabled)
+{
+    if ( checkMainThread("PyViewer.setClipToProjectEnabled()") && isViewerActive( getInternalNode() ) ) {
+        _viewer->setClipToProject(enabled);
+    }
+}
+
+bool
+PyViewer::isFullFrameProcessingEnabled() const
+{
+    return isViewerActive( getInternalNode() ) && _viewer->isFullFrameProcessingEnabled();
+}
+
+void
+PyViewer::setFullFrameProcessingEnabled(bool enabled)
+{
+    if ( checkMainThread("PyViewer.setFullFrameProcessingEnabled()") && isViewerActive( getInternalNode() ) ) {
+        _viewer->setFullFrameProcessing(enabled);
+    }
+}
+
+double
+PyViewer::getFps() const
+{
+    return isViewerActive( getInternalNode() ) ? _viewer->getDesiredFps() : 0.;
+}
+
+void
+PyViewer::setFps(double fps)
+{
+    // the thread first, then the value, as the other setters
+    if ( !checkMainThread("PyViewer.setFps()") || !isViewerActive( getInternalNode() ) ) {
+        return;
+    }
+    if ( !(fps > 0.) ) {
+        PyErr_SetString(PyExc_ValueError, "the frame rate must be positive");
+
+        return;
+    }
+    _viewer->setDesiredFps(fps);
+}
+
+bool
+PyViewer::isFpsLocked() const
+{
+    return isViewerActive( getInternalNode() ) && _viewer->isFPSLocked();
+}
+
+void
+PyViewer::setFpsLocked(bool locked)
+{
+    if ( checkMainThread("PyViewer.setFpsLocked()") && isViewerActive( getInternalNode() ) ) {
+        _viewer->setFPSLocked(locked);
+    }
+}
+
+bool
+PyViewer::isPaused(int input) const
+{
+    if ( (input != 0) && (input != 1) ) {
+        PyErr_SetString(PyExc_ValueError, "the input must be 0 (A) or 1 (B)");
+
+        return false;
+    }
+
+    return isViewerActive( getInternalNode() ) && _viewer->isViewerPaused(input);
+}
+
+void
+PyViewer::setPaused(bool paused,
+                    bool allInputs)
+{
+    if ( checkMainThread("PyViewer.setPaused()") && isViewerActive( getInternalNode() ) ) {
+        _viewer->setViewerPaused(paused, allInputs);
+    }
+}
+
+bool
+PyViewer::isLeftToolbarVisible() const
+{
+    return isViewerActive( getInternalNode() ) && _viewer->isLeftToolbarVisible();
+}
+
+void
+PyViewer::setLeftToolbarVisible(bool visible)
+{
+    if ( checkMainThread("PyViewer.setLeftToolbarVisible()") && isViewerActive( getInternalNode() ) ) {
+        _viewer->setLeftToolbarVisible(visible);
+    }
+}
+
+bool
+PyViewer::isRightToolbarVisible() const
+{
+    return isViewerActive( getInternalNode() ) && _viewer->isRightToolbarVisible();
+}
+
+void
+PyViewer::setRightToolbarVisible(bool visible)
+{
+    if ( checkMainThread("PyViewer.setRightToolbarVisible()") && isViewerActive( getInternalNode() ) ) {
+        _viewer->setRightToolbarVisible(visible);
+    }
+}
+
+bool
+PyViewer::isTopToolbarVisible() const
+{
+    return isViewerActive( getInternalNode() ) && _viewer->isTopToolbarVisible();
+}
+
+void
+PyViewer::setTopToolbarVisible(bool visible)
+{
+    if ( checkMainThread("PyViewer.setTopToolbarVisible()") && isViewerActive( getInternalNode() ) ) {
+        _viewer->setTopToolbarVisible(visible);
+    }
+}
+
+bool
+PyViewer::isPlayerVisible() const
+{
+    return isViewerActive( getInternalNode() ) && _viewer->isPlayerVisible();
+}
+
+void
+PyViewer::setPlayerVisible(bool visible)
+{
+    if ( checkMainThread("PyViewer.setPlayerVisible()") && isViewerActive( getInternalNode() ) ) {
+        _viewer->setPlayerVisible(visible);
+    }
+}
+
+bool
+PyViewer::isInfobarVisible() const
+{
+    return isViewerActive( getInternalNode() ) && _viewer->isInfobarVisible();
+}
+
+void
+PyViewer::setInfobarVisible(bool visible)
+{
+    if ( checkMainThread("PyViewer.setInfobarVisible()") && isViewerActive( getInternalNode() ) ) {
+        _viewer->setInfobarVisible(visible);
+    }
+}
+
+bool
+PyViewer::isTimelineVisible() const
+{
+    return isViewerActive( getInternalNode() ) && _viewer->isTimelineVisible();
+}
+
+void
+PyViewer::setTimelineVisible(bool visible)
+{
+    if ( checkMainThread("PyViewer.setTimelineVisible()") && isViewerActive( getInternalNode() ) ) {
+        _viewer->setTimelineVisible(visible);
+    }
 }
 
 /**

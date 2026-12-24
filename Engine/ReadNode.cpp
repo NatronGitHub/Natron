@@ -219,6 +219,8 @@ struct ReadNodePrivate
 
 public:
     ReadNode* _publicInterface;
+    // The decoder: written on the main thread only, under embeddedPluginMutex; the other threads read it through
+    // getEmbeddedReader(). The mutex is never held while calling anything else.
     QMutex embeddedPluginMutex;
     NodePtr embeddedPlugin;
     std::list<KnobSerializationPtr> genericKnobsSerialization;
@@ -290,8 +292,13 @@ public:
     // load, the ID of a decoder that isn't installed is kept, with its version (#1825).
     void refreshPluginSelectorKnob();
 
-    // The user chose another file: the plug-in ID becomes the default decoder of its format.
+    // The plug-in ID becomes the default decoder of the file's format.
     void setDefaultPluginIDForFile();
+
+    // The user chose another file: the decoder chosen in the menu stays when the new file's format offers it (a new
+    // version number or directory, another extension that it reads), else the plug-in ID becomes the default decoder of
+    // the format.
+    void refreshPluginForNewFile();
 
     void refreshFileInfoVisibility(const std::string& pluginID);
 
@@ -349,6 +356,26 @@ ReadNode::getEmbeddedReader() const
 {
     QMutexLocker k(&_imp->embeddedPluginMutex);
     return _imp->embeddedPlugin;
+}
+
+void
+ReadNode::recreateDecoderFromSerialization(const NodeSerializationPtr& serialization)
+{
+    assert(serialization);
+    // createReadNode() keeps a decoder of the same plug-in: destroy it first. The new one gets the values of
+    // serialization, not those that the old one leaves in the generic knobs (cloneGenericKnobs(), which would replace
+    // the values that its create instance action sets), as on a project load, where no decoder was created before.
+    // In a begin/end block of this node, which holds the knobs of the decoder: the parameters that the decoder sets
+    // are evaluated once it is created (a reader that sets its layer under a lock that its getClipComponents takes
+    // would deadlock, #2099).
+    const KnobChanges_RAII changes(this);
+    _imp->destroyReadNode();
+    _imp->lastPluginIDCreated.clear();
+    onKnobsAboutToBeLoaded(serialization);
+    // then the knobs of this node, which creating the decoder may have changed (e.g. the decoder choice), as on a
+    // project load (Node::load())
+    getNode()->loadKnobs( *serialization, false, getEmbeddedReader() );
+    onKnobsLoaded();
 }
 
 bool
@@ -539,14 +566,20 @@ ReadNodePrivate::destroyReadNode()
 
     //This will remove the GUI of non generic parameters
     // The old decoder is still set here, so the panel keeps its ID, version and help (see
-    // DockablePanel::onKnobsRecreated()) until the next decoder replaces them, or for good if none matches the file.
+    // DockablePanel::onKnobsRecreated()) until createReadNode() refreshes it again, with the next decoder or with none when
+    // none matches the file (a file edit doesn't throw there).
     _publicInterface->recreateKnobs(true);
 
-    QMutexLocker k(&embeddedPluginMutex);
-    if (embeddedPlugin) {
-        embeddedPlugin->destroyNode(true, false);
+    // Not under embeddedPluginMutex: destroyNode() waits for the decoder's processing to quit, and that processing
+    // may read the decoder through getEmbeddedReader().
+    NodePtr decoder;
+    {
+        QMutexLocker k(&embeddedPluginMutex);
+        decoder.swap(embeddedPlugin);
     }
-    embeddedPlugin.reset();
+    if (decoder) {
+        decoder->destroyNode(true, false);
+    }
 
 } // ReadNodePrivate::destroyReadNode
 
@@ -987,6 +1020,29 @@ ReadNodePrivate::setDefaultPluginIDForFile()
     refreshFileInfoVisibility(pluginID);
 }
 
+void
+ReadNodePrivate::refreshPluginForNewFile()
+{
+    KnobChoicePtr pluginChoice = pluginSelectorKnob.lock();
+    std::string chosenID = pluginChoice->getActiveEntry().id;
+
+    refreshPluginSelectorKnob();
+    if ( (chosenID == kPluginSelectorParamEntryDefault) || !pluginChoice->hasOption_mt_safe(chosenID) ) {
+        setDefaultPluginIDForFile();
+
+        return;
+    }
+    pluginChoice->blockValueChanges();
+    pluginChoice->setValueFromID(chosenID, 0);
+    pluginChoice->unblockValueChanges();
+    KnobStringPtr pluginIDKnob = pluginIDStringKnob.lock();
+    pluginIDKnob->blockValueChanges();
+    pluginIDKnob->setValue(chosenID);
+    pluginIDKnob->unblockValueChanges();
+    syncVersionKnob();
+    refreshFileInfoVisibility(chosenID);
+}
+
 bool
 ReadNode::isReader() const
 {
@@ -1382,8 +1438,7 @@ ReadNode::knobChanged(KnobI* k,
             return false;
         }
         try {
-            _imp->refreshPluginSelectorKnob();
-            _imp->setDefaultPluginIDForFile();
+            _imp->refreshPluginForNewFile();
         } catch (const std::exception& e) {
             setPersistentMessage( eMessageTypeError, e.what() );
         }

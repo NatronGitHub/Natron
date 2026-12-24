@@ -146,7 +146,7 @@ public:
 
      @returns
      - ::kOfxStatOK            - all was fine
-     - ::kOfxStatErrBadHandle  - if the paramter handle was invalid
+     - ::kOfxStatErrBadHandle  - if the parameter handle was invalid
      - ::kOfxStatErrUnknown    - if the type is unknown
      */
     virtual OfxStatus getNthControlPointDerivatives(int curveIndex,
@@ -198,7 +198,7 @@ public:
      @returns
      - ::kOfxStatOK            - all was fine
      - ::kOfxStatErrValue      - the host does not know this interpolation type. This must be one of the interpolation modes advertised by the host with the kOfxHostPropSupportedParametricInterpolations property
-     - ::kOfxStatErrBadHandle  - if the paramter handle was invalid
+     - ::kOfxStatErrBadHandle  - if the parameter handle was invalid
      - ::kOfxStatErrUnknown    - if the type is unknown
      */
     virtual OfxStatus setNthControlPointInterpolation(int  curveIndex,
@@ -221,7 +221,7 @@ public:
 
      @returns
      - ::kOfxStatOK            - all was fine
-     - ::kOfxStatErrBadHandle  - if the paramter handle was invalid
+     - ::kOfxStatErrBadHandle  - if the parameter handle was invalid
      - ::kOfxStatErrUnknown    - if the type is unknown
 
      This will add a new control point to the given dimension of a parametric parameter. If a key exists

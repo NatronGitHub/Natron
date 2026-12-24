@@ -221,6 +221,10 @@ Returns True on success. If the expression is invalid (a syntax error, an unknow
 or an exception when it is evaluated at the current frame), it is not set, and the previous
 expression of that *dimension* is removed: the method prints the error (in the Script Editor
 of the GUI, on the standard output of NatronRenderer) and returns False. Check the returned value.
+While a project or a PyPlug loads (the script of a project saved as Python, of a PyPlug or of a
+toolset), an invalid expression is kept all the same, as a project in the ``.ntp`` format keeps it,
+and the method still returns False: the parameter shows it as invalid, and an expression that only
+fails at the current frame is evaluated at the other frames.
 
 .. method:: AnimatedParam.setDerivativesAtTime(time, left, right[, dimension=0])
 

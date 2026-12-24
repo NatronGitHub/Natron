@@ -340,17 +340,33 @@ ScriptEditor::onRedoClicked()
     showHistoryScript();
 }
 
-void
-ScriptEditor::sourceScript(const QString& filename)
+bool
+ScriptEditor::loadScript(const QString& filename,
+                         bool append)
 {
     QFile file(filename);
 
-    if ( file.open(QIODevice::ReadOnly | QIODevice::Text) ) {
-        // the scripts are UTF-8, whatever the locale (a QTextStream reads the locale encoding on Qt 5)
-        _imp->inputEdit->setPlainText( NATRON_PYTHON_NAMESPACE::decodeScriptFile( file.readAll() ) );
-        onExecScriptClicked();
-    } else {
+    if ( !file.open(QIODevice::ReadOnly | QIODevice::Text) ) {
         Dialogs::errorDialog( tr("Operation failed").toStdString(), tr("Failed to open ").toStdString() + filename.toStdString() );
+
+        return false;
+    }
+    // the scripts are UTF-8, whatever the locale (a QTextStream reads the locale encoding on Qt 5)
+    QString script = NATRON_PYTHON_NAMESPACE::decodeScriptFile( file.readAll() );
+    const QString current = _imp->inputEdit->toPlainText();
+    if ( append && !current.isEmpty() ) {
+        script.prepend( current.endsWith( QLatin1Char('\n') ) ? current : current + QLatin1Char('\n') );
+    }
+    _imp->inputEdit->setPlainText(script);
+
+    return true;
+}
+
+void
+ScriptEditor::sourceScript(const QString& filename)
+{
+    if ( loadScript(filename, false) ) {
+        onExecScriptClicked();
     }
 }
 
@@ -384,14 +400,7 @@ ScriptEditor::onLoadScriptClicked()
     if ( dialog.exec() ) {
         QDir currentDir = dialog.currentDirectory();
         getGui()->updateLastOpenedProjectPath( currentDir.absolutePath() );
-        QString fileName( QString::fromUtf8( dialog.selectedFiles().c_str() ) );
-        QFile file(fileName);
-        if ( file.open(QIODevice::ReadOnly | QIODevice::Text) ) {
-            // UTF-8, as sourceScript()
-            _imp->inputEdit->setPlainText( NATRON_PYTHON_NAMESPACE::decodeScriptFile( file.readAll() ) );
-        } else {
-            Dialogs::errorDialog( tr("Operation failed").toStdString(), tr("Failure to open the file").toStdString() );
-        }
+        loadScript( QString::fromUtf8( dialog.selectedFiles().c_str() ), false );
     }
 }
 
@@ -516,6 +525,9 @@ void
 ScriptEditor::setInputScript(const QString& script)
 {
     _imp->inputEdit->setPlainText(script);
+    // a project saved at once (e.g. just after it was loaded) keeps it: the text typed in is kept 5 s after it changes
+    QMutexLocker k(&_imp->autoSavedScriptMutex);
+    _imp->autoSavedScript = script;
 }
 
 QString

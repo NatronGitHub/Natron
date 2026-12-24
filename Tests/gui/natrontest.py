@@ -3,13 +3,15 @@
 import ctypes
 import gc
 import importlib
+import math
 import os
 import sys
 import time
 
 import NatronGui
 import NatronGuiTest
-from natronheadless import set_option  # noqa: F401 (a GUI test uses it as the headless tests do)
+# the helpers that the GUI tests use as the headless tests do
+from natronheadless import TRACKER_PLUGINS, input_index, set_option  # noqa: F401
 
 natron = NatronGui.natron
 
@@ -162,6 +164,14 @@ def check(cond, msg):
         raise AssertionError(msg)
 
 
+def check_no_traceback(what):
+    """Fails if a Python traceback was printed (to sys.stderr, e.g. by an expression that Natron evaluated) since the
+    test started or since the last call; what says what was done meanwhile."""
+    text = NatronGuiTest.stderrText()
+    NatronGuiTest.clearStderrText()
+    check("Traceback" not in text, "%s printed a Python traceback:\n%s" % (what, text))
+
+
 def check_close(value, expected, tol, what):
     check(abs(value - expected) <= tol, "%s: %r, expected %r +/- %r" % (what, value, expected, tol))
 
@@ -270,10 +280,47 @@ def click(target, x, y, button="left", modifiers=""):
     wait_idle()
 
 
+def open_tab_dialog(answers=()):
+    """Press Tab in the node graph; return the node creation dialog.
+
+    The dialog is a popup, which a callable must answer (see NatronGuiTest.setDialogAnswers()); it is not left in the
+    dialog log. answers are the answers of the dialogs that the creation of the node shows then.
+    """
+    NatronGuiTest.setDialogAnswers([lambda title, text, class_name: None])
+    NatronGuiTest.sendKey("NodeGraph", "Tab")
+    wait_idle()
+    dialogs = [w for w in top_level_widgets() if w.objectName() == "nodeCreationDialog" and w.isVisible()]
+    check(len(dialogs) == 1, "Tab opened %d node creation dialogs" % len(dialogs))
+    NatronGuiTest.clearDialogLog()
+    NatronGuiTest.setDialogAnswers(list(answers))
+    return dialogs[0]
+
+
 def redo_shortcut():
     """The Edit > Redo shortcut of this platform (QKeySequence::Redo: Ctrl+Shift+Z or Ctrl+Y)."""
     QtGui = qt_modules()[1]
     return QtGui.QKeySequence(QtGui.QKeySequence.Redo).toString(QtGui.QKeySequence.PortableText)
+
+
+def line_start_key():
+    """The key that moves the cursor of a line edit to the start of the line on this platform
+    (QKeySequence::MoveToStartOfLine: Home, or Control+Left on macOS, where Home goes to the start of the document)."""
+    QtGui = qt_modules()[1]
+    return QtGui.QKeySequence(QtGui.QKeySequence.MoveToStartOfLine).toString(QtGui.QKeySequence.PortableText)
+
+
+def document_end_key():
+    """The key that moves the cursor of a text edit to the end of its text on this platform
+    (QKeySequence::MoveToEndOfDocument: Ctrl+End, or Command+Down on macOS)."""
+    QtGui = qt_modules()[1]
+    return QtGui.QKeySequence(QtGui.QKeySequence.MoveToEndOfDocument).toString(QtGui.QKeySequence.PortableText)
+
+
+def line_end_key():
+    """The key that moves the cursor of a line edit to the end of the line on this platform
+    (QKeySequence::MoveToEndOfLine: End, or Control+Right on macOS, where End goes to the end of the document)."""
+    QtGui = qt_modules()[1]
+    return QtGui.QKeySequence(QtGui.QKeySequence.MoveToEndOfLine).toString(QtGui.QKeySequence.PortableText)
 
 
 def undo(target="NodeGraph"):
@@ -297,14 +344,6 @@ def input_name(node, i):
     """The script name of the node connected to input i of node, or None."""
     inp = node.getInput(i)
     return None if inp is None else inp.getScriptName()
-
-
-def input_index(node, label):
-    """The index of the input of node labelled label; fails if node has no such input."""
-    for i in range(node.getMaxInputCount()):
-        if node.getInputLabel(i) == label:
-            return i
-    raise AssertionError("%s has no input %s" % (node.getScriptName(), label))
 
 
 def edge_point(node, input_nb, t):
@@ -331,10 +370,41 @@ def selected_names():
     return sorted(n.getScriptName() for n in natron.getGuiInstance(0).getSelectedNodes())
 
 
+def graph_to_global(x, y):
+    """The global (screen) position of the node graph coordinates (x, y) (those of the root group, as node positions
+    and NatronGuiTest.penEvent()), to the pixel, as the pen events put the pointer there."""
+    QtCore = qt_modules()[0]
+    graph = find_widgets(lambda w: w.metaObject().className() == "Natron::NodeGraph" and w.isVisible())[0]
+    # getWidgetPosition() gives the coordinates of the view, not those of its viewport; rounded as qRound() does
+    wx, wy = NatronGuiTest.getWidgetPosition("NodeGraph", x, y)[:2]
+    return graph.mapToGlobal(QtCore.QPoint(int(math.floor(wx + 0.5)), int(math.floor(wy + 0.5))))
+
+
 def rename_dialogs():
     """The rename dialogs (N in the node graph or the dope sheet) that are shown; a closed one is deleted later."""
     return [w for w in top_level_widgets()
             if w.metaObject().className() == "Natron::EditNodeNameDialog" and w.isVisible()]
+
+
+def open_rename_dialog(target="NodeGraph"):
+    """Press N in target (the node graph or the dope sheet), with one node selected; return the rename dialog.
+
+    The dialog is a popup (#3140), which a callable must answer (see NatronGuiTest.setDialogAnswers()); it is not
+    left in the dialog log.
+    """
+    NatronGuiTest.setDialogAnswers([lambda title, text, class_name: None])
+    NatronGuiTest.sendKey(target, "N")
+    wait_idle()
+    dialogs = rename_dialogs()
+    check(len(dialogs) == 1, "N in %s opened %d rename dialogs" % (target, len(dialogs)))
+    NatronGuiTest.clearDialogLog()
+    return dialogs[0]
+
+
+def click_outside(popup):
+    """A click outside of a popup, in another window too: Qt sends it to the popup, with a position out of it."""
+    mouse_click(popup, -20, -20)
+    wait_idle()
 
 
 def press_key(widget, key, modifiers=0):
@@ -382,6 +452,18 @@ def find_widgets(predicate):
     widgets = all_widgets()
     _kept_wrappers.append(widgets)
     return [w for w in widgets if alive(w) and predicate(w)]
+
+
+def dialog_title(window):
+    """The title a dialog was given: its window title, or for a message box on macOS, which ignores its title
+    (QMessageBox::setWindowTitle()), the one that Natron kept (GuiTest::setMessageBoxTitle())."""
+    kept = window.property("_natron_messageBoxTitle")
+    return kept if kept else window.windowTitle()
+
+
+def find_dialogs(title):
+    """The visible windows given the title title (see dialog_title())."""
+    return find_widgets(lambda w: w.isWindow() and w.isVisible() and dialog_title(w) == title)
 
 
 def _has_ancestor(w, predicate):
@@ -444,6 +526,53 @@ def mouse_click(widget, x=5, y=5, button="left", modifiers=None):
                                 (QtCore.QEvent.MouseButtonRelease, QtCore.Qt.NoButton)):
         QtWidgets.QApplication.sendEvent(widget, QtGui.QMouseEvent(event_type, pos, glob, b, buttons, mods))
     QtCore.QCoreApplication.processEvents()
+
+
+# ---- Project Settings panel
+
+def in_project_panel(w):
+    """Whether w is in the Project Settings panel (a Natron::DockablePanel; node panels are NodeSettingsPanels)."""
+    while w is not None:
+        if w.metaObject().className() == "Natron::DockablePanel":
+            return True
+        w = w.parentWidget()
+    return False
+
+
+def project_panel_widgets(predicate):
+    """The widgets of the Project Settings panel for which predicate(w) is true."""
+    return find_widgets(lambda w: predicate(w) and in_project_panel(w))
+
+
+def project_panel_button(text, visible_only=False):
+    """The button of the Project Settings panel with text in its tooltip, or with that text (Natron::Button has no
+    Q_OBJECT: its metaObject() is the one of QPushButton); only a visible one with visible_only."""
+    buttons = project_panel_widgets(lambda w: w.metaObject().className() == "QPushButton"
+                                    and (text in w.toolTip() or w.text() == text)
+                                    and (w.isVisible() or not visible_only))
+    check(len(buttons) == 1, "%d buttons \"%s\" in the Project Settings panel" % (len(buttons), text))
+    return buttons[0]
+
+
+def show_project_page(label):
+    """Show a page of the Project Settings panel (S in the Node Graph opens the panel)."""
+    NatronGuiTest.sendKey("NodeGraph", "S")
+    wait_idle()
+    bars = project_panel_widgets(lambda w: w.metaObject().className() == "QTabBar" and w.isVisible())
+    check(len(bars) >= 1, "no pages in the Project Settings panel")
+    bar = bars[0]
+    labels = [bar.tabText(i) for i in range(bar.count())]
+    check(label in labels, "no %s page in the Project Settings panel: %r" % (label, labels))
+    center = bar.tabRect(labels.index(label)).center()
+    mouse_click(bar, center.x(), center.y())
+    wait_idle()
+
+
+def project_table(param_name):
+    """The table (a TableView) of a parameter of the Project Settings panel."""
+    tables = [w for w in param_widgets(param_name, "TableView") if in_project_panel(w)]
+    check(len(tables) == 1, "%d tables for %s" % (len(tables), param_name))
+    return tables[0]
 
 
 def context_menu(widget, answer):
@@ -606,6 +735,7 @@ def is_visible_in(target, x, y):
 def undo_index(target):
     """The number of commands that can be undone on the undo stack of a panel or of a node's panel."""
     return NatronGuiTest.getUndoStack(target)["index"]
+
 
 
 def key_frames(param, dimension=0):

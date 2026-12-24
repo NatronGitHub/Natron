@@ -1,6 +1,11 @@
-# Furo 2025.12.19 needs Sphinx 7 or later, and breathe 4.36 needs 7.2
-sphinx==8.2.3
-docutils==0.21.2
+# Exact pins, so that every Read the Docs build (.readthedocs.yaml) installs the
+# same versions of these packages (their own dependencies are not pinned);
+# upgrade them together. Sphinx 9.0 is the latest that runs on Python 3.11
+# (9.1 needs 3.12), and it needs docutils < 0.23; furo 2025.12.19 supports
+# Sphinx 7 to 9, breathe 5.1 needs Sphinx 7.2 or later, and myst-parser 5.2
+# needs Sphinx 8 or 9, docutils < 0.24 and Python 3.11
+sphinx==9.0.4
+docutils==0.22.4
 # the theme, with the look of the Natron website (see conf.py)
 furo==2025.12.19
 # mermaid diagrams (see _ext/natron_mermaid.py)
@@ -9,4 +14,6 @@ sphinxcontrib-mermaid==2.1.1
 # match the katex of Documentation/package.json
 sphinxcontrib-katex==0.9.11
 # Doxygen API pages of the OpenFX reference
-breathe==4.36.0
+breathe==5.1.0
+# the Markdown tutorials of the openfx-misc plug-ins (see _ext/natron_plugin_tutorials.py)
+myst-parser==5.2.1

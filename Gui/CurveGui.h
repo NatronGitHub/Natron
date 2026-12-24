@@ -221,12 +221,21 @@ public Q_SLOTS:
     void onKnobInternalCurveChanged();
     void onKnobInterpolationChanged();
 
+private Q_SLOTS:
+
+    void updateSelectionAfterCurveChange();
+
 private:
+
+    // the keyframes of a curve may change many times in a row, e.g. once per keyframe in a bracket of curve changes:
+    // the selection of the Curve Editor, which reads every keyframe of the curve, is updated once after them
+    void scheduleSelectionUpdate();
 
     RotoContextPtr _roto;
     KnobIPtr _internalKnob;
     KnobGuiWPtr _knob; //< ptr to the knob holding this curve
     int _dimension; //< which dimension is this curve representing
+    bool _selectionUpdatePending; //< an updateSelectionAfterCurveChange() call is queued
 };
 
 class BezierCPCurveGui

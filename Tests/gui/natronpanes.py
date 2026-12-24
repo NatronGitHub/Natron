@@ -1,5 +1,7 @@
 # Helpers shared by the GUI tests of the panes and windows (#2316): the panes (Natron::TabWidget), their
 # header buttons and menu, their tabs, and the floating windows. A test does "from natronpanes import *".
+import sys
+
 import NatronGuiTest
 from natrontest import *
 
@@ -241,6 +243,13 @@ def can_drop_on(global_pos):
     no widgetAt(): a test drops a tab on a floating window only where it can.
     """
     return QtWidgets.QApplication.widgetAt(global_pos) is not None
+
+
+def cannot_drop(what):
+    """A drop that the test can't do here, what: on macOS, where QApplication::widgetAt() may find no widget under
+    the mouse (see can_drop_on()), the test goes on without it; elsewhere it fails."""
+    check(sys.platform == "darwin", "%s: no point of the pane is found under the mouse" % what)
+    print("%s: no point of the pane is found under the mouse here" % what)
 
 
 def pane_center(name):

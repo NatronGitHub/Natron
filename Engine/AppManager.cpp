@@ -143,6 +143,7 @@
 #include "Engine/LibraryBinary.h"
 #include "Engine/Log.h"
 #include "Engine/MemoryInfo.h" // getSystemTotalRAM, printAsRAM
+#include "Engine/NatronQSettings.h"
 #include "Engine/Node.h"
 #include "Engine/OfxImageEffectInstance.h"
 #include "Engine/OfxEffectInstance.h"
@@ -152,6 +153,7 @@
 #include "Engine/ProcessHandler.h" // ProcessInputChannel
 #include "Engine/Project.h"
 #include "Engine/PrecompNode.h"
+#include "Engine/PythonObjectRef.h"
 #include "Engine/ReadNode.h"
 #include "Engine/RotoPaint.h"
 #include "Engine/RotoSmear.h"
@@ -415,10 +417,11 @@ AppManager::loadFromArgs(const CLArgs& cl)
     }
 #endif
     if (_imp->testMode) {
-        // The settings written with the default QSettings constructor (e.g. the recent files) go to a
-        // temporary directory of this run, removed at exit, not to the user's preferences. The Natron
-        // settings are not saved with --no-settings, which --test implies, and the other writers of
-        // QSettings(organization, application) skip their writes in test mode.
+        // The settings go to a temporary directory of this run, removed at exit, in the INI format, and are read
+        // from it: those of the default QSettings constructor (e.g. the recent files), and Natron's own
+        // (NatronQSettings, #2974), not the user's preferences. The Natron settings are not saved with
+        // --no-settings, which --test implies, and the other writers of NatronQSettings skip their writes in test
+        // mode.
         _imp->testSettingsDir.reset( new QTemporaryDir( QDir::tempPath() + QString::fromUtf8("/NatronGuiTest-settings-XXXXXX") ) );
         if ( _imp->testSettingsDir->isValid() ) {
             QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -602,6 +605,10 @@ AppManager::~AppManager()
             delete *itver;
         }
     }
+    for (Plugin* plugin : _imp->_unusedPlugins) {
+        delete plugin;
+    }
+    _imp->_unusedPlugins.clear();
 
     _imp->_backgroundIPC.reset();
 
@@ -1151,11 +1158,11 @@ AppManager::loadInternalAfterInitGui(const CLArgs& cl)
         // versions use, and a run with its own caches (e.g. a test) must not make them clear their caches (#2276)
         oldCacheVersion = exchangeCacheVersionInFolder( getDiskCacheLocation() );
     } else if ( isTestMode() ) {
-        // a test does not record its cache version in the user's preferences (the next launch of an
-        // installed Natron would clear the user's caches)
+        // a test run has its own settings, without the user's cache version: reading them would clear the default disk
+        // cache, the user's
         oldCacheVersion = NATRON_CACHE_VERSION;
     } else {
-        QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        NatronQSettings settings;
 
         if ( settings.contains( QString::fromUtf8(kNatronCacheVersionSettingsKey) ) ) {
             oldCacheVersion = settings.value( QString::fromUtf8(kNatronCacheVersionSettingsKey) ).toInt();
@@ -1840,10 +1847,8 @@ AppManager::loadBuiltinNodePlugins(IOPluginsMap* /*readersMap*/,
     registerBuiltInPlugin<OneViewNode>(QString::fromUtf8(NATRON_IMAGES_PATH "oneViewNode.png"), false, false);
     // the nodes of a project whose plug-in is missing (NodeCollectionSerialization::restoreFromSerialization())
     registerBuiltInPlugin<PlaceholderNode>(QString(), false, true);
-#ifdef NATRON_ENABLE_IO_META_NODES
     registerBuiltInPlugin<ReadNode>(QString::fromUtf8(NATRON_IMAGES_PATH "readImage.png"), false, false);
     registerBuiltInPlugin<WriteNode>(QString::fromUtf8(NATRON_IMAGES_PATH "writeImage.png"), false, false);
-#endif
 
     if ( !isBackground() ) {
         registerBuiltInPlugin<ViewerInstance>(QString::fromUtf8(NATRON_IMAGES_PATH "viewer_icon.png"), false, false);
@@ -2027,6 +2032,9 @@ operateOnPathRecursive(NatronPathFunctor functor,
 
     QStringList subDirs = directory.entryList(QDir::AllDirs | QDir::NoDotAndDotDot);
     Q_FOREACH(const QString &subDir, subDirs) {
+        if ( subDir == QLatin1String("__pycache__") ) {
+            continue; // Python's bytecode cache, not a directory of modules
+        }
         QDir d(directory.absolutePath() + QChar::fromLatin1('/') + subDir);
 
         operateOnPathRecursive(functor, d);
@@ -2036,10 +2044,10 @@ operateOnPathRecursive(NatronPathFunctor functor,
 static void
 addToPythonPathFunctor(const QDir& directory)
 {
-    std::string addToPythonPath("sys.path.append(str('");
-
-    addToPythonPath += directory.absolutePath().toStdString();
-    addToPythonPath += "'))\n";
+    // a directory name may contain quotes or backslashes (#2785)
+    const std::string addToPythonPath = "sys.path.append(" +
+                                        NATRON_PYTHON_NAMESPACE::pythonStringLiteral( directory.absolutePath() ).toStdString() +
+                                        ")\n";
 
     std::string err;
     bool ok  = NATRON_PYTHON_NAMESPACE::interpretPythonScript(addToPythonPath, &err, 0);
@@ -2318,26 +2326,36 @@ AppManager::registerPlugin(const QString& resourcesPath,
                            bool mustCreateMutex,
                            int major,
                            int minor,
-                           bool isDeprecated)
+                           bool isDeprecated,
+                           bool replaceSameVersion)
 {
-    QRecursiveMutex* pluginMutex = nullptr;
+    PluginRenderLock* pluginMutex = nullptr;
 
     if (mustCreateMutex) {
-        pluginMutex = new QRecursiveMutex();
+        pluginMutex = new PluginRenderLock();
     }
     Plugin* plugin = new Plugin(binary, resourcesPath, pluginID, pluginLabel, pluginIconPath, groupIconPath, groups, pluginMutex, major, minor,
                                 isReader, isWriter, isDeprecated);
     std::string stdID = pluginID.toStdString();
 
-#ifdef NATRON_ENABLE_IO_META_NODES
     if ( ReadNode::isBundledReader( stdID, false ) ||
          WriteNode::isBundledWriter( stdID, false ) ) {
         plugin->setForInternalUseOnly(true);
     }
-#endif
 
     PluginsMap::iterator found = _imp->_plugins.find(stdID);
     if ( found != _imp->_plugins.end() ) {
+        PluginVersionsOrdered::iterator sameVersion = found->second.find(plugin);
+        if ( sameVersion != found->second.end() ) {
+            if (replaceSameVersion) {
+                // the nodes of the old one may still use it: it is kept until the end
+                _imp->_unusedPlugins.push_back(*sameVersion);
+                found->second.erase(sameVersion);
+            } else {
+                // the first one registered is kept (the set doesn't take this one), and this one is unused
+                _imp->_unusedPlugins.push_back(plugin);
+            }
+        }
         found->second.insert(plugin);
     } else {
         PluginVersionsOrdered set;
@@ -2580,20 +2598,9 @@ AppManager::getPluginBinary(const QString & pluginId,
 
 EffectInstancePtr
 AppManager::createOFXEffect(NodePtr node,
-                            const CreateNodeArgs& args
-#ifndef NATRON_ENABLE_IO_META_NODES
-                            ,
-                            bool allowFileDialogs,
-                            bool *hasUsedFileDialog
-#endif
-                            ) const
+                            const CreateNodeArgs& args) const
 {
-    return _imp->ofxHost->createOfxEffect(node, args
-#ifndef NATRON_ENABLE_IO_META_NODES
-                                          , allowFileDialogs,
-                                          hasUsedFileDialog
-#endif
-                                          );
+    return _imp->ofxHost->createOfxEffect(node, args);
 }
 
 void
@@ -3884,12 +3891,52 @@ extern "C"
 PyObject* PyInit_NatronEngine();
 }
 
+namespace {
+typedef std::vector<std::pair<const char*, AppManager::PythonModuleInitFunction> > PythonModules;
+
+// the modules of addBuiltinPythonModule()
+PythonModules&
+addedPythonModules()
+{
+    static PythonModules modules;
+
+    return modules;
+}
+
+AppManager::ProjectGuiPythonWriter projectGuiPythonWriter = nullptr;
+} // anonymous namespace
+
+void
+AppManager::addBuiltinPythonModule(const char* name,
+                                   PythonModuleInitFunction init)
+{
+    addedPythonModules().push_back( std::make_pair(name, init) );
+}
+
+void
+AppManager::setProjectGuiPythonWriter(ProjectGuiPythonWriter writer)
+{
+    projectGuiPythonWriter = writer;
+}
+
+AppManager::ProjectGuiPythonWriter
+AppManager::getProjectGuiPythonWriter()
+{
+    return projectGuiPythonWriter;
+}
+
 void
 AppManager::initBuiltinPythonModules()
 {
     int ret = PyImport_AppendInittab(NATRON_ENGINE_PYTHON_MODULE_NAME, &PyInit_NatronEngine);
     if (ret == -1) {
         throw std::runtime_error("Failed to initialize built-in Python module.");
+    }
+    const PythonModules& modules = addedPythonModules();
+    for (PythonModules::const_iterator it = modules.begin(); it != modules.end(); ++it) {
+        if (PyImport_AppendInittab(it->first, it->second) == -1) {
+            throw std::runtime_error("Failed to initialize built-in Python module.");
+        }
     }
 }
 
@@ -4668,15 +4715,37 @@ namespace {
 // text is lost, and it never makes a script fail.
 int pythonScriptDepth = 0;
 
-// The number of interpretPythonScript() calls running in this thread, for raiseSystemExitAtPrompt().
+// The number of PythonPendingQuitDeferral objects in this thread (one per interpretPythonScript() call, and one per
+// takePythonException() call), for raiseSystemExitAtPrompt().
 // It covers the whole call, not only PyRun_String(): Natron runs Python code after the script too
 // (traceback.format_exception() in takePythonException()), where a pending call may fire, and a
 // SystemExit raised there would be cleared with the exception of the script.
 thread_local int pythonScriptDepthInThread = 0;
 
+// While it lives, a natron.quit() of the -t prompt that is still pending (called in a callback) waits: Natron code that
+// runs Python and then clears its exception (takePythonException()) would clear its SystemExit too, and the quit would
+// be lost. The GIL must be held while it is created and destroyed.
+class PythonPendingQuitDeferral
+{
+public:
+    PythonPendingQuitDeferral()
+    {
+        ++pythonScriptDepthInThread;
+    }
+
+    ~PythonPendingQuitDeferral()
+    {
+        --pythonScriptDepthInThread;
+    }
+
+    PythonPendingQuitDeferral(const PythonPendingQuitDeferral&) = delete;
+    PythonPendingQuitDeferral& operator=(const PythonPendingQuitDeferral&) = delete;
+};
+
 class PythonScriptDepth_RAII
 {
     const bool _nested;
+    const PythonPendingQuitDeferral _deferPendingQuit;
 
 public:
     // The GIL must be held.
@@ -4684,13 +4753,11 @@ public:
         : _nested(pythonScriptDepth > 0)
     {
         ++pythonScriptDepth;
-        ++pythonScriptDepthInThread;
     }
 
     // The GIL must still be held.
     ~PythonScriptDepth_RAII()
     {
-        --pythonScriptDepthInThread;
         --pythonScriptDepth;
     }
 
@@ -4809,6 +4876,9 @@ forwardToScriptEditor(std::string text,
 std::string
 NATRON_PYTHON_NAMESPACE::takePythonException()
 {
+    // traceback.format_exception() is Python code, where a pending natron.quit() of the -t prompt could fire: the
+    // PyErr_Clear() below would lose its SystemExit
+    const PythonPendingQuitDeferral deferPendingQuit;
     std::string ret;
     PyObject *pyExcType;
     PyObject *pyExcValue;
@@ -4869,9 +4939,9 @@ NATRON_PYTHON_NAMESPACE::takePythonException()
     return ret;
 }
 
-// Raises SystemExit at the interactive prompt of the -t option, once no
-// interpretPythonScript() is running in this thread, the main thread, where CPython runs the pending
-// calls (see interpretPythonScript())
+// Raises SystemExit at the interactive prompt of the -t option, once no PythonPendingQuitDeferral
+// (interpretPythonScript(), takePythonException()) is running in this thread, the main thread, where CPython runs
+// the pending calls (see interpretPythonScript())
 static int
 raiseSystemExitAtPrompt(void*)
 {
@@ -5085,6 +5155,68 @@ NATRON_PYTHON_NAMESPACE::makeNameScriptFriendly(const std::string& str)
     return makeNameScriptFriendlyInternal(str, false);
 }
 
+QString
+NATRON_PYTHON_NAMESPACE::pythonStringLiteral(const QString& str)
+{
+    QString ret;
+
+    for (int i = 0; i < str.size(); ++i) {
+        if ( str[i] == QLatin1Char('\a') ) {
+            ret.append( QLatin1Char('\\') );
+            ret.append( QLatin1Char('a') );
+        } else if ( str[i] == QLatin1Char('\b') ) {
+            ret.append( QLatin1Char('\\') );
+            ret.append( QLatin1Char('b') );
+        } else if ( str[i] == QLatin1Char('\f') ) {
+            ret.append( QLatin1Char('\\') );
+            ret.append( QLatin1Char('f') );
+        } else if ( str[i] == QLatin1Char('\n') ) {
+            ret.append( QLatin1Char('\\') );
+            ret.append( QLatin1Char('n') );
+        } else if ( str[i] == QLatin1Char('\r') ) {
+            ret.append( QLatin1Char('\\') );
+            ret.append( QLatin1Char('r') );
+        } else if ( str[i] == QLatin1Char('\t') ) {
+            ret.append( QLatin1Char('\\') );
+            ret.append( QLatin1Char('t') );
+        } else if ( str[i] == QLatin1Char('\v') ) {
+            ret.append( QLatin1Char('\\') );
+            ret.append( QLatin1Char('v') );
+        } else if ( str[i] == QLatin1Char('\\') ) {
+            ret.append( QLatin1Char('\\') );
+            ret.append( QLatin1Char('\\') );
+        } else if ( str[i] == QLatin1Char('\'') ) {
+            ret.append( QLatin1Char('\\') );
+            ret.append( QLatin1Char('\'') );
+        } else if ( str[i] == QLatin1Char('"') ) {
+            ret.append( QLatin1Char('\\') );
+            ret.append( QLatin1Char('\"') );
+        } else if ( str[i].isHighSurrogate() && ( i + 1 < str.size() ) && str[i + 1].isLowSurrogate() ) {
+            // a character outside the BMP, in two UTF-16 units: as it is (the file is UTF-8), or its code point. A
+            // \u escape of each unit would be a lone surrogate in Python, which loses the character.
+            const uint ucs4 = QChar::surrogateToUcs4(str[i], str[i + 1]);
+            if ( QChar::isPrint(ucs4) ) {
+                ret.append(str[i]);
+                ret.append(str[i + 1]);
+            } else {
+                ret.append( QString::fromUtf8("\\U%1").arg(ucs4, 8, 16, QLatin1Char('0')) );
+            }
+            ++i;
+        } else if (str[i].isPrint()) {
+            ret.append(str[i]);
+        } else {
+            // Python 3 strings are unicode
+            // QChar::unicode() returns char16_t on Qt6, which arg() has no
+            // overload for, and ushort on Qt5, where the cast does nothing.
+            ret.append(QString::fromUtf8("\\u%1").arg(ushort(str[i].unicode()), 4, 16, QLatin1Char('0')));
+        }
+    }
+    ret.prepend( QLatin1Char('"') );
+    ret.append( QLatin1Char('"') );
+
+    return ret;
+}
+
 bool
 NATRON_PYTHON_NAMESPACE::isKeyword(const std::string& str)
 {
@@ -5099,6 +5231,94 @@ NATRON_PYTHON_NAMESPACE::isKeyword(const std::string& str)
         }
     }
     return false;
+}
+
+// A keyword, or __debug__, which Python refuses as an assigned attribute ("x.__debug__ = 1" is a SyntaxError), is
+// read, set and deleted through getattr(), setattr() and delattr(). It has only letters and underscores: no escaping.
+static bool
+needsQuotedAttr(const std::string& name)
+{
+    return NATRON_PYTHON_NAMESPACE::isKeyword(name) || name == "__debug__";
+}
+
+std::string
+NATRON_PYTHON_NAMESPACE::pythonGetAttr(const std::string& object,
+                                       const std::string& name)
+{
+    if ( needsQuotedAttr(name) ) {
+        return "getattr(" + object + ", \"" + name + "\")";
+    }
+
+    return object + "." + name;
+}
+
+std::string
+NATRON_PYTHON_NAMESPACE::pythonSetAttr(const std::string& object,
+                                       const std::string& name,
+                                       const std::string& value)
+{
+    if ( needsQuotedAttr(name) ) {
+        return "setattr(" + object + ", \"" + name + "\", " + value + ")";
+    }
+
+    return object + "." + name + " = " + value;
+}
+
+std::string
+NATRON_PYTHON_NAMESPACE::pythonDelAttr(const std::string& object,
+                                       const std::string& name)
+{
+    if ( needsQuotedAttr(name) ) {
+        return "delattr(" + object + ", \"" + name + "\")";
+    }
+
+    return "del " + object + "." + name;
+}
+
+bool
+NATRON_PYTHON_NAMESPACE::isPythonIdentifier(const std::string& str)
+{
+    // PythonGILLocker locks nothing without an interpreter
+    if ( str.empty() || !Py_IsInitialized() || NATRON_PYTHON_NAMESPACE::isKeyword(str) ) {
+        return false;
+    }
+    PythonGILLocker pgl;
+    PyObject* pyStr = PyUnicode_DecodeUTF8( str.data(), (Py_ssize_t)str.size(), NULL );
+    if (!pyStr) {
+        PyErr_Clear();
+
+        return false;
+    }
+    const int isIdentifier = PyUnicode_IsIdentifier(pyStr);
+    Py_DECREF(pyStr);
+    if (isIdentifier != 1) {
+        PyErr_Clear();
+
+        return false;
+    }
+
+    return true;
+}
+
+bool
+NATRON_PYTHON_NAMESPACE::isPythonFunctionName(const std::string& str)
+{
+    const std::size_t first = str.find_first_not_of(" \t");
+    if (first == std::string::npos) {
+        return false;
+    }
+    const std::string name = str.substr( first, str.find_last_not_of(" \t") - first + 1 );
+    std::size_t start = 0;
+    for (;;) {
+        const std::size_t dot = name.find('.', start);
+        if ( !isPythonIdentifier( name.substr( start, (dot == std::string::npos) ? std::string::npos : dot - start ) ) ) {
+            return false;
+        }
+        if (dot == std::string::npos) {
+            return true;
+        }
+        start = dot + 1;
+    }
 }
 
 bool
@@ -5253,36 +5473,41 @@ getGroupInfosInternal(const std::string& modulePath,
 #endif
     PythonGILLocker pgl;
     static const QString script = QString::fromUtf8("import sys\n"
-                                                    "import %1\n"
+                                                    "templateModule = __import__(\"importlib\").import_module(%1)\n"
+                                                    // in __main__ under its name, as after "import <name>", for a name that it could import
+                                                    "if %1.isidentifier():\n"
+                                                    "    globals()[%1] = templateModule\n"
                                                     "ret = True\n"
-                                                    "if not hasattr(%1,\"createInstance\") or not hasattr(%1.createInstance,\"__call__\"):\n"
+                                                    "if not hasattr(templateModule,\"createInstance\") or not hasattr(templateModule.createInstance,\"__call__\"):\n"
                                                     "    ret = False\n"
-                                                    "if not hasattr(%1,\"getLabel\") or not hasattr(%1.getLabel,\"__call__\"):\n"
+                                                    "if not hasattr(templateModule,\"getLabel\") or not hasattr(templateModule.getLabel,\"__call__\"):\n"
                                                     "    ret = False\n"
                                                     "templateLabel=\"\"\n"
                                                     "if ret == True:\n"
-                                                    "    templateLabel = %1.getLabel()\n"
+                                                    "    templateLabel = templateModule.getLabel()\n"
                                                     "pluginID = templateLabel\n"
                                                     "version = 1\n"
                                                     "isToolset = False\n"
-                                                    "if hasattr(%1,\"getVersion\") and hasattr(%1.getVersion,\"__call__\"):\n"
-                                                    "    version = %1.getVersion()\n"
-                                                    "if hasattr(%1,\"getIsToolset\") and hasattr(%1.getIsToolset,\"__call__\"):\n"
-                                                    "    isToolset = %1.getIsToolset()\n"
+                                                    "if hasattr(templateModule,\"getVersion\") and hasattr(templateModule.getVersion,\"__call__\"):\n"
+                                                    "    version = templateModule.getVersion()\n"
+                                                    "if hasattr(templateModule,\"getIsToolset\") and hasattr(templateModule.getIsToolset,\"__call__\"):\n"
+                                                    "    isToolset = templateModule.getIsToolset()\n"
                                                     "description=\"\"\n"
-                                                    "if hasattr(%1,\"getPluginDescription\") and hasattr(%1.getPluginDescription,\"__call__\"):\n"
-                                                    "    description = %1.getPluginDescription()\n"
-                                                    "elif hasattr(%1,\"getDescription\") and hasattr(%1.getDescription,\"__call__\"):\n" // Check old function name for compat
-                                                    "    description = %1.getDescription()\n"
-                                                    "if hasattr(%1,\"getPluginID\") and hasattr(%1.getPluginID,\"__call__\"):\n"
-                                                    "    pluginID = %1.getPluginID()\n"
-                                                    "if ret == True and hasattr(%1,\"getIconPath\") and hasattr(%1.getIconPath,\"__call__\"):\n"
+                                                    "if hasattr(templateModule,\"getPluginDescription\") and hasattr(templateModule.getPluginDescription,\"__call__\"):\n"
+                                                    "    description = templateModule.getPluginDescription()\n"
+                                                    "elif hasattr(templateModule,\"getDescription\") and hasattr(templateModule.getDescription,\"__call__\"):\n" // Check old function name for compat
+                                                    "    description = templateModule.getDescription()\n"
+                                                    "if hasattr(templateModule,\"getPluginID\") and hasattr(templateModule.getPluginID,\"__call__\"):\n"
+                                                    "    pluginID = templateModule.getPluginID()\n"
+                                                    "if ret == True and hasattr(templateModule,\"getIconPath\") and hasattr(templateModule.getIconPath,\"__call__\"):\n"
                                                     "    global templateIcon\n"
-                                                    "    templateIcon = %1.getIconPath()\n"
-                                                    "if ret == True and hasattr(%1,\"getGrouping\") and hasattr(%1.getGrouping,\"__call__\"):\n"
+                                                    "    templateIcon = templateModule.getIconPath()\n"
+                                                    "if ret == True and hasattr(templateModule,\"getGrouping\") and hasattr(templateModule.getGrouping,\"__call__\"):\n"
                                                     "    global templateGrouping\n"
-                                                    "    templateGrouping =  %1.getGrouping()\n");
-    std::string toRun = script.arg( QString::fromUtf8( pythonModule.c_str() ) ).toStdString();
+                                                    "    templateGrouping =  templateModule.getGrouping()\n");
+    // the module name is a file name, which may have quotes or other characters that are not those of a module name
+    // (my-plug.py): it is written as a string literal, and the module is imported by importlib (#2785)
+    std::string toRun = script.arg( NATRON_PYTHON_NAMESPACE::pythonStringLiteral( QString::fromUtf8( pythonModule.c_str() ) ) ).toStdString();
     std::string err;
     if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(toRun, &err, 0) ) {
         QString logStr = QCoreApplication::translate("AppManager", "Was not recognized as a PyPlug: %1").arg( QString::fromUtf8( err.c_str() ) );
@@ -5302,6 +5527,7 @@ getGroupInfosInternal(const std::string& modulePath,
     Py_XDECREF(retObj);
 
     std::string deleteScript("del ret\n"
+                             "del templateModule\n"
                              "del templateLabel\n");
     PyObject* labelObj = 0;
     labelObj = PyObject_GetAttrString(mainModule, "templateLabel"); //new ref
@@ -5440,10 +5666,12 @@ getGroupInfosFromQtResourceFile(const std::string& resourceFileName,
     if (!moduleCode) {
         return false;
     }
-    PyObject* module = PyImport_ExecCodeModule(moduleName, moduleCode);
+    PyObject* module = PyImport_ExecCodeModule(moduleName, moduleCode); // a new reference; sys.modules keeps one
+    Py_DECREF(moduleCode); // a new reference
     if (!module) {
         return false;
     }
+    Py_DECREF(module);
 
     //Now that the module is loaded, use the regular version
     return getGroupInfosInternal(modulePath, pythonModule, pluginID, pluginLabel, iconFilePath, grouping, description, isToolset, version);
@@ -5493,7 +5721,8 @@ NATRON_PYTHON_NAMESPACE::decodeScriptFile(const QByteArray& contents)
 void
 NATRON_PYTHON_NAMESPACE::getFunctionArguments(const std::string& pyFunc,
                                               std::string* error,
-                                              std::vector<std::string>* args)
+                                              std::vector<std::string>* args,
+                                              bool nameOnly)
 {
 #ifdef NATRON_RUN_WITHOUT_PYTHON
 
@@ -5511,6 +5740,11 @@ NATRON_PYTHON_NAMESPACE::getFunctionArguments(const std::string& pyFunc,
     std::string ownError;
     if (!error) {
         error = &ownError;
+    }
+    // the callers then write pyFunc into Python code too: only once it is a name, for a text from a file of Natron 2.6
+    // or later; any other one runs as in Natron 2.5, which evaluated it here and in the call
+    if ( nameOnly && !NATRON_PYTHON_NAMESPACE::isPythonFunctionName(pyFunc) ) {
+        throw std::runtime_error("the " + pyFunc + " callback: not a function name (such as myCallback or myModule.myCallback)");
     }
     std::stringstream ss;
     ss << "import inspect\n";
@@ -5558,55 +5792,50 @@ NATRON_PYTHON_NAMESPACE::getFunctionArguments(const std::string& pyFunc,
             }
             if ( (PyTuple_GetItem(args_specObj, 1) != Py_None) || (PyTuple_GetItem(args_specObj, 2) != Py_None) ) {
                 error->append("Function contains variadic arguments which is unsupported.");
-
-                return;
             }
         }
+        Py_DECREF(args_specObj); // a new reference
     }
 }
 
-/**
- * @brief Given a fullyQualifiedName, e.g: app1.Group1.Blur1
- * this function returns the PyObject attribute of Blur1 if it is defined, or Group1 otherwise
- * If app1 or Group1 does not exist at this point, this is a failure.
- **/
-PyObject*
+// The references of the levels above the result are released here. It kept them all, so that every lookup leaked a
+// reference to each level, e.g. to the Effect of a node, which was never freed, and for a Roto or RotoPaint node to its
+// RotoContext through its roto attribute, with its shapes and their internal nodes (#2615).
+PythonObjectRef
 NATRON_PYTHON_NAMESPACE::getAttrRecursive(const std::string& fullyQualifiedName,
                                           PyObject* parentObj,
                                           bool* isDefined)
 {
 #ifdef NATRON_RUN_WITHOUT_PYTHON
 
-    return 0;
+    return PythonObjectRef();
 #endif
-    std::size_t foundDot = fullyQualifiedName.find(".");
-    std::string attrName = foundDot == std::string::npos ? fullyQualifiedName : fullyQualifiedName.substr(0, foundDot);
-    PyObject* obj = 0;
-    {
-        PythonGILLocker pgl;
-        if ( PyObject_HasAttrString( parentObj, attrName.c_str() ) ) {
-            obj = PyObject_GetAttrString( parentObj, attrName.c_str() );
+    PythonGILLocker pgl;
+    PyObject* obj = parentObj; // a new reference from here on
+    Py_INCREF(obj);
+    *isDefined = false;
+    std::size_t start = 0;
+    for (;;) {
+        const std::size_t foundDot = fullyQualifiedName.find('.', start);
+        const std::string attrName = fullyQualifiedName.substr(start, (foundDot == std::string::npos) ? std::string::npos : foundDot - start);
+        if ( !PyObject_HasAttrString( obj, attrName.c_str() ) ) {
+            // not defined: the last level that is (the parent if attrName is the last level)
+            return PythonObjectRef(obj);
         }
-    }
-    ///We either found the parent object or we are on the last object in which case we return the parent
-    if (!obj) {
-        //assert(fullyQualifiedName.find(".") == std::string::npos);
-        *isDefined = false;
+        PyObject* child = PyObject_GetAttrString( obj, attrName.c_str() ); // a new reference
+        if (!child) {
+            PyErr_Clear();
 
-        return parentObj;
-    } else {
-        std::string recurseName;
-        if (foundDot != std::string::npos) {
-            recurseName = fullyQualifiedName;
-            recurseName.erase(0, foundDot + 1);
+            return PythonObjectRef(obj);
         }
-        if ( !recurseName.empty() ) {
-            return NATRON_PYTHON_NAMESPACE::getAttrRecursive(recurseName, obj, isDefined);
-        } else {
+        Py_DECREF(obj);
+        obj = child;
+        if (foundDot == std::string::npos) {
             *isDefined = true;
 
-            return obj;
+            return PythonObjectRef(obj);
         }
+        start = foundDot + 1;
     }
 }
 

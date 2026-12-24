@@ -53,6 +53,7 @@
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/BlockingBackgroundRender.h"
+#include "Engine/Cache.h"
 #include "Engine/DiskCacheNode.h"
 #include "Engine/Image.h"
 #include "Engine/ImageParams.h"
@@ -61,12 +62,15 @@
 #include "Engine/Log.h"
 #include "Engine/MemoryInfo.h" // printAsRAM
 #include "Engine/Node.h"
+#include "Engine/NodeGroup.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/OfxOverlayInteract.h"
 #include "Engine/OfxImageEffectInstance.h"
 #include "Engine/GPUContextPool.h"
 #include "Engine/GPURender.h"
 #include "Engine/GraphDepthGuard.h"
+#include "Engine/GroupOutput.h"
+#include "Engine/OutputEffectInstance.h"
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/PluginMemory.h"
 #include "Engine/Project.h"
@@ -123,6 +127,10 @@ EffectInstance::EffectInstance(const EffectInstance& other)
 
 EffectInstance::~EffectInstance()
 {
+    // a render whose end never came (the node was deleted first)
+    if ( _imp->diskRenderCounted.exchange(false) ) {
+        KnobHelper::countDiskRender(false);
+    }
 }
 
 void
@@ -1408,10 +1416,10 @@ EffectInstance::getFramesNeeded(double time,
     RangeD defaultRange;
 
     defaultRange.min = defaultRange.max = time;
-    std::vector<RangeD> ranges;
-    ranges.push_back(defaultRange);
     FrameRangesMap defViewRange;
-    defViewRange.insert( std::make_pair(view, ranges) );
+    // moved from a temporary, not copied from a local vector through std::make_pair(): gcc 13 with
+    // ThreadSanitizer warned (-Warray-bounds) in that copy (#2771)
+    defViewRange[view] = std::vector<RangeD>(1, defaultRange);
     for (int i = 0; i < getNInputs(); ++i) {
         if ( isInputRotoBrush(i) ) {
             ret.insert( std::make_pair(i, defViewRange) );
@@ -1430,28 +1438,38 @@ void
 EffectInstance::getFrameRange(double *first,
                               double *last)
 {
-    // default is infinite if there are no non optional input clips
-    *first = std::numeric_limits<int>::min();
-    *last = std::numeric_limits<int>::max();
+    // Natron's default for its built-in nodes; OFX effects follow the OpenFX default instead
+    // (OfxEffectInstance::getFrameRange()). A mask doesn't bring its frames into the output.
+    getUnionOfInputFrameRanges(eFrameRangeInputsNotMasks, first, last);
+}
+
+void
+EffectInstance::getUnionOfInputFrameRanges(FrameRangeInputsEnum counted,
+                                           double *first,
+                                           double *last)
+{
+    bool connected = false;
     for (int i = 0; i < getNInputs(); ++i) {
-        EffectInstancePtr input = getInput(i);
-        if (input) {
-            double inpFirst, inpLast;
-            // cached, as in OfxEffectInstance::getFrameRange(): the uncached getFrameRange() of the input
-            // recursed over the whole graph upstream, for every node of a chain of such effects (e.g. Dots)
-            input->getFrameRange_public(input->getRenderHash(), &inpFirst, &inpLast);
-            if (i == 0) {
-                *first = inpFirst;
-                *last = inpLast;
-            } else {
-                if (inpFirst < *first) {
-                    *first = inpFirst;
-                }
-                if (inpLast > *last) {
-                    *last = inpLast;
-                }
-            }
+        if ( ( (counted == eFrameRangeInputsNotMasks) && isInputMask(i) ) ||
+             ( (counted == eFrameRangeInputsNotOptional) && isInputOptional(i) ) ) {
+            continue;
         }
+        const EffectInstancePtr input = getInput(i);
+        if (!input) {
+            continue;
+        }
+        double inpFirst = 0.;
+        double inpLast = 0.;
+        // cached: the uncached getFrameRange() of the input recursed over the whole graph upstream, for every node
+        // of a chain of such effects (e.g. Dots)
+        input->getFrameRange_public(input->getRenderHash(), &inpFirst, &inpLast);
+        *first = connected ? std::min(*first, inpFirst) : inpFirst;
+        *last = connected ? std::max(*last, inpLast) : inpLast;
+        connected = true;
+    }
+    if (!connected) {
+        *first = std::numeric_limits<int>::min();
+        *last = std::numeric_limits<int>::max();
     }
 }
 
@@ -1542,7 +1560,57 @@ getOrCreateFromCacheInternal(const ImageKey & key,
          */
 
 
-        (*image)->ensureBounds( params->getBounds() );
+        bool pinned = false;
+        (*image)->ensureBounds( params->getBounds(), false, false, &pinned );
+        if (pinned) {
+            // An OfxImage holds the image (Image::BufferPin), whose buffer must not change, and the render that holds
+            // it may wait for this thread (#2556): a resized copy replaces it in the cache, as in renderRoI()
+            *image = growPinnedImage( *image, params->getBounds(), false, false );
+        }
+    }
+}
+
+ImagePtr
+replaceCachedImage(const ImagePtr& image,
+                   const ImagePtr& replacement)
+{
+    // the cache that holds an image changes when the image is replaced: getCacheAPI() is const only for the image
+    Cache<Image>* cache = const_cast<Cache<Image>*>( dynamic_cast<const Cache<Image>*>( image->getCacheAPI() ) );
+
+    return cache ? cache->swapOrInsert(image, replacement) : replacement;
+}
+
+ImagePtr
+growPinnedImage(const ImagePtr& image,
+                const RectI& bounds,
+                bool fillWithBlackAndTransparent,
+                bool setBitmapTo1)
+{
+    ImagePtr current = image;
+    for (;;) {
+        ImagePtr resized;
+#if NATRON_ENABLE_TRIMAP
+        // the pixels that renders of current are rendering stay so in the copy, which gets them when those renders end
+        if ( !current->copyAndResizeForReplacementIfNeeded(bounds, fillWithBlackAndTransparent, setBitmapTo1, &resized) ) {
+            return current;
+        }
+        Image::setReplacedImage(resized, current);
+#else
+        if ( !current->copyAndResizeIfNeeded(bounds, fillWithBlackAndTransparent, setBitmapTo1, &resized) ) {
+            return current;
+        }
+#endif
+        ImagePtr cached = replaceCachedImage(current, resized);
+        if (cached == resized) {
+            return resized;
+        }
+        // another thread replaced it first: grow its image, in place unless an OfxImage holds it too
+        bool pinned = false;
+        cached->ensureBounds(bounds, fillWithBlackAndTransparent, setBitmapTo1, &pinned);
+        if (!pinned) {
+            return cached;
+        }
+        current = cached;
     }
 }
 
@@ -2864,7 +2932,7 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                 }
 
                 if (mappedOriginalInputImage) {
-                    it->second.tmpImage->copyUnProcessedChannels(renderMappedRectToRender, planes.outputPremult, originalImagePremultiplication, processChannels, mappedOriginalInputImage, true);
+                    it->second.tmpImage->copyUnProcessedChannels(renderMappedRectToRender, planes.outputPremult, originalImagePremultiplication, processChannels, mappedOriginalInputImage, true, _publicInterface->getAlphaToColorOfRender() );
                 }
                 if (useMaskMix) {
                     // without an original image, the mix is with transparent black
@@ -2931,7 +2999,7 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                     }
                 }
 
-                it->second.downscaleImage->copyUnProcessedChannels(actionArgs.roi, planes.outputPremult, originalImagePremultiplication, processChannels, originalInputImage, true);
+                it->second.downscaleImage->copyUnProcessedChannels(actionArgs.roi, planes.outputPremult, originalImagePremultiplication, processChannels, originalInputImage, true, _publicInterface->getAlphaToColorOfRender() );
                 if (useMaskMix) {
                     it->second.downscaleImage->applyMaskMix(actionArgs.roi, maskImage.get(), originalInputImage.get(), doMask, false, mix);
                 }
@@ -3056,8 +3124,9 @@ EffectInstance::openImageFileKnob()
 void
 EffectInstance::onSignificantEvaluateAboutToBeCalled(KnobI* knob)
 {
-    //We changed, abort any ongoing current render to refresh them with a newer version
-    abortAnyEvaluation();
+    //We changed, abort any ongoing current render to refresh them with a newer version (not the renders to disk: their
+    //next frames use the new value)
+    abortAnyEvaluationForValueChange();
 
     NodePtr node = getNode();
     if ( !node->isNodeCreated() ) {
@@ -3306,7 +3375,12 @@ EffectInstance::onKnobSlaved(const KnobIPtr& slave,
                              int dimension,
                              bool isSlave)
 {
-    getNode()->onKnobSlaved(slave, master, dimension, isSlave);
+    // the node may be gone while its effect is destroyed, when a Roto item or a track that its parameters read goes
+    // with it (KnobHelper::removeDependenciesOfListeners())
+    const NodePtr node = getNode();
+    if (node) {
+        node->onKnobSlaved(slave, master, dimension, isSlave);
+    }
 }
 
 void
@@ -3324,6 +3398,16 @@ EffectInstance::getCurrentViewportForOverlays() const
     assert( QThread::currentThread() == qApp->thread() );
 
     return _imp->overlaysViewport;
+}
+
+void
+EffectInstance::forgetViewportForOverlays(OverlaySupport* viewport)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    if ( viewport && (_imp->overlaysViewport == viewport) ) {
+        // also the OFX interact's and the host overlay's, which are set with it
+        setCurrentViewportForOverlays_public(NULL);
+    }
 }
 
 void
@@ -3848,6 +3932,11 @@ EffectInstance::isIdentity_public(bool useIdentityCache, // only set to true whe
         return true;
     }
 
+    // a thumbnail render may get another answer from the plug-in (OFX kOfxImageEffectPropThumbnailRender: "turning
+    // itself off in kOfxImageEffectActionIsIdentity"): not from or into the cache of the ordinary renders
+    if ( useIdentityCache && isThumbnailRenderThreadLocal() ) {
+        useIdentityCache = false;
+    }
     if (useIdentityCache) {
         double timeF = 0.;
         bool foundInCache = _imp->actionsCache->getIdentityResult(hash, time, view, inputNb, inputView, &timeF);
@@ -4022,7 +4111,9 @@ EffectInstance::getRegionOfDefinition_public(U64 hash,
         // already failed during this request
         return eStatusFailed;
     }
-    bool foundInCache = _imp->actionsCache->getRoDResult(hash, time, view, mipmapLevel, rod);
+    // the RoD of a thumbnail render may differ (see isIdentity_public()): neither from nor into the cache
+    const bool useActionsCache = !isThumbnailRenderThreadLocal();
+    bool foundInCache = useActionsCache && _imp->actionsCache->getRoDResult(hash, time, view, mipmapLevel, rod);
     if (foundInCache) {
         if (isProjectFormat) {
             *isProjectFormat = false;
@@ -4085,7 +4176,9 @@ EffectInstance::getRegionOfDefinition_public(U64 hash,
 
             if ( rod->isNull() ) {
                 // RoD is empty, which means output is black and transparent
-                _imp->actionsCache->setRoDResult( hash, time, view, mipmapLevel, RectD() );
+                if (useActionsCache) {
+                    _imp->actionsCache->setRoDResult( hash, time, view, mipmapLevel, RectD() );
+                }
 
                 return ret;
             }
@@ -4099,7 +4192,9 @@ EffectInstance::getRegionOfDefinition_public(U64 hash,
         assert(rod->x1 <= rod->x2 && rod->y1 <= rod->y2);
 
         //if (!isDuringStrokeCreation) {
-        _imp->actionsCache->setRoDResult(hash, time, view,  mipmapLevel, *rod);
+        if (useActionsCache) {
+            _imp->actionsCache->setRoDResult(hash, time, view,  mipmapLevel, *rod);
+        }
 
         //}
         return ret;
@@ -4129,7 +4224,10 @@ EffectInstance::getFramesNeeded_public(U64 hash,
 {
     NON_RECURSIVE_ACTION();
     FramesNeededMap framesNeeded;
-    bool foundInCache = _imp->actionsCache->getFramesNeededResult(hash, time, view, mipmapLevel, &framesNeeded);
+    // the frames needed by a thumbnail render may differ (OFX kOfxImageEffectPropThumbnailRender: "disabling temporal
+    // inputs"): neither from nor into the cache
+    const bool useActionsCache = !isThumbnailRenderThreadLocal();
+    bool foundInCache = useActionsCache && _imp->actionsCache->getFramesNeededResult(hash, time, view, mipmapLevel, &framesNeeded);
     if (foundInCache) {
         return framesNeeded;
     }
@@ -4137,12 +4235,19 @@ EffectInstance::getFramesNeeded_public(U64 hash,
     try {
         framesNeeded = getFramesNeeded(time, view);
     } catch (std::exception &e) {
+        if ( isUpstreamOfRefusedGPUWait() ) {
+            // not a failure of the effect: the action was refused upstream of a GPU render action, which renders again
+            // without the GPU (#2701). No message, and no result to cache.
+            throw;
+        }
         if ( !hasPersistentMessage() ) { // plugin may already have set a message
             setPersistentMessage( eMessageTypeError, e.what() );
         }
     }
 
-    _imp->actionsCache->setFramesNeededResult(hash, time, view, mipmapLevel, framesNeeded);
+    if (useActionsCache) {
+        _imp->actionsCache->setFramesNeededResult(hash, time, view, mipmapLevel, framesNeeded);
+    }
 
     return framesNeeded;
 }
@@ -4997,6 +5102,17 @@ EffectInstance::isDuringPaintStrokeCreationThreadLocal() const
     return getNode()->isDuringPaintStrokeCreation();
 }
 
+bool
+EffectInstance::isThumbnailRenderThreadLocal() const
+{
+    // Only the root of a render is a thumbnail, and the root gets its render args at once, also from a setter that sets
+    // up its tree when it is used: read them without setting up a pending tree (ParallelRenderArgsSetter::useTLSOf()),
+    // which every RoD, identity and frames needed would then do.
+    EffectTLSDataPtr tls = _imp->peekTLSData();
+
+    return tls && !tls->frameArgs.empty() && tls->frameArgs.back()->isThumbnailRender;
+}
+
 void
 EffectInstance::redrawOverlayInteract()
 {
@@ -5120,6 +5236,11 @@ EffectInstance::onKnobValueChanged_public(KnobI* k,
         return false;
     }
 
+    // the plug-in's kOfxActionInstanceChanged and the Python callback start a walk of the listeners of their own, as in
+    // KnobHolder::onKnobValueChanged_public(); declared before the block below, so that the values that they set are
+    // evaluated, at its end, on that walk
+    const NewListenerPath newPath;
+
     // for image readers, image writers, and video writers, frame range must be updated before kOfxActionInstanceChanged is called on kOfxImageEffectFileParamName
     bool mustCallOnFileNameParameterChanged = false;
     if ( (reason != eValueChangedReasonTimeChanged) && ( isReader() || isWriter() ) && k && (k->getName() == kOfxImageEffectFileParamName) ) {
@@ -5238,12 +5359,13 @@ EffectInstance::onKnobValueChanged_public(KnobI* k,
     }
 
     ///If there's a knobChanged Python callback, run it
-    std::string pythonCB = getNode()->getKnobChangedCallback();
+    bool nameOnly = false;
+    std::string pythonCB = getNode()->getKnobChangedCallback(&nameOnly);
 
     if ( !pythonCB.empty() ) {
         bool userEdited = reason == eValueChangedReasonNatronGuiEdited ||
                           reason == eValueChangedReasonUserEdited;
-        _imp->runChangedParamCallback(k, userEdited, pythonCB);
+        _imp->runChangedParamCallback(k, userEdited, pythonCB, nameOnly);
     }
 
     ///Refresh the dynamic properties that can be changed during the instanceChanged action
@@ -5401,11 +5523,166 @@ EffectInstance::onNodeHashChanged(U64 hash)
 bool
 EffectInstance::canSetValue() const
 {
+    if ( isDiskRenderInProgress() ) {
+        // the settings of a render to disk stay as it started, also in background mode
+        return false;
+    }
+
     return !getNode()->isNodeRendering() || appPTR->isBackground();
+}
+
+namespace {
+// The Write node that contains this disk-render node, this node, and the writer that this Write node contains
+std::vector<NodeWPtr>
+diskRenderNodes(const EffectInstance* effect)
+{
+    std::vector<NodeWPtr> nodes;
+    NodePtr node = effect->getNode();
+    if (!node) {
+        return nodes;
+    }
+    NodePtr container = node->getIOContainer();
+    if (container) {
+        nodes.push_back(container);
+    }
+    nodes.push_back(node);
+    const WriteNode* isWrite = dynamic_cast<const WriteNode*>(effect);
+    if (isWrite) {
+        NodePtr writer = isWrite->getEmbeddedWriter();
+        if (writer) {
+            nodes.push_back(writer);
+        }
+    }
+
+    return nodes;
+}
+} // anonymous namespace
+
+void
+EffectInstance::setDiskRenderInProgress(bool inProgress)
+{
+    if (_imp->diskRenderCounted.exchange(inProgress) != inProgress) {
+        KnobHelper::countDiskRender(inProgress);
+    }
+    for (const NodeWPtr& weakNode : diskRenderNodes(this) ) {
+        NodePtr node = weakNode.lock();
+        EffectInstancePtr effect = node ? node->getEffectInstance() : EffectInstancePtr();
+        if (effect) {
+            effect->_imp->diskRenderInProgress.store(inProgress);
+        }
+    }
+}
+
+namespace {
+// Sets the values held on the node during a render to disk that ended. In the Natron application, a node that renders
+// (a viewer shows it) keeps them queued until its renders end (Node::unsetNodeIsRendering()); in background mode, no
+// other render runs, and unsetNodeIsRendering() dequeues nothing.
+void
+applyHeldValues(const NodePtr& node)
+{
+    EffectInstancePtr effect = node ? node->getEffectInstance() : EffectInstancePtr();
+    if ( effect && !effect->isDiskRenderInProgress() && ( appPTR->isBackground() || !node->isNodeRendering() ) ) {
+        node->dequeueActions();
+    }
+}
+} // anonymous namespace
+
+void
+EffectInstance::applyValuesQueuedDuringDiskRender()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    NodePtr node = getNode();
+    if (!node) {
+        return;
+    }
+    // The Write node first: a value that it sets (e.g. a file name with another extension) may replace its writer,
+    // which is looked up after it (a weak pointer for this node, which may be that writer)
+    const NodeWPtr weakNode = node;
+    applyHeldValues( node->getIOContainer() );
+    node.reset();
+    applyHeldValues( weakNode.lock() );
+    const WriteNode* isWrite = dynamic_cast<const WriteNode*>(this);
+    if (isWrite) {
+        applyHeldValues( isWrite->getEmbeddedWriter() );
+    }
+    // then the parameters of other nodes that this one listens to (a link, an alias, an expression), held too
+    for (const KnobIPtr& knob : KnobHelper::takeKnobsHeldForDiskRender() ) {
+        KnobHolder* const holder = knob->getHolder();
+        EffectInstance* const effect = dynamic_cast<EffectInstance*>(holder);
+        if (effect) {
+            applyHeldValues( effect->getNode() );
+        } else if (holder) {
+            holder->dequeueValuesSet();
+        }
+    }
+}
+
+bool
+EffectInstance::hasValuesHeldDuringDiskRender() const
+{
+    for (const NodeWPtr& weakNode : diskRenderNodes(this) ) {
+        NodePtr node = weakNode.lock();
+        EffectInstancePtr effect = node ? node->getEffectInstance() : EffectInstancePtr();
+        if (!effect) {
+            continue;
+        }
+        for (const KnobIPtr& knob : effect->getKnobs_mt_safe() ) {
+            if ( knob->hasQueuedValues() ) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+void
+EffectInstance::startRenderWaitingForHeldValues()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    // this node, or the Read or Write node that contains it, where the render was asked for (a no-op unless a render
+    // waits there)
+    OutputEffectInstance* const output = dynamic_cast<OutputEffectInstance*>(this);
+    if (output) {
+        output->launchRenderWaitingForHeldValues();
+    }
+    NodePtr node = getNode();
+    const NodePtr container = node ? node->getIOContainer() : NodePtr();
+    node.reset();
+    const EffectInstancePtr containerEffect = container ? container->getEffectInstance() : EffectInstancePtr();
+    OutputEffectInstance* const containerOutput = dynamic_cast<OutputEffectInstance*>( containerEffect.get() );
+    if ( containerOutput && (containerOutput != output) ) {
+        containerOutput->launchRenderWaitingForHeldValues();
+    }
+}
+
+bool
+EffectInstance::isDiskRenderInProgress() const
+{
+    return _imp->diskRenderInProgress.load();
 }
 
 void
 EffectInstance::abortAnyEvaluation(bool keepOldestRender)
+{
+    abortOutputRenders(keepOldestRender, false /*keepDiskRenders*/);
+}
+
+bool
+EffectInstance::isDiskRenderNode() const
+{
+    return isWriter() || dynamic_cast<const DiskCacheNode*>(this);
+}
+
+void
+EffectInstance::abortAnyEvaluationForValueChange()
+{
+    abortOutputRenders(true /*keepOldestRender*/, true /*keepDiskRenders*/);
+}
+
+void
+EffectInstance::abortOutputRenders(bool keepOldestRender,
+                                   bool keepDiskRenders)
 {
     /*
        Get recursively downstream all Output nodes and abort any render on them
@@ -5440,6 +5717,12 @@ EffectInstance::abortAnyEvaluation(bool keepOldestRender)
         }
     }
     for (std::list<OutputEffectInstance*>::const_iterator it = outputNodes.begin(); it != outputNodes.end(); ++it) {
+        // A render to disk is not restarted after an abort, which would fail it (NatronRenderer exits with status 1):
+        // after a value change upstream, it goes on, and its frames that start after the change read the new value.
+        // A change of the disk-render node itself is applied when its render ends (setDiskRenderInProgress()).
+        if ( keepDiskRenders && (*it)->isDiskRenderNode() ) {
+            continue;
+        }
         //Abort and allow playback to restart but do not block, when this function returns any ongoing render may very
         //well not be finished. Also for a node deactivated (deleted, cut) during a playback: the playback goes on
         //without it.
@@ -5611,7 +5894,10 @@ EffectInstance::getPreferredMetadata_public(NodeMetadata& metadata)
     if (stat == eStatusFailed) {
         return stat;
     }
-    if (!getNode()->isNodeDisabled()) {
+    // Not at the current frame: the metadata is computed once for every frame, so a node outside its lifetime at the
+    // frame where it is computed (a project saved there) still gets its plug-in's clip preferences, which it needs at
+    // the frames of its lifetime
+    if ( !getNode()->isNodeDisabledIgnoringLifetime() ) {
         // call syncPrivateData if necessary
         bool mustSyncPrivateData;
         {
@@ -6110,7 +6396,7 @@ EffectInstance::refreshMetadata_internal()
     NodeMetadata metadata;
 
     getPreferredMetadata_public(metadata);
-    _imp->mapRotoTreeColorInputsToRGBA(metadata);
+    _imp->mapColorInputsToRGBA(metadata);
     _imp->checkMetadata(metadata);
 
     bool ret = setMetadataInternal(metadata);
@@ -6122,6 +6408,18 @@ EffectInstance::refreshMetadata_internal()
         ImagePlaneDesc plane, pairedPlane;
         getMetadataComponents(-1, &plane, &pairedPlane);
         node->refreshEnabledKnobsLabel(plane);
+    }
+
+    // The Group gets the metadata of its Output node's input (NodeGroup::getPreferredMetadata()), and the refreshes reach
+    // the nodes inside it after the Group (Node::getInputRelatedDataOutputs()): its Output node refreshes it again, before
+    // the outputs of the Group (#2765). Not while the Group is being created (the nodes of a Tracker or a Write are created
+    // with it, before it knows its bit depths): its creation refreshes it once its nodes exist, or, in a node tree (a load,
+    // a paste, a PyPlug), the refresh of the trees, whose roots include the Output node.
+    if ( dynamic_cast<GroupOutput*>(this) ) {
+        const NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( getNode()->getGroup() );
+        if (group) {
+            group->refreshMetadataOfGroup();
+        }
     }
 
     // Auto-set the project format from the first Reader now, on the main thread, rather than
@@ -6168,22 +6466,47 @@ EffectInstance::refreshMetadata_public(bool recurse)
     }
 }
 
+// The openfx-misc plug-ins that ask for their inputs' own components and read an Alpha input as (0, 0, 0, a): Merge 3
+// and its variants and KeyMix 2 since https://github.com/NatronGitHub/openfx-misc/pull/742, whereas the versions that
+// Natron 2.5 shipped (Merge 2, KeyMix 1) asked Natron to map their inputs to the output's RGBA, and AddMix, which
+// Natron 2.5 didn't have (it gets them as a Merge does). The other plug-ins get the components that they ask for, which
+// Natron 2.5 gave them too: SeExpr, ContactSheet and LayerContactSheet render an alpha-only input as in Natron 2.5
+// (#3059).
+// mapColorInputsToRGBA() overrides the components that these plug-ins ask for in their clip preferences, which OpenFX
+// leaves to the plug-in ("Specifying Pixel Components", ofxClipPreferences.rst). It is safe: RGBA is among the
+// components that each of their color inputs supports, checkMetadata() still maps each input to a supported one, and
+// the clip reports the components of its images (the metadata, kOfxImageClipPropComponents).
+static bool
+readsAlphaOnlyInputsItself(const std::string& pluginID)
+{
+    static const std::string merge("net.sf.openfx.Merge"); // MergePlugin, MergePlus...
+
+    return (pluginID.compare(0, merge.size(), merge) == 0) || (pluginID == "net.sf.openfx.KeyMix") || (pluginID == "net.sf.openfx.AddMix");
+}
+
 // declared in EffectInstancePrivate.h
 void
-EffectInstance::Implementation::mapRotoTreeColorInputsToRGBA(NodeMetadata& md)
+EffectInstance::Implementation::mapColorInputsToRGBA(NodeMetadata& md)
 {
     NodePtr node = _publicInterface->getNode();
 
+    // not the Roto and RotoPaint nodes themselves, which copy the channels that they don't draw from their Bg as it is
+    // (RotoPaint::render())
+    if ( !node || node->isRotoPaintingNode() || (md.getNComps(-1) != 4) ) {
+        return;
+    }
     // the nodes inside the trees of the Roto and RotoPaint nodes (and the OpenFX Roto nodes), which
-    // Node::usesAlpha0ToConvertFromRGBToRGBA() marks; not the Roto and RotoPaint nodes themselves, also marked, which
-    // copy the channels that they don't draw from their Bg as it is (RotoPaint::render())
-    if ( !node || node->isRotoPaintingNode() || !node->usesAlpha0ToConvertFromRGBToRGBA() || (md.getNComps(-1) != 4) ) {
+    // Node::usesAlpha0ToConvertFromRGBToRGBA() marks, get their RGB and alpha-only inputs as RGBA
+    const bool rotoTree = node->usesAlpha0ToConvertFromRGBToRGBA();
+    if ( !rotoTree &&
+         ( !readsAlphaOnlyInputsItself( node->getPluginID() ) ||
+           (_publicInterface->getApp()->getProject()->getAlphaToColor() != eAlphaToColorCopyAlpha) ) ) {
         return;
     }
     const int nInputs = node->getNInputs();
     for (int i = 0; i < nInputs; ++i) {
         const int nComps = md.getNComps(i);
-        if ( !_publicInterface->isInputMask(i) && (md.getComponentsType(i) == kNatronColorPlaneID) && ( (nComps == 1) || (nComps == 3) ) ) {
+        if ( !_publicInterface->isInputMask(i) && (md.getComponentsType(i) == kNatronColorPlaneID) && ( (nComps == 1) || ( rotoTree && (nComps == 3) ) ) ) {
             md.setNComps(i, 4);
         }
     }

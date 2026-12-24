@@ -158,7 +158,11 @@ inline void SVD(TMat* /*A*/, Vec* /*s*/, Mat* /*U*/, Mat* /*VT*/) {
 // TODO(maclean): Take the SVD of the transpose instead of this zero padding.
 template <typename TMat, typename TVec>
 double Nullspace(TMat* A, TVec* nullspace) {
+#if EIGEN_VERSION_AT_LEAST(3, 4, 90)
+  Eigen::JacobiSVD<TMat, Eigen::ComputeFullV> svd(*A);
+#else
   Eigen::JacobiSVD<TMat> svd(*A, Eigen::ComputeFullV);
+#endif
   (*nullspace) = svd.matrixV().col(A->cols() - 1);
   if (A->rows() >= A->cols()) {
     return svd.singularValues()(A->cols() - 1);
@@ -174,7 +178,11 @@ double Nullspace(TMat* A, TVec* nullspace) {
 // x if necessary.
 template <typename TMat, typename TVec1, typename TVec2>
 double Nullspace2(TMat* A, TVec1* x1, TVec2* x2) {
+#if EIGEN_VERSION_AT_LEAST(3, 4, 90)
+  Eigen::JacobiSVD<TMat, Eigen::ComputeFullV> svd(*A);
+#else
   Eigen::JacobiSVD<TMat> svd(*A, Eigen::ComputeFullV);
+#endif
   *x1 = svd.matrixV().col(A->cols() - 1);
   *x2 = svd.matrixV().col(A->cols() - 2);
   if (A->rows() >= A->cols()) {

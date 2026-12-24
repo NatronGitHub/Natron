@@ -123,7 +123,8 @@ ProjectGuiSerialization::initialize(const ProjectGui* projectGui)
                         tab->getTimelineBounds(&viewerData.leftBound, &viewerData.rightBound);
                         tab->getActiveInputs(&viewerData.aChoice, &viewerData.bChoice);
                         viewerData.version = VIEWER_DATA_SERIALIZATION_VERSION;
-                        _viewersData.insert( std::make_pair(viewer->getNode()->getScriptName_mt_safe(), viewerData) );
+                        // by fully qualified name: a Viewer in a group is not the Viewer of the same name at the top level
+                        _viewersData.insert( std::make_pair(viewer->getNode()->getFullyQualifiedName(), viewerData) );
                     }
                 }
             }
@@ -133,10 +134,10 @@ ProjectGuiSerialization::initialize(const ProjectGui* projectGui)
     ///Init windows
     _layoutSerialization.initialize( projectGui->getGui() );
 
-    ///save histograms
+    ///save histograms, by the script names that the tabs of the layout have (their Qt object name is empty)
     std::list<Histogram*> histograms = projectGui->getGui()->getHistograms_mt_safe();
     for (std::list<Histogram*>::const_iterator it = histograms.begin(); it != histograms.end(); ++it) {
-        _histograms.push_back( (*it)->objectName().toStdString() );
+        _histograms.push_back( (*it)->getScriptName() );
     }
 
     ///save opened panels by order

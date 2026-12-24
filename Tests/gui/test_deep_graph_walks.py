@@ -24,7 +24,8 @@ LENGTH = 10000
 DIAMONDS = 40
 OFFSET_BETWEEN_NODES = 30  # NodeGui::DEFAULT_OFFSET_BETWEEN_NODES
 
-require_plugin(READ)
+# the Read node is built in, but it is not created without its default decoder (ReadOIIO, from openfx-io)
+require_plugin("fr.inria.openfx.ReadOIIO")
 require_plugin(TIMEOFFSET)
 require_plugin(MERGE)
 

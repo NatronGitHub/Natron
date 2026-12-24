@@ -21,15 +21,14 @@
 #
 # Says which Natron commit a workflow tests (render_soak.yml, project_python_roundtrip.yml): the
 # package they download may be older than the run's commit (natron_testing, the last green Build
-# Installer run). The commit comes from "RENDERER -v" ("Natron version 2.6 at commit <sha> on
-# branch <branch>"), which is right for the packages only, or from --sha=SHA: a source build gives
-# the commit of its checkout (a CMake build's -v gives the placeholder commit of
-# Global/GitVersion.h, #2746). It fetches that commit into the clone GIT_DIR of the repository for
-# its date, and writes "LABEL: <sha> of <date> (FROM)" to the log and to $GITHUB_STEP_SUMMARY, with
-# a link to the commit. When the commit is not the run's ($GITHUB_SHA), it adds a ::notice::
-# annotation, or a ::warning:: when the commit is more than 7 days old (its package workflow has
-# published nothing since) or can't be fetched; NOTE (with %s for the short sha) ends that
-# message. It writes sha=<sha> to $GITHUB_OUTPUT. Exit status 1 if RENDERER -v gives no commit.
+# Installer run). The commit comes from "RENDERER -v" ("Natron version 2.6 at commit <sha> on branch
+# <branch>"), or from --sha=SHA (a source build gives the commit of its checkout). It fetches that
+# commit into the clone GIT_DIR of the repository for its date, and writes "LABEL: <sha> of <date>
+# (FROM)" to the log and to $GITHUB_STEP_SUMMARY, with a link to the commit. When the commit is not
+# the run's ($GITHUB_SHA), it adds a ::notice:: annotation, or a ::warning:: when the commit is more
+# than 7 days old (its package workflow has published nothing since) or can't be fetched; NOTE (with
+# %s for the short sha) ends that message. It writes sha=<sha> to $GITHUB_OUTPUT. Exit status 1 if
+# RENDERER -v gives no commit.
 # Test: .github/workflows/natron_commit_test.sh
 set -euo pipefail
 

@@ -29,6 +29,19 @@ The callbacks are string parameters that hold the name of a Python function. The
 lists, for each callback, the script name of that parameter, where it is set, and the exact
 signature of the function. The sections below describe each callback.
 
+Write the name of the function, or a dotted name such as ``myModule.myCallback``. Natron
+calls only such a name when the text comes from a file saved by Natron 2.6 or later (a
+project, an auto-save, a copy of nodes or a preset), or when it is set while a Python project
+or a PyPlug exported by Natron 2.6 or later runs (the PyPlug's script, the
+``createInstanceExt`` function of its extension module, and the callbacks that run
+meanwhile): any other text is not run, and the Script Editor reports that it is not a
+function name. Natron 2.5 evaluated the text, so that an expression that gives a function,
+such as ``handlers['cb']``, also worked. The files of Natron 2.5 and older, the PyPlugs
+written by hand, and the texts set in the settings panel or by other Python scripts still
+work that way, also in a duplicated node, until the node is saved by Natron 2.6 or later and
+loaded again (in a project, an auto-save, a copy of the node pasted with Ctrl+V, or a
+preset): give the function a name to keep it working.
+
 .. list-table::
    :header-rows: 1
    :widths: 22 33 45
@@ -126,6 +139,11 @@ callback that sets the value of the parameter that triggered it is called again.
 when only the current frame changes, even if the parameter is animated. For a group or a PyPlug,
 the callback set on the group is called for the parameters of the group, not for those of the
 nodes inside it (see :ref:`pyplugWriting-ext` for an example).
+
+When a project loads, the callback is not called for the values that it loads, except on the nodes
+that the script of a PyPlug makes: their values differ from those that their plug-in was created
+with, and the callback of such a node is called once the project is loaded for each parameter of
+its plug-in whose value differs, with ``userEdited`` false.
 
 For the *parameter changed callback* of :ref:`PyPanel<pypanel>` and :ref:`PyModalDialog<pyModalDialog>`, the signature of the callback function is:
 
@@ -368,6 +386,11 @@ The signature is::
 
 - **app** : points to the correct :ref:`application instance<App>` being loaded.
 
+It runs once the project is loaded, for a *.ntp* and a *.py* project alike. The parameter values that it
+sets are edits of the project, as if made by hand: the nodes are told of them and render again, and the
+project is marked as modified and auto-saved, so a callback that sets values on every open leaves the
+project modified.
+
 You can set this callback in the project settings:
 
 .. figure:: projectCallbacks.png
@@ -601,6 +624,30 @@ An exception raised in *beforeRender*, *beforeFrameRender* or *afterFrameRender*
 They may run in a render thread, where :meth:`Effect.destroy()<NatronEngine.Effect.destroy>` and the other
 functions that edit the graph (see :doc:`Effect<PythonReference/NatronEngine/Effect>`) raise :class:`RuntimeError`:
 to delete a node there, use :meth:`Effect.destroyLater()<NatronEngine.Effect.destroyLater>`.
+A parameter value that they set (or that a Python thread sets during the render) doesn't stop the render. In
+background mode, the frames whose render starts a few milliseconds after the change use the new value; a frame that
+is rendering at that time may use the old value, the new one, or both, in different parts of its render (and a frame
+that starts just after it may still find the old image in the cache). In the Natron application,
+the nodes get the new value once none of their frames is rendering: when the frames render one at a time (**Number
+of parallel renders** set to 1, in the Threading tab of the Preferences), it comes during one of the next frames,
+which may then use both values; when several frames render at a time, it may come only after the render. To change
+a value at an exact frame, animate the parameter or give it an expression instead.
+
+A value set on the Write node being rendered (its file name, format or channels, for example) is set when its render
+ends, in both modes: every frame of the render is written with the settings that it started with. This also holds
+for a value set on a parameter that a parameter of the Write node follows: a parameter it is an alias of (as in a PyPlug),
+is linked to, or reads in an expression. Until the render ends, ``getValue()`` (or ``get()``) on these parameters
+returns the value that the render started with. The values are set by the main thread at the end of the render,
+before ``app.render()`` returns when it is called from the main thread; a script that calls ``app.render()`` from
+another thread may still read the old value just after it returns. Values set in *beforeRender* are set at once,
+before the first frame; values set in *afterRender* are set after those set during the render, so they win. The next
+render of the Write node, also one asked for while it renders (it waits for the first one), starts once these values
+are set and uses them (if a viewer shows the Write node at that time, once the viewer's render has ended). Since the
+main thread sets them, a Python thread that renders the same Write node again after values were held waits for the
+main thread to handle its events: the main thread should not wait for that thread in ``join()`` meanwhile. An
+expression that reads something other than a parameter (the time, a Python variable) is not held: it may change
+during the render. A change of the graph, such as a disconnected or deleted node, still aborts the render.
+
 These callbacks run in GUI and background modes; to run code in one mode only, test
 ``NatronEngine.natron.isBackground()``. They can be used, for example, to tell an external program
 (a render-farm manager) about the progress of a render::

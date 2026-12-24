@@ -61,7 +61,6 @@ GCC_DIAG_ON(unused-parameter)
 #include "Gui/Gui.h"
 #include "Gui/GuiAppInstance.h"
 #include "Gui/GuiApplicationManager.h"
-#include "Gui/GuiTest.h"
 #include "Gui/NodeClipBoard.h"
 #include "Gui/NodeGui.h"
 #include "Engine/NodeGuiSerialization.h"
@@ -163,13 +162,44 @@ NodeGraph::cutSelectedNodes()
     deleteSelection();
 }
 
-void
+bool
 NodeGraph::pasteCliboard(const NodeClipBoard& clipboard,
                          std::list<std::pair<std::string, NodeGuiPtr> >* newNodes)
 {
-    QPointF position = _imp->_root->mapFromScene( mapToScene( mapFromGlobal( GuiTest::cursorPos() ) ) );
+    QPointF position = _imp->_root->mapFromScene( cursorScenePos() );
+    bool allCreated = true;
 
-    _imp->pasteNodesInternal(clipboard, position, false, newNodes);
+    _imp->pasteNodesInternal(clipboard, position, false, newNodes, &allCreated);
+
+    return allCreated;
+}
+
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// Reads a copy of nodes (the system clipboard's text after copySelectedNodes()) into cb: false if text is not one
+bool
+readNodeClipBoard(const QString& text,
+                  NodeClipBoard* cb)
+{
+    try {
+        std::stringstream ss( text.toStdString() );
+        boost::archive::xml_iarchive iArchive(ss);
+        iArchive >> boost::serialization::make_nvp("Clipboard", *cb);
+    } catch (...) {
+        return false;
+    }
+
+    return true;
+}
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+bool
+NodeGraph::isNodeClipBoardText(const QString& text)
+{
+    NodeClipBoard cb;
+
+    return readNodeClipBoard(text, &cb);
 }
 
 bool
@@ -184,12 +214,7 @@ NodeGraph::pasteNodeClipBoards(const QPointF& pos)
     QByteArray data = mimedata->data( QLatin1String("text/plain") );
     std::list<std::pair<std::string, NodeGuiPtr> > newNodes;
     NodeClipBoard& cb = appPTR->getNodeClipBoard();
-    std::string s = QString::fromUtf8(data).toStdString();
-    try {
-        std::stringstream ss(s);
-        boost::archive::xml_iarchive iArchive(ss);
-        iArchive >> boost::serialization::make_nvp("Clipboard", cb);
-    } catch (...) {
+    if ( !readNodeClipBoard(QString::fromUtf8(data), &cb) ) {
         return false;
     }
 
@@ -201,7 +226,7 @@ NodeGraph::pasteNodeClipBoards(const QPointF& pos)
 bool
 NodeGraph::pasteNodeClipBoards()
 {
-    QPointF position = mapToScene( mapFromGlobal( GuiTest::cursorPos() ) );
+    QPointF position = cursorScenePos();
 
     return pasteNodeClipBoards(position);
 }
@@ -225,7 +250,7 @@ NodeGraph::duplicateSelectedNodes(const QPointF& pos)
 void
 NodeGraph::duplicateSelectedNodes()
 {
-    QPointF scenePos = mapToScene( mapFromGlobal( GuiTest::cursorPos() ) );
+    QPointF scenePos = cursorScenePos();
 
     duplicateSelectedNodes(scenePos);
 }
@@ -359,7 +384,7 @@ NodeGraph::cloneSelectedNodes(const QPointF& scenePos)
 void
 NodeGraph::cloneSelectedNodes()
 {
-    QPointF scenePos = mapToScene( mapFromGlobal( GuiTest::cursorPos() ) );
+    QPointF scenePos = cursorScenePos();
 
     cloneSelectedNodes(scenePos);
 } // cloneSelectedNodes

@@ -8,9 +8,6 @@ file, such a script is easy to read, to compare with ``diff``, to keep in a vers
 and above all to **generate**: any program, in any language, can write a Natron project by writing
 a short Python file, then render it with NatronRenderer.
 
-.. contents::
-    :local:
-
 The format
 ----------
 
@@ -44,7 +41,10 @@ loaded from a *.ntp* file: the ``afterProjectLoad`` callback runs (see :ref:`cal
 :meth:`App.projectLoadedWithErrors()<NatronEngine.App.projectLoadedWithErrors>` tells whether
 it failed. The script stops at the first Python error: the load then fails.
 
-Loading a file runs it: open only the files you trust, as with any Python script.
+Loading a file runs it: open only the files you trust, as with any Python script. Only a file whose
+name has the *.py* extension is run: a *.ntp* file (or a file of any other extension) whose content is
+a Python project fails to load, without running. A save in the Python format is refused for a name
+without the *.py* extension.
 
 Saving and opening
 ------------------
@@ -131,14 +131,28 @@ Then::
 renders frames 1 to 10 to *graded/* (create that folder first), next to *grade.py*. ``[Project]`` is the folder of the project
 file, so the project can be moved with its images. Open *grade.py* in Natron to see the node graph,
 and *File > Save* it: Natron writes it again in its own, longer form, with the parameters that a
-*.ntp* file saves, their visible and enabled state, the defaults that the plug-ins set, the
-clones (:meth:`Effect.setCloneOf()<NatronEngine.Effect.setCloneOf>`), and, for each Read, whether its
-decoder already took its parameters from its file (its ``ParamExistingInstance`` parameter): when the
-project loads, that Read keeps the values of the project and doesn't take them from the file again, as
-with a *.ntp* file. The links, aliases and expressions of the parameters come last, once all the
-nodes exist, as a *.ntp* file restores them: a parameter can be linked to a node that the script
-creates later, or to a node in another Group. These lines name each node by its path, e.g.
-``group.getNode("Dot1")`` or ``group.getNode("Group1.Dot1")``.
+*.ntp* file saves, their visible and enabled state, the defaults that the plug-ins set, the clones
+(:meth:`Effect.setCloneOf()<NatronEngine.Effect.setCloneOf>`), and, for each Read and Write, whether
+its decoder (encoder) already took its parameters from its file (its ``ParamExistingInstance``
+parameter): when the project loads, that Read (Write) keeps the values of the project and doesn't take
+them from the file again, as with a *.ntp* file. Once the script has run, the decoder of each Read and
+the encoder of each Write whose script sets ``ParamExistingInstance`` are created again from the
+values that the script set, whatever the header of the file, as a *.ntp* file creates them: the
+plug-in sees them when it creates its instance, and may update them there (e.g. a value saved by an
+older version of the plug-in, or a layer that the file doesn't have, which the reader replaces with a
+layer of the file). As while the script runs, the node's ``onParamChanged`` callback is called, with
+``userEdited`` False, for the values that the new decoder (encoder) gets. A decoder or an encoder that
+has no ``ParamExistingInstance`` parameter (a reader that is not from openfx-io or openfx-arena, a
+writer that is not from openfx-io) is created again when the file is one that Natron saved (its third
+line is ``# Saved by Natron...``). A Read or a Write that has that parameter and that was added by
+hand to such a file, without setting it, loads as in a project written by hand (see below). A decoder
+or an encoder with an expression or a link on one of its parameters, or whose parameter another
+parameter reads (e.g. a parameter of a Read inside a PyPlug that the PyPlug shows as its own), keeps
+its instance: it gets the values after it created its instance, then reads its file as after a *.ntp*
+load, without taking its parameters from it. The links, aliases and expressions of the parameters come
+last, once all the nodes exist, as a *.ntp* file restores them: a parameter can be linked to a node
+that the script creates later, or to a node in another Group. These lines name each node by its path,
+e.g. ``group.getNode("Dot1")`` or ``group.getNode("Group1.Dot1")``.
 
 Writing a project by hand:
 
@@ -147,14 +161,24 @@ Writing a project by hand:
   :meth:`App.createWriter()<NatronEngine.App.createWriter>`, which give them their file when they are
   created. While the script runs, the nodes don't react to parameter changes, as when a PyPlug creates
   its nodes: each Read reads its file once the script has run, as when the user gives it a file (it
-  takes its frame range, frame rate... from the file), and keeps the values and the state that the
-  script gave its parameters, as a Read of a *.ntp* file keeps the saved ones. The encoder of each
-  Write handles its file then too: it shows and enables its parameters for the file, and keeps the
-  values that the script gave them. The Read doesn't
-  update the parameters that depend on the ones that the script sets, as it does when the user sets
-  them (setting ``firstFrame`` doesn't move ``startingTime``): set them too, as a saved project does.
-  Don't set ``ParamExistingInstance``: a Read whose script sets it is the Read of a saved project, which
-  doesn't take its parameters from its file.
+  takes its frame range, frame rate... from the file), and keeps the values that the script gave its
+  parameters. The encoder of each Write handles its file then too: it shows and enables its parameters
+  for the file, and keeps the values that the script gave them. Then the decoder of each Read and the
+  encoder of each Write (in a file that Natron saved, also those of the Read and Write nodes added by
+  hand, when their decoder or encoder has ``ParamExistingInstance``) are told of each value that the
+  script set, as if the user had set it in the interface: they update the parameters that depend on it
+  (setting ``firstFrame`` moves ``startingTime``). The values are told in the order of the first
+  change of each parameter, of its value, its default, or its visible or enabled state (a parameter
+  set twice is told once, with its last value, at the place of its first change), and each parameter
+  has the value that the script gave it when it is told. As in the interface, a value that depends on
+  another one is replaced when the other one is told after it: set a parameter after the parameters
+  that it depends on (``startingTime`` after ``firstFrame``). Each told value also runs the node's
+  ``onParamChanged`` callback, with ``userEdited`` true, as an edit in the interface does, which a
+  *.ntp* load doesn't. A colorspace that the script sets (``ocioInputSpace``) is told too: it is the
+  user's choice, as in the interface, and the Read no longer takes its colorspace from the name of a
+  new file. Don't set ``ParamExistingInstance``: a Read (Write) whose script sets it is one of a saved
+  project, whose decoder (encoder) is created again with the values that the script set, isn't told of
+  them, and doesn't take its parameters from its file.
 - Set the project frame range (the ``frameRange`` project parameter) at the end of the script: the
   project keeps the frame range that the script leaves, as a *.ntp* file keeps the saved one, and the
   Reads don't extend it after the script.
@@ -170,9 +194,9 @@ Limitations
 - The expressions and links of the parameters of Roto shapes, paint strokes and tracks (those of the
   node parameters are saved).
 - A clone of a node in another group: it is saved with the links of its parameters, not as a clone.
-- A Read whose decoder has no ``ParamExistingInstance`` parameter (a reader plug-in that is not from
-  openfx-io or openfx-arena), or a Read of a Python project saved without it, loads as in a project
-  written by hand: the parameters left at their defaults are taken from its file.
+- A decoder or an encoder that keeps its instance in a file that Natron saved (an expression or a
+  link on one of its parameters, see above) gets its values after it created its instance, as in a
+  PyPlug.
 - The GUI data: the window layout, the viewer settings and the node graph zoom
   (see :meth:`App.projectFileHasGuiData()<NatronEngine.App.projectFileHasGuiData>`). A project saved
   by NatronRenderer keeps the positions, sizes and colours of the nodes that it loaded, and the
@@ -186,14 +210,16 @@ Limitations
   included, then makes it that PyPlug again with
   :meth:`Effect.setSavedGroupPyPlug()<NatronEngine.Effect.setSavedGroupPyPlug>`, as a *.ntp* file
   saves it: the project renders as it was saved, whether the saved version of the PyPlug, another
-  one or none is installed, and the load lists the PyPlug nodes whose version is not installed. The
-  Group of each PyPlug and version is written once, in a function near the end of the script (named
-  after the PyPlug ID and the version, e.g. ``_natronPyPlug_fr_inria_Glow_v2``), which each node
-  of that PyPlug calls once it is created, before it sets its own parameter values and links. The
+  one or none is installed, and the load lists the PyPlug nodes whose version is not installed. Each
+  graph of each PyPlug and version is written once, in a function near the end of the script, which
+  each node with that graph calls once it is created, before it sets its own parameter values and
+  links. The function is named after the PyPlug ID and the version: the first graph that the script
+  meets gets ``_natronPyPlug_fr_inria_Glow_v2``, and the graphs with other values in their nodes,
+  in the order the script meets them, get ``_natronPyPlug_fr_inria_Glow_v2_2``, and so on. The
   function doesn't write the value of a parameter that an expression, a link or an alias gives,
   such as the parameters of its nodes that a PyPlug shows as its own: the node's own parameter
-  gives it. A node whose graph has other values than that function's, links to a node outside its Group,
-  or was edited (it is then a Group) is written in full. The
+  gives it. A node whose graph links to a node outside its Group,
+  or that was edited (it is then a Group), is written in full. The
   installed PyPlug's ``createInstance()`` and ``createInstanceExt()`` don't run, even when it has the
   saved version, where a *.ntp* file runs them: what they set that the node's parameters don't hold
   is not restored, except the lock of the node's graph that ``setSubGraphEditable(False)`` hides,

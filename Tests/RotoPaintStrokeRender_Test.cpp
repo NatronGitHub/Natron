@@ -29,7 +29,8 @@
 // - a Clone stroke whose rotated and scaled source doesn't cover it extends the edges of the source (#2417), and a
 //   pasted Clone stroke clones as the stroke it copies;
 // - a new Clone or Reveal stroke rotates its source about the centre of the format of its input, and its Transform node
-//   about its Center, also when it is pasted, loaded, or its Time Offset Mode changes (#2492).
+//   about its Center, also when it is pasted, loaded, or its Time Offset Mode changes (#2492);
+// - the mask input of the internal Roto node of a shape is optional, and the shape renders on an alpha-only background.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -504,7 +505,9 @@ TEST_F(RotoPaintStrokeRenderTest, CloneStrokeWithDeactivatedInternalPlugins)
 // its offset is negated when it is loaded. Here a Relative offset of -1, saved as a text project, then loaded as saved by
 // Natron 2.6 (frame 2 clones frame 1, dark), and as saved by 2.5 (+1: frame 2 clones frame 3, the Rectangle of frame
 // 2, bright). Another stroke (away from the first) has an animated Relative offset, -1 at frame 1 and 2 at frame 3:
-// a 2.5 project keeps its keyframes, negated (#2438).
+// a 2.5 project keeps its keyframes, negated (#2438). Its Clone strokes, saved without Downscale Filtering, get
+// Supersampling, the filtering of the Transform of Natron 2.5, and keep it once the project is saved again and loaded
+// (#2521); a solid stroke keeps the default. The project saved again by 2.6 renders as the 2.5 one.
 TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
 {
     QTemporaryDir tmpDir;
@@ -531,6 +534,19 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
     animated->getTimeOffsetKnob()->setValueAtTime(3., 2, ViewSpec::all(), 0);
     const std::string animatedName = animated->getScriptName();
     animated.reset();
+    // a solid stroke, away from the window of the checks below
+    RotoStrokeItemPtr solid = stroke->getContext()->makeStroke(eRotoStrokeTypeSolid, "Stroke", false);
+    ASSERT_TRUE( bool(solid) );
+    {
+        std::vector<RotoPoint> points;
+        for (const Point& p : line(150., 20., 150., 80.)) {
+            points.push_back( RotoPoint(p, 1., 0.01 * points.size()) );
+        }
+        solid->addStroke(points);
+        solid->setStrokeFinished();
+    }
+    const std::string solidName = solid->getScriptName();
+    solid.reset();
     KnobBoolPtr strokeBlackOutside = std::dynamic_pointer_cast<KnobBool>( stroke->getKnobByName("blackOutside") );
     ASSERT_TRUE( bool(strokeBlackOutside) );
     const bool savedBlackOutside = strokeBlackOutside->getValue();
@@ -545,17 +561,24 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
     }
     const QByteArray version = QByteArray("<VersionMinor>") + QByteArray::number(NATRON_VERSION_MINOR) + "</VersionMinor>";
     ASSERT_TRUE( text.contains(version) );
-    // as Natron 2.5 saved it: without the Natron 2.5 brush parameter (#2398), which loading such a project checks
+    // as Natron 2.5 saved it: without the Natron 2.5 brush parameter (#2398), which loading such a project checks,
+    // and without Downscale Filtering (#2521)
     ASSERT_TRUE( text.contains("natron25Brush") );
     text.replace("natron25Brush", "unknownParam");
+    ASSERT_TRUE( text.contains("<Name>cloneDownscaleFiltering</Name>") );
+    text.replace("<Name>cloneDownscaleFiltering</Name>", "<Name>unknownParam2</Name>");
     stroke.reset();
     background.reset();
     _rotoPaint.reset();
 
-    for (int minor : { 6, 5 }) {
-        SCOPED_TRACE(minor);
-        const QString name = QString::fromUtf8("clone-2.%1.ntp").arg(minor);
-        {
+    // the project as saved by 2.6, by 2.5, and the 2.5 one saved again by 2.6
+    bool checkedDownscale = false;
+    for (int load = 0; load < 3; ++load) {
+        const int minor = (load == 0) ? 6 : 5; // (resaved: as the 2.5 one)
+        const bool resaved = (load == 2);
+        const QString name = resaved ? QString::fromUtf8("clone-2.5-resaved.ntp") : QString::fromUtf8("clone-2.%1.ntp").arg(minor);
+        SCOPED_TRACE( name.toStdString() );
+        if (!resaved) {
             QFile out(dir + name);
             ASSERT_TRUE( out.open(QIODevice::WriteOnly) );
             QByteArray copy = text;
@@ -563,6 +586,9 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
             ASSERT_EQ( copy.size(), out.write(copy) );
         }
         ASSERT_TRUE( project->loadProject(dir, name) );
+        if ( (minor == 5) && !resaved ) {
+            ASSERT_TRUE( project->saveProject(dir, QString::fromUtf8("clone-2.5-resaved.ntp"), 0, eProjectFileFormatText) );
+        }
         NodePtr rotoPaint = project->getNodeByName(rotoPaintName);
         ASSERT_TRUE( rotoPaint && rotoPaint->getRotoContext() );
         RotoStrokeItemPtr loaded = std::dynamic_pointer_cast<RotoStrokeItem>( rotoPaint->getRotoContext()->getItemByName(strokeName) );
@@ -584,6 +610,31 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
         ASSERT_TRUE( bool(blackOutside) );
         EXPECT_EQ( savedBlackOutside, blackOutside->getValue() );
         EXPECT_NEAR( (minor == 5) ? kBright : kDark, redAt(renderAt(rotoPaint, 2.), 54, 55), 1e-6 );
+        // where it scales its source down, the clone of a 2.5 project filters it as the Transform of Natron 2.5 did,
+        // with supersampling (#2521); a stroke of a later project without the parameter gets the default, Exact
+        KnobChoicePtr downscale = std::dynamic_pointer_cast<KnobChoice>( loaded->getKnobByName("cloneDownscaleFiltering") );
+        ASSERT_TRUE( bool(downscale) );
+        if ( !downscale->hasOption_mt_safe("supersampling") ) {
+            continue; // a Transform plug-in without Downscale Filtering: skipped below
+        }
+        checkedDownscale = true;
+        const std::string defaultDownscale = downscale->getEntry( downscale->getDefaultValue(0) ).id;
+        const std::string expectedDownscale = (minor == 5) ? "supersampling" : defaultDownscale;
+        EXPECT_EQ( expectedDownscale, downscale->getActiveEntry().id );
+        if (minor != 5) {
+            EXPECT_EQ("exact", expectedDownscale) << "the default of the Transform plug-in";
+        }
+        KnobChoicePtr transformDownscale = std::dynamic_pointer_cast<KnobChoice>( loaded->getEffectNode()->getKnobByName("downscaleFiltering") );
+        ASSERT_TRUE( bool(transformDownscale) );
+        EXPECT_EQ( expectedDownscale, transformDownscale->getActiveEntry().id ) << "the stroke's Transform";
+        RotoStrokeItemPtr loadedSolid = std::dynamic_pointer_cast<RotoStrokeItem>( rotoPaint->getRotoContext()->getItemByName(solidName) );
+        ASSERT_TRUE( bool(loadedSolid) );
+        KnobChoicePtr solidDownscale = std::dynamic_pointer_cast<KnobChoice>( loadedSolid->getKnobByName("cloneDownscaleFiltering") );
+        ASSERT_TRUE( bool(solidDownscale) );
+        EXPECT_EQ( defaultDownscale, solidDownscale->getActiveEntry().id ) << "a solid stroke, which has no Transform";
+    }
+    if (!checkedDownscale) {
+        GTEST_SKIP() << "the Transform plug-in has no Downscale Filtering: the checks of #2521 did not run";
     }
 }
 
@@ -913,15 +964,79 @@ TEST_F(RotoPaintStrokeRenderTest, Natron25BrushIsHidden)
 }
 
 // The interactive render of a stroke (RotoStrokeItem::renderSingleStroke(), while it is painted) adds each new part of
-// the stroke over the image painted so far, whose alpha it reads back. Without alpha (an RGB image), it read the red
-// channel over the red of the colour: for a green stroke, nothing, and each part erased what was painted before it in
-// its bounding box. A green stroke from x = 20 to x = 40 in two parts: pixel 22, painted by the first part only,
-// stays painted after the second.
-TEST_F(RotoPaintStrokeRenderTest, InteractiveStrokeOnAnRGBImageKeepsWhatIsPainted)
+// the stroke over the image painted so far, whose coverage it reads back. A stroke from x = 20 to x = 40 in two parts:
+// pixel 22, painted by the first part only, stays painted after the second, whatever the colour and the channels of the
+// image. With the float brush, an RGB image (no alpha) was read in the red channel over the red of the colour: for a
+// green stroke, nothing, and each part erased what was painted before it in its bounding box. With the Natron 2.5 brush
+// (the strokes of Natron 2.5 projects), the image is converted to a Cairo image before each part and back afterwards:
+// the conversion read the blue channel over the blue of the colour (a colour with no blue, or black, erased the parts
+// painted so far), and an RGB image failed an assertion and was read at the offsets of an RGBA image.
+TEST_F(RotoPaintStrokeRenderTest, InteractiveStrokeKeepsWhatIsPainted)
 {
     NodePtr background = makeBackground(kDarkBackground);
     ASSERT_TRUE( bool(background) );
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 12., line(20., 50., 40., 50.));
+    ASSERT_TRUE( bool(stroke) );
+    const auto part = [](double x1, double x2) {
+        std::list<std::pair<Point, double> > points;
+        for (double x = x1; x <= x2; x += 2.) {
+            Point p = { x, 50. };
+            points.push_back( std::make_pair(p, 1.) );
+        }
+        return points;
+    };
+    struct Case
+    {
+        const char* name;
+        bool rgba;
+        double green; // the colour is (0, green, 0)
+    };
+    const Case cases[] = {
+        { "green on RGB", false, 1. },
+        { "green on RGBA", true, 1. },
+        { "black on RGBA", true, 0. },
+    };
+    for (const bool natron25Brush : { false, true }) {
+        stroke->getNatron25BrushKnob()->setValue(natron25Brush);
+        for (const Case& c : cases) {
+            SCOPED_TRACE( std::string(natron25Brush ? "Natron 2.5 brush, " : "float brush, ") + c.name );
+            stroke->setColor(1., 0., c.green, 0.);
+            const ImagePlaneDesc& comps = c.rgba ? ImagePlaneDesc::getRGBAComponents() : ImagePlaneDesc::getRGBComponents();
+            const int nComps = c.rgba ? 4 : 3;
+            ImagePtr image;
+            double distToNext = stroke->renderSingleStroke(RectD(10., 40., 40., 60.), part(20., 30.), 0, 1., comps, eImageBitDepthFloat, 0., &image);
+            ASSERT_TRUE( image && ( (int)image->getComponentsCount() == nComps ) );
+            const auto at = [&](int x, int channel) {
+                Image::ReadAccess access = image->getReadRights();
+
+                return reinterpret_cast<const float*>( access.pixelAt(x, 50) )[channel];
+            };
+            const auto expectPainted = [&](int x, const char* what) {
+                EXPECT_NEAR(c.green, at(x, 1), 1e-6) << what << ", green";
+                if (c.rgba) {
+                    EXPECT_NEAR(1., at(x, 3), 1e-6) << what << ", alpha";
+                }
+            };
+            expectPainted(22, "the first part");
+            stroke->renderSingleStroke(RectD(22., 40., 50., 60.), part(30., 40.), 0, 1., comps, eImageBitDepthFloat, distToNext, &image);
+            expectPainted(22, "the first part, after the second part");
+            expectPainted(38, "the second part");
+        }
+    }
+}
+
+// #2556: the image of the parts of a stroke painted so far may be held by an OfxImage of a render that still runs (the
+// image that Node::getOrRenderLastStrokeImage() returned to it), which pins it (Image::BufferPin) and doesn't lock
+// it. The next part is painted into a copy, which becomes the stroke image: the held image keeps its buffer, its bounds
+// and its pixels. It was grown in place, which a pin forbids (an assertion failed in a Debug build, and the part was
+// painted past the bounds of the image in a Release build), and painted while the plug-in read it. Without a pin, the
+// next part is painted into the image itself. With the float brush, and with the Natron 2.5 brush (the strokes of Natron 2.5
+// projects), whose drawing converts the image to and from a Cairo image while it holds the image's write lock.
+TEST_F(RotoPaintStrokeRenderTest, InteractiveStrokeDoesNotChangeAPinnedImage)
+{
+    NodePtr background = makeBackground(kDarkBackground);
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 12., line(20., 50., 60., 50.));
     ASSERT_TRUE( bool(stroke) );
     stroke->setColor(1., 0., 1., 0.);
     const auto part = [](double x1, double x2) {
@@ -932,19 +1047,60 @@ TEST_F(RotoPaintStrokeRenderTest, InteractiveStrokeOnAnRGBImageKeepsWhatIsPainte
         }
         return points;
     };
-    ImagePtr image;
-    const ImagePlaneDesc& rgb = ImagePlaneDesc::getRGBComponents();
-    double distToNext = stroke->renderSingleStroke(RectD(10., 40., 40., 60.), part(20., 30.), 0, 1., rgb, eImageBitDepthFloat, 0., &image);
-    ASSERT_TRUE( image && (image->getComponentsCount() == 3) );
-    const auto greenAt = [&](int x) {
+    const auto greenAt = [](const ImagePtr & image, int x) {
         Image::ReadAccess access = image->getReadRights();
+        const float* pix = reinterpret_cast<const float*>( access.pixelAt(x, 50) );
 
-        return reinterpret_cast<const float*>( access.pixelAt(x, 50) )[1];
+        return pix ? pix[1] : -1.f;
     };
-    EXPECT_NEAR(1., greenAt(22), 1e-6) << "the first part";
-    stroke->renderSingleStroke(RectD(22., 40., 50., 60.), part(30., 40.), 0, 1., rgb, eImageBitDepthFloat, distToNext, &image);
-    EXPECT_NEAR(1., greenAt(22), 1e-6) << "after the second part";
-    EXPECT_NEAR(1., greenAt(38), 1e-6) << "the second part";
+    const auto pixels = [](const ImagePtr & image) {
+        Image::ReadAccess access = image->getReadRights();
+        const RectI& bounds = image->getBounds();
+        std::vector<float> ret;
+        for (int y = bounds.y1; y < bounds.y2; ++y) {
+            const float* row = reinterpret_cast<const float*>( access.pixelAt(bounds.x1, y) );
+            ret.insert(ret.end(), row, row + (std::size_t)bounds.width() * 3);
+        }
+
+        return ret;
+    };
+    for (const bool natron25Brush : { false, true }) {
+        SCOPED_TRACE(natron25Brush ? "Natron 2.5 brush" : "float brush");
+        stroke->getNatron25BrushKnob()->setValue(natron25Brush);
+        ImagePtr image;
+        const ImagePlaneDesc& rgb = ImagePlaneDesc::getRGBComponents();
+        double distToNext = stroke->renderSingleStroke(RectD(10., 40., 40., 60.), part(20., 30.), 0, 1., rgb, eImageBitDepthFloat, 0., &image);
+        ASSERT_TRUE( image && (image->getComponentsCount() == 3) );
+        const ImagePtr held = image;
+        const RectI heldBounds = held->getBounds();
+        const std::vector<float> heldPixels = pixels(held);
+        {
+            const Image::BufferPin pin(held);
+            // the next part, outside the bounds of the held image
+            distToNext = stroke->renderSingleStroke(RectD(22., 40., 50., 60.), part(30., 40.), 0, 1., rgb, eImageBitDepthFloat, distToNext, &image);
+            EXPECT_NE(held, image) << "the next part was painted into the held image";
+            EXPECT_EQ( heldBounds, held->getBounds() );
+            EXPECT_TRUE( heldPixels == pixels(held) ) << "the pixels of the held image changed";
+            EXPECT_TRUE( image->getBounds().contains( RectI(10, 40, 50, 60) ) );
+            EXPECT_NEAR(1., greenAt(image, 22), 1e-6) << "the first part, in the copy";
+            EXPECT_NEAR(1., greenAt(image, 38), 1e-6) << "the second part";
+
+            // the held image is no longer the stroke image: a part within the bounds is painted into the copy itself
+            const ImagePtr copy = image;
+            distToNext = stroke->renderSingleStroke(RectD(30., 40., 50., 60.), part(40., 42.), 0, 1., rgb, eImageBitDepthFloat, distToNext, &image);
+            EXPECT_EQ(copy, image);
+        }
+        // within the bounds of a pinned stroke image: a copy too, as the plug-in reads its pixels
+        const ImagePtr current = image;
+        const std::vector<float> currentPixels = pixels(current);
+        {
+            const Image::BufferPin pin(current);
+            stroke->renderSingleStroke(RectD(30., 40., 50., 60.), part(42., 44.), 0, 1., rgb, eImageBitDepthFloat, distToNext, &image);
+            EXPECT_NE(current, image);
+            EXPECT_TRUE( currentPixels == pixels(current) ) << "the pixels of the held image changed";
+            EXPECT_NEAR(1., greenAt(image, 44), 1e-6);
+        }
+    }
 }
 
 // A Blur stroke saved in a project and loaded again renders as it did: the project restored the effect into the
@@ -1701,4 +1857,44 @@ TEST_F(RotoPaintStrokeRenderTest, SmearOfNatron25ProjectKeepsItsDot)
     EXPECT_NEAR(0.344, redAt(image, 52, 50), 0.01);
     EXPECT_NEAR(0.802, redAt(image, 52, 46), 0.01);
     EXPECT_NEAR(0.681, redAt(image, 52, 52), 0.01);
+}
+
+// The "Roto" input of the internal Roto node of a shape takes the shape's rasterised mask from Natron, not from a
+// connection: it is optional (OfxEffectInstance::createOfxImageEffectInstance() read the flag before setting it, and
+// Node::hasMandatoryInputDisconnected() said that the node missed a mandatory input). Its metadata are those of the
+// output (the Source of the node isn't connected: RGBA, float), and the shape renders over an alpha-only background as
+// over any other.
+TEST_F(RotoPaintStrokeRenderTest, ShapeMaskInputIsOptional)
+{
+    ASSERT_TRUE( NatronTestPlugin::requireTestPlugins({ "net.natron.test.AlphaGenerator" }) );
+    const NodePtr background = create("net.natron.test.AlphaGenerator"); // transparent black, alpha-only
+    _rotoPaint = create(PLUGINID_NATRON_ROTOPAINT);
+    ASSERT_TRUE( background && _rotoPaint && _rotoPaint->connectInput(background, 0) && _rotoPaint->getRotoContext() );
+    const RotoContextPtr context = _rotoPaint->getRotoContext();
+    const BezierPtr square = context->makeBezier(20., 20., kRotoBezierBaseName, 1., false);
+    ASSERT_TRUE( bool(square) );
+    for (const auto& p : { std::make_pair(80., 20.), std::make_pair(80., 80.), std::make_pair(20., 80.) }) {
+        square->addControlPoint(p.first, p.second, 1.);
+    }
+    square->setCurveFinished(true);
+    for (int i = 0; i < 3; ++i) {
+        square->getColorKnob()->setValue(0.25, ViewSpec::all(), i);
+    }
+    const NodePtr effect = square->getEffectNode();
+    ASSERT_TRUE( bool(effect) );
+    const EffectInstancePtr instance = effect->getEffectInstance();
+    const int brush = instance->getRotoBrushInputIndex();
+    ASSERT_GE(brush, 0);
+    EXPECT_TRUE( instance->isInputOptional(brush) );
+    EXPECT_FALSE( effect->hasMandatoryInputDisconnected() );
+
+    const ImagePtr image = renderAt(_rotoPaint, 1.);
+    ASSERT_TRUE( bool(image) );
+    EXPECT_EQ( 4, instance->getMetadataNComps(brush) );
+    EXPECT_EQ( instance->getMetadataNComps(-1), instance->getMetadataNComps(brush) ) << "the mask, as the output";
+    EXPECT_EQ( instance->getBitDepth(-1), instance->getBitDepth(brush) ) << "the mask, as the output";
+    ASSERT_EQ( 4u, image->getComponentsCount() );
+    EXPECT_NEAR( 0.25, redAt(image, 50, 50), 1e-5 ) << "inside the shape";
+    EXPECT_NEAR( 1., alphaAt(image, 50, 50), 1e-5 ) << "inside the shape";
+    EXPECT_NEAR( 0., alphaAt(image, 5, 5), 1e-5 ) << "outside the shape";
 }

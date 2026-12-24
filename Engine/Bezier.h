@@ -354,9 +354,12 @@ public:
     void removeAnimation();
 
     /**
-     * @brief Moves a keyframe
+     * @brief Moves keyframes, each from the first time of its pair to the second, in an order where none lands on a
+     * keyframe of the list that has not moved yet. The moves must keep the order of the times, as a drag or a scale
+     * does: then the keyframes that move later go first, from the last one, then those that move earlier, from the
+     * first one. A keyframe that moves onto one that doesn't move replaces it.
      **/
-    void moveKeyframe(double oldTime, double newTime);
+    void moveKeyframes(const std::list<std::pair<double, double> >& moves);
 
 
     /**
@@ -626,6 +629,9 @@ private:
     bool canSetInternalPoints() const;
 
     void copyInternalPointsToGuiPoints();
+
+    // moves one keyframe of moveKeyframes(), without the copies for the GUI, the age and the signals
+    void moveKeyframeOfPoints(double oldTime, double newTime);
 
 public:
 

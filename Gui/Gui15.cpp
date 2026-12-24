@@ -231,11 +231,11 @@ slotForView(int view)
         break;
     case 8:
 
-        return SLOT(showView7());
+        return SLOT(showView8());
         break;
     case 9:
 
-        return SLOT(showView8());
+        return SLOT(showView9());
         break;
     default:
 

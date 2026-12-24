@@ -57,9 +57,14 @@ env:
   # the Windows package whose file list and DLLs the new portable tree is compared with: the last one
   # built by these scripts (MINGW64, qmake)
   BASELINE_INSTALLER_URL: 'https://github.com/NatronGitHub/Natron/releases/download/v2.6.0-alpha1/Natron-RB-2.6-202305242302-b9a9b81-Windows-x86_64.zip'
-  # how long the artifacts are kept: 14 days for the weekly runs (enough to compare two of them), the
-  # repository's maximum (90) for the manual and tag runs
-  ARTIFACT_RETENTION_DAYS: ${{ github.event_name == 'schedule' && '14' || '90' }}
+  # how long the artifacts are kept: 14 days for every run, as in the other package workflows
+  # (enough to compare two weekly runs; the packages that a run publishes are release assets, and
+  # a stable tag's are attached by hand within that time)
+  ARTIFACT_RETENTION_DAYS: 14
+  # the OpenColorIO-Configs tag whose blender config the tests use (Natron-Tests' OCIO references
+  # name blender's color spaces; Natron no longer bundles blender, the tag archive still has it).
+  # Keep in sync with natron_ocio_configs_revision in tools/jenkins/release-ref.sh
+  OCIO_CONFIG_VERSION: 2.6_r2
 
 jobs:
   # the inputs of the build key, resolved first: the build and the tests use these commits, and
@@ -489,8 +494,9 @@ jobs:
     # The runner: the newest Windows Server image for x86-64, windows-11-arm for CLANGARM64 (#1961).
     name: Natron-Tests (${{ matrix.msystem }}, portable zip)
     needs: [key, win-installer]
-    # each environment whose zip was uploaded, even if a later check of win-installer failed
-    if: ${{ !cancelled() && needs.win-installer.result != 'skipped' }}
+    # only once every environment's zip is built and checked: after a failed win-installer job,
+    # the tests would only add failures of their own (no zip to download), #2695
+    if: ${{ !cancelled() && needs.win-installer.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     strategy:
@@ -525,6 +531,24 @@ jobs:
           path: Natron-Tests
           persist-credentials: false
 
+      - name: Check out Natron's headless tests
+        # and check_natron_tests.sh, for "Check the Natron-Tests results", run_plugin_suites.sh,
+        # for the plug-in suites, and download_test_data.sh, for the OpenColorIO configs
+        uses: actions/checkout@v7
+        with:
+          path: natron-src
+          sparse-checkout: |
+            Tests/gui
+            .github/workflows/check_natron_tests.sh
+            .github/workflows/download_test_data.sh
+            tools/utils/run_plugin_suites.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Download OpenColorIO-Configs
+        # the blender config of the tests, which the zip doesn't bundle
+        run: natron-src/.github/workflows/download_test_data.sh ocio "$OCIO_CONFIG_VERSION" OpenColorIO-Configs
+
       - name: Unzip the portable zip and run Natron-Tests
         # Fails only if the zip could not be unzipped or Natron-Tests could not start; the results
         # are judged in "Check the Natron-Tests results", after the uploads.
@@ -547,7 +571,7 @@ jobs:
           rm -rf /c/nd
           OUT=${GITHUB_WORKSPACE}/results
           mkdir -p "${OUT}"
-          for f in bin/Natron.exe bin/NatronRenderer.exe bin/ffmpeg.exe bin/idiff.exe Resources/OpenColorIO-Configs/blender/config.ocio; do
+          for f in bin/Natron.exe bin/NatronRenderer.exe bin/ffmpeg.exe bin/idiff.exe Resources/OpenColorIO-Configs/natron/config.ocio Resources/OpenColorIO-Configs/nuke-default/config.ocio; do
             if [ ! -f "${APP}/$f" ]; then echo "::error::the zip has no ${NAME}/$f"; exit 1; fi
           done
           echo "Natron-Tests: $(git -C Natron-Tests log -1 --format='%h %cs %s')"
@@ -582,7 +606,7 @@ jobs:
           # MSYSTEM_CARCH, and may run emulated on ARM64)
           status=0
           (cd Natron-Tests/integration && timeout -s KILL 7200 env PATH="${TESTPATH}" KNOWN_FAILURES_ARCH=${{ matrix.arch }} \
-            OCIO="$(cygpath -m "${APP}/Resources/OpenColorIO-Configs/blender/config.ocio")" \
+            OCIO="$(cygpath -m "${GITHUB_WORKSPACE}/OpenColorIO-Configs/blender/config.ocio")" \
             FFMPEG="${APP}/bin/ffmpeg.exe" COMPARE="${APP}/bin/idiff.exe" \
             bash runTests.sh "${APP}/bin/NatronRenderer.exe" < /dev/null > "${OUT}/${NAME}-tests.log" 2>&1) || status=$?
           echo "runTests.sh exited with status ${status} (its output: ${NAME}-tests.log in the ${NAME}-tests artifact)"
@@ -596,20 +620,6 @@ jobs:
           fi
           if [ ! -f "${OUT}/${NAME}-tests.txt" ]; then tail -n 50 "${OUT}/${NAME}-tests.log"; fi
 
-      - name: Check out Natron's headless tests
-        # and check_natron_tests.sh, for "Check the Natron-Tests results", and
-        # run_plugin_suites.sh, for the plug-in suites
-        if: ${{ !cancelled() && steps.natron_tests.outcome == 'success' }}
-        uses: actions/checkout@v7
-        with:
-          path: natron-src
-          sparse-checkout: |
-            Tests/gui
-            .github/workflows/check_natron_tests.sh
-            tools/utils/run_plugin_suites.sh
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-
       - name: Set up the Python that runs pytest
         # for openfx-misc's suite, in the next step (not Natron's Python): the same Python on every
         # runner, the ARM64 one included
@@ -622,16 +632,16 @@ jobs:
         # plugins/*/run_tests.sh, on the unzipped Natron and its bundled plug-ins
         # (Plugins/OFX/Natron, as a POSIX path: the suites split OFX_PLUGIN_PATH at colons), with
         # Natron's Tests/gui helpers of this commit; a skipped test or a missing plug-in fails
-        # (NATRON_TESTS_NO_SKIP=1, set by run_plugin_suites.sh), except here: the runners have no
-        # OpenGL that Natron's viewer can use, so the GUI tests skip, and any test may skip
-        # (PLUGIN_SUITES_ALLOW_SKIP=1); failures still fail the job, and openfx-misc's suite
-        # fails any skip. On x86_64, the zip's software OpenGL (bin/mesa/opengl32.dll) is still
-        # copied to bin/, as getstarted-installation-windows.rst tells users (after the
-        # integration suite, which tests the zip as users get it). So far it gives no viewer
-        # context (#2890): Qt's OpenGL log (QT_LOGGING_RULES=qt.qpa.gl=true; on stderr, not the
-        # debugger stream of a program without a console window, with QT_FORCE_STDERR_LOGGING=1)
-        # in each test's log is there to tell why; once it works, the GUI tests can gate x86_64
-        # again. The uploads and the result check after this step still run (their if: has
+        # (NATRON_TESTS_NO_SKIP=1, set by run_plugin_suites.sh). The runners have no OpenGL driver
+        # (the Microsoft Basic Render Driver: Windows' OpenGL 1.1), so the zip's software OpenGL
+        # (bin/mesa/opengl32.dll) is first copied to bin/, as getstarted-installation-windows.rst
+        # tells users (after the integration suite, which tests the zip as users get it); Natron
+        # then tells Qt to use it (#2890). Qt's OpenGL log (QT_LOGGING_RULES=qt.qpa.gl=true; on
+        # stderr, not the debugger stream of a program without a console window, with
+        # QT_FORCE_STDERR_LOGGING=1) in each test's log says which OpenGL Qt used. The ARM64 zip has
+        # no software OpenGL yet: there the GUI tests skip, and any test may skip
+        # (PLUGIN_SUITES_ALLOW_SKIP=1); failures still fail the job, and openfx-misc's suite fails
+        # any skip. The uploads and the result check after this step still run (their if: has
         # !cancelled()).
         if: ${{ !cancelled() && steps.natron_tests.outcome == 'success' }}
         timeout-minutes: 60
@@ -639,11 +649,16 @@ jobs:
           APP=/c/nt/${NAME}
           SYS=$(cygpath -u -S)
           if [ -f "${APP}/bin/mesa/opengl32.dll" ]; then
-            cp "${APP}/bin/mesa/opengl32.dll" "${APP}/bin/"
+            # (every DLL of bin/mesa: a Mesa opengl32.dll may need others, such as libgallium_wgl.dll)
+            cp "${APP}"/bin/mesa/*.dll "${APP}/bin/"
           elif [ "${{ matrix.arch }}" != arm64 ]; then
             echo "::error::the zip has no bin/mesa/opengl32.dll"; exit 1
           fi
-          echo "::warning::no OpenGL for Natron's viewer on the Windows runners (#2890): the GUI tests of the plug-in suites may skip"
+          allow_skip=0
+          if [ "${{ matrix.arch }}" = arm64 ] && [ ! -f "${APP}/bin/mesa/opengl32.dll" ]; then
+            allow_skip=1
+            echo "::warning::no software OpenGL in the ARM64 zip: the GUI tests of the plug-in suites may skip"
+          fi
           # pytest, which drives openfx-misc's suite, in a virtual environment of the Python of the
           # step above (not Natron's)
           python -m venv "${RUNNER_TEMP}/pytest"
@@ -651,9 +666,9 @@ jobs:
           "${PY}" -m pip install -q --disable-pip-version-check pytest
           status=0
           # (KNOWN_FAILURES_ARCH: as for the integration suite above)
-          env PATH="/usr/bin:${SYS}:$(cygpath -u -W)" NATRON_COMMIT="${GITHUB_SHA}" PLUGIN_SUITES_ALLOW_SKIP=1 \
+          env PATH="/usr/bin:${SYS}:$(cygpath -u -W)" NATRON_COMMIT="${GITHUB_SHA}" PLUGIN_SUITES_ALLOW_SKIP=${allow_skip} \
             KNOWN_FAILURES_ARCH=${{ matrix.arch }} QT_LOGGING_RULES=qt.qpa.gl=true QT_FORCE_STDERR_LOGGING=1 \
-            PYTEST="${PY} -m pytest" OCIO="$(cygpath -m "${APP}/Resources/OpenColorIO-Configs/blender/config.ocio")" \
+            PYTEST="${PY} -m pytest" OCIO="$(cygpath -m "${GITHUB_WORKSPACE}/OpenColorIO-Configs/blender/config.ocio")" \
             bash natron-src/tools/utils/run_plugin_suites.sh Natron-Tests "${APP}/bin" "${APP}/Plugins/OFX/Natron" results "${NAME}" || status=$?
           taskkill -f -im Natron.exe -t > /dev/null 2>&1 || true
           taskkill -f -im NatronRenderer.exe -t > /dev/null 2>&1 || true
@@ -667,7 +682,7 @@ jobs:
           APP=/c/nt/${NAME}
           timeout -k 10 600 env PATH="$(cygpath -u -S):$(cygpath -u -W)" NATRON_TEST_REQUIRE_JPEGXL=1 \
             NATRON_DISK_CACHE_PATH="$(cygpath -m "${RUNNER_TEMP}/jpegxl-cache")" \
-            OCIO="$(cygpath -m "${APP}/Resources/OpenColorIO-Configs/blender/config.ocio")" \
+            OCIO="$(cygpath -m "${APP}/Resources/OpenColorIO-Configs/natron/config.ocio")" \
             "${APP}/bin/NatronRenderer.exe" -t "$(cygpath -m "${PWD}/natron-src/Tests/gui/headless_jpegxl_roundtrip.py")" < /dev/null
 
       - name: Upload test results
@@ -692,15 +707,23 @@ jobs:
           retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
 
       - name: Compare the passing tests with the 2.5.0 release
-        # Informative: 2.5.0 was a Qt4 MINGW64 (x86-64) build, so differences are expected
+        # Informative: 2.5.0 was a Qt4 MINGW64 (x86-64) build, so differences are expected (new tests,
+        # known failures, tests fixed since): the diff is printed, and the step warns only about the tests
+        # that passed in 2.5.0 and now fail without being known failures (which the next step reports
+        # as errors too)
         if: matrix.msystem == 'UCRT64'
         continue-on-error: true
         run: |
           curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -O https://github.com/NatronGitHub/Natron/releases/download/v2.5.0/Natron-2.5.0-Windows-x86_64-tests.txt
           if diff Natron-2.5.0-Windows-x86_64-tests.txt "results/${NAME}-tests.txt"; then
             echo "Test results match the 2.5.0 release"
-          else
-            echo "::warning::Natron-Tests results differ from the 2.5.0 release (see the diff above)"
+          fi
+          # "<test> : PASS|FAIL|KNOWN FAIL|UNEXPECTED PASS" lines
+          regressions=$(tr -d '\r' < Natron-2.5.0-Windows-x86_64-tests.txt | awk -F' : ' '
+            NR == FNR { if ($2 == "PASS") passed[$1] = 1; next }
+            $2 == "FAIL" && ($1 in passed) { printf " %s", $1 }' - "results/${NAME}-tests.txt")
+          if [ -n "$regressions" ]; then
+            echo "::warning::Natron-Tests: passed in 2.5.0, fail now and are not known failures:$regressions"
           fi
 
       - name: Check the Natron-Tests results
@@ -741,7 +764,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          sparse-checkout: .github/workflows/attach_to_prerelease.sh
+          sparse-checkout: |
+            .github/workflows/attach_to_prerelease.sh
+            tools/license/source-archive.sh
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8
         with:
@@ -758,7 +783,17 @@ jobs:
         run: |
           ls -l assets
           shopt -s nullglob
-          .github/workflows/attach_to_prerelease.sh "$GITHUB_REF_NAME" assets/*-Setup.exe assets/*.zip assets/*-tests.txt assets/*-tests-summary.txt
+          # the corresponding source of each portable zip (its docs/sources) goes to the release sources-<tag> first
+          sources=()
+          for arch in x86_64 arm64; do
+            for z in assets/Natron-*-Windows-"$arch".zip; do
+              d=$RUNNER_TEMP/sources/$(basename "$z" .zip)
+              mkdir -p "$d"
+              unzip -q "$z" 'docs/sources/*' -d "$d"
+              sources+=(-S "$d/docs/sources")
+            done
+          done
+          .github/workflows/attach_to_prerelease.sh "${sources[@]}" "$GITHUB_REF_NAME" assets/*-Setup.exe assets/*.zip assets/*-tests.txt assets/*-tests-summary.txt
 
   # RB-2.6, weekly and on demand only (never pull requests, tags or other branches): replace the
   # Windows assets of the rolling natron_testing pre-release under stable names
@@ -795,6 +830,7 @@ jobs:
             .github/workflows/version_feed.sh
             Global/Macros.h
             tools/MINGW-packages/windows_pacman_repo_version.txt
+            tools/license/source-archive.sh
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8
         with:
@@ -829,8 +865,12 @@ jobs:
               "osmesa=$(git rev-parse HEAD:tools/MINGW-packages/mingw-w64-osmesa/PKGBUILD)" |
               .github/workflows/sdk_release.sh key -i "assets/$build-build-inputs.txt" > "assets/$build-build-key.txt"
             key=("assets/$build-build-inputs.txt" "assets/$build-build-key.txt")
+            # its corresponding source (docs/sources), to GitHub before the package
+            sources=$RUNNER_TEMP/sources/$build
+            mkdir -p "$sources"
+            unzip -q "${zips[0]}" 'docs/sources/*' -d "$sources"
             # natron_testing and natron-weekly (Natron-<branch>-Windows-<arch>-<date>-<commit><suffix>)
-            .github/workflows/publish_weekly.sh "$build" "Windows-$arch" \
+            .github/workflows/publish_weekly.sh -S "$sources/docs/sources" "$build" "Windows-$arch" \
               "assets/$build-Setup.exe" "${zips[0]}" "assets/$build-tests-summary.txt" "assets/$build-tests.txt" "${failures[@]}" "${key[@]}"
             n=$((n + 1))
           done

@@ -37,10 +37,14 @@
 
 #include <iostream>
 #include <list>
+#include <sstream>
 #include <string>
 #include <vector>
 
 #include <gtest/gtest.h>
+
+#include <boost/archive/xml_iarchive.hpp>
+#include <boost/archive/xml_oarchive.hpp>
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h" // NATRON_PYTHON_NAMESPACE::interpretPythonScript
@@ -55,6 +59,7 @@
 #include "Engine/RotoLayer.h"
 #include "Engine/TrackMarker.h"
 #include "Engine/TrackerContext.h"
+#include "Engine/WriteNode.h"
 
 #include "OfxTestPlugin.h"
 #include "TestUtils.h"
@@ -352,4 +357,67 @@ TEST(NodePresets, UndoRestoresParameterValues)
     EXPECT_EQ( "12", fps->getExpression(0) );
     EXPECT_EQ( 12., fps->getValue() );
     EXPECT_FALSE( wide->getValue() );
+}
+
+// A preset saved by Natron 2.6 (the knob serialization version of 2.6, read back from the XML archive) gives its
+// callbacks the rule of a 2.6 file: a text that is not a function name doesn't run (KnobString::isCallbackNameOnly()).
+// A Write node tells its encoder of the values that the preset changed, as user edits (Node::notifyKnobChanges()), and
+// each of those changes ran the node's onParamChanged: the change of the callback knob itself cleared the rule, and the
+// preset's expression ran during the load.
+TEST(NodePresets, WritePresetCallbackIsNameOnly)
+{
+    const NatronTest::ProjectResetScope resetProject;
+    NatronTest::NodeScope nodes;
+    NodePtr presetNode = nodes.create(PLUGINID_NATRON_WRITE);
+    NodePtr node = nodes.create(PLUGINID_NATRON_WRITE);
+    const WriteNode* write = node ? dynamic_cast<const WriteNode*>( node->getEffectInstance().get() ) : 0;
+    if ( !presetNode || !write ) {
+        NatronTest::skip("no Write node");
+
+        return;
+    }
+    KnobStringPtr presetCallback = std::dynamic_pointer_cast<KnobString>( presetNode->getKnobByName("onParamChanged") );
+    KnobIntPtr presetStep = std::dynamic_pointer_cast<KnobInt>( presetNode->getKnobByName(kNatronWriteParamFrameStep) );
+    KnobStringPtr callback = std::dynamic_pointer_cast<KnobString>( node->getKnobByName("onParamChanged") );
+    ASSERT_TRUE(presetCallback && presetStep && callback);
+    checkPython("import builtins\nbuiltins.natronTestPresetRan = []\n");
+    // an expression with a side effect, which evaluates to a function
+    presetCallback->setValue("(__import__('builtins').natronTestPresetRan.append(1), print)[1]");
+    presetStep->setValue(3);
+    // the setup ran the expression (onParamChanged of the step, set from C++ as in 2.5): start over
+    checkPython("import builtins\nbuiltins.natronTestPresetRan = []\n");
+    std::string xml;
+    {
+        const NodeSerialization saved(presetNode);
+        std::ostringstream os;
+        {
+            boost::archive::xml_oarchive oa(os);
+            oa << boost::serialization::make_nvp("Node", saved);
+        }
+        xml = os.str();
+    }
+    NodeSerialization preset;
+    {
+        std::istringstream is(xml);
+        boost::archive::xml_iarchive ia(is);
+        ia >> boost::serialization::make_nvp("Node", preset);
+    }
+
+    // as LoadNodePresetsCommand::redo() and undo()
+    const NodeSerializationPtr before = makeDetachedNodeSerialization(node, false, true);
+    ASSERT_TRUE(before);
+    node->loadPreset(preset);
+    EXPECT_EQ( presetCallback->getValue(), callback->getValue() );
+    EXPECT_TRUE( callback->isCallbackNameOnly() );
+    // the Write node is told of the loaded values as of a user edit (as after a preset or a PyPlug's script): the
+    // callback stays name-only, and the step's change doesn't run it
+    KnobIPtr step = node->getKnobByName(kNatronWriteParamFrameStep);
+    ASSERT_TRUE(step);
+    node->notifyKnobChanges( std::vector<KnobIPtr> {callback, step} );
+    EXPECT_TRUE( callback->isCallbackNameOnly() );
+    checkPython("import builtins\nassert builtins.natronTestPresetRan == [], builtins.natronTestPresetRan\n");
+    node->loadStateBeforePreset(*before);
+    EXPECT_EQ( std::string(), callback->getValue() );
+    checkPython("import builtins\nassert builtins.natronTestPresetRan == [], builtins.natronTestPresetRan\n"
+                "del builtins.natronTestPresetRan\n");
 }

@@ -46,6 +46,7 @@ CLANG_DIAG_ON(deprecated)
 #include <ofxhInteract.h>
 
 #include "Engine/KnobTypes.h"
+#include "Engine/RemovedViewChoices.h"
 #include "Engine/ViewIdx.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/EngineFwd.h"
@@ -108,6 +109,10 @@ class OfxParamToKnob
     int _dynamicPropModified;
     EffectInstanceWPtr _effect;
     AnimationPropertiesHook _animationPropertiesHook;
+    // a view param: for each dimension, the chosen views that were removed (onProjectViewsChanged()); not saved
+    std::vector<RemovedViewChoices> _removedViews;
+    // the same for each keyframe of an animated dimension, by the time of the keyframe
+    std::vector<std::map<double, RemovedViewChoices> > _removedKeyframeViews;
 
 public:
 
@@ -117,6 +122,8 @@ public:
         , _dynamicPropModified(0)
         , _effect(effect)
         , _animationPropertiesHook(this)
+        , _removedViews()
+        , _removedKeyframeViews()
     {
     }
 
@@ -204,7 +211,6 @@ public:
         EffectInstancePtr holder = getKnobHolder();
 
         assert(holder);
-#ifdef NATRON_ENABLE_IO_META_NODES
         std::shared_ptr<TYPE> isType = holder->getKnobByNameAndType<TYPE>(scriptName);
         if (isType) {
             //Remove from the parent if it exists, because it will be added again afterwards
@@ -212,9 +218,6 @@ public:
 
             return isType;
         }
-#else
-        Q_UNUSED(scriptName);
-#endif
         std::shared_ptr<TYPE> ret = AppManager::createKnob<TYPE>(holder.get(), getParamLabel(param), dimension);
         ret->setName(scriptName);
 
@@ -905,7 +908,8 @@ private:
  * param, and a loaded project keeps the saved index (KnobChoice::eOptionRestorationIndex).
  * The menus follow the views of the project (OfxParamToKnob::onProjectViewsChanged()): a chosen view keeps its
  * index when it is renamed, and its new index when other views are added or removed. A chosen view that is removed
- * is replaced by the main view (index 0), with a warning. A dimension that is animated, driven by an expression or
+ * is replaced by the main view (index 0), with a warning. The keyframes of an animated dimension follow their views
+ * the same way, each with its own memory of a removed view for the undo. A dimension driven by an expression or
  * linked keeps its indices (an alias, a param picked or exported to a group, has its values remapped on the group's
  * param). An index that is not a view of the project (e.g. a default of 1 in a single-view project) is kept, and read
  * by the plug-in, and shown, as the main view. A project saved with an Int param of the same name (the fallback on

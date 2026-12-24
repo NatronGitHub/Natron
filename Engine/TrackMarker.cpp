@@ -165,6 +165,15 @@ TrackMarker::create(const TrackerContextPtr& context)
 
 TrackMarker::~TrackMarker()
 {
+    // The track goes for good (an undo keeps a removed track): the expressions that read its parameters, with Python's
+    // Track.getParam(), no longer depend on them
+    const KnobsVec knobs = getKnobs_mt_safe();
+    for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+        KnobHelper* helper = dynamic_cast<KnobHelper*>( it->get() );
+        if (helper) {
+            helper->removeDependenciesOfListeners();
+        }
+    }
 }
 
 void
@@ -344,12 +353,13 @@ TrackMarker::clone(const TrackMarker& other)
 }
 
 void
-TrackMarker::load(const TrackSerialization& serialization)
+TrackMarker::load(const TrackSerialization& serialization,
+                  const std::string& scriptName)
 {
     QMutexLocker k(&_imp->trackMutex);
 
     _imp->trackLabel = serialization._label;
-    _imp->trackScriptName = serialization._scriptName;
+    _imp->trackScriptName = scriptName;
     const KnobsVec& knobs = getKnobs();
 
     for (std::list<KnobSerializationPtr>::const_iterator it = serialization._knobs.begin(); it != serialization._knobs.end(); ++it) {
@@ -414,7 +424,8 @@ TrackMarker::setScriptName(const std::string& name)
         return false;
     }
 
-    TrackMarkerPtr existingItem = getContext()->getMarkerByName(name);
+    // the name that is set (a space becomes '_'), as RotoItem::setScriptName() checks it
+    TrackMarkerPtr existingItem = getContext()->getMarkerByName(cpy);
     if ( existingItem && (existingItem.get() != this) ) {
         return false;
     }

@@ -81,6 +81,19 @@ whatever the format of the project, and are named after the project with
 that Natron 2.5 never offers to restore them. A project restored from its
 auto-save keeps its own format when you save it.
 
+An auto-save that fails to load, for example because the file is damaged, is
+set aside: Natron renames it with ``.failed`` added (``.failed2``,
+``.failed3``... if that name is taken), says so in the error message, and no
+longer offers it. Rename it back, for example once you have repaired it, to
+have it offered again at the next start. A missing plug-in is not a failure:
+as for any project, Natron first lists the nodes that need it, and if you
+cancel the load there, the auto-save stays as it is and is offered again, for
+example once the plug-in is installed. Only with :option:`--missing-plugins
+fail <--missing-plugins>` does a missing plug-in set the auto-save aside. When
+you decline to restore the auto-saves at start-up, Natron deletes the
+auto-saves but keeps the files that were set aside; delete them by hand when
+you no longer need them.
+
 Converting projects
 -------------------
 

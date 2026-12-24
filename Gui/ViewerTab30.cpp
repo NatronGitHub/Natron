@@ -37,6 +37,7 @@
 #include <QCheckBox>
 #include <QToolBar>
 
+#include "Engine/ProjectGuiSerialization.h" // ViewerData
 #include "Engine/Settings.h"
 #include "Engine/Node.h"
 #include "Engine/Format.h"
@@ -250,32 +251,7 @@ ViewerTab::getChannels() const
 std::string
 ViewerTab::getChannelsString(DisplayChannelsEnum c)
 {
-    switch (c) {
-    case eDisplayChannelsRGB:
-
-        return "RGB";
-    case eDisplayChannelsR:
-
-        return "R";
-    case eDisplayChannelsG:
-
-        return "G";
-    case eDisplayChannelsB:
-
-        return "B";
-    case eDisplayChannelsA:
-
-        return "A";
-    case eDisplayChannelsY:
-
-        return "Luminance";
-    case eDisplayChannelsMatte:
-
-        return "Matte";
-    default:
-
-        return "";
-    }
+    return ViewerData::channelsName(c);
 }
 
 std::string
@@ -818,6 +794,13 @@ ViewerTab::onCompositingOperatorChangedInternal(ViewerCompositingOperatorEnum ol
     } else if (newOp != eViewerCompositingOperatorNone) {
         manageSlotsForInfoWidget(1, true);
         _imp->infoWidget[1]->show();
+    }
+
+    // the arrow of input B is dashed without a compositing operator
+    NodePtr node = _imp->viewerNode->getNode();
+    NodeGuiPtr nodeUi = node ? std::dynamic_pointer_cast<NodeGui>( node->getNodeGui() ) : NodeGuiPtr();
+    if (nodeUi) {
+        nodeUi->refreshDashedStateOfEdges();
     }
 
     _imp->viewer->update();

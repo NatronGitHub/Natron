@@ -439,12 +439,17 @@ NatronOverlayInteractSupport::n_swapBuffers()
     return kOfxStatOK;
 }
 
+// Without a calling viewport (no viewer has called an overlay action yet, or its viewer was deleted, #2753), the
+// viewport properties have the defaults of the interact actions' inArgs in HostSupport (ofxhInteract.cpp): they
+// used to be left unset, and the plug-in got uninitialised values.
 void
 NatronOverlayInteractSupport::n_getViewportSize(double &width,
                                                 double &height) const
 {
     if (_viewport) {
         _viewport->getViewportSize(width, height);
+    } else {
+        width = height = 0.;
     }
 }
 
@@ -454,6 +459,8 @@ NatronOverlayInteractSupport::n_getPixelScale(double & xScale,
 {
     if (_viewport) {
         _viewport->getPixelScale(xScale, yScale);
+    } else {
+        xScale = yScale = 1.;
     }
 }
 
@@ -476,6 +483,8 @@ NatronOverlayInteractSupport::n_getBackgroundColour(double &r,
 {
     if (_viewport) {
         _viewport->getBackgroundColour(r, g, b);
+    } else {
+        r = g = b = 0.;
     }
 }
 

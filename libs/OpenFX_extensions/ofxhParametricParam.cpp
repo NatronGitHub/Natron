@@ -364,7 +364,7 @@ OfxStatus  ParametricInstance::deleteAllControlPoints(int /*curveIndex*/)
              
              @returns
              - ::kOfxStatOK            - all was fine
-             - ::kOfxStatErrBadHandle  - if the paramter handle was invalid
+             - ::kOfxStatErrBadHandle  - if the parameter handle was invalid
              - ::kOfxStatErrBadIndex   - the curve index was invalid
              */
 static OfxStatus parametricParamGetValue(OfxParamHandle param,
@@ -375,8 +375,8 @@ static OfxStatus parametricParamGetValue(OfxParamHandle param,
 #   ifdef OFX_DEBUG_PARAMETERS
     std::cout << "OFX: parametricParamGetValue - " << param << " ...";
 #   endif
-    Param::Base *base = reinterpret_cast<Param::Base*>(param);
-    if(!base || !base->verifyMagic()) {
+    Param::Base *base = Param::paramBaseFromHandle(param);
+    if(!base) {
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
 #       endif
@@ -411,7 +411,7 @@ static OfxStatus parametricParamGetValue(OfxParamHandle param,
              
              @returns
              - ::kOfxStatOK            - all was fine
-             - ::kOfxStatErrBadHandle  - if the paramter handle was invalid
+             - ::kOfxStatErrBadHandle  - if the parameter handle was invalid
              - ::kOfxStatErrBadIndex   - the curve index was invalid
              */
 static  OfxStatus parametricParamGetNControlPoints(OfxParamHandle param,
@@ -421,8 +421,8 @@ static  OfxStatus parametricParamGetNControlPoints(OfxParamHandle param,
 #   ifdef OFX_DEBUG_PARAMETERS
     std::cout << "OFX: parametricParamGetNControlPoints - " << param << " ...";
 #   endif
-    Param::Base *base = reinterpret_cast<Param::Base*>(param);
-    if(!base || !base->verifyMagic()) {
+    Param::Base *base = Param::paramBaseFromHandle(param);
+    if(!base) {
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
 #       endif
@@ -446,8 +446,8 @@ static  OfxStatus parametricParamGetNControlPoints(OfxParamHandle param,
     }
 
     Param::Descriptor* descriptor = dynamic_cast<Param::Descriptor*>(base);
-    //if it's also not a descriptor this is a bad pointer then
-    if (!descriptor) {
+    //if it's also not the descriptor of a parametric param, this is a bad pointer then
+    if (!descriptor || descriptor->getType() != kOfxParamTypeParametric) {
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
 #       endif
@@ -487,7 +487,7 @@ static  OfxStatus parametricParamGetNControlPoints(OfxParamHandle param,
              
              @returns
              - ::kOfxStatOK            - all was fine
-             - ::kOfxStatErrBadHandle  - if the paramter handle was invalid
+             - ::kOfxStatErrBadHandle  - if the parameter handle was invalid
              - ::kOfxStatErrBadIndex   - the curve index or the control point index was invalid
              */
 static  OfxStatus parametricParamGetNthControlPoint(OfxParamHandle param,
@@ -499,8 +499,8 @@ static  OfxStatus parametricParamGetNthControlPoint(OfxParamHandle param,
 #   ifdef OFX_DEBUG_PARAMETERS
     std::cout << "OFX: parametricParamGetNthControlPoint - " << param << " ...";
 #   endif
-    Param::Base *base = reinterpret_cast<Param::Base*>(param);
-    if(!base || !base->verifyMagic()) {
+    Param::Base *base = Param::paramBaseFromHandle(param);
+    if(!base) {
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
 #       endif
@@ -525,8 +525,8 @@ static  OfxStatus parametricParamGetNthControlPoint(OfxParamHandle param,
     }
 
     Param::Descriptor* descriptor = dynamic_cast<Param::Descriptor*>(base);
-    //if it's also not a descriptor this is a bad pointer then
-    if (!descriptor) {
+    //if it's also not the descriptor of a parametric param, this is a bad pointer then
+    if (!descriptor || descriptor->getType() != kOfxParamTypeParametric) {
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
 #       endif
@@ -579,7 +579,7 @@ static  OfxStatus parametricParamGetNthControlPoint(OfxParamHandle param,
 
      @returns
      - ::kOfxStatOK            - all was fine
-     - ::kOfxStatErrBadHandle  - if the paramter handle was invalid
+     - ::kOfxStatErrBadHandle  - if the parameter handle was invalid
      - ::kOfxStatErrUnknown    - if the type is unknown
 */
 static OfxStatus parametricParamGetNthControlPointDerivatives(OfxParamHandle param,
@@ -608,7 +608,7 @@ static OfxStatus parametricParamGetNthControlPointDerivatives(OfxParamHandle par
              
              @returns
              - ::kOfxStatOK            - all was fine
-             - ::kOfxStatErrBadHandle  - if the paramter handle was invalid
+             - ::kOfxStatErrBadHandle  - if the parameter handle was invalid
              - ::kOfxStatErrUnknown    - if the type is unknown
              
              This modifies an existing control point. Note that by changing key, the order of the
@@ -625,8 +625,8 @@ static OfxStatus parametricParamSetNthControlPoint(OfxParamHandle param,
 #   ifdef OFX_DEBUG_PARAMETERS
     std::cout << "OFX: parametricParamSetNthControlPoint - " << param << " ...";
 #   endif
-    Param::Base *base = reinterpret_cast<Param::Base*>(param);
-    if(!base || !base->verifyMagic()) {
+    Param::Base *base = Param::paramBaseFromHandle(param);
+    if(!base) {
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
 #       endif
@@ -651,8 +651,8 @@ static OfxStatus parametricParamSetNthControlPoint(OfxParamHandle param,
     }
 
     Param::Descriptor* descriptor = dynamic_cast<Param::Descriptor*>(base);
-    //if it's also not a descriptor this is a bad pointer then
-    if (!descriptor) {
+    //if it's also not the descriptor of a parametric param, this is a bad pointer then
+    if (!descriptor || descriptor->getType() != kOfxParamTypeParametric) {
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
 #       endif
@@ -704,7 +704,7 @@ static OfxStatus parametricParamSetNthControlPoint(OfxParamHandle param,
      @returns
      - ::kOfxStatOK            - all was fine
      - ::kOfxStatErrValue      - the host does not know this interpolation type. This must be one of the interpolation modes advertised by the host with the kOfxHostPropSupportedParametricInterpolations property
-     - ::kOfxStatErrBadHandle  - if the paramter handle was invalid
+     - ::kOfxStatErrBadHandle  - if the parameter handle was invalid
      - ::kOfxStatErrUnknown    - if the type is unknown
 */
 static OfxStatus parametricParamSetNthControlPointInterpolation(OfxParamHandle param,
@@ -736,7 +736,7 @@ static OfxStatus parametricParamSetNthControlPointInterpolation(OfxParamHandle p
      @returns
      - ::kOfxStatOK            - all was fine
      - ::kOfxStatErrValue      - the host does not know this interpolation type. This must be one of the interpolation modes advertised by the host with the kOfxHostPropSupportedParametricInterpolations property
-     - ::kOfxStatErrBadHandle  - if the paramter handle was invalid
+     - ::kOfxStatErrBadHandle  - if the parameter handle was invalid
      - ::kOfxStatErrUnknown    - if the type is unknown
 
      This will add a new control point to the given dimension of a parametric parameter. If a key exists
@@ -752,8 +752,8 @@ static OfxStatus parametricParamAddControlPointV2(OfxParamHandle param,
 #   ifdef OFX_DEBUG_PARAMETERS
     std::cout << "OFX: parametricParamAddControlPoint - " << param << " ...";
 #   endif
-    Param::Base *base = reinterpret_cast<Param::Base*>(param);
-    if(!base || !base->verifyMagic()) {
+    Param::Base *base = Param::paramBaseFromHandle(param);
+    if(!base) {
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
 #       endif
@@ -783,8 +783,8 @@ static OfxStatus parametricParamAddControlPointV2(OfxParamHandle param,
     }
 
     Param::Descriptor* descriptor = dynamic_cast<Param::Descriptor*>(base);
-    //if it's also not a descriptor this is a bad pointer then
-    if (!descriptor) {
+    //if it's also not the descriptor of a parametric param, this is a bad pointer then
+    if (!descriptor || descriptor->getType() != kOfxParamTypeParametric) {
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
 #       endif
@@ -870,7 +870,7 @@ static OfxStatus parametricParamAddControlPointV2(OfxParamHandle param,
              
              @returns
              - ::kOfxStatOK            - all was fine
-             - ::kOfxStatErrBadHandle  - if the paramter handle was invalid
+             - ::kOfxStatErrBadHandle  - if the parameter handle was invalid
              - ::kOfxStatErrUnknown    - if the type is unknown
              
              This will add a new control point to the given dimension of a parametric parameter. If a key exists
@@ -885,8 +885,8 @@ static OfxStatus parametricParamAddControlPoint(OfxParamHandle param,
 #   ifdef OFX_DEBUG_PARAMETERS
     std::cout << "OFX: parametricParamAddControlPoint - " << param << " ...";
 #   endif
-    Param::Base *base = reinterpret_cast<Param::Base*>(param);
-    if(!base || !base->verifyMagic()) {
+    Param::Base *base = Param::paramBaseFromHandle(param);
+    if(!base) {
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
 #       endif
@@ -916,8 +916,8 @@ static OfxStatus parametricParamAddControlPoint(OfxParamHandle param,
     }
 
     Param::Descriptor* descriptor = dynamic_cast<Param::Descriptor*>(base);
-    //if it's also not a descriptor this is a bad pointer then
-    if (!descriptor) {
+    //if it's also not the descriptor of a parametric param, this is a bad pointer then
+    if (!descriptor || descriptor->getType() != kOfxParamTypeParametric) {
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
 #       endif
@@ -999,8 +999,8 @@ static OfxStatus parametricParamDeleteControlPoint(OfxParamHandle param,
 #   ifdef OFX_DEBUG_PARAMETERS
     std::cout << "OFX: parametricParamDeleteControlPoint - " << param << " ...";
 #   endif
-    Param::Base *base = reinterpret_cast<Param::Base*>(param);
-    if(!base || !base->verifyMagic()) {
+    Param::Base *base = Param::paramBaseFromHandle(param);
+    if(!base) {
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
 #       endif
@@ -1024,8 +1024,8 @@ static OfxStatus parametricParamDeleteControlPoint(OfxParamHandle param,
     }
 
     Param::Descriptor* descriptor = dynamic_cast<Param::Descriptor*>(base);
-    //if it's also not a descriptor this is a bad pointer then
-    if (!descriptor) {
+    //if it's also not the descriptor of a parametric param, this is a bad pointer then
+    if (!descriptor || descriptor->getType() != kOfxParamTypeParametric) {
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
 #       endif
@@ -1081,8 +1081,8 @@ static OfxStatus parametricParamDeleteAllControlPoints(OfxParamHandle param,
 #   ifdef OFX_DEBUG_PARAMETERS
     std::cout << "OFX: parametricParamDeleteAllControlPoints - " << param << " ...";
 #   endif
-    Param::Base *base = reinterpret_cast<Param::Base*>(param);
-    if(!base || !base->verifyMagic()) {
+    Param::Base *base = Param::paramBaseFromHandle(param);
+    if(!base) {
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
 #       endif
@@ -1106,8 +1106,8 @@ static OfxStatus parametricParamDeleteAllControlPoints(OfxParamHandle param,
     }
 
     Param::Descriptor* descriptor = dynamic_cast<Param::Descriptor*>(base);
-    //if it's also not a descriptor this is a bad pointer then
-    if (!descriptor) {
+    //if it's also not the descriptor of a parametric param, this is a bad pointer then
+    if (!descriptor || descriptor->getType() != kOfxParamTypeParametric) {
 #       ifdef OFX_DEBUG_PARAMETERS
         std::cout << ' ' << StatStr(kOfxStatErrBadHandle) << std::endl;
 #       endif

@@ -29,6 +29,7 @@ Functions
 - def :meth:`getViewer<NatronGui.GuiApp.getViewer>` (scriptName)
 - def :meth:`getUserPanel<NatronGui.GuiApp.getUserPanel>` (scriptName)
 - def :meth:`moveTab<NatronGui.GuiApp.moveTab>` (tabScriptName,pane)
+- def :meth:`restoreDefaultLayout<NatronGui.GuiApp.restoreDefaultLayout>` ()
 - def :meth:`saveFilenameDialog<NatronGui.GuiApp.saveFilenameDialog>` (filters[, location=None])
 - def :meth:`saveSequenceDialog<NatronGui.GuiApp.saveSequenceDialog>` (filters[, location=None])
 - def :meth:`saveScreenshot<NatronGui.GuiApp.saveScreenshot>` (filePath[, scriptName=""])
@@ -166,6 +167,8 @@ thread, e.g. from the *afterFrameRender* callback.
 
 See :ref:`guiTesting` for an example.
 
+.. versionadded:: 2.6
+
 .. method:: GuiApp.getRGBColorDialog()
 
     :rtype: :class:`ColorTuple<NatronEngine.ColorTuple>`
@@ -181,6 +184,14 @@ Opens-up a color dialog to ask the user for an RGB color.
     :rtype: :class:`PyTabWidget<NatronGui.PyTabWidget>`
 
 Returns the tab-widget (pane) that the mouse last entered, or *None* if there is none.
+
+.. method:: GuiApp.restoreDefaultLayout()
+
+    Restores the default layout of the windows, as *Layout > Restore Default Layout* does: the floating
+    windows are closed, and the panes of the default layout replace the others. Raises
+    :class:`RuntimeError` when not called from the main thread.
+
+    .. versionadded:: 2.6
 
 .. method:: GuiApp.getTabWidget(scriptName)
 
@@ -224,7 +235,10 @@ into the layout for the current project and a new entry in the "Panes" sub-menu 
 "Manage layouts" button  (in the top left-hand corner of each tab widget) will appear
 for this panel.
 *pythonFunction* is the name of a python-defined function that takes no argument that should
-be used to re-create the panel.
+be used to re-create the panel: a name, or a dotted name such as ``myModule.makePanel``.
+A project saved by Natron 2.6 or later re-creates the panel only through such a name, of a
+function defined in Python (not a built-in function or a method), and reports any other text
+in the Script Editor; a project of Natron 2.5 or older evaluates the text, as Natron 2.5 did.
 
 .. method:: GuiApp.unregisterPythonPanel(panel)
 
@@ -314,6 +328,12 @@ Returns a user panel matching the given *scriptName* if there is any.
 
     Paste copied nodes in the given *group*. You can pass the *app* object to get the top-level
     NodeGraph. If passing None, the last user-selected NodeGraph will be used.
+
+    If the plug-in of a copied node is not available, nothing is pasted, and a "Paste error"
+    dialog lists the missing plug-ins.
+
+    .. versionchanged:: 2.6
+       Nothing is pasted when a plug-in is missing; before 2.6, the other copied nodes were pasted.
 
 .. note::
     The functions that change the selection, :func:`copySelectedNodes()<NatronGui.GuiApp.copySelectedNodes>` and

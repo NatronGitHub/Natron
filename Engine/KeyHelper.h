@@ -28,6 +28,7 @@
 
 #include "Global/Macros.h"
 
+#include <mutex>
 #include <string>
 
 #include "Engine/Hash64.h"
@@ -64,12 +65,12 @@ public:
      * @brief Constructs an empty key. This constructor is used by boost::serialization.
      **/
     KeyHelper()
-        : _holderID(), _hash(), _hashComputed(false)
+        : _holderID(), _holderIDMutex(), _hash(), _hashComputed(false)
     {
     }
 
     KeyHelper(const CacheEntryHolder* holder)
-        : _holderID(), _hash(), _hashComputed(false)
+        : _holderID(), _holderIDMutex(), _hash(), _hashComputed(false)
     {
         if (holder) {
             _holderID = holder->getCacheID();
@@ -87,6 +88,7 @@ public:
      **/
     KeyHelper(const KeyHelper & other)
         : _holderID( other.getCacheHolderID() )
+        , _holderIDMutex()
         , _hash( other.getHash() )
         , _hashComputed(true)
     {
@@ -94,9 +96,11 @@ public:
 
     KeyHelper& operator=(const KeyHelper & other)
     {
-        _holderID = other.getCacheHolderID();
-        _hash = other.getHash();
-        _hashComputed = true;
+        if (this != &other) {
+            setCacheHolderID( other.getCacheHolderID() );
+            _hash = other.getHash();
+            _hashComputed = true;
+        }
 
         return *this;
     }
@@ -120,9 +124,29 @@ public:
         _hashComputed = false;
     }
 
-    const std::string& getCacheHolderID() const
+    // The holder ID of the key of a cache entry changes when another holder uses the entry (Cache::giveToHolderOfKey(),
+    // with Cache::_lock locked), while other threads may copy the key of the image they render: it is read and written
+    // under _holderIDMutex (#2303). The serialization reads it directly, from a copy of the key (Cache::save()), or
+    // writes it into a new key.
+    std::string getCacheHolderID() const
     {
+        std::lock_guard<std::mutex> l(_holderIDMutex);
+
         return _holderID;
+    }
+
+    bool hasCacheHolderID(const std::string& holderID) const
+    {
+        std::lock_guard<std::mutex> l(_holderIDMutex);
+
+        return _holderID == holderID;
+    }
+
+    void setCacheHolderID(const std::string& holderID)
+    {
+        std::lock_guard<std::mutex> l(_holderIDMutex);
+
+        _holderID = holderID;
     }
 
 protected:
@@ -142,9 +166,10 @@ private:
     }
 
 protected:
-    std::string _holderID;
+    std::string _holderID; // protected by _holderIDMutex, except in the serialization (see getCacheHolderID())
 
 private:
+    mutable std::mutex _holderIDMutex;
     mutable hash_type _hash;
     mutable bool _hashComputed;
 };

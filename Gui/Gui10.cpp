@@ -37,6 +37,7 @@
 #include "Global/FStreamsSupport.h"
 #include "Global/MathUtils.h"
 
+#include "Engine/AppManager.h" // isPythonIdentifier
 #include "Engine/NodeSerialization.h"
 #include "Engine/RotoLayer.h"
 
@@ -199,8 +200,10 @@ static void
 restoreTabWidget(TabWidget* pane,
                  const PaneLayout & serialization)
 {
-    ///Find out if the name is already used
-    QString availableName = pane->getGui()->getAvailablePaneName( QString::fromUtf8( serialization.name.c_str() ) );
+    ///Find out if the name is already used. The name, read from the project, becomes a Python variable
+    ///(TabWidget::setObjectName_mt_safe()): another name is made for one that is not an identifier.
+    const bool isIdentifier = NATRON_PYTHON_NAMESPACE::isPythonIdentifier(serialization.name);
+    QString availableName = pane->getGui()->getAvailablePaneName( isIdentifier ? QString::fromUtf8( serialization.name.c_str() ) : QString() );
 
     pane->setObjectName_mt_safe(availableName);
     pane->setAsAnchor(serialization.isAnchor);

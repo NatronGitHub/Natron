@@ -98,6 +98,8 @@ noise is the right choice for anything that should move smoothly. See
 :doc:`compositing-exprs` for both functions.
 
 
+.. _tutorials-motiongraphics-clouds:
+
 Evolving clouds and smoke
 -------------------------
 

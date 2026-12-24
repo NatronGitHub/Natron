@@ -32,12 +32,17 @@
 #include <limits>
 
 #include <QApplication>
+#include <QCursor>
+#include <QDrag>
 #include <QHeaderView>
+#include <QMimeData>
 #include <QMouseEvent>
+#include <QPointer>
 #include <QStyle>
 #include <QScrollBar>
 
 #include "Gui/GuiMacros.h"
+#include "Gui/GuiTest.h"
 #include "Gui/Label.h"
 #include "Gui/AnimatedCheckBox.h"
 #include "Gui/ComboBox.h"
@@ -881,10 +886,12 @@ struct TableViewPrivate
 {
     TableModel* model;
     std::list<TableItem*> draggedItems;
+    QPointer<QDrag> drag; // the drag of the rows started by startDrag(), until Qt deletes it
 
     TableViewPrivate()
         : model(0)
         , draggedItems()
+        , drag()
     {
     }
 };
@@ -1358,60 +1365,132 @@ TableView::rebuildDraggedItemsFromSelection()
     }
 }
 
+// The drag of the selected rows, which dropEvent() moves. QAbstractItemView::startDrag() would remove them
+// from the model after a move, and in the GUI tests its drag events have no source, which InternalMove needs
+// (GuiTest::execDrag()): the view accepts only its own drag (isOwnDrag()) instead.
 void
-TableView::startDrag(Qt::DropActions supportedActions)
+TableView::startDrag(Qt::DropActions /*supportedActions*/)
 {
     rebuildDraggedItemsFromSelection();
-    QTreeView::startDrag(supportedActions);
+    if ( _imp->draggedItems.empty() ) {
+        return;
+    }
+    const QModelIndexList indexes = selectionModel()->selectedIndexes();
+    QMimeData* data = _imp->model->mimeData(indexes);
+    if (!data) {
+        return;
+    }
+    QRect rect;
+    for (QModelIndexList::const_iterator it = indexes.begin(); it != indexes.end(); ++it) {
+        rect |= visualRect(*it);
+    }
+    QDrag* drag = new QDrag(this);
+    drag->setMimeData(data);
+    drag->setPixmap( viewport()->grab(rect) );
+    drag->setHotSpot( viewport()->mapFromGlobal( QCursor::pos() ) - rect.topLeft() );
+    _imp->drag = drag;
+    GuiTest::execDrag(drag, Qt::MoveAction);
 }
 
-void
-TableView::dragLeaveEvent(QDragLeaveEvent *e)
+bool
+TableView::isOwnDrag(const QDropEvent* e) const
 {
-    _imp->draggedItems.clear();
-    QTreeView::dragLeaveEvent(e);
+    // QDropEvent::source(): "If the source of the drag operation is a widget in this application, this function
+    // returns that source" (Qt 5.15 qevent.cpp), the parent of the QDrag (startDrag()). The synthetic drags of the
+    // GUI tests (GuiTest::execDrag()) have no source: they carry the mime data of the QDrag.
+    const QDrag* drag = _imp->drag.data();
+
+    return ( e->source() == this ) || ( drag && ( e->mimeData() == drag->mimeData() ) );
 }
 
 void
 TableView::dragEnterEvent(QDragEnterEvent *e)
 {
-    rebuildDraggedItemsFromSelection();
+    // only the rows of this view are dropped in it
+    if ( !isOwnDrag(e) ) {
+        e->ignore();
+
+        return;
+    }
     QTreeView::dragEnterEvent(e);
+}
+
+void
+TableView::dragMoveEvent(QDragMoveEvent *e)
+{
+    if ( !isOwnDrag(e) ) {
+        e->ignore();
+
+        return;
+    }
+    QTreeView::dragMoveEvent(e);
+    // Qt refuses a drop on a dragged row (QAbstractItemViewPrivate::droppingOnItself()), which may still move
+    // other dragged rows next to it (dropEvent())
+    e->acceptProposedAction();
 }
 
 void
 TableView::dropEvent(QDropEvent* e)
 {
-    //  QTreeView::dropEvent(e);
-
-    DropIndicatorPosition position = dropIndicatorPosition();
-
-    switch (position) {
-    case QAbstractItemView::OnItem:
-    case QAbstractItemView::OnViewport:
-    default:
+    if ( !isOwnDrag(e) ) {
+        e->ignore();
 
         return;
-
-    case QAbstractItemView::AboveItem:
-    case QAbstractItemView::BelowItem:
-        break;
     }
-    TableItem* into = itemAt( e->pos() );
+    // the drag is over, as in QAbstractItemView::dropEvent() (which would insert copies of the rows)
+    stopAutoScroll();
+    setState(NoState);
+    viewport()->update();
 
-    if ( !into || _imp->draggedItems.empty() ) {
+    if ( _imp->draggedItems.empty() ) {
         return;
     }
-    Q_EMIT aboutToDrop();
-    int targetRow = into->row();
+    // The rows go above or below the row under the cursor, by its half, as QAbstractItemViewPrivate::position()
+    // does for a row that takes no drop (Qt 5.15 qabstractitemview.cpp): the cells of the tables have no
+    // Qt::ItemIsDropEnabled. Below the last row, they go at the end. Computed here rather than read from
+    // dropIndicatorPosition(), which Qt doesn't update over a dragged row.
+    const int nRows = _imp->model->rowCount();
+    int insertBefore = nRows;
+    {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        const QPoint pos = e->position().toPoint();
+#else
+        const QPoint pos = e->pos();
+#endif
+        const QModelIndex index = indexAt(pos);
+        if ( index.isValid() ) {
+            const QRect rect = visualRect(index);
+            insertBefore = ( pos.y() < rect.center().y() ) ? index.row() : index.row() + 1;
+        }
+    }
+    e->setDropAction(Qt::MoveAction);
+    e->accept();
 
     //We only support full rows
     assert(selectionBehavior() == QAbstractItemView::SelectRows);
 
-    ///Remove the items
     std::map<int, std::map<int, TableItem*> > rowMoved;
     for (std::list<TableItem*>::iterator it = _imp->draggedItems.begin(); it != _imp->draggedItems.end(); ++it) {
         rowMoved[(*it)->row()][(*it)->column()] = *it;
+    }
+    // the position of the rows once the dragged ones are removed
+    int targetRow = insertBefore;
+    for (const auto& moved : rowMoved) {
+        if (moved.first < insertBefore) {
+            --targetRow;
+        }
+    }
+    // contiguous rows dropped next to themselves: they stay where they are
+    if ( ( rowMoved.rbegin()->first - rowMoved.begin()->first + 1 == static_cast<int>( rowMoved.size() ) ) &&
+         (targetRow == rowMoved.begin()->first) ) {
+        _imp->draggedItems.clear();
+
+        return;
+    }
+    Q_EMIT aboutToDrop();
+
+    ///Remove the items
+    for (std::list<TableItem*>::iterator it = _imp->draggedItems.begin(); it != _imp->draggedItems.end(); ++it) {
         TableItem* taken = _imp->model->takeItem( (*it)->row(), (*it)->column() );
         assert(taken == *it);
         Q_UNUSED(taken);
@@ -1419,33 +1498,10 @@ TableView::dropEvent(QDropEvent* e)
     /// remove the rows in reverse order so that indexes are still valid
     for (std::map<int, std::map<int, TableItem*> >::reverse_iterator it = rowMoved.rbegin(); it != rowMoved.rend(); ++it) {
         _imp->model->removeRows(it->first);
-        if (it->first <= targetRow) {
-            --targetRow;
-        }
     }
     _imp->draggedItems.clear();
     ///insert back at the correct position
-
-    int nRows = _imp->model->rowCount();
-    switch (position) {
-    case QAbstractItemView::AboveItem: {
-        _imp->model->insertRows( targetRow, rowMoved.size() );
-        break;
-    }
-    case QAbstractItemView::BelowItem: {
-        ++targetRow;
-        if (targetRow > nRows) {
-            targetRow = nRows;
-        }
-        _imp->model->insertRows( targetRow, rowMoved.size() );
-        break;
-    }
-    default:
-        assert(false);
-
-        return;
-    }
-    ;
+    _imp->model->insertRows( targetRow, rowMoved.size() );
 
     int rowIndex = targetRow;
     for (std::map<int, std::map<int, TableItem*> >::iterator it = rowMoved.begin(); it != rowMoved.end(); ++it, ++rowIndex) {

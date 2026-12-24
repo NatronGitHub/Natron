@@ -32,6 +32,7 @@
 GCC_DIAG_UNUSED_PRIVATE_FIELD_OFF
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
+#include <QApplication>
 #include <QMouseEvent>
 #include <QToolTip>
 CLANG_DIAG_ON(deprecated)
@@ -53,6 +54,21 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include "Global/QtCompat.h"
 
 NATRON_NAMESPACE_ENTER
+namespace {
+// a candidate of NodeGraph::checkForHints() at squareDist from the dropped node, of the node named name, against the
+// best one so far: the nearest wins; on a tie, the node first by script name (unique in a graph), never the order of
+// the nodes in memory
+bool
+isNearer(double squareDist,
+         const std::string& name,
+         bool hasBest,
+         double bestSquareDist,
+         const std::string& bestName)
+{
+    return !hasBest || (squareDist < bestSquareDist) || ( (squareDist == bestSquareDist) && (name < bestName) );
+}
+} // anon namespace
+
 void
 NodeGraph::checkForHints(bool shiftdown,
                          bool controlDown,
@@ -61,7 +77,7 @@ NodeGraph::checkForHints(bool shiftdown,
 {
     NodePtr internalNode = selectedNode->getNode();
     bool doMergeHints = shiftdown && controlDown;
-    bool doConnectionHints = controlDown;
+    bool doConnectionHints = controlDown || appPTR->getCurrentSettings()->areConnectionHintsWithoutModifier();
 
     //Ignore hints for backdrops
     BackdropGui* isBd = dynamic_cast<BackdropGui*>( selectedNode.get() );
@@ -90,12 +106,21 @@ NodeGraph::checkForHints(bool shiftdown,
     NodeGuiPtr nodeToShowMergeRect;
     NodePtr selectedNodeInternalNode = selectedNode->getNode();
     bool selectedNodeIsReader = selectedNodeInternalNode->getEffectInstance()->isReader() || selectedNodeInternalNode->getNInputs() == 0;
-    Edge* edge = 0;
+    Edge* edge = 0; // the arrow to insert the dropped node into
+    double edgeSquareDist = 0.;
+    std::string edgeNodeName;
+    double mergeSquareDist = 0.; // from the centre of nodeToShowMergeRect to that of the dropped node
+    std::string mergeNodeName;
+    const QPointF selectedNodeCenter = selectedNode->mapToScene( selectedNode->boundingRect() ).boundingRect().center();
     std::set<NodeGui*> nodesWithinRect;
     getNodesWithinViewportRect(visibleWidgetRect(), &nodesWithinRect);
 
     {
         for (std::set<NodeGui*>::iterator it = nodesWithinRect.begin(); it != nodesWithinRect.end(); ++it) {
+            // the graph of a node destroyed from Python shows it until its deferred deletion: not a candidate
+            if ( !(*it)->getNode() ) {
+                continue;
+            }
             bool isAlreadyAnOutput = false;
             const NodesWList& outputs = internalNode->getGuiOutputs();
             for (NodesWList::const_iterator it2 = outputs.begin(); it2 != outputs.end(); ++it2) {
@@ -137,51 +162,59 @@ NodeGraph::checkForHints(bool shiftdown,
                             }
                         }
                         if (isValid) {
-                            nodeToShowMergeRect = (*it)->shared_from_this();
+                            const QPointF d = (*it)->mapToScene( (*it)->boundingRect() ).boundingRect().center() - selectedNodeCenter;
+                            const double squareDist = d.x() * d.x() + d.y() * d.y();
+                            const std::string name = internalNode->getScriptName_mt_safe();
+                            if ( isNearer(squareDist, name, (bool)nodeToShowMergeRect, mergeSquareDist, mergeNodeName) ) {
+                                nodeToShowMergeRect = (*it)->shared_from_this();
+                                mergeSquareDist = squareDist;
+                                mergeNodeName = name;
+                            }
                         }
                     } else {
                         (*it)->setMergeHintActive(false);
                     }
                 } else { //!doMergeHints
-                    edge = (*it)->hasEdgeNearbyRect(selectedNodeBbox);
+                    double candidateSquareDist = 0.;
+                    Edge* candidate = (*it)->hasEdgeNearbyRect(selectedNodeBbox, &candidateSquareDist);
 
                     ///if the edge input is the selected node don't continue
-                    if ( edge && ( edge->getSource() == selectedNode) ) {
-                        edge = 0;
+                    if ( candidate && ( candidate->getSource() == selectedNode) ) {
+                        candidate = 0;
                     }
 
-                    if ( edge && edge->isOutputEdge() ) {
+                    if ( candidate && candidate->isOutputEdge() ) {
                         if (selectedNodeIsReader) {
                             continue;
                         }
                         int prefInput = selectedNodeInternalNode->getPreferredInputForConnection();
                         if (prefInput == -1) {
-                            edge = 0;
+                            candidate = 0;
                         } else {
-                            Node::CanConnectInputReturnValue ret = selectedNodeInternalNode->canConnectInput(edge->getSource()->getNode(),
+                            Node::CanConnectInputReturnValue ret = selectedNodeInternalNode->canConnectInput(candidate->getSource()->getNode(),
                                                                                                              prefInput);
                             // another pixel aspect ratio: the drop asks what to do (NodeGraph::mouseReleaseEvent())
                             if ( (ret != Node::eCanConnectInput_ok) && (ret != Node::eCanConnectInput_differentPars) ) {
-                                edge = 0;
+                                candidate = 0;
                             }
                         }
                     }
 
-                    if ( edge && !edge->isOutputEdge() ) {
+                    if ( candidate && !candidate->isOutputEdge() ) {
                         if ( (*it)->getNode()->getEffectInstance()->isReader() ||
                              ( (*it)->getNode()->getNInputs() == 0 ) ) {
-                            edge = 0;
+                            candidate = 0;
                             continue;
                         }
 
-                        if ( (*it)->getNode()->getEffectInstance()->isInputRotoBrush( edge->getInputNumber() ) ) {
-                            edge = 0;
+                        if ( (*it)->getNode()->getEffectInstance()->isInputRotoBrush( candidate->getInputNumber() ) ) {
+                            candidate = 0;
                             continue;
                         }
 
                         //Check that the edge can connect to the selected node
                         {
-                            Node::CanConnectInputReturnValue ret = edge->getDest()->getNode()->canConnectInput( selectedNodeInternalNode, edge->getInputNumber() );
+                            Node::CanConnectInputReturnValue ret = candidate->getDest()->getNode()->canConnectInput( selectedNodeInternalNode, candidate->getInputNumber() );
                             if ( (ret == Node::eCanConnectInput_inputAlreadyConnected) &&
                                  !selectedNodeIsReader ) {
                                 ret = Node::eCanConnectInput_ok;
@@ -192,14 +225,14 @@ NodeGraph::checkForHints(bool shiftdown,
                             }
 
                             if (ret != Node::eCanConnectInput_ok) {
-                                edge = 0;
+                                candidate = 0;
                             }
                         }
 
                         //Check that the selected node can connect to the input of the edge
 
-                        if (edge) {
-                            NodeGuiPtr edgeHasSource = edge->getSource();
+                        if (candidate) {
+                            NodeGuiPtr edgeHasSource = candidate->getSource();
                             if (edgeHasSource) {
                                 int prefInput = selectedNodeInternalNode->getPreferredInputForConnection();
                                 if (prefInput != -1) {
@@ -214,16 +247,21 @@ NodeGraph::checkForHints(bool shiftdown,
                                     }
 
                                     if (ret != Node::eCanConnectInput_ok) {
-                                        edge = 0;
+                                        candidate = 0;
                                     }
                                 }
                             }
                         }
                     }
 
-                    if (edge) {
-                        edge->setUseHighlight(true);
-                        break;
+                    // the arrow nearest to the dropped node (each node has one candidate)
+                    if (candidate) {
+                        const std::string candidateName = (*it)->getNode()->getScriptName_mt_safe();
+                        if ( isNearer(candidateSquareDist, candidateName, edge != 0, edgeSquareDist, edgeNodeName) ) {
+                            edge = candidate;
+                            edgeSquareDist = candidateSquareDist;
+                            edgeNodeName = candidateName;
+                        }
                     }
                 } // doMergeHints
             }
@@ -236,6 +274,9 @@ NodeGraph::checkForHints(bool shiftdown,
         _imp->_hintOutputEdge->hide();
     }
 
+    if (edge) {
+        edge->setUseHighlight(true);
+    }
     _imp->_highLightedEdge = edge;
 
     if ( edge && edge->getSource() && edge->getDest() ) {
@@ -287,6 +328,10 @@ NodeGraph::checkForHints(bool shiftdown,
             _imp->_hintInputEdge->initLine();
         }
     } else if (nodeToShowMergeRect) {
+        // the node that the hint showed before, if another one is nearer now
+        if ( _imp->_mergeHintNode && (_imp->_mergeHintNode != nodeToShowMergeRect) ) {
+            _imp->_mergeHintNode->setMergeHintActive(false);
+        }
         nodeToShowMergeRect->setMergeHintActive(true);
         selectedNode->setMergeHintActive(true);
         _imp->_mergeHintNode = nodeToShowMergeRect;
@@ -399,6 +444,14 @@ NodeGraph::mouseMoveEvent(QMouseEvent* e)
         dy = newPosRoot.y() - lastMousePosRoot.y();
     }
 
+    if ( (_imp->_evtState == eEventStateDraggingNode) && !_imp->_hasMovedOnce &&
+         ( (e->pos() - _imp->_mousePressPos).manhattanLength() < QApplication::startDragDistance() ) ) {
+        // a click with a little jitter (a pen tablet, a trackpad) is still a click: the nodes move only once the
+        // mouse has gone the drag distance, and then by the whole move since the press (_lastMousePos stays there)
+        QGraphicsView::mouseMoveEvent(e);
+
+        return;
+    }
     _imp->_hasMovedOnce = true;
 
     bool mustUpdate = true;
@@ -422,12 +475,12 @@ NodeGraph::mouseMoveEvent(QMouseEvent* e)
         selRect.adjust(-3, -3, 3, 3);
         if ( selRect.contains( e->pos() ) ) {
             assert(isGroup);
-            QPoint pos = mapToGlobal( e->pos() );
+            QPoint pos = viewport()->mapToGlobal( e->pos() );
             // Unfortunately, the timeout delay for the tooltip is hardcoded in Qt 4, and the last parameter to showText doesn't seem to influence anything
             // Can not fix https://github.com/MrKepzie/Natron/issues/1151 (at least in Qt4)
             QToolTip::showText( pos, NATRON_NAMESPACE::convertFromPlainText(QCoreApplication::translate("NodeGraph", "Clicking the unlock button will convert the PyPlug to a regular group saved in the project and detach it from the script.\n"
                                                                                                 "Any modification will not be written to the Python script. Subsequent loading of the project will no longer load this group from the python script."), NATRON_NAMESPACE::WhiteSpaceNormal),
-                               this, selRect);
+                               viewport(), selRect);
         }
     }
 
@@ -477,7 +530,7 @@ NodeGraph::mouseMoveEvent(QMouseEvent* e)
         int h = newPos.y() - p.y();
         checkAndStartAutoScrollTimer(newPos);
         mustUpdate = true;
-        pushUndoCommand( new ResizeBackdropCommand(_imp->_backdropResized, w, h) );
+        pushUndoCommand( new ResizeBackdropCommand(_imp->_backdropResized, w, h, _imp->_backdropResizeDrag) );
         _imp->cursorSet = true;
         setCursor( QCursor(Qt::SizeFDiagCursor) );
         break;

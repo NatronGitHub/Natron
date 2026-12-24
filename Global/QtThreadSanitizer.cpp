@@ -52,6 +52,9 @@
 //   the blocking QtConcurrent functions, startBlocking()), and finished (reportFinished(), or each
 //   thread of a QtConcurrent function that leaves its loop) before waitForFinished() or isFinished()
 //   returns, or startBlocking() returns; the results freed after the last reference to them is gone.
+// One more is annotated in Engine/Knob.cpp, not here: the events that a KnobHolder posts to itself
+// (MainThreadCallEvent, EndChangesEvent), released before QCoreApplication::postEvent() and acquired in
+// KnobHolder::event(), which the event loop calls from inside libQt5Core, where no function can be wrapped.
 // The memory that Qt itself reads and writes (through malloc, free, memcpy and the pthread functions,
 // which ThreadSanitizer intercepts) is ignored with TSAN_OPTIONS=ignore_noninstrumented_modules=1, as
 // on macOS by default. What stays (the destruction of QtConcurrent's own objects, whose lifetime

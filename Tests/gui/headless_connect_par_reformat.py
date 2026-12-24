@@ -82,14 +82,6 @@ if __name__ == "__main__":
 """
 
 
-def input_index(node, label):
-    """The input of node with that label."""
-    for i in range(node.getMaxInputCount()):
-        if node.getInputLabel(i) == label:
-            return i
-    raise AssertionError("%s has no input %s" % (node.getScriptName(), label))
-
-
 def anamorphic_rectangle(app, name):
     """A Rectangle and a Reformat of it to PAR 2 (the box keeps its displayed size); returns both."""
     rect = app.createNode(RECTANGLE)
@@ -112,8 +104,8 @@ def check_interactive(app):
     """connectInput() raises, canConnectInput() is False, connectInputWithReformat() inserts a Reformat."""
     rect, anamorphic = anamorphic_rectangle(app, "Interactive")
     merge = app.createNode(MERGE)
-    a = input_index(merge, "A")
-    b = input_index(merge, "B")
+    a = natronheadless.input_index(merge, "A")
+    b = natronheadless.input_index(merge, "B")
     natronheadless.check(merge.canConnectInput(b, rect), "B: canConnectInput() is False")
     natronheadless.check(merge.connectInput(b, rect), "B: connectInput() failed")
 
@@ -147,9 +139,10 @@ def check_interactive(app):
 
     # no Reformat needed: connected directly, None
     other = app.createNode(MERGE)
-    natronheadless.check(other.connectInputWithReformat(input_index(other, "B"), rect) is None,
+    other_b = natronheadless.input_index(other, "B")
+    natronheadless.check(other.connectInputWithReformat(other_b, rect) is None,
                          "a Reformat was inserted for a first input")
-    natronheadless.check(other.getInput(input_index(other, "B")) == rect, "the first input was not connected")
+    natronheadless.check(other.getInput(other_b) == rect, "the first input was not connected")
     # a connection that is not possible (A is connected): ValueError, no Reformat created
     count = len(app.getChildren())
     try:

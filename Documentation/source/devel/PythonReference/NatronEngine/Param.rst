@@ -15,8 +15,11 @@ panel of a node. See :ref:`details here<paramdetails>`.
 Functions
 ^^^^^^^^^
 
+- def :meth:`beginCurvesChanges<NatronEngine.Param.beginCurvesChanges>` ()
 - def :meth:`copy<NatronEngine.Param.copy>` (param[, dimension=-1])
 - def :meth:`curve<NatronEngine.Param.curve>` (time[, dimension=0])
+- def :meth:`curvesChanges<NatronEngine.Param.curvesChanges>` ()
+- def :meth:`endCurvesChanges<NatronEngine.Param.endCurvesChanges>` ()
 - def :meth:`getAddNewLine<NatronEngine.Param.getAddNewLine>` ()
 - def :meth:`getCanAnimate<NatronEngine.Param.getCanAnimate>` ()
 - def :meth:`getEvaluateOnChange<NatronEngine.Param.getEvaluateOnChange>` ()
@@ -201,6 +204,38 @@ Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 
+.. method:: Param.beginCurvesChanges()
+
+Starts a bracket of changes of the curves of the parameter: its keyframes, or the control points
+of a :doc:`ParametricParam`. Until :func:`endCurvesChanges()<NatronEngine.Param.endCurvesChanges>`
+ends the outermost bracket:
+
+    * the automatic derivatives of the keyframes (Smooth, Catmull-Rom, Cubic, Horizontal...) are computed
+      once, when the parameter is read or at the end of the bracket, instead of at each keyframe set. The
+      keyframes of a run of Cubic keyframes depend on all the others: set one by one, n of them take a
+      time proportional to n squared, and in a bracket a time proportional to n;
+    * the changes of the parameter are one change: its callbacks (the onParamChanged callback, the
+      instance changed action of an OpenFX plug-in) are called once, at the end of the bracket.
+
+The parameter itself gives the same values and keyframes inside the bracket as without it. The other
+parameters whose expressions depend on it, and the renders, see its changes at the end of the bracket.
+
+Brackets nest, and each one must be ended. :func:`curvesChanges()<NatronEngine.Param.curvesChanges>`
+does it in a ``with`` block, which ends the bracket also when the block raises an exception.
+
+.. warning::
+
+    A bracket that is never ended keeps every later change of the parameter from being reported, the
+    changes made by the user in the interface included: its callbacks aren't called, and the renders
+    don't see the changes. Use :func:`curvesChanges()<NatronEngine.Param.curvesChanges>` rather than
+    a pair of calls.
+
+The Python scripts of projects and PyPlugs that Natron writes put the keyframes and control points of
+each parameter in such a bracket, a ``with param.curvesChanges():`` block.
+
+.. versionadded:: 2.6
+
+
 .. method:: Param.copy(other [, dimension=-1])
 
     :param other: :class:`Param`
@@ -248,6 +283,34 @@ This function returns **True** upon success and **False** otherwise.
         The value is constant between keyframes: it is never interpolated.
         To get the string itself, use
         :func:`getValueAtTime()<NatronEngine.StringParamBase.getValueAtTime>`.
+
+
+.. method:: Param.curvesChanges()
+
+    :rtype: :class:`CurvesChanges<NatronEngine.CurvesChanges>`
+
+Returns a context manager for a ``with`` block: the block is a bracket of
+:func:`beginCurvesChanges()<NatronEngine.Param.beginCurvesChanges>`, ended when the block ends, also
+when it raises an exception::
+
+    import math
+
+    import NatronEngine
+
+    with param.curvesChanges():
+        for i in range(10000):
+            param.setValueAtTime(math.sin(i * 0.1), i)
+            param.setInterpolationAtTime(i, NatronEngine.Natron.KeyframeTypeEnum.eKeyframeTypeCubic)
+
+.. versionadded:: 2.6
+
+.. method:: Param.endCurvesChanges()
+
+Ends a bracket of :func:`beginCurvesChanges()<NatronEngine.Param.beginCurvesChanges>`: at the end
+of the outermost one, the derivatives of the keyframes are computed, and the callbacks of the parameter
+are called once for the changes made in the brackets. Raises :class:`RuntimeError` if no bracket is open.
+
+.. versionadded:: 2.6
 
 
 .. method:: Param.getAddNewLine()

@@ -92,6 +92,7 @@ askInsertReformat(QWidget* parent,
     QMessageBox question(QMessageBox::Question, title, text, QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel,
                          parent, Qt::Dialog | Qt::MSWindowsFixedSizeDialogHint);
     Gui::setQMessageBoxAppropriateFont(&question);
+    GuiTest::setMessageBoxTitle(&question, title);
     question.button(QMessageBox::Yes)->setText( QCoreApplication::translate("NodeGraph", "Insert a Reformat") );
     question.button(QMessageBox::No)->setText( QCoreApplication::translate("NodeGraph", "Connect anyway") );
     question.setDefaultButton(QMessageBox::Yes);
@@ -496,7 +497,10 @@ NodeGraph::mouseReleaseEvent(QMouseEvent* e)
         scene()->update();
     } else if (state == eEventStateDraggingNode) {
         if ( !_imp->_hasMovedOnce ) {
-            if ( modCASIsControl(e) ) { // control-click is the same as double-click, see NodeGraph::mouseDoubleClickEvent
+            // control-click is the same as double-click, see NodeGraph::mouseDoubleClickEvent; so is a click, with the
+            // preference, but not a Shift+click, which changes the selection
+            const bool singleClick = !modifierHasShift(e) && appPTR->getCurrentSettings()->isSingleClickOpeningSettingsPanel();
+            if ( modCASIsControl(e) || singleClick ) {
                 NodeGui* nearbyNode;
                 Edge* nearbyEdge;
                 NearbyItemEnum nearbyItemCode = hasItemNearbyMouse(e->pos(), &nearbyNode, &nearbyEdge);
@@ -711,7 +715,7 @@ NodeGraph::onAutoScrollTimerTriggered()
     bool isAutoScrollEnabled = appPTR->getCurrentSettings()->isAutoScrollEnabled();
 
     if (isAutoScrollEnabled) {
-        QPointF cursorPos = mapToScene( mapFromGlobal( GuiTest::cursorPos() ) );
+        QPointF cursorPos = cursorScenePos();
         scrollViewIfNeeded(cursorPos);
     }
 }

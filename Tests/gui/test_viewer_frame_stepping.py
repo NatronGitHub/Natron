@@ -9,7 +9,6 @@
 # stop it; after a colour change during a playback then K at once, the viewer shows the new colour.
 # At each frame, the viewer displays the image of that frame: a constant whose grey value is animated (keyframes 0, 0.3
 # and 0.9 at frames 1, 4 and 10).
-# NatronGuiTest: timeout 300 (about 55 s in a Release build on the Linux CI; a Debug build takes about twice that)
 import time
 
 import NatronEngine

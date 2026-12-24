@@ -175,7 +175,11 @@ also in the right-click menu of the Viewer:
      - Show or hide the transform handle of the selected shapes
 
 All these shortcuts can be changed in
-**Edit > Preferences > User Interface > Shortcut Editor**.
+**Edit > Preferences > User Interface > Shortcut Editor**. The tooltip of each
+tool gives the shortcut of its group as it was when the node's tools appeared
+in the Viewer: a change made later in the Shortcut Editor shows in the
+tooltips of the nodes created afterwards, and in all of them once the project
+is reopened.
 
 The buttons above the Viewer
 ----------------------------
@@ -218,13 +222,13 @@ which you can change later in the **Stroke** tab of the Properties panel.
   when a paint tool is used.
 
 Paint strokes of projects made with Natron 2.5 and earlier keep the brush they
-were painted with. A few of them render differently:
+were painted with, and their Clone and Reveal strokes keep the filtering of
+Natron 2.5 where they scale their source down: their **Downscale Filtering** is
+*Supersampling* (new strokes get *Exact*). A few of them render differently:
 
 - Smear strokes now smear (in Natron 2.5 they had no visible effect).
 - A solid stroke with a blending mode such as *multiply* now changes the image
   only inside the stroke.
-- A Clone or Reveal stroke that scales its source down gets the *Exact*
-  **Downscale Filtering**.
 
 In the Viewer, the brush is drawn as a circle around the cursor. Hold
 :kbd:`Shift` and drag to change the brush size, and :kbd:`Ctrl+Shift`
@@ -286,7 +290,13 @@ tabs) apply to the selected items.
   feather), and leaves the image unchanged outside it.
 - The **+** and **-** buttons under the list add a layer and remove the
   selected items. Right-click an item to add a layer, delete, cut, copy, paste
-  or duplicate items.
+  or duplicate items. Copy and paste work within the list of one node only:
+  to reuse the shapes of a Roto node in another one, copy the whole node in
+  the Node Graph (:kbd:`Ctrl+C`, :kbd:`Ctrl+V`) and delete the shapes that the
+  copy doesn't need. Asked on the pixls.us forum: `How can i copy one roto
+  selection from one roto node to another roto node
+  <https://discuss.pixls.us/t/how-can-i-copy-one-roto-selection-from-one-roto-node-to-another-roto-node/47379>`__,
+  by iemby.
 - The **Spline keyframe** row above the list shows the keyframes of the
   selected shapes, with buttons to go to the previous or next keyframe, to add
   or remove a keyframe at the current frame, and to remove all the animation of

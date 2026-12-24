@@ -43,6 +43,7 @@
 #include <QUndoStack>
 
 #include "Engine/CLArgs.h"
+#include "Engine/NatronQSettings.h"
 #include "Engine/Project.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
@@ -53,6 +54,7 @@
 #include "Engine/NodeSerialization.h"
 #include "Engine/Plugin.h"
 #include "Engine/ProcessHandler.h"
+#include "Engine/ProjectGuiSerialization.h"
 #include "Engine/Settings.h"
 #include "Engine/DiskCacheNode.h"
 #include "Engine/KnobFile.h"
@@ -76,6 +78,7 @@
 #include "Gui/ProgressPanel.h"
 #include "Gui/ViewerTab.h"
 #include "Gui/SplashScreen.h"
+#include "Gui/SpinBox.h" // KnobSpinBox::endKeptEdits()
 #include "Gui/ScriptEditor.h"
 #include "Gui/ViewerGL.h"
 
@@ -250,19 +253,10 @@ GuiAppInstance::deletePreviewProvider()
             _imp->_previewProvider->viewerNodeInternal.reset();
         }
 
-#ifndef NATRON_ENABLE_IO_META_NODES
-        for (std::map<std::string, NodePtr>::iterator it =
-                 _imp->_previewProvider->readerNodes.begin();
-             it != _imp->_previewProvider->readerNodes.end(); ++it) {
-            it->second->destroyNode(true, false);
-        }
-        _imp->_previewProvider->readerNodes.clear();
-#else
         if (_imp->_previewProvider->readerNode) {
             _imp->_previewProvider->readerNode->destroyNode(true, false);
             _imp->_previewProvider->readerNode.reset();
         }
-#endif
 
         _imp->_previewProvider.reset();
     }
@@ -358,7 +352,7 @@ GuiAppInstance::loadInternal(const CLArgs& cl,
     // updates come from the sources it was built from
     const bool develBuild = QString::fromUtf8(NATRON_DEVELOPMENT_STATUS) == QString::fromUtf8(NATRON_DEVELOPMENT_DEVEL);
     if ( !appPTR->isTestMode() && !develBuild ) {
-        QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        NatronQSettings settings;
         if ( !settings.contains( QString::fromUtf8("checkForUpdates") ) ) {
             const std::string title = tr("Updates").toStdString();
             const std::string question = tr("Do you want %1 to check for updates "
@@ -837,6 +831,25 @@ GuiAppInstance::loadProjectGui(bool isAutosave, PortableBinaryIArchive & archive
 }
 
 void
+GuiAppInstance::loadProjectGui(const ProjectGuiSerialization& obj) const
+{
+    if (_imp->_gui) {
+        _imp->_gui->loadProjectGui(obj);
+    }
+}
+
+bool
+GuiAppInstance::getProjectGuiSerialization(ProjectGuiSerialization* obj) const
+{
+    if (!_imp->_gui) {
+        return false;
+    }
+    _imp->_gui->saveProjectGui(obj);
+
+    return true;
+}
+
+void
 GuiAppInstance::saveProjectGui(boost::archive::xml_oarchive & archive)
 {
     if (_imp->_gui) {
@@ -1277,6 +1290,15 @@ GuiAppInstance::isRenderStatsActionChecked() const
 }
 
 bool
+GuiAppInstance::saveTemp(const std::string& filename,
+                         ProjectFileFormatEnum format)
+{
+    KnobSpinBox::endKeptEdits(0);
+
+    return AppInstance::saveTemp(filename, format);
+}
+
+bool
 GuiAppInstance::save(const std::string& filename,
                      ProjectFileFormatEnum format)
 {
@@ -1356,6 +1378,7 @@ GuiAppInstance::chooseMissingPluginsAction(const QString& projectFile,
     const QString shown = nodesForDialog(list.split( QLatin1Char('\n') ), &details);
     QMessageBox box(QMessageBox::Warning, title, text + QString::fromUtf8("\n\n") + shown + QString::fromUtf8("\n\n") + question,
                     QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel, _imp->_gui);
+    GuiTest::setMessageBoxTitle(&box, title);
     if ( !details.isEmpty() ) {
         box.setDetailedText(details);
     }
@@ -1413,6 +1436,7 @@ GuiAppInstance::showPluginVersionsReport(const QString& projectFile,
     const QString shown = nodesForDialog(lines, &details);
     QMessageBox box(QMessageBox::Information, title, text + QString::fromUtf8("\n\n") + shown + QString::fromUtf8("\n\n") + note,
                     QMessageBox::Ok, _imp->_gui);
+    GuiTest::setMessageBoxTitle(&box, title);
     if ( !details.isEmpty() ) {
         box.setDetailedText(details);
     }

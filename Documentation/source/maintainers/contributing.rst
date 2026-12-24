@@ -213,11 +213,13 @@ OSMesa renders
 openfx-misc's Shadertoy on the CPU, through OSMesa (llvmpipe, and softpipe if it can be
 selected), and compares them with ``Tests/data/osmesa/*.pfm`` (largest difference 0.001). This
 is what tests an OSMesa, Mesa or LLVM upgrade of the packages. The tests are skipped without
-Shadertoy or with a Shadertoy built without OSMesa (as in ``ci.yml``), and fail instead with
+Shadertoy or with a Shadertoy built without OSMesa, and fail instead with
 ``NATRON_TESTS_REQUIRE_OSMESA=1``, which ``tools/jenkins/common.sh`` sets for the release
-builds. After an intended change of the renders (never to hide an OSMesa regression), write new
-ones with ``NATRON_TESTS_OSMESA_OUTPUT_DIR=<dir> Tests --gtest_filter='ShadertoyOSMesaTest.*'``,
-look at them, and copy them to ``Tests/data/osmesa/``.
+builds, and ``ci.yml`` for its Linux and Windows jobs, whose ``natron_testing`` openfx-misc
+has the OSMesa Shadertoy. After an intended change of the renders (never to hide an OSMesa
+regression), write new ones with
+``NATRON_TESTS_OSMESA_OUTPUT_DIR=<dir> Tests --gtest_filter='ShadertoyOSMesaTest.*'``, look at
+them, and copy them to ``Tests/data/osmesa/``.
 
 Debugging and profiling
 -----------------------
@@ -383,11 +385,16 @@ are the current good first issues.
 Building this manual
 --------------------
 
-The documentation is `Sphinx <https://www.sphinx-doc.org/>`_ using the Read the
-Docs theme; sources are under ``Documentation/source``. Install the Python
-requirements in a virtual environment, then build the HTML with::
+The documentation is `Sphinx <https://www.sphinx-doc.org/>`_ with the `Furo
+<https://pradyunsg.me/furo/>`_ theme (Sphinx's alabaster theme when Furo is
+not installed, and in the documentation bundled with Natron); sources are under
+``Documentation/source``. Furo shows the table of contents of each page in its
+right sidebar and marks a ``.. contents::`` directive as an error, so the pages
+have none, and a Furo build stops on one. Install the Python requirements in a
+virtual environment, then build the HTML with::
 
     pip install -r Documentation/source/requirements.txt
+    python3 Documentation/source/_ext/natron_plugin_tutorials.py
     cd Documentation
     sphinx-build -b html source html
 
@@ -402,6 +409,17 @@ submodule (``Documentation/source/_ext/natron_openfx.py`` copies it into
 (``git submodule update --init libs/OpenFX``), breathe and Doxygen; without
 them, or with ``NATRON_DOCS_OPENFX=0`` (which the installers set, to keep the
 documentation bundled with Natron small), those pages are placeholders.
+
+The User Guide's tutorials end with those of the openfx-misc plug-ins, the
+``*-tutorial.md`` files of openfx-misc at the commit of
+``Documentation/openfx-misc.commit`` (bumped as a submodule would be).
+``natron_plugin_tutorials.py`` fetches them with git and copies them, with
+their figures, into ``guide/plugin-tutorials/`` (which git ignores); Read the
+Docs runs it before each build. ``--source DIR`` copies them from a checkout
+of openfx-misc instead. MyST (``myst-parser``) reads these Markdown pages.
+Without network access, without ``myst-parser`` (as in the documentation
+bundled with Natron), or before the script is run, a short page that says
+where the tutorials are takes their place.
 
 Use Doxygen 1.17 or earlier (Read the Docs uses the Doxygen of Ubuntu 22.04,
 1.9.1). Doxygen 1.18 writes the suite function pointers in a form that breathe

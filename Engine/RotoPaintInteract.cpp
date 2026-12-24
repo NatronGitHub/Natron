@@ -305,7 +305,7 @@ RotoPaintInteract::drawArrow(double centerX,
     QPointF bottom(0., -arrowLenght);
     QPointF top(0, arrowLenght);
     ///the arrow head is 4 pixels long and kTransformArrowWidth * 2 large
-    double screenPixelRatio = p->publicInterface->getCurrentViewportForOverlays()->getScreenPixelRatio();
+    double screenPixelRatio = getOverlayScreenPixelRatio();
     glLineWidth(1 * screenPixelRatio);
     glBegin(GL_LINES);
     glVertex2f( top.x(), top.y() );
@@ -373,9 +373,7 @@ void
 RotoPaintInteract::drawSelectedCpsBBOX()
 {
     const QRectF bbox = getSelectedCpsBBoxWithMargin();
-    std::pair<double, double> pixelScale;
-
-    p->publicInterface->getCurrentViewportForOverlays()->getPixelScale(pixelScale.first, pixelScale.second);
+    const std::pair<double, double> pixelScale = getOverlayPixelScale();
 
     {
         GLProtectAttrib a(GL_HINT_BIT | GL_ENABLE_BIT | GL_LINE_BIT | GL_POINT_BIT | GL_COLOR_BUFFER_BIT | GL_CURRENT_BIT | GL_TRANSFORM_BIT);
@@ -389,7 +387,7 @@ RotoPaintInteract::drawSelectedCpsBBOX()
         QPointF topLeft = bbox.topLeft();
         QPointF btmRight = bbox.bottomRight();
 
-        double screenPixelRatio = p->publicInterface->getCurrentViewportForOverlays()->getScreenPixelRatio();
+        double screenPixelRatio = getOverlayScreenPixelRatio();
 
         if (hoverState == eHoverStateBbox) {
             glColor4f(0.9, 0.5, 0, 1.);
@@ -927,12 +925,31 @@ RotoPaintInteract::boxComesBeforeCurve(const BezierPtr& curve,
     return false;
 }
 
+std::pair<double, double>
+RotoPaintInteract::getOverlayPixelScale() const
+{
+    std::pair<double, double> pixelScale(1., 1.);
+    OverlaySupport* viewport = p->publicInterface->getCurrentViewportForOverlays();
+
+    if (viewport) {
+        viewport->getPixelScale(pixelScale.first, pixelScale.second);
+    }
+
+    return pixelScale;
+}
+
+double
+RotoPaintInteract::getOverlayScreenPixelRatio() const
+{
+    OverlaySupport* viewport = p->publicInterface->getCurrentViewportForOverlays();
+
+    return viewport ? viewport->getScreenPixelRatio() : 1.;
+}
+
 QRectF
 RotoPaintInteract::getSelectedCpsBBoxWithMargin() const
 {
-    std::pair<double, double> pixelScale;
-
-    p->publicInterface->getCurrentViewportForOverlays()->getPixelScale(pixelScale.first, pixelScale.second);
+    const std::pair<double, double> pixelScale = getOverlayPixelScale();
     const double marginX = kSelectedCpsBboxMargin * pixelScale.first;
     const double marginY = kSelectedCpsBboxMargin * pixelScale.second;
 
@@ -1283,9 +1300,7 @@ bool
 RotoPaintInteract::isNearbySelectedCpsCrossHair(const QPointF & pos) const
 {
     const QRectF bbox = getSelectedCpsBBoxWithMargin();
-    std::pair<double, double> pixelScale;
-
-    p->publicInterface->getCurrentViewportForOverlays()->getPixelScale(pixelScale.first, pixelScale.second);
+    const std::pair<double, double> pixelScale = getOverlayPixelScale();
 
     double xHairMidSizeX = kXHairSelectedCpsBox * pixelScale.first;
     double xHairMidSizeY = kXHairSelectedCpsBox * pixelScale.second;
@@ -1795,9 +1810,7 @@ BezierPtr RotoPaintInteract::getBezierBeingBuild() const
 bool
 RotoPaintInteract::smoothSelectedCurve()
 {
-    std::pair<double, double> pixelScale;
-
-    p->publicInterface->getCurrentViewportForOverlays()->getPixelScale(pixelScale.first, pixelScale.second);
+    const std::pair<double, double> pixelScale = getOverlayPixelScale();
     RotoContextPtr context = p->publicInterface->getNode()->getRotoContext();
     double time = context->getTimelineCurrentTime();
     std::list<SmoothCuspUndoCommand::SmoothCuspCurveData> datas;
@@ -1837,9 +1850,7 @@ RotoPaintInteract::smoothSelectedCurve()
 bool
 RotoPaintInteract::cuspSelectedCurve()
 {
-    std::pair<double, double> pixelScale;
-
-    p->publicInterface->getCurrentViewportForOverlays()->getPixelScale(pixelScale.first, pixelScale.second);
+    const std::pair<double, double> pixelScale = getOverlayPixelScale();
     RotoContextPtr context = p->publicInterface->getNode()->getRotoContext();
     double time = context->getTimelineCurrentTime();
     std::list<SmoothCuspUndoCommand::SmoothCuspCurveData> datas;
@@ -1952,8 +1963,7 @@ RotoPaintInteract::moveSelectedCpsWithKeyArrows(int x,
     }
 
     if ( !points.empty() ) {
-        std::pair<double, double> pixelScale;
-        p->publicInterface->getCurrentViewportForOverlays()->getPixelScale(pixelScale.first, pixelScale.second);
+        const std::pair<double, double> pixelScale = getOverlayPixelScale();
         double time = p->publicInterface->getCurrentTime();
 
         p->publicInterface->pushUndoCommand( new MoveControlPointsUndoCommand(shared_from_this(), points, (double)x * pixelScale.first,

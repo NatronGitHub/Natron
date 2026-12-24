@@ -26,16 +26,19 @@
 #include "Knob.h"
 #include "KnobImpl.h"
 
-#include <algorithm> // min, max
+#include <algorithm> // min, max, find
 #include <atomic>
 #include <cassert>
 #include <stdexcept>
 #include <sstream> // stringstream
 #include <cctype> // isspace
 #include <set>
+#include <utility>
+#include <cmath> // floor, fabs, nearbyint, nextafter
 #include <cstring> // memcpy
 #include <iostream>
 #include <memory>
+#include <mutex>
 
 #include <QDataStream>
 #include <QEvent>
@@ -45,6 +48,8 @@
 #include <QThread>
 #include <QDebug>
 #include <QPointer>
+#include <QRegularExpression>
+#include <QStringList>
 
 #include "Global/GlobalDefines.h"
 
@@ -59,9 +64,11 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/LibraryBinary.h"
 #include "Engine/EffectInstance.h"
+#include "Engine/ExpressionNodeNames.h"
 #include "Engine/Node.h"
 #include "Engine/ParallelRenderArgs.h"
 #include "Engine/Project.h"
+#include "Engine/PythonObjectRef.h"
 #include "Engine/StringAnimationManager.h"
 #include "Engine/TLSHolder.h"
 #include "Engine/TimeLine.h"
@@ -72,6 +79,18 @@
 #include "Engine/ViewerInstance.h"
 
 #include "Engine/EngineFwd.h"
+
+// ThreadSanitizer builds (NATRON_SANITIZE=thread): see postToHolderThread() below
+#if defined(__SANITIZE_THREAD__)
+#define NATRON_KNOB_TSAN_ANNOTATIONS
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define NATRON_KNOB_TSAN_ANNOTATIONS
+#endif
+#endif
+#ifdef NATRON_KNOB_TSAN_ANNOTATIONS
+#include <sanitizer/tsan_interface.h>
+#endif
 
 NATRON_NAMESPACE_ENTER
 
@@ -447,7 +466,11 @@ typedef std::vector<CurvePtr> CurvesMap;
 
 struct Expr
 {
-    std::string expression; //< the one modified by Natron
+    // the compiled function of the expression, expressionN(frame, view), which returns its value; null if it is invalid.
+    // It was an attribute of the parameter's Python object (app1.Node.param.expression0), which a parameter that a
+    // project or a script named after another attribute of its node (a method of Effect such as getParam) does not
+    // have: its expressions always failed, in Natron 2.5 too (#2615). The GIL must be held to use it.
+    PythonObjectRef function;
     std::string originalExpression; //< the one input by the user
     std::string exprInvalid;
     bool hasRet;
@@ -458,7 +481,7 @@ struct Expr
     //PyObject* code;
 
     Expr()
-        : expression(), originalExpression(), exprInvalid(), hasRet(false) /*, code(0)*/ {}
+        : function(), originalExpression(), exprInvalid(), hasRet(false) /*, code(0)*/ {}
 };
 
 struct KnobHelperPrivate
@@ -504,6 +527,28 @@ struct KnobHelperPrivate
     int dimension;
     /* the keys for a specific dimension*/
     CurvesMap curves;
+
+    // The brackets of changes of the curves (KnobHelper::beginCurvesChanges()), opened by curvesChangesThread, and the
+    // value changes that its thread made in them, reported when the outermost one ends
+    mutable QMutex curvesChangesMutex;
+    int curvesChangesBrackets = 0;
+    QThread* curvesChangesThread = nullptr;
+    std::set<int> curvesChangesDimensions;
+    double curvesChangesTime = 0.;
+    ViewSpec curvesChangesView;
+    ValueChangedReasonEnum curvesChangesReason = eValueChangedReasonNatronInternalEdited;
+    ValueChangedReasonEnum curvesChangesOriginalReason = eValueChangedReasonNatronInternalEdited;
+    // the copies of the curves to the GUI curves (guiCurveCloneInternalCurve()) deferred to the end of the brackets,
+    // by dimension: one copy of each curve instead of one per change
+    struct GuiCurveClone
+    {
+        CurveChangeReason curveChangeReason;
+        ViewSpec view;
+        ValueChangedReasonEnum reason;
+    };
+    std::map<int, GuiCurveClone> curvesChangesGuiClones;
+    // the GUI curves, in the brackets too: a command of the interface changes them with the internal curves, key by key
+    std::vector<CurvePtr> curvesChangesGuiCurves;
 
     ////curve links
     ///A slave link CANNOT be master at the same time (i.e: if _slaveLinks[i] != NULL  then _masterLinks[i] == NULL )
@@ -653,7 +698,9 @@ struct KnobHelperPrivate
         }
     }
 
-    void parseListenersFromExpression(int dimension);
+    // logFailure: whether a failure of the script is logged (qDebug); not for an expression whose trial already
+    // failed, whose error it is and which keeps it (a re-check would log it again each time)
+    void parseListenersFromExpression(int dimension, bool logFailure);
 
     std::string declarePythonVariables(bool addTab, int dimension, const std::string& expression);
 
@@ -734,8 +781,33 @@ KnobHelper::getExpressionRecursionLevel() const
 void
 KnobHelper::deleteKnob()
 {
+    KnobHolder* holder = getHolder();
+
+    // The parameters of a group or a page go first: each of them checks the invalid expressions again once it is gone
+    // (KnobHolder::deleteKnob()), and the expressions that read this knob must not be checked while it is still here.
+    if (holder) {
+        KnobGroup* isGrp =  dynamic_cast<KnobGroup*>(this);
+        KnobPage* isPage = dynamic_cast<KnobPage*>(this);
+        if (isGrp) {
+            KnobsVec children = isGrp->getChildren();
+            for (KnobsVec::iterator it = children.begin(); it != children.end(); ++it) {
+                holder->deleteKnob(it->get(), true);
+            }
+        } else if (isPage) {
+            KnobsVec children = isPage->getChildren();
+            for (KnobsVec::iterator it = children.begin(); it != children.end(); ++it) {
+                holder->deleteKnob(it->get(), true);
+            }
+        }
+    }
+
     KnobI::ListenerDimsMap listenersCpy;
     getListeners(listenersCpy); // under mastersMutex, which guards the listeners
+    // The expressions that read this knob keep their text but no longer depend on it. They are checked again once it
+    // has left its holder and Python (KnobHolder::deleteKnob()): before, they still found it, became valid and
+    // depended on it again, and the dependency outlived it. Before unSlave() below, which removes the listener of a
+    // dimension that is also linked to this knob, with its expression's dependency still there.
+    removeDependenciesOfListeners();
 
     for (ListenerDimsMap::iterator it = listenersCpy.begin(); it != listenersCpy.end(); ++it) {
         KnobIPtr knob = it->first.lock();
@@ -752,11 +824,6 @@ KnobHelper::deleteKnob()
         }
     }
 
-    KnobHolder* holder = getHolder();
-    if ( holder && holder->getApp() ) {
-        holder->getApp()->recheckInvalidExpressions();
-    }
-
     for (int i = 0; i < getDimension(); ++i) {
         clearExpression(i, true);
     }
@@ -764,28 +831,21 @@ KnobHelper::deleteKnob()
     resetParent();
 
     if (holder) {
-        KnobGroup* isGrp =  dynamic_cast<KnobGroup*>(this);
-        KnobPage* isPage = dynamic_cast<KnobPage*>(this);
-        if (isGrp) {
-            KnobsVec children = isGrp->getChildren();
-            for (KnobsVec::iterator it = children.begin(); it != children.end(); ++it) {
-                _imp->holder->deleteKnob(it->get(), true);
-            }
-        } else if (isPage) {
-            KnobsVec children = isPage->getChildren();
-            for (KnobsVec::iterator it = children.begin(); it != children.end(); ++it) {
-                _imp->holder->deleteKnob(it->get(), true);
-            }
-        }
-
         EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
         if (effect) {
             if ( useHostOverlayHandle() ) {
                 effect->getNode()->removePositionHostOverlay(this);
             }
-            effect->getNode()->removeParameterFromPython( getName() );
-            if ( getPythonName() != getName() ) {
-                effect->getNode()->removeParameterFromPython( getPythonName() );
+            // only the attributes that are this parameter (#2615): not that of another parameter, whose script name is
+            // this parameter's Python name (KnobI::getPythonName(), that of an OpenFX parameter); nor another
+            // attribute, which removeParameterFromPython() leaves too
+            const NodePtr node = effect->getNode();
+            if (node->getPythonAttribute( getName(), getName() ) == Node::ePythonAttributeParam) {
+                node->removeParameterFromPython( getName() );
+            }
+            if ( ( getPythonName() != getName() ) &&
+                 (node->getPythonAttribute( getPythonName(), getName() ) == Node::ePythonAttributeParam) ) {
+                node->removeParameterFromPython( getPythonName() );
             }
         }
     }
@@ -1758,6 +1818,15 @@ KnobHelper::guiCurveCloneInternalCurve(CurveChangeReason curveChangeReason,
     }
     KnobGuiIPtr hasGui = getKnobGuiPointer();
     if (hasGui) {
+        {
+            // in a bracket of changes of the curves: copied once, at its end
+            QMutexLocker l(&_imp->curvesChangesMutex);
+            if ( (_imp->curvesChangesBrackets > 0) && ( _imp->curvesChangesThread == QThread::currentThread() ) ) {
+                _imp->curvesChangesGuiClones[dimension] = KnobHelperPrivate::GuiCurveClone{curveChangeReason, view, reason};
+
+                return;
+            }
+        }
         CurvePtr guicurve = hasGui->getCurve(view, dimension);
         assert(guicurve);
         guicurve->clone( *(_imp->curves[dimension]) );
@@ -1876,6 +1945,121 @@ KnobHelper::endChanges()
 }
 
 void
+KnobHelper::beginCurvesChanges()
+{
+    {
+        QMutexLocker l(&_imp->curvesChangesMutex);
+        if (_imp->curvesChangesBrackets++ == 0) {
+            _imp->curvesChangesThread = QThread::currentThread();
+            KnobGuiIPtr hasGui = getKnobGuiPointer();
+            if (hasGui) {
+                for (int i = 0; i < (int)_imp->curves.size(); ++i) {
+                    CurvePtr guiCurve = hasGui->getCurve(ViewIdx(0), i);
+                    if (guiCurve) {
+                        guiCurve->beginChanges();
+                        _imp->curvesChangesGuiCurves.push_back(guiCurve);
+                    }
+                }
+            }
+        }
+    }
+    for (const CurvePtr& curve : _imp->curves) {
+        if (curve) {
+            curve->beginChanges();
+        }
+    }
+}
+
+bool
+KnobHelper::endCurvesChanges()
+{
+    std::set<int> dimensions;
+    double time;
+    ViewSpec view;
+    ValueChangedReasonEnum reason;
+    ValueChangedReasonEnum originalReason;
+    std::map<int, KnobHelperPrivate::GuiCurveClone> guiClones;
+    std::vector<CurvePtr> guiCurves;
+    {
+        QMutexLocker l(&_imp->curvesChangesMutex);
+        if (_imp->curvesChangesBrackets <= 0) {
+            return false;
+        }
+        if (--_imp->curvesChangesBrackets == 0) {
+            _imp->curvesChangesThread = nullptr;
+            dimensions.swap(_imp->curvesChangesDimensions);
+            guiClones.swap(_imp->curvesChangesGuiClones);
+            guiCurves.swap(_imp->curvesChangesGuiCurves);
+        }
+        time = _imp->curvesChangesTime;
+        view = _imp->curvesChangesView;
+        reason = _imp->curvesChangesReason;
+        originalReason = _imp->curvesChangesOriginalReason;
+    }
+    for (const CurvePtr& curve : _imp->curves) {
+        if (curve) {
+            curve->endChanges();
+        }
+    }
+    for (const CurvePtr& guiCurve : guiCurves) {
+        guiCurve->endChanges();
+    }
+    for (const auto& clone : guiClones) {
+        guiCurveCloneInternalCurve(clone.second.curveChangeReason, clone.second.view, clone.first, clone.second.reason);
+    }
+    // the bracket is closed: a change made by the handlers is reported at once
+    if ( !dimensions.empty() ) {
+        reportValueChange(dimensions, time, view, reason, originalReason);
+    }
+
+    return true;
+}
+
+static bool sameViewSpec(ViewSpec a, ViewSpec b);
+
+bool
+KnobHelper::collectCurvesChange(const std::set<int>& dimensions,
+                                double time,
+                                ViewSpec view,
+                                ValueChangedReasonEnum reason,
+                                ValueChangedReasonEnum originalReason)
+{
+    std::set<int> previous;
+    double previousTime;
+    ViewSpec previousView;
+    ValueChangedReasonEnum previousReason;
+    ValueChangedReasonEnum previousOriginalReason;
+    {
+        QMutexLocker l(&_imp->curvesChangesMutex);
+        if ( (_imp->curvesChangesBrackets == 0) || ( _imp->curvesChangesThread != QThread::currentThread() ) ) {
+            return false;
+        }
+        // a change with other reasons or another view: the changes collected before it are reported first, as
+        // KnobDimensionsChange_RAII does
+        if ( !_imp->curvesChangesDimensions.empty() &&
+             ( (_imp->curvesChangesReason != reason) || (_imp->curvesChangesOriginalReason != originalReason) ||
+               !sameViewSpec(_imp->curvesChangesView, view) ) ) {
+            previous.swap(_imp->curvesChangesDimensions);
+            previousTime = _imp->curvesChangesTime;
+            previousView = _imp->curvesChangesView;
+            previousReason = _imp->curvesChangesReason;
+            previousOriginalReason = _imp->curvesChangesOriginalReason;
+        }
+        _imp->curvesChangesDimensions.insert( dimensions.begin(), dimensions.end() );
+        _imp->curvesChangesTime = time;
+        _imp->curvesChangesView = view;
+        _imp->curvesChangesReason = reason;
+        _imp->curvesChangesOriginalReason = originalReason;
+    }
+    if ( !previous.empty() ) {
+        // outside the bracket: reported at once
+        reportValueChangeNow(previous, previousTime, previousView, previousReason, previousOriginalReason);
+    }
+
+    return true;
+}
+
+void
 KnobHelper::blockValueChanges()
 {
     QMutexLocker k(&_imp->valueChangedBlockedMutex);
@@ -1948,6 +2132,21 @@ KnobHelper::reportValueChange(const std::set<int>& dimensions,
                               ValueChangedReasonEnum reason,
                               ValueChangedReasonEnum originalReason)
 {
+    // in a bracket of changes of the curves (beginCurvesChanges()): reported once, at its end
+    if ( collectCurvesChange(dimensions, time, view, reason, originalReason) ) {
+        return false;
+    }
+
+    return reportValueChangeNow(dimensions, time, view, reason, originalReason);
+}
+
+bool
+KnobHelper::reportValueChangeNow(const std::set<int>& dimensions,
+                                 double time,
+                                 ViewSpec view,
+                                 ValueChangedReasonEnum reason,
+                                 ValueChangedReasonEnum originalReason)
+{
     assert( !dimensions.empty() );
     AppInstancePtr app;
 
@@ -1984,7 +2183,7 @@ KnobHelper::reportValueChange(const std::set<int>& dimensions,
     }
 
     return ret;
-} // KnobHelper::reportValueChange
+} // KnobHelper::reportValueChangeNow
 
 bool
 KnobHelper::evaluateValueChange(int dimension,
@@ -2513,11 +2712,24 @@ bool
 KnobHelper::hasAnimation() const
 {
     for (int i = 0; i < getDimension(); ++i) {
-        if (getKeyFramesCount(ViewIdx(0), i) > 0) {
+        if (getKeyFramesCount(ViewIdx(0), i) > 0) { // a linked dimension has the keys of its master (getCurve())
             return true;
         }
-        if ( !getExpression(i).empty() ) {
-            return true;
+        // the expression of the dimension, else that of the dimension it is linked to (slaveTo()), whose value it has
+        KnobIPtr master; // keeps the knob being looked at alive
+        const KnobI* knob = this;
+        int knobDimension = i;
+        for (;;) {
+            if ( !knob->getExpression(knobDimension).empty() ) {
+                return true;
+            }
+            std::pair<int, KnobIPtr> linkedTo = knob->getMaster(knobDimension);
+            if ( !linkedTo.second || (linkedTo.first < 0) ) {
+                break;
+            }
+            master = linkedTo.second;
+            knob = master.get();
+            knobDimension = linkedTo.first;
         }
     }
 
@@ -2846,6 +3058,12 @@ parseTokenFrom(int fromDim,
         if (inStringOrComment) {
             continue;
         }
+        // a method of a parameter: the token comes right after a '.'; the end of a longer name (target(), budget,
+        // thisNode.mygetValue()) is not a call of it
+        if ( (pos == 0) || (str[pos - 1] != '.') ) {
+            inputPos = pos + token.size();
+            continue;
+        }
 
         *tokenStart = pos;
         pos += token.size();
@@ -2862,7 +3080,8 @@ parseTokenFrom(int fromDim,
         }
 
         if ( pos >= str.size() ) {
-            throw std::invalid_argument("Invalid expr");
+            // the method is read, not called, at the end of the expression (f = d.get): no more calls
+            return false;
         }
 
         if (!foundMatchingToken) {
@@ -2937,20 +3156,25 @@ parseTokenFrom(int fromDim,
        The script runs at the top level, after the expression: a dimension that it can't evaluate there, such as the
        variable of a generator or a comprehension (sum(p.getValue(i) for i in range(2))), registers all the dimensions
        (-1) instead of making the script fail, which would refuse the expression. (The variable of a for statement does
-       exist there, with its last value: only that dimension is registered.)
+       exist there, with its last value: only that dimension is registered.) What is not a parameter there registers
+       nothing: an object whose get() is another method (d.get("k", 0) on a dict), or a name that doesn't exist there,
+       such as the argument of a function of the expression.
      */
     std::stringstream ss;
     ss << ".addAsDependencyOf(" << fromDim << ",thisParam," << dimension << ")\n"
        << "except Exception:\n"
-       << "    ";
+       << "    try:\n"
+       << "        ";
     const std::string toInsertTry = ss.str();
     std::stringstream ssAll;
-    ssAll << ".addAsDependencyOf(" << fromDim << ",thisParam,-1)\n";
+    ssAll << ".addAsDependencyOf(" << fromDim << ",thisParam,-1)\n"
+          << "    except Exception:\n"
+          << "        pass\n";
     const std::string toInsertAll = ssAll.str();
 
     // tokenSize = endingParenthesis - tokenStart + 1;
-    if ( (*tokenStart < 2) || (str[*tokenStart - 1] != '.') ) {
-        throw std::invalid_argument("Invalid expr");
+    if (*tokenStart < 2) {
+        throw std::invalid_argument("Invalid expr"); // nothing before the '.'
     }
 
     // Find the start of the symbol: back to an operator, a space, a comma or an opening parenthesis, bracket or brace
@@ -3154,7 +3378,19 @@ KnobHelperPrivate::declarePythonVariables(bool addTab,
         NodePtr node = effect->getNode();
         assert(node);
         ss << tabStr << "thisNode = " << node->getScriptName_mt_safe() <<  "\n";
-        ss << tabStr << "thisParam = thisNode." << name << "\n";
+        if (node->getPythonAttribute(name, name) == Node::ePythonAttributeParam) {
+            // the attribute of the node, the object that thisNode.<name> gives, as in Natron 2.5 (Param has no __eq__,
+            // and getParam() makes a new object at each call), read with getattr() for a name that is a Python keyword
+            // (Node::declarePythonFields())
+            ss << tabStr << "thisParam = " << NATRON_PYTHON_NAMESPACE::pythonGetAttr("thisNode", name) << "\n";
+        } else {
+            // by its script name: a parameter that a project or a script named after another Python attribute of its
+            // node (a method of Effect such as getParam, a node of its group) has no attribute of its own, and
+            // thisNode.<name> was that attribute, so that its expressions always failed, in Natron 2.5 too (#2615)
+            ss << tabStr << "thisParam = thisNode.getParam(\"" << name << "\")\n";
+            ss << tabStr << "if thisParam is None:\n";
+            ss << tabStr << "    thisParam = " << NATRON_PYTHON_NAMESPACE::pythonGetAttr("thisNode", name) << "\n";
+        }
         hasThisParam = true;
     } else if ( dynamic_cast<Project*>(holder) ) {
         // a parameter of the project settings: the same variables as the parameters of the nodes, but thisNode,
@@ -3200,7 +3436,8 @@ KnobHelperPrivate::declarePythonVariables(bool addTab,
 } // KnobHelperPrivate::declarePythonVariables
 
 void
-KnobHelperPrivate::parseListenersFromExpression(int dimension)
+KnobHelperPrivate::parseListenersFromExpression(int dimension,
+                                                bool logFailure)
 {
     //Extract pointers to knobs referred to by the expression
     //Our heuristic is quite simple: we replace in the python code all calls to:
@@ -3258,15 +3495,14 @@ KnobHelperPrivate::parseListenersFromExpression(int dimension)
         throw std::runtime_error("KnobHelperPrivate::parseListenersFromExpression(): cannot copy the global variables of __main__");
     }
     std::string error;
-    bool ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, NULL, globals);
+    // The script can fail where the expression itself, which validateExpression() ran in a function at the current
+    // frame, doesn't: at frame 0 (1 / frame) or at the top level. The expression is valid: it registers what the script
+    // registered before it failed (nothing, when the expression failed), and is not refused. A project load
+    // (KnobSerialization::restoreExpressions()) would skip the expressions of the knob's other dimensions.
+    if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, NULL, globals) && logFailure ) {
+        qDebug() << "the parameters that an expression reads are not all registered:" << error.c_str();
+    }
     Py_DECREF(globals);
-    if ( !error.empty() ) {
-        qDebug() << error.c_str();
-    }
-    assert(ok);
-    if (!ok) {
-        throw std::runtime_error("KnobHelperPrivate::parseListenersFromExpression(): interpretPythonScript(" + script + ") failed!");
-    }
 } // KnobHelperPrivate::parseListenersFromExpression
 
 std::string
@@ -3275,6 +3511,47 @@ KnobHelper::validateExpression(const std::string& expression,
                                bool hasRetVariable,
                                std::string* resultAsString)
 {
+    return validateExpressionInternal(expression, dimension, hasRetVariable, resultAsString, false /*install*/);
+}
+
+static bool catchErrors(PyObject* mainModule, std::string* error);
+
+namespace {
+// Calls the function of an expression, expressionN(frame, view), and returns its value (a new reference), or null with
+// the Python error set. frame is an int at a whole frame, as Natron 2.5 gave it (it ran the text of the call, with the
+// time printed), so that "F" + str(frame), list[frame] and range(frame) work as before, and the exact time otherwise:
+// the text had 6 significant digits, 1001.125 reached the expression as 1001.12, and 1234567 as 1.23457e+06. A time
+// within 4 ulp of a whole frame is that frame, an int, as in Natron 2.5: the rounding error of a retime or of a sum
+// of frame steps ((0.1 + 0.2) * 10 is 3.0000000000000004) is a few ulp, and a sub-frame that a user or a motion blur
+// asks for is many orders of magnitude larger. The GIL must be held.
+PyObject*
+callExpressionFunction(PyObject* function,
+                       double time,
+                       ViewIdx view)
+{
+    const double nearestFrame = std::nearbyint(time);
+    const double ulp = std::nextafter(std::fabs(time), HUGE_VAL) - std::fabs(time); // the same for -time
+    const bool wholeFrame = ( std::fabs(time - nearestFrame) <= 4 * ulp ) && (std::fabs(nearestFrame) < 1e15);
+    const PythonObjectRef frame( wholeFrame ? PyLong_FromLongLong( (long long)nearestFrame ) : PyFloat_FromDouble(time) );
+    const PythonObjectRef viewArg( PyLong_FromLong( (int)view ) );
+
+    if ( !frame.get() || !viewArg.get() ) {
+        return nullptr;
+    }
+
+    return PyObject_CallFunctionObjArgs(function, frame.get(), viewArg.get(), nullptr);
+}
+} // anonymous namespace
+
+std::string
+KnobHelper::validateExpressionInternal(const std::string& expression,
+                                       int dimension,
+                                       bool hasRetVariable,
+                                       std::string* resultAsString,
+                                       bool install,
+                                       std::string* evaluationError)
+{
+    assert(install || !evaluationError);
 
 #ifdef NATRON_RUN_WITHOUT_PYTHON
     throw std::invalid_argument("NATRON_RUN_WITHOUT_PYTHON is defined");
@@ -3313,19 +3590,6 @@ KnobHelper::validateExpression(const std::string& expression,
         throw std::runtime_error("This parameter cannot have an expression");
     }
 
-    std::string appID = holder->getApp()->getAppIDString();
-    std::string exprFuncPrefix;
-    EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
-    if (effect) {
-        NodePtr node = effect->getNode();
-        assert(node);
-        std::string nodeName = node->getFullyQualifiedName();
-        std::string nodeFullName = appID + "." + nodeName;
-        exprFuncPrefix = nodeFullName + "." + getName() + ".";
-    } else {
-        exprFuncPrefix = appID + "." + getName() + ".";
-    }
-
     std::string exprFuncName;
     {
         std::stringstream tmpSs;
@@ -3344,9 +3608,6 @@ KnobHelper::validateExpression(const std::string& expression,
 
     std::string script = ss.str();
     script.append(exprCpy);
-    script.append(exprFuncPrefix + exprFuncName + " = " + exprFuncName);
-
-    std::string funcExecScript = "ret = " + exprFuncPrefix + exprFuncName;
 
     ///Try to compile the expression and evaluate it, if it doesn't have a good syntax, throw an exception
     ///with the error.
@@ -3355,7 +3616,9 @@ KnobHelper::validateExpression(const std::string& expression,
 
         // The scripts get the global variables of __main__, but store their variables (the function
         // and "ret") in their own dictionary, not in __main__, where they would overwrite those of
-        // the user scripts (#1252). The function itself keeps the globals of __main__.
+        // the user scripts (#1252). The function itself keeps the globals of __main__. It is
+        // evaluated from that dictionary: until it is installed, the dimension's expression keeps its
+        // own function (#2840).
         PyObject* locals = PyDict_New();
         if (!locals) {
             PyErr_Clear();
@@ -3366,23 +3629,77 @@ KnobHelper::validateExpression(const std::string& expression,
             throw std::runtime_error(error);
         }
 
-        std::stringstream ss;
-        ss << funcExecScript << '(' << getCurrentTime() << ", " <<  getCurrentView() << ")\n";
-        if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(ss.str(), &error, 0, NULL, locals) ) {
+        // the function, called at the current frame as executeExpression() calls it
+        PyObject* function = PyDict_GetItemString( locals, exprFuncName.c_str() ); // borrowed reference
+        if ( !function || !PyCallable_Check(function) ) {
             Py_DECREF(locals);
-            throw std::runtime_error(error);
+            throw std::runtime_error("the function of the expression is not defined");
         }
-
-        PyObject *ret = PyDict_GetItemString(locals, "ret"); //get our ret variable created above (borrowed reference)
-        Py_XINCREF(ret);
+        // the trial evaluation, at the current frame
+        PyErr_Clear();
+        PyObject *ret = callExpressionFunction( function, getCurrentTime(), getCurrentView() ); // new reference
+        if (!ret) {
+            // The trial keeps its error, which it doesn't print, as before it called the function: the expression's
+            // state (shown in its parameter, and printed by an evaluation that fails, executeExpression()), the
+            // message of the exception that a caller gets (the Edit Expression dialog, which checks the text at each
+            // keystroke, shows it; Python's setExpression() prints it), or nothing (a re-check, a load, a rename).
+            // A SystemExit is an error too (sys.exit() typed in the dialog or a field must not quit Natron), except
+            // the one of a natron.quit() that the expression calls at the -t prompt, which ends the session.
+            const bool quitAtPrompt = PyErr_Occurred() && PyErr_ExceptionMatches(PyExc_SystemExit) &&
+                                      appPTR->isQuitRequested() && appPTR->isPythonInterpreterRunning();
+            if ( !PyErr_Occurred() ) {
+                error = "the expression returned no value";
+            } else if (quitAtPrompt) {
+                catchErrors(NATRON_PYTHON_NAMESPACE::getMainModule(), &error); // exits
+            } else {
+                error = NATRON_PYTHON_NAMESPACE::takePythonException();
+                if ( error.empty() ) {
+                    error = "Python error";
+                }
+            }
+            // (never empty: an empty message means valid)
+            assert( !error.empty() );
+            if (!evaluationError) {
+                Py_DECREF(locals);
+                throw std::runtime_error(error);
+            }
+        }
+        if (install) {
+            // the function that the dimension's expression calls (executeExpression()), with the GIL held
+            Py_INCREF(function);
+            PythonObjectRef previous; // released after the mutex, with the GIL
+            {
+                std::lock_guard<std::mutex> k(_imp->expressionMutex);
+                previous = std::move(_imp->expressions[dimension].function);
+                _imp->expressions[dimension].function = PythonObjectRef(function);
+            }
+            // where Natron 2.5 kept it, for the scripts that call it: an attribute of the parameter's Python
+            // attribute, app1.Group1.param.expression0, only if that attribute is this parameter: a parameter named
+            // after a method of Effect, a node of its group or another parameter has none, and the object of that
+            // name must not get it. A project parameter's attribute (app1.<param>) is set as before.
+            std::string paramPath = holder->getApp()->getAppIDString();
+            EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
+            bool hasOwnAttribute = true;
+            if (effect) {
+                const NodePtr node = effect->getNode();
+                paramPath += "." + node->getFullyQualifiedName();
+                hasOwnAttribute = ( node->getPythonAttribute( getName(), getName() ) == Node::ePythonAttributeParam );
+            }
+            paramPath += "." + getName();
+            if (hasOwnAttribute) {
+                bool isDefined = false;
+                const PythonObjectRef paramObj = NATRON_PYTHON_NAMESPACE::getAttrRecursive(paramPath, NATRON_PYTHON_NAMESPACE::getMainModule(), &isDefined);
+                if ( isDefined && paramObj.get() && (PyObject_SetAttrString( paramObj.get(), exprFuncName.c_str(), function ) != 0) ) {
+                    PyErr_Clear();
+                }
+            }
+        }
         Py_DECREF(locals);
+        if (!ret) {
+            // defined and installed, but it failed at this frame: it may evaluate at another one
+            *evaluationError = error;
 
-        if ( !ret || PyErr_Occurred() ) {
-#ifdef DEBUG
-            PyErr_Print();
-#endif
-            Py_XDECREF(ret);
-            throw std::runtime_error("return value must be assigned to the \"ret\" variable");
+            return script;
         }
 
 
@@ -3425,8 +3742,9 @@ KnobHelper::validateExpression(const std::string& expression,
     }
 
 
-    return funcExecScript;
-} // KnobHelper::validateExpression
+    // the function definition that the expression became
+    return script;
+} // KnobHelper::validateExpressionInternal
 
 bool
 KnobHelper::checkInvalidExpressions()
@@ -3445,7 +3763,7 @@ KnobHelper::checkInvalidExpressions()
 
     for (int i = 0; i < ndims; ++i) {
         if ( !exprToReapply[i].first.empty() ) {
-            setExpressionInternal(i, exprToReapply[i].first, exprToReapply[i].second, true, false);
+            setExpressionInternal(i, exprToReapply[i].first, exprToReapply[i].second, true /*clearResults*/, false /*failIfInvalid*/);
         }
         std::string err;
         if ( !isExpressionValid(i, &err) ) {
@@ -3541,15 +3859,39 @@ KnobHelper::setExpressionInternal(int dimension,
     if ( expression.empty() ) {
         return;
     }
+    // A parameter without a holder, such as a Roto shape's or a copy made by createKnobCopy(), has no Python variable:
+    // validateExpression() always fails, and an expression kept as invalid would be run as a function at each
+    // evaluation. A selected shape follows the node's parameter, and gets its expression's value from it without a copy
+    // of the expression (#3141); the undo commands that keep a copy record the expressions apart.
+    if ( !getHolder() ) {
+        if (failIfInvalid) {
+            throw std::runtime_error("This parameter cannot have an expression");
+        }
+
+        return;
+    }
 
     std::string exprResult;
-    std::string exprCpy;
     std::string exprInvalid;
+    bool installed = false; // the expression has its function
     try {
-        exprCpy = validateExpression(expression, dimension, hasRetVariable, &exprResult);
+        // installs the function of the expression. Without failIfInvalid (a load, the GUI after its own check with
+        // validateExpression(); only Python's setExpression() outside a load passes it), an expression that is defined
+        // but fails at the current frame gets its function all the same, as one that fails at an evaluation does: it is
+        // invalid until an evaluation succeeds
+        validateExpressionInternal(expression, dimension, hasRetVariable, &exprResult, true,
+                                   failIfInvalid ? nullptr : &exprInvalid);
+        installed = true;
     } catch (const std::exception &e) {
         exprInvalid = e.what();
-        exprCpy = expression;
+        // no function to run: the text itself is not run (#2758), it is in originalExpression, and
+        // checkInvalidExpressions() validates it again. The function may be installed already, if its result could
+        // not be converted.
+        PythonObjectRef function; // released after the mutex
+        {
+            std::lock_guard<std::mutex> k(_imp->expressionMutex);
+            function = std::move(_imp->expressions[dimension].function);
+        }
         if (failIfInvalid) {
             throw; // not "throw e", which would throw a std::exception without the message
         }
@@ -3560,7 +3902,6 @@ KnobHelper::setExpressionInternal(int dimension,
     {
         std::lock_guard<std::mutex> k(_imp->expressionMutex);
         _imp->expressions[dimension].hasRet = hasRetVariable;
-        _imp->expressions[dimension].expression = exprCpy;
         _imp->expressions[dimension].originalExpression = expression;
         _imp->expressions[dimension].exprInvalid = exprInvalid;
     }
@@ -3568,10 +3909,11 @@ KnobHelper::setExpressionInternal(int dimension,
     if ( getHolder() ) {
         //Parse listeners of the expression, to keep track of dependencies to indicate them to the user.
 
-        if ( exprInvalid.empty() ) {
+        if (installed) {
             EXPR_RECURSION_LEVEL();
-            _imp->parseListenersFromExpression(dimension);
-        } else {
+            _imp->parseListenersFromExpression( dimension, exprInvalid.empty() /*logFailure*/ );
+        }
+        if ( !exprInvalid.empty() ) {
             AppInstancePtr app = getHolder()->getApp();
             if (app) {
                 app->addInvalidExpressionKnob( shared_from_this() );
@@ -3583,6 +3925,51 @@ KnobHelper::setExpressionInternal(int dimension,
     //Notify the expr. has changed
     expressionChanged(dimension);
 } // KnobHelper::setExpressionInternal
+
+std::string
+renameNodesInExpression(const std::string& expr,
+                        const std::map<std::string, std::string>& oldNewNames,
+                        ExpressionNodeNamesEnum which)
+{
+    QStringList oldNames;
+    for (std::map<std::string, std::string>::const_iterator it = oldNewNames.begin(); it != oldNewNames.end(); ++it) {
+        if ( !it->first.empty() && (it->first != it->second) ) {
+            oldNames.push_back( QRegularExpression::escape( QString::fromUtf8( it->first.c_str() ) ) );
+        }
+    }
+    if ( oldNames.isEmpty() || expr.empty() ) {
+        return expr;
+    }
+    // (1) what comes before the name, which is kept; (2) the name
+    QString pattern;
+    switch (which) {
+    case eExpressionNodeNamesAll:
+        pattern = QString::fromUtf8("(?<!\\w)()(%1)(?!\\w)");
+        break;
+    case eExpressionNodeNamesTopLevel:
+        pattern = QString::fromUtf8("(?<![\\w.])((?:(?:app\\d*|thisApp|thisGroup)\\.)?)(%1)(?!\\w)");
+        break;
+    case eExpressionNodeNamesQualified:
+        pattern = QString::fromUtf8("(?<![\\w.])((?:app\\d*|thisApp)\\.)(%1)(?!\\w)");
+        break;
+    }
+    const QRegularExpression re( pattern.arg( oldNames.join( QLatin1Char('|') ) ) );
+    const QString in = QString::fromUtf8( expr.c_str() );
+    QString out;
+    int last = 0; // (QString positions are int in Qt 5)
+    QRegularExpressionMatchIterator it = re.globalMatch(in);
+    while ( it.hasNext() ) {
+        const QRegularExpressionMatch m = it.next();
+        std::map<std::string, std::string>::const_iterator found = oldNewNames.find( m.captured(2).toStdString() );
+        assert( found != oldNewNames.end() );
+        out += in.mid( last, static_cast<int>( m.capturedStart(2) ) - last );
+        out += QString::fromUtf8( found->second.c_str() );
+        last = static_cast<int>( m.capturedEnd(2) );
+    }
+    out += in.mid(last);
+
+    return out.toStdString();
+}
 
 void
 KnobHelper::replaceNodeNameInExpression(int dimension,
@@ -3604,9 +3991,9 @@ KnobHelper::replaceNodeNameInExpression(int dimension,
     bool hasRetVar = isExpressionUsingRetVariable(dimension);
     try {
         //Change in expressions the script-name
-        QString estr = QString::fromUtf8( hasExpr.c_str() );
-        estr.replace( QString::fromUtf8( oldName.c_str() ), QString::fromUtf8( newName.c_str() ) );
-        hasExpr = estr.toStdString();
+        std::map<std::string, std::string> oldNewNames;
+        oldNewNames[oldName] = newName;
+        hasExpr = renameNodesInExpression(hasExpr, oldNewNames, eExpressionNodeNamesAll);
         setExpression(dimension, hasExpr, hasRetVar, false);
     } catch (...) {
     }
@@ -3628,7 +4015,7 @@ KnobHelper::getExpressionDependencies(int dimension,
 {
     std::lock_guard<std::mutex> k(_imp->expressionMutex);
 
-    if ( !_imp->expressions[dimension].expression.empty() ) {
+    if ( !_imp->expressions[dimension].originalExpression.empty() ) {
         dependencies = _imp->expressions[dimension].dependencies;
 
         return true;
@@ -3644,13 +4031,14 @@ KnobHelper::clearExpression(int dimension,
     PythonGILLocker pgl;
     bool hadExpression;
     std::list<std::pair<KnobIWPtr, int> > dependencies;
+    PythonObjectRef function; // released after the mutex, with the GIL
     {
         // The dependencies are protected by expressionMutex, like the rest of the expression: addListener(),
         // getExpressionDependencies() and getAllExpressionDependenciesRecursive() (e.g. from a render thread)
         // read or modify them under it (#1544).
         std::lock_guard<std::mutex> k(_imp->expressionMutex);
         hadExpression = !_imp->expressions[dimension].originalExpression.empty();
-        _imp->expressions[dimension].expression.clear();
+        function = std::move(_imp->expressions[dimension].function);
         _imp->expressions[dimension].originalExpression.clear();
         _imp->expressions[dimension].exprInvalid.clear();
         //Py_XDECREF(_imp->expressions[dimension].code); //< new ref
@@ -3662,6 +4050,12 @@ KnobHelper::clearExpression(int dimension,
         for (std::list<std::pair<KnobIWPtr, int> >::iterator it = dependencies.begin();
              it != dependencies.end(); ++it) {
             KnobIPtr otherKnob = it->first.lock();
+            if (!otherKnob) {
+                // The knobs that go for good remove the dependencies on them (removeDependenciesOfListeners(): a
+                // deleted parameter, the parameters of a destroyed node, Roto item or track): none is known to leave
+                // one. A knob freed some other way has no listeners left to update.
+                continue;
+            }
             KnobHelper* other = dynamic_cast<KnobHelper*>( otherKnob.get() );
             assert(other);
             if (!other) {
@@ -3686,10 +4080,81 @@ KnobHelper::clearExpression(int dimension,
 } // KnobHelper::clearExpression
 
 void
+KnobHelper::removeDependenciesOfListeners()
+{
+    const KnobIPtr thisShared = shared_from_this();
+    KnobI::ListenerDimsMap listeners;
+
+    getListeners(listeners);
+    for (KnobI::ListenerDimsMap::const_iterator l = listeners.begin(); l != listeners.end(); ++l) {
+        const KnobIPtr listenerShared = l->first.lock();
+        KnobHelper* listener = dynamic_cast<KnobHelper*>( listenerShared.get() );
+        if (!listener) {
+            continue;
+        }
+        for (int dimension = 0; dimension < listener->getDimension(); ++dimension) {
+            bool removed = false;
+            {
+                std::lock_guard<std::mutex> k(listener->_imp->expressionMutex); // as in clearExpression()
+                std::list<std::pair<KnobIWPtr, int> >& dependencies = listener->_imp->expressions[dimension].dependencies;
+                for (std::list<std::pair<KnobIWPtr, int> >::iterator it = dependencies.begin(); it != dependencies.end();) {
+                    // compared by owner: a shared_ptr from lock() that held the last reference would release the
+                    // knob, and the function of its expression with the GIL, under expressionMutex
+                    if ( !it->first.owner_before(thisShared) && !thisShared.owner_before(it->first) ) {
+                        it = dependencies.erase(it);
+                        removed = true;
+                    } else {
+                        ++it;
+                    }
+                }
+            }
+            if (!removed) {
+                continue;
+            }
+            removeListener(listener, dimension);
+            if ( listener->getHolder() ) {
+                listener->getHolder()->onKnobSlaved(listenerShared, thisShared, dimension, false);
+            }
+        }
+    }
+}
+
+// The holders of the knobs linked to knob (slaveTo(), not by an expression), and of the knobs linked to those, update
+// their animation flag: a linked knob animates with its master (hasAnimation()).
+static void
+updateHasAnimationOfLinkedHolders(const KnobI& knob,
+                                  std::set<const KnobI*>* visited)
+{
+    KnobI::ListenerDimsMap listeners;
+
+    knob.getListeners(listeners);
+    for (KnobI::ListenerDimsMap::const_iterator it = listeners.begin(); it != listeners.end(); ++it) {
+        KnobIPtr listener = it->first.lock();
+        bool linked = false;
+        for (const KnobI::ListenerDim& dim : it->second) {
+            linked |= dim.isListening && !dim.isExpr;
+        }
+        if ( !listener || !linked || !visited->insert( listener.get() ).second ) {
+            continue;
+        }
+        if ( KnobHolder * holder = listener->getHolder() ) {
+            holder->updateHasAnimation();
+        }
+        updateHasAnimationOfLinkedHolders(*listener, visited);
+    }
+}
+
+void
 KnobHelper::expressionChanged(int dimension)
 {
     if (_imp->holder) {
         _imp->holder->updateHasAnimation();
+    }
+    // also when the change evaluates nothing (refreshListenersAfterValueChange() would clone it to the linked knobs)
+    {
+        std::set<const KnobI*> visited;
+        visited.insert(this);
+        updateHasAnimationOfLinkedHolders(*this, &visited);
     }
 
     if (_signalSlotHandler) {
@@ -3728,8 +4193,9 @@ catchErrors(PyObject* mainModule,
                 errorObj = PyObject_GetAttrString(errCatcher, "value"); //get the  stderr from our catchErr object, new ref
                 assert(errorObj);
                 *error = NATRON_PYTHON_NAMESPACE::PyStringToStdString(errorObj);
-                PyObject* unicode = PyUnicode_FromString("");
+                PyObject* unicode = PyUnicode_FromString(""); // a new reference, not stolen by PyObject_SetAttrString()
                 PyObject_SetAttrString(errCatcher, "value", unicode);
+                Py_XDECREF(unicode);
                 Py_DECREF(errorObj);
                 Py_DECREF(errCatcher);
             }
@@ -3754,16 +4220,43 @@ KnobHelper::executeExpression(double time,
                               PyObject** ret,
                               std::string* error) const
 {
-    std::string expr;
+#if PY_VERSION_HEX >= 0x030400F0
+    assert(PyGILState_Check());  // Not available prior to Python 3.4
+#endif
+    PyObject* function;
     {
         std::lock_guard<std::mutex> k(_imp->expressionMutex);
-        expr = _imp->expressions[dimension].expression;
+        function = _imp->expressions[dimension].function.get();
+        if (!function) {
+            // an expression that could not be validated has no function (#2758), and its text is not run
+            if (error) {
+                *error = _imp->expressions[dimension].exprInvalid;
+            }
+            *ret = 0;
+
+            return false;
+        }
+        Py_INCREF(function); // the expression may be cleared while it runs
     }
-    std::stringstream ss;
+    const PythonObjectRef functionRef(function);
+    PyErr_Clear();
+    // the function returns the value of the expression (its "ret" variable)
+    *ret = callExpressionFunction(function, time, view);
+    if ( !catchErrors(NATRON_PYTHON_NAMESPACE::getMainModule(), error) ) {
+        Py_XDECREF(*ret);
+        *ret = 0;
 
-    ss << expr << '(' << time << ", " <<  view << ")\n";
+        return false;
+    }
+    if (!*ret) {
+        if (error) {
+            *error = "the expression returned no value";
+        }
 
-    return executeExpression(ss.str(), ret, error);
+        return false;
+    }
+
+    return true;
 }
 
 
@@ -3856,6 +4349,9 @@ void
 KnobHelper::setName(const std::string & name,
                     bool throwExceptions)
 {
+    const std::string oldName = _imp->name;
+    const std::string oldOriginalName = _imp->originalName;
+
     _imp->originalName = name;
     _imp->name = NATRON_PYTHON_NAMESPACE::makeNameScriptFriendly(name);
 
@@ -3881,33 +4377,52 @@ KnobHelper::setName(const std::string & name,
         ++no;
     } while (foundItem);
 
-
+    _imp->name = finalName;
+#ifndef NATRON_RUN_WITHOUT_PYTHON
     EffectInstance* effect = dynamic_cast<EffectInstance*>(_imp->holder);
-    if (effect) {
-        NodePtr node = effect->getNode();
-        std::string effectScriptName = node->getScriptName_mt_safe();
-        if ( !effectScriptName.empty() ) {
-            std::string newPotentialQualifiedName = node->getApp()->getAppIDString() +  node->getFullyQualifiedName();
-            newPotentialQualifiedName += '.';
-            newPotentialQualifiedName += finalName;
-
-            bool isAttrDefined = false;
-            PyObject* obj = NATRON_PYTHON_NAMESPACE::getAttrRecursive(newPotentialQualifiedName, appPTR->getMainModule(), &isAttrDefined);
-            Q_UNUSED(obj);
-            if (isAttrDefined) {
-                QString message = tr("A Python attribute with the name %1 already exists.").arg(QString::fromUtf8(newPotentialQualifiedName.c_str()));
-                if (throwExceptions) {
-                    throw std::runtime_error( message.toStdString() );
-                } else {
-                    appPTR->writeToErrorLog_mt_safe(QString::fromUtf8(getName().c_str()), QDateTime::currentDateTime(), message, false, LogEntry::LogEntryColor(), true /*printed*/ );
-                    std::cerr << message.toStdString() << std::endl;
-
-                    return;
-                }
+    const NodePtr node = effect ? effect->getNode() : NodePtr();
+    if (node) {
+        // Another Python attribute of the node with that name (a node of its group, a method of Effect such as
+        // getParam), also when the name does not change: a parameter that the parameter dialog creates is named after
+        // its label first, and has no attribute yet. The name looked up lacked the "." after the app, so that nothing
+        // was ever found and the parameter dialog never refused a name (#2615).
+        if (node->getPythonAttribute(finalName, finalName) == Node::ePythonAttributeOther) {
+            // A name that the user types in the parameter dialog is refused (see also AddKnobDialog::onOkClicked()).
+            if (throwExceptions) {
+                _imp->name = oldName;
+                _imp->originalName = oldOriginalName;
+                throw std::runtime_error( tr("A Python attribute with the name %1 already exists in %2.").arg( QString::fromUtf8( finalName.c_str() ) ).arg( QString::fromUtf8( node->getFullyQualifiedName().c_str() ) ).toStdString() );
             }
+            // The names that projects and scripts give their parameters are kept, as in Natron 2.5: the parameter then
+            // gets no attribute (Node::declarePythonFields()). Its attribute under its old name goes.
+            node->movePythonAttributeOfParam(oldName, std::string(), finalName);
+        } else {
+            // The attribute of a renamed parameter follows it: the one under its old name, if it is this parameter
+            // (whose script name is now the new one), moves to the new name. It stayed under the old name.
+            node->movePythonAttributeOfParam(oldName, finalName, finalName);
         }
     }
-    _imp->name = finalName;
+#endif // NATRON_RUN_WITHOUT_PYTHON
+    if (finalName == oldName) {
+        return;
+    }
+    // The expressions of the parameter are compiled with its name (thisParam, and the attribute that gets their
+    // function, Natron 2.5's app1.Node.param.expression0): compile them again, else they still read the parameter under
+    // its old name, which is gone or another object's (#2615). The parameter dialog sets them again on the parameter
+    // that it re-creates, but a rename by setName() did not.
+    const int ndims = getDimension();
+    std::vector<std::pair<std::string, bool> > expressions(ndims);
+    {
+        std::lock_guard<std::mutex> k(_imp->expressionMutex);
+        for (int i = 0; i < ndims; ++i) {
+            expressions[i] = std::make_pair(_imp->expressions[i].originalExpression, _imp->expressions[i].hasRet);
+        }
+    }
+    for (int i = 0; i < ndims; ++i) {
+        if ( !expressions[i].first.empty() ) {
+            setExpressionInternal(i, expressions[i].first, expressions[i].second, true /*clearResults*/, false /*failIfInvalid*/);
+        }
+    }
 } // KnobHelper::setName
 
 const std::string &
@@ -4397,9 +4912,21 @@ KnobHelper::slaveToInternal(int dimension,
     assert(other.get() != this);
     assert( 0 <= dimension && dimension < (int)_imp->masters.size() );
 
-    if (other->getMaster(otherDimension).second.get() == this) {
-        //avoid recursion
-        return false;
+    // no cycle of links (getValue() and hasAnimation() follow the chain of masters of a dimension): the chain of
+    // other's dimension doesn't reach this dimension of this knob, which used to be checked for its first link only.
+    // It may go through another dimension of this knob, as projects saved by Natron 2.5 may do: that is no cycle.
+    {
+        std::set<std::pair<const KnobI*, int> > visited;
+        KnobIPtr knob = other;
+        int knobDimension = otherDimension;
+        while ( knob && (knobDimension >= 0) && visited.insert( std::make_pair(knob.get(), knobDimension) ).second ) {
+            if ( (knob.get() == this) && (knobDimension == dimension) ) {
+                return false;
+            }
+            std::pair<int, KnobIPtr> master = knob->getMaster(knobDimension);
+            knob = master.second;
+            knobDimension = master.first;
+        }
     }
     if ( areOfDifferentApps( this, other.get() ) ) {
         // a parameter only follows parameters of its own project
@@ -4407,7 +4934,8 @@ KnobHelper::slaveToInternal(int dimension,
     }
     {
         QWriteLocker l(&_imp->mastersMutex);
-        if ( _imp->masters[dimension].second.lock() ) {
+        // expired(), not lock(): no shared_ptr is made, or released, under mastersMutex (removeListener())
+        if ( !_imp->masters[dimension].second.expired() ) {
             return false;
         }
         _imp->ignoreMasterPersistence = ignoreMasterPersistence;
@@ -4475,10 +5003,14 @@ KnobHelper::slaveToInternal(int dimension,
 std::pair<int, KnobIPtr> KnobHelper::getMaster(int dimension) const
 {
     assert( dimension >= 0 && dimension < (int)_imp->masters.size() );
-    QReadLocker l(&_imp->mastersMutex);
-    std::pair<int, KnobIPtr> ret = std::make_pair( _imp->masters[dimension].first, _imp->masters[dimension].second.lock() );
+    // the weak pointer is copied under mastersMutex and locked after it (see removeListener())
+    std::pair<int, KnobIWPtr> master;
+    {
+        QReadLocker l(&_imp->mastersMutex);
+        master = _imp->masters[dimension];
+    }
 
-    return ret;
+    return std::make_pair( master.first, master.second.lock() );
 }
 
 void
@@ -4491,7 +5023,7 @@ KnobHelper::resetMaster(int dimension)
     // ignoreMasterPersistence applies to the whole knob: only reset it when no dimension is slaved anymore.
     bool hasMaster = false;
     for (std::size_t i = 0; i < _imp->masters.size(); ++i) {
-        if ( _imp->masters[i].second.lock() ) {
+        if ( !_imp->masters[i].second.expired() ) { // as in slaveToInternal()
             hasMaster = true;
             break;
         }
@@ -4507,7 +5039,7 @@ KnobHelper::isSlave(int dimension) const
     assert(dimension >= 0);
     QReadLocker l(&_imp->mastersMutex);
 
-    return bool( _imp->masters[dimension].second.lock() );
+    return !_imp->masters[dimension].second.expired(); // as in slaveToInternal()
 }
 
 void
@@ -4737,11 +5269,73 @@ KnobHelper::getKeyFrameIndex(ViewSpec view,
     return curve->keyFrameIndex(time);
 }
 
+namespace {
+// The knobs and dimensions that a walk of the listeners goes through on this thread, from the change to the current
+// one. A listener with two or more dimensions that depend on the change is walked for all its dimensions (-1), so that
+// a walk may come back to a knob and dimension that it is on: with scale.y and scale.z linked to s, and s linked to
+// scale.x, it went back and forth between scale and s until the stack overflowed (#3031). A knob and dimension that is
+// on the path is not entered again; a knob reached by two paths is walked by each.
+typedef std::vector<std::pair<const KnobHelper*, int> > ListenerPath;
+thread_local ListenerPath tRefreshPath; // KnobHelper::refreshListenersAfterValueChange()
+thread_local ListenerPath tClearPath; // KnobHelper::clearListenersExpressionsResults()
+
+// Puts (knob, dimension) on the path until the end of the scope, unless it is on it already
+class ListenerPathStep
+{
+public:
+    ListenerPathStep(ListenerPath& path,
+                     const KnobHelper* knob,
+                     int dimension)
+        : _path(path)
+        , _entered( std::find( path.begin(), path.end(), std::make_pair(knob, dimension) ) == path.end() )
+    {
+        if (_entered) {
+            _path.push_back( std::make_pair(knob, dimension) );
+        }
+    }
+
+    ListenerPathStep(const ListenerPathStep&) = delete;
+    ListenerPathStep& operator=(const ListenerPathStep&) = delete;
+
+    ~ListenerPathStep()
+    {
+        if (_entered) {
+            _path.pop_back();
+        }
+    }
+
+    bool entered() const
+    {
+        return _entered;
+    }
+
+private:
+    ListenerPath& _path;
+    const bool _entered;
+};
+}
+
+KnobHolder::NewListenerPath::NewListenerPath()
+{
+    _saved.swap(tRefreshPath);
+}
+
+KnobHolder::NewListenerPath::~NewListenerPath()
+{
+    tRefreshPath.swap(_saved);
+}
+
 void
 KnobHelper::refreshListenersAfterValueChange(ViewSpec view,
                                              ValueChangedReasonEnum reason,
                                              int dimension)
 {
+    // its listeners are being refreshed already, on this thread: the walk has come back to it (ListenerPath)
+    const ListenerPathStep step(tRefreshPath, this, dimension);
+    if ( !step.entered() ) {
+        return;
+    }
+
     ListenerDimsMap listeners;
 
     getListeners(listeners);
@@ -4752,7 +5346,9 @@ KnobHelper::refreshListenersAfterValueChange(ViewSpec view,
 
     double time = getCurrentTime();
     for (ListenerDimsMap::iterator it = listeners.begin(); it != listeners.end(); ++it) {
-        KnobHelper* slaveKnob = dynamic_cast<KnobHelper*>( it->first.lock().get() );
+        // kept alive while it is used (its callbacks may run Python), as in clearListenersExpressionsResults()
+        const KnobIPtr slave = it->first.lock();
+        KnobHelper* slaveKnob = dynamic_cast<KnobHelper*>( slave.get() );
         if (!slaveKnob) {
             continue;
         }
@@ -4798,6 +5394,12 @@ KnobHelper::refreshListenersAfterValueChange(ViewSpec view,
 void
 KnobHelper::clearListenersExpressionsResults(int dimension)
 {
+    // as in refreshListenersAfterValueChange()
+    const ListenerPathStep step(tClearPath, this, dimension);
+    if ( !step.entered() ) {
+        return;
+    }
+
     ListenerDimsMap listeners;
 
     getListeners(listeners);
@@ -4834,6 +5436,9 @@ KnobHelper::cloneExpressions(KnobI* other,
 {
     assert( (int)_imp->expressions.size() == getDimension() );
     assert( (dimension == otherDimension) || (dimension != -1) );
+    if ( !getHolder() ) {
+        return; // no expression without a holder (see setExpressionInternal())
+    }
     try {
         if (dimension == -1) {
             int dims = std::min( getDimension(), other->getDimension() );
@@ -4872,6 +5477,9 @@ KnobHelper::cloneExpressionsAndCheckIfChanged(KnobI* other,
     assert( (dimension == otherDimension) || (dimension != -1) );
     assert(other);
     bool ret = false;
+    if ( !getHolder() ) {
+        return ret; // no expression without a holder (see setExpressionInternal())
+    }
     try {
         int dims = std::min( getDimension(), other->getDimension() );
         for (int i = 0; i < dims; ++i) {
@@ -4912,8 +5520,10 @@ KnobHelper::cloneOneCurve(KnobI* other,
             thisCurve->clone(*otherCurve, offset, range);
         }
     }
-    CurvePtr guiCurve = getGuiCurve(ViewIdx(0), dimension);
-    CurvePtr otherGuiCurve = other->getGuiCurve(ViewIdx(0), otherDimension);
+    // the knobs' own GUI curves, as for the curves above: a slave's getGuiCurve() is its master's, so a selected Roto
+    // shape cloned into the Roto node's parameter would give it the node's former GUI curve (#3142)
+    CurvePtr guiCurve = getGuiCurve(ViewIdx(0), dimension, true);
+    CurvePtr otherGuiCurve = other->getGuiCurve(ViewIdx(0), otherDimension, true);
     if (guiCurve) {
         if (otherGuiCurve) {
             if (plainClone) {
@@ -4975,12 +5585,13 @@ KnobHelper::cloneOneCurveAndCheckIfChanged(KnobI* other,
         cloningCurveChanged |= thisCurve->cloneAndCheckIfChanged(*otherCurve);
     }
 
-    CurvePtr guiCurve = getGuiCurve(ViewIdx(0), dimension);
-    CurvePtr otherGuiCurve = other->getGuiCurve(ViewIdx(0), otherDimension);
+    // the knobs' own GUI curves (see cloneOneCurve())
+    CurvePtr guiCurve = getGuiCurve(ViewIdx(0), dimension, true);
+    CurvePtr otherGuiCurve = other->getGuiCurve(ViewIdx(0), otherDimension, true);
     if (guiCurve) {
         if (otherGuiCurve) {
             cloningCurveChanged |= guiCurve->cloneAndCheckIfChanged(*otherGuiCurve);
-        } else {
+        } else if (otherCurve) {
             cloningCurveChanged |= guiCurve->cloneAndCheckIfChanged(*otherCurve);
         }
     }
@@ -5084,9 +5695,11 @@ KnobHelper::addListener(const bool isExpression,
     }
 
     if (isExpression) {
+        // made before expressionMutex: no shared_ptr is made, or released, under it (see removeListener())
+        std::pair<KnobIWPtr, int> dependency(thisShared, listenedToDimension);
         std::lock_guard<std::mutex> k(listenerIsHelper->_imp->expressionMutex);
         assert(listenerDimension >= 0 && listenerDimension < listenerIsHelper->_imp->dimension);
-        listenerIsHelper->_imp->expressions[listenerDimension].dependencies.push_back( std::make_pair(thisShared, listenedToDimension) );
+        listenerIsHelper->_imp->expressions[listenerDimension].dependencies.push_back( std::move(dependency) );
         listenerIsHelper->_imp->mayReadOtherParameters.store(true);
         if (listenerIsHelper->_imp->holder) {
             listenerIsHelper->_imp->holder->onKnobMayReadOtherParameters();
@@ -5103,24 +5716,27 @@ KnobHelper::removeListener(KnobI* listener,
     assert(listenerHelper);
     Q_UNUSED(listenerHelper);
 
+    // found by owner (the map is ordered by owner_less): a shared_ptr from lock() that held the last reference would
+    // release the listener, and the function of its expression with the GIL, under mastersMutex. The listener is
+    // alive (its callers hold it), so its entry can't be expired.
+    const std::weak_ptr<KnobI> listenerWeak = listener->weak_from_this();
     QWriteLocker l(&_imp->mastersMutex);
-    for (ListenerDimsMap::iterator it = _imp->listeners.begin(); it != _imp->listeners.end(); ++it) {
-        if (it->first.lock().get() == listener) {
-            assert( listenerDimension >= 0 && listenerDimension < (int)it->second.size() );
-            it->second[listenerDimension].isListening = false;
+    ListenerDimsMap::iterator it = _imp->listeners.find(listenerWeak);
+    if ( it == _imp->listeners.end() ) {
+        return;
+    }
+    assert( listenerDimension >= 0 && listenerDimension < (int)it->second.size() );
+    it->second[listenerDimension].isListening = false;
 
-            bool hasDimensionListening = false;
-            for (std::size_t i = 0; i < it->second.size(); ++i) {
-                if (it->second[i].isListening) {
-                    hasDimensionListening = true;
-                    break;
-                }
-            }
-            if (!hasDimensionListening) {
-                _imp->listeners.erase(it);
-            }
+    bool hasDimensionListening = false;
+    for (std::size_t i = 0; i < it->second.size(); ++i) {
+        if (it->second[i].isListening) {
+            hasDimensionListening = true;
             break;
         }
+    }
+    if (!hasDimensionListening) {
+        _imp->listeners.erase(it);
     }
 }
 
@@ -5130,6 +5746,148 @@ KnobHelper::getListeners(KnobI::ListenerDimsMap & listeners) const
     QReadLocker l(&_imp->mastersMutex);
 
     listeners = _imp->listeners;
+}
+
+namespace {
+bool
+listenedToByDiskRender(const KnobI* knob,
+                       std::set<const KnobI*>* visited)
+{
+    if ( !visited->insert(knob).second ) {
+        return false;
+    }
+    KnobI::ListenerDimsMap listeners;
+    knob->getListeners(listeners);
+    for (KnobI::ListenerDimsMap::const_iterator it = listeners.begin(); it != listeners.end(); ++it) {
+        bool listening = false;
+        for (const KnobI::ListenerDim& dim : it->second) {
+            listening |= dim.isListening;
+        }
+        const KnobIPtr listener = it->first.lock();
+        if (!listening || !listener) {
+            continue;
+        }
+        const KnobHolder* holder = listener->getHolder();
+        if ( ( holder && holder->isDiskRenderInProgress() ) || listenedToByDiskRender(listener.get(), visited) ) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// The parameters of holdForDiskRender(), with the number of holds of each (the sets and dequeues that found it held:
+// any change keeps the entry, takeKnobsHeldForDiskRender()). The weak pointers are compared by owner and locked outside
+// the mutex, so that no knob is destroyed (its last shared pointer released) while it is held (CP.22)
+struct KnobHeldForDiskRender
+{
+    KnobIWPtr knob;
+    unsigned holds;
+};
+
+std::mutex knobsHeldForDiskRenderMutex;
+std::vector<KnobHeldForDiskRender> knobsHeldForDiskRender;
+// The renders to disk in progress
+std::atomic<int> diskRendersInProgress(0);
+
+bool
+sameKnob(const KnobIWPtr& a,
+         const KnobIWPtr& b)
+{
+    return !a.owner_before(b) && !b.owner_before(a);
+}
+} // anonymous namespace
+
+// static
+void
+KnobHelper::countDiskRender(bool started)
+{
+    diskRendersInProgress += started ? 1 : -1;
+    assert(diskRendersInProgress >= 0);
+}
+
+bool
+KnobHelper::isListenedToByDiskRender() const
+{
+    if (diskRendersInProgress == 0) {
+        return false;
+    }
+    std::set<const KnobI*> visited;
+
+    return listenedToByDiskRender(this, &visited);
+}
+
+bool
+KnobHelper::holdForDiskRender()
+{
+    if ( !isListenedToByDiskRender() ) {
+        return false;
+    }
+    const KnobIWPtr self = shared_from_this();
+    std::lock_guard<std::mutex> l(knobsHeldForDiskRenderMutex);
+    for (KnobHeldForDiskRender& held : knobsHeldForDiskRender) {
+        if ( sameKnob(held.knob, self) ) {
+            ++held.holds;
+
+            return true;
+        }
+    }
+    knobsHeldForDiskRender.push_back( KnobHeldForDiskRender{self, 1} );
+
+    return true;
+}
+
+// static
+bool
+KnobHelper::hasKnobsHeldForDiskRender()
+{
+    std::lock_guard<std::mutex> l(knobsHeldForDiskRenderMutex);
+
+    return !knobsHeldForDiskRender.empty();
+}
+
+// static
+std::vector<KnobIPtr>
+KnobHelper::takeKnobsHeldForDiskRender()
+{
+    std::vector<KnobHeldForDiskRender> held;
+    {
+        std::lock_guard<std::mutex> l(knobsHeldForDiskRenderMutex);
+        held = knobsHeldForDiskRender;
+    }
+    // gone, or no longer listened to by a render to disk, with the knob (null when gone)
+    std::vector<std::pair<KnobHeldForDiskRender, KnobIPtr> > done;
+    for (const KnobHeldForDiskRender& entry : held) {
+        KnobIPtr knob = entry.knob.lock();
+        const KnobHelper* helper = dynamic_cast<const KnobHelper*>( knob.get() );
+        if ( helper && helper->isListenedToByDiskRender() ) {
+            continue;
+        }
+        if (!helper) {
+            knob.reset();
+        }
+        done.push_back( std::make_pair(entry, knob) );
+    }
+    std::vector<KnobIPtr> knobs;
+    {
+        std::lock_guard<std::mutex> l(knobsHeldForDiskRenderMutex);
+        for (const std::pair<KnobHeldForDiskRender, KnobIPtr>& d : done) {
+            std::vector<KnobHeldForDiskRender>::iterator it = std::find_if( knobsHeldForDiskRender.begin(), knobsHeldForDiskRender.end(), [&d](const KnobHeldForDiskRender & k) {
+                return sameKnob(k.knob, d.first.knob);
+            } );
+            // A value held since the copy above was held for a render to disk that started meanwhile: the entry stays,
+            // for the end of that render, and so do its values
+            if ( ( it == knobsHeldForDiskRender.end() ) || (it->holds != d.first.holds) ) {
+                continue;
+            }
+            knobsHeldForDiskRender.erase(it);
+            if (d.second) {
+                knobs.push_back(d.second);
+            }
+        }
+    }
+
+    return knobs;
 }
 
 double
@@ -5409,8 +6167,14 @@ KnobHelper::createDuplicateOnHolder(KnobHolder* otherHolder,
         if ( isDbl->isRectangle() ) {
             newKnob->setAsRectangle();
         }
+        // the normalisation of the values and of the default values (cloneDefaultValues(), below, copies them as they
+        // are stored), so that a reset gives the same value as the param's (a param of a deprecated OpenFX Normalised
+        // type, or a default in normalised coordinates): a copy on a group, which a project saves with it, and the
+        // Tracker's copies of its Transform and CornerPin knobs (#3160)
+        newKnob->setDefaultValuesAreNormalized( isDbl->getDefaultValuesAreNormalized() );
         for (int i = 0; i < getDimension(); ++i) {
             newKnob->setValueIsNormalized( i, isDbl->getValueIsNormalized(i) );
+            newKnob->setDefaultValueAxis( i, isDbl->getDefaultValueAxis(i) );
         }
         if ( isDbl->isSliderDisabled() ) {
             newKnob->disableSlider();
@@ -5514,7 +6278,9 @@ KnobHelper::createDuplicateOnHolder(KnobHolder* otherHolder,
     for (int i = 0; i < getDimension(); ++i) {
         output->setDimensionName( i, getDimensionName(i) );
     }
-    output->setName(newScriptName, true);
+    // the name the duplicate was created with (createXKnob() above), kept as in Natron 2.5 when it is another Python
+    // attribute of the node: the Tracker makes its duplicates while its node is created
+    output->setName(newScriptName);
     output->cloneDefaultValues(this);
     output->clone(this);
     if ( canAnimate() ) {
@@ -5546,9 +6312,9 @@ KnobHelper::createDuplicateOnHolder(KnobHolder* otherHolder,
         NodeGroup* isCollecGroup = dynamic_cast<NodeGroup*>( collec.get() );
         std::stringstream ss;
         if (isCollecGroup) {
-            ss << "thisGroup." << newScriptName;
+            ss << NATRON_PYTHON_NAMESPACE::pythonGetAttr("thisGroup", newScriptName);
         } else {
-            ss << "app." << otherIsEffect->getNode()->getFullyQualifiedName() << "." << newScriptName;
+            ss << NATRON_PYTHON_NAMESPACE::pythonGetAttr("app." + otherIsEffect->getNode()->getFullyQualifiedName(), newScriptName);
         }
         // get(frame), not get(): get() returns the value at the current time, so a link
         // to an animated parameter would not be animated (#1336)
@@ -5636,7 +6402,7 @@ KnobI::getLinkExpression(const KnobIPtr& source,
     }
     const NodePtr targetNode = targetEffect ? targetEffect->getNode() : NodePtr();
     std::stringstream ss;
-    ss << expressionNodePrefix(effect->getNode(), targetNode) << "." << source->getName();
+    ss << NATRON_PYTHON_NAMESPACE::pythonGetAttr( expressionNodePrefix( effect->getNode(), targetNode ), source->getName() );
     ss << ".getValue(";
     if (source->getDimension() > 1) {
         if (sourceDimension == -1) {
@@ -5739,11 +6505,12 @@ KnobHelper::setKnobAsAliasOfThis(const KnobIPtr& master,
 
     endChanges();
 
-    QWriteLocker k(&_imp->mastersMutex);
-    if (doAlias) {
-        _imp->slaveForAlias = master;
-    } else {
-        _imp->slaveForAlias.reset();
+    // the previous alias master is released after mastersMutex: it may hold the last reference to that knob, and to the
+    // function of its expression, which is released with the GIL (see removeListener())
+    KnobIPtr previous = doAlias ? master : KnobIPtr();
+    {
+        QWriteLocker k(&_imp->mastersMutex);
+        _imp->slaveForAlias.swap(previous);
     }
 
     return true;
@@ -5781,28 +6548,29 @@ KnobHelper::getAllExpressionDependenciesRecursiveInternal(std::set<NodePtr>& nod
     }
     gExpressionDependenciesKnobsWalkedCount.fetch_add(1, std::memory_order_relaxed);
 
-    std::set<KnobIPtr> deps;
+    // the weak pointers are copied under the mutexes and locked after them: no shared_ptr is made, or released,
+    // under expressionMutex or mastersMutex (see removeListener())
+    std::vector<KnobIWPtr> weakDeps;
     {
         std::lock_guard<std::mutex> k(_imp->expressionMutex);
         for (int i = 0; i < _imp->dimension; ++i) {
             for (std::list<std::pair<KnobIWPtr, int> >::const_iterator it = _imp->expressions[i].dependencies.begin();
                  it != _imp->expressions[i].dependencies.end(); ++it) {
-                KnobIPtr knob = it->first.lock();
-                if (knob) {
-                    deps.insert(knob);
-                }
+                weakDeps.push_back(it->first);
             }
         }
     }
     {
         QReadLocker k(&_imp->mastersMutex);
         for (int i = 0; i < _imp->dimension; ++i) {
-            KnobIPtr master = _imp->masters[i].second.lock();
-            if (master) {
-                if ( std::find(deps.begin(), deps.end(), master) == deps.end() ) {
-                    deps.insert(master);
-                }
-            }
+            weakDeps.push_back(_imp->masters[i].second);
+        }
+    }
+    std::set<KnobIPtr> deps;
+    for (const KnobIWPtr& weak : weakDeps) {
+        KnobIPtr knob = weak.lock();
+        if (knob) {
+            deps.insert(knob);
         }
     }
     // It reads no other parameter now: nothing to follow, and nothing to remember (no cycle can go through it)
@@ -6141,6 +6909,11 @@ KnobHolder::deleteKnob(KnobI* knob,
             }
         }
     }
+    // the expressions that read it are invalid (KnobHelper::deleteKnob()); checked again now that neither the holder
+    // nor Python has it, they no longer find it
+    if ( sharedKnob && getApp() ) {
+        getApp()->recheckInvalidExpressions();
+    }
 
     DockablePanelI* panel = alsoDeleteGui ? _imp->getPanel() : 0;
     if (panel) {
@@ -6379,6 +7152,13 @@ createUserKnob(KnobHolder* holder,
     if (isEffect && userKnob) {
         isEffect->getNode()->declarePythonFields();
     }
+    // The expressions that a deleted parameter of that name left invalid (KnobHelper::deleteKnob()) read this one:
+    // a script that deletes a parameter and creates it again keeps them working, as in Natron 2.5, where they never
+    // became invalid. A project being loaded sets its expressions once all its parameters exist.
+    const AppInstancePtr app = holder->getApp();
+    if ( app && !app->getProject()->isLoadingProject() ) {
+        app->recheckInvalidExpressions();
+    }
 
     return ret;
 }
@@ -6510,6 +7290,31 @@ KnobHolder::incrHashAndEvaluate(bool isSignificant,
 }
 
 namespace {
+// The events below carry what the posting thread wrote (the changes, the call and its captures) to the holder's thread,
+// the main one. Qt orders the two with the mutex of its event queue, inside libQt5Core, which ThreadSanitizer doesn't see
+// (Global/QtThreadSanitizer.cpp annotates the events of queued signals only, in QObject::event(), which
+// KnobHolder::event() doesn't call for these): in a ThreadSanitizer build, the poster releases on the event, and
+// KnobHolder::event() acquires on it (eventPostedToHolderThread()) before reading it.
+void
+postToHolderThread(QObject* holder,
+                   QEvent* e)
+{
+#ifdef NATRON_KNOB_TSAN_ANNOTATIONS
+    __tsan_release(e);
+#endif
+    QCoreApplication::postEvent(holder, e);
+}
+
+void
+eventPostedToHolderThread(QEvent* e)
+{
+#ifdef NATRON_KNOB_TSAN_ANNOTATIONS
+    __tsan_acquire(e);
+#else
+    Q_UNUSED(e);
+#endif
+}
+
 // What KnobHolder::endChanges() posts to the holder on another thread than the main one: the changes that the outermost
 // bracket collected, and what it counted (KnobHolderPrivate::nbChangesDuringEvaluationBlock and
 // the others), so that the main thread handles them and makes the render request
@@ -6536,22 +7341,61 @@ public:
     int nbChangesRequiringMetadataRefresh = 0;
     const bool discardRendering;
 };
+
+// What KnobHolder::postToMainThread() posts: a call to run on the main thread
+class MainThreadCallEvent
+    : public QEvent
+{
+public:
+    static QEvent::Type eventType()
+    {
+        static const QEvent::Type type = static_cast<QEvent::Type>( QEvent::registerEventType() );
+
+        return type;
+    }
+
+    explicit MainThreadCallEvent(const std::function<void()>& call_)
+        : QEvent( eventType() )
+        , call(call_)
+    {
+    }
+
+    const std::function<void()> call;
+};
 } // anonymous namespace
 
 void
 KnobHolder::handleChangesPostedToMainThread()
 {
     assert( QThread::currentThread() == qApp->thread() );
+    // (each type in the order of posting)
     QCoreApplication::sendPostedEvents( nullptr, EndChangesEvent::eventType() );
+    QCoreApplication::sendPostedEvents( nullptr, MainThreadCallEvent::eventType() );
+}
+
+void
+KnobHolder::postToMainThread(const std::function<void()>& call)
+{
+    // The event is handled on the thread of the holder, which must be the main one
+    assert( thread() == qApp->thread() );
+    postToHolderThread( this, new MainThreadCallEvent(call) );
 }
 
 bool
 KnobHolder::event(QEvent* e)
 {
+    if ( e->type() == MainThreadCallEvent::eventType() ) {
+        assert( QThread::currentThread() == qApp->thread() );
+        eventPostedToHolderThread(e);
+        static_cast<MainThreadCallEvent*>(e)->call();
+
+        return true;
+    }
     if ( e->type() != EndChangesEvent::eventType() ) {
         return QObject::event(e);
     }
     assert( QThread::currentThread() == qApp->thread() );
+    eventPostedToHolderThread(e);
     EndChangesEvent* changes = static_cast<EndChangesEvent*>(e);
     // A bracket of this thread, as for a change made on it (beginChanges() reads canSetValue() now): the values that
     // the handlers set are evaluated with these changes, once.
@@ -6602,7 +7446,7 @@ KnobHolder::endChangesOnAnotherThread(bool discardRendering)
     }
     // The event is handled on the thread of the holder, which must be the main one
     assert( thread() == qApp->thread() );
-    QCoreApplication::postEvent( this, posted.release() );
+    postToHolderThread( this, posted.release() );
 }
 
 bool
@@ -6742,7 +7586,7 @@ KnobHolder::endChanges(bool discardRendering)
         }
     }
     if (leftOver) {
-        QCoreApplication::postEvent( this, leftOver.release() );
+        postToHolderThread( this, leftOver.release() );
     }
 
 
@@ -7212,6 +8056,7 @@ KnobHolder::endKnobsValuesChanged_public(ValueChangedReasonEnum reason)
     assert( QThread::currentThread() == qApp->thread() );
 
     RECURSIVE_ACTION();
+    const NewListenerPath newPath;
     endKnobsValuesChanged(reason);
 }
 
@@ -7228,6 +8073,7 @@ KnobHolder::onKnobValueChanged_public(KnobI* k,
         return false;
     }
     RECURSIVE_ACTION();
+    const NewListenerPath newPath;
 
     return onKnobValueChanged(k, reason, time, view, originatedFromMainThread);
 }
@@ -7294,13 +8140,27 @@ KnobHolder::resetKnobsToDefaultValues(const std::list<KnobIPtr>& knobs,
         }
     }
 
-    // Then call the knob changed handlers, in one group of value changes: an OpenFX effect gets a single
+    // Then call the knob changed handlers; the value changes were blocked above, so the listeners (slaves,
+    // expressions) were not refreshed either
+    callKnobsChangedHandlers(knobs, eValueChangedReasonRestoreDefault, time, true, dimension);
+}
+
+void
+KnobHolder::callKnobsChangedHandlers(const std::list<KnobIPtr>& knobs,
+                                     ValueChangedReasonEnum reason,
+                                     double time,
+                                     bool refreshListeners,
+                                     int dimension)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+
+    // In one group of value changes: an OpenFX effect gets a single
     // kOfxActionBeginInstanceChanged/kOfxActionEndInstanceChanged pair around the kOfxActionInstanceChanged actions of
     // its parameters. In a block, declared first and ended last: what the plug-in sets in its
     // kOfxActionEndInstanceChanged is evaluated once the action has returned (#2102).
     KnobChanges_RAII changes(this);
     KnobsValuesChangedGroup_RAII group(this);
-    group.setReason(eValueChangedReasonRestoreDefault);
+    group.setReason(reason);
     for (std::list<KnobIPtr>::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
         const KnobIPtr& knob = *it;
         if (!knob) {
@@ -7308,11 +8168,10 @@ KnobHolder::resetKnobsToDefaultValues(const std::list<KnobIPtr>& knobs,
         }
         KnobHolder* holder = knob->getHolder();
         if (holder) {
-            holder->onKnobValueChanged_public(knob.get(), eValueChangedReasonRestoreDefault, time, ViewIdx(0), true);
+            holder->onKnobValueChanged_public(knob.get(), reason, time, ViewIdx(0), true);
         }
-        // the value changes were blocked above, so the listeners (slaves, expressions) were not refreshed
-        if ( !knob->isListenersNotificationBlocked() ) {
-            knob->refreshListenersAfterValueChange(ViewSpec::all(), eValueChangedReasonRestoreDefault, dimension);
+        if ( refreshListeners && !knob->isListenersNotificationBlocked() ) {
+            knob->refreshListenersAfterValueChange(ViewSpec::all(), reason, dimension);
         }
     }
 }

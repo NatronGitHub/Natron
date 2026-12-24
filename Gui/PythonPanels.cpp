@@ -44,6 +44,8 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/TabWidget.h"
 #include "Gui/GuiAppInstance.h"
 #include "Gui/DockablePanel.h"
+#include "Gui/FloatingWidget.h"
+#include "Gui/Splitter.h"
 #include "Gui/PyGuiApp.h"
 
 NATRON_NAMESPACE_ENTER
@@ -117,7 +119,8 @@ DialogParamHolder::onKnobValueChanged(KnobI* k,
         std::vector<std::string> args;
         std::string error;
         try {
-            NATRON_PYTHON_NAMESPACE::getFunctionArguments(callback, &error, &args);
+            // set by the Python API only, never read from a file: it runs as in Natron 2.5
+            NATRON_PYTHON_NAMESPACE::getFunctionArguments(callback, &error, &args, false);
         } catch (const std::exception& e) {
             getApp()->appendToScriptEditor( std::string("Failed to get signature of onParamChanged callback: ")
                                             + e.what() );
@@ -615,12 +618,44 @@ PyTabWidget::paneOrRaise() const
     return tab;
 }
 
+// The pane of which tab is a tab, or null.
+static TabWidget*
+paneOfTab(const TabWidget* anyPane,
+          const PanelWidget* tab)
+{
+    const std::list<TabWidget*>& panes = anyPane->getGui()->getPanes();
+
+    typedef std::list<TabWidget*>::const_iterator PaneIt;
+    for (PaneIt it = panes.begin(); it != panes.end(); ++it) {
+        for (int i = 0; i < (*it)->count(); ++i) {
+            if ( (*it)->tabAt(i) == tab ) {
+                return *it;
+            }
+        }
+    }
+
+    return 0;
+}
+
+// As GuiApp.moveTab() (TabWidget::moveTab()): a tab of another pane is removed from it first, and a tab of this
+// pane stays where it is (a pane that lists a tab twice shows it in one place only).
 bool
 PyTabWidget::appendTab(PyPanel* tab)
 {
     TabWidget* pane = paneOrRaise();
 
-    return pane ? pane->appendTab(tab, tab) : false;
+    if (!pane || !tab) {
+        return false;
+    }
+    TabWidget* from = paneOfTab(pane, tab);
+    if (from == pane) {
+        return false;
+    }
+    if (from) {
+        from->removeTab(tab, false);
+    }
+
+    return pane->appendTab(tab, tab);
 }
 
 void
@@ -629,9 +664,17 @@ PyTabWidget::insertTab(int index,
 {
     TabWidget* pane = paneOrRaise();
 
-    if (pane) {
-        pane->insertTab(index, QIcon(), tab, tab);
+    if (!pane || !tab) {
+        return;
     }
+    TabWidget* from = paneOfTab(pane, tab);
+    if (from == pane) {
+        return;
+    }
+    if (from) {
+        from->removeTab(tab, false);
+    }
+    pane->insertTab(index, QIcon(), tab, tab);
 }
 
 void
@@ -802,6 +845,121 @@ PyTabWidget::getScriptName() const
     TabWidget* pane = paneOrRaise();
 
     return pane ? pane->objectName_mt_safe() : QString();
+}
+
+// The splitter that holds pane, or null if the pane fills its window (the central widget of the main window, which
+// sits in a splitter with the toolbar, or the widget of a floating window).
+static Splitter*
+splitterOfPane(TabWidget* pane)
+{
+    if ( pane == pane->getGui()->getCentralWidget() ) {
+        return 0;
+    }
+
+    return dynamic_cast<Splitter*>( pane->parentWidget() );
+}
+
+// The pane and its splitter, or null after setting RuntimeError
+static Splitter*
+splitterOrRaise(TabWidget* pane)
+{
+    Splitter* splitter = pane ? splitterOfPane(pane) : 0;
+
+    if (pane && !splitter) {
+        PyErr_SetString(PyExc_RuntimeError, "The pane is not in a splitter: it fills its window");
+    }
+
+    return splitter;
+}
+
+OrientationEnum
+PyTabWidget::getSplitterOrientation() const
+{
+    Splitter* splitter = splitterOrRaise( paneOrRaise() );
+
+    return (splitter && splitter->orientation() == Qt::Vertical) ? eOrientationVertical : eOrientationHorizontal;
+}
+
+std::list<int>
+PyTabWidget::getSplitterSizes() const
+{
+    std::list<int> ret;
+    Splitter* splitter = splitterOrRaise( paneOrRaise() );
+
+    if (splitter) {
+        const QList<int> sizes = splitter->sizes();
+        ret.assign( sizes.begin(), sizes.end() );
+    }
+
+    return ret;
+}
+
+void
+PyTabWidget::setSplitterSizes(const std::list<int>& sizes)
+{
+    if ( raiseIfNotMainThread("PyTabWidget.setSplitterSizes()") ) {
+        return;
+    }
+    Splitter* splitter = splitterOrRaise( paneOrRaise() );
+    if (!splitter) {
+        return;
+    }
+    if ( (sizes.size() != 2) || (sizes.front() <= 0) || (sizes.back() <= 0) ) {
+        PyErr_SetString(PyExc_ValueError, "a splitter has two sides, of positive sizes");
+
+        return;
+    }
+    QList<int> qSizes;
+    qSizes << sizes.front() << sizes.back();
+    splitter->setSizes(qSizes);
+}
+
+bool
+PyTabWidget::isFloating() const
+{
+    TabWidget* pane = paneOrRaise();
+
+    return pane && dynamic_cast<FloatingWidget*>( pane->window() );
+}
+
+std::list<int>
+PyTabWidget::getWindowGeometry() const
+{
+    std::list<int> ret;
+    TabWidget* pane = paneOrRaise();
+
+    if (pane) {
+        const QWidget* window = pane->window();
+        ret.push_back( window->x() );
+        ret.push_back( window->y() );
+        ret.push_back( window->width() );
+        ret.push_back( window->height() );
+    }
+
+    return ret;
+}
+
+void
+PyTabWidget::setWindowGeometry(int x,
+                               int y,
+                               int width,
+                               int height)
+{
+    if ( raiseIfNotMainThread("PyTabWidget.setWindowGeometry()") ) {
+        return;
+    }
+    TabWidget* pane = paneOrRaise();
+    if (!pane) {
+        return;
+    }
+    if ( (width <= 0) || (height <= 0) ) {
+        PyErr_SetString(PyExc_ValueError, "the window size must be positive");
+
+        return;
+    }
+    QWidget* window = pane->window();
+    window->move(x, y);
+    window->resize(width, height);
 }
 
 NATRON_PYTHON_NAMESPACE_EXIT

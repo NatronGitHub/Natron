@@ -11,7 +11,8 @@ A paint stroke, which a Python script can make since 2.6 only, is a 2.6 stroke: 
 brush unchecked) in both projects; the strokes of the project itself get the Natron 2.5 brush when it was saved by 2.5.
 The project of the test is saved by this version, then made a Natron 2.5 project: its version is set to 2.5.0 and its
 shapes lose their fall-off curve, which 2.5 didn't have. A copy saved with version 0 of the RotoFrom PyPlug has the
-shapes that the script makes during the load.
+shapes that the script makes during the load. Each project, once saved again by 2.6, loads with the same shapes: the
+nodes inside the PyPlug are saved, and their values replace those of its script when the project loads (#2468).
 """
 import os
 import re
@@ -21,6 +22,7 @@ import NatronEngine
 from NatronEngine import natron
 
 import natronheadless
+import natronrunner
 from natronheadless import check
 
 PYPLUG = "fr.natron.test.RotoFrom"
@@ -49,9 +51,8 @@ def stroke_brush(app, group_name):
 
 
 def as_saved_by_2_5(text):
-    """The project text of Natron 2.6 as Natron 2.5 would have saved it: the version, and no fall-off curve."""
-    text, count = re.subn(r"<VersionMinor>6</VersionMinor>", "<VersionMinor>5</VersionMinor>", text, count=1)
-    check(count == 1, "not saved by 2.6")
+    """The project text of Natron 2.6 as Natron 2.5 would have saved it: its header and nodes, and no fall-off curve."""
+    text = natronrunner.saved_by_natron25(text)
     curve = re.compile(r"<NbItems>(\d+)</NbItems>((?:(?!<NbItems>).)*?)<Item>\s*<Name>featherFallOffCurve</Name>"
                        r".*?</Item>\s*", re.DOTALL)
     text, count = curve.subn(lambda m: "<NbItems>%d</NbItems>%s" % (int(m.group(1)) - 1, m.group(2)), text)
@@ -98,6 +99,15 @@ def main(app):
             check(state == expected, "%s: %s, expected %s" % (os.path.basename(path), state, expected))
             check(not stroke_brush(loaded, stroke_name), "%s: the stroke of the PyPlug has the Natron 2.5 brush"
                   % os.path.basename(path))
+            app = loaded
+            # saved again, by this version: the project saves the nodes inside the PyPlug, which keep their state when
+            # it loads again, after the script made them as 2.6 nodes (#2468)
+            resaved = path[:-len(".ntp")] + "-resaved.ntp"
+            check(app.saveProjectCopy(resaved, FORMATS.eProjectFileFormatText), "save of %s failed" % resaved)
+            loaded = app.loadProject(resaved)
+            check(loaded is not None, "could not load " + resaved)
+            state = shape_state(loaded, name)
+            check(state == expected, "%s: %s, expected %s" % (os.path.basename(resaved), state, expected))
             app = loaded
 
 

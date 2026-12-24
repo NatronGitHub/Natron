@@ -44,11 +44,13 @@
 #include <QCoreApplication>
 #include <QHash>
 #include <QPointF>
+#include <QStringList>
 #include <QTextStream>
 
 #include <ofxImageEffect.h> // kOfxImageEffectFileParamName
 
 #include "Engine/AppInstance.h"
+#include "Engine/AppManager.h" // pythonGetAttr
 #include "Engine/Bezier.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/BezierCP.h"
@@ -63,12 +65,14 @@
 #include "Engine/NodeGuiI.h"
 #include "Engine/NodeGroupSerialization.h"
 #include "Engine/NodeGuiSerialization.h"
+#include "Engine/NodeMetadata.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/PixelAspectReformat.h"
 #include "Engine/PlaceholderNode.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
+#include "Engine/SavedPaths.h"
 #include "Engine/PrecompNode.h"
 #include "Engine/ReadNode.h"
 #include "Engine/RotoContext.h"
@@ -1235,7 +1239,9 @@ NodeCollection::fixRelativeFilePaths(const std::string& projectPathName,
         if ( (*it)->isActivated() ) {
             (*it)->getEffectInstance()->beginChanges();
 
-            const KnobsVec& knobs = (*it)->getKnobs();
+            // a copy, under its lock: a save may run on another thread (Project::saveProject(), which updates the
+            // project's directory; the values changed here are handled on the main thread, at endChanges()) (#3084)
+            const KnobsVec knobs = (*it)->getEffectInstance()->getKnobs_mt_safe();
             for (U32 j = 0; j < knobs.size(); ++j) {
                 KnobStringBase* isString = dynamic_cast< KnobStringBase* >( knobs[j].get() );
                 KnobString* isStringKnob = dynamic_cast<KnobString*>(isString);
@@ -1368,7 +1374,6 @@ NodeCollection::forceComputeInputDependentDataOnAllTrees()
         (*it)->markAllInputRelatedDataDirty();
     }
 
-    std::list<Node*> markedNodes;
     for (std::list<Project::NodesTree>::iterator it = trees.begin(); it != trees.end(); ++it) {
         it->output.node->forceRefreshAllInputRelatedData();
     }
@@ -1594,6 +1599,32 @@ NodeGroup::isHostChannelSelectorSupported(bool* /*defaultR*/,
     return false;
 }
 
+StatusEnum
+NodeGroup::getPreferredMetadata(NodeMetadata& metadata)
+{
+    // The Group renders the image of its Output node's input (applyNodeRedirectionsUpstream()): it has its metadata,
+    // not its first input's (getDefaultMetadata()), e.g. the PAR of a Reformat inside it, which Effect.getPixelAspectRatio()
+    // gives, and which the PAR check of the connections of the Group reads (#2765). The inputs then get the output's
+    // PAR and depth (checkMetadata(): a Group supports neither several PARs nor several depths). Without an Output node
+    // or its input, the default.
+    const NodePtr input = getOutputNodeInput(false); // through the Input nodes and the Groups inside it
+    const EffectInstancePtr effect = input ? input->getEffectInstance() : EffectInstancePtr();
+    if (!effect) {
+        return eStatusOK;
+    }
+    metadata.setPixelAspectRatio( -1, effect->getAspectRatio(-1) );
+    metadata.setNComps( -1, effect->getMetadataNComps(-1) );
+    metadata.setBitDepth( -1, effect->getBitDepth(-1) );
+    metadata.setOutputPremult( effect->getPremult() );
+    metadata.setOutputFrameRate( effect->getFrameRate() );
+    metadata.setOutputFielding( effect->getFieldingOrder() );
+    metadata.setOutputFormat( effect->getOutputFormat() );
+    metadata.setIsFrameVarying( effect->isFrameVarying() );
+    metadata.setIsContinuous( effect->canRenderContinuously() );
+
+    return eStatusOK;
+}
+
 bool
 NodeGroup::isInputMask(int inputNb) const
 {
@@ -1727,9 +1758,9 @@ NodeGroup::notifyNodeDeactivated(const NodePtr& node)
         // Fall through: sync the gui inputs/outputs and notify the outputs of the group.
     }
 
+    GroupOutput* isOutput = dynamic_cast<GroupOutput*>( node->getEffectInstance().get() );
     {
         QMutexLocker k(&_imp->nodesLock);
-        GroupOutput* isOutput = dynamic_cast<GroupOutput*>( node->getEffectInstance().get() );
         if (isOutput) {
             for (NodesWList::iterator it = _imp->outputs.begin(); it != _imp->outputs.end(); ++it) {
                 if (it->lock()->getEffectInstance().get() == isOutput) {
@@ -1742,6 +1773,11 @@ NodeGroup::notifyNodeDeactivated(const NodePtr& node)
         ///Sync gui inputs/outputs
         _imp->guiInputs = _imp->inputs;
         _imp->guiOutputs = _imp->outputs;
+    }
+    if (isOutput) {
+        // Without its Output node, the Group has the default metadata again (getPreferredMetadata()), before its outputs
+        // refresh theirs (#2765)
+        refreshMetadataOfGroup();
     }
 
     ///Notify outputs of the group nodes that their inputs may have changed
@@ -1758,13 +1794,13 @@ NodeGroup::notifyNodeActivated(const NodePtr& node)
     NodePtr thisNode = getNode();
 
     GroupInput* isInput = dynamic_cast<GroupInput*>( node->getEffectInstance().get() );
+    GroupOutput* isOutput = dynamic_cast<GroupOutput*>( node->getEffectInstance().get() );
     {
         QMutexLocker k(&_imp->nodesLock);
         if (isInput) {
             _imp->inputs.push_back(node);
             _imp->guiInputs.push_back(node);
         }
-        GroupOutput* isOutput = dynamic_cast<GroupOutput*>( node->getEffectInstance().get() );
         if (isOutput) {
             _imp->outputs.push_back(node);
             _imp->guiOutputs.push_back(node);
@@ -1774,8 +1810,23 @@ NodeGroup::notifyNodeActivated(const NodePtr& node)
         // Without holding nodesLock (see notifyNodeDeactivated() and #814)
         thisNode->initializeInputs();
     }
+    if (isOutput) {
+        // The Group has the metadata of its Output node's input again (e.g. the undo of the deletion of the Output node)
+        refreshMetadataOfGroup();
+    }
     ///Notify outputs of the group nodes that their inputs may have changed
     notifyGroupOutputsInputChanged(thisNode);
+}
+
+void
+NodeGroup::refreshMetadataOfGroup()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    // Not while the Group is being created: its creation, or the refresh of the node trees, refreshes it (see
+    // EffectInstance::refreshMetadata_internal())
+    if ( getNode()->isNodeCreated() ) {
+        refreshMetadata_internal();
+    }
 }
 
 void
@@ -1972,76 +2023,13 @@ NodeGroup::isSubGraphEditable() const
 static QString
 escapeString(const QString& str)
 {
-    QString ret;
-
-    for (int i = 0; i < str.size(); ++i) {
-        //if ( (i == 0) || ( str[i - 1] != QLatin1Char('\\') ) ) { // does not work eg if a line ends with '\'
-        if ( str[i] == QLatin1Char('\a') ) {
-            ret.append( QLatin1Char('\\') );
-            ret.append( QLatin1Char('a') );
-        } else if ( str[i] == QLatin1Char('\b') ) {
-            ret.append( QLatin1Char('\\') );
-            ret.append( QLatin1Char('b') );
-        } else if ( str[i] == QLatin1Char('\f') ) {
-            ret.append( QLatin1Char('\\') );
-            ret.append( QLatin1Char('f') );
-        } else if ( str[i] == QLatin1Char('\n') ) {
-            ret.append( QLatin1Char('\\') );
-            ret.append( QLatin1Char('n') );
-        } else if ( str[i] == QLatin1Char('\r') ) {
-            ret.append( QLatin1Char('\\') );
-            ret.append( QLatin1Char('r') );
-        } else if ( str[i] == QLatin1Char('\t') ) {
-            ret.append( QLatin1Char('\\') );
-            ret.append( QLatin1Char('t') );
-        } else if ( str[i] == QLatin1Char('\v') ) {
-            ret.append( QLatin1Char('\\') );
-            ret.append( QLatin1Char('v') );
-        } else if ( str[i] == QLatin1Char('\\') ) {
-            ret.append( QLatin1Char('\\') );
-            ret.append( QLatin1Char('\\') );
-        } else if ( str[i] == QLatin1Char('\'') ) {
-            ret.append( QLatin1Char('\\') );
-            ret.append( QLatin1Char('\'') );
-        } else if ( str[i] == QLatin1Char('"') ) {
-            ret.append( QLatin1Char('\\') );
-            ret.append( QLatin1Char('\"') );
-            //} else if ( str[i] == QLatin1Char('?') ) { // no trigraphs in Python
-            //    ret.append( QLatin1Char('\\') );
-            //    ret.append( QLatin1Char('\?') );
-        } else if ( str[i].isHighSurrogate() && ( i + 1 < str.size() ) && str[i + 1].isLowSurrogate() ) {
-            // a character outside the BMP, in two UTF-16 units: as it is (the file is UTF-8), or its code point. A
-            // \u escape of each unit would be a lone surrogate in Python, which loses the character.
-            const uint ucs4 = QChar::surrogateToUcs4(str[i], str[i + 1]);
-            if ( QChar::isPrint(ucs4) ) {
-                ret.append(str[i]);
-                ret.append(str[i + 1]);
-            } else {
-                ret.append( QString::fromUtf8("\\U%1").arg(ucs4, 8, 16, QLatin1Char('0')) );
-            }
-            ++i;
-        } else if (str[i].isPrint()) {
-            ret.append(str[i]);
-        } else {
-            // Python 3 strings are unicode
-            // QChar::unicode() returns char16_t on Qt6, which arg() has no
-            // overload for, and ushort on Qt5, where the cast does nothing.
-            ret.append(QString::fromUtf8("\\u%1").arg(ushort(str[i].unicode()), 4, 16, QLatin1Char('0')));
-        }
-        //}
-    }
-    ret.prepend( QLatin1Char('"') );
-    ret.append( QLatin1Char('"') );
-
-    return ret;
+    return NATRON_PYTHON_NAMESPACE::pythonStringLiteral(str);
 }
 
 static QString
 escapeString(const std::string& str)
 {
-    QString s = QString::fromUtf8( str.c_str() );
-
-    return escapeString(s);
+    return NATRON_PYTHON_NAMESPACE::pythonStringLiteral( QString::fromUtf8( str.c_str() ) );
 }
 
 #define ESC(s) escapeString(s)
@@ -2171,30 +2159,25 @@ hasOwnDerivatives(const KeyFrame& key,
 // stay below KnobBytes::maxExportLength(), for the script to fit in a QString.
 static std::size_t gExportedBytes = 0;
 
-// The functions of a script being exported (main thread), one per PyPlug and version, which create the Group of a
-// node of that PyPlug whose graph is not edited: its user parameters, its nodes and their links (see
-// pyPlugFunction()). Each node of the PyPlug calls it, then sets its own values: the script has each saved version of
-// a PyPlug once.
+// The functions of a script being exported (main thread), one per PyPlug, version and graph, which create the Group of
+// a node of that PyPlug whose graph is not edited: its user parameters, its nodes and their links (see
+// pyPlugFunction()). Each node of the PyPlug calls the function of its graph, then sets its own values: the script has
+// each graph of each saved version of a PyPlug once.
 struct PyPlugFunctions
 {
     typedef std::pair<std::string, int> Key; // PyPlug ID, version
-    typedef std::map<Key, QString> Bodies;
-
-    // the names of the functions, kept from pass to pass (see exportWithPyPlugFunctions())
-    std::map<Key, QString> names;
-    std::set<QString> usedNames;
-    // the body that a node must have to call the function: that of most nodes in the previous pass
-    Bodies chosen;
-    // in this pass: the bodies of the nodes, in the order they come, and how many have each
-    struct Count
+    struct Function
     {
-        std::vector<std::pair<QString, int> > bodies;
-        QHash<QString, std::size_t> index; // in bodies
+        Key key;
+        QString name;
+        QString body;
     };
-    std::map<Key, Count> counts;
-    // in this pass: the body of each function, and the functions in the order the script first calls them
-    Bodies used;
-    std::vector<Key> order;
+
+    // the functions, in the order the script first calls them
+    std::vector<Function> functions;
+    // the index in functions of the function of each body of each PyPlug and version
+    std::map<Key, QHash<QString, std::size_t> > byBody;
+    std::set<QString> usedNames;
     // the PyPlug nodes whose function bodies are being written, and whether a link of the last one names a node
     // outside it, which its function can't
     std::vector<NodePtr> roots;
@@ -2240,13 +2223,16 @@ exportedByIndex(const KnobChoice* isChoice)
     return isChoice && ( (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationIndex) || (isChoice->getDimension() > 1) );
 }
 
+// inProject: false for a PyPlug written by Export as PyPlug, a template for other inputs, which doesn't get the index of a
+// menu whose options come from the inputs (see below)
 static bool
 exportKnobValues(int indentLevel,
                  const KnobIPtr knob,
                  const QString& paramFullName,
                  bool mustDefineParam,
                  QTextStream& ts,
-                 ExportedValuesEnum exportedValues = eExportedValuesModified)
+                 ExportedValuesEnum exportedValues = eExportedValuesModified,
+                 bool inProject = true)
 {
     bool hasExportedValue = false;
 
@@ -2291,16 +2277,21 @@ exportKnobValues(int indentLevel,
             projectKnobChanged |= knob->hasModifications(i) || ( helper && helper->hasDefaultValueChanged(i) );
         }
     }
-    // GenericReader's ParamExistingInstance (openfx-io), whether the decoder of a Read made its guesses from its file:
-    // always written, which tells the Python project loader that the project is a saved one, whose decoders don't
-    // guess again from their files (AppInstance::runPythonProjectScript())
+    // ParamExistingInstance of GenericReader and GenericWriter (openfx-io), whether the decoder (encoder) of a Read
+    // (Write) set its parameters from its file: always written, which tells the Python project loader that the node is
+    // one of a saved project, whose decoder (encoder) is created again with the saved values and doesn't guess again
+    // from its file (AppInstance::runPythonProjectScript())
     const ReadNode* isReadNode = dynamic_cast<const ReadNode*>( knob->getHolder() );
-    const NodePtr decoder = isReadNode ? isReadNode->getEmbeddedReader() : NodePtr();
-    const bool isDecoderGuessMarker = decoder && (knob->getName() == kOfxIOParamExistingInstance) &&
-                                      (decoder->getKnobByName( knob->getName() ) == knob);
-    // A menu with a saved option that it doesn't have yet is saved whatever its value (NodeSerialization)
+    const WriteNode* isWriteNode = dynamic_cast<const WriteNode*>( knob->getHolder() );
+    const NodePtr embedded = isReadNode ? isReadNode->getEmbeddedReader() :
+                             ( isWriteNode ? isWriteNode->getEmbeddedWriter() : NodePtr() );
+    const bool isGuessMarker = embedded && (knob->getName() == kOfxIOParamExistingInstance) &&
+                               (embedded->getKnobByName( knob->getName() ) == knob);
+    // A menu with a saved option that it doesn't have yet is saved whatever its value (NodeSerialization). (An .ntp
+    // also keeps a menu with the saved option of a load, KnobChoice::getSavedOptionID(), for the copies that a load
+    // takes: an export runs after the load, which clears it, so no menu has one here.)
     const std::string pendingOption = isChoice ? isChoice->getPendingOptionID() : std::string();
-    const bool savedInNtp = (exportedValues == eExportedValuesAll) || isDecoderGuessMarker || !pendingOption.empty() ||
+    const bool savedInNtp = (exportedValues == eExportedValuesAll) || isGuessMarker || !pendingOption.empty() ||
                             ( isProjectKnob ? projectKnobChanged : knob->hasModificationsForSerialization() );
     // Before the first line of the parameter: defines param
     auto defineParam = [&]() {
@@ -2318,6 +2309,19 @@ exportKnobValues(int indentLevel,
         WRITE_INDENT(innerIdent); WRITE_STRING(line);
     };
 
+    // the keyframes (or control points) of all the curves of the param in one "with param.curvesChanges():" block:
+    // their derivatives are computed once, after the last one (a run of Cubic keyframes would be solved again at each
+    // of them), the param has one change (see beginCurvesChanges()), and the bracket ends even if a line raises. The
+    // block is never empty: each keyframe, and each dimension of a parametric param, writes a line.
+    bool curvesBracket = false;
+    for (int i = 0; i < knob->getDimension() && !curvesBracket; ++i) {
+        CurvePtr curve = isParametric ? isParametric->getParametricCurve(i) : knob->getCurve(ViewIdx(0), i, true);
+        curvesBracket = curve && (curve->getKeyFramesCount() > 0);
+    }
+    if (curvesBracket) {
+        writeParamLine( QString::fromUtf8("with param.curvesChanges():") );
+        ++innerIdent;
+    }
     for (int i = 0; i < knob->getDimension(); ++i) {
         if (isParametric) {
             defineParam();
@@ -2366,12 +2370,9 @@ exportKnobValues(int indentLevel,
                 // another index (ChoiceParam.setValueAtTime() takes it). For the menus whose options are known when the
                 // script runs: a StrChoice param (its value), and a menu with option IDs and fixed options, as its static
                 // value (param.set()). The keyframes of a menu whose options may come later (from the inputs) keep their
-                // indices, as those of a menu without option IDs. (The same test as KnobChoice::restoreKeyframeOptions()
-                // and ChoiceParam::setValueAtTime().)
+                // indices, as those of a menu without option IDs (KnobChoice::hasKnownOptions()).
                 std::map<double, std::string> keyOptionIDs;
-                if ( isChoice && !exportedByIndex(isChoice) &&
-                     ( (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) ||
-                       ( (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationMatch) && isChoice->hasFixedOptions() ) ) ) {
+                if ( isChoice && !exportedByIndex(isChoice) && isChoice->hasKnownOptions() ) {
                     const KnobChoice::KeyframeOptionIDs ids = isChoice->getKeyframeOptionIDs();
                     if ( i < (int)ids.size() ) {
                         keyOptionIDs = ids[i];
@@ -2522,8 +2523,14 @@ exportKnobValues(int indentLevel,
                     // value too, which the .ntp file stores. A menu whose options come from the inputs (layer menus,
                     // Shuffle) keeps the saved option, found again once the inputs are there (#2013).
                     std::string option = isChoice->getActiveEntry().id;
-                    if ( !pendingOption.empty() ) {
-                        // the index too, which the .ntp file keeps until the options have the saved one
+                    if ( !pendingOption.empty() ||
+                         ( inProject && !isChoice->hasFixedOptions() &&
+                           (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationMatch) ) ) {
+                        // the index too, which the .ntp file keeps until the options have the saved one: also when
+                        // the menu of a project has the option now, if its options can change (a layer menu, whose
+                        // options come from the inputs, doesn't have them yet when the script sets it, #3019); not for
+                        // a StrChoice param, which is stored by its option ID only, nor in a PyPlug, whose nodes get
+                        // other inputs, where the index would be another layer
                         WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(") + NUM_INT( isChoice->getValue(i, ViewIdx(0), true) ) + QLatin1Char(')') );
                     }
                     if ( ( isChoice->hasFixedOptions() ||
@@ -2546,6 +2553,9 @@ exportKnobValues(int indentLevel,
             } // if (hasValue && (!curve || curve->getKeyFramesCount() == 0) && savedInNtp)
         } // if (isParametric) {
     } // for (int i = 0; i < (*it2)->getDimension(); ++i)
+    if (curvesBracket) {
+        --innerIdent;
+    }
 
     // The visible and enabled state, as an .ntp file saves and restores it (KnobSerialization, Node::loadKnob()): for
     // every parameter that it saves, also a state equal to the default. A plug-in sets the state of its parameters from
@@ -2562,13 +2572,20 @@ exportKnobValues(int indentLevel,
     // it from the values of its parameters when its instance is created (from an .ntp file: with the saved values),
     // which the script sets after creating the node (e.g. ColorLookup shows its Display for its hidden parameter
     // hasBackgroundInteract)
+    // And always the state that Natron derives from the mask and layer menus (Node::getStateDerivedFromSelectors()):
+    // after a script, Natron derives it from the final values where the script didn't set it (for a PyPlug that Natron
+    // 2.5 exported, or a hand-written script), which an .ntp load doesn't do (e.g. All hides the R, G, B, A checkboxes
+    // that an .ntp without them keeps shown, #3026)
+    const EffectInstance* holderEffect = dynamic_cast<const EffectInstance*>( knob->getHolder() );
+    const NodePtr holderNode = holderEffect ? holderEffect->getNode() : NodePtr();
+    const Node::DerivedStateEnum derivedState = holderNode ? holderNode->getStateDerivedFromSelectors( knob.get() ) : Node::eDerivedStateNone;
     const bool writeAllState = !knob->isUserKnob() && !isProjectKnob &&
                                ( knob->hasModificationsForSerialization() || !pendingOption.empty() ||
                                  ( knobHelper && knobHelper->isStateSetByPlugin() ) );
     if (knob->isUserKnob() && isSecretByDefault) {
         writeParamLine( QString::fromUtf8("param.setVisibleByDefault(False)") );
     }
-    if ( hasState && ( writeAllState || (isSecret != isSecretByDefault) ) ) {
+    if ( hasState && ( writeAllState || (derivedState == Node::eDerivedStateVisible) || (isSecret != isSecretByDefault) ) ) {
         writeParamLine( QString::fromUtf8(isSecret ? "param.setVisible(False)" : "param.setVisible(True)") );
     }
     if ( knob->isUserKnob() && !knob->isDefaultEnabled(0) ) {
@@ -2576,7 +2593,7 @@ exportKnobValues(int indentLevel,
     }
     for (int i = 0; i < knob->getDimension(); ++i) {
         const bool isEnabled = knob->isEnabled(i);
-        if ( hasState && ( writeAllState || ( isEnabled != knob->isDefaultEnabled(i) ) ) ) {
+        if ( hasState && ( writeAllState || (derivedState == Node::eDerivedStateEnabled) || ( isEnabled != knob->isDefaultEnabled(i) ) ) ) {
             writeParamLine( QString::fromUtf8(isEnabled ? "param.setEnabled(True, " : "param.setEnabled(False, ") + NUM_INT(i) + QLatin1Char(')') );
         }
     }
@@ -2587,6 +2604,17 @@ exportKnobValues(int indentLevel,
 
     return hasExportedValue;
 } // exportKnobValues
+
+// The definition lines of a dimension of a user parameter (its default, its range...)
+static void
+writeDimensionLines(QTextStream& ts,
+                    int indentLevel,
+                    const QStringList& lines)
+{
+    for (const QString& line : lines) {
+        WRITE_INDENT(indentLevel); WRITE_STRING(line);
+    }
+}
 
 // The creation of a user parameter, with its values unless withValues is false (the function of a PyPlug, see
 // pyPlugFunction(), creates them with their defaults; each of its nodes sets its values)
@@ -2637,12 +2665,16 @@ exportUserKnob(int indentLevel,
             createToken = QString::fromUtf8(".createInt3DParam(");
             break;
         default:
-            assert(false);
-            createToken = QString::fromUtf8(".createIntParam(");
             break;
         }
-        WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + createToken + ESC( isInt->getName() ) +
-                                                 QString::fromUtf8(", ") + ESC( isInt->getLabel() ) + QString::fromUtf8(")") );
+        const QString nameAndLabel = ESC( isInt->getName() ) + QString::fromUtf8(", ") + ESC( isInt->getLabel() );
+        if ( createToken.isEmpty() ) {
+            // e.g. a rectangle (4 values, #3048), by its dimension (Natron 2.6 or later, as the rest of the file)
+            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createIntParam(") + nameAndLabel +
+                                                     QString::fromUtf8(", ") + NUM_INT( isInt->getDimension() ) + QString::fromUtf8(")") );
+        } else {
+            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + createToken + nameAndLabel + QString::fromUtf8(")") );
+        }
 
 
         std::vector<int> defaultValues = isInt->getDefaultValues_mt_safe();
@@ -2654,24 +2686,22 @@ exportUserKnob(int indentLevel,
             int max = isInt->getMaximum(i);
             int dMin = isInt->getDisplayMinimum(i);
             int dMax = isInt->getDisplayMaximum(i);
+            QStringList lines;
             if (min != std::numeric_limits<int>::min()) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setMinimum(") + NUM_INT(min) + QString::fromUtf8(", ") +
-                                                         NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setMinimum(") + NUM_INT(min) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             }
             if (max != std::numeric_limits<int>::max()) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setMaximum(") + NUM_INT(max) + QString::fromUtf8(", ") +
-                                                         NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setMaximum(") + NUM_INT(max) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             }
             if (dMin != std::numeric_limits<int>::min()) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setDisplayMinimum(") + NUM_INT(dMin) + QString::fromUtf8(", ") +
-                                                         NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setDisplayMinimum(") + NUM_INT(dMin) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             }
             if (dMax != std::numeric_limits<int>::max()) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setDisplayMaximum(") + NUM_INT(dMax) + QString::fromUtf8(", ") +
-                                                         NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setDisplayMaximum(") + NUM_INT(dMax) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             }
-            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setDefaultValue(") + NUM_INT(defaultValues[i]) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")") );
-            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.restoreDefaultValue(") + NUM_INT(i) + QString::fromUtf8(")") );
+            lines << QString::fromUtf8("param.setDefaultValue(") + NUM_INT(defaultValues[i]) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
+            lines << QString::fromUtf8("param.restoreDefaultValue(") + NUM_INT(i) + QString::fromUtf8(")");
+            writeDimensionLines(ts, indentLevel, lines);
         }
     } else if (isDouble) {
         QString createToken;
@@ -2686,12 +2716,16 @@ exportUserKnob(int indentLevel,
             createToken = QString::fromUtf8(".createDouble3DParam(");
             break;
         default:
-            assert(false);
-            createToken = QString::fromUtf8(".createDoubleParam(");
             break;
         }
-        WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + createToken + ESC( isDouble->getName() ) +
-                                                 QString::fromUtf8(", ") + ESC( isDouble->getLabel() ) + QString::fromUtf8(")") );
+        const QString nameAndLabel = ESC( isDouble->getName() ) + QString::fromUtf8(", ") + ESC( isDouble->getLabel() );
+        if ( createToken.isEmpty() ) {
+            // e.g. a rectangle (4 values, #3048), by its dimension (Natron 2.6 or later, as the rest of the file)
+            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createDoubleParam(") + nameAndLabel +
+                                                     QString::fromUtf8(", ") + NUM_INT( isDouble->getDimension() ) + QString::fromUtf8(")") );
+        } else {
+            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + createToken + nameAndLabel + QString::fromUtf8(")") );
+        }
         // "Use Point Interact" of a 2D parameter (#1526)
         if ( (isDouble->getDimension() == 2) && isDouble->getHasHostOverlayHandle() ) {
             WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("param.setUsePointInteract(True)");
@@ -2704,26 +2738,37 @@ exportUserKnob(int indentLevel,
             double max = isDouble->getMaximum(i);
             double dMin = isDouble->getDisplayMinimum(i);
             double dMax = isDouble->getDisplayMaximum(i);
+            QStringList lines;
+            // a copy of a param of a deprecated OpenFX Normalised type (an alias, Pick...), as the .ntp file saves it
+            // (#3043): the normalisation of the value, then of the default value, before setDefaultValue() and
+            // restoreDefaultValue(), which reads it
+            const auto writeNormalization = [&lines, i](const char* setter, ValueIsNormalizedEnum axis) {
+                if ( (axis == eValueIsNormalizedX) || (axis == eValueIsNormalizedY) ) {
+                    lines << QString::fromUtf8("param.") + QString::fromUtf8(setter) +
+                          QString::fromUtf8("(" NATRON_ENGINE_PYTHON_MODULE_NAME ".Natron.ValueIsNormalizedEnum.") +
+                          QString::fromUtf8( (axis == eValueIsNormalizedX) ? "eValueIsNormalizedX" : "eValueIsNormalizedY" ) +
+                          QString::fromUtf8(", ") + NUM_INT(i) + QLatin1Char(')');
+                }
+            };
+            writeNormalization( "setValueIsNormalized", isDouble->getValueIsNormalized(i) );
+            writeNormalization( "setDefaultValueIsNormalized", isDouble->getDefaultValueIsNormalized(i) );
             if (min != std::numeric_limits<double>::lowest()) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setMinimum(") + NUM_VALUE(min) + QString::fromUtf8(", ") +
-                                                         NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setMinimum(") + NUM_VALUE(min) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             }
             if (max != std::numeric_limits<double>::max()) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setMaximum(") + NUM_VALUE(max) + QString::fromUtf8(", ") +
-                                                         NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setMaximum(") + NUM_VALUE(max) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             }
             if (dMin != std::numeric_limits<double>::lowest()) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setDisplayMinimum(") + NUM_VALUE(dMin) + QString::fromUtf8(", ") +
-                                                         NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setDisplayMinimum(") + NUM_VALUE(dMin) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             }
             if (dMax != std::numeric_limits<double>::max()) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setDisplayMaximum(") + NUM_VALUE(dMax) + QString::fromUtf8(", ") +
-                                                         NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setDisplayMaximum(") + NUM_VALUE(dMax) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
             }
             if (defaultValues[i] != 0.) {
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setDefaultValue(") + NUM_VALUE(defaultValues[i]) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")") );
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.restoreDefaultValue(") + NUM_INT(i) + QString::fromUtf8(")") );
+                lines << QString::fromUtf8("param.setDefaultValue(") + NUM_VALUE(defaultValues[i]) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")");
+                lines << QString::fromUtf8("param.restoreDefaultValue(") + NUM_INT(i) + QString::fromUtf8(")");
             }
+            writeDimensionLines(ts, indentLevel, lines);
         }
     } else if (isBool) {
         WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createBooleanParam(") + ESC( isBool->getName() ) +
@@ -2922,12 +2967,13 @@ exportUserKnob(int indentLevel,
     WRITE_STATIC_LINE("");
 
     if (group) {
-        QString grpFullName = fullyQualifiedNodeName + QString::fromUtf8(".") + QString::fromUtf8( group->getName().c_str() );
+        // a user parameter, page or group may be named with a keyword, as in Natron 2.5 (Node::declarePythonFields())
+        QString grpFullName = QString::fromUtf8( NATRON_PYTHON_NAMESPACE::pythonGetAttr( fullyQualifiedNodeName.toStdString(), group->getName() ).c_str() );
         WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("# Add the param to the group, no need to add it to the page");
         WRITE_INDENT(indentLevel); WRITE_STRING( grpFullName + QString::fromUtf8(".addParam(param)") );
     } else {
         assert(page);
-        QString pageFullName = fullyQualifiedNodeName + QString::fromUtf8(".") + QString::fromUtf8( page->getName().c_str() );
+        QString pageFullName = QString::fromUtf8( NATRON_PYTHON_NAMESPACE::pythonGetAttr( fullyQualifiedNodeName.toStdString(), page->getName() ).c_str() );
         WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("# Add the param to the page");
         WRITE_INDENT(indentLevel); WRITE_STRING( pageFullName + QString::fromUtf8(".addParam(param)") );
     }
@@ -2979,7 +3025,7 @@ exportUserKnob(int indentLevel,
     if (withValues) {
         exportKnobValues(indentLevel, knob, QString(), false, ts);
     }
-    WRITE_INDENT(indentLevel); WRITE_STRING( fullyQualifiedNodeName + QString::fromUtf8(".") + QString::fromUtf8( knob->getName().c_str() ) + QString::fromUtf8(" = param") );
+    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8( NATRON_PYTHON_NAMESPACE::pythonSetAttr(fullyQualifiedNodeName.toStdString(), knob->getName(), "param").c_str() ) );
     WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("del param");
 
     WRITE_STATIC_LINE("");
@@ -3281,17 +3327,64 @@ exportUserKnobValues(int indentLevel,
     exportPagesOrder(indentLevel, node, ts);
 }
 
+// The checkboxes of the masks of node, whose script name is nodeName, after its connections (exportAllNodeKnobs()
+// doesn't write them): connecting a mask checks its checkbox (Node::refreshMaskEnabledNess()), so that a checkbox
+// written before, e.g. unchecked with the channel None, would be checked again, and the node would not render as it
+// did. The checkbox of a connected mask is written also at its default (unchecked), with its enabled state, which
+// exportKnobValues() always writes for it (Node::getStateDerivedFromSelectors()).
+static void
+exportMaskCheckboxes(int indentLevel,
+                     const NodePtr& node,
+                     const QString& nodeName,
+                     QTextStream& ts)
+{
+    for (int i = 0; i < node->getNInputs(); ++i) {
+        const KnobBoolPtr checkbox = node->getMaskEnabledKnob(i);
+        if (!checkbox) {
+            continue;
+        }
+        const QString param = nodeName + QString::fromUtf8(".getParam(") + ESC( checkbox->getName() ) + QLatin1Char(')');
+        exportKnobValues(indentLevel, checkbox, param, true, ts, node->getRealInput(i) ? eExportedValuesAll : eExportedValuesModified);
+    }
+}
+
+// inProject: see exportKnobValues()
 static void
 exportAllNodeKnobs(int indentLevel,
                    const NodePtr& node,
                    QTextStream& ts,
-                   ExportedNodeKnobsEnum exported = eExportedNodeKnobsAll)
+                   ExportedNodeKnobsEnum exported = eExportedNodeKnobsAll,
+                   bool inProject = true)
 {
     const KnobsVec& knobs = node->getKnobs();
     std::list<KnobPage*> userPages;
+    // The script creates the user planes of the node before it sets its parameters (lastNode.addUserPlane()), which
+    // selects each of them in the output plane menu (Node::addUserComponents()): the menu's value is written also
+    // when it is the default
+    KnobChoicePtr outputPlaneMenu;
+    {
+        std::list<ImagePlaneDesc> userPlanes;
+        node->getUserCreatedComponents(&userPlanes);
+        if ( !userPlanes.empty() ) {
+            outputPlaneMenu = node->getOutputPlaneMenu();
+        }
+    }
+
+    // the checkboxes of the masks are written after the connections (exportMaskCheckboxes()), except for the children
+    // of a multi-instance node, which are not connected
+    std::set<const KnobI*> maskCheckboxes;
+    if ( !node->getParentMultiInstance() ) {
+        for (int i = 0; i < node->getNInputs(); ++i) {
+            const KnobBoolPtr checkbox = node->getMaskEnabledKnob(i);
+            if (checkbox) {
+                maskCheckboxes.insert( checkbox.get() );
+            }
+        }
+    }
 
     for (KnobsVec::const_iterator it2 = knobs.begin(); it2 != knobs.end(); ++it2) {
-        if ( (exported != eExportedNodeKnobsUserDefinitions) && (*it2)->getIsPersistent() && !(*it2)->isUserKnob() ) {
+        if ( (exported != eExportedNodeKnobsUserDefinitions) && (*it2)->getIsPersistent() && !(*it2)->isUserKnob() &&
+             !maskCheckboxes.count( it2->get() ) ) {
             QString getParamStr  = QString::fromUtf8("lastNode.getParam(\"");
             const std::string& paramName =  (*it2)->getName();
             if ( paramName.empty() ) {
@@ -3299,7 +3392,8 @@ exportAllNodeKnobs(int indentLevel,
             }
             getParamStr += QString::fromUtf8( paramName.c_str() );
             getParamStr += QString::fromUtf8("\")");
-            if ( exportKnobValues(indentLevel, *it2, getParamStr, true, ts) ) {
+            const ExportedValuesEnum exportedValues = (*it2 == outputPlaneMenu) ? eExportedValuesAll : eExportedValuesModified;
+            if ( exportKnobValues(indentLevel, *it2, getParamStr, true, ts, exportedValues, inProject) ) {
                 WRITE_STATIC_LINE("");
             }
         }
@@ -3316,9 +3410,9 @@ exportAllNodeKnobs(int indentLevel,
         WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("# Create the user parameters");
     }
     for (std::list<KnobPage*>::iterator it2 = userPages.begin(); it2 != userPages.end(); ++it2) {
-        WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode.") + QString::fromUtf8( (*it2)->getName().c_str() ) +
-                                                 QString::fromUtf8(" = lastNode.createPageParam(") + ESC( (*it2)->getName() ) + QString::fromUtf8(", ") +
-                                                 ESC( (*it2)->getLabel() ) + QString::fromUtf8(")") );
+        const QString createPage = QString::fromUtf8("lastNode.createPageParam(") + ESC( (*it2)->getName() ) + QString::fromUtf8(", ") +
+                                   ESC( (*it2)->getLabel() ) + QString::fromUtf8(")");
+        WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8( NATRON_PYTHON_NAMESPACE::pythonSetAttr( "lastNode", (*it2)->getName(), createPage.toStdString() ).c_str() ) );
         KnobsVec children =  (*it2)->getChildren();
         for (KnobsVec::const_iterator it3 = children.begin(); it3 != children.end(); ++it3) {
             exportUserKnob(indentLevel, *it3, QString::fromUtf8("lastNode"), 0, *it2, ts, exported == eExportedNodeKnobsAll);
@@ -3599,14 +3693,20 @@ exportViewerSettings(int indentLevel,
 
 // The call that makes the Group of the PyPlug node node its PyPlug again, of its version: with the file name of its
 // script, which the load looks for in the PyPlug search paths (NodeCollectionSerialization::findPyPlugScript()), not
-// its path on this computer
+// its path on this computer. A script that the load would not find at all from its file name (a PyPlug that is not
+// installed here, whose node keeps the module that its project saved) is written as the node has it, as an .ntp file
+// saves it (#3036).
 static QString
 savedGroupPyPlugCall(const NodePtr& node)
 {
-    const QString fileName = NodeCollectionSerialization::pyPlugFileName( QString::fromUtf8( node->getPluginPythonModule().c_str() ) );
+    const std::string& module = node->getPluginPythonModule();
+    QString script = NodeCollectionSerialization::pyPlugFileName( QString::fromUtf8( module.c_str() ) );
+    if ( NodeCollectionSerialization::findPyPlugScript( script.toStdString() ).isEmpty() ) {
+        script = QString::fromUtf8( module.c_str() );
+    }
 
     return QString::fromUtf8(".setSavedGroupPyPlug(") + ESC( node->getPluginID() ) + QString::fromUtf8(", ") + NUM_INT( node->getMajorVersion() ) +
-           QString::fromUtf8(", ") + ESC(fileName) + QLatin1Char(')');
+           QString::fromUtf8(", ") + ESC(script) + QLatin1Char(')');
 }
 
 // After savedGroupPyPlugCall(), the call that hides the lock of the graph of the PyPlug node node, as its script did
@@ -3672,10 +3772,10 @@ exportNodesLinks(int indentLevel,
 static void exportGroupInternal(int indentLevel, const NodeCollection* collection, int depth,
                                 bool exportViewers, QTextStream& ts, bool functionBody = false, ExportedLinks* links = nullptr);
 
-// The function that creates the Group of the PyPlug node node (see PyPlugFunctions), whose group is group, or an
-// empty name if node is written without it: its body (its user parameters, with their defaults, its nodes and their
-// links, as written for the Group of Export as PyPlug) differs from that of most nodes of that PyPlug and version (for
-// example, a script changed values in its graph), or a link in it names a node outside it.
+// The function that creates the Group of the PyPlug node node (see PyPlugFunctions), whose group is group: the one
+// of its body (its user parameters, with their defaults, its nodes and their links, as written for the Group of Export
+// as PyPlug), which the script defines the first time a node has that body. An empty name if node is written without
+// it: a link in it names a node outside it.
 static QString
 pyPlugFunction(const NodePtr& node,
                const NodeGroup* group,
@@ -3683,11 +3783,9 @@ pyPlugFunction(const NodePtr& node,
 {
     PyPlugFunctions& functions = *gPyPlugFunctions;
     const PyPlugFunctions::Key key( node->getPluginID(), static_cast<int>( node->getMajorVersion() ) );
-    // what writing the body changes, restored if the script doesn't use it
+    // what writing the body changes, restored if the script doesn't define it
     const std::size_t exportedBytes = gExportedBytes;
-    const std::map<PyPlugFunctions::Key, PyPlugFunctions::Count> counts = functions.counts;
-    const PyPlugFunctions::Bodies used = functions.used;
-    const std::vector<PyPlugFunctions::Key> order = functions.order;
+    const std::size_t nFunctions = functions.functions.size();
 
     QString body;
     bool escapes = false;
@@ -3702,47 +3800,29 @@ pyPlugFunction(const NodePtr& node,
         functions.escapes = outerEscapes;
         functions.roots.pop_back();
     }
-    // the body of the function: the one chosen in the previous pass, or else the first one of this pass
-    PyPlugFunctions::Bodies::const_iterator chosen = functions.chosen.find(key);
-    PyPlugFunctions::Bodies::iterator usedBody = functions.used.find(key);
-    const QString* functionBody = ( chosen != functions.chosen.end() ) ? &chosen->second :
-                                  ( usedBody != functions.used.end() ) ? &usedBody->second : nullptr;
-    const bool callsFunction = !escapes && ( !functionBody || (*functionBody == body) );
-    if (!callsFunction) {
-        // written without its function: its graph is written again, and counts again
+    if (escapes) {
+        // written without its function: its graph is written again, with the functions of the PyPlugs in it, which
+        // the script defines then
         gExportedBytes = exportedBytes;
-        functions.counts = counts;
-        functions.used = used;
-        functions.order = order;
-    }
-    if (!escapes) {
-        PyPlugFunctions::Count& count = functions.counts[key];
-        QHash<QString, std::size_t>::const_iterator found = count.index.constFind(body);
-        std::size_t i = count.bodies.size();
-        if ( found == count.index.constEnd() ) {
-            count.index.insert(body, i);
-            count.bodies.push_back( std::make_pair(body, 0) );
-        } else {
-            i = found.value();
+        for (std::size_t i = nFunctions; i < functions.functions.size(); ++i) {
+            const PyPlugFunctions::Function& f = functions.functions[i];
+            functions.byBody[f.key].remove(f.body);
+            functions.usedNames.erase(f.name);
         }
-        ++count.bodies[i].second;
-    }
-    if (!callsFunction) {
+        functions.functions.resize(nFunctions);
+
         return QString();
     }
-    if ( usedBody == functions.used.end() ) {
-        // its first call: the script defines it
-        functions.used[key] = body;
-        functions.order.push_back(key);
-    } else {
+    QHash<QString, std::size_t>& bodies = functions.byBody[key];
+    QHash<QString, std::size_t>::const_iterator found = bodies.constFind(body);
+    if ( found != bodies.constEnd() ) {
         // defined once
         gExportedBytes = exportedBytes;
+
+        return functions.functions[found.value()].name;
     }
-    std::map<PyPlugFunctions::Key, QString>::const_iterator name = functions.names.find(key);
-    if ( name != functions.names.end() ) {
-        return name->second;
-    }
-    // a valid Python name, which depends only on the PyPlug and its version, unless another PyPlug has it
+    // a valid Python name, which depends only on the PyPlug and its version, unless another PyPlug, or another body of
+    // the same one, has it
     QString base = QString::fromUtf8("_natronPyPlug_") + QString::fromUtf8( key.first.c_str() ) + QString::fromUtf8("_v") + NUM_INT(key.second);
     for (int i = 0; i < base.size(); ++i) {
         const QChar c = base[i];
@@ -3756,7 +3836,8 @@ pyPlugFunction(const NodePtr& node,
         functionName = base + QLatin1Char('_') + NUM_INT(i);
     }
     functions.usedNames.insert(functionName);
-    functions.names[key] = functionName;
+    bodies.insert( body, functions.functions.size() );
+    functions.functions.push_back( PyPlugFunctions::Function { key, functionName, body } );
 
     return functionName;
 } // pyPlugFunction
@@ -3804,7 +3885,7 @@ exportGroupInternal(int indentLevel,
         // its user parameters, with their defaults: each node sets its values
         WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("# Create the user parameters of the group node");
         WRITE_INDENT(indentLevel); WRITE_STRING(QString::fromUtf8("lastNode = ") + groupName);
-        exportAllNodeKnobs(indentLevel, groupNode, ts, eExportedNodeKnobsUserDefinitions);
+        exportAllNodeKnobs(indentLevel, groupNode, ts, eExportedNodeKnobsUserDefinitions, exportViewers);
         WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("del lastNode");
         WRITE_STATIC_LINE("");
     } else if ( isGroup && (depth == 0) ) {
@@ -3818,7 +3899,7 @@ exportGroupInternal(int indentLevel,
             // as the .ntp keeps it: a float (#2008)
             WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode.setColor(") + NUM_COLOR(r) + QString::fromUtf8(", ") + NUM_COLOR(g) + QString::fromUtf8(", ") + NUM_COLOR(b) +  QString::fromUtf8(")") );
         }
-        exportAllNodeKnobs(indentLevel, groupNode, ts);
+        exportAllNodeKnobs(indentLevel, groupNode, ts, eExportedNodeKnobsAll, exportViewers);
         WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("del lastNode");
         WRITE_STATIC_LINE("");
     }
@@ -3873,12 +3954,11 @@ exportGroupInternal(int indentLevel,
         // A PyPlug node, whether its installed script made it or a project or a copy loaded it from its saved Group,
         // is written as a Group with its parameters and nodes, made that PyPlug once they are created (see below), as
         // an .ntp saves it: the script renders as saved, whatever version of the PyPlug is installed, or none (#2950,
-        // #2991). Its Group is made by the function of its PyPlug and version, written once, unless it has another
-        // graph than most nodes of that PyPlug.
+        // #2991). Its Group is made by the function of its PyPlug, version and graph, written once.
         const bool isPyPlugGroup = (*it)->isPyPlug() && (*it)->isEffectGroup();
         NodeGroup* isGrp = (*it)->isEffectGroup();
-        // the function that creates its Group, if it has the same graph as most nodes of its PyPlug (see
-        // pyPlugFunction()): before anything of the node is written, as its body is written apart
+        // the function that creates its Group, unless a link in it names a node outside it (see pyPlugFunction()):
+        // before anything of the node is written, as its body is written apart
         const QString function = (isPyPlugGroup && gPyPlugFunctions) ? pyPlugFunction(*it, isGrp, exportViewers) : QString();
         QString nodeName = QString::fromUtf8( isPyPlugGroup ? PLUGINID_NATRON_GROUP : (*it)->getPluginID().c_str() );
         const int nodeMajor = isPyPlugGroup ? -1 : (*it)->getMajorVersion();
@@ -3966,13 +4046,13 @@ exportGroupInternal(int indentLevel,
                 WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode.setConvertedPyPlugInfo(") + ESC(pyPlugID) + QString::fromUtf8(", ") +
                                                          NUM_INT( (*it)->getPyPlugMajorVersion() ) + QString::fromUtf8(", ") + ESC( (*it)->getPyPlugLabel() ) +
                                                          QString::fromUtf8(", ") + ESC(groupingStr) + QString::fromUtf8(", ") + ESC( (*it)->getPyPlugDescription() ) +
-                                                         QString::fromUtf8(", ") + ESC( (*it)->getPyPlugIconFilePath() ) + QLatin1Char(')') );
+                                                         QString::fromUtf8(", ") + ESC( pyPlugIconToSave( pyPlugID, (*it)->getPyPlugMajorVersion(), (*it)->getPyPlugIconFilePath() ) ) + QLatin1Char(')') );
             }
             if ( function.isEmpty() ) {
-                exportAllNodeKnobs(indentLevel, *it, ts);
+                exportAllNodeKnobs(indentLevel, *it, ts, eExportedNodeKnobsAll, exportViewers);
             } else {
                 // its Group, by its function, then its own values, and its PyPlug
-                exportAllNodeKnobs(indentLevel, *it, ts, eExportedNodeKnobsPluginValues);
+                exportAllNodeKnobs(indentLevel, *it, ts, eExportedNodeKnobsPluginValues, exportViewers);
                 WRITE_INDENT(indentLevel); WRITE_STRING( function + QString::fromUtf8("(app, lastNode)") );
                 exportUserKnobValues(indentLevel, *it, ts);
                 WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode") + savedGroupPyPlugCall(*it) );
@@ -3997,9 +4077,9 @@ exportGroupInternal(int indentLevel,
                                                              NUM_INT( (*it2)->getMajorVersion() ) + QString::fromUtf8(", ") + groupName +
                                                              QString::fromUtf8(", {\"" kCreateNodeArgsPropMultiInstanceParentName "\": " NATRON_ENGINE_PYTHON_MODULE_NAME ".StringNodeCreationProperty(") +
                                                              ESC( (*it)->getScriptName_mt_safe() ) + QString::fromUtf8(")})") );
-                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode.setScriptName(\"") + QString::fromUtf8( (*it2)->getScriptName_mt_safe().c_str() ) + QString::fromUtf8("\")") );
-                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode.setLabel(\"") + QString::fromUtf8( (*it2)->getLabel_mt_safe().c_str() ) + QString::fromUtf8("\")") );
-                    exportAllNodeKnobs(indentLevel, *it2, ts);
+                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode.setScriptName(") + ESC( (*it2)->getScriptName_mt_safe() ) + QString::fromUtf8(")") );
+                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode.setLabel(") + ESC( (*it2)->getLabel_mt_safe() ) + QString::fromUtf8(")") );
+                    exportAllNodeKnobs(indentLevel, *it2, ts, eExportedNodeKnobsAll, exportViewers);
                     // the name that the links below use (exportKnobLinks())
                     WRITE_INDENT(indentLevel); WRITE_STRING( groupName + QString::fromUtf8( (*it2)->getScriptName_mt_safe().c_str() ) + QString::fromUtf8(" = lastNode") );
                     WRITE_INDENT(indentLevel); WRITE_STRING("del lastNode");
@@ -4058,6 +4138,7 @@ exportGroupInternal(int indentLevel,
                                                              QString::fromUtf8(", ") + inputQualifiedName + QString::fromUtf8(")") );
                 }
             }
+            exportMaskCheckboxes(indentLevel, *it, nodeQualifiedName, ts);
         }
     }
     // The Viewers: their positions, which a node with GUI data has (it has a colour), and their inputs
@@ -4135,11 +4216,7 @@ exportGroupInternal(int indentLevel,
 } // exportGroupInternal
 
 // Writes a script with write() (main thread), which defines the functions of its PyPlugs (see PyPlugFunctions) with
-// the code that it appends to definitions, at the top level of the script. The function of a PyPlug has the body of
-// most of its nodes: when one is in the graph of another, the body of the outer one depends on the nodes of the inner
-// one that call its function, and the script is written again, until the bodies are those of most nodes. The script
-// is right whichever pass stops (a node calls the function only if its body is the function's): the limit of 4 passes
-// only bounds the time, and a script stopped there may just write more nodes in full.
+// the code that it appends to definitions, at the top level of the script.
 static void
 exportWithPyPlugFunctions(const std::function<void (QTextStream&)>& write,
                           QString& script,
@@ -4159,44 +4236,19 @@ exportWithPyPlugFunctions(const std::function<void (QTextStream&)>& write,
         }
     } scope(&functions);
 
-    for (int pass = 0;; ++pass) {
-        functions.counts.clear();
-        functions.used.clear();
-        functions.order.clear();
-        functions.roots.clear();
-        functions.escapes = false;
-        gExportedBytes = 0;
-        script.clear();
-        {
-            QTextStream ts(&script);
-            write(ts);
-        }
-        // the body of most nodes of each PyPlug, the first one if several have as many
-        PyPlugFunctions::Bodies most;
-        for (std::map<PyPlugFunctions::Key, PyPlugFunctions::Count>::const_iterator it = functions.counts.begin(); it != functions.counts.end(); ++it) {
-            const std::vector<std::pair<QString, int> >& bodies = it->second.bodies;
-            std::size_t best = 0;
-            for (std::size_t i = 1; i < bodies.size(); ++i) {
-                if (bodies[i].second > bodies[best].second) {
-                    best = i;
-                }
-            }
-            if ( !bodies.empty() ) {
-                most[it->first] = bodies[best].first;
-            }
-        }
-        if ( (most == functions.used) || (pass >= 3) ) {
-            break;
-        }
-        functions.chosen = most;
+    gExportedBytes = 0;
+    script.clear();
+    {
+        QTextStream ts(&script);
+        write(ts);
     }
 
     QTextStream ts(&definitions);
-    for (std::vector<PyPlugFunctions::Key>::const_iterator it = functions.order.begin(); it != functions.order.end(); ++it) {
-        WRITE_STRING( QString::fromUtf8("def ") + functions.names[*it] + QString::fromUtf8("(app, group):") );
+    for (const PyPlugFunctions::Function& f : functions.functions) {
+        WRITE_STRING( QString::fromUtf8("def ") + f.name + QString::fromUtf8("(app, group):") );
         WRITE_INDENT(1); WRITE_STRING( ESC( QString::fromUtf8("Creates the user parameters and the nodes of a node of the PyPlug %1, version %2, in its Group group.")
-                                            .arg( QString::fromUtf8( it->first.c_str() ) ).arg(it->second) ) );
-        ts << functions.used[*it];
+                                            .arg( QString::fromUtf8( f.key.first.c_str() ) ).arg(f.key.second) ) );
+        ts << f.body;
         WRITE_STATIC_LINE("");
         WRITE_STATIC_LINE("");
     }
@@ -4244,7 +4296,7 @@ exportGroupToPythonScript(const NodeCollection* collection,
     WRITE_STATIC_LINE("");
 
     WRITE_STATIC_LINE("def getPluginID():");
-    WRITE_INDENT(1); WRITE_STRING( QString::fromUtf8("return \"") + pluginID + QString::fromUtf8("\"") );
+    WRITE_INDENT(1); WRITE_STRING( QString::fromUtf8("return ") + ESC(pluginID) );
     WRITE_STATIC_LINE("");
 
     WRITE_STATIC_LINE("def getLabel():");
@@ -4262,7 +4314,7 @@ exportGroupToPythonScript(const NodeCollection* collection,
     }
 
     WRITE_STATIC_LINE("def getGrouping():");
-    WRITE_INDENT(1); WRITE_STRING( QString::fromUtf8("return \"") + pluginGrouping + QString::fromUtf8("\"") );
+    WRITE_INDENT(1); WRITE_STRING( QString::fromUtf8("return ") + ESC(pluginGrouping) );
     WRITE_STATIC_LINE("");
 
     if ( !pluginDescription.isEmpty() ) {
@@ -4342,19 +4394,29 @@ exportProjectSettings(int indentLevel,
         }
         if (*it == envVars) {
             // The loader sets [Project] (the folder of the file) and [OCIO] (the OCIO configuration of this
-            // computer) before running the script, as the .ntp loader does: add the other project paths to them.
-            std::list<std::vector<std::string> > table;
-            envVars->decodeFromKnobTableFormat(envVars->getValue(), &table);
-            for (std::list<std::vector<std::string> >::iterator row = table.begin(); row != table.end(); ) {
-                if ( !row->empty() && ( ( (*row)[0] == NATRON_PROJECT_ENV_VAR_NAME ) || ( (*row)[0] == NATRON_OCIO_ENV_VAR_NAME ) ) ) {
-                    row = table.erase(row);
-                } else {
-                    ++row;
+            // computer) before running the script, as the .ntp loader does: add the other project paths to them
+            // (projectPathsToSave()). The project's own [OCIO], which a session with a built-in configuration (or
+            // none) keeps, replaces the empty [OCIO] that such a session gives, as an .ntp load keeps it.
+            std::list<std::vector<std::string> > table = projectPathsToSave(*project);
+            std::string ownOCIO;
+            bool hasOwnOCIO = false;
+            for (std::list<std::vector<std::string> >::iterator row = table.begin(); row != table.end(); ++row) {
+                if ( (*row)[0] == NATRON_OCIO_ENV_VAR_NAME ) {
+                    ownOCIO = (*row)[1];
+                    hasOwnOCIO = true;
+                    table.erase(row);
+                    break;
                 }
             }
-            if ( !table.empty() ) {
+            if ( !table.empty() || hasOwnOCIO ) {
                 WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = app.getProjectParam(") + ESC( envVars->getName() ) + QString::fromUtf8(")") );
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setValue(param.getValue() + ") + ESC( envVars->encodeToKnobTableFormat(table) ) + QString::fromUtf8(")") );
+                if ( !table.empty() ) {
+                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setValue(param.getValue() + ") + ESC( envVars->encodeToKnobTableFormat(table) ) + QString::fromUtf8(")") );
+                }
+                if (hasOwnOCIO) {
+                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setTable([[row[0], ") + ESC(ownOCIO) +
+                                                             QString::fromUtf8("] if row[0] == \"" NATRON_OCIO_ENV_VAR_NAME "\" and not row[1] else row for row in param.getTable()])") );
+                }
                 WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("del param");
             }
             continue;
@@ -4375,7 +4437,7 @@ exportProjectScript(Project* project,
     // coding must be set in first or second line, see https://www.python.org/dev/peps/pep-0263/
     WRITE_STATIC_LINE("# -*- coding: utf-8 -*-");
     WRITE_STATIC_LINE(NATRON_PROJECT_PYTHON_MAGIC);
-    WRITE_STRING( QString::fromUtf8("# Saved by %1 %2 (Python project format version %3).").arg( QString::fromUtf8(NATRON_APPLICATION_NAME), QString::fromUtf8(NATRON_VERSION_STRING) ).arg(NATRON_PROJECT_PYTHON_EXPORTER_VERSION) );
+    WRITE_STRING( QString::fromUtf8(NATRON_PROJECT_PYTHON_SAVED_BY "%1 %2" NATRON_PROJECT_PYTHON_FORMAT_VERSION "%3).").arg( QString::fromUtf8(NATRON_APPLICATION_NAME), QString::fromUtf8(NATRON_VERSION_STRING) ).arg(NATRON_PROJECT_PYTHON_EXPORTER_VERSION) );
     WRITE_STRING( QString::fromUtf8("# Open it with File > Open, or with %1Renderer or app.loadProject(), as a .%2 project.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME), QString::fromUtf8(NATRON_PROJECT_FILE_EXT) ) );
     WRITE_STATIC_LINE("");
     WRITE_STATIC_LINE("import " NATRON_ENGINE_PYTHON_MODULE_NAME);

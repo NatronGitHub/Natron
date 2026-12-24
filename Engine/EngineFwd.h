@@ -337,6 +337,7 @@ class SeparatorParam;
 class StringParam;
 class Track;
 class Tracker;
+class CurvesChanges;
 class UndoGroup;
 class UserParamHolder;
 

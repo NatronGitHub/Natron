@@ -84,6 +84,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/KnobFile.h"
 #include "Engine/MemoryInfo.h" // printAsRAM
+#include "Engine/NatronQSettings.h"
 #include "Engine/Node.h"
 #include "Engine/Project.h"
 #include "Engine/PyParameter.h" // StringParam
@@ -98,6 +99,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/GuiApplicationManager.h"
 #include "Gui/Gui.h"
 #include "Gui/GuiAppInstance.h"
+#include "Gui/GuiTest.h"
 #include "Gui/NodeGui.h"
 #include "Gui/PythonPanels.h"
 #include "Gui/ViewerTab.h"
@@ -517,7 +519,7 @@ SequenceFileDialog::SequenceFileDialog( QWidget* parent, // necessary to transmi
     bool hasRestoredDir = false;
     // With --no-settings, the dialog starts with its default state, as with fresh settings
     if ( !appPTR->getCurrentSettings()->isUsingDefaultSettings() ) {
-        QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        NatronQSettings settings;
         restoreState( settings.value( QLatin1String("FileDialog") ).toByteArray(), directoryArgs.empty(), &hasRestoredDir );
     }
 
@@ -567,7 +569,7 @@ SequenceFileDialog::~SequenceFileDialog()
     if ( appPTR->isDialogsDisabled() || appPTR->isTestMode() || appPTR->getCurrentSettings()->isUsingDefaultSettings() ) {
         return;
     }
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
 
     settings.setValue( QLatin1String("FileDialog"), saveState() );
 }
@@ -1445,6 +1447,7 @@ SequenceFileDialog::openSelectedFiles()
                     QMessageBox ques(QMessageBox::Question, tr("Existing file"), text, QMessageBox::Yes | QMessageBox::No,
                                      this, Qt::Dialog | Qt::MSWindowsFixedSizeDialogHint | Qt::WindowStaysOnTopHint);
                     Gui::setQMessageBoxAppropriateFont(&ques);
+                    GuiTest::setMessageBoxTitle( &ques, tr("Existing file") );
                     ques.setDefaultButton(QMessageBox::Yes);
                     ques.setWindowFlags(ques.windowFlags() | Qt::WindowStaysOnTopHint);
                     QMessageBox::StandardButton ret = QMessageBox::No;
@@ -2832,33 +2835,6 @@ SequenceFileDialog::createViewerPreviewNode()
 NodePtr
 SequenceFileDialog::findOrCreatePreviewReader(const std::string& filetype)
 {
-#ifndef NATRON_ENABLE_IO_META_NODES
-    std::map<std::string, std::string> readersForFormat;
-    appPTR->getCurrentSettings()->getFileFormatsForReadingAndReader(&readersForFormat);
-    if ( !filetype.empty() ) {
-        std::map<std::string, std::string>::iterator found = readersForFormat.find(filetype);
-        if ( found == readersForFormat.end() ) {
-            return NodePtr();
-        }
-        std::map<std::string, NodePtr>::iterator foundReader = _preview->readerNodes.find(found->second);
-        if ( foundReader == _preview->readerNodes.end() ) {
-            CreateNodeArgs args( QString::fromUtf8( found->second.c_str() ), eCreateNodeReasonInternal, NodeCollectionPtr() );
-            args.fixedName = QString::fromUtf8(NATRON_FILE_DIALOG_PREVIEW_READER_NAME) +  QString::fromUtf8( found->first.c_str() );
-            args.createGui = false;
-            args.addToProject = false;
-            NodePtr reader = _gui->getApp()->createNode(args);
-            if (reader) {
-                _preview->readerNodes.insert( std::make_pair(found->second, reader) );
-            }
-
-            return reader;
-        } else {
-            return foundReader->second;
-        }
-    }
-
-    return NodePtr();
-#else
     if (_preview->readerNode) {
         return _preview->readerNode;
     }
@@ -2874,7 +2850,6 @@ SequenceFileDialog::findOrCreatePreviewReader(const std::string& filetype)
     }
 
     return _preview->readerNode;
-#endif
 }
 
 void

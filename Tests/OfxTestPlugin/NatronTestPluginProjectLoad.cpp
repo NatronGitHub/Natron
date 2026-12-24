@@ -25,9 +25,14 @@
 // Like a writer (GenericWriter, openfx-io), the plug-in sets its "premult" and "frameRate" parameters from its Source
 // clip when the user connects it (kOfxChangeUserEdited), unless "setFromSource" is off, and keeps them otherwise: a
 // host that sent kOfxChangeUserEdited after a project load would overwrite the values saved in the project. "file" is
-// never set by the plug-in. Like AppendClip (openfx-misc) with its read-only "lastFrame", if "setDerived" is on, the
+// never set by the plug-in. "inputFile", "outputFile" and "directory", string parameters in the file path (existing
+// file and output file) and directory path modes, are declared with an empty default, as "file" is, and never used
+// (Tests/ProjectPythonRoundTrip_Test.cpp). Like AppendClip (openfx-misc) with its read-only "lastFrame", if "setDerived" is on, the
 // plug-in sets "derived" to the height of the Source RoD on any clip change of Source, and getClipPreferences gives the
 // output that frame rate: a value changed in the action after the project load must update the metadata. If
+// "setOnCreate" is on, the plug-in sets "derived" to 99 in kOfxActionCreateInstance, as a plug-in that updates a value
+// when it is created (an older version's value, or a value computed from the other parameters), which a project load
+// gives the saved values first. If
 // "setDerived2D" is on, it sets the 2D "derived2D" to the width and height of that RoD in one paramSetValue(). Like
 // WriteFFmpeg with its info parameters, if "setInfo" is on, the plug-in sets "info", which is neither saved
 // (kOfxParamPropPersistant = 0) nor rendered (kOfxParamPropEvaluateOnChange = 0), to the width of the Source RoD on any
@@ -45,12 +50,17 @@
 // - paramRoD, paramRoDWidth: the same for the changes of "readSource" and "chainRead" (2);
 // - sourcePAR100: the sum of 100 times the pixel aspect ratio of Source in those actions (the clip preferences);
 // - sourceFrameRate: the sum of the frame rates of Source in those actions (the metadata of the input);
+// - begin@<file>, param@<file>, param@<file>.<param>: the same, for the instances whose "file" is <file> (a tag that
+//   the tests set, which the plug-in never sets);
+// - clip.afterParam: the clip instanceChanged actions of an instance that got a parameter instanceChanged since it was
+//   created (the order of the actions after a project load);
 // - error.outsideBracket: an instanceChanged that is not between Begin and End;
 // - error.reasonMismatch: an instanceChanged or an End whose reason is not the one of the Begin.
 
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 
 #include <ofxCore.h>
@@ -68,6 +78,8 @@ const OfxParameterSuiteV1* gParamSuite = 0;
 
 std::mutex gMutex;
 std::map<OfxImageEffectHandle, std::string> gBrackets; // reason of the open bracket of each instance
+// the instances that got a parameter instanceChanged since their creation
+std::set<OfxImageEffectHandle> gParamChanged;
 
 const char* const kClipMask = "Mask";
 
@@ -97,6 +109,20 @@ getParam(OfxImageEffectHandle effect,
     }
 
     return param;
+}
+
+// the value of "file", which tags an instance in the per-instance counters ("" if unset)
+std::string
+fileTag(OfxImageEffectHandle effect)
+{
+    OfxParamHandle file = getParam(effect, "file");
+    char* value = 0;
+
+    if ( !file || (gParamSuite->paramGetValue(file, &value) != kOfxStatOK) || !value ) {
+        return std::string();
+    }
+
+    return value;
 }
 
 OfxStatus
@@ -155,6 +181,26 @@ describeInContext(OfxImageEffectHandle effect)
         return kOfxStatFailed;
     }
     gPropSuite->propSetString(props, kOfxParamPropDefault, 0, "");
+    {
+        const struct
+        {
+            const char* name;
+            const char* mode;
+            int exists;
+        } paths[] = {
+            { "inputFile", kOfxParamStringIsFilePath, 1 },
+            { "outputFile", kOfxParamStringIsFilePath, 0 },
+            { "directory", kOfxParamStringIsDirectoryPath, 1 },
+        };
+        for (const auto& path : paths) {
+            if (gParamSuite->paramDefine(paramSet, kOfxParamTypeString, path.name, &props) != kOfxStatOK) {
+                return kOfxStatFailed;
+            }
+            gPropSuite->propSetString(props, kOfxParamPropStringMode, 0, path.mode);
+            gPropSuite->propSetInt(props, kOfxParamPropStringFilePathExists, 0, path.exists);
+            gPropSuite->propSetString(props, kOfxParamPropDefault, 0, "");
+        }
+    }
     if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "setDerived", &props) != kOfxStatOK) {
         return kOfxStatFailed;
     }
@@ -163,6 +209,10 @@ describeInContext(OfxImageEffectHandle effect)
         return kOfxStatFailed;
     }
     gPropSuite->propSetDouble(props, kOfxParamPropDefault, 0, 0.);
+    if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "setOnCreate", &props) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+    gPropSuite->propSetInt(props, kOfxParamPropDefault, 0, 0);
     if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "setDerived2D", &props) != kOfxStatOK) {
         return kOfxStatFailed;
     }
@@ -220,6 +270,14 @@ clipChanged(OfxImageEffectHandle effect,
             double time)
 {
     natronTestIncrementCounter("ProjectLoad.clip." + clipName + '.' + reason);
+    bool afterParam;
+    {
+        std::lock_guard<std::mutex> l(gMutex);
+        afterParam = gParamChanged.count(effect) != 0;
+    }
+    if (afterParam) {
+        natronTestIncrementCounter("ProjectLoad.clip.afterParam");
+    }
 
     OfxImageClipHandle clip = 0;
     OfxPropertySetHandle clipProps = 0;
@@ -319,12 +377,20 @@ projectLoadPluginMain(const char* action,
     }
     if (std::strcmp(action, kOfxActionCreateInstance) == 0) {
         natronTestIncrementCounter("ProjectLoad.created");
+        OfxParamHandle setOnCreate = getParam(effect, "setOnCreate");
+        int on = 0;
+        if ( setOnCreate && (gParamSuite->paramGetValue(setOnCreate, &on) == kOfxStatOK) && on ) {
+            gParamSuite->paramSetValue(getParam(effect, "derived"), 99.);
+        }
+        std::lock_guard<std::mutex> l(gMutex);
+        gParamChanged.erase(effect); // a handle of a destroyed instance may be reused
 
         return kOfxStatOK;
     }
     if (std::strcmp(action, kOfxActionDestroyInstance) == 0) {
         std::lock_guard<std::mutex> l(gMutex);
         gBrackets.erase(effect);
+        gParamChanged.erase(effect);
 
         return kOfxStatOK;
     }
@@ -335,6 +401,10 @@ projectLoadPluginMain(const char* action,
             gBrackets[effect] = reason;
         }
         natronTestIncrementCounter("ProjectLoad.begin." + reason);
+        const std::string tag = fileTag(effect);
+        if ( !tag.empty() ) {
+            natronTestIncrementCounter("ProjectLoad.begin@" + tag);
+        }
 
         return kOfxStatOK;
     }
@@ -375,6 +445,15 @@ projectLoadPluginMain(const char* action,
             clipChanged(effect, name, reason, time);
         } else if (type == kOfxTypeParameter) {
             natronTestIncrementCounter("ProjectLoad.param." + reason);
+            const std::string tag = fileTag(effect);
+            if ( !tag.empty() ) {
+                natronTestIncrementCounter("ProjectLoad.param@" + tag);
+                natronTestIncrementCounter("ProjectLoad.param@" + tag + '.' + name);
+            }
+            {
+                std::lock_guard<std::mutex> l(gMutex);
+                gParamChanged.insert(effect);
+            }
             int chainRead = 0;
             if (name == "chainRead") {
                 gParamSuite->paramGetValue(getParam(effect, "chainRead"), &chainRead);

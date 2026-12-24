@@ -445,11 +445,12 @@ NodeGui::ensurePanelCreated(bool minimized, bool hideUnmodified)
         panel->setRedrawOnSelectionChanged(true);
     }
 
-    if (hideUnmodified) {
+    // (a node without a settings panel, such as a Dot, has none to restore)
+    if (hideUnmodified && _settingsPanel) {
         _settingsPanel->restoreHideUnmodifiedState(true);
     }
 
-    if (minimized) {
+    if (minimized && _settingsPanel) {
         _settingsPanel->restoreMinimizedState(true);
     }
 
@@ -1305,14 +1306,20 @@ NodeGui::refreshDashedStateOfEdges()
         int activeInputs[2];
         viewer->getActiveInputs(activeInputs[0], activeInputs[1]);
 
+        // B (at first the same input as A) is only shown with a compositing operator
+        OpenGLViewerI* viewerUI = viewer->getUiContext();
+        if ( !viewerUI || (viewerUI->getCompositingOperator() == eViewerCompositingOperatorNone) ) {
+            activeInputs[1] = -1;
+        }
+
         int nbInputsConnected = 0;
 
         for (U32 i = 0; i < _inputEdges.size(); ++i) {
-            if ( ( (int)i == activeInputs[0] ) || ( (int)i == activeInputs[1] ) ) {
-                _inputEdges[i]->setDashed(false);
-            } else {
-                _inputEdges[i]->setDashed(true);
-            }
+            const bool shown = ( (int)i == activeInputs[0] ) || ( (int)i == activeInputs[1] );
+            _inputEdges[i]->setDashed(!shown);
+            // the active inputs changed: the arrow of an input shown must not stay faded as an optional one (the
+            // rule of Edge::refreshState())
+            _inputEdges[i]->setOptional( node->getEffectInstance()->isInputOptional(i) );
             if ( _inputEdges[i]->getSource() ) {
                 ++nbInputsConnected;
             }
@@ -1320,6 +1327,7 @@ NodeGui::refreshDashedStateOfEdges()
         if ( (nbInputsConnected == 0) && !_inputEdges.empty() ) {
             if (_inputEdges[0]) {
                 _inputEdges[0]->setDashed(false);
+                _inputEdges[0]->setOptional(false);
             }
         }
     }
@@ -1686,7 +1694,7 @@ NodeGui::boundingRect() const
 void
 NodeGui::refreshEdgesVisility()
 {
-    QPointF mousePos = mapFromScene( _graph->mapToScene( _graph->mapFromGlobal( GuiTest::cursorPos() ) ) );
+    QPointF mousePos = mapFromScene( _graph->cursorScenePos() );
     bool hovered = contains(mousePos);
 
     refreshEdgesVisibilityInternal(hovered);
@@ -1935,65 +1943,83 @@ NodeGui::hasBendPointNearbyPoint(const QPointF & pt)
     return NULL;
 }
 
-Edge*
-NodeGui::hasEdgeNearbyRect(const QRectF & rect)
+namespace {
+// the square of the distance from p to the segment line
+double
+squareDistanceToSegment(const QPointF& p,
+                        const QLineF& line)
 {
-    ///try with all 4 corners
+    const QPointF d = line.p2() - line.p1();
+    const double len2 = d.x() * d.x() + d.y() * d.y();
+    double t = 0.;
+    if (len2 > 0.) {
+        t = ( ( p.x() - line.p1().x() ) * d.x() + ( p.y() - line.p1().y() ) * d.y() ) / len2;
+        t = std::max( 0., std::min(1., t) );
+    }
+    const QPointF closest = line.p1() + t * d;
+    const QPointF v = p - closest;
 
-    QLineF rectEdges[4] =
+    return v.x() * v.x() + v.y() * v.y();
+}
+
+// the line of edge in scene coordinates, if it crosses a side of rect
+bool
+edgeCrossesRect(const Edge* edge,
+                const QLineF (&rectSides)[4],
+                QLineF* sceneLine)
+{
+    QLineF edgeLine = edge->line();
+    edgeLine.setP1( edge->mapToScene( edgeLine.p1() ) );
+    edgeLine.setP2( edge->mapToScene( edgeLine.p2() ) );
+    QPointF intersection;
+    for (int j = 0; j < 4; ++j) {
+        if (edgeLine.intersects(rectSides[j], &intersection) == QLineF::BoundedIntersection) {
+            *sceneLine = edgeLine;
+
+            return true;
+        }
+    }
+
+    return false;
+}
+} // anon namespace
+
+Edge*
+NodeGui::hasEdgeNearbyRect(const QRectF & rect,
+                           double* squareDist)
+{
+    const QLineF rectSides[4] =
     {
         QLineF( rect.topLeft(), rect.topRight() ),
         QLineF( rect.topRight(), rect.bottomRight() ),
         QLineF( rect.bottomRight(), rect.bottomLeft() ),
         QLineF( rect.bottomLeft(), rect.topLeft() )
     };
-    QPointF intersection;
-    QPointF middleRect = rect.center();
+    const QPointF middleRect = rect.center();
     Edge* closest = 0;
     double closestSquareDist = 0;
+    QLineF sceneLine;
 
+    // the visible input arrow crossing the rectangle that passes nearest to its centre (the first one on a tie)
     for (InputEdges::const_iterator it = _inputEdges.begin(); it != _inputEdges.end(); ++it) {
-        QLineF edgeLine = (*it)->line();
-        edgeLine.setP1( (*it)->mapToScene( edgeLine.p1() ) );
-        edgeLine.setP2( (*it)->mapToScene( edgeLine.p2() ) );
-        for (int j = 0; j < 4; ++j) {
-            QLineF::IntersectionType intersectType = edgeLine.intersects(rectEdges[j], &intersection);
-            if (intersectType == QLineF::BoundedIntersection) {
-                if (!closest) {
-                    closest = *it;
-                    closestSquareDist = ( intersection.x() - middleRect.x() ) * ( intersection.x() - middleRect.x() )
-                                        + ( intersection.y() - middleRect.y() ) * ( intersection.y() - middleRect.y() );
-                } else {
-                    double dist = ( intersection.x() - middleRect.x() ) * ( intersection.x() - middleRect.x() )
-                                  + ( intersection.y() - middleRect.y() ) * ( intersection.y() - middleRect.y() );
-                    if (dist < closestSquareDist) {
-                        closestSquareDist = dist;
-                        closest = *it;
-                    }
-                }
-                break;
+        if ( (*it)->isVisible() && edgeCrossesRect(*it, rectSides, &sceneLine) ) {
+            const double dist = squareDistanceToSegment(middleRect, sceneLine);
+            if ( !closest || (dist < closestSquareDist) ) {
+                closestSquareDist = dist;
+                closest = *it;
             }
         }
     }
-    if (closest) {
-        return closest;
+    // else the output arrow, if it crosses the rectangle
+    if ( !closest && _outputEdge && _outputEdge->isVisible() && edgeCrossesRect(_outputEdge, rectSides, &sceneLine) ) {
+        closestSquareDist = squareDistanceToSegment(middleRect, sceneLine);
+        closest = _outputEdge;
+    }
+    if (closest && squareDist) {
+        *squareDist = closestSquareDist;
     }
 
-    if (_outputEdge) {
-        if ( _outputEdge->isVisible() ) {
-            QLineF edgeLine = _outputEdge->line();
-            edgeLine.setP1( (_outputEdge)->mapToScene( edgeLine.p1() ) );
-            edgeLine.setP2( (_outputEdge)->mapToScene( edgeLine.p2() ) );
-            for (int j = 0; j < 4; ++j) {
-                QLineF::IntersectionType intersectType = edgeLine.intersects(rectEdges[j], &intersection);
-                if (intersectType == QLineF::BoundedIntersection) {
-                    return _outputEdge;
-                }
-            }
-        }
-    }
-
-    return NULL;
+    return closest;
 } // hasEdgeNearbyRect
 
 void
@@ -2196,8 +2222,8 @@ NodeGui::setVisibleSettingsPanel(bool b, bool m, bool h)
     if (_settingsPanel) {
         _settingsPanel->setClosed(!b);
         if (b) {
-            // also maximize (but don't minimize when closing)
-            _settingsPanel->minimizeOrMaximize(false);
+            // also maximize, or minimize if asked (but don't minimize when closing)
+            _settingsPanel->restoreMinimizedState(m);
         }
     }
 }
@@ -2915,8 +2941,10 @@ NodeGui::getSize() const
 {
     if ( QThread::currentThread() == qApp->thread() ) {
         if (!_boundingBox) {
-            // DotGui has no _boundingBox (it doesn't call NodeGui::createGui()): use its boundingRect()
-            QRectF bbox = boundingRect();
+            // DotGui has no _boundingBox (it doesn't call NodeGui::createGui()): use its layout box, that of a Dot of
+            // the standard diameter, so that the position plus half the size stays its centre whatever the Dot
+            // diameter preference
+            QRectF bbox = layoutRect();
 
             return QSize( bbox.width(), bbox.height() );
         }

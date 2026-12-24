@@ -332,7 +332,9 @@ copyFrom(const OFX::Host::Param::Instance & fromParam,
     if (allDims) {
         nDims = std::min( from->getDimension(), to->getDimension() );
     }
-    // The two halves of a rectangle are one knob, which KnobI::clone() can't copy onto itself: copy from a snapshot
+    // The two halves of a rectangle are one knob, which KnobI::clone() can't copy onto itself: copy from a snapshot.
+    // The snapshot has no holder, so no expression (KnobHelper::setExpressionInternal()): the copied dimensions keep
+    // their own expressions.
     const KnobIPtr source = (from == to) ? createKnobCopy(from) : from;
     if (!source) {
         return kOfxStatFailed;
@@ -381,7 +383,6 @@ OfxParamToKnob::getKnobHolder() const
         return EffectInstancePtr();
     }
 
-#ifdef NATRON_ENABLE_IO_META_NODES
     NodePtr node = effect->getNode();
     assert(node);
     std::string pluginID = node->getPluginID();
@@ -396,7 +397,6 @@ OfxParamToKnob::getKnobHolder() const
 
         return iocontainer->getEffectInstance();
     }
-#endif
 
     return effect;
 }
@@ -570,6 +570,52 @@ setStringPropertyN(const std::vector<std::string>& entries,
     }
 }
 
+// The options of the knob are the first options of param, and fewer (the load removed the missing option that it had
+// appended, KnobChoice::removeMissingOptionAppendedAtLoad()): the properties lose the options after them. False,
+// changing nothing, otherwise, and if an option differs (its ID, label or tooltip, as choiceOptionFromProperties()
+// reads them): the host set other options, which onChoiceMenuPopulated() writes; or if a property can't be cut.
+static bool
+truncateChoiceOptionProperties(OFX::Host::Param::Instance* param,
+                               const std::vector<ChoiceOption>& entries)
+{
+    OFX::Host::Property::Set& properties = param->getProperties();
+    const std::vector<ChoiceOption> options = choiceOptionsFromProperties(properties);
+    if ( entries.size() >= options.size() ) {
+        return false;
+    }
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        if ( (entries[i].id != options[i].id) || (entries[i].label != options[i].label) ||
+             (entries[i].tooltip != options[i].tooltip) ) {
+            return false;
+        }
+    }
+    // the options last: the host's hook sees them change after their enums and tooltips (and HostSupport then cuts
+    // kOfxParamPropChoiceOrder)
+    for (const char * name : { kOfxParamPropChoiceEnum, kOfxParamPropChoiceLabelOption, kOfxParamPropChoiceOption }) {
+        try {
+            OFX::Host::Property::String* prop = properties.fetchStringProperty(name);
+            if ( !prop || ( prop->getDimension() <= (int)entries.size() ) ) {
+                continue;
+            }
+            const std::vector<std::string> values( prop->getValues().begin(), prop->getValues().begin() + entries.size() );
+            std::vector<const char*> pointers( values.size() );
+            for (std::size_t i = 0; i < values.size(); ++i) {
+                pointers[i] = values[i].c_str();
+            }
+            if ( pointers.empty() ) {
+                prop->reset();
+            } else {
+                prop->setValueN( pointers.data(), (int)pointers.size() );
+            }
+        } catch (...) {
+            // a property that can't be cut: the caller rewrites them all
+            return false;
+        }
+    }
+
+    return true;
+}
+
 void
 OfxParamToKnob::onChoiceMenuPopulated()
 {
@@ -586,6 +632,9 @@ OfxParamToKnob::onChoiceMenuPopulated()
         return;
     }
     std::vector<ChoiceOption> entries = isChoice->getEntries_mt_safe();
+    if ( isChoice->appendsMissingOptionAtLoad() && truncateChoiceOptionProperties(param, entries) ) {
+        return;
+    }
 
     std::vector<std::string> ids(entries.size());
     std::vector<std::string> tooltips(entries.size());
@@ -608,7 +657,6 @@ OfxParamToKnob::onChoiceMenuEntryAppended()
     OFX::Host::Param::Instance* param = getOfxParam();
     assert(param);
     int nProps = param->getProperties().getDimension(kOfxParamPropChoiceOption);
-    assert(nProps == param->getProperties().getDimension(kOfxParamPropChoiceLabelOption));
 
     KnobIPtr knob = getKnob();
     if (!knob) {
@@ -619,10 +667,40 @@ OfxParamToKnob::onChoiceMenuEntryAppended()
     assert(isChoice);
     std::vector<ChoiceOption> entries = isChoice->getEntries_mt_safe();
 
+    // the enums of the options too, if the plug-in gave one per option: they stay parallel to the options, and a
+    // plug-in that reads the enum of the value (the Support library's ChoiceParam::getEnum()) reads that of the new
+    // option (KnobChoice::choiceRestoration(), which appends a missing option). A menu that keeps its missing option
+    // gets the enum of the appended option even if it was described without options (kNatronOfxParamPropChoiceKeepsMissingOption:
+    // the host appends to kOfxParamPropChoiceOption and kOfxParamPropChoiceEnum)
+    const int nEnums = param->getProperties().getDimension(kOfxParamPropChoiceEnum);
+    const bool enums = (nEnums == nProps) && ( (nProps > 0) || isChoice->appendsMissingOptionAtLoad() );
+    // the tooltips, if the options have them: the plug-in may set none (the options of a menu to which the host adds
+    // options have them, which the host sets)
+    const bool tooltips = (param->getProperties().getDimension(kOfxParamPropChoiceLabelOption) == nProps);
     // Add the difference since last append
     for (std::size_t i = (std::size_t)nProps; i < entries.size(); ++i) {
+        if (enums) {
+            param->getProperties().setStringProperty(kOfxParamPropChoiceEnum, entries[i].id, i);
+        }
+        if (tooltips) {
+            param->getProperties().setStringProperty(kOfxParamPropChoiceLabelOption, entries[i].tooltip, i);
+        }
         param->getProperties().setStringProperty(kOfxParamPropChoiceOption, entries[i].id, i);
-        param->getProperties().setStringProperty(kOfxParamPropChoiceLabelOption, entries[i].tooltip, i);
+    }
+    if ( isChoice->appendsMissingOptionAtLoad() && (nProps > 0) && ( entries.size() > (std::size_t)nProps ) ) {
+        // kNatronOfxParamPropChoiceKeepsMissingOption: the option that the host appends comes after all the others in
+        // kOfxParamPropChoiceOrder, which HostSupport extended with its index (ChoiceOrderHook), less than the order of
+        // an option if the plug-in set one
+        OFX::Host::Property::Set& properties = param->getProperties();
+        if ( properties.getDimension(kOfxParamPropChoiceOrder) == (int)entries.size() ) {
+            int last = properties.getIntProperty(kOfxParamPropChoiceOrder, 0);
+            for (int i = 1; i < nProps; ++i) {
+                last = std::max( last, properties.getIntProperty(kOfxParamPropChoiceOrder, i) );
+            }
+            for (std::size_t i = (std::size_t)nProps; i < entries.size(); ++i) {
+                properties.setIntProperty( kOfxParamPropChoiceOrder, ++last, (int)i );
+            }
+        }
     }
 }
 
@@ -1149,6 +1227,12 @@ OfxDoubleInstance::OfxDoubleInstance(const OfxEffectInstancePtr& node,
                 ( doubleType == kOfxParamDoubleTypeNormalisedYAbsolute) ) {
         dblKnob->setValueIsNormalized(0, eValueIsNormalizedY);
     }
+    // a normalised default of a 1D size or position in Y is a fraction of the height, not of the width (#3037)
+    const bool defaultIsFractionOfHeight = (coordSystem == kOfxParamCoordinatesNormalised) &&
+                                           ( (doubleType == kOfxParamDoubleTypeY) || (doubleType == kOfxParamDoubleTypeYAbsolute) );
+    if (defaultIsFractionOfHeight) {
+        dblKnob->setDefaultValueAxis(0, eValueIsNormalizedY);
+    }
     dblKnob->setDefaultValuesAreNormalized(coordSystem == kOfxParamCoordinatesNormalised ||
                                            doubleType == kOfxParamDoubleTypeNormalisedX ||
                                            doubleType == kOfxParamDoubleTypeNormalisedXAbsolute ||
@@ -1158,6 +1242,14 @@ OfxDoubleInstance::OfxDoubleInstance(const OfxEffectInstancePtr& node,
                                            doubleType ==  kOfxParamDoubleTypeNormalisedXYAbsolute);
     dblKnob->blockValueChanges();
     dblKnob->setDefaultValue(def, 0);
+    const AppInstancePtr app = node->getApp();
+    if ( defaultIsFractionOfHeight && app && app->getProject()->isLoadingProjectOlderThan26() ) {
+        // Natron 2.5 scaled it by the width: a project that it saved, which doesn't save the values left at their
+        // defaults, keeps that value (and the next save writes it, as it is no longer the default)
+        Format f;
+        app->getProject()->getProjectDefaultFormat(&f);
+        ignore_result( dblKnob->setValue(def * f.toCanonicalFormat().width(), ViewSpec::all(), 0, eValueChangedReasonNatronInternalEdited, NULL) );
+    }
     dblKnob->unblockValueChanges();
     std::string dimensionName = properties.getStringProperty(kOfxParamPropDimensionLabel, 0);
     dblKnob->setDimensionName(0, dimensionName);
@@ -1683,14 +1775,19 @@ choiceDisplayOrderFromProperties(const OFX::Host::Property::Set& properties)
 // (KnobChoice::hasFixedOptions()), as OFX asks ("the host should only store the index", ofxParameter.rst). A menu
 // whose options the plug-in sets on the instance, or to which the host adds options
 // (kNatronOfxParamPropChoiceHostCanAddOptions), is known by the text of its options: it keeps the match, and its
-// saved option is found again when the options are set.
+// saved option is found again when the options are set. So is a menu whose plug-in keeps a missing option
+// (kNatronOfxParamPropChoiceKeepsMissingOption), which sets its options on the instance, even if it described none
+// (the Support library's menus of layers, such as CopyOFX's Layer Copy Layer): the load appends its saved option
+// (KnobChoice::appendMissingOptionAtLoad_locked()).
 static KnobChoice::OptionRestorationEnum
 choiceOptionRestoration(const OFX::Host::Property::Set& properties,
                         bool fixedOptions)
 {
     const bool hasIDs = properties.getDimension(kOfxParamPropChoiceEnum) > 0;
+    const bool keepsMissingOption = properties.getIntProperty(kNatronOfxParamPropChoiceKeepsMissingOption) != 0;
 
-    return (hasIDs || !fixedOptions) ? KnobChoice::eOptionRestorationMatch : KnobChoice::eOptionRestorationSavedIndex;
+    return (hasIDs || !fixedOptions || keepsMissingOption) ? KnobChoice::eOptionRestorationMatch :
+           KnobChoice::eOptionRestorationSavedIndex;
 }
 
 // whether the options of knob are fixed, and how a loaded project restores it, which depends on it
@@ -1730,6 +1827,9 @@ OfxChoiceInstance::OfxChoiceInstance(const OfxEffectInstancePtr& node,
     }
     // the options of the descriptor: fixed until the plug-in sets others on the instance (setOption())
     setChoiceFixedOptions(choice.get(), properties, !canAddOptions);
+    // the plug-in keeps a selected option that its new options lack (a layer menu): a load gives it the saved option
+    // that the options it described lack
+    choice->setAppendsMissingOptionAtLoad(properties.getIntProperty(kNatronOfxParamPropChoiceKeepsMissingOption) != 0);
     QObject::connect( choice.get(), SIGNAL(populated()), this, SLOT(onChoiceMenuPopulated()) );
     QObject::connect( choice.get(), SIGNAL(entryAppended()), this, SLOT(onChoiceMenuEntryAppended()) );
     QObject::connect( choice.get(), SIGNAL(entriesReset()), this, SLOT(onChoiceMenuReset()) );
@@ -4364,7 +4464,11 @@ OfxParamToKnob::onProjectViewsChanged()
     if ( !knob || (knob->getOptionRestoration() != KnobChoice::eOptionRestorationIndex) ) {
         return;
     }
-    const std::vector<ChoiceOption> oldViews = knob->getEntries_mt_safe();
+    const std::vector<ChoiceOption> oldOptions = knob->getEntries_mt_safe();
+    std::vector<std::string> oldViews( oldOptions.size() );
+    for (std::size_t i = 0; i < oldOptions.size(); ++i) {
+        oldViews[i] = oldOptions[i].id;
+    }
     const std::vector<std::string> views = projectViews( knob->getHolder() );
     const int nDims = knob->getDimension();
     // the knob that holds the values: the param of a group that this one is an alias of (a param picked or
@@ -4376,38 +4480,65 @@ OfxParamToKnob::onProjectViewsChanged()
     }
     // the new index of the view chosen in each dimension, -1 if it doesn't change
     std::vector<int> newIndex(nDims, -1);
+    // the keyframes of an animated dimension follow their views as the value does: the time and the new index of
+    // each keyframe whose index changes
+    std::vector<std::vector<std::pair<double, int> > > newKeyIndex(nDims);
     std::vector<std::string> removed(nDims);
+    _removedViews.resize(nDims);
+    _removedKeyframeViews.resize(nDims);
     for (int i = 0; i < nDims; ++i) {
-        // a dimension driven by keyframes, an expression or another param keeps its indices
-        if ( values->isAnimated(i) || !values->getExpression(i).empty() || values->isSlave(i) ) {
+        // a dimension driven by an expression or another param keeps its indices
+        if ( !values->getExpression(i).empty() || values->isSlave(i) ) {
+            _removedViews[i].clear();
+            _removedKeyframeViews[i].clear();
             continue;
         }
-        const int index = values->getValue(i);
-        if ( (index < 0) || ( index >= (int)oldViews.size() ) ) {
-            // not a view (read as the main view): it may become one
+        if ( values->isAnimated(i) ) {
+            _removedViews[i].clear();
+            const CurvePtr curve = values->getCurve(ViewIdx(0), i, true);
+            const KeyFrameSet keys = curve ? curve->getKeyFrames_mt_safe() : KeyFrameSet();
+            // the memories of the keyframes that are still there
+            std::map<double, RemovedViewChoices> memories;
+            for (KeyFrameSet::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+                const double time = it->getTime();
+                RemovedViewChoices& memory = memories[time];
+                const std::map<double, RemovedViewChoices>::iterator kept = _removedKeyframeViews[i].find(time);
+                if ( kept != _removedKeyframeViews[i].end() ) {
+                    memory = kept->second;
+                }
+                const int index = (int)it->getValue();
+                std::string keyRemoved;
+                const int newKey = remapChosenView(index, oldViews, views, &memory, &keyRemoved);
+                if ( (newKey >= 0) && (newKey != index) ) {
+                    newKeyIndex[i].push_back( std::make_pair(time, newKey) );
+                }
+                if ( removed[i].empty() ) {
+                    removed[i] = keyRemoved;
+                }
+            }
+            _removedKeyframeViews[i].swap(memories);
             continue;
         }
-        std::vector<std::string>::const_iterator found = std::find(views.begin(), views.end(), oldViews[index].id);
-        if ( found != views.end() ) {
-            // the same view, wherever it is now
-            newIndex[i] = (int)( found - views.begin() );
-        } else if ( views.size() == oldViews.size() ) {
-            // renamed: the same index
-        } else {
-            // removed: the main view
-            newIndex[i] = 0;
-            removed[i] = oldViews[index].id;
-        }
+        _removedKeyframeViews[i].clear();
+        newIndex[i] = remapChosenView(values->getValue(i), oldViews, views, &_removedViews[i], &removed[i]);
     }
     knob->populateChoices( viewOptions(views) );
+    // one change of the holder for all the values and keyframes: one instance-changed action and one render
+    values->beginChanges();
     for (int i = 0; i < nDims; ++i) {
         if ( (newIndex[i] >= 0) && ( newIndex[i] != values->getValue(i) ) ) {
             values->setValue(newIndex[i], ViewSpec::all(), i, eValueChangedReasonNatronInternalEdited, NULL);
+        }
+        for (std::size_t k = 0; k < newKeyIndex[i].size(); ++k) {
+            KeyFrame key;
+            values->setValueAtTime(newKeyIndex[i][k].first, newKeyIndex[i][k].second, ViewSpec::all(), i,
+                                   eValueChangedReasonNatronInternalEdited, &key);
         }
         if ( !removed[i].empty() && !views.empty() ) {
             knob->warnMissingOption(removed[i], KnobChoice::eMissingOptionUsingMainView, ChoiceOption(views[0]));
         }
     }
+    values->endChanges();
 }
 
 template <class OFXPARAM>
@@ -4955,32 +5086,21 @@ OfxStringInstance::OfxStringInstance(const OfxEffectInstancePtr& node,
             _imp->stringKnob.lock()->setAsMultiLine();
         }
     }
+    // The declared default, also an empty one, is the knob's initial default: the first default that a knob gets,
+    // through setDefaultValue() or setDefaultValueWithoutApplying(), becomes its initial default (the defaultValueSet
+    // flag of Knob<T>), with which hasDefaultValueChanged() compares. Without it, a default set later (restored by a
+    // project or preset load, set by a script's setDefaultValue() or by the plug-in's setDefault()) would become the
+    // initial default, and Python projects would not write it (#2010).
     std::string defaultVal = properties.getStringProperty(kOfxParamPropDefault);
-    if ( !defaultVal.empty() ) {
-        if ( _imp->fileKnob.lock() ) {
+    KnobStringBasePtr knob = std::dynamic_pointer_cast<KnobStringBase>( getKnob() );
+    if (knob) {
+        if ( !_imp->stringKnob.lock() && !defaultVal.empty() ) {
+            // a file or directory path
             projectEnvVar_setProxy(defaultVal);
-            KnobFilePtr k = _imp->fileKnob.lock();
-            k->blockValueChanges();
-            k->setDefaultValue(defaultVal, 0);
-            k->unblockValueChanges();
-        } else if ( _imp->outputFileKnob.lock() ) {
-            projectEnvVar_setProxy(defaultVal);
-            KnobOutputFilePtr k = _imp->outputFileKnob.lock();
-            k->blockValueChanges();
-            k->setDefaultValue(defaultVal, 0);
-            k->unblockValueChanges();
-        } else if ( _imp->stringKnob.lock() ) {
-            KnobStringPtr k = _imp->stringKnob.lock();
-            k->blockValueChanges();
-            k->setDefaultValue(defaultVal, 0);
-            k->unblockValueChanges();
-        } else if ( _imp->pathKnob.lock() ) {
-            projectEnvVar_setProxy(defaultVal);
-            KnobPathPtr k = _imp->pathKnob.lock();
-            k->blockValueChanges();
-            k->setDefaultValue(defaultVal, 0);
-            k->unblockValueChanges();
         }
+        knob->blockValueChanges();
+        knob->setDefaultValue(defaultVal, 0);
+        knob->unblockValueChanges();
     }
 }
 

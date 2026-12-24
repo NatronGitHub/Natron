@@ -45,11 +45,13 @@
 #include <gtest/gtest.h>
 
 #include <ofxImageEffect.h>
+#include <ofxNatron.h> // kNatronOfxParamStringSublabelName
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
+#include "Engine/KnobFile.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
@@ -373,6 +375,9 @@ TEST(ReadWriteVersion, MissingPluginKeepsVersion)
 // that an older version saved: ReadOIIO turns an old Output Components Alpha into RGB. The Read (Write) node, which
 // holds the decoder's parameters, loaded the saved values a second time, over the plug-in's ones (#2407). The test
 // plug-ins turn 1 into 2 in their create instance action; a value they don't change (5) is loaded as saved.
+// A Python project saved by Natron loads as the .ntp file: its script creates each Read (Write) node, whose decoder
+// (encoder) then got the saved values after its create instance action, and kept 1. It is now created again from the
+// values that the script set, as the .ntp loader creates it, and is not told of them as user edits (#2723).
 TEST(ReadWriteVersion, ProjectLoadKeepsCreateInstanceValues)
 {
     if ( !versionsAvailable() ) {
@@ -409,16 +414,34 @@ TEST(ReadWriteVersion, ProjectLoadKeepsCreateInstanceValues)
         EXPECT_EQ( c.saved, knob->getValue() );
         c.name = node->getScriptName();
     }
-    QString savedPath;
-    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("ReadWriteCreateInstance.ntp"), &savedPath ) );
-
-    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("ReadWriteCreateInstance.ntp") ) );
-    for (const Case& c : cases) {
-        NodePtr node = project->getNodeByName(c.name);
-        ASSERT_TRUE(node) << c.name;
-        KnobIntPtr knob = std::dynamic_pointer_cast<KnobInt>( node->getKnobByName(kParamUpdated) );
-        ASSERT_TRUE(knob) << c.name;
-        EXPECT_EQ( c.loaded, knob->getValue() ) << c.name << " (" << c.pluginID << "), saved " << c.saved;
+    // both saved from the same project, before either is loaded
+    const struct
+    {
+        ProjectFileFormatEnum format;
+        const char* name;
+    } formats[] = {
+        { eProjectFileFormatText, "ReadWriteCreateInstance.ntp" },
+        { eProjectFileFormatPython, "ReadWriteCreateInstance.py" },
+    };
+    for (const auto& f : formats) {
+        QString savedPath;
+        ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8(f.name), &savedPath, f.format ) );
+    }
+    for (const auto& f : formats) {
+        SCOPED_TRACE(f.name);
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(f.name) ) );
+        for (const Case& c : cases) {
+            NodePtr node = project->getNodeByName(c.name);
+            ASSERT_TRUE(node) << c.name;
+            KnobIntPtr knob = std::dynamic_pointer_cast<KnobInt>( node->getKnobByName(kParamUpdated) );
+            ASSERT_TRUE(knob) << c.name;
+            EXPECT_EQ( c.loaded, knob->getValue() ) << c.name << " (" << c.pluginID << "), saved " << c.saved;
+            // the plug-in was told of no value as a user edit: it doesn't update the parameters that depend on them,
+            // which the project saved (natronTestUserEdits, Tests/OfxTestPlugin/NatronTestPluginVersions.cpp)
+            KnobStringPtr edits = std::dynamic_pointer_cast<KnobString>( node->getKnobByName("natronTestUserEdits") );
+            ASSERT_TRUE(edits) << c.name;
+            EXPECT_EQ( std::string::npos, edits->getValue().find(kParamUpdated) ) << c.name << ": " << edits->getValue();
+        }
     }
 }
 
@@ -477,6 +500,111 @@ TEST(ReadWriteVersion, ProjectLoadKeepsCreateInstanceStates)
     }
 }
 
+// A Python project whose script sets a menu of a decoder with fixed options and no option IDs to an index that is one
+// of its options, then to an option that it doesn't have: the menu takes the option at the index, as an .ntp load does
+// (KnobChoice::choiceRestorationId()). It kept the missing option, which the project saved after the load with that
+// index, and which an .ntp load of that project then dropped (#3038). Natron's export doesn't write both; a script
+// written by hand may.
+TEST(ReadWriteVersion, PythonProjectMenuTakesTheOptionAtItsIndex)
+{
+    if ( !versionsAvailable() ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const char* const kParamFixedMenu = "natronTestFixedMenu"; // Tests/OfxTestPlugin/NatronTestPluginVersions.cpp
+
+    project->resetProject();
+    NodePtr read = createIONode( PLUGINID_OFX_READCDR, -1, dir.toStdString() + "image.natrontestversion" );
+    ASSERT_TRUE(read);
+    const std::string name = read->getScriptName();
+    {
+        KnobChoicePtr menu = std::dynamic_pointer_cast<KnobChoice>( read->getKnobByName(kParamFixedMenu) );
+        ASSERT_TRUE(menu);
+        ASSERT_EQ( KnobChoice::eOptionRestorationSavedIndex, menu->getOptionRestoration() );
+        menu->setValue(1);
+    }
+    const QString pyName = QString::fromUtf8("FixedMenu.py");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject(dir, pyName, &savedPath, eProjectFileFormatPython) );
+    // the script also sets an option that the menu doesn't have, after the index
+    std::string script = NatronTest::readFile(dir + pyName).toStdString();
+    const std::size_t param = script.find( std::string("getParam(\"") + kParamFixedMenu + "\")" );
+    ASSERT_NE(std::string::npos, param) << script;
+    const std::string setIndex = "param.setValue(1)\n";
+    const std::size_t index = script.find(setIndex, param);
+    ASSERT_NE(std::string::npos, index) << script;
+    const std::size_t lineStart = script.rfind('\n', index) + 1;
+    script.insert( index + setIndex.size(), script.substr(lineStart, index - lineStart) + "param.set(\"missing\")\n" );
+    {
+        QFile file(dir + pyName);
+        ASSERT_TRUE( file.open(QIODevice::WriteOnly | QIODevice::Truncate) );
+        file.write( script.c_str(), static_cast<qint64>( script.size() ) );
+    }
+
+    ASSERT_TRUE( project->loadProject(dir, pyName) );
+    read = project->getNodeByName(name);
+    ASSERT_TRUE(read);
+    KnobChoicePtr menu = std::dynamic_pointer_cast<KnobChoice>( read->getKnobByName(kParamFixedMenu) );
+    ASSERT_TRUE(menu);
+    EXPECT_EQ( 1, menu->getValue() );
+    EXPECT_EQ( std::string("second"), menu->getActiveEntry().id );
+}
+
+// Regression test (#2728): a menu of a decoder whose options come from the describe (first, second) and have no option
+// IDs, to which the instance appends an option ("extra", kParamAddedOption), as ReadPSD appends the option of a missing
+// ICC profile. The user selects it, and the project is saved. An .ntp load restores it: the plug-in appends it in its
+// create instance action, which finds the saved option. A Python project's script runs before the decoder handles its
+// file and appends the option: the menu, which still has the options of the describe, kept the index (0), and the
+// option was lost. It is now selected once the decoder has appended it.
+TEST(ReadWriteVersion, PythonProjectMenuGetsTheOptionThatThePluginAdds)
+{
+    if ( !versionsAvailable() ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    // Tests/OfxTestPlugin/NatronTestPluginVersions.cpp
+    const char* const kParamAddedMenu = "natronTestAddedMenu";
+    const char* const kParamAddedOption = "natronTestAddedOption";
+
+    project->resetProject();
+    NodePtr read = createIONode( PLUGINID_OFX_READCDR, -1, dir.toStdString() + "image.natrontestversion" );
+    ASSERT_TRUE(read);
+    const std::string name = read->getScriptName();
+    {
+        KnobChoicePtr menu = std::dynamic_pointer_cast<KnobChoice>( read->getKnobByName(kParamAddedMenu) );
+        KnobStringPtr option = std::dynamic_pointer_cast<KnobString>( read->getKnobByName(kParamAddedOption) );
+        ASSERT_TRUE(menu && option);
+        ASSERT_EQ( 2, menu->getNumEntries() );
+        option->setValue("extra");
+        ASSERT_EQ( 3, menu->getNumEntries() );
+        menu->setValue(2);
+        ASSERT_EQ( std::string("extra"), menu->getActiveEntry().id );
+    }
+    for (ProjectFileFormatEnum format : { eProjectFileFormatText, eProjectFileFormatPython }) {
+        const bool python = (format == eProjectFileFormatPython);
+        SCOPED_TRACE(python ? "py" : "ntp");
+        const QString fileName = QString::fromUtf8(python ? "AddedOption.py" : "AddedOption.ntp");
+        QString savedPath;
+        ASSERT_TRUE( project->saveProject(dir, fileName, &savedPath, format) );
+        ASSERT_TRUE( project->loadProject(dir, fileName) );
+        read = project->getNodeByName(name);
+        ASSERT_TRUE(read);
+        KnobChoicePtr menu = std::dynamic_pointer_cast<KnobChoice>( read->getKnobByName(kParamAddedMenu) );
+        ASSERT_TRUE(menu);
+        EXPECT_EQ( 3, menu->getNumEntries() );
+        EXPECT_EQ( 2, menu->getValue() );
+        EXPECT_EQ( std::string("extra"), menu->getActiveEntry().id );
+    }
+}
+
 namespace {
 template <class K>
 std::shared_ptr<K>
@@ -488,7 +616,11 @@ knobOf(const NodePtr& node,
 
 // Tests/OfxTestPlugin/NatronTestPluginVersions.cpp: integer parameters (kParamSetByPlugin is set to 1 by the create
 // instance action, to 0 when the file changes), and the record of the user edits that the plug-in is told of ("[" and
-// "]" for the brackets, "name=value;" for each change of an integer parameter)
+// "]" for the brackets, "name=value;" for each change of an integer parameter, "name;" for another parameter), and a
+// menu with fixed options and no option IDs (first, second, third), and one with option IDs
+const char* const kParamFixedMenuName = "natronTestFixedMenu";
+// a menu with the options A, B, C and the option IDs a, b, c, which a load restores by its saved option
+const char* const kParamIDMenuName = "natronTestIDMenu";
 const char* const kParamUpdated = "natronTestUpdatedOnCreate";
 const char* const kParamHiddenOnCreate = "natronTestHiddenOnCreate";
 const char* const kParamSetByPlugin = "natronTestSetByPlugin";
@@ -579,6 +711,11 @@ TEST(ReadWriteVersion, PresetLoadTellsThePlugin)
                 ASSERT_TRUE(knob) << value.first;
                 knob->setValue(value.second);
             }
+            // a menu that the preset changes, which its load and its Undo tell the plug-in of once, in the bracket
+            // (the plug-in records a menu by its name); a menu that it doesn't change is not told
+            KnobChoicePtr presetMenu = knobOf<KnobChoice>(other, kParamFixedMenuName);
+            ASSERT_TRUE(presetMenu);
+            presetMenu->setValue(2);
             const bool otherFile = (presetFile == otherFilename);
             // with another file, the preset also has the decoder choice: the entry of the plug-in, not "Default"
             const char* const choiceName = (pluginID == std::string(PLUGINID_OFX_READCDR)) ? kNatronReadNodeParamDecodingPluginChoice :
@@ -637,7 +774,15 @@ TEST(ReadWriteVersion, PresetLoadTellsThePlugin)
             EXPECT_EQ( 4, intValue(node, kParamHiddenOnCreate) );
             EXPECT_EQ( 4, intValue(node, kParamSetByPlugin) ); // loaded again after the file
             EXPECT_EQ( otherFile ? otherFilename : filename, file->getValue() );
-            const std::string bracket = "[" + edit(kParamUpdated, 7) + edit(kParamHiddenOnCreate, 4) + edit(kParamSetByPlugin, 4) + "]";
+            EXPECT_EQ( std::string("third"), knobOf<KnobChoice>(node, kParamFixedMenuName)->getActiveEntry().id );
+            // the menu, once: with another file, among the knobs that the preset changed, before kParamSetByPlugin,
+            // which the file reset and the reload set back
+            const std::string menuEdit = std::string(kParamFixedMenuName) + ";";
+            const auto values = [otherFile, &menuEdit](int updatedValue, int hiddenValue, int setByPluginValue) {
+                return "[" + edit(kParamUpdated, updatedValue) + edit(kParamHiddenOnCreate, hiddenValue) +
+                       ( otherFile ? menuEdit + edit(kParamSetByPlugin, setByPluginValue) : edit(kParamSetByPlugin, setByPluginValue) + menuEdit ) + "]";
+            };
+            const std::string bracket = values(7, 4, 4);
             // the record since the last one, exactly
             const auto expectEdits = [&node, &from](const std::string & first,
                                                     const std::string & last) {
@@ -662,7 +807,7 @@ TEST(ReadWriteVersion, PresetLoadTellsThePlugin)
                 EXPECT_EQ( pluginID, knobOf<KnobChoice>(node, choiceName)->getActiveEntry().id );
             }
             expectEdits( loadEdit + changedFile,
-                         "[" + edit(kParamUpdated, 5) + edit(kParamHiddenOnCreate, 0) + edit(kParamSetByPlugin, setByPluginBefore) + "]" );
+                         values(5, 0, setByPluginBefore) );
 
             node->loadPreset(*preset); // the Redo
             EXPECT_EQ( 7, updated->getValue() );
@@ -671,6 +816,155 @@ TEST(ReadWriteVersion, PresetLoadTellsThePlugin)
             EXPECT_EQ( decoder, embeddedNode(node) );
         }
     }
+}
+
+// A parameter whose expression reads a menu of a decoder is refreshed when a preset load, or its Undo, changes the
+// menu, although the loads block the menu's value changes, so as not to tell the menu's plug-in of it twice
+// (BlockedPluginMenuChanges_RAII in Engine/Node.cpp). The parameter's value follows the menu, and its plug-in is told
+// of its change, as when the menu changes outside a load (a slave refresh, a user edit for OpenFX). The menu, without
+// option IDs, is restored at its saved index, at which the load's clone of the menu (Knob::clone()) refreshes the
+// listeners; PresetLoadRefreshesTheExpressionsAtTheRestoredIndex below has another restored index.
+TEST(ReadWriteVersion, PresetLoadRefreshesTheExpressionsThatReadAMenu)
+{
+    if ( !versionsAvailable() ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    appPTR->getTopLevelInstance()->getProject()->resetProject();
+    const std::string filename = tmpDir.path().toStdString() + "/image.natrontestversion";
+
+    NodePtr other = createIONode(PLUGINID_OFX_READCDR, -1, filename);
+    ASSERT_TRUE(other);
+    KnobChoicePtr otherMenu = knobOf<KnobChoice>(other, kParamFixedMenuName);
+    ASSERT_TRUE(otherMenu);
+    otherMenu->setValue(2);
+    const NodeSerializationPtr preset = makeDetachedNodeSerialization(other); // as a preset file has it
+    ASSERT_TRUE(preset);
+
+    NodePtr node = createIONode(PLUGINID_OFX_READCDR, -1, filename);
+    ASSERT_TRUE(node);
+    KnobChoicePtr menu = knobOf<KnobChoice>(node, kParamFixedMenuName);
+    ASSERT_TRUE(menu);
+    ASSERT_EQ( 0, menu->getValue() );
+    // a parameter of a third node reads the menu
+    NodePtr listener = createIONode(PLUGINID_OFX_READCDR, -1, filename);
+    ASSERT_TRUE(listener);
+    KnobIntPtr reader = knobOf<KnobInt>(listener, kParamUpdated);
+    ASSERT_TRUE(reader);
+    reader->setExpression(0, node->getScriptName_mt_safe() + "." + kParamFixedMenuName + ".get()",
+                          false /*hasRetVariable*/, true /*failIfInvalid*/);
+    ASSERT_FALSE( reader->getExpression(0).empty() );
+    EXPECT_EQ( 0, reader->getValue() );
+    // the command's undo state
+    const NodeSerializationPtr before = makeDetachedNodeSerialization(node, false, true);
+    ASSERT_TRUE(before);
+    std::size_t from = 0;
+    userEditsSince(listener, &from);
+
+    node->loadPreset(*preset);
+    EXPECT_EQ( 2, menu->getValue() );
+    EXPECT_EQ( 2, reader->getValue() );
+    std::string edits = userEditsSince(listener, &from);
+    EXPECT_NE( std::string::npos, edits.find( edit(kParamUpdated, 2) ) ) << edits;
+
+    node->loadStateBeforePreset(*before); // the Undo
+    EXPECT_EQ( 0, menu->getValue() );
+    EXPECT_EQ( 0, reader->getValue() );
+    edits = userEditsSince(listener, &from);
+    EXPECT_NE( std::string::npos, edits.find( edit(kParamUpdated, 0) ) ) << edits;
+}
+
+namespace {
+// the saved index of the menu name in serialization, which keeps its saved option: as a node saved it whose menu had
+// that option at index (another file, other layers)
+void
+setSavedIndex(const NodeSerialization& serialization,
+              const char* name,
+              int index)
+{
+    for (const KnobSerializationPtr& value : serialization.getKnobsValues()) {
+        if ( value && (value->getName() == name) ) {
+            KnobChoice* saved = dynamic_cast<KnobChoice*>( value->getKnob().get() );
+            ASSERT_TRUE(saved);
+            saved->setValue(index);
+
+            return;
+        }
+    }
+    FAIL() << name << " is not in the serialization";
+}
+} // anonymous namespace
+
+// A preset whose menu option sits at another index than on the node (the preset was saved from a node whose file gave
+// the menu other options): the load clones the saved index, which refreshes the listeners of the menu, then gives the
+// menu the index of the option, a change that the load blocks (BlockedPluginMenuChanges_RAII in Engine/Node.cpp): the
+// listeners are refreshed again when the block ends. A parameter whose expression reads the menu has the restored index
+// (its node's hash changes, which clears the cached result of its expression), and its plug-in was last told of that
+// value, not of the saved index, after the load and after its Undo.
+TEST(ReadWriteVersion, PresetLoadRefreshesTheExpressionsAtTheRestoredIndex)
+{
+    if ( !versionsAvailable() ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    appPTR->getTopLevelInstance()->getProject()->resetProject();
+    const std::string filename = tmpDir.path().toStdString() + "/image.natrontestversion";
+
+    NodePtr other = createIONode(PLUGINID_OFX_READCDR, -1, filename);
+    ASSERT_TRUE(other);
+    KnobChoicePtr otherMenu = knobOf<KnobChoice>(other, kParamIDMenuName);
+    ASSERT_TRUE(otherMenu);
+    ASSERT_EQ( KnobChoice::eOptionRestorationMatch, otherMenu->getOptionRestoration() );
+    otherMenu->setValue(2); // c
+    const NodeSerializationPtr preset = makeDetachedNodeSerialization(other); // as a preset file has it
+    ASSERT_TRUE(preset);
+    setSavedIndex(*preset, kParamIDMenuName, 1); // c, saved at index 1
+
+    NodePtr node = createIONode(PLUGINID_OFX_READCDR, -1, filename);
+    ASSERT_TRUE(node);
+    KnobChoicePtr menu = knobOf<KnobChoice>(node, kParamIDMenuName);
+    ASSERT_TRUE(menu);
+    ASSERT_EQ( 0, menu->getValue() ); // a
+    NodePtr listener = createIONode(PLUGINID_OFX_READCDR, -1, filename);
+    ASSERT_TRUE(listener);
+    KnobIntPtr reader = knobOf<KnobInt>(listener, kParamUpdated);
+    ASSERT_TRUE(reader);
+    reader->setExpression(0, node->getScriptName_mt_safe() + "." + kParamIDMenuName + ".get()",
+                          false /*hasRetVariable*/, true /*failIfInvalid*/);
+    ASSERT_EQ( 0, reader->getValue() );
+    // the command's undo state: a, saved at index 1 too
+    const NodeSerializationPtr before = makeDetachedNodeSerialization(node, false, true);
+    ASSERT_TRUE(before);
+    setSavedIndex(*before, kParamIDMenuName, 1);
+    std::size_t from = 0;
+    userEditsSince(listener, &from);
+    // the value of the reader that its plug-in was last told of since the last call
+    const auto lastToldValue = [&listener, &from]() {
+        const std::string edits = userEditsSince(listener, &from);
+        const std::string prefix = std::string(kParamUpdated) + "=";
+        const std::size_t last = edits.rfind(prefix);
+        if (last == std::string::npos) {
+            return std::string("none in ") + edits;
+        }
+
+        return edits.substr( last + prefix.size(), edits.find(';', last) - last - prefix.size() );
+    };
+
+    node->loadPreset(*preset);
+    EXPECT_EQ( 2, menu->getValue() );
+    EXPECT_EQ( std::string("c"), menu->getActiveEntry().id );
+    EXPECT_EQ( 2, reader->getValue() );
+    EXPECT_EQ( std::string("2"), lastToldValue() );
+
+    node->loadStateBeforePreset(*before); // the Undo
+    EXPECT_EQ( 0, menu->getValue() );
+    EXPECT_EQ( std::string("a"), menu->getActiveEntry().id );
+    EXPECT_EQ( 0, reader->getValue() );
+    EXPECT_EQ( std::string("0"), lastToldValue() );
 }
 
 // The Undo of a preset that added an expression to a parameter of the decoder, which had the same value before: the
@@ -941,6 +1235,51 @@ TEST(ReadWriteVersion, PyPlugTellsThePlugin)
         check(project->getNodeByName("toolsetGroup"), 7, "toolset", true);
     }
 
+    // a toolset whose script selects an option of the decoder's menu, then one that the menu doesn't have yet, sets the
+    // parameter from which the plug-in appends that option, then changes the file: the file and the knobs that the
+    // plug-in is told of are loaded again from copies taken after the script (Node::notifyKnobChanges(), which takes
+    // them only when the file or the decoder choice is told, and only of the knobs whose value the script changed:
+    // hence the first option, a value change, the second one changing none). The copy keeps the option that the script
+    // selected (KnobChoice::getSavedOptionID(), KnobSerialization), so the menu selects it once the plug-in appends it;
+    // it had the option at the menu's index, second (#2728).
+    {
+        project->resetProject();
+        const char* const kParamAddedMenu = "natronTestAddedMenu"; // Tests/OfxTestPlugin/NatronTestPluginVersions.cpp
+        const char* const kParamAddedOption = "natronTestAddedOption";
+        const std::string toolsetID = pluginID + "AddedOption";
+        const std::string toolsetModule = moduleName + "AddedOption";
+        const std::string otherFile = dir.toStdString() + "other.natrontestversion";
+        const std::string script = "def getPluginID():\n"
+                                   "    return '" + toolsetID + "'\n"
+                                   "def getLabel():\n"
+                                   "    return '" + toolsetModule + "'\n"
+                                   "def getIsToolset():\n"
+                                   "    return True\n"
+                                   "def createInstance(app, group):\n"
+                                   "    r = app.createReader('" + filename + "')\n"
+                                   "    r.setScriptName('addedOption')\n"
+                                   "    r.getParam('" + kParamAddedMenu + "').set('second')\n"
+                                   "    r.getParam('" + kParamAddedMenu + "').set('extra')\n"
+                                   "    r.getParam('" + kParamAddedOption + "').set('extra')\n"
+                                   "    r.getParam('" + std::string(kOfxImageEffectFileParamName) + "').set('" +
+                                   otherFile + "')\n";
+        const QString toolsetFile = dir + QString::fromUtf8( toolsetModule.c_str() ) + QString::fromUtf8(".py");
+        ASSERT_TRUE( NatronTest::writeFile( toolsetFile, QByteArray( script.c_str() ) ) );
+        ASSERT_TRUE( env.registerPyPlug(toolsetID, toolsetModule, true) );
+        testing::internal::CaptureStdout();
+        EXPECT_FALSE( bool( createPyPlugNode(toolsetID, project) ) );
+        const std::string output = testing::internal::GetCapturedStdout();
+        NodePtr addedOption = project->getNodeByName("addedOption");
+        ASSERT_TRUE(addedOption) << output;
+        KnobFilePtr file = knobOf<KnobFile>(addedOption, kOfxImageEffectFileParamName);
+        ASSERT_TRUE(file);
+        EXPECT_EQ( otherFile, file->getValue() );
+        KnobChoicePtr menu = knobOf<KnobChoice>(addedOption, kParamAddedMenu);
+        ASSERT_TRUE(menu);
+        EXPECT_EQ( 3, menu->getNumEntries() );
+        EXPECT_EQ( std::string("extra"), menu->getActiveEntry().id ) << output;
+    }
+
     // a toolset whose script creates a Read with its file (app.createReader()), whose decoder runs its create instance
     // action in the script and sets kParamSetByPlugin there, which the plug-in isn't told of (not a user edit), and a
     // Read without a file, which has no decoder until the file that the script sets is told
@@ -979,6 +1318,38 @@ TEST(ReadWriteVersion, PyPlugTellsThePlugin)
         EXPECT_NE( std::string::npos, noFileEdits.find( edit(kParamUpdated, 6) ) ) << noFileEdits;
     }
 
+    // a toolset whose script sets only kParamSource: the plug-in is told of it as a user edit, and sets kParamDependent
+    // itself (kOfxChangePluginEdited), which is not reported as a user edit
+    {
+        project->resetProject();
+        const char* const kParamSource = "natronTestSource"; // Tests/OfxTestPlugin/NatronTestPluginVersions.cpp
+        const char* const kParamDependent = "natronTestDependent";
+        const std::string toolsetID = pluginID + "Source";
+        const std::string toolsetModule = moduleName + "Source";
+        const std::string script = "def getPluginID():\n"
+                                   "    return '" + toolsetID + "'\n"
+                                   "def getLabel():\n"
+                                   "    return '" + toolsetModule + "'\n"
+                                   "def getIsToolset():\n"
+                                   "    return True\n"
+                                   "def createInstance(app, group):\n"
+                                   "    r = app.createReader('" + filename + "')\n"
+                                   "    r.setScriptName('sourceOnly')\n"
+                                   "    r.getParam('" + kParamSource + "').set(5)\n";
+        ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromUtf8( toolsetModule.c_str() ) + QString::fromUtf8(".py"), QByteArray( script.c_str() ) ) );
+        ASSERT_TRUE( env.registerPyPlug(toolsetID, toolsetModule, true) );
+        testing::internal::CaptureStdout();
+        EXPECT_FALSE( bool( createPyPlugNode(toolsetID, project) ) );
+        const std::string output = testing::internal::GetCapturedStdout();
+        NodePtr sourceOnly = project->getNodeByName("sourceOnly");
+        ASSERT_TRUE(sourceOnly) << output;
+        EXPECT_EQ( 5, intValue(sourceOnly, kParamDependent) );
+        std::size_t from = 0;
+        const std::string edits = userEditsSince(sourceOnly, &from);
+        EXPECT_NE( std::string::npos, edits.find( "[" + edit(kParamSource, 5) + "]" ) ) << edits;
+        EXPECT_EQ( std::string::npos, edits.find(kParamDependent) ) << edits;
+    }
+
     // the values that a Python project's script sets are not told to the plug-ins, then or when a PyPlug is created
     // later
     {
@@ -999,4 +1370,350 @@ TEST(ReadWriteVersion, PyPlugTellsThePlugin)
         const std::string edits = userEditsSince(read, &from);
         EXPECT_EQ( std::string::npos, edits.find(kParamUpdated) ) << edits;
     }
+}
+
+// A Write that the user added by hand to a Python project that Natron saved: its script doesn't set the encoder's
+// ParamExistingInstance, which a saved project always sets (exportKnobValues()), so it loads as the Write of a project
+// written by hand. Before, its encoder was created again from the state of its node, as the saved Writes, because the
+// file has the header of a saved file; now ParamExistingInstance decides (isEmbeddedPluginOfSavedProject()). The saved
+// Write is created again: the test plug-in's create instance action turns
+// the 1 of kParamUpdated into 2 (#2723); the Write added by hand keeps its encoder, which got the 1 after its create
+// instance action. The Reads of the test have no ParamExistingInstance: they follow the header. As in a project
+// written by hand, the Write added by hand is told of the values that the script set (#2338), and updates
+// kParamDependent; the saved Write, created again, is not.
+TEST(ReadWriteVersion, PythonProjectWriteAddedByHandIsNotCreatedAgain)
+{
+    if ( !versionsAvailable() ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const std::string filename = dir.toStdString() + "image.natrontestversion";
+    // Tests/OfxTestPlugin/NatronTestPluginVersions.cpp
+    const char* const kParamSource = "natronTestSource";
+    const char* const kParamDependent = "natronTestDependent";
+    const std::string script = "# -*- coding: utf-8 -*-\n"
+                               NATRON_PROJECT_PYTHON_MAGIC "\n"
+                               NATRON_PROJECT_PYTHON_SAVED_BY "Natron 2.6.0" NATRON_PROJECT_PYTHON_FORMAT_VERSION "1).\n"
+                               "\n"
+                               "def createProject(app):\n"
+                               "    saved = app.createWriter(\"" + filename + "\")\n"
+                               "    saved.setScriptName(\"SavedWrite\")\n"
+                               "    saved.getParam(\"ParamExistingInstance\").setValue(True)\n"
+                               "    saved.getParam(\"" + kParamUpdated + "\").setValue(1)\n"
+                               "    saved.getParam(\"" + kParamSource + "\").setValue(5)\n"
+                               "    added = app.createWriter(\"" + filename + "\")\n"
+                               "    added.setScriptName(\"AddedWrite\")\n"
+                               "    added.getParam(\"" + kParamUpdated + "\").setValue(1)\n"
+                               "    added.getParam(\"" + kParamSource + "\").setValue(5)\n"
+                               "\n"
+                               "if __name__ == \"__main__\":\n"
+                               "    createProject(app)\n";
+    ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromUtf8("AddedWrite.py"), QByteArray( script.c_str() ) ) );
+    project->resetProject();
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("AddedWrite.py") ) );
+    NodePtr saved = project->getNodeByName("SavedWrite");
+    NodePtr added = project->getNodeByName("AddedWrite");
+    ASSERT_TRUE(saved && added);
+    EXPECT_EQ( kNewestMajor, embeddedMajor(saved) );
+    EXPECT_EQ( kNewestMajor, embeddedMajor(added) );
+    EXPECT_EQ( 2, intValue(saved, kParamUpdated) ); // created again
+    EXPECT_EQ( 1, intValue(added, kParamUpdated) ); // kept
+    EXPECT_EQ( 5, intValue(saved, kParamSource) );
+    EXPECT_EQ( 5, intValue(added, kParamSource) );
+    EXPECT_EQ( 0, intValue(saved, kParamDependent) ); // not told
+    EXPECT_EQ( 5, intValue(added, kParamDependent) ); // told
+    std::size_t from = 0;
+    const std::string savedEdits = userEditsSince(saved, &from);
+    EXPECT_EQ( std::string::npos, savedEdits.find(kParamSource) ) << savedEdits;
+    from = 0;
+    const std::string addedEdits = userEditsSince(added, &from);
+    EXPECT_NE( std::string::npos, addedEdits.find( "[" + edit(kParamSource, 5) + "]" ) ) << addedEdits;
+}
+
+// A Python project written by hand (app.createReader(), app.createWriter(), then the values of their parameters): the
+// decoder (encoder) is told of each value that the script sets as a user edit, after it handled its file, as when the
+// user sets the value in the interface, and updates the parameters that depend on it. It loads as the same project
+// made in the interface and saved as an .ntp file. The test plug-ins set kParamDependent to the value of kParamSource
+// when they are told of a user edit of it; the decoder kept the default of kParamDependent (#2338). That change is the
+// plug-in's own (kOfxChangePluginEdited), not a user edit. A script that sets kParamDependent after kParamSource keeps
+// its value, as in the interface: the plug-in's reaction to kParamSource changes it, and it gets the script's value
+// back before the plug-in is told of it. A Python project saved by Natron sets kParamDependent too, and its plug-ins
+// are not told (ProjectLoadKeepsCreateInstanceValues).
+TEST(ReadWriteVersion, HandWrittenPythonProjectTellsThePlugin)
+{
+    if ( !versionsAvailable() ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const std::string filename = dir.toStdString() + "image.natrontestversion";
+    // Tests/OfxTestPlugin/NatronTestPluginVersions.cpp
+    const char* const kParamSource = "natronTestSource";
+    const char* const kParamDependent = "natronTestDependent";
+    // the last one also sets kParamDependent, after kParamSource
+    const char* const names[] = { "HandRead", "HandWrite", "HandReadDependent" };
+    const int dependents[] = { 5, 5, 7 };
+
+    // the project made in the interface: the user sets kParamSource to 5 on each node, then kParamDependent to 7 on the
+    // last one
+    project->resetProject();
+    {
+        const char* const pluginIDs[] = { PLUGINID_OFX_READCDR, PLUGINID_OFX_WRITEPFM, PLUGINID_OFX_READCDR };
+        for (int i = 0; i < 3; ++i) {
+            NodePtr node = createIONode(pluginIDs[i], -1, filename);
+            ASSERT_TRUE(node);
+            node->setScriptName(names[i]);
+            KnobIntPtr knob = knobOf<KnobInt>(node, kParamSource);
+            ASSERT_TRUE(knob);
+            knob->setValue(5, ViewSpec::all(), 0, eValueChangedReasonUserEdited, 0);
+            ASSERT_EQ( 5, intValue(node, kParamDependent) ) << names[i]; // told by the interface
+            if (dependents[i] != 5) {
+                KnobIntPtr dependent = knobOf<KnobInt>(node, kParamDependent);
+                ASSERT_TRUE(dependent);
+                dependent->setValue(dependents[i], ViewSpec::all(), 0, eValueChangedReasonUserEdited, 0);
+            }
+        }
+    }
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("HandWritten.ntp"), &savedPath ) );
+
+    // the same project, written by hand
+    const std::string script = "# -*- coding: utf-8 -*-\n"
+                               "# Natron Project\n"
+                               "\n"
+                               "import NatronEngine\n"
+                               "\n"
+                               "\n"
+                               "def createProject(app):\n"
+                               "    read = app.createReader(\"" + filename + "\")\n"
+                               "    read.setScriptName(\"" + names[0] + "\")\n"
+                               "    read.getParam(\"" + kParamSource + "\").setValue(5)\n"
+                               "    write = app.createWriter(\"" + filename + "\")\n"
+                               "    write.setScriptName(\"" + names[1] + "\")\n"
+                               "    write.getParam(\"" + kParamSource + "\").setValue(5)\n"
+                               "    read2 = app.createReader(\"" + filename + "\")\n"
+                               "    read2.setScriptName(\"" + names[2] + "\")\n"
+                               "    read2.getParam(\"" + kParamSource + "\").setValue(5)\n"
+                               "    read2.getParam(\"" + kParamDependent + "\").setValue(7)\n"
+                               "\n"
+                               "\n"
+                               "if __name__ == \"__main__\":\n"
+                               "    createProject(app)\n";
+    ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromUtf8("HandWritten.py"), QByteArray( script.c_str() ) ) );
+
+    for (const char* projectName : { "HandWritten.ntp", "HandWritten.py" }) {
+        SCOPED_TRACE(projectName);
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(projectName) ) );
+        for (int i = 0; i < 3; ++i) {
+            const char* const name = names[i];
+            NodePtr node = project->getNodeByName(name);
+            ASSERT_TRUE(node) << name;
+            // the plug-in of the test is the newest (versionsAvailable()): the one of the extension
+            EXPECT_EQ( kNewestMajor, embeddedMajor(node) ) << name;
+            EXPECT_EQ( 5, intValue(node, kParamSource) ) << name;
+            EXPECT_EQ( dependents[i], intValue(node, kParamDependent) ) << name;
+        }
+    }
+    // told once, in its own bracket, as a user edit in the interface; the plug-in's own change of kParamDependent is not
+    // a user edit, and the value that the script set after it is told, in its own bracket, after kParamSource
+    for (int i = 0; i < 3; ++i) {
+        const char* const name = names[i];
+        std::size_t from = 0;
+        const std::string edits = userEditsSince(project->getNodeByName(name), &from);
+        const std::string told = "[" + edit(kParamSource, 5) + "]";
+        const std::size_t toldAt = edits.find(told);
+        EXPECT_NE( std::string::npos, toldAt ) << name << ": " << edits;
+        EXPECT_EQ( edits.find( edit(kParamSource, 5) ), edits.rfind( edit(kParamSource, 5) ) ) << name << ": " << edits;
+        if (dependents[i] == 5) {
+            EXPECT_EQ( std::string::npos, edits.find(kParamDependent) ) << name << ": " << edits;
+        } else {
+            const std::size_t dependentAt = edits.find( "[" + edit(kParamDependent, dependents[i]) + "]" );
+            EXPECT_NE( std::string::npos, dependentAt ) << name << ": " << edits;
+            EXPECT_GT( dependentAt, toldAt ) << name << ": " << edits;
+            EXPECT_EQ( edits.find(kParamDependent), edits.rfind(kParamDependent) ) << name << ": " << edits;
+        }
+    }
+}
+
+// A Python project saved by Natron, whose Write's encoder is created again from the state of its node once the script
+// has run (#2723). A menu that has no option yet, whose options the encoder sets in its create instance action, as
+// WriteOIIO's outputChannels (here kParamEmptyMenu, to which the test encoder appends kParamAddedOption), keeps the
+// option that the script set and that the encoder doesn't add (a plane of an input that is not there), as a pending
+// option, as an .ntp load keeps it: the state of the node didn't have it (with no option, the menu had fixed options,
+// KnobChoice::getPendingOptionID()), and the new encoder lost it. The node's knobs keep the order that they had after
+// the script, which "Save" follows when it writes the file again (exportKnobValues()): the knobs of the new encoder came
+// after those that the Write node keeps (WriteNodePrivate::destroyWriteNode()). It is the order of a Write that is not
+// created again (AddedWrite, added by hand: no ParamExistingInstance). The new encoder is not told of its input as of a
+// user edit (as it was when it was created again outside a node tree creation), but it is told of it as after an .ntp
+// load (kOfxChangePluginEdited), and the Write keeps its sublabel, its file name, and the label that the script left
+// (the node changed it when it got its sublabel back). A reset of a menu that has no option yet removes the option that
+// the script set (KnobChoice::onDefaultValueRestored(), the menus of getPendingOptionID()).
+TEST(ReadWriteVersion, PythonProjectRecreatedEncoderKeepsTheScriptKnobs)
+{
+    if ( !versionsAvailable() ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const std::string filename = dir.toStdString() + "image.natrontestversion";
+    // Tests/OfxTestPlugin/NatronTestPluginVersions.cpp
+    const char* const kParamEmptyMenu = "natronTestEmptyMenu";
+    const char* const kParamAddedOption = "natronTestAddedOption";
+    const char* const kParamPluginEdits = "natronTestPluginEdits";
+    const std::string label = "label of the script";
+    const std::string script = "# -*- coding: utf-8 -*-\n"
+                               NATRON_PROJECT_PYTHON_MAGIC "\n"
+                               NATRON_PROJECT_PYTHON_SAVED_BY "Natron 2.6.0" NATRON_PROJECT_PYTHON_FORMAT_VERSION "1).\n"
+                               "\n"
+                               "def createProject(app):\n"
+                               "    saved = app.createWriter(\"" + filename + "\")\n"
+                               "    saved.setScriptName(\"SavedWrite\")\n"
+                               "    saved.getParam(\"ParamExistingInstance\").setValue(True)\n"
+                               "    saved.getParam(\"" + kParamAddedOption + "\").setValue(\"extra\")\n"
+                               "    saved.getParam(\"" + kParamEmptyMenu + "\").setValue(0)\n"
+                               "    saved.getParam(\"" + kParamEmptyMenu + "\").set(\"missing\")\n"
+                               "    saved.getParam(\"" + kUserLabelKnobName + "\").setValue(\"" + label + "\")\n"
+                               "    added = app.createWriter(\"" + filename + "\")\n"
+                               "    added.setScriptName(\"AddedWrite\")\n"
+                               "    added.getParam(\"" + kParamEmptyMenu + "\").set(\"missing\")\n"
+                               "    added.getParam(\"" + kUserLabelKnobName + "\").setValue(\"" + label + "\")\n"
+                               "    dot = app.createNode(\"" + std::string(PLUGINID_NATRON_DOT) + "\")\n"
+                               "    saved.connectInput(0, dot)\n"
+                               "    added.connectInput(0, dot)\n"
+                               "\n"
+                               "if __name__ == \"__main__\":\n"
+                               "    createProject(app)\n";
+    ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromUtf8("EmptyMenu.py"), QByteArray( script.c_str() ) ) );
+    project->resetProject();
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("EmptyMenu.py") ) );
+    NodePtr saved = project->getNodeByName("SavedWrite");
+    NodePtr added = project->getNodeByName("AddedWrite");
+    ASSERT_TRUE(saved && added);
+    KnobChoicePtr menu = std::dynamic_pointer_cast<KnobChoice>( saved->getKnobByName(kParamEmptyMenu) );
+    ASSERT_TRUE(menu);
+    EXPECT_EQ( 1, menu->getNumEntries() ); // extra
+    EXPECT_EQ( std::string("missing"), menu->getPendingOptionID() );
+    std::vector<std::string> savedOrder, addedOrder;
+    for (const KnobIPtr& knob : saved->getKnobs()) {
+        savedOrder.push_back( knob->getName() );
+    }
+    for (const KnobIPtr& knob : added->getKnobs()) {
+        addedOrder.push_back( knob->getName() );
+    }
+    EXPECT_EQ(addedOrder, savedOrder);
+    // the new encoder is not told of its input as of a user edit, after which GenericWriter takes its input
+    // premultiplication from its input, replacing the saved one: an .ntp load tells it once the inputs are connected,
+    // as kOfxChangePluginEdited (OfxEffectInstance::onInputsRestoredAfterProjectLoad())
+    std::size_t from = 0;
+    const std::string savedEdits = userEditsSince(saved, &from);
+    EXPECT_EQ( std::string::npos, savedEdits.find(kOfxImageEffectSimpleSourceClipName ";") ) << savedEdits;
+    KnobStringPtr pluginEditsKnob = knobOf<KnobString>(saved, kParamPluginEdits);
+    ASSERT_TRUE(pluginEditsKnob);
+    const std::string pluginEdits = pluginEditsKnob->getValue();
+    EXPECT_NE( std::string::npos, pluginEdits.find(kOfxImageEffectSimpleSourceClipName ";") ) << pluginEdits;
+    // the Write keeps its sublabel and the label that the script left, which has no sublabel tag
+    // (Node::restoreSublabel()), as a Write that is not created again
+    KnobStringPtr savedSublabel = knobOf<KnobString>(saved, kNatronOfxParamStringSublabelName);
+    KnobStringPtr addedSublabel = knobOf<KnobString>(added, kNatronOfxParamStringSublabelName);
+    ASSERT_TRUE(savedSublabel && addedSublabel);
+    EXPECT_EQ( std::string("image.natrontestversion"), addedSublabel->getValue() );
+    EXPECT_EQ( addedSublabel->getValue(), savedSublabel->getValue() );
+    KnobStringPtr savedLabel = knobOf<KnobString>(saved, kUserLabelKnobName);
+    KnobStringPtr addedLabel = knobOf<KnobString>(added, kUserLabelKnobName);
+    ASSERT_TRUE(savedLabel && addedLabel);
+    EXPECT_EQ( label, addedLabel->getValue() );
+    EXPECT_EQ( label, savedLabel->getValue() );
+    // AddedWrite's menu has no option (no kParamAddedOption): it keeps the script's option as pending until a reset
+    KnobChoicePtr emptyMenu = std::dynamic_pointer_cast<KnobChoice>( added->getKnobByName(kParamEmptyMenu) );
+    ASSERT_TRUE(emptyMenu);
+    ASSERT_EQ( 0, emptyMenu->getNumEntries() );
+    EXPECT_EQ( std::string("missing"), emptyMenu->getPendingOptionID() );
+    emptyMenu->resetToDefaultValue(0);
+    EXPECT_EQ( std::string(), emptyMenu->getPendingOptionID() );
+}
+
+// A Python project saved by Natron with an expression on a parameter of a decoder (encoder), or with an expression
+// elsewhere that reads a parameter of a decoder: the decoder, which a Python project creates again from its state once
+// the script has run (#2723), would lose its expressions and links with its knobs. It is kept, with its expression,
+// and gets the values after its create instance action, as before: the test plug-in's create instance action doesn't
+// turn the saved 1 of kParamUpdated into 2, as it does for a decoder created again. It reads its file as after an
+// .ntp load, not as a user edit, which would take from the file the parameters that the project saved.
+TEST(ReadWriteVersion, PythonProjectKeepsTheExpressionsOfADecoder)
+{
+    if ( !versionsAvailable() ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const std::string filename = dir.toStdString() + "image.natrontestversion";
+    const std::string expression = "thisNode." + std::string(kParamUpdated) + ".get() + 1";
+
+    project->resetProject();
+    std::vector<std::string> names;
+    for (const char* pluginID : { PLUGINID_OFX_READCDR, PLUGINID_OFX_WRITEPFM }) {
+        NodePtr node = createIONode(pluginID, -1, filename);
+        ASSERT_TRUE(node);
+        KnobIntPtr updated = knobOf<KnobInt>(node, kParamUpdated);
+        KnobIntPtr dependent = knobOf<KnobInt>(node, kParamSetByPlugin);
+        ASSERT_TRUE(updated && dependent) << pluginID;
+        updated->setValue(5);
+        dependent->setExpression(0, expression, false /*hasRetVariable*/, true /*failIfInvalid*/);
+        ASSERT_EQ( 6, dependent->getValue() ) << pluginID;
+        names.push_back( node->getScriptName() );
+    }
+    // a Read whose kParamUpdated an expression of a Write reads (listeners)
+    NodePtr listened = createIONode(PLUGINID_OFX_READCDR, -1, filename);
+    NodePtr listener = createIONode(PLUGINID_OFX_WRITEPFM, -1, filename);
+    ASSERT_TRUE(listened && listener);
+    const std::string listenedName = listened->getScriptName();
+    const std::string listenerName = listener->getScriptName();
+    const std::string listenerExpression = listenedName + "." + std::string(kParamUpdated) + ".get() + 1";
+    {
+        KnobIntPtr listenedValue = knobOf<KnobInt>(listened, kParamUpdated);
+        KnobIntPtr listenerValue = knobOf<KnobInt>(listener, kParamSetByPlugin);
+        ASSERT_TRUE(listenedValue && listenerValue);
+        listenedValue->setValue(1);
+        listenerValue->setExpression(0, listenerExpression, false /*hasRetVariable*/, true /*failIfInvalid*/);
+        ASSERT_EQ( 2, listenerValue->getValue() );
+    }
+    listened.reset();
+    listener.reset();
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("Expression.py"), &savedPath, eProjectFileFormatPython ) );
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("Expression.py") ) );
+    for (const std::string& name : names) {
+        NodePtr node = project->getNodeByName(name);
+        ASSERT_TRUE(node) << name;
+        KnobIntPtr dependent = knobOf<KnobInt>(node, kParamSetByPlugin);
+        ASSERT_TRUE(dependent) << name;
+        EXPECT_EQ( expression, dependent->getExpression(0) ) << name;
+        EXPECT_EQ( 6, dependent->getValue() ) << name;
+        std::size_t from = 0;
+        const std::string edits = userEditsSince(node, &from);
+        EXPECT_EQ( std::string::npos, edits.find(kOfxImageEffectFileParamName) ) << name << ": " << edits;
+    }
+    listened = project->getNodeByName(listenedName);
+    listener = project->getNodeByName(listenerName);
+    ASSERT_TRUE(listened && listener);
+    EXPECT_EQ( 1, intValue(listened, kParamUpdated) ); // kept: not updated by a create instance action
+    KnobIntPtr listenerValue = knobOf<KnobInt>(listener, kParamSetByPlugin);
+    ASSERT_TRUE(listenerValue);
+    EXPECT_EQ( listenerExpression, listenerValue->getExpression(0) );
+    EXPECT_EQ( 2, listenerValue->getValue() );
+    std::size_t from = 0;
+    const std::string edits = userEditsSince(listened, &from);
+    EXPECT_EQ( std::string::npos, edits.find(kOfxImageEffectFileParamName) ) << edits;
 }

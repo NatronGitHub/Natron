@@ -50,6 +50,11 @@ public:
     //hence it is probably not very high quality, even though the mipmap level is 0
     bool _fullScaleWithDownscaleInputs;
 
+    // The image is the output of a thumbnail render (ParallelRenderArgs::isThumbnailRender), which the plug-in may
+    // render otherwise: never found by an ordinary render, nor the reverse. Not saved with the image, as
+    // _fullScaleWithDownscaleInputs: a thumbnail render renders into RAM (Node::makePreviewImage()).
+    bool _thumbnail;
+
     ImageKey();
 
     ImageKey(const CacheEntryHolder* holder,
@@ -59,7 +64,8 @@ public:
              ViewIdx view,
              double pixelAspect,
              bool draftMode,
-             bool fullScaleWithDownscaleInputs);
+             bool fullScaleWithDownscaleInputs,
+             bool thumbnail);
 
     void fillHash(Hash64* hash) const;
 

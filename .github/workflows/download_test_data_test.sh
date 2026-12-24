@@ -18,7 +18,8 @@ mkdir -p "$tmp/served" "$tmp/src/OpenColorIO-Configs-Natron-v2.6/blender"
 echo config > "$tmp/src/OpenColorIO-Configs-Natron-v2.6/blender/config.ocio"
 tar czf "$tmp/served/Natron-v2.6.tar.gz" -C "$tmp/src" OpenColorIO-Configs-Natron-v2.6
 for b in openfx-io-build-ubuntu_24-testing openfx-misc-build-rocky9-testing \
-    openfx-io-build-windows_ucrt64-testing openfx-misc-build-windows_ucrt64-testing; do
+    openfx-io-build-windows_ucrt64-testing openfx-misc-build-windows_ucrt64-testing \
+    openfx-io-build-macos_arm64-testing; do
     mkdir -p "$tmp/src/$b/$b.ofx.bundle"
     echo "$b" > "$tmp/src/$b/$b.ofx.bundle/Info.plist"
     (cd "$tmp/src/$b" && python3 -m zipfile -c "$tmp/served/$b.zip" "$b.ofx.bundle")
@@ -131,7 +132,12 @@ expect_file "plugins windows: openfx-misc" ofx-plugins/openfx-misc-build-windows
 FAIL_ON=openfx-io check "plugins: a failed download" "$tmp/bin" 8 plugins linux Plugins
 expect_log "plugins: nothing after a failed download" \
     "wget $gh/openfx-io/releases/download/natron_testing/openfx-io-build-ubuntu_24-testing.zip"
-check "plugins: an unknown platform" "$tmp/bin" 2 plugins macos Plugins
+check "plugins macos_arm64, with curl" "$tmp/bin-curl" 0 plugins macos_arm64 Plugins
+expect_log "plugins macos_arm64: openfx-io only" \
+    "curl $gh/openfx-io/releases/download/natron_testing/openfx-io-build-macos_arm64-testing.zip"
+expect_file "plugins macos_arm64: openfx-io" Plugins/openfx-io-build-macos_arm64-testing.ofx.bundle/Info.plist openfx-io-build-macos_arm64-testing
+
+check "plugins: an unknown platform" "$tmp/bin" 2 plugins freebsd Plugins
 check "an unknown command" "$tmp/bin" 2 sdk 2.6 x
 check "too few arguments" "$tmp/bin" 2 ocio 2.6
 

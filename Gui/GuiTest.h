@@ -31,6 +31,7 @@
 #include <QtCore/QString>
 
 class QDrag;
+class QMessageBox;
 class QWidget;
 
 
@@ -52,6 +53,13 @@ namespace GuiTest {
 void focusGivenByMouse(QWidget* w);
 
 /**
+ * @brief w->clearFocus(), for a widget that refuses the focus in its focusInEvent(): in test mode without the focus
+ * (NATRON_TEST_NO_FOCUS), where w has no real focus and clearFocus() sends nothing, the synthetic focus leaves w too,
+ * with the FocusOut that Qt sends.
+ **/
+void clearFocus(QWidget* w);
+
+/**
  * @brief The global position of the mouse cursor, for the code that places or zooms things at the cursor:
  * QCursor::pos(), or in test mode (Natron --test) the position of the last synthetic pen event
  * (NatronGuiTest.penEvent()), since the real cursor is the user's and the tests must not depend on it.
@@ -64,6 +72,26 @@ QPoint cursorPos();
  * or press). As in Qt, it is already the new focus widget when the old one gets its FocusOut.
  **/
 QWidget* focusWidget();
+
+/**
+ * @brief The widget of window that has, or gets back when window is activated, the keyboard focus:
+ * QWidget::focusWidget(), or in test mode without the focus (NATRON_TEST_NO_FOCUS) the synthetic one (the focus
+ * widget kept by NatronGuiTest.setWindowActive() for a deactivated window).
+ **/
+QWidget* windowFocusWidget(const QWidget* window);
+
+/**
+ * @brief Gives box the title title, and keeps it for the dialog records of the tests (NatronGuiTest.getDialogLog()):
+ * on macOS, QMessageBox ignores its title (QMessageBox::setWindowTitle()), as the macOS guidelines require.
+ **/
+void setMessageBoxTitle(QMessageBox* box, const QString& title);
+
+/**
+ * @brief The active window: QApplication::activeWindow(), or in test mode without the focus (NATRON_TEST_NO_FOCUS)
+ * the window of the synthetic focus widget, or none after NatronGuiTest.setWindowActive() deactivated that window
+ * (a switch to another application).
+ **/
+QWidget* activeWindow();
 
 /**
  * @brief Whether the window of w is the active window: QWidget::isActiveWindow(), or in test mode without the
@@ -79,11 +107,12 @@ bool isActiveWindow(const QWidget* w);
 Qt::MouseButtons mouseButtons();
 
 /**
- * @brief Starts a drag and drop, as QDrag::exec(), which follows the real mouse. In test mode, it returns at
- * once and keeps the drag: the next synthetic pen events (NatronGuiTest.penEvent()) send drag events to their
- * target (enter, leave and move events, and a drop event on release), with the modifiers of the pen event.
+ * @brief Starts a drag and drop, as QDrag::exec(supportedActions), which follows the real mouse. In test mode, it
+ * returns at once and keeps the drag: the next synthetic pen events (NatronGuiTest.penEvent()) send drag events to
+ * their target (enter, leave and move events, and a drop event on release), with the modifiers of the pen event
+ * and supportedActions.
  **/
-void execDrag(QDrag* drag);
+void execDrag(QDrag* drag, Qt::DropActions supportedActions = Qt::MoveAction);
 
 /**
  * @brief Registers the NatronGuiTest built-in module, and starts watching the modal dialogs (an unexpected

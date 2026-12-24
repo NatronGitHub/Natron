@@ -18,6 +18,8 @@ Generate an image with a constant color.
 
 Unless Infinite is checked, the image covers only the Extent (the project format by default, or the Source extent if Source is connected): it is black and transparent outside, e.g. after a Transform or in a Merge with a larger input.
 
+In the general context, when From Source is checked (it is unchecked by default), Frame Range takes the frame range of Source, or 1-1 without a connected Source; when it is unchecked, Frame Range sets the frame range.
+
 Inputs
 ------
 
@@ -87,7 +89,9 @@ Controls
 +------------------------------------------+---------+---------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 | Infinite / ``infinite``                  | Boolean | Off                 | Fill the whole plane (an infinite region of definition), not only the Extent, which then only sets the output format. Off by default, because many hosts handle infinite images poorly. |
 +------------------------------------------+---------+---------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
-| Frame Range / ``frameRange``             | Integer | min: 1 max: 1       | Time domain.                                                                                                                                                                            |
+| Frame Range / ``frameRange``             | Integer | min: 1 max: 1       | Frame range of the output. When From Source is checked, it follows the Source input’s frame range and cannot be edited.                                                                 |
++------------------------------------------+---------+---------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| From Source / ``frameRangeFromSource``   | Boolean | Off                 | Take the Frame Range from the Source input, and keep it up to date: 1-1 if there is no Source input or it is not connected. Unchecking it keeps the current Frame Range values.         |
 +------------------------------------------+---------+---------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 
 .. |pluginIcon| image:: net.sf.openfx.ConstantPlugin.png

@@ -314,6 +314,31 @@ TEST(PixelAspectReformat, ResampleKeepsThePlace)
     EXPECT_EQ( parOf(merge->getRealInput(aIndex)), parOf(merge->getRealInput(bIndex)) );
 }
 
+// A Reformat configured by configure() keeps the origin of the input format ("Keep Origin", Reformat 3 of openfx-misc,
+// openfx-misc#617), so that an input whose format doesn't start at (0, 0) keeps its place; an older Reformat, without
+// the parameter, is still configured (and the test is skipped)
+TEST(PixelAspectReformat, KeepsTheOriginOfTheFormat)
+{
+    if ( !requirePlugins({ PLUGINID_OFX_REFORMAT }, "openfx-misc") ) {
+        return;
+    }
+    NodeScope nodes;
+    NodePtr anamorphic = nodes.create(PLUGINID_OFX_REFORMAT);
+    ASSERT_TRUE(anamorphic);
+    KnobBoolPtr keepOrigin = std::dynamic_pointer_cast<KnobBool>( anamorphic->getKnobByName("keepOrigin") );
+    if (keepOrigin) {
+        ASSERT_FALSE( keepOrigin->getValue() ) << "off by default";
+    }
+    ASSERT_TRUE( PixelAspectReformat::configure(anamorphic, RectI(0, 0, 640, 480), 1., 2.) );
+    if (!keepOrigin) {
+        NatronTest::skip("this openfx-misc's Reformat (version " + std::to_string( anamorphic->getMajorVersion() ) +
+                         ") has no keepOrigin parameter: it predates openfx-misc#807, which added it");
+
+        return;
+    }
+    EXPECT_TRUE( keepOrigin->getValue() );
+}
+
 // A Reformat configured by configure() keeps what lies outside of the format ("Preserve BBox"), as the other
 // inputs of the node do: a rectangle wider than the format keeps its region of definition, at the new PAR
 TEST(PixelAspectReformat, KeepsWhatLiesOutsideOfTheFormat)
@@ -391,6 +416,125 @@ TEST(PixelAspectReformat, Mismatch)
     EXPECT_EQ(2., targetPAR) << "B is replaced: A's PAR";
     // Reformat supports multiple PARs: never a mismatch
     ASSERT_TRUE( par2->getEffectInstance()->supportsMultipleClipPARs() );
+}
+
+// A Group has the PAR of its Output node's input, not its first input's: a Group made of Input, a Reformat to PAR 2,
+// and Output has PAR 2, also after a change inside it, and a Merge whose other input has PAR 1 has a mismatch when
+// the Group is connected to it; a Group that holds such a Group has its PAR too (#2765)
+TEST(PixelAspectReformat, GroupHasThePAROfItsOutput)
+{
+    if ( !requireRenderPlugins() ) {
+        return;
+    }
+    NodeScope nodes;
+    NodePtr rect = createRectangle(nodes);
+    ASSERT_TRUE(rect);
+    const RectI format = rect->getEffectInstance()->getOutputFormat();
+    NodePtr groupNode = nodes.add( NatronTest::createNode(PLUGINID_NATRON_GROUP, rect->getApp()->getProject(), NatronTest::GroupInitialNodes::eNone) );
+    ASSERT_TRUE(groupNode);
+    NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() );
+    ASSERT_TRUE(group);
+    NodePtr input = NatronTest::createNode(PLUGINID_NATRON_INPUT, group, NatronTest::GroupInitialNodes::eNone);
+    NodePtr anamorphic = NatronTest::createNode(PLUGINID_OFX_REFORMAT, group, NatronTest::GroupInitialNodes::eNone);
+    NodePtr output = NatronTest::createNode(PLUGINID_NATRON_OUTPUT, group, NatronTest::GroupInitialNodes::eNone);
+    ASSERT_TRUE(input && anamorphic && output);
+    ASSERT_TRUE( PixelAspectReformat::configure(anamorphic, format, 1., 2.) );
+    ASSERT_TRUE( anamorphic->connectInput(input, 0) && output->connectInput(anamorphic, 0) );
+    ASSERT_TRUE( groupNode->connectInput(rect, 0) );
+    ASSERT_EQ( 2., parOf(anamorphic) );
+    EXPECT_EQ( 2., parOf(groupNode) ) << "the PAR of the input of the Group";
+
+    NodePtr merge = nodes.create(PLUGINID_OFX_MERGE);
+    ASSERT_TRUE(merge);
+    const int bIndex = merge->getInputNumberFromLabel("B");
+    const int aIndex = merge->getInputNumberFromLabel("A");
+    ASSERT_TRUE(aIndex >= 0 && bIndex >= 0);
+    ASSERT_TRUE( merge->connectInput(rect, bIndex) );
+    double inputPAR = 0., targetPAR = 0.;
+    EXPECT_TRUE( PixelAspectReformat::getMismatch(*merge, groupNode, aIndex, &inputPAR, &targetPAR) );
+    EXPECT_EQ(2., inputPAR);
+    EXPECT_EQ(1., targetPAR);
+
+    // a change inside the Group
+    ASSERT_TRUE( PixelAspectReformat::configure(anamorphic, format, 1., 3.) );
+    ASSERT_EQ( 3., parOf(anamorphic) );
+    EXPECT_EQ( 3., parOf(groupNode) ) << "after a change of the Reformat inside the Group";
+
+    // without its Output node (deleted: deactivated, as by the Node Graph), the Group has its input's PAR; with it again
+    // (the undo), the PAR of the Output node's input
+    output->deactivate();
+    EXPECT_EQ( 1., parOf(groupNode) ) << "after the deletion of the Output node";
+    output->activate();
+    EXPECT_EQ( 3., parOf(groupNode) ) << "after the undo of the deletion of the Output node";
+
+    // a Group inside another one: Input, the Group, Output
+    NodePtr outerNode = nodes.add( NatronTest::createNode(PLUGINID_NATRON_GROUP, rect->getApp()->getProject(), NatronTest::GroupInitialNodes::eNone) );
+    ASSERT_TRUE(outerNode);
+    NodeGroupPtr outer = std::dynamic_pointer_cast<NodeGroup>( outerNode->getEffectInstance() );
+    ASSERT_TRUE(outer);
+    NodePtr outerInput = NatronTest::createNode(PLUGINID_NATRON_INPUT, outer, NatronTest::GroupInitialNodes::eNone);
+    NodePtr innerNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, outer, NatronTest::GroupInitialNodes::eNone);
+    NodePtr outerOutput = NatronTest::createNode(PLUGINID_NATRON_OUTPUT, outer, NatronTest::GroupInitialNodes::eNone);
+    ASSERT_TRUE(outerInput && innerNode && outerOutput);
+    NodeGroupPtr inner = std::dynamic_pointer_cast<NodeGroup>( innerNode->getEffectInstance() );
+    ASSERT_TRUE(inner);
+    NodePtr innerInput = NatronTest::createNode(PLUGINID_NATRON_INPUT, inner, NatronTest::GroupInitialNodes::eNone);
+    NodePtr innerReformat = NatronTest::createNode(PLUGINID_OFX_REFORMAT, inner, NatronTest::GroupInitialNodes::eNone);
+    NodePtr innerOutput = NatronTest::createNode(PLUGINID_NATRON_OUTPUT, inner, NatronTest::GroupInitialNodes::eNone);
+    ASSERT_TRUE(innerInput && innerReformat && innerOutput);
+    ASSERT_TRUE( PixelAspectReformat::configure(innerReformat, format, 1., 2.) );
+    ASSERT_TRUE( innerReformat->connectInput(innerInput, 0) && innerOutput->connectInput(innerReformat, 0) );
+    ASSERT_TRUE( innerNode->connectInput(outerInput, 0) && outerOutput->connectInput(innerNode, 0) );
+    ASSERT_TRUE( outerNode->connectInput(rect, 0) );
+    EXPECT_EQ( 2., parOf(innerNode) ) << "the Group inside";
+    EXPECT_EQ( 2., parOf(outerNode) ) << "the Group outside";
+    ASSERT_TRUE( PixelAspectReformat::configure(innerReformat, format, 1., 3.) );
+    EXPECT_EQ( 3., parOf(innerNode) ) << "the Group inside, after a change of its Reformat";
+    EXPECT_EQ( 3., parOf(outerNode) ) << "the Group outside, after a change of the Reformat of the Group inside it";
+}
+
+// A Group saved in a project has, once loaded, the PAR of its Output node's input: the nodes inside it are created
+// with it, and the refresh of the node trees refreshes it (#2765)
+TEST(PixelAspectReformat, LoadedGroupHasThePAROfItsOutput)
+{
+    if ( !requireRenderPlugins() ) {
+        return;
+    }
+    QTemporaryDir dir;
+    ASSERT_TRUE( dir.isValid() );
+    // declared after dir, so that the project is reset before the directory is removed
+    NatronTest::ProjectResetScope resetProject;
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    NodePtr rect = NatronTest::createNode(PLUGINID_OFX_RECTANGLE, project);
+    ASSERT_TRUE(rect);
+    NodePtr groupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, project, NatronTest::GroupInitialNodes::eNone);
+    ASSERT_TRUE(groupNode);
+    groupNode->setScriptName("ParGroup");
+    NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() );
+    ASSERT_TRUE(group);
+    NodePtr input = NatronTest::createNode(PLUGINID_NATRON_INPUT, group, NatronTest::GroupInitialNodes::eNone);
+    NodePtr anamorphic = NatronTest::createNode(PLUGINID_OFX_REFORMAT, group, NatronTest::GroupInitialNodes::eNone);
+    NodePtr output = NatronTest::createNode(PLUGINID_NATRON_OUTPUT, group, NatronTest::GroupInitialNodes::eNone);
+    ASSERT_TRUE(input && anamorphic && output);
+    ASSERT_TRUE( PixelAspectReformat::configure(anamorphic, rect->getEffectInstance()->getOutputFormat(), 1., 2.) );
+    ASSERT_TRUE( anamorphic->connectInput(input, 0) && output->connectInput(anamorphic, 0) );
+    ASSERT_TRUE( groupNode->connectInput(rect, 0) );
+    ASSERT_EQ( 2., parOf(groupNode) );
+    output.reset();
+    anamorphic.reset();
+    input.reset();
+    group.reset();
+    groupNode.reset();
+    rect.reset();
+
+    const QString path = dir.path() + QLatin1Char('/');
+    const QString name = QString::fromUtf8("ParGroup.ntp");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject(path, name, &savedPath) );
+    ASSERT_TRUE( project->loadProject(path, name) );
+    groupNode = project->getNodeByName("ParGroup");
+    ASSERT_TRUE(groupNode);
+    EXPECT_EQ( 2., parOf(groupNode) ) << "the loaded Group";
 }
 
 // NodeCollection::connectNodes() (the connections made by code) connects inputs with different

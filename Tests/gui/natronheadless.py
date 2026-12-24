@@ -29,11 +29,16 @@ Engine only (NatronEngine): NatronRenderer has no GUI. The GUI tests use natront
 import os
 import struct
 import sys
+import tempfile
 import traceback
 
 from NatronEngine import natron
 
 SKIP = 77  # the exit status of a skipped test (SKIP_RETURN_CODE in Tests/CMakeLists.txt)
+# The plug-ins of openfx-misc that a built-in Tracker (fr.inria.built-in.Tracker) needs: it makes its internal
+# Transform and CornerPin nodes from them (Engine/TrackerContextPrivate.cpp), and can't be created or loaded without
+# them. The Tracker itself is always in natron.getPluginIDs(), so a test that uses one requires these.
+TRACKER_PLUGINS = ("net.sf.openfx.TransformPlugin", "net.sf.openfx.CornerPinPlugin")
 
 
 class Skipped(Exception):
@@ -62,6 +67,56 @@ def set_option(node, name, option):
     options = list(param.getOptions())
     check(option in options, "%s: no option %s in %s" % (name, option, options))
     param.set(options.index(option))
+
+
+def output_of(function, *args):
+    """Runs function(*args) and returns (its result, what was written to the standard output and error meanwhile).
+
+    The file descriptors 1 and 2 are redirected, so that what Natron writes from C++ (std::cout, qDebug(): e.g. the
+    Python errors that NatronRenderer prints in place of the Script Editor) is caught too.
+    """
+    sys.stdout.flush()
+    sys.stderr.flush()
+    saved = [os.dup(1), os.dup(2)]
+    with tempfile.TemporaryFile(mode="w+b") as f:
+        os.dup2(f.fileno(), 1)
+        os.dup2(f.fileno(), 2)
+        try:
+            result = function(*args)
+        except BaseException:
+            # what Natron printed explains the exception: show it
+            _restore(saved)
+            f.seek(0)
+            sys.stderr.write(f.read().decode("utf-8", "replace"))
+            sys.stderr.flush()
+            raise
+        _restore(saved)
+        f.seek(0)
+        return result, f.read().decode("utf-8", "replace")
+
+
+def _restore(saved):
+    """Gives the file descriptors 1 and 2 back the files of saved (os.dup() of each), after output_of()."""
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.dup2(saved[0], 1)
+    os.dup2(saved[1], 2)
+    os.close(saved[0])
+    os.close(saved[1])
+
+
+def check_no_python_error(output, what):
+    """output, what Natron printed while it did what (output_of()), has no Python error."""
+    for error in ("SyntaxError", "Traceback"):
+        check(error not in output, "%s printed a Python error:\n%s" % (what, output))
+
+
+def input_index(node, label):
+    """The index of the input of node labelled label; fails if node has no such input."""
+    for i in range(node.getMaxInputCount()):
+        if node.getInputLabel(i) == label:
+            return i
+    raise AssertionError("%s has no input %s" % (node.getScriptName(), label))
 
 
 def near(pixel, expected, tolerance=1e-4):

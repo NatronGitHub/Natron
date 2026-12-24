@@ -9,14 +9,14 @@ Multiply node
 
 |pluginIcon| 
 
-*This documentation is for version 2.1 of Multiply (net.sf.openfx.MultiplyPlugin).*
+*This documentation is for version 3.0 of Multiply (net.sf.openfx.MultiplyPlugin).*
 
 Description
 -----------
 
-Multiply the selected channels by a constant. Alpha is left unchanged unless A is checked.
+Multiply the selected channels by a constant. All four channels are processed by default: on a premultiplied image, multiplying R, G, B and A by the same value fades it. On an unpremultiplied image, uncheck A to keep its opacity.
 
-(Un)premult is checked when a premultiplied input is connected, so that the colors are processed unpremultiplied (and unchecked for an opaque or unpremultiplied one), as long as it was not changed by hand; uncheck it to process the premultiplied values.
+(Un)premult is unchecked by default. When it is checked, the colours are divided by alpha before the multiplication and re-multiplied by it afterwards, and alpha is left unchanged, even if A is checked.
 
 Inputs
 ------

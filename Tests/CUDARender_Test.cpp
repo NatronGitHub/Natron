@@ -441,6 +441,8 @@ TEST_F(CUDARender, FailedRenderIsRetriedWithoutCUDA)
 // (the CPU), with no message for a plug-in that can render on the CPU, and the device stays enabled (it isn't lost)
 TEST_F(CUDARender, AllocationFailureRendersWithoutCUDA)
 {
+    // what the renders print: in background mode, a persistent message is only printed
+    NatronTestPlugin::PrintedMessages printed;
     CUDAScope cuda;
     if ( !cuda.ok() ) {
         return;
@@ -462,7 +464,7 @@ TEST_F(CUDARender, AllocationFailureRendersWithoutCUDA)
     EXPECT_EQ( 0, counter("GPUApis.CUDA") - cudaRenders ) << "the session couldn't give the plug-in its output";
     EXPECT_EQ( 1, counter("GPUApis.CPU") - cpu );
     EXPECT_NEAR( kNatronTestGPUApisCPU, value(image, 10, 10, 0), kTolerance ) << "rendered again on the CPU";
-    EXPECT_FALSE( node->hasPersistentMessage() );
+    EXPECT_FALSE( printed.hasPersistentMessage(node) );
     EXPECT_FALSE( cudaBackend()->isDisabled(0) ) << "an allocation failure doesn't disable the device";
 
     // the next frame renders with CUDA again
@@ -589,6 +591,52 @@ TEST_F(CUDARender, DeviceChosenByUUID)
     EXPECT_EQ( 1, counter("GPUApisCUDA.device") );
 }
 
+// The checkbox of a single device is hidden (the device always renders), also after Preferences > Restore Defaults,
+// which resets the hidden state of each preference to its default one; with two devices, both checkboxes stay shown
+TEST_F(CUDARender, SingleDeviceCheckboxStaysHiddenAfterRestoreDefaults)
+{
+    CUDAScope cuda(1);
+    if ( !cuda.ok() ) {
+        return;
+    }
+    if ( !cuda.isFake() ) {
+        NatronTest::skip("needs the fake CUDA driver (one device)");
+
+        return;
+    }
+    const SettingsPtr settings = appPTR->getCurrentSettings();
+    ASSERT_FALSE( settings->getSaveSettings() ); // Restore Defaults below changes the settings in memory only
+    const KnobIPtr checkbox = settings->getKnobByName("cudaDevice0");
+    ASSERT_TRUE( bool(checkbox) );
+    EXPECT_TRUE( checkbox->getIsSecret() );
+    settings->restoreDefault();
+    EXPECT_TRUE( checkbox->getIsSecret() ) << "Restore Defaults showed the checkbox of the single device";
+}
+
+TEST_F(CUDARender, TwoDeviceCheckboxesStayShownAfterRestoreDefaults)
+{
+    CUDAScope cuda(2);
+    if ( !cuda.ok() ) {
+        return;
+    }
+    if ( !cuda.isFake() ) {
+        NatronTest::skip("needs the fake CUDA driver (two devices)");
+
+        return;
+    }
+    const SettingsPtr settings = appPTR->getCurrentSettings();
+    ASSERT_FALSE( settings->getSaveSettings() ); // Restore Defaults below changes the settings in memory only
+    const KnobIPtr checkboxes[] = { settings->getKnobByName("cudaDevice0"), settings->getKnobByName("cudaDevice1") };
+    for (const KnobIPtr& k : checkboxes) {
+        ASSERT_TRUE( bool(k) );
+        EXPECT_FALSE( k->getIsSecret() ) << k->getName();
+    }
+    settings->restoreDefault();
+    for (const KnobIPtr& k : checkboxes) {
+        EXPECT_FALSE( k->getIsSecret() ) << k->getName() << " hidden by Restore Defaults";
+    }
+}
+
 // A sticky CUDA error (CUDA_ERROR_ILLEGAL_ADDRESS from a kernel) breaks the device's context for the process: the
 // render that got it renders again on the CPU, the device is disabled for the session, and the next frames render with
 // CUDA on the other enabled device
@@ -658,6 +706,8 @@ TEST_F(CUDARender, MixedTreeWithOpenGLAndCPU)
 // which is disabled or not available" (the frame wanted no OpenGL: these plug-ins were not looked for).
 TEST_F(CUDARender, NoCPUPluginUnderTilesAndThreadFunctions)
 {
+    // what the renders print: in background mode, a persistent message is only printed
+    NatronTestPlugin::PrintedMessages printed;
     CUDAScope cuda;
     if ( !cuda.ok() || !NatronTestPlugin::requireTestPlugins({ kGPUApisNoCPU }) ||
          !NatronTestPlugin::requireTestPlugins({ kTileFetcher, kNatronTestPluginGenerator }) ) {
@@ -686,7 +736,7 @@ TEST_F(CUDARender, NoCPUPluginUnderTilesAndThreadFunctions)
         EXPECT_LE( 2, counter("TileFetcher.renders") - renders ) << "not several tiles";
         EXPECT_EQ( 1, counter("TileFetcher.threads") ) << "the tiles were rendered on several threads";
         EXPECT_EQ( 0, counter("GPUApisNoCPU.CPU") - cpu );
-        EXPECT_FALSE( noCPU->hasPersistentMessage() );
+        EXPECT_FALSE( printed.hasPersistentMessage(noCPU) );
         EXPECT_NEAR( kNatronTestGPUApisCUDA, value(image, 10, 20, 0), kTolerance );
         EXPECT_NEAR( kNatronTestGPUApisCUDA, value(image, 1000, 500, 1), kTolerance );
     }
@@ -705,7 +755,7 @@ TEST_F(CUDARender, NoCPUPluginUnderTilesAndThreadFunctions)
     EXPECT_EQ( 0, counter("GPUApis.fetchOnSpawnedThread") ) << "the thread function ran on a spawned thread";
     EXPECT_EQ( 0, counter("GPUApis.fetchFailed") - fetchFailed );
     EXPECT_EQ( 1, counter("GPUApisNoCPU.CUDA") - cudaRenders );
-    EXPECT_FALSE( up->hasPersistentMessage() );
+    EXPECT_FALSE( printed.hasPersistentMessage(up) );
     EXPECT_NEAR( kNatronTestGPUApisCUDA, value(image, 10, 10, 0), kTolerance );
     EXPECT_NEAR( kNatronTestGPUApisCUDA, value(image, 10, 10, 3), kTolerance ) << "Source, rendered with CUDA";
 }

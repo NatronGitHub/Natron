@@ -2,13 +2,14 @@
 # again, then the copied state of each node replaces the script's, as when a project loads (#2488). The paste
 # (NodeGraphPrivate::pasteNode()) used to restore the PyPlug node's own parameters only, so the pasted node had the
 # values of the script. The PyPlug is Tests/data/pyplugs/NatronTestInnerValues.py (NATRON_PLUGIN_PATH, set by
-# Tests/CMakeLists.txt).
+# Tests/CMakeLists.txt). Skipped without openfx-misc's Roto, Merge, Transform and CornerPin (the PyPlug has a Roto node
+# and a Tracker).
 from natrontest import *
 
 PYPLUG = "fr.natron.test.InnerValues"
 
-require_plugin("net.sf.openfx.RotoPlugin")
-require_plugin("net.sf.openfx.MergePlugin")
+for plugin in ("net.sf.openfx.RotoPlugin", "net.sf.openfx.MergePlugin") + TRACKER_PLUGINS:
+    require_plugin(plugin)
 check(PYPLUG in natron.getPluginIDs(), "%s not found: is Tests/data/pyplugs in NATRON_PLUGIN_PATH?" % PYPLUG)
 
 

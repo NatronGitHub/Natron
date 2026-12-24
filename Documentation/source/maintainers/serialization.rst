@@ -104,8 +104,11 @@ the history of the format.
 Adding a field
 --------------
 
-1. Add a ``#define`` with the next version number and a name that says what
-   changed, and make the current version point to it.
+1. If the current version is already newer than the one that the last
+   official release saved, the change goes into it, in place: add what changed
+   to the comment of its ``#define``. Otherwise add a ``#define`` with the next
+   version number and a name that says what changed, and make the current
+   version point to it. Each class is bumped at most once per release cycle.
 2. In ``save``, write the new field (at the place where it belongs in the
    layout; ``save`` has no version test).
 3. In ``load``, read it inside ``if (version >= YOUR_NEW_VERSION)``, at the same
@@ -116,8 +119,10 @@ Adding a field
 5. Save a project with the new code and load it again, and load a project
    saved by the previous release.
 
-Never reorder fields, and never reuse a version number: a file written by a
-development build with an unreleased version would then be read wrongly.
+Never reorder fields, and never reuse a version number that a release saved.
+A file that only a development build or a weekly package wrote, with a layout
+that changed in place since, is not converted: it may fail to load, or load
+wrongly, and is re-created.
 
 Old and new files
 -----------------

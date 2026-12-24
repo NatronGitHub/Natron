@@ -83,6 +83,9 @@ public:
 
     NodePtr getEmbeddedWriter() const;
 
+    // as ReadNode::recreateDecoderFromSerialization(), for the encoder (#2723)
+    void recreateEncoderFromSerialization(const NodeSerializationPtr& serialization);
+
     void setEmbeddedWriter(const NodePtr& node);
 
     static bool isVideoWriter(const std::string& pluginID);

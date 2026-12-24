@@ -289,8 +289,9 @@ Curve::Curve(KnobI *owner,
 }
 
 Curve::Curve(const Curve & other)
-    : _imp( new CurvePrivate(*other._imp) )
+    : _imp( new CurvePrivate )
 {
+    *this = other;
 }
 
 Curve::~Curve()
@@ -303,7 +304,7 @@ Curve::setPeriodic(bool periodic)
 {
     std::lock_guard<std::recursive_mutex> k(_imp->_lock);
     _imp->isPeriodic = periodic;
-    _imp->keyFrames.clear();
+    _imp->clearKeyFrames();
 }
 
 bool
@@ -315,6 +316,9 @@ Curve::isCurvePeriodic() const
 void
 Curve::operator=(const Curve & other)
 {
+    std::lock_guard<std::recursive_mutex> lo(other._imp->_lock);
+    // the keyframes of other, with up to date derivatives
+    other.refreshPendingDerivatives_internal();
     *_imp = *other._imp;
 }
 
@@ -323,7 +327,7 @@ Curve::clearKeyFrames()
 {
     std::lock_guard<std::recursive_mutex> l(_imp->_lock);
 
-    _imp->keyFrames.clear();
+    _imp->clearKeyFrames();
 }
 
 bool
@@ -343,12 +347,13 @@ Curve::clone(const Curve & other)
     bool mustRefreshDerivatives;
     {
         std::lock_guard<std::recursive_mutex> lo(other._imp->_lock);
+        other.refreshPendingDerivatives_internal();
         otherKeys = other._imp->keyFrames;
         mustRefreshDerivatives = other._imp->mustRefreshDerivatives;
     }
     std::lock_guard<std::recursive_mutex> l(_imp->_lock);
 
-    _imp->keyFrames.clear();
+    _imp->clearKeyFrames();
     std::transform( otherKeys.begin(), otherKeys.end(), std::inserter( _imp->keyFrames, _imp->keyFrames.begin() ), KeyFrameCloner() );
     // The flag is not propagated to this curve: it is set explicitly only on the curves of
     // the temporary knobs of KnobSerialization (see setMustRefreshDerivatives()), and the
@@ -393,16 +398,19 @@ Curve::cloneAndCheckIfChanged(const Curve& other)
     bool mustRefreshDerivatives;
     {
         std::lock_guard<std::recursive_mutex> lo(other._imp->_lock);
+        other.refreshPendingDerivatives_internal();
         otherKeys = other._imp->keyFrames;
         mustRefreshDerivatives = other._imp->mustRefreshDerivatives;
     }
     std::lock_guard<std::recursive_mutex> l(_imp->_lock);
+    // compared with other's keyframes, whose derivatives are up to date
+    refreshPendingDerivatives_internal();
 
     if (mustRefreshDerivatives) {
         // other was loaded from a file with NaN values (#1267): copy the keys and recompute
         // the derivatives with this curve's properties (e.g. periodicity), as clone() does.
         // This is the last step of loading a project (Node::loadKnob() -> cloneAndUpdateGui()).
-        _imp->keyFrames.clear();
+        _imp->clearKeyFrames();
         std::transform( otherKeys.begin(), otherKeys.end(), std::inserter( _imp->keyFrames, _imp->keyFrames.begin() ), KeyFrameCloner() );
         refreshAutomaticDerivatives();
         onCurveChanged();
@@ -426,7 +434,7 @@ Curve::cloneAndCheckIfChanged(const Curve& other)
         }
     }
     if (hasChanged) {
-        _imp->keyFrames.clear();
+        _imp->clearKeyFrames();
         std::transform( otherKeys.begin(), otherKeys.end(), std::inserter( _imp->keyFrames, _imp->keyFrames.begin() ), KeyFrameCloner() );
         onCurveChanged();
     }
@@ -445,7 +453,7 @@ Curve::clone(const Curve & other,
     bool copyRange = range != NULL;
     std::lock_guard<std::recursive_mutex> l(_imp->_lock);
 
-    _imp->keyFrames.clear();
+    _imp->clearKeyFrames();
     for (KeyFrameSet::iterator it = otherKeys.begin(); it != otherKeys.end(); ++it) {
         double time = it->getTime();
         if ( copyRange && ( (time < range->min) || (time > range->max) ) ) {
@@ -518,7 +526,9 @@ std::pair<KeyFrameSet::iterator, bool> Curve::addKeyFrameNoUpdate(const KeyFrame
     } else {
         bool addedKey = true;
         double paramEps = NATRON_CURVE_X_SPACING_EPSILON;
-        for (KeyFrameSet::iterator it = _imp->keyFrames.begin(); it != _imp->keyFrames.end(); ++it) {
+        // the first keyframe closer than paramEps, if any (the keyframes are sorted by time)
+        KeyFrameSet::iterator it = _imp->keyFrames.lower_bound( KeyFrame(cp.getTime() - paramEps, 0.) );
+        for (; it != _imp->keyFrames.end() && it->getTime() < cp.getTime() + paramEps; ++it) {
             if (std::abs( it->getTime() - cp.getTime() ) < paramEps) {
                 _imp->keyFrames.erase(it);
                 addedKey = false;
@@ -614,6 +624,7 @@ Curve::getKeyFrameWithIndex(int index,
     if ( (index < 0) || ( (int)_imp->keyFrames.size() <= index ) ) {
         return false;
     }
+    refreshPendingDerivatives_internal();
     *k = *atIndex(index);
 
     return true;
@@ -625,6 +636,7 @@ Curve::getNearestKeyFrameWithTime(double time,
 {
     assert(k);
     std::lock_guard<std::recursive_mutex> l(_imp->_lock);
+    refreshPendingDerivatives_internal();
     if ( _imp->keyFrames.empty() ) {
         return false;
     }
@@ -675,6 +687,7 @@ Curve::getPreviousKeyframeTime(double time,
 {
     assert(k);
     std::lock_guard<std::recursive_mutex> l(_imp->_lock);
+    refreshPendingDerivatives_internal();
     if ( _imp->keyFrames.empty() ) {
         return false;
     }
@@ -717,6 +730,7 @@ Curve::getNextKeyframeTime(double time,
 {
     assert(k);
     std::lock_guard<std::recursive_mutex> l(_imp->_lock);
+    refreshPendingDerivatives_internal();
     if ( _imp->keyFrames.empty() ) {
         return false;
     }
@@ -766,13 +780,12 @@ Curve::getKeyFrameWithTime(double time,
 {
     assert(k);
     std::lock_guard<std::recursive_mutex> l(_imp->_lock);
-    KeyFrameSet::const_iterator it = find(time);
-
-    if ( it == _imp->keyFrames.end() ) {
+    // (a time without a keyframe doesn't need the derivatives: e.g. Knob<T>::setValueAtTime() of a new keyframe)
+    if ( find(time) == _imp->keyFrames.end() ) {
         return false;
     }
-
-    *k = *it;
+    refreshPendingDerivatives_internal();
+    *k = *find(time);
 
     return true;
 }
@@ -979,6 +992,7 @@ Curve::getValueAt(double t,
                   bool doClamp) const
 {
     std::lock_guard<std::recursive_mutex> l(_imp->_lock);
+    refreshPendingDerivatives_internal();
 
     if ( _imp->keyFrames.empty() ) {
         //throw std::runtime_error("Curve has no control points!");
@@ -1071,6 +1085,7 @@ double
 Curve::getDerivativeAt(double t) const
 {
     std::lock_guard<std::recursive_mutex> l(_imp->_lock);
+    refreshPendingDerivatives_internal();
 
     if ( _imp->keyFrames.empty() ) {
         throw std::runtime_error("Curve has no control points!");
@@ -1134,6 +1149,7 @@ Curve::getIntegrateFromTo(double t1,
                           double t2) const
 {
     std::lock_guard<std::recursive_mutex> l(_imp->_lock);
+    refreshPendingDerivatives_internal();
     bool opposite = false;
 
     // the following assumes that t2 > t1. If it's not the case, swap them and return the opposite.
@@ -1387,6 +1403,7 @@ KeyFrameSet
 Curve::getKeyFrames_mt_safe() const
 {
     std::lock_guard<std::recursive_mutex> l(_imp->_lock);
+    refreshPendingDerivatives_internal();
 
     return _imp->keyFrames;
 }
@@ -1395,6 +1412,7 @@ KeyFrameSet
 Curve::getKeyFramesForDisplay_mt_safe() const
 {
     std::lock_guard<std::recursive_mutex> l(_imp->_lock);
+    refreshPendingDerivatives_internal();
 
     if (_imp->type != CurvePrivate::eCurveTypeString) {
         return _imp->keyFrames;
@@ -1417,6 +1435,7 @@ Curve::getKeyFramesAround(double time,
                           bool* hasNext) const
 {
     std::lock_guard<std::recursive_mutex> l(_imp->_lock);
+    refreshPendingDerivatives_internal();
 
     return keyFramesAround(_imp->keyFrames, time, prev, next, hasNext);
 }
@@ -1682,11 +1701,19 @@ Curve::setCurveInterpolation(KeyframeTypeEnum interp)
                ( _imp->type == CurvePrivate::eCurveTypeIntConstantInterp) ) && ( interp != eKeyframeTypeConstant) ) {
             return;
         }
-        for (int i = 0; i < (int)_imp->keyFrames.size(); ++i) {
-            KeyFrameSet::iterator it = _imp->keyFrames.begin();
-            std::advance(it, i);
+        // the derivatives are refreshed once, after all the keyframes are changed (a run of Cubic keyframes would be
+        // solved again at each of them). Keyframes made Free or Broken keep the derivatives that they have, those of
+        // the curve before the change: set one by one, each would keep those of the run solved again with the
+        // derivatives of the keyframes before it fixed, which are its solution, so the same up to rounding. (A None
+        // keyframe is not a fixed derivative for its neighbours, so None refreshes before each keyframe, as one by one.)
+        const bool keepsDerivatives = (interp == eKeyframeTypeFree) || (interp == eKeyframeTypeBroken);
+        if (keepsDerivatives) {
+            refreshPendingDerivatives_internal();
+        }
+        Changes_RAII changes(this);
+        for (KeyFrameSet::iterator it = _imp->keyFrames.begin(); it != _imp->keyFrames.end(); ++it) {
             if ( interp != it->getInterpolation() ) {
-                it = setKeyframeInterpolation_internal(it, interp);
+                it = setKeyframeInterpolation_internal(it, interp, !keepsDerivatives);
             }
         }
     }
@@ -1694,10 +1721,19 @@ Curve::setCurveInterpolation(KeyframeTypeEnum interp)
 
 KeyFrameSet::iterator
 Curve::setKeyframeInterpolation_internal(KeyFrameSet::iterator it,
-                                         KeyframeTypeEnum interp)
+                                         KeyframeTypeEnum interp,
+                                         bool refreshPendingFirst)
 {
     ///private should not be locked
     assert( it != _imp->keyFrames.end() );
+    if ( refreshPendingFirst && _imp->refreshPending && ( (interp == eKeyframeTypeFree) || (interp == eKeyframeTypeBroken) || (interp == eKeyframeTypeNone) ) ) {
+        // the keyframe keeps the derivatives that it has: those after the changes made before it, in a bracket too
+        // (the refresh replaces keyframes, so it is found again)
+        const double time = it->getTime();
+        refreshPendingDerivatives_internal();
+        it = _imp->keyFrames.find( KeyFrame(time, 0.) );
+        assert( it != _imp->keyFrames.end() );
+    }
     KeyFrame newKey(*it);
     newKey.setInterpolation(interp);
     it = addKeyFrameNoUpdate(newKey).first;
@@ -2000,19 +2036,19 @@ isMiddleCubic(const KeyFrameSet& keys,
     return (key->getInterpolation() == eKeyframeTypeCubic) && ( key != keys.begin() ) && ( std::next(key) != keys.end() );
 }
 
-NATRON_NAMESPACE_ANONYMOUS_EXIT
-
+// Recompute the automatic derivatives of the keyframes of a curve that a change of its keyframes between tmin and tmax
+// can affect (see Curve::refreshAutomaticDerivatives_internal())
 void
-Curve::refreshAutomaticDerivatives_internal(double tmin,
-                                            double tmax)
+refreshAutomaticDerivativesBetween(CurvePrivate* imp,
+                                   double tmin,
+                                   double tmax)
 {
-    // PRIVATE - should not lock
-    KeyFrameSet& set = _imp->keyFrames;
+    KeyFrameSet& set = imp->keyFrames;
 
     if ( set.empty() ) {
         return;
     }
-    const double period = _imp->isPeriodic ? periodOfRange(_imp->xMin, _imp->xMax) : 0.;
+    const double period = imp->isPeriodic ? periodOfRange(imp->xMin, imp->xMax) : 0.;
     // The keyframes to recompute, [first, last]: on a periodic curve, all of them (its Cubic keyframes are solved
     // together). Otherwise, a change between tmin and tmax changes the derivatives of the keyframes there and of two
     // keyframes on each side (a Linear or end keyframe depends on the derivatives of its neighbours, which depend on the
@@ -2060,6 +2096,65 @@ Curve::refreshAutomaticDerivatives_internal(double tmin,
         }
         ++it;
     }
+} // refreshAutomaticDerivativesBetween
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+void
+Curve::refreshAutomaticDerivatives_internal(double tmin,
+                                            double tmax)
+{
+    // PRIVATE - should not lock
+    if (_imp->changesBrackets > 0) {
+        // in a bracket of changes (beginChanges()): refreshed once, over all the changes. The derivatives are a function
+        // of the keyframes, so the refresh after the last change, over the union of the ranges, gives what the
+        // refreshes after each change give.
+        if (_imp->refreshPending) {
+            _imp->pendingMin = std::min(_imp->pendingMin, tmin);
+            _imp->pendingMax = std::max(_imp->pendingMax, tmax);
+        } else {
+            _imp->refreshPending = true;
+            _imp->pendingMin = tmin;
+            _imp->pendingMax = tmax;
+        }
+
+        return;
+    }
+    refreshAutomaticDerivativesBetween(_imp.get(), tmin, tmax);
+}
+
+void
+Curve::refreshPendingDerivatives_internal() const
+{
+    // PRIVATE - should not lock
+    if (!_imp->refreshPending) {
+        return;
+    }
+    _imp->refreshPending = false;
+    refreshAutomaticDerivativesBetween(_imp.get(), _imp->pendingMin, _imp->pendingMax);
+}
+
+void
+Curve::beginChanges()
+{
+    std::lock_guard<std::recursive_mutex> l(_imp->_lock);
+
+    ++_imp->changesBrackets;
+}
+
+void
+Curve::endChanges()
+{
+    std::lock_guard<std::recursive_mutex> l(_imp->_lock);
+
+    assert(_imp->changesBrackets > 0);
+    if (_imp->changesBrackets <= 0) {
+        return;
+    }
+    --_imp->changesBrackets;
+    if (_imp->changesBrackets == 0) {
+        refreshPendingDerivatives_internal();
+    }
 }
 
 void
@@ -2098,7 +2193,14 @@ KeyFrameSet::const_iterator
 Curve::findWithTime(const KeyFrameSet& keys,
                     double time)
 {
-    return std::find_if( keys.begin(), keys.end(), KeyFrameTimePredicate(time) );
+    // the keyframes are sorted by time and have finite times: no keyframe has a NaN time, which lower_bound() can't
+    // order, or an infinite one, which the KeyFrame of the search can't have (its constructor asserts a finite time)
+    if ( std::isnan(time) || std::isinf(time) ) {
+        return keys.end();
+    }
+    KeyFrameSet::const_iterator it = keys.lower_bound( KeyFrame(time, 0.) );
+
+    return ( ( it != keys.end() ) && KeyFrameTimePredicate(time)(*it) ) ? it : keys.end();
 }
 
 KeyFrameSet::const_iterator
@@ -2221,9 +2323,10 @@ void
 Curve::setKeyframesInternal(const KeyFrameSet& keys, bool refreshDerivatives)
 {
     if (!refreshDerivatives) {
+        _imp->clearKeyFrames();
         _imp->keyFrames = keys;
     } else {
-        _imp->keyFrames.clear();
+        _imp->clearKeyFrames();
         for (KeyFrameSet::const_iterator it = keys.begin(); it != keys.end(); ++it) {
             std::pair<KeyFrameSet::iterator, bool> added = addKeyFrameNoUpdate(*it);
             Q_UNUSED(added);

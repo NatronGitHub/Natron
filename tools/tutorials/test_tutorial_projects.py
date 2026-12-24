@@ -1,0 +1,535 @@
+#!/usr/bin/env python3
+"""Unit tests of make_tutorial_projects.py, check_tutorial_project.py and of set_params, set_colorspace and the
+clear_project_path splice of the User Guide's Documentation/source/guide/tutorial_project.py, without Natron.
+
+A fake NatronRenderer (a Python script) stands for Natron: it runs the generators with Python, and
+for the load check prints the line of a passing project unless the project holds UNLOADABLE.
+
+Run from anywhere:
+    python3 -m unittest discover -s tools/tutorials -p 'test_*.py'
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+import random
+import stat
+import sys
+import tempfile
+import textwrap
+import unittest
+import zipfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import check_tutorial_project as check  # noqa: E402  # pyright: ignore[reportMissingImports]  (next to this file)
+import make_tutorial_projects as make  # noqa: E402  # pyright: ignore[reportMissingImports]
+
+GUIDE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Documentation", "source", "guide")
+sys.path.insert(0, GUIDE)
+import tutorial_project  # noqa: E402  # pyright: ignore[reportMissingImports]  (the User Guide's generators' helper)
+
+FAKE_RENDERER = """\
+#!%s
+import os, runpy, sys
+script = sys.argv[sys.argv.index("-t") + 1]
+path = os.environ.get("TUTORIAL_CHECK_NTP")
+if path:
+    with open(path, "rb") as f:
+        if b"UNLOADABLE" in f.read():
+            print("cannot load " + path)
+            sys.exit(1)
+    print(%r)
+else:
+    runpy.run_path(script, run_name="__main__")
+"""
+
+# Generators: the name of the tutorial folder and file, and the body of the script.
+GOOD = "with open('good.ntp', 'wb') as f:\n    f.write(b'\\x05<Value>[Project]/footage/a.exr</Value>')\n"
+OWN_ZIP = textwrap.dedent("""\
+    import zipfile
+    with zipfile.ZipFile('own-tutorial.zip', 'w') as z:
+        z.writestr('own.ntp', b'[Project]/plate.exr')
+        z.writestr('footage/', b'')
+    with open('own.ntp', 'wb') as f:
+        f.write(b'not published: only the zip file is')
+    """)
+# the folder where it runs, saved in the project (as Natron#3097 does for [Project])
+LEAKS_CWD = "import os\nwith open('leak.ntp', 'wb') as f:\n    f.write(os.getcwd().encode())\n"
+FAILS = "raise SystemExit('cannot create the node')\n"
+UNLOADABLE = "with open('broken.ntp', 'wb') as f:\n    f.write(b'UNLOADABLE')\n"
+NO_PROJECT = "with open('notes.txt', 'w') as f:\n    f.write('no project')\n"
+
+
+def write(path: str, text: str) -> None:
+    """Writes a text file, creating its folder."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+class IsAbsoluteTest(unittest.TestCase):
+    """is_absolute: Unix, Windows and UNC paths."""
+
+    def test_paths(self):
+        for path in ("/home/a.exr", "\\\\server\\share\\a.exr", "C:\\a.exr", "d:/a.exr"):
+            self.assertTrue(check.is_absolute(path), path)
+        for path in ("[Project]/a.exr", "footage/a.exr", "a.exr", "C:a.exr", ""):
+            self.assertFalse(check.is_absolute(path), path)
+
+
+class AbsolutePathsTest(unittest.TestCase):
+    """absolute_paths: the folders given, the usual roots, and nothing else."""
+
+    def test_forbidden_folder(self):
+        forbidden = check.forbidden_folders(["/srv/build/out/", ""])
+        self.assertEqual(check.absolute_paths(b"\x10/srv/build/out/x.ntp\x00", forbidden), ["/srv/build/out/x.ntp"])
+
+    def test_short_folders_left_out(self):
+        self.assertEqual(check.forbidden_folders(["/", "/a"]), [])
+
+    def test_usual_roots(self):
+        data = (b"\x05<Value>/home/runner/work/a.exr</Value>\x07/Users/me/x\x00C:\\Users\\me\\x\x00"
+                b"D:/a/Natron/Natron/y\x00/tmp/z")
+        self.assertEqual(check.absolute_paths(data, []),
+                         ["/home/runner/work/a.exr", "/Users/me/x", "C:\\Users\\me\\x", "D:/a/Natron/Natron/y", "/tmp/z"])
+
+    def test_relative_paths_and_urls(self):
+        data = (b"<Value>[Project]/footage/a.exr</Value> https://example.org/usr/share x/home/y "
+                b"</Value><Name>OCIO</Name><Value></Value> 1/var")
+        self.assertEqual(check.absolute_paths(data, []), [])
+
+    def test_random_bytes(self):
+        # the numbers of a binary project: 4 MB of random bytes hold no false match
+        data = random.Random(3103).randbytes(4 << 20)
+        self.assertEqual(check.absolute_paths(data, check.forbidden_folders(["/work/out"])), [])
+
+
+class ZipProjectsTest(unittest.TestCase):
+    """zip_projects: entries inside the zip, and at least one .ntp."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def zip(self, *names: str) -> str:
+        archive = os.path.join(self.tmp.name, "t.zip")
+        with zipfile.ZipFile(archive, "w") as z:
+            for name in names:
+                z.writestr(name, b"")
+        folder = os.path.join(self.tmp.name, "x")
+        os.mkdir(folder)
+        return archive
+
+    def test_projects(self):
+        ntps, problems = check.zip_projects(self.zip("b.ntp", "footage/", "a.ntp"), os.path.join(self.tmp.name, "x"))
+        self.assertEqual(problems, [])
+        self.assertEqual([os.path.basename(p) for p in ntps], ["a.ntp", "b.ntp"])
+
+    def test_outside_entries(self):
+        for name in ("../a.ntp", "/a.ntp", "footage/../../a.ntp"):
+            with self.subTest(name=name):
+                ntps, problems = check.zip_projects(self.zip(name, "b.ntp"), os.path.join(self.tmp.name, "x"))
+                self.assertEqual(ntps, [])
+                self.assertIn("is not a relative path", problems[0])
+                os.rmdir(os.path.join(self.tmp.name, "x"))
+
+    def test_no_project(self):
+        ntps, problems = check.zip_projects(self.zip("footage/"), os.path.join(self.tmp.name, "x"))
+        self.assertEqual(ntps, [])
+        self.assertIn("no .ntp file", problems[0])
+
+
+class FakeParam:
+    """A parameter of a node, as the NatronEngine classes give it."""
+
+    def __init__(self, value: str, default: str = "", table: list[list[str]] | None = None):
+        self.value, self.default, self.table = value, default, table or []
+
+    def getValue(self) -> str:
+        return self.value
+
+    def getDefaultValue(self) -> str:
+        return self.default
+
+    def getTable(self) -> list[list[str]]:
+        return self.table
+
+
+class FakeEngine:
+    """The parameter classes of the NatronEngine module."""
+
+    class FileParam(FakeParam):
+        pass
+
+    class OutputFileParam(FakeParam):
+        pass
+
+    class PathParam(FakeParam):
+        pass
+
+    class StringParam(FakeParam):
+        pass
+
+
+class PathValuesTest(unittest.TestCase):
+    """path_values: the paths of the file parameters that are not at their default value."""
+
+    def test_files(self):
+        self.assertEqual(check.path_values(FakeEngine.FileParam("[Project]/a.exr"), FakeEngine), ["[Project]/a.exr"])
+        self.assertEqual(check.path_values(FakeEngine.OutputFileParam("/tmp/o.exr"), FakeEngine), ["/tmp/o.exr"])
+        self.assertEqual(check.path_values(FakeEngine.FileParam(""), FakeEngine), [])
+
+    def test_default_value(self):
+        # e.g. an OCIO config file parameter, whose default is the $OCIO of this machine: not saved in the project
+        self.assertEqual(check.path_values(FakeEngine.FileParam("/opt/ocio/config.ocio", "/opt/ocio/config.ocio"),
+                                           FakeEngine), [])
+
+    def test_not_a_file(self):
+        self.assertEqual(check.path_values(FakeEngine.StringParam("/home/x"), FakeEngine), [])
+
+    def test_multi_path_table(self):
+        # rows [name, path]: only the paths
+        table = [["Footage", "[Project]/footage"], ["Out", "/tmp/out"], ["Empty", ""]]
+        self.assertEqual(check.path_values(FakeEngine.PathParam("x", table=table), FakeEngine),
+                         ["[Project]/footage", "/tmp/out"])
+
+    def test_string_list(self):
+        # one column of names, which are not paths
+        self.assertEqual(check.path_values(FakeEngine.PathParam("x", table=[["red"], ["green"]]), FakeEngine), [])
+
+    def test_plain_path(self):
+        self.assertEqual(check.path_values(FakeEngine.PathParam("[Project]/luts"), FakeEngine), ["[Project]/luts"])
+
+
+class FindGeneratorsTest(unittest.TestCase):
+    """find_generators: make_*.py with "tutorial" in their path, not in hidden folders or submodules."""
+
+    def test_find(self):
+        with tempfile.TemporaryDirectory() as root:
+            for rel in ("ScreenKeyer/doc/tutorial/make_project.py", "Documentation/source/guide/make_tutorials-hsv.py",
+                        "Documentation/source/devel/PythonTutorials/make_roto.py", "tests/make_archive.py",
+                        "ScreenKeyer/doc/tutorial/figures.py", ".github/tutorial/make_x.py",
+                        "SupportExt/tutorial/make_y.py", "SupportExt/.git"):
+                write(os.path.join(root, rel), "")
+            found = [os.path.relpath(p, root) for p in make.find_generators(root)]
+        self.assertEqual(found, ["Documentation/source/devel/PythonTutorials/make_roto.py",
+                                 "Documentation/source/guide/make_tutorials-hsv.py",
+                                 "ScreenKeyer/doc/tutorial/make_project.py"])
+
+
+class WriteZipTest(unittest.TestCase):
+    """write_zip: the same files give the same zip file, folders included."""
+
+    def test_reproducible(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = os.path.join(tmp, "out")
+            write(os.path.join(folder, "a.ntp"), "x")
+            write(os.path.join(folder, "footage", "02_3c", ".keep"), "")
+            os.makedirs(os.path.join(folder, "empty"))
+            first, second = os.path.join(tmp, "1.zip"), os.path.join(tmp, "2.zip")
+            make.write_zip(folder, first)
+            os.utime(os.path.join(folder, "a.ntp"), (0, 0))
+            make.write_zip(folder, second)
+            with open(first, "rb") as f1, open(second, "rb") as f2:
+                self.assertEqual(f1.read(), f2.read())
+            with zipfile.ZipFile(first) as z:
+                self.assertEqual(z.namelist(), ["a.ntp", "empty/", "footage/", "footage/02_3c/", "footage/02_3c/.keep"])
+
+
+class RunAllTest(unittest.TestCase):
+    """run_all with the fake NatronRenderer: what is published, and every kind of failure."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.renderer = os.path.join(self.tmp.name, "bin", "NatronRenderer")
+        write(self.renderer, FAKE_RENDERER % (sys.executable, check.PASSED))
+        os.chmod(self.renderer, os.stat(self.renderer).st_mode | stat.S_IXUSR)
+        self.root = os.path.join(self.tmp.name, "openfx-misc")
+        self.dest = os.path.join(self.tmp.name, "dest")
+
+    def generator(self, rel: str, body: str) -> None:
+        write(os.path.join(self.root, rel), body)
+
+    def run_all(self) -> list[str]:
+        return make.run_all(self.renderer, [self.root], self.dest, [])
+
+    def test_published(self):
+        self.generator("Good/tutorial/make_good.py", GOOD)
+        self.generator("Own/doc/tutorial/make_project.py", OWN_ZIP)
+        self.assertEqual(self.run_all(), [])
+        self.assertEqual(sorted(n for n in os.listdir(self.dest) if n.endswith(".zip")), ["good.zip", "own-tutorial.zip"])
+        with zipfile.ZipFile(os.path.join(self.dest, "good.zip")) as z:
+            self.assertEqual(z.namelist(), ["good.ntp"])
+        with zipfile.ZipFile(os.path.join(self.dest, "own-tutorial.zip")) as z:
+            self.assertEqual(z.namelist(), ["own.ntp", "footage/"])
+        with open(os.path.join(self.dest, "tutorials.txt"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "good.zip openfx-misc/Good/tutorial/make_good.py\n"
+                             "own-tutorial.zip openfx-misc/Own/doc/tutorial/make_project.py\n")
+
+    def test_failures(self):
+        self.generator("A/tutorial/make_leak.py", LEAKS_CWD)
+        self.generator("B/tutorial/make_fails.py", FAILS)
+        self.generator("C/tutorial/make_broken.py", UNLOADABLE)
+        self.generator("D/tutorial/make_none.py", NO_PROJECT)
+        self.generator("E/tutorial/make_good.py", GOOD)
+        problems = self.run_all()
+        self.assertEqual(len(problems), 4, problems)
+        self.assertRegex(problems[0], r"^openfx-misc/A/tutorial/make_leak.py: leak.zip:leak.ntp: absolute path /")
+        # the zip file by its name, not by the temporary folder where it was checked
+        self.assertNotIn("tutorial-projects.", problems[0].split(" absolute path ")[0])
+        self.assertRegex(problems[1], r"make_fails.py failed \(NatronRenderer exit status 1\):\n.*cannot create the node")
+        self.assertRegex(problems[2], r"broken.zip:broken.ntp: the load check failed .*\n.*cannot load")
+        self.assertRegex(problems[3], r"none.zip: no .ntp file in it")
+        # the generator that passed is still published
+        self.assertEqual(sorted(n for n in os.listdir(self.dest) if n.endswith(".zip")), ["good.zip"])
+
+    def test_same_zip_name(self):
+        self.generator("A/tutorial/make_good.py", GOOD)
+        self.generator("B/tutorial/make_good.py", GOOD)
+        problems = self.run_all()
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("good.zip is also made by openfx-misc/A/tutorial/make_good.py", problems[0])
+
+    def test_zip_names(self):
+        for n, name in enumerate(("My tutorial.zip", "-x.zip", "caf\u00e9.zip")):
+            with self.subTest(name=name):
+                # one root and one destination for each name
+                self.root = os.path.join(self.tmp.name, "root%d" % n, "openfx-misc")
+                self.dest = os.path.join(self.tmp.name, "dest%d" % n)
+                self.generator("A/tutorial/make_project.py",
+                               "import zipfile\nwith zipfile.ZipFile(%r, 'w') as z:\n    z.writestr('a.ntp', b'')\n" % name)
+                problems = self.run_all()
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn("is not a valid zip file name", problems[0])
+                self.assertFalse(os.path.exists(os.path.join(self.dest, name)))
+
+    def test_no_generator(self):
+        self.generator("A/tutorial/figures.py", "")
+        problems = self.run_all()
+        self.assertEqual(problems, ["no tutorial project generator in %s" % self.root])
+        with open(os.path.join(self.dest, "tutorials.txt"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "")
+
+    def test_main_status(self):
+        self.generator("A/tutorial/make_good.py", GOOD)
+        self.assertEqual(make.main(["run", "--renderer", self.renderer, "--out", self.dest, self.root]), 0)
+        self.assertEqual(check.main(["--renderer", self.renderer, os.path.join(self.dest, "good.zip")]), 0)
+        self.generator("B/tutorial/make_fails.py", FAILS)
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            self.assertEqual(make.main(["run", "--renderer", self.renderer, "--out", self.dest, self.root]), 1)
+        self.assertIn("Error: openfx-misc/B/tutorial/make_fails.py failed", stderr.getvalue())
+
+
+class HelperParam:
+    """A parameter of a fake node, for tutorial_project.set_params."""
+
+    def __init__(self, dimensions: int = 1):
+        self.values = [None] * dimensions
+
+    def getNumDimensions(self) -> int:  # noqa: N802  (Natron's name)
+        return len(self.values)
+
+    def set(self, value) -> None:
+        self.values = [value] * len(self.values)
+
+    def setValue(self, value, dimension: int) -> None:  # noqa: N802
+        self.values[dimension] = value
+
+
+class HelperChoiceParam(HelperParam):
+    """A choice parameter: an option ID that it lacks keeps the old value."""
+
+    OPTIONS = ("over", "plus")
+
+    def set(self, value) -> None:
+        if isinstance(value, int):
+            if 0 <= value < len(self.OPTIONS):
+                self.values = [self.OPTIONS[value]]
+        elif value in self.OPTIONS:
+            self.values = [value]
+
+    def getValueID(self) -> str:  # noqa: N802
+        return self.values[0]
+
+    def getNumOptions(self) -> int:  # noqa: N802
+        return len(self.OPTIONS)
+
+
+class HelperNode:
+    """A node with a choice parameter, a colour and a number."""
+
+    def __init__(self):
+        self.params = {"operation": HelperChoiceParam(), "color": HelperParam(4), "size": HelperParam()}
+
+    def getParam(self, name: str):  # noqa: N802
+        return self.params.get(name)
+
+    def getScriptName(self) -> str:  # noqa: N802
+        return "Node1"
+
+
+class SetParamsTest(unittest.TestCase):
+    """tutorial_project.set_params: choice option IDs, indices, tuples and lists."""
+
+    def setUp(self):
+        engine = type("NatronEngine", (), {"ChoiceParam": HelperChoiceParam})
+        sys.modules["NatronEngine"] = engine  # type: ignore[assignment]
+        self.addCleanup(sys.modules.pop, "NatronEngine", None)
+        self.node = HelperNode()
+
+    def test_values(self):
+        """An option ID or index, a list or tuple per dimension, a number for all of them."""
+        tutorial_project.set_params(self.node, {"operation": "plus", "color": [0.1, 0.2, 0.3, 1.0], "size": 3})
+        self.assertEqual(self.node.params["operation"].values, ["plus"])
+        self.assertEqual(self.node.params["color"].values, [0.1, 0.2, 0.3, 1.0])
+        self.assertEqual(self.node.params["size"].values, [3])
+        tutorial_project.set_params(self.node, {"operation": 0, "color": 0.5})
+        self.assertEqual(self.node.params["operation"].values, ["over"])
+        self.assertEqual(self.node.params["color"].values, [0.5] * 4)
+
+    def test_choice_index(self):
+        """A choice is set by option index; an index it lacks stops."""
+        tutorial_project.set_params(self.node, {"operation": 1})
+        self.assertEqual(self.node.params["operation"].values, ["plus"])
+        for wrong in (2, -1):
+            with self.subTest(value=wrong), self.assertRaises(SystemExit):
+                tutorial_project.set_params(self.node, {"operation": wrong})
+        self.assertEqual(self.node.params["operation"].values, ["plus"])
+
+    def test_choice_other_values(self):
+        """A choice takes only an option ID or index: a boolean, a float or a tuple stops."""
+        for wrong in (True, 1.0, (1,), [0]):
+            with self.subTest(value=wrong), self.assertRaises(SystemExit):
+                tutorial_project.set_params(self.node, {"operation": wrong})
+        self.assertEqual(self.node.params["operation"].values, [None])
+
+    def test_stops(self):
+        """A missing option ID, a tuple or list of the wrong length, or a missing parameter stops."""
+        for values in ({"operation": "minus"}, {"color": (1.0, 1.0, 1.0)}, {"color": [1.0] * 5}, {"blur": 1}):
+            with self.subTest(values=values):
+                with self.assertRaises(SystemExit):
+                    tutorial_project.set_params(self.node, values)
+
+
+class HelperColorspaceParam(HelperChoiceParam):
+    """A File Colorspace menu: option IDs are colour space names after their family, if any."""
+
+    OPTIONS = ("Utilities/Utility - Raw Data", "Spaces/Linear sRGB \u2215 REC.709 D65", "Curves/Rec 709 Curve", "sRGB")
+
+    def getOption(self, index: int) -> str:  # noqa: N802
+        return self.OPTIONS[index]
+
+
+class HelperStuckColorspaceParam(HelperColorspaceParam):
+    """A File Colorspace menu that keeps its value."""
+
+    def set(self, value) -> None:
+        pass
+
+
+class SetColorspaceTest(unittest.TestCase):
+    """tutorial_project.set_colorspace: the first name the config has, set through the menu, marked as chosen."""
+
+    def setUp(self):
+        engine = type("NatronEngine", (), {"ChoiceParam": HelperChoiceParam})
+        sys.modules["NatronEngine"] = engine  # type: ignore[assignment]
+        self.addCleanup(sys.modules.pop, "NatronEngine", None)
+        self.node = HelperNode()
+        self.node.params["ocioOutputSpaceIndex"] = HelperColorspaceParam()
+        self.node.params["ocioOutputSpaceSet"] = HelperParam()
+
+    def test_option_is(self):
+        """A name matches the option itself or the part after a family and a slash, never a part of a name."""
+        self.assertTrue(tutorial_project.colorspace_option_is("Curves/Rec 709 Curve", "Rec 709 Curve"))
+        self.assertTrue(tutorial_project.colorspace_option_is("sRGB", "sRGB"))
+        self.assertFalse(tutorial_project.colorspace_option_is("Spaces/Linear sRGB / REC.709 D65", "sRGB"))
+        # a slash of the name is a division slash in the menu, or a slash in openfx-io builds before ade68a5f
+        for option in ("Spaces/Linear sRGB \u2215 REC.709 D65", "Spaces/Linear sRGB / REC.709 D65"):
+            self.assertTrue(tutorial_project.colorspace_option_is(option, "Linear sRGB / REC.709 D65"))
+        self.assertFalse(tutorial_project.colorspace_option_is("Spaces/Linear sRGB \u2215 REC.709 D65", "REC.709 D65"))
+        self.assertFalse(tutorial_project.colorspace_option_is("Curves/Rec 709 Curve", "709 Curve"))
+
+    def test_first_name_found(self):
+        """Names the config lacks are skipped; the menu gets the option of the first one it has, marked as chosen."""
+        tutorial_project.set_colorspace(self.node, ("nuke_rec709", "Rec 709 Curve", "sRGB"))
+        self.assertEqual(self.node.params["ocioOutputSpaceIndex"].values, ["Curves/Rec 709 Curve"])
+        self.assertEqual(self.node.params["ocioOutputSpaceSet"].values, [True])
+        tutorial_project.set_colorspace(self.node, ("Linear sRGB / REC.709 D65",))
+        self.assertEqual(self.node.params["ocioOutputSpaceIndex"].values, ["Spaces/Linear sRGB \u2215 REC.709 D65"])
+
+    def test_without_chosen_flag(self):
+        """A writer without the ocioOutputSpaceSet parameter only gets the menu set."""
+        del self.node.params["ocioOutputSpaceSet"]
+        tutorial_project.set_colorspace(self.node, ("sRGB",))
+        self.assertEqual(self.node.params["ocioOutputSpaceIndex"].values, ["sRGB"])
+
+    def test_stops(self):
+        """A config without any of the names, a menu that doesn't take the option, or a node without the menu stops."""
+        with self.assertRaises(SystemExit):
+            tutorial_project.set_colorspace(self.node, ("nuke_rec709", "rec709"))
+        self.assertEqual(self.node.params["ocioOutputSpaceIndex"].values, [None])
+        self.assertEqual(self.node.params["ocioOutputSpaceSet"].values, [None])
+        self.node.params["ocioOutputSpaceIndex"] = HelperStuckColorspaceParam()
+        with self.assertRaises(SystemExit):
+            tutorial_project.set_colorspace(self.node, ("sRGB",))
+        self.assertEqual(self.node.params["ocioOutputSpaceSet"].values, [None])
+        del self.node.params["ocioOutputSpaceIndex"]
+        with self.assertRaises(SystemExit):
+            tutorial_project.set_colorspace(self.node, ("sRGB",))
+
+
+class ClearProjectPathTest(unittest.TestCase):
+    """tutorial_project.clear_project_path: the [Project] folder emptied in a binary .ntp file, or nothing to do."""
+
+    PATHS = b"<Name>OCIO</Name><Value></Value><Name>Project</Name><Value>/p</Value>"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.target = os.path.join(self.tmp.name, "p.ntp")
+
+    def clear(self, data: bytes) -> bytes:
+        """Runs clear_project_path on a file that holds data, and returns the file's new content."""
+        with open(self.target, "wb") as f:
+            f.write(data)
+        tutorial_project.clear_project_path(self.target)
+        with open(self.target, "rb") as f:
+            return f.read()
+
+    def test_encode_length(self):
+        """Lengths are a byte count then the little-endian magnitude."""
+        self.assertEqual(tutorial_project.encode_length(0), b"\x00")
+        self.assertEqual(tutorial_project.encode_length(66), b"\x01\x42")
+        self.assertEqual(tutorial_project.encode_length(300), b"\x02\x2c\x01")
+
+    def test_empties_project(self):
+        """The string and its length are replaced, the rest is kept."""
+        empty = tutorial_project.EMPTY_PATHS
+        self.assertEqual(self.clear(b"head" + tutorial_project.encode_length(len(self.PATHS)) + self.PATHS + b"tail"),
+                         b"head" + tutorial_project.encode_length(len(empty)) + empty + b"tail")
+
+    def test_checks_the_length(self):
+        """A projectPaths string without its length before it stops."""
+        with self.assertRaises(SystemExit):
+            self.clear(b"x" + self.PATHS)
+
+    def test_without_project(self):
+        """A file with no [Project] entry, as Natron now saves, is kept."""
+        data = b"head\x01\x20<Name>OCIO</Name><Value></Value>tail"
+        self.assertEqual(self.clear(data), data)
+
+    def test_stops_on_other_entries(self):
+        """Two projectPaths strings, or a [Project] entry of another form."""
+        one = tutorial_project.encode_length(len(self.PATHS)) + self.PATHS
+        for data in (one + one, b"<Name>OCIO</Name><Value>/a</Value><Name>Project</Name><Value>/p</Value>"):
+            with self.subTest(data=data):
+                with self.assertRaises(SystemExit):
+                    self.clear(data)
+
+
+if __name__ == "__main__":
+    unittest.main()

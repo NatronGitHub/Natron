@@ -8,7 +8,7 @@ text (c.ntp). The tracks and the items of the RotoPaint, dumped with the Python 
 pressures, timestamps, centers per frame...), must be the same, exactly, and so must the TrackerContext and
 RotoContext elements of a.ntp and c.ntp. The values need 17 digits (e.g. 0.1 + 0.2).
 
-Skipped without openfx-misc's Roto, Merge, Constant, Transform, TimeOffset and FrameHold plug-ins.
+Skipped without openfx-misc's Roto, Merge, Constant, Transform, CornerPin, TimeOffset and FrameHold plug-ins.
 """
 
 import difflib
@@ -21,7 +21,7 @@ import NatronEngine
 import natronheadless
 
 PLUGINS = ("net.sf.openfx.RotoPlugin", "net.sf.openfx.MergePlugin", "net.sf.openfx.ConstantPlugin",
-           "net.sf.openfx.TransformPlugin", "net.sf.openfx.timeOffset", "net.sf.openfx.FrameHold")
+           "net.sf.openfx.timeOffset", "net.sf.openfx.FrameHold") + natronheadless.TRACKER_PLUGINS
 TRACKER_PM = "net.sf.openfx.TrackerPM"
 FORMATS = NatronEngine.Natron.ProjectFileFormatEnum
 # Parameters of the paint strokes and shapes that the dump has (Engine/RotoContextPrivate.h)

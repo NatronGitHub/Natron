@@ -133,8 +133,10 @@ protected:
         for (const char * name : counters) {
             NatronTestPlugin::setCounter(name, 0);
         }
+        // the statuses, and the count that the trigger action records, which no action has set yet
         const char* const statuses[] = {
-            "GotoTime.triggerStatus", "GotoTime.nestedStatus", "GotoTime.renderStatus", "GotoTime.mtStatus"
+            "GotoTime.triggerStatus", "GotoTime.nestedStatus", "GotoTime.renderStatus", "GotoTime.mtStatus",
+            "GotoTime.triggerTimeChanged"
         };
         for (const char * name : statuses) {
             NatronTestPlugin::setCounter(name, -1);
@@ -241,7 +243,8 @@ TEST_F(OfxGotoTimeTest, InInstanceChanged)
     EXPECT_EQ( 90, NatronTestPlugin::counter("GotoTime.triggerValue") ) << "the value at the time of the action";
     // the refresh of the node's own parameters, during its action
     EXPECT_EQ(90., _valueAtRefresh) << "the panel of the calling node shows the value at the time of its action";
-    // the instance's own kOfxChangeTime follows its action
+    // the instance's own kOfxChangeTime follows its action: not in it, as for every value change made in an action
+    EXPECT_EQ( timeChanged, NatronTestPlugin::counter("GotoTime.triggerTimeChanged") ) << "not in the calling action";
     EXPECT_EQ( timeChanged + 1, NatronTestPlugin::counter("GotoTime.timeChanged") );
     EXPECT_EQ( 9, NatronTestPlugin::counter("GotoTime.timeChangedTime") );
     EXPECT_EQ( 90., value() );

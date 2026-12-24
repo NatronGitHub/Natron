@@ -64,6 +64,7 @@
 #include "Engine/GPUContextPool.h"
 #include "Engine/GPURender.h"
 #include "Engine/GraphDepthGuard.h"
+#include "Engine/Plugin.h"
 #include "Engine/PluginMemory.h"
 #include "Engine/Project.h"
 #include "Engine/RenderStats.h"
@@ -223,6 +224,7 @@ class ImageBitMapMarker_RAII
     {
         ImagePtr image;
         std::list<RectI> rects; // the rectangles of image marked as being rendered by this thread
+        std::size_t knownReplacements = 0; // the copies that had replaced image then (releaseImageRects())
     };
 
     std::list<MarkedImage> _images;
@@ -253,7 +255,7 @@ public:
                 MarkedImage m;
                 m.image = cacheImage;
                 bool renderedElsewhere = false;
-                _effect->_imp->markImageAsBeingRendered(cacheImage, roi, &m.rects, &renderedElsewhere);
+                _effect->_imp->markImageAsBeingRendered(cacheImage, roi, &m.rects, &renderedElsewhere, &m.knownReplacements);
                 _isBeingRenderedElseWhere |= renderedElsewhere;
                 _rectsToRender.insert( _rectsToRender.end(), m.rects.begin(), m.rects.end() );
                 _images.push_back(m);
@@ -320,13 +322,12 @@ private:
         }
         _released = true;
         for (std::list<MarkedImage>::const_iterator it = _images.begin(); it != _images.end(); ++it) {
-            _effect->_imp->releaseImageRects(it->image, it->rects, _rendered);
+            _effect->_imp->releaseImageRects(it->image, it->rects, _rendered, it->knownReplacements);
         }
     }
 };
 #endif // #if NATRON_ENABLE_TRIMAP
 
-namespace {
 /**
  * @brief A render lock that a thread holds while it runs the render action of an effect (#1614). Each lock guards
  * the plug-in code of the render action, not data:
@@ -353,10 +354,12 @@ namespace {
  * GPU renders (#1998, #1984). The GPU resources come after the render locks in the lock order. A render action of a
  * buffer API (OpenCL, Metal, CUDA) takes a queue of the frame's device after its render locks: taking one never waits
  * (GPUFrameResources), and nobody waits for a queue (HostSupport's sessions never wait for another thread, only for GPU
- * work: their own, or, in CUDA's cuMemFree, that of the device's other streams), so a thread that holds one follows the
- * rules above: the renders upstream of its action may wait, and its plug-in lock is released for them. An OpenGL
- * render action takes its context last, after its render locks (and the queues of the actions it is nested in), and
- * the outermost OpenGL action of the thread gives it back (OpenGLActionContext,
+ * work: their own, or, when a CUDA session frees its memory with cuMemFree, that of the device's other streams; it does
+ * so only without a stream or without the device's stream-ordered allocator, else it frees with cuMemFreeAsync on its
+ * own stream), so a thread that holds one follows the rules above: the renders upstream of its action may wait, and
+ * its plug-in lock is released for them. An OpenGL
+ * render action takes its context last, after its render locks and its effect's clip preferences (and the queues of
+ * the actions it is nested in), and the outermost OpenGL action of the thread gives it back (OpenGLActionContext,
  * openfx HostSupport's ContextPool): the thread may wait for a context with its render locks held, but a thread that
  * holds a context waits for nothing that may wait for a context: no render lock, no pixels that another thread renders,
  * no other thread's work, so contexts and render locks can't deadlock (openfx HostSupport's rule for its contexts and
@@ -375,25 +378,37 @@ namespace {
  *   wait for it: the thread holds no context, and a queue makes no one wait). A buffer API's action nested in an
  *   OpenGL action is inside that GPURenderAction: its renders upstream don't wait either.
  *
- * Known exceptions, where a render can still wait upstream with render locks held by the thread
- * that started it: the threads of the OFX multi-thread suite and the tile threads of an eRenderSafetyFullySafeFrame
- * effect, which have no RenderLock nor GPURenderAction of their own. They don't run while the starting thread holds an
- * OpenGL context (above).
+ * The plug-in lock (PluginRenderLock) is held by the render action, not by a thread: the threads of the OFX
+ * multi-thread suite that the action starts hold it with the action's thread (#2697), each one once, from before
+ * the action's thread can release it (OfxHost::multiThread()) to the end of its thread function, in a RenderLock of
+ * its own (SpawnedThreadRenderLock), which its renders upstream release and take again as on the action's thread.
+ * The action's thread releases its own hold while it waits for them (SpawnerRenderLockRelease). The lock is free
+ * when no thread holds it for the action: no code of the action runs then, as when its thread waits in clipGetImage,
+ * and another render action of the plug-in may run. Without that, a thread function that rendered another node of the
+ * plug-in upstream waited for the lock, which the action's thread held while it waited for the thread function.
+ * A thread function that waits for another one (a barrier) while that one renders upstream still deadlocks: the lock
+ * stays held by the waiting one (the plug-in's own synchronisation, which Natron can't see, as with its own mutexes).
+ * The tile threads of an eRenderSafetyFullySafeFrame effect have no render lock of their own, and need none: such an
+ * effect holds no render lock, and the render locks downstream that its thread holds were released (the plug-in
+ * locks) or come before the locks upstream in the order (the node locks). Neither runs while the starting thread holds
+ * an OpenGL context (above).
  **/
 class RenderLock
 {
 public:
     enum class Mode
     {
-        eLock, // wait for the mutex
-        eTryLock // don't wait: owns() is false if another thread holds it
+        eLock, // wait for the lock
+        eTryLock // don't wait: owns() is false if another thread (or render action) holds it
     };
 
+    /// The lock of a node
     RenderLock(QMutex* mutex,
                bool releasable,
                Mode mode = Mode::eLock)
         : _mutex(mutex)
-        , _recursiveMutex(nullptr)
+        , _pluginLock(nullptr)
+        , _owner(nullptr)
         , _releasable(releasable)
         , _locked(false)
         , _previous(tCurrent)
@@ -402,16 +417,38 @@ public:
         tCurrent = this;
     }
 
-    RenderLock(QRecursiveMutex* mutex,
+    /// The lock of an Unsafe plug-in, for the render action of this thread: the action that already holds it on this
+    /// thread, if any (a render upstream of an OpenGL action, which doesn't release it), else this one
+    RenderLock(PluginRenderLock* pluginLock,
                bool releasable,
                Mode mode = Mode::eLock)
         : _mutex(nullptr)
-        , _recursiveMutex(mutex)
+        , _pluginLock(pluginLock)
+        , _owner( ownerOnThisThread(pluginLock, this) )
         , _releasable(releasable)
         , _locked(false)
         , _previous(tCurrent)
     {
         lock(mode);
+        tCurrent = this;
+    }
+
+    struct SpawnedThread {};
+
+    /// On a thread of the multi-thread suite: the plug-in lock of the render action that started it, held for that
+    /// action (see SpawnedThreadRenderLock). The action's thread holds it: taken at once.
+    RenderLock(SpawnedThread,
+               const RenderLock& spawner)
+        : _mutex(nullptr)
+        , _pluginLock(spawner._pluginLock)
+        , _owner(spawner._owner)
+        , _releasable(spawner._releasable)
+        , _locked(false)
+        , _previous(tCurrent)
+    {
+        assert(_pluginLock && spawner._locked);
+        lock(Mode::eTryLock);
+        assert(_locked);
         tCurrent = this;
     }
 
@@ -453,18 +490,39 @@ public:
         return _locked;
     }
 
+    /// true for the lock of an Unsafe plug-in
+    bool isPluginLock() const
+    {
+        return _pluginLock != nullptr;
+    }
+
 private:
+    static PluginRenderLock::Owner ownerOnThisThread(const PluginRenderLock* pluginLock,
+                                                     const RenderLock* lock)
+    {
+        for (const RenderLock * held = tCurrent; held; held = held->_previous) {
+            if ( (held->_pluginLock == pluginLock) && held->_locked ) {
+                return held->_owner;
+            }
+        }
+
+        return lock;
+    }
+
     void lock(Mode mode)
     {
         assert(!_locked);
-        if (mode == Mode::eTryLock) {
-            _locked = _mutex ? _mutex->tryLock() : _recursiveMutex->tryLock();
-        } else {
-            if (_mutex) {
-                _mutex->lock();
+        if (_pluginLock) {
+            if (mode == Mode::eTryLock) {
+                _locked = _pluginLock->tryLock(_owner);
             } else {
-                _recursiveMutex->lock();
+                _pluginLock->lock(_owner);
+                _locked = true;
             }
+        } else if (mode == Mode::eTryLock) {
+            _locked = _mutex->tryLock();
+        } else {
+            _mutex->lock();
             _locked = true;
         }
     }
@@ -475,23 +533,70 @@ private:
             return;
         }
         _locked = false;
-        if (_mutex) {
-            _mutex->unlock();
+        if (_pluginLock) {
+            _pluginLock->unlock(_owner);
         } else {
-            _recursiveMutex->unlock();
+            _mutex->unlock();
         }
     }
 
     static thread_local RenderLock* tCurrent;
 
-    QMutex* const _mutex;
-    QRecursiveMutex* const _recursiveMutex;
+    QMutex* const _mutex; // the lock of a node, or NULL
+    PluginRenderLock* const _pluginLock; // the lock of an Unsafe plug-in, or NULL
+    const PluginRenderLock::Owner _owner; // the render action that holds _pluginLock
     const bool _releasable;
     bool _locked;
     RenderLock* const _previous;
 };
 
 thread_local RenderLock* RenderLock::tCurrent = nullptr;
+
+RenderLock*
+EffectInstance::getRenderLockForSpawnedThreads()
+{
+    RenderLock* lock = RenderLock::current();
+
+    // the plug-in lock of the action that runs on this thread: a released one is that of an action downstream,
+    // waiting in clipGetImage, whose code doesn't run here
+    return ( lock && lock->isPluginLock() && lock->owns() ) ? lock : nullptr;
+}
+
+EffectInstance::SpawnedThreadRenderLock::SpawnedThreadRenderLock(RenderLock* spawnerLock)
+    : _lock( spawnerLock ? new RenderLock(RenderLock::SpawnedThread(), *spawnerLock) : nullptr )
+{
+}
+
+EffectInstance::SpawnedThreadRenderLock::~SpawnedThreadRenderLock()
+{
+}
+
+namespace {
+// the lock that the spawned threads hold, given to SpawnerRenderLockRelease: still the current one of this thread (what
+// the action pushed since has been popped)
+RenderLock*
+checkedSpawnerLock(RenderLock* lock)
+{
+    assert( lock == EffectInstance::getRenderLockForSpawnedThreads() );
+
+    return lock;
+}
+} // anonymous namespace
+
+EffectInstance::SpawnerRenderLockRelease::SpawnerRenderLockRelease(RenderLock* lock)
+    : _lock( checkedSpawnerLock(lock) )
+    , _released(_lock && _lock->release())
+{
+}
+
+EffectInstance::SpawnerRenderLockRelease::~SpawnerRenderLockRelease()
+{
+    if (_released) {
+        _lock->relock();
+    }
+}
+
+namespace {
 
 /**
  * @brief In renderRoI(): releases the plug-in lock of the downstream render action that called renderRoI() on this
@@ -570,8 +675,17 @@ public:
         return tCurrent && tCurrent->_waitRefused;
     }
 
+    /// true if a render upstream of this action would have waited
+    bool refused() const
+    {
+        return _waitRefused;
+    }
+
     /// Instead of waiting upstream of the GPU render action that this thread runs
     [[noreturn]] static void refuseWait();
+
+    /// The same without throwing: the caller fails its render, and renderRoI() then throws GPURenderWouldWait
+    static void markWaitRefused();
 
 private:
     static thread_local GPURenderAction* tCurrent;
@@ -599,7 +713,7 @@ public:
 };
 
 void
-GPURenderAction::refuseWait()
+GPURenderAction::markWaitRefused()
 {
     assert(tCurrent);
     // The GPU render actions downstream, if this one is nested in another one, hold the context too: the wait would
@@ -608,8 +722,54 @@ GPURenderAction::refuseWait()
         action->_waitRefused = true;
         action->_effect->setThreadLocalOpenGLInputTextureFailed();
     }
+}
+
+void
+GPURenderAction::refuseWait()
+{
+    markWaitRefused();
     throw GPURenderWouldWait();
 }
+
+/**
+ * @brief Holds, while it exists, the clip preferences lock of an effect (EffectInstance::getClipPreferencesLock()) for
+ * reading, taken by tryLock() (#2701).
+ **/
+class ClipPreferencesHold
+{
+public:
+    explicit ClipPreferencesHold(QReadWriteLock* lock)
+        : _lock(lock)
+    {
+    }
+
+    ~ClipPreferencesHold()
+    {
+        if (_lock) {
+            _lock->unlock();
+        }
+    }
+
+    ClipPreferencesHold(const ClipPreferencesHold&) = delete;
+    ClipPreferencesHold& operator=(const ClipPreferencesHold&) = delete;
+
+    /// Locks lock for reading: waits for it outside a GPU render action, else only tries it. NULL if not locked (a GPU
+    /// render action of this thread, and another thread holds it for writing or waits for it), else lock.
+    static QReadWriteLock* lockForRender(QReadWriteLock* lock)
+    {
+        if ( !GPURenderAction::isRunning() ) {
+            lock->lockForRead();
+
+            return lock;
+        }
+
+        // (a recursive lock that this thread holds for reading is taken again at once, also with a writer waiting)
+        return lock->tryLockForRead() ? lock : nullptr;
+    }
+
+private:
+    QReadWriteLock* const _lock;
+};
 
 /**
  * @brief In renderRoI(): restores the transform concatenations of the thread-local render args of the effect when
@@ -649,6 +809,18 @@ bool
 EffectInstance::isRenderLockHeldByThisThread()
 {
     return RenderLock::current() != nullptr;
+}
+
+void
+EffectInstance::lockForReadInAction(QReadWriteLock* lock)
+{
+    assert(lock);
+    if ( !GPURenderAction::isRunning() ) {
+        lock->lockForRead();
+    } else if ( !lock->tryLockForRead() ) {
+        // (a recursive lock that this thread holds for reading is taken again at once, also with a writer waiting)
+        GPURenderAction::refuseWait();
+    }
 }
 
 EffectInstance::RenderRoIRetCode
@@ -1177,10 +1349,30 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     // (ofxhOpenGLRender.h), whose CPU rule is canRenderOnCPU().
     // The same CPU retry after a failed render with another GPU API (GPURender.h): the render again without that API
     // picks the next one in the order, or the CPU, or fails with a message (chooseGPUApi()).
+    bool ownGPUWaitRefused = false; // a render upstream of the OpenGL action of this render would have waited
     const auto renderAgainWithoutGPU = [&](GPUApi failed) -> RenderRoIRetCode {
         if ( GPURenderAction::waitWasRefused() ) {
             // not a failure of this render: the GPU render action downstream renders again without the GPU
             throw GPURenderWouldWait();
+        }
+        if ( (failed == GPUApi::OpenGL) && ownGPUWaitRefused && (openGLSupport != ePluginOpenGLRenderSupportYes) ) {
+            // A plug-in that can't render on the CPU, whose OpenGL action could not render an input without waiting
+            // (see GPURenderAction): not a failure of OpenGL, nor of the node. It fails for this render only, without a
+            // persistent message, as without a context: the next render may go on. (Rendering again with OpenGL at
+            // once would not help: this thread would take back the context that it gives back, before the render that
+            // the input waits for, which waits for that context, wakes up.) The error log says why the frame is
+            // missing, as for the other failures of a render that are not the node's (a render that doesn't respond),
+            // once until a frame of the node renders: renders of a busy input, while a parameter is dragged, would add
+            // one entry per frame
+            if ( !_imp->openGLBusyLogged.exchange(true) ) {
+                appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( getNode()->getFullyQualifiedName().c_str() ), QDateTime::currentDateTime(),
+                                                 tr("Frame %1 was not rendered: this node can only render with OpenGL, and an input that its "
+                                                    "OpenGL render needed was busy (with another render, or a parameter change). "
+                                                    "Render the frame again.").arg(args.time) );
+            }
+            OpenGLFrameLease::setNeededRenderGotNoContext();
+
+            return eRenderRoIRetCodeFailed;
         }
         if ( (failed == GPUApi::OpenGL) && (openGLSupport != ePluginOpenGLRenderSupportYes) ) {
             // The plug-in can only use GPU or doesn't support GPU
@@ -1475,6 +1667,9 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     // at full scale (#1123). ImageKey has no mipmap level, so this flag is what distinguishes these images.
     // (It used to be set from renderMappedMipmapLevel == 0, which is also true for a real full-scale render.)
     const bool fullScaleWithDownscaleInputs = renderFullScaleThenDownscale && !renderScaleOneUpstreamIfRenderScaleSupportDisabled;
+    // The output of a thumbnail render (a node preview) is cached apart: the plug-in may render it otherwise
+    // (kOfxImageEffectPropThumbnailRender). Both keys below have it: the draft and non-draft images of a thumbnail.
+    const bool thumbnail = frameArgs->isThumbnailRender;
 
     std::unique_ptr<ImageKey> key( new ImageKey(getNode().get(),
                                                   nodeHash,
@@ -1483,7 +1678,8 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                                                   args.view,
                                                   1.,
                                                   draftModeSupported && frameArgs->draftMode,
-                                                  fullScaleWithDownscaleInputs) );
+                                                  fullScaleWithDownscaleInputs,
+                                                  thumbnail) );
     std::unique_ptr<ImageKey> nonDraftKey( new ImageKey(getNode().get(),
                                                           nodeHash,
                                                           isFrameVaryingOrAnimated,
@@ -1491,7 +1687,8 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                                                           args.view,
                                                           1.,
                                                           false,
-                                                          fullScaleWithDownscaleInputs) );
+                                                          fullScaleWithDownscaleInputs,
+                                                          thumbnail) );
 
     bool isDuringPaintStroke = isDuringPaintStrokeCreationThreadLocal();
 
@@ -1733,6 +1930,40 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                  * For now it's only used for the rotopaint while painting.
                  */
                 it2->second.fullscaleImage->setBitmapDirtyZone(lastStrokePixelRoD);
+            }
+        }
+
+        // A cached image too small for this render grows now, before the bitmap marker below marks the pixels that this
+        // render renders: if an OfxImage holds it (Image::BufferPin), a grown copy replaces it in the cache (#2556), and
+        // the pixels must be marked in the copy, which this render renders into. Once an image contains the bounds, it
+        // doesn't grow again for this render, so a pin taken later changes nothing. (From getImage(), the image is
+        // copied after the input renders, and marked then: willCopyAndResize below. With a GPU, the marker is made
+        // again after the allocation.)
+        if (!args.calledFromGetImage && !planesToRender->useGPU) {
+            const RectI& neededBounds = renderFullScaleThenDownscale ? upscaledImageBounds : downscaledImageBounds;
+            for (std::map<ImagePlaneDesc, EffectInstance::PlaneToRender>::iterator it2 = planesToRender->planes.begin();
+                 it2 != planesToRender->planes.end(); ++it2) {
+                ImagePtr& image = it2->second.fullscaleImage;
+                if ( !image || image->getBounds().contains(neededBounds) ) {
+                    continue;
+                }
+                bool pinned = false;
+                bool hasResized = image->ensureBounds(neededBounds, fillGrownBoundsWithZeroes, fillGrownBoundsWithZeroes, &pinned);
+                if (pinned) {
+                    ImagePtr grown = growPinnedImage(image, neededBounds, fillGrownBoundsWithZeroes, fillGrownBoundsWithZeroes);
+                    hasResized = grown != image;
+                    if (it2->second.downscaleImage == image) {
+                        it2->second.downscaleImage = grown;
+                    }
+                    image = grown;
+                }
+                // as in the allocation below: the grown parts have their bitmap set, but the last stroke renders again
+                if (hasResized && fillGrownBoundsWithZeroes) {
+                    image->clearBitmap(lastStrokePixelRoD);
+                }
+            }
+            if (isPlaneCached) {
+                isPlaneCached = planesToRender->planes.begin()->second.fullscaleImage;
             }
         }
 
@@ -2083,9 +2314,27 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                  * Another thread might have allocated the same image in the cache but with another RoI, make sure
                  * it is big enough for us, or resize it to our needs.
                  */
-                bool hasResized;
-
-                if (args.calledFromGetImage) {
+                bool hasResized = false;
+                // an OfxImage holds the image (Image::BufferPin): it can't be resized in place (#2556)
+                bool pinned = false;
+                if (!args.calledFromGetImage) {
+                    hasResized = it->second.fullscaleImage->ensureBounds(renderFullScaleThenDownscale ? upscaledImageBounds : downscaledImageBounds,
+                                                                         fillGrownBoundsWithZeroes, fillGrownBoundsWithZeroes, &pinned);
+                }
+                if (pinned) {
+                    // An OfxImage holds the image, whose buffer must not change: a grown copy replaces it in the cache
+                    // (with a GPU, where the image was not grown before the bitmap marker, made again after this). The
+                    // other renders of the image find the copy and wait for the pixels of this render there, rather
+                    // than each growing a copy of their own
+                    ImagePtr grown = growPinnedImage(it->second.fullscaleImage,
+                                                     renderFullScaleThenDownscale ? upscaledImageBounds : downscaledImageBounds,
+                                                     fillGrownBoundsWithZeroes, fillGrownBoundsWithZeroes);
+                    hasResized = grown != it->second.fullscaleImage;
+                    it->second.fullscaleImage = grown;
+                    if (!renderFullScaleThenDownscale) {
+                        it->second.downscaleImage = it->second.fullscaleImage;
+                    }
+                } else if (args.calledFromGetImage) {
                     /*
                      * When called from EffectInstance::getImage() we must prevent from taking any write lock because
                      * this image probably already has a lock for read on it. To overcome the write lock, we resize in a
@@ -2102,9 +2351,6 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                             it->second.downscaleImage = it->second.fullscaleImage;
                         }
                     }
-                } else {
-                    hasResized = it->second.fullscaleImage->ensureBounds(renderFullScaleThenDownscale ? upscaledImageBounds : downscaledImageBounds,
-                                                                         fillGrownBoundsWithZeroes, fillGrownBoundsWithZeroes);
                 }
 
 
@@ -2225,6 +2471,25 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                 releaseRenderInstance(renderInstance);
             }
             GPURenderAction::refuseWait();
+        }
+
+        // The clip preferences of the effect, before the context (#2701): its actions in the OpenGL action take them
+        // again at once (the lock is recursive), and never wait with the context held, nor are they refused. Only the
+        // main instance's is written (OfxEffectInstance::onMetadataRefreshed()): a render clone's actions never wait
+        // for theirs. Upstream of an OpenGL action, only tried, as the render locks.
+        std::optional<ClipPreferencesHold> preferencesHold;
+        if (useOpenGL) {
+            if ( QReadWriteLock * preferencesLock = getClipPreferencesLock() ) {
+                if ( !ClipPreferencesHold::lockForRender(preferencesLock) ) {
+                    pluginLock.reset();
+                    nodeLock.reset();
+                    if (useRenderClone) {
+                        releaseRenderInstance(renderInstance);
+                    }
+                    GPURenderAction::refuseWait();
+                }
+                preferencesHold.emplace(preferencesLock);
+            }
         }
 
         // The OpenGL context of the action, last in the lock order (see RenderLock): the thread's (a nested action),
@@ -2376,7 +2641,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                 frameQueue.api = *bufferApi;
                 frameQueue.queue = gpuResources->acquire(*bufferApi);
                 if (frameQueue.queue) {
-                    gpuThreadScope = backend->threadScope( frameQueue.queue->device() );
+                    gpuThreadScope = backend->threadScope(*frameQueue.queue);
                     GPURenderGeometry geometry;
                     geometry.renderWindow = { roi.x1, roi.y1, roi.x2, roi.y2 };
                     const RectI& bounds = renderFullScaleThenDownscale ? upscaledImageBounds : downscaledImageBounds;
@@ -2434,6 +2699,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                                               outputClipPrefComps,
                                               neededComps,
                                               processChannels);
+            ownGPUWaitRefused = gpuRenderAction && gpuRenderAction->refused();
         }
         // the textures freed and the context given back (by the outermost OpenGL action) before the render locks (and
         // the instance); the session of a
@@ -2607,13 +2873,8 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     for (std::map<ImagePlaneDesc, EffectInstance::PlaneToRender>::iterator it = planesToRender->planes.begin(); it != planesToRender->planes.end(); ++it) {
         //If we have worked on a local swapped image, swap it in the cache
         if (it->second.cacheSwapImage) {
-            const CacheAPI* cache = it->second.cacheSwapImage->getCacheAPI();
-            const Cache<Image>* imgCache = dynamic_cast<const Cache<Image>*>(cache);
-            if (imgCache) {
-                Cache<Image>* ccImgCache = const_cast<Cache<Image>*>(imgCache);
-                assert(ccImgCache);
-                ccImgCache->swapOrInsert(it->second.cacheSwapImage, it->second.fullscaleImage);
-            }
+            // (if another thread replaced it first, its image stays in the cache, and this render returns its own)
+            ignore_result( replaceCachedImage(it->second.cacheSwapImage, it->second.fullscaleImage) );
         }
 
         //We have to return the downscale image, so make sure it has been computed
@@ -2691,6 +2952,10 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
 #endif
 
     assert( !outputPlanes->empty() );
+    // a frame rendered: the error log may say again that a frame was not rendered (renderAgainWithoutGPU)
+    if ( _imp->openGLBusyLogged.load(std::memory_order_relaxed) ) {
+        _imp->openGLBusyLogged = false;
+    }
 
     return eRenderRoIRetCodeOk;
 } // renderRoI
@@ -2760,6 +3025,25 @@ EffectInstance::renderRoIInternal(EffectInstance* self,
 
 
 
+    // In an OpenGL action and upstream of one, the clip preferences of the effect from before its first action here
+    // (the frame range, then the Begin Sequence Render action) to after the End one (#2701): the actions in between
+    // take them again at once, and none of them is refused, which would leave a Begin without its End
+    // ("kOfxImageEffectActionEndSequenceRender action will be called on the instance", ofxImageEffect.h). Elsewhere
+    // each action takes them: the tiles of a FullySafeFrame effect, on other threads, wait for them, and a lock held
+    // here would make them wait for this thread behind a writer.
+    std::optional<ClipPreferencesHold> preferencesHold;
+    if ( GPURenderAction::isRunning() ) {
+        if ( QReadWriteLock * preferencesLock = self->getClipPreferencesLock() ) {
+            if ( !ClipPreferencesHold::lockForRender(preferencesLock) ) {
+                // renderRoI() fails, and the GPU render action downstream renders again without the GPU
+                GPURenderAction::markWaitRefused();
+
+                return eRenderRoIStatusRenderFailed;
+            }
+            preferencesHold.emplace(preferencesLock);
+        }
+    }
+
     double firstFrame, lastFrame;
     self->getFrameRange_public(nodeHash, &firstFrame, &lastFrame);
 
@@ -2780,7 +3064,7 @@ EffectInstance::renderRoIInternal(EffectInstance* self,
     // renders: the viewer, and the Output node of a group, the tree root of the group's preview render.)
     // Begin and End get the same value, and a frame step of 1 (a single frame is rendered).
     EffectInstancePtr rootEffect = frameArgs->treeRoot ? frameArgs->treeRoot->getEffectInstance() : EffectInstancePtr();
-    const bool isDiskRender = rootEffect && ( rootEffect->isWriter() || dynamic_cast<DiskCacheNode*>( rootEffect.get() ) );
+    const bool isDiskRender = rootEffect && rootEffect->isDiskRenderNode();
     const bool isInteractiveRender = !appPTR->isBackground() && !isDiskRender;
 
     if (callBegin) {

@@ -11,8 +11,6 @@ pane menu, or a drag into the other pane) keeps the window open, as does droppin
 The drops are real everywhere but on macOS, where a drop that the test can't do (see drop_point()) is replaced by
 GuiApp.moveTab(); elsewhere it fails the test.
 """
-import sys
-
 from natronpanes import *
 
 main = main_window()
@@ -41,13 +39,6 @@ def drop_point(name, xs=(0.5, 0.35, 0.65), ys=(0.5, 0.35, 0.65, 0.25, 0.75)):
             if under is not None and (under is pane or pane.isAncestorOf(under)):
                 return p
     return None
-
-
-def cannot_drop(what):
-    """A drop that the test can't do here, what: on macOS (see drop_point()) the test goes on without it; elsewhere it
-    fails."""
-    check(sys.platform == "darwin", "%s: no point of the pane is found under the mouse" % what)
-    print("%s: no point of the pane is found under the mouse here" % what)
 
 
 def show_window_of(name):

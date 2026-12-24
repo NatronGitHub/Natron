@@ -35,6 +35,7 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QSplitter>
 #include <QTimer>
 #include <QDebug>
+#include <QUndoStack> // QtWidgets (Qt5), QtGui (Qt6)
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 
@@ -57,6 +58,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/CurveEditor.h"
 #include "Gui/DialogButtonBox.h"
 #include "Gui/DockablePanel.h"
+#include "Gui/DopeSheetEditor.h"
 #include "Gui/Gui.h"
 #include "Gui/GuiAppInstance.h"
 #include "Gui/GuiApplicationManager.h"
@@ -66,6 +68,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/MultiInstancePanel.h"
 #include "Gui/NodeGraph.h"
 #include "Gui/NodeGui.h"
+#include "Gui/NodeSettingsPanel.h"
 #include "Engine/ProjectGuiSerialization.h"
 #include "Gui/PythonPanels.h"
 #include "Gui/RegisteredTabs.h"
@@ -95,13 +98,24 @@ ProjectGui::~ProjectGui()
 {
 }
 
-// The undo stack of the Project Settings panel outlives the project, whose window keeps the panel: its commands would
-// set the closed project's values in the new one, e.g. "Natron 2.5 Alpha to Color", hidden there (#2812)
+// The undo stacks of the Project Settings panel, the Curve Editor and the Dope Sheet outlive the project, whose window
+// keeps these panels: the Project Settings' commands would set the closed project's values in the new one, e.g.
+// "Natron 2.5 Alpha to Color", hidden there (#2812), and the editors' commands hold the curves and keyframes of the
+// closed project's nodes (#2823). The Node Graph clears its own stack with its nodes (NodeGraph::onNodesCleared()).
 void
 ProjectGui::onProjectReset()
 {
     if (_panel) {
         _panel->clearUndoRedoStack();
+    }
+    if (_gui) {
+        PanelWidget* editors[2] = { _gui->getCurveEditor(), _gui->getDopeSheetEditor() };
+        for (PanelWidget* editor : editors) {
+            QUndoStack* stack = editor ? editor->getUndoStack() : nullptr;
+            if (stack) {
+                stack->clear();
+            }
+        }
     }
 }
 
@@ -287,12 +301,70 @@ ProjectGui::save(Archive & archive) const
 template void ProjectGui::save<boost::archive::xml_oarchive>(boost::archive::xml_oarchive & archive) const;
 template void ProjectGui::save<PortableBinaryOArchive>(PortableBinaryOArchive & archive) const;
 
+// restores the settings of a Viewer
+static void
+restoreViewerData(Gui* gui,
+                  ViewerInstance* viewer,
+                  const ViewerData& data,
+                  double leftBound,
+                  double rightBound)
+{
+    ViewerTab* tab = gui->getViewerTabForInstance(viewer);
+    if (!tab) {
+        return;
+    }
+    tab->restoreProjection(data.zoomLeft, data.zoomBottom, data.zoomFactor, 1.);
+    tab->setChannels(data.channels);
+    tab->setColorSpace(data.colorSpace);
+    tab->setGain(data.gain);
+    tab->setGamma(data.gamma);
+    tab->setUserRoIEnabled(data.userRoIenabled);
+    tab->setAutoContrastEnabled(data.autoContrastEnabled);
+    tab->setUserRoI(data.userRoI);
+    tab->setClipToProject(data.isClippedToProject);
+    tab->setRenderScaleActivated(data.renderScaleActivated);
+    tab->setMipmapLevel(data.mipmapLevel);
+    tab->setCompositingOperator( (ViewerCompositingOperatorEnum)data.wipeCompositingOp );
+    tab->setZoomOrPannedSinceLastFit(data.zoomOrPanSinceLastFit);
+    tab->setTopToolbarVisible(data.topToolbarVisible);
+    tab->setLeftToolbarVisible(data.leftToolbarVisible);
+    tab->setRightToolbarVisible(data.rightToolbarVisible);
+    tab->setPlayerVisible(data.playerVisible);
+    tab->setInfobarVisible(data.infobarVisible);
+    tab->setTimelineVisible(data.timelineVisible);
+    tab->setCheckerboardEnabled(data.checkerboardEnabled);
+    tab->setFullFrameProcessing(data.isFullFrameProcessEnabled);
+    if ( !data.layerName.empty() ) {
+        tab->setCurrentLayers( QString::fromUtf8( data.layerName.c_str() ), QString::fromUtf8( data.alphaLayerName.c_str() ) );
+    }
+
+    if (data.isPauseEnabled[0] && data.isPauseEnabled[1]) {
+        tab->setViewerPaused(true, true);
+    } else if (data.isPauseEnabled[0] && !data.isPauseEnabled[1]) {
+        tab->setViewerPaused(true, false);
+    }
+    if (data.aChoice >= 0) {
+        tab->setInputA(data.aChoice);
+    }
+    if (data.bChoice >= 0) {
+        tab->setInputB(data.bChoice);
+    }
+    if (data.version >= VIEWER_DATA_REMOVES_FRAME_RANGE_LOCK) {
+        tab->setFrameRange(data.leftBound, data.rightBound);
+        tab->setFrameRangeEdited(leftBound != data.leftBound || rightBound != data.rightBound);
+    } else {
+        tab->setFrameRange(leftBound, rightBound);
+        tab->setFrameRangeEdited(false);
+    }
+    if (!data.fpsLocked) {
+        tab->setDesiredFps(data.fps);
+    }
+    tab->setFPSLocked(data.fpsLocked);
+} // restoreViewerData
+
 static
 void
 loadNodeGuiSerialization(Gui* gui,
-                         const std::map<std::string, ViewerData > & viewersProjections,
-                         double leftBound,
-                         double rightBound,
                          const NodeGuiSerialization& serialization)
 {
     const std::string & name = serialization.getFullySpecifiedName();
@@ -342,68 +414,13 @@ loadNodeGuiSerialization(Gui* gui,
         }
     }
 
-    ViewerInstance* viewer = nGui->getNode()->isEffectViewer();
-    if (viewer) {
-        std::map<std::string, ViewerData >::const_iterator found = viewersProjections.find(name);
-        if ( found != viewersProjections.end() ) {
-            ViewerTab* tab = gui->getApp()->getGui()->getViewerTabForInstance(viewer);
-            tab->setProjection(found->second.zoomLeft, found->second.zoomBottom, found->second.zoomFactor, 1.);
-            tab->setChannels(found->second.channels);
-            tab->setColorSpace(found->second.colorSpace);
-            tab->setGain(found->second.gain);
-            tab->setGamma(found->second.gamma);
-            tab->setUserRoIEnabled(found->second.userRoIenabled);
-            tab->setAutoContrastEnabled(found->second.autoContrastEnabled);
-            tab->setUserRoI(found->second.userRoI);
-            tab->setClipToProject(found->second.isClippedToProject);
-            tab->setRenderScaleActivated(found->second.renderScaleActivated);
-            tab->setMipmapLevel(found->second.mipmapLevel);
-            tab->setCompositingOperator( (ViewerCompositingOperatorEnum)found->second.wipeCompositingOp );
-            tab->setZoomOrPannedSinceLastFit(found->second.zoomOrPanSinceLastFit);
-            tab->setTopToolbarVisible(found->second.topToolbarVisible);
-            tab->setLeftToolbarVisible(found->second.leftToolbarVisible);
-            tab->setRightToolbarVisible(found->second.rightToolbarVisible);
-            tab->setPlayerVisible(found->second.playerVisible);
-            tab->setInfobarVisible(found->second.infobarVisible);
-            tab->setTimelineVisible(found->second.timelineVisible);
-            tab->setCheckerboardEnabled(found->second.checkerboardEnabled);
-            tab->setFullFrameProcessing(found->second.isFullFrameProcessEnabled);
-            if ( !found->second.layerName.empty() ) {
-                tab->setCurrentLayers( QString::fromUtf8( found->second.layerName.c_str() ), QString::fromUtf8( found->second.alphaLayerName.c_str() ) );
-            }
-
-            if (found->second.isPauseEnabled[0] && found->second.isPauseEnabled[1]) {
-                tab->setViewerPaused(true, true);
-            } else if (found->second.isPauseEnabled[0] && !found->second.isPauseEnabled[1]) {
-                tab->setViewerPaused(true, false);
-            }
-            if (found->second.aChoice >= 0) {
-                tab->setInputA(found->second.aChoice);
-            }
-            if (found->second.bChoice >= 0) {
-                tab->setInputB(found->second.bChoice);
-            }
-            if (found->second.version >= VIEWER_DATA_REMOVES_FRAME_RANGE_LOCK) {
-                tab->setFrameRange(found->second.leftBound, found->second.rightBound);
-                tab->setFrameRangeEdited(leftBound != found->second.leftBound || rightBound != found->second.rightBound);
-            } else {
-                tab->setFrameRange(leftBound, rightBound);
-                tab->setFrameRangeEdited(false);
-            }
-            if (!found->second.fpsLocked) {
-                tab->setDesiredFps(found->second.fps);
-            }
-            tab->setFPSLocked(found->second.fpsLocked);
-        }
-    }
-
     if ( serialization.isSelected() ) {
         gui->getNodeGraph()->selectNode(nGui, true);
     }
 
     const std::list<NodeGuiSerializationPtr> & nodesGuiSerialization = serialization.getChildren();
     for (std::list<NodeGuiSerializationPtr>::const_iterator it = nodesGuiSerialization.begin(); it != nodesGuiSerialization.end(); ++it) {
-        loadNodeGuiSerialization(gui, viewersProjections, leftBound, rightBound, **it);
+        loadNodeGuiSerialization(gui, **it);
     }
 } // loadNodeGuiSerialization
 
@@ -414,15 +431,20 @@ ProjectGui::load(bool isAutosave,  Archive & archive)
     ProjectGuiSerialization obj;
 
     archive >> boost::serialization::make_nvp("ProjectGui", obj);
+    restore(isAutosave, obj);
+}
 
-    const std::map<std::string, ViewerData > & viewersProjections = obj.getViewersProjections();
-    double leftBound, rightBound;
-    _project.lock()->getFrameRange(&leftBound, &rightBound);
+// explicit template instantiations
+template void ProjectGui::load<boost::archive::xml_iarchive>(bool isAutosave, boost::archive::xml_iarchive & archive);
+template void ProjectGui::load<PortableBinaryIArchive>(bool isAutosave, PortableBinaryIArchive & archive);
 
-
+void
+ProjectGui::restore(bool isAutosave,
+                    const ProjectGuiSerialization& obj)
+{
     const std::list<NodeGuiSerialization> & nodesGuiSerialization = obj.getSerializedNodesGui();
     for (std::list<NodeGuiSerialization>::const_iterator it = nodesGuiSerialization.begin(); it != nodesGuiSerialization.end(); ++it) {
-        loadNodeGuiSerialization(_gui, viewersProjections, leftBound, rightBound,  *it);
+        loadNodeGuiSerialization(_gui, *it);
     }
 
 
@@ -490,6 +512,11 @@ ProjectGui::load(bool isAutosave,  Archive & archive)
                 assert(nodeGui);
                 if (nodeGui) {
                     nodeGui->setVisibleSettingsPanel(true, isMinimized, hideUnmodified);
+                    // a panel that was already open keeps its own state otherwise
+                    NodeSettingsPanel* panel = nodeGui->getSettingPanel();
+                    if (panel) {
+                        panel->restoreHideUnmodifiedState(hideUnmodified);
+                    }
                 }
             }
         }
@@ -514,7 +541,27 @@ ProjectGui::load(bool isAutosave,  Archive & archive)
             _gui->getApp()->appendToScriptEditor("ProjectGui::load(): " + err);
         }
     }
+    // a project of Natron 2.5 or older calls the text as Natron 2.5 did, whatever it is
+    const bool functionNameOnly = !getInternalProject()->isLoadingProjectOlderThan26();
     for (std::list<PythonPanelSerializationPtr>::const_iterator it = pythonPanels.begin(); it != pythonPanels.end(); ++it) {
+        // the function that creates the panel, read from the project: a name, never code to run
+        if ( functionNameOnly && !NATRON_PYTHON_NAMESPACE::isPythonFunctionName( (*it)->pythonFunction ) ) {
+            _gui->getApp()->appendToScriptEditor( "The Python panel " + (*it)->name + " is not restored: " + (*it)->pythonFunction +
+                                                  " is not a function name (such as createMyPanel or myModule.createMyPanel)" );
+            continue;
+        }
+        // and a function defined in Python, as registerPythonPanel() asks: no other callable (a built-in function, a
+        // method of the API, such as one that quits Natron or closes the project)
+        if (functionNameOnly) {
+            const std::string check = "if not __import__('inspect').isfunction(" + (*it)->pythonFunction + "):\n"
+                                      "    raise TypeError('not a function defined in Python')\n";
+            std::string err;
+            if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(check, &err, 0) ) {
+                _gui->getApp()->appendToScriptEditor( "The Python panel " + (*it)->name + " is not restored: " + (*it)->pythonFunction +
+                                                      " is not a function defined in Python\n" + err );
+                continue;
+            }
+        }
         std::string script = (*it)->pythonFunction + "()\n";
         std::string err, output;
         if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, &output) ) {
@@ -524,18 +571,30 @@ ProjectGui::load(bool isAutosave,  Archive & archive)
                 _gui->getApp()->appendToScriptEditor(output);
             }
         }
+        // the panel that the function registered: by its label, which ProjectGuiSerialization::initialize() saves, or
+        // else by its script name (the tabs are registered by script name), so that a panel whose script name is the
+        // label of another doesn't get its data
         const RegisteredTabs& registeredTabs = _gui->getRegisteredTabs();
-        RegisteredTabs::const_iterator found = registeredTabs.find( (*it)->name );
-        if ( found != registeredTabs.end() ) {
-            NATRON_PYTHON_NAMESPACE::PyPanel* panel = dynamic_cast<NATRON_PYTHON_NAMESPACE::PyPanel*>(found->second.first);
-            if (panel) {
-                panel->restore( QString::fromUtf8( (*it)->userData.c_str() ) );
-                for (std::list<KnobSerializationPtr>::iterator it2 = (*it)->knobs.begin(); it2 != (*it)->knobs.end(); ++it2) {
-                    NATRON_PYTHON_NAMESPACE::Param* param = panel->getParam( QString::fromUtf8( (*it2)->getName().c_str() ) );
-                    if (param) {
-                        param->getInternalKnob()->clone( (*it2)->getKnob() );
-                        delete param;
-                    }
+        NATRON_PYTHON_NAMESPACE::PyPanel* panel = 0;
+        for (RegisteredTabs::const_iterator found = registeredTabs.begin(); found != registeredTabs.end() && !panel; ++found) {
+            NATRON_PYTHON_NAMESPACE::PyPanel* isPanel = dynamic_cast<NATRON_PYTHON_NAMESPACE::PyPanel*>(found->second.first);
+            if ( isPanel && (isPanel->getLabel() == (*it)->name) ) {
+                panel = isPanel;
+            }
+        }
+        if (!panel) {
+            RegisteredTabs::const_iterator found = registeredTabs.find( (*it)->name );
+            if ( found != registeredTabs.end() ) {
+                panel = dynamic_cast<NATRON_PYTHON_NAMESPACE::PyPanel*>(found->second.first);
+            }
+        }
+        if (panel) {
+            panel->restore( QString::fromUtf8( (*it)->userData.c_str() ) );
+            for (std::list<KnobSerializationPtr>::iterator it2 = (*it)->knobs.begin(); it2 != (*it)->knobs.end(); ++it2) {
+                NATRON_PYTHON_NAMESPACE::Param* param = panel->getParam( QString::fromUtf8( (*it2)->getName().c_str() ) );
+                if (param) {
+                    param->getInternalKnob()->clone( (*it2)->getKnob() );
+                    delete param;
                 }
             }
         }
@@ -544,22 +603,43 @@ ProjectGui::load(bool isAutosave,  Archive & archive)
     // we have to give the tr() context explicitly due to a bug in lupdate
     _gui->getApp()->updateProjectLoadStatus( QObject::tr("Restoring layout", "ProjectGui") );
 
+    // the histograms, by their saved names (empty in the files of Natron 2.5 and older: histogram1, histogram2...), in
+    // the pane of the Viewers, before the layout, which finds them by those names and moves them to their panes
+    const std::list<std::string> & histograms = obj.getHistograms();
+    std::list<Histogram*> restoredHistograms;
+    for (std::list<std::string>::const_iterator it = histograms.begin(); it != histograms.end(); ++it) {
+        Histogram* h = _gui->addNewHistogram(*it);
+        _gui->appendTabToDefaultViewerPane(h, h);
+        restoredHistograms.push_back(h);
+    }
+
     // For auto-saves, always load the workspace. A project saved in background mode from a file without one (a
     // Python project, see Project::saveProjectInternal()) has none: keep the current one.
     const bool hasWorkspace = obj.getVersion() < PROJECT_GUI_SERIALIZATION_MAJOR_OVERHAUL || !obj.getGuiLayout()._windows.empty();
     bool loadWorkspace = hasWorkspace && ( isAutosave || appPTR->getCurrentSettings()->getLoadProjectWorkspce() );
     if (loadWorkspace) {
         _gui->restoreLayout( true, obj.getVersion() < PROJECT_GUI_SERIALIZATION_MAJOR_OVERHAUL, obj.getGuiLayout() );
+        // a histogram that the layout doesn't place (renamed by addNewHistogram(), or missing from the layout) goes back
+        // to the pane of the Viewers
+        for (std::list<Histogram*>::const_iterator it = restoredHistograms.begin(); it != restoredHistograms.end(); ++it) {
+            if ( !(*it)->getParentPane() ) {
+                _gui->appendTabToDefaultViewerPane(*it, *it);
+            }
+        }
     }
 
-    ///restore the histograms
-    const std::list<std::string> & histograms = obj.getHistograms();
-    for (std::list<std::string>::const_iterator it = histograms.begin(); it != histograms.end(); ++it) {
-        Histogram* h = _gui->addNewHistogram();
-        h->setObjectName( QString::fromUtf8( (*it).c_str() ) );
-        //move it by default to the viewer pane, before restoring the layout anyway which
-        ///will relocate it correctly
-        _gui->appendTabToDefaultViewerPane(h, h);
+    // the Viewers, by the fully qualified names that ProjectGuiSerialization::initialize() saves (the script names of the
+    // Viewers at the top level, the only ones that the files of Natron 2.5 and older restore); after the layout, which sizes them (see
+    // ViewerTab::restoreProjection())
+    const std::map<std::string, ViewerData > & viewersProjections = obj.getViewersProjections();
+    double leftBound, rightBound;
+    _project.lock()->getFrameRange(&leftBound, &rightBound);
+    for (std::map<std::string, ViewerData >::const_iterator it = viewersProjections.begin(); it != viewersProjections.end(); ++it) {
+        NodePtr node = getInternalProject()->getNodeByFullySpecifiedName(it->first);
+        ViewerInstance* viewer = node ? node->isEffectViewer() : 0;
+        if (viewer) {
+            restoreViewerData(_gui, viewer, it->second, leftBound, rightBound);
+        }
     }
 
     if (obj.getVersion() < PROJECT_GUI_SERIALIZATION_NODEGRAPH_ZOOM_TO_POINT) {
@@ -568,11 +648,7 @@ ProjectGui::load(bool isAutosave,  Archive & archive)
 
     _gui->getScriptEditor()->setInputScript( QString::fromUtf8( obj.getInputScript().c_str() ) );
     _gui->centerAllNodeGraphsWithTimer();
-} // load
-
-// explicit template instantiations
-template void ProjectGui::load<boost::archive::xml_iarchive>(bool isAutosave, boost::archive::xml_iarchive & archive);
-template void ProjectGui::load<PortableBinaryIArchive>(bool isAutosave, PortableBinaryIArchive & archive);
+} // restore
 
 NodesGuiList
 ProjectGui::getVisibleNodes() const

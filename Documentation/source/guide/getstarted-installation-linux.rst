@@ -168,3 +168,11 @@ Other ways to install Natron
 Natron is also available on `Flathub <https://flathub.org/apps/fr.natron.Natron>`_
 (``flatpak install flathub fr.natron.Natron``). This package is maintained
 separately, and may be older than the latest release.
+
+Some Linux distributions package Natron and its OpenFX plug-ins separately
+(for example ``openfx-io``, ``openfx-misc``, ``openfx-arena`` and
+``openfx-gmic``). Install the plug-in packages too: without them, Natron has
+almost no nodes, and reading a file fails with "Could not find a decoder to
+read ... file format". The binaries downloaded from the Natron website include
+all these plug-ins. Asked on the pixls.us forum: `"Read" node creating error
+<https://discuss.pixls.us/t/read-node-creating-error/32153>`__, by dreamIIx.

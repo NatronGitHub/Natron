@@ -33,6 +33,12 @@ Functions
 - def :meth:`setNextTabCurrent<NatronGui.PyTabWidget.setNextTabCurrent>` ()
 - def :meth:`splitHorizontally<NatronGui.PyTabWidget.splitHorizontally>` ()
 - def :meth:`splitVertically<NatronGui.PyTabWidget.splitVertically>` ()
+- def :meth:`getSplitterOrientation<NatronGui.PyTabWidget.getSplitterOrientation>` ()
+- def :meth:`getSplitterSizes<NatronGui.PyTabWidget.getSplitterSizes>` ()
+- def :meth:`setSplitterSizes<NatronGui.PyTabWidget.setSplitterSizes>` (sizes)
+- def :meth:`isFloating<NatronGui.PyTabWidget.isFloating>` ()
+- def :meth:`getWindowGeometry<NatronGui.PyTabWidget.getWindowGeometry>` ()
+- def :meth:`setWindowGeometry<NatronGui.PyTabWidget.setWindowGeometry>` (x,y,width,height)
 
 .. _pyTabWidget.details:
 
@@ -74,9 +80,8 @@ Managing tabs
 To insert tabs in the TabWidget you can call either :func:`appendTab(tab)<NatronGui.PyTabWidget.appendTab>`
 or :func:`insertTab(index,tab)<NatronGui.PyTabWidget.insertTab>`.
 
-.. warning::
-
-    Note that to insert a tab, it must be first removed from the tab into which it was.
+A tab that is in another pane is first removed from it, as with
+:func:`moveTab(tab,pane)<NatronGui.GuiApp.moveTab>`; a tab that is already in this pane stays where it is.
 
 To remove a tab, use the function :func:`removeTab(tab)<NatronGui.PyTabWidget.removeTab>` on the parent :doc:`PyTabWidget`
 
@@ -106,7 +111,8 @@ Member functions description
 
     :param tab: `QWidget <https://doc.qt.io/qtforpython-6/PySide6/QtWidgets/QWidget.html>`_
 
-Appends a new tab to the tab widget and makes it current.
+Appends a new tab to the tab widget and makes it current. A *tab* of another pane is removed from it first.
+Returns False if *tab* is already in this pane, which then does not change.
 
 
 
@@ -126,8 +132,11 @@ Closes this pane, effectively destroying it. Note that all tabs will not be dest
 moved to another existing pane. The pane loses its script name: the *app.<name>* attribute goes away,
 and a new pane may take the name. Don't use this object any more: the pane is deleted when Natron next
 processes its events, and from then on any function of this object (and of the other
-:doc:`PyTabWidget` objects of this pane) raises :class:`RuntimeError`. Up to Natron 2.5, they used
-the deleted pane, which could crash Natron.
+:doc:`PyTabWidget` objects of this pane) raises :class:`RuntimeError`.
+
+.. versionchanged:: 2.6
+   The functions raise :class:`RuntimeError` once the pane is closed. Up to Natron 2.5, they used the
+   deleted pane, which could crash Natron.
 
 .. warning::
 
@@ -189,7 +198,8 @@ Returns the name of the tab at the given *index* if it exists or an empty string
     :param tab: `QWidget <https://doc.qt.io/qtforpython-6/PySide6/QtWidgets/QWidget.html>`_
     :param index: :class:`int`
 
-Inserts the given *tab* at the given *index* in this tab-widget.
+Inserts the given *tab* at the given *index* in this tab-widget. A *tab* of another pane is removed from it
+first; a *tab* already in this pane stays where it is.
 
 
 .. method:: PyTabWidget.removeTab(tab)
@@ -236,3 +246,64 @@ Splits this pane into 2 horizontally-separated panes. The new pane will be retur
     :rtype: :class:`PyTabWidget<NatronGui.PyTabWidget>`
 
 Splits this pane into 2 vertically-separated panes. The new pane will be returned.
+
+.. method:: PyTabWidget.getSplitterOrientation()
+
+    :rtype: :class:`NatronEngine.Natron.OrientationEnum`
+
+    Returns the orientation of the splitter that holds this pane and the pane beside it:
+    *eOrientationHorizontal* when they are side by side (after
+    :meth:`splitHorizontally()<NatronGui.PyTabWidget.splitHorizontally>`), *eOrientationVertical* when one is
+    above the other. Raises :class:`RuntimeError` if the pane fills its window (it is not in a splitter).
+
+    .. versionadded:: 2.6
+
+.. method:: PyTabWidget.getSplitterSizes()
+
+    :rtype: :class:`list` of :class:`int`
+
+    Returns the sizes, in pixels, of the two sides of the splitter that holds this pane (the left side
+    or the top one first). Raises :class:`RuntimeError` if the pane fills its window (it is not in a
+    splitter).
+
+    .. versionadded:: 2.6
+
+.. method:: PyTabWidget.setSplitterSizes(sizes)
+
+    :param sizes: :class:`list` of :class:`int`
+
+    Sets the sizes of the two sides of the splitter that holds this pane (see
+    :meth:`getSplitterSizes()<NatronGui.PyTabWidget.getSplitterSizes>`): the splitter shares its size in
+    their ratio. Raises :class:`ValueError` unless *sizes* has two positive sizes, and :class:`RuntimeError`
+    if the pane fills its window.
+
+    .. versionadded:: 2.6
+
+.. method:: PyTabWidget.isFloating()
+
+    :rtype: :class:`bool`
+
+    Returns whether this pane is in a floating window (see :meth:`floatPane()<NatronGui.PyTabWidget.floatPane>`).
+
+    .. versionadded:: 2.6
+
+.. method:: PyTabWidget.getWindowGeometry()
+
+    :rtype: :class:`list` of :class:`int`
+
+    Returns the position and the size of the window of this pane, the main window or a floating
+    window, as ``[x, y, width, height]``.
+
+    .. versionadded:: 2.6
+
+.. method:: PyTabWidget.setWindowGeometry(x, y, width, height)
+
+    :param x: :class:`int`
+    :param y: :class:`int`
+    :param width: :class:`int`
+    :param height: :class:`int`
+
+    Moves and resizes the window of this pane (see :meth:`getWindowGeometry()<NatronGui.PyTabWidget.getWindowGeometry>`).
+    Raises :class:`ValueError` if the size is not positive.
+
+    .. versionadded:: 2.6

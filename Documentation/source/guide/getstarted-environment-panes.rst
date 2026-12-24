@@ -129,12 +129,10 @@ Moving, splitting and floating panels
 
 - Drop it on the tabs of another pane, or in the middle of that pane, to add
   it there as a new tab.
-- Drop it near the right or bottom edge of a pane to split that pane, and
-  to put the panel in the new half, on that side. A frame shows where the
-  panel will go before you drop it. Dropping it near the left or top edge
-  does not work that way: the pane is split, but the panel joins the pane
-  that was there, and the new pane, on its right or below it, stays
-  empty.
+- Drop it near an edge of a pane to split that pane, and to put the panel
+  in the new half, on that side. A frame shows where the panel will go
+  before you drop it. A pane that has no panel is not split: the panel
+  goes into it wherever you drop it.
 - Drop it outside any pane, even outside the Natron window, to float it in a
   new window.
 
@@ -218,6 +216,27 @@ Auto-declared variables
   variables that Natron declares for the nodes and parameters of the
   project, such as ``app1.Read1``.
 
+.. _paste-python:
+
+Python can also come from the clipboard or from a drop. When you press
+:kbd:`Ctrl+V` (:kbd:`Cmd+V` on macOS) in a Viewer, or in the Node Graph when
+the clipboard holds no copied nodes:
+
+- text that is the name of an existing ``.py`` file shows a dialog with
+  the file's path and its text, and **OK** runs the text shown; **Cancel**
+  runs nothing;
+- text that is the name of a project saved as Python with another
+  extension, such as ``.ntp``, adds the project's text to the input area,
+  after what it already holds, for you to read and run: nothing runs;
+- text that is the name of any other existing file opens it, as a drop
+  would: a project opens, an image gets a Read node;
+- any other text runs as Python in the current project, but only after the
+  same dialog has shown it and you have pressed **OK** (a copy of nodes
+  never runs).
+
+A ``.py`` file dropped onto Natron's window runs at once, without a dialog,
+and a project saved as Python opens as a project.
+
 Every Python script that runs in Natron's interface, not only those of the
 Script Editor, prints to the output area, callbacks and PyPlugs included.
 Natron's other messages go to the terminal that started it, on Linux and
@@ -240,15 +259,18 @@ The Project Settings
 
 The Project Settings panel holds the settings of the whole project. Its
 **Settings** tab has the project paths, the project format, the frame range
-and the frame rate, the **Auto Previews** of the Node Graph, **GPU
-Rendering** and **Natron 2.5 Alpha to Color**; the **Views** tab, the views
+and the frame rate, the **Auto Previews** of the Node Graph and **GPU
+Rendering**; the **Views** tab, the views
 of a stereo or multi-view project; the **Layers** tab, the default layers;
 the **LUT** tab, the color spaces of 8-bit, 16-bit and floating-point
 images; the **Info** tab, information about the project file (its name,
 path, authors and dates, and comments); and the **Python** tab, the
 project's Python callbacks. Open it with **Display > Show Project
 Settings...**, or press :kbd:`S` with the mouse over the Node Graph: it opens
-in the Properties bin, like the properties of a node.
+in the Properties bin, like the properties of a node. A project that opens
+with :ref:`Natron 2.5 Alpha to Color <project-natron25-alpha-to-color>` on,
+such as a project from Natron 2.5, also shows that setting in the Settings
+tab.
 
 The settings are described in :ref:`compositing-projects-setup`, the views
 in :doc:`compositing-stereo`, and the callbacks in :ref:`callbacks` in the

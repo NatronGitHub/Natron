@@ -51,7 +51,7 @@ for redo_keys in REDO_KEYS:
 
 # Several edits typed: Ctrl+Z undoes them one by one, never the committed value
 w = param_field("tPlain", count=1)
-field_keys(w, "End,5,Home,1")
+field_keys(w, ",".join([line_end_key(), "5", line_start_key(), "1"]))
 typed = w.text()
 field_keys(w, "Ctrl+Z")
 field_keys(w, "Ctrl+Z")
@@ -143,11 +143,8 @@ check(text.get() == "abc", "the text field committed at the focus out: %r" % tex
 # A dialog's field keeps its own text undo: Ctrl+Z in the rename dialog undoes nothing in the main window
 dot_node = dot("Renamed", 0, 0)
 app.selectNode(dot_node, True)
-NatronGuiTest.sendKey("NodeGraph", "N")
-wait_idle()
-dialogs = rename_dialogs()
-check(len(dialogs) == 1, "N did not open the rename dialog: %r" % dialogs)
-dialog_field = dialogs[0].findChild(QtWidgets.QLineEdit)
+rename_dialog = open_rename_dialog()  # kept: PySide deletes a top-level widget whose last reference goes
+dialog_field = rename_dialog.findChild(QtWidgets.QLineEdit)
 dialog_field.setObjectName("f_rename")
 step = undo_action_text()
 field_keys(dialog_field, "Ctrl+Z")

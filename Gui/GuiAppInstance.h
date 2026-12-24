@@ -50,21 +50,13 @@ public:
     ViewerTab* viewerUI;
     NodePtr viewerNodeInternal;
     NodeGuiPtr viewerNode;
-#ifndef NATRON_ENABLE_IO_META_NODES
-    std::map<std::string, NodePtr> readerNodes;
-#else
     NodePtr readerNode;
-#endif
 
     FileDialogPreviewProvider()
         : viewerUI(0)
         , viewerNodeInternal()
         , viewerNode()
-#ifndef NATRON_ENABLE_IO_META_NODES
-        , readerNodes()
-#else
         , readerNode()
-#endif
     {}
 };
 
@@ -142,6 +134,8 @@ public:
                                               bool* stopAsking) OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual void loadProjectGui(bool isAutosave,  boost::archive::xml_iarchive & archive) const OVERRIDE FINAL;
     virtual void loadProjectGui(bool isAutosave,  PortableBinaryIArchive & archive) const OVERRIDE FINAL;
+    virtual void loadProjectGui(const ProjectGuiSerialization& obj) const OVERRIDE FINAL;
+    virtual bool getProjectGuiSerialization(ProjectGuiSerialization* obj) const OVERRIDE FINAL;
     virtual void saveProjectGui(boost::archive::xml_oarchive & archive) OVERRIDE FINAL;
     virtual void saveProjectGui(PortableBinaryOArchive & archive) OVERRIDE FINAL;
     virtual void notifyRenderStarted(const QString & sequenceName,
@@ -227,6 +221,8 @@ public Q_SLOTS:
     virtual bool isDraftRenderEnabled() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual void setDraftRenderEnabled(bool b) OVERRIDE FINAL;
     virtual bool isRenderStatsActionChecked() const OVERRIDE FINAL;
+    // a copy (Python's app.saveProjectCopy()) includes a parameter's edit kept in an inactive window, as save()
+    virtual bool saveTemp(const std::string& filename, ProjectFileFormatEnum format = eProjectFileFormatNone) OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool save(const std::string& filename, ProjectFileFormatEnum format = eProjectFileFormatNone) OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool saveAs(const std::string& filename, ProjectFileFormatEnum format = eProjectFileFormatNone) OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual AppInstancePtr loadProject(const std::string& filename,

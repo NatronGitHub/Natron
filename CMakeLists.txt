@@ -88,8 +88,16 @@ else()
 endif()
 set(NATRON_OCIO_CONFIGS_DIR "${NATRON_DEFAULT_OCIO_CONFIGS_DIR}" CACHE PATH
     "directory containing the OpenColorIO-Configs to bundle and install (https://github.com/NatronGitHub/OpenColorIO-Configs); empty: none")
-set(NATRON_OCIO_CONFIGS "blender;natron;nuke-default" CACHE STRING
+# (blender, Natron 2.5's default, is no longer bundled: it is a release asset of OpenColorIO-Configs;
+# a build directory whose cache has the old default list gets the new one)
+set(NATRON_OCIO_CONFIGS "natron;nuke-default" CACHE STRING
     "OpenColorIO configs from NATRON_OCIO_CONFIGS_DIR to bundle and install")
+if(NATRON_OCIO_CONFIGS STREQUAL "blender;natron;nuke-default")
+    # the default of a build directory configured before blender was dropped
+    set(NATRON_OCIO_CONFIGS "natron;nuke-default" CACHE STRING
+        "OpenColorIO configs from NATRON_OCIO_CONFIGS_DIR to bundle and install" FORCE)
+    message(STATUS "NATRON_OCIO_CONFIGS: the old default \"blender;natron;nuke-default\" is now \"natron;nuke-default\"")
+endif()
 
 # Install directories, relative to CMAKE_INSTALL_PREFIX. Defaults depend on the layout;
 # each one can be overridden with -D<name>=<dir>. They are STRING, not PATH: CMake would turn
@@ -176,6 +184,14 @@ set(NATRON_BUILD_DATE "" CACHE STRING
     "UTC date of a SNAPSHOT build, YYYYMMDD, that the update check compares with the weekly builds' (empty: unknown)")
 set(NATRON_CUSTOM_BUILD_USER_NAME "" CACHE STRING
     "for a CUSTOM build, the name shown instead of the version (\"Natron for <name>\")")
+# The commits of Global/GitVersion.h (Natron -v, the About window, the saved projects): empty,
+# Natron's are those of the checkout at build time; only the build farm sets them
+# (tools/jenkins/build-natron.sh: those of the packages, and the plug-ins' commits).
+set(NATRON_GIT_BRANCH "" CACHE STRING "the branch that Natron reports (empty: the checkout's, at build time)")
+set(NATRON_GIT_COMMIT "" CACHE STRING "the commit that Natron reports (empty: the checkout's HEAD, at build time)")
+foreach(_plugin IO MISC ARENA GMIC)
+    set(NATRON_${_plugin}_GIT_COMMIT "" CACHE STRING "the commit of the bundled openfx-${_plugin} plug-ins that the About window shows (empty: none)")
+endforeach()
 
 # Build options: assertions, fast math, sanitizers, coverage.
 option(NATRON_NO_ASSERTIONS
@@ -605,7 +621,24 @@ elseif(NOT NATRON_CUSTOM_BUILD_USER_NAME STREQUAL "")
 endif()
 
 
+# Global/GitVersion.h, generated at every build (cmake/NatronGitVersion.cmake writes it only when
+# it changes: a new commit recompiles only the files that include it). Its directory comes before
+# every other include directory, so that a Global/GitVersion.h left in the source tree by an older
+# package build is never used. NatronEngine and NatronGui depend on the target.
+find_package(Git QUIET)
+set(NATRON_GIT_VERSION_DIR "${PROJECT_BINARY_DIR}/GitVersion")
+add_custom_target(NatronGitVersion
+    COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}" "-DOUTPUT=${NATRON_GIT_VERSION_DIR}/Global/GitVersion.h"
+        "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}" "-DNATRON_GIT_BRANCH=${NATRON_GIT_BRANCH}" "-DNATRON_GIT_COMMIT=${NATRON_GIT_COMMIT}"
+        "-DIO_GIT_COMMIT=${NATRON_IO_GIT_COMMIT}" "-DMISC_GIT_COMMIT=${NATRON_MISC_GIT_COMMIT}"
+        "-DARENA_GIT_COMMIT=${NATRON_ARENA_GIT_COMMIT}" "-DGMIC_GIT_COMMIT=${NATRON_GMIC_GIT_COMMIT}"
+        -P "${PROJECT_SOURCE_DIR}/cmake/NatronGitVersion.cmake"
+    BYPRODUCTS "${NATRON_GIT_VERSION_DIR}/Global/GitVersion.h"
+    VERBATIM)
+include_directories(BEFORE "${NATRON_GIT_VERSION_DIR}")
+
 add_subdirectory(Engine)
+add_subdirectory(GuiRecorder)
 
 add_subdirectory(PythonBin)
 

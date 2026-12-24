@@ -42,7 +42,9 @@
 //   or its "fetch" parameter changed (#2201), and counts the images it got ("InputFetcher.fetched") and the fetches
 //   that failed ("InputFetcher.fetchFailed"); output = Source.
 // Counters ("<label>.*", the label is GLDraw, GLDrawXY, GLDrawNeeded or GLDrawMasked): glRenders, cpuRenders, attach,
-// detach, and textureFailed (a clipLoadTexture or clipGetImage of mode 0 or 1 that failed).
+// detach, and textureFailed (a clipLoadTexture or clipGetImage of mode 0 or 1 that failed); attachData, the attachments
+// whose outArgs have Natron's context data (kNatronOfxImageEffectPropOpenGLContextData, ofxNatron.h, left NULL), and
+// detachData, the detachments whose inArgs give it back (NULL).
 // A test can give a function that the next kOfxActionDestroyInstance of one of them calls, once
 // (NatronTestPluginSetGLDrawDestroyHook(), e.g. what a dialog opened there would do: run the host's event loop, #2133).
 
@@ -657,11 +659,24 @@ pluginMain(const char* action,
     }
     if (std::strcmp(action, kOfxActionOpenGLContextAttached) == 0) {
         natronTestIncrementCounter(label + ".attach");
+        // Natron's context data (ofxNatron.h) is in outArgs. The plug-in leaves it NULL: a plug-in with context data
+        // is attached to several contexts at once (HostSupport's OpenGL::Attachment), which the other tests don't want
+        void* contextData = 0;
+        if ( outArgs &&
+             (gPropSuite->propGetPointer(outArgs, kNatronOfxImageEffectPropOpenGLContextData, 0, &contextData) == kOfxStatOK) ) {
+            natronTestIncrementCounter(label + ".attachData");
+        }
 
         return kOfxStatOK;
     }
     if (std::strcmp(action, kOfxActionOpenGLContextDetached) == 0) {
         natronTestIncrementCounter(label + ".detach");
+        void* contextData = 0;
+        if ( inArgs &&
+             (gPropSuite->propGetPointer(inArgs, kNatronOfxImageEffectPropOpenGLContextData, 0, &contextData) == kOfxStatOK) &&
+             !contextData ) {
+            natronTestIncrementCounter(label + ".detachData");
+        }
 
         return kOfxStatOK;
     }

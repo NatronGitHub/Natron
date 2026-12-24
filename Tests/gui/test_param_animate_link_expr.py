@@ -1,7 +1,8 @@
 # Properties panel (#2316, https://github.com/NatronGitHub/Natron/issues/2316): the right-click menu of a
 # parameter, as the user uses it: Set Key and Remove Key (and the key that typing a value adds to an animated
 # parameter), Remove animation, Copy Link and Paste Link, Unlink, Remove Alias link, Set expression... in the
-# expression dialog, Clear expression and Reset to default, each with its undo and redo in the panel.
+# expression dialog, Clear expression and Reset to default, each with its undo and redo in the panel. Typing in the
+# expression dialog prints no Python traceback.
 import NatronGuiTest
 from natrontest import *
 
@@ -17,6 +18,7 @@ expr = node.createDoubleParam("tExpr", "Expression")
 reset = node.createDoubleParam("tReset", "Reset")
 alias_master = node.createDoubleParam("tAliasMaster", "AliasMaster")
 alias = node.createDoubleParam("tAlias", "Alias")
+expr2 = node.createDouble2DParam("tExpr2", "Expression2D")
 reset.setDefaultValue(0.5)
 reset.restoreDefaultValue()
 node.refreshUserParamsGUI()
@@ -152,6 +154,16 @@ dialog = expression_dialog()
 edits = [w for w in dialog.findChildren(QtWidgets.QWidget)
          if w.metaObject().className() == "Natron::InputScriptTextEdit"]
 check(len(edits) == 1, "the expression field of the dialog: %r" % edits)
+# a text that fails: the dialog shows its error, which is not printed (only what the dialog prints is checked below)
+NatronGuiTest.clearStderrText()
+type_text(edits[0], "natronTestNoSuch.get()")
+results = [w for w in dialog.findChildren(QtWidgets.QWidget)
+           if w.metaObject().className() == "Natron::OutputScriptTextEdit"]
+check(len(results) == 1, "the result field of the dialog: %r" % results)
+shown = results[0].toPlainText()
+check("ERROR" in shown and "natronTestNoSuch" in shown, "the dialog shows %r for a text that fails" % shown)
+edits[0].clear()
+QtCore.QCoreApplication.processEvents()
 type_text(edits[0], "thisNode.tSrc.get() * 10")
 buttons = [b for b in dialog.findChildren(QtWidgets.QPushButton)
            if b.text().replace("&", "") in ("OK", "Ok")]
@@ -162,6 +174,8 @@ wait_idle()
 check(expr.getExpression(0)[0] == "thisNode.tSrc.get() * 10",
       "the expression of tExpr: %r" % (expr.getExpression(0)[0],))
 check_close(expr.get(), src.get() * 10, 1e-9, "the value of the expression")
+# the dialog checks the text at each keystroke, and shows its error: "t", "th"... are not printed
+check_no_traceback("typing the expression in the dialog")
 undo(panel)
 check(expr.getExpression(0)[0] == "", "undo of Set expression: %r" % (expr.getExpression(0)[0],))
 redo(panel)
@@ -181,3 +195,49 @@ undo(panel)
 check_close(reset.get(), 9.0, 1e-9, "undo of Reset to default")
 redo(panel)
 check_close(reset.get(), 0.5, 1e-9, "redo of Reset to default")
+# Reset to default of a parameter with an expression: its undo gives the expression back, as in Natron 2.5 (the undo
+# keeps a copy of the parameter, which has no holder and so no expression: the command records the expressions)
+expr.setExpression("thisNode.tSrc.get() * 3", False)
+wait_idle()
+menu("tExpr", "Reset to default")
+check(expr.getExpression(0)[0] == "", "Reset to default left the expression %r" % (expr.getExpression(0)[0],))
+undo(panel)
+check(expr.getExpression(0)[0] == "thisNode.tSrc.get() * 3",
+      "undo of Reset to default: the expression is %r" % (expr.getExpression(0)[0],))
+check_close(expr.get(), src.get() * 3, 1e-9, "the value of the expression after the undo of Reset to default")
+redo(panel)
+check(expr.getExpression(0)[0] == "", "redo of Reset to default: the expression is %r" % (expr.getExpression(0)[0],))
+# a parameter with two dimensions, each with an expression, the second one using ret: Reset to default of the second
+# dimension clears its expression only, and of all the dimensions both; each undo gives the cleared ones back, with
+# their ret flag, and leaves the other one as it was
+EXPR0 = ("thisNode.tSrc.get() + 1", False)
+EXPR1 = ("ret = thisNode.tSrc.get() * 2", True)
+
+
+def expressions2():
+    """The expression of each dimension of tExpr2, with its ret flag (False without an expression: a cleared
+    expression keeps its flag, which nothing reads)."""
+    return [(e, r) if e else ("", False) for e, r in (expr2.getExpression(d) for d in range(2))]
+
+
+for item, cleared in (("Reset to default", [EXPR0, ("", False)]),
+                      ("Reset to default (all dimensions)", [("", False), ("", False)])):
+    expr2.setExpression(EXPR0[0], EXPR0[1], 0)
+    expr2.setExpression(EXPR1[0], EXPR1[1], 1)
+    wait_idle()
+    check(expressions2() == [EXPR0, EXPR1], "the expressions of tExpr2: %r" % (expressions2(),))
+    NatronGuiTest.clearDialogLog()
+    # the field itself, not param_field(), which renames it: the menu reads its dimension from its name ("dim-1")
+    fields = param_widgets("tExpr2", "SpinBox")
+    check(len(fields) == 2, "tExpr2: %d spin boxes" % len(fields))
+    context_menu(fields[1], item)
+    log = NatronGuiTest.getDialogLog()
+    check(len(log) == 1 and log[0]["answer"] == item, "the menu of tExpr2 did not run %r: %r" % (item, log))
+    check(expressions2() == cleared, "%s: the expressions of tExpr2 are %r" % (item, expressions2()))
+    undo(panel)
+    check(expressions2() == [EXPR0, EXPR1], "undo of %s: the expressions of tExpr2 are %r" % (item, expressions2()))
+    check_close(expr2.getValue(1), src.get() * 2, 1e-9, "the second dimension after the undo of " + item)
+    redo(panel)
+    check(expressions2() == cleared, "redo of %s: the expressions of tExpr2 are %r" % (item, expressions2()))
+    for d in range(2):
+        expr2.setExpression("", False, d)

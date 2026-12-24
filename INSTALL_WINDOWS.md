@@ -20,7 +20,7 @@ MSYS2 is a rolling distribution, so the Windows build sometimes breaks with no c
 - Natron's package repository is built in MSYS2 UCRT64 and contains only what MSYS2 doesn't provide in the form Natron needs (see "Which packages Natron builds" in [tools/MINGW-packages/README.md](tools/MINGW-packages/README.md)). The Breakpad tools are no longer built: releases ship no crash reporter.
 - Natron's `osmesa` package (OSMesa for openfx-misc's Shadertoy) is osmesa-install's prebuilt archive (Mesa 25.0.7 with its own static LLVM 19.1.7 in `${MINGW_PREFIX}/llvm`), on UCRT64 and on CLANGARM64, so MSYS2's llvm updates no longer break the package repository.
 - Natron's package repository also has a `freetype` (2.15.0-1.2, MSYS2's 2.15.0-1 with the upstream fix 05f343a for rotated mirrored text) that replaces MSYS2's. pacman never takes it from `[natron]` by itself: `natron_repo_install_overrides` (`tools/MINGW-packages/natron_repo_common.sh`) installs it as long as it is newer than MSYS2's. Delete it once MSYS2 ships the fix (see "Packages that replace MSYS2's" in [tools/MINGW-packages/README.md](tools/MINGW-packages/README.md)).
-- The Windows package workflow (`build_installer.yml`, which makes the installer, `<name>-Setup.exe`, and the portable zip, two separate downloads) runs every Sunday on RB-2.6, on demand and for `v*` tags; the weekly and tag runs build both the x86_64 (UCRT64) and the ARM64 (CLANGARM64) packages. It downloads `natron_package_repo-<version>.zip` (`<version>` from `tools/MINGW-packages/windows_pacman_repo_version.txt`; `natron_package_repo-clangarm64-<version>.zip` for ARM64) from the `windows-mingw-package-repo` release of the repository it runs from, then from NatronGitHub/Natron, and fails if neither has it (a manual run can use a "Build pacman repo" artifact instead, see [tools/MINGW-packages/README.md](tools/MINGW-packages/README.md)). The installer and the portable zip are workflow artifacts, kept 14 days for the weekly runs and 90 days otherwise; on pre-release tags (`v*-alpha*`, `-beta*`, `-rc*`, `-RC*`), they and the test results are also attached to the GitHub pre-release, as the Linux and macOS packages are. After an MSYS2 toolchain change (e.g. the `__emutls_v.*` symbols removed when GCC moved to native TLS, or new sonames of libx265 or libbluray), every package must be rebuilt, the zip published, and `windows_pacman_repo_version.txt` bumped.
+- The Windows package workflow (`build_installer.yml`, which makes the installer, `<name>-Setup.exe`, and the portable zip, two separate downloads) runs every Sunday on RB-2.6, on demand and for `v*` tags; the weekly and tag runs build both the x86_64 (UCRT64) and the ARM64 (CLANGARM64) packages. It downloads `natron_package_repo-<version>.zip` (`<version>` from `tools/MINGW-packages/windows_pacman_repo_version.txt`; `natron_package_repo-clangarm64-<version>.zip` for ARM64) from the `windows-mingw-package-repo` release of the repository it runs from, then from NatronGitHub/Natron, and fails if neither has it (a manual run can use a "Build pacman repo" artifact instead, see [tools/MINGW-packages/README.md](tools/MINGW-packages/README.md)). The installer and the portable zip are workflow artifacts, kept 14 days; on pre-release tags (`v*-alpha*`, `-beta*`, `-rc*`, `-RC*`), they and the test results are also attached to the GitHub pre-release, as the Linux and macOS packages are. After an MSYS2 toolchain change (e.g. the `__emutls_v.*` symbols removed when GCC moved to native TLS, or new sonames of libx265 or libbluray), every package must be rebuilt, the zip published, and `windows_pacman_repo_version.txt` bumped.
 
 ### OpenFX
 
@@ -34,11 +34,10 @@ git submodule update -i --recursive
 
 ### Download OpenColorIO-Configs
 
-In the past, OCIO configs were a submodule, though due to the size of the repository, we have chosen instead
-to make a tarball release and let you download it [here](https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6.tar.gz).
-Place it at the root of Natron repository.
+The OCIO configs used to be a submodule. Because of the size of their repository, they are now a tarball release, which you can download [here](https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6_r2.tar.gz).
+Unpack it at the root of the Natron repository.
 
-***note:*** *If it is named something like: `OpenColorIO-Configs-Natron-v2.6` rename it to `OpenColorIO-Configs`*
+***note:*** *If it is named something like: `OpenColorIO-Configs-Natron-v2.6_r2` rename it to `OpenColorIO-Configs`*
 
 ### Nodes
 

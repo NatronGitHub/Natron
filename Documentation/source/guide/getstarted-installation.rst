@@ -52,6 +52,11 @@ interaction fast. More RAM means a larger cache, and large images or long
 sequences need several gigabytes. The cache size is set in Edit → Preferences →
 Caching.
 
+Color management: Natron installs two OpenColorIO configurations, *natron*
+(the default) and *nuke-default*. The *blender* configuration, the default of
+Natron 2.5 and earlier, is a separate download, which projects made with it
+may need: see :ref:`ocio-blender-config`.
+
 .. toctree::
    :maxdepth: 2
 

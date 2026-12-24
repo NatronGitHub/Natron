@@ -1037,10 +1037,9 @@ OfxClipInstance::getInputImageInternal(const OfxTime time,
     Transform::Matrix3x3Ptr transform;
     int transformEdges = 0;
     // Rendering the input may wait for other threads (a render lock held by another render, tiles, the
-    // multi-thread suite, an image being rendered elsewhere), and so may locking the image below (OfxImage takes
-    // a ReadAccess, which waits while another render writes into the same image). Those threads may need the GIL,
+    // multi-thread suite, an image being rendered elsewhere). Those threads may need the GIL,
     // e.g. to evaluate a Python expression. This thread holds it when a Python script triggered the action
-    // (param.set() calling kOfxActionInstanceChanged): release it until the image is locked (#1653). The render
+    // (param.set() calling kOfxActionInstanceChanged): release it until the image is pinned (#1653). The render
     // takes it again where it runs Python.
     PythonGILUnlocker gilUnlocker;
     ImagePtr image = effect->getImage(inputnb, time, renderScale, view,
@@ -1084,12 +1083,11 @@ OfxClipInstance::getInputImageInternal(const OfxTime time,
     double par = getAspectRatio();
     // A plug-in that needs its frames in order (kOfxImageEffectInstancePropSequentialRender = 1, e.g. WriteFFmpeg) puts
     // them in order itself when Natron renders the frames of a render on disk in parallel: its render action waits for
-    // the earlier frames. It must not keep its source images locked meanwhile: an earlier frame may have to render into
-    // one of them (a cached image of a node upstream that both frames use, e.g. one that a Transform passes through), and
-    // would wait for the write lock forever (#248). It gets a copy of its source images.
-    const OfxImageCommon::AccessEnum sourceAccess = ( effect->getSequentialPreference() == eSequentialPreferenceOnlySequential ) ?
-                                              OfxImageCommon::eAccessReadCopy : OfxImageCommon::eAccessRead;
-    OfxImage* ofxImage = new OfxImage(renderData, image, sourceAccess, renderWindow, transform, transformEdges, components, nComps, par);
+    // the earlier frames, with its source images. An earlier frame may have to render other pixels of one of them (a
+    // cached image of a node upstream that both frames use, e.g. one that a Transform passes through, #248), or to grow
+    // it: the image is only pinned (Image::BufferPin), which no render waits for (#2556), so no copy is needed.
+    OfxImage* ofxImage = new OfxImage(renderData, image, OfxImageCommon::eAccessRead, renderWindow, transform, transformEdges, components, nComps,
+                                      par);
     *retImage = ofxImage;
     OfxImageCommon* retCommon = ofxImage;
     if (renderData) {
@@ -1421,21 +1419,17 @@ OfxImageCommon::OfxImageCommon(OFX::Host::ImageEffect::ImageBase* ofxImageBase,
 
     const RectD & rod = internalImage->getRoD(); // Not the OFX RoD!!! Image::getRoD() is in *CANONICAL* coordinates
 
-    // Lock the image before reading its bounds: until then, another thread may grow it in place
-    // (Image::ensureBounds()), and the plug-in would see the new buffer with the old bounds and row bytes,
-    // i.e. a sheared and shifted image. The lock is held as long as this OfxImage exists.
-    NATRON_NAMESPACE::Image::ReadAccessPtr readAccess;
-    NATRON_NAMESPACE::Image::WriteAccessPtr writeAccess;
-    if (isSrcImage) {
-        readAccess.reset( new NATRON_NAMESPACE::Image::ReadAccess( internalImage.get() ) );
-    } else {
-        writeAccess.reset( new NATRON_NAMESPACE::Image::WriteAccess( internalImage.get() ) );
-    }
+    // Pin the buffer of the image before reading its bounds: until then, another thread may grow it in place
+    // (Image::ensureBounds()), and the plug-in would see the new buffer with the old bounds and row bytes, i.e. a
+    // sheared and shifted image. The pin is held as long as this OfxImage exists. It is not a lock (#2556): the
+    // plug-in holds its images across clipGetImage, which may wait for other threads, and those may render other
+    // pixels of the same cached image meanwhile (mark them, write them, mark them as rendered), as this render does
+    // with the pixels it owns.
+    const NATRON_NAMESPACE::Image::BufferPinPtr pin = std::make_shared<NATRON_NAMESPACE::Image::BufferPin>(internalImage);
 
     // The bounds of the image at the moment we peak the rowBytes and the internal buffer pointer.
-    // Note that when the ReadAccess, or WriteAccess object is released, the image may be resized afterwards (only bigger)
-    // (Image::getBounds() can't be used here: it locks the image for reading, which deadlocks under a WriteAccess.)
-    const RectI bounds = readAccess ? readAccess->getBounds() : writeAccess->getBounds();
+    // Note that once the pin is released, the image may be resized afterwards (only bigger)
+    const RectI bounds = pin->getBounds();
     const RectI pluginsSeenBounds = renderWindow.intersect(bounds);
 
     int dataSizeOf = getSizeOfForBitDepth( internalImage->getBitDepth() );
@@ -1445,10 +1439,9 @@ OfxImageCommon::OfxImageCommon(OFX::Host::ImageEffect::ImageBase* ofxImageBase,
         // and if it does so, it may modify the cached output of the node from which this input image comes from.
         // To circumvent this, we copy the source image into a local temporary buffer only used by the plug-in which is released
         // when this OfxImage is destroyed. By default this local copy is deactivated, to activate it, the user has to go
-        // in the preferences and check "Use input image copy for plug-ins rendering". The caller may also ask for a copy
-        // (eAccessReadCopy), so that the image is not locked while the plug-in holds it.
-        const bool copySrcToPluginLocalData = accessMode == eAccessReadCopy || appPTR->isCopyInputImageForPluginRenderEnabled();
-        const NATRON_NAMESPACE::Image::ReadAccessPtr& access = readAccess;
+        // in the preferences and check "Use input image copy for plug-ins rendering".
+        const bool copySrcToPluginLocalData = appPTR->isCopyInputImageForPluginRenderEnabled();
+        const NATRON_NAMESPACE::Image::BufferPinPtr& access = pin;
 
         const std::size_t srcRowSize = bounds.width() * nComps  * dataSizeOf;
 
@@ -1491,7 +1484,7 @@ OfxImageCommon::OfxImageCommon(OFX::Host::ImageEffect::ImageBase* ofxImageBase,
         // row bytes
         ofxImageBase->setIntProperty(kOfxImagePropRowBytes, srcRowSize);
         
-        const NATRON_NAMESPACE::Image::WriteAccessPtr& access = writeAccess;
+        const NATRON_NAMESPACE::Image::BufferPinPtr& access = pin;
 
         unsigned char* ptr = access->pixelAt( pluginsSeenBounds.left(), pluginsSeenBounds.bottom() );
         assert(ptr);
@@ -1602,14 +1595,12 @@ OfxClipInstance::getEffectHolder() const
     if (!effect) {
         return effect;
     }
-#ifdef NATRON_ENABLE_IO_META_NODES
     if ( effect->isReader() ) {
         NodePtr ioContainer = effect->getNode()->getIOContainer();
         if (ioContainer) {
             return ioContainer->getEffectInstance();
         }
     }
-#endif
 
     return effect;
 }

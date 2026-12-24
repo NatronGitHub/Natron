@@ -207,6 +207,13 @@ public:
        plan on changing the shape of the node.*/
     virtual QRectF boundingRect() const OVERRIDE;
 
+    // the box that the layout uses (getSize() of a node without a resizable box, Backdrop membership), whatever the
+    // display preferences: boundingRect(), except for a Dot (DotGui)
+    virtual QRectF layoutRect() const
+    {
+        return boundingRect();
+    }
+
     QRectF boundingRectWithEdges() const;
 
     /*this function does the painting, using QPainter, you can overload it to change the aspect of
@@ -267,7 +274,10 @@ public:
     /*Returns an edge if the node has an edge close to the
        point pt. pt is in scene coord.*/
     Edge* hasEdgeNearbyPoint(const QPointF & pt);
-    Edge* hasEdgeNearbyRect(const QRectF & rect);
+    /* The visible input arrow that crosses rect and passes nearest to its centre, else the visible output arrow if it
+       crosses rect, else NULL; squareDist (if not NULL) gets the square of the distance from the centre of rect to
+       that arrow. rect is in scene coordinates. */
+    Edge* hasEdgeNearbyRect(const QRectF & rect, double* squareDist = 0);
     Edge* hasBendPointNearbyPoint(const QPointF & pt);
 
     // restack: put the node above the nodes it overlaps (see stackAboveOverlappedNodes())

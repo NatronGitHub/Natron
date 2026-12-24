@@ -25,6 +25,7 @@
 
 #include "NodeCreationDialog.h"
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <set>
@@ -37,6 +38,8 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QVBoxLayout>
 #include <QStringList>
 #include <QKeyEvent>
+#include <QResizeEvent>
+#include <QScreen>
 #include <QAbstractItemView>
 #include <QTimer>
 #include <QApplication>
@@ -50,6 +53,7 @@ CLANG_DIAG_ON(uninitialized)
 
 #include "Engine/AppManager.h"
 #include "Global/QtCompat.h"
+#include "Engine/NatronQSettings.h"
 #include "Engine/Plugin.h"
 #include "Gui/GuiTest.h"
 #include "Gui/LineEdit.h"
@@ -203,6 +207,9 @@ CompleterLineEdit::filterText(const QString & txt)
 
     int rowCount = _imp->model->rowCount();
     if (rowCount == 0) {
+        _imp->listView->hide();
+        fitDialogToList();
+
         return;
     }
 
@@ -216,9 +223,24 @@ CompleterLineEdit::filterText(const QString & txt)
     // Position the text edit
     //   _imp->listView->setFixedSize(width(),maxHeight);
 
-    _imp->listView->move(p);
+    if ( _imp->listView->isWindow() ) {
+        _imp->listView->move(p);
+    }
     _imp->listView->show();
+    fitDialogToList();
 } // CompleterLineEdit::filterText
+
+void
+CompleterLineEdit::fitDialogToList()
+{
+    if ( _imp->listView->isWindow() ) {
+        return;
+    }
+    // the list is inside its dialog (the Tab dialog): the dialog takes the height of the field, and of the list
+    // when it is shown (a window's layout only ever raises its minimum size); its width stays, centred on the pointer
+    QWidget* dialog = window();
+    dialog->resize( dialog->width(), dialog->sizeHint().height() );
+}
 
 void
 CompleterLineEdit::setTextFromIndex(const QModelIndex & index)
@@ -356,6 +378,7 @@ struct NodeCreationDialogPrivate
     CompleterLineEdit* textEdit;
     PluginsMap items;
     std::map<QString, Plugin*> pluginsByName; // the plug-in version of each entry of the dialog
+    QPoint cursor; // the global position where the dialog was opened
     bool isFinished;
 
     NodeCreationDialogPrivate()
@@ -363,6 +386,7 @@ struct NodeCreationDialogPrivate
         , textEdit(NULL)
         , items( appPTR->getPluginsList() )
         , pluginsByName()
+        , cursor()
         , isFinished(false)
     {
     }
@@ -388,7 +412,7 @@ incrementPluginWeight(const QString& pluginID,
     if ( appPTR->isTestMode() ) {
         return; // a test does not change the user's Tab completion ranking
     }
-    QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    NatronQSettings settings;
     QString propName( pluginID + QString::number(majVersion) + QString::fromUtf8("_tab_weight") );
     int curValue = settings.value( propName, QVariant(0) ).toInt();
 
@@ -402,7 +426,8 @@ NodeCreationDialog::NodeCreationDialog(const QString& initialFilter,
     , _imp( new NodeCreationDialogPrivate() )
 {
     setWindowTitle( tr("Node Creation Tool") );
-    setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
+    // A popup, not a dialog: some window managers place the dialogs themselves and ignore move()
+    setWindowFlags(Qt::Popup);
     setObjectName( QString::fromUtf8("nodeCreationDialog") );
     setAttribute(Qt::WA_DeleteOnClose, true);
     _imp->layout = new QVBoxLayout(this);
@@ -465,7 +490,7 @@ NodeCreationDialog::NodeCreationDialog(const QString& initialFilter,
     }
 
     CompleterLineEdit::PluginsNamesMap pluginsMap;
-    const QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    const NatronQSettings settings;
     QString initialFilterName;
     for (std::size_t i = 0; i < entries.size(); ++i) {
         const Entry& entry = entries[i];
@@ -491,13 +516,22 @@ NodeCreationDialog::NodeCreationDialog(const QString& initialFilter,
         _imp->textEdit->setText(initialFilterName);
     }
 
-    QPoint global = GuiTest::cursorPos();
-    QSize sizeH = sizeHint();
-    global.rx() -= sizeH.width() / 2;
-    global.ry() -= sizeH.height() / 2;
-    move( global.x(), global.y() );
-
     _imp->layout->addWidget(_imp->textEdit);
+
+    // The list is in the popup, not a window of its own: a popup takes a click on another window as a click
+    // outside of it, and closes
+    QListView* view = _imp->textEdit->getView();
+    view->setWindowFlags(Qt::Widget);
+    view->setFocusPolicy(Qt::NoFocus);
+    view->setObjectName( QString::fromUtf8("NodeCreationDialogList") );
+    _imp->layout->setSpacing(0);
+    _imp->layout->addWidget(view);
+
+    // the field is centred on the pointer, with the width of the popup once its list is shown
+    _imp->cursor = GuiTest::cursorPos();
+    const int width = std::max( sizeHint().width(), view->sizeHint().width() );
+    move( _imp->cursor.x() - width / 2, _imp->cursor.y() - _imp->textEdit->sizeHint().height() / 2 );
+
     _imp->textEdit->setFocus();
     _imp->textEdit->selectAll();
     QTimer::singleShot( 20, _imp->textEdit, SLOT(showCompleter()) );
@@ -536,11 +570,33 @@ NodeCreationDialog::keyPressEvent(QKeyEvent* e)
     }
 }
 
+// A popup is not placed by the window manager, which would have kept it on the screen: near an edge of the screen
+// under the cursor, the dialog and its list move inside it, as a menu does
+void
+NodeCreationDialog::resizeEvent(QResizeEvent* e)
+{
+    QDialog::resizeEvent(e);
+    QScreen* screen = QGuiApplication::screenAt(_imp->cursor);
+    if (!screen) {
+        screen = QGuiApplication::primaryScreen();
+    }
+    if (!screen) {
+        return;
+    }
+    const QRect available = screen->availableGeometry();
+    QPoint p = pos();
+    p.setX( std::max( available.left(), std::min(p.x(), available.right() + 1 - width()) ) );
+    p.setY( std::max( available.top(), std::min(p.y(), available.bottom() + 1 - height()) ) );
+    if ( p != pos() ) {
+        move(p);
+    }
+}
+
 void
 NodeCreationDialog::changeEvent(QEvent* e)
 {
     if (e->type() == QEvent::ActivationChange) {
-        if ( !isActiveWindow() && ( qApp->activeWindow() != _imp->textEdit->getView() ) ) {
+        if ( !isActiveWindow() ) {
             finish(false);
 
             return;
@@ -556,6 +612,7 @@ NodeCreationDialog::finish(bool accepted)
         return;
     }
     _imp->isFinished = true;
+    hide(); // the popup grabs the input, and creating the node may open a dialog
     Q_EMIT dialogFinished(accepted);
 }
 

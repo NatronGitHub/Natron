@@ -94,7 +94,13 @@ public:
 
     bool isOutputEdge() const;
 
+    // the color of the link when it is not selected, highlighted or rendering, instead of the link color preference
     void setDefaultColor(const QColor & color);
+
+    const QColor& getDefaultColor() const;
+
+    // apply the link preferences (color, width), and recompute the geometry
+    void refreshAppearance();
 
     bool isBendPointVisible() const;
 
@@ -103,6 +109,13 @@ public:
     void setOptional(bool optional);
 
     void setDashed(bool dashed);
+
+    bool isDashed() const;
+
+    /**
+     * @brief The arrow of an optional input is faded, unless it is dashed
+     **/
+    bool isFaded() const;
 
     void setBendPointVisible(bool visible);
 

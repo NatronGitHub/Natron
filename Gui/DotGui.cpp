@@ -96,6 +96,8 @@ CLANG_DIAG_ON(uninitialized)
 
 #define NATRON_ELLIPSE_WARN_DIAMETER 10
 
+// the standard diameter of a Dot, whatever the Dot diameter preference: the centre of a Dot is its position plus half
+// of it, and its size (getSize()) is that of a Dot of this diameter
 #define DOT_GUI_DIAMETER 15
 
 #define NATRON_PLUGIN_ICON_SIZE 20
@@ -126,18 +128,23 @@ DotGui::createGui()
 
     diskShape = new QGraphicsEllipseItem(this);
     diskShape->setZValue(depth);
-    QPointF topLeft = mapFromParent( pos() );
-    int diam = TO_DPIX(DOT_GUI_DIAMETER);
-    int stateOffset = TO_DPIX(NATRON_STATE_INDICATOR_OFFSET);
-
-    diskShape->setRect( QRectF(topLeft.x(), topLeft.y(), diam, diam) );
-
     ellipseIndicator = new QGraphicsEllipseItem(this);
-    ellipseIndicator->setRect( QRectF(topLeft.x() - stateOffset,
-                                      topLeft.y() - stateOffset,
-                                      diam + stateOffset * 2,
-                                      diam + stateOffset * 2) );
     ellipseIndicator->hide();
+    refreshDiameter();
+}
+
+void
+DotGui::refreshDiameter()
+{
+    // the Dot diameter preference (15 by default), around the centre of a Dot of the standard diameter, so that a
+    // change never moves the centre of a Dot, and the links that were straight stay straight
+    const double diam = TO_DPIX( appPTR->getCurrentSettings()->getDotDiameter() );
+    const double offset = ( TO_DPIX(DOT_GUI_DIAMETER) - diam ) / 2.;
+    const int stateOffset = TO_DPIX(NATRON_STATE_INDICATOR_OFFSET);
+
+    prepareGeometryChange();
+    diskShape->setRect( QRectF(offset, offset, diam, diam) );
+    ellipseIndicator->setRect( QRectF(offset - stateOffset, offset - stateOffset, diam + stateOffset * 2, diam + stateOffset * 2) );
 }
 
 void
@@ -183,10 +190,9 @@ DotGui::createPanel(QVBoxLayout* /*container*/,
 }
 
 QRectF
-DotGui::boundingRect() const
+DotGui::scaledAroundCenter(const QRectF & bbox) const
 {
     QTransform t;
-    QRectF bbox = diskShape->boundingRect();
     QPointF center = bbox.center();
 
     t.translate( center.x(), center.y() );
@@ -194,6 +200,21 @@ DotGui::boundingRect() const
     t.translate( -center.x(), -center.y() );
 
     return t.mapRect(bbox);
+}
+
+QRectF
+DotGui::layoutRect() const
+{
+    // boundingRect() with the standard diameter instead of the preference's
+    const double grow = ( TO_DPIX(DOT_GUI_DIAMETER) - diskShape->rect().width() ) / 2.;
+
+    return scaledAroundCenter( diskShape->boundingRect().adjusted(-grow, -grow, grow, grow) );
+}
+
+QRectF
+DotGui::boundingRect() const
+{
+    return scaledAroundCenter( diskShape->boundingRect() );
 }
 
 QPainterPath

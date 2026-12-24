@@ -7,7 +7,7 @@ from natrontest import *
 
 CHECKERBOARD = "net.sf.openfx.CheckerBoardPlugin"
 TRANSFORM = "net.sf.openfx.TransformPlugin"
-for plugin in (CHECKERBOARD, TRANSFORM, "net.sf.openfx.CornerPinPlugin"):
+for plugin in (CHECKERBOARD,) + TRACKER_PLUGINS:  # TRANSFORM is one of TRACKER_PLUGINS
     require_plugin(plugin)
 
 MOTION = (12.0, 7.0)

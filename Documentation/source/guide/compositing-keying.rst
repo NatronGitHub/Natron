@@ -84,6 +84,15 @@ node. See :doc:`compositing-channels` about premultiplication.
 General advice
 --------------
 
+**Shoot and keep the plate in a high-quality codec.**
+   Video recorded with 4:2:0 chroma subsampling, as most MP4 (H.264 or
+   H.265) files are, stores the color at half the resolution of the image in
+   each direction: the edges of the key become blocky. Record with full
+   (4:4:4) or 4:2:2 chroma, in an intra-frame codec such as ProRes or
+   DNxHR, or as an image sequence. Converting a 4:2:0 file afterwards
+   doesn't restore its color resolution: it only makes the decoding faster
+   and frame-accurate.
+
 **Do not color correct the plate before keying it.**
    A grade or a saturation change before the keyer changes what the keyer
    sees, and usually makes the key worse. Correct the foreground after the

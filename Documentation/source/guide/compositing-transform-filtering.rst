@@ -43,8 +43,9 @@ Downscale Filtering averages the source over the footprint instead. Exact
 widens the filter along the source's axes, which is exact for scales and for
 rotations with a uniform scale. Feline follows the footprint's own directions,
 which suits perspectives. Supersampling averages a grid of samples, as Natron
-2.5 did; Rows filters along the output rows, as some other compositing
-applications do; and None takes a single sample.
+2.5 did; and Rows filters along the output rows, as some other compositing
+applications do. Rows (compat) also reproduces their known artifacts, to
+match their renders. None takes a single sample.
 
 **Edges.** With Black outside, the source is surrounded by transparent black,
 so the edges of a moved, rotated or shrunk image fade to transparent, and the

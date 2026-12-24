@@ -31,11 +31,15 @@
 
 #include <QDebug>
 
+#include "Engine/EffectInstance.h"
 #include "Engine/Knob.h"
 #include "Engine/KnobTypes.h"
+#include "Engine/Node.h"
+#include "Engine/Plugin.h"
 #include "Engine/Utils.h" // convertFromPlainText
 #include "Engine/ViewIdx.h"
 
+#include "Gui/GuiApplicationManager.h"
 #include "Gui/KnobGuiPrivate.h"
 #include "Gui/KnobUndoCommand.h" // SetExpressionCommand...
 
@@ -266,25 +270,23 @@ KnobGui::setInterpolationForDimensions(QAction* action,
     int dimension = action->data().toInt();
     KnobIPtr knob = getKnob();
 
-
+    // one bracket: the derivatives are refreshed once, not at each keyframe (a run of Cubic keyframes would be solved
+    // again at each of them), and the param has one change, as with the Curve Editor and the Dope Sheet commands
+    knob->beginCurvesChanges();
     for (int i = 0; i < knob->getDimension(); ++i) {
         if ( (dimension == -1) || (dimension == i) ) {
             CurvePtr c = knob->getCurve(ViewIdx(0), i);
-            if (c) {
-                int kfCount = c->getKeyFramesCount();
-                for (int j = 0; j < kfCount; ++j) {
-                    c->setKeyFrameInterpolation(interp, j);
-                }
+            if ( c && (c->getKeyFramesCount() > 0) ) {
+                c->setCurveInterpolation(interp);
                 CurvePtr guiCurve = getCurve(ViewIdx(0), i);
                 if (guiCurve) {
                     guiCurve->clone(*c);
                 }
+                knob->evaluateValueChange(i, knob->getCurrentTime(), ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
             }
         }
     }
-    if ( knob->getHolder() ) {
-        knob->getHolder()->incrHashAndEvaluate(knob->getEvaluateOnChange(), false);
-    }
+    ignore_result( knob->endCurvesChanges() );
     Q_EMIT keyInterpolationChanged();
 }
 
@@ -547,6 +549,19 @@ KnobGui::toolTip() const
             realTt = NATRON_NAMESPACE::convertFromPlainText(realTt.trimmed(), NATRON_NAMESPACE::WhiteSpaceNormal);
         }
         tt.append(realTt);
+    }
+
+    // the keyboard shortcut of a button of the viewer interface of a node (Tracker, RotoPaint...), which the viewer
+    // triggers (ViewerTab::checkNodeViewerContextShortcuts())
+    EffectInstance* effect = ( isViewerUIKnob() && knob->getInViewerContextHasShortcut() ) ?
+                             dynamic_cast<EffectInstance*>( knob->getHolder() ) : NULL;
+    if ( effect && effect->getNode() ) {
+        const std::list<QKeySequence> keybinds = getKeybind( effect->getNode()->getPlugin()->getPluginShortcutGroup(),
+                                                             QString::fromUtf8( knob->getName().c_str() ) );
+        if ( !keybinds.empty() && !keybinds.front().isEmpty() ) {
+            const QString shortcut = tr("Keyboard shortcut: %1").arg( keybinds.front().toString(QKeySequence::NativeText) );
+            tt.append( isMarkdown ? QString::fromUtf8("\n\n**%1**\n").arg(shortcut) : QString::fromUtf8("<p><b>%1</b></p>").arg(shortcut) );
+        }
     }
 
     if (isMarkdown) {

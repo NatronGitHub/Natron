@@ -1048,7 +1048,7 @@ rebuildOptions(OfxParamHandle param,
 }
 
 // xml, a node saved by this version, as Natron 2.2 saved it: knob serialization 13
-// (KNOB_SERIALIZATION_REMOVE_DEFAULT_VALUES; Natron 2.3 saves 14), without the keyframe IDs of version 16
+// (KNOB_SERIALIZATION_REMOVE_DEFAULT_VALUES; Natron 2.3 saves 14), without the keyframe IDs of version 15
 std::string
 asNatron22(std::string xml)
 {

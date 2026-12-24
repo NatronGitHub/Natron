@@ -37,6 +37,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include <QToolButton>
 
 #include "Gui/CurveWidget.h"
+#include "Gui/Gui.h"
 #include "Gui/GuiMacros.h"
 #include "Gui/GuiTest.h"
 #include "Gui/Histogram.h"
@@ -85,7 +86,7 @@ RightClickableWidget::enterEvent(QtCompat::QEnterEvent* e)
                        dynamic_cast<QToolButton*>(currentFocus) ||
                        currentFocus->objectName() == QString::fromUtf8("Properties");
 
-    if (canSetFocus) {
+    if ( canSetFocus && !Gui::isFieldFocusKeptInWindow(this) ) {
         setFocus();
     }
     QWidget::enterEvent(e);

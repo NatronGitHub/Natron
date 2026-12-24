@@ -78,7 +78,9 @@ Member functions description
 
 .. method:: Tracker.stopTracking()
 
-    Stop any ongoing tracking for this Tracker.
+    Stop any ongoing tracking for this Tracker, also one that
+    :meth:`startTracking<NatronEngine.Tracker.startTracking>` asked for and that
+    did not start yet.
 
 
 .. method:: Tracker.isTracking()
@@ -89,9 +91,7 @@ Member functions description
     :meth:`startTracking()<NatronEngine.Tracker.startTracking>` (also before the tracking
     thread starts), or from one of the tracking buttons of the node, until the last frame is
     tracked, all the tracks are lost, or :meth:`stopTracking()<NatronEngine.Tracker.stopTracking>`
-    stops it. A :meth:`stopTracking()<NatronEngine.Tracker.stopTracking>` right after
-    :meth:`startTracking()<NatronEngine.Tracker.startTracking>`, before the tracking thread has
-    started, does not stop it yet: the tracking runs to its end.
+    stops it.
     When the node computes a transform from the tracks (its *Motion Type* is not *None*), the
     solve runs on the main thread after the tracking: process the events, e.g. with
     :meth:`app.waitForRenders()<NatronEngine.App.waitForRenders>`, to get its result::

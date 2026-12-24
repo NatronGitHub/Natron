@@ -25,11 +25,15 @@
 #include "PythonUndoGroup.h"
 
 #include <algorithm>
+#include <list>
 #include <optional>
-#include <set>
+#include <utility>
+#include <vector>
 
 #include <QDebug>
+#include <QPointer>
 
+#include "Engine/AppInstance.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/Knob.h"
 #include "Engine/KnobTypes.h"
@@ -74,6 +78,22 @@ linkOf(const KnobIPtr& knob,
 }
 }
 
+namespace {
+// KnobString::isCallbackNameOnly() of from, given to to, if both are string knobs; with onlyIfStricter, only if it is
+// the stricter rule (true), which is set before the text changes, the looser one only after
+void
+copyCallbackNameOnly(const KnobI& from,
+                     KnobI* to,
+                     bool onlyIfStricter = false)
+{
+    const KnobString* fromString = dynamic_cast<const KnobString*>(&from);
+    KnobString* toString = dynamic_cast<KnobString*>(to);
+    if ( fromString && toString && ( !onlyIfStricter || fromString->isCallbackNameOnly() ) ) {
+        toString->setCallbackNameOnly( fromString->isCallbackNameOnly() );
+    }
+}
+}
+
 bool
 PythonUndoGroupCommand::getKnobState(const KnobIPtr& knob,
                                      KnobState* state)
@@ -82,6 +102,8 @@ PythonUndoGroupCommand::getKnobState(const KnobIPtr& knob,
     if (!state->copy) {
         return false;
     }
+    // how a callback text runs (KnobString::isCallbackNameOnly()), which the copy doesn't take
+    copyCallbackNameOnly(*knob, state->copy.get());
     const int nDims = knob->getDimension();
     state->expressions.resize(nDims);
     state->expressionsHaveRet.resize(nDims);
@@ -92,10 +114,8 @@ PythonUndoGroupCommand::getKnobState(const KnobIPtr& knob,
         const std::pair<int, KnobIPtr> master = linkOf(knob, i);
         state->masters[i] = std::make_pair( master.first, KnobIWPtr(master.second) );
         // The copy keeps the values and the animation; the expressions are recorded above, and set back on the
-        // knob itself (setKnobState()). The copy has no holder: setExpression() can't make the function of the
-        // expression there and keeps its text, which a getValue() of the copy (knobHasState()) ran as a function:
-        // "2 * 3(time, view)", 'int' object is not callable (#1899).
-        state->copy->clearExpression(i, true);
+        // knob itself (setKnobState()). The copy has no holder, so no expression (KnobHelper::setExpressionInternal()):
+        // a getValue() of the copy (knobHasState()) reads its values.
     }
 
     return true;
@@ -179,7 +199,9 @@ PythonUndoGroupCommand::setKnobState(const KnobIPtr& knob,
         }
     }
     // values and animation (cloneAndUpdateGui() does not clear an expression: they are set below)
+    copyCallbackNameOnly(*state.copy, knob.get(), true);
     knob->cloneAndUpdateGui( state.copy.get() );
+    copyCallbackNameOnly(*state.copy, knob.get());
     for (int i = 0; i < nDims; ++i) {
         if ( state.expressions[i].empty() ) {
             if ( !knob->getExpression(i).empty() ) {
@@ -398,7 +420,15 @@ PythonUndoGroupCommand::finish(const PythonUndoGroupCommands& later)
 void
 PythonUndoGroupCommand::restoreKnobs(bool after)
 {
-    std::set<KnobHolder*> holders;
+    // the restored knobs of each holder, whose knob changed handlers are called once they all have their values:
+    // cloneAndUpdateGui() calls none, so an OpenFX effect didn't get the kOfxActionInstanceChanged of the parameters
+    // that an undo or a redo changed, and the project didn't rebuild the layer menus of the nodes for its Default
+    // Layers (#2788). An undo or a redo is a user edit (kOfxChangeUserEdited "includes undo/redos", OFX 1.5.1
+    // ofxCore.h, kOfxActionBeginInstanceChanged). The holders are told in the order in which they come, not in the
+    // order of their addresses, so that it is the same in every run. The handlers run Python callbacks, which may
+    // destroy the node of a holder that comes later (Effect.destroy()): it is then skipped.
+    typedef std::pair<QPointer<KnobHolder>, std::list<KnobIPtr> > HolderKnobs;
+    std::vector<HolderKnobs> holders;
 
     for (std::list<KnobRecord>::reverse_iterator it = _knobs.rbegin(); it != _knobs.rend(); ++it) {
         KnobIPtr knob = it->knob.lock();
@@ -419,12 +449,26 @@ PythonUndoGroupCommand::restoreKnobs(bool after)
             // the selected Roto items that kept their own value get it back
             it->items.restore();
         }
-        if ( knob->getHolder() ) {
-            holders.insert( knob->getHolder() );
+        KnobHolder* holder = knob->getHolder();
+        if (holder) {
+            std::vector<HolderKnobs>::iterator found = holders.begin();
+            while ( found != holders.end() && (found->first != holder) ) {
+                ++found;
+            }
+            if ( found == holders.end() ) {
+                found = holders.insert( holders.end(), HolderKnobs( holder, std::list<KnobIPtr>() ) );
+            }
+            found->second.push_back(knob);
         }
     }
-    for (std::set<KnobHolder*>::const_iterator it = holders.begin(); it != holders.end(); ++it) {
-        (*it)->incrHashAndEvaluate(true, true);
+    for (const HolderKnobs& h : holders) {
+        if (!h.first) {
+            continue;
+        }
+        h.first->callKnobsChangedHandlers(h.second, eValueChangedReasonUserEdited, h.first->getCurrentTime(), false);
+        if (h.first) {
+            h.first->incrHashAndEvaluate(true, true);
+        }
     }
 }
 
@@ -489,6 +533,8 @@ PythonUndoGroupCommand::undo()
 {
     // the nodes that the group deleted (or created) are deleted while their inputs are restored
     const Node::DeletedNodeChangesAllowed_RAII restoring;
+    // the Python callbacks that the knob changed handlers run push no undo step while the stack undoes this one
+    const AppInstance::UndoGroupsDisabler noUndoGroups;
     // the reverse of the group: the values, the connections, then the nodes
     restoreKnobs(false);
     restoreInputs(false);
@@ -507,6 +553,7 @@ PythonUndoGroupCommand::redo()
 
         return;
     }
+    const AppInstance::UndoGroupsDisabler noUndoGroups; // as in undo()
     setNodesActivated(true);
     restoreInputs(true);
     restoreKnobs(true);

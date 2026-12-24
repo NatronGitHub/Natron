@@ -30,6 +30,7 @@
 
 #include <string>
 #include <list>
+#include <optional>
 #include <set>
 #include <utility>
 
@@ -86,7 +87,18 @@ public:
 
     ///The visible portion of the graph, in scene coordinates.
     QRectF visibleSceneRect() const;
+
+    // While the right-click menu is shown, the scene position where it was opened: a node created from the menu goes
+    // there. Empty otherwise.
+    std::optional<QPointF> getMenuScenePosition() const;
     QRect visibleWidgetRect() const;
+
+    // The scene position of the global (screen) position global. The scene is mapped in the coordinates of the
+    // viewport (as the mouse events are), which the frame of the view offsets from the view's own: map the screen
+    // positions with the viewport, through these.
+    QPointF mapGlobalToScene(const QPoint& global) const;
+    // The scene position of the pointer (GuiTest::cursorPos()).
+    QPointF cursorScenePos() const;
 
     void deselect();
 
@@ -136,6 +148,9 @@ public:
     void refreshNodesKnobsAtTime(bool onlyTimeEvaluationKnobs, SequenceTime time);
 
     bool areOptionalInputsAutoHidden() const;
+
+    // the green link that shows where a dragged node would connect, to its input (input) or from its output
+    Edge* getHintEdge(bool input) const;
 
     // Creates copies of nodes in group, connected as the originals. Returns false, and leaves the copies unconnected,
     // if a copy could not be created (createNode() said why).
@@ -193,10 +208,13 @@ public:
 
     void copyNodes(const NodesGuiList& nodes, NodeClipBoard& clipboard);
 
-    void pasteCliboard(const NodeClipBoard& clipboard, std::list<std::pair<std::string, NodeGuiPtr> >* newNodes);
+    // false if a node of clipboard, or a node inside one (a group's), could not be pasted (createNode() said why)
+    bool pasteCliboard(const NodeClipBoard& clipboard, std::list<std::pair<std::string, NodeGuiPtr> >* newNodes);
 
     void duplicateSelectedNodes(const QPointF& pos);
     bool pasteNodeClipBoards(const QPointF& pos);
+    // whether text is a copy of nodes (the system clipboard's text after copySelectedNodes())
+    static bool isNodeClipBoardText(const QString& text);
     void cloneSelectedNodes(const QPointF& pos);
 
     QPointF getRootPos() const;
@@ -204,6 +222,9 @@ public:
     bool isDoingNavigatorRender() const;
 
 public Q_SLOTS:
+
+    // a preference changed: redraw the links (and Dots) if it is one of theirs
+    void onSettingChanged(KnobI* knob);
 
     void deleteSelection();
 
@@ -213,6 +234,7 @@ public Q_SLOTS:
 
     void onRefreshNodesRenderStateTimerTimeout();
 
+    /// the right-click menu, at the global position pos (the viewport's mapToGlobal() of the click, not the view's)
     void showMenu(const QPoint & pos);
 
     void toggleCacheInfo();
@@ -234,6 +256,9 @@ public Q_SLOTS:
     void extractSelectedNode();
 
     void createGroupFromSelection();
+
+    // add to the selection the nodes of the same plug-ins as the selected nodes
+    void selectSimilarNodes();
 
     void expandSelectedGroups();
 
@@ -400,11 +425,17 @@ public:
      **/
     std::unique_ptr<QUndoCommand> createRenameCommand() const;
 
+    /**
+     * @brief Shows the dialog centred on the global position center, moved inside the screen near an edge of it.
+     **/
+    void popup(const QPoint& center);
+
     virtual void done(int r) OVERRIDE FINAL;
 
 private:
 
     virtual void changeEvent(QEvent* e) OVERRIDE FINAL;
+    virtual void closeEvent(QCloseEvent* e) OVERRIDE FINAL;
     virtual void keyPressEvent(QKeyEvent* e) OVERRIDE FINAL;
     std::unique_ptr<EditNodeNameDialogPrivate> _imp;
 };

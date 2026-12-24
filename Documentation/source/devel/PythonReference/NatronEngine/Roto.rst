@@ -177,7 +177,7 @@ selected in the Roto panel or in the viewer. E.g::
     for item in app1.Roto1.getRotoContext().getSelectedItems():
         print(item.getScriptName())
 
-This function was added in Natron 2.6.
+.. versionadded:: 2.6
 
 
 

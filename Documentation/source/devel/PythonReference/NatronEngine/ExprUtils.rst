@@ -16,6 +16,12 @@ a :class:`ColorTuple<NatronEngine.ColorTuple>`, or any sequence of numbers (a tu
 number of items the function needs. Another number of items, or an item that is not a number,
 raises :class:`TypeError`.
 
+.. versionchanged:: 2.6
+   Any sequence of numbers (a list, a :class:`Double3DTuple<NatronEngine.Double3DTuple>`...), and the
+   :class:`TypeError` for an item that is not a number. Up to Natron 2.5, only a Python tuple was
+   accepted (a tuple with the wrong number of items raised :class:`TypeError`), and another sequence
+   was not checked.
+
 Functions
 ^^^^^^^^^
 
@@ -163,6 +169,9 @@ Member functions description
 
 
     Signed noise, mostly between -0.5 and 0.5 and at most about -0.7 to 0.7, formed with original perlin noise at location (C2 interpolant)
+
+    .. versionchanged:: 2.6
+        A static function, called on the class (``ExprUtils.snoise(p)``) as the other functions are.
 
 
 .. method:: ExprUtils.vnoise(p)

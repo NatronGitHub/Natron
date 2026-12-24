@@ -154,6 +154,9 @@ public:
 
     void enableRightClickMenu(QWidget* widget, int dimension);
 
+    // Whether popup is the right-click menu of this parameter's widgets, or one of its submenus
+    bool isRightClickMenu(const QWidget* popup) const;
+
     virtual bool shouldCreateLabel() const;
     virtual bool isLabelOnSameColumn() const;
     virtual bool isLabelBold() const;

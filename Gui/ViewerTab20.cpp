@@ -618,7 +618,6 @@ ViewerTab::getOverlayCursorFor(const NodePtr& node,
         return false;
     }
     NodePtr resourcesNode = node;
-#ifdef NATRON_ENABLE_IO_META_NODES
     // The overlay of a Read/Write node is the one of its embedded reader/writer plug-in
     // (see ReadNode::getOverlayCursor): the image is in the resources of that plug-in.
     NodePtr embeddedNode;
@@ -630,7 +629,6 @@ ViewerTab::getOverlayCursorFor(const NodePtr& node,
     if (embeddedNode) {
         resourcesNode = embeddedNode;
     }
-#endif
     QString resourcesPath = QString::fromUtf8( resourcesNode->getPluginResourcesPath().c_str() );
     if ( !resourcesPath.isEmpty() && !resourcesPath.endsWith( QLatin1Char('/') ) ) {
         resourcesPath += QLatin1Char('/');
@@ -860,8 +858,9 @@ ViewerTab::sendOverlaysPenUp(const RenderScale & renderScale,
     getGui()->getApp()->clearOverlayRedrawRequests();
 
     if (mustTriggerRender) {
-        //We had draft enabled but penRelease didn't trigger any render, trigger one to refresh the viewer
-        getGui()->getApp()->renderAllViewers(true);
+        //We had draft enabled but penRelease didn't trigger any render, trigger one to refresh the viewer (not a
+        //viewer being removed, #2875)
+        getGui()->renderAllViewers(true, viewerRemoved ? this : nullptr);
     }
 
 
@@ -1411,15 +1410,15 @@ ViewerTab::sendActionsPutOffByDialog(const RenderScale & renderScale)
 } // ViewerTab::sendActionsPutOffByDialog
 
 void
-ViewerTab::endDragWithoutPenUp()
+ViewerTab::endDragWithoutPenUp(bool viewerRemoved)
 {
     _imp->hasPenDown = false;
     MultipleKnobEditsUndoCommand::endOverlayGesture();
     if ( _imp->draftRenderByDrag && getGui()->isDraftRenderEnabled() ) {
         getGui()->setDraftRenderEnabled(false);
         if (_imp->hasCaughtPenMotionWhileDragging) {
-            // the drag's pen motions rendered in draft mode
-            getGui()->getApp()->renderAllViewers(true);
+            // the drag's pen motions rendered in draft mode (not in a viewer being removed, #2875)
+            getGui()->renderAllViewers(true, viewerRemoved ? this : nullptr);
         }
     }
     _imp->draftRenderByDrag = false;
@@ -1571,8 +1570,9 @@ ViewerTab::giveFocusToNewOverlaysNow()
 void
 ViewerTab::notifyOverlaysPenCancelled()
 {
-    _imp->hasPenDown = false;
-    _imp->hasCaughtPenMotionWhileDragging = false;
+    // the drag ends without its pen up: with it its overlay undo gesture, begun by the pen down, and its draft render
+    // (#2875)
+    endDragWithoutPenUp();
     if (!_imp->loseFocusOnPenUp) {
         return;
     }
@@ -1593,9 +1593,6 @@ void
 ViewerTab::notifyOverlaysViewerRemoved()
 {
     _imp->overlaysFocused = false;
-    if ( _imp->focusedOverlays.empty() || !_imp->viewer ) {
-        return;
-    }
     Gui* gui = getGui();
     GuiAppInstancePtr app = gui ? gui->getApp() : GuiAppInstancePtr();
     if ( !app || app->isClosing() ) {
@@ -1604,14 +1601,19 @@ ViewerTab::notifyOverlaysViewerRemoved()
 
         return;
     }
-    if ( _imp->hasPenDown && !app->isShowingDialog() ) {
+    const bool hasOverlays = !_imp->focusedOverlays.empty() && _imp->viewer;
+    if ( _imp->hasPenDown && hasOverlays && !app->isShowingDialog() ) {
         // a drag in this viewer ends with it: its pen up never comes, so the overlays get one at the last pen
         // position, before their LoseFocus (the interact is shared by all the viewers, and would still be dragging)
         const RenderScale renderScale = RenderScale::fromMipmapLevel( _imp->viewer->getCurrentMipmapLevel() );
         ignore_result( sendPenUpPutOff(renderScale, true, true) );
-    } else if (_imp->hasPenDown) {
-        // no action while a dialog shows
-        endDragWithoutPenUp();
+    } else if (_imp->hasPenDown || _imp->draftRenderByDrag) {
+        // no action while a dialog shows, or no overlay to send it to: the drag still ends, and with it its draft
+        // render, which would stay on in the other viewers (#2875)
+        endDragWithoutPenUp(true);
+    }
+    if (!hasOverlays) {
+        return;
     }
     ignore_result( takeFocusFromOverlays( RenderScale::fromMipmapLevel( _imp->viewer->getCurrentMipmapLevel() ) ) );
     if (app->getOverlayRedrawRequestsCount() > 0) {

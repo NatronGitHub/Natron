@@ -29,6 +29,7 @@
 #include <vector>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <random>
 
 #include <gtest/gtest.h>
@@ -795,5 +796,441 @@ TEST(ModelSearch, ProsacIterationLimits)
         KernelType kernel(D1, 500, 500, D2, 500, 500);
         EXPECT_EQ(prosac(kernel, &model), Robust::eProsacReturnCodeNoModelFound);
         EXPECT_EQ(kernel.nbSamples, Robust::niter_RANSAC(kernel.probability, 4., nDeg, 4));
+    }
+}
+
+// The M-estimator of the Robust model (searchModelWithMEstimator(kernel, 3, ...), as the tracker runs it) iterates
+// while the scale of the errors decreases: it stopped after one iteration, so that an outlier track was down-weighted
+// once instead of up to three times (#2579). Eight noisy tracks move by (10, 5), a ninth by (16, 1).
+TEST(ModelSearch, MEstimatorIterates)
+{
+    const double noise[8][2] = {
+        {0.3, -0.2}, {-0.25, 0.1}, {0.1, 0.3}, {-0.2, -0.3}, {0.15, 0.05}, {-0.1, 0.2}, {0.2, -0.1}, {-0.3, 0.}
+    };
+    std::vector<Point> x1, x2;
+
+    for (int i = 0; i < 8; ++i) {
+        padd(x1, 100. + 20. * i, 100. + 15. * i);
+        padd(x2, x1.back().x + 10. + noise[i][0], x1.back().y + 5. + noise[i][1]);
+    }
+    padd(x1, 300., 300.);
+    padd(x2, 316., 301.);
+
+    Robust::Mat M1, M2;
+    makeMatFromVectorOfPoints(x1, M1);
+    makeMatFromVectorOfPoints(x2, M2);
+    typedef ProsacKernelAdaptor<Robust::Translation2DSolver> KernelType;
+    KernelType kernel(M1, 500, 500, M2, 500, 500);
+    Robust::Vec2 once, model;
+    EXPECT_EQ( searchModelWithMEstimator(kernel, 1, &once), 1 );
+    double rms = -1.;
+    EXPECT_GT( searchModelWithMEstimator(kernel, 3, &model, &rms), 1 ) << "the M-estimator stopped after one iteration";
+    const Robust::Vec2 truth(10., 5.);
+    EXPECT_LT( (model - truth).norm(), (once - truth).norm() ) << "the iterations did not down-weight the outlier further";
+    EXPECT_TRUE( std::isfinite(rms) && rms > 0. ) << rms;
+}
+
+// The M-estimator keeps the model with the smallest error scale (sigma_MAD): an iteration that increases it stops the
+// loop and is dropped, so that more iterations never give a larger scale. It kept the model of that iteration (#2579).
+// Random noisy tracks with two outliers, for the translation (weighted mean) and the homography (DLT); the data sets
+// must include iterations that don't reduce the scale (dropped: the search stops one iteration short with a positive
+// scale), or the test checks nothing. The data come from std::mt19937 alone, whose output the standard defines, so
+// that they are the same with every standard library (std::uniform_real_distribution is implementation-defined).
+TEST(ModelSearch, MEstimatorKeepsTheSmallestScale)
+{
+    RandomNumberGenerator rng(kDefaultSeed);
+    // uniform in [lo, hi], from 32-bit draws
+    auto uniform = [&rng](double lo, double hi) {
+        return lo + (hi - lo) * (rng() / 4294967295.);
+    };
+    int droppedIterations = 0;
+
+    for (int set = 0; set < 200; ++set) {
+        SCOPED_TRACE(set);
+        const int n = 10;
+        Robust::Mat M1(2, n), M2(2, n);
+        for (int i = 0; i < n; ++i) {
+            M1(0, i) = uniform(50., 450.);
+            M1(1, i) = uniform(50., 450.);
+            M2(0, i) = M1(0, i) + 10. + uniform(-0.5, 0.5) + (i < 2 ? 8. * (i + 1) : 0.);
+            M2(1, i) = M1(1, i) + 5. + uniform(-0.5, 0.5) - (i < 2 ? 6. : 0.);
+        }
+        {
+            ProsacKernelAdaptor<Robust::Translation2DSolver> kernel(M1, 500, 500, M2, 500, 500);
+            Robust::Vec2 model;
+            double previous = std::numeric_limits<double>::infinity();
+            for (int iterations = 1; iterations <= 3; ++iterations) {
+                double sigmaMAD = -1.;
+                const int done = searchModelWithMEstimator(kernel, iterations, &model, 0, &sigmaMAD);
+                ASSERT_GE(done, 1);
+                EXPECT_LE(sigmaMAD, previous) << "translation, " << iterations << " iterations";
+                droppedIterations += (iterations > 1) && (done == iterations - 1) && (sigmaMAD > 0.);
+                previous = sigmaMAD;
+            }
+        }
+        {
+            ProsacKernelAdaptor<Robust::Homography2DSolver> kernel(M1, 500, 500, M2, 500, 500);
+            Robust::Mat3 model;
+            double previous = std::numeric_limits<double>::infinity();
+            for (int iterations = 1; iterations <= 3; ++iterations) {
+                double sigmaMAD = -1.;
+                const int done = searchModelWithMEstimator(kernel, iterations, &model, 0, &sigmaMAD);
+                ASSERT_GE(done, 1);
+                EXPECT_LE(sigmaMAD, previous) << "homography, " << iterations << " iterations";
+                droppedIterations += (iterations > 1) && (done == iterations - 1) && (sigmaMAD > 0.);
+                previous = sigmaMAD;
+            }
+        }
+    }
+    EXPECT_GT(droppedIterations, 0);
+}
+
+// One iteration of the M-estimator on the translation is the mean of the track displacements weighted by
+// cost(e)/e^2, the weight that the homography and fundamental matrix solves give a squared error (their DLT rows are
+// weighted by its square root), with the Pseudo-Huber cost at the scale b of the least-squares errors e. The
+// translation took sqrt(cost)/e, and down-weighted outliers less than the CornerPin (#2579).
+TEST(ModelSearch, MEstimatorWeightsOfTheTranslation)
+{
+    const double d[6][2] = {
+        {10.3, 5.1}, {9.8, 4.7}, {10.1, 5.3}, {9.7, 4.9}, {10.2, 5.}, {18., 1.}
+    };
+    const int n = 6;
+    Robust::Mat M1(2, n), M2(2, n);
+    for (int i = 0; i < n; ++i) {
+        M1(0, i) = 100. + 40. * i;
+        M1(1, i) = 300. - 30. * i;
+        M2(0, i) = M1(0, i) + d[i][0];
+        M2(1, i) = M1(1, i) + d[i][1];
+    }
+    // by hand, in pixels: the least-squares translation t0 (the mean displacement), the errors |x1 + t0 - x2| / 2
+    // (Translation2DSolver::Error()), their scale, the weights and the weighted mean
+    Robust::Vec2 t0(0., 0.);
+    for (int i = 0; i < n; ++i) {
+        t0 += Robust::Vec2(d[i][0], d[i][1]) / n;
+    }
+    Robust::Vec errors(n);
+    for (int i = 0; i < n; ++i) {
+        errors(i) = ( t0 - Robust::Vec2(d[i][0], d[i][1]) ).norm() / 2.;
+    }
+    const double b = InlierThreshold<2>( SigmaMAD( errors, InliersVec(n, true) ) );
+    ASSERT_GT(b, 0.);
+    Robust::Vec2 sum(0., 0.);
+    double sumW = 0.;
+    for (int i = 0; i < n; ++i) {
+        const double u = errors(i) / b;
+        const double cost = 2. * b * b * (std::sqrt(1. + u * u) - 1.);
+        const double w = cost / ( errors(i) * errors(i) );
+        sum += w * Robust::Vec2(d[i][0], d[i][1]);
+        sumW += w;
+    }
+    const Robust::Vec2 expected = sum / sumW;
+
+    ProsacKernelAdaptor<Robust::Translation2DSolver> kernel(M1, 500, 500, M2, 500, 500);
+    Robust::Vec2 model;
+    ASSERT_EQ( searchModelWithMEstimator(kernel, 1, &model), 1 );
+    EXPECT_NEAR(model(0), expected(0), 1e-9);
+    EXPECT_NEAR(model(1), expected(1), 1e-9);
+}
+
+// The least-squares search (Robust model off) and the M-estimator give the root mean square of the errors of the
+// model on all the tracks, in pixels, finite also when the model fits no track within the inlier threshold: the
+// least-squares RMS was NaN then (0 / 0 inliers), and the RMS of the M-estimator and of the translation and
+// similarity were on other scales (#2579). The error of each track is the distance between the model of its reference
+// point and the track (Solver::TransferError()); it was the solver's error, half of it for a translation (#2579).
+// Two tracks move in opposite directions: the translation is 0, and each track is 10 pixels from its reference point,
+// so the RMS is 10 pixels.
+TEST(ModelSearch, RMSOfAModelThatFitsNoTrack)
+{
+    std::vector<Point> x1, x2;
+
+    padd(x1, 100., 100.);
+    padd(x2, 110., 100.);
+    padd(x1, 300., 100.);
+    padd(x2, 290., 100.);
+
+    Robust::Mat M1, M2;
+    makeMatFromVectorOfPoints(x1, M1);
+    makeMatFromVectorOfPoints(x2, M2);
+    {
+        ProsacKernelAdaptor<Robust::Translation2DSolver> kernel(M1, 500, 400, M2, 500, 400);
+        Robust::Vec2 model;
+        double rms = -1.;
+        ASSERT_TRUE( searchModelLS(kernel, &model, &rms) );
+        EXPECT_NEAR(model.norm(), 0., 1e-12);
+        EXPECT_NEAR(rms, 10., 1e-9) << "least squares";
+        rms = -1.;
+        ASSERT_GE( searchModelWithMEstimator(kernel, 3, &model, &rms), 1 );
+        EXPECT_NEAR(rms, 10., 1e-9) << "M-estimator";
+    }
+    // a similarity (scaled by 1/2, rotated by 180 degrees) maps the first two tracks, and the third one at 10 pixels
+    // from its image: the error is the distance to the image (the solver's error divides it by 1 + 1/2)
+    {
+        std::vector<Point> y1, y2;
+        padd(y1, 100., 100.);
+        padd(y2, 250., 100.);
+        padd(y1, 300., 100.);
+        padd(y2, 150., 100.);
+        padd(y1, 200., 200.);
+        padd(y2, 210., 50.);
+        Robust::Mat N1, N2;
+        makeMatFromVectorOfPoints(y1, N1);
+        makeMatFromVectorOfPoints(y2, N2);
+        ProsacKernelAdaptor<Robust::Similarity2DSolver> kernel(N1, 500, 400, N2, 500, 400);
+        Robust::Vec4 model;
+        double rms = -1.;
+        ASSERT_TRUE( searchModelLS(kernel, &model, &rms) );
+        double sum = 0.;
+        for (int i = 0; i < 3; ++i) {
+            Robust::Vec2 p;
+            similarityApply(model, Robust::Vec2( y1[i].x, y1[i].y ), &p);
+            const double e = (p - N2.col(i)).norm();
+            sum += e * e;
+        }
+        EXPECT_GT(sum, 1.);
+        EXPECT_NEAR(rms, std::sqrt(sum / 3.), 1e-9) << "the RMS is not the distance in pixels";
+    }
+}
+
+// The fitting error of the CornerPin solve (#2579): a homography maps five tracks, and a sixth one is 6 pixels from
+// its image. The error of each track is the distance between the homography of its reference point and the track
+// (it was the Sampson distance divided by sqrt(2), Homography2DSolver::Error(), about half of it). The RMS of the
+// least-squares solve is over all the tracks.
+TEST(ModelSearch, FittingErrorOfTheHomography)
+{
+    Robust::Mat3 H;
+    H << 1.1, 0.05, -4.,
+        -0.03, 0.95, 5.,
+        1e-4, -5e-5, 1.;
+    const double ref[6][2] = { { 50., 50. }, { 240., 60. }, { 223., 342. }, { 13., 310. }, { 120., 200. }, { 400., 150. } };
+    std::vector<Point> y1, y2;
+    for (int i = 0; i < 6; ++i) {
+        const Robust::Vec3 u = H * Robust::Vec3(ref[i][0], ref[i][1], 1.);
+        padd(y1, ref[i][0], ref[i][1]);
+        padd( y2, u(0) / u(2) + (i == 5 ? 6. : 0.), u(1) / u(2) );
+    }
+    Robust::Mat N1, N2;
+    makeMatFromVectorOfPoints(y1, N1);
+    makeMatFromVectorOfPoints(y2, N2);
+    ProsacKernelAdaptor<Robust::Homography2DSolver> kernel(N1, 500, 400, N2, 500, 400);
+    Robust::Mat3 model;
+    double rms = -1.;
+    ASSERT_TRUE( searchModelLS(kernel, &model, &rms) );
+    double sum = 0.;
+    for (int i = 0; i < 6; ++i) {
+        const Robust::Vec3 u = model * Robust::Vec3(y1[i].x, y1[i].y, 1.);
+        const double e = (u.head<2>() / u(2) - N2.col(i)).norm();
+        sum += e * e;
+    }
+    EXPECT_GT(sum, 1.);
+    EXPECT_NEAR(rms, std::sqrt(sum / 6.), 1e-6 * rms) << "the RMS is not the distance in pixels";
+}
+
+// The distance to the epipolar line of the fundamental matrix: F = [e]x of the epipole e = (1, 0, 0) (a horizontal
+// translation) sends x1 to the horizontal line through it, so the distance is |y2 - y1|; F = diag(1, 1, 0) sends
+// (0, 0) to no line (the epipole), whose distance is infinite (it was 0 / 0)
+TEST(ModelSearch, FundamentalTransferError)
+{
+    Robust::Mat3 F;
+    F << 0., 0., 0.,
+        0., 0., -1.,
+        0., 1., 0.;
+    EXPECT_NEAR( 3., FundamentalSolver::TransferError( F, Robust::Vec2(10., 20.), Robust::Vec2(50., 23.) ), 1e-12 );
+    F << 1., 0., 0.,
+        0., 1., 0.,
+        0., 0., 0.;
+    EXPECT_EQ( std::numeric_limits<double>::infinity(), FundamentalSolver::TransferError( F, Robust::Vec2(0., 0.), Robust::Vec2(1., 1.) ) );
+}
+
+// The Fitting Error of Natron 2.5.0, which a Tracker 1 reports (ProsacKernelAdaptor::Natron25FittingError(), #2579):
+// the values are those that v2.5.0's code (searchForModel() in Engine/TrackerContextPrivate.cpp and the openMVG
+// kernel of libs/openMVG, built apart) gave on the same tracks, in a 1000x500 image (the Transform tracks relative to
+// their mean, as the Tracker gives them). The tracks move by (5, 3) (Transform) or (4, -2) (CornerPin), with noise
+// and one track 3.6 or 2.9 pixels off; the "outlier" case has a track 20 pixels off, which 2.5 left out of the RMS of
+// the least-squares solve (it was beyond 2.5's inlier threshold).
+TEST(ModelSearch, Natron25FittingError)
+{
+    const double transformRef[5][2] = { { 300., 200. }, { 700., 220. }, { 500., 400. }, { 450., 100. }, { 600., 300. } };
+    const double transformNoise[5][2] = { { 0.5, -0.3 }, { -0.4, 0.2 }, { 0.3, 0.6 }, { -0.6, -0.1 }, { 3., -2. } };
+    const double cornerPinRef[6][2] = { { 100., 100. }, { 900., 120. }, { 880., 420. }, { 120., 400. }, { 500., 250. }, { 300., 300. } };
+    const double cornerPinNoise[6][2] = { { 0.4, 0.1 }, { -0.3, 0.5 }, { 0.2, -0.4 }, { -0.5, -0.2 }, { 0.1, 0.3 }, { 2.5, 1.5 } };
+    // the Transform tracks, relative to their mean (510, 244), with the last track outlierX pixels off instead
+    auto transformTracks = [&](double outlierX, Robust::Mat* M1, Robust::Mat* M2) {
+        M1->resize(2, 5);
+        M2->resize(2, 5);
+        for (int i = 0; i < 5; ++i) {
+            const bool outlier = (i == 4) && (outlierX != 0.);
+            (*M1)(0, i) = transformRef[i][0] - 510.;
+            (*M1)(1, i) = transformRef[i][1] - 244.;
+            (*M2)(0, i) = (*M1)(0, i) + 5. + (outlier ? outlierX : transformNoise[i][0]);
+            (*M2)(1, i) = (*M1)(1, i) + 3. + (outlier ? 0. : transformNoise[i][1]);
+        }
+    };
+    Robust::Mat M1, M2;
+    transformTracks(0., &M1, &M2);
+    {
+        ProsacKernelAdaptor<Robust::Similarity2DSolver> kernel(M1, 1000, 500, M2, 1000, 500);
+        EXPECT_NEAR(0.37433671741912561, kernel.Natron25FittingError(false), 1e-9) << "Transform, least squares";
+        EXPECT_NEAR(0.16167560744748524, kernel.Natron25FittingError(true), 1e-9) << "Transform, robust";
+    }
+    transformTracks(20., &M1, &M2);
+    {
+        ProsacKernelAdaptor<Robust::Similarity2DSolver> kernel(M1, 1000, 500, M2, 1000, 500);
+        EXPECT_NEAR(1.127001710302884, kernel.Natron25FittingError(false), 1e-9) << "Transform with an outlier, least squares";
+        EXPECT_NEAR(0.8059079906178096, kernel.Natron25FittingError(true), 1e-9) << "Transform with an outlier, robust";
+    }
+    M1.resize(2, 6);
+    M2.resize(2, 6);
+    for (int i = 0; i < 6; ++i) {
+        M1(0, i) = cornerPinRef[i][0];
+        M1(1, i) = cornerPinRef[i][1];
+        M2(0, i) = cornerPinRef[i][0] + 4. + cornerPinNoise[i][0];
+        M2(1, i) = cornerPinRef[i][1] - 2. + cornerPinNoise[i][1];
+    }
+    {
+        ProsacKernelAdaptor<Robust::Homography2DSolver> kernel(M1, 1000, 500, M2, 1000, 500);
+        EXPECT_NEAR(0.50318236975074371, kernel.Natron25FittingError(false), 1e-9) << "CornerPin, least squares";
+        EXPECT_NEAR(0.20276426243309273, kernel.Natron25FittingError(true), 1e-9) << "CornerPin, robust";
+    }
+    // no track within 2.5's inlier threshold (two tracks 10 pixels from the translation 0, whose solver's errors are
+    // 5 pixels, and the threshold 2.45 * 2 / 500 * 500 = 4.9 pixels): 2.5 gave NaN, and this the RMS of all the
+    // tracks, 5 pixels normalized by 500 and converted with 500 / 2
+    {
+        Robust::Mat T1(2, 2), T2(2, 2);
+        T1 << 100., 300.,
+            100., 100.;
+        T2 << 110., 290.,
+            100., 100.;
+        ProsacKernelAdaptor<Robust::Translation2DSolver> kernel(T1, 500, 400, T2, 500, 400);
+        EXPECT_NEAR(2.5, kernel.Natron25FittingError(false), 1e-9) << "no inlier";
+    }
+}
+
+// A track without a position (NaN) gives no model: the least-squares and M-estimator searches gave a NaN translation,
+// which the tracker took as a valid transform (#2579)
+TEST(ModelSearch, NaNTrackGivesNoModel)
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    // one track (the minimal samples), and two tracks (least squares)
+    for (int n = 1; n <= 2; ++n) {
+        SCOPED_TRACE(n);
+        std::vector<Point> x1, x2;
+        padd(x1, 100., 100.);
+        padd(x2, nan, 100.);
+        if (n == 2) {
+            padd(x1, 200., 100.);
+            padd(x2, 210., 100.);
+        }
+        Robust::Mat M1, M2;
+        makeMatFromVectorOfPoints(x1, M1);
+        makeMatFromVectorOfPoints(x2, M2);
+        ProsacKernelAdaptor<Robust::Translation2DSolver> kernel(M1, 500, 500, M2, 500, 500);
+        Robust::Vec2 model;
+        double rms = -1.;
+        EXPECT_FALSE( searchModelLS(kernel, &model, &rms) );
+        EXPECT_EQ( searchModelWithMEstimator(kernel, 3, &model, &rms), 0 );
+    }
+}
+
+// The beta of PROSAC (the probability that a point is an inlier to a wrong model by chance) is the area of the inlier
+// region over the image area, both in pixels: the kernel gave Solver::Beta() its threshold in normalized units and the
+// image size in pixels, which made beta about (w/2)^2 too small for the disc of the translation, similarity and
+// homography, and w/2 for the band of the fundamental matrix (#2579)
+TEST(ModelSearch, ProsacBeta)
+{
+    const int w = 640;
+    const int h = 480;
+    Robust::Mat M(2, 8);
+    M.setZero();
+    const double disc = Robust::kPi * Square( InlierThreshold<2>(1.) ) / (w * h); // sigma = 1 pixel
+    const double band = InlierThreshold<1>(1.) * (w + h) / (w * h);
+    EXPECT_NEAR(ProsacKernelAdaptor<Robust::Translation2DSolver>(M, w, h, M, w, h).getProsacBetaParam(), disc, 1e-12 * disc);
+    EXPECT_NEAR(ProsacKernelAdaptor<Robust::Similarity2DSolver>(M, w, h, M, w, h).getProsacBetaParam(), disc, 1e-12 * disc);
+    EXPECT_NEAR(ProsacKernelAdaptor<Robust::Homography2DSolver>(M, w, h, M, w, h).getProsacBetaParam(), disc, 1e-12 * disc);
+    EXPECT_NEAR(ProsacKernelAdaptor<Robust::FundamentalSolver>(M, w, h, M, w, h).getProsacBetaParam(), band, 1e-12 * band);
+}
+
+// A kernel whose minimal sample gives two candidate models, as the 7-point fundamental matrix solver can: the first
+// one fits the sample, the second one doesn't
+class TwoCandidatesKernel
+    : public ProsacKernelAdaptor<Robust::Translation2DSolver>
+{
+public:
+    typedef ProsacKernelAdaptor<Robust::Translation2DSolver> Base;
+    using Base::Base;
+
+    void ComputeModelFromMinimumSamples(std::vector<Model> *models) const
+    {
+        Base::ComputeModelFromMinimumSamples(models);
+        models->push_back( models->front() + Model(1., 1.) );
+    }
+};
+
+// Of the candidate models of a minimal sample, searchModel_minimalSamples() returns the best one with its inliers: it
+// returned the inliers of the last candidate (#2579)
+TEST(ModelSearch, MinimalSamplesInliersOfTheBestModel)
+{
+    Robust::Mat M1(2, 1), M2(2, 1);
+    M1 << 100., 100.;
+    M2 << 110., 105.;
+    TwoCandidatesKernel kernel(M1, 500, 500, M2, 500, 500);
+    Robust::Vec2 model;
+    InliersVec inliers;
+    ASSERT_TRUE( searchModel_minimalSamples(kernel, &model, &inliers) );
+    EXPECT_NEAR(model(0), 10., 1e-9);
+    EXPECT_NEAR(model(1), 5., 1e-9);
+    ASSERT_EQ( inliers.size(), 1u );
+    EXPECT_TRUE(inliers[0]) << "the inliers of the second candidate";
+}
+
+// The N-point fundamental matrix and homography solvers skip the samples of weight 0: they give the model of the other
+// samples. They resized their matrix of equations with resize(), which drops its values, when a weight was 0 (#2579).
+TEST(ModelSearch, ZeroWeightSamplesAreSkipped)
+{
+    RandomNumberGenerator rng(kDefaultSeed);
+    const int n = 12;
+    // points of a scene seen by two cameras (the second one translated and rotated) for F, and points mapped by a
+    // homography for H; the first point of the second image is wrong, and has the weight 0
+    Robust::Mat F1(2, n), F2(2, n), H1(2, n), H2(2, n);
+    const Robust::Mat3 R = Eigen::AngleAxisd(0.1, Robust::Vec3(0.2, 1., 0.1).normalized()).toRotationMatrix();
+    const Robust::Vec3 t(1., 0.2, 0.1);
+    Robust::Mat3 H;
+    H << 1.1, 0.05, 20., -0.03, 0.95, 10., 1e-4, -2e-4, 1.;
+    for (int i = 0; i < n; ++i) {
+        const Robust::Vec3 X( (rng() % 2000) / 1000. - 1., (rng() % 2000) / 1000. - 1., 4. + (rng() % 2000) / 1000. );
+        const Robust::Vec3 Y = R * X + t;
+        F1.col(i) = X.head<2>() / X(2);
+        F2.col(i) = Y.head<2>() / Y(2);
+        const Robust::Vec3 p( rng() % 500, rng() % 500, 1. );
+        const Robust::Vec3 q = H * p;
+        H1.col(i) = p.head<2>();
+        H2.col(i) = q.head<2>() / q(2);
+    }
+    F2.col(0) += Robust::Vec2(0.3, -0.2);
+    H2.col(0) += Robust::Vec2(30., -20.);
+    Robust::Vec weights(n), ones(n - 1);
+    weights.setOnes();
+    weights(0) = 0.;
+    ones.setOnes();
+
+    // a matrix up to its scale and sign
+    auto expectSameUpToScale = [](const Robust::Mat3& A, const Robust::Mat3& B) {
+        const Robust::Mat3 a = A / A.norm();
+        const Robust::Mat3 b = B / B.norm();
+        EXPECT_LT( std::min( (a - b).norm(), (a + b).norm() ), 1e-9 ) << A << "\n\n" << B;
+    };
+    {
+        Robust::Mat3 withZero, without;
+        ASSERT_EQ( Robust::FundamentalSolver::FundamentalMatrixFrom8Points(F1, F2, weights, true, &withZero), 1 );
+        ASSERT_EQ( Robust::FundamentalSolver::FundamentalMatrixFrom8Points(F1.rightCols(n - 1), F2.rightCols(n - 1), ones, true, &without), 1 );
+        SCOPED_TRACE("fundamental matrix");
+        expectSameUpToScale(withZero, without);
+    }
+    {
+        Robust::Mat3 withZero, without;
+        ASSERT_EQ( Robust::Homography2DSolver::Homography2DFromNPointsDLT(H1, H2, weights, true, &withZero), 1 );
+        ASSERT_EQ( Robust::Homography2DSolver::Homography2DFromNPointsDLT(H1.rightCols(n - 1), H2.rightCols(n - 1), ones, true, &without), 1 );
+        SCOPED_TRACE("homography");
+        expectSameUpToScale(withZero, without);
+        expectSameUpToScale(withZero, H);
     }
 }

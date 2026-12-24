@@ -33,7 +33,9 @@
 #include <list>
 #include <map>
 #include <string>
+#include <vector>
 
+#include <QtCore/QFileInfo>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QTemporaryDir>
 
@@ -49,6 +51,7 @@
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/Curve.h"
 #include "Engine/EffectInstance.h"
+#include "Engine/KnobFile.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/NodeSerialization.h"
@@ -59,6 +62,7 @@
 #include "Engine/RotoContext.h"
 #include "Engine/WriteNode.h"
 
+#include "OfxTestPlugin.h"
 #include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
@@ -183,6 +187,62 @@ TEST(ProjectPythonRoundTrip, UnknownMenuDefaultDoesNotStopTheLoad)
     operation = std::dynamic_pointer_cast<KnobChoice>( knobOf(mergeName, "operation") );
     ASSERT_TRUE(operation);
     EXPECT_EQ( pluginDefault, operation->getDefaultValue(0) );
+}
+
+// A default set on a string parameter of a plug-in whose declared default is empty is kept by both formats, in each
+// string mode (a string, an existing file, an output file, a directory). Such a default comes from a project or preset
+// load that restores a saved one (e.g. the colorspace of a reader from a Natron 2.5 .ntp file, which openfx-io's
+// readers now declare with an empty default), from a script's setDefaultValue() or from the plug-in's setDefault().
+// Natron gave an OFX string parameter no default when the declared one was empty, so the first default set later
+// became its initial default (the defaultValueSet flag of Knob<T>, set by setDefaultValue() and
+// setDefaultValueWithoutApplying()), and the Python project didn't write it (#2010). The parameters of
+// net.natron.test.ProjectLoad are declared with an empty default.
+TEST(ProjectPythonRoundTrip, DefaultSetOnAnEmptyStringDefaultIsKept)
+{
+    const char* const projectLoadID = "net.natron.test.ProjectLoad";
+    if ( !NatronTestPlugin::requireTestPlugins({ projectLoadID }) ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const struct
+    {
+        const char* name;
+        const char* knobType; // the knob type that the mode gives
+        const char* defaultValue; // set as a load or the plug-in sets it
+    } params[] = {
+        { "file", KnobString::typeNameStatic().c_str(), "set by the plug-in" },
+        { "inputFile", KnobFile::typeNameStatic().c_str(), "/default/input.png" },
+        { "outputFile", KnobOutputFile::typeNameStatic().c_str(), "/default/output.png" },
+        { "directory", KnobPath::typeNameStatic().c_str(), "/default/directory" },
+    };
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        project->resetProject();
+        NodePtr node = NatronTest::createNode(projectLoadID);
+        ASSERT_TRUE(node);
+        for (const auto& p : params) {
+            KnobStringBasePtr knob = std::dynamic_pointer_cast<KnobStringBase>( node->getKnobByName(p.name) );
+            ASSERT_TRUE(knob) << p.name;
+            ASSERT_EQ( std::string(p.knobType), knob->typeName() ) << p.name;
+            ASSERT_EQ( std::string(), knob->getDefaultValue(0) ) << p.name; // the declared default
+            knob->setDefaultValueWithoutApplying(p.defaultValue, 0);
+            EXPECT_TRUE( std::static_pointer_cast<KnobHelper>(knob)->hasDefaultValueChanged(0) ) << p.name;
+        }
+        const std::string nodeName = node->getScriptName();
+        node.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        for (const auto& p : params) {
+            KnobStringBasePtr knob = std::dynamic_pointer_cast<KnobStringBase>( knobOf(nodeName, p.name) );
+            ASSERT_TRUE(knob) << p.name;
+            EXPECT_EQ( std::string(p.defaultValue), knob->getDefaultValue(0) ) << p.name;
+            EXPECT_EQ( std::string(), knob->getValue(0) ) << p.name;
+        }
+    }
 }
 
 // The visible and enabled state that a plug-in gives a parameter of its own (here set as the plug-in does), which
@@ -343,6 +403,46 @@ TEST(ProjectPythonRoundTrip, StateExpressionsAndLinksAreKept)
         EXPECT_TRUE( translate->getExpression(1).empty() );
         EXPECT_FALSE( translate->isEnabled(1) );
         EXPECT_EQ( leaderRotate, followerRotate->getMaster(0).second );
+    }
+}
+
+// An expression that fails at the frame the project opens on, but is defined at the others: the .ntp load keeps it
+// with its function (#2078), and so does a Python project, whose setExpression() refused it, so that the parameter lost
+// its expression, and the next save lost it for good.
+TEST(ProjectPythonRoundTrip, ExpressionFailingAtLoadFrameIsKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        appPTR->getTopLevelInstance()->getProject()->resetProject();
+        NodePtr node = NatronTest::createNode(PLUGINID_OFX_TRANSFORM);
+        ASSERT_TRUE(node);
+        KnobIPtr rotate = node->getKnobByName("rotate");
+        ASSERT_TRUE(rotate);
+        const double loadFrame = rotate->getCurrentTime();
+        // ZeroDivisionError at the current frame only
+        const std::string expression = "1. / (frame - " + std::to_string( (int)loadFrame ) + ")";
+        rotate->setExpression(0, expression, false, false);
+        ASSERT_EQ( expression, rotate->getExpression(0) );
+        rotate.reset();
+        const std::string name = node->getScriptName();
+        node.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        KnobDoublePtr loaded = std::dynamic_pointer_cast<KnobDouble>( knobOf(name, "rotate") );
+        ASSERT_TRUE(loaded);
+        ASSERT_EQ( loadFrame, loaded->getCurrentTime() ) << "the expression must fail at the frame the project opens on";
+        EXPECT_EQ( expression, loaded->getExpression(0) );
+        EXPECT_EQ( 0.5, loaded->getValueAtTime(loadFrame + 2.) ) << "the expression did not evaluate at another frame";
+        std::string error;
+        EXPECT_TRUE( loaded->isExpressionValid(0, &error) ) << error;
     }
 }
 
@@ -1139,56 +1239,79 @@ TEST(ProjectPythonRoundTrip, MaskSetToNoneStaysDisabled)
     }
 }
 
-// A layer menu that nobody set stays at its default when the plug-in sets its options: Shuffle's output layer, whose
-// options are "none" and the other planes while its inputs are not connected, then the Color plane first. The
-// options of the new node kept "none" as the active entry, a missing option once the inputs were connected, which the
-// .ntp and the .py saved as a chosen option, unlike the .ntp of a node created with its inputs, as an .ntp loads it:
-// the .ntp → .py → .ntp round trip of the Spaceship projects and of the DropShadow PyPlug, which creates its nodes
-// first, had an outputLayer (#2729). The same when the menu is read before the inputs are connected, as the GUI shows
-// it when the panel of a new node opens: KnobChoice::getActiveEntry() made "none" the active entry.
+// A layer menu that nobody set stays at its default when the plug-in sets its options: a menu whose options while its
+// inputs are not connected start with "none", then with the layer of the input (the test plug-in's firstLayer, as
+// Shuffle's output layer was in openfx-misc before its color plane stayed without inputs). The options of the new node
+// kept "none" as the active entry, a missing option once the inputs were connected, which the .ntp and the .py saved
+// as a chosen option, unlike the .ntp of a node created with its inputs, as an .ntp loads it: the .ntp → .py → .ntp
+// round trip of the Spaceship projects and of the DropShadow PyPlug, which creates its nodes first, had an outputLayer
+// (#2729). The same when the menu is read before the inputs are connected, as the GUI shows it when the panel of a new
+// node opens: KnobChoice::getActiveEntry() made "none" the active entry. Shuffle's output layer, whose first option
+// with its inputs is the Color plane, is checked too when openfx-misc is there (its options without inputs depend on
+// the openfx-misc version).
 TEST(ProjectPythonRoundTrip, LayerMenuAtItsDefaultIsNotSaved)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_SHUFFLE, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginChoiceRestore, kNatronTestPluginGenerator }) ) {
         return;
     }
     QTemporaryDir tmpDir;
     ASSERT_TRUE( tmpDir.isValid() );
     const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
     const QString dir = tmpDir.path() + QLatin1Char('/');
-    const std::string color = ImagePlaneDesc::getRGBAComponents().getPlaneOption().id;
+    struct Menu
+    {
+        const char* pluginID;
+        const char* inputID;
+        const char* knobName;
+        std::string withoutInputs; // the first option without the inputs, if known
+        std::string withInputs; // the first option with them
+    };
+    std::vector<Menu> menus = {
+        { kNatronTestPluginChoiceRestore, kNatronTestPluginGenerator, "firstLayer", "none", "x" }
+    };
+    if ( NatronTest::isPluginAvailable(PLUGINID_OFX_SHUFFLE) && NatronTest::isPluginAvailable(PLUGINID_OFX_CONSTANT) ) {
+        menus.push_back( { PLUGINID_OFX_SHUFFLE, PLUGINID_OFX_CONSTANT, "outputLayer", std::string(),
+                           ImagePlaneDesc::getRGBAComponents().getPlaneOption().id } );
+    }
 
-    for (const bool readFirst : { false, true }) {
-        for (const auto& f : kFormats) {
-            SCOPED_TRACE(f.fileName);
-            SCOPED_TRACE(readFirst ? "read before its inputs are connected" : "not read");
-            appPTR->getTopLevelInstance()->getProject()->resetProject();
-            NodePtr shuffle = NatronTest::createNode(PLUGINID_OFX_SHUFFLE);
-            NodePtr constant = NatronTest::createNode(PLUGINID_OFX_CONSTANT);
-            ASSERT_TRUE(shuffle && constant);
-            KnobChoicePtr layer = std::dynamic_pointer_cast<KnobChoice>( shuffle->getKnobByName("outputLayer") );
-            ASSERT_TRUE(layer);
-            ASSERT_NE( color, layer->getEntryID_mt_safe(0) ); // the options without the inputs
-            if (readFirst) {
-                EXPECT_EQ( layer->getEntryID_mt_safe(0), layer->getActiveEntry().id );
-            }
-            for (int i = 0; i < shuffle->getNInputs(); ++i) {
-                ASSERT_TRUE( shuffle->connectInput(constant, i) );
-            }
-            ASSERT_EQ( color, layer->getEntryID_mt_safe(0) );
-            EXPECT_EQ( std::string(), layer->getPendingOptionID() );
-            EXPECT_TRUE( layer->isActiveEntryPresentInEntries() ); // (read before the save without getActiveEntry())
-            layer.reset();
-            const std::string name = shuffle->getScriptName();
-            shuffle.reset();
-            constant.reset();
+    for (const Menu& m : menus) {
+        for (const bool readFirst : { false, true }) {
+            for (const auto& f : kFormats) {
+                SCOPED_TRACE(f.fileName);
+                SCOPED_TRACE(readFirst ? "read before its inputs are connected" : "not read");
+                SCOPED_TRACE(m.pluginID);
+                appPTR->getTopLevelInstance()->getProject()->resetProject();
+                NodePtr node = NatronTest::createNode(m.pluginID);
+                NodePtr input = NatronTest::createNode(m.inputID);
+                ASSERT_TRUE(node && input);
+                KnobChoicePtr layer = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName(m.knobName) );
+                ASSERT_TRUE(layer);
+                if ( !m.withoutInputs.empty() ) {
+                    ASSERT_EQ( m.withoutInputs, layer->getEntryID_mt_safe(0) ); // the options without the inputs
+                }
+                if (readFirst) {
+                    EXPECT_EQ( layer->getEntryID_mt_safe(0), layer->getActiveEntry().id );
+                }
+                for (int i = 0; i < node->getNInputs(); ++i) {
+                    ASSERT_TRUE( node->connectInput(input, i) );
+                }
+                ASSERT_EQ( m.withInputs, layer->getEntryID_mt_safe(0) );
+                EXPECT_EQ( std::string(), layer->getPendingOptionID() );
+                // (read before the save without getActiveEntry())
+                EXPECT_TRUE( layer->isActiveEntryPresentInEntries() );
+                layer.reset();
+                const std::string name = node->getScriptName();
+                node.reset();
+                input.reset();
 
-            ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
-            layer = std::dynamic_pointer_cast<KnobChoice>( knobOf(name, "outputLayer") );
-            ASSERT_TRUE(layer);
-            EXPECT_EQ( std::string(), layer->getPendingOptionID() );
-            EXPECT_FALSE( layer->hasModificationsForSerialization() );
-            EXPECT_EQ( color, layer->getActiveEntry().id );
-            layer.reset();
+                ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+                layer = std::dynamic_pointer_cast<KnobChoice>( knobOf(name, m.knobName) );
+                ASSERT_TRUE(layer);
+                EXPECT_EQ( std::string(), layer->getPendingOptionID() );
+                EXPECT_FALSE( layer->hasModificationsForSerialization() );
+                EXPECT_EQ( m.withInputs, layer->getActiveEntry().id );
+                layer.reset();
+            }
         }
     }
 }
@@ -1364,4 +1487,40 @@ TEST(ProjectPythonRoundTrip, KeptViewersSaveTheirConnectedInputs)
                      ".setViewerWithoutGui('Viewer1', {0: 'Dot2', 1: ''}):\n    raise RuntimeError('no Viewer1')\n", &err, &output) ) << err;
     const std::map<std::string, std::string> dot2 = { { "1", "Dot2" } };
     EXPECT_EQ( dot2, keptViewerInputs("Viewer1") );
+}
+
+// A Python project runs its code when it is loaded: only a file whose name has the .py extension is run. A .ntp file
+// whose content is a Python project fails to load without running, and a save in the Python format to a name without
+// the .py extension is refused (#3061).
+TEST(ProjectPythonRoundTrip, OnlyPyFilesAreRun)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    ASSERT_TRUE( bool( NatronTest::createNode(PLUGINID_NATRON_DOT) ) );
+
+    QString savedPath;
+    for ( const char* name : { "Project.ntp", "Project" } ) {
+        SCOPED_TRACE(name);
+        EXPECT_FALSE( project->saveProject( dir, QString::fromUtf8(name), &savedPath, eProjectFileFormatPython ) );
+        EXPECT_FALSE( QFileInfo::exists( dir + QString::fromUtf8(name) ) );
+    }
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("Project.py"), &savedPath, eProjectFileFormatPython ) );
+    QByteArray script = NatronTest::readFile( dir + QString::fromUtf8("Project.py") );
+    ASSERT_TRUE( Project::isPythonProjectFile( dir + QString::fromUtf8("Project.py") ) );
+    // the script writes a file when it runs
+    const QString ran = dir + QString::fromUtf8("ran");
+    script += QByteArray("\nopen(") + NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::pythonStringLiteral(ran).toUtf8() + QByteArray(", 'w').close()\n");
+    ASSERT_TRUE( NatronTest::writeFile(dir + QString::fromUtf8("Script.ntp"), script) );
+    ASSERT_TRUE( NatronTest::writeFile(dir + QString::fromUtf8("Script.py"), script) );
+
+    EXPECT_FALSE( project->loadProject( dir, QString::fromUtf8("Script.ntp") ) );
+    EXPECT_FALSE( QFileInfo::exists(ran) ) << "the .ntp file was run";
+    project->resetProject();
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("Script.py") ) );
+    EXPECT_TRUE( QFileInfo::exists(ran) );
+    EXPECT_EQ( eProjectFileFormatPython, project->getFileFormat() );
 }

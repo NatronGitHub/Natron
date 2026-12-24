@@ -241,11 +241,11 @@ nestedPyPlugsAreInstalled(const NodeSerialization& serialization)
 
 bool
 NodeCollectionSerialization::isMadeByInstalledScript(const NodeSerialization& serialization,
-                                                     bool savedWholeGroup,
                                                      std::string* installedID,
                                                      int* installedVersion)
 {
     assert( !serialization.getPythonModule().empty() );
+    const bool savedWholeGroup = serialization.isSavedByNatron26OrLater();
     std::string pluginID;
     unsigned int version = 0;
     // a project saved by an older Natron: the PyPlug of that file name, as that Natron loaded it
@@ -284,12 +284,21 @@ NodeCollectionSerialization::getPluginIDForCopy(const NodeSerialization& seriali
     // a copy made by Natron 2.5 (through the system clipboard), which didn't save the whole Group: the installed
     // version, as 2.5 pasted it (#2993)
     *madeByScript = !serialization.getPythonModule().empty() &&
-                    isMadeByInstalledScript(serialization, serialization.isSavedByNatron26OrLater(), nullptr, nullptr);
+                    isMadeByInstalledScript(serialization, nullptr, nullptr);
     if ( !serialization.getPythonModule().empty() && !*madeByScript ) {
         return PLUGINID_NATRON_GROUP;
     }
 
     return serialization.getPluginID();
+}
+
+bool
+NodeCollectionSerialization::isScriptNodeOfSavedPlugin(const Node& node,
+                                                       const NodeSerialization& saved,
+                                                       const std::string& savedPluginID)
+{
+    return ( node.getPluginID() == savedPluginID ) &&
+           ( node.isPyPlug() || ( saved.getPluginMajorVersion() < 0 ) || ( node.getMajorVersion() == saved.getPluginMajorVersion() ) );
 }
 
 NodesRestoreStatus
@@ -311,13 +320,10 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
         return status;
     }
     appInst->updateProjectLoadStatus( tr("Creating nodes in group: %1").arg(groupName) );
-
-    // A project saved by Natron 2.6 or later has every parameter of a node that has an expression, a link, or another
-    // value than its default (NodeSerialization), so its saved state is the whole state of a node that the script of
-    // a PyPlug made (Node::loadKnobs() with overScriptValues). Older versions didn't save a parameter with an expression
-    // and the default value, and the plug-ins have parameters that they didn't have: the saved values only go over the
-    // script's.
-    const bool savedBy26 = !appInst->getProject()->isLoadingProjectOlderThan26();
+    // The source of the lines that the restore writes to the error log: the PyPlug whose script made the nodes (a project
+    // load or a paste of it, which tell the same), else the project.
+    const QString logSource = ( !createNodes && isNodeGroup && isNodeGroup->getNode() ) ?
+                              QString::fromUtf8( isNodeGroup->getNode()->getFullyQualifiedName().c_str() ) : tr("Project");
 
     ///If a parent of a multi-instance node doesn't exist anymore but the children do, we must recreate the parent.
     ///Problem: we have lost the nodes connections. To do so we restore them using the serialization of a child.
@@ -400,7 +406,7 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
             // Group, the installed version is not the saved one, here or in a PyPlug inside it (#2950).
             if ( !appPTR->getCurrentSettings()->isLoadFromPyPlugsEnabled() ) {
                 pluginID = PLUGINID_NATRON_GROUP;
-            } else if ( isMadeByInstalledScript(**it, savedBy26, &installedID, &installedVersion) ) {
+            } else if ( isMadeByInstalledScript(**it, &installedID, &installedVersion) ) {
                 pluginID = installedID;
                 usingPythonModule = true;
                 pyPlugVersion = installedVersion;
@@ -426,23 +432,20 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
 
         if (!createNodes) {
             // A node inside a PyPlug, which its script made: the project's values replace the script's (loadKnobs()
-            // below). It gets them after the create instance action of its plug-in, which the script ran, and no
-            // instance changed action follows (none while a project loads), as for the PyPlug node itself. A node that
-            // the script doesn't make (the script changed, or a Python script renamed or added the node) is not
-            // created, and a node that the script now makes with another plug-in or another major version of it doesn't
-            // get the saved values: the nodes of a PyPlug and their connections are its script's (#2488).
+            // below). It gets them after the create instance action of its plug-in, which the script ran: an OpenFX
+            // plug-in is told of the values that differ from those of that action once the inputs are restored
+            // (Node::recordKnobsSeenByCreateInstance(), #2796). A node that the script doesn't make (the script
+            // changed, or a Python script renamed or added the node) is not created, and a node that the script now
+            // makes with another plug-in or another major version of it doesn't get the saved values: the nodes of a
+            // PyPlug and their connections are its script's (#2488).
             n = group->getNodeByName( (*it)->getNodeScriptName() );
-            const QString groupFullName = QString::fromUtf8( isNodeGroup ? isNodeGroup->getNode()->getFullyQualifiedName().c_str() : "" );
             QString notRestored;
             if (!n) {
-                notRestored = tr("%1, made by a PyPlug, has no node named %2: the values that the project saved for that node are not restored.")
-                              .arg(groupFullName)
+                notRestored = tr("This PyPlug's script makes no node named %1: its saved values are not restored.")
                               .arg( QString::fromUtf8( (*it)->getNodeScriptName().c_str() ) );
-            } else if ( ( n->getPluginID() != pluginID ) ||
-                        ( !n->isPyPlug() && ( (*it)->getPluginMajorVersion() >= 0 ) && ( n->getMajorVersion() != (*it)->getPluginMajorVersion() ) ) ) {
+            } else if ( !isScriptNodeOfSavedPlugin(*n, **it, pluginID) ) {
                 // (the version of a PyPlug inside it is checked below)
-                notRestored = tr("%1, made by a PyPlug, has a node %2 of %3 version %4, the project saved %5 version %6: the values that the project saved for that node are not restored.")
-                              .arg(groupFullName)
+                notRestored = tr("This PyPlug's script makes %1 a %2 version %3 node, but a %4 version %5 node was saved: its saved values are not restored.")
                               .arg( QString::fromUtf8( (*it)->getNodeScriptName().c_str() ) )
                               .arg( QString::fromUtf8( n->getPluginID().c_str() ) )
                               .arg( n->getMajorVersion() )
@@ -452,8 +455,9 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
             if ( !notRestored.isEmpty() ) {
                 // The PyPlug changed without a new version: the node has the values of the script, as when Natron 2.5
                 // loaded the project. A line in the error log (which the GUI opens, as for every line written while a
-                // project loads), not an error of the load.
-                appPTR->writeToErrorLog_mt_safe(tr("Project"), QDateTime::currentDateTime(), notRestored);
+                // project loads, or a paste writes), not an error of the load. Its source is the PyPlug's node, as the
+                // line is the same for a project load and a paste of the PyPlug (#3029).
+                appPTR->writeToErrorLog_mt_safe(logSource, QDateTime::currentDateTime(), notRestored);
                 continue;
             }
         }
@@ -571,11 +575,14 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
         }
         if (!createNodes) {
             // the values that the project saved, which replace those of the script; the decoder (encoder) of a Read
-            // (Write) node, which ran its create instance action with the script's values, is told of those that
-            // change, as of a user edit (#2423)
-            const Node::KnobStates states = n->getKnobStates();
-            n->loadKnobs(**it, false, NodePtr(), savedBy26);
-            n->notifyKnobChangesSince(states, it->get());
+            // (Write) node, which was told of the script's values, is told of those that change, as of a user edit
+            // (#2423); another OpenFX plug-in once the inputs are restored (Node::recordKnobsSeenByCreateInstance())
+            // A node saved by Natron 2.6 or later (its archive's version, as for a copy: getPluginIDForCopy()) has
+            // every parameter that has an expression, a link, or another value than its default (NodeSerialization),
+            // so its saved state is the whole state of a node that the script of a PyPlug made (Node::loadKnobs() with
+            // overScriptValues). Older versions didn't save a parameter with an expression and the default value, and
+            // the plug-ins have parameters that they didn't have: the saved values only go over the script's.
+            n->loadSavedValuesOverScript(**it);
         }
         assert(n);
         if (hasVersionNode) {
@@ -651,7 +658,7 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
             }
 
             if (!masterNode) {
-                appPTR->writeToErrorLog_mt_safe( tr("Project"), QDateTime::currentDateTime(),
+                appPTR->writeToErrorLog_mt_safe( logSource, QDateTime::currentDateTime(),
                                                  tr("Cannot restore the link between %1 and %2.")
                                                  .arg( QString::fromUtf8( it->second->getNodeScriptName().c_str() ) )
                                                  .arg( QString::fromUtf8( masterNodeName.c_str() ) ) );

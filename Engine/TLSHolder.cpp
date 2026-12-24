@@ -56,7 +56,7 @@ void
 TLSHolder<EffectInstance::EffectTLSData>::copyTLS(const QThread* fromThread,
                                                   const QThread* toThread) const
 {
-    std::unique_lock<std::shared_mutex> k(perThreadDataMutex);
+    std::unique_lock<SharedMutex> k(perThreadDataMutex);
     ThreadDataMap::iterator found = perThreadData.find(fromThread);
 
     if ( found == perThreadData.end() ) {
@@ -99,7 +99,7 @@ AppTLS::registerTLSHolder(const TLSHolderBaseConstPtr& holder)
     //This must be the first time for this thread that we reach here since cleanupTLSForThread() was made, otherwise
     //the TLS data should always be available on the TLSHolder
     {
-        std::unique_lock<std::shared_mutex> k(_objectMutex);
+        std::unique_lock<SharedMutex> k(_objectMutex);
         //The insert call might not succeed because another thread inserted this holder in the set already, that's fine
         _object->objects.insert(holder);
     }
@@ -134,7 +134,7 @@ AppTLS::copyTLS(QThread* fromThread,
     // The holders are released after _objectMutex (declared before the lock): one of them may be the last
     // reference to its holder, and destroying a holder may destroy effects (see cleanupTLSForThread()).
     std::vector<TLSHolderBaseConstPtr> holders;
-    std::shared_lock<std::shared_mutex> k(_objectMutex);
+    std::shared_lock<SharedMutex> k(_objectMutex);
     const TLSObjects& objectsCRef = _object->objects; // take a const ref, since it's a read lock
     holders.reserve( objectsCRef.size() );
     for (TLSObjects::const_iterator it = objectsCRef.begin();
@@ -170,10 +170,15 @@ AppTLS::cleanupTLSForThread()
 
     //Cleanup any cached data on the TLSHolder
     std::list<TLSHolderBaseConstPtr> objectsToClean;
+    // A holder destroyed while a thread that never cleans up (the main thread) had data in it stays in the set as an
+    // expired pointer: nothing removed them, and the set, which every tile and every job of a thread pool goes through
+    // twice (copyTLS() and this cleanup), grew with every effect ever created, so that each render was slower than the
+    // previous ones (#2615). The cleanup removes them.
+    bool hasExpired = false;
     {
         // the holders that need no cleanup are released after _objectMutex (see copyTLS())
         std::vector<TLSHolderBaseConstPtr> otherHolders;
-        std::shared_lock<std::shared_mutex> k(_objectMutex);
+        std::shared_lock<SharedMutex> k(_objectMutex);
         const TLSObjects& objectsCRef = _object->objects;
         otherHolders.reserve( objectsCRef.size() );
         for (TLSObjects::iterator it = objectsCRef.begin();
@@ -186,10 +191,12 @@ AppTLS::cleanupTLSForThread()
                 } else {
                     otherHolders.push_back( std::move(p) );
                 }
+            } else {
+                hasExpired = true;
             }
         }
     }
-    if ( !objectsToClean.empty() ) {
+    if ( !objectsToClean.empty() || hasExpired ) {
         // The removed data is destroyed after _objectMutex is released (declared before the lock, and
         // reserved so that no allocation can fail under the lock): it may hold the last references to effects
         // of deleted nodes, and destroying them runs plug-in actions that register thread-local storage, which
@@ -197,7 +204,7 @@ AppTLS::cleanupTLSForThread()
         // thread again (e.g. OfxHost's, with empty stacks): this cleanup doesn't remove it.
         std::vector<std::shared_ptr<const void>> removedData;
         removedData.reserve( objectsToClean.size() );
-        std::unique_lock<std::shared_mutex> k(_objectMutex);
+        std::unique_lock<SharedMutex> k(_objectMutex);
         for (std::list<TLSHolderBaseConstPtr>::iterator it = objectsToClean.begin();
              it != objectsToClean.end();
              ++it) {
@@ -212,8 +219,26 @@ AppTLS::cleanupTLSForThread()
                 }
             }
         }
+        if (hasExpired) {
+            // an expired pointer runs no destructor of its holder, which is gone
+            for (TLSObjects::iterator it = _object->objects.begin(); it != _object->objects.end();) {
+                if ( it->expired() ) {
+                    it = _object->objects.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
     }
 } // AppTLS::cleanupTLSForThread
+
+std::size_t
+AppTLS::getRegisteredHoldersCount() const
+{
+    std::shared_lock<SharedMutex> k(_objectMutex);
+
+    return _object->objects.size();
+}
 
 CopiedTLS_RAII::CopiedTLS_RAII(QThread* fromThread)
     : _otherThread( fromThread != QThread::currentThread() )

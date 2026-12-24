@@ -14,6 +14,9 @@
 # #1546), or rebase this package on MSYS2's new PKGBUILD. Delete this
 # directory as soon as MSYS2's qt5-base has the fix (see "Packages that replace
 # MSYS2's" in ../README.md).
+# Also adds the msys perl to makedepends: configure runs syncqt.pl on this git
+# checkout. MSYS2's PKGBUILD doesn't list it; git used to pull it in, until MSYS2's
+# git 2.56.1-2 moved its Perl modules to git-perl.
 
 # Use the right mkspecs file
 if [[ ${MINGW_PACKAGE_PREFIX} == *-clang-* ]]; then
@@ -67,6 +70,7 @@ makedepends=("${MINGW_PACKAGE_PREFIX}-cc"
              "${MINGW_PACKAGE_PREFIX}-libmariadbclient" \
              "${MINGW_PACKAGE_PREFIX}-postgresql")
              "git"
+             "perl"
              "rsync")
 _pkgfn="${_realname/5-/}"
 _commit=fbed962c3195ab3952fa54d40e012ad1a4fdc42b

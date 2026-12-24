@@ -583,13 +583,33 @@ Image::canCallCopyUnProcessedChannels(const std::bitset<4> processChannels) cons
     return true;
 }
 
+template <typename PIX>
+void
+Image::copyAlphaToRed(const RectI& roi,
+                      const Image& alphaImage)
+{
+    // (the caller holds the write lock of this image)
+    ReadAccess acc(&alphaImage);
+    const int nComps = (int)getComponentsCount();
+    const RectI window = roi.intersect(_bounds);
+
+    for (int y = window.y1; y < window.y2; ++y) {
+        PIX* dst = (PIX*)pixelAt(window.x1, y);
+        for (int x = window.x1; x < window.x2; ++x, dst += nComps) {
+            const PIX* src = (const PIX*)acc.pixelAt(x, y);
+            dst[0] = src ? src[0] : PIX(0);
+        }
+    }
+}
+
 void
 Image::copyUnProcessedChannels(const RectI& roi,
                                const ImagePremultiplicationEnum outputPremult,
                                const ImagePremultiplicationEnum originalImagePremult,
                                const std::bitset<4> processChannels,
                                const ImagePtr& originalImage,
-                               bool ignorePremult)
+                               bool ignorePremult,
+                               AlphaToColorEnum alphaToColor)
 {
     int numComp = getComponents().getNumComponents();
 
@@ -635,6 +655,26 @@ Image::copyUnProcessedChannels(const RectI& roi,
 
         return;
     }
+    // Natron 2.5 copied the only channel of an alpha-only source into red (G and B were 0): a project that converts
+    // alpha-only images as Natron 2.5 did keeps that copy, so that it renders as it did (#2618), e.g. a RotoPaint
+    // that draws only A over an alpha-only Bg. Its colour channels are 0 otherwise (above).
+    if ( (alphaToColor == eAlphaToColorCopyAlpha) && !processChannels[0] && (numComp >= 2) && originalImage &&
+         (originalImage->getComponents().getNumComponents() == 1) ) {
+        switch ( getBitDepth() ) {
+        case eImageBitDepthByte:
+            copyAlphaToRed<unsigned char>(roi, *originalImage);
+            break;
+        case eImageBitDepthShort:
+            copyAlphaToRed<unsigned short>(roi, *originalImage);
+            break;
+        case eImageBitDepthFloat:
+            copyAlphaToRed<float>(roi, *originalImage);
+            break;
+        default:
+            break;
+        }
+    }
 } // copyUnProcessedChannels
+
 
 NATRON_NAMESPACE_EXIT

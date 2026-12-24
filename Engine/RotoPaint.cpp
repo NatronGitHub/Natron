@@ -1873,7 +1873,7 @@ RotoPaint::render(const RenderActionArgs& args)
             } else {
                 plane->second->pasteFrom(*(rotoImagesIt->second), args.roi, false);
             }
-            plane->second->copyUnProcessedChannels(args.roi, outputPremult, bgImg ? bgImg->getPremultiplication() : eImagePremultiplicationOpaque, copyChannels, bgImg, false);
+            plane->second->copyUnProcessedChannels(args.roi, outputPremult, bgImg ? bgImg->getPremultiplication() : eImagePremultiplicationOpaque, copyChannels, bgImg, false, getAlphaToColorOfRender() );
             if (premultiply) {
                 premultiplyPlane(*plane->second);
             }
@@ -2468,6 +2468,21 @@ RotoPaint::onOverlayPenDoubleClicked(double /*time*/,
     return didSomething;
 } // onOverlayPenDoubleClicked
 
+// Whether state drags a corner handle of the box of the selected points
+static bool
+isBBoxCornerState(EventStateEnum state)
+{
+    switch (state) {
+    case eEventStateDraggingBBoxTopLeft:
+    case eEventStateDraggingBBoxTopRight:
+    case eEventStateDraggingBBoxBtmLeft:
+    case eEventStateDraggingBBoxBtmRight:
+        return true;
+    default:
+        return false;
+    }
+}
+
 bool
 RotoPaint::onOverlayPenDown(double time,
                             const RenderScale & /*renderScale*/,
@@ -2611,7 +2626,11 @@ RotoPaint::onOverlayPenDown(double time,
             const EventStateEnum bboxState = _imp->ui->boxComesBeforeCurve(nearbyBezier, pen) ?
                                              _imp->ui->isMouseInteractingWithCPSBbox(pos, cpSelectionTolerance, pixelScale) :
                                              eEventStateNone;
-            if (nearbyCP.first) {
+            if ( !nearbyCP.first && isBBoxCornerState(bboxState) ) {
+                // a corner handle of the box comes before the feather bars (see below)
+                _imp->ui->state = bboxState;
+                didSomething = true;
+            } else if (nearbyCP.first) {
                 _imp->ui->handleControlPointSelection(nearbyCP);
                 _imp->ui->handleBezierSelection(nearbyBezier);
                 if (pen == ePenTypeRMB) {
@@ -2658,7 +2677,16 @@ RotoPaint::onOverlayPenDown(double time,
                 didSomething = true;
             }
         } else {
-            if (featherBarSel.first) {
+            // A corner handle of the selected points' box comes before the feather bars: next to a selected corner
+            // point, a corner of the box lies under the point's feather bar (#2278). A feather bar comes before the
+            // middle handles: on a shape whose points are all selected, the extreme points (those of an ellipse) are
+            // in the middle of the box's edges, and their feather bars lie under the middle handles. The crosshair
+            // and a click anywhere in the box come last. The hover shows the same.
+            const EventStateEnum bboxState = _imp->ui->isMouseInteractingWithCPSBbox(pos, cpSelectionTolerance, pixelScale);
+            if ( isBBoxCornerState(bboxState) ) {
+                _imp->ui->state = bboxState;
+                didSomething = true;
+            } else if (featherBarSel.first) {
                 _imp->ui->clearCPSSelection();
                 _imp->ui->featherBarBeingDragged = featherBarSel;
                 _imp->ui->handleControlPointSelection(_imp->ui->featherBarBeingDragged);
@@ -2666,7 +2694,7 @@ RotoPaint::onOverlayPenDown(double time,
                 didSomething = true;
             }
             if (_imp->ui->state == eEventStateNone) {
-                _imp->ui->state = _imp->ui->isMouseInteractingWithCPSBbox(pos, cpSelectionTolerance, pixelScale);
+                _imp->ui->state = bboxState;
                 if (_imp->ui->state != eEventStateNone) {
                     didSomething = true;
                 }
@@ -2992,6 +3020,13 @@ RotoPaint::onOverlayPenMotion(double time,
          ( _imp->ui->state != eEventStateDraggingRightTangent) ) {
         double bboxTol = cpTol;
         HoverStateEnum newState = _imp->ui->hoverState;
+        // a click there takes the feather bar before a middle handle (onOverlayPenDown(), #2278); computed only when
+        // no corner handle is under the pointer
+        const auto onFeatherBar = [&]() {
+            return _imp->ui->isFeatherVisible() &&
+                   ( (_imp->ui->selectedTool == eRotoToolSelectAll) || (_imp->ui->selectedTool == eRotoToolSelectFeatherPoints) ) &&
+                   _imp->ui->isNearbyFeatherBar(time, pixelScale, pos).first;
+        };
         if ( _imp->ui->isNearbyBBoxBtmLeft(pos, bboxTol, pixelScale) ) {
             newState = eHoverStateBboxBtmLeft;
         } else if ( _imp->ui->isNearbyBBoxBtmRight(pos, bboxTol, pixelScale) ) {
@@ -3000,8 +3035,9 @@ RotoPaint::onOverlayPenMotion(double time,
             newState = eHoverStateBboxTopRight;
         } else if ( _imp->ui->isNearbyBBoxTopLeft(pos, bboxTol, pixelScale) ) {
             newState = eHoverStateBboxTopLeft;
-        } else if ( _imp->ui->isNearbySelectedCpsCrossHair(pos) ) {
-            // a click there drags the crosshair, not a middle handle (isMouseInteractingWithCPSBbox())
+        } else if ( _imp->ui->isNearbySelectedCpsCrossHair(pos) || onFeatherBar() ) {
+            // a click there drags the crosshair (isMouseInteractingWithCPSBbox()) or the feather bar, not a middle
+            // handle
             newState = eHoverStateNothing;
         } else if ( _imp->ui->isNearbyBBoxMidTop(pos, bboxTol, pixelScale) ) {
             newState = eHoverStateBboxMidTop;

@@ -80,6 +80,8 @@ Q_SIGNALS:
 private:
 
     virtual void keyPressEvent(QKeyEvent* e) OVERRIDE FINAL;
+    void fitDialogToList();
+
     std::unique_ptr<CompleterLineEditPrivate> _imp;
 };
 
@@ -114,6 +116,7 @@ private:
 
     virtual void changeEvent(QEvent* e) OVERRIDE FINAL;
     virtual void keyPressEvent(QKeyEvent* e) OVERRIDE FINAL;
+    virtual void resizeEvent(QResizeEvent* e) OVERRIDE FINAL;
     std::unique_ptr<NodeCreationDialogPrivate> _imp;
 };
 

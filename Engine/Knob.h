@@ -28,6 +28,7 @@
 
 #include "Global/Macros.h"
 
+#include <functional>
 #include <vector>
 #include <string>
 #include <set>
@@ -43,6 +44,7 @@
 #include <QRecursiveMutex>
 
 #include "Engine/Variant.h"
+#include "Engine/Mutex.h"
 #include "Engine/AppManager.h" // for AppManager::createKnob
 #include "Engine/OverlaySupport.h"
 #include "Engine/ViewIdx.h"
@@ -494,6 +496,19 @@ public:
      * @brief To be called to reactivate evaluation. Internally it maintains a counter, when it reaches 0 the evaluation is unblocked.
      **/
     virtual void endChanges() = 0;
+
+    /**
+     * @brief Starts a bracket of changes of the curves of the knob (Curve::beginChanges()): its animation curves,
+     * and the control point curves of a parametric knob. Until the outermost bracket ends, the automatic derivatives
+     * of their keyframes are refreshed once, when a curve is read or at the end, instead of at each keyframe set,
+     * and the value changes of the knob that the thread that opened the bracket makes are one change, reported at
+     * the end (its knobChanged handler, e.g. the instance changed action of an OpenFX plug-in or a Python callback,
+     * is called once). Every bracket must be ended: a bracket left open defers every later change of the knob by
+     * that thread, user edits included, until it is ended.
+     **/
+    virtual void beginCurvesChanges() = 0;
+    /// returns false if no bracket was open
+    virtual bool endCurvesChanges() = 0;
     virtual void blockValueChanges() = 0;
     virtual void unblockValueChanges() = 0;
     virtual bool isValueChangesBlocked() const = 0;
@@ -717,15 +732,18 @@ public:
      * This function also declares some extra python variables via the declareCurrentKnobVariable_Python function.
      * The new expression is returned.
      * @param resultAsString[out] The result of the execution of the expression will be written to the string.
-     * @returns A new string containing the modified expression with the 'ret' variable declared if it wasn't already declared
-     * by the user.
+     * @returns The definition of the Python function that the expression became, def expressionN(frame, view), which
+     * declares the variables of the expression and returns its 'ret' variable.
      **/
     virtual std::string validateExpression(const std::string& expression, int dimension, bool hasRetVariable,
                                            std::string* resultAsString) = 0;
 
-protected:
-
+    // Refreshes the listeners of this knob (the knobs linked to it, the expressions that read it), as a change of its
+    // value does, for a change that didn't (KnobHolder::endChanges() skips them for a change made while the value
+    // changes of the knob were blocked, see Node::loadPreset())
     virtual void refreshListenersAfterValueChange(ViewSpec view, Natron::ValueChangedReasonEnum reason, int dimension) = 0;
+
+protected:
 
     // Clears the cached expression results of the knobs that listen to this one, and of their listeners: what
     // refreshListenersAfterValueChange() clears, without refreshing them. KnobHolder::endChanges() calls it on another
@@ -1179,6 +1197,9 @@ public:
      **/
     virtual bool dequeueValuesSet(bool disableEvaluation) = 0;
 
+    // Whether values set while they couldn't be (during a render) wait for dequeueValuesSet()
+    virtual bool hasQueuedValues() const = 0;
+
     /**
      * @brief Returns the current time if attached to a timeline or the time being rendered
      **/
@@ -1447,6 +1468,8 @@ public:
     virtual void populate() OVERRIDE;
     virtual void beginChanges() OVERRIDE FINAL;
     virtual void endChanges() OVERRIDE FINAL;
+    virtual void beginCurvesChanges() OVERRIDE;
+    virtual bool endCurvesChanges() OVERRIDE;
     virtual void blockValueChanges() OVERRIDE FINAL;
     virtual void unblockValueChanges() OVERRIDE FINAL;
     virtual bool isValueChangesBlocked() const OVERRIDE FINAL WARN_UNUSED_RETURN;
@@ -1481,11 +1504,27 @@ private:
 
     // The value change of the dimensions (-1: all), after onInternalValueChanged(): one entry of the holder's
     // changes, or the refreshes themselves without a holder. Returns true if the knobChanged handler was called.
+    // In a bracket of changes of the curves (beginCurvesChanges()) of the thread that opened it, the change is
+    // reported when the outermost bracket ends.
     bool reportValueChange(const std::set<int>& dimensions,
                            double time,
                            ViewSpec view,
                            Natron::ValueChangedReasonEnum reason,
                            Natron::ValueChangedReasonEnum originalReason);
+
+private:
+    bool reportValueChangeNow(const std::set<int>& dimensions,
+                              double time,
+                              ViewSpec view,
+                              Natron::ValueChangedReasonEnum reason,
+                              Natron::ValueChangedReasonEnum originalReason);
+
+    // collects a value change in a bracket of changes of the curves (see reportValueChange()): false if there is none
+    bool collectCurvesChange(const std::set<int>& dimensions,
+                             double time,
+                             ViewSpec view,
+                             Natron::ValueChangedReasonEnum reason,
+                             Natron::ValueChangedReasonEnum originalReason);
 
 protected:
 
@@ -1578,6 +1617,17 @@ public:
     virtual void clearExpression(int dimension, bool clearResults) OVERRIDE FINAL;
     virtual std::string validateExpression(const std::string& expression, int dimension, bool hasRetVariable,
                                            std::string* resultAsString) OVERRIDE FINAL WARN_UNUSED_RETURN;
+
+private:
+
+    // validateExpression(), and with install, if the expression is valid, makes its function the one that the
+    // dimension's expression calls (setExpressionInternal()). Without install, the expression is only checked: the
+    // function of the expression that the dimension has stays (#2840). With install and evaluationError, an expression
+    // whose function is defined but fails its trial evaluation (at the current frame) is installed all the same: the
+    // error goes to *evaluationError, resultAsString is left as it is, and the function's script is returned.
+    std::string validateExpressionInternal(const std::string& expression, int dimension, bool hasRetVariable,
+                                           std::string* resultAsString, bool install,
+                                           std::string* evaluationError = nullptr);
 
 protected:
 
@@ -1759,8 +1809,42 @@ public:
      **/
     virtual void addListener(bool isFromExpr, int fromExprDimension, int thisDimension, const KnobIPtr& knob) OVERRIDE FINAL;
     virtual void removeListener(KnobI* listener, int listenerDimension) OVERRIDE FINAL;
+    // The expressions of the listeners no longer depend on this knob, which goes for good (deleteKnob(),
+    // Node::destroyNode(), the destruction of a Roto item or a track), as clearExpression() would do: a dependency
+    // would outlive it. They keep their text.
+    void removeDependenciesOfListeners();
     virtual void getAllExpressionDependenciesRecursive(std::set<NodePtr>& nodes) const OVERRIDE FINAL;
     virtual void getListeners(KnobI::ListenerDimsMap& listeners) const OVERRIDE FINAL;
+
+    /**
+     * @brief Whether a parameter that listens to this one (a link, an alias or an expression), directly or through
+     * others, is one of a node that renders to disk (KnobHolder::isDiskRenderInProgress()): a value set on this one
+     * would change it during the render. Such a value is held as those of that node until the render ends.
+     **/
+    bool isListenedToByDiskRender() const WARN_UNUSED_RETURN;
+
+    /**
+     * @brief The parameters whose values were held because of isListenedToByDiskRender(), and which no render to disk
+     * listens to any more: their values are to be set now (EffectInstance::applyValuesQueuedDuringDiskRender()).
+     **/
+    static std::vector<KnobIPtr> takeKnobsHeldForDiskRender();
+
+    /**
+     * @brief Whether a value is held because of isListenedToByDiskRender(), for any render to disk.
+     **/
+    static bool hasKnobsHeldForDiskRender() WARN_UNUSED_RETURN;
+
+    /**
+     * @brief Counts the renders to disk in progress (EffectInstance::setDiskRenderInProgress()): while there is none,
+     * isListenedToByDiskRender() is false at once, without walking the listeners.
+     **/
+    static void countDiskRender(bool started);
+
+protected:
+    // isListenedToByDiskRender(), and if so, remember this parameter for takeKnobsHeldForDiskRender()
+    bool holdForDiskRender();
+
+public:
     virtual void clearExpressionsResults(int /*dimension*/) OVERRIDE {}
 
     void incrementExpressionRecursionLevel() const;
@@ -2266,6 +2350,10 @@ public:
     virtual void cloneDefaultValues(KnobI* other) OVERRIDE FINAL;
     virtual bool cloneAndCheckIfChanged(KnobI* other, int dimension = -1, int otherDimension = -1) OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool dequeueValuesSet(bool disableEvaluation) OVERRIDE FINAL;
+    virtual bool hasQueuedValues() const OVERRIDE FINAL
+    {
+        return getQueuedValuesCount() > 0;
+    }
 
     ///MT-safe
     void setMinimum(const T& mini, int dimension = 0);
@@ -2487,10 +2575,10 @@ private:
     typedef std::shared_ptr<QueuedSetValueAtTime> QueuedSetValueAtTimePtr;
 
     ///Here is all the stuff we couldn't get rid of the template parameter
-    // The value mutexes are std::recursive_mutex rather than QRecursiveMutex: render threads
+    // The value mutexes are std::recursive_mutex (RecursiveMutex) rather than QRecursiveMutex: render threads
     // lock them on every getValue(), and the non-futex QMutex of Qt 5 (macOS) can lose a
     // wake-up on arm64 (#1451).
-    mutable std::recursive_mutex _valueMutex;
+    mutable RecursiveMutex _valueMutex;
 
     std::vector<T> _values, _guiValues;
 
@@ -2513,12 +2601,12 @@ private:
     //Only for double and int
     mutable QReadWriteLock _minMaxMutex;
     std::vector<T>  _minimums, _maximums, _displayMins, _displayMaxs;
-    mutable std::recursive_mutex _setValuesQueueMutex;
+    mutable RecursiveMutex _setValuesQueueMutex;
 
     std::list<std::shared_ptr<QueuedSetValue> > _setValuesQueue;
 
     ///this flag is to avoid recursive setValue calls
-    mutable std::recursive_mutex _setValueRecursionLevelMutex;
+    mutable RecursiveMutex _setValueRecursionLevelMutex;
 
     int _setValueRecursionLevel;
 };
@@ -2576,7 +2664,7 @@ public:
 
     /**
      * @brief loadAnimation() from the strings of the first dimension that projects older than
-     * KNOB_SERIALIZATION_INTRODUCES_KEYFRAME_STRINGS saved, by time truncated to an integer ("StringsAnimation").
+     * KNOB_SERIALIZATION_NATRON26 saved, by time truncated to an integer ("StringsAnimation").
      **/
     void loadLegacyAnimation(const std::map<int, std::string> & keyframes);
 
@@ -2776,6 +2864,16 @@ public:
      * then call the knob changed handler once per knob, in one group of value changes (Restore Defaults).
      **/
     void resetKnobsToDefaultValues(const std::list<KnobIPtr>& knobs, int dimension, double time);
+
+    /**
+     * @brief Call the knob changed handler of each of the given knobs (of this holder), once per knob, with reason, in
+     * one group of value changes: an OpenFX effect gets one kOfxActionBeginInstanceChanged/kOfxActionEndInstanceChanged
+     * pair around their kOfxActionInstanceChanged actions. For knobs that got their values without it, e.g. from
+     * cloneAndUpdateGui(). If refreshListeners, the listeners of each knob (slaves, expressions) are refreshed too, for
+     * dimension (-1: all).
+     **/
+    void callKnobsChangedHandlers(const std::list<KnobIPtr>& knobs, Natron::ValueChangedReasonEnum reason, double time,
+                                  bool refreshListeners, int dimension = -1);
     virtual void aboutToRestoreDefaultValues()
     {
     }
@@ -2793,6 +2891,13 @@ public:
      * final image.
      **/
     virtual void abortAnyEvaluation(bool keepOldestRender = true) { Q_UNUSED(keepOldestRender); }
+
+    /**
+     * @brief Like abortAnyEvaluation(), for a change of a value of this holder: the renders to disk (Write nodes) go on,
+     * and their frames that start after the change use the new value, as with an animated parameter. A change of the
+     * graph (a connection, a deactivated node) still aborts them, with abortAnyEvaluation().
+     **/
+    virtual void abortAnyEvaluationForValueChange() {}
 
     /**
      * @brief Dequeues all values set in the queues for all knobs
@@ -2867,6 +2972,14 @@ public:
         // a saved knob that is animated got a static value only (no keyframe is set while a project is loading,
         // see Knob<T>::setValue()): the effective value did not change, and the write is lost
         std::set<KnobHolder*> animatedNotSet;
+
+        // adds the holders of other (e.g. the changes of a recording nested in this one: recordings don't forward)
+        void merge(const ValueChanges& other)
+        {
+            significant.insert( other.significant.begin(), other.significant.end() );
+            persistent.insert( other.persistent.begin(), other.persistent.end() );
+            animatedNotSet.insert( other.animatedNotSet.begin(), other.animatedNotSet.end() );
+        }
     };
 
     /**
@@ -2889,6 +3002,12 @@ public:
     };
 
     bool isSetValueCurrentlyPossible() const;
+
+    // Whether this holder (an effect) renders to disk (EffectInstance::setDiskRenderInProgress())
+    virtual bool isDiskRenderInProgress() const
+    {
+        return false;
+    }
 
     void getAllExpressionDependenciesRecursive(std::set<NodePtr>& nodes) const;
 
@@ -2969,6 +3088,12 @@ public:
      **/
     static void handleChangesPostedToMainThread();
 
+    /**
+     * @brief Runs call on the main thread, after the events posted to it before, as an event that
+     * handleChangesPostedToMainThread() handles too: a blocking render runs it while it waits. Dropped with the holder.
+     **/
+    void postToMainThread(const std::function<void()>& call);
+
 
     /**
      * @brief The virtual portion of notifyProjectBeginValuesChanged(). This is called by the project
@@ -2993,6 +3118,27 @@ public:
      **/
     virtual bool onKnobValueChanged_public(KnobI* k, Natron::ValueChangedReasonEnum reason, double time, ViewSpec view,
                                            bool originatedFromMainThread);
+
+protected:
+
+    /**
+     * @brief A callback that a walk of the listeners runs (onKnobValueChanged_public() and its overrides,
+     * endKnobsValuesChanged_public()) starts a walk of its own, on a new path, until the end of the scope: a value that it
+     * sets on a knob of the walk's path is passed on in full (KnobHelper::refreshListenersAfterValueChange()).
+     **/
+    class NewListenerPath
+    {
+    public:
+        NewListenerPath();
+        ~NewListenerPath();
+        NewListenerPath(const NewListenerPath&) = delete;
+        NewListenerPath& operator=(const NewListenerPath&) = delete;
+
+    private:
+        std::vector<std::pair<const KnobHelper*, int> > _saved;
+    };
+
+public:
 
 
     /**

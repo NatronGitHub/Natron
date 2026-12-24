@@ -4,8 +4,9 @@ name: Linux SDK stage
 # aarch64, called by linux_sdk.yml. The SDK takes longer than the 6 hours a GitHub-hosted job
 # may run on a 4-CPU runner, so its Dockerfile is split into stages (split-stages.sh), each built by
 # one job and pushed to ghcr.io as <image>:<hash>-<arch>-stage<N>; the last job ("final") makes the
-# SDK image, <image>:<hash>-<arch>. The stages reuse the layers of the earlier builds (registry
-# cache <image>:buildcache-<arch>-<stage>), unless the base image (rockylinux/rockylinux:9) changed.
+# SDK image, <image>:<hash>-<arch>, after which linux_sdk.yml deletes the stage images (delete_stages).
+# The stages reuse the layers of the earlier builds (registry cache <image>:buildcache-<arch>-<stage>),
+# unless the base image (rockylinux/rockylinux:9) changed.
 on:
   workflow_call:
     inputs:

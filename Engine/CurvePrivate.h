@@ -31,6 +31,7 @@
 #include <mutex>
 
 #include "Engine/Variant.h"
+#include "Engine/Mutex.h"
 #include "Engine/Knob.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/KnobFile.h"
@@ -63,9 +64,9 @@ struct CurvePrivate
     CurveTypeEnum type;
     double xMin, xMax;
     double yMin, yMax;
-    // std::recursive_mutex rather than QRecursiveMutex: render threads lock it for every curve
+    // std::recursive_mutex (RecursiveMutex) rather than QRecursiveMutex: render threads lock it for every curve
     // evaluation, and the non-futex QMutex of Qt 5 (macOS) can lose a wake-up on arm64 (#1451).
-    mutable std::recursive_mutex _lock;
+    mutable RecursiveMutex _lock;
 
     bool isParametric;
     bool isPeriodic;
@@ -73,6 +74,12 @@ struct CurvePrivate
     // Curve::clone() and Curve::cloneAndCheckIfChanged() from this curve recompute the
     // derivatives with the target's periodicity, and don't propagate the flag.
     bool mustRefreshDerivatives;
+    // the brackets of changes (Curve::beginChanges()) that are open, and the range of the changes made in them whose
+    // automatic derivatives are not refreshed yet (Curve::refreshPendingDerivatives_internal()); not copied
+    int changesBrackets = 0;
+    bool refreshPending = false;
+    double pendingMin = 0.;
+    double pendingMax = 0.;
 
     CurvePrivate()
         : keyFrames()
@@ -100,6 +107,13 @@ struct CurvePrivate
         *this = other;
     }
 
+    /// all the keyframes are removed: a refresh of the derivatives that a bracket of changes left pending is not needed
+    void clearKeyFrames()
+    {
+        keyFrames.clear();
+        refreshPending = false;
+    }
+
     void operator=(const CurvePrivate & other)
     {
         keyFrames = other.keyFrames;
@@ -113,6 +127,8 @@ struct CurvePrivate
         yMax = other.yMax;
         isPeriodic = other.isPeriodic;
         mustRefreshDerivatives = other.mustRefreshDerivatives;
+        // the keys of other, whose derivatives the caller refreshed (Curve::refreshPendingDerivatives_internal())
+        refreshPending = false;
     }
 
     

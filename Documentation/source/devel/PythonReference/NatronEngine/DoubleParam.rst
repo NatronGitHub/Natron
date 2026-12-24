@@ -20,22 +20,26 @@ Functions
 - def :meth:`get<NatronEngine.DoubleParam.get>` ()
 - def :meth:`get<NatronEngine.DoubleParam.get>` (frame)
 - def :meth:`getDefaultValue<NatronEngine.DoubleParam.getDefaultValue>` ([dimension=0])
+- def :meth:`getDefaultValueIsNormalized<NatronEngine.DoubleParam.getDefaultValueIsNormalized>` ([dimension=0])
 - def :meth:`getDisplayMaximum<NatronEngine.DoubleParam.getDisplayMaximum>` (dimension)
 - def :meth:`getDisplayMinimum<NatronEngine.DoubleParam.getDisplayMinimum>` (dimension)
 - def :meth:`getMaximum<NatronEngine.DoubleParam.getMaximum>` ([dimension=0])
 - def :meth:`getMinimum<NatronEngine.DoubleParam.getMinimum>` ([dimension=0])
 - def :meth:`getValue<NatronEngine.DoubleParam.getValue>` ([dimension=0])
 - def :meth:`getValueAtTime<NatronEngine.DoubleParam.getValueAtTime>` (time[, dimension=0])
+- def :meth:`getValueIsNormalized<NatronEngine.DoubleParam.getValueIsNormalized>` ([dimension=0])
 - def :meth:`restoreDefaultValue<NatronEngine.DoubleParam.restoreDefaultValue>` ([dimension=0])
 - def :meth:`set<NatronEngine.DoubleParam.set>` (x)
 - def :meth:`set<NatronEngine.DoubleParam.set>` (x, frame)
 - def :meth:`setDefaultValue<NatronEngine.DoubleParam.setDefaultValue>` (value[, dimension=0])
+- def :meth:`setDefaultValueIsNormalized<NatronEngine.DoubleParam.setDefaultValueIsNormalized>` (axis[, dimension=0])
 - def :meth:`setDisplayMaximum<NatronEngine.DoubleParam.setDisplayMaximum>` (maximum[, dimension=0])
 - def :meth:`setDisplayMinimum<NatronEngine.DoubleParam.setDisplayMinimum>` (minimum[, dimension=0])
 - def :meth:`setMaximum<NatronEngine.DoubleParam.setMaximum>` (maximum[, dimension=0])
 - def :meth:`setMinimum<NatronEngine.DoubleParam.setMinimum>` (minimum[, dimension=0])
 - def :meth:`setValue<NatronEngine.DoubleParam.setValue>` (value[, dimension=0])
 - def :meth:`setValueAtTime<NatronEngine.DoubleParam.setValueAtTime>` (value, time[, dimension=0])
+- def :meth:`setValueIsNormalized<NatronEngine.DoubleParam.setValueIsNormalized>` (state[, dimension=0])
 
 
 .. _double.details:
@@ -44,7 +48,10 @@ Detailed Description
 --------------------
 
 
-A double param can have 1 to 3 dimensions. (See :doc:`Double2DParam` and :doc:`Double3DParam`).
+A double param usually has 1 to 3 dimensions (see :doc:`Double2DParam` and :doc:`Double3DParam`).
+A parameter of more dimensions, such as a rectangle (4 values) or the Extra Matrix of a Roto node
+and of its shapes (9 values), is a :doc:`DoubleParam`: its values are read and set by dimension
+(:meth:`getValue(dimension)<NatronEngine.DoubleParam.getValue>`, :meth:`setValue(value, dimension)<NatronEngine.DoubleParam.setValue>`).
 Usually this is used to represent a single floating point value that may animate over time.
 
 The user interface for them varies depending on the number of dimensions.
@@ -179,6 +186,38 @@ value will be interpolated using the *interpolation* chosen by the user for the 
 
 
 
+.. method:: DoubleParam.getDefaultValueIsNormalized([dimension=0])
+
+
+    :param dimension: :class:`int`
+    :rtype: :class:`ValueIsNormalizedEnum<NatronEngine.Natron.ValueIsNormalizedEnum>`
+
+
+Returns the axis (width or height, see :attr:`ValueIsNormalizedEnum<NatronEngine.Natron.ValueIsNormalizedEnum>`) that the default value of the given *dimension* is
+normalised against: the axis of the values if they are normalised (see
+:func:`getValueIsNormalized<NatronEngine.DoubleParam.getValueIsNormalized>`), or
+*eValueIsNormalizedNone* if the default values are not normalised or the dimension has no axis.
+See :func:`setDefaultValueIsNormalized<NatronEngine.DoubleParam.setDefaultValueIsNormalized>`.
+
+.. versionadded:: 2.6
+
+
+
+.. method:: DoubleParam.getValueIsNormalized([dimension=0])
+
+
+    :param dimension: :class:`int`
+    :rtype: :class:`ValueIsNormalizedEnum<NatronEngine.Natron.ValueIsNormalizedEnum>`
+
+
+Returns the axis (width or height, see :attr:`ValueIsNormalizedEnum<NatronEngine.Natron.ValueIsNormalizedEnum>`) that the values of the given *dimension* are normalised
+against, or *eValueIsNormalizedNone* if they are not normalised.
+See :func:`setValueIsNormalized<NatronEngine.DoubleParam.setValueIsNormalized>`.
+
+.. versionadded:: 2.6
+
+
+
 .. method:: DoubleParam.restoreDefaultValue([dimension=0])
 
 
@@ -308,4 +347,47 @@ Same as :func:`set(value,time,dimension)<NatronEngine.DoubleParam.set>`
 
 
 
+.. method:: DoubleParam.setDefaultValueIsNormalized(axis[, dimension=0])
 
+
+    :param axis: :class:`ValueIsNormalizedEnum<NatronEngine.Natron.ValueIsNormalizedEnum>`
+    :param dimension: :class:`int`
+
+Sets the axis (width or height, see :attr:`ValueIsNormalizedEnum<NatronEngine.Natron.ValueIsNormalizedEnum>`) that the default value of the given *dimension* is
+normalised against, so that :func:`restoreDefaultValue<NatronEngine.DoubleParam.restoreDefaultValue>`
+gives the value of the default in pixels: the default of a parameter of one of the deprecated
+OpenFX Normalised types (see :func:`setValueIsNormalized<NatronEngine.DoubleParam.setValueIsNormalized>`),
+or a default given in normalised coordinates. A copy of such a parameter on a group (an alias,
+or *Pick...*) has the normalisation of its default values, which the projects keep.
+*eValueIsNormalizedNone* makes the default values of every dimension not normalised, unless
+the given *dimension* has no axis already (:func:`getDefaultValueIsNormalized<NatronEngine.DoubleParam.getDefaultValueIsNormalized>`
+returns *eValueIsNormalizedNone*): then it changes nothing, so that the states of a parameter can
+be copied one dimension at a time.
+
+It applies only to user parameters, as :meth:`setMaximum<NatronEngine.DoubleParam.setMaximum>`
+does. A *dimension* that the parameter doesn't have is ignored.
+
+.. versionadded:: 2.6
+
+
+
+.. method:: DoubleParam.setValueIsNormalized(state[, dimension=0])
+
+
+    :param state: :class:`ValueIsNormalizedEnum<NatronEngine.Natron.ValueIsNormalizedEnum>`
+    :param dimension: :class:`int`
+
+Sets the axis (width or height, see :attr:`ValueIsNormalizedEnum<NatronEngine.Natron.ValueIsNormalizedEnum>`) that the values of the given *dimension* are normalised
+against, as for a parameter of one of the deprecated OpenFX types
+*kOfxParamDoubleTypeNormalisedX*, *kOfxParamDoubleTypeNormalisedY*,
+*kOfxParamDoubleTypeNormalisedXAbsolute*, *kOfxParamDoubleTypeNormalisedYAbsolute*,
+*kOfxParamDoubleTypeNormalisedXY* and *kOfxParamDoubleTypeNormalisedXYAbsolute*: the values
+are stored as they are, between 0 and 1, and the parameter shows them, and its overlay handle
+moves them, in pixels. A copy of such a parameter on a group (an alias, or *Pick...*) is
+normalised as the parameter, which the projects keep.
+
+It applies only to user parameters, as :meth:`setMaximum<NatronEngine.DoubleParam.setMaximum>`
+does: the call does nothing on a parameter of a plug-in, whose normalisation is set by the plug-in.
+A *dimension* that the parameter doesn't have is ignored.
+
+.. versionadded:: 2.6
