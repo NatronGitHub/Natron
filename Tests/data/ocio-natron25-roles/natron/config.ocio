@@ -1,0 +1,85 @@
+ocio_profile_version: 2
+
+strictparsing: true
+luma: [0.2126, 0.7152, 0.0722]
+
+description: |
+  A test configuration with the roles of Natron's default configuration (natron/config.ocio of
+  https://github.com/NatronGitHub/OpenColorIO-Configs, tag Natron-v2.6_r2), copied as they are, and
+  the colorspaces that they name, with their names and aliases. Without LUT files: sRGB Curve is the
+  sRGB curve as an ExponentWithLinearTransform, and Cineon Log Curve, which the tests don't render
+  through, is the identity. Tests/Natron25OcioRoles_Test.cpp and
+  Tests/gui/headless_ocio_natron25_roles.py use it.
+
+roles:
+  aces_interchange: ACES2065-1
+  reference: Utility - Linear Color
+  scene_linear: Linear sRGB / REC.709 D65
+  default: Utility - Raw Data
+  data: Utility - Raw Data
+  default_byte: sRGB D65
+  default_float: Linear sRGB / REC.709 D65
+  chromaticity: XYZ D65 Aligned
+  color_picking: sRGB Curve
+  texture_paint: sRGB Curve
+  matte_paint: sRGB Curve
+  compositing_log: Cineon Log Curve
+  color_timing: Cineon Log Curve
+
+displays:
+  sRGB:
+    - !<View> {name: Standard, colorspace: sRGB D65}
+    - !<View> {name: Raw, colorspace: Utility - Raw Data}
+
+active_displays: [sRGB]
+active_views: [Standard, Raw]
+
+colorspaces:
+  - !<ColorSpace>
+    name: Utility - Raw Data
+    aliases: [Raw, Utility - Raw, Non-Color]
+    family: Utilities
+    isdata: true
+
+  - !<ColorSpace>
+    name: Utility - Linear Color
+    family: Utilities
+    isdata: false
+
+  - !<ColorSpace>
+    name: sRGB Curve
+    family: Curves
+    isdata: false
+    to_scene_reference: !<ExponentWithLinearTransform> {gamma: 2.4, offset: 0.055}
+
+  - !<ColorSpace>
+    name: Cineon Log Curve
+    aliases: [Cineon]
+    family: Curves
+    isdata: false
+
+  - !<ColorSpace>
+    name: Linear sRGB / REC.709 D65
+    aliases: [Linear Rec.709 (sRGB), lin_rec709_scene, lin_rec709, lin_srgb, Linear Rec.709, Linear]
+    family: Spaces
+    isdata: false
+
+  - !<ColorSpace>
+    name: ACES2065-1
+    aliases: [aces2065_1, lin_ap0_scene, ACES - ACES2065-1]
+    family: Spaces
+    isdata: false
+    to_scene_reference: !<MatrixTransform> {matrix: [2.52168618674388, -1.13413098823972, -0.387555198504164, 0, -0.276479914229922, 1.37271908766826, -0.096239173438334, 0, -0.0153780649660342, -0.152975335867399, 1.16835340083343, 0, 0, 0, 0, 1]}
+
+  - !<ColorSpace>
+    name: sRGB D65
+    aliases: [sRGB, sRGBf]
+    family: Spaces
+    isdata: false
+    to_scene_reference: !<ColorSpaceTransform> {src: sRGB Curve, dst: Linear sRGB / REC.709 D65}
+
+  - !<ColorSpace>
+    name: XYZ D65 Aligned
+    family: Spaces
+    isdata: false
+    from_scene_reference: !<MatrixTransform> {matrix: [3.2404542, -1.5371385, -0.4985314, 0, -0.9692660,  1.8760108,  0.0415560, 0, 0.0556434, -0.2040259,  1.0572252, 0, 0, 0, 0, 1], direction: inverse}

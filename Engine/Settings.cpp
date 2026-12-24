@@ -2610,7 +2610,7 @@ Settings::tryLoadOpenColorIOConfig()
                 error += QLatin1Char('\n');
                 error += tr("The blender OpenColorIO configuration is not bundled with this version of %1: "
                             "download and unzip %2, and select the config.ocio file of its blender folder.")
-                         .arg( QString::fromUtf8(NATRON_APPLICATION_NAME), QString::fromUtf8(NATRON_OCIO_BLENDER_CONFIG_URL) );
+                         .arg( QString::fromUtf8(NATRON_APPLICATION_NAME), getBlenderOcioConfigUrl() );
             }
             Dialogs::errorDialog( "OpenColorIO", error.toStdString() );
 
@@ -3831,6 +3831,12 @@ Settings::restoreMissingOcioConfig(const std::string& name)
     }
     _missingOcioConfig = name;
     _sessionOnlyKnobs.insert( _ocioConfigKnob.get() );
+}
+
+QString
+Settings::getBlenderOcioConfigUrl()
+{
+    return QString::fromUtf8(NATRON_OCIO_BLENDER_CONFIG_URL);
 }
 
 bool

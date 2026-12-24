@@ -76,6 +76,7 @@ set(Tests_SOURCES
     Mutex_Test.cpp
     NaNGuards_FastMath.cpp
     NaNGuards_Test.cpp
+    Natron25OcioRoles_Test.cpp
     NatronPath_Test.cpp
     NewerMajorNodes_Test.cpp
     NodeCreatedCallback_Test.cpp
@@ -808,6 +809,10 @@ set_tests_properties(headless.project_relative_paths_builtin_ocio PROPERTIES
     ENVIRONMENT "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1;OCIO=ocio://default;NATRON_TEST_OCIO_BUILTIN=1")
 # a project saved by Natron 2.5.0 (Tests/data/Callbacks-2.5.ntp)
 set_property(TEST headless.callbacks_natron25 headless.track_names_not_code headless.keyword_track_attributes APPEND PROPERTY ENVIRONMENT "NATRON_TEST_DATA=${CMAKE_CURRENT_SOURCE_DIR}/data")
+# a project saved by Natron 2.5.0 (Tests/data/OcioRoles-2.5.ntp) under a configuration with the roles of Natron's default
+# one: the role names of blender that it saved are replaced by their colorspaces
+set_property(TEST headless.ocio_natron25_roles APPEND PROPERTY ENVIRONMENT "NATRON_TEST_DATA=${CMAKE_CURRENT_SOURCE_DIR}/data"
+    "OCIO=${CMAKE_CURRENT_SOURCE_DIR}/data/ocio-natron25-roles/natron/config.ocio")
 # a PyPlug whose file name is not a module name, in a directory whose name has an apostrophe (#2785), next to a
 # __pycache__ directory
 set(_natron_test_quoted_pyplugs "${CMAKE_CURRENT_BINARY_DIR}/pyplugs O'Brien")

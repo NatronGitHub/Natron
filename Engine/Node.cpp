@@ -83,6 +83,7 @@
 #include "Engine/Log.h"
 #include "Engine/Lut.h"
 #include "Engine/MemoryInfo.h" // printAsRAM
+#include "Engine/Natron25OcioRoles.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/NodeGuiI.h"
 #include "Engine/NodeGuiSerialization.h"
@@ -1990,6 +1991,43 @@ Node::getKnobByNameUpToCase(const std::string& name) const
     return match;
 }
 
+// A colorspace parameter of an OpenColorIO plug-in, in a project saved by Natron 2.5 or earlier, that names a role of
+// the blender configuration: it gets the colorspace of that role in blender (Project::restoreNatron25OcioColorSpace()),
+// before the plug-in instance is created. An animated value is left as it is. So is the value of a node that saved its
+// own configuration file (its "OCIO Config File" parameter): that node reads the same file in this version, where the
+// roles keep their meaning.
+void
+Node::restoreNatron25OcioColorSpace(KnobString& knob,
+                                    const std::list<KnobSerializationPtr>& knobsValues)
+{
+    if ( !Natron25OcioRoles::isColorSpaceParam( knob.getName() ) || knob.isUserKnob() || !knob.getIsPersistent() ||
+         knob.isAnimated(0) || !dynamic_cast<OfxEffectInstance*>( _imp->effect.get() ) ) {
+        return;
+    }
+    std::string value = knob.getValue();
+    if ( !Natron25OcioRoles::blenderRoleColorSpace(value) ) {
+        return;
+    }
+    const AppInstancePtr app = getApp();
+    if ( !app || !app->getProject()->isLoadingProjectOlderThan26() ) {
+        return;
+    }
+    for (const KnobSerializationPtr& saved : knobsValues) {
+        if ( Natron25OcioRoles::isConfigFileParam( saved->getName() ) ) {
+            KnobStringBase* configFile = dynamic_cast<KnobStringBase*>( saved->getKnob().get() );
+            if ( configFile && !configFile->getValue().empty() ) {
+                return;
+            }
+        }
+    }
+    // the node that the user sees: the Read or Write node of a decoder or an encoder
+    const NodePtr container = getIOContainer();
+    const std::string param = ( container ? container->getFullyQualifiedName() : getFullyQualifiedName() ) + '.' + knob.getName();
+    if ( app->getProject()->restoreNatron25OcioColorSpace(param, &value) ) {
+        knob.setValue(value, ViewSpec::all(), 0, eValueChangedReasonNatronInternalEdited, nullptr);
+    }
+}
+
 void
 Node::warnKnobLoadedByCase(const KnobI& knob,
                            const std::string& savedName) const
@@ -2158,6 +2196,9 @@ Node::loadKnob(const KnobIPtr & knob,
                     knob->cloneAndUpdateGui( serializedKnob.get() );
                 }
             });
+            if (isString) {
+                restoreNatron25OcioColorSpace(*isString, knobsValues);
+            }
             // The interface of an OpenFX custom parameter is the plug-in's: hidden without an interact, the
             // plug-in's kOfxParamPropSecret and kOfxParamPropEnabled with one. Projects saved before custom
             // parameters with an interact were shown saved them all secret and disabled.

@@ -39,6 +39,7 @@
 #include <QDateTime>
 #include <QFile>
 #include <QDir>
+#include <QStringList>
 
 #include "Global/PythonUtils.h"
 
@@ -219,6 +220,69 @@ unlinkDependentsOfDeletedNode(const NodePtr& node)
     }
 }
 
+bool
+ProjectPrivate::isSavedUnderBlenderOcioConfig(const ProjectSerialization& obj) const
+{
+    for (const KnobSerializationPtr& k : obj.getProjectKnobsValues()) {
+        if ( k->getName() != envVars->getName() ) {
+            continue;
+        }
+        KnobStringBase* saved = dynamic_cast<KnobStringBase*>( k->getKnob().get() );
+        if (!saved) {
+            break;
+        }
+        std::list<std::vector<std::string> > table;
+        envVars->decodeFromKnobTableFormat(saved->getValue(), &table);
+        for (const std::vector<std::string>& row : table) {
+            if ( (row.size() >= 2) && (row[0] == NATRON_OCIO_ENV_VAR_NAME) ) {
+                return Natron25OcioRoles::isBlenderConfigFolder(row[1]);
+            }
+        }
+        break;
+    }
+
+    return true;
+}
+
+// The role names of the blender configuration that Project::restoreNatron25OcioColorSpace() replaced while a project
+// saved by Natron 2.5 or earlier under that configuration loaded: one message for all of them, and a warning for the
+// colorspaces that the configuration of the nodes doesn't have, which the plug-ins report as missing. The project is
+// marked modified: saved, it keeps the colorspaces. projectName: the file, which the warning names (in a Precomp, it
+// goes to the main project's window).
+void
+ProjectPrivate::reportNatron25OcioRoleChanges(const QString& projectName)
+{
+    assert(natron25OcioRoles);
+    ageSinceLastSave = QDateTime();
+    const QString config = natron25OcioRoles->getConfigFile();
+    QStringList changes, missing;
+    for (const Natron25OcioRoleChange& change : natron25OcioRoleChanges) {
+        const QString line = tr("%1: %2 -> %3").arg( QString::fromUtf8( change.param.c_str() ), QString::fromUtf8( change.role.c_str() ),
+                                                    QString::fromUtf8( change.colorspace.c_str() ) );
+        changes << line;
+        if (!change.inConfig) {
+            missing << line;
+        }
+    }
+    _publicInterface->getApp()->appendToScriptEditor( tr("Project load (%4): the colorspaces that %1 2.5 or earlier saved as roles of its "
+                                                         "blender OpenColorIO configuration, which the configuration in use (%2) gives "
+                                                         "other colorspaces, now name the colorspaces of these roles in blender (the project "
+                                                         "is marked modified): %3")
+                                                      .arg( QString::fromUtf8(NATRON_APPLICATION_NAME), config, changes.join( QString::fromUtf8(", ") ),
+                                                            projectName ).toStdString() );
+    if ( !missing.empty() ) {
+        Dialogs::warningDialog( "OpenColorIO",
+                                tr("The project %4 was saved by %1 2.5 or earlier under the blender OpenColorIO configuration, the "
+                                   "default of these versions. These colorspaces that it used have no equivalent in the "
+                                   "configuration in use (%2), and their nodes report them as missing: %3\n"
+                                   "Choose other colorspaces in these nodes, or download and unzip %5, select the config.ocio "
+                                   "file of its blender folder in the Preferences (OpenColorIO tab), restart %1, and open the "
+                                   "project again.")
+                                .arg( QString::fromUtf8(NATRON_APPLICATION_NAME), config, missing.join( QString::fromUtf8(", ") ), projectName,
+                                      Settings::getBlenderOcioConfigUrl() ).toStdString() );
+    }
+}
+
 NodesRestoreStatus
 ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
                                          const QString& name,
@@ -229,6 +293,11 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
     // filled while the nodes are created (Project::notifyValuesChangedByCreateInstance()), listed below
     createInstanceChangedNodes.clear();
     createInstanceAnimatedNotSetNodes.clear();
+    // filled while the nodes are created (Project::restoreNatron25OcioColorSpace()), reported below
+    natron25OcioRoles.reset();
+    natron25OcioRoleChanges.clear();
+    // before the [OCIO] project path is set to the configuration in use, below
+    natron25SavedUnderBlender = _publicInterface->isLoadingProjectOlderThan26() && isSavedUnderBlenderOcioConfig(obj);
     bool pyPlugsUpdated = false; // a PyPlug of the file has the installed version, not the saved one
     std::vector<std::string> linksErrors;
     {
@@ -512,6 +581,9 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
         // no keyframe is set while a project is loading (Knob<T>::setValue()): the animation is kept
         _publicInterface->getApp()->appendToScriptEditor( tr("Project load: plug-ins tried to change animated parameters, which keep their animation, in: %1")
                                                           .arg( joinNames(animatedNotSet) ).toStdString() );
+    }
+    if ( !natron25OcioRoleChanges.empty() ) {
+        reportNatron25OcioRoleChanges( path.isEmpty() ? name : QDir(path).filePath(name) );
     }
     _publicInterface->getApp()->setProjectWasCreatedWithLowerCaseIDs(false);
 

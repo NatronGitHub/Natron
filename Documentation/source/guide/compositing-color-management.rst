@@ -184,6 +184,38 @@ two repairs:
   unzip it, and select its ``natron/config.ocio`` as the **Custom config**
   file in the preferences, or set the ``OCIO`` environment variable to it.
 
+The OpenColorIO nodes and the Read and Write nodes of Natron 2.5 and earlier
+saved the role of a colorspace instead of the colorspace, when it was the one
+of a role: under *blender*, ``color_picking`` for ``Raw``, ``scene_linear``
+for ``Linear``, ``data`` for ``Non-Color``, ``compositing_log`` for ``lgf``,
+``color_timing`` for ``lg10``. In *natron* some of these roles name other
+colorspaces (``color_picking`` is ``sRGB Curve``, ``compositing_log`` and
+``color_timing`` are ``Cineon Log Curve``), so such a project would render
+differently, without an error. When a project saved by Natron 2.5 or earlier
+under *blender* (its ``[OCIO]`` project path, which these versions set to the
+folder of their configuration, is a ``blender`` folder, or it has none) opens
+under another configuration, Natron replaces each of these role names that
+the configuration in use gives another colorspace by the colorspace that it
+named in *blender*. Natron lists the replacements in the Script Editor (the
+command-line renderer writes them to its output) and marks the project
+modified: save it to keep them. A colorspace that the configuration in use
+doesn't have, such as ``lg10`` and ``lgf`` in *natron*, gets a warning, and
+its nodes report it as missing: choose another colorspace in these nodes, or
+install *blender* (see above), restart Natron and open the project again.
+
+Some names are kept. ``scene_linear`` stays in *natron*, where it names the
+colorspace that has ``Linear`` as an alias (see the aliases above), and
+``data`` stays in every configuration that has that role, since it always
+means non-color data. The names are also kept under *blender*, in projects
+saved under another configuration (*natron* or *nuke-default* of Natron 2.5,
+or a custom one), in nodes that have their own configuration file, and in
+projects saved by this version, including a project of Natron 2.5 opened under
+*blender* and saved again. The OCIOLogConvert node saves no colorspace: it
+converts through the ``compositing_log`` role of the configuration in use,
+the Cineon curve in *natron* instead of *blender*'s ``lgf``, so its result
+differs from Natron 2.5's under *natron*. A menu choice made later in a node
+may save a role name again, that of the configuration in use.
+
 If your preferences, saved by an earlier version, select *blender* and it is
 not installed, Natron says so when it starts (the command-line renderer writes
 it to its output), uses the default configuration meanwhile, and keeps
