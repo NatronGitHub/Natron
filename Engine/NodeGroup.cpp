@@ -552,6 +552,10 @@ NodeCollection::clearNodesInternal(bool blocking)
         // You should have called quitAnyProcessing before!
         assert( !(*it)->isNodeRendering() );
 
+        if (blocking) {
+            // the watcher of a deferred destruction of a group quits the nodes in it: stop it before they go
+            (*it)->stopDeferredDestruction_blocking();
+        }
         NodeGroup* isGrp = (*it)->isEffectGroup();
         if (isGrp) {
             isGrp->clearNodesInternal(blocking);

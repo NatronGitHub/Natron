@@ -2510,7 +2510,9 @@ Node::quitAnyProcessing_blocking(bool allowThreadsToRestart)
 
 
     //If this effect has a RenderEngine, make sure it is finished
-    OutputEffectInstance* isOutput = dynamic_cast<OutputEffectInstance*>( _imp->effect.get() );
+    // getEffectInstance(), and a reference kept: a watcher thread calls this too (NodeRenderWatcher), while the main
+    // thread may destroy the node
+    const OutputEffectInstancePtr isOutput = std::dynamic_pointer_cast<OutputEffectInstance>( getEffectInstance() );
 
     if (isOutput) {
         RenderEnginePtr engine = isOutput->getRenderEngine();
@@ -2539,7 +2541,8 @@ Node::quitAnyProcessing_blocking(bool allowThreadsToRestart)
 void
 Node::abortAnyProcessing_non_blocking()
 {
-    OutputEffectInstance* isOutput = dynamic_cast<OutputEffectInstance*>( getEffectInstance().get() );
+    // a reference kept, as in quitAnyProcessing_blocking()
+    const OutputEffectInstancePtr isOutput = std::dynamic_pointer_cast<OutputEffectInstance>( getEffectInstance() );
 
     if (isOutput) {
         isOutput->getRenderEngine()->abortRenderingNoRestart();
@@ -2554,7 +2557,8 @@ Node::abortAnyProcessing_non_blocking()
 void
 Node::abortAnyProcessing_blocking()
 {
-    OutputEffectInstance* isOutput = dynamic_cast<OutputEffectInstance*>( getEffectInstance().get() );
+    // a reference kept, as in quitAnyProcessing_blocking()
+    const OutputEffectInstancePtr isOutput = std::dynamic_pointer_cast<OutputEffectInstance>( getEffectInstance() );
 
     if (isOutput) {
         RenderEnginePtr engine = isOutput->getRenderEngine();

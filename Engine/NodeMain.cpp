@@ -31,6 +31,7 @@
 
 #include "Engine/SavedPaths.h"
 #include "Engine/AppInstance.h"
+#include "Engine/AppManager.h" // PythonGILUnlocker
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/LibraryBinary.h"
 #include "Engine/PlaceholderNode.h"
@@ -968,7 +969,10 @@ void
 Node::onProcessingQuitInDestroyNodeInternal(int taskID,
                                             const GenericWatcherCallerArgsPtr& args)
 {
-    assert(_imp->renderWatcher);
+    if (!_imp->renderWatcher) {
+        // a blocking destroyNode() ended the destruction meanwhile, before this queued signal was delivered
+        return;
+    }
     assert(taskID == (int)NodeRenderWatcher::eBlockingTaskQuitAnyProcessing);
     Q_UNUSED(taskID);
     assert(args);
@@ -1056,6 +1060,36 @@ Node::isRenderCallbackRunning() const
 }
 
 void
+Node::stopDeferredDestruction_blocking()
+{
+    if (!_imp->renderWatcher) {
+        return;
+    }
+    assert( QThread::currentThread() == qApp->thread() );
+    {
+        PythonGILUnlocker gilUnlocker; // if this thread holds the GIL: the renders that are quit may need it
+        // Quit the watched nodes here first: the watcher's quit may wait for this thread (a scheduler that waits for
+        // a function run on the main thread, e.g. a viewer's playback), so that waiting for the watcher could block
+        NodesList nodesToQuit;
+        nodesToQuit.push_back( shared_from_this() );
+        NodeGroup* isGrp = dynamic_cast<NodeGroup*>( _imp->effect.get() );
+        if (isGrp) {
+            isGrp->getNodes_recursive(nodesToQuit, false);
+        }
+        for (NodesList::const_iterator it = nodesToQuit.begin(); it != nodesToQuit.end(); ++it) {
+            if ( !(*it)->areAllProcessingThreadsQuit() ) {
+                (*it)->quitAnyProcessing_blocking(false);
+            }
+        }
+        // Drops the watcher's task if it hasn't started, else waits for it, which the quit above has ended
+        _imp->renderWatcher->stopWatching();
+    }
+    // A signal that the watcher already queued then finds no destruction pending
+    // (onProcessingQuitInDestroyNodeInternal())
+    _imp->renderWatcher.reset();
+}
+
+void
 Node::destroyNode(bool blockingDestroy, bool autoReconnect)
 {
     if (!_imp->effect) {
@@ -1070,6 +1104,13 @@ Node::destroyNode(bool blockingDestroy, bool autoReconnect)
     // No preview starts from now on
     _imp->forbidPreviews();
     if (blockingDestroy) {
+        // A deferred destruction may be pending (a destroyNode() that didn't block while the node processed, e.g.
+        // Effect.destroy() just after app.render(), see below): its watcher thread quits the processing, and its
+        // queued signal ends the destruction, which nothing delivers once no event loop runs (the closing of the
+        // project at the exit of NatronRenderer -t). The node and its watcher then held each other (the nodes to
+        // watch), so neither was ever deleted, and the watcher's thread could still be quitting the node while this
+        // thread destroyed it. End the processing and the watcher first.
+        stopDeferredDestruction_blocking();
         if ( !areAllProcessingThreadsQuit() ) {
             quitAnyProcessing_blocking(false);
         }
