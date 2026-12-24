@@ -36,7 +36,7 @@ frames 20 to 50 included, you would call it the following way::
 
 This function can take an optional *frameStep* parameter::
 
-    #This will render frames 1,4,7,10,13,16,19
+    # This will render frames 1,4,7,10,13,16,19
     app.render(app.Write1, 1,20, 3)
 
 
@@ -44,7 +44,7 @@ You can use the :ref:`after render callback<afterRenderCallback>` to call code t
 is finished.
 
 
-For convenience, the :ref:`App<App>` class also have a :func:`render(tasks)<>` function taking
+For convenience, the :ref:`App<App>` class also have a :func:`render(tasks)<NatronEngine.App.render>` function taking
 a sequence of tuples (Effect,int,int) ( or (Effect,int,int,int) to specify a frameStep).
 
 

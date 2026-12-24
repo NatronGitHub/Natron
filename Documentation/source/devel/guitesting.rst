@@ -34,8 +34,8 @@ that it runs once the GUI is up::
 *--no-settings* uses the default preferences, so that the test does not depend on the user's
 preferences, and :option:`--cache-dir` gives it caches of its own, which leave the user's disk caches
 alone. In the script, *app* is the :doc:`GuiApp<PythonReference/NatronGui/GuiApp>` of the
-project, and the PySide module that Natron uses (PySide2 with Qt 5, PySide6 with Qt 6) is
-available.
+project. Import Qt through `qtpy <https://github.com/spyder-ide/qtpy>`_, which Natron bundles: it
+gives the PySide module that Natron uses (PySide2 with Qt 5, PySide6 with Qt 6) under one name.
 
 When Natron runs a script, it does not create a viewer: create one with
 ``app.createNode("fr.inria.built-in.Viewer")``.
@@ -48,10 +48,7 @@ exits with 0 on success and 1 on failure. It needs the openfx-io and openfx-misc
 *OFX_PLUGIN_PATH* if they are not installed), and an image to read::
 
     from NatronGui import natron
-    try:
-        from PySide2 import QtCore
-    except ImportError:
-        from PySide6 import QtCore
+    from qtpy import QtCore
 
     IMAGE = "/path/to/image.png"
     OUT = "/tmp"

@@ -77,7 +77,7 @@ Member functions description
 Creates a :doc:`modal dialog<PyModalDialog>` : the control will not be returned to the user until the dialog is not closed.
 Once the dialog is created, you can enrich it with :doc:`parameters<../NatronEngine/Param>` or even
 raw Qt widgets.
-To show the dialog call the function :func:`exec()<>` on the dialog.
+To show the dialog call the function ``exec()`` on the dialog.
 
 
 .. method:: GuiApp.getFilenameDialog(filters[, location=None])
@@ -155,7 +155,7 @@ The image format is given by the extension of *filePath* (e.g. *.png* or *.jpg*)
 Returns True on success, False if the tab or pane does not exist or is not visible, or if the
 file could not be written.
 
-Only the widgets of Natron are captured, with :meth:`QWidget.grab()`, never the screen: the
+Only the widgets of Natron are captured, with ``QWidget.grab()``, never the screen: the
 window does not need to be on top or visible on the screen. The content of the OpenGL widgets
 (the viewers, the curve editor, the dope sheet...) is read from their framebuffer and pasted at
 their position. Floating windows are not part of the main window: capture them with their
@@ -228,14 +228,14 @@ This function returns True upon success or False otherwise. It raises :class:`Ru
 .. method:: GuiApp.registerPythonPanel(panel,pythonFunction)
 
     :param panel: :class:`PyPanel<NatronGui.PyPanel>`
-    :param scriptName: :class:`str`
+    :param pythonFunction: :class:`str`
 
 Registers the *given* panel into the project. When registered, the panel will be saved
 into the layout for the current project and a new entry in the "Panes" sub-menu of the
 "Manage layouts" button  (in the top left-hand corner of each tab widget) will appear
 for this panel.
-*pythonFunction* is the name of a python-defined function that takes no argument that should
-be used to re-create the panel: a name, or a dotted name such as ``myModule.makePanel``.
+*pythonFunction* is the name of a python-defined function, which Natron calls without arguments
+(once it has set *app* in ``__main__`` to the project), that should be used to re-create the panel: a name, or a dotted name such as ``myModule.makePanel``.
 A project saved by Natron 2.6 or later re-creates the panel only through such a name, of a
 function defined in Python (not a built-in function or a method), and reports any other text
 in the Script Editor; a project of Natron 2.5 or older evaluates the text, as Natron 2.5 did.

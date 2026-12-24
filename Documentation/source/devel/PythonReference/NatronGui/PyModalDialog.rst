@@ -34,47 +34,48 @@ the user closed the dialog.
 If you are looking for a simple way to just ask a question or report an error, warning or even
 just a miscenalleous information, use the :func:`informationDialog(title,message)<NatronGui.PyGuiApplication.informationDialog>` function.
 
-To create a new :doc:`PyModalDialog`, just use the :func:`createModalDialog()<NatronGui.GuiApp.createModalDialog>` function, e.g.:
+To create a new :doc:`PyModalDialog`, just use the :func:`createModalDialog()<NatronGui.GuiApp.createModalDialog>` function, e.g.::
 
     # In the Script Editor
 
     dialog = app1.createModalDialog()
 
-To show the dialog to the user, use the :func:`exec_()<>` function inherited from :class:`QDialog` ::
+To show the dialog to the user, use the ``exec()`` function of the dialog::
 
-    dialog.exec_()
+    dialog.exec()
 
-Note that once :func:`exec_()<>` is called, no instruction will be executed until the user closed the dialog.
+Note that once ``exec()`` is called, no instruction will be executed until the user closed the dialog.
 
-The modal dialog always has *OK* and *Cancel* buttons. To query which button the user pressed, inspect the return value of the :func:`exec_()<>` call::
+The modal dialog always has *OK* and *Cancel* buttons. To query which button the user pressed, inspect the return value of the ``exec()`` call::
 
-    if dialog.exec_():
-        #The user pressed OK
+    if dialog.exec():
+        # The user pressed OK
         ...
     else:
-        #The user pressed Cancel or Escape
+        # The user pressed Cancel or Escape
+        ...
 
 Adding user parameters:
 ^^^^^^^^^^^^^^^^^^^^^^^
 
-You can start adding user parameters using all the :func:`createXParam<>` functions inherited from the :class:`NatronEngine.UserParamHolder` class.
+You can start adding user parameters using all the ``createXParam`` functions inherited from the :class:`NatronEngine.UserParamHolder` class.
 
 Once all your parameters are created, create the GUI for them using the :func:`refreshUserParamsGUI()<NatronEngine.UserParamHolder.refreshUserParamsGUI>` function::
 
-    myInteger = dialog.createIntParam("myInt","This is an integer very important")
+    myInteger = dialog.createIntParam("myInt", "This is an integer very important")
     myInteger.setAnimationEnabled(False)
     myInteger.setAddNewLine(False)
 
-    #Create a boolean on the same line
-    myBoolean = dialog.createBooleanParam("myBool","Yet another important boolean")
+    # Create a boolean on the same line
+    myBoolean = dialog.createBooleanParam("myBool", "Yet another important boolean")
 
     dialog.refreshUserParamsGUI()
 
-    dialog.exec_()
+    dialog.exec()
 
 You can then retrieve the value of a parameter once the dialog is finished using the :func:`getParam(scriptName)<NatronGui.PyModalDialog.getParam>` function::
 
-    if dialog.exec_():
+    if dialog.exec():
         intValue = dialog.getParam("myInt").get()
         boolValue = dialog.getParam("myBool").get()
 
@@ -134,7 +135,7 @@ The signature of the :ref:`callback<callbacks>` used on :ref:`PyModalDialog<pyMo
 - **app** : This variable will be set so it points to the correct :ref:`application instance<App>`.
 - **userEdited** : This indicates whether or not the parameter change is due to user interaction (i.e: because the user changed
   the value by theirself) or due to another parameter changing the value of the parameter
-  via a derivative of the :func:`setValue(value)<>` function.
+  via a derivative of the :func:`setValue(value)<NatronEngine.DoubleParam.setValue>` function.
 
 Example::
 

@@ -640,7 +640,7 @@ lists the plug-in IDs that contain a word, and creates the PyPlug::
     print(node, [n.getScriptName() for n in node.getChildren()])
 
 ``-t`` opens a Python prompt once the script has run: ``< /dev/null`` ends it at once (on Windows,
-end the script with ``quit()`` instead), or leave it out to inspect the nodes at the prompt.
+end the script with ``natron.quit(0)`` instead), or leave it out to inspect the nodes at the prompt.
 
 Errors in ``createInstance()`` are printed in the terminal, or shown in a dialog in the user
 interface. Errors in callbacks are printed in the Script Editor. Set ``NATRON_PLUGIN_PATH`` to the
@@ -718,7 +718,7 @@ These mistakes are the most frequent ones, and most of them fail without any mes
 
     - a loop of ``time.sleep()`` freezes the user interface, and what it waits for (a render, a
       redraw) never comes, since Natron can't run until the callback returns;
-    - an event loop of your own (``QEventLoop.exec_()``) holds back
+    - an event loop of your own (``QEventLoop.exec()``) holds back
       :meth:`natron.quit()<NatronEngine.PyCoreApplication.quit>` until it ends, as a modal dialog
       does;
     - a loop of PySide's ``QCoreApplication.processEvents()`` lets Natron run, but it doesn't know

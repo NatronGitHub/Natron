@@ -49,48 +49,22 @@ Detailed Description
 When running Natron there's a **unique** instance of the :doc:`PyCoreApplication` object.
 It holds general information about the process.
 
-Generally, throughout your scripts, you can access this object with the variable *natron*
-that Natron pre-declared for you, e.g.:
+Throughout your scripts, you can access this object with the variable *natron* of the
+**NatronEngine** module, which a script imports (see :ref:`mainModule`), e.g.::
 
+    from NatronEngine import natron
     natron.getPluginIDs()
 
-.. warning::
-
-    The variable **natron** belongs to the module **NatronEngine**, hence make sure to make the following import::
-
-        from NatronEngine import*
-
-    Otherwise with a regular *import* you can still access **natron** by prepending the module::
-
-        NatronEngine.natron
+With ``import NatronEngine`` only, it is ``NatronEngine.natron``.
 
 .. warning::
 
-    The variable stored in the module **NatronEngine** contains a reference to a :doc:`PyCoreApplication`.
-    If you need to have the GUI functionalities provided by :doc:`../NatronGui/PyGuiApplication`, you must then use
-    the variable **natron** belonging to the module **NatronGui**.
-    Hence make sure to make the following import to have access to **natron**::
-
-        from NatronGui import*
-
-    With a regular import you can access it using **NatronGui.natron**.
-
-.. warning::
-
-    Make sure to **not** make the 2 following imports, otherwise the **natron** variable will
-    not point to something expected::
-
-        #This you should not do!
-        from NatronEngine import *
-        from NatronGui import *
-
-        #This is OK
-        import NatronEngine
-        import NatronGui
-
-        #This can also be done for convenience
-        from NatronEngine import NatronEngine.natron as NE
-        from NatronGui import NatronGui.natron as NG
+    The **natron** variable of the **NatronEngine** module is a :doc:`PyCoreApplication`. For the
+    GUI functions of :doc:`../NatronGui/PyGuiApplication`, use the **natron** variable of the
+    **NatronGui** module instead: ``from NatronGui import natron``, or ``NatronGui.natron``.
+    Import only one of them as **natron**: ``from NatronEngine import *`` followed by
+    ``from NatronGui import *`` (or the reverse) leaves **natron** pointing to the one imported
+    last.
 
 This class is used only for background (command-line) runs of Natron, that is when you
 launch Natron in the following ways::
@@ -106,11 +80,11 @@ You should never need to make a new instance of this object yourself. Note that 
 did, internally the same object will be used and they will all refer to the same Natron
 application.
 
-In GUI mode, a :doc`PyGuiApplication` can have several projects opened. For each project
+In GUI mode, a :doc:`../NatronGui/PyGuiApplication` can have several projects opened. For each project
 you can refer to them with pre-declared variables *app1* , *app2*, etc...
 
 In background mode, there would be only 1 project opened, so Natron does the following
-assignment for you before calling any scripts:
+assignment for you before calling any scripts::
 
     app = app1
 
@@ -165,7 +139,7 @@ the preferences of Natron.
     :rtype: :class:`int`
 
 Returns the build-number of the current version of Natron. Generally this is used for
-release candidates, e.g.:
+release candidates, e.g.::
 
     Natron v1.0.0-RC1  : build number = 1
     Natron v1.0.0-RC2  : build number = 2
@@ -402,13 +376,13 @@ stopped. This is meant for scripts and tests, see :ref:`guiTesting`.
   iteration, so it is safe to call it from a callback or from a timer. The function returns
   immediately and the rest of the calling script is executed: make it the last call of the
   callback (once a project is being closed, :func:`App.createNode()<NatronEngine.App.createNode>`
-  returns *None*). If Natron is still loading (e.g. :func:`quit` is called by the script given on the
+  returns *None*). If Natron is still loading (e.g. :func:`quit()<NatronEngine.PyCoreApplication.quit>` is called by the script given on the
   command line), a nested event loop of Natron is running (e.g. a modal dialog), or a project is
   being saved, the projects are closed once it is done. A loop that the script runs itself
   (PySide's ``QCoreApplication.processEvents()``) is not protected: the projects may be closed
-  during it, so don't call :func:`quit` before such a loop. The last auto-save of each project is
+  during it, so don't call :func:`quit()<NatronEngine.PyCoreApplication.quit>` before such a loop. The last auto-save of each project is
   removed, as when answering *Discard* to "Save changes?", so that the next launch does not offer
-  to restore it. If :func:`quit` is called more than once, the last *exitCode* is the exit
+  to restore it. If :func:`quit()<NatronEngine.PyCoreApplication.quit>` is called more than once, the last *exitCode* is the exit
   status.
 - In background mode (*NatronRenderer*, or *Natron -b*), the rest of the script is executed,
   then the renders that were not started yet (the Write nodes given with *-w* or *-o*) are
@@ -416,11 +390,11 @@ stopped. This is meant for scripts and tests, see :ref:`guiTesting`.
   *afterFrameRender*), it stops the render in progress.
 - In interpreter mode (*-t*): when called from the script given on the command line, the
   interactive interpreter is not started; when called from the interactive interpreter, this
-  raises :class:`SystemExit` (*exitCode*), as :func:`sys.exit` does. When called from a callback
+  raises :class:`SystemExit` (*exitCode*), as ``sys.exit()`` does. When called from a callback
   run by Natron while the interactive interpreter runs, the callback stops, and the interpreter
   exits once it returns to the prompt.
 - *natron-python* is a plain Python interpreter where :doc:`PyCoreApplication` does not exist:
-  use :func:`sys.exit` there.
+  use ``sys.exit()`` there.
 
 For example, to run a check in the GUI and report its result in the exit status::
 
@@ -429,11 +403,10 @@ For example, to run a check in the GUI and report its result in the exit status:
 with *check.py*::
 
     from NatronGui import natron
-    from PySide2 import QtCore  # or PySide6
+    from qtpy import QtCore
 
     def check():
-        app = natron.getGuiInstance(0)
-        ok = app.getViewer("Viewer1") is not None
+        ok = app1.getViewer("Viewer1") is not None
         natron.quit(0 if ok else 1)
 
     # wait until the main window is shown and the event loop is running
@@ -443,7 +416,7 @@ with *check.py*::
 
     A crash at exit, after the projects are closed, changes the exit status to that of the
     crash (e.g. 139 for a segmentation fault): a test that relies on its result can also write
-    it to a file before calling :func:`quit`.
+    it to a file before calling :func:`quit()<NatronEngine.PyCoreApplication.quit>`.
 
 .. versionadded:: 2.6
 

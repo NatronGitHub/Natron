@@ -18,10 +18,10 @@ To add a project-wide menu command to the application's menu-bar, you need to us
 :func:`addMenuCommand(grouping,function,key,modifiers)<NatronGui.PyGuiApplication.addMenuCommand>` function of the :ref:`PyGuiApplication<PyGuiApplication>` class
 to register it::
 
-    def createIconViewer():
+    def createIconViewer(app=None):
         ...
 
-    #Add a custom menu entry with a shortcut to create our icon viewer
+    # Add a custom menu entry with a shortcut to create our icon viewer
     NatronGui.natron.addMenuCommand("Inria/Scripts/IconViewer","createIconViewer",QtCore.Qt.Key.Key_L,QtCore.Qt.KeyboardModifier.ShiftModifier)
 
 

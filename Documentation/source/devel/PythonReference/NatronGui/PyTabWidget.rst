@@ -62,7 +62,7 @@ By default the GUI of Natron cannot have less than 1 tab widget active, hence yo
 split it to make new panes.
 
 To retrieve an existing :doc:`PyTabWidget` you can call the :func:`getTabWidget(scriptName)<NatronGui.GuiApp.getTabWidget>`
-function of :doc:`GuiApp`.
+function of :doc:`GuiApp`::
 
     pane1 = app.getTabWidget("Pane1")
 
@@ -93,15 +93,15 @@ a tab, effectively destroying it.
 
 To change the current tab, you can use one of the following functions:
 
-    * `setCurrentIndex(index)<NatronGui.PyTabWidget.setCurrentIndex>`
-    * `setNextTabCurrent()<NatronGui.PyTabWidget.setNextTabCurrent>`
+    * :func:`setCurrentIndex(index)<NatronGui.PyTabWidget.setCurrentIndex>`
+    * :func:`setNextTabCurrent()<NatronGui.PyTabWidget.setNextTabCurrent>`
 
-To float the current tab into a new floating window, use the `floatCurrentTab()<NatronGui.PyTabWidget.floatCurrentTab>` function.
+To float the current tab into a new floating window, use the :func:`floatCurrentTab()<NatronGui.PyTabWidget.floatCurrentTab>` function.
 
 Managing the pane
 ^^^^^^^^^^^^^^^^^^^
 
-To close the pane permanently, use the `closePane()<NatronGui.PyTabWidget.closePane>` function.
+To close the pane permanently, use the :func:`closePane()<NatronGui.PyTabWidget.closePane>` function.
 To float the pane into a new floating window with all its tabs, use the :func:`floatPane()<NatronGui.PyTabWidget.floatPane>` function.
 
 Member functions description

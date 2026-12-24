@@ -284,7 +284,7 @@ A *dimension* that the parameter doesn't have is ignored.
     :param dimension: :class:`int`
 
 Set the display maximum of the parameter to be *maximum* for the given *dimension*.
-See :func:`getDisplayMaximum<Natron.DoubleParam.getDisplayMaximum>`
+See :func:`getDisplayMaximum<NatronEngine.DoubleParam.getDisplayMaximum>`
 
 
 
@@ -297,7 +297,7 @@ See :func:`getDisplayMaximum<Natron.DoubleParam.getDisplayMaximum>`
 
 
 Set the display minimum of the parameter to be *minmum* for the given *dimension*.
-See :func:`getDisplayMinimum<Natron.DoubleParam.getDisplayMinimum>`
+See :func:`getDisplayMinimum<NatronEngine.DoubleParam.getDisplayMinimum>`
 
 
 
@@ -308,7 +308,7 @@ See :func:`getDisplayMinimum<Natron.DoubleParam.getDisplayMinimum>`
     :param dimension: :class:`int`
 
 Set the maximum of the parameter to be *maximum* for the given *dimension*.
-See :func:`getMaximum<Natron.DoubleParam.getMaximum>`
+See :func:`getMaximum<NatronEngine.DoubleParam.getMaximum>`
 
 
 
@@ -322,7 +322,7 @@ See :func:`getMaximum<Natron.DoubleParam.getMaximum>`
 
 
 Set the minimum of the parameter to be *minimum* for the given *dimension*.
-See :func:`getMinimum<Natron.DoubleParam.getMinimum>`
+See :func:`getMinimum<NatronEngine.DoubleParam.getMinimum>`
 
 
 .. method:: DoubleParam.setValue(value[, dimension=0])
