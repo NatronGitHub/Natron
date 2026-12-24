@@ -3447,6 +3447,10 @@ Node::findOrCreateChannelEnabled(const KnobPagePtr& mainPage)
                                            "input image first.").toStdString() );
         mainPage->insertKnob(4, premultWarning);
         _imp->premultWarning = premultWarning;
+        // the warning depends on whether A is enabled, which the plug-in may change (OFX kOfxParamPropEnabled)
+        if ( KnobSignalSlotHandlerPtr alphaHandler = _imp->enabledChan[3].lock()->getSignalSlotHandler() ) {
+            QObject::connect( alphaHandler.get(), &KnobSignalSlotHandler::enabledChanged, this, &Node::checkForPremultWarningAndCheckboxes );
+        }
     }
 } // Node::findOrCreateChannelEnabled
 
@@ -9248,6 +9252,18 @@ Node::checkForPremultWarningAndCheckboxes()
 
     //alpha unchecked
     if (!checked[3]) {
+        premultWarn->setSecret(true);
+
+        return;
+    }
+
+    // A greyed out by the plug-in: a plug-in greys out A when it leaves the alpha unchanged (openfx-misc's colour
+    // nodes with (Un)premult on), so the unchecked RGB channels stay consistent with it. This is Natron's convention:
+    // OpenFX's kOfxParamPropEnabled only says that the user can't edit the param. The state that the plug-in set
+    // counts, not the knob's: Natron also disables a linked A (a clone's, or one linked by the user), although the
+    // node processes its alpha, and the plug-in of a node whose A is linked sets the state from that node's own params.
+    const bool alphaEnabled = chans[3]->getEnabledByPlugin(true);
+    if (!alphaEnabled) {
         premultWarn->setSecret(true);
 
         return;
