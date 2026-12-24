@@ -46,6 +46,7 @@ GCC_DIAG_ON(unused-parameter)
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
 #include <QCoreApplication>
+#include <QMutex>
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 
@@ -192,7 +193,18 @@ struct WriteNodePrivate
 
 public:
     WriteNode* _publicInterface;
-    NodeWPtr embeddedPlugin, readBackNode, inputNode, outputNode;
+
+private:
+    // The encoder and the node that reads the rendered files back. The main thread replaces them (a new file name or
+    // encoder) while the scheduler and render threads read them (getEmbeddedWriter(), getFrameRange(),
+    // onSequenceRenderStarted(), ...): always through the accessors below, which hold embeddedNodesMutex only for the
+    // copy. It is never held while calling anything else, so it can't take part in a lock-order inversion.
+    mutable QMutex embeddedNodesMutex;
+    NodeWPtr embeddedPlugin, readBackNode;
+
+public:
+    // Set once, when the encoder is first created (see createWriteNode()), before the node can render.
+    NodeWPtr inputNode, outputNode;
     std::list<KnobSerializationPtr> genericKnobsSerialization;
     KnobOutputFileWPtr outputFileKnob;
 
@@ -216,6 +228,7 @@ public:
 
     WriteNodePrivate(WriteNode* publicInterface)
     : _publicInterface(publicInterface)
+    , embeddedNodesMutex()
     , embeddedPlugin()
     , readBackNode()
     , inputNode()
@@ -232,6 +245,34 @@ public:
     , creatingWriteNode(0)
     , lastPluginIDCreated()
     {
+    }
+
+    NodePtr getEmbeddedPlugin() const
+    {
+        QMutexLocker k(&embeddedNodesMutex);
+
+        return embeddedPlugin.lock();
+    }
+
+    void setEmbeddedPlugin(const NodePtr& node)
+    {
+        QMutexLocker k(&embeddedNodesMutex);
+
+        embeddedPlugin = node;
+    }
+
+    NodePtr getReadBackNode() const
+    {
+        QMutexLocker k(&embeddedNodesMutex);
+
+        return readBackNode.lock();
+    }
+
+    void setReadBackNode(const NodePtr& node)
+    {
+        QMutexLocker k(&embeddedNodesMutex);
+
+        readBackNode = node;
     }
 
     void placeWriteNodeKnobsInPage();
@@ -308,13 +349,13 @@ WriteNode::~WriteNode()
 NodePtr
 WriteNode::getEmbeddedWriter() const
 {
-    return _imp->embeddedPlugin.lock();
+    return _imp->getEmbeddedPlugin();
 }
 
 void
 WriteNode::setEmbeddedWriter(const NodePtr& node)
 {
-    _imp->embeddedPlugin = node;
+    _imp->setEmbeddedPlugin(node);
 }
 
 void
@@ -447,7 +488,7 @@ void
 WriteNodePrivate::destroyWriteNode()
 {
     assert( QThread::currentThread() == qApp->thread() );
-    NodePtr embeddedNode = embeddedPlugin.lock();
+    NodePtr embeddedNode = getEmbeddedPlugin();
     if (!embeddedNode) {
         return;
     }
@@ -520,13 +561,13 @@ WriteNodePrivate::destroyWriteNode()
     if (embeddedNode) {
         embeddedNode->destroyNode(true, false);
     }
-    embeddedPlugin.reset();
+    setEmbeddedPlugin( NodePtr() );
 
-    NodePtr readBack = readBackNode.lock();
+    NodePtr readBack = getReadBackNode();
     if (readBack) {
         readBack->destroyNode(true, false);
     }
-    readBackNode.reset();
+    setReadBackNode( NodePtr() );
 } // WriteNodePrivate::destroyWriteNode
 
 void
@@ -541,9 +582,10 @@ WriteNodePrivate::createDefaultWriteNode()
     args.setProperty<std::string>(kCreateNodeArgsPropNodeInitialName, "defaultWriteNodeWriter");
     args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
     //args.paramValues.push_back(createDefaultValueForParam<std::string>(kOfxImageEffectFileParamName, filePattern));
-    embeddedPlugin = _publicInterface->getApp()->createNode(args);
+    const NodePtr node = _publicInterface->getApp()->createNode(args);
+    setEmbeddedPlugin(node);
 
-    if ( !embeddedPlugin.lock() ) {
+    if (!node) {
         QString error = tr("The IO.ofx.bundle OpenFX plug-in is required to use this node, make sure it is installed.");
         throw std::runtime_error( error.toStdString() );
     }
@@ -571,7 +613,7 @@ WriteNodePrivate::checkEncoderCreated(double time,
 
         return false;
     }
-    if ( !embeddedPlugin.lock() ) {
+    if ( !getEmbeddedPlugin() ) {
         QString s = tr("Encoder was not created for %1. Check that the file exists and its format is supported.")
                     .arg( QString::fromUtf8( pattern.c_str() ) );
         _publicInterface->setPersistentMessage( eMessageTypeError, s.toStdString() );
@@ -604,12 +646,12 @@ getFileNameFromSerialization(const std::list<KnobSerializationPtr>& serializatio
 void
 WriteNodePrivate::setReadNodeOriginalFrameRange()
 {
-    NodePtr readNode = readBackNode.lock();
+    NodePtr readNode = getReadBackNode();
 
     if (!readNode) {
         return;
     }
-    NodePtr writeNode = embeddedPlugin.lock();
+    NodePtr writeNode = getEmbeddedPlugin();
     if (!writeNode) {
         return;
     }
@@ -654,9 +696,9 @@ WriteNodePrivate::createReadNodeAndConnectGraph(const std::string& filename)
     std::string ext = QtCompat::removeFileExtension(qpattern).toLower().toStdString();
     NodeGroupPtr isNodeGroup = std::dynamic_pointer_cast<NodeGroup>( _publicInterface->shared_from_this() );
     std::string readerPluginID = appPTR->getReaderPluginIDForFileType(ext);
-    NodePtr writeNode = embeddedPlugin.lock();
+    NodePtr writeNode = getEmbeddedPlugin();
 
-    readBackNode.reset();
+    setReadBackNode( NodePtr() );
     if ( !readerPluginID.empty() ) {
         CreateNodeArgs args(readerPluginID, isNodeGroup );
         args.setProperty(kCreateNodeArgsPropNoNodeGUI, true);
@@ -681,7 +723,7 @@ WriteNodePrivate::createReadNodeAndConnectGraph(const std::string& filename)
         }
 
 
-        readBackNode = _publicInterface->getApp()->createNode(args);
+        setReadBackNode( _publicInterface->getApp()->createNode(args) );
         // The default values above only reach the decoder's own params when the decoder is the OpenFX
         // reader itself: a Read node gets only the file name at its creation,
         // and creates its decoder afterwards, which guesses the range from the files on disk (#1785).
@@ -693,7 +735,7 @@ WriteNodePrivate::createReadNodeAndConnectGraph(const std::string& filename)
     bool connectOutputToInput = true;
     if (writeNode) {
         writeNode->replaceInput(input, 0);
-        NodePtr readNode = readBackNode.lock();
+        NodePtr readNode = getReadBackNode();
         if (readNode) {
 
             bool readFile = readBackKnob.lock()->getValue();
@@ -725,7 +767,7 @@ WriteNodePrivate::syncVersionKnob()
     if (!pluginIDKnob) {
         return;
     }
-    syncPluginVersionKnob( pluginVersionKnob.lock(), embeddedPlugin.lock(), pluginIDKnob->getValue() );
+    syncPluginVersionKnob( pluginVersionKnob.lock(), getEmbeddedPlugin(), pluginIDKnob->getValue() );
 }
 
 void
@@ -798,7 +840,7 @@ WriteNodePrivate::createWriteNode(bool throwErrors,
 
     // If the plug-in is the same, do not create a new decoder.
     {
-        NodePtr writeNode = embeddedPlugin.lock();
+        NodePtr writeNode = getEmbeddedPlugin();
         if (writeNode && writeNode->getPluginID() == writerPluginID) {
             KnobOutputFilePtr fileKnob = outputFileKnob.lock();
             assert(fileKnob);
@@ -813,7 +855,7 @@ WriteNodePrivate::createWriteNode(bool throwErrors,
     // Without an encoder (the node has no file name yet), the generic knobs are those that the placeholder encoder
     // left (see createDefaultWriteNode()), and their values may have been set since, e.g. a Manual frame range set
     // from Python before the file name (#1574): the new encoder resets them to its defaults, keep those values.
-    const bool keepPlaceholderKnobs = !embeddedPlugin.lock() && !serialization;
+    const bool keepPlaceholderKnobs = !getEmbeddedPlugin() && !serialization;
     std::list<KnobSerializationPtr> placeholderKnobs;
     if (keepPlaceholderKnobs) {
         placeholderKnobs = modifiedGenericKnobs();
@@ -860,7 +902,7 @@ WriteNodePrivate::createWriteNode(bool throwErrors,
         }
 
         NodePtr writeNode = _publicInterface->getApp()->createNode(args);
-        embeddedPlugin = writeNode;
+        setEmbeddedPlugin(writeNode);
         if (pluginIDKnob) {
             pluginIDKnob->setValue(writerPluginID);
         }
@@ -892,7 +934,7 @@ WriteNodePrivate::createWriteNode(bool throwErrors,
     }
 
 
-    if ( !embeddedPlugin.lock() ) {
+    if ( !getEmbeddedPlugin() ) {
         defaultFallback = true;
     }
 
@@ -901,7 +943,7 @@ WriteNodePrivate::createWriteNode(bool throwErrors,
     }
 
     // Make the write node be a pass-through while we do not render
-    NodePtr writeNode = embeddedPlugin.lock();
+    NodePtr writeNode = getEmbeddedPlugin();
 
     bool readFromFile = readBackKnob.lock()->getValue();
     if (readFromFile) {
@@ -1054,7 +1096,7 @@ WriteNode::isVideoWriter(const std::string& pluginID)
 bool
 WriteNode::isVideoWriter() const
 {
-    NodePtr p = _imp->embeddedPlugin.lock();
+    NodePtr p = _imp->getEmbeddedPlugin();
 
     return p ? isVideoWriter( p->getPluginID() ) : false;
 }
@@ -1211,13 +1253,13 @@ WriteNode::onEffectCreated(bool mayCreateFileDialog,
 
 
     //If we already loaded the Writer, do not do anything
-    if ( _imp->embeddedPlugin.lock() ) {
+    if ( _imp->getEmbeddedPlugin() ) {
         // Ensure the plug-in ID knob has the same value as the created reader:
         // The reader might have been created in onKnobsAboutToBeLoaded() however the knobs
         // get loaded afterwards and the plug-in ID could not reflect the underlying plugin
         KnobStringPtr pluginIDKnob = _imp->pluginIDStringKnob.lock();
         if (pluginIDKnob) {
-            pluginIDKnob->setValue(_imp->embeddedPlugin.lock()->getPluginID());
+            pluginIDKnob->setValue(_imp->getEmbeddedPlugin()->getPluginID());
         }
         _imp->syncVersionKnob();
         return;
@@ -1273,7 +1315,7 @@ WriteNode::onKnobsAboutToBeLoaded(const NodeSerializationPtr& serialization)
 void
 WriteNode::onKnobsLoaded()
 {
-    if ( _imp->embeddedPlugin.lock() ) {
+    if ( _imp->getEmbeddedPlugin() ) {
         _imp->syncVersionKnob();
     }
 }
@@ -1290,7 +1332,7 @@ WriteNode::knobChanged(KnobI* k,
         return false;
     }
     bool ret = true;
-    NodePtr writer = _imp->embeddedPlugin.lock();
+    NodePtr writer = _imp->getEmbeddedPlugin();
 
     if ( ( k == _imp->outputFileKnob.lock().get() ) && (reason != eValueChangedReasonTimeChanged) ) {
         if (_imp->creatingWriteNode) {
@@ -1389,7 +1431,7 @@ WriteNode::knobChanged(KnobI* k,
 SequentialPreferenceEnum
 WriteNode::getSequentialPreference() const
 {
-    NodePtr writer = _imp->embeddedPlugin.lock();
+    NodePtr writer = _imp->getEmbeddedPlugin();
 
     if (writer) {
         EffectInstancePtr effect = writer->getEffectInstance();
@@ -1404,7 +1446,7 @@ WriteNode::getSequentialPreference() const
 bool
 WriteNode::isViewAware() const
 {
-    NodePtr writer = _imp->embeddedPlugin.lock();
+    NodePtr writer = _imp->getEmbeddedPlugin();
 
     if (writer) {
         EffectInstancePtr effect = writer->getEffectInstance();
@@ -1419,7 +1461,7 @@ void
 WriteNode::getFrameRange(double *first,
                          double *last)
 {
-    NodePtr writer = _imp->embeddedPlugin.lock();
+    NodePtr writer = _imp->getEmbeddedPlugin();
 
     if (writer) {
         EffectInstancePtr effect = writer->getEffectInstance();
@@ -1436,7 +1478,7 @@ WriteNode::getFrameRange(double *first,
 void
 WriteNode::onSequenceRenderStarted()
 {
-    NodePtr readNode = _imp->readBackNode.lock();
+    NodePtr readNode = _imp->getReadBackNode();
     NodePtr outputNode = _imp->outputNode.lock();
     if (outputNode->getInput(0) == readNode) {
         outputNode->replaceInput(_imp->inputNode.lock(), 0);
@@ -1450,7 +1492,7 @@ WriteNode::onSequenceRenderFinished()
 
     bool readFile = _imp->readBackKnob.lock()->getValue();
 
-    NodePtr readNode = _imp->readBackNode.lock();
+    NodePtr readNode = _imp->getReadBackNode();
     NodePtr outputNode = _imp->outputNode.lock();
     if (readFile && readNode) {
         outputNode->replaceInput(readNode, 0);

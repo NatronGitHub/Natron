@@ -219,6 +219,8 @@ struct ReadNodePrivate
 
 public:
     ReadNode* _publicInterface;
+    // The decoder: written on the main thread only, under embeddedPluginMutex; the other threads read it through
+    // getEmbeddedReader(). The mutex is never held while calling anything else.
     QMutex embeddedPluginMutex;
     NodePtr embeddedPlugin;
     std::list<KnobSerializationPtr> genericKnobsSerialization;
@@ -548,11 +550,16 @@ ReadNodePrivate::destroyReadNode()
     // none matches the file (a file edit doesn't throw there).
     _publicInterface->recreateKnobs(true);
 
-    QMutexLocker k(&embeddedPluginMutex);
-    if (embeddedPlugin) {
-        embeddedPlugin->destroyNode(true, false);
+    // Not under embeddedPluginMutex: destroyNode() waits for the decoder's processing to quit, and that processing
+    // may read the decoder through getEmbeddedReader().
+    NodePtr decoder;
+    {
+        QMutexLocker k(&embeddedPluginMutex);
+        decoder.swap(embeddedPlugin);
     }
-    embeddedPlugin.reset();
+    if (decoder) {
+        decoder->destroyNode(true, false);
+    }
 
 } // ReadNodePrivate::destroyReadNode
 
