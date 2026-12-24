@@ -164,6 +164,12 @@ patchfiles-append   patch-libavcodec-prores-815-1-vulkan-overquant-align.diff \
                     patch-libavcodec-prores-815-5-alpha-budget.diff \
                     patch-libavcodec-prores-815-6-alpha-estimate-runflag.diff
 
+# Natron: the mov muxer wrote the timecode track of a non-integer rate whose
+# denominator is not 1001 at the rounded rate (2997/100 as 30/1), a 9.1
+# regression (https://github.com/NatronGitHub/openfx-io/issues/255).
+# Not yet submitted upstream.
+patchfiles-append   patch-libavformat-movenc-tmcd-rate-255.diff
+
 # enable auto configure of asm optimizations
 # requires Xcode 3.1 or better on Leopard
 minimum_xcodeversions {9 3.1}

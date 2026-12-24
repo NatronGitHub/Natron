@@ -1,5 +1,5 @@
 --- Portfile.orig	2026-12-24 01:10:54
-+++ Portfile	2026-12-24 02:52:12
++++ Portfile	2026-12-24 02:52:17
 @@ -18,7 +18,7 @@
  
  # Please increase the revision of mpv whenever ffmpeg's version is updated.
@@ -36,7 +36,7 @@
  
  patchfiles-append   patch-libavcodec-audiotoolboxenc.c.diff
  
-@@ -135,6 +139,31 @@
+@@ -135,6 +139,37 @@
  # error: call to undeclared function 'VTRegisterProfessionalVideoWorkflowVideoEncoders' on 10.9
  patchfiles-append   patch-libavcodec-videotoolboxenc.c.diff
  
@@ -65,14 +65,19 @@
 +                    patch-libavcodec-prores-815-5-alpha-budget.diff \
 +                    patch-libavcodec-prores-815-6-alpha-estimate-runflag.diff
 +
++# Natron: the mov muxer wrote the timecode track of a non-integer rate whose
++# denominator is not 1001 at the rounded rate (2997/100 as 30/1), a 9.1
++# regression (https://github.com/NatronGitHub/openfx-io/issues/255).
++# Not yet submitted upstream.
++patchfiles-append   patch-libavformat-movenc-tmcd-rate-255.diff
++
  # enable auto configure of asm optimizations
  # requires Xcode 3.1 or better on Leopard
  minimum_xcodeversions {9 3.1}
-@@ -147,6 +176,28 @@
- # warning: unknown warning option '-Werror=partial-availability'; did you mean '-Werror=availability'? [-Wunknown-warning-option]
+@@ -148,6 +183,28 @@
  # warning: unknown warning option '-Wno-bool-operation'; did you mean '-Wno-bool-conversion'? [-Wunknown-warning-option]
  compiler.blacklist-append {clang < 900}
-+
+ 
 +# gcc > 4.2 is required, https://trac.ffmpeg.org/ticket/1464
 +# WARNING: gcc 4.2 is outdated and may miscompile FFmpeg. Please use a newer compiler.
 +compiler.blacklist-append \
@@ -94,10 +99,11 @@
 +                    +highbitdepth \
 +                    +natronmini
 +}
- 
++
  # The old ffmpeg port was GPL-2+ as base and had a no_gpl variant, so this keeps us consistent
  # Also, -gpl2 causes other ports to fail to build due to the missing libpostproc (#35473)
-@@ -169,7 +220,35 @@
+ default_variants-append +gpl2
+@@ -169,7 +226,35 @@
  set port_sharedir   ${prefix}/share
  set port_docdir     ${port_sharedir}/doc/${my_name}
  
@@ -133,7 +139,7 @@
                      --cc="${configure.cc}"
  
  configure.args-append \
-@@ -200,6 +279,8 @@
+@@ -200,6 +285,8 @@
                      --enable-libmodplug \
                      --enable-libmp3lame \
                      --enable-libopenjpeg \
@@ -142,7 +148,7 @@
                      --enable-libopus \
                      --enable-librsvg \
                      --enable-libsoxr \
-@@ -209,7 +290,6 @@
+@@ -209,7 +296,6 @@
                      --enable-libvpx \
                      --enable-libwebp \
                      --enable-libzimg \
@@ -150,7 +156,7 @@
                      --enable-lzma \
                      --enable-pthreads \
                      --enable-shared \
-@@ -294,11 +374,18 @@
+@@ -294,11 +380,18 @@
      # av1 codecs, available on 10.5+
      if {${os.major} >= 9} {
          configure.args-append \
@@ -172,23 +178,24 @@
      }
  
      # rav1e available on 10.6+
-@@ -337,6 +424,15 @@
+@@ -337,7 +430,16 @@
                      --disable-dependency-tracking
  
  if {${universal_possible} && [variant_isset universal]} {
 +    # the following is inspired by the icu Portfile
 +    # if we can't run executables for the target arch, mark it as a cross-compile
-+    foreach arch ${configure.universal_archs} {
+     foreach arch ${configure.universal_archs} {
 +        if {((${os.major} < 9 || [sysctl hw.cpu64bit_capable] == 0) && ($arch == "x86_64" || $arch == "ppc64"))
 +            || (${os.arch} == "powerpc" && ($arch == "x86_64" || $arch == "i386"))
 +            || (${os.arch} == "i386" && ($arch == "ppc" || $arch == "ppc64"))} {
 +            set merger_configure_args($arch) "--enable-cross-compile --target-os=${os.platform}"
 +        }
 +    }
-     foreach arch ${configure.universal_archs} {
++    foreach arch ${configure.universal_archs} {
          set merger_host($arch) ""
          lappend merger_configure_args($arch) \
-@@ -372,6 +468,24 @@
+                     --arch=${arch}
+@@ -372,6 +474,24 @@
  
  destroot.env-append V=1
  
@@ -213,7 +220,7 @@
  post-destroot {
      # Copy docs
      file mkdir ${destroot}${port_docdir}
-@@ -381,6 +495,61 @@
+@@ -381,6 +501,61 @@
      }
  }
  
@@ -275,7 +282,7 @@
  variant x11 {
      # enable x11grab_xcb input device
      depends_lib-append \
-@@ -443,20 +612,34 @@
+@@ -443,20 +618,34 @@
                      path:lib/pkgconfig/gnutls.pc:gnutls
  }
  
@@ -312,7 +319,7 @@
  }
  
  variant gpl3 requires gpl2 description {Enable GPL code, license will be GPL-3+} {
-@@ -504,8 +687,11 @@
+@@ -504,8 +693,11 @@
                      port:libvmaf
  }
  

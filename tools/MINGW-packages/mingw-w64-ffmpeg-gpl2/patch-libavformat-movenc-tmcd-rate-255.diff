@@ -1,0 +1,50 @@
+movenc: give the timecode (tmcd) track the exact non-integer frame rate.
+
+Since FFmpeg commit 30359442a7 (in 9.1, not in 9.0.x),
+mov_create_timecode_track() sets the tmcd timescale to the rounded rate
+tc.fps unless the timecode is drop-frame or its rate is x/1001. With the
+frame duration av_rescale(timescale, rate.den, rate.num) of
+mov_write_tmcd_tag(), every other non-integer rate is written as the
+rounded integer rate: 2997/100 as 30/1, 5994/100 as 60/1, 25/2 (12.5
+fps) as 13/1, so the timecode runs fast (QuickTime/AVFoundation show it
+drifting from the frames). FFmpeg 9.0.2 and earlier copied the video
+track's timescale, which was right for these rates (9.0.3 does so only
+up to a video timescale of 100000, commit c5f7919a2c).
+Use rate.num as the timescale for those rates, as for x/1001, so that the
+frame duration is exactly rate.den, while rate.num is at most 100000 (the
+bound of c5f7919a2c: the track's single sample must stay within INT_MAX
+ticks, about 6 hours at 100000); above it the rounded rate is kept, as in
+unpatched 9.1.
+Length limit: the muxer still aborts (av_assert0 in get_cluster_duration())
+on a file at such a rate that is longer than INT_MAX/rate.num seconds, at
+least 5.97 hours; 9.0.3 has the same limit. x/1001 rates abort past
+INT_MAX/rate.num seconds too (4.97 hours at 120000/1001, 2.49 hours at
+240000/1001), as in unpatched 9.1, which this patch does not change.
+openfx-io's WriteFFmpeg will guard both: it will warn and leave out the timecode
+track when its sample would overflow.
+Output: only MOV/MP4 files with a timecode track at a non-integer rate
+whose denominator is not 1001 and whose numerator is at most 100000: the
+tmcd track gets the right rate. Integer, x/1001 and drop-frame rates are
+unchanged (byte-identical). Through the ffmpeg CLI, a codec whose time
+base the CLI reduces changes too: MPEG-4 part 2 at -r 120000/1001 is
+clipped to 40999/342, whose tmcd track goes from 120/1 to 40999/342.
+Natron: https://github.com/NatronGitHub/openfx-io/issues/255
+Not in this series' upstream submission; not yet submitted upstream.
+
+--- libavformat/movenc.c.orig
++++ libavformat/movenc.c
+@@ -8043,9 +8043,13 @@ static int mov_create_timecode_track(AVFormatContext *s, int index, int src_inde
+     track->nb_src_track = 1;
+     if (tc.flags & AV_TIMECODE_FLAG_DROPFRAME)
+         track->timescale = tc.fps * 1000;
+-    else if (tc.rate.den == 1001)
++    else if (tc.rate.den == 1001 || (tc.rate.den != 1 && tc.rate.num <= 100000))
++        /* rate.num ticks per second: each frame lasts exactly rate.den ticks */
+         track->timescale = tc.rate.num;
+     else
++        /* integer rates, and the rounded rate above 100000 ticks per second,
++         * which keeps the single sample of the track within INT_MAX ticks
++         * for about 6 hours (as c5f7919a2c does) */
+         track->timescale = tc.fps;
+     if (tc.flags & AV_TIMECODE_FLAG_DROPFRAME)
+         track->timecode_flags |= MOV_TIMECODE_FLAG_DROPFRAME;

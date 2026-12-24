@@ -9,13 +9,14 @@ FFMPEG_TAR="ffmpeg-${FFMPEG_VERSION}.tar.xz"
 FFMPEG_SHA256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
 FFMPEG_SITE="https://ffmpeg.org/releases"
 # 9.1 + the 10-bit simple IDCT saturation patch (openfx-io#266, "+idct10sat"), the dnxhd
-# encoder mb_qscale patch (openfx-io#267, "+dnxqscale") and the prores_ks alpha series
-# (openfx-io#815, "+prores815"), as on macOS (tools/MacPorts/multimedia/ffmpeg).
+# encoder mb_qscale patch (openfx-io#267, "+dnxqscale"), the prores_ks alpha series
+# (openfx-io#815, "+prores815") and the mov muxer tmcd rate patch (openfx-io#255, "+tmcd255"),
+# as on macOS (tools/MacPorts/multimedia/ffmpeg).
 # Drop each patch, and its suffix, with the first release that contains the fix.
 # "+natronmini3" (permanent): the configure options of the macOS +natronmini variant and of
 # Windows (--disable-autodetect, no harfbuzz; 3: the hardware encoders); change it when they
 # change, so that SDKs rebuild.
-FFMPEG_SDK_VERSION="${FFMPEG_VERSION}+idct10sat+dnxqscale+prores815+natronmini3"
+FFMPEG_SDK_VERSION="${FFMPEG_VERSION}+idct10sat+dnxqscale+prores815+tmcd255+natronmini3"
 # FFMPEG_LGPL=1 also builds the LGPL variant (ffmpeg-lgpl), which only COMMERCIAL builds use. They
 # are not done on Linux (launchBuildMain.sh refuses them), so the SDK has only ffmpeg-gpl2. Set it
 # to 1 here, not in the environment, so that the SDK key changes with it.
@@ -45,6 +46,9 @@ if build_step && { force_build || { [ ! -d "$SDK_HOME/ffmpeg-gpl2" ] || { [ "$FF
              5-alpha-budget 6-alpha-estimate-runflag; do
         patch -p0 -i "$INC_PATH/patches/FFmpeg/patch-libavcodec-prores-815-$p.diff"
     done
+    # The mov muxer wrote the timecode track of a non-integer, non-x/1001 rate at the rounded
+    # rate (2997/100 as 30/1), a 9.1 regression (openfx-io#255).
+    patch -p0 -i "$INC_PATH/patches/FFmpeg/patch-libavformat-movenc-tmcd-rate-255.diff"
     # The same options as macOS (tools/MacPorts/multimedia/ffmpeg, +natronmini) and Windows
     # (tools/MINGW-packages/mingw-w64-ffmpeg-gpl2 and -lgpl), apart from the threads and the
     # hardware codecs (VideoToolbox on macOS; Media Foundation, DXVA2 and D3D11VA on Windows):
