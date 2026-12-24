@@ -43,17 +43,10 @@ popd () {
 # List the DLLs to bundle, from the import tables of the binaries (updateBuildOptions first, for
 # TMP_BINARIES_PATH). The FFmpeg, LibRaw and (COMMERCIAL) libheif and libtiff of the licence come
 # first, as on PATH at run time (common.sh). An empty LIBHEIF_PATH or LIBTIFF_PATH adds no entry.
-# The software OpenGL of bin/mesa/ is MSYS2's mesa package (see the Mesa block below):
-# genDllVersions.sh lists its opengl32.dll and the DLLs it needs that bin/ doesn't have (MESA_DLL).
 updateBuildOptions
-if ! pacman -Q "${MINGW_PACKAGE_PREFIX}-mesa" > /dev/null 2>&1; then
-    echo "Error: ${MINGW_PACKAGE_PREFIX}-mesa is not installed: the packages bundle its software OpenGL (pacman -S ${MINGW_PACKAGE_PREFIX}-mesa)"
-    exit 1
-fi
-MESA_ROOT="$SDK_HOME/bin/opengl32.dll"
 env MINGW_PREFIX="$SDK_HOME" TMP_BINARIES_PATH="$TMP_BINARIES_PATH" PYVER="$PYVER" QT_VERSION_MAJOR="${QT_VERSION_MAJOR}" NATRON_LICENSE="$NATRON_LICENSE" \
     FFMPEG_PATH="$FFMPEG_PATH" DLL_SEARCH_DIRS="$FFMPEG_PATH/bin:$LIBRAW_PATH/bin:${LIBHEIF_PATH:+$LIBHEIF_PATH/bin:}${LIBTIFF_PATH:+$LIBTIFF_PATH/bin:}$SDK_HOME/bin" \
-    MESA_ROOT="$MESA_ROOT" ./genDllVersions.sh
+    ./genDllVersions.sh
 
 source dllVersions.sh
 
@@ -347,39 +340,59 @@ python3 -I "$CWD"/../vfx_caps.py package --platform windows "${TMP_PORTABLE_DIR}
 
 # Mesa's software OpenGL goes to bin/mesa/, not bin/: a user whose OpenGL driver is not good enough
 # can fall back on it, with the installer's optional component (Natron.iss, sgl), or, with the
-# portable zip, by copying every DLL of bin/mesa/ to bin/ (getstarted-installation-windows.rst).
-# It is MSYS2's mesa package: its opengl32.dll, the libgallium_wgl.dll that it loads and the DLLs
-# they need that bin/ doesn't have (LLVM's...), as genDllVersions.sh listed them (MESA_DLL), with
-# the licence files of their MSYS2 packages in docs/licenses/<package>/, as the Linux packages have
-# those of their desktop libraries (build-Linux-installer.sh).
-mkdir -p "${TMP_PORTABLE_DIR}/bin/mesa"
-if [ "${#MESA_DLL[@]}" = 0 ]; then
-    echo "Error: genDllVersions.sh listed no DLL of Mesa's software OpenGL (MESA_DLL)"
+# portable zip, by copying the DLLs of bin/mesa/ to bin/ (getstarted-installation-windows.rst).
+# It is osmesa-install's unmangled Mesa WGL build of the architecture (UCRT64 for x86_64,
+# CLANGARM64 for ARM64; llvmpipe, LLVM, and on x86_64 winpthreads, linked statically, only Windows
+# system DLLs needed): opengl32.dll and libgallium_wgl.dll, which it loads; its README.txt and
+# licenses/ (Mesa's and LLVM's licences and third-party notices, and on x86_64 winpthreads'
+# licence) go to docs/licenses/mesa-wgl/, where the Linux packages have the licences of their
+# bundled libraries (build-Linux-installer.sh).
+# (Not MSYS2's mesa package: its libgallium_wgl.dll needs LLVM's DLL and four others, and it tries
+# the graphics card, through its d3d12 and zink drivers, before llvmpipe.)
+# MESA_WGL_TAG (the osmesa-install release, in MESA_WGL_URL) and the MESA_WGL_SHA256 of each
+# architecture are the only pin of that build, separate from the OSMesa pins (the release's .sha256
+# next to each zip has its sha256).
+MESA_WGL_TAG=osmesa-mesa-25.0.7-llvm-19.1.7-r8
+mesa_wgl_files=(opengl32.dll libgallium_wgl.dll README.txt licenses/Mesa-license.rst
+                licenses/Mesa-third-party-notices.txt licenses/Mesa/MIT licenses/LLVM-LICENSE.TXT
+                licenses/LLVM-third-party-notices.txt)
+if [ "$ARCH" = "x86_64" ]; then
+    MESA_WGL_URL=https://github.com/devernay/osmesa-install/releases/download/${MESA_WGL_TAG}/mesa-wgl-${MESA_WGL_TAG}-windows-ucrt64-x86_64.zip
+    MESA_WGL_SHA256=5742acc8b8f214fea05e84d2fa8edfffe4fed6341799acd17cd09d4ffcd11459
+    mesa_wgl_files+=(licenses/winpthreads-COPYING)
+elif [ "$ARCH" = "aarch64" ]; then
+    MESA_WGL_URL=https://github.com/devernay/osmesa-install/releases/download/${MESA_WGL_TAG}/mesa-wgl-${MESA_WGL_TAG}-windows-clangarm64-aarch64.zip
+    MESA_WGL_SHA256=20f6ac2f124c08c7440500ac6363258b2359d9e100f9a909478d49289b5d5da7
+else
+    echo "Error: no software OpenGL (Mesa) for ARCH=$ARCH"
     exit 1
 fi
-for f in "${MESA_DLL[@]}"; do
-    cp "$f" "${TMP_PORTABLE_DIR}/bin/mesa/"
-    if ! pkg="$(pacman -Qqo "$f" 2> /dev/null)"; then
-        echo "Error: $f (for bin/mesa) belongs to no MSYS2 package, its licence is unknown"
+mesa_wgl_zip="${MESA_WGL_URL##*/}"
+if [ ! -d "$SRC_PATH/${mesa_wgl_zip%.zip}/mesa-wgl" ]; then
+    ( cd "$SRC_PATH";
+      rm -rf "$mesa_wgl_zip" "${mesa_wgl_zip%.zip}" "${mesa_wgl_zip%.zip}.tmp"
+      $CURL --fail "$MESA_WGL_URL" --output "$mesa_wgl_zip"
+      if ! echo "${MESA_WGL_SHA256}  ${mesa_wgl_zip}" | sha256sum -c -; then
+          echo "Error: $mesa_wgl_zip does not have the expected sha256"
+          exit 1
+      fi
+      # (into a temporary directory first: an interrupted unzip leaves nothing for the next run)
+      unzip -q "$mesa_wgl_zip" -d "${mesa_wgl_zip%.zip}.tmp"
+      mv "${mesa_wgl_zip%.zip}.tmp" "${mesa_wgl_zip%.zip}"
+    )
+fi
+mesa_wgl_dir="$SRC_PATH/${mesa_wgl_zip%.zip}/mesa-wgl"
+for f in "${mesa_wgl_files[@]}"; do
+    if [ ! -f "$mesa_wgl_dir/$f" ]; then
+        echo "Error: $mesa_wgl_zip has no mesa-wgl/$f"
         exit 1
     fi
-    echo "* bin/mesa: $(basename "$f") from $pkg"
-    # (each package's licence files once)
-    [ ! -d "${TMP_PORTABLE_DIR}/docs/licenses/$pkg" ] || continue
-    # (the files of share/licenses/<name>/, the licence directory of MSYS2's packages, keeping
-    # their subdirectories, e.g. mesa's exceptions/)
-    lics="$(pacman -Qlq "$pkg" | grep "^${MINGW_PREFIX}/share/licenses/[^/]*/." | while read -r l; do [ ! -f "$l" ] || echo "$l"; done)"
-    if [ -z "$lics" ]; then
-        echo "Error: the MSYS2 package $pkg (of $f, for bin/mesa) has no licence file in ${MINGW_PREFIX}/share/licenses"
-        exit 1
-    fi
-    while read -r l; do
-        rel="${l#"${MINGW_PREFIX}"/share/licenses/*/}"
-        mkdir -p "$(dirname "${TMP_PORTABLE_DIR}/docs/licenses/$pkg/$rel")"
-        cp "$l" "${TMP_PORTABLE_DIR}/docs/licenses/$pkg/$rel"
-    done <<< "$lics"
-    echo "  licence files of $pkg in docs/licenses/$pkg: $(echo "$lics" | xargs -n 1 basename | tr '\n' ' ')"
 done
+mkdir -p "${TMP_PORTABLE_DIR}/bin/mesa"
+cp "$mesa_wgl_dir/opengl32.dll" "$mesa_wgl_dir/libgallium_wgl.dll" "${TMP_PORTABLE_DIR}/bin/mesa/"
+# (README.txt names the licence files by their paths under licenses/)
+mkdir -p "${TMP_PORTABLE_DIR}/docs/licenses/mesa-wgl"
+cp -R "$mesa_wgl_dir/README.txt" "$mesa_wgl_dir/licenses" "${TMP_PORTABLE_DIR}/docs/licenses/mesa-wgl/"
 
 # Generate documentation
 bash "$CWD"/gen-natron-doc.sh
@@ -417,8 +430,9 @@ echo "Done"
 # The corresponding source of the package (#2366): no LGPL library linked statically (each tree
 # was checked before stripping, in strip_binaries; this covers the files copied after), then
 # SOURCES.txt (where the source is, on SourceForge) and the manifest of every source, which the
-# maintainer's "tools/license/source-archive.sh stage" reads to upload the sources (bin/mesa's DLLs
-# are MSYS2's, listed with their packages like those of bin/)
+# maintainer's "tools/license/source-archive.sh stage" reads to upload the sources (bin/mesa's
+# opengl32.dll and libgallium_wgl.dll, Mesa and LLVM, and on x86_64 winpthreads, are under permissive
+# licences, MIT, BSD, BSL 1.0 and Apache 2.0 with LLVM Exceptions: no source needed, -x)
 check_static_lgpl "${TMP_PORTABLE_DIR}"
 source_archive_git=()
 for d in "$TMP_PATH"/openfx-io "$TMP_PATH"/openfx-misc "$TMP_PATH"/openfx-arena "$TMP_PATH"/openfx-gmic; do
@@ -433,7 +447,7 @@ if [ -d "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron/Shadertoy.ofx.bundle" ]; then so
 env NATRON_VERSION="${NATRON_VERSION_STRING:-}" "$LICENSE_TOOLS"/source-archive.sh collect -p windows -a "$MSYSTEM_CARCH" -n "$TMP_PATH/Natron" \
     -o "${TMP_PORTABLE_DIR}/docs/sources" -s "${TMP_PORTABLE_DIR}/SOURCES.txt" ${source_archive_git[@]+"${source_archive_git[@]}"} \
     ${source_archive_static[@]+"${source_archive_static[@]}"} \
-    "${TMP_PORTABLE_DIR}/bin" "${TMP_PORTABLE_DIR}/lib" "${TMP_PORTABLE_DIR}/Plugins"
+    -x '^(opengl32|libgallium_wgl)\.dll$' "${TMP_PORTABLE_DIR}/bin" "${TMP_PORTABLE_DIR}/lib" "${TMP_PORTABLE_DIR}/Plugins"
 # GPL packages: the bundled LibRaw has both GPL demosaic packs (AMaZE included), as the licence
 # notices say
 if [ "${NATRON_LICENSE:-}" = "GPL" ]; then

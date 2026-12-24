@@ -47,7 +47,6 @@
         <file alias="LICENSE-SVT-AV1.txt">../tools/license/components/LICENSE-SVT-AV1.txt</file>
         <file alias="LICENSE-SeExpr.txt">../tools/license/components/LICENSE-SeExpr.txt</file>
         <file alias="LICENSE-Snappy.txt">../tools/license/components/LICENSE-Snappy.txt</file>
-        <file alias="LICENSE-TRE.txt">../tools/license/components/LICENSE-TRE.txt</file>
         <file alias="LICENSE-WavPack.txt">../tools/license/components/LICENSE-WavPack.txt</file>
         <file alias="LICENSE-bzip2.txt">../tools/license/components/LICENSE-bzip2.txt</file>
         <file alias="LICENSE-curl.txt">../tools/license/components/LICENSE-curl.txt</file>

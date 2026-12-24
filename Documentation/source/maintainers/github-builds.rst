@@ -1084,24 +1084,20 @@ because of Windows' 260-character ``MAX_PATH``.
 Both packages have a software OpenGL renderer in ``bin/mesa/``, for users
 whose graphics driver is not good enough: the installer's *OpenGL Software
 Renderer* component (``sgl``) copies its DLLs to ``bin/``, and users of the
-portable zip copy them by hand. It is MSYS2's ``mesa`` package, which the
-workflow installs on both architectures (it is also a dependency of
-``natron-build-deps-common``). ``genDllVersions.sh`` lists its
-``opengl32.dll``, the ``libgallium_wgl.dll`` that it loads and the DLLs they
-import that ``bin/`` doesn't have (``libLLVM-<N>.dll``, SPIRV-Tools, TRE...),
-and ``build-Windows-installer.sh`` copies them to ``bin/mesa/`` and the
-licence files of their MSYS2 packages to ``docs/licenses/<package>/``. The
-DLLs that Mesa loads by name at run time (Direct3D 12, DXIL, DComp and the
-Vulkan loader, for its d3d12 and zink drivers) are the system's and are not
-bundled: llvmpipe needs none of them. Like every bundled MSYS2 package, these
-DLLs are in the package's source manifest, and ``check-licenses.sh`` checks
-the licence entries of ``bin/mesa/`` as those of ``bin/``. MSYS2 is a rolling
-distribution, so the renderer follows MSYS2's Mesa and LLVM. MSYS2's Mesa
-picks its driver in the order d3d12, zink, llvmpipe, so it would run on the
-graphics card where Direct3D 12 or Vulkan works: ``Natron.exe`` and
-``NatronRenderer.exe`` set ``GALLIUM_DRIVER=llvmpipe`` at start-up when
-``bin/`` has an ``opengl32.dll`` and the user didn't set ``GALLIUM_DRIVER``
-(``Global/SoftwareOpenGL.h``). The ``natron-tests`` job prints the OpenGL
+portable zip copy them by hand. It is osmesa-install's unmangled Mesa WGL
+build (`osmesa-install <https://github.com/devernay/osmesa-install>`_), the
+Mesa that Shadertoy's OSMesa is built from: ``opengl32.dll`` and the
+``libgallium_wgl.dll`` that it loads, with the llvmpipe driver, LLVM (and on
+x86-64 winpthreads) linked statically, so that they need only Windows system
+DLLs. ``build-Windows-installer.sh`` downloads the release zip of the
+architecture (UCRT64 for x86-64, CLANGARM64 for ARM64), checks it against
+the sha256 that it pins with the release tag (``MESA_WGL_TAG``,
+``MESA_WGL_SHA256``), puts the two DLLs in ``bin/mesa/`` and the zip's
+``README.txt`` and licence files in ``docs/licenses/mesa-wgl/``.
+``check-licenses.sh`` checks the licence entries of ``bin/mesa/`` as those
+of ``bin/``. Mesa, LLVM and winpthreads are under permissive licences
+(MIT, BSD, BSL 1.0, Apache 2.0 with LLVM Exceptions), so the DLLs are
+left out of the source manifest. The ``natron-tests`` job prints the OpenGL
 renderer that each plug-in GUI test got, from Qt's log, and fails unless
 they are all llvmpipe.
 
