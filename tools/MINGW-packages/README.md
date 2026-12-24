@@ -136,6 +136,26 @@ Natron's packages normally have their own names (`natron_*`, `osmesa`, `natron-*
 
 Such a package keeps MSYS2's git sources too, so `build_natron_package_repo.sh` can take one that makepkg can't clone from MSYS2's source package of the same version (`<pkgbase>-<pkgver>-<MSYS2's pkgrel>.src.tar.zst` in `mingw/sources` on repo.msys2.org or mirror.msys2.org, which holds makepkg's own clone): invent.kde.org refuses GitHub's runners (HTTP 403), and `qt5-base` clones from it. The source package must carry a good MSYS2 signature (`.sig`), checked by `pacman-key --verify`'s rule (gpg on a copy of pacman's keyring; `pacman-key` refuses `--verify` on GitHub's runners, whose keyring has no `lock-never`), the clone gets a new config with only its origin and loses its hooks, and the job prints a warning. makepkg then checks out the commit that the PKGBUILD pins and checks its `sha256sums` entry as for its own clone, and the PKGBUILD's URL stays the source of record (`SOURCES.txt`, the source mirror).
 
+### A git source on the SDK source mirror
+
+A package that doesn't replace MSYS2's at MSYS2's version has no MSYS2 source package to take its clone from: `qt5-base` 5.15.19+kde+r97 (CLANGARM64) clones KDE's kde/5.15 at a newer commit than MSYS2's. For such a git source, `build_natron_package_repo.sh` takes a copy of makepkg's clone from the SDK source mirror instead (`git_sources.sh`, `seed_git_sources_from_mirror`), if `git_sources_mirror.txt` lists it: the line `<pkgbase> <name> <commit> <sha256>` names the file `MSYS2-natron/<pkgbase>/<name>-<commit>.git.tar.xz` on the mirror (`https://downloads.sourceforge.net/project/natron/Third_Party/Sources/`), whose sha256 is checked before it is unpacked. The clone then gets the same checks, config and warning as one from MSYS2, and makepkg checks out the pinned commit and checks the PKGBUILD's `sha256sums` entry. `.github/workflows/git_sources_test.sh` tests both fallbacks. To make the file of a new commit, from a machine that invent.kde.org (or the PKGBUILD's host) serves, then upload it to the mirror under that name (`sdk-source-mirror.rst`) and add its line:
+
+```sh
+git init -q --bare qtbase && cd qtbase
+# the history since the release tag, and the tag: the PKGBUILD's pkgver() counts those commits
+git fetch --no-tags --shallow-exclude=refs/tags/v5.15.19-lts-lgpl https://invent.kde.org/qt/qt/qtbase.git <commit>
+git fetch --no-tags --depth 1 https://invent.kde.org/qt/qt/qtbase.git refs/tags/v5.15.19-lts-lgpl:refs/tags/v5.15.19-lts-lgpl
+git rev-list --count v5.15.19-lts-lgpl..<commit>          # the r<N> of the PKGBUILD's pkgver (97)
+git update-ref refs/heads/kde/5.15 <commit> && git symbolic-ref HEAD refs/heads/kde/5.15
+git repack -a -d -q && rm -f objects/pack/multi-pack-index
+printf '[core]\n\trepositoryformatversion = 0\n\tbare = true\n' > config   # no local settings
+rm -rf hooks info description FETCH_HEAD && cd ..
+git -C qtbase archive --format tar <commit> | sha256sum   # the PKGBUILD's sha256sums entry
+# owned by root:root, not by your account (GNU tar: --owner=0 --group=0 --numeric-owner)
+tar --format ustar --uid 0 --gid 0 --uname root --gname root -cf - qtbase | xz -6 > qtbase-<commit>.git.tar.xz
+sha256sum qtbase-<commit>.git.tar.xz                       # the line of git_sources_mirror.txt
+```
+
 pacman takes a package from the *first* repository in `pacman.conf` that has it, without comparing versions, and `[natron]` comes after MSYS2's repositories. So neither `pacman -S` (or a dependency of `natron-build-deps-*`) nor `pacman -Syu` installs these packages from `[natron]`. They are listed in `NATRON_REPO_OVERRIDES` (`natron_repo_common.sh`), and `natron_repo_install_overrides` installs each of them explicitly, as `natron/<package>`, if and only if its version is newer than MSYS2's (`vercmp`). `build_natron_package_repo.sh` builds them first and installs them (without `--overwrite`, so that a file conflict fails the build), and `install_natron_pacman_repo.sh` installs them for the installer builds. Once installed, a later `pacman -Syu` keeps them ("local is newer than ucrt64") until MSYS2 has a higher version.
 
 Because `1.1` sorts below `2`, an MSYS2 rebuild with the fix (`2.15.0-2`) or a new release (`2.15.1`) wins automatically: `natron_repo_install_overrides` then keeps MSYS2's package and emits a `::warning::` annotation, and `pacman -Syu` replaces Natron's. A package whose fix must not be lost (`NATRON_REPO_OVERRIDES_REQUIRED`: `qt5-base`, whose fix prevents the #1451 hang, and `libultrahdr`, which MSYS2 builds with OpenGL ES) makes `natron_repo_install_overrides` fail with an `::error::` instead, until MSYS2's package has been checked: delete Natron's, or rebase it on MSYS2's new PKGBUILD. When that happens, check that MSYS2's package has the fix, then delete the package: remove its directory, its entries in `build.sh`, `build_natron_package_repo.sh` and `NATRON_REPO_OVERRIDES`, and its row in the table above, and bump `windows_pacman_repo_version.txt`. Don't keep it around deprecated.

@@ -254,6 +254,7 @@ jobs:
           .github/workflows/macos_sdk_test.sh
           .github/workflows/linux_sdk_test.sh
           .github/workflows/install_natron_pacman_repo_test.sh
+          .github/workflows/git_sources_test.sh
           .github/workflows/publish_weekly_test.sh
           tools/jenkins/release-ref_test.sh
           tools/jenkins/check-plugin-bundles_test.sh

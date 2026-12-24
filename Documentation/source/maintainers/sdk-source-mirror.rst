@@ -154,7 +154,9 @@ change the mirror.
    their sizes. The file names of a tag are built from variables in its
    ``pkg/*.sh``, so a ``git grep`` finds versions rather than names: the
    reliable way is a ``DOWNLOAD=1`` run of the tag's scripts with the
-   download functions replaced by ones that only print their arguments. Ask
+   download functions replaced by ones that only print their arguments. The
+   git clones that a branch's ``tools/MINGW-packages/git_sources_mirror.txt``
+   lists are downloaded too, though no manifest lists them: keep them. Ask
    the maintainer to approve the list; the approved files are then deleted
    with::
 
@@ -273,7 +275,11 @@ Layout, under ``Third_Party/Sources``:
 - ``MSYS2/<file>``: the MSYS2 source packages of the packages bundled on
   Windows (the GCC runtime included);
 - ``MSYS2-natron/<pkgbase>/<file>``: the upstream sources of Natron's own
-  MSYS2 packages (``tools/MINGW-packages``);
+  MSYS2 packages (``tools/MINGW-packages``), and the copies of makepkg's git clones
+  that ``tools/MINGW-packages/git_sources_mirror.txt`` lists
+  (``<name>-<commit>.git.tar.xz``), which the Windows package repository
+  build takes when it can't clone a git source (the MINGW-packages
+  ``README.md``, "A git source on the SDK source mirror");
 - ``git/<name>-<commit>.tar.xz``: the sources that are git commits
   (osmesa-install, aom, the plug-ins);
 - ``Natron-<commit>/``: one folder per Natron commit that has packages, with
