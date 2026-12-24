@@ -77,7 +77,7 @@
 ^libfribidi                                                        ; FriBidi ; LICENSE-LGPL-2.1.txt
 ^lib(thai|datrie)                                                  ; libthai ; LICENSE-LGPL-2.1.txt
 ^liblcms2                                                          ; Little CMS ; LICENSE-Little-CMS.txt
-^librsvg                                                           ; librsvg ; LICENSE-LGPL-2.1.txt
+^librsvg                                                           ; librsvg ; LICENSE-LGPL-2.1.txt LICENSE-librsvg-crates.txt LICENSE-MPL-2.0.txt LICENSE-Apache-2.0.txt
 ^libzip[.-]|^libzip\.dll$                                          ; libzip ; LICENSE-libzip.txt
 ^librevenge                                                        ; librevenge ; LICENSE-MPL-2.0.txt
 ^libcdr                                                            ; libcdr ; LICENSE-MPL-2.0.txt

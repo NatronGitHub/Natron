@@ -68,7 +68,8 @@ Rules
 
 - **Upload only files downloaded from the project's own site**, never from
   another mirror or a distribution, and only after checking their sha256
-  against the value pinned in the package script. Never upload a file whose
+  against the value pinned in the package script. The one exception is the
+  archives that Natron makes itself (below). Never upload a file whose
   sha256 doesn't match: report it instead (the pin or the master site is
   wrong).
 - **One name, one content.** Never replace a file on the mirror with a
@@ -98,6 +99,46 @@ Rules
   same line, with ``LICENSE-GPL-3.0.txt`` among its licence files in
   ``tools/license/bundled-libraries.txt``.
 
+Archives that Natron makes
+--------------------------
+
+librsvg's release tarballs don't contain the Rust crates that its
+``Cargo.lock`` names: cargo would download them from crates.io during the
+build. They are compiled into the library, so they are part of its source.
+Natron keeps them in an archive of its own,
+``librsvg-<version>-vendor.tar.xz``, which the mirror holds like the
+tarballs: the Linux SDK (``pkg/librsvg.sh``), the MacPorts overlay's
+``graphics/librsvg`` and the Windows package ``mingw-w64-librsvg`` all
+download it, check its sha256, and build offline, with the archive as their
+only crate source. The mirror is its only site (``download_urls`` with no
+URL), so it must be on the mirror before an SDK build needs it, and the
+source manifests list it with the other sources. A SourceForge outage
+therefore delays the SDK builds until it ends.
+
+``tools/license/cargo-vendor-archive.sh create`` makes it from the release
+tarball (``cargo vendor`` of its ``Cargo.lock``, and of the ``Cargo.lock``
+that MSYS2's PKGBUILD makes with ``cargo update``, which the archive also
+holds; ``pkg/librsvg.sh`` gives the command and the versions of cargo, GNU
+tar and xz it was made with). The same crates and the same tools give the
+same file. So, before it is uploaded, a second person makes it again with
+the same command in the Linux SDK image that ``tools/sdk-pins.txt`` pins,
+and compares its sha256 with the one that the package scripts pin: that
+comparison is what shows that its crates are crates.io's.
+``cargo-vendor-archive.sh check`` can't show it: it checks that the archive
+is complete and agrees with the ``Cargo.lock`` files, with the checksums
+that the archive itself records. The second run can differ for one reason:
+the ``cargo update`` of MSYS2's ``Cargo.lock`` takes the newest releases of
+the crates it adds, and one of them may have a newer release by then. Then
+check the crates themselves: in the extracted release tarball, run
+``cargo vendor --locked --versioned-dirs DIR`` into a new directory, copy
+the archive's ``Cargo.lock.update-*`` file over ``Cargo.lock``, run it
+again with ``--no-delete``, and compare (``diff -r``) ``DIR`` with the
+archive's ``vendor/``: nothing may differ.
+The crates' licences are in
+``tools/license/components/LICENSE-librsvg-crates.txt``, which
+``cargo-vendor-archive.sh licenses`` makes from the archive: regenerate it
+with each new archive. The upload follows the steps below.
+
 Updating the mirror after an SDK change
 ---------------------------------------
 
@@ -118,7 +159,8 @@ change the mirror.
    builds nothing, and keeps only the files whose sha256 matches the pinned
    one. If it stops with ``unable to download``, fix the URL or the pin first;
    if the project no longer distributes that file and the mirror lacks it,
-   tell the maintainer.
+   tell the maintainer. A new archive that Natron makes (see above) is not on
+   the mirror yet: make it into ``/tmp/sdk-src/src`` first.
 
    To cover an open SDK PR or the other maintained branch, run the same
    command from its checkout into the same directory. A

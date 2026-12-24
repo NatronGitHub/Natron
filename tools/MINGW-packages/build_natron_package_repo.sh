@@ -10,7 +10,7 @@ BUILD_SCRIPT_DIR=$(realpath $(dirname "${BASH_SOURCE[0]}"))
 # package whose mingw_arch doesn't list it is skipped.
 # mingw-w64-freetype, mingw-w64-qt5-base (CLANGARM64 only),
 # mingw-w64-libultrahdr, mingw-w64-x265, mingw-w64-boost (natron_boost),
-# mingw-w64-openjpeg2 and mingw-w64-libsndfile replace MSYS2's packages
+# mingw-w64-openjpeg2, mingw-w64-libsndfile and mingw-w64-librsvg replace MSYS2's packages
 # (NATRON_REPO_OVERRIDES in natron_repo_common.sh), and are built first so that
 # the packages that follow are built and checked with them. mingw-w64-python3.13
 # and mingw-w64-pyside2 (natron_python3.13, natron_shiboken2 and natron_pyside2)
@@ -24,6 +24,7 @@ mingw-w64-x265
 mingw-w64-boost
 mingw-w64-openjpeg2
 mingw-w64-libsndfile
+mingw-w64-librsvg
 mingw-w64-libraw-gpl3
 mingw-w64-libraw-lgpl
 mingw-w64-openimageio

@@ -101,6 +101,7 @@ natron_boost-libs
 natron_boost
 openjpeg2
 libsndfile
+librsvg
 "
 # Overrides whose fix must not be lost: if MSYS2's package is not older than
 # Natron's, natron_repo_install_overrides fails instead of keeping MSYS2's, until
@@ -112,12 +113,15 @@ libsndfile
 # alpha (#2933): rebase Natron's instead.
 # openjpeg2, libsndfile: CVE fixes that no release has yet; an MSYS2 rebuild of the same release
 # would drop them.
+# librsvg: built from Natron's archive of its Rust crates, which are part of the DLL's source and
+# are not in MSYS2's source package; rebase Natron's, with a new archive.
 NATRON_REPO_OVERRIDES_REQUIRED="
 qt5-base
 libultrahdr
 x265
 openjpeg2
 libsndfile
+librsvg
 "
 # Overrides that only the qt5 flavour installs (SDK_FLAVOUR, default qt5; the repository has the
 # packages of both, natron-build-deps-qt5 and natron-build-deps-qt6): the Qt 6 builds (RB-2.7)
@@ -219,7 +223,7 @@ natron_repo_install_overrides() {
     if [[ -n ${msys_ver} && $(vercmp "${natron_ver}" "${msys_ver}") -le 0 ]]; then
       # GitHub Actions annotations (plain lines elsewhere), so that this is not lost in the log
       if [[ " ${NATRON_REPO_OVERRIDES_REQUIRED//$'\n'/ } " == *" ${name} "* ]]; then
-        echo "::error::${msys_repo}/${pkg} ${msys_ver} is not older than natron/${pkg} ${natron_ver}, which has a fix that must not be lost: check that MSYS2's has it, then delete tools/MINGW-packages/mingw-w64-${name} (README.md, \"Packages that replace MSYS2's\"), or rebase Natron's on MSYS2's new PKGBUILD"
+        echo "::error::${msys_repo}/${pkg} ${msys_ver} is not older than natron/${pkg} ${natron_ver}, which has a fix that must not be lost: check that MSYS2's has it, then delete tools/MINGW-packages/mingw-w64-${name} (README.md, \"Packages that replace MSYS2's\"), or rebase Natron's on MSYS2's new PKGBUILD (librsvg: always rebase it, with a new vendor archive: its crates are not in MSYS2's source package)"
         return 1
       fi
       echo "::warning::${msys_repo}/${pkg} ${msys_ver} is not older than natron/${pkg} ${natron_ver}: keeping MSYS2's. If it has the fix, delete tools/MINGW-packages/mingw-w64-${name}."
