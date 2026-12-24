@@ -92,6 +92,7 @@
 #define kNatronTestPluginTransformEdgesApplies "net.natron.test.TransformEdgesApplies"
 #define kNatronTestPluginEdgeCopy "net.natron.test.EdgeCopy"
 #define kNatronTestPluginThreadedFetch "net.natron.test.ThreadedFetch"
+#define kNatronTestPluginChoiceRestore "net.natron.test.ChoiceRestore"
 
 namespace NatronTestPlugin {
 using NatronTest::createNode;

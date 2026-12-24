@@ -39,13 +39,13 @@
 #include "Engine/AppManager.h"
 #include "Engine/Bezier.h"
 #include "Engine/EffectInstance.h"
-#include "Engine/ImagePlaneDesc.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/PythonUndoGroup.h"
 #include "Engine/RotoContext.h"
 
+#include "OfxTestPlugin.h"
 #include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
@@ -845,22 +845,22 @@ TEST(PythonUndoGroup, RotoNodeEditUndoGivesTheShapesTheirOwnValues)
 }
 
 // The undo of a group that set a menu that was never set gives back a menu that was never set: the copy of the knob
-// that the group records got the option that the menu showed, which the undo made its active entry. A layer menu
-// (Shuffle's output layer, "none" until its inputs are connected) then kept "none" as a missing option once its
-// inputs were connected, which the project files save as a chosen option (#2744, as #2729).
+// that the group records got the option that the menu showed, which the undo made its active entry. A layer menu whose
+// first option is "none" until its inputs are connected (the test plug-in's firstLayer, as Shuffle's output layer was)
+// then kept "none" as a missing option once its inputs were connected, which the project files save as a chosen
+// option (#2744, as #2729).
 TEST(PythonUndoGroup, UndoGivesBackAMenuThatWasNeverSet)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_SHUFFLE, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginChoiceRestore, kNatronTestPluginGenerator }) ) {
         return;
     }
     NatronTest::NodeScope nodes;
-    NodePtr shuffle = nodes.create(PLUGINID_OFX_SHUFFLE);
-    NodePtr constant = nodes.create(PLUGINID_OFX_CONSTANT);
-    ASSERT_TRUE(shuffle && constant);
-    KnobChoicePtr layer = std::dynamic_pointer_cast<KnobChoice>( shuffle->getKnobByName("outputLayer") );
+    NodePtr node = nodes.create(kNatronTestPluginChoiceRestore);
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    ASSERT_TRUE(node && generator);
+    KnobChoicePtr layer = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("firstLayer") );
     ASSERT_TRUE( bool(layer) );
-    const std::string color = ImagePlaneDesc::getRGBAComponents().getPlaneOption().id;
-    ASSERT_NE( color, layer->getEntryID_mt_safe(0) ); // the options without the inputs
+    ASSERT_EQ( std::string("none"), layer->getEntryID_mt_safe(0) ); // the options without the inputs
     ASSERT_GE( layer->getNumEntries(), 2 );
     ASSERT_EQ( std::string(), layer->getActiveEntryIfSet().id ); // never set
 
@@ -880,10 +880,10 @@ TEST(PythonUndoGroup, UndoGivesBackAMenuThatWasNeverSet)
     EXPECT_EQ( layer->getEntryID_mt_safe(1), layer->getActiveEntryIfSet().id ) << "the redo sets it again";
     command.undo();
 
-    for (int i = 0; i < shuffle->getNInputs(); ++i) {
-        ASSERT_TRUE( shuffle->connectInput(constant, i) );
+    for (int i = 0; i < node->getNInputs(); ++i) {
+        ASSERT_TRUE( node->connectInput(generator, i) );
     }
-    ASSERT_EQ( color, layer->getEntryID_mt_safe(0) );
+    ASSERT_EQ( std::string("x"), layer->getEntryID_mt_safe(0) );
     EXPECT_EQ( std::string(), layer->getPendingOptionID() );
-    EXPECT_EQ( color, layer->getActiveEntry().id );
+    EXPECT_EQ( std::string("x"), layer->getActiveEntry().id );
 }

@@ -61,6 +61,11 @@
 //   Layer Copy Layer, describeInContextAddPlaneChoice()), and default 0; it reads the selected option by its enum
 //   only, as the other menus, so that the host must append the enum of the option that it appends (no fallback to
 //   the option's text, which the Support library's getChoiceOption() has).
+// - firstLayer: as keptLayers, but its first option is the one that changes, and its default is 0: None, Y, W (IDs
+//   none, y, w) when described and when its Source clip is not connected, X, Y, Z (x, y, z) when it is, as the Support
+//   library's layer menus whose first option is that of the input, e.g. "none" for a disconnected input: the option at
+//   the default index of a menu that nobody set is not the same before and after the input is connected; it animates,
+//   as Shuffle's does (its keyframes follow their options when the options change, KnobChoice::remapKeyframeOptions()).
 // Counters ("ChoiceRestore.*"): keepsMissingOptionFailed (propSetInt of kNatronOfxParamPropChoiceKeepsMissingOption
 // failed); instanceChanged.withIDs.<index> (the value of "withIDs" at the time of the change, which instanceChanged
 // read); instanceChanged.keptFixed.<index>.<n> (the same for "keptFixed", with its number of options, n);
@@ -390,17 +395,20 @@ strChoicePluginMain(const char* action,
 }
 
 // the options of "layers" (props), with an image or not, one at a time, each enum before its option, as the Support
-// library's ChoiceParam::resetOptions() and appendOption() set them
+// library's ChoiceParam::resetOptions() and appendOption() set them; with noneFirst (firstLayer), None (none) instead
+// of X (x) without an image
 OfxStatus
 setLayers(OfxPropertySetHandle props,
-          bool hasImage)
+          bool hasImage,
+          bool noneFirst = false)
 {
     if ( (gPropSuite->propReset(props, kOfxParamPropChoiceOption) != kOfxStatOK) ||
          (gPropSuite->propReset(props, kOfxParamPropChoiceEnum) != kOfxStatOK) ) {
         return kOfxStatFailed;
     }
-    const char* const options[] = { "X", "Y", hasImage ? "Z" : "W" };
-    const char* const enums[] = { "x", "y", hasImage ? "z" : "w" };
+    const bool none = noneFirst && !hasImage;
+    const char* const options[] = { none ? "None" : "X", "Y", hasImage ? "Z" : "W" };
+    const char* const enums[] = { none ? "none" : "x", "y", hasImage ? "z" : "w" };
     for (int i = 0; i < 3; ++i) {
         if ( (gPropSuite->propSetString(props, kOfxParamPropChoiceEnum, i, enums[i]) != kOfxStatOK) ||
              (gPropSuite->propSetString(props, kOfxParamPropChoiceOption, i, options[i]) != kOfxStatOK) ) {
@@ -482,6 +490,14 @@ describeInContextChoiceRestore(OfxImageEffectHandle effect)
     if (gPropSuite->propSetInt(props, kNatronOfxParamPropChoiceKeepsMissingOption, 0, 1) != kOfxStatOK) {
         natronTestIncrementCounter("ChoiceRestore.keepsMissingOptionFailed");
     }
+    if ( !( props = defineChoice(paramSet, "firstLayer", 0, 0, 0, 0) ) ||
+         (gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 1) != kOfxStatOK) ||
+         (setLayers(props, false, true) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+    if (gPropSuite->propSetInt(props, kNatronOfxParamPropChoiceKeepsMissingOption, 0, 1) != kOfxStatOK) {
+        natronTestIncrementCounter("ChoiceRestore.keepsMissingOptionFailed");
+    }
     const int keptFixedOrder[] = { 0, 20, 10 };
     if ( !( props = defineChoice(paramSet, "keptFixed", withIDs, 3, keptFixedOrder, 3) ) ||
          (gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 0) != kOfxStatOK) ) {
@@ -500,7 +516,7 @@ describeInContextChoiceRestore(OfxImageEffectHandle effect)
 }
 
 // the getClipPreferences action: the options of the menu name ("keptLayers", "unkeptLayers", "keptOnDemand",
-// "keptEmpty") for the
+// "keptEmpty", "firstLayer") for the
 // Source clip, connected or not, with the selected option appended if they lack it (as the Support library's
 // appendMissingSelectedOption(), ofxsMultiPlane.cpp); keptOnDemand only if that changes its options or keeps an option
 OfxStatus
@@ -534,8 +550,9 @@ setKeptLayers(OfxImageEffectHandle effect,
          (gPropSuite->propGetInt(clipProps, kOfxImageClipPropConnected, 0, &connected) != kOfxStatOK) ) {
         return kOfxStatFailed;
     }
-    const bool keeps = !( selectedEnum.empty() || (selectedEnum == "x") || (selectedEnum == "y") ||
-                          ( selectedEnum == (connected ? "z" : "w") ) );
+    const bool noneFirst = (std::strcmp(name, "firstLayer") == 0);
+    const bool keeps = !( selectedEnum.empty() || ( selectedEnum == ( (noneFirst && !connected) ? "none" : "x" ) ) ||
+                          (selectedEnum == "y") || ( selectedEnum == (connected ? "z" : "w") ) );
     if ( (std::strcmp(name, "keptOnDemand") == 0) && !keeps ) {
         // the options only if they change
         const char* const enums[] = { "x", "y", connected ? "z" : "w" };
@@ -551,7 +568,7 @@ setKeptLayers(OfxImageEffectHandle effect,
     if (std::strcmp(name, "keptOnDemand") == 0) {
         natronTestIncrementCounter("ChoiceRestore.keptOnDemand.set");
     }
-    if (setLayers(props, connected != 0) != kOfxStatOK) {
+    if (setLayers(props, connected != 0, noneFirst) != kOfxStatOK) {
         return kOfxStatFailed;
     }
     if (!keeps) {
@@ -722,7 +739,8 @@ choiceRestorePluginMain(const char* action,
                         (countChoiceValue(effect, "keptFixed", "read.", 0.) == kOfxStatOK) &&
                         (setKeptLayers(effect, "keptLayers") == kOfxStatOK) && (setKeptLayers(effect, "unkeptLayers") == kOfxStatOK) &&
                         (setKeptLayers(effect, "keptOnDemand") == kOfxStatOK) &&
-                        (setKeptLayers(effect, "keptEmpty") == kOfxStatOK);
+                        (setKeptLayers(effect, "keptEmpty") == kOfxStatOK) &&
+                        (setKeptLayers(effect, "firstLayer") == kOfxStatOK);
 
         return ok ? kOfxStatReplyDefault : kOfxStatFailed;
     }
