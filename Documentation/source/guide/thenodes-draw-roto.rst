@@ -42,7 +42,7 @@ The tools to create and edit shapes are above the Viewer:
     - 10: selection tools (the arrow). Choose them after drawing the shape
     - 11: point editing tools: add, remove, cusp and smooth points, open or close the shape, remove the feather
     - 12: shape tools. Click and hold to choose between Bezier, rectangle and ellipse
-    - 13: paint tools (RotoPaint only)
+    - 13: paint tools: the paint brushes (Solid, Pencil, Eraser); the Clone, Effect and Merging tools are RotoPaint only
 
 .. image:: _images/TheNodes-Draw/thenodes-draw-roto-interface03.gif
 

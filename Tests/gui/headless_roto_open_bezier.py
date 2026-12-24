@@ -78,7 +78,7 @@ def make_node(app, node_name, plugin):
     shape.addControlPoint(50., 20.)
     shape.addControlPoint(90., 80.)
     shape.getParam("brushSize").setValue(8.)
-    shape.setCurveFinished(True)  # does nothing: an open Bezier stays open
+    shape.setCurveFinished(True)  # doesn't close it: an open Bezier stays open
     closed = context.createBezier(1., 1., 1)  # in a corner, away from the pixels that are read
     closed.setScriptName("Closed")
     closed.addControlPoint(5., 1.)

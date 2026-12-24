@@ -84,8 +84,8 @@ ones of the Roto node), so its own parameters can be set, and the selection does
 
 Same as :meth:`createBezier<NatronEngine.Roto.createBezier>`, but the new Bezier is open, as those of the
 **Pencil Tool** of the Roto and RotoPaint nodes: it is painted along its curve with its brush (e.g. its *brushSize*
-parameter), and it is never closed nor filled. It is rendered as soon as it has points:
-:func:`setCurveFinished()<NatronEngine.BezierCurve.setCurveFinished>` does nothing on it.
+parameter), and it is never closed nor filled. It is rendered as soon as it has points: it doesn't need
+:func:`setCurveFinished()<NatronEngine.BezierCurve.setCurveFinished>`, which doesn't close it.
 
 .. versionadded:: 2.6
 

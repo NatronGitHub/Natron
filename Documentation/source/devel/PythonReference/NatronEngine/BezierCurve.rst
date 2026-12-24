@@ -539,8 +539,9 @@ Set the compositing operator for this shape.
 
 
 Set whether the curve should be finished or not. See :func:`isCurveFinished()<NatronEngine.BezierCurve.isCurveFinished>`.
-It does nothing on an open Bezier (see :func:`isOpenBezier()<NatronEngine.BezierCurve.isOpenBezier>`), which is never
-finished, and is rendered all the same.
+It doesn't close an open Bezier (see :func:`isOpenBezier()<NatronEngine.BezierCurve.isOpenBezier>`), which is never
+finished, and is rendered all the same. As on any shape, it resets the transform center: it removes the animation of
+the *center* parameter and moves the center to the middle of the shape's bounding box at the current frame.
 
 
 

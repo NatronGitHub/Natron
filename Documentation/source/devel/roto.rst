@@ -64,6 +64,7 @@ At this stage you can then add control points using the :func:`addControlPoint(x
 function.
 Once you're done adding control points, call the function :func:`setCurveFinished(finished)<NatronEngine.BezierCurve.setCurveFinished>`
 to close the shape by connecting the last control point with the first.
+An open Bezier, made by :func:`createOpenBezier(x,y,time)<>`, is never closed: it is rendered as soon as it has points.
 
 Once finished, you can refine the Bezier curve by adding control points with the :func:`addControlPointOnSegment(index,t)<NatronEngine.BezierCurve.addControlPointOnSegment>` function.
 You can then move and remove control points of the Bezier.
