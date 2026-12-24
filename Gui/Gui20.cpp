@@ -39,6 +39,7 @@
 #include <QTextStream>
 #include <QSettings>
 #include <QFile>
+#include <QDir>
 #include <QFileInfo>
 
 #include <QAction>
@@ -1220,7 +1221,13 @@ Gui::saveProjectAs(const std::string& filename,
          ( QFileInfo(fileName).suffix().compare(QString::fromUtf8(NATRON_PROJECT_FILE_EXT), Qt::CaseInsensitive) != 0 ) ) {
         fileCopy.append("." NATRON_PROJECT_FILE_EXT);
     }
-    std::string path = SequenceParsing::removePath(fileCopy);
+    // the folder as the project saves it (absolute, clean): a bare or relative name (App.saveProjectAs("p.ntp") in the
+    // Script Editor) is in the working directory, for the lock, the last folder and the recent files too
+    std::string path = QDir::cleanPath( QFileInfo( QString::fromUtf8( fileCopy.c_str() ) ).absolutePath() ).toStdString();
+    if ( path.empty() || (path[path.size() - 1] != '/') ) {
+        path += '/';
+    }
+    SequenceParsing::removePath(fileCopy);
 
     if ( !_imp->checkProjectLockAndWarn( QString::fromUtf8( path.c_str() ), QString::fromUtf8( fileCopy.c_str() ) ) ) {
         return false;

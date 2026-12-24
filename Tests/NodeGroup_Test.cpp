@@ -48,6 +48,7 @@
 
 #include <gtest/gtest.h>
 
+#include <QtCore/QFile>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QTemporaryDir>
 
@@ -545,28 +546,23 @@ TEST(NodeGroup, ActivateGroupKeepsNodesDeletedBeforeTheGroupDeactivated)
     groupNode->destroyNode(true, false);
 }
 
-// A parameter of a Group that is linked to, or an alias of, a parameter of a node inside it (an exposed parameter) keeps
-// its link when that node is deleted (it is unlinked only when a project load deletes the node for good, see
-// MissingPlugins.DeleteDropsTheLinksAndExpressionsToDeletedNodes), so that undoing the deletion gives it back, as when
-// the Group is deleted with its nodes and the deletion is undone. A project reset after a value was set on such a
-// parameter clears the Group's nodes with the links in place: unlinking them there crashed (#2280).
-TEST(NodeGroup, DeletingAChildKeepsTheGroupParametersForUndo)
+namespace {
+// Grp [ Child ], with the Group's parameters natronTestAlias (an alias of Child.frameRate, which is 0.3) and
+// natronTestLink (linked to Child.derived, 0.5); and Top, outside the Group: Top.derived is linked to Child.derived,
+// Top.premult is an alias of Child.premult.
+struct GroupWithLinkedChild
 {
-    if ( !NatronTestPlugin::requireTestPlugins({ "net.natron.test.ProjectLoad" }) ) {
-        return;
-    }
-    AppInstancePtr app = appPTR->getTopLevelInstance();
-    ProjectPtr project = app->getProject();
-    const NatronTest::ProjectResetScope resetProject;
-    project->resetProject();
+    NodePtr groupNode, child, top;
+    KnobIPtr alias, link, topDerived, topPremult, childFrameRate, childDerived, childPremult;
 
-    // Grp: [ Input, Output, Child ], with the Group's parameters natronTestAlias (an alias of Child.frameRate, set to
-    // 0.3) and natronTestLink (linked to Child.derived)
-    NodePtr groupNode, child;
-    const auto build = [&]() {
+    void build(const AppInstancePtr& app)
+    {
+        ProjectPtr project = app->getProject();
         groupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, project);
-        ASSERT_TRUE( bool(groupNode) );
+        top = NatronTest::createNode("net.natron.test.ProjectLoad");
+        ASSERT_TRUE(groupNode && top);
         groupNode->setScriptName("Grp");
+        top->setScriptName("Top");
         NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() );
         ASSERT_TRUE( bool(group) );
         child = NatronTest::createNode("net.natron.test.ProjectLoad", group, kNoInitialNodes);
@@ -577,55 +573,251 @@ TEST(NodeGroup, DeletingAChildKeepsTheGroupParametersForUndo)
         ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
                          "g = " + a + ".Grp\n"
                          "c = " + a + ".Grp.Child\n"
+                         "t = " + a + ".Top\n"
                          "alias = g.createDoubleParam('natronTestAlias', 'Alias')\n"
                          // the Group's parameter is controlled by the child's
                          "c.getParam('frameRate').setAsAlias(alias)\n"
                          "link = g.createDoubleParam('natronTestLink', 'Link')\n"
                          "link.slaveTo(c.getParam('derived'), 0, 0)\n"
                          "g.refreshUserParamsGUI()\n"
-                         "alias.set(0.3)\n"
-                         "del g, c, alias, link\n", &err, &output) ) << err << output;
+                         // a value set on the alias (#2280), then on the child's parameter, which the alias shows
+                         "alias.set(0.2)\n"
+                         "c.getParam('frameRate').set(0.3)\n"
+                         "c.getParam('derived').set(0.5)\n"
+                         "t.getParam('derived').slaveTo(c.getParam('derived'), 0, 0)\n"
+                         "c.getParam('premult').setAsAlias(t.getParam('premult'))\n"
+                         "del g, c, t, alias, link\n", &err, &output) ) << err << output;
+        alias = groupNode->getKnobByName("natronTestAlias");
+        link = groupNode->getKnobByName("natronTestLink");
+        topDerived = top->getKnobByName("derived");
+        topPremult = top->getKnobByName("premult");
+        childFrameRate = child->getKnobByName("frameRate");
+        childDerived = child->getKnobByName("derived");
+        childPremult = child->getKnobByName("premult");
+        ASSERT_TRUE(alias && link && topDerived && topPremult && childFrameRate && childDerived && childPremult);
+        ASSERT_EQ( childFrameRate, alias->getAliasMaster() );
+        ASSERT_EQ( childDerived, link->getMaster(0).second );
+        ASSERT_EQ( childDerived, topDerived->getMaster(0).second );
+        ASSERT_EQ( childPremult, topPremult->getAliasMaster() );
+        ASSERT_EQ( 0.3, std::dynamic_pointer_cast<KnobDouble>(alias)->getValue() );
+        ASSERT_EQ( 0.5, std::dynamic_pointer_cast<KnobDouble>(link)->getValue() );
+    }
+
+    void reset()
+    {
+        *this = GroupWithLinkedChild();
+    }
+};
+
+// What deleting a node does (like PythonUndoGroupCommand::deleteNode(), without a render), and undoing it.
+void
+deleteNode(const NodePtr& node)
+{
+    node->deactivate(std::list<NodePtr>(), true /*disconnectAll*/, false /*reconnect*/, true /*hideGui*/,
+                     false /*triggerRender*/, true /*unslaveKnobs*/);
+}
+
+void
+undeleteNode(const NodePtr& node)
+{
+    node->activate(std::list<NodePtr>(), true /*restoreAll*/, false /*triggerRender*/);
+}
+
+// Saves the project in each format (.ntp text and binary, Python script) in dir: deleted.ntp, deleted-binary.ntp and
+// deleted.py, with no link to Child, and loads each file, which has the Group's parameters and Top's without links,
+// with their values (#2450).
+void
+checkSavedWithoutTheLinksToChild(const ProjectPtr& project,
+                                 const QString& dir)
+{
+    struct Saved
+    {
+        const char* name;
+        ProjectFileFormatEnum format;
     };
+    const Saved saved[] = {
+        { "deleted.ntp", eProjectFileFormatText }, { "deleted-binary.ntp", eProjectFileFormatBinary },
+        { "deleted.py", eProjectFileFormatPython },
+    };
+    for (const Saved& file : saved) {
+        SCOPED_TRACE(file.name);
+        QString savedPath;
+        ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8(file.name), &savedPath, file.format ) );
+    }
+    const QByteArray text = NatronTest::readFile( dir + QString::fromUtf8("deleted.ntp") );
+    EXPECT_FALSE( text.contains("<HasMaster>1</HasMaster>") ) << text.constData();
+    EXPECT_FALSE( text.contains("<MasterIsAlias>1</MasterIsAlias>") ) << text.constData();
+    const QByteArray script = NatronTest::readFile( dir + QString::fromUtf8("deleted.py") );
+    EXPECT_FALSE( script.contains("Child") ) << script.constData();
+
+    for (const Saved& file : saved) {
+        SCOPED_TRACE(file.name);
+        project->resetProject();
+        testing::internal::CaptureStderr();
+        const bool loaded = project->loadProject(dir, QString::fromUtf8(file.name), false, false, eMissingPluginsActionFail);
+        const std::string output = testing::internal::GetCapturedStderr();
+        EXPECT_TRUE(loaded) << output;
+        if (!loaded) {
+            continue;
+        }
+        EXPECT_EQ( std::string::npos, output.find("Could not restore") ) << output;
+        EXPECT_EQ( std::string::npos, output.find("no node Child") ) << output;
+        EXPECT_FALSE( project->getNodeByFullySpecifiedName("Grp.Child") );
+        NodePtr loadedGroup = project->getNodeByName("Grp");
+        ASSERT_TRUE( bool(loadedGroup) );
+        for (const char * knobName : { "natronTestAlias", "natronTestLink" }) {
+            SCOPED_TRACE(knobName);
+            KnobIPtr knob = loadedGroup->getKnobByName(knobName);
+            ASSERT_TRUE( bool(knob) );
+            EXPECT_FALSE( knob->getMaster(0).second );
+            EXPECT_FALSE( knob->getAliasMaster() );
+        }
+        EXPECT_EQ( 0.3, std::dynamic_pointer_cast<KnobDouble>( loadedGroup->getKnobByName("natronTestAlias") )->getValue() );
+        EXPECT_EQ( 0.5, std::dynamic_pointer_cast<KnobDouble>( loadedGroup->getKnobByName("natronTestLink") )->getValue() );
+        NodePtr loadedTop = project->getNodeByName("Top");
+        ASSERT_TRUE( bool(loadedTop) );
+        EXPECT_FALSE( loadedTop->getKnobByName("derived")->getMaster(0).second );
+        EXPECT_EQ( 0.5, std::dynamic_pointer_cast<KnobDouble>( loadedTop->getKnobByName("derived") )->getValue() );
+    }
+}
+} // anon namespace
+
+// A parameter of a Group that is linked to, or an alias of, a parameter of a node inside it (an exposed parameter) keeps
+// its link when that node is deleted (it is unlinked only when a project load deletes the node for good, see
+// MissingPlugins.DeleteDropsTheLinksAndExpressionsToDeletedNodes), so that undoing the deletion gives it back, as when
+// the Group is deleted with its nodes and the deletion is undone. A project reset after a value was set on such a
+// parameter clears the Group's nodes with the links in place: unlinking them there crashed (#2280). A node outside the
+// Group that is linked to the deleted node gets its links back with the undo, and again after a redo and an undo: the
+// deletion removed them for good (#2450).
+TEST(NodeGroup, DeletingAChildKeepsTheGroupParametersForUndo)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ "net.natron.test.ProjectLoad" }) ) {
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+    const NatronTest::ProjectResetScope resetProject;
+    project->resetProject();
 
     // the Group's nodes are cleared with the links in place, as at quit
-    build();
+    GroupWithLinkedChild nodes;
+    nodes.build(app);
     ASSERT_FALSE( HasFatalFailure() );
-    groupNode.reset();
-    child.reset();
+    nodes.reset();
     project->resetProject();
     EXPECT_TRUE( project->getNodes().empty() );
 
-    // a deletion of the child, or of the Group, then undone
-    build();
+    // a deletion of the child, or of the Group, then undone, twice (undo, redo, undo)
+    nodes.build(app);
     ASSERT_FALSE( HasFatalFailure() );
-    KnobIPtr alias = groupNode->getKnobByName("natronTestAlias");
-    KnobIPtr link = groupNode->getKnobByName("natronTestLink");
-    ASSERT_TRUE(alias && link);
-    KnobIPtr childFrameRate = child->getKnobByName("frameRate");
-    KnobIPtr childDerived = child->getKnobByName("derived");
-    ASSERT_TRUE(childFrameRate && childDerived);
-    ASSERT_EQ( childFrameRate, alias->getAliasMaster() );
-    ASSERT_EQ( childDerived, link->getMaster(0).second );
-
-    // What deleting a node does (like PythonUndoGroupCommand::deleteNode(), without a render), and undoing it.
-    const auto deleteNode = [](const NodePtr& node) {
-        node->deactivate(std::list<NodePtr>(), true /*disconnectAll*/, false /*reconnect*/, true /*hideGui*/,
-                         false /*triggerRender*/, true /*unslaveKnobs*/);
-    };
-    const auto undeleteNode = [](const NodePtr& node) {
-        node->activate(std::list<NodePtr>(), true /*restoreAll*/, false /*triggerRender*/);
-    };
-    for (const NodePtr& deleted : { child, groupNode }) {
-        SCOPED_TRACE( deleted->getScriptName() );
-        deleteNode(deleted);
-        undeleteNode(deleted);
-        EXPECT_EQ( childFrameRate, alias->getAliasMaster() );
-        EXPECT_EQ( childFrameRate, alias->getMaster(0).second );
-        EXPECT_EQ( childDerived, link->getMaster(0).second );
+    for (const NodePtr& deleted : { nodes.child, nodes.groupNode }) {
+        for (int round = 0; round < 2; ++round) {
+            SCOPED_TRACE( deleted->getScriptName() + " round " + std::to_string(round) );
+            deleteNode(deleted);
+            undeleteNode(deleted);
+            EXPECT_EQ( nodes.childFrameRate, nodes.alias->getAliasMaster() );
+            EXPECT_EQ( nodes.childFrameRate, nodes.alias->getMaster(0).second );
+            EXPECT_EQ( nodes.childDerived, nodes.link->getMaster(0).second );
+            EXPECT_EQ( nodes.childDerived, nodes.topDerived->getMaster(0).second );
+            EXPECT_EQ( nodes.childPremult, nodes.topPremult->getAliasMaster() );
+        }
     }
-    // the link follows the child again
-    std::dynamic_pointer_cast<KnobDouble>(childDerived)->setValue(5.);
-    EXPECT_EQ( 5., std::dynamic_pointer_cast<KnobDouble>(link)->getValue() );
+    // the links follow the child again
+    std::dynamic_pointer_cast<KnobDouble>(nodes.childDerived)->setValue(5.);
+    EXPECT_EQ( 5., std::dynamic_pointer_cast<KnobDouble>(nodes.link)->getValue() );
+    EXPECT_EQ( 5., std::dynamic_pointer_cast<KnobDouble>(nodes.topDerived)->getValue() );
+}
+
+// A project saved while a node inside a Group is deleted (kept for undo), with the Group's parameters linked to it, is
+// saved without those links, with their values, in each format (.ntp text and binary, Python script), and loads again:
+// the save wrote the links to a node that the file doesn't have, which made the next load fail as a damaged file
+// (#2450).
+TEST(NodeGroup, DeletedChildIsSavedWithoutTheLinksToIt)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ "net.natron.test.ProjectLoad" }) ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+    const NatronTest::ProjectResetScope resetProject;
+    project->resetProject();
+
+    GroupWithLinkedChild nodes;
+    nodes.build(app);
+    ASSERT_FALSE( HasFatalFailure() );
+    deleteNode(nodes.child);
+    EXPECT_EQ( nodes.childFrameRate, nodes.alias->getAliasMaster() ) << "kept for undo";
+    nodes.reset();
+    checkSavedWithoutTheLinksToChild( project, tmpDir.path() + QLatin1Char('/') );
+}
+
+// The same, after the child was destroyed (Effect.destroy() in Python, no undo): the Group's parameters keep their
+// links to its knobs, which have no node any more. The save wrote those links with no node name, and asserted in a
+// Debug build (#2450).
+TEST(NodeGroup, DestroyedChildIsSavedWithoutTheLinksToIt)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ "net.natron.test.ProjectLoad" }) ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+    const NatronTest::ProjectResetScope resetProject;
+    project->resetProject();
+
+    GroupWithLinkedChild nodes;
+    nodes.build(app);
+    ASSERT_FALSE( HasFatalFailure() );
+    nodes.child->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+    EXPECT_FALSE( project->getNodeByFullySpecifiedName("Grp.Child") );
+    nodes.reset();
+    checkSavedWithoutTheLinksToChild( project, tmpDir.path() + QLatin1Char('/') );
+}
+
+// A project saved so by Natron 2.5.0, with the Group's parameters linked to a node that the file doesn't have
+// (Tests/data/GroupLinkToDeletedChild-2.5.ntp: saved by Natron 2.5.0, then GroupLinkToDeletedChild-2.5.py removed the
+// node from it, as the save after a deletion leaves it out), loads, with the parameters unlinked, their saved values and
+// a warning for each. Natron 2.5.0 doesn't load it: the load failed as a damaged file (#2450).
+TEST(NodeGroup, LinkToAMissingNodeLoadsWithAWarning)
+{
+#ifdef NATRON_TESTS_DATA_DIR
+    const QString data = QString::fromUtf8(NATRON_TESTS_DATA_DIR "/GroupLinkToDeletedChild-2.5.ntp");
+#else
+    const QString data;
+#endif
+    if ( data.isEmpty() || !QFile::exists(data) ) {
+        NatronTest::skip("Tests/data not found");
+
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+    const NatronTest::ProjectResetScope resetProject;
+    const QString name = QString::fromUtf8("GroupLinkToDeletedChild-2.5.ntp");
+    ASSERT_TRUE( QFile::copy( data, dir + name ) );
+    project->resetProject();
+    testing::internal::CaptureStderr();
+    const bool loaded = project->loadProject(dir, name, false, false, eMissingPluginsActionFail);
+    const std::string output = testing::internal::GetCapturedStderr();
+    ASSERT_TRUE(loaded) << output;
+    EXPECT_EQ( std::string::npos, output.find("Could not restore") ) << output;
+    NodePtr loadedGroup = project->getNodeByName("Grp");
+    ASSERT_TRUE( bool(loadedGroup) );
+    for (const char * knobName : { "natronTestAlias", "natronTestLink" }) {
+        SCOPED_TRACE(knobName);
+        KnobIPtr knob = loadedGroup->getKnobByName(knobName);
+        ASSERT_TRUE( bool(knob) );
+        EXPECT_FALSE( knob->getMaster(0).second );
+        EXPECT_FALSE( knob->getAliasMaster() );
+        EXPECT_EQ( 0.3, std::dynamic_pointer_cast<KnobDouble>(knob)->getValue() );
+        EXPECT_NE( std::string::npos, output.find( std::string("Grp/") + knobName + " was linked to Kid.natronTestValue, but the project has no node Kid" ) ) << output;
+    }
 }
 
 // Node::forceRefreshAllInputRelatedData() on a Group refreshed the nodes after its Input nodes, and the nodes

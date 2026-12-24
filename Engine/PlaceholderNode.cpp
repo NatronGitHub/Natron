@@ -291,20 +291,16 @@ PlaceholderNode::createKnobForLink(const KnobIPtr& slave,
 }
 
 void
-PlaceholderNode::refreshSavedLinksAndExpressions()
+PlaceholderNode::refreshLinksAndExpressions(NodeSerialization* node) const
 {
-    std::lock_guard<std::mutex> k(_savedNodeMutex);
-
-    if (!_savedNode) {
-        return;
-    }
+    assert(node);
     // the parameters of the plug-in, and the user parameters (kept in the user pages)
     std::list<KnobSerialization*> knobs;
-    const NodeSerialization::KnobValues& values = _savedNode->getKnobsValues();
+    const NodeSerialization::KnobValues& values = node->getKnobsValues();
     for (NodeSerialization::KnobValues::const_iterator it = values.begin(); it != values.end(); ++it) {
         knobs.push_back( it->get() );
     }
-    const std::list<GroupKnobSerializationPtr>& pages = _savedNode->getUserPages();
+    const std::list<GroupKnobSerializationPtr>& pages = node->getUserPages();
     for (std::list<GroupKnobSerializationPtr>::const_iterator it = pages.begin(); it != pages.end(); ++it) {
         appendKnobSerializations( (*it)->getChildren(), &knobs );
     }

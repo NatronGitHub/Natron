@@ -2533,6 +2533,40 @@ Node::~Node()
 
 
 
+bool
+isKnobOfDeletedNode(const KnobI& knob)
+{
+    KnobHolder* holder = knob.getHolder();
+    if (!holder) {
+        // a node destroyed (Effect.destroy() in Python) while its parent Group's knobs are still linked to it
+        return true;
+    }
+    NodePtr node;
+    if ( const EffectInstance * effect = dynamic_cast<const EffectInstance * >(holder) ) {
+        node = effect->getNode();
+    } else if ( const TrackMarker * track = dynamic_cast<const TrackMarker * >(holder) ) {
+        const TrackerContextPtr context = track->getContext();
+        node = context ? context->getNode() : NodePtr();
+    }
+    while (node) {
+        if ( node->isDeleted() ) {
+            return true;
+        }
+        const NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( node->getGroup() );
+        node = group ? group->getNode() : NodePtr();
+    }
+
+    return false;
+}
+
+bool
+isAliasOfAKnobInTheProject(const KnobI& knob)
+{
+    const KnobIPtr alias = knob.getAliasMaster();
+
+    return alias && !isKnobOfDeletedNode(*alias);
+}
+
 AppInstancePtr
 Node::getApp() const
 {
@@ -4051,6 +4085,7 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
 
     if (unslaveKnobs) {
         ///For all knobs that have listeners, invalidate expressions
+        _imp->linksRemovedByDeactivate.clear();
         NodeGroup* isParentGroup = dynamic_cast<NodeGroup*>( parentCol.get() );
         KnobsVec  knobs = _imp->effect->getKnobs_mt_safe();
         for (U32 i = 0; i < knobs.size(); ++i) {
@@ -4088,9 +4123,17 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
                 }
 
                 isEffect->beginChanges();
+                // the links that activate() restores (an alias as a whole)
+                const bool isAlias = (listener->getAliasMaster() == knobs[i]);
+                if (isAlias) {
+                    _imp->linksRemovedByDeactivate.push_back( Node::Implementation::RemovedLink{ listener, -1, knobs[i], -1 } );
+                }
                 for (int dim = 0; dim < listener->getDimension(); ++dim) {
                     std::pair<int, KnobIPtr> master = listener->getMaster(dim);
                     if (master.second == knobs[i]) {
+                        if (!isAlias) {
+                            _imp->linksRemovedByDeactivate.push_back( Node::Implementation::RemovedLink{ listener, dim, knobs[i], master.first } );
+                        }
                         listener->unSlave(dim, true);
                     }
 
@@ -4408,6 +4451,38 @@ Node::activate(const std::list<NodePtr> & outputsToRestore,
     }
     Q_EMIT activated(triggerRender);
 
+
+    // The links of the other nodes that deactivate() removed, unless the knob was linked to another one since (#2450)
+    {
+        std::vector<Node::Implementation::RemovedLink> links;
+        links.swap(_imp->linksRemovedByDeactivate);
+        for (const Node::Implementation::RemovedLink& link : links) {
+            const KnobIPtr listener = link.listener.lock();
+            const KnobIPtr master = link.master.lock();
+            if (!listener || !master) {
+                continue;
+            }
+            KnobHolder* holder = listener->getHolder();
+            if (holder) {
+                holder->beginChanges();
+            }
+            if (link.masterDimension == -1) {
+                bool free = !listener->getAliasMaster();
+                for (int dim = 0; free && dim < listener->getDimension(); ++dim) {
+                    free = !listener->getMaster(dim).second;
+                }
+                if (free) {
+                    listener->setKnobAsAliasOfThis(master, true);
+                }
+            } else if ( (link.dimension < listener->getDimension()) && (link.masterDimension < master->getDimension()) &&
+                        !listener->getMaster(link.dimension).second && !listener->getAliasMaster() ) {
+                listener->slaveTo(link.dimension, master, link.masterDimension);
+            }
+            if (holder) {
+                holder->endChanges();
+            }
+        }
+    }
 
     declareAllPythonAttributes();
     getApp()->recheckInvalidExpressions();

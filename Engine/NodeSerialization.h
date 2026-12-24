@@ -145,6 +145,10 @@ public:
         _nbKnobs = (int)_knobsValues.size();
     }
 
+    // The values, the user pages and the child nodes become copies (KnobSerialization::clone()), which can be changed
+    // without changing the serialization this one was copied from (see PlaceholderNode::refreshLinksAndExpressions())
+    void copyKnobSerializations();
+
     // Whether a value of the knob was saved. A knob that has no modifications is not saved, nor
     // knobs that did not exist in the Natron version that saved the project.
     bool hasKnob(const std::string& knobName) const;

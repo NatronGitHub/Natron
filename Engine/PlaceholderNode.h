@@ -27,7 +27,6 @@
 
 #include "Global/Macros.h"
 
-#include <mutex>
 #include <string>
 #include <vector>
 
@@ -88,11 +87,12 @@ public:
     const std::string& getMissingPluginID() const;
 
     /**
-     * @brief Before a save of the node it stands for: the links and expressions of the saved parameters become those
-     * of this node's knobs, which were restored from them and may have changed since (e.g. a node they name was
-     * renamed). Their values stay as loaded.
+     * @brief For a save or a copy of the node it stands for: the links and expressions of the parameters of node, a
+     * copy of the saved node with its own knob serializations (NodeSerialization::copyKnobSerializations()), become
+     * those of this node's knobs, which were restored from them and may have changed since (e.g. a node they name was
+     * renamed). Their values stay as loaded. The saved node itself is not changed: several saves may run at once.
      **/
-    void refreshSavedLinksAndExpressions();
+    void refreshLinksAndExpressions(NodeSerialization* node) const;
 
     // A knob for a link of another node to a parameter that the project file doesn't have (see KnobI::restoreLinks())
     virtual KnobIPtr createKnobForLink(const KnobIPtr& slave, const std::string& name) OVERRIDE FINAL;
@@ -159,8 +159,7 @@ private:
     virtual void onKnobsLoaded() OVERRIDE FINAL;
     virtual StatusEnum render(const RenderActionArgs& args) OVERRIDE FINAL WARN_UNUSED_RETURN;
 
-    NodeSerializationPtr _savedNode;
-    std::mutex _savedNodeMutex; // the saves may run on several threads (refreshSavedLinksAndExpressions())
+    NodeSerializationPtr _savedNode; // set before the knobs are loaded, not changed after (refreshLinksAndExpressions())
     std::vector<std::string> _inputLabels;
 };
 
