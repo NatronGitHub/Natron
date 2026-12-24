@@ -289,6 +289,37 @@ if [[ ${QT_VERSION_MAJOR} -lt 5 ]]; then
     exit 1
 fi
 
+# Windows: Natron is built with, and bundles, the Python that its PySide was built for, not the
+# python3 on PATH. The package repository's PySide2 is built for natron_python3.13 (the VFX
+# Reference Platform's Python, tools/MINGW-packages/mingw-w64-python3.13), which MSYS2 installs
+# next to its own newer Python, the one that python3 runs and that the build tools (Sphinx) use.
+# Without PySide (the plug-in builds), keep the python3 on PATH.
+if [ "$PKGOS" = "Windows" ]; then
+    if [ "${QT_VERSION_MAJOR}" = 5 ]; then
+        _natron_pyside=PySide2
+    else
+        _natron_pyside="PySide${QT_VERSION_MAJOR}"
+    fi
+    _natron_pydirs=()
+    for _natron_d in "$SDK_HOME"/lib/python3.*/site-packages/"${_natron_pyside}"; do
+        [ -d "$_natron_d" ] && _natron_pydirs+=("$_natron_d")
+    done
+    if [ "${#_natron_pydirs[@]}" -gt 1 ]; then
+        (>&2 echo "Error: ${_natron_pyside} is installed for more than one Python (${_natron_pydirs[*]}): uninstall the extra ones")
+        exit 1
+    elif [ "${#_natron_pydirs[@]}" = 1 ]; then
+        _natron_d="${_natron_pydirs[0]%/site-packages/*}"
+        PYVER="${_natron_d##*/python}"
+        PYVERNODOT="${PYVER//./}"
+        PYTHON_HOME="$SDK_HOME"
+        PY_EXE="$SDK_HOME/bin/python${PYVER}"
+        if [ "${PYVER}" != "${PY3VER:-}" ]; then
+            echo "Python: ${PYVER}, the Python of ${_natron_pyside} (python3 is ${PY3VER:-missing})"
+        fi
+    fi
+    unset _natron_pyside _natron_pydirs _natron_d
+fi
+
 unset LD_LIBRARY_PATH LD_RUN_PATH DYLD_LIBRARY_PATH LIBRARY_PATH CPATH PKG_CONFIG_PATH
 # save the default PATH to avoid growing it each time we source this file
 DEFAULT_PATH="${DEFAULT_PATH:-$PATH}"

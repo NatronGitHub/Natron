@@ -1,0 +1,40 @@
+From 4194eda484e8304f39264611272707d516b28fd6 Mon Sep 17 00:00:00 2001
+From: Alexey Pavlov <alexpux@gmail.com>
+Date: Fri, 29 Aug 2025 11:15:33 +0300
+Subject: [PATCH 099/N] build: Add ABIFLAGS to targets when needed
+
+So we get different names for debug and free threaded builds
+---
+ Makefile.pre.in | 12 ++++++------
+ 1 file changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/Makefile.pre.in b/Makefile.pre.in
+index 1467214a..4cb0aef 100644
+--- a/Makefile.pre.in
++++ b/Makefile.pre.in
+@@ -308,11 +308,11 @@ MACHDEP_OBJS=	@MACHDEP_OBJS@
+ LIBOBJDIR=	Python/
+ LIBOBJS=	@LIBOBJS@
+ 
+-PYTHON=		python$(EXE)
+-BUILDPYTHON=	python$(BUILDEXE)
+-BUILDPYTHONW=	pythonw$(BUILDEXE)
+-BUILDVENVLAUNCHER=	venvlauncher$(BUILDEXE)
+-BUILDVENVWLAUNCHER=	venvwlauncher$(BUILDEXE)
++PYTHON=		python$(ABIFLAGS)$(EXE)
++BUILDPYTHON=	python$(ABIFLAGS)$(BUILDEXE)
++BUILDPYTHONW=	pythonw$(ABIFLAGS)$(BUILDEXE)
++BUILDVENVLAUNCHER=	venvlauncher$(ABIFLAGS)$(BUILDEXE)
++BUILDVENVWLAUNCHER=	venvwlauncher$(ABIFLAGS)$(BUILDEXE)
+ 
+ HOSTRUNNER= @HOSTRUNNER@
+ 
+@@ -2265,7 +2265,7 @@ altbininstall: $(BUILDPYTHON) @FRAMEWORKPYTHONW@
+ 	done
+ 	if test "$(PYTHONFRAMEWORKDIR)" = "no-framework" ; then \
+ 		$(INSTALL_PROGRAM) $(BUILDPYTHON) $(DESTDIR)$(BINDIR)/python$(LDVERSION)$(EXE); \
+-		$(INSTALL_PROGRAM) $(BUILDPYTHONW) $(DESTDIR)$(BINDIR)/python3w$(EXE); \
++		$(INSTALL_PROGRAM) $(BUILDPYTHONW) $(DESTDIR)$(BINDIR)/python3w$(ABIFLAGS)$(EXE); \
+ 		$(INSTALL_PROGRAM) $(BUILDPYTHONW) $(DESTDIR)$(BINDIR)/python$(LDVERSION)w$(EXE); \
+ 		$(INSTALL_PROGRAM) $(BUILDVENVLAUNCHER) $(DESTDIR)$(VENVLAUNCHERDIR)/$(BUILDVENVLAUNCHER); \
+ 		$(INSTALL_PROGRAM) $(BUILDVENVWLAUNCHER) $(DESTDIR)$(VENVLAUNCHERDIR)/$(BUILDVENVWLAUNCHER); \

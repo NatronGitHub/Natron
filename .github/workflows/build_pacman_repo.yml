@@ -77,6 +77,10 @@ jobs:
         id: build-package-repo
         # Allow continuing after error so cache gets updated and makes reruns faster.
         continue-on-error: true
+        # below the job's limit, so that a build that runs out of time still saves the packages
+        # built so far to the cache (a full rebuild, with Python's profile-guided build and PySide2,
+        # takes hours)
+        timeout-minutes: 320
         run: |
           tools/MINGW-packages/build_natron_package_repo.sh natron_repo
 

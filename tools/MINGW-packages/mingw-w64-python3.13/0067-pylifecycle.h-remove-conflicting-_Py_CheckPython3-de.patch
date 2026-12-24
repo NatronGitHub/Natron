@@ -1,0 +1,25 @@
+From 3f41f119b9d6e85813834bced13b8cec1c257836 Mon Sep 17 00:00:00 2001
+From: Christoph Reiter <reiter.christoph@gmail.com>
+Date: Thu, 1 Jan 2026 18:38:30 +0100
+Subject: [PATCH 067/N] pylifecycle.h: remove conflicting  _Py_CheckPython3
+ declaration
+
+_Py_CheckPython3 is a static function
+---
+ Include/pylifecycle.h | 3 ---
+ 1 file changed, 3 deletions(-)
+
+diff --git a/Include/pylifecycle.h b/Include/pylifecycle.h
+index 2963239..026d98f 100644
+--- a/Include/pylifecycle.h
++++ b/Include/pylifecycle.h
+@@ -53,9 +53,6 @@ Py_DEPRECATED(3.13) PyAPI_FUNC(wchar_t *) Py_GetProgramFullPath(void);
+ Py_DEPRECATED(3.13) PyAPI_FUNC(wchar_t *) Py_GetPrefix(void);
+ Py_DEPRECATED(3.13) PyAPI_FUNC(wchar_t *) Py_GetExecPrefix(void);
+ Py_DEPRECATED(3.13) PyAPI_FUNC(wchar_t *) Py_GetPath(void);
+-#ifdef MS_WINDOWS
+-int _Py_CheckPython3(void);
+-#endif
+ 
+ /* In their own files */
+ PyAPI_FUNC(const char *) Py_GetVersion(void);

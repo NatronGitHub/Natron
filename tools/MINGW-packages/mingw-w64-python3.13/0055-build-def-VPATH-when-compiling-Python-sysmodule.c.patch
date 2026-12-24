@@ -1,0 +1,22 @@
+From a49676e078982155ebb39d0d08db995b07006cc6 Mon Sep 17 00:00:00 2001
+From: Naveen M K <naveen521kk@gmail.com>
+Date: Sun, 18 Jun 2023 13:12:56 +0530
+Subject: [PATCH 055/N] build: def VPATH when compiling `Python/sysmodule.c`
+
+it's exposed as sys._vpath there
+---
+ Makefile.pre.in | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/Makefile.pre.in b/Makefile.pre.in
+index 0768b89..8a886f1 100644
+--- a/Makefile.pre.in
++++ b/Makefile.pre.in
+@@ -1796,6 +1796,7 @@ Python/dynload_win.o: $(srcdir)/Python/dynload_win.c Makefile
+ Python/sysmodule.o: $(srcdir)/Python/sysmodule.c Makefile $(srcdir)/Include/pydtrace.h
+ 	$(CC) -c $(PY_CORE_CFLAGS) \
+ 		-DABIFLAGS='"$(ABIFLAGS)"' \
++		-DVPATH='"$(VPATH)"' \
+ 		$(MULTIARCH_CPPFLAGS) \
+ 		-o $@ $(srcdir)/Python/sysmodule.c
+ 

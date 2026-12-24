@@ -364,11 +364,13 @@ C++ and Python versions
 - **Python:** Qt 5 builds use Python 3.11 with Qt 5.15.19 and
   PySide2/Shiboken2 5.15.19; Qt 6 builds use Python 3.13 (VFX Reference
   Platform CY2026/CY2027) with PySide6. Python 3.10 (end of life) is not used.
-  Exceptions: Windows uses MSYS2 UCRT64's rolling Python and its PySide2
-  (Python 3.14 today, which the packages must not ship: the Windows package
-  repository is moving to Python 3.13, see `CI and packages`_); the Linux CI
-  uses Ubuntu 24.04's Python 3.12 and PySide2; RB-2.7's Linux Qt 6 CI uses
-  Ubuntu 26.04's Python 3.14 and PySide6 6.10.
+  Exceptions: the Windows Qt 5 packages use Python 3.13, which the Windows
+  package repository builds, with the PySide2 and Shiboken2 built for it,
+  since MSYS2 only has a newer Python (see `CI and packages`_); RB-2.7's
+  Windows Qt 6 packages use MSYS2's Python (3.14 today) and PySide6; the
+  Windows CI uses MSYS2 UCRT64's rolling Python and its PySide2 (Python 3.14
+  today); the Linux CI uses Ubuntu 24.04's Python 3.12 and PySide2; RB-2.7's
+  Linux Qt 6 CI uses Ubuntu 26.04's Python 3.14 and PySide6 6.10.
 
 .. _maint-guidelines-ci-and-packages:
 
@@ -524,12 +526,13 @@ The workflows are described in :doc:`github-builds`; the rules are:
   a pin, so a macOS SDK update must check their versions. The qt6 SDKs,
   which only RB-2.7's Qt 6 builds use, conform as well, with Python 3.13 as
   the Python that they ship on macOS and Linux, except for Qt and PySide6
-  6.12, the Qt 6 exception above. The Windows
-  packages use Boost 1.91 from the Windows package repository
-  (``tools/MINGW-packages``: ``natron_boost``, which replaces MSYS2's newer
-  Boost), but don't conform yet for Python: they take MSYS2's current
-  Python, 3.14 today, newer than CY2027's 3.13. The repository is moving to
-  Python 3.13; until it has, Python on Windows is the known exception.
+  6.12, the Qt 6 exception above. The Windows Qt 5 packages conform too:
+  they take Boost 1.91 (``natron_boost``, which replaces MSYS2's newer
+  Boost) and Python 3.13 (3.13.18), with the PySide2 and Shiboken2 built for
+  it, from the Windows package repository (``tools/MINGW-packages``); that
+  Python is installed next to MSYS2's newer one, which only the build tools
+  use. The Windows Qt 6 packages (RB-2.7) don't conform for Python yet: they
+  take MSYS2's Python, 3.14 today, and its PySide6.
 - **The weekly runs are the safety net** for the local tier: a weekly failure
   traced to a local-tier pull request becomes an issue, and that kind of
   change moves to the CI tier.

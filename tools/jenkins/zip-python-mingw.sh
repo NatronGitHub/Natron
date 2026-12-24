@@ -8,16 +8,18 @@ set -x
 
 # PYDIR: Path to python lib path
 PYTEMP=${PYTEMP:-${PYDIR}/zip_tmp}
-PYVER=${PYVER:?PYVER must be set, e.g. 3.14}
+PYVER=${PYVER:?PYVER must be set, e.g. 3.13}
 PYVERNODOT=${PYVERNODOT:-`echo ${PYVER} | sed -e 's/\.//g'`}
 
-# The Python package of the MSYS2 environment (UCRT64, CLANG64, CLANGARM64...), for its
-# pristine standard library
+# The package that installed Python ${PYVER} in the MSYS2 environment (UCRT64, CLANG64,
+# CLANGARM64...), for its pristine standard library: Natron's natron_python3.13 (from the
+# [natron] repository, tools/MINGW-packages/mingw-w64-python3.13), or MSYS2's python
 : "${MINGW_PACKAGE_PREFIX:?run this in an MSYS2 MinGW shell}"
 : "${MINGW_PREFIX:?run this in an MSYS2 MinGW shell}"
 : "${MSYSTEM:?run this in an MSYS2 MinGW shell}"
-PY_PKG=`pacman -Q ${MINGW_PACKAGE_PREFIX}-python | awk '{print $2}'`
-PY_PKG_FILE="${MINGW_PACKAGE_PREFIX}-python-${PY_PKG}-any.pkg.tar.zst"
+PY_PKG_NAME=`pacman -Qqo "${MINGW_PREFIX}/lib/python${PYVER}/os.py"`
+PY_PKG=`pacman -Q ${PY_PKG_NAME} | awk '{print $2}'`
+PY_PKG_FILE="${PY_PKG_NAME}-${PY_PKG}-any.pkg.tar.zst"
 PY_PKG_URL="https://repo.msys2.org/mingw/${MSYSTEM,,}/${PY_PKG_FILE}"
 PACMAN_CACHE="/var/cache/pacman/pkg"
 
@@ -73,10 +75,10 @@ fi
 if [ ! -f "${PACMAN_CACHE}/${PY_PKG_FILE}" ]; then
     # (pacman checks the package signature; the installed version must still be the one of the
     # sync database)
-    pacman -Sw --noconfirm --cachedir "${PACMAN_CACHE}" "${MINGW_PACKAGE_PREFIX}-python"
+    pacman -Sw --noconfirm --cachedir "${PACMAN_CACHE}" "${PY_PKG_NAME}"
 fi
 if [ ! -f "${PACMAN_CACHE}/${PY_PKG_FILE}" ]; then
-    echo "Error: ${PY_PKG_FILE} (the installed ${MINGW_PACKAGE_PREFIX}-python) is not in ${PACMAN_CACHE}, and pacman -Sw got another version: update ${MINGW_PACKAGE_PREFIX}-python (${PY_PKG_URL})"
+    echo "Error: ${PY_PKG_FILE} (the installed ${PY_PKG_NAME}) is not in ${PACMAN_CACHE}, and pacman -Sw got another version: update ${PY_PKG_NAME} (MSYS2's python: ${PY_PKG_URL}; natron_python${PYVER}: the [natron] repository)"
     exit 1
 fi
 if [ ! -d "${SRC}" ]; then
