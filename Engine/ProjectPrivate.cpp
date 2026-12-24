@@ -53,6 +53,7 @@
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/Project.h"
 #include "Engine/ProjectSerialization.h"
+#include "Engine/PythonObjectRef.h"
 #include "Engine/RotoLayer.h"
 #include "Engine/Settings.h"
 #include "Engine/TimeLine.h"
@@ -679,7 +680,6 @@ ProjectPrivate::runOnProjectSaveCallback(const std::string& filename,
             }
             std::string appID = _publicInterface->getApp()->getAppIDString();
             std::stringstream ss;
-            ss << _publicInterface->getApp()->getAppVariableAssignment();
             // the file name as a literal: quotes and backslashes in it are part of the name, not code (#2785)
             ss << "ret = " << onProjectSave << "("
                << NATRON_PYTHON_NAMESPACE::pythonStringLiteral( QString::fromUtf8( filename.c_str() ) ).toStdString() << ","
@@ -693,36 +693,35 @@ ProjectPrivate::runOnProjectSaveCallback(const std::string& filename,
             onProjectSave = ss.str();
             std::string err;
             std::string output;
-            if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(onProjectSave, &err, &output) ) {
+            // The callback's result goes into a dictionary of its own, not into __main__, and it is read in the same
+            // GIL hold: an auto-save runs this on a worker thread while the main thread runs Python, which may set or
+            // delete a ret variable of __main__ (e.g. getGroupInfos() when a PyPlug is created), and Python switches
+            // threads between the statements of a script, so that the ret read below could be the other script's, or
+            // deleted by it. The app variable is still set in __main__, where the callback, as in Natron 2.5, finds it.
+            PythonGILLocker pgl;
+            const std::string appAssignment = _publicInterface->getApp()->getAppVariableAssignment();
+            if ( !appAssignment.empty() && !NATRON_PYTHON_NAMESPACE::interpretPythonScript(appAssignment, &err, nullptr) ) {
                 _publicInterface->getApp()->appendToScriptEditor("Failed to run onProjectSave callback: " + err);
 
                 return filename;
-            } else {
-                PythonGILLocker pgl;
-
-                PyObject* mainModule = NATRON_PYTHON_NAMESPACE::getMainModule();
-                assert(mainModule);
-                PyObject* ret = PyObject_GetAttrString(mainModule, "ret");
-                if (!ret) {
-                    return filename;
-                }
-                std::string filePath = filename;
-                if (ret) {
-                    filePath = NATRON_PYTHON_NAMESPACE::PyStringToStdString(ret);
-                    Py_DECREF(ret); // a new reference
-                    std::string script = "del ret\n";
-                    bool ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, 0);
-                    assert(ok);
-                    if (!ok) {
-                        throw std::runtime_error("ProjectPrivate::runOnProjectSaveCallback(): interpretPythonScript(" + script + ") failed!");
-                    }
-                }
-                if ( !output.empty() ) {
-                    _publicInterface->getApp()->appendToScriptEditor(output);
-                }
-
-                return filePath;
             }
+            PythonObjectRef locals( PyDict_New() );
+            if ( !locals.get() ) {
+                PyErr_Clear();
+
+                return filename;
+            }
+            if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript( onProjectSave, &err, &output, nullptr, locals.get() ) ) {
+                _publicInterface->getApp()->appendToScriptEditor("Failed to run onProjectSave callback: " + err);
+
+                return filename;
+            }
+            if ( !output.empty() ) {
+                _publicInterface->getApp()->appendToScriptEditor(output);
+            }
+            PyObject* ret = PyDict_GetItemString( locals.get(), "ret" ); // a borrowed reference; never null, since the script bound it
+
+            return ret ? NATRON_PYTHON_NAMESPACE::PyStringToStdString(ret) : filename;
         }
     }
 

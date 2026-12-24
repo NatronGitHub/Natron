@@ -5471,6 +5471,9 @@ getGroupInfosInternal(const std::string& modulePath,
 
     return false;
 #endif
+    if ( !Py_IsInitialized() ) {
+        return false;
+    }
     PythonGILLocker pgl;
     static const QString script = QString::fromUtf8("import sys\n"
                                                     "templateModule = __import__(\"importlib\").import_module(%1)\n"
@@ -5500,89 +5503,65 @@ getGroupInfosInternal(const std::string& modulePath,
                                                     "if hasattr(templateModule,\"getPluginID\") and hasattr(templateModule.getPluginID,\"__call__\"):\n"
                                                     "    pluginID = templateModule.getPluginID()\n"
                                                     "if ret == True and hasattr(templateModule,\"getIconPath\") and hasattr(templateModule.getIconPath,\"__call__\"):\n"
-                                                    "    global templateIcon\n"
                                                     "    templateIcon = templateModule.getIconPath()\n"
                                                     "if ret == True and hasattr(templateModule,\"getGrouping\") and hasattr(templateModule.getGrouping,\"__call__\"):\n"
-                                                    "    global templateGrouping\n"
                                                     "    templateGrouping =  templateModule.getGrouping()\n");
     // the module name is a file name, which may have quotes or other characters that are not those of a module name
     // (my-plug.py): it is written as a string literal, and the module is imported by importlib (#2785)
     std::string toRun = script.arg( NATRON_PYTHON_NAMESPACE::pythonStringLiteral( QString::fromUtf8( pythonModule.c_str() ) ) ).toStdString();
+    // The script stores what it reads in a dictionary of its own, not in __main__, and it is read in the same GIL hold:
+    // another thread may run Python meanwhile (e.g. the onProjectSave callback of an auto-save), and Python switches
+    // threads between the statements of a script, so that a variable of __main__ such as ret could be the other
+    // script's, or deleted by it, when it was read below. It also no longer replaces or deletes the user's variables
+    // of __main__ with these names (version, description...). Its globals are those of __main__: the module is put
+    // there under its name, as after "import <name>".
+    PythonObjectRef locals( PyDict_New() );
+    if ( !locals.get() ) {
+        PyErr_Clear();
+
+        return false;
+    }
     std::string err;
-    if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(toRun, &err, 0) ) {
+    if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript( toRun, &err, nullptr, nullptr, locals.get() ) ) {
         QString logStr = QCoreApplication::translate("AppManager", "Was not recognized as a PyPlug: %1").arg( QString::fromUtf8( err.c_str() ) );
         appPTR->writeToErrorLog_mt_safe(QString::fromUtf8(pythonModule.c_str()), QDateTime::currentDateTime(), logStr);
 
         return false;
     }
 
-    PyObject* mainModule = NATRON_PYTHON_NAMESPACE::getMainModule();
-    PyObject* retObj = PyObject_GetAttrString(mainModule, "ret"); //new ref
-    assert(retObj);
-    if (PyObject_IsTrue(retObj) == 0) {
-        Py_XDECREF(retObj);
-
+    // borrowed references, which the dictionary keeps until the end of the function; a missing one is not an error
+    PyObject* retObj = PyDict_GetItemString( locals.get(), "ret" );
+    const int isPyPlug = retObj ? PyObject_IsTrue(retObj) : 0;
+    if (isPyPlug < 0) {
+        PyErr_Clear();
+    }
+    if (isPyPlug <= 0) {
         return false;
     }
-    Py_XDECREF(retObj);
 
-    std::string deleteScript("del ret\n"
-                             "del templateModule\n"
-                             "del templateLabel\n");
-    PyObject* labelObj = 0;
-    labelObj = PyObject_GetAttrString(mainModule, "templateLabel"); //new ref
+    PyObject* labelObj = PyDict_GetItemString( locals.get(), "templateLabel" );
+    PyObject* idObj = PyDict_GetItemString( locals.get(), "pluginID" );
+    PyObject* iconObj = PyDict_GetItemString( locals.get(), "templateIcon" );
+    PyObject* iconGrouping = PyDict_GetItemString( locals.get(), "templateGrouping" );
+    PyObject* versionObj = PyDict_GetItemString( locals.get(), "version" );
+    PyObject* isToolsetObj = PyDict_GetItemString( locals.get(), "isToolset" );
+    PyObject* pluginDescriptionObj = PyDict_GetItemString( locals.get(), "description" );
 
-    PyObject* idObj = 0;
-    idObj = PyObject_GetAttrString(mainModule, "pluginID"); //new ref
-
-    PyObject* iconObj = 0;
-    if ( PyObject_HasAttrString(mainModule, "templateIcon") ) {
-        iconObj = PyObject_GetAttrString(mainModule, "templateIcon"); //new ref
+    if (labelObj) {
+        *pluginLabel = NATRON_PYTHON_NAMESPACE::PyStringToStdString(labelObj);
     }
-    PyObject* iconGrouping = 0;
-    if ( PyObject_HasAttrString(mainModule, "templateGrouping") ) {
-        iconGrouping = PyObject_GetAttrString(mainModule, "templateGrouping"); //new ref
-    }
-
-    PyObject* versionObj = 0;
-    if ( PyObject_HasAttrString(mainModule, "version") ) {
-        versionObj = PyObject_GetAttrString(mainModule, "version"); //new ref
-    }
-
-    PyObject* isToolsetObj = 0;
-    if ( PyObject_HasAttrString(mainModule, "isToolset") ) {
-        isToolsetObj = PyObject_GetAttrString(mainModule, "isToolset"); //new ref
-    }
-
-    PyObject* pluginDescriptionObj = 0;
-    if ( PyObject_HasAttrString(mainModule, "description") ) {
-        pluginDescriptionObj = PyObject_GetAttrString(mainModule, "description"); //new ref
-    }
-
-    assert(labelObj);
-
-
-    *pluginLabel = NATRON_PYTHON_NAMESPACE::PyStringToStdString(labelObj);
-    Py_XDECREF(labelObj);
 
     if (idObj) {
         *pluginID = NATRON_PYTHON_NAMESPACE::PyStringToStdString(idObj);
-        deleteScript.append("del pluginID\n");
-        Py_XDECREF(idObj);
     }
 
     if (iconObj) {
         *iconFilePath = NATRON_PYTHON_NAMESPACE::PyStringToStdString(iconObj);
         QFileInfo iconInfo( QString::fromUtf8( modulePath.c_str() ) + QString::fromUtf8( iconFilePath->c_str() ) );
         *iconFilePath =  iconInfo.canonicalFilePath().toStdString();
-
-        deleteScript.append("del templateIcon\n");
-        Py_XDECREF(iconObj);
     }
     if (iconGrouping) {
         *grouping = NATRON_PYTHON_NAMESPACE::PyStringToStdString(iconGrouping);
-        deleteScript.append("del templateGrouping\n");
-        Py_XDECREF(iconGrouping);
     }
 
     if (versionObj) {
@@ -5598,8 +5577,6 @@ getGroupInfosInternal(const std::string& modulePath,
             versionValue = 1;
         }
         *version = static_cast<unsigned int>(versionValue);
-        deleteScript.append("del version\n");
-        Py_XDECREF(versionObj);
     }
 
     *isToolset = false;
@@ -5610,26 +5587,15 @@ getGroupInfosInternal(const std::string& modulePath,
             PyErr_Clear();
         }
         *isToolset = (isTrue > 0);
-        deleteScript.append("del isToolset\n");
-        Py_XDECREF(isToolsetObj);
     }
 
 
     if (pluginDescriptionObj) {
         *description = NATRON_PYTHON_NAMESPACE::PyStringToStdString(pluginDescriptionObj);
-        deleteScript.append("del description\n");
-        Py_XDECREF(pluginDescriptionObj);
     }
 
     if ( grouping->empty() ) {
         *grouping = PLUGIN_GROUP_OTHER;
-    }
-
-
-    bool ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(deleteScript, &err, NULL);
-    assert(ok);
-    if (!ok) {
-        throw std::runtime_error("getGroupInfos(): interpretPythonScript(" + deleteScript + " failed!");
     }
 
     return true;
