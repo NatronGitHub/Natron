@@ -15,7 +15,7 @@ Natron binaries include components from the following libraries:
 * openfx-io (GPL 2.0 or later) https://github.com/NatronGitHub/openfx-io
 * openfx-misc (GPL 2.0 or later) https://github.com/NatronGitHub/openfx-misc
 * openfx-arena (GPL 2.0 or later) https://github.com/NatronGitHub/openfx-arena
-* openfx-gmic (CeCILL-C, LGPL-like) https://github.com/NatronGitHub/openfx-gmic
+* openfx-gmic (CeCILL-C or CeCILL 2.0; these binaries convey it under the GPL 3.0, as article 5.3.4 of CeCILL 2.0 and 2.1 allows, because it includes G'MIC community filters under the GPL 3.0; its GPL build leaves out the filters whose licences add further restrictions to the GPL 3.0 (CC BY-NC-SA, CC BY-SA 3.0), and keeps seven community files under CeCILL-B, whose credit requirement it takes as author-attribution terms that GPL 3.0 section 7(b) allows; CeCILL-C in COMMERCIAL builds) https://github.com/NatronGitHub/openfx-gmic
 * Eigen (MPL 2.0; the bfloat16 code under the Apache License 2.0, the Intel MKL/BLAS/LAPACKE/PARDISO bindings and AlignedBox::transform under the BSD 3-Clause License, the half-float conversions under a BSD-style notice, and the COLAMD ordering and SparseLU code under the permissive COLAMD and SuperLU notices) https://libeigen.gitlab.io/
 * Ceres Solver (New BSD; two headers from Abseil under the Apache License 2.0) http://ceres-solver.org/
 * libmv (MIT) https://projects.blender.org/blender/blender/src/branch/main/intern/libmv
@@ -140,8 +140,8 @@ Natron binaries include components from the following libraries:
 
 ## openfx-gmic
 
-* G'MIC (CeCILL-C, LGPL-like) http://gmic.eu/
-* CImg (CeCILL-C, LGPL-like) http://cimg.eu/
+* G'MIC (CeCILL-C or CeCILL 2.1; its community filters each under their own licence, some under the GPL 3.0 and some under CeCILL-B; conveyed under the GPL 3.0 with openfx-gmic, whose GPL build leaves out the filters under CC BY-NC-SA and CC BY-SA 3.0; CeCILL-C in COMMERCIAL builds, which also leave out the GPL and CeCILL-only filters) http://gmic.eu/
+* CImg (CeCILL-C or CeCILL 2.1; conveyed under the GPL 3.0 with openfx-gmic, CeCILL-C in COMMERCIAL builds) http://cimg.eu/
 * pocketfft (3-clause BSD) https://github.com/mreineck/pocketfft
 
 ## Indirect dependencies

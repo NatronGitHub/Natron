@@ -46,7 +46,8 @@
 #                                    FILE-full.tar.zst.sha256 the one of the full archive)
 #   macos_sdk.sh sources DIR         list the sources of the provisioned SDK (every active port:
 #                                    tools/license/source-archive.sh collect -S, which only works
-#                                    where the SDK was provisioned; -P ~/provision-logs/from-sources,
+#                                    where the SDK was provisioned; -M /opt/osmesa:/opt/llvm, the
+#                                    OSMesa and LLVM of osmesa-install; -P ~/provision-logs/from-sources,
 #                                    the sources of the SDK that an update started from, when
 #                                    there) into DIR/SOURCES.txt and
 #                                    DIR/sources.tar.xz, published with the SDK archive; the
@@ -357,6 +358,8 @@ sources)
     # version: macos_sdk.yml)
     prev=$HOME/provision-logs/from-sources
     if [ -f "$prev/SOURCES-MANIFEST.txt" ]; then set -- -P "$prev"; else set --; fi
+    # (and OSMesa and LLVM, which osmesa-install built in /opt/osmesa and /opt/llvm: no port)
+    if [ -d /opt/osmesa ]; then set -- "$@" -M /opt/osmesa:/opt/llvm; fi
     "$root/tools/license/source-archive.sh" collect -S "$@" -p macos -a "$(uname -m)" -n "$root" -o "$dir/sources" -s "$dir/SOURCES.txt"
     rm -rf "$prev"
     tar -C "$dir/sources" -cJf "$dir/sources.tar.xz" .

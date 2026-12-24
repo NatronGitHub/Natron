@@ -37,6 +37,11 @@ n=$(grep -c '^file' "$out/SOURCES-MANIFEST.txt" || true)
 if [ "$n" -ge 100 ]; then pass "collect linux: the SDK's tarballs ($n)"; else fail "collect linux: $n tarballs"; fi
 expect "collect linux: the commit" "$out/SOURCES-MANIFEST.txt" "^id	Natron-$commit$"
 expect "collect linux: osmesa-install at its commit" "$out/SOURCES-MANIFEST.txt" "^git	osmesa-install	https://github.com/devernay/osmesa-install	[0-9a-f]{40}$"
+# (and the Mesa, GLU and LLVM tarballs that it builds OSMesa from, which collect -M lists on macOS
+# and Windows)
+for t in 'mesa-[0-9.]+\.tar\.xz' 'glu-[0-9.]+\.tar\.gz' 'llvm-project-[0-9.]+\.src\.tar\.xz'; do
+    expect "collect linux: OSMesa's ${t%%-*} tarball" "$out/SOURCES-MANIFEST.txt" "^file	$t	[0-9a-f]{64}	https://"
+done
 expect "collect linux: a -g checkout" "$out/SOURCES-MANIFEST.txt" "^git	$(basename "$root")	.*	$commit$"
 expect "collect linux: a pinned sha256" "$out/SOURCES-MANIFEST.txt" "^file	mesa-25\.0\.7\.tar\.xz	592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6	https://"
 expect "collect linux: SOURCES.txt points to the commit's folder" "$tmp/linux-SOURCES.txt" "https://sourceforge.net/projects/natron/files/Third_Party/Sources/Natron-$commit/"
@@ -131,6 +136,51 @@ out=$tmp/macos
 SOURCE_ARCHIVE_MACPORTS_PREFIX=$tmp/opt "$script" collect -p macos -a arm64 -n "$root" -o "$out" -s "$tmp/mac/SOURCES.txt" "$tmp/mac/Frameworks" > "$tmp/log" 2>&1 ||
     fail "collect macos" "$(cat "$tmp/log")"
 if [ "$(wc -l < "$tmp/provides-calls" | tr -d ' ')" = 1 ]; then pass "collect macos: one port provides for all the libraries"; else fail "collect macos: port provides called $(wc -l < "$tmp/provides-calls") times"; fi
+# -l: a port linked statically (ImageMagick7 +natron in Arena.ofx), which no bundled file belongs to
+if grep -q "^port	ImageMagick7	" "$out/SOURCES-MANIFEST.txt"; then fail "collect macos: ImageMagick7 without -l"; else pass "collect macos: no static port without -l"; fi
+SOURCE_ARCHIVE_MACPORTS_PREFIX=$tmp/opt "$script" collect -p macos -a arm64 -n "$root" -l ImageMagick7 -o "$tmp/macos-l" -s "$tmp/macos-l.txt" "$tmp/mac/Frameworks" > "$tmp/log-l" 2>&1 ||
+    fail "collect macos -l" "$(cat "$tmp/log-l")"
+expect "collect macos -l: the port linked statically" "$tmp/macos-l/SOURCES-MANIFEST.txt" "^port	ImageMagick7	7\.1\.2-37_0\+natron$"
+expect "collect macos -l: its distfile" "$tmp/macos-l/SOURCES-MANIFEST.txt" "^file	MacPorts/ImageMagick7/ImageMagick-7\.1\.2-37\.tar\.xz	c90991757eaff744e6a03be56a6ecbce5d72447f009b1e2e742edaabfab4137f	"
+expect "collect macos -l: its Portfile" "$tmp/macos-l/macports/ImageMagick7/Portfile" "^name ImageMagick7$"
+expect "collect macos -l: and the owners of the bundled files" "$tmp/macos-l/SOURCES-MANIFEST.txt" "^port	x264	0\.165\.3222_0\+natron$"
+if SOURCE_ARCHIVE_MACPORTS_PREFIX=$tmp/opt "$script" collect -p macos -a arm64 -n "$root" -l nosuchport -o "$tmp/macos-l2" -s "$tmp/macos-l2.txt" "$tmp/mac/Frameworks" > "$tmp/log-l" 2>&1; then
+    fail "collect macos -l: a port that isn't installed accepted"
+else
+    expect "collect macos -l: a port that isn't installed fails" "$tmp/log-l" "collect -l: the port nosuchport, linked statically, is not installed and active"
+fi
+# -M: OSMesa and LLVM built by osmesa-install (no port), linked statically into Shadertoy: the
+# sources that osmesa.sh pins, osmesa-install at the commit of the install's stamp
+osmesa_pins=$root/tools/jenkins/include/scripts/pkg/osmesa.sh
+osmesa_var() { (set +u; eval "$(grep -E '^OSMESA_[A-Z0-9_]+=' "$osmesa_pins")"; eval "echo \"\$$1\""); }
+mkdir -p "$tmp/opt-osmesa/osmesa/lib/pkgconfig" "$tmp/opt-osmesa/llvm/include/llvm/Config"
+printf 'Name: osmesa\nVersion: %s\n' "$(osmesa_var OSMESA_VERSION)" > "$tmp/opt-osmesa/osmesa/lib/pkgconfig/osmesa.pc"
+# (with CRLFs, as in the Windows archives)
+printf '#define LLVM_VERSION_STRING "%s"\r\n' "$(osmesa_var OSMESA_LLVM_VERSION)" > "$tmp/opt-osmesa/llvm/include/llvm/Config/llvm-config.h"
+oc=fedcba9876543210fedcba9876543210fedcba98
+echo "$oc" > "$tmp/opt-osmesa/osmesa/osmesa-install-commit"
+SOURCE_ARCHIVE_MACPORTS_PREFIX=$tmp/opt "$script" collect -p macos -a arm64 -n "$root" -M "$tmp/opt-osmesa/osmesa" -o "$tmp/macos-m" -s "$tmp/macos-m.txt" "$tmp/mac/Frameworks" > "$tmp/log-l" 2>&1 ||
+    fail "collect macos -M" "$(cat "$tmp/log-l")"
+expect "collect -M: Mesa's tarball" "$tmp/macos-m/SOURCES-MANIFEST.txt" "^file	$(osmesa_var OSMESA_TAR)	$(osmesa_var OSMESA_SHA256)	https://archive\.mesa3d\.org/"
+expect "collect -M: GLU's tarball" "$tmp/macos-m/SOURCES-MANIFEST.txt" "^file	$(osmesa_var OSMESA_GLU_TAR)	$(osmesa_var OSMESA_GLU_SHA256)	https://"
+expect "collect -M: LLVM's tarball" "$tmp/macos-m/SOURCES-MANIFEST.txt" "^file	$(osmesa_var OSMESA_LLVM_TAR)	$(osmesa_var OSMESA_LLVM_SHA256)	https://github\.com/llvm/"
+expect "collect -M: osmesa-install at the install's commit" "$tmp/macos-m/SOURCES-MANIFEST.txt" "^git	osmesa-install	https://github\.com/devernay/osmesa-install	$oc$"
+rm "$tmp/opt-osmesa/osmesa/osmesa-install-commit"
+SOURCE_ARCHIVE_MACPORTS_PREFIX=$tmp/opt "$script" collect -p macos -a arm64 -n "$root" -M "$tmp/opt-osmesa/osmesa:$tmp/opt-osmesa/llvm" -o "$tmp/macos-m2" -s "$tmp/macos-m2.txt" "$tmp/mac/Frameworks" > "$tmp/log-l" 2>&1 ||
+    fail "collect macos -M without a stamp" "$(cat "$tmp/log-l")"
+expect "collect -M: osmesa-install at osmesa.sh's commit, without a stamp" "$tmp/macos-m2/SOURCES-MANIFEST.txt" "^git	osmesa-install	https://github\.com/devernay/osmesa-install	$(osmesa_var OSMESA_INSTALL_COMMIT)$"
+if grep -q "No such file" "$tmp/log-l"; then fail "collect -M without a stamp: an error message" "$(cat "$tmp/log-l")"; else pass "collect -M without a stamp: no error message"; fi
+printf 'Version: 18.3.6\n' > "$tmp/opt-osmesa/osmesa/lib/pkgconfig/osmesa.pc"
+if SOURCE_ARCHIVE_MACPORTS_PREFIX=$tmp/opt "$script" collect -p macos -a arm64 -n "$root" -M "$tmp/opt-osmesa/osmesa" -o "$tmp/macos-m3" -s "$tmp/macos-m3.txt" "$tmp/mac/Frameworks" > "$tmp/log-l" 2>&1; then
+    fail "collect -M: another Mesa accepted"
+else
+    expect "collect -M: another Mesa fails" "$tmp/log-l" "collect -M: .* has Mesa 18\.3\.6, osmesa\.sh pins $(osmesa_var OSMESA_VERSION)"
+fi
+if "$script" collect -p linux -a x86_64 -n "$root" -M "$tmp/opt-osmesa/osmesa" -o "$tmp/linux-m" -s "$tmp/linux-m.txt" > "$tmp/log-l" 2>&1; then
+    fail "collect -M: accepted on Linux"
+else
+    expect "collect -M: refused on Linux" "$tmp/log-l" "collect -M: is for macOS and Windows"
+fi
 expect "collect macos: the port and its variants" "$out/SOURCES-MANIFEST.txt" "^port	x264	0\.165\.3222_0\+natron$"
 expect "collect macos: its distfile, two URLs, its size" "$out/SOURCES-MANIFEST.txt" "^file	MacPorts/x264/x264-1\.tar\.bz2	6eeb82934e69fd51e043bd8c5b0d152839638d1ce7aa4eea65a3fedcf83ff224	https://code\.videolan\.org/x264-1\.tar\.bz2 https://distfiles\.macports\.org/x264/x264-1\.tar\.bz2	848719$"
 expect "collect macos: a library without a port" "$out/SOURCES-MANIFEST.txt" "^unmapped	.*/libmystery\.dylib$"
@@ -165,6 +215,13 @@ fftar=$(MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64 bash -c 'source "$1" > /dev/n
 mkdir -p "$tmp/ucrt64/bin" "$tmp/ucrt64/ffmpeg-gpl2/bin" "$tmp/win/bin" "$tmp/db/mingw-w64-ucrt-x86_64-x264-0.165-1" \
     "$tmp/db/mingw-w64-ucrt-x86_64-natron_ffmpeg-gpl2-$ffver" "$tmp/db/mingw-w64-ucrt-x86_64-cfitsio-1~4.6.2-1"
 echo dll > "$tmp/ucrt64/bin/libx264-165.dll"
+# (Natron's static ImageMagick, which openfx-arena links: no DLL)
+impkgbuild=$root/tools/MINGW-packages/mingw-w64-imagemagick/PKGBUILD
+imver=$(MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64 bash -c 'source "$1" > /dev/null 2>&1; echo "$pkgver-$pkgrel"' _ "$impkgbuild")
+imbase=$(MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64 bash -c 'source "$1" > /dev/null 2>&1; echo "$pkgbase"' _ "$impkgbuild")
+imtar=$(MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64 bash -c 'source "$1" > /dev/null 2>&1; s=${source[0]}; s=${s%%::*}; echo "${s##*/}"' _ "$impkgbuild")
+mkdir -p "$tmp/db/mingw-w64-ucrt-x86_64-natron_imagemagick-$imver"
+printf '%%BASE%%\n%s\n' "$imbase" > "$tmp/db/mingw-w64-ucrt-x86_64-natron_imagemagick-$imver/desc"
 echo dll > "$tmp/ucrt64/ffmpeg-gpl2/bin/avcodec-62.dll"
 # a package with an epoch, and a DLL under the prefix that no package owns
 echo dll > "$tmp/ucrt64/bin/libcfitsio-10.dll"
@@ -194,6 +251,8 @@ case "\$1 \$2" in
     "-Q mingw-w64-ucrt-x86_64-x264") echo "\$2 0.165-1" ;;
     "-Q mingw-w64-ucrt-x86_64-cfitsio") echo "\$2 1:4.6.2-1" ;;
     "-Q mingw-w64-ucrt-x86_64-natron_ffmpeg-gpl2") echo "\$2 $ffver" ;;
+    "-Q mingw-w64-ucrt-x86_64-natron_imagemagick") echo "\$2 $imver" ;;
+    "-Q mingw-w64-ucrt-x86_64-osmesa") [ -n "\${STUB_OSMESA_VERSION:-}" ] || exit 1; echo "\$2 \$STUB_OSMESA_VERSION" ;;
     *) exit 1 ;;
 esac
 EOF
@@ -209,6 +268,43 @@ if [ "$(grep "^unmapped" "$out/SOURCES-MANIFEST.txt")" = "$(printf 'unmapped\t%s
     pass "collect windows: only the DLL that no package owns is unmapped"
 else
     fail "collect windows: unmapped" "$(cat "$out/SOURCES-MANIFEST.txt")"
+fi
+# -l: a package linked statically (natron_imagemagick in Arena.ofx), named without MINGW_PACKAGE_PREFIX
+if grep -q "natron_imagemagick" "$out/SOURCES-MANIFEST.txt"; then fail "collect windows: natron_imagemagick without -l"; else pass "collect windows: no static package without -l"; fi
+MINGW_PREFIX=$tmp/ucrt64 MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64 SOURCE_ARCHIVE_PACMAN_DB=$tmp/db \
+    "$script" collect -p windows -a x86_64 -n "$root" -l natron_imagemagick -o "$tmp/windows-l" -s "$tmp/windows-l.txt" "$tmp/win/bin" > "$tmp/log-l" 2>&1 ||
+    fail "collect windows -l" "$(cat "$tmp/log-l")"
+expect "collect windows -l: the package linked statically" "$tmp/windows-l/SOURCES-MANIFEST.txt" "^package	mingw-w64-ucrt-x86_64-natron_imagemagick	$imver	$imbase$"
+expect "collect windows -l: its upstream tarball" "$tmp/windows-l/SOURCES-MANIFEST.txt" "^file	MSYS2-natron/$imbase/$imtar	[0-9a-f]{64}	https://"
+expect "collect windows -l: and the owners of the bundled files" "$tmp/windows-l/SOURCES-MANIFEST.txt" "^package	mingw-w64-ucrt-x86_64-x264	0\.165-1	mingw-w64-x264$"
+if MINGW_PREFIX=$tmp/ucrt64 MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64 SOURCE_ARCHIVE_PACMAN_DB=$tmp/db \
+    "$script" collect -p windows -a x86_64 -n "$root" -l osmesa -o "$tmp/windows-l2" -s "$tmp/windows-l2.txt" "$tmp/win/bin" > "$tmp/log-l" 2>&1; then
+    fail "collect windows -l: a package that isn't installed accepted"
+else
+    expect "collect windows -l: a package that isn't installed fails" "$tmp/log-l" "collect -l: the package osmesa \(mingw-w64-ucrt-x86_64-osmesa\), linked statically, is not installed"
+fi
+# -M on Windows without a stamp: osmesa-install at the commit of Natron's osmesa package (its
+# PKGBUILD's _commit), the prebuilt archive's
+pkgbuild_commit=$(sed -n 's/^_commit=//p' "$root/tools/MINGW-packages/mingw-w64-osmesa/PKGBUILD")
+printf 'Name: osmesa\nVersion: %s\n' "$(osmesa_var OSMESA_VERSION)" > "$tmp/opt-osmesa/osmesa/lib/pkgconfig/osmesa.pc"
+osmesa_pkgver=$(sed -n 's/^_osmesa=//p' "$root/tools/MINGW-packages/mingw-w64-osmesa/PKGBUILD")-$(sed -n 's/^pkgrel=//p' "$root/tools/MINGW-packages/mingw-w64-osmesa/PKGBUILD")
+STUB_OSMESA_VERSION=$osmesa_pkgver MINGW_PREFIX=$tmp/ucrt64 MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64 SOURCE_ARCHIVE_PACMAN_DB=$tmp/db \
+    "$script" collect -p windows -a x86_64 -n "$root" -M "$tmp/opt-osmesa/osmesa" -o "$tmp/windows-m" -s "$tmp/windows-m.txt" "$tmp/win/bin" > "$tmp/log-l" 2>&1 ||
+    fail "collect windows -M" "$(cat "$tmp/log-l")"
+expect "collect windows -M: osmesa-install at the osmesa PKGBUILD's _commit" "$tmp/windows-m/SOURCES-MANIFEST.txt" "^git	osmesa-install	https://github\.com/devernay/osmesa-install	$pkgbuild_commit$"
+# (an installed osmesa package of another PKGBUILD, or none: not that commit)
+for v in 25.0.7-1 ""; do
+    if STUB_OSMESA_VERSION=$v MINGW_PREFIX=$tmp/ucrt64 MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64 SOURCE_ARCHIVE_PACMAN_DB=$tmp/db \
+        "$script" collect -p windows -a x86_64 -n "$root" -M "$tmp/opt-osmesa/osmesa" -o "$tmp/windows-m2" -s "$tmp/windows-m2.txt" "$tmp/win/bin" > "$tmp/log-l" 2>&1; then
+        fail "collect windows -M: osmesa package ${v:-not installed} accepted"
+    else
+        expect "collect windows -M: osmesa package ${v:-not installed} fails" "$tmp/log-l" "collect -M: mingw-w64-ucrt-x86_64-osmesa is ${v:-not installed}, its PKGBUILD \(.*\) is $osmesa_pkgver"
+    fi
+done
+if "$script" collect -p linux -a x86_64 -n "$root" -l ImageMagick7 -o "$tmp/linux-l" -s "$tmp/linux-l.txt" > "$tmp/log" 2>&1; then
+    fail "collect -l: accepted on Linux"
+else
+    expect "collect -l: refused on Linux" "$tmp/log" "collect -l: is for the ports and packages of a macOS or Windows package or bundle"
 fi
 
 # --- collect -S: the SDK archives (every active port; every Natron MSYS2 package)
@@ -302,6 +398,36 @@ for env in UCRT64 CLANGARM64; do
     MSYSTEM=$env MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64 "$script" collect -S -p windows -a x86_64 -n "$root" -o "$tmp/wsdk-$env" -s "$tmp/wsdk-$env.txt" > "$tmp/log" 2>&1 ||
         fail "collect -S windows $env" "$(cat "$tmp/log")"
 done
+# the osmesa package is osmesa-install's prebuilt archive: also the sources it was built from, those
+# of osmesa.sh at its PKGBUILD's _commit, without -M (nothing installed)
+for env in UCRT64 CLANGARM64; do
+    m=$tmp/wsdk-$env/SOURCES-MANIFEST.txt
+    expect "collect -S windows $env: the osmesa package's archive" "$m" "^file	MSYS2-natron/mingw-w64-osmesa-install/osmesa-install-osmesa-mesa-.*\.tar\.xz	[0-9a-f]{64}	https://github\.com/devernay/osmesa-install/releases/"
+    expect "collect -S windows $env: Mesa's tarball" "$m" "^file	$(osmesa_var OSMESA_TAR)	$(osmesa_var OSMESA_SHA256)	https://"
+    expect "collect -S windows $env: GLU's tarball" "$m" "^file	$(osmesa_var OSMESA_GLU_TAR)	$(osmesa_var OSMESA_GLU_SHA256)	https://"
+    expect "collect -S windows $env: LLVM's tarball" "$m" "^file	$(osmesa_var OSMESA_LLVM_TAR)	$(osmesa_var OSMESA_LLVM_SHA256)	https://"
+    expect "collect -S windows $env: osmesa-install at the PKGBUILD's _commit" "$m" "^git	osmesa-install	https://github\.com/devernay/osmesa-install	$pkgbuild_commit$"
+done
+# (a PKGBUILD of another Mesa than osmesa.sh's: the archive was not built from those sources)
+mkdir -p "$tmp/wnatron/tools/MINGW-packages/mingw-w64-osmesa" "$tmp/wnatron/tools/jenkins/include/scripts/pkg"
+cp "$osmesa_pins" "$tmp/wnatron/tools/jenkins/include/scripts/pkg/"
+sed 's/^_osmesa=.*/_osmesa=18.3.6/' "$root/tools/MINGW-packages/mingw-w64-osmesa/PKGBUILD" > "$tmp/wnatron/tools/MINGW-packages/mingw-w64-osmesa/PKGBUILD"
+if MSYSTEM=UCRT64 MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64 "$script" collect -S -p windows -a x86_64 -n "$tmp/wnatron" -c "$commit" -o "$tmp/wsdk-m" -s "$tmp/wsdk-m.txt" > "$tmp/log-l" 2>&1; then
+    fail "collect -S windows: an osmesa PKGBUILD of another Mesa accepted"
+else
+    expect "collect -S windows: an osmesa PKGBUILD of another Mesa fails" "$tmp/log-l" "mingw-w64-osmesa/PKGBUILD has Mesa 18\.3\.6, osmesa\.sh pins $(osmesa_var OSMESA_VERSION)"
+fi
+# (the PKGBUILD's _commit, not osmesa.sh's, and none fails)
+sed 's/^_commit=.*/_commit=0123456789abcdef0123456789abcdef01234567/' "$root/tools/MINGW-packages/mingw-w64-osmesa/PKGBUILD" > "$tmp/wnatron/tools/MINGW-packages/mingw-w64-osmesa/PKGBUILD"
+MSYSTEM=UCRT64 MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64 "$script" collect -S -p windows -a x86_64 -n "$tmp/wnatron" -c "$commit" -o "$tmp/wsdk-c" -s "$tmp/wsdk-c.txt" > "$tmp/log-l" 2>&1 ||
+    fail "collect -S windows: another osmesa _commit" "$(cat "$tmp/log-l")"
+expect "collect -S windows: osmesa-install at the PKGBUILD's own _commit" "$tmp/wsdk-c/SOURCES-MANIFEST.txt" "^git	osmesa-install	https://github\.com/devernay/osmesa-install	0123456789abcdef0123456789abcdef01234567$"
+sed '/^_commit=/d' "$root/tools/MINGW-packages/mingw-w64-osmesa/PKGBUILD" > "$tmp/wnatron/tools/MINGW-packages/mingw-w64-osmesa/PKGBUILD"
+if MSYSTEM=UCRT64 MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64 "$script" collect -S -p windows -a x86_64 -n "$tmp/wnatron" -c "$commit" -o "$tmp/wsdk-c2" -s "$tmp/wsdk-c2.txt" > "$tmp/log-l" 2>&1; then
+    fail "collect -S windows: an osmesa PKGBUILD without _commit accepted"
+else
+    expect "collect -S windows: an osmesa PKGBUILD without _commit fails" "$tmp/log-l" "collect -S: no _commit in .*mingw-w64-osmesa/PKGBUILD"
+fi
 expect "collect -S windows CLANGARM64: a git source without a name, at its commit" "$tmp/wsdk-CLANGARM64/SOURCES-MANIFEST.txt" "^git	qtbase	https://invent\.kde\.org/qt/qt/qtbase	[0-9a-f]{40}$"
 if grep -q "qtbase" "$tmp/wsdk-UCRT64/SOURCES-MANIFEST.txt"; then fail "collect -S windows UCRT64: CLANGARM64's qt5-base listed"; else pass "collect -S windows UCRT64: only its packages"; fi
 

@@ -30,6 +30,10 @@
 #   the copyright files refer to, once, in common-licenses/;
 # - an RPM (rpm): its licence files (rpm -qL), with their paths below /usr/share/licenses;
 # - an MSYS2 package (pacman, windows): PACKAGE-INFO.txt (pacman -Qi) and its share/licenses files;
+#   and always its component's texts (below), because Natron's components/README.md says under
+#   which licence the bundle conveys it (Cairo's and mpg123's LGPL-2.1 code under the GPL 3.0, as
+#   LGPL-2.1 section 3 allows), which the package's own files don't (they are only its COPYING
+#   and LGPL-2.1 texts);
 # - a MacPorts port (port, macos): the licence files among its files (port contents), with their
 #   paths below <SDK>, or PORT-INFO.txt (port info); and always its component's texts (below),
 #   because those files can be third-party ones (qt6-qtbase has only CMake scripts' COPYING);
@@ -382,6 +386,8 @@ for dir in "${libdirs[@]}"; do
                     fallback "MSYS2 package" "$pkg" "$lib" PACKAGE-INFO.txt "$(pacman_spdx_ids "$info" "$exact")"
                 fi
             fi
+            # (with its own files too: they don't say that the bundle conveys it under the GPL)
+            component_texts "$licdir/$pkg" "$lib" > /dev/null || exit 2
         # (the port of the file, not of a symlink to it: /opt/local/lib/libcrypto.3.dylib belongs
         # to the openssl stub, its target in /opt/local/libexec/openssl3 to openssl3)
         elif [ "$platform" = macos ] && command -v port > /dev/null &&

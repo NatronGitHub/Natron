@@ -626,7 +626,13 @@ The plug-in repositories' bundles
 
 openfx-io, openfx-arena, openfx-gmic and openfx-misc also publish bundles of
 their own: weekly zips on their ``natron_testing`` release, and openfx-misc
-its releases. They are GPL-2.0-or-later and bundle, or compile in, code
+its releases. They are GPL-2.0-or-later (openfx-gmic is CeCILL-C or CeCILL
+2.0 (dual), conveyed under GPL-3.0 because it includes G'MIC filters under
+GPL-3.0; its GPL build leaves out the filters whose licences add further
+restrictions to GPL-3.0, under CC BY-NC-SA and CC BY-SA 3.0, and keeps seven
+CeCILL-B community files, whose credit requirement it takes as
+author-attribution terms that GPL-3.0 section 7(b) allows; CeCILL-C in its
+COMMERCIAL builds) and bundle, or compile in, code
 whose licence requires its source: FFmpeg, LibRaw with its GPL demosaic
 packs and libheif (openfx-io); poppler, SoX, librsvg, Cairo, Pango and GLib
 (openfx-arena); G'MIC and CImg (openfx-gmic, openfx-misc). Their source
@@ -654,28 +660,60 @@ already has, before it strips and zips the bundle:
   Natron checkout as ``-n``: ``collect`` finds the sources of Natron's own
   MSYS2 packages through that checkout's ``tools/MINGW-packages``, and takes
   MSYS2's source package for a package of another version.
+- A port or package that the bundle links statically owns no bundled file,
+  so ``collect`` can't find it: the job names it with ``-l`` (macOS: the
+  port, such as ``ImageMagick7``, the ``+natron`` variant that openfx-arena
+  links; Windows: the package, with or without its ``MINGW_PACKAGE_PREFIX``,
+  such as ``natron_imagemagick``), and ``collect`` lists it with its
+  sources, as for a port or package that owns a bundled file, or fails if
+  it isn't installed. This replaces mapping a copy of one of the
+  port's or package's own files into the bundle to get it listed. Natron's
+  own packages do the same for openfx-arena's ImageMagick and, on Windows,
+  for Shadertoy's OSMesa package.
+- OSMesa and its LLVM, which Shadertoy links statically, are not MacPorts
+  ports on macOS (osmesa-install builds them in ``/opt/osmesa`` and
+  ``/opt/llvm``), and Natron's Windows ``osmesa`` package is osmesa-install's
+  prebuilt archive. ``-M <osmesa dir>[:<llvm dir>]`` lists their sources as the
+  Linux SDK does: the Mesa, GLU and LLVM tarballs that
+  ``tools/jenkins/include/scripts/pkg/osmesa.sh`` pins, and osmesa-install
+  at the commit that built them (the ``osmesa-install-commit`` stamp of the
+  macOS install, the ``_commit`` of the Windows package's ``PKGBUILD``).
+  ``collect`` fails if the installed Mesa or
+  LLVM is another version. Shadertoy is GPL, so their source is part of
+  its corresponding source, although their own licences (MIT, Apache 2.0)
+  don't require it. Natron's macOS and Windows packages and the macOS SDK
+  archive pass it. The Windows package repository zip (``collect -S -p
+  windows``) lists the same sources for its ``osmesa`` package without
+  ``-M``, at the ``PKGBUILD``'s ``_commit``, checked against the versions in
+  that ``PKGBUILD``.
 - A bundle built without Natron's SDK (MSVC, a distribution's packages)
   gives ``-N``: no package is listed, and every bundled library is
   ``unmapped`` unless an ``-x`` expression matches it (a library whose
   licence needs no source, such as Microsoft's ``vcomp140.dll``). On Linux,
   a plug-in bundle needs ``-K`` or ``-N``.
-- A source that the build downloads (G'MIC's tarball, CImg's ``CImg.h``),
-  and the source of a library that it links statically (zlib and libpng in
-  openfx-gmic), are given with ``-f``, a file of
-  ``<name><TAB><sha256><TAB><urls>[<TAB><size>]`` lines; a git tree that it
-  builds from (a vcpkg checkout) with ``-g``. The sha256 is that of the file
-  that the build used. The name is its path on the mirror, whose files never
-  change content, so it carries the version (``gmic_<version>.tar.gz``, or a
-  folder ``<name>/<commit>/``, as ``CImg/<commit>/CImg.h``), and
-  ``collect`` refuses the folders of the other sources (``git/``,
-  ``MacPorts/``, ``MSYS2*``, ``sha256-*``, the packages' folders).
+- A source that the build downloads itself, outside the SDK's ports and
+  packages (G'MIC's tarball, CImg's ``CImg.h``), is given with ``-f``, a
+  file of ``<name><TAB><sha256><TAB><urls>[<TAB><size>]`` lines; a git tree
+  that it builds from (the vcpkg checkout that builds the zlib and libpng
+  that openfx-gmic's MSVC bundle links statically) with ``-g``. The sha256
+  is that of the file that the build used. The name is its path on the
+  mirror, whose files never change content, so it carries the version
+  (``gmic_<version>.tar.gz``, or a folder ``<name>/<commit>/``, as
+  ``CImg/<commit>/CImg.h``), and ``collect`` refuses the folders of the
+  other sources (``git/``, ``MacPorts/``, ``MSYS2*``, ``sha256-*``, the
+  packages' folders). A library linked statically from a port or package of
+  the SDK is named with ``-l``, and OSMesa with ``-M`` (above), not with
+  ``-f``: ``collect`` then lists the sources of the port or package that was
+  installed, and checks that it is.
 - ``check-static-lgpl.sh`` runs on the bundle before it is stripped.
 - The bundle's licence notices give the GPL-3.0 text and, for each
   LGPL-2.1-only library (Cairo, mpg123), the line of
   ``tools/license/components/README.md`` that conveys it under GPL-3.0, as
-  Natron's packages do (``collect_bundled_licenses.sh`` copies them): the
-  rules above, which allow the source on SourceForge, hold for the bundles
-  only then.
+  Natron's packages do (``collect_bundled_licenses.sh`` copies them into
+  the folder of each library of Natron's Linux SDK, MSYS2 package or
+  MacPorts port, also when the package or port ships licence files of its
+  own): the rules above, which allow the source on SourceForge, hold for the
+  bundles only then.
 
 The bundle's archive has ``SOURCES.txt`` at its root and the ``collect -o``
 directory as ``sources/``. Its release has the same ``SOURCES.txt`` next to
