@@ -39,7 +39,9 @@ users=$(find "$1" -type f \( -perm -u+x -o -name '*.dylib' -o -name '*.so' \) -p
     LC_ALL=C xargs -0 file -N -F $'\t' |
     LC_ALL=C awk -F '\t' '$2 ~ /Mach-O/ && $1 !~ / \(for architecture [^)]*\):?$/ {print $1}' |
     while IFS= read -r f; do
-        if otool -L "$f" | grep -qE 'libssl\.3\.dylib|libcrypto\.3\.dylib'; then echo "$f"; fi
+        # grep reads all of otool's output: grep -q could exit first and kill otool with SIGPIPE,
+        # which pipefail would report as no match
+        if otool -L "$f" | grep -E 'libssl\.3\.dylib|libcrypto\.3\.dylib' > /dev/null; then echo "$f"; fi
     done)
 if [ -n "$users" ]; then
     echo "Error: these binaries link OpenSSL 3 (rebuild them against OpenSSL 4, see INSTALL_MACOS.md):"
