@@ -908,3 +908,93 @@ TEST(Settings, PreferenceStatesSurviveRestoreDefaults)
 #endif
     }
 }
+
+#if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
+namespace {
+// Turns saving the settings on, and when destroyed, also after a failed ASSERT, off again (the Tests binary runs
+// with --no-settings, and the next tests must not write the user's settings)
+class SaveSettingsOn
+{
+public:
+    explicit SaveSettingsOn(const SettingsPtr& settings)
+        : _settings(settings)
+    {
+        _settings->setSaveSettings(true);
+    }
+
+    SaveSettingsOn(const SaveSettingsOn&) = delete;
+    SaveSettingsOn& operator=(const SaveSettingsOn&) = delete;
+
+    ~SaveSettingsOn()
+    {
+        _settings->setSaveSettings(false);
+    }
+
+private:
+    SettingsPtr _settings;
+};
+} // anonymous namespace
+#endif
+
+// "Use the new default appearance" at startup (Settings::restoreDefaultAppearance()) resets every colour of
+// Preferences > Appearance, which are on its sub-pages (Main Window, Curve Editor, Node Graph, Script Editor...),
+// through the usual change notification, which refreshes what shows each colour (the stylesheet, the Script Editor,
+// the widgets that paint with it, the node graph), and saves them, so that the next launch keeps them. It reset only
+// the colours directly on the Appearance page (there are none), without notification, and saved nothing.
+TEST(Settings, RestoreDefaultAppearanceResetsNotifiesAndSavesTheColors)
+{
+    ASSERT_TRUE( appPTR );
+    SettingsPtr settings = appPTR->getCurrentSettings();
+    ASSERT_TRUE( bool(settings) );
+    ASSERT_FALSE( settings->getSaveSettings() );
+
+    // one colour of each kind: stylesheet, painted, Script Editor (the Script Editor page has the Appearance page
+    // as parent without being one of its children), node graph
+    std::vector<KnobColorPtr> colors;
+    for (const char * name : {"sunken", "curveEditorBG", "keywordColor", "currentLineColor", "linkColor"}) {
+        KnobColorPtr knob = settings->getKnobByNameAndType<KnobColor>(name);
+        ASSERT_TRUE( bool(knob) ) << name;
+        colors.push_back(knob);
+    }
+    std::map<KnobI*, int> notified;
+    QMetaObject::Connection connection = QObject::connect( settings.get(), &Settings::settingChanged,
+                                                           [&notified](KnobI* knob) { ++notified[knob]; } );
+
+#if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
+    // the settings file in a temporary directory, with saving on (see RestoreDefaultKeepsSettingsFileWithNoSettings)
+    QTemporaryDir configDir;
+    ASSERT_TRUE( configDir.isValid() );
+    QSettings::setPath( QSettings::NativeFormat, QSettings::UserScope, configDir.path() );
+    NativeSettingsPathRestorer pathRestorer;
+    SaveSettingsOn saving(settings);
+#endif
+    for (const KnobColorPtr& knob : colors) {
+        for (int j = 0; j < knob->getDimension(); ++j) {
+            const double def = knob->getDefaultValue(j);
+            ignore_result( knob->setValue(def > 0.5 ? def - 0.25 : def + 0.25, ViewSpec::all(), j) );
+        }
+    }
+    notified.clear();
+
+    settings->restoreDefaultAppearance();
+    QObject::disconnect(connection);
+
+    for (const KnobColorPtr& knob : colors) {
+        for (int j = 0; j < knob->getDimension(); ++j) {
+            EXPECT_EQ( knob->getDefaultValue(j), knob->getValue(j) ) << knob->getName() << "." << knob->getDimensionName(j);
+        }
+        EXPECT_GT( notified[knob.get()], 0 ) << knob->getName() << " reset without notification";
+    }
+    EXPECT_FALSE( settings->isDefaultAppearanceOutdated() );
+
+#if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
+    QSettings qsettings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
+    for (const KnobColorPtr& knob : colors) {
+        for (int j = 0; j < knob->getDimension(); ++j) {
+            const QString key = QString::fromStdString( knob->getName() + "." + knob->getDimensionName(j) );
+            ASSERT_TRUE( qsettings.contains(key) ) << key.toStdString() << " not saved";
+            EXPECT_EQ( knob->getDefaultValue(j), qsettings.value(key).toDouble() ) << key.toStdString();
+        }
+    }
+#endif
+}

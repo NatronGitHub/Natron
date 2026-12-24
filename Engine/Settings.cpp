@@ -4383,20 +4383,33 @@ Settings::isDefaultAppearanceOutdated() const
 void
 Settings::restoreDefaultAppearance()
 {
-    std::vector<KnobIPtr> children = _appearanceTab->getChildren();
+    // the colours of the Appearance page are on its sub-pages (Main Window, Curve Editor, Dope Sheet,
+    // Node Graph, Script Editor): the knobs whose page is the Appearance page or one of its sub-pages
+    std::vector<KnobI*> resetKnobs;
+    const std::vector<KnobIPtr>& knobs = getKnobs();
 
-    for (std::size_t i = 0; i < children.size(); ++i) {
-        KnobColor* isColorKnob = dynamic_cast<KnobColor*>( children[i].get() );
-        if ( isColorKnob && isColorKnob->isSimplified() ) {
-            isColorKnob->blockValueChanges();
-            for (int j = 0; j < isColorKnob->getDimension(); ++j) {
-                isColorKnob->resetToDefaultValue(j);
-            }
-            isColorKnob->unblockValueChanges();
+    for (std::size_t i = 0; i < knobs.size(); ++i) {
+        KnobColor* isColorKnob = dynamic_cast<KnobColor*>( knobs[i].get() );
+        if ( !isColorKnob || !isColorKnob->isSimplified() ) {
+            continue;
         }
+        bool inAppearance = false;
+        for (KnobIPtr parent = isColorKnob->getParentKnob(); parent && !inAppearance; parent = parent->getParentKnob()) {
+            inAppearance = ( parent == _appearanceTab );
+        }
+        if (!inAppearance) {
+            continue;
+        }
+        // the changes go through onKnobValueChanged(), which refreshes what shows the colour (the stylesheet,
+        // the Script Editor, the widgets that paint with it, the node graph), once for all of them
+        for (int j = 0; j < isColorKnob->getDimension(); ++j) {
+            isColorKnob->resetToDefaultValue(j);
+        }
+        resetKnobs.push_back(isColorKnob);
     }
     _defaultAppearanceOutdated = false;
-    appPTR->reloadStylesheets();
+    // the new default appearance is kept at the next launch
+    saveSettings(resetKnobs, false, false);
 }
 
 std::string
