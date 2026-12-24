@@ -3,8 +3,10 @@ name: macOS DMG publishing
 # What follows the build of the macOS DMG of one architecture (macos_dmg.yml), once it is built:
 # its tests on macOS 15, and its publishing. Called by macos_arm64.yml and macos_x86_64.yml with
 # their architecture, after their build job (macos_dmg.yml), whatever its tests gave, as long as
-# the DMG was built. Not part of macos_dmg.yml, which macos_sdk_build.yml also calls, with read
-# permissions only: these jobs need contents: write, and must never run for an SDK build.
+# the DMG was built; on an unchanged week (no build), on the natron-weekly DMG of the build key,
+# with build_ok false: only the macOS 15 tests run. Not part of macos_dmg.yml, which
+# macos_sdk_build.yml also calls, with read permissions only: these jobs need contents: write, and
+# must never run for an SDK build.
 #
 # test-macos15, macos15: Natron-Tests on macOS 15 as well, after the latest runner's (in
 #   macos_dmg.yml): nice-to-have when GitHub has no runner for it, blocking when it runs. The
@@ -37,11 +39,11 @@ on:
         type: boolean
         required: true
       sdk:
-        description: 'The SDK that built the DMG (macos_dmg.yml), for the build key'
+        description: 'The SDK that built the DMG (macos_dmg.yml), checked against the build key'
         type: string
         required: true
       key_inputs:
-        description: 'The NAME=VALUE lines of the build key (natron_key.yml)'
+        description: 'The NAME=VALUE lines of the build key of the DMG (macos_inputs of natron_key.yml: its sdk.macos-<arch> and osmesa included)'
         type: string
         required: true
       build_date:
@@ -167,7 +169,6 @@ jobs:
             .github/workflows/version_feed.sh
             Global/Macros.h
             .github/workflows/sdk_release.sh
-            tools/jenkins/macos-release.sh
             tools/license/source-archive.sh
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8
@@ -199,11 +200,11 @@ jobs:
           done
           failures=()
           [ ! -f "assets/$build-unit_tests_failures.zip" ] || failures=("assets/$build-unit_tests_failures.zip")
-          # the build key, recorded only (the callers never skip), uploaded last
-          # (the inputs of the key job, plus the SDK and osmesa-install)
-          printf '%s\n' "$KEY_INPUTS" "sdk.macos-$ARCH=$SDK" \
-            "osmesa=$(sed -n 's/^NATRON_OSMESA_INSTALL_COMMIT=//p' tools/jenkins/macos-release.sh)" |
-            .github/workflows/sdk_release.sh key -i "assets/$build-build-inputs.txt" > "assets/$build-build-key.txt"
+          # the build key (natron_key.yml's macos job, which a scheduled run with the same key
+          # skips on), uploaded last; the SDK that built the DMG must be the key's
+          grep -qxF "sdk.macos-$ARCH=$SDK" <<< "$KEY_INPUTS" ||
+            { echo "::error::the DMG was built with $SDK, not the SDK of the build key:"; echo "$KEY_INPUTS"; exit 1; }
+          .github/workflows/sdk_release.sh key -i "assets/$build-build-inputs.txt" <<< "$KEY_INPUTS" > "assets/$build-build-key.txt"
           key=("assets/$build-build-inputs.txt" "assets/$build-build-key.txt")
           # the macOS 15 results (none if that job got no runner)
           m15=()
