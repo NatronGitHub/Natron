@@ -288,7 +288,12 @@ Layout, under ``Third_Party/Sources``:
   first build of the commit for that platform, and are never replaced: a
   later build of the same commit (a rolling job's weekly rebuild) has its
   upstream files on the mirror, and its own manifest only in its package's
-  ``SOURCES-MANIFEST.txt``;
+  ``SOURCES-MANIFEST.txt``. ``<platform>`` is ``linux-<arch>``,
+  ``macos-<arch>`` or ``windows-<arch>`` for the packages, and
+  ``<platform>-sdk-<arch>`` for an SDK; the qt6 SDKs of Linux and macOS are
+  ``linux-qt6-sdk-<arch>`` and ``macos-qt6-sdk-<arch>``, so that the two
+  SDKs built from one commit keep a manifest each (Windows has one package
+  repository for both flavours);
 - ``<repo>-<commit>/``: the same, for each commit of a plug-in repository
   (openfx-io, openfx-arena, openfx-gmic, openfx-misc) that has bundles of
   its own (see "The plug-in repositories' bundles" below).
@@ -449,10 +454,10 @@ copy's ``SOURCES-MANIFEST-<platform>.txt`` gives the paths on that copy.
    at the commit to be dispatched: in a clone at that commit (``git -C
    <Natron clone> fetch origin <commit>`` and a checkout of it), list it
    for both architectures without building anything, stage it and upload
-   it::
+   it (``SDK_FLAVOUR=qt6`` for a qt6 image; qt5 is the default)::
 
       for a in x86_64 aarch64; do
-          tools/license/source-archive.sh collect -S -p linux -a "$a" -n . \
+          SDK_FLAVOUR=qt5 tools/license/source-archive.sh collect -S -p linux -a "$a" -n . \
               -o /tmp/sdk-sources-$a -s /tmp/sdk-sources-$a/SOURCES.txt
       done
       tools/license/source-archive.sh stage -n . -o /tmp/sdk-stage -u <user> \
@@ -464,7 +469,8 @@ copy's ``SOURCES-MANIFEST-<platform>.txt`` gives the paths on that copy.
    ``linux_sdk.yml`` lists the source of its commit the same way and runs
    ``source-archive.sh staged`` on it: read-only, over HTTPS, without an
    account, it fails, and nothing is built, unless the mirror has the
-   folder's ``SOURCES-MANIFEST-linux-sdk-<arch>.txt`` of both architectures
+   folder's ``SOURCES-MANIFEST-linux-sdk-<arch>.txt`` (qt6:
+   ``SOURCES-MANIFEST-linux-qt6-sdk-<arch>.txt``) of both architectures
    and they list every source of the commit's list. A commit pushed after the
    staging needs its own folder (the upstream files are shared: only the
    folder is new). For

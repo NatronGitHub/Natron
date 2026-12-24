@@ -1,0 +1,25 @@
+--- Portfile.orig	2026-12-17 12:01:24
++++ Portfile	2026-12-17 12:01:24
+@@ -67,7 +67,10 @@
+         port:py${python.version}-packaging \
+         port:py${python.version}-setuptools
+ 
+-    set essential_modules "Core,Gui,Widgets,Help,Network,Concurrent,DBus,Designer,OpenGL,OpenGLWidgets,PrintSupport,Qml,Quick,QuickControls2,QuickTest,QuickWidgets,Xml,Test,Sql,Svg,SvgWidgets,UiTools"
++    # Natron: only the modules of the Qt modules that Natron's packages ship
++    # (tools/jenkins/qt-modules.sh): no Help, Designer, Qml, Quick*, Test, Sql, Svg, SvgWidgets.
++    # PySide6 still builds libpyside6qml, since qttools pulls in qtdeclarative.
++    set essential_modules "Core,Gui,Widgets,Network,Concurrent,DBus,OpenGL,OpenGLWidgets,PrintSupport,Xml,UiTools"
+     set python.branch [string index ${python.version} 0].[string range ${python.version} 1 end]
+     set internal_install_dir \
+         ${worksrcpath}/build/qfp-py${python.branch}-qt${version}-64bit-release/install
+@@ -249,7 +252,9 @@
+             qt5compat
+     }
+ 
+-    default_variants    +addonmodules +extracmakepcfiles
++    # Natron: no addon modules (Qt Location, 3D, Charts, WebView, ...: not shipped); the CMake
++    # packages in ${prefix}/lib/cmake, which Natron's CMake build finds
++    default_variants    +extracmakepcfiles
+     livecheck.type      none
+ } else {
+     livecheck.type      regex

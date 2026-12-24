@@ -2,7 +2,7 @@
 
 pkgname="${MINGW_PACKAGE_PREFIX}-natron-build-deps-common"
 pkgver=2026.11
-pkgrel=9
+pkgrel=10
 pkgdesc="Minimal package set for building Natron installer for any version of Qt"
 url="https://natrongithub.github.io/"
 arch=("any")
@@ -18,8 +18,8 @@ depends=(
   "${MINGW_PACKAGE_PREFIX}-cmake"
   "${MINGW_PACKAGE_PREFIX}-ninja"
   "${MINGW_PACKAGE_PREFIX}-wget"
-  # Natron deps
-  "${MINGW_PACKAGE_PREFIX}-boost"
+  # Natron deps (Boost: natron_boost, the VFX Reference Platform's 1.91, not MSYS2's newer boost)
+  "${MINGW_PACKAGE_PREFIX}-natron_boost"
   "${MINGW_PACKAGE_PREFIX}-cairo"
   # Google Test, for Natron's Tests.exe (build-Windows-installer.sh doesn't ship libgtest.dll)
   "${MINGW_PACKAGE_PREFIX}-gtest"

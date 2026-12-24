@@ -13,12 +13,23 @@
 # release was built with, which the retention of the SDK releases never deletes, with every SDK
 # that a line pins.
 #
+# Two SDK flavours, each with its own lines (SDK_FLAVOUR of macos_sdk.sh and linux_sdk.sh, by
+# default the branch's: release-ref.sh natron_sdk_flavour): qt5 (Qt 5.15, PySide2, Python 3.11),
+# the SDKs of RB-2.6, whose platform fields are
+# macos-<arch> and linux-<arch>; and qt6 (Qt 6.12, PySide6, Python 3.13), for RB-2.7's Qt 6 builds,
+# whose platform fields are macos-qt6-<arch> and linux-qt6-<arch>, and ids natron-sdk-macos-qt6-...
+# and natron-sdk-linux-qt6-.... Each flavour's key hashes only the files of its own SDK, so a change
+# of one flavour leaves the other's pins fresh. The qt6 lines are RB-2.7's ("RB-2.7 macos-qt6-arm64
+# ..."): added here, on RB-2.6, by a pull request, as every newer branch's lines. Until they are,
+# RB-2.7's qt5 lines pin the same SDKs as RB-2.6's, and every re-pin of RB-2.6's qt5 lines changes
+# them too; they are removed in the pull request that adds the qt6 lines.
+#
 # macOS: macos_sdk_build.yml (macos_sdk.sh pin ARCH), the asset <id>.tar.zst of the macos-sdk
 # release, or the artifact <id> of the run that built it (the last field of <id>).
-# Linux: linux_sdk.yml (linux_sdk.sh pin ARCH), "<branch> linux-<arch> <SDK id> <image digest>":
-# the image ghcr.io/natrongithub/natron-sdk-rockylinux9@sha256:<image digest> (its tag that is
-# never moved: linux_sdk.sh tag ARCH ID), and, for RB-2.6's lines, the asset <id>.tar.zst of the
-# linux-sdk release.
+# Linux: linux_sdk.yml (linux_sdk.sh pin ARCH), "<branch> linux[-qt6]-<arch> <SDK id> <image
+# digest>": the image ghcr.io/natrongithub/natron-sdk-rockylinux9@sha256:<image digest> (its tag
+# that is never moved: linux_sdk.sh tag ARCH ID), and, for RB-2.6's qt5 lines and every qt6 line,
+# the asset <id>.tar.zst of the linux-sdk release.
 RB-2.6 macos-arm64 natron-sdk-macos-arm64-9dbb8b7c10836769-20261224-51486914270 96a66c14d193f11e22501efe2137da374322ca51da5e4436717194bf2bb9317c
 RB-2.6 macos-x86_64 natron-sdk-macos-x86_64-9dbb8b7c10836769-20261224-51486914270 a15989f9c5cb38a1c365f830bc02badc370b6de6b06537ab8f85196e5a3385c8
 RB-2.6 linux-x86_64 natron-sdk-linux-x86_64-0b7e563d4428abf0-20261224-51554660264 f267821c2de695d6e97f7b6869e380840b769badcab1b07b6ca2dba0e6fd7abd

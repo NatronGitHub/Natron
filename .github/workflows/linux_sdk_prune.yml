@@ -1,6 +1,6 @@
 name: Linux SDK stage prune
 
-# Deletes the stage images of the Linux SDK (ghcr.io/<owner>/natron-sdk-rockylinux9:<key>-<arch>-stage<N>,
+# Deletes the stage images of the Linux SDK (ghcr.io/<owner>/natron-sdk-rockylinux9:<key>-<arch>-stage<N>, <key> the image key,
 # linux_sdk_stage.yml) from the registry: linux_sdk.sh delete-stages. Only the next stage of the same
 # build reads a stage, and the stages carry no directions to their source.
 # - linux_sdk.yml calls it once its final images are pushed: the stages of its key, and the stages of
@@ -20,7 +20,7 @@ on:
   workflow_call:
     inputs:
       key:
-        description: 'The SDK definition key (linux_sdk.sh key) whose stages are deleted whatever their age'
+        description: 'The image key (linux_sdk.sh image-key: the definition key, after qt6- for qt6) whose stages are deleted whatever their age'
         type: string
         default: ''
       min_age_days:

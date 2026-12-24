@@ -357,6 +357,14 @@ expect "collect -S macos: every active port" "$out/SOURCES-MANIFEST.txt" "^port	
 expect "collect -S macos: the SDK's platform" "$out/SOURCES-MANIFEST.txt" "^platform	macos-sdk-arm64$"
 expect "collect -S macos: SOURCES.txt says \"archive\"" "$out/SOURCES.txt" "^ +archive, as the build wrote it\)"
 expect "collect -S macos: SOURCES.txt says \"every port\"" "$out/SOURCES.txt" "and patches of every port$"
+# the qt6 SDK of the same commit: a platform of its own, so that its SOURCES-MANIFEST-<platform>.txt
+# and sources archive in Natron-<commit>/ don't replace the qt5 SDK's
+SDK_FLAVOUR=qt6 "$script" collect -S -p macos -a arm64 -n "$root" -o "$tmp/macos-qt6-sdk" -s "$tmp/macos-qt6-sdk/SOURCES.txt" > "$tmp/log" 2>&1 ||
+    fail "collect -S macos qt6" "$(cat "$tmp/log")"
+expect "collect -S macos qt6: the qt6 SDK's platform" "$tmp/macos-qt6-sdk/SOURCES-MANIFEST.txt" "^platform	macos-qt6-sdk-arm64$"
+expect "collect -S macos qt6: SOURCES.txt names the qt6 SDK's manifest" "$tmp/macos-qt6-sdk/SOURCES.txt" "SOURCES-MANIFEST-macos-qt6-sdk-arm64\.txt"
+s=0; SDK_FLAVOUR=qt7 "$script" collect -S -p macos -a arm64 -n "$root" -o "$tmp/macos-qt7-sdk" -s "$tmp/qt7.txt" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "SDK_FLAVOUR is qt5 or qt6, not qt7" "$tmp/log"; then pass "collect: an unknown SDK_FLAVOUR is refused"; else fail "collect SDK_FLAVOUR=qt7: status $s" "$(cat "$tmp/log")"; fi
 expect "collect macos: a package's SOURCES.txt says \"every bundled library\"" "$tmp/mac/SOURCES.txt" "and patches of every bundled library$"
 expect "collect -S macos: a version with a \"-\", a default variant negated" "$out/SOURCES-MANIFEST.txt" "^file	MacPorts/ImageMagick7/ImageMagick-7\.1\.2-37\.tar\.xz	c90991757eaff744e6a03be56a6ecbce5d72447f009b1e2e742edaabfab4137f	https://github\.com/ImageMagick-7\.1\.2-37\.tar\.xz	10368160$"
 sed 's/"-q variants ImageMagick7")/"-q variants none")/' "$tmp/bin/port" > "$tmp/port-conflict"
@@ -475,6 +483,10 @@ else
 fi
 expect "collect -S windows CLANGARM64: a git source without a name, at its commit" "$tmp/wsdk-CLANGARM64/SOURCES-MANIFEST.txt" "^git	qtbase	https://invent\.kde\.org/qt/qt/qtbase	[0-9a-f]{40}$"
 if grep -q "qtbase" "$tmp/wsdk-UCRT64/SOURCES-MANIFEST.txt"; then fail "collect -S windows UCRT64: CLANGARM64's qt5-base listed"; else pass "collect -S windows UCRT64: only its packages"; fi
+# Windows has one package repository for both flavours: one name
+SDK_FLAVOUR=qt6 MSYSTEM=UCRT64 MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64 "$script" collect -S -p windows -a x86_64 -n "$root" -o "$tmp/wsdk-qt6" -s "$tmp/wsdk-qt6.txt" > "$tmp/log" 2>&1 ||
+    fail "collect -S windows qt6" "$(cat "$tmp/log")"
+expect "collect -S windows qt6: the one package repository's platform" "$tmp/wsdk-qt6/SOURCES-MANIFEST.txt" "^platform	windows-sdk-x86_64$"
 
 # --- collect -i: a plug-in repository's own bundle (openfx-io, ...)
 pc=0123456789abcdef0123456789abcdef01234567
@@ -495,6 +507,12 @@ expect "collect -K: the SDK" "$out/SOURCES-MANIFEST.txt" "^sdk	Natron-$sc0	linux
 expect "collect -K: the SDK's tarballs" "$out/SOURCES-MANIFEST.txt" "^file	ffmpeg-8\.0\.tar\.xz	0{63}1	https://"
 expect "collect -K: the SDK's git sources" "$out/SOURCES-MANIFEST.txt" "^git	osmesa-install	https://github\.com/devernay/osmesa-install	$sc0$"
 if [ "$(grep -c '^file' "$out/SOURCES-MANIFEST.txt")" = 1 ]; then pass "collect -K: no listing of NATRON_SRC's SDK"; else fail "collect -K: other files" "$(cat "$out/SOURCES-MANIFEST.txt")"; fi
+# -K: a qt6 SDK archive's sources
+mkdir -p "$tmp/sdk-src-qt6"
+sed 's/^platform	linux-sdk-x86_64$/platform	linux-qt6-sdk-x86_64/' "$tmp/sdk-src/SOURCES-MANIFEST.txt" > "$tmp/sdk-src-qt6/SOURCES-MANIFEST.txt"
+"$script" collect -p linux -a x86_64 -n "$root" -i "openfx-io-$pc" -K "$tmp/sdk-src-qt6" -o "$tmp/plugin-linux-qt6" -s "$tmp/plugin-linux-qt6.SOURCES.txt" > "$tmp/log" 2>&1 ||
+    fail "collect -i -K linux qt6" "$(cat "$tmp/log")"
+expect "collect -K: a qt6 SDK" "$tmp/plugin-linux-qt6/SOURCES-MANIFEST.txt" "^sdk	Natron-$sc0	linux-qt6-sdk-x86_64$"
 expect "collect -i: SOURCES.txt names the plug-in's bundle" "$tmp/plugin-linux.SOURCES.txt" "^openfx-io \(development build\), commit $pc, linux-x86_64 bundle:$"
 expect "collect -i: SOURCES.txt points to the plug-in's folder" "$tmp/plugin-linux.SOURCES.txt" "^  https://sourceforge\.net/projects/natron/files/Third_Party/Sources/openfx-io-$pc/$"
 expect "collect -i: the plug-in's source archive" "$tmp/plugin-linux.SOURCES.txt" "^      openfx-io at this commit, with its submodules and build scripts$"
@@ -575,7 +593,7 @@ printf 'a.tar.gz\t-\thttps://x/a.tar.gz\n' > "$tmp/bad-nosha.txt"
 refused "collect -f: a source without its sha256 is refused" "not \"<name>" -N -p linux -a x86_64 -n "$root" -i "openfx-io-$pc" -f "$tmp/bad-nosha.txt" -o "$tmp/r3" -s "$tmp/r3.txt"
 refused "collect: -S with -i is refused" "no -i, -K or -N" -S -p windows -a x86_64 -n "$root" -i "openfx-io-$pc" -o "$tmp/r4" -s "$tmp/r4.txt"
 refused "collect: -S with -N is refused" "no -i, -K or -N" -S -N -p windows -a x86_64 -n "$root" -o "$tmp/r4" -s "$tmp/r4.txt"
-refused "collect -K: another architecture's SDK is refused" "is not the linux-sdk-aarch64 SDK's" -K "$tmp/sdk-src" -p linux -a aarch64 -n "$root" -i "openfx-io-$pc" -o "$tmp/r7" -s "$tmp/r7.txt"
+refused "collect -K: another architecture's SDK is refused" "is not the linux-sdk-aarch64 or linux-qt6-sdk-aarch64 SDK's" -K "$tmp/sdk-src" -p linux -a aarch64 -n "$root" -i "openfx-io-$pc" -o "$tmp/r7" -s "$tmp/r7.txt"
 refused "collect -K: off Linux is refused" "-K is for the Linux SDK archive" -K "$tmp/sdk-src" -p windows -a x86_64 -n "$root" -i "openfx-io-$pc" -o "$tmp/r8" -s "$tmp/r8.txt" "$tmp/msvc"
 refused "collect -K: a directory without a manifest, without an awk error" "^Error: collect -K: .* has no SOURCES-MANIFEST\.txt$" -K "$tmp/msvc" -p linux -a x86_64 -n "$root" -i "openfx-io-$pc" -o "$tmp/r9" -s "$tmp/r9.txt"
 if grep -q awk "$tmp/log"; then fail "collect -K without a manifest: an awk error" "$(cat "$tmp/log")"; else pass "collect -K without a manifest: one error"; fi
@@ -583,7 +601,7 @@ refused "collect -i -p linux without -K or -N is refused" "give the SDK archive'
 refused "collect -i: Natron's own id is refused" "is for a plug-in repository" -N -p linux -a x86_64 -n "$root" -i "Natron-$pc" -o "$tmp/r11" -s "$tmp/r11.txt"
 refused "collect: a missing bundled directory is refused" "no directory $tmp/nowhere" -N -p windows -a x86_64 -n "$root" -i "openfx-io-$pc" -o "$tmp/r12" -s "$tmp/r12.txt" "$tmp/nowhere"
 refused "collect: -N with -K is refused" "-N \(no SDK\) and -K" -N -K "$tmp/sdk-src" -p linux -a x86_64 -n "$root" -i "openfx-io-$pc" -o "$tmp/r5" -s "$tmp/r5.txt"
-refused "collect -K: a package's manifest is refused" "is not the linux-sdk-x86_64 SDK's" -K "$tmp/plugin-linux" -p linux -a x86_64 -n "$root" -i "openfx-io-$pc" -o "$tmp/r6" -s "$tmp/r6.txt"
+refused "collect -K: a package's manifest is refused" "is not the linux-sdk-x86_64 or linux-qt6-sdk-x86_64 SDK's" -K "$tmp/plugin-linux" -p linux -a x86_64 -n "$root" -i "openfx-io-$pc" -o "$tmp/r6" -s "$tmp/r6.txt"
 
 # --- stage: a made-up commit, with a submodule, and made-up upstream files
 git init -q "$tmp/sub" && echo sub > "$tmp/sub/s.txt" && git -C "$tmp/sub" add s.txt && git -C "$tmp/sub" -c user.name=t -c user.email=t@t commit -q -m s

@@ -4,10 +4,11 @@ name: Linux SDK stage
 # aarch64, called by linux_sdk.yml. The SDK takes longer than the 6 hours a GitHub-hosted job
 # may run on a 4-CPU runner, so its Dockerfile is split into stages (split-stages.sh), each built by
 # one job and pushed to ghcr.io as <image>:<hash>-<arch>-stage<N>; the last job ("final") makes the
-# SDK image, <image>:<hash>-<arch>, after which linux_sdk.yml deletes the stage images (delete_stages,
-# linux_sdk_prune.yml).
-# The stages reuse the layers of the earlier builds (registry cache <image>:buildcache-<arch>-<stage>),
-# unless the base image (rockylinux/rockylinux:9) changed.
+# SDK image, <image>:<hash>-<arch> (hash: the image key, linux_sdk.sh image-key, qt6-<key> for the
+# qt6 flavour), after which linux_sdk.yml deletes the stage images (delete_stages,
+# linux_sdk_prune.yml). The stages reuse the layers of the earlier builds of the flavour (registry
+# cache <image>:buildcache-<arch>-<stage>, qt6: <image>:buildcache-qt6-<arch>-<stage>), unless the
+# base image (rockylinux/rockylinux:9) changed.
 on:
   workflow_call:
     inputs:
@@ -21,6 +22,10 @@ on:
       hash:
         type: string
         required: true
+      flavour:
+        description: 'qt5 or qt6 (SDK_FLAVOUR of build-Linux-sdk.sh)'
+        type: string
+        default: qt5
       rebuild:
         description: 'Rebuild without the layer cache, even if the stage image exists'
         type: boolean
@@ -37,6 +42,7 @@ permissions:
 
 env:
   ROCKY: 9
+  SDK_FLAVOUR: ${{ inputs.flavour }}
 
 jobs:
   build:
@@ -94,7 +100,10 @@ jobs:
             echo "$out exists (a re-run): not rebuilt"
             exit 0
         fi
-        cache="type=registry,ref=$IMAGE:buildcache-$DOCKER_ARCH-$STAGE"
+        # (qt5: the cache of the builds before the flavours)
+        ftag=''
+        [ "$SDK_FLAVOUR" = qt5 ] || ftag=$SDK_FLAVOUR-
+        cache="type=registry,ref=$IMAGE:buildcache-$ftag$DOCKER_ARCH-$STAGE"
         opts=()
         [ "$EXPORT_CACHE" != true ] || opts+=(--cache-to "$cache,mode=max,ignore-error=true")
         if [ "$REBUILD" = true ]; then
@@ -105,6 +114,6 @@ jobs:
         fi
         time docker buildx build --platform "linux/$DOCKER_ARCH" -f "$file" --build-arg "$arg" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.description=Natron SDK (Rocky Linux $ROCKY, $DOCKER_ARCH), tools/docker/natron-sdk-rockylinux" \
+            --label "org.opencontainers.image.description=Natron SDK (Rocky Linux $ROCKY, $DOCKER_ARCH, $SDK_FLAVOUR), tools/docker/natron-sdk-rockylinux" \
             "${opts[@]}" --progress plain -t "$out" --push .
         df -h /

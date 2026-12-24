@@ -1623,7 +1623,8 @@ foreach {module module_info} [array get modules] {
             if { ${module} eq "qtlocation" } {
                 PortGroup   boost 1.0
 
-                # use MacPorts' default version of boost
+                # Natron: the SDK's single Boost (tools/tart/provision.sh), not MacPorts' default 1.76
+                boost.version 1.91
                 # remove the includes of headers of vendored version, and since nothing links with boost set it as build dependency
                 patchfiles-append patch-qt5location-boost.diff
                 boost.depends_type build
