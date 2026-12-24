@@ -45,7 +45,6 @@
 #include "Engine/Curve.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
-#include "Engine/ImagePlaneDesc.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/Project.h"
@@ -379,35 +378,34 @@ TEST_F(KnobSlaveTest, PartialUnlinkKeepsIgnoreMasterPersistence)
 
 // A menu that was never set, unlinked from a master that was never set either (Unlink, Declone), stays a menu that was
 // never set: the link and the unlink copy the master's state (KnobChoice::cloneExtraDataAndCheckIfChanged()), which gave
-// it the option that the master showed as its active entry. A layer menu (Shuffle's output layer, "none" until its inputs
-// are connected) then kept "none" as a missing option once its inputs were connected, which the project files save
-// as a chosen option (#2744, as #2729).
+// it the option that the master showed as its active entry. A layer menu whose first option is "none" until its inputs
+// are connected (the test plug-in's firstLayer, as Shuffle's output layer was) then kept "none" as a missing option
+// once its inputs were connected, which the project files save as a chosen option (#2744, as #2729).
 TEST(KnobSlaveChoice, UnlinkedMenuThatWasNeverSetStaysSo)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_SHUFFLE, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginChoiceRestore, kNatronTestPluginGenerator }) ) {
         return;
     }
     NatronTest::NodeScope nodes;
-    NodePtr master = nodes.create(PLUGINID_OFX_SHUFFLE);
-    NodePtr shuffle = nodes.create(PLUGINID_OFX_SHUFFLE);
-    NodePtr constant = nodes.create(PLUGINID_OFX_CONSTANT);
-    ASSERT_TRUE(master && shuffle && constant);
-    KnobChoicePtr masterLayer = std::dynamic_pointer_cast<KnobChoice>( master->getKnobByName("outputLayer") );
-    KnobChoicePtr layer = std::dynamic_pointer_cast<KnobChoice>( shuffle->getKnobByName("outputLayer") );
+    NodePtr master = nodes.create(kNatronTestPluginChoiceRestore);
+    NodePtr node = nodes.create(kNatronTestPluginChoiceRestore);
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    ASSERT_TRUE(master && node && generator);
+    KnobChoicePtr masterLayer = std::dynamic_pointer_cast<KnobChoice>( master->getKnobByName("firstLayer") );
+    KnobChoicePtr layer = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("firstLayer") );
     ASSERT_TRUE(masterLayer && layer);
-    const std::string color = ImagePlaneDesc::getRGBAComponents().getPlaneOption().id;
-    ASSERT_NE( color, layer->getEntryID_mt_safe(0) ); // the options without the inputs
+    ASSERT_EQ( std::string("none"), layer->getEntryID_mt_safe(0) ); // the options without the inputs
 
     ASSERT_TRUE( layer->slaveTo(0, masterLayer, 0) );
     layer->unSlave(0, true /*copyState*/);
     EXPECT_EQ( std::string(), layer->getActiveEntryIfSet().id ) << "the unlinked menu was never set";
 
-    for (int i = 0; i < shuffle->getNInputs(); ++i) {
-        ASSERT_TRUE( shuffle->connectInput(constant, i) );
+    for (int i = 0; i < node->getNInputs(); ++i) {
+        ASSERT_TRUE( node->connectInput(generator, i) );
     }
-    ASSERT_EQ( color, layer->getEntryID_mt_safe(0) );
+    ASSERT_EQ( std::string("x"), layer->getEntryID_mt_safe(0) );
     EXPECT_EQ( std::string(), layer->getPendingOptionID() );
-    EXPECT_EQ( color, layer->getActiveEntry().id );
+    EXPECT_EQ( std::string("x"), layer->getActiveEntry().id );
 }
 
 // Two dimensions of a knob (scale.y and scale.z) linked to a knob s, itself linked to the other dimension (scale.x):

@@ -73,8 +73,6 @@ GCC_DIAG_ON(unused-parameter)
 #include "OfxTestPlugin.h"
 #include "TestUtils.h"
 
-#define kNatronTestPluginChoiceRestore "net.natron.test.ChoiceRestore"
-
 NATRON_NAMESPACE_USING
 
 namespace {
