@@ -294,6 +294,9 @@ private:
     void deleteFloatingWindow();
 
     void initializeKnobsInternal();
+
+    // The panel is the one of a node inside a PyPlug that was not edited: its pages are read-only.
+    bool isInsideUneditedPyPlug() const;
     virtual void mousePressEvent(QMouseEvent* e) OVERRIDE FINAL
     {
         Q_EMIT selected();

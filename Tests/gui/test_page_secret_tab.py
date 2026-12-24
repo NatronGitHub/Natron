@@ -5,7 +5,8 @@
 # net.natron.test.PageSecret (Tests/OfxTestPlugin/NatronTestPluginPageSecret.cpp) makes its "extraPage" secret while
 # its "hideExtra" checkbox is checked. In a PyPlug that was not edited, whose panels are read-only, a page that was
 # secret when the panel was built, and so had no tab, is read-only too once it is visible
-# (Tests/data/pyplugs/NatronTestPageSecret.py).
+# (Tests/data/pyplugs/NatronTestPageSecret.py); the pages stay read-only when they are rebuilt, and become editable
+# when the PyPlug is unlocked.
 import NatronGuiTest
 from natrontest import *
 
@@ -24,6 +25,15 @@ def tabs(effect):
     w = widgets[0]
     visible = [w.tabText(i) for i in range(w.count()) if w.isTabVisible(i)]
     return visible, w.tabText(w.currentIndex())
+
+
+def page_enabled(effect, label):
+    """Whether the page of the panel of effect whose tab is named label is enabled."""
+    widgets = [w for w in settings_panel(effect).findChildren(QtWidgets.QTabWidget)
+               if label in [w.tabText(i) for i in range(w.count())]]
+    check(len(widgets) == 1, "%d tab widgets with the tab %r" % (len(widgets), label))
+    labels = [widgets[0].tabText(i) for i in range(widgets[0].count())]
+    return widgets[0].widget(labels.index(label)).isEnabled()
 
 
 def expect(effect, label, shown, state):
@@ -91,31 +101,69 @@ expect(node, user, True, "Python made the user page visible again")
 # built included
 PYPLUG = "fr.natron.test.PageSecret"
 check(PYPLUG in natron.getPluginIDs(), "%s not found: is Tests/data/pyplugs in NATRON_PLUGIN_PATH?" % PYPLUG)
-group = app.createNode(PYPLUG)
-check(group is not None, "createNode(%s) failed" % PYPLUG)
-wait_idle()
-inner = app.getNode(group.getScriptName() + ".Inner")
-check(inner is not None, "no Inner node in %s" % group.getScriptName())
 gui = natron.getGuiInstance(0)
-inner.getParam("hideExtra").setValue(True)
-wait_idle()
-# open the panel of Inner as the graph of the PyPlug does for its selected node (its "Open Node Panel" action)
-graphs = [w for w in all_widgets() if w.objectName() == group.getScriptName()
-          and w.metaObject().className() == "Natron::NodeGraph"]
-check(len(graphs) == 1, "%d graphs of %s" % (len(graphs), group.getScriptName()))
-gui.clearSelection(group)
-gui.selectNode(inner, True)
-check(QtCore.QMetaObject.invokeMethod(graphs[0], "showSelectedNodeSettingsPanel"),
-      "showSelectedNodeSettingsPanel() failed")
-wait_idle()
+
+
+def open_inner(hidden, name="Inner"):
+    """Creates the PyPlug and opens the panel of its node Inner, renamed name, with extraPage secret (hidden) or not.
+
+    Returns:
+        The PyPlug, Inner, and the node graph of the PyPlug.
+    """
+    group = app.createNode(PYPLUG)
+    check(group is not None, "createNode(%s) failed" % PYPLUG)
+    wait_idle()
+    inner = app.getNode(group.getScriptName() + ".Inner")
+    check(inner is not None, "no Inner node in %s" % group.getScriptName())
+    if name != "Inner":
+        check(inner.setScriptName(name), "cannot rename Inner to %s" % name)
+    inner.getParam("hideExtra").setValue(hidden)
+    wait_idle()
+    # open the panel of Inner as the graph of the PyPlug does for its selected node (its "Open Node Panel" action)
+    graphs = [w for w in all_widgets() if w.objectName() == group.getScriptName()
+              and w.metaObject().className() == "Natron::NodeGraph"]
+    check(len(graphs) == 1, "%d graphs of %s" % (len(graphs), group.getScriptName()))
+    gui.clearSelection(group)
+    gui.selectNode(inner, True)
+    check(QtCore.QMetaObject.invokeMethod(graphs[0], "showSelectedNodeSettingsPanel"),
+          "showSelectedNodeSettingsPanel() failed")
+    wait_idle()
+    for label in (controls, extra):
+        if label != extra or not hidden:
+            check(not page_enabled(inner, label),
+                  "the page %r of a node in a PyPlug that was not edited can be edited" % label)
+    return group, inner, graphs[0]
+
+
+group, inner, graph = open_inner(True)
 expect(inner, extra, False, "the page of the node in the PyPlug is secret")
 inner.getParam("hideExtra").setValue(False)
 expect(inner, extra, True, "the page of the node in the PyPlug made visible")
-widgets = [w for w in settings_panel(inner).findChildren(QtWidgets.QTabWidget)
-           if extra in [w.tabText(i) for i in range(w.count())]]
-check(len(widgets) == 1, "%d tab widgets with the tab %r" % (len(widgets), extra))
-labels = [widgets[0].tabText(i) for i in range(widgets[0].count())]
-check(not widgets[0].widget(labels.index(extra)).isEnabled(),
-      "the page %r of a node in a PyPlug that was not edited can be edited" % extra)
-check(not widgets[0].widget(labels.index(controls)).isEnabled(),
-      "the page %r of a node in a PyPlug that was not edited can be edited" % controls)
+check(not page_enabled(inner, extra), "the page %r of a node in a PyPlug that was not edited can be edited" % extra)
+# a rebuild of the pages (a user param added from Python) keeps them read-only, the new user page included
+inner.createBooleanParam("lockedUser", "Locked User")
+inner.refreshUserParamsGUI()
+wait_idle()
+user_page = inner.getParam("userNatron").getLabel()
+for label in (controls, extra, user_page):
+    check(not page_enabled(inner, label),
+          "after a rebuild, the page %r of a node in a PyPlug that was not edited can be edited" % label)
+# the unlock icon of the PyPlug's graph (at the top right of its viewport) makes the pages editable
+viewport = graph.viewport()
+for kind in (QtCore.QEvent.MouseButtonPress, QtCore.QEvent.MouseButtonRelease):
+    pos = QtCore.QPointF(viewport.width() - 15, 15)
+    event = QtGui.QMouseEvent(kind, pos, QtCore.QPointF(viewport.mapToGlobal(pos.toPoint())), QtCore.Qt.LeftButton,
+                              QtCore.Qt.LeftButton if kind == QtCore.QEvent.MouseButtonPress else QtCore.Qt.NoButton,
+                              QtCore.Qt.NoModifier)
+    QtWidgets.QApplication.sendEvent(viewport, event)
+wait_idle()
+for label in (controls, extra, user_page):
+    check(page_enabled(inner, label), "after the PyPlug was unlocked, the page %r cannot be edited" % label)
+
+# the PyPlug's Convert to Group button makes the pages editable too (in a second PyPlug, whose Inner is renamed:
+# settings_panel() finds a panel by the node's script name)
+group, inner, graph = open_inner(False, "Inner2")
+group.getParam("convertToGroup").trigger()
+wait_idle()
+for label in (controls, extra):
+    check(page_enabled(inner, label), "after the PyPlug was converted to a group, the page %r cannot be edited" % label)

@@ -6189,6 +6189,7 @@ Node::hasPyPlugBeenEdited() const
 void
 Node::setPyPlugEdited(bool edited)
 {
+    bool wasEdited = hasPyPlugBeenEdited();
     {
         QMutexLocker k(&_imp->pyPluginInfoMutex);
 
@@ -6196,6 +6197,18 @@ Node::setPyPlugEdited(bool edited)
     }
     NodeGroup* isGroup = dynamic_cast<NodeGroup*>(_imp->effect.get());
     if (isGroup) {
+        // the panels of its nodes, read-only while the PyPlug was not edited (DockablePanel::initializeKnobsInternal()),
+        // become editable, whatever edits it: the unlock icon of its graph, Convert to Group, Manage User Params
+        if ( edited && !wasEdited ) {
+            assert( QThread::currentThread() == qApp->thread() );
+            NodesList nodes = isGroup->getNodes();
+            for (NodesList::iterator it = nodes.begin(); it != nodes.end(); ++it) {
+                NodeGuiIPtr nodeGui = (*it)->getNodeGui();
+                if (nodeGui) {
+                    nodeGui->setPyPlugUIEnabled(true);
+                }
+            }
+        }
         KnobButtonPtr convertToGroupButton = isGroup->getConvertToGroupButton();
         KnobButtonPtr exportPyPlugButton = isGroup->getExportAsPyPlugButton();
         if (convertToGroupButton) {

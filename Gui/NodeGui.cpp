@@ -3724,6 +3724,14 @@ NodeGui::exportGroupAsPythonScript()
 }
 
 void
+NodeGui::setPyPlugUIEnabled(bool enabled)
+{
+    if (_settingsPanel) {
+        _settingsPanel->setPyPlugUIEnabled(enabled);
+    }
+}
+
+void
 NodeGui::getColor(double* r,
                   double *g,
                   double* b) const
