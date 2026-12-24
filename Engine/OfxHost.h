@@ -30,6 +30,7 @@
 
 #include <list>
 #include <set>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -171,6 +172,21 @@ public:
     /// host (on its descriptor) and the plug-in", ofxGPURender.h), and for one whose OpenGL is "needed" when the host's
     /// isn't "true". Main thread, while the host properties don't change.
     static bool canOfferPlugin(const OFX::Host::ImageEffect::ImageEffectPlugin& plugin, std::string* reason);
+
+    /// A plug-in that the last scan found but did not register (loadOFXPlugins())
+    struct LeftOutPlugin
+    {
+        int majorVersion = 0;
+        int minorVersion = 0;
+        QString reason; ///< why, translated, for the messages
+        bool refused = false; ///< kOfxActionLoad or kOfxActionDescribe failed (e.g. kOfxStatErrMissingHostFeature); else none of its contexts is supported
+    };
+
+    /**
+     * @brief The plug-in pluginID, major version majorVersion (-1: its highest major version), if the last scan found it
+     * but did not register it. Thread-safe.
+     **/
+    std::optional<LeftOutPlugin> getLeftOutPlugin(const std::string& pluginID, int majorVersion) const;
 
     /// OFX 1.5 DrawSuite: Natron's overlay interacts implement the DrawSuite hooks (see
     /// OfxDrawSuiteGL), so fetchSuite(kOfxDrawSuite, 1) succeeds, and a plug-in that registers

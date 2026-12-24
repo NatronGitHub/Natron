@@ -30,6 +30,7 @@
 #include <optional>
 #include <cstdarg>
 #include <cstdint> // std::uint64_t
+#include <map>
 #include <memory>
 #include <fstream>
 #include <iostream>
@@ -256,6 +257,11 @@ struct OfxHostPrivate
     std::atomic<QThread*> describeThread; // the thread that holds describeMutex, or NULL
     std::atomic<bool> pluginsUnloaded; // unloadPlugins() was called
     QStringList bundlesPyPlugsPaths; // see getBundlesPyPlugsPaths(): written by loadOFXPlugins() only
+    // The plug-ins that the scan found but that loadOFXPlugins() did not register (getLeftOutPlugin()), by identifier
+    // and major version. Guarded by leftOutMutex.
+    typedef std::map<std::pair<std::string, int>, OfxHost::LeftOutPlugin> LeftOutPlugins;
+    LeftOutPlugins leftOutPlugins;
+    mutable QMutex leftOutMutex;
 
     void clearLoadingState()
     {
@@ -1207,6 +1213,10 @@ OfxHost::loadOFXPlugins(IOPluginsMap* readersMap,
 
     // the bundles of the plug-ins registered below, for getBundlesPyPlugsPaths()
     std::list<std::string> loadedBundlePaths;
+    {
+        QMutexLocker l(&_imp->leftOutMutex);
+        _imp->leftOutPlugins.clear();
+    }
     for (PMap::const_iterator it = ofxPlugins.begin();
          it != ofxPlugins.end(); ++it) {
         OFX::Host::ImageEffect::ImageEffectPlugin* p = it->second;
@@ -1214,16 +1224,31 @@ OfxHost::loadOFXPlugins(IOPluginsMap* readersMap,
         // "If a plug-in does not report to support any context supported by host, host should not enable
         // the plug-in." (ofxCore.h)
         if ( getSupportedContexts( p->getContexts() ).empty() ) {
+            LeftOutPlugin leftOut;
+            leftOut.majorVersion = p->getVersionMajor();
+            leftOut.minorVersion = p->getVersionMinor();
             if ( !p->getContexts().empty() ) {
                 QStringList pluginContexts;
                 for (std::set<std::string>::const_iterator itc = p->getContexts().begin(); itc != p->getContexts().end(); ++itc) {
                     pluginContexts.push_back( QString::fromUtf8( itc->c_str() ) );
                 }
+                const QString contexts = pluginContexts.join( QString::fromUtf8(", ") );
                 QString message = tr("%1 is not loaded: none of its contexts (%2) is supported.")
                                   .arg( QString::fromUtf8( p->getIdentifier().c_str() ) )
-                                  .arg( pluginContexts.join( QString::fromUtf8(", ") ) );
+                                  .arg(contexts);
                 appPTR->writeToErrorLog_mt_safe( QLatin1String("OpenFX"), QDateTime::currentDateTime(), message );
+                leftOut.reason = tr("none of its contexts (%1) is supported").arg(contexts);
+                leftOut.refused = false;
+            } else {
+                // no context: kOfxActionLoad or kOfxActionDescribe failed (HostSupport's getPluginHandle() logged it).
+                // A binary whose OfxSetHost declines this host has no plug-ins at the scan, and one that declines
+                // later was registered from the cache: neither gets here, and their nodes say "not installed", as
+                // the spec's "skipped silently" wants
+                leftOut.reason = tr("it refused to load on this host (the error log may say why)");
+                leftOut.refused = true;
             }
+            QMutexLocker l(&_imp->leftOutMutex);
+            _imp->leftOutPlugins[std::make_pair( p->getIdentifier(), p->getVersionMajor() )] = leftOut;
             continue;
         }
         assert( p->getBinary() );
@@ -1580,6 +1605,30 @@ OfxHost::getBundleIdentifier(const std::string& binaryFilePath)
     const QRegularExpressionMatch m = re.match(contents);
 
     return m.hasMatch() ? m.captured(1).toStdString() : std::string();
+}
+
+std::optional<OfxHost::LeftOutPlugin>
+OfxHost::getLeftOutPlugin(const std::string& pluginID,
+                          int majorVersion) const
+{
+    QMutexLocker l(&_imp->leftOutMutex);
+    OfxHostPrivate::LeftOutPlugins::const_iterator found = _imp->leftOutPlugins.end();
+
+    if (majorVersion >= 0) {
+        found = _imp->leftOutPlugins.find( std::make_pair(pluginID, majorVersion) );
+    } else {
+        // the map is sorted by identifier, then major version: the last one of pluginID
+        for (OfxHostPrivate::LeftOutPlugins::const_iterator it = _imp->leftOutPlugins.begin(); it != _imp->leftOutPlugins.end(); ++it) {
+            if (it->first.first == pluginID) {
+                found = it;
+            }
+        }
+    }
+    if ( found == _imp->leftOutPlugins.end() ) {
+        return std::nullopt;
+    }
+
+    return found->second;
 }
 
 bool
