@@ -1,0 +1,31 @@
+From fe8a3a1c3e7741efc9e6aa4ae4ebd29110a32eaf Mon Sep 17 00:00:00 2001
+From: Naveen M K <naveen521kk@gmail.com>
+Date: Thu, 11 Jul 2024 13:58:20 +0530
+Subject: [PATCH 079/N] configure: make `incompatible-pointer-types` a
+ warning
+
+gcc 14 changed `incompatible-pointer-types` from warning to error
+for now, make it as warning to avoid build failure
+---
+ configure.ac | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/configure.ac b/configure.ac
+index 5ebe62a..e4725b9 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -2661,6 +2661,14 @@ case $GCC in
+ yes)
+     CFLAGS_NODIST="$CFLAGS_NODIST -std=c11"
+ 
++    # GCC 14 and later error out with incompatible-pointer-types
++    # this only occues on mingw
++    case $host in
++    *-*-mingw*)
++        CFLAGS_NODIST="$CFLAGS_NODIST -Wno-error=incompatible-pointer-types"
++      ;;
++    esac
++
+     PY_CHECK_CC_WARNING([enable], [extra], [if we can add -Wextra])
+     AS_VAR_IF([ac_cv_enable_extra_warning], [yes],
+               [CFLAGS_NODIST="$CFLAGS_NODIST -Wextra"])

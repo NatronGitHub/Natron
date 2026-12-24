@@ -1,0 +1,28 @@
+From 97b0ee1f962731a17bb8398fc565642b9d0a677b Mon Sep 17 00:00:00 2001
+From: Alexey Pavlov <alexpux@gmail.com>
+Date: Fri, 5 Sep 2025 18:51:55 +0300
+Subject: [PATCH 093/N] configure: enable 64-bit time support for 32-bit
+ build
+
+---
+ configure.ac | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/configure.ac b/configure.ac
+index 5d56e98..8f585cf 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -1002,6 +1002,13 @@ if test -z "$CFLAGS"; then
+         CFLAGS=
+ fi
+ 
++dnl Build 32-bit mingw-w64 platform with 64-bit time support.
++case $host in
++  i686-*-mingw*)
++    CFLAGS="$CFLAGS -D__MINGW_USE_VC2005_COMPAT"
++    ;;
++esac
++
+ dnl Emscripten SDK and WASI SDK default to wasm32.
+ dnl On Emscripten use MEMORY64 setting to build target wasm64-emscripten.
+ dnl for wasm64.

@@ -57,6 +57,9 @@ env:
   # the Windows package whose file list and DLLs the new portable tree is compared with: the last one
   # built by these scripts (MINGW64, qmake)
   BASELINE_INSTALLER_URL: 'https://github.com/NatronGitHub/Natron/releases/download/v2.6.0-alpha1/Natron-RB-2.6-202305242302-b9a9b81-Windows-x86_64.zip'
+  # the Python that the Qt 5 packages embed (natron_python3.13 of tools/MINGW-packages, the VFX
+  # Reference Platform's): the bundle checks fail if they find another one
+  BUNDLED_PYTHON_QT5: '3.13'
   # how long the artifacts are kept: 14 days for every run, as in the other package workflows
   # (enough to compare two weekly runs; the packages that a run publishes are release assets, and
   # a stable tag's are attached by hand within that time)
@@ -323,6 +326,8 @@ jobs:
           INSTALLER_DIR=$(cygpath -u '${{ steps.build.outputs.INSTALLER_DIR }}')/${{ steps.build.outputs.INSTALLER_NAME }}
           SYSPATH="$(cygpath -u -S):$(cygpath -u -W)"
           if [ -d "${INSTALLER_DIR}/Plugins/PySide6" ]; then PYSIDE=PySide6; else PYSIDE=PySide2; fi
+          # the Python version that natron-python must have (Qt 6 packages: not checked)
+          PYTHON_EXPECTED=; if [ "${PYSIDE}" = PySide2 ]; then PYTHON_EXPECTED="${BUNDLED_PYTHON_QT5}"; fi
           cat > import_check.py <<EOF
           import sys
           import NatronEngine
@@ -339,7 +344,7 @@ jobs:
             out=$(run_bundle "$b" NatronRenderer.exe -t "$(cygpath -w import_check.py)" 2>&1) || true
             echo "$out"
             echo "$out" | grep -q 'IMPORT_OK' || { echo "::error::NatronRenderer could not import NatronEngine and ${PYSIDE}.QtCore from $1"; return 1; }
-            run_bundle "$b" natron-python.exe -c "import sys, encodings, ssl, sqlite3, ctypes, ${PYSIDE}.QtCore, ${PYSIDE}.QtWidgets; print('natron-python', sys.version.split()[0], ${PYSIDE}.QtCore.qVersion())" || { echo "::error::natron-python failed in $1"; return 1; }
+            run_bundle "$b" natron-python.exe -c "import sys, encodings, ssl, sqlite3, ctypes, ${PYSIDE}.QtCore, ${PYSIDE}.QtWidgets; '${PYTHON_EXPECTED}' in ('', '%d.%d' % sys.version_info[:2]) or sys.exit('Python %s, not ${PYTHON_EXPECTED}' % sys.version.split()[0]); print('natron-python', sys.version.split()[0], ${PYSIDE}.QtCore.qVersion())" || { echo "::error::natron-python failed in $1"; return 1; }
           }
           check_bundle "${INSTALLER_DIR}"
 
@@ -360,6 +365,8 @@ jobs:
           APP=$(cygpath -u "${APP_W}")
           SYSPATH="$(cygpath -u -S):$(cygpath -u -W)"
           if [ -d "${INSTALLER_DIR}/Plugins/PySide6" ]; then PYSIDE=PySide6; else PYSIDE=PySide2; fi
+          # the Python version that natron-python must have (Qt 6 packages: not checked)
+          PYTHON_EXPECTED=; if [ "${PYSIDE}" = PySide2 ]; then PYTHON_EXPECTED="${BUNDLED_PYTHON_QT5}"; fi
           if [ -e "${APP}" ]; then echo "::error::${APP} already exists"; exit 1; fi
           errors=0
           # the G'MIC bundle, GMIC<G'MIC major>.ofx.bundle: {#GmicBundle} in Natron.iss
@@ -471,7 +478,7 @@ jobs:
           timeout -k 10 600 env PATH="${APP}/bin:${SYSPATH}" "${APP}/bin/NatronRenderer.exe" -v < /dev/null || { echo "::error::the installed NatronRenderer -v failed"; errors=1; }
           printf 'print("NatronRenderer script ran")\nimport sys\nsys.exit(0)\n' > installed_renderer.py
           timeout -k 10 600 env PATH="${APP}/bin:${SYSPATH}" "${APP}/bin/NatronRenderer.exe" --no-settings "$(cygpath -w "${GITHUB_WORKSPACE}/installed_renderer.py")" < /dev/null || { echo "::error::the installed NatronRenderer failed to run a script"; errors=1; }
-          timeout -k 10 600 env PATH="${APP}/bin:${SYSPATH}" "${APP}/bin/natron-python.exe" -c "import sys, ssl, ${PYSIDE}.QtCore, ${PYSIDE}.QtWidgets; print('natron-python', sys.version.split()[0], ${PYSIDE}.QtCore.qVersion())" < /dev/null || { echo "::error::the installed natron-python failed"; errors=1; }
+          timeout -k 10 600 env PATH="${APP}/bin:${SYSPATH}" "${APP}/bin/natron-python.exe" -c "import sys, ssl, ${PYSIDE}.QtCore, ${PYSIDE}.QtWidgets; '${PYTHON_EXPECTED}' in ('', '%d.%d' % sys.version_info[:2]) or sys.exit('Python %s, not ${PYTHON_EXPECTED}' % sys.version.split()[0]); print('natron-python', sys.version.split()[0], ${PYSIDE}.QtCore.qVersion())" < /dev/null || { echo "::error::the installed natron-python failed"; errors=1; }
           wrote=$(comm -13 <(echo "${before}") <(cd "${APP}" && find . -type f | sort))
           echo "Files that the installed programs wrote into ${APP_W}:"
           echo "${wrote}" | sed -n '1,50p'

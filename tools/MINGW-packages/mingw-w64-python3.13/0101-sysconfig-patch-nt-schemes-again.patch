@@ -1,0 +1,28 @@
+From 7b2845b3c64a3ddde47c38a049e3d39939eaca40 Mon Sep 17 00:00:00 2001
+From: Christoph Reiter <reiter.christoph@gmail.com>
+Date: Fri, 9 Jan 2026 12:25:11 +0100
+Subject: [PATCH 101/N] sysconfig: patch nt schemes again
+
+setuptools doesn't play along
+---
+ Lib/sysconfig/__init__.py | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/Lib/sysconfig/__init__.py b/Lib/sysconfig/__init__.py
+index 1258eee..8af2e2b 100644
+--- a/Lib/sysconfig/__init__.py
++++ b/Lib/sysconfig/__init__.py
+@@ -167,6 +167,13 @@ def joinuser(*args):
+             },
+     }
+ 
++# XXX: setuptools uses os.name to select the scheme and doesn't use
++# sysconfig, we have to monkey patch the 'nt' scheme for mingw builds
++# until that is fixed
++if os.name == 'nt' and  sys._is_mingw:
++    _INSTALL_SCHEMES['nt'] = _INSTALL_SCHEMES['posix_prefix']
++    _INSTALL_SCHEMES['nt_user'] = _INSTALL_SCHEMES['posix_user']
++
+ _SCHEME_KEYS = ('stdlib', 'platstdlib', 'purelib', 'platlib', 'include',
+                 'scripts', 'data')
+ 

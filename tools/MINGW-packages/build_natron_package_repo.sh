@@ -11,7 +11,9 @@ BUILD_SCRIPT_DIR=$(realpath $(dirname "${BASH_SOURCE[0]}"))
 # mingw-w64-freetype, mingw-w64-qt5-base (CLANGARM64 only),
 # mingw-w64-libultrahdr, mingw-w64-x265 and mingw-w64-boost (natron_boost) replace MSYS2's packages (NATRON_REPO_OVERRIDES in
 # natron_repo_common.sh), and are built first so that the packages that follow
-# are built and checked with them.
+# are built and checked with them. mingw-w64-python3.13 and mingw-w64-pyside2
+# (natron_python3.13, natron_shiboken2 and natron_pyside2) come after the
+# libraries, which don't depend on them, and before the meta-packages, which do.
 PKGS="
 mingw-w64-freetype
 mingw-w64-qt5-base
@@ -28,6 +30,8 @@ mingw-w64-libheif-lgpl
 mingw-w64-libtiff-lgpl
 mingw-w64-imagemagick
 mingw-w64-osmesa
+mingw-w64-python3.13
+mingw-w64-pyside2
 mingw-w64-natron-build-deps-common
 mingw-w64-natron-build-deps-qt5
 mingw-w64-natron-build-deps-qt6

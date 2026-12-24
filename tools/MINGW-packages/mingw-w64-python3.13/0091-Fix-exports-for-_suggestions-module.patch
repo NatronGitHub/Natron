@@ -1,0 +1,21 @@
+From 782c43fdcac51afcdac031ea76b796bb00ae1b8a Mon Sep 17 00:00:00 2001
+From: Alexey Pavlov <alexpux@gmail.com>
+Date: Fri, 5 Sep 2025 15:14:29 +0300
+Subject: [PATCH 091/N] Fix exports for _suggestions module
+
+---
+ Modules/_suggestions.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/Modules/_suggestions.c b/Modules/_suggestions.c
+index b8bc6db..d47294d 100644
+--- a/Modules/_suggestions.c
++++ b/Modules/_suggestions.c
+@@ -1,3 +1,7 @@
++#ifndef Py_BUILD_CORE_BUILTIN
++#  define Py_BUILD_CORE_MODULE 1
++#endif
++
+ #include "Python.h"
+ #include "pycore_pyerrors.h"
+ #include "clinic/_suggestions.c.h"
