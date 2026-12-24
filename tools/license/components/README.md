@@ -149,10 +149,9 @@ Natron binaries include components from the following libraries:
 * FreeType (Modified BSD) http://git.savannah.gnu.org/cgit/freetype/freetype2.git/plain/docs/FTL.TXT (used by Natron, openfx-io and openfx-arena via Cairo, ImageMagick and OpenImageIO) 
 * Expat (MITX) http://expat.sourceforge.net/ (used by openfx) 
 * Pixman (MIT) http://www.pixman.org/ (used by Natron and openfx-arena via Cairo)
-* libmng (libpng/zlib License) http://www.libpng.org/pub/mng/ (used by Qt)
 * OpenSSL 3 (Apache 2.0) https://www.openssl.org (used by Qt and Python). The Apache 2.0 license is compatible with the GPL 3.0 but not with the GPL 2.0 only: since Natron and the openfx-io, openfx-misc and openfx-arena plug-ins are GPL 2.0 or later, the binaries that include OpenSSL 3 are distributed under the GPL 3.0.
 * gdk_pixbuf (LGPL 2.0 or later) https://developer.gnome.org/gdk-pixbuf/stable/ (used by openfx-arena via librsvg)
-* Little CMS (MIT) http://www.littlecms.com/ (used by Qt and openfx-io via libmng and LibRaw)
+* Little CMS (MIT) http://www.littlecms.com/ (used by openfx-io via LibRaw, FFmpeg and OpenImageIO's libjxl, and by openfx-arena via ImageMagick)
 * GLib (LGPL 2.1 or later) http://www.gtk.org (used by Qt and openfx-arena via harfbuzz, Pango, librsvg)
 * HarfBuzz (MIT) http://www.freedesktop.org/wiki/Software/HarfBuzz/ (used by Qt and openfx-arena via Pango)
 * libffi (MIT) https://sourceware.org/libffi/ (used Python and openfx-arena via GLib)
