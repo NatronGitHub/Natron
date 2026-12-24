@@ -13,10 +13,12 @@ section such as:
     - Python: `Effect.foo()` does bar. #1234
 
 or with "none" when the PR needs no entry. The lines are grouped under
-headings ("Heading:" lines or "#### Heading" sub-headings) that name the
+headings ("Heading:" lines or "#### Heading" sub-headings; a "### Heading"
+or "**Heading**" line only if it is a known heading) that name the
 "### Heading" sections of the topmost version of CHANGELOG.md (for 2.6.0:
 New features, Known issues, Changes, Plugins), compared without regard to
-case.
+case. HEADING_ALIASES are other names of these headings (e.g. "Fixes"), and
+the lines may start with "*" instead of "-".
 
 The script finds the PRs merged into the base branch since the last
 collection, in merge order, with one paginated `gh pr list` query per
@@ -91,18 +93,44 @@ PLUGINS_HEADING = 'Plugins'
 INTERNAL_LABELS = ('commercial', 'dependencies')
 
 _SECTION_RE = re.compile(r'^###\s+CHANGELOG\s*:?\s*$', re.IGNORECASE)
-_END_RE = re.compile(r'^(#{1,3}\s|</?details\b|(?:-{3,}|\*{3,}|_{3,})\s*$)',
-                     re.IGNORECASE)
+# A horizontal rule may have spaces between its characters ("* * *").
+_END_RE = re.compile(
+    r'^(?:#{1,3}\s|</?details\b|(?P<rule>[-*_])(?:\s*(?P=rule)){2,}\s*$)',
+    re.IGNORECASE)
 _SUBHEADING_RE = re.compile(r'^#{4,6}\s+(?P<name>.+?)\s*#*$')
-_COLON_HEADING_RE = re.compile(r'^(?:\*\*)?(?P<name>[^-*\s][^:]*?):(?:\*\*)?$')
-_NONE_RE = re.compile(r'^(?:-\s+)?none\.?$', re.IGNORECASE)
+_COLON_HEADING_RE = re.compile(r'^(?:\*\*)?(?P<name>[^-*#\s][^:]*?):(?:\*\*)?$')
+_BOLD_HEADING_RE = re.compile(r'^\*\*(?P<name>[^*:]+)\*\*$')
+_LEVEL3_HEADING_RE = re.compile(r'^###\s+(?P<name>.+?)\s*#*$')
+_BULLET_RE = re.compile(r'^[-*]\s+(?P<text>\S.*)$')
+_NONE_RE = re.compile(r'^(?:[-*]\s+)?none\.?$', re.IGNORECASE)
 _FENCE_RE = re.compile(r'^\s*(```|~~~)')
 # The line that ends every PR description, after its CHANGELOG section
 # (guidelines.rst, "Commits"): not a CHANGELOG line.
 _ASSISTED_BY_RE = re.compile(r'^Assisted-by:\s*\S', re.IGNORECASE)
 _COMMENT_RE = re.compile(r'<!--.*?-->', re.DOTALL)
-# A bare "#123", not preceded by a repository name as in "openfx-io#343".
-_BARE_REF_RE = re.compile(r'(?<![\w/.-])#(\d+)\b')
+# A bare "#123", not preceded by a repository name as in "openfx-io#343" or
+# "openfx-io #343", and not in an HTML entity ("&#40;").
+_BARE_REF_RE = re.compile(r'(?<![\w/.&-])#(\d+)\b')
+# The repository name before such a reference, with or without its owner, as in
+# "NatronGitHub/openfx-io #343".
+_REPO_BEFORE_REF_RE = re.compile(
+    r'(?<![\w/.-])(?:(?P<owner>[\w.-]+)/)?'
+    r'(?P<name>openfx(?:-[\w-]+)?|osmesa-install|Natron(?:-Tests)?)\s+$',
+    re.IGNORECASE)
+
+# The headings of a version of CHANGELOG.md (see the maintainer guide), and
+# other names that PR descriptions give them.
+HEADINGS = ('New features', 'Known issues', 'Changes', PLUGINS_HEADING)
+HEADING_ALIASES = {
+    'added': 'New features',
+    'changed': 'Changes',
+    'fixed': 'Changes',
+    'fixes': 'Changes',
+    'bug fixes': 'Changes',
+    'behaviour changes': 'Changes',
+    'behavior changes': 'Changes',
+    'plug-ins': PLUGINS_HEADING,
+}
 
 
 @dataclasses.dataclass
@@ -163,11 +191,32 @@ def _strip_code_and_comments(body: str) -> List[str]:
     return lines
 
 
+def _heading_name(line: str) -> Optional[str]:
+    """Returns the heading that a line of a CHANGELOG section is, or None.
+
+    A "### Heading" or "**Heading**" line is one only if its name is known:
+    else, the former ends the section, and the latter is not understood.
+    """
+    match = _SUBHEADING_RE.match(line) or _COLON_HEADING_RE.match(line)
+    known_only = match is None
+    if known_only:
+        match = _LEVEL3_HEADING_RE.match(line) or _BOLD_HEADING_RE.match(line)
+        if match is None:
+            return None
+    name = match.group('name').strip('* ').rstrip(':').strip()
+    key = name.casefold()
+    if known_only and key not in HEADING_ALIASES and key not in (
+            h.casefold() for h in HEADINGS):
+        return None
+    return HEADING_ALIASES.get(key, name)
+
+
 def parse_changelog_section(body: str) -> ParsedSection:
     """Parses the "### CHANGELOG" section of a PR description.
 
     The last such heading outside fenced code blocks and HTML comments is
-    used. The section ends at the next heading of level 1 to 3, a
+    used. The section ends at the next heading of level 1 to 3 (except a
+    level-3 one that is a known heading of CHANGELOG.md, e.g. "### Fixes"), a
     <details> tag, a horizontal rule, or the end of the description; the
     "Assisted-by:" lines at its end are not part of it.
 
@@ -187,7 +236,8 @@ def parse_changelog_section(body: str) -> ParsedSection:
     section.headings = len(starts)
     section_lines = []
     for raw in lines[starts[-1] + 1:]:
-        if _END_RE.match(raw.strip()):
+        if (_END_RE.match(raw.strip()) and
+                _heading_name(raw.strip()) is None):
             break
         section_lines.append(raw)
     while section_lines and (not section_lines[-1].strip() or
@@ -195,28 +245,50 @@ def parse_changelog_section(body: str) -> ParsedSection:
         section_lines.pop()
     heading = None
     in_entry = False
+    entry_indent = 0  # The indentation of the bullet of the last entry.
     for raw in section_lines:
         line = raw.strip()
         if not line:
             continue
+        expanded = raw.expandtabs(4)
+        indent = len(expanded) - len(expanded.lstrip())
+        bullet = _BULLET_RE.match(line)
         if _NONE_RE.match(line):
             section.none = True
             in_entry = False
-        elif raw[:1] in (' ', '\t') and in_entry:
-            # An indented continuation (or sub-bullet) of the previous line.
+        elif in_entry and (indent > entry_indent or (
+                not bullet and indent > 0 and _heading_name(line) is None and
+                not _BOLD_HEADING_RE.match(line))):
+            # A continuation (or sub-bullet) of the entry: a bullet indented
+            # more, or an indented line that is neither a bullet nor a heading
+            # (a bold line that isn't a known heading is reported below).
             section.entries[-1].text += ' ' + line
-        elif line.startswith('- '):
-            section.entries.append(Entry(heading, '- ' + line[2:].strip()))
+        elif bullet:
+            section.entries.append(Entry(heading, '- ' + bullet.group('text')))
             in_entry = True
+            entry_indent = indent
         else:
             in_entry = False
-            match = (_SUBHEADING_RE.match(line) or
-                     _COLON_HEADING_RE.match(line))
-            if match:
-                heading = match.group('name').strip('* ').rstrip(':').strip()
+            name = _heading_name(line)
+            if name is not None:
+                heading = name
             else:
                 section.unparsed.append(line)
     return section
+
+
+def _is_reference_to(repo: str, match: 're.Match') -> bool:
+    """Whether a match of _BARE_REF_RE is a reference to repo ("owner/name").
+
+    It is one unless the name of another repository is before it. As on
+    GitHub, upper and lower case are the same in these names.
+    """
+    before = _REPO_BEFORE_REF_RE.search(match.string[:match.start()])
+    if before is None:
+        return True
+    owner, name = repo.casefold().split('/')
+    return (before.group('name').casefold() == name and
+            (before.group('owner') or owner).casefold() == owner)
 
 
 def with_reference(text: str, repo: str, number: int) -> str:
@@ -225,7 +297,8 @@ def with_reference(text: str, repo: str, number: int) -> str:
     For Natron, a line with a bare "#NNN" keeps it. For another repository
     (e.g. NatronGitHub/openfx-io), a bare "#NNN" is an issue of that
     repository and becomes "openfx-io#NNN"; a line without any
-    "openfx-io#NNN" then gets " (openfx-io#<number>)" appended.
+    "openfx-io#NNN" then gets " (openfx-io#<number>)" appended. A "#NNN" that
+    follows the name of another repository ("openfx-misc #NNN") is not bare.
 
     Args:
         text: A CHANGELOG line.
@@ -237,9 +310,18 @@ def with_reference(text: str, repo: str, number: int) -> str:
     """
     prefix = reference_prefix(repo)
     if not prefix:
-        return text if _BARE_REF_RE.search(text) else f'{text} #{number}'
-    text = _BARE_REF_RE.sub(lambda m: f'{prefix}#{m.group(1)}', text)
-    if re.search(rf'(?<![\w.-]){re.escape(prefix)}#\d+\b', text):
+        if any(_is_reference_to(repo, m) for m in _BARE_REF_RE.finditer(text)):
+            return text
+        return f'{text} #{number}'
+    # "openfx-io #NNN" in openfx-io: the name comes back with the prefix.
+    text = re.sub(rf'(?<![\w/.-])(?:{re.escape(repo.split("/")[0])}/)?'
+                  rf'{re.escape(prefix)}\s+(?=#\d)', '', text,
+                  flags=re.IGNORECASE)
+    text = _BARE_REF_RE.sub(
+        lambda m: f'{prefix}#{m.group(1)}' if _is_reference_to(repo, m)
+        else m.group(0), text)
+    if re.search(rf'(?<![\w.-]){re.escape(prefix)}#\d+\b', text,
+                 flags=re.IGNORECASE):
         return text
     return f'{text} ({prefix}#{number})'
 

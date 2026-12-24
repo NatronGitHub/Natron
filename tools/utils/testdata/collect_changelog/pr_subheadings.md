@@ -16,4 +16,4 @@ Changes:
 #### Release notes
 - A heading that CHANGELOG.md does not have.
 
-* a bullet with the wrong marker
++ a bullet with the wrong marker
