@@ -62,30 +62,6 @@ const char kBlenderConfig[] = NATRON_TESTS_DATA_DIR "/ocio-natron25-roles/blende
 // the [OCIO] project path that Natron 2.5.0 saved in the project: the folder of its blender configuration
 const char kSavedOcio[] = "&lt;Name&gt;OCIO&lt;/Name&gt;&lt;Value&gt;/tmp/natron250/natron/Resources/OpenColorIO-Configs/blender&lt;/Value&gt;";
 
-// Sets the OCIO environment variable, the configuration of the nodes, while it exists
-class OcioEnvironment
-{
-    const bool _wasSet;
-    const QByteArray _saved;
-
-public:
-    explicit OcioEnvironment(const char* config)
-        : _wasSet( qEnvironmentVariableIsSet(NATRON_OCIO_ENV_VAR_NAME) )
-        , _saved( qgetenv(NATRON_OCIO_ENV_VAR_NAME) )
-    {
-        qputenv(NATRON_OCIO_ENV_VAR_NAME, QByteArray(config));
-    }
-
-    ~OcioEnvironment()
-    {
-        if (_wasSet) {
-            qputenv(NATRON_OCIO_ENV_VAR_NAME, _saved);
-        } else {
-            qunsetenv(NATRON_OCIO_ENV_VAR_NAME);
-        }
-    }
-};
-
 typedef std::vector<std::pair<QByteArray, QByteArray> > Replacements;
 
 // Copies Tests/data/OcioRoles-2.5.ntp and the image of its Read to dir, with the version of Natron that saved it set
@@ -223,7 +199,8 @@ loadProject(const QTemporaryDir& tmpDir,
     const QString dir = tmpDir.path() + QLatin1Char('/');
     const QString name = QString::fromUtf8("OcioRoles-2.%1.ntp").arg(minor);
     EXPECT_TRUE( copyProject(dir, name, minor, replacements) );
-    OcioEnvironment ocio(config);
+    // the OCIO environment variable, the configuration of the nodes
+    const NatronTest::ScopedEnv ocio(NATRON_OCIO_ENV_VAR_NAME, config);
     *project = appPTR->getTopLevelInstance()->getProject();
     bool loaded = false;
     const std::string output = loadCaptured(*project, dir, name, &loaded);
@@ -537,7 +514,7 @@ TEST(Natron25OcioRoles, Natron25ProjectGetsTheBlenderColorSpaces)
     EXPECT_EQ( 1, text.count("<Value>lg10</Value>") );
     EXPECT_EQ( 1, text.count("<Value>lgf</Value>") );
     EXPECT_EQ( 1, text.count("<Value>color_picking</Value>") );
-    OcioEnvironment ocio(kNatronConfig);
+    const NatronTest::ScopedEnv ocio(NATRON_OCIO_ENV_VAR_NAME, kNatronConfig);
     bool loaded = false;
     const std::string reloadOutput = loadCaptured(project, dir, QString::fromUtf8("saved.ntp"), &loaded);
     ASSERT_TRUE(loaded) << reloadOutput;

@@ -165,33 +165,6 @@ private:
     const bool _old;
 };
 
-// Sets NATRON_PLUGIN_PATH for its lifetime
-class ScopedNatronPluginPath
-{
-public:
-    explicit ScopedNatronPluginPath(const QByteArray& value)
-        : _old( qgetenv(NATRON_PLUGIN_PATH_ENV_VAR) )
-        , _wasSet( qEnvironmentVariableIsSet(NATRON_PLUGIN_PATH_ENV_VAR) )
-    {
-        qputenv(NATRON_PLUGIN_PATH_ENV_VAR, value);
-    }
-
-    ~ScopedNatronPluginPath()
-    {
-        if (_wasSet) {
-            qputenv(NATRON_PLUGIN_PATH_ENV_VAR, _old);
-        } else {
-            qunsetenv(NATRON_PLUGIN_PATH_ENV_VAR);
-        }
-    }
-
-    ScopedNatronPluginPath(const ScopedNatronPluginPath&) = delete;
-    ScopedNatronPluginPath& operator=(const ScopedNatronPluginPath&) = delete;
-
-private:
-    const QByteArray _old;
-    const bool _wasSet;
-};
 } // anonymous namespace
 
 // OfxHost::makeBundlesPyPlugsPaths(): one PyPlugs directory per bundle that has one, in the order of the OFX plug-in
@@ -312,7 +285,7 @@ TEST(OfxBundlePyPlugs, NoDuplicateSearchPath)
     QStringList searchPath;
     {
         // with a trailing slash, as a user may write it
-        const ScopedNatronPluginPath pluginPath( ( bundleDir + QLatin1Char('/') ).toUtf8() );
+        const NatronTest::ScopedEnv pluginPath( NATRON_PLUGIN_PATH_ENV_VAR, ( bundleDir + QLatin1Char('/') ).toUtf8().constData() );
         searchPath = appPTR->getAllNonOFXPluginsPaths();
     }
     int count = 0;

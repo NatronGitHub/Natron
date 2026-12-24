@@ -102,6 +102,7 @@ class ProcessHandler
     bool _earlyCancel; //< true if the user pressed cancel but the _bgProcessInput socket was not created yet
     QString _processLog; //< used to record the log of the process
     QStringList _processArgs;
+    QString _ipcError; //< why _ipcServer does not listen, if it does not: startProcess() does not start the process
 
 public:
 
@@ -171,7 +172,8 @@ public Q_SLOTS:
     void onInputPipeConnectionMade();
 
     /**
-     * @brief Start the process execution
+     * @brief Start the process execution. Without the pipe to the process (its server could not listen), reports it
+     * and ends the render (processFinished(1)) without starting the process.
      **/
     void startProcess();
 
@@ -197,6 +199,11 @@ private:
      * @brief Handles one message (one line, without its end) read from the output socket.
      **/
     void onMessageReceived(QString str);
+
+    /**
+     * @brief Ends the render of a process that did not start: emits processFinished(1) from the event loop.
+     **/
+    void endRenderNotStarted();
 };
 
 /**
