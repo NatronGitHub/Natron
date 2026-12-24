@@ -1,0 +1,79 @@
+--- PKGBUILD.orig	2026-12-24 19:00:03
++++ PKGBUILD	2026-12-24 19:06:43
+@@ -1,14 +1,24 @@
+ # Maintainer: Alexey Pavlov <alexpux@gmail.com>
+ # Contributor: Yuta Nakai <nak5124@live.jp>
+ 
++# Natron: MSYS2's mingw-w64-x265 (PKGBUILD.orig, msys2/MINGW-packages 83aa1b54e6) built with
++# ENABLE_ALPHA (HEVC with an alpha layer), in its 8-, 10- and 12-bit libraries, so that
++# natron_ffmpeg-gpl2's libx265 encoder writes yuva420p (WriteFFmpeg, #2933), as on macOS and
++# Linux. ENABLE_ALPHA changes no structure of x265.h (only x265_config.h and the layer count that a
++# caller compiled with it may ask for), so MSYS2's packages built against MSYS2's x265 keep working
++# with this one. Same pkgname as MSYS2's, so it replaces the system package; pkgrel is 1.1, above
++# MSYS2's 4.4-1. MSYS2 builds it without alpha, so a newer MSYS2 package must be rebased on, not
++# taken (NATRON_REPO_OVERRIDES_REQUIRED; see "Packages that replace MSYS2's" in
++# tools/MINGW-packages/README.md).
++
+ _realname=x265
+ pkgbase=mingw-w64-${_realname}
+ pkgname="${MINGW_PACKAGE_PREFIX}-${_realname}"
+ pkgver=4.4
+-pkgrel=1
+-pkgdesc='Open Source H265/HEVC video encoder (mingw-w64)'
++pkgrel=1.1
++pkgdesc='Open Source H265/HEVC video encoder (mingw-w64, Natron: with alpha)'
+ arch=('any')
+-mingw_arch=('mingw64' 'ucrt64' 'clang64' 'clangarm64')
++mingw_arch=('ucrt64' 'clangarm64')
+ license=('GPL')
+ depends=("${MINGW_PACKAGE_PREFIX}-cc-libs")
+ makedepends=(
+@@ -68,6 +78,7 @@
+     -DENABLE_CLI=OFF \
+     -DENABLE_SHARED=OFF \
+     -DENABLE_ASSEMBLY=${_ENABLE_ASM} \
++    -DENABLE_ALPHA=ON \
+   ../x265_${pkgver}/source
+   cmake --build .
+ 
+@@ -82,6 +93,7 @@
+     -DENABLE_CLI=OFF \
+     -DENABLE_SHARED=OFF \
+     -DENABLE_ASSEMBLY=${_ENABLE_ASM} \
++    -DENABLE_ALPHA=ON \
+   ../x265_${pkgver}/source
+   cmake --build .
+ 
+@@ -96,6 +108,7 @@
+     -DENABLE_SHARED=ON \
+     -DCMAKE_DLL_NAME_WITH_SOVERSION=ON \
+     -DENABLE_ASSEMBLY=${_ENABLE_ASM} \
++    -DENABLE_ALPHA=ON \
+     -DENABLE_HDR10_PLUS=ON \
+     -DEXTRA_LIB='x265_main10.a;x265_main12.a' \
+     -DEXTRA_LINK_FLAGS='-L .' \
+@@ -116,6 +129,24 @@
+ EOF
+ }
+ 
++check() {
++  # (Natron) the three libraries of the multilib build have the alpha layer, and the CLI offers it
++  local d
++  for d in 8 10 12; do
++    if ! grep -q -x '#define ENABLE_ALPHA 1' "${srcdir}/build-${MSYSTEM}-${d}/x265_config.h"; then
++      echo "Error: the ${d}-bit x265 is configured without ENABLE_ALPHA"
++      return 1
++    fi
++  done
++  # x265 --help exits with 1: keep its text, not its status
++  local help
++  help=$("${srcdir}/build-${MSYSTEM}-8/x265.exe" --help 2>&1 || true)
++  if ! grep -q -- '--alpha' <<< "${help}"; then
++    echo "Error: x265.exe has no --alpha"
++    return 1
++  fi
++}
++
+ package() {
+   cd "${srcdir}/build-${MSYSTEM}-8"
+ 

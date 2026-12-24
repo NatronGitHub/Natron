@@ -9,13 +9,14 @@ BUILD_SCRIPT_DIR=$(realpath $(dirname "${BASH_SOURCE[0]}"))
 # Built for the environment of the calling shell (UCRT64 or CLANGARM64); a
 # package whose mingw_arch doesn't list it is skipped.
 # mingw-w64-freetype, mingw-w64-qt5-base (CLANGARM64 only),
-# mingw-w64-libultrahdr and mingw-w64-boost (natron_boost) replace MSYS2's packages (NATRON_REPO_OVERRIDES in
+# mingw-w64-libultrahdr, mingw-w64-x265 and mingw-w64-boost (natron_boost) replace MSYS2's packages (NATRON_REPO_OVERRIDES in
 # natron_repo_common.sh), and are built first so that the packages that follow
 # are built and checked with them.
 PKGS="
 mingw-w64-freetype
 mingw-w64-qt5-base
 mingw-w64-libultrahdr
+mingw-w64-x265
 mingw-w64-boost
 mingw-w64-libraw-gpl3
 mingw-w64-libraw-lgpl

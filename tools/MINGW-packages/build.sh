@@ -10,6 +10,7 @@ PKGS="
 mingw-w64-freetype
 ${QT5_BASE}
 mingw-w64-libultrahdr
+mingw-w64-x265
 mingw-w64-boost
 mingw-w64-libraw-gpl3
 mingw-w64-libraw-lgpl
