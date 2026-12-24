@@ -309,6 +309,19 @@ WriteNode::getEmbeddedWriter() const
 }
 
 void
+WriteNode::recreateEncoderFromSerialization(const NodeSerializationPtr& serialization)
+{
+    assert(serialization);
+    // as ReadNode::recreateDecoderFromSerialization()
+    const KnobChanges_RAII changes(this);
+    _imp->destroyWriteNode();
+    _imp->lastPluginIDCreated.clear();
+    onKnobsAboutToBeLoaded(serialization);
+    getNode()->loadKnobs( *serialization, false, getEmbeddedWriter() );
+    onKnobsLoaded();
+}
+
+void
 WriteNode::setEmbeddedWriter(const NodePtr& node)
 {
     _imp->embeddedPlugin = node;

@@ -587,9 +587,10 @@ public:
 
     /**
      * @brief The saved option of a menu whose options come from the inputs or the host (not hasFixedOptions(), not a
-     * StrChoice param or a view param, e.g. a layer menu), which the menu doesn't have yet: the active entry, selected once the options have it
-     * (findAndSetOldChoice()). Empty if there is none. The project files keep it: ChoiceLabel in a .ntp
-     * (KnobSerialization), param.set() in a .py.
+     * StrChoice param or a view param, e.g. a layer menu), or of a menu with fixed options that has none yet (an option
+     * that a script set before the plug-in's create instance action), which the menu doesn't have yet: the active entry,
+     * selected once the options have it (findAndSetOldChoice()). Empty if there is none. The project files keep it:
+     * ChoiceLabel in a .ntp (KnobSerialization), param.set() in a .py.
      **/
     std::string getPendingOptionID() const;
 
@@ -959,6 +960,11 @@ private:
 
     // isActiveEntryPresentInEntries(); the caller holds _entriesMutex
     bool isActiveEntryPresentInEntries_locked() const;
+
+    // Whether the menu keeps an active entry that is not one of its options as pending (getPendingOptionID()): not a
+    // menu restored by its index or a StrChoice param, and not a menu with fixed options, except one that has no option
+    // yet; the caller holds _entriesMutex
+    bool keepsPendingOption_locked() const;
 
     // restoreIndices(): each dimension that is not animated gets the option of its ID in optionIDs, if any
     // (restorationIndex_locked()), and keeps its index otherwise

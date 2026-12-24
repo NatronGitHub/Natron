@@ -2277,16 +2277,21 @@ exportKnobValues(int indentLevel,
             projectKnobChanged |= knob->hasModifications(i) || ( helper && helper->hasDefaultValueChanged(i) );
         }
     }
-    // GenericReader's ParamExistingInstance (openfx-io), whether the decoder of a Read made its guesses from its file:
-    // always written, which tells the Python project loader that the project is a saved one, whose decoders don't
-    // guess again from their files (AppInstance::runPythonProjectScript())
+    // ParamExistingInstance of GenericReader and GenericWriter (openfx-io), whether the decoder (encoder) of a Read
+    // (Write) set its parameters from its file: always written, which tells the Python project loader that the node is
+    // one of a saved project, whose decoder (encoder) is created again with the saved values and doesn't guess again
+    // from its file (AppInstance::runPythonProjectScript())
     const ReadNode* isReadNode = dynamic_cast<const ReadNode*>( knob->getHolder() );
-    const NodePtr decoder = isReadNode ? isReadNode->getEmbeddedReader() : NodePtr();
-    const bool isDecoderGuessMarker = decoder && (knob->getName() == kOfxIOParamExistingInstance) &&
-                                      (decoder->getKnobByName( knob->getName() ) == knob);
-    // A menu with a saved option that it doesn't have yet is saved whatever its value (NodeSerialization)
+    const WriteNode* isWriteNode = dynamic_cast<const WriteNode*>( knob->getHolder() );
+    const NodePtr embedded = isReadNode ? isReadNode->getEmbeddedReader() :
+                             ( isWriteNode ? isWriteNode->getEmbeddedWriter() : NodePtr() );
+    const bool isGuessMarker = embedded && (knob->getName() == kOfxIOParamExistingInstance) &&
+                               (embedded->getKnobByName( knob->getName() ) == knob);
+    // A menu with a saved option that it doesn't have yet is saved whatever its value (NodeSerialization). (An .ntp
+    // also keeps a menu with the saved option of a load, KnobChoice::getSavedOptionID(), for the copies that a load
+    // takes: an export runs after the load, which clears it, so no menu has one here.)
     const std::string pendingOption = isChoice ? isChoice->getPendingOptionID() : std::string();
-    const bool savedInNtp = (exportedValues == eExportedValuesAll) || isDecoderGuessMarker || !pendingOption.empty() ||
+    const bool savedInNtp = (exportedValues == eExportedValuesAll) || isGuessMarker || !pendingOption.empty() ||
                             ( isProjectKnob ? projectKnobChanged : knob->hasModificationsForSerialization() );
     // Before the first line of the parameter: defines param
     auto defineParam = [&]() {
@@ -4397,7 +4402,7 @@ exportProjectScript(Project* project,
     // coding must be set in first or second line, see https://www.python.org/dev/peps/pep-0263/
     WRITE_STATIC_LINE("# -*- coding: utf-8 -*-");
     WRITE_STATIC_LINE(NATRON_PROJECT_PYTHON_MAGIC);
-    WRITE_STRING( QString::fromUtf8("# Saved by %1 %2 (Python project format version %3).").arg( QString::fromUtf8(NATRON_APPLICATION_NAME), QString::fromUtf8(NATRON_VERSION_STRING) ).arg(NATRON_PROJECT_PYTHON_EXPORTER_VERSION) );
+    WRITE_STRING( QString::fromUtf8(NATRON_PROJECT_PYTHON_SAVED_BY "%1 %2" NATRON_PROJECT_PYTHON_FORMAT_VERSION "%3).").arg( QString::fromUtf8(NATRON_APPLICATION_NAME), QString::fromUtf8(NATRON_VERSION_STRING) ).arg(NATRON_PROJECT_PYTHON_EXPORTER_VERSION) );
     WRITE_STRING( QString::fromUtf8("# Open it with File > Open, or with %1Renderer or app.loadProject(), as a .%2 project.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME), QString::fromUtf8(NATRON_PROJECT_FILE_EXT) ) );
     WRITE_STATIC_LINE("");
     WRITE_STATIC_LINE("import " NATRON_ENGINE_PYTHON_MODULE_NAME);

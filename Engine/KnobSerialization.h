@@ -1114,6 +1114,15 @@ public:
             const std::string pending = isChoice->getPendingOptionID();
             if ( !pending.empty() && !extraData->_dimensionChoiceStrings.empty() ) {
                 extraData->_dimensionChoiceStrings[0] = pending;
+            } else if ( !extraData->_dimensionChoiceStrings.empty() ) {
+                // the option of a menu restored by its saved index, which a load or a script set and the menu doesn't
+                // have yet (KnobChoice::getSavedOptionID()): the menu shows the option at the index until the plug-in
+                // adds it (#2728). A copy taken in between (a decoder that a Python project creates again from the
+                // state of its node, #2723) keeps it, and the copy's load selects it once the plug-in adds it.
+                const std::string saved = isChoice->getSavedOptionID();
+                if ( !saved.empty() && (extraData->_dimensionChoiceStrings[0] != saved) ) {
+                    extraData->_dimensionChoiceStrings[0] = saved;
+                }
             }
             extraData->_choiceString = extraData->_dimensionChoiceStrings.empty() ? std::string() : extraData->_dimensionChoiceStrings[0];
             extraData->_keyframeChoiceStrings = isChoice->getKeyframeOptionIDs();

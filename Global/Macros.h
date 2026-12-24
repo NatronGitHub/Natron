@@ -273,6 +273,11 @@ NATRON_VERSION_STRINGIZE__(major, minor)
 // The first or second line of a project saved as a Python script (eProjectFileFormatPython). It differs
 // from the markers of a PyPlug above, which the PyPlug scan (AppManager::loadPythonGroups()) looks for.
 #define NATRON_PROJECT_PYTHON_MAGIC "# Natron Project"
+// The header line of a Python project that Natron saved (exportProjectScript()), after the magic line:
+// NATRON_PROJECT_PYTHON_SAVED_BY "<application> <version>" NATRON_PROJECT_PYTHON_FORMAT_VERSION "<n>).". A project
+// written by hand doesn't have it (AppInstance::runPythonProjectScript()).
+#define NATRON_PROJECT_PYTHON_SAVED_BY "# Saved by "
+#define NATRON_PROJECT_PYTHON_FORMAT_VERSION " (Python project format version "
 
 ///Natron will load all icons that are associated to a group toolbutton with the following icon set number, i.e:
 ///if it is 2, then it will load color_grouping_2.png , filter_grouping_2.png , etc... this way you can compile

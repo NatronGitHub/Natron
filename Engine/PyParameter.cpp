@@ -46,9 +46,11 @@
 NATRON_NAMESPACE_ENTER
 NATRON_PYTHON_NAMESPACE_ENTER
 
-// While a Python project's script runs, records that the Python API changes a knob (what: its value, default or
-// state, AppInstance::KnobSetByScriptEnum): the decoder of a Read node keeps what the script set when it reads its
-// file (AppInstance::runPythonProjectScript())
+// Records that the Python API changes a knob (what: its value, default or state, AppInstance::KnobSetByScriptEnum),
+// for AppInstance::recordKnobSetByProjectScript(): while a Python project's script runs, what the script set and in
+// which order (the decoder of a Read node keeps it when it reads its file, and the decoders of a project written by
+// hand are told of it, AppInstance::runPythonProjectScript()), and in any script that creates nodes, the knobs whose
+// state it set
 template <typename K>
 static void
 recordSetByProjectScript(const std::shared_ptr<K>& knob,

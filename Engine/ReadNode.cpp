@@ -351,6 +351,26 @@ ReadNode::getEmbeddedReader() const
     return _imp->embeddedPlugin;
 }
 
+void
+ReadNode::recreateDecoderFromSerialization(const NodeSerializationPtr& serialization)
+{
+    assert(serialization);
+    // createReadNode() keeps a decoder of the same plug-in: destroy it first. The new one gets the values of
+    // serialization, not those that the old one leaves in the generic knobs (cloneGenericKnobs(), which would replace
+    // the values that its create instance action sets), as on a project load, where no decoder was created before.
+    // In a begin/end block of this node, which holds the knobs of the decoder: the parameters that the decoder sets
+    // are evaluated once it is created (a reader that sets its layer under a lock that its getClipComponents takes
+    // would deadlock, #2099).
+    const KnobChanges_RAII changes(this);
+    _imp->destroyReadNode();
+    _imp->lastPluginIDCreated.clear();
+    onKnobsAboutToBeLoaded(serialization);
+    // then the knobs of this node, which creating the decoder may have changed (e.g. the decoder choice), as on a
+    // project load (Node::load())
+    getNode()->loadKnobs( *serialization, false, getEmbeddedReader() );
+    onKnobsLoaded();
+}
+
 bool
 ReadNode::hasPlaceholderReader() const
 {
