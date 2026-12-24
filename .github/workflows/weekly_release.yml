@@ -139,7 +139,9 @@ jobs:
         run: |
           tool=$PWD/natron-ci/.github/workflows/sdk_release.sh
           cd weekly
-          files=$(for g in $FILES; do find . -type f -path "./$g"; done | sed 's|^\./||' | LC_ALL=C sort -u)
+          # (globs for find, not the shell: unquoted, * would expand to the top directory's names
+          # first, and a file in a subdirectory of an artifact would never match)
+          files=$(set -f; for g in $FILES; do find . -type f -path "./$g"; done | sed 's|^\./||' | LC_ALL=C sort -u)
           [ -n "$files" ] || { echo "Error: no file matches $FILES"; exit 1; }
           echo "$files"
           # shellcheck disable=SC2086
