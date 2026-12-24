@@ -1,0 +1,2 @@
+older
+NumPy 2.4.6 (upstream: 2.5.5 for Python 3.12 and later), the VFX Reference Platform CY2027 cap (2.4.x); unpin when the platform year of the branch's next release allows upstream's version. The Python 3.12+ subports have epoch 1, which upstream's epoch 0 never overrides: after unpinning, `sudo port -f uninstall py3XX-numpy` and install it again

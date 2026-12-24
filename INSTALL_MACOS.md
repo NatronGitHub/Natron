@@ -353,7 +353,7 @@ sudo port -v -N install ffmpeg +gpl2 +highbitdepth +natronmini
 sudo port -v -N install ffmpeg-lgpl libraw-lgpl libheif-lgpl
 # openimageio +python311 (and py311-pyside2, section 8) pull NumPy in: install it first, without
 # gfortran, to keep gcc15 and libgcc out. The VFX Reference Platform CY2027 allows NumPy 2.4
-# (https://vfxplatform.com/#reference-platform); nothing here pins the version.
+# (https://vfxplatform.com/#reference-platform): the overlay's py-numpy is pinned to 2.4.6.
 sudo port -v -N install py311-numpy -gfortran
 sudo port -v -N install openimageio +freetype +natron +opencolorio +openjpeg +python311 -python310 -python312 -python313 -python314
 # The SDK installs neither onetbb, openvdb nor the GCC runtime (gcc15, gcc15-libcxx, libgcc,
@@ -493,6 +493,7 @@ Do this every few weeks, and before a release build. Each step is safe to stop a
    | `graphics/openimageio` | 3.2.3.0 (upstream: 3.1.17.0) + patches | the latest OpenImageIO release, with patches that can read the JPEG 2000 resolutions, the JPEG reduced scales and the half-size RAW image as MIP levels (on request; for RAW, only the files with a colour filter array), that write JPEG 2000 images smaller than 32 pixels, HTJ2K `.jph` files, greyscale HTJ2K images and 32-bit or float images, and report HTJ2K write errors instead of aborting, that keep the MIP levels when oiiotool crops an image to its display window, that keep the program's I/O proxy when the JPEG reader reopens a file, that find WebP without its CMake config (MacPorts' webp is built with autotools), and that label an Ultra HDR JPEG's HDR image linear, not sRGB; GIF, WebP, HTJ2K and Ultra HDR JPEG on (the `+natron` variant fails to configure if one is missing) and TBB off, as in the Linux and Windows SDKs; unpin when upstream reaches 3.2.3.0, keeping the Natron patches |
    | `print/freetype` | 2.15.0_2 (upstream: 2.15.0_0) + patch | no HVF (`/usr/lib/libhvf.dylib`, macOS 15.4+) when `macosx_deployment_target` is older than 15.4: built with a macOS 15.4+ SDK, FreeType's `-lhvf` made `Arena.ofx` fail to load on macOS 14; and a backport of FreeType's unreleased fix 05f343a: 2.15.0 resets reflected transforms rotated within about 1.8° of 45°, 135°, 225° or 315° to the identity, so such text in openfx-arena's Text comes out unrotated; unpin when MacPorts ships a FreeType release that contains 05f343a (2.15.1 or later). Check that upstream has 05f343a before unpinning: `check.sh` only compares version and revision, so a rev-bump alone isn't enough. `sudo port -v upgrade outdated` picks up the revision bump |
    | `audio/sox` | 14.9.0.1, sox_ng (upstream: SoX 14.4.2) | sox_ng, the maintained fork of SoX (SoX 14.4.2 is unmaintained and has unpatched CVEs), installed with the SoX names (`sox.h`, `sox.pc`, `sox`) for openfx-arena's AudioCurve; its library is `libsox_ng.5.dylib`; built without the Opus reader, which is GPL 2.0 only; unpin when upstream's `sox` moves to sox_ng |
+   | `python/py-numpy` | 2.4.6 (upstream: 2.5.5 for Python 3.12 and later) | VFX Reference Platform CY2027 (NumPy 2.4); unpin when the platform year of the branch's next release allows upstream's version |
 
 5. **See what would be upgraded,** now that the overlay is published:
 
