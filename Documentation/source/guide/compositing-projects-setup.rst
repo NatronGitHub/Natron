@@ -30,6 +30,8 @@ or by dragging files onto the Node Graph:
   then grows to include the range of each new Read node, unless **Lock Range**
   is checked.
 
+.. _project-paths:
+
 Project Paths
 ~~~~~~~~~~~~~
 
