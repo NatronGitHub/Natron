@@ -265,8 +265,10 @@ RB-2.6, one after the other (after the plug-in repositories' Saturday runs):
        ``natron-weekly``
    * - 05:17
      - ``macos_x86_64.yml``
-     - DMG with the pinned SDK (``tools/sdk-pins.txt``), Natron-Tests,
-       ``natron_testing``, ``natron-weekly``
+     - if the build key is unchanged, only Natron-Tests, on the matching
+       ``natron-weekly`` DMG; else DMG with the pinned SDK
+       (``tools/sdk-pins.txt``), Natron-Tests, ``natron_testing``,
+       ``natron-weekly``
    * - 05:47
      - ``macos_arm64.yml``
      - same, for arm64 (other runners than x86_64)
@@ -286,8 +288,8 @@ There are no nightly runs. The rules for weekly runs (build keys, which jobs
 may skip, publishing, retention, SDKs) are in :ref:`maint-weekly-runs`. This
 is how Natron's workflows apply them:
 
-- **linux_packages.yml** is the only one whose ``package`` job may skip (it
-  builds in the SDK image that ``tools/sdk-pins.txt`` pins, by digest). Its
+- **linux_packages.yml** may skip its ``package`` job (it builds in the SDK
+  image that ``tools/sdk-pins.txt`` pins, by digest). Its
   first job, ``build_key``, writes the key's inputs
   (``.github/workflows/natron_key_inputs.sh``: ``self``, the Natron commit,
   which also fixes its submodules and every script of the checkout;
@@ -309,14 +311,22 @@ is how Natron's workflows apply them:
   ``weekly_aarch64`` of ``build_key``, downloaded with ``sdk_release.sh
   download``); a failure fails the run, and nothing is published. A new pin (a
   new SDK id) changes the key.
-- **macos_x86_64.yml, macos_arm64.yml and build_installer.yml** never skip
-  yet (``build_installer.yml`` installs MSYS2 at run time; the macOS builds
-  use the pinned SDK, with the runners' Xcode and image, but don't compare
-  their key with the last one yet). Their
+- **macos_x86_64.yml and macos_arm64.yml** may skip their build too (the
+  SDK that ``tools/sdk-pins.txt`` pins, Xcode (``XCODE_APP``) and the sources
+  at their commits; the runner image is not an input). Their first job
+  (``natron_key.yml``) resolves the same common inputs, and with
+  ``macos_arch`` adds ``sdk.macos-<arch>``, the id of the pinned SDK, and
+  ``osmesa``, which make the key that the publishing job records. A scheduled
+  run whose key is the one recorded with the newest ``natron-weekly`` DMG of
+  its arch skips the build and the publishing, and its summary says
+  "unchanged since <date> (<key>)". Its tests (rolling: the runner images)
+  still run, on that ``natron-weekly`` DMG: on the latest runner
+  (``test-weekly``, and ``test-gui-weekly`` for x86_64) and on macOS 15; a
+  failure fails the run, and nothing is published.
+- **build_installer.yml** never skips (it installs MSYS2 at run time). Its
   first job (``natron_key.yml``) resolves the same common inputs, the build
   and the tests use those commits, and the publishing job records the key,
-  adding ``sdk.macos-<arch>`` (the SDK) or ``windows_repo`` (the package
-  repository version), and ``osmesa``.
+  adding ``windows_repo`` (the package repository version) and ``osmesa``.
 - The package workflows' artifacts are kept 14 days, whatever the run; the
   published packages are on ``natron-weekly`` (`The natron-weekly
   pre-release`_), ``natron_testing`` and the tags' pre-releases (a stable

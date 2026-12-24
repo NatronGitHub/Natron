@@ -746,10 +746,10 @@ by its path, and the other compilers come from the SDK.
   catches the operating system and library updates that break an existing
   package without a change in Natron. A failure fails the run and gets an
   issue as usual, and nothing is republished. In Natron, the Linux
-  ``package`` job may skip today, and its ``test`` and ``test_latest`` jobs
-  then test the latest published package of each architecture that matched
-  the key; the macOS and Windows packages rebuild every week until they build
-  against their pinned SDKs.
+  ``package`` job and the macOS DMG builds may skip, and their test jobs then
+  test the latest published package of each architecture that matched the
+  key; the Windows packages rebuild every week until they build against a
+  pinned SDK.
 - **Each workflow says which of its jobs are pinned,** in a comment.
 - **A manual run or a tag always builds everything.**
 - **The key is recorded on every run,** also by jobs that never skip: as

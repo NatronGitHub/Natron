@@ -19,10 +19,13 @@ name: macOS arm64 DMG
 # a tart VM with tools/tart/natron-build.sh, see tools/tart/README.md), and when it is the arm64
 # DMG asset of a v* release and the tests pass, the test results are attached to that release.
 # Such a run never publishes to natron_testing: only the DMG built here goes there.
-# Not skipped yet on an unchanged weekly, although its build is pinned (#2156): the SDK of
-# tools/sdk-pins.txt (never updated here, see macos_dmg.yml), Xcode (XCODE_APP) and the sources at
-# their commits; the runner image is not an input. The build key is only recorded with the
-# published packages (natron_testing job).
+# Its build is pinned (#2156): the SDK of tools/sdk-pins.txt (never updated here, see
+# macos_dmg.yml), Xcode (XCODE_APP) and the sources at their commits; the runner image is not an
+# input. So a scheduled run whose build key (natron_key.yml's macos job) is the one recorded with
+# the newest natron-weekly DMG of this arch builds and publishes nothing (#3170): weekly downloads
+# that DMG, and its tests (rolling: the runner images) still run on it, on the latest runner
+# (test-weekly) and on macOS 15 (publish, whose release and natron_testing jobs then skip); a
+# failure fails the run. A manual run or a tag always builds.
 on:
   workflow_dispatch:
     inputs:
@@ -68,10 +71,11 @@ jobs:
     with:
       workflow: .github/workflows/macos_arm64.yml
       natron_tests_ref: ${{ inputs.natron_tests_ref || 'master' }}
+      macos_arch: arm64
 
   build:
     needs: key
-    if: ${{ !inputs.dmg }}
+    if: ${{ !inputs.dmg && needs.key.outputs.macos_skip != 'true' }}
     uses: ./.github/workflows/macos_dmg.yml
     permissions:
       contents: read
@@ -83,14 +87,54 @@ jobs:
       natron_tests_ref: ${{ needs.key.outputs.natron_tests || inputs.natron_tests_ref || 'master' }}
       plugin_commits: ${{ needs.key.outputs.plugin_commits }}
 
+  # an unchanged week (natron_key.yml's macos_skip): the natron-weekly DMG of the build key, as the
+  # artifact that the tests take, then the tests that build runs (macos_dmg.yml), on that DMG
+  weekly:
+    name: The natron-weekly DMG of the build key (unchanged week)
+    needs: key
+    if: needs.key.outputs.macos_skip == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/workflows/sdk_release.sh
+          sparse-checkout-cone-mode: false
+      - name: Download it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILD: ${{ needs.key.outputs.macos_weekly }}
+        run: |
+          [ -n "$BUILD" ] || { echo "::error::natron_key.yml gave no natron-weekly DMG"; exit 1; }
+          .github/workflows/sdk_release.sh download natron-weekly "$BUILD.dmg" "$RUNNER_TEMP/dmg"
+          rm -f "$RUNNER_TEMP/dmg/$BUILD.dmg.sha256"
+          echo "Unchanged build key: testing $BUILD from natron-weekly (nothing is republished)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Natron-macOS-arm64-dmg
+          path: ${{ runner.temp }}/dmg/*.dmg
+          retention-days: 1
+          compression-level: 0
+
+  test-weekly:
+    needs: [key, weekly]
+    uses: ./.github/workflows/macos_dmg_tests.yml
+    with:
+      artifact: Natron-macOS-arm64-dmg
+      runner: macos-26
+      results: Natron-macOS-arm64-tests
+      natron_tests_ref: ${{ needs.key.outputs.natron_tests || 'master' }}
+
   # Natron-Tests on macOS 15, then release and natron_testing (macos_dmg_publish.yml, which
   # describes them): once the DMG is built, whatever its tests on the latest runner gave (build
   # fails then): the macOS 15 results are wanted most when those fail; and always after a
   # successful build, so that an empty dmg output never skips them, and release and natron_testing
-  # with them
+  # with them; on an unchanged week, on the natron-weekly DMG (weekly), without release and
+  # natron_testing (build_ok is false)
   publish:
-    needs: [key, build]
-    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.outputs.dmg != '') }}
+    needs: [key, build, weekly]
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.outputs.dmg != '' || needs.weekly.result == 'success') }}
     uses: ./.github/workflows/macos_dmg_publish.yml
     permissions:
       contents: write
@@ -103,7 +147,7 @@ jobs:
       queue_minutes: 180
       build_ok: ${{ needs.build.result == 'success' }}
       sdk: ${{ needs.build.outputs.sdk }}
-      key_inputs: ${{ needs.key.outputs.inputs }}
+      key_inputs: ${{ needs.key.outputs.macos_inputs }}
       build_date: ${{ needs.key.outputs.date }}
       natron_tests_ref: ${{ needs.key.outputs.natron_tests || inputs.natron_tests_ref || 'master' }}
       natron_tests_master: ${{ (inputs.natron_tests_ref || 'master') == 'master' }}
