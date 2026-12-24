@@ -30,6 +30,15 @@ The Tracker is a special class attached to :doc:`effects<Effect>` that needs
 tracking capabilities. It contains all :doc:`tracks<Track>` for this node
 and also allows one to start and stop tracking from a Python script.
 
+:func:`createTrack()<NatronEngine.Tracker.createTrack>`,
+:func:`Track.setScriptName()<NatronEngine.Track.setScriptName>` and
+:func:`Track.setLabel()<NatronEngine.Track.setLabel>` must be called from the main thread: in a render callback or a
+Python thread, they raise :class:`RuntimeError`.
+
+.. versionchanged:: 2.6
+   These functions raise :class:`RuntimeError` off the main thread. Before, they edited the tracks on the calling
+   thread.
+
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

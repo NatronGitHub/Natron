@@ -122,7 +122,8 @@ threads: in a render callback (*beforeFrameRender*, *afterFrameRender*...) or a 
 (:func:`GuiApp.selectNode()<NatronGui.GuiApp.selectNode>`, :func:`GuiApp.deselectNode()<NatronGui.GuiApp.deselectNode>`,
 :func:`GuiApp.setSelection()<NatronGui.GuiApp.setSelection>`,
 :func:`GuiApp.selectAllNodes()<NatronGui.GuiApp.selectAllNodes>` and
-:func:`GuiApp.clearSelection()<NatronGui.GuiApp.clearSelection>`). Reading the graph, and setting the values of
+:func:`GuiApp.clearSelection()<NatronGui.GuiApp.clearSelection>`), and the functions that edit the items of a
+:ref:`Roto<roto.mainThread>` node or the tracks of a :doc:`Tracker`. Reading the graph, and setting the values of
 parameters, work on any thread. Linking parameters, setting their expressions
 (:func:`Param.slaveTo()<NatronEngine.Param.slaveTo>`, :func:`Param.setAsAlias()<NatronEngine.Param.setAsAlias>`,
 *setExpression()*...) and changing the options of a choice parameter are not refused off the main thread, but they

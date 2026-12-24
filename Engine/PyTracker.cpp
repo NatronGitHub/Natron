@@ -66,6 +66,9 @@ Track::~Track()
 void
 Track::setScriptName(const QString& scriptName)
 {
+    if ( raiseIfNotMainThread("Track.setScriptName()") ) {
+        return;
+    }
     if ( raiseIfMarkerDeleted( _marker.lock() ) ) {
         return;
     }
@@ -134,6 +137,9 @@ Track::getParams() const
 void
 Track::setLabel(const QString& label)
 {
+    if ( raiseIfNotMainThread("Track.setLabel()") ) {
+        return;
+    }
     if ( raiseIfMarkerDeleted( _marker.lock() ) ) {
         return;
     }
@@ -354,6 +360,9 @@ newTrack(const TrackerContextPtr& ctx,
 Track*
 Tracker::createTrack()
 {
+    if ( raiseIfNotMainThread("Tracker.createTrack()") ) {
+        return {};
+    }
     if ( raiseIfContextDeleted( _ctx.lock() ) ) {
         return {};
     }
@@ -365,6 +374,9 @@ Tracker::createTrack()
 Track*
 Tracker::createTrack(bool usePatternMatching)
 {
+    if ( raiseIfNotMainThread("Tracker.createTrack()") ) {
+        return {};
+    }
     if ( raiseIfContextDeleted( _ctx.lock() ) ) {
         return {};
     }

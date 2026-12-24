@@ -46,6 +46,22 @@ accessed by their script-name, e.g.:
 
     Roto1.roto.Layer1.Bezier1
 
+.. _roto.mainThread:
+
+The functions that create, change, move or remove an item must be called from the main thread, since the renders use
+the items on other threads: in a render callback (*beforeFrameRender*, *afterFrameRender*...) or a Python thread,
+they raise :class:`RuntimeError` ("... must be called from the main thread"). They are the *create...()* functions of
+this class, *addItem()*, *insertItem()* and *removeItem()* of :doc:`Layer`, *addStroke()* of :doc:`StrokeItem`, the
+*set...()* functions of :doc:`ItemBase`, and the *set...()*, *move...()*, *addControlPoint...()* and
+*removeControlPointByIndex()* functions of :doc:`BezierCurve`.
+The values of the parameters of an item can be set on any thread, as those of a node: with a parameter that the script
+got before the render, e.g. from :func:`getOpacityParam()<NatronEngine.BezierCurve.getOpacityParam>`, a render
+callback can call *set()* or *setValueAtTime()*.
+
+.. versionchanged:: 2.6
+   These functions raise :class:`RuntimeError` off the main thread. Before, they edited the items on the calling
+   thread, under the renders.
+
 
 
 Member functions description

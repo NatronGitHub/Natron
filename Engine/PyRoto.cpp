@@ -55,6 +55,8 @@ raiseIfContextDeleted(const RotoContextPtr& context)
     return raiseIfNodeDeleted(context ? context->getNode().get() : nullptr, true);
 }
 
+// The functions that change an item raise RuntimeError off the main thread (raiseIfNotMainThread()): the renders use the
+// items and their internal nodes on other threads (#2523). The parameters of an item can be set on any thread.
 static bool
 raiseIfItemDeleted(const RotoItemPtr& item)
 {
@@ -116,6 +118,9 @@ ItemBase::~ItemBase()
 void
 ItemBase::setLabel(const QString & name)
 {
+    if ( raiseIfNotMainThread("ItemBase.setLabel()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_item) ) {
         return;
     }
@@ -132,6 +137,9 @@ ItemBase::getLabel() const
 bool
 ItemBase::setScriptName(const QString& name)
 {
+    if ( raiseIfNotMainThread("ItemBase.setScriptName()") ) {
+        return {};
+    }
     if ( raiseIfItemDeleted(_item) ) {
         return {};
     }
@@ -148,6 +156,9 @@ ItemBase::getScriptName() const
 void
 ItemBase::setLocked(bool locked)
 {
+    if ( raiseIfNotMainThread("ItemBase.setLocked()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_item) ) {
         return;
     }
@@ -175,6 +186,9 @@ ItemBase::getLockedRecursive() const
 void
 ItemBase::setVisible(bool activated)
 {
+    if ( raiseIfNotMainThread("ItemBase.setVisible()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_item) ) {
         return;
     }
@@ -267,6 +281,9 @@ addItemToLayer(const RotoLayerPtr& layer,
 void
 Layer::addItem(ItemBase* item)
 {
+    if ( raiseIfNotMainThread("Layer.addItem()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_layer) ) {
         return;
     }
@@ -277,6 +294,9 @@ void
 Layer::insertItem(int pos,
                   ItemBase* item)
 {
+    if ( raiseIfNotMainThread("Layer.insertItem()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_layer) ) {
         return;
     }
@@ -286,6 +306,9 @@ Layer::insertItem(int pos,
 void
 Layer::removeItem(ItemBase* item)
 {
+    if ( raiseIfNotMainThread("Layer.removeItem()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_layer) ) {
         return;
     }
@@ -332,6 +355,9 @@ BezierCurve::~BezierCurve()
 void
 BezierCurve::setCurveFinished(bool finished)
 {
+    if ( raiseIfNotMainThread("BezierCurve.setCurveFinished()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) ) {
         return;
     }
@@ -362,6 +388,9 @@ void
 BezierCurve::addControlPoint(double x,
                              double y)
 {
+    if ( raiseIfNotMainThread("BezierCurve.addControlPoint()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) ) {
         return;
     }
@@ -380,6 +409,9 @@ void
 BezierCurve::addControlPointOnSegment(int index,
                                       double t)
 {
+    if ( raiseIfNotMainThread("BezierCurve.addControlPointOnSegment()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) || raiseIfBadSegmentIndex(_bezier, index) ) {
         return;
     }
@@ -389,6 +421,9 @@ BezierCurve::addControlPointOnSegment(int index,
 void
 BezierCurve::removeControlPointByIndex(int index)
 {
+    if ( raiseIfNotMainThread("BezierCurve.removeControlPointByIndex()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) ) {
         return;
     }
@@ -401,6 +436,9 @@ BezierCurve::movePointByIndex(int index,
                               double dx,
                               double dy)
 {
+    if ( raiseIfNotMainThread("BezierCurve.movePointByIndex()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
         return;
     }
@@ -413,6 +451,9 @@ BezierCurve::moveFeatherByIndex(int index,
                                 double dx,
                                 double dy)
 {
+    if ( raiseIfNotMainThread("BezierCurve.moveFeatherByIndex()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
         return;
     }
@@ -425,6 +466,9 @@ BezierCurve::moveLeftBezierPoint(int index,
                                  double dx,
                                  double dy)
 {
+    if ( raiseIfNotMainThread("BezierCurve.moveLeftBezierPoint()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
         return;
     }
@@ -437,6 +481,9 @@ BezierCurve::moveRightBezierPoint(int index,
                                   double dx,
                                   double dy)
 {
+    if ( raiseIfNotMainThread("BezierCurve.moveRightBezierPoint()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
         return;
     }
@@ -453,6 +500,9 @@ BezierCurve::setPointAtIndex(int index,
                              double rx,
                              double ry)
 {
+    if ( raiseIfNotMainThread("BezierCurve.setPointAtIndex()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
         return;
     }
@@ -469,6 +519,9 @@ BezierCurve::setFeatherPointAtIndex(int index,
                                     double rx,
                                     double ry)
 {
+    if ( raiseIfNotMainThread("BezierCurve.setFeatherPointAtIndex()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
         return;
     }
@@ -479,6 +532,9 @@ void
 BezierCurve::setPointBroken(int index,
                             bool broken)
 {
+    if ( raiseIfNotMainThread("BezierCurve.setPointBroken()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
         return;
     }
@@ -499,6 +555,9 @@ void
 BezierCurve::setFeatherPointBroken(int index,
                                    bool broken)
 {
+    if ( raiseIfNotMainThread("BezierCurve.setFeatherPointBroken()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
         return;
     }
@@ -542,6 +601,9 @@ bool
 BezierCurve::setKeyframeInterpolation(double time,
                                       KeyframeTypeEnum interpolation)
 {
+    if ( raiseIfNotMainThread("BezierCurve.setKeyframeInterpolation()") ) {
+        return {};
+    }
     if ( raiseIfItemDeleted(_bezier) ) {
         return {};
     }
@@ -636,6 +698,9 @@ void
 BezierCurve::setActivated(double time,
                           bool activated)
 {
+    if ( raiseIfNotMainThread("BezierCurve.setActivated()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) ) {
         return;
     }
@@ -655,6 +720,9 @@ void
 BezierCurve::setOpacity(double opacity,
                         double time)
 {
+    if ( raiseIfNotMainThread("BezierCurve.setOpacity()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) ) {
         return;
     }
@@ -693,6 +761,9 @@ BezierCurve::setOverlayColor(double r,
                              double g,
                              double b)
 {
+    if ( raiseIfNotMainThread("BezierCurve.setOverlayColor()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) ) {
         return;
     }
@@ -718,6 +789,9 @@ void
 BezierCurve::setFeatherDistance(double dist,
                                 double time)
 {
+    if ( raiseIfNotMainThread("BezierCurve.setFeatherDistance()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) ) {
         return;
     }
@@ -737,6 +811,9 @@ void
 BezierCurve::setFeatherFallOff(double falloff,
                                double time)
 {
+    if ( raiseIfNotMainThread("BezierCurve.setFeatherFallOff()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) ) {
         return;
     }
@@ -767,6 +844,9 @@ BezierCurve::setColor(double time,
                       double g,
                       double b)
 {
+    if ( raiseIfNotMainThread("BezierCurve.setColor()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) ) {
         return;
     }
@@ -776,6 +856,9 @@ BezierCurve::setColor(double time,
 void
 BezierCurve::setCompositingOperator(MergingFunctionEnum op)
 {
+    if ( raiseIfNotMainThread("BezierCurve.setCompositingOperator()") ) {
+        return;
+    }
     if ( raiseIfItemDeleted(_bezier) ) {
         return;
     }
@@ -930,6 +1013,9 @@ StrokeItem::getPoints(int index,
 bool
 StrokeItem::addStroke(const std::list<std::vector<double> >& points)
 {
+    if ( raiseIfNotMainThread("StrokeItem.addStroke()") ) {
+        return {};
+    }
     if ( raiseIfItemDeleted(_stroke) ) {
         return {};
     }
@@ -1032,6 +1118,9 @@ Roto::getSelectedItems() const
 Layer*
 Roto::createLayer()
 {
+    if ( raiseIfNotMainThread("Roto.createLayer()") ) {
+        return {};
+    }
     if ( raiseIfContextDeleted(_ctx) ) {
         return {};
     }
@@ -1092,6 +1181,9 @@ Roto::createBezier(double x,
                    double y,
                    double time)
 {
+    if ( raiseIfNotMainThread("Roto.createBezier()") ) {
+        return {};
+    }
     if ( raiseIfContextDeleted(_ctx) ) {
         return {};
     }
@@ -1103,6 +1195,9 @@ Roto::createOpenBezier(double x,
                        double y,
                        double time)
 {
+    if ( raiseIfNotMainThread("Roto.createOpenBezier()") ) {
+        return {};
+    }
     if ( raiseIfContextDeleted(_ctx) ) {
         return {};
     }
@@ -1116,6 +1211,9 @@ Roto::createEllipse(double x,
                     bool fromCenter,
                     double time)
 {
+    if ( raiseIfNotMainThread("Roto.createEllipse()") ) {
+        return {};
+    }
     if ( raiseIfContextDeleted(_ctx) ) {
         return {};
     }
@@ -1128,6 +1226,9 @@ Roto::createRectangle(double x,
                       double size,
                       double time)
 {
+    if ( raiseIfNotMainThread("Roto.createRectangle()") ) {
+        return {};
+    }
     if ( raiseIfContextDeleted(_ctx) ) {
         return {};
     }
@@ -1165,6 +1266,9 @@ strokeBaseName(RotoStrokeType type)
 StrokeItem*
 Roto::createStroke(RotoStrokeType type)
 {
+    if ( raiseIfNotMainThread("Roto.createStroke()") ) {
+        return {};
+    }
     if ( raiseIfContextDeleted(_ctx) ) {
         return {};
     }
