@@ -927,9 +927,13 @@ DockablePanel::setPyPlugUIEnabled(bool enabled)
         }
     }
     if (_imp->_tabWidget) {
-        int nTabs = _imp->_tabWidget->count();
-        for (int i = 0; i < nTabs; ++i) {
-            _imp->_tabWidget->widget(i)->setEnabled(enabled);
+        // every page, those without a tab included (a secret page, KnobGuiContainerHelper::getOrCreatePage()), which
+        // may get one later
+        const PagesMap& pages = getPages();
+        for (PagesMap::const_iterator it = pages.begin(); it != pages.end(); ++it) {
+            if (it->second->tab) {
+                it->second->tab->setEnabled(enabled);
+            }
         }
     }
 } // DockablePanel::setPyPlugUIEnabled
