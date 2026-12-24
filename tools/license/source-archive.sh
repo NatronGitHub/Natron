@@ -48,7 +48,12 @@
 # The files of the packages (the weekly, on-demand and release packages of RB-2.6, from the
 # first weekly after this copy began: not the SDK archives, whose source is on SourceForge only)
 # are also on GitHub, as release assets of NatronGitHub/Natron, which CI uploads with the
-# packages (publish; SourceForge is the second copy, which the maintainer uploads):
+# packages (publish; SourceForge is the second copy, which the maintainer uploads). A plug-in
+# repository's bundles (collect -i) have the same copy on the releases of that repository
+# (publish -R, or GITHUB_REPOSITORY in its CI), uploaded by its own jobs with its GITHUB_TOKEN:
+# the folder <repo>-<commit> on its natron-sources, the upstream files on its
+# natron-sources-upstream-<N>; never on another repository's (the folder's <repo> is the
+# repository's name):
 #   the files of Natron-<commit>/ on the release natron-sources (pruned with the weekly packages),
 #       or, for the packages of a release tag vX.Y.Z..., on the release sources-vX.Y.Z...
 #       (GH_SOURCES_OF_TAG, a pre-release that the maintainer creates when tagging, never pruned;
@@ -157,12 +162,12 @@
 #       upstream file: they are shared by the commits and the SDK, and their clean-up is the
 #       approved list of sdk-source-mirror.rst, which must keep every file that a kept
 #       manifest lists.
-#   source-archive.sh stage -G [-t TAG] -n GIT -o STAGEDIR DIR...
+#   source-archive.sh stage -G [-R REPO] [-t TAG] -n GIT -o STAGEDIR DIR...
 #       The same, for the copy on GitHub (gh, read-only): what the GitHub releases lack
 #       (TAG: the release tag vX.Y.Z... of the packages, whose folder goes to the release
 #       sources-vX.Y.Z...; natron-sources without -t). The sha256 of an unpinned file that
 #       GitHub has is its asset's digest.
-#   source-archive.sh upload [-t TAG] TREE
+#   source-archive.sh upload [-R REPO] [-t TAG] TREE
 #       Upload every file of TREE (a Third_Party/Sources tree of stage) that the GitHub releases
 #       don't have yet, never replacing an asset: a package's folder to natron-sources, or to
 #       sources-TAG with -t TAG, the other files to the newest natron-sources-upstream-<N> with
@@ -175,18 +180,28 @@
 #       GitHub's 500 content-creating requests an hour), and retries a request that GitHub
 #       refuses for its rate limits or fails on a server or network error, after 1, 5, 15 and
 #       60 minutes (SOURCE_ARCHIVE_GH_RETRY). Also the one-shot upload of a tree staged by hand.
-#   source-archive.sh publish [-t TAG] -n GIT DIR...
+#   source-archive.sh publish [-R REPO] [-t TAG] -n GIT DIR...
 #       stage -G, upload and check -G: run by CI, on the DIRs of the packages that it is about
-#       to publish (all of one commit), GIT a URL of Natron's repository.
-#   source-archive.sh check -G [-t TAG] DIR...
+#       to publish (all of one commit), GIT a URL of Natron's repository, or of the plug-in
+#       repository whose bundles they are (collect -i), REPO.
+#   source-archive.sh check -G [-R REPO] [-t TAG] DIR...
 #       check, on GitHub: every file of the manifests, the git archives and the folder's files
 #       included, is a complete asset; its size and sha256 are those that the manifest gives,
 #       if it gives them (a pinned file of another content than GitHub's of that name goes to
 #       its sha256-<sha256>/ path, as on SourceForge).
-#   source-archive.sh prune -G [-d DAYS] PUBLISHED_COMMIT...
+#   source-archive.sh prune -G [-R REPO] [-d DAYS] PUBLISHED_COMMIT...
 #       Delete, on GitHub, the assets of the package folders of natron-sources uploaded more
 #       than DAYS (30) days ago whose commit is not published. Never an upstream file, nor the
-#       folders of a release tag (-t TAG fails).
+#       folders of a release tag (-t TAG fails). A plug-in repository's job runs it on its own
+#       releases, with the commits that published prints.
+#   source-archive.sh published [-R REPO]
+#       Read-only (gh): prints the commits of the bundles that a plug-in repository publishes,
+#       one per line: the commit in each <build>.SOURCES.txt of its releases, in the name of each
+#       dated asset (<YYYYMMDD>-<sha>), and that of each published release's tag (not the
+#       releases of the sources); warns about an archive that no <build>.SOURCES.txt covers.
+#       Fails on any error (never a short list for prune).
+#   -R REPO (OWNER/NAME): the repository whose releases hold the copy on GitHub; else GH_REPO,
+#       else GITHUB_REPOSITORY (CI), else gh's default (the checkout's).
 #   source-archive.sh sources-release TAG
 #       Prints the release of the packages' folders of the release tag TAG (vX.Y.Z...):
 #       sources-TAG (attach_to_prerelease.sh, for the release notes).
@@ -217,6 +232,8 @@ MSYS2_SOURCES=https://repo.msys2.org/mingw/sources
 # file included in a release must be under 2 GiB" (GitHub, About releases); gh reads GH_REPO
 GH_FILES=https://github.com/NatronGitHub/Natron/releases
 GH_SOURCES="natron-sources"
+# (the notes of a plug-in repository's releases of the sources: Natron's maintainer guide)
+GH_DOC=https://natron.readthedocs.io/en/rb-2.6/maintainers/sdk-source-mirror.html
 GH_UPSTREAM="natron-sources-upstream"
 # the release of the packages' folders of a release tag (-t vX.Y.Z...), {tag} its tag: a pre-release
 # of its own (the tag's release has no source archive), made by create-sources-release, never
@@ -243,8 +260,24 @@ GH_STALE=${SOURCE_ARCHIVE_GH_STALE:-1800}
 GH_WAIT=${SOURCE_ARCHIVE_GH_WAIT:-60 120 240 480 900}
 # the releases that exist (gh_listing, gh_ensure)
 GH_SEEN=" "
+# the repository of the copy on GitHub (gh reads GH_REPO): in CI, the repository of the workflow
+if [ -z "${GH_REPO:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then export GH_REPO=$GITHUB_REPOSITORY; fi
 
 die() { echo "Error: $*" >&2; exit 1; }
+# set_repo REPO: -R REPO, the repository of the copy on GitHub
+set_repo() {
+    [[ "$1" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "-R $1: not OWNER/NAME"
+    export GH_REPO=$1
+}
+# gh_name: the name of the repository of the copy on GitHub (Natron if GH_REPO is unset)
+gh_name() { local r=${GH_REPO:-NatronGitHub/Natron}; echo "${r##*/}"; }
+# check_repo ID: the folder ID (<name>-<commit>) goes to the releases of its own repository, the
+# one named <name>, never to another's (without -R, GH_REPO or GITHUB_REPOSITORY, only Natron's:
+# gh would take the checkout's repository, whatever it is)
+check_repo() {
+    [ "${1%-*}" = "$(gh_name)" ] ||
+        die "the sources of $1 go to the releases of the repository ${1%-*}, not of ${GH_REPO:-NatronGitHub/Natron (no -R, GH_REPO or GITHUB_REPOSITORY)}: give -R <owner>/${1%-*}"
+}
 # release_tag TAG: -t TAG, a release tag (vX.Y.Z...); sets GH_RELEASE_TAG
 release_tag() {
     case $1 in v[0-9]*) GH_RELEASE_TAG=$1 ;; *) die "-t $1: not a release tag (vX.Y.Z...)" ;; esac
@@ -350,6 +383,28 @@ published ${2}s.
 EOF
 }
 
+# folder_files FILE URL ID PLATFORM WHAT LIBS SRC MANIFEST: append to FILE the three files of the
+# folder ID at URL (MANIFEST: the name of its manifest there)
+folder_files() {
+    cat >> "$1" <<EOF
+
+  $2
+
+  $3-src.tar.xz
+      $7
+  $3-sources-$4.tar.xz
+      this file, SOURCES-MANIFEST.txt (the list of every other source of this
+      $5, as the build wrote it) and, for macOS, the MacPorts Portfile
+      and patches of every $6
+  $8
+      the same list, with the path on this mirror and the sha256 of every
+      file, as the first $5 of this commit for $4 wrote it (if
+      your $5 is a later build of the same commit, this list is the
+      first build's: use the SOURCES-MANIFEST.txt that comes with your
+      $5; every file that it lists is on the mirror too)
+EOF
+}
+
 # write_sources_txt FILE ID PLATFORM VERSION: the directions to the source of a package or, with -S,
 # of an SDK archive or the Windows package repository zip; with -i (an ID that is not Natron's), of
 # a plug-in repository's bundle
@@ -394,9 +449,9 @@ where to get the source code
 This bundle contains OFX plug-ins, and code and libraries under the GNU GPL,
 the GNU LGPL, the MPL 2.0, the CeCILL and other licences (see the licences in
 the bundle). The complete corresponding source code of everything in this
-bundle is available, at no charge, from SourceForge (GPL-3.0 section 6(d);
-the bundle is conveyed under GPL-3.0, which all its GPL-2.0 and LGPL code
-allows):
+bundle is available, at no charge, from GitHub and from SourceForge (GPL-3.0
+section 6(d); the bundle is conveyed under GPL-3.0, which all its GPL-2.0 and
+LGPL code allows):
 EOF
     else
         # (every package run uploads its packages as workflow artifacts, and only some of those
@@ -417,22 +472,33 @@ section 6(d); the package is conveyed under GPL-3.0, which all its GPL-2.0 and
 LGPL code allows):
 EOF
     fi
-    cat >> "$1" <<EOF
+    if [ "$what" = bundle ]; then
+        # (a plug-in repository's bundle: its own repository's releases first, which its job
+        # uploads with the bundle, then SourceForge, the second copy, which the maintainer uploads)
+        folder_files "$1" "https://github.com/NatronGitHub/$repo/releases/tag/$GH_SOURCES" "$id" "$platform" "$what" "$libs" "$src" \
+            "$id-SOURCES-MANIFEST-$platform.txt"
+        cat >> "$1" <<EOF
+
+The upstream source archives that it lists are on the releases
+$GH_UPSTREAM-1, -2, ... of
+https://github.com/NatronGitHub/$repo/releases, each one named after its
+path, with every character other than A-Z a-z 0-9 . _ - written +XX, its
+hexadecimal code ("/" is +2F: the path MacPorts/zlib/zlib-1.3.1.tar.xz is the
+asset MacPorts+2Fzlib+2Fzlib-1.3.1.tar.xz). The manifest above gives the path
+of each one$scripts.
+
+The same files are on SourceForge: the three files above in
 
   $SF_FILES/$id/
 
-  $id-src.tar.xz
-      $src
-  $id-sources-$platform.tar.xz
-      this file, SOURCES-MANIFEST.txt (the list of every other source of this
-      $what, as the build wrote it) and, for macOS, the MacPorts Portfile
-      and patches of every $libs
-  SOURCES-MANIFEST-$platform.txt
-      the same list, with the path on this mirror and the sha256 of every
-      file, as the first $what of this commit for $platform wrote it (if
-      your $what is a later build of the same commit, this list is the
-      first build's: use the SOURCES-MANIFEST.txt that comes with your
-      $what; every file that it lists is on the mirror too)
+(the last one named SOURCES-MANIFEST-$platform.txt there), and the
+upstream source archives, under the same paths, in
+
+  $SF_FILES/
+EOF
+    else
+        folder_files "$1" "$SF_FILES/$id/" "$id" "$platform" "$what" "$libs" "$src" "SOURCES-MANIFEST-$platform.txt"
+        cat >> "$1" <<EOF
 
 The upstream source archives that it lists are in
 
@@ -441,9 +507,9 @@ The upstream source archives that it lists are in
 (SOURCES-MANIFEST-$platform.txt gives the path of each one under
 Third_Party/Sources$scripts).
 EOF
-    # (a package's: CI publishes it on GitHub; an SDK's and a plug-in repository's bundle's
-    # are on SourceForge only)
-    if [ "$name" = Natron ] && [ "$SDK" != 1 ]; then
+    fi
+    # (a package's: CI publishes it on GitHub; an SDK's is on SourceForge only)
+    if [ "$what" = package ]; then
         cat >> "$1" <<EOF
 
 The same files are on GitHub, as release assets: the three files above on
@@ -1159,10 +1225,16 @@ mirror_sha() { awk -F'\t' -v p="$2" '$1 == p { print $2; exit }' "$1.sha" 2> /de
 # release commit once the default branch has changed a workflow file since (HTTP 403, as in
 # sdk_release.sh upload)
 gh_ensure() {
-    local notes
+    local notes name
     case $GH_SEEN in *" $1 "*) return ;; esac
     if gh_retry release view "$1" > /dev/null 2>&1; then GH_SEEN="$GH_SEEN$1 "; return; fi
-    if [ "$1" = "$GH_SOURCES" ]; then
+    name=$(gh_name)
+    if [ "$name" != Natron ] && [ "$1" = "$GH_SOURCES" ]; then
+        # (a plug-in repository's: Natron's documentation, which isn't in that repository)
+        notes="The corresponding source of the bundles of $name (its weekly zips and its releases): for each commit, $name-<commit>-src.tar.xz, and $name-<commit>-sources-<platform>.tar.xz and $name-<commit>-SOURCES-MANIFEST-<platform>.txt for each platform, uploaded by CI with the bundles, and deleted once no bundle of that commit is published (and 30 days at least). The upstream files that the manifests list are on the $GH_UPSTREAM-<N> releases. A copy of the folders $name-<commit>/ of $SF_FILES/. Not releases. See \"The plug-in repositories' bundles\" in $GH_DOC."
+    elif [ "$name" != Natron ] && [[ "$1" == "$GH_UPSTREAM"-* ]]; then
+        notes="Upstream source archives of the bundles of $name (the Linux SDK's tarballs, MacPorts distfiles, MSYS2 source packages, git archives), shared by all of them, as on $SF_FILES/: each asset is named after its path there, with every character other than A-Z a-z 0-9 . _ - written +XX, its hexadecimal code (\"/\" is +2F). Uploaded by CI, never replaced; deleted only from a list that the maintainer approves. A new $GH_UPSTREAM-<N> is started when the newest has $GH_MAX_ASSETS assets. Not releases. See \"The plug-in repositories' bundles\" in $GH_DOC."
+    elif [ "$1" = "$GH_SOURCES" ]; then
         notes="The corresponding source of Natron's weekly and on-demand packages: for each Natron commit, Natron-<commit>-src.tar.xz, and Natron-<commit>-sources-<platform>.tar.xz and Natron-<commit>-SOURCES-MANIFEST-<platform>.txt for each platform, uploaded by CI with the packages, and deleted once no package of that commit is published (and 30 days at least). The upstream files that the manifests list are on the $GH_UPSTREAM-<N> releases. A copy of the folders Natron-<commit>/ of $SF_FILES/. Not releases. See \"The corresponding source of the packages\" in Documentation/source/maintainers/sdk-source-mirror.rst."
     elif [ -n "$GH_RELEASE_TAG" ] && [ "$1" = "$(sources_of_tag "$GH_RELEASE_TAG")" ]; then
         no_sources_release
@@ -1250,20 +1322,23 @@ gh_verify() {
 cmd_upload() {
     local tag=$GH_SOURCES opt top work kind p a t cur="" count=0 rc n up=0 skip=0
     OPTIND=1
-    while getopts t: opt; do
-        case "$opt" in t) release_tag "$OPTARG"; tag=$(sources_of_tag "$OPTARG") ;; *) die "upload: bad option" ;; esac
+    while getopts R:t: opt; do
+        case "$opt" in R) set_repo "$OPTARG" ;; t) release_tag "$OPTARG"; tag=$(sources_of_tag "$OPTARG") ;; *) die "upload: bad option" ;; esac
     done
     shift $((OPTIND - 1))
-    [ $# -eq 1 ] && [ -d "$1" ] || die "usage: upload [-t TAG] TREE (a Third_Party/Sources tree, as stage writes it)"
+    [ $# -eq 1 ] && [ -d "$1" ] || die "usage: upload [-R REPO] [-t TAG] TREE (a Third_Party/Sources tree, as stage writes it)"
     top=$1
     work=$(mktemp -d)
-    gh_listing "$tag" "$work/listing"
-    if [ -s "$work/listing.upstream" ]; then read -r cur count < <(tail -n 1 "$work/listing.upstream"); fi
-    : > "$work/sent"
     # the upstream files first, the packages' folders last: a folder is there only with its sources
     (cd "$top" && find . -type f | sed 's|^\./||') |
         awk "$GH_AWK"'BEGIN { init() } { t = top($0); print ((t != $0 && is_id(t)) ? 2 : 1) "\t" $0 "\t" asset($0) }' |
         LC_ALL=C sort > "$work/plan"
+    while IFS=$'\t' read -r kind p a; do
+        [ "$kind" != 2 ] || check_repo "${p%%/*}"
+    done < "$work/plan"
+    gh_listing "$tag" "$work/listing"
+    if [ -s "$work/listing.upstream" ]; then read -r cur count < <(tail -n 1 "$work/listing.upstream"); fi
+    : > "$work/sent"
     # TAG holds the packages' folders: natron-sources, which prune -G keeps far below GitHub's
     # 1000 assets unless the retention fails, or a release tag's, of one commit
     n=$(cat "$work/listing.count")
@@ -1328,11 +1403,11 @@ cmd_upload() {
 cmd_publish() {
     local natron="" opt st t=()
     OPTIND=1
-    while getopts t:n: opt; do
-        case "$opt" in t) release_tag "$OPTARG"; t=(-t "$OPTARG") ;; n) natron=$OPTARG ;; *) die "publish: bad option" ;; esac
+    while getopts R:t:n: opt; do
+        case "$opt" in R) set_repo "$OPTARG" ;; t) release_tag "$OPTARG"; t=(-t "$OPTARG") ;; n) natron=$OPTARG ;; *) die "publish: bad option" ;; esac
     done
     shift $((OPTIND - 1))
-    [ -n "$natron" ] && [ $# -gt 0 ] || die "usage: publish [-t TAG] -n GIT DIR..."
+    [ -n "$natron" ] && [ $# -gt 0 ] || die "usage: publish [-R REPO] [-t TAG] -n GIT DIR..."
     st=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/source-archive.XXXXXX")
     # the staged files (GBs) also go when stage or upload fails (die exits)
     trap 'rm -rf "$st"' EXIT
@@ -1357,12 +1432,16 @@ gh_prune() {
     cutoff=$(iso_date $(( ${SOURCE_ARCHIVE_NOW:-$(date +%s)} - days * 86400 )))
     echo "$tag: deleting the package folders uploaded before $cutoff whose commit has no package published"
     # "keep|delete <id> <asset>..." of each folder (its date: its newest asset's)
-    awk -v cutoff="$cutoff" -v pub="$*" "$GH_AWK"'
+    # (only the folders of this repository's own commits: another repository's, there by mistake, is
+    # never judged against this repository's published commits)
+    awk -v cutoff="$cutoff" -v pub="$*" -v own="$(gh_name)" "$GH_AWK"'
         BEGIN { init(); n = split(pub, k, " ") }
         {
             p = folder_path($2)
             if (p == "") next
             id = top(p)
+            # (the name exactly: the folders of openfx are not those of openfx-io)
+            if (substr(id, 1, length(id) - 41) != own) next
             if ($1 > newest[id]) newest[id] = $1
             names[id] = names[id] " " $2
         }
@@ -1394,14 +1473,14 @@ cmd_stage() {
     local natron="" stage="" user="" listing="" opt d id ids platform m kind dest sha urls fsize name url commit f size bad=0 top r
     local gh=0 tag=$GH_SOURCES
     OPTIND=1
-    while getopts Gt:n:o:u:L: opt; do
+    while getopts GR:t:n:o:u:L: opt; do
         case "$opt" in
-            G) gh=1 ;; t) release_tag "$OPTARG"; tag=$(sources_of_tag "$OPTARG") ;;
+            G) gh=1 ;; R) set_repo "$OPTARG" ;; t) release_tag "$OPTARG"; tag=$(sources_of_tag "$OPTARG") ;;
             n) natron=$OPTARG ;; o) stage=$OPTARG ;; u) user=$OPTARG ;; L) listing=$OPTARG ;; *) die "stage: bad option" ;;
         esac
     done
     shift $((OPTIND - 1))
-    [ -n "$natron" ] && [ -n "$stage" ] && [ $# -gt 0 ] || die "usage: stage [-G [-t TAG]] -n GIT -o STAGEDIR [-u SF_USER] [-L LISTING] DIR..."
+    [ -n "$natron" ] && [ -n "$stage" ] && [ $# -gt 0 ] || die "usage: stage [-G [-R REPO] [-t TAG]] -n GIT -o STAGEDIR [-u SF_USER] [-L LISTING] DIR..."
     for d in "$@"; do
         m="$d/SOURCES-MANIFEST.txt"
         [ -f "$m" ] || die "$d has no SOURCES-MANIFEST.txt"
@@ -1413,6 +1492,7 @@ cmd_stage() {
     ids=$(for d in "$@"; do awk -F'\t' '$1 == "id" { print $2 }' "$d/SOURCES-MANIFEST.txt"; done | sort -u)
     [ -n "$ids" ] && [ "$(echo "$ids" | wc -l | tr -d ' ')" = 1 ] || die "the manifests are not all of one commit: $ids"
     id=$ids
+    if [ "$gh" = 1 ]; then check_repo "$id"; fi
     mkdir -p "$stage"
     top="$stage/Third_Party/Sources"
     mkdir -p "$top/$id"
@@ -1498,7 +1578,7 @@ cmd_stage() {
     rm -f "$stage"/.listing*
     [ "$bad" = 0 ] || die "staging failed (see above): nothing to upload"
     if [ "$gh" = 1 ]; then
-        echo "Staged in $stage what GitHub lacks. Upload it with: $0 upload ${GH_RELEASE_TAG:+-t $GH_RELEASE_TAG }$top"
+        echo "Staged in $stage what GitHub lacks. Upload it with: $0 upload ${GH_REPO:+-R $GH_REPO }${GH_RELEASE_TAG:+-t $GH_RELEASE_TAG }$top"
         return
     fi
     cat <<EOT
@@ -1514,11 +1594,11 @@ EOT
 cmd_check() {
     local user="" listing="" opt d dest id platform work kind a b c size sha gh=0 tag=$GH_SOURCES where="the mirror"
     OPTIND=1
-    while getopts Gt:u:L: opt; do
-        case "$opt" in G) gh=1 where=GitHub ;; t) release_tag "$OPTARG"; tag=$(sources_of_tag "$OPTARG") ;; u) user=$OPTARG ;; L) listing=$OPTARG ;; *) die "check: bad option" ;; esac
+    while getopts GR:t:u:L: opt; do
+        case "$opt" in G) gh=1 where=GitHub ;; R) set_repo "$OPTARG" ;; t) release_tag "$OPTARG"; tag=$(sources_of_tag "$OPTARG") ;; u) user=$OPTARG ;; L) listing=$OPTARG ;; *) die "check: bad option" ;; esac
     done
     shift $((OPTIND - 1))
-    [ $# -gt 0 ] || die "usage: check [-G [-t TAG]] [-u SF_USER] [-L LISTING] DIR..."
+    [ $# -gt 0 ] || die "usage: check [-G [-R REPO] [-t TAG]] [-u SF_USER] [-L LISTING] DIR..."
     work=$(mktemp -d)
     if [ "$gh" = 1 ]; then gh_listing "$tag" "$work/listing"; else mirror_listing "$user" "$listing" "$work/listing"; fi
     for d in "$@"; do
@@ -1590,13 +1670,13 @@ cmd_staged() {
 cmd_prune() {
     local user="" listing="" opt work dir c p keep gh=0 tag=$GH_SOURCES days=30
     OPTIND=1
-    while getopts Gt:d:u:L: opt; do
+    while getopts GR:t:d:u:L: opt; do
         case "$opt" in
-            G) gh=1 ;; t) release_tag "$OPTARG"; tag=$(sources_of_tag "$OPTARG") ;; d) days=$OPTARG ;; u) user=$OPTARG ;; L) listing=$OPTARG ;; *) die "prune: bad option" ;;
+            G) gh=1 ;; R) set_repo "$OPTARG" ;; t) release_tag "$OPTARG"; tag=$(sources_of_tag "$OPTARG") ;; d) days=$OPTARG ;; u) user=$OPTARG ;; L) listing=$OPTARG ;; *) die "prune: bad option" ;;
         esac
     done
     shift $((OPTIND - 1))
-    [ $# -gt 0 ] || die "usage: prune [-G [-d DAYS]] [-u SF_USER] [-L LISTING] PUBLISHED_COMMIT... (all of them: none means delete everything)"
+    [ $# -gt 0 ] || die "usage: prune [-G [-R REPO] [-d DAYS]] [-u SF_USER] [-L LISTING] PUBLISHED_COMMIT... (all of them: none means delete everything)"
     if [ "$gh" = 1 ]; then gh_prune "$tag" "$days" "$@"; return; fi
     work=$(mktemp -d)
     mirror_listing "$user" "$listing" "$work/listing"
@@ -1621,6 +1701,50 @@ cmd_prune() {
             echo "rmdir $SF_DIR/$dir"
         fi
     done < "$work/dirs"
+    rm -rf "$work"
+}
+
+# published [-R REPO]: the commits of the bundles that a plug-in repository publishes (prune -G's
+# PUBLISHED_COMMITs), one per line
+cmd_published() {
+    local opt work t draft f c
+    OPTIND=1
+    while getopts R: opt; do
+        case "$opt" in R) set_repo "$OPTARG" ;; *) die "published: bad option" ;; esac
+    done
+    shift $((OPTIND - 1))
+    [ $# -eq 0 ] || die "usage: published [-R REPO]"
+    work=$(mktemp -d)
+    gh_retry release list --limit 1000 --json tagName,isDraft --jq '.[] | "\(.tagName) \(.isDraft)"' > "$work/tags" ||
+        { rm -rf "$work"; die "cannot list the releases${GH_REPO:+ of $GH_REPO}"; }
+    while read -r t draft; do
+        # (the releases of the sources hold no bundle)
+        case $t in "$GH_SOURCES"|"$GH_UPSTREAM"-*|"$(sources_of_tag '')"*) continue ;; esac
+        # (a draft's tag may not exist yet)
+        if [ "$draft" != true ]; then
+            gh_retry api "repos/{owner}/{repo}/commits/$t" --jq .sha || { rm -rf "$work"; die "cannot read the commit of the tag $t"; }
+        fi
+        gh_retry release view "$t" --json assets --jq '.assets[].name' > "$work/assets" || { rm -rf "$work"; die "cannot read the release $t"; }
+        # the dated builds, <prefix><YYYYMMDD>-<sha><suffix>
+        sed -E -n 's/.*-[0-9]{8}-([0-9a-f]{7,40})([.-].*)?$/\1/p' "$work/assets"
+        sed -n 's/\.SOURCES\.txt$//p' "$work/assets" > "$work/builds"
+        # an archive that no <build>.SOURCES.txt covers (its name without its extension is
+        # <build>, or <build>-<part> where <part> is not a date): listed, not an error
+        sed -n -E 's/\.(zip|tar\.gz|tar\.xz|7z|dmg)$//p' "$work/assets" | while read -r a; do
+            awk -v a="$a" '$0 == a || (index(a, $0 "-") == 1 && substr(a, length($0) + 2) !~ /^[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]/) { found = 1 }
+                END { exit !found }' "$work/builds" ||
+                echo "$([ "${GITHUB_ACTIONS:-}" = true ] && echo ::warning:: || echo "Warning: ")${GH_REPO:-}${GH_REPO:+ }$t: $a has no SOURCES.txt" >&2
+        done
+        [ -s "$work/builds" ] || continue
+        rm -rf "$work/dl"
+        gh_retry release download "$t" -p '*.SOURCES.txt' -D "$work/dl" > /dev/null || { rm -rf "$work"; die "cannot download the SOURCES.txt of the release $t"; }
+        for f in "$work/dl"/*.SOURCES.txt; do
+            c=$(sed -n -E '1s/.*, commit ([0-9a-f]{40}), .*/\1/p' "$f")
+            [ -n "$c" ] || { rm -rf "$work"; die "$t: ${f##*/} gives no commit"; }
+            echo "$c"
+        done
+    done < "$work/tags" > "$work/commits"
+    sort -u "$work/commits"
     rm -rf "$work"
 }
 
@@ -1649,7 +1773,7 @@ cmd_create_sources_release() {
 }
 
 case "${1:-}" in
-    collect|stage|upload|publish|check|staged|prune) c=$1; shift; "cmd_$c" "$@" ;;
+    collect|stage|upload|publish|check|staged|prune|published) c=$1; shift; "cmd_$c" "$@" ;;
     sources-release) shift; cmd_sources_release "$@" ;;
     create-sources-release) shift; cmd_create_sources_release "$@" ;;
     *) sed -n '/^# Commands:/,/^# Tested by/p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;

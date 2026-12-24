@@ -25,6 +25,8 @@ printf '#!/bin/sh\necho "rsync called: $*" >> "%s/calls"\nexit 1\n' "$tmp" > "$t
 cp "$tmp/bin/rsync" "$tmp/bin/sftp"
 chmod +x "$tmp/bin/rsync" "$tmp/bin/sftp"
 export PATH="$tmp/bin:$PATH"
+# (the repository of the copy on GitHub, and GitHub Actions' annotations: only what a test gives)
+unset GH_REPO GITHUB_REPOSITORY GITHUB_ACTIONS
 # (git refuses local submodule clones by default since 2.38.1)
 export GIT_ALLOW_PROTOCOL=file
 commit=$(git -C "$root" rev-parse HEAD)
@@ -453,9 +455,20 @@ if [ "$(grep -c '^file' "$out/SOURCES-MANIFEST.txt")" = 1 ]; then pass "collect 
 expect "collect -i: SOURCES.txt names the plug-in's bundle" "$tmp/plugin-linux.SOURCES.txt" "^openfx-io \(development build\), commit $pc, linux-x86_64 bundle:$"
 expect "collect -i: SOURCES.txt points to the plug-in's folder" "$tmp/plugin-linux.SOURCES.txt" "^  https://sourceforge\.net/projects/natron/files/Third_Party/Sources/openfx-io-$pc/$"
 expect "collect -i: the plug-in's source archive" "$tmp/plugin-linux.SOURCES.txt" "^      openfx-io at this commit, with its submodules and build scripts$"
-expect "collect -i: Natron's build scripts" "$tmp/plugin-linux.SOURCES.txt" "^bundled them are the git/Natron-<commit>\.tar\.xz that it lists\)\.$"
+expect "collect -i: Natron's build scripts" "$tmp/plugin-linux.SOURCES.txt" "^bundled them are the git/Natron-<commit>\.tar\.xz that it lists\.$"
 expect "collect -i: Natron's canonical URL" "$out/SOURCES-MANIFEST.txt" "^git	Natron	https://github\.com/NatronGitHub/Natron	$commit$"
-if grep -q "natron-sources" "$tmp/plugin-linux.SOURCES.txt"; then fail "collect -i: a GitHub copy that its repository doesn't upload"; else pass "collect -i: SourceForge only"; fi
+# GitHub first (the plug-in repository's own releases, which its job uploads with the bundle), then
+# SourceForge
+f=$tmp/plugin-linux.SOURCES.txt
+expect "collect -i: SOURCES.txt names GitHub and SourceForge" "$f" "^bundle is available, at no charge, from GitHub and from SourceForge \(GPL-3\.0$"
+expect "collect -i: the plug-in repository's natron-sources release" "$f" "^  https://github\.com/NatronGitHub/openfx-io/releases/tag/natron-sources$"
+expect "collect -i: the manifest's asset name" "$f" "^  openfx-io-$pc-SOURCES-MANIFEST-linux-x86_64\.txt$"
+expect "collect -i: the plug-in repository's upstream releases" "$f" "^https://github\.com/NatronGitHub/openfx-io/releases, each one named after its$"
+expect "collect -i: the manifest's name on SourceForge" "$f" "^\(the last one named SOURCES-MANIFEST-linux-x86_64\.txt there\), and the$"
+gl=$(grep -n "^  https://github\.com/NatronGitHub/openfx-io/releases/tag/natron-sources$" "$f" | cut -d: -f1)
+sl=$(grep -n "^  https://sourceforge\.net/projects/natron/files/Third_Party/Sources/openfx-io-$pc/$" "$f" | cut -d: -f1)
+if [ -n "$gl" ] && [ -n "$sl" ] && [ "$gl" -lt "$sl" ]; then pass "collect -i: GitHub first, SourceForge second"; else fail "collect -i: the order of the copies" "$(cat "$f")"; fi
+if grep -q -e "NatronGitHub/Natron/releases" -e "sources-vX" "$f"; then fail "collect -i: Natron's releases named" "$(cat "$f")"; else pass "collect -i: only the plug-in repository's releases"; fi
 # (a plug-in bundle: its own repository's workflows; an SDK archive: also published as the Linux
 # SDK image, which is no test build)
 if [ -s "$tmp/plugin-linux.SOURCES.txt" ] && ! grep -q "test build" "$tmp/plugin-linux.SOURCES.txt"; then pass "collect -i: no test-build paragraph"; else fail "collect -i: a test-build paragraph"; fi
@@ -488,7 +501,7 @@ out=$tmp/plugin-msvc
     fail "collect -N" "$(cat "$tmp/log")"
 expect "collect -N: a library unmapped" "$out/SOURCES-MANIFEST.txt" "^unmapped	$tmp/msvc/Win64/libfoo\.dll$"
 expect "collect -N: a library in capitals unmapped" "$out/SOURCES-MANIFEST.txt" "^unmapped	$tmp/msvc/Win64/LIBBAR\.DLL$"
-expect "collect -N: SOURCES.txt, Natron built none of its libraries" "$tmp/plugin-msvc.txt" "^Third_Party/Sources; the scripts of Natron that it was bundled with$"
+expect "collect -N: SOURCES.txt, Natron built none of its libraries" "$tmp/plugin-msvc.txt" "^of each one; the scripts of Natron that it was bundled with$"
 if [ -e "$out/.owned" ] || [ "$(ls -A "$out" | sort | tr '\n' ' ')" != "SOURCES-MANIFEST.txt SOURCES.txt " ]; then fail "collect -N: other files in the sources" "$(ls -A "$out")"; else pass "collect -N: only the manifest and SOURCES.txt in the sources"; fi
 expect "collect -N: -x, a library that needs no source" "$out/SOURCES-MANIFEST.txt" "^nosource	$tmp/msvc/Win64/vcomp140\.dll$"
 expect "collect -f: a tarball, two URLs" "$out/SOURCES-MANIFEST.txt" "^file	gmic_4\.1\.1\.tar\.gz	0{63}2	https://gmic\.eu/files/source/gmic_4\.1\.1\.tar\.gz https://distfiles\.example/gmic_4\.1\.1\.tar\.gz$"
@@ -752,9 +765,14 @@ s=0; "$script" prune -L "$tmp/plist" > /dev/null 2>&1 || s=$?
 # GH_FAKE_502_OTHER). "gh api repos/{owner}/{repo}/commits/TAG": the commit in $tmp/gh.tags/TAG
 # (a tag that exists). "create" also logs its options ("<tag> create-options <options>"); it fails
 # with GH_FAKE_CREATE_FAIL, and with --target when GH_FAKE_403_TARGET is set (GITHUB_TOKEN).
+# GH_FAKE_REPOS: one such tree per repository instead, GH_FAKE_REPOS/<owner>/<name> (GH_REPO's),
+# with its own .log and .tags; <tag>.draft marks a draft release (list --json isDraft); "release
+# download TAG -p GLOB -D DIR" copies the assets that GLOB matches, and fails if none does;
+# GH_FAKE_LIST_FAIL: "release list" fails; GH_FAKE_DOWNLOAD_FAIL: "release download" fails.
 cat > "$tmp/bin/gh" <<'EOF'
 #!/bin/bash
 r=$GH_FAKE
+if [ -n "${GH_FAKE_REPOS:-}" ]; then r=$GH_FAKE_REPOS/${GH_REPO:?the fake gh needs GH_REPO}; mkdir -p "${r%/*}"; fi
 if [ "$1" = api ]; then
     case $2 in "repos/{owner}/{repo}/commits/"*) ;; *) exit 1 ;; esac
     t=${2##*/}
@@ -763,7 +781,14 @@ if [ "$1" = api ]; then
 fi
 [ "$1" = release ] || exit 1
 case $2 in
-    list) for d in "$r"/*/; do [ -d "$d" ] && basename "$d"; done; exit 0 ;;
+    list)
+        [ -z "${GH_FAKE_LIST_FAIL:-}" ] || { echo "HTTP 401: Bad credentials" >&2; exit 1; }
+        for d in "$r"/*/; do
+            [ -d "$d" ] || continue
+            t=$(basename "$d")
+            case "$*" in *isDraft*) if [ -e "$r/$t.draft" ]; then echo "$t true"; else echo "$t false"; fi ;; *) echo "$t" ;; esac
+        done
+        exit 0 ;;
 esac
 cmd=$2 tag=$3
 shift 3
@@ -789,6 +814,7 @@ case $cmd in
         esac ;;
     create)
         [ ! -d "$r/$tag" ] || exit 1
+        mkdir -p "$r"
         [ -z "${GH_FAKE_CREATE_FAIL:-}" ] || { echo "HTTP 422: Validation Failed" >&2; exit 1; }
         case " $* " in *" --target "*)
             [ -z "${GH_FAKE_403_TARGET:-}" ] || { echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; } ;;
@@ -819,6 +845,19 @@ case $cmd in
             if [ "$n" = "${GH_FAKE_CORRUPT:-}" ]; then head -c 1 "$f" > "$r/$tag/$n"; else cp "$f" "$r/$tag/$n"; fi
             echo "$tag upload $n" >> "$r.log"
         done ;;
+    download)
+        [ -d "$r/$tag" ] || exit 1
+        [ -z "${GH_FAKE_DOWNLOAD_FAIL:-}" ] || { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
+        g='' o=.
+        while [ $# -gt 0 ]; do case $1 in -p) g=$2; shift 2 ;; -D) o=$2; shift 2 ;; *) shift ;; esac; done
+        mkdir -p "$o"
+        n=0
+        for f in "$r/$tag"/*; do
+            # shellcheck disable=SC2053 # a glob
+            [ -f "$f" ] && [[ ${f##*/} == $g ]] || continue
+            cp "$f" "$o/"; n=$((n + 1))
+        done
+        [ "$n" -gt 0 ] || { echo "no assets match the file pattern" >&2; exit 1; } ;;
     delete-asset)
         if [ "$1" = "${GH_FAKE_GONE:-}" ]; then rm -f "$r/$tag/$1"; exit 1; fi
         rm "$r/$tag/$1" && echo "$tag delete $1" >> "$r.log"
@@ -1132,5 +1171,138 @@ s=0; "$script" prune -G -t v9.9.9 "${pub:0:7}" > "$tmp/log" 2>&1 || s=$?
 if [ "$s" = 1 ] && grep -q "never deleted" "$tmp/log"; then pass "prune -G: never a release's sources"; else fail "prune -G v9.9.9: status $s" "$(cat "$tmp/log")"; fi
 s=0; "$script" prune -G "not-a-commit" > "$tmp/log" 2>&1 || s=$?
 if [ "$s" = 1 ]; then pass "prune -G: refuses a bad commit list"; else fail "prune -G bad commit: status $s"; fi
+
+# --- a plug-in repository's bundles on its own releases (-R, else GITHUB_REPOSITORY): its
+# folder on its natron-sources, its upstream files on its natron-sources-upstream-<N>, nothing on
+# Natron's; the folder's repository checked; prune -G on its releases, with the commits that
+# published reads there
+export GH_FAKE_REPOS=$tmp/repos
+io=$GH_FAKE_REPOS/NatronGitHub/openfx-io
+nr=$GH_FAKE_REPOS/NatronGitHub/Natron
+s=0; "$script" publish -R NatronGitHub/openfx-io -n "$tmp/plug" "$tmp/m9" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && grep -q "every source of the manifests is on GitHub" "$tmp/log"; then pass "publish -R: staged, uploaded and checked"; else fail "publish -R: status $s" "$(cat "$tmp/log")"; fi
+for a in "natron-sources/openfx-io-$plc-src.tar.xz" "natron-sources/openfx-io-$plc-sources-linux-x86_64.tar.xz" \
+    "natron-sources/openfx-io-$plc-SOURCES-MANIFEST-linux-x86_64.txt" "$u/git+2FNatron-$c.tar.xz"; do
+    if [ -s "$io/$a" ]; then pass "publish -R: openfx-io's $a"; else fail "publish -R: no $a on openfx-io" "$(cd "$GH_FAKE_REPOS" && find . -type f)"; fi
+done
+tar -tJf "$io/natron-sources/openfx-io-$plc-src.tar.xz" > "$tmp/plug-list"
+expect "publish -R: the plug-in with its submodules" "$tmp/plug-list" "^openfx-io-$plc/SupportExt/s\.txt$"
+if [ ! -e "$nr" ]; then pass "publish -R: nothing on Natron's releases"; else fail "publish -R: Natron's releases touched" "$(find "$nr")"; fi
+if grep -q "The corresponding source of the bundles of openfx-io" "$tmp/log" || grep -q "^natron-sources create$" "$io.log"; then
+    pass "publish -R: the plug-in repository's releases created there"
+else
+    fail "publish -R: releases" "$(cat "$io.log")"
+fi
+# (stage -G -R: the upload command it prints has the -R)
+s=0; "$script" stage -G -R NatronGitHub/openfx-io -n "$tmp/plug" -o "$tmp/st-io" "$tmp/m9" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && grep -q "Upload it with: .* upload -R NatronGitHub/openfx-io $tmp/st-io/Third_Party/Sources$" "$tmp/log"; then
+    pass "stage -G -R: the upload command with its -R"
+else
+    fail "stage -G -R: the upload command: status $s" "$(cat "$tmp/log")"
+fi
+# (GITHUB_REPOSITORY, in the plug-in repository's CI: the same, nothing left to upload)
+: > "$io.log"
+s=0; GITHUB_REPOSITORY=NatronGitHub/openfx-io "$script" publish -n "$tmp/plug" "$tmp/m9" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && [ ! -s "$io.log" ] && [ ! -e "$nr" ]; then pass "publish: GITHUB_REPOSITORY by default"; else fail "publish GITHUB_REPOSITORY: status $s" "$(cat "$tmp/log")" "$(cat "$io.log")"; fi
+# (and under /bin/bash 3.2)
+s=0; /bin/bash "$script" check -G -R NatronGitHub/openfx-io "$tmp/m9" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ]; then pass "check -G -R (under /bin/bash)"; else fail "check -G -R /bin/bash: status $s" "$(cat "$tmp/log")"; fi
+# a folder on another repository's releases: refused before anything is staged or uploaded
+: > "$io.log"
+for x in "NatronGitHub/Natron $tmp/m9" "NatronGitHub/openfx-io $tmp/m1" "NatronGitHub/openfx-misc $tmp/m9"; do
+    read -r rr mm <<< "$x"
+    s=0; "$script" publish -R "$rr" -n "$tmp/nat" "$mm" > "$tmp/log" 2>&1 || s=$?
+    if [ "$s" = 1 ] && grep -q "go to the releases of the repository .*, not of $rr: give -R <owner>/" "$tmp/log" &&
+        [ ! -s "$GH_FAKE_REPOS/$rr.log" ] && [ ! -e "$nr" ]; then
+        pass "publish -R $rr: another repository's folder ($(basename "$mm")) refused"
+    else
+        fail "publish -R $rr $(basename "$mm"): status $s" "$(cat "$tmp/log")"
+    fi
+done
+mkdir -p "$tmp/t-io/openfx-io-$plc"; echo m > "$tmp/t-io/openfx-io-$plc/SOURCES-MANIFEST-macos-arm64.txt"
+s=0; GITHUB_REPOSITORY=NatronGitHub/Natron "$script" upload "$tmp/t-io" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "not of NatronGitHub/Natron" "$tmp/log" && [ ! -e "$nr" ]; then pass "upload: another repository's folder refused"; else fail "upload, another repository's folder: status $s" "$(cat "$tmp/log")"; fi
+# (no -R, GH_REPO or GITHUB_REPOSITORY: gh would take the checkout's repository; only Natron's folders)
+s=0; "$script" upload "$tmp/t-io" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "not of NatronGitHub/Natron (no -R, GH_REPO or GITHUB_REPOSITORY): give -R <owner>/openfx-io" "$tmp/log" && [ ! -e "$nr" ]; then
+    pass "upload: a plug-in folder without a repository refused"
+else
+    fail "upload, a plug-in folder without a repository: status $s" "$(cat "$tmp/log")"
+fi
+s=0; "$script" publish -R 'not a repo' -n "$tmp/plug" "$tmp/m9" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "not OWNER/NAME" "$tmp/log"; then pass "publish -R: a bad repository refused"; else fail "publish -R bad: status $s" "$(cat "$tmp/log")"; fi
+# published: the commits of the bundles of openfx-io's releases (a dated asset, a SOURCES.txt, a
+# release's tag, not a draft's, nor the names on the releases of the sources)
+d1=1111111111111111111111111111111111111111 d2=2222222222222222222222222222222222222222 d3=3333333333333333333333333333333333333333
+mkdir -p "$io/natron_testing" "$io/Natron-2.5.0" "$io/draft-x" "$io.tags"
+echo x > "$io/natron_testing/openfx-io-master-Linux-x86_64-20261220-abcdef1.zip"
+printf 'openfx-io (development build), commit %s, linux-x86_64 bundle:\n' "$d1" > "$io/natron_testing/openfx-io-master-Linux-x86_64-20261220-abcdef1.SOURCES.txt"
+echo x > "$io/natron_testing/openfx-io-master-Linux-x86_64-20261220-abcdef1-debug.zip"
+echo x > "$io/natron_testing/old-bundle.zip"
+printf 'openfx-io 2.5.0, commit %s, windows-x86_64 bundle:\n' "$d2" > "$io/Natron-2.5.0/openfx-io-Windows.SOURCES.txt"
+echo x > "$io/Natron-2.5.0/openfx-io-Windows.zip"
+echo "$d3" > "$io.tags/Natron-2.5.0"
+echo "$d3" > "$io.tags/natron_testing"
+touch "$io/draft-x.draft"; echo x > "$io/draft-x/openfx-io-draft-20261201-9999999.zip"
+echo x > "$io/$u/foo-20240101-7777777.tar.gz"
+s=0; "$script" published -R NatronGitHub/openfx-io > "$tmp/published" 2> "$tmp/log" || s=$?
+printf '%s\n' "$d1" "$d2" "$d3" 9999999 abcdef1 | sort > "$tmp/published.expected"
+if [ "$s" = 0 ] && cmp -s "$tmp/published" "$tmp/published.expected"; then
+    pass "published: the dated assets, the SOURCES.txt and the tags, not the releases of the sources"
+else
+    fail "published: status $s" "$(cat "$tmp/published")" "$(cat "$tmp/log")"
+fi
+expect "published: an archive without SOURCES.txt, a warning" "$tmp/log" "^Warning: NatronGitHub/openfx-io natron_testing: old-bundle has no SOURCES\.txt$"
+GITHUB_ACTIONS=true "$script" published -R NatronGitHub/openfx-io > /dev/null 2> "$tmp/log" || true
+expect "published: the warning as an annotation on GitHub Actions" "$tmp/log" "^::warning::NatronGitHub/openfx-io natron_testing: old-bundle has no SOURCES\.txt$"
+if grep -q -e "abcdef1-debug" -e "openfx-io-Windows has" "$tmp/log"; then fail "published: a covered archive warned about" "$(cat "$tmp/log")"; else pass "published: a build's other archives are covered"; fi
+printf 'no commit here\n' > "$io/Natron-2.5.0/openfx-io-Windows.SOURCES.txt"
+s=0; "$script" published -R NatronGitHub/openfx-io > /dev/null 2> "$tmp/log" || s=$?
+if [ "$s" = 1 ] && grep -q "openfx-io-Windows.SOURCES.txt gives no commit" "$tmp/log"; then pass "published: a SOURCES.txt without a commit fails"; else fail "published, no commit: status $s" "$(cat "$tmp/log")"; fi
+# (an error of gh: a failure, never a short list)
+for k in "GH_FAKE_LIST_FAIL:cannot list the releases of NatronGitHub/openfx-io" "GH_FAKE_DOWNLOAD_FAIL:cannot download the SOURCES.txt of the release"; do
+    s=0; env "${k%%:*}=1" "$script" published -R NatronGitHub/openfx-io > "$tmp/published" 2> "$tmp/log" || s=$?
+    if [ "$s" = 1 ] && [ ! -s "$tmp/published" ] && grep -q "^Error: ${k#*:}" "$tmp/log"; then
+        pass "published: ${k%%:*} fails, printing nothing"
+    else
+        fail "published ${k%%:*}: status $s" "$(cat "$tmp/published")" "$(cat "$tmp/log")"
+    fi
+done
+rm "$io.tags/Natron-2.5.0"
+s=0; "$script" published -R NatronGitHub/openfx-io > /dev/null 2> "$tmp/log" || s=$?
+if [ "$s" = 1 ] && grep -q "cannot read the commit of the tag Natron-2.5.0" "$tmp/log"; then pass "published: a tag that can't be read fails"; else fail "published, a tag: status $s" "$(cat "$tmp/log")"; fi
+# prune -G -R: an old folder of openfx-io whose commit is not published goes, the published one
+# (the bundle just published) stays; Natron's releases untouched
+echo x > "$io/natron-sources/openfx-io-$old-src.tar.xz"
+# (another repository's folder, there by mistake: never judged against openfx-io's commits)
+echo x > "$io/natron-sources/openfx-misc-$old-src.tar.xz"
+printf '%s\n' "openfx-misc-$old-src.tar.xz 2026-10-01T00:00:00Z" "openfx-io-$old-src.tar.xz 2026-10-01T00:00:00Z" "openfx-io-$plc-src.tar.xz 2026-10-01T00:00:00Z" \
+    "openfx-io-$plc-sources-linux-x86_64.tar.xz 2026-10-01T00:00:00Z" "openfx-io-$plc-SOURCES-MANIFEST-linux-x86_64.txt 2026-10-01T00:00:00Z" > "$io/natron-sources.dates"
+: > "$io.log"
+s=0; SOURCE_ARCHIVE_NOW=$now "$script" prune -G -R NatronGitHub/openfx-io "${plc:0:7}" "$d1" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && grep -qx "natron-sources delete openfx-io-$old-src.tar.xz" "$io.log" && ! grep -q "$plc" "$io.log" &&
+    [ -s "$io/natron-sources/openfx-io-$plc-src.tar.xz" ] && [ ! -e "$nr" ]; then
+    pass "prune -G -R: the plug-in repository's unpublished folder, on its own releases"
+else
+    fail "prune -G -R: status $s" "$(cat "$tmp/log")" "$(cat "$io.log")"
+fi
+if [ -s "$io/natron-sources/openfx-misc-$old-src.tar.xz" ] && ! grep -q openfx-misc "$io.log"; then
+    pass "prune -G -R: another repository's folder kept"
+else
+    fail "prune -G -R: another repository's folder" "$(cat "$io.log")"
+fi
+# (the repository's name exactly, not a prefix: openfx's prune never takes openfx-io's folders)
+ox=$GH_FAKE_REPOS/NatronGitHub/openfx
+mkdir -p "$ox/natron-sources"
+echo x > "$ox/natron-sources/openfx-$old-src.tar.xz"; echo x > "$ox/natron-sources/openfx-io-$old-src.tar.xz"
+printf '%s\n' "openfx-$old-src.tar.xz 2026-10-01T00:00:00Z" "openfx-io-$old-src.tar.xz 2026-10-01T00:00:00Z" > "$ox/natron-sources.dates"
+s=0; SOURCE_ARCHIVE_NOW=$now "$script" prune -G -R NatronGitHub/openfx "$d1" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && grep -qx "natron-sources delete openfx-$old-src.tar.xz" "$ox.log" && ! grep -q openfx-io "$ox.log" &&
+    [ -s "$ox/natron-sources/openfx-io-$old-src.tar.xz" ]; then
+    pass "prune -G -R: the repository's name exactly, not a prefix"
+else
+    fail "prune -G -R: a name that is another's prefix: status $s" "$(cat "$tmp/log")" "$(cat "$ox.log" 2> /dev/null)"
+fi
+unset GH_FAKE_REPOS
 
 exit "$failed"
