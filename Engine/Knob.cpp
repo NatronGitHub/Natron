@@ -80,6 +80,18 @@
 
 #include "Engine/EngineFwd.h"
 
+// ThreadSanitizer builds (NATRON_SANITIZE=thread): see postToHolderThread() below
+#if defined(__SANITIZE_THREAD__)
+#define NATRON_KNOB_TSAN_ANNOTATIONS
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define NATRON_KNOB_TSAN_ANNOTATIONS
+#endif
+#endif
+#ifdef NATRON_KNOB_TSAN_ANNOTATIONS
+#include <sanitizer/tsan_interface.h>
+#endif
+
 NATRON_NAMESPACE_ENTER
 
 using std::make_pair; using std::pair;
@@ -7278,6 +7290,31 @@ KnobHolder::incrHashAndEvaluate(bool isSignificant,
 }
 
 namespace {
+// The events below carry what the posting thread wrote (the changes, the call and its captures) to the holder's thread,
+// the main one. Qt orders the two with the mutex of its event queue, inside libQt5Core, which ThreadSanitizer doesn't see
+// (Global/QtThreadSanitizer.cpp annotates the events of queued signals only, in QObject::event(), which
+// KnobHolder::event() doesn't call for these): in a ThreadSanitizer build, the poster releases on the event, and
+// KnobHolder::event() acquires on it (eventPostedToHolderThread()) before reading it.
+void
+postToHolderThread(QObject* holder,
+                   QEvent* e)
+{
+#ifdef NATRON_KNOB_TSAN_ANNOTATIONS
+    __tsan_release(e);
+#endif
+    QCoreApplication::postEvent(holder, e);
+}
+
+void
+eventPostedToHolderThread(QEvent* e)
+{
+#ifdef NATRON_KNOB_TSAN_ANNOTATIONS
+    __tsan_acquire(e);
+#else
+    Q_UNUSED(e);
+#endif
+}
+
 // What KnobHolder::endChanges() posts to the holder on another thread than the main one: the changes that the outermost
 // bracket collected, and what it counted (KnobHolderPrivate::nbChangesDuringEvaluationBlock and
 // the others), so that the main thread handles them and makes the render request
@@ -7341,7 +7378,7 @@ KnobHolder::postToMainThread(const std::function<void()>& call)
 {
     // The event is handled on the thread of the holder, which must be the main one
     assert( thread() == qApp->thread() );
-    QCoreApplication::postEvent( this, new MainThreadCallEvent(call) );
+    postToHolderThread( this, new MainThreadCallEvent(call) );
 }
 
 bool
@@ -7349,6 +7386,7 @@ KnobHolder::event(QEvent* e)
 {
     if ( e->type() == MainThreadCallEvent::eventType() ) {
         assert( QThread::currentThread() == qApp->thread() );
+        eventPostedToHolderThread(e);
         static_cast<MainThreadCallEvent*>(e)->call();
 
         return true;
@@ -7357,6 +7395,7 @@ KnobHolder::event(QEvent* e)
         return QObject::event(e);
     }
     assert( QThread::currentThread() == qApp->thread() );
+    eventPostedToHolderThread(e);
     EndChangesEvent* changes = static_cast<EndChangesEvent*>(e);
     // A bracket of this thread, as for a change made on it (beginChanges() reads canSetValue() now): the values that
     // the handlers set are evaluated with these changes, once.
@@ -7407,7 +7446,7 @@ KnobHolder::endChangesOnAnotherThread(bool discardRendering)
     }
     // The event is handled on the thread of the holder, which must be the main one
     assert( thread() == qApp->thread() );
-    QCoreApplication::postEvent( this, posted.release() );
+    postToHolderThread( this, posted.release() );
 }
 
 bool
@@ -7547,7 +7586,7 @@ KnobHolder::endChanges(bool discardRendering)
         }
     }
     if (leftOver) {
-        QCoreApplication::postEvent( this, leftOver.release() );
+        postToHolderThread( this, leftOver.release() );
     }
 
 
