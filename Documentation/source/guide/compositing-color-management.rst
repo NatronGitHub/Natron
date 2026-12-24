@@ -256,8 +256,13 @@ exists keeps its own (see :ref:`ocio-project-config`). Open **Edit >
 Preferences** and go to the **Color Management** page:
 
 **OpenColorIO configuration**
-    Choose one of the bundled configurations, or **Custom config** to use your
-    own file.
+    Choose one of the bundled configurations, one of the configurations
+    built into OpenColorIO (``ocio://default``, OpenColorIO 2.2 and later;
+    ``ocio://studio-config-latest`` and ``ocio://cg-config-latest``,
+    OpenColorIO 2.3 and later), or **Custom config** to use your own file.
+    Each built-in entry names the newest version of its configuration in the
+    OpenColorIO that the plug-ins use, which may change when it is upgraded:
+    to keep one version, select **Custom config** and set its versioned name.
 
 **Custom OpenColorIO configuration file**
     The configuration to use when **Custom config** is selected: a
@@ -274,7 +279,8 @@ Preferences** and go to the **Color Management** page:
     At startup, offer to go back to the default *natron* configuration when
     another bundled configuration is selected, or when **Custom config** is
     selected but its file is not set or does not exist (a built-in
-    ``ocio://`` configuration is accepted). A configuration that is selected
+    ``ocio://`` configuration, from the menu or as the custom file, is
+    accepted). A configuration that is selected
     but not installed is reported whether this is checked or not (see
     above).
 
@@ -646,8 +652,8 @@ CG renders
 ACES
     The simplest is the ACES studio configuration built into OpenColorIO:
     enter ``ocio://studio-config-latest`` as the **OpenColorIO
-    Configuration** of the project, or as the custom configuration of new
-    projects in the preferences (or set ``OCIO`` to it), and restart Natron
+    Configuration** of the project, or select it in the menu of the
+    preferences for new projects (or set ``OCIO`` to it), and restart Natron
     if OpenColorIO nodes were made already (see :ref:`ocio-project-config`).
     Otherwise, download an ACES configuration (for example from the
     `OpenColorIO-Config-ACES <https://github.com/AcademySoftwareFoundation/OpenColorIO-Config-ACES>`_

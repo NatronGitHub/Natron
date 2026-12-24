@@ -1033,7 +1033,34 @@ Settings::initializeKnobsColorManagement()
             configs.push_back(ChoiceOption( entries[j].toStdString() ));
         }
     }
-    configs.push_back(ChoiceOption(NATRON_CUSTOM_OCIO_CONFIG_NAME));
+    const bool hasBundledConfigs = !configs.empty();
+    // The configurations built into OpenColorIO (#1261): the plug-ins read them, Natron doesn't link OpenColorIO. Each
+    // URI names the newest version of its configuration in the OpenColorIO that reads it.
+    const QString builtinTip = tr("A configuration built into OpenColorIO, which the OpenColorIO plug-ins read: they "
+                                  "need OpenColorIO %1 or later (every plug-in bundled with %2 has OpenColorIO 2.4 "
+                                  "or later). This URI names the newest version of its configuration in the OpenColorIO of "
+                                  "the plug-ins, so a project saved with it may open with another configuration after an "
+                                  "upgrade of OpenColorIO: to keep one configuration, select \"%3\" and set the "
+                                  "versioned name of a built-in configuration.");
+    const struct
+    {
+        const char* uri;
+        const char* minOcio;
+    } builtinConfigs[] = {
+        { "ocio://default", "2.2" },
+        { "ocio://studio-config-latest", "2.3" },
+        { "ocio://cg-config-latest", "2.3" },
+    };
+    for (const auto& builtin : builtinConfigs) {
+        configs.push_back( ChoiceOption( builtin.uri, std::string(),
+                                         builtinTip.arg( QString::fromUtf8(builtin.minOcio), QString::fromUtf8(NATRON_APPLICATION_NAME),
+                                                         QString::fromUtf8(NATRON_CUSTOM_OCIO_CONFIG_NAME) ).toStdString() ) );
+    }
+    configs.push_back(ChoiceOption(NATRON_CUSTOM_OCIO_CONFIG_NAME)); // the last entry
+    if (!hasBundledConfigs) {
+        // without the bundled configurations, the default stays the custom file, as before the built-in entries
+        defaultIndex = (int)configs.size() - 1;
+    }
     _ocioConfigKnob->populateChoices(configs);
     _ocioConfigKnob->setDefaultValue(defaultIndex, 0);
     _ocioConfigKnob->setHintToolTip( tr("The OpenColorIO configuration of new projects. Each project saves its own "
@@ -1045,6 +1072,8 @@ Settings::initializeKnobsColorManagement()
                                         "their own \"OCIO Config File\" parameter, which defaults to it; OCIOFileTransform "
                                         "and OCIOCDLTransform always use it. If the OCIO environment variable is set when "
                                         "%2 starts, it overrides this preference and the configuration of the projects. "
+                                        "The ocio:// entries are configurations built into OpenColorIO, which need "
+                                        "OpenColorIO 2.2 or later in the plug-ins (2.3 for the -latest ones). "
                                         "When \"%1\" is selected, the \"Custom OpenColorIO configuration file\" parameter "
                                         "is used.")
                                      .arg( QString::fromUtf8(NATRON_CUSTOM_OCIO_CONFIG_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) ) );
@@ -1054,11 +1083,7 @@ Settings::initializeKnobsColorManagement()
     _customOcioConfigFile = AppManager::createKnob<KnobFile>( this, tr("Custom OpenColorIO configuration file") );
     _customOcioConfigFile->setName("ocioCustomConfigFile");
 
-    if (_ocioConfigKnob->getNumEntries() == 1) {
-        _customOcioConfigFile->setDefaultAllDimensionsEnabled(true);
-    } else {
-        _customOcioConfigFile->setDefaultAllDimensionsEnabled(false);
-    }
+    _customOcioConfigFile->setDefaultAllDimensionsEnabled(!hasBundledConfigs); // enabled when "Custom config" is the default
 
     _customOcioConfigFile->setHintToolTip( tr("The OpenColorIO configuration used when \"%1\" is selected: the path of a "
                                               "configuration file (config.ocio), or, if the OpenColorIO plug-ins use "
@@ -1079,7 +1104,8 @@ Settings::initializeKnobsColorManagement()
                                           "If the selected config is invalid, or if \"%3\" is selected but the custom OpenColorIO "
                                           "configuration file is not set or does not exist, the suggested answer is to switch to the "
                                           "default config (the custom file path is kept). If another bundled config is selected, the "
-                                          "suggested answer is to keep it. A custom config whose file exists is kept without asking. "
+                                          "suggested answer is to keep it. A custom config whose file exists, and a configuration built "
+                                          "into OpenColorIO (ocio://), are kept without asking. "
                                           "If the default config is not bundled, a warning is shown only when the selected config "
                                           "cannot be used.\n"
                                           "A config that the saved preferences select but that is not installed (such as blender, "
@@ -2653,7 +2679,7 @@ Settings::getOcioConfigForNewProjects() const
     if ( !_ocioEnvAtStartup.isEmpty() ) {
         return ocioConfigName(_ocioEnvAtStartup);
     }
-    // "Custom config" (also the only entry of the menu, without the bundled configurations)
+    // "Custom config" (also the default, without the bundled configurations)
     if ( _customOcioConfigFile->isEnabled(0) ) {
         try {
             return ocioConfigName( QString::fromUtf8( _customOcioConfigFile->getValue().c_str() ) );
@@ -3893,6 +3919,10 @@ Settings::doOCIOStartupCheckIfNeeded()
                               "The custom file path is kept in the preferences.").arg( customFile, QString::fromUtf8(NATRON_DEFAULT_OCIO_CONFIG_NAME) ).toStdString();
             }
             defaultButton = eStandardButtonYes;
+        } else if ( isOcioBuiltinConfigUri( QString::fromUtf8( entries[entry_i].id.c_str() ) ) ) {
+            // a configuration built into OpenColorIO, chosen in the menu: kept without asking, as the same URI set as
+            // the custom file
+            return;
         } else if (entries[entry_i].id != NATRON_DEFAULT_OCIO_CONFIG_NAME) {
             warnText = tr("The current OCIO config selected in the preferences (%1) is not the default one (%2), would you like to set it to the default config?\n"
                           "Answer No to keep the current config.").arg( QString::fromUtf8( entries[entry_i].id.c_str() ), QString::fromUtf8(NATRON_DEFAULT_OCIO_CONFIG_NAME) ).toStdString();

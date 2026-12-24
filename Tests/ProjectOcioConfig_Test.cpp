@@ -124,6 +124,24 @@ public:
         return _settings->getOcioConfigForNewProjects() == file.toStdString();
     }
 
+    // the preferences select the entry of the menu whose ID is id (a bundled or built-in configuration)
+    [[nodiscard]] bool selectMenuEntry(const std::string& id)
+    {
+        if (!_menu) {
+            return false;
+        }
+        const std::vector<ChoiceOption> entries = _menu->getEntries_mt_safe();
+        for (std::size_t i = 0; i < entries.size(); ++i) {
+            if (entries[i].id == id) {
+                _menu->setValue( (int)i );
+
+                return _settings->getOcioConfigForNewProjects() == id;
+            }
+        }
+
+        return false;
+    }
+
     const QString& envAtStartup() const
     {
         return _envAtStartup;
@@ -1065,6 +1083,50 @@ TEST(ProjectOcioConfig, NewEmptyProjectFollowsPreference)
     ASSERT_TRUE( scope.setPreference( configs.a() ) );
     EXPECT_EQ( std::string("ocio://default"), projectOcioConfig(project) );
     EXPECT_EQ( std::string("ocio://default"), currentOcioConfig().toStdString() );
+}
+
+// #1261: the menu of the preferences lists the configurations built into OpenColorIO. A new project gets the one that
+// is selected, by its URI, which becomes $OCIO, and saves it: a text, binary or Python project loads with it, whatever
+// the preference is then.
+TEST(ProjectOcioConfig, BuiltinConfigOfMenuIsSavedAndLoaded)
+{
+    TwoConfigs configs;
+    ASSERT_TRUE( configs.isValid() );
+    OcioConfigScope scope;
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    // each entry gives new projects its URI; saving doesn't depend on which one
+    for ( const char* uri : { "ocio://default", "ocio://studio-config-latest", "ocio://cg-config-latest" } ) {
+        SCOPED_TRACE(uri);
+        ASSERT_TRUE( scope.selectMenuEntry(uri) );
+        project->resetProject();
+        EXPECT_EQ( std::string(uri), projectOcioConfig(project) );
+        EXPECT_EQ( std::string(uri), currentOcioConfig().toStdString() );
+    }
+    const char* const uri = "ocio://studio-config-latest";
+    ASSERT_TRUE( scope.selectMenuEntry(uri) );
+    project->resetProject();
+    createOcioNode( appPTR->getTopLevelInstance() );
+
+    for (const auto& f : kProjectFormats) {
+        SCOPED_TRACE(f.file);
+        const QString file = QString::fromUtf8(f.file);
+        ASSERT_TRUE( saveCopy(project, configs.dir(), file, f.format) );
+        if (f.format != eProjectFileFormatBinary) {
+            const QByteArray contents = NatronTest::readFile( configs.dir() + file );
+            EXPECT_TRUE( savesOcioConfig(contents, f.format) ) << contents.constData();
+            EXPECT_TRUE( contents.contains(uri) ) << contents.constData();
+        }
+        // another preference: the project loads with its own configuration
+        ASSERT_TRUE( scope.setPreference( configs.a() ) );
+        project->resetProject();
+        EXPECT_EQ( configs.a().toStdString(), currentOcioConfig().toStdString() );
+        ASSERT_TRUE( project->loadProject(configs.dir(), file) );
+        EXPECT_TRUE( project->hasNodes() );
+        EXPECT_EQ( std::string(uri), projectOcioConfig(project) );
+        EXPECT_EQ( std::string(uri), currentOcioConfig().toStdString() );
+        EXPECT_TRUE( project->getOcioConfigNote().isEmpty() ) << project->getOcioConfigNote().toStdString();
+        ASSERT_TRUE( scope.selectMenuEntry(uri) );
+    }
 }
 
 // A process that Natron starts (a render) inherits the OCIO that Natron set for its project: that is not an override.
