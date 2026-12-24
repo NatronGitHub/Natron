@@ -51,8 +51,35 @@ NATRON_NAMESPACE_ENTER
  **/
 
 
-class MoveMultipleNodesCommand
+/**
+ * @brief The base of the commands of this file. Their undo and redo run Python callbacks (e.g. onInputChanged), which may
+ * begin an undo group (app.undoGroup()): its step would be pushed onto the undo stack that is undoing or redoing, which
+ * would drop the steps to redo, and count the callback's edits as undone. The groups record nothing meanwhile, as in the
+ * undo and the redo of a group (PythonUndoGroupCommand). The first redo is the user's edit itself, which is done when the
+ * command is pushed (or before, for the commands of NodeGraph15.cpp): the groups are recorded then.
+ **/
+class NodeGraphUndoCommand
     : public QUndoCommand
+{
+public:
+
+    explicit NodeGraphUndoCommand(QUndoCommand* parent = 0);
+
+    virtual void undo() OVERRIDE FINAL;
+    virtual void redo() OVERRIDE FINAL;
+
+protected:
+
+    virtual void undoEdit() = 0;
+    virtual void redoEdit() = 0;
+
+private:
+
+    bool _done; // redo() was called once
+};
+
+class MoveMultipleNodesCommand
+    : public NodeGraphUndoCommand
 {
     Q_DECLARE_TR_FUNCTIONS(MoveMultipleNodesCommand)
 
@@ -62,8 +89,11 @@ public:
                              double dx,
                              double dy,
                              QUndoCommand *parent = 0);
-    virtual void undo();
-    virtual void redo();
+
+protected:
+
+    void undoEdit() OVERRIDE;
+    void redoEdit() OVERRIDE;
 
 private:
 
@@ -82,7 +112,7 @@ private:
  * This class is used for many similar action such as add/duplicate/paste,etc...
  **/
 class AddMultipleNodesCommand
-    : public QUndoCommand
+    : public NodeGraphUndoCommand
 {
     Q_DECLARE_TR_FUNCTIONS(AddMultipleNodesCommand)
 
@@ -99,15 +129,17 @@ public:
 
     virtual ~AddMultipleNodesCommand();
 
-    virtual void undo();
-    virtual void redo();
-
     // a node created after the command was done (e.g. a Reformat inserted by an automatic connection), which it
     // removes and restores with the others; a redo doesn't select it
     void addNode(const NodeGuiPtr& node)
     {
         _nodes.push_back(node);
     }
+
+protected:
+
+    void undoEdit() OVERRIDE;
+    void redoEdit() OVERRIDE;
 
 private:
 
@@ -120,7 +152,7 @@ private:
 
 
 class RemoveMultipleNodesCommand
-    : public QUndoCommand
+    : public NodeGraphUndoCommand
 {
     Q_DECLARE_TR_FUNCTIONS(RemoveMultipleNodesCommand)
 
@@ -132,8 +164,10 @@ public:
 
     virtual ~RemoveMultipleNodesCommand();
 
-    virtual void undo();
-    virtual void redo();
+protected:
+
+    void undoEdit() OVERRIDE;
+    void redoEdit() OVERRIDE;
 
 private:
     struct NodeToRemove
@@ -151,7 +185,7 @@ private:
 };
 
 class ConnectCommand
-    : public QUndoCommand
+    : public NodeGraphUndoCommand
 {
     Q_DECLARE_TR_FUNCTIONS(ConnectCommand)
 
@@ -162,10 +196,10 @@ public:
                    const NodeGuiPtr & newSrc,
                    QUndoCommand *parent = 0);
 
-    virtual void undo();
-    virtual void redo();
-
 protected:
+
+    void undoEdit() OVERRIDE;
+    void redoEdit() OVERRIDE;
 
     static void doConnect(const NodeGuiPtr &oldSrc,
                           const NodeGuiPtr & newSrc,
@@ -192,8 +226,10 @@ public:
                       const NodeGuiPtr & newSrc,
                       QUndoCommand *parent = 0);
 
-    virtual void undo();
-    virtual void redo();
+protected:
+
+    void undoEdit() OVERRIDE;
+    void redoEdit() OVERRIDE;
 
 private:
 
@@ -202,7 +238,7 @@ private:
 
 
 class ResizeBackdropCommand
-    : public QUndoCommand
+    : public NodeGraphUndoCommand
 {
     Q_DECLARE_TR_FUNCTIONS(ResizeBackdropCommand)
 
@@ -216,14 +252,17 @@ public:
                           QUndoCommand *parent = 0);
     virtual ~ResizeBackdropCommand();
 
-    virtual void undo();
-    virtual void redo();
-    virtual int id() const
+    int id() const OVERRIDE
     {
         return kNodeGraphResizeNodeBackdropCommandCompressionID;
     }
 
-    virtual bool mergeWith(const QUndoCommand *command);
+    bool mergeWith(const QUndoCommand *command) OVERRIDE;
+
+protected:
+
+    void undoEdit() OVERRIDE;
+    void redoEdit() OVERRIDE;
 
 private:
 
@@ -235,7 +274,7 @@ private:
 
 
 class DecloneMultipleNodesCommand
-    : public QUndoCommand
+    : public NodeGraphUndoCommand
 {
     Q_DECLARE_TR_FUNCTIONS(DecloneMultipleNodesCommand)
 
@@ -248,8 +287,10 @@ public:
 
     virtual ~DecloneMultipleNodesCommand();
 
-    virtual void undo();
-    virtual void redo();
+protected:
+
+    void undoEdit() OVERRIDE;
+    void redoEdit() OVERRIDE;
 
 private:
 
@@ -265,7 +306,7 @@ private:
 
 
 class RearrangeNodesCommand
-    : public QUndoCommand
+    : public NodeGraphUndoCommand
 {
     Q_DECLARE_TR_FUNCTIONS(RearrangeNodesCommand)
 
@@ -279,8 +320,11 @@ public:
 
     RearrangeNodesCommand(const NodesGuiList & nodes,
                           QUndoCommand *parent = 0);
-    virtual void undo();
-    virtual void redo();
+
+protected:
+
+    void undoEdit() OVERRIDE;
+    void redoEdit() OVERRIDE;
 
 private:
 
@@ -288,7 +332,7 @@ private:
 };
 
 class DisableNodesCommand
-    : public QUndoCommand
+    : public NodeGraphUndoCommand
 {
     Q_DECLARE_TR_FUNCTIONS(DisableNodesCommand)
 
@@ -296,8 +340,11 @@ public:
 
     DisableNodesCommand(const NodesGuiList & nodes,
                         QUndoCommand *parent = 0);
-    virtual void undo();
-    virtual void redo();
+
+protected:
+
+    void undoEdit() OVERRIDE;
+    void redoEdit() OVERRIDE;
 
 private:
 
@@ -305,7 +352,7 @@ private:
 };
 
 class EnableNodesCommand
-    : public QUndoCommand
+    : public NodeGraphUndoCommand
 {
     Q_DECLARE_TR_FUNCTIONS(EnableNodesCommand)
 
@@ -313,8 +360,11 @@ public:
 
     EnableNodesCommand(const NodesGuiList & nodes,
                        QUndoCommand *parent = 0);
-    virtual void undo();
-    virtual void redo();
+
+protected:
+
+    void undoEdit() OVERRIDE;
+    void redoEdit() OVERRIDE;
 
 private:
 
@@ -323,7 +373,7 @@ private:
 
 
 class LoadNodePresetsCommand
-    : public QUndoCommand
+    : public NodeGraphUndoCommand
 {
     Q_DECLARE_TR_FUNCTIONS(LoadNodePresetsCommand)
 
@@ -334,8 +384,11 @@ public:
                            QUndoCommand *parent = 0);
 
     virtual ~LoadNodePresetsCommand();
-    virtual void undo();
-    virtual void redo();
+
+protected:
+
+    void undoEdit() OVERRIDE;
+    void redoEdit() OVERRIDE;
 
 private:
 
@@ -351,7 +404,7 @@ private:
 };
 
 class RenameNodeUndoRedoCommand
-    : public QUndoCommand
+    : public NodeGraphUndoCommand
 {
     Q_DECLARE_TR_FUNCTIONS(RenameNodeUndoRedoCommand)
 
@@ -362,8 +415,11 @@ public:
                               const QString& newName);
 
     virtual ~RenameNodeUndoRedoCommand();
-    virtual void undo();
-    virtual void redo();
+
+protected:
+
+    void undoEdit() OVERRIDE;
+    void redoEdit() OVERRIDE;
 
 private:
 
@@ -392,7 +448,7 @@ struct ExtractedTree
 
 
 class ExtractNodeUndoRedoCommand
-    : public QUndoCommand
+    : public NodeGraphUndoCommand
 {
     Q_DECLARE_TR_FUNCTIONS(ExtractNodeUndoRedoCommand)
 
@@ -402,8 +458,11 @@ public:
                                const NodesGuiList & nodes);
 
     virtual ~ExtractNodeUndoRedoCommand();
-    virtual void undo();
-    virtual void redo();
+
+protected:
+
+    void undoEdit() OVERRIDE;
+    void redoEdit() OVERRIDE;
 
 private:
 
@@ -413,7 +472,7 @@ private:
 };
 
 class GroupFromSelectionCommand
-    : public QUndoCommand
+    : public NodeGraphUndoCommand
 {
     Q_DECLARE_TR_FUNCTIONS(GroupFromSelectionCommand)
 
@@ -424,8 +483,10 @@ public:
 
     virtual ~GroupFromSelectionCommand();
 
-    virtual void undo();
-    virtual void redo();
+protected:
+
+    void undoEdit() OVERRIDE;
+    void redoEdit() OVERRIDE;
 
 private:
 
@@ -447,7 +508,7 @@ private:
 };
 
 class InlineGroupCommand
-    : public QUndoCommand
+    : public NodeGraphUndoCommand
 {
     Q_DECLARE_TR_FUNCTIONS(InlineGroupCommand)
 
@@ -458,8 +519,10 @@ public:
 
     virtual ~InlineGroupCommand();
 
-    virtual void undo();
-    virtual void redo();
+protected:
+
+    void undoEdit() OVERRIDE;
+    void redoEdit() OVERRIDE;
 
 private:
 
