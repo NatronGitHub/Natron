@@ -2241,11 +2241,11 @@ OfxEffectInstance::calcDefaultRegionOfDefinition(U64 /*hash*/,
                                                 mipmapLevel);
 
 
-            // from http://openfx.sourceforge.net/Documentation/1.3/ofxProgrammingReference.html#kOfxImageEffectActionGetRegionOfDefinition
-            // generator context - defaults to the project window,
+            // from kOfxImageEffectActionGetRegionOfDefinition in libs/OpenFX/include/ofxImageEffect.h:
+            // generator context - defaults to the project window (the project size at the project offset),
             // filter and paint contexts - defaults to the RoD of the 'Source' input clip at the given time,
             // transition context - defaults to the union of the RoDs of the 'SourceFrom' and 'SourceTo' input clips at the given time,
-            // general context - defaults to the union of the RoDs of all the effect non optional input clips at the given time, if none exist, then it is the project window
+            // general context - defaults to the union of the RoDs of all the connected non optional input clips and the 'Source' input clip (if it exists and it is connected) at the given time; if none is connected, then it is the project window
             // retimer context - defaults to the union of the RoD of the 'Source' input clip at the frame directly preceding the value of the 'SourceTime' double parameter and the frame directly after it
 
             // the following ofxh function does the job
@@ -2463,9 +2463,9 @@ OfxEffectInstance::getFrameRange(double *first,
         *first = range.min;
         *last = range.max;
     } else if (st == kOfxStatReplyDefault) {
-        // The default, in ofxImageEffect.h: "the union of all the frame ranges of the non optional input clips,
-        // infinite if there are no non optional input clips", for the General context, the only one where the action
-        // is defined: optional inputs (e.g. Mask) don't count. "In all other the host is in strict control over the
+        // The default, in ofxImageEffect.h: "the union of all the frame ranges of the connected non optional input
+        // clips, infinite if no non optional input clip is connected", for the General context, the only one where
+        // the action is defined: optional inputs (e.g. Mask) don't count. "In all other the host is in strict control over the
         // temporal duration of the effect": there, every connected input counts, optional ones included.
         getUnionOfInputFrameRanges( (_imp->context == eContextGeneral) ? eFrameRangeInputsNotOptional : eFrameRangeInputsAll,
                                     first, last );

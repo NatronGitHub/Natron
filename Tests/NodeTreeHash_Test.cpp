@@ -41,6 +41,7 @@
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
+#include "Engine/Format.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/NodeSerialization.h"
@@ -85,8 +86,8 @@ toString(const RectD& rod)
            std::to_string(rod.y2) + ")";
 }
 
-// Renders filter, connected to generator, then disconnects it: its hash must change, and it must render nothing, not
-// the image cached while it was connected.
+// Renders filter, connected to generator, then disconnects it: its hash must change, and it must be rendered again,
+// not give the image cached while it was connected.
 void
 checkDisconnectionChangesHash(const NodePtr& generator,
                               const NodePtr& filter)
@@ -101,31 +102,26 @@ checkDisconnectionChangesHash(const NodePtr& generator,
 
     ASSERT_TRUE( Project::disconnectNodes(generator, filter) );
     EXPECT_NE( connectedHash, filter->getHashValue() ) << "the hash is the one the node had before its input was connected";
-    // Without its Source, the filter's region of definition is empty, so it renders nothing. MultiPAR is a
-    // general-context effect with the default RoD, which for that context is "the union of the RoDs of all the non
-    // optional input clips and the 'Source' input clip (if it exists and it is connected) at the given time, if none
-    // exist, then it is the project window" (ofxImageEffect.h, kOfxImageEffectActionGetRegionOfDefinition). Its Source
-    // is not optional, so a non-optional clip exists and the project window doesn't apply. The spec leaves the RoD of
-    // an unconnected clip open: Natron's is empty (OfxClipInstance::getRegionOfDefinitionInternal()), and this check
-    // pins that host choice. With the hash it had while it was connected, its cached region of definition and image
-    // were used instead (#1847).
+    // Without its Source, the filter has the project window as its region of definition, as a node with no input.
+    // MultiPAR is a general-context effect with the default RoD, which for that context is "the union of the RoDs of
+    // all the connected non optional input clips and the 'Source' input clip (if it exists and it is connected) at the
+    // given time; if none is connected, then it is the project window" (ofxImageEffect.h,
+    // kOfxImageEffectActionGetRegionOfDefinition). The project window is also the region of the generator, so the
+    // region doesn't show which hash was used: the render does. With its new hash, the filter is rendered again,
+    // without its Source; with the hash it had while it was connected, the image cached then was used instead (#1847).
     RectD rod;
     const StatusEnum stat = filter->getEffectInstance()->getRegionOfDefinition_public(filter->getHashValue(), 1., RenderScale::identity, ViewIdx(0), &rod, nullptr);
     EXPECT_EQ(eStatusOK, stat);
-    // With the connected hash, the RoD is the one cached while the node was connected (#1847). With a new hash, either
-    // the unconnected clip's RoD is not empty, or the RoD is a result cached under that hash while the node tree was
-    // created (the actions cache keeps several hashes, and the node gets its pre-connection hash back, #1847)
-    const bool sameHash = (filter->getHashValue() == connectedHash);
-    EXPECT_TRUE( rod.isNull() ) << "the region of definition without its Source is " << toString(rod)
-                                << ( sameHash ? ", cached while the node was connected (#1847)"
-         : ", with the new hash: either the unconnected clip's RoD is not empty, or a result cached under this hash "
-           "while the node tree was created was used (#1847)" );
+    Format format;
+    filter->getApp()->getProject()->getProjectDefaultFormat(&format);
+    EXPECT_EQ( RectD(format.x1, format.y1, format.x2, format.y2), rod ) << "the region of definition without its Source is " << toString(rod);
     const int rendersBefore = NatronTestPlugin::counter("MultiPAR.render");
     const bool rendered = bool( NatronTestPlugin::renderFrame(filter, 1.) );
     const int renders = NatronTestPlugin::counter("MultiPAR.render") - rendersBefore;
-    EXPECT_FALSE(rendered) << ( (renders == 0) ? "the image cached while the node was connected was used (#1847)"
-                                : "the filter rendered an image without its Source" );
-    EXPECT_EQ(0, renders) << "the filter was rendered without its Source";
+    EXPECT_TRUE(rendered);
+    EXPECT_EQ(1, renders) << ( !rendered ? "the filter rendered nothing"
+                               : (renders == 0) ? "the image cached while the node was connected was used (#1847)"
+                               : "the filter was rendered more than once" );
 }
 } // anon namespace
 

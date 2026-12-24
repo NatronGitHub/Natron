@@ -28,6 +28,8 @@
 // - net.natron.test.Transition: only the Transition context. It declares the mandated 'Transition' parameter as
 //   the spec says it must not (with a label, a hint, a range, a group and the second place on its page), so that
 //   a test can check that the host gives it its own (#87).
+// - net.natron.test.GeneralDefaultRoD: only the General context, with two required inputs (A and B), and every action
+//   but the description left to the host, its region of definition included (OfxContexts.DefaultRegionOfDefinition).
 
 #include <cstring>
 #include <string>
@@ -213,6 +215,31 @@ transitionMain(const char* action,
     return contextsPluginMain(plugin, action, handle, inArgs);
 }
 
+// net.natron.test.GeneralDefaultRoD: two required inputs, A and B (clips are not optional by default)
+OfxStatus
+generalDefaultRoDMain(const char* action,
+                      const void* handle,
+                      OfxPropertySetHandle inArgs,
+                      OfxPropertySetHandle /*outArgs*/)
+{
+    static const ContextsPlugin plugin = { "GeneralDefaultRoD", { kOfxImageEffectContextGeneral, 0 }, 0 };
+    if (std::strcmp(action, kOfxImageEffectActionDescribeInContext) == 0) {
+        const char* clips[] = { "A", "B", kOfxImageEffectOutputClipName };
+        for (const char* clip : clips) {
+            OfxPropertySetHandle props;
+            OfxStatus stat = gEffectSuite->clipDefine( (OfxImageEffectHandle)handle, clip, &props );
+            if (stat != kOfxStatOK) {
+                return stat;
+            }
+            gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
+        }
+
+        return kOfxStatOK;
+    }
+
+    return contextsPluginMain(plugin, action, handle, inArgs);
+}
+
 void
 setHost(OfxHost* host)
 {
@@ -224,9 +251,10 @@ OfxPlugin gPlugins[] = {
     { kOfxImageEffectPluginApi, 1, "net.natron.test.RetimerOrFilter", 1, 0, setHost, retimerOrFilterMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.ContextFallback", 1, 0, setHost, contextFallbackMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.Transition", 1, 0, setHost, transitionMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.GeneralDefaultRoD", 1, 0, setHost, generalDefaultRoDMain },
 };
 NatronTestPluginRegistrar gRegistrars[] = {
     NatronTestPluginRegistrar(&gPlugins[0]), NatronTestPluginRegistrar(&gPlugins[1]), NatronTestPluginRegistrar(&gPlugins[2]),
-    NatronTestPluginRegistrar(&gPlugins[3]),
+    NatronTestPluginRegistrar(&gPlugins[3]), NatronTestPluginRegistrar(&gPlugins[4]),
 };
 } // anonymous namespace
