@@ -77,153 +77,9 @@ pkg_builds_here() {
   )
 }
 
-# makepkg_srcdest: where makepkg keeps its clones, resolved as makepkg does: SRCDEST from the
-# environment, else from the configuration (Natron's, which reads /etc/makepkg.conf and its
-# makepkg.conf.d, then the user's), else the package directory
-makepkg_srcdest() {
-  if [[ -n ${SRCDEST:-} ]]; then
-    printf '%s\n' "${SRCDEST}"
-    return
-  fi
-  (
-    set +eu
-    # shellcheck source=/dev/null
-    source "${MAKEPKG_CONF_NATRON}" > /dev/null 2>&1
-    if [[ -r ${XDG_CONFIG_HOME:-${HOME}/.config}/pacman/makepkg.conf ]]; then
-      # shellcheck source=/dev/null
-      source "${XDG_CONFIG_HOME:-${HOME}/.config}/pacman/makepkg.conf" > /dev/null 2>&1
-    elif [[ -r ${HOME}/.makepkg.conf ]]; then
-      # shellcheck source=/dev/null
-      source "${HOME}/.makepkg.conf" > /dev/null 2>&1
-    fi
-    printf '%s\n' "${SRCDEST:-${PWD}}"
-  )
-}
-
-# msys2_verify_sig SIG FILE: whether SIG is a good signature of FILE by a key that pacman's
-# keyring trusts, by pacman-key --verify's rule (msys2-pacman's verify_sig: gpg succeeds and
-# reports TRUST_FULLY or TRUST_ULTIMATE; also GOODSIG and VALIDSIG here). pacman-key refuses
-# --verify when the keyring's gpg.conf lacks lock-never (check_keyring), as on GitHub's
-# runners, where pacman still verifies with that keyring. gpg runs on a copy of the keyring
-# (never written), with no options file, no key retrieval and no trust database update; its
-# messages go to the job log, and its status lines (fd 1) are checked.
-msys2_verify_sig() {
-  local gpgdir home f status gpg
-  gpgdir=$(pacman-conf GPGDir 2> /dev/null) || gpgdir=
-  gpgdir=${gpgdir:-/etc/pacman.d/gnupg}
-  home=$(mktemp -d) || return 1
-  for f in pubring.gpg pubring.kbx trustdb.gpg; do
-    if [[ -f ${gpgdir}/${f} ]]; then cp "${gpgdir}/${f}" "${home}/" || { rm -rf "${home}"; return 1; }; fi
-  done
-  # (MSYS2's own gpg, as pacman-key's, also when a MINGW gnupg comes first in PATH)
-  gpg=gpg
-  if [[ -x /usr/bin/gpg ]]; then gpg=/usr/bin/gpg; fi
-  status=$("${gpg}" --homedir "${home}" --no-options --no-permission-warning --batch --lock-never \
-             --no-auto-check-trustdb --no-auto-key-retrieve --status-fd 1 \
-             --verify "$1" "$2") || { rm -rf "${home}"; return 1; }
-  rm -rf "${home}"
-  # (GOODSIG: not an expired signature or key, which pacman refuses too)
-  grep -q '^\[GNUPG:\] GOODSIG ' <<< "${status}" &&
-    grep -q '^\[GNUPG:\] VALIDSIG ' <<< "${status}" &&
-    grep -qE '^\[GNUPG:\] TRUST_(FULLY|ULTIMATE)' <<< "${status}"
-}
-
-# seed_git_sources_from_msys2: in the current package directory, put the git sources that
-# makepkg could not clone in place from MSYS2's source package of the same version, for a
-# package that replaces MSYS2's ("Packages that replace MSYS2's" in README.md: MSYS2's
-# PKGBUILD, a pkgrel with a decimal part, e.g. 4.1 for MSYS2's 4). invent.kde.org answers
-# 403 to GitHub's runners (qt5-base, CLANGARM64). The source package is checked against
-# MSYS2's signature (msys2_verify_sig, the keyring that pacman uses), from repo.msys2.org or from
-# mirror.msys2.org. It holds makepkg's own bare clone of each git source (makepkg
-# --allsource), which gets a new config (only its origin) and no hooks; makepkg takes it as
-# its clone: it checks out the PKGBUILD's pinned commit and checks it against its sha256 as
-# usual, and its fetch from the PKGBUILD's URL only warns when that fails. The PKGBUILD, its
-# source URLs and its sha256sums are unchanged, and so are the SOURCES.txt that
-# source-archive.sh writes.
-seed_git_sources_from_msys2() {
-  local srcinfo pkgbase pkgver pkgrel epoch srcpkg srcdest tmp s url name ref dest repo mirror got
-  srcinfo=$(makepkg --printsrcinfo) || return 1
-  pkgbase=$(awk '$1 == "pkgbase" {print $3; exit}' <<< "${srcinfo}")
-  pkgver=$(awk '$1 == "pkgver" {print $3; exit}' <<< "${srcinfo}")
-  pkgrel=$(awk '$1 == "pkgrel" {print $3; exit}' <<< "${srcinfo}")
-  epoch=$(awk '$1 == "epoch" {print $3; exit}' <<< "${srcinfo}")
-  # (not a package that replaces MSYS2's: no MSYS2 source package of that version)
-  [[ ${pkgrel} == *.* ]] || return 0
-  # MSYS2's file name: "<pkgbase>-[<epoch>~]<pkgver>-<pkgrel>.src.tar.zst"
-  srcpkg="${pkgbase}-${epoch:+${epoch}~}${pkgver}-${pkgrel%%.*}.src.tar.zst"
-  srcdest=$(makepkg_srcdest)
-  tmp=
-  while read -r s; do
-    # "[name::]git+URL[#commit=...]": makepkg's clone is <name>, else the URL's last
-    # component without .git
-    url=${s#*::}
-    [[ ${url} == git+* ]] || continue
-    url=${url#git+}
-    if [[ ${s} == *::* ]]; then
-      name=${s%%::*}
-    else
-      name=${url%%#*}
-      name=${name##*/}
-      name=${name%.git}
-    fi
-    dest="${srcdest}/${name}"
-    # (an empty directory counts as none, as for makepkg)
-    if [[ -d ${dest} && -n $(ls -A "${dest}") ]]; then
-      continue
-    fi
-    if [[ -z ${tmp} ]]; then
-      tmp=$(mktemp -d) || return 1
-      got=
-      for mirror in https://repo.msys2.org https://mirror.msys2.org; do
-        echo "Fetching ${srcpkg} from ${mirror} for its git sources ..."
-        if curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 10000 --speed-time 120 \
-             -o "${tmp}/${srcpkg}" "${mirror}/mingw/sources/${srcpkg}" &&
-           curl -fsSL --retry 3 --connect-timeout 30 \
-             -o "${tmp}/${srcpkg}.sig" "${mirror}/mingw/sources/${srcpkg}.sig" &&
-           msys2_verify_sig "${tmp}/${srcpkg}.sig" "${tmp}/${srcpkg}"; then
-          got=1
-          break
-        fi
-        rm -f "${tmp}/${srcpkg}" "${tmp}/${srcpkg}.sig"
-      done
-      [[ -n ${got} ]] || { echo "No signed ${srcpkg} from MSYS2."; rm -rf "${tmp}"; return 1; }
-    fi
-    repo="${tmp}/${pkgbase}/${name}"
-    # (the clone only: its config and hooks are replaced below, before git runs in it)
-    if ! { zstd -dcq "${tmp}/${srcpkg}" | tar -xf - -C "${tmp}" "${pkgbase}/${name}"; } ||
-       [[ ! -f ${repo}/HEAD || ! -d ${repo}/objects || ! -d ${repo}/refs ]]; then
-      echo "${srcpkg} has no git clone ${name}."
-      rm -rf "${tmp}"
-      return 1
-    fi
-    # (not makepkg's plain mirror clone: a .git file or commondir points git at another
-    # repository, and a symlink would take the config write below out of tmp)
-    if [[ -e ${repo}/.git || -L ${repo}/.git || -e ${repo}/commondir || -L ${repo}/commondir ||
-          -n $(find "${repo}" -type l -print -quit) ]]; then
-      echo "::warning::${srcpkg}'s clone ${name} has a .git, a commondir or a symlink: not used."
-      rm -rf "${tmp}"
-      return 1
-    fi
-    rm -rf "${repo}/hooks" "${repo}/objects/info/alternates" "${repo}/objects/info/http-alternates"
-    # (makepkg's mirror clone, with its origin, the PKGBUILD's URL without #fragment or ?query,
-    # which makepkg checks)
-    s=${url%%#*}
-    printf '[core]\n\trepositoryformatversion = 0\n\tbare = true\n[remote "origin"]\n\turl = %s\n\tfetch = +refs/*:refs/*\n\tmirror = true\n' \
-      "${s%%\?*}" > "${repo}/config"
-    # (the commit that the PKGBUILD pins, if it pins one; makepkg then checks its sha256)
-    ref=$(sed -n -E 's/.*#commit=//p' <<< "${url}")
-    if [[ -n ${ref} ]] && ! git -c core.hooksPath=/dev/null -C "${repo}" cat-file -e "${ref}^{commit}"; then
-      echo "${srcpkg}'s clone ${name} lacks commit ${ref}."
-      rm -rf "${tmp}"
-      return 1
-    fi
-    # (an empty directory: replaced; mv would move the clone into it)
-    if [[ -d ${dest} ]]; then rmdir "${dest}" || { rm -rf "${tmp}"; return 1; }; fi
-    mv "${repo}" "${dest}" || { rm -rf "${tmp}"; return 1; }
-    echo "::warning::Took the git clone ${name} from MSYS2's ${srcpkg}: ${url%%#*} could not be cloned."
-  done < <(awk '$1 == "source" {print $3}' <<< "${srcinfo}")
-  [[ -z ${tmp} ]] || rm -rf "${tmp}"
-}
+# the git sources that makepkg could not clone (seed_git_sources_from_msys2,
+# seed_git_sources_from_mirror)
+source "${BUILD_SCRIPT_DIR}/git_sources.sh"
 
 natron_repo_init ${NATRON_REPO_DIR}
 
@@ -254,10 +110,12 @@ for pkg_dir in ${PKGS}; do
     # ffmpeg.org download has timed out several times. makepkg resumes the
     # partial download. Only the download is retried; a build failure below
     # still fails immediately. A git source that could not be cloned is taken from
-    # MSYS2's source package before the retry (seed_git_sources_from_msys2).
+    # MSYS2's source package, or else from the SDK source mirror, before the retry
+    # (git_sources.sh).
     if ! MINGW_ARCH="${MINGW_ARCH}" makepkg-mingw --config "${MAKEPKG_CONF_NATRON}" --verifysource --noconfirm; then
       echo "Downloading the sources of ${PACKAGE_NAME} failed, retrying once ..."
       seed_git_sources_from_msys2 || echo "Could not take the git sources of ${PACKAGE_NAME} from MSYS2's source package."
+      seed_git_sources_from_mirror || echo "Could not take the git sources of ${PACKAGE_NAME} from the SDK source mirror."
       sleep 30
       MINGW_ARCH="${MINGW_ARCH}" makepkg-mingw --config "${MAKEPKG_CONF_NATRON}" --verifysource --noconfirm
     fi
