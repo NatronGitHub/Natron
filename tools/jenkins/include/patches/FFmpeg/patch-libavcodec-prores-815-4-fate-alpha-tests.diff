@@ -1,0 +1,112 @@
+tests/fate/prores: add prores_ks tests with an alpha plane.
+
+Adds FATE tests fate-prores-ks-alpha-4444, -alpha-4444xq,
+-noalpha-4444 and -noalpha-4444xq (target fate-prores-ks-alpha): each
+encodes a small lavfi picture with -profile:v 4444 or 4444xq and prints
+the encoded size, the decoded color, and the difference between the
+decoded and the source alpha (zero: alpha is lossless). The references
+here show FFmpeg 9.1's behaviour; patch 5 updates the alpha ones.
+Output: none (tests only). Natron's SDK builds do not run FATE, so these
+files are only used by "make fate"; they are kept so that the series
+matches the upstream submission.
+FFmpeg 9.1 backport: the first line of each reference (the MD5 of the
+.mov file) differs from the FFmpeg master version, as 9.1's mov muxer
+writes other tkhd flags and mdhd language; the sizes and the decoded
+frames are the same, and so is the ProRes bitstream. Patch 5's
+reference updates are adapted in the same way.
+Natron: https://github.com/NatronGitHub/openfx-io/issues/815
+Patch 4 of 6 (apply in order). Not yet submitted upstream.
+
+--- tests/fate/prores.mak.orig
++++ tests/fate/prores.mak
+@@ -29,3 +29,28 @@ FATE_SAMPLES_FFMPEG_FFPROBE-$(call FRAMECRC, MOV, PRORES,) += fate-prores-probe
+ fate-prores-probe: CMD = stream_demux mov $(TARGET_SAMPLES)/prores/Sequence_1-Apple_ProRes_422_HQ.mov "" "-c:v copy" "-show_frames"
+ 
+ FATE_SAMPLES_FFMPEG-$(call DEMMUX, MOV, MOV, PRORES_METADATA_BSF) += $(FATE_PRORES_METADATA_BSF)
++
++# prores_ks with an alpha plane. The source has detailed color (an integer
++# pattern) and an alpha plane with flat, ramped and patterned areas. In each
++# alpha test, the encoded size shows the rate control of the profile, stream 0
++# is the decoded color and stream 1 the difference between the decoded and the
++# source alpha, which is zero because alpha is coded losslessly. The noalpha
++# tests encode the same color without alpha; their stream 0 is the same as the
++# alpha tests' when alpha does not change how the color planes are coded.
++PRORES_KS_COLOR = lum=mod(X*X*13+Y*7+N*31\,256):cb=mod(X*11+Y*Y*5+N*17\,256):cr=mod(X*Y*3+N*23\,256)
++PRORES_KS_SWS = sws_flags=+accurate_rnd+bitexact;
++PRORES_KS_ALPHA_SRC = color=s=128x96:r=24,format=yuva444p,geq=$(PRORES_KS_COLOR):a=if(lt(X\,32)\,255\,if(lt(X\,64)\,Y*2\,mod(X*X+Y*Y+N*7\,256))),scale,format=yuva444p10le
++PRORES_KS_NOALPHA_SRC = color=s=128x96:r=24,format=yuv444p,geq=$(PRORES_KS_COLOR),scale,format=yuv444p10le
++PRORES_KS_ALPHA_DEPS = LAVFI_INDEV WRAPPED_AVFRAME_DECODER COLOR_FILTER GEQ_FILTER SCALE_FILTER FORMAT_FILTER SPLIT_FILTER EXTRACTPLANES_FILTER BLEND_FILTER
++FATE_PRORES_KS_ALPHA-$(call TRANSCODE, PRORES_KS PRORES, MOV, $(PRORES_KS_ALPHA_DEPS)) += \
++    fate-prores-ks-alpha-4444 fate-prores-ks-alpha-4444xq fate-prores-ks-noalpha-4444 fate-prores-ks-noalpha-4444xq
++fate-prores-ks-alpha-4444 fate-prores-ks-noalpha-4444:     PROFILE = 4444
++fate-prores-ks-alpha-4444xq fate-prores-ks-noalpha-4444xq: PROFILE = 4444xq
++fate-prores-ks-alpha-%: CMD = transcode lavfi "$(PRORES_KS_SWS)$(PRORES_KS_ALPHA_SRC)" mov \
++    "-frames:v 2 -c:v prores_ks -profile:v $(PROFILE)" \
++    "-filter_complex $(PRORES_KS_SWS)[0:v]split[x][y];[x]scale,format=yuv444p12le[col];[y]scale,format=yuva444p10le,extractplanes=a[d];$(PRORES_KS_ALPHA_SRC),extractplanes=a[s];[d][s]blend=all_mode=difference:shortest=1[ad] -map [col] -map [ad]" \
++    "" "" "" "" ""
++fate-prores-ks-noalpha-%: CMD = transcode lavfi "$(PRORES_KS_SWS)$(PRORES_KS_NOALPHA_SRC)" mov \
++    "-frames:v 2 -c:v prores_ks -profile:v $(PROFILE)" "-vf scale,format=yuv444p12le" "" "" "" "" ""
++FATE_FFMPEG += $(FATE_PRORES_KS_ALPHA-yes)
++fate-prores-ks-alpha: $(FATE_PRORES_KS_ALPHA-yes)
+--- /dev/null
++++ tests/ref/fate/prores-ks-alpha-4444
+@@ -0,0 +1,16 @@
++d5d497ed8629e7da6f49a0238bd2bc0a *tests/data/fate/prores-ks-alpha-4444.mov
++143953 tests/data/fate/prores-ks-alpha-4444.mov
++#tb 0: 1/24
++#media_type 0: video
++#codec_id 0: rawvideo
++#dimensions 0: 128x96
++#sar 0: 1/1
++#tb 1: 1/24
++#media_type 1: video
++#codec_id 1: rawvideo
++#dimensions 1: 128x96
++#sar 1: 1/1
++0,          0,          0,        1,    73728, 0x91acb137
++1,          0,          0,        1,    24576, 0x00000000
++0,          1,          1,        1,    73728, 0x2963d600
++1,          1,          1,        1,    24576, 0x00000000
+--- /dev/null
++++ tests/ref/fate/prores-ks-alpha-4444xq
+@@ -0,0 +1,16 @@
++26b229cf47eeb1d3baa5dc53c67278a8 *tests/data/fate/prores-ks-alpha-4444xq.mov
++143953 tests/data/fate/prores-ks-alpha-4444xq.mov
++#tb 0: 1/24
++#media_type 0: video
++#codec_id 0: rawvideo
++#dimensions 0: 128x96
++#sar 0: 1/1
++#tb 1: 1/24
++#media_type 1: video
++#codec_id 1: rawvideo
++#dimensions 1: 128x96
++#sar 1: 1/1
++0,          0,          0,        1,    73728, 0x91acb137
++1,          0,          0,        1,    24576, 0x00000000
++0,          1,          1,        1,    73728, 0x2963d600
++1,          1,          1,        1,    24576, 0x00000000
+--- /dev/null
++++ tests/ref/fate/prores-ks-noalpha-4444
+@@ -0,0 +1,9 @@
++ff748d05de3683351ba4f912863d6f09 *tests/data/fate/prores-ks-noalpha-4444.mov
++29220 tests/data/fate/prores-ks-noalpha-4444.mov
++#tb 0: 1/24
++#media_type 0: video
++#codec_id 0: rawvideo
++#dimensions 0: 128x96
++#sar 0: 1/1
++0,          0,          0,        1,    73728, 0x3ea1ab05
++0,          1,          1,        1,    73728, 0xbc56349e
+--- /dev/null
++++ tests/ref/fate/prores-ks-noalpha-4444xq
+@@ -0,0 +1,9 @@
++fd79989eddedb947699ea0bc8f739e74 *tests/data/fate/prores-ks-noalpha-4444xq.mov
++43192 tests/data/fate/prores-ks-noalpha-4444xq.mov
++#tb 0: 1/24
++#media_type 0: video
++#codec_id 0: rawvideo
++#dimensions 0: 128x96
++#sar 0: 1/1
++0,          0,          0,        1,    73728, 0x9c176669
++0,          1,          1,        1,    73728, 0xeb6af09a

@@ -15,7 +15,7 @@ _realname=ffmpeg
 pkgbase="mingw-w64-natron_${_realname}-gpl2"
 pkgname="${MINGW_PACKAGE_PREFIX}-natron_${_realname}-gpl2"
 pkgver=9.1
-pkgrel=2
+pkgrel=3
 pkgdesc="Complete solution to record, convert and stream audio and video, GPL-2.0-or-later build for Natron (mingw-w64)"
 arch=('any')
 mingw_arch=('ucrt64' 'clangarm64')
@@ -55,18 +55,38 @@ makedepends=("${MINGW_PACKAGE_PREFIX}-cc"
 # uses FFmpeg's C 10-bit IDCT (x86 uses its SIMD version, which saturates).
 # patch-libavcodec-dnxhdenc-mb_qscale.diff: also as on macOS and Linux (NatronGitHub/openfx-io#267,
 # NatronGitHub/Natron#1953): the DNxHR encoder aborted when rate control chose a qscale above 255.
+# patch-libavcodec-prores-815-*.diff (1 to 6, in order): also as on macOS and Linux
+# (NatronGitHub/openfx-io#815): prores_ks with alpha gave the same, very large, output at
+# 4444 and 4444 XQ; three prores_ks_vulkan fixes (compiled out: no Vulkan) and FATE tests.
 source=(https://ffmpeg.org/releases/${_realname}-${pkgver}.tar.xz
         patch-libavcodec-simple_idct10-saturate.diff
-        patch-libavcodec-dnxhdenc-mb_qscale.diff)
+        patch-libavcodec-dnxhdenc-mb_qscale.diff
+        patch-libavcodec-prores-815-1-vulkan-overquant-align.diff
+        patch-libavcodec-prores-815-2-vulkan-gather-size.diff
+        patch-libavcodec-prores-815-3-vulkan-field-alpha.diff
+        patch-libavcodec-prores-815-4-fate-alpha-tests.diff
+        patch-libavcodec-prores-815-5-alpha-budget.diff
+        patch-libavcodec-prores-815-6-alpha-estimate-runflag.diff)
 sha256sums=('1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433'
             '328d3a95101aaf8b73869a0a93788f5eb37161424a1566abdb437705836e079e'
-            'd8e00ed145b38fbce972d9b5a56257edfdf3d2322f94aa9fea8cde81ed74d8f2')
+            'd8e00ed145b38fbce972d9b5a56257edfdf3d2322f94aa9fea8cde81ed74d8f2'
+            '15025a20bd4d17e6612bb158f2c96bca8d4e449727305b33b9902345350862f8'
+            'caa182e44b084865fd4368bf11d9c9fe8c8835482f1ade81c208515aa3fc4de0'
+            '787ccef19d3c4e3b3855e2b38d4995aaa6f3eab35364c891ac03443e14cf6701'
+            'c519d9e42cb15fc87f020589aba2f073f9d2dfa262f10ca22e0c411537372b4a'
+            'ded1f611ba3c6820bc1cf24812017d7d15c2ae971b036b4d19dbf5c4cd00ddac'
+            'cead50195dde5e39aedebb5f4a8bfae2c7c8c3a6f10e8fada7225f066b78d972')
 
 prepare() {
   cd "${srcdir}/${_realname}-${pkgver}"
   # FFmpeg 9.1 has FF_VERSION, not VERSION, so nothing clashes with the C++20 <version> header
   patch -p0 -i "${srcdir}/patch-libavcodec-simple_idct10-saturate.diff"
   patch -p0 -i "${srcdir}/patch-libavcodec-dnxhdenc-mb_qscale.diff"
+  local p
+  for p in 1-vulkan-overquant-align 2-vulkan-gather-size 3-vulkan-field-alpha 4-fate-alpha-tests \
+           5-alpha-budget 6-alpha-estimate-runflag; do
+    patch -p0 -i "${srcdir}/patch-libavcodec-prores-815-${p}.diff"
+  done
 }
 
 build() {
