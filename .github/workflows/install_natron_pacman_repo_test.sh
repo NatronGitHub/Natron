@@ -125,7 +125,7 @@ overrides() {
     # shellcheck source=tools/MINGW-packages/natron_repo_common.sh
     (export SDK_FLAVOUR=$1; source "$(dirname "$script")/../../tools/MINGW-packages/natron_repo_common.sh"; natron_repo_overrides | paste -sd' ' -)
 }
-for t in "qt5|freetype qt5-base libultrahdr x265 natron_boost-libs natron_boost openjpeg2 libsndfile" "|freetype qt5-base libultrahdr x265 natron_boost-libs natron_boost openjpeg2 libsndfile" "qt6|freetype libultrahdr x265 natron_boost-libs natron_boost openjpeg2 libsndfile"; do
+for t in "qt5|freetype qt5-base libultrahdr x265 natron_boost-libs natron_boost openjpeg2 libsndfile librsvg" "|freetype qt5-base libultrahdr x265 natron_boost-libs natron_boost openjpeg2 libsndfile librsvg" "qt6|freetype libultrahdr x265 natron_boost-libs natron_boost openjpeg2 libsndfile librsvg"; do
     f=${t%%|*} want=${t#*|}
     got=$(overrides "$f")
     if [ "$got" = "$want" ]; then
