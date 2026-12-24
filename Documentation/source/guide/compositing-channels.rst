@@ -38,13 +38,14 @@ at the top of their properties, which select the channels they modify. The
 other channels are copied unchanged. These checkboxes are added by Natron to
 every node that supports them, so the node reference pages do not list them.
 
-In most color correction nodes (Grade, ColorCorrect, Multiply, Add, Gamma,
-Saturation, ColorLookup, HueCorrect, and others), **A** is unchecked by
-default: a color correction normally changes the color of an element, not its
-shape, so it should leave the alpha alone. Some nodes check **A** by default,
-because they are often used on mattes: Invert, ColorMatrix, Clamp, Threshold,
-KeyMix, the Draw nodes (Rectangle, Radial, Ramp, Roto), FrameBlend and
-Distortion, for example. Check these checkboxes when you add a node.
+In most color correction nodes (Grade, ColorCorrect, Add, Gamma, Saturation,
+and others), **A** is unchecked by default: a color correction normally
+changes the color of an element, not its shape, so it should leave the alpha
+alone. Some, such as HueCorrect, have no **A** checkbox. Other nodes check
+**A** by default, most of them because they are often used on mattes:
+Invert, ColorMatrix, ColorLookup, Multiply, Clamp, Threshold, KeyMix, the
+Draw nodes (Rectangle, Radial, Ramp, Roto), FrameBlend and Distortion, for
+example. Check these checkboxes when you add a node.
 
 The Merge node has the same kind of checkboxes for each input and for its
 output. For example, to combine only the alphas of two images, uncheck **R**,
@@ -255,14 +256,43 @@ Rules of thumb
    brightening, for example, turns the transparent area gray, which shows
    as a "box" around the element once it is merged. Divide by the alpha,
    correct, then multiply again. The color nodes do this for you when their
-   **(Un)premult** checkbox is checked. In Grade, ColorCorrect, Add,
-   ColorLookup, ColorMatrix, Gamma, HSVTool, HueCorrect, Invert and
-   Multiply, this checkbox is set when you connect the **Source** input, as
-   long as you have never changed it on that node: it is checked if the
-   input is a premultiplied RGBA image, and unchecked otherwise (opaque,
-   unpremultiplied, or not RGBA). It is not changed when a project is
-   loaded. You can also use an Unpremult node, then the color nodes, then a
-   Premult node.
+   **(Un)premult** checkbox is checked: they divide the color by the alpha
+   of their input, process it, and multiply it again by that same alpha.
+   Where the alpha is 0 or less, the color comes out black, and where it is
+   1 or more, the color is processed as it is. A pixel that has a color and
+   a zero alpha, such as a glow, therefore loses its color: uncheck
+   **(Un)premult** for such images. The alpha is left unchanged, even if
+   **A** is checked, except in the nodes that write a matte into the alpha:
+   HSVTool with an **Output Alpha** other than *Source* (its default is
+   *Hue*), which then also leaves the color unpremultiplied, and
+   ColorSuppress with an **Output** that stores the mask in the alpha.
+   **A** is grayed out while **(Un)premult** is checked. To process the
+   alpha as well, use an Unpremult node, then the color nodes with **A**
+   checked, then a Premult node, which multiplies by the new alpha. Nodes
+   in projects saved with Natron 2.5 keep the behavior they had there.
+
+   The color corrections whose **A** is unchecked by default, or that have no
+   **A**, set **(Un)premult** when you connect the **Source** input, as long
+   as you have never changed it on that node: Add, ClipTest, ColorCorrect,
+   Gamma, Grade, Quantize, Saturation, Exposure, HueCorrect, HueShift,
+   Log2Lin, PLogLin, WhiteBalance, ColorSuppress, HSVTool, Crosstalk, Toe,
+   Histogram, the color space conversions from and to RGB (such as
+   RGBToHSV and HSVToRGB), and the OCIO nodes, OCIODisplay included. It is
+   checked if the input is a premultiplied RGBA image, and unchecked
+   otherwise (opaque, unpremultiplied, or not RGBA). It is not changed when
+   a project is loaded. Clamp, Invert, ColorMatrix, ColorLookup, Multiply,
+   RolloffContrast, Dither and Fill, whose **A** is checked by default,
+   leave **(Un)premult** unchecked: check it yourself when you need it.
+
+   The filters Blur, Laplacian, Sharpen, Soften, ChromaBlur, Bloom, ErodeBlur,
+   EdgeDetect, DenoiseSharpen and the CImg filters leave **(Un)premult**
+   unchecked, also when you connect their input. With it checked, they follow
+   the same rule as the color nodes: the alpha is left unchanged, and **A** is
+   grayed out. EdgeDetect with its **Output** set to *Alpha* is the exception:
+   it computes the alpha from the processed channels, **(Un)premult** is
+   grayed out, and **A** stays available. ErodeSmoothCImg, which is no longer
+   in the menus, still checks **(Un)premult** when a premultiplied input is
+   connected, and then filters the alpha too if **A** is checked.
 
 **Premultiply once, before merging.**
    The **A** input of a Merge node must be premultiplied. Premultiplying
