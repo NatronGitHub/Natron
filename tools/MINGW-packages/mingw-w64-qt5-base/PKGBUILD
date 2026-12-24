@@ -1,14 +1,18 @@
 # Contributor: Mehdi Chinoune <mehdi.chinoune@hotmail.com>
 
 # Natron: MSYS2's mingw-w64-qt5-base (PKGBUILD.orig, msys2/MINGW-packages
-# 4c9e02b595, KDE kde/5.15 fbed962c31) with 1001-natron-qmutex-fix-lost-wakeup-arm64.patch,
+# 4c9e02b595, KDE kde/5.15 fbed962c31), moved to KDE kde/5.15 46aa583579 (the KDE Qt5
+# Patch Collection, https://community.kde.org/Qt5PatchCollection, at the commit that the
+# MacPorts overlay's qt5 and the Linux SDK's qt5.sh pin), with
+# 1001-natron-qmutex-fix-lost-wakeup-arm64.patch,
 # the QMutex lost wake-up fix of NatronGitHub/Natron#1453 (#1451): Qt 5's non-futex
 # QMutex, which Windows always uses, can leave a thread asleep on an unlocked mutex
 # on weakly ordered CPUs. Only built for CLANGARM64 (Windows on ARM64, #1494): on
-# x86-64 every CAS is a full barrier, so UCRT64 is not affected in practice. No Qt 6
-# counterpart: MSYS2's qt6-base (6.12) uses WaitOnAddress futexes on Windows (#1453).
-# Same pkgname as MSYS2's, so it replaces the system package. pkgrel is 4.1: above
-# MSYS2's 5.15.19+kde+r96-4, below any MSYS2 rebuild (-5) or update. Then
+# x86-64 every CAS is a full barrier, so UCRT64 is not affected in practice, and keeps
+# MSYS2's qt5-base (itself KDE kde/5.15, at fbed962c31). No Qt 6 counterpart: MSYS2's
+# qt6-base (6.12) uses WaitOnAddress futexes on Windows (#1453).
+# Same pkgname as MSYS2's, so it replaces the system package. 5.15.19+kde+r97-1: above
+# MSYS2's 5.15.19+kde+r96-4, not above an MSYS2 update to the same KDE commit. Then
 # natron_repo_install_overrides fails (NATRON_REPO_OVERRIDES_REQUIRED), rather than
 # bring back the hang: check that MSYS2's has the fix (a KDE kde/5.15 backport, see
 # #1546), or rebase this package on MSYS2's new PKGBUILD. Delete this
@@ -30,8 +34,8 @@ pkgbase="mingw-w64-${_realname}"
 pkgname=("${MINGW_PACKAGE_PREFIX}-${_realname}"
          "${MINGW_PACKAGE_PREFIX}-${_realname}-debug")
 _qtver=5.15.19
-pkgver=5.15.19+kde+r96
-pkgrel=4.1
+pkgver=5.15.19+kde+r97
+pkgrel=1
 pkgdesc="A cross-platform application and UI framework (mingw-w64, Natron: QMutex lost wake-up fix)"
 arch=('any')
 mingw_arch=('clangarm64')
@@ -73,7 +77,7 @@ makedepends=("${MINGW_PACKAGE_PREFIX}-cc"
              "perl"
              "rsync")
 _pkgfn="${_realname/5-/}"
-_commit=fbed962c3195ab3952fa54d40e012ad1a4fdc42b
+_commit=46aa5835798404f6608c9c3b881819ee10c5d351
 source=(git+https://invent.kde.org/qt/qt/$_pkgfn#commit=$_commit
         0001-adjust-qmake-conf-mingw.patch
         0002-qt-5.8.0-fix-sql-libraries-mingw.patch
@@ -108,7 +112,7 @@ source=(git+https://invent.kde.org/qt/qt/$_pkgfn#commit=$_commit
         0101-QSslCertificate-remove-manual-parsing-code-for-ASN.1.patch
         0102-Update-sources-to-support-OpenSSL-4.patch
         1001-natron-qmutex-fix-lost-wakeup-arm64.patch)
-sha256sums=('4b781e4bb7d5497606da0f7bee8357d3f92cb5e39e9f6e39db1f3b136c840061'
+sha256sums=('468815f9f10b55c6da5b819e359bdcf50c69acbe19d2b07111cc2bb4e23d7536'
             'a74eec5be1aee1bd3a37af0955b7c5f3d36d54bc64c07e4c2edd5526cdc3cad5'
             'e0a535278057f42e43952405e567c23cc493ef6badeeb3bbce0154953cd545a5'
             'e7252bdc92fa75f067e4beafbf3c844fca3a4bd16d14ac5344256f022a9214d5'

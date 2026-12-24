@@ -42,7 +42,7 @@ if build_step && { force_build || [ ! -x "$PYSIDE2_SHIBOKEN2" ] || [ "$("$PYSIDE
     cmake .. -DCMAKE_INSTALL_PREFIX="$SDK_HOME" -DCMAKE_C_FLAGS="$BF" -DCMAKE_CXX_FLAGS="$BF" \
         -DCMAKE_PREFIX_PATH="$QT5PREFIX;$SDK_HOME" \
         -DCMAKE_BUILD_TYPE="$CMAKE_BUILD_TYPE" -DPYTHON_EXECUTABLE="$PY3_EXE" -DBUILD_TESTS=OFF \
-        -DMODULES="Core;Gui;Widgets;PrintSupport;Network;Concurrent;OpenGLFunctions;Svg;Xml;UiTools" \
+        -DMODULES="Core;Gui;Widgets;PrintSupport;Network;Concurrent;OpenGLFunctions;Xml;UiTools" \
         -GNinja
     # The shiboken2 Python module first: the <Module>_pyi targets import it, but depend only on
     # their module (add_dependencies in sources/pyside2/cmake/Macros/PySideModules.cmake), so a
