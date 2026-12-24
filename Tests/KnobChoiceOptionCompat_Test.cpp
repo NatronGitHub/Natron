@@ -78,3 +78,17 @@ TEST(KnobChoiceOptionCompat, IDistortSTMapAlphaChannelFrom23Unchanged)
         EXPECT_EQ(std::string(), converted(plugin, "channelU", "UV.R", 2, 6, 0) ) << plugin;
     }
 }
+
+// Premult and Unpremult 2 of Natron 2.2 and older had a "None" premult channel, which Natron 2.3 to 2.5 rendered
+// with the default, A: it gets A. Only for them, and only for projects of Natron 2.2 and older; a mask menu keeps
+// its own "None".
+TEST(KnobChoiceOptionCompat, PremultUnpremultNonePre23)
+{
+    for (const char * plugin : { "net.sf.openfx.Premult", "net.sf.openfx.Unpremult" }) {
+        EXPECT_EQ(std::string(kNatronColorPlaneID ".A"), converted(plugin, "premultChannel", "None") ) << plugin;
+        EXPECT_EQ(std::string(kNatronColorPlaneID ".A"), converted(plugin, "premultChannel", "A") ) << plugin;
+        EXPECT_EQ(std::string(), converted(plugin, "premultChannel", "None", 2, 3, 0) ) << plugin;
+    }
+    EXPECT_EQ(std::string(), converted("net.sf.openfx.Premult", "maskChannel", "None") );
+    EXPECT_EQ(std::string(), converted("net.sf.openfx.MergePlugin", "premultChannel", "None") );
+}

@@ -838,6 +838,19 @@ public:
             filters.push_back(f);
         }
         {
+            // Premult and Unpremult 2 of Natron 2.2 and older had a "None" option, which 2.3 removed. Natron 2.3 to
+            // 2.5 gave such a project the menu's default, A; the menu now keeps a missing option
+            // (kNatronOfxParamPropChoiceKeepsMissingOption), so "None" gets A here
+            KnobChoiceOptionFilter f;
+            KnobMatch& m = addKnobFilter(f, "premultChannel", equalsStringCaseSensitive);
+            addPluginMatch(m, "net.sf.openfx.Premult", 2);
+            addPluginMatch(m, "net.sf.openfx.Unpremult", 2);
+            setNatronVersionMax(f, 2, 2, 99);
+            addOptionFilter(f, "None", equalsStringCaseInsensitive);
+            f.replacement = kNatronColorPlaneID ".A";
+            filters.push_back(f);
+        }
+        {
             KnobChoiceOptionFilter f = channelsFilterBase;
             addOptionFilter(f, "A.r", equalsStringCaseInsensitive);
             f.replacement = "A." kNatronColorPlaneID ".R";
