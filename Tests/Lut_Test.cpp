@@ -159,7 +159,9 @@ TEST(Lut, ShaderMakesNegativeValuesZero)
 // where a viewer fills its LUT (ViewerInstance::lutFromColorspace(), Lut::fillTables()). Every LUT's curves are computed
 // here under that trapping, at the values with which fillTables() computes them: a trapped exception ends the test
 // program with SIGFPE. Clang at -O1 computed the v * 12.92f of to_func_srgb() for the negative values too, which
-// overflows below -2.6e37, until the Debug configuration used -ffp-exception-behavior=maytrap (CMakeLists.txt).
+// overflows below -2.6e37, until the Debug configuration used -ffp-exception-behavior=maytrap (CMakeLists.txt); the
+// AlexaV3LogC, S-Log and V-Log curves overflowed for the largest floats with every compiler (toFiniteFloat() in
+// Lut.cpp) (#3238).
 TEST(Lut, CurvesRaiseNoTrappedFloatingPointException)
 {
 #ifndef DEBUG
@@ -174,6 +176,8 @@ TEST(Lut, CurvesRaiseNoTrappedFloatingPointException)
         Color::LutManager::sRGBLut(), Color::LutManager::Rec709Lut(), Color::LutManager::BT1886Lut(),
         Color::LutManager::CineonLut(), Color::LutManager::Gamma1_8Lut(), Color::LutManager::Gamma2_2Lut(),
         Color::LutManager::PanalogLut(), Color::LutManager::ViperLogLut(), Color::LutManager::REDLogLut(),
+        Color::LutManager::AlexaV3LogCLut(), Color::LutManager::SLog1Lut(), Color::LutManager::SLog2Lut(),
+        Color::LutManager::SLog3Lut(), Color::LutManager::VLogLut(),
     };
     for (const Color::Lut * lut : luts) {
         // the trapping already turns an invalid operation (the source of a NaN) into SIGFPE
