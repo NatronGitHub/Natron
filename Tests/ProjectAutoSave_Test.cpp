@@ -511,6 +511,48 @@ TEST(ProjectAutoSave, CallbackDuringPyPlugInfos)
     EXPECT_EQ(0, wrongInfos) << "wrong PyPlug infos, of " << lookups;
 }
 
+// A beforeProjectSave callback that returns no file name (None, here from a callback without a return statement): the
+// project was saved to a file named "(not a string)" in the current directory, the text that PyStringToStdString()
+// gives for a non-string, and the save succeeded. It is saved under its own name, and the Script Editor says why.
+TEST(ProjectAutoSave, CallbackReturningNoFileName)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const QString name = QString::fromUtf8("CallbackReturningNoFileName.ntp");
+    const QString junk = QDir::current().filePath( QString::fromUtf8("(not a string)") );
+    ASSERT_FALSE( QFile::exists(junk) ) << junk.toStdString() << " exists before the test";
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    KnobStringPtr callbackKnob = std::dynamic_pointer_cast<KnobString>( project->getKnobByName("beforeProjectSave") );
+    ASSERT_TRUE( bool(callbackKnob) );
+    const std::string oldCallback = callbackKnob->getValue();
+    std::string error, output;
+    ASSERT_TRUE( ::Natron::Python::interpretPythonScript(
+                     "def natronTestBeforeSaveWithoutReturn(filename, app, autoSave):\n"
+                     "    pass\n",
+                     &error, &output) ) << error << output;
+    callbackKnob->setValue("natronTestBeforeSaveWithoutReturn");
+
+    QString savedPath;
+    testing::internal::CaptureStdout();
+    const bool saved = project->saveProject(dir, name, &savedPath);
+    const std::string scriptEditor = testing::internal::GetCapturedStdout();
+
+    callbackKnob->setValue(oldCallback);
+    EXPECT_TRUE( ::Natron::Python::interpretPythonScript("del natronTestBeforeSaveWithoutReturn\n", &error, &output) ) << error << output;
+    const bool junkSaved = QFile::exists(junk);
+    if (junkSaved) {
+        QFile::remove(junk); // what the test saved there
+    }
+    project->resetProject();
+
+    EXPECT_TRUE(saved);
+    EXPECT_EQ( (dir + name).toStdString(), savedPath.toStdString() );
+    EXPECT_TRUE( QFile::exists(dir + name) ) << "the project was not saved under its own name";
+    EXPECT_FALSE(junkSaved) << "the project was saved to " << junk.toStdString();
+    EXPECT_NE( std::string::npos, scriptEditor.find("The onProjectSave callback returned NoneType, not a file name") ) << scriptEditor;
+}
+
 // Saving a copy of the project (app.saveTempProject(), AppInstance::saveTemp()) deleted the project's
 // last auto-save, although the project's unsaved changes are only in that auto-save (#1751).
 // (The auto-save timer, which a copy no longer stops, never starts in the Tests binary: not tested.)

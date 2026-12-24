@@ -720,8 +720,18 @@ ProjectPrivate::runOnProjectSaveCallback(const std::string& filename,
                 _publicInterface->getApp()->appendToScriptEditor(output);
             }
             PyObject* ret = PyDict_GetItemString( locals.get(), "ret" ); // a borrowed reference; never null, since the script bound it
+            // The callback returns the file name to save to. Anything else (None, from a callback without a return
+            // statement) was taken as the file name "(not a string)", which PyStringToStdString() gives, and the project
+            // was saved to that file in the current directory: it is saved under its own name.
+            if ( !ret || ( !PyUnicode_Check(ret) && !PyBytes_Check(ret) ) ) {
+                _publicInterface->getApp()->appendToScriptEditor( std::string("The onProjectSave callback returned ")
+                                                                  + ( ret ? Py_TYPE(ret)->tp_name : "nothing" )
+                                                                  + ", not a file name: the project is saved to " + filename );
 
-            return ret ? NATRON_PYTHON_NAMESPACE::PyStringToStdString(ret) : filename;
+                return filename;
+            }
+
+            return NATRON_PYTHON_NAMESPACE::PyStringToStdString(ret);
         }
     }
 
