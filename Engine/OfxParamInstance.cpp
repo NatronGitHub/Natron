@@ -859,7 +859,7 @@ OfxPushButtonInstance::setEnabled()
     if (!knob) {
         return;
     }
-    knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setEnabledByPlugin( getEnabled() );
     knob->setStateSetByPlugin();
 }
 
@@ -1014,7 +1014,7 @@ OfxIntegerInstance::setEnabled()
     if (!knob) {
         return;
     }
-    knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setEnabledByPlugin( getEnabled() );
     knob->setStateSetByPlugin();
 }
 
@@ -1329,7 +1329,7 @@ OfxDoubleInstance::setEnabled()
     if (!knob) {
         return;
     }
-    knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setEnabledByPlugin( getEnabled() );
     knob->setStateSetByPlugin();
 }
 
@@ -1569,7 +1569,7 @@ OfxBooleanInstance::setEnabled()
     if (!knob) {
         return;
     }
-    knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setEnabledByPlugin( getEnabled() );
     knob->setStateSetByPlugin();
 }
 
@@ -1925,7 +1925,7 @@ OfxChoiceInstance::setEnabled()
     if (!knob) {
         return;
     }
-    knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setEnabledByPlugin( getEnabled() );
     knob->setStateSetByPlugin();
 }
 
@@ -2282,7 +2282,7 @@ OfxStrChoiceInstance::setEnabled()
     if (!knob) {
         return;
     }
-    knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setEnabledByPlugin( getEnabled() );
     knob->setStateSetByPlugin();
 }
 
@@ -2662,7 +2662,7 @@ OfxRGBAInstance::setEnabled()
     if (!knob) {
         return;
     }
-    knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setEnabledByPlugin( getEnabled() );
     knob->setStateSetByPlugin();
 }
 
@@ -2994,7 +2994,7 @@ OfxRGBInstance::setEnabled()
     if (!knob) {
         return;
     }
-    knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setEnabledByPlugin( getEnabled() );
     knob->setStateSetByPlugin();
 }
 
@@ -3366,7 +3366,7 @@ OfxDouble2DInstance::setEnabled()
     if (!knob) {
         return;
     }
-    knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setEnabledByPlugin( getEnabled() );
     knob->setStateSetByPlugin();
 }
 
@@ -3636,7 +3636,7 @@ OfxInteger2DInstance::setEnabled()
     if (!knob) {
         return;
     }
-    knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setEnabledByPlugin( getEnabled() );
     knob->setStateSetByPlugin();
 }
 
@@ -4002,7 +4002,7 @@ OfxDouble3DInstance::setEnabled()
     if (!knob) {
         return;
     }
-    knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setEnabledByPlugin( getEnabled() );
     knob->setStateSetByPlugin();
 }
 
@@ -4285,7 +4285,7 @@ OfxInteger3DInstance::setEnabled()
     if (!knob) {
         return;
     }
-    knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setEnabledByPlugin( getEnabled() );
     knob->setStateSetByPlugin();
 }
 
@@ -4623,7 +4623,7 @@ OfxViewParamInstance<OFXPARAM>::setEnabled()
     if (!knob) {
         return;
     }
-    knob->setAllDimensionsEnabled( this->getEnabled() );
+    knob->setEnabledByPlugin( this->getEnabled() );
 }
 
 template <class OFXPARAM>
@@ -4901,7 +4901,7 @@ void
 OfxGroupInstance::setEnabled()
 {
     DYNAMIC_PROPERTY_CHECK();
-    _groupKnob.lock()->setAllDimensionsEnabled( getEnabled() );
+    _groupKnob.lock()->setEnabledByPlugin( getEnabled() );
     _groupKnob.lock()->setStateSetByPlugin();
 }
 
@@ -4966,7 +4966,7 @@ void
 OfxPageInstance::setEnabled()
 {
     DYNAMIC_PROPERTY_CHECK();
-    _pageKnob.lock()->setAllDimensionsEnabled( getEnabled() );
+    _pageKnob.lock()->setEnabledByPlugin( getEnabled() );
 }
 
 // callback which should set secret state as appropriate
@@ -5300,19 +5300,19 @@ OfxStringInstance::setEnabled()
 {
     DYNAMIC_PROPERTY_CHECK();
     if ( _imp->fileKnob.lock() ) {
-        _imp->fileKnob.lock()->setAllDimensionsEnabled( getEnabled() );
+        _imp->fileKnob.lock()->setEnabledByPlugin( getEnabled() );
         _imp->fileKnob.lock()->setStateSetByPlugin();
     }
     if ( _imp->outputFileKnob.lock() ) {
-        _imp->outputFileKnob.lock()->setAllDimensionsEnabled( getEnabled() );
+        _imp->outputFileKnob.lock()->setEnabledByPlugin( getEnabled() );
         _imp->outputFileKnob.lock()->setStateSetByPlugin();
     }
     if ( _imp->stringKnob.lock() ) {
-        _imp->stringKnob.lock()->setAllDimensionsEnabled( getEnabled() );
+        _imp->stringKnob.lock()->setEnabledByPlugin( getEnabled() );
         _imp->stringKnob.lock()->setStateSetByPlugin();
     }
     if ( _imp->pathKnob.lock() ) {
-        _imp->pathKnob.lock()->setAllDimensionsEnabled( getEnabled() );
+        _imp->pathKnob.lock()->setEnabledByPlugin( getEnabled() );
         _imp->pathKnob.lock()->setStateSetByPlugin();
     }
 }
@@ -5687,7 +5687,7 @@ OfxCustomInstance::setEnabled()
     // a custom parameter without an interact has no interface: it stays disabled (see setSecret())
     if ( hasInteract(*this) ) {
         DYNAMIC_PROPERTY_CHECK();
-        _imp->knob.lock()->setAllDimensionsEnabled( getEnabled() );
+        _imp->knob.lock()->setEnabledByPlugin( getEnabled() );
     }
 }
 
@@ -6067,7 +6067,7 @@ OfxParametricInstance::setEnabled()
     if (!knob) {
         return;
     }
-    knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setEnabledByPlugin( getEnabled() );
     knob->setStateSetByPlugin();
 }
 

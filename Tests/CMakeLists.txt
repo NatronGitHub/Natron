@@ -59,6 +59,7 @@ set(Tests_SOURCES
     KnobInvalidExpression_Test.cpp
     KnobLockOrder_Test.cpp
     KnobNonAnimatingKeys_Test.cpp
+    KnobPluginEnabled_Test.cpp
     KnobRename_Test.cpp
     KnobFile_Test.cpp
     KnobHolderCreateKnob_Test.cpp

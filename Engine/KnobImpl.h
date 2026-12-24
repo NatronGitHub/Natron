@@ -1938,7 +1938,8 @@ Knob<T>::unSlaveInternal(int dimension,
     }
 
     bool hasChanged = false;
-    setEnabled(dimension, true);
+    // the link disabled the knob: give it back the state that the plug-in set, if any (setEnabledByPlugin())
+    setEnabled( dimension, getEnabledByPlugin(true) );
     if (copyState) {
         ///clone the master
         hasChanged |= cloneAndCheckIfChanged( master.second.get(), dimension, master.first );
@@ -2672,7 +2673,8 @@ Knob<T>::resetToDefaultValue(int dimension)
     if ( !getHolder() || !getHolder()->isProject() ) {
         setSecret( getDefaultIsSecret() );
     }
-    setEnabled( dimension, isDefaultEnabled(dimension) );
+    // the state that the plug-in set, if any (setEnabledByPlugin()): the default state is the descriptor's
+    setEnabled( dimension, getEnabledByPlugin( isDefaultEnabled(dimension) ) );
 }
 
 // If *all* the following conditions hold:
@@ -2735,7 +2737,8 @@ KnobDoubleBase::resetToDefaultValue(int dimension)
     if ( !getHolder() || !getHolder()->isProject() ) { // as Knob<T>::resetToDefaultValue()
         setSecret( getDefaultIsSecret() );
     }
-    setEnabled( dimension, isDefaultEnabled(dimension) );
+    // the state that the plug-in set, if any (setEnabledByPlugin()): the default state is the descriptor's
+    setEnabled( dimension, getEnabledByPlugin( isDefaultEnabled(dimension) ) );
 }
 
 template<typename T>

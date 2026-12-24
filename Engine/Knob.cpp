@@ -526,10 +526,11 @@ struct KnobHelperPrivate
     std::string inViewerContextLabel;
     bool inViewerContextHasShortcut;
     KnobIWPtr parentKnob;
-    mutable QMutex stateMutex; // protects IsSecret defaultIsSecret enabled stateSetByPlugin
+    mutable QMutex stateMutex; // protects IsSecret defaultIsSecret enabled stateSetByPlugin enabledByPlugin
     bool IsSecret, defaultIsSecret, inViewerContextSecret;
     std::vector<bool> enabled, defaultEnabled;
     bool stateSetByPlugin; // see setStateSetByPlugin()
+    int enabledByPlugin; // see setEnabledByPlugin(): -1 if the plug-in never set it, else 0 or 1
     bool CanUndo;
     bool canUndoSet; // setCanUndo() was called
     QMutex evaluateOnChangeMutex;
@@ -652,6 +653,7 @@ struct KnobHelperPrivate
         , enabled(dimension_)
         , defaultEnabled(dimension_)
         , stateSetByPlugin(false)
+        , enabledByPlugin(-1)
         , CanUndo(true)
         , canUndoSet(false)
         , evaluateOnChangeMutex()
@@ -4549,6 +4551,41 @@ KnobHelper::isStateSetByPlugin() const
     QMutexLocker k(&_imp->stateMutex);
 
     return _imp->stateSetByPlugin;
+}
+
+void
+KnobHelper::setEnabledByPlugin(bool b)
+{
+    // a linked dimension stays disabled (slaveTo()); unSlave() gives it this state back
+    const int nDims = getDimension();
+    std::vector<bool> slaved(nDims);
+    for (int i = 0; i < nDims; ++i) {
+        slaved[i] = ( getMaster(i).second != nullptr );
+    }
+    bool changed;
+    {
+        QMutexLocker k(&_imp->stateMutex);
+        changed = ( _imp->enabledByPlugin != (b ? 1 : 0) );
+        _imp->enabledByPlugin = b ? 1 : 0;
+        for (int i = 0; i < nDims && i < (int)_imp->enabled.size(); ++i) {
+            const bool enabled = b && !slaved[i];
+            if (_imp->enabled[i] != enabled) {
+                _imp->enabled[i] = enabled;
+                changed = true;
+            }
+        }
+    }
+    if (changed && _signalSlotHandler) {
+        _signalSlotHandler->s_enabledChanged();
+    }
+}
+
+bool
+KnobHelper::getEnabledByPlugin(bool defaultValue) const
+{
+    QMutexLocker k(&_imp->stateMutex);
+
+    return (_imp->enabledByPlugin < 0) ? defaultValue : (_imp->enabledByPlugin != 0);
 }
 
 void
