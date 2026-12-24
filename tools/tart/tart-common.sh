@@ -29,7 +29,14 @@ BASE_IMAGE=${BASE_IMAGE:-$NATRON_MACOS_BASE_IMAGE}
 TEST_BASE_IMAGE=${TEST_BASE_IMAGE:-ghcr.io/cirruslabs/macos-sonoma-vanilla@sha256:7ea0d508380b63f13c94ee72cd22ca3dd9ec5cdf4a5ae14b2ae2ce6a6603fba6}
 # 0 if the guest has no tart guest agent (no "tart exec"): the vanilla image
 VM_AGENT=${VM_AGENT:-1}
-SDK_IMAGE=${SDK_IMAGE:-natron-sdk-sonoma}
+# the flavour of the SDK (provision.sh's SDK_FLAVOUR): qt5 (Qt 5.15, PySide2, Python 3.11, the
+# default) or qt6 (Qt 6.12, PySide6, Python 3.13), each in its own image
+SDK_FLAVOUR=${SDK_FLAVOUR:-qt5}
+case $SDK_FLAVOUR in
+    qt5) SDK_IMAGE=${SDK_IMAGE:-natron-sdk-sonoma} ;;
+    qt6) SDK_IMAGE=${SDK_IMAGE:-natron-sdk-sonoma-qt6} ;;
+    *) echo "tart-common.sh: SDK_FLAVOUR is qt5 or qt6, not $SDK_FLAVOUR" >&2; exit 2 ;;
+esac
 VM_CPU=${VM_CPU:-8}
 VM_MEMORY=${VM_MEMORY:-16384}   # MB
 VM_DISK=${VM_DISK:-250}         # GB (sparse)
@@ -266,7 +273,7 @@ vm_sync() { # vm : copy tools/ of the Natron checkout (tracked files, with local
 
 vm_provision() { # vm [VAR=value...] -- steps...  (env passed to provision.sh; PROXY is always set)
     local vm=$1; shift
-    local envs=("PROXY=$GUEST_PROXY")
+    local envs=("PROXY=$GUEST_PROXY" "SDK_FLAVOUR=$SDK_FLAVOUR")
     while [ $# -gt 0 ] && [ "$1" != "--" ]; do envs+=("$(printf '%q' "$1")"); shift; done
     [ "${1:-}" = "--" ] && shift
     vm_ssh "$vm" "env ${envs[*]} bash Documents/third_party/Natron/tools/tart/provision.sh $*"

@@ -1,15 +1,18 @@
---- Portfile.orig	2026-11-15 17:34:25
-+++ Portfile	2026-11-15 18:22:26
-@@ -7,7 +7,7 @@
+--- Portfile.orig	2026-12-22 08:25:24
++++ Portfile	2026-12-22 09:32:31
+@@ -6,8 +6,10 @@
+ PortGroup           boost 1.0
  
  boost.depends_type  build
++# Natron: the SDK's single Boost (tools/tart/provision.sh), not the default 1.76
++boost.version       1.91
  
 -github.setup        AcademySoftwareFoundation OpenColorIO 2.5.1 v
 +github.setup        AcademySoftwareFoundation OpenColorIO 2.6.0 v
  github.tarball_from archive
  revision            0
  name                opencolorio
-@@ -20,9 +20,10 @@
+@@ -20,9 +22,10 @@
                      geared towards motion picture production with an emphasis on \
                      visual effects and computer animation.
  
@@ -23,7 +26,7 @@
  
  # Exclude pre-releases from livecheck
  github.livecheck.regex  {([0-9.]+)}
-@@ -33,6 +34,7 @@
+@@ -33,6 +36,7 @@
  
  # Keep this condition the same in the opencolorio, openimageio, and osl ports.
  set port_latest [expr {${os.platform} ne "darwin" || ${os.major} >= 20}]
@@ -31,7 +34,7 @@
  
  if {!${port_latest}} {
      github.setup        AcademySoftwareFoundation OpenColorIO 1.1.1 v
-@@ -120,8 +122,9 @@
+@@ -120,8 +124,9 @@
  # see https://github.com/imageworks/OpenColorIO/blob/15e96c1f579d3640947a5fcb5ec831383cc3956e/src/pyglue/CMakeLists.txt#L85
  
  variant python310 description {Build the Python 3.10 bindings} conflicts python311 python312 python313 python314 {
@@ -42,7 +45,7 @@
          -DPYTHON=${prefix}/bin/python3.10
      post-destroot {
          xinstall -d -m 0755 \
-@@ -133,8 +136,9 @@
+@@ -133,8 +138,9 @@
  }
  
  variant python311 description {Build the Python 3.11 bindings} conflicts python310 python312 python313 python314 {
@@ -53,7 +56,7 @@
          -DPYTHON=${prefix}/bin/python3.11
      post-destroot {
          xinstall -d -m 0755 \
-@@ -146,8 +150,9 @@
+@@ -146,8 +152,9 @@
  }
  
  variant python312 description {Build the Python 3.12 bindings} conflicts python310 python311 python313 python314 {
@@ -64,7 +67,7 @@
          -DPYTHON=${prefix}/bin/python3.12
      post-destroot {
          xinstall -d -m 0755 \
-@@ -159,8 +164,9 @@
+@@ -159,8 +166,9 @@
  }
  
  variant python313 description {Build the Python 3.13 bindings} conflicts python310 python311 python312 python314 {
@@ -75,7 +78,7 @@
          -DPYTHON=${prefix}/bin/python3.13
      post-destroot {
          xinstall -d -m 0755 \
-@@ -172,8 +178,9 @@
+@@ -172,8 +180,9 @@
  }
  
  variant python314 description {Build the Python 3.14 bindings} conflicts python310 python311 python312 python313 {
@@ -86,7 +89,7 @@
          -DPYTHON=${prefix}/bin/python3.14
      post-destroot {
          xinstall -d -m 0755 \
-@@ -201,6 +208,7 @@
+@@ -201,6 +210,7 @@
      ![variant_isset python314]
  } {
      configure.args-append \

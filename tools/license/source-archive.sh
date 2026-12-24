@@ -41,6 +41,9 @@
 #       Natron-<commit>-sources-<platform>.tar.xz  each package's SOURCES.txt, its manifest and,
 #                                           on macOS, the Portfile and files/ of every bundled port
 #       SOURCES-MANIFEST-<platform>.txt     the manifest, with the sha256 of every file above
+#   (<platform>: linux-<arch>, macos-<arch>, windows-<arch> for the packages; an SDK's,
+#   <platform>-sdk-<arch>, and linux-qt6-sdk-<arch> or macos-qt6-sdk-<arch> for the qt6 SDKs,
+#   so that the two SDKs of one commit don't share a name)
 #   Third_Party/Sources/<repo>-<commit>/    the same, for the bundles that a plug-in repository
 #                                           (openfx-io, ...) publishes itself (collect -i)
 # The upstream files are shared by all the commits; a file name is never given another content.
@@ -122,7 +125,9 @@
 #       is not detected (today they are all under permissive licences).
 #       -S: the sources of an SDK archive instead (platform <platform>-sdk): Linux, the same; macOS,
 #       every active port (run it where the SDK was provisioned); Windows, every package of
-#       tools/MINGW-packages (the package repository zip; runs anywhere).
+#       tools/MINGW-packages (the package repository zip; runs anywhere). SDK_FLAVOUR (qt5, the
+#       default, or qt6) names the Linux and macOS SDK: qt6's platform is <platform>-qt6-sdk
+#       (Windows has one package repository for both). -K accepts either flavour's SDK.
 #       -P (macOS, with -S): the "collect -S" output (extracted) of the SDK that this one was
 #       updated from. An update keeps some ports (the build tools) at their installed version,
 #       whose Portfile the ports tree no longer has: such a port's Portfile, files/, PortGroups
@@ -892,20 +897,21 @@ extra_files() {
     done
 }
 
-# sdk_sources DIR PLATFORM: the sources of the SDK whose "collect -S" output is DIR (its sources.tar.xz,
-# extracted), and its "sdk" line; PLATFORM: <platform>-sdk-<arch>, the bundle's
+# sdk_sources DIR PLATFORM ARCH: the sources of the SDK whose "collect -S" output is DIR (its
+# sources.tar.xz, extracted), and its "sdk" line; PLATFORM and ARCH: the bundle's, and the SDK's
+# platform is <PLATFORM>-sdk-<ARCH> or <PLATFORM>-qt6-sdk-<ARCH> (either flavour)
 sdk_sources() {
-    local m="$1/SOURCES-MANIFEST.txt" want="$2"
+    local m="$1/SOURCES-MANIFEST.txt" want="$2-sdk-$3" want6="$2-qt6-sdk-$3"
     [ -f "$m" ] || die "collect -K: $1 has no SOURCES-MANIFEST.txt"
-    grep -q -x -F "$(tab platform "$want")" "$m" ||
-        die "collect -K: $m is not the $want SDK's (collect -S): $(awk -F'\t' '$1 == "platform" { print $2 }' "$m")"
+    grep -q -x -F -e "$(tab platform "$want")" -e "$(tab platform "$want6")" "$m" ||
+        die "collect -K: $m is not the $want or $want6 SDK's (collect -S): $(awk -F'\t' '$1 == "platform" { print $2 }' "$m")"
     tab sdk "$(awk -F'\t' '$1 == "id" { print $2 }' "$m")" "$(awk -F'\t' '$1 == "platform" { print $2 }' "$m")"
     awk -F'\t' '$1 ~ /^(file|git|port|portstree|package)$/' "$m"
 }
 
 cmd_collect() {
     local platform="" arch="" natron="" out="" sources_txt="" gitdirs=() files=() opt g commit="" id="" manifest
-    local nosdk=0 sdkdir="" ncommit nurl c sdkcommit version=${NATRON_VERSION:-}
+    local nosdk=0 sdkdir="" ncommit nurl c sdkcommit sdkplat version=${NATRON_VERSION:-}
     SDK=0
     NOSDK=0
     NOSOURCE_RE=""
@@ -926,6 +932,12 @@ cmd_collect() {
     [ -n "$platform" ] && [ -n "$arch" ] && [ -d "$natron" ] && [ -n "$out" ] && [ -n "$sources_txt" ] ||
         die "usage: collect [-S] [-N] -p linux|macos|windows -a ARCH -n NATRON_SRC [-c COMMIT] [-i ID] [-K SDK_SOURCES] -o DIR -s SOURCES_TXT [-g GITDIR]... [-f FILES]... [-l PORT_OR_PACKAGE]... [-M OSMESA_DIR[:LLVM_DIR]] [-x ERE]... [DIR]..."
     case "$platform" in linux|macos|windows) ;; *) die "collect: unknown platform $platform" ;; esac
+    # an SDK's platform name: <platform>-sdk, <platform>-qt6-sdk for the qt6 SDKs of Linux and macOS
+    case "${SDK_FLAVOUR:-qt5}" in
+        qt5) sdkplat=$platform-sdk ;;
+        qt6) if [ "$platform" = windows ]; then sdkplat=$platform-sdk; else sdkplat=$platform-qt6-sdk; fi ;;
+        *) die "collect: SDK_FLAVOUR is qt5 or qt6, not $SDK_FLAVOUR" ;;
+    esac
     if [ "$SDK" = 1 ] && { [ -n "$id$sdkdir" ] || [ "$nosdk" = 1 ]; }; then die "collect: -S is an SDK's own sources: no -i, -K or -N"; fi
     if [ ${#STATIC_OWNERS[@]} -gt 0 ] && { [ "$platform" = linux ] || [ "$SDK" = 1 ] || [ "$nosdk" = 1 ]; }; then
         die "collect -l: is for the ports and packages of a macOS or Windows package or bundle (no -S or -N; Linux lists every source of its SDK)"
@@ -961,7 +973,7 @@ cmd_collect() {
         echo "# The sources of a Natron package, written by tools/license/source-archive.sh collect"
         tab id "$id"
         tab commit "$commit"
-        tab platform "$platform$([ "$SDK" = 1 ] && echo -sdk)-$arch"
+        if [ "$SDK" = 1 ]; then tab platform "$sdkplat-$arch"; else tab platform "$platform-$arch"; fi
         tab version "$version"
     } > "$manifest"
     for g in ${gitdirs[@]+"${gitdirs[@]}"}; do
@@ -983,7 +995,7 @@ cmd_collect() {
     if [ -n "$osmesa" ]; then osmesa_sources "$natron" "$osmesa" "$platform" >> "$manifest"; fi
     if [ -n "$sdkdir" ]; then
         # the SDK's own list, exact, instead of the platform's listing (the Linux SDK archive)
-        sdk_sources "$sdkdir" "$platform-sdk-$arch" >> "$manifest"
+        sdk_sources "$sdkdir" "$platform" "$arch" >> "$manifest"
     elif [ "$nosdk" = 1 ]; then
         # no SDK: every bundled library is unmapped, unless -x matches it
         if [ $# -gt 0 ]; then
@@ -999,7 +1011,7 @@ cmd_collect() {
             windows) collect_windows "$natron" "$manifest" "$@" ;;
         esac
     fi
-    if [ "$SDK" = 1 ]; then platform="$platform-sdk"; fi
+    if [ "$SDK" = 1 ]; then platform=$sdkplat; fi
     write_sources_txt "$sources_txt" "$id" "$platform-$arch" "$version"
     [ "$sources_txt" -ef "$out/SOURCES.txt" ] || cp "$sources_txt" "$out/SOURCES.txt"
     if grep -q "^unmapped" "$manifest"; then

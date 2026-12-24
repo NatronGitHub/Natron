@@ -337,7 +337,7 @@ def analyze(registry, bundle_files, references, links=None, realpath=None,
         if len(found) > 1:
             ambiguous[lib] = sorted(found)
         owners = set(found)
-        # the target of a symbolic link (boost's links to boost176's files)
+        # the target of a symbolic link (e.g. a meta-port's links to its versioned port's files)
         for f in {realpath(f) for files in found.values() for f in files}:
             owners.update(index.get(f, {}))
         for p in owners:

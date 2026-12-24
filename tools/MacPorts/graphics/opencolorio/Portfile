@@ -6,6 +6,8 @@ PortGroup           cmake  1.1
 PortGroup           boost 1.0
 
 boost.depends_type  build
+# Natron: the SDK's single Boost (tools/tart/provision.sh), not the default 1.76
+boost.version       1.91
 
 github.setup        AcademySoftwareFoundation OpenColorIO 2.6.0 v
 github.tarball_from archive

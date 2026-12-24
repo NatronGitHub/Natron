@@ -537,6 +537,10 @@ fi
 export QTDIR
 
 BOOST_ROOT="$SDK_HOME"
+if [ "$PKGOS" = "OSX" ] && [ -d "$SDK_HOME/libexec/boost/1.91" ]; then
+    # the MacPorts SDK's single Boost, boost191 (tools/tart/provision.sh), has no links in $SDK_HOME
+    BOOST_ROOT="$SDK_HOME/libexec/boost/1.91"
+fi
 
 PKG_CONFIG_PATH=
 if [ "$PKGOS" = "Linux" ]; then
