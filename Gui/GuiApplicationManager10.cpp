@@ -330,6 +330,34 @@ public:
     }
 };
 
+/**
+ * @brief In GUI test mode (GuiApplicationManager::isGuiTestNoFocus()), drop the Enter and Leave events that the
+ * window system sends to Natron's windows for the real pointer. The tests drive Natron with synthetic pointer
+ * events, which send their own Enter and Leave events to the widgets (GuiTest), while the real pointer is wherever
+ * the person using the desktop left it. Inside Natron the undo stack and the focus follow the pointer
+ * (PanelWidget::enterEventBase()), so an Enter for the real pointer would make the stack of the panel under it
+ * active in the middle of a test: Qt 6 on macOS sends one to the window under the pointer when a popup menu closes.
+ **/
+class RealPointerEnterLeaveFilter
+    : public QObject
+{
+public:
+    explicit RealPointerEnterLeaveFilter(QObject* parent)
+        : QObject(parent)
+    {
+    }
+
+    virtual bool eventFilter(QObject* watched,
+                             QEvent* e) OVERRIDE FINAL
+    {
+        // the window system's Enter and Leave are sent spontaneously to a QWindow (QGuiApplicationPrivate::
+        // processEnterEvent() and processLeaveEvent()), and QWidgetWindow passes them to its widgets
+        const bool enterOrLeave = (e->type() == QEvent::Enter) || (e->type() == QEvent::Leave);
+
+        return enterOrLeave && e->spontaneous() && watched->isWindowType();
+    }
+};
+
 namespace {
 // glad's loader for the viewer's OpenGL: Qt's, for the context current on this thread (a QOpenGLWidget's)
 void*
@@ -425,6 +453,7 @@ GuiApplicationManager::initializeQApp(int &argc,
         QtMac::setupGuiTestNoFocus();
 #endif
         app->installEventFilter( new ShowWithoutActivatingFilter(app) );
+        app->installEventFilter( new RealPointerEnterLeaveFilter(app) );
     }
 
     // use namespace workaround

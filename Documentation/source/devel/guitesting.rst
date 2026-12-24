@@ -404,7 +404,10 @@ The NatronGuiTest module
 
 ``NatronGuiTest`` is a test-only module: it exists only in Natron's test mode (:option:`--test`) and is
 not part of the Natron Python API, which keeps its backward compatibility commitment. It sends
-synthetic Qt events to the widgets; the real mouse cursor and the keyboard are not used.
+synthetic Qt events to the widgets; the real mouse cursor and the keyboard are not used. With the
+synthetic focus (``NATRON_TEST_NO_FOCUS``), the Enter and Leave events that the window system sends for
+the real mouse cursor are dropped, so that the panel under it never takes the undo stack or the focus
+during a test.
 
 .. module:: NatronGuiTest
 
