@@ -4974,7 +4974,8 @@ void
 OfxPageInstance::setSecret()
 {
     DYNAMIC_PROPERTY_CHECK();
-    _pageKnob.lock()->setAllDimensionsEnabled( getSecret() );
+    // a secret page is hidden, as any other secret param; its enabled state is the plug-in's kOfxParamPropEnabled
+    _pageKnob.lock()->setSecret( getSecret() );
 }
 
 

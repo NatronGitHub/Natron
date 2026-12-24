@@ -121,6 +121,7 @@ set(Tests_SOURCES
     OfxLogHook_Test.cpp
     OfxMultiThreadSuite_Test.cpp
     OfxMultiplePAR_Test.cpp
+    OfxPageSecret_Test.cpp
     OfxParamKeys_Test.cpp
     OfxParamAnimating_Test.cpp
     OfxParamNormalisedDefault_Test.cpp
