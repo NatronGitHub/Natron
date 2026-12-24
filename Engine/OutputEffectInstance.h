@@ -62,7 +62,17 @@ private:
     };
 
     mutable QMutex _outputEffectDataLock;
+    // the front one renders; the others wait for it, and, once it ended, for launchRenderIfNothingHeld() on the
+    // scheduler thread, or for onRenderEnded() on the main thread when values were held
+    // (_nextRenderWaitsForHeldValues, set by takeFinishedRender())
     std::list<RenderSequenceArgs> _renderSequenceRequests;
+    bool _nextRenderWaitsForHeldValues;
+    // onRenderEnded() sets the values held during the render (main thread only)
+    bool _settingHeldValues;
+    // changes at each end of a render, when the main thread claims that end (onRenderEnded()) and when the next render
+    // starts: a late onRenderEnded() neither ends a render nor starts one (it only sets the values held meanwhile), and
+    // the scheduler thread doesn't start the next render once the main thread has claimed the end
+    unsigned _renderEndSerial;
     RenderEnginePtr _engine;
 
 public:
@@ -101,7 +111,47 @@ public:
      **/
     void renderFullSequence(bool isBlocking, bool enableRenderStats, BlockingBackgroundRender* renderController, int first, int last, int frameStep);
 
-    void notifyRenderFinished();
+    /**
+     * @brief Called by the scheduler at the end of a render, before it posts onRenderEnded(serial) to the main thread:
+     * removes the render from the requests, and makes the next one wait (launchRenderIfNothingHeld(),
+     * onRenderEnded()). Returns the controller of a blocking render, to be notified
+     * (BlockingBackgroundRender::notifyFinished()) once onRenderEnded() is posted.
+     **/
+    BlockingBackgroundRender* takeFinishedRender(unsigned* serial) WARN_UNUSED_RETURN;
+
+    /**
+     * @brief Called by the scheduler after takeFinishedRender(), on its thread: when no value was held during the
+     * render, and unless the main thread has claimed the end (onRenderEnded()), ends the render to disk and starts
+     * the next render of this node; otherwise onRenderEnded() does.
+     **/
+    void launchRenderIfNothingHeld(unsigned serial);
+
+    /**
+     * @brief Called on the main thread after each render of this node, after its afterRender callback
+     * (DefaultScheduler::endRender() posts it): unless launchRenderIfNothingHeld() did, claims the end, ends the render
+     * to disk (setDiskRenderInProgress()), sets the values held during it (applyValuesQueuedDuringDiskRender()), and
+     * starts the next render of this node (launchRenderWaitingForHeldValues()); late, it only sets the values held
+     * meanwhile. RenderEngine::renderEnded() comes after it.
+     **/
+    void onRenderEnded(unsigned serial);
+
+    /**
+     * @brief Starts the render of this node that waits for onRenderEnded(), once the values held during the last one
+     * are set: by onRenderEnded(), or, when a viewer renders the node then, at the end of that render
+     * (Node::dequeueActions(), EffectInstance::startRenderWaitingForHeldValues()). Main thread only.
+     **/
+    void launchRenderWaitingForHeldValues();
+
+private:
+    // the main thread's claim of the end of a render (onRenderEnded()): true if serial is that of the last end and the
+    // next render still waits for it; the scheduler thread then can't start it (launchRenderIfNothingHeld())
+    bool claimRenderEnd(unsigned serial) WARN_UNUSED_RETURN;
+
+    // ends the wait of the next render: false if it has ended already, if there is no next render, or, given a
+    // serial, if the end of the render with that serial was claimed meanwhile
+    bool takeRenderWaitingForHeldValues(RenderSequenceArgs* args, const unsigned* serial = NULL) WARN_UNUSED_RETURN;
+
+public:
 
     void renderCurrentFrame(bool canAbort);
 

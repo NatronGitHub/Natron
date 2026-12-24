@@ -80,6 +80,9 @@ OutputEffectInstance::OutputEffectInstance(NodePtr node)
     : EffectInstance(node)
     , _outputEffectDataLock()
     , _renderSequenceRequests()
+    , _nextRenderWaitsForHeldValues(false)
+    , _settingHeldValues(false)
+    , _renderEndSerial(0)
     , _engine()
 {
 }
@@ -88,12 +91,28 @@ OutputEffectInstance::OutputEffectInstance(const OutputEffectInstance& other)
 : EffectInstance(other)
 , _outputEffectDataLock()
 , _renderSequenceRequests()
+, _nextRenderWaitsForHeldValues(false)
+, _settingHeldValues(false)
+, _renderEndSerial(0)
 , _engine(other._engine)
 {
 }
 
 OutputEffectInstance::~OutputEffectInstance()
 {
+    // A blocking render whose request still waits here (queued behind a render whose end, posted to the main thread,
+    // is dropped with this node) would wait forever: it returns, nothing rendered. The scheduler holds a shared pointer
+    // to this node while it takes the finished render, so none of these was notified already (takeFinishedRender()).
+    std::list<RenderSequenceArgs> requests;
+    {
+        QMutexLocker k(&_outputEffectDataLock);
+        requests.swap(_renderSequenceRequests);
+    }
+    for (const RenderSequenceArgs& args : requests) {
+        if (args.renderController) {
+            args.renderController->notifyFinished();
+        }
+    }
 }
 
 void
@@ -275,8 +294,9 @@ OutputEffectInstance::renderFullSequence(bool isBlocking,
                     message += tr("Would you like to continue?");
                     StandardButtonEnum rep = Dialogs::questionDialog(tr("Image Sequence").toStdString(), message.toStdString(), false, StandardButtons(eStandardButtonOk | eStandardButtonCancel), eStandardButtonOk);
                     if (rep != eStandardButtonOk) {
-                        // Notify progress that we were aborted
+                        // Notify progress that we were aborted, and start the next render of the render queue
                         getRenderEngine()->s_renderFinished(1);
+                        getRenderEngine()->s_renderEnded();
 
                         return;
                     }
@@ -298,8 +318,9 @@ OutputEffectInstance::renderFullSequence(bool isBlocking,
         args.blocking = isBlocking;
         args.viewsToRender = viewsToRender;
         _renderSequenceRequests.push_back(args);
-        if (_renderSequenceRequests.size() > 1) {
-            //The node is already rendering a sequence, queue it and dequeue it in notifyRenderFinished()
+        if ( (_renderSequenceRequests.size() > 1) || _nextRenderWaitsForHeldValues ) {
+            // The node is already rendering a sequence, or its last one has not ended: queue it,
+            // launchRenderIfNothingHeld(), or onRenderEnded() when values were held, starts it
             return;
         }
     }
@@ -342,27 +363,129 @@ OutputEffectInstance::createWriterPath()
     }
 }
 
-void
-OutputEffectInstance::notifyRenderFinished()
+BlockingBackgroundRender*
+OutputEffectInstance::takeFinishedRender(unsigned* serial)
 {
-    RenderSequenceArgs newArgs;
+    QMutexLocker k(&_outputEffectDataLock);
+    BlockingBackgroundRender* controller = NULL;
+    if ( !_renderSequenceRequests.empty() ) {
+        controller = _renderSequenceRequests.front().renderController;
+        _renderSequenceRequests.pop_front();
+    }
+    // set before onRenderEnded() is posted: a request that comes meanwhile waits for launchRenderIfNothingHeld() or
+    // onRenderEnded()
+    _nextRenderWaitsForHeldValues = true;
+    *serial = ++_renderEndSerial;
 
+    return controller;
+}
+
+bool
+OutputEffectInstance::claimRenderEnd(unsigned serial)
+{
+    QMutexLocker k(&_outputEffectDataLock);
+    if ( !_nextRenderWaitsForHeldValues || (serial != _renderEndSerial) ) {
+        return false;
+    }
+    // the next render keeps waiting, for launchRenderWaitingForHeldValues() once the values are set
+    ++_renderEndSerial;
+
+    return true;
+}
+
+bool
+OutputEffectInstance::takeRenderWaitingForHeldValues(RenderSequenceArgs* args,
+                                                     const unsigned* serial)
+{
+    QMutexLocker k(&_outputEffectDataLock);
+    if (!_nextRenderWaitsForHeldValues) {
+        // the scheduler thread (launchRenderIfNothingHeld()) or the main thread (launchRenderWaitingForHeldValues())
+        // started it already
+        return false;
+    }
+    if ( serial && (*serial != _renderEndSerial) ) {
+        // the main thread claimed the end (onRenderEnded()): it may be setting the held values, and starts the next
+        // render once they are set
+        return false;
+    }
+    _nextRenderWaitsForHeldValues = false;
+    // the onRenderEnded() still to come of the render that ended is now late: it must neither end the render to disk
+    // of the next one nor start another
+    ++_renderEndSerial;
+    if ( _renderSequenceRequests.empty() ) {
+        return false;
+    }
+    *args = _renderSequenceRequests.front();
+
+    return true;
+}
+
+void
+OutputEffectInstance::launchRenderIfNothingHeld(unsigned serial)
+{
+    // As in 2.5, the scheduler thread starts the next render itself when no value was held during the render (by this
+    // node or by a parameter that it listens to): a render from a thread other than the main one must not need the
+    // main thread to handle events (e.g. while it waits for that thread in Python). Held values are set by
+    // onRenderEnded() on the main thread first, in the order they were set (any parameter held for a render to disk,
+    // this one or another, takes that way).
+    if ( hasValuesHeldDuringDiskRender() || KnobHelper::hasKnobsHeldForDiskRender() ) {
+        return;
+    }
+    // The next render starts on this thread, after this function returns: it can't set the flag before.
+    setDiskRenderInProgress(false);
+    // A value whose set saw the flag before it was cleared may have been held meanwhile: onRenderEnded() sets it and
+    // starts the next render
+    if ( hasValuesHeldDuringDiskRender() || KnobHelper::hasKnobsHeldForDiskRender() ) {
+        return;
+    }
+    // (unless the main thread claimed the end: the queues may be empty while it still sets the values, in the
+    // param changed callbacks or on the nodes that this one follows)
+    RenderSequenceArgs args;
+    if ( takeRenderWaitingForHeldValues(&args, &serial) ) {
+        launchRenderSequence(args);
+    }
+}
+
+void
+OutputEffectInstance::onRenderEnded(unsigned serial)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    if ( !claimRenderEnd(serial) ) {
+        // the scheduler thread ended it (launchRenderIfNothingHeld()), and may have started the next render: only set
+        // a value held just before it cleared the flag, not on a node that renders to disk again (applyHeldValues())
+        applyValuesQueuedDuringDiskRender();
+
+        return;
+    }
+    // until now the values set on the node were held, also those set by a Python thread after afterRender
+    setDiskRenderInProgress(false);
+    _settingHeldValues = true;
+    applyValuesQueuedDuringDiskRender();
+    _settingHeldValues = false;
+    launchRenderWaitingForHeldValues();
+}
+
+void
+OutputEffectInstance::launchRenderWaitingForHeldValues()
+{
+    assert( QThread::currentThread() == qApp->thread() );
     {
         QMutexLocker k(&_outputEffectDataLock);
-        if ( !_renderSequenceRequests.empty() ) {
-            const RenderSequenceArgs& args = _renderSequenceRequests.front();
-            if (args.renderController) {
-                args.renderController->notifyFinished();
-            }
-            _renderSequenceRequests.pop_front();
-        }
-        if ( _renderSequenceRequests.empty() ) {
+        if (!_nextRenderWaitsForHeldValues) {
             return;
         }
-        newArgs = _renderSequenceRequests.front();
     }
-
-    launchRenderSequence(newArgs);
+    // (its own end dequeues the values of a node that a viewer renders, and calls this again).
+    // isDiskRenderInProgress(): the flag can't be set again before the render that sets it ends, and then it waits
+    // once more; a render that failed in DefaultScheduler::aboutToStartRender() was never marked in progress, and
+    // DefaultScheduler::endRender() makes the next one wait all the same, until now.
+    if ( _settingHeldValues || isDiskRenderInProgress() || hasValuesHeldDuringDiskRender() ) {
+        return;
+    }
+    RenderSequenceArgs newArgs;
+    if ( takeRenderWaitingForHeldValues(&newArgs) ) {
+        launchRenderSequence(newArgs);
+    }
 }
 
 bool

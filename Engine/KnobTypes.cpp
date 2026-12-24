@@ -2555,8 +2555,8 @@ KnobChoice::restoreOptions(const std::vector<std::string>& optionIDs)
 {
     // Each dimension as a choice menu (choiceRestorationId(), choiceRestoration()): the saved index if its option
     // is the saved option ID, else the option that matches the ID, else the saved index (an index that is not an
-    // option is read as the main view). A dimension driven by keyframes keeps its indices, as when the views of
-    // the project change (OfxParamToKnob::onProjectViewsChanged()).
+    // option is read as the main view). A dimension driven by keyframes keeps its indices: the keyframes save no
+    // view names (when the views of the project change, OfxParamToKnob::onProjectViewsChanged() remaps them).
     const int nDims = std::min( getDimension(), (int)optionIDs.size() );
     for (int i = 0; i < nDims; ++i) {
         // (an empty ID: the saved index was not an option; choiceMatch() would match it with an option that has no

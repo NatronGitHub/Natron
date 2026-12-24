@@ -70,6 +70,7 @@
 #include "Engine/GPURender.h"
 #include "Engine/GraphDepthGuard.h"
 #include "Engine/GroupOutput.h"
+#include "Engine/OutputEffectInstance.h"
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/PluginMemory.h"
 #include "Engine/Project.h"
@@ -126,6 +127,10 @@ EffectInstance::EffectInstance(const EffectInstance& other)
 
 EffectInstance::~EffectInstance()
 {
+    // a render whose end never came (the node was deleted first)
+    if ( _imp->diskRenderCounted.exchange(false) ) {
+        KnobHelper::countDiskRender(false);
+    }
 }
 
 void
@@ -3119,8 +3124,9 @@ EffectInstance::openImageFileKnob()
 void
 EffectInstance::onSignificantEvaluateAboutToBeCalled(KnobI* knob)
 {
-    //We changed, abort any ongoing current render to refresh them with a newer version
-    abortAnyEvaluation();
+    //We changed, abort any ongoing current render to refresh them with a newer version (not the renders to disk: their
+    //next frames use the new value)
+    abortAnyEvaluationForValueChange();
 
     NodePtr node = getNode();
     if ( !node->isNodeCreated() ) {
@@ -5517,11 +5523,166 @@ EffectInstance::onNodeHashChanged(U64 hash)
 bool
 EffectInstance::canSetValue() const
 {
+    if ( isDiskRenderInProgress() ) {
+        // the settings of a render to disk stay as it started, also in background mode
+        return false;
+    }
+
     return !getNode()->isNodeRendering() || appPTR->isBackground();
+}
+
+namespace {
+// The Write node that contains this disk-render node, this node, and the writer that this Write node contains
+std::vector<NodeWPtr>
+diskRenderNodes(const EffectInstance* effect)
+{
+    std::vector<NodeWPtr> nodes;
+    NodePtr node = effect->getNode();
+    if (!node) {
+        return nodes;
+    }
+    NodePtr container = node->getIOContainer();
+    if (container) {
+        nodes.push_back(container);
+    }
+    nodes.push_back(node);
+    const WriteNode* isWrite = dynamic_cast<const WriteNode*>(effect);
+    if (isWrite) {
+        NodePtr writer = isWrite->getEmbeddedWriter();
+        if (writer) {
+            nodes.push_back(writer);
+        }
+    }
+
+    return nodes;
+}
+} // anonymous namespace
+
+void
+EffectInstance::setDiskRenderInProgress(bool inProgress)
+{
+    if (_imp->diskRenderCounted.exchange(inProgress) != inProgress) {
+        KnobHelper::countDiskRender(inProgress);
+    }
+    for (const NodeWPtr& weakNode : diskRenderNodes(this) ) {
+        NodePtr node = weakNode.lock();
+        EffectInstancePtr effect = node ? node->getEffectInstance() : EffectInstancePtr();
+        if (effect) {
+            effect->_imp->diskRenderInProgress.store(inProgress);
+        }
+    }
+}
+
+namespace {
+// Sets the values held on the node during a render to disk that ended. In the Natron application, a node that renders
+// (a viewer shows it) keeps them queued until its renders end (Node::unsetNodeIsRendering()); in background mode, no
+// other render runs, and unsetNodeIsRendering() dequeues nothing.
+void
+applyHeldValues(const NodePtr& node)
+{
+    EffectInstancePtr effect = node ? node->getEffectInstance() : EffectInstancePtr();
+    if ( effect && !effect->isDiskRenderInProgress() && ( appPTR->isBackground() || !node->isNodeRendering() ) ) {
+        node->dequeueActions();
+    }
+}
+} // anonymous namespace
+
+void
+EffectInstance::applyValuesQueuedDuringDiskRender()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    NodePtr node = getNode();
+    if (!node) {
+        return;
+    }
+    // The Write node first: a value that it sets (e.g. a file name with another extension) may replace its writer,
+    // which is looked up after it (a weak pointer for this node, which may be that writer)
+    const NodeWPtr weakNode = node;
+    applyHeldValues( node->getIOContainer() );
+    node.reset();
+    applyHeldValues( weakNode.lock() );
+    const WriteNode* isWrite = dynamic_cast<const WriteNode*>(this);
+    if (isWrite) {
+        applyHeldValues( isWrite->getEmbeddedWriter() );
+    }
+    // then the parameters of other nodes that this one listens to (a link, an alias, an expression), held too
+    for (const KnobIPtr& knob : KnobHelper::takeKnobsHeldForDiskRender() ) {
+        KnobHolder* const holder = knob->getHolder();
+        EffectInstance* const effect = dynamic_cast<EffectInstance*>(holder);
+        if (effect) {
+            applyHeldValues( effect->getNode() );
+        } else if (holder) {
+            holder->dequeueValuesSet();
+        }
+    }
+}
+
+bool
+EffectInstance::hasValuesHeldDuringDiskRender() const
+{
+    for (const NodeWPtr& weakNode : diskRenderNodes(this) ) {
+        NodePtr node = weakNode.lock();
+        EffectInstancePtr effect = node ? node->getEffectInstance() : EffectInstancePtr();
+        if (!effect) {
+            continue;
+        }
+        for (const KnobIPtr& knob : effect->getKnobs_mt_safe() ) {
+            if ( knob->hasQueuedValues() ) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+void
+EffectInstance::startRenderWaitingForHeldValues()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    // this node, or the Read or Write node that contains it, where the render was asked for (a no-op unless a render
+    // waits there)
+    OutputEffectInstance* const output = dynamic_cast<OutputEffectInstance*>(this);
+    if (output) {
+        output->launchRenderWaitingForHeldValues();
+    }
+    NodePtr node = getNode();
+    const NodePtr container = node ? node->getIOContainer() : NodePtr();
+    node.reset();
+    const EffectInstancePtr containerEffect = container ? container->getEffectInstance() : EffectInstancePtr();
+    OutputEffectInstance* const containerOutput = dynamic_cast<OutputEffectInstance*>( containerEffect.get() );
+    if ( containerOutput && (containerOutput != output) ) {
+        containerOutput->launchRenderWaitingForHeldValues();
+    }
+}
+
+bool
+EffectInstance::isDiskRenderInProgress() const
+{
+    return _imp->diskRenderInProgress.load();
 }
 
 void
 EffectInstance::abortAnyEvaluation(bool keepOldestRender)
+{
+    abortOutputRenders(keepOldestRender, false /*keepDiskRenders*/);
+}
+
+bool
+EffectInstance::isDiskRenderNode() const
+{
+    return isWriter() || dynamic_cast<const DiskCacheNode*>(this);
+}
+
+void
+EffectInstance::abortAnyEvaluationForValueChange()
+{
+    abortOutputRenders(true /*keepOldestRender*/, true /*keepDiskRenders*/);
+}
+
+void
+EffectInstance::abortOutputRenders(bool keepOldestRender,
+                                   bool keepDiskRenders)
 {
     /*
        Get recursively downstream all Output nodes and abort any render on them
@@ -5556,6 +5717,12 @@ EffectInstance::abortAnyEvaluation(bool keepOldestRender)
         }
     }
     for (std::list<OutputEffectInstance*>::const_iterator it = outputNodes.begin(); it != outputNodes.end(); ++it) {
+        // A render to disk is not restarted after an abort, which would fail it (NatronRenderer exits with status 1):
+        // after a value change upstream, it goes on, and its frames that start after the change read the new value.
+        // A change of the disk-render node itself is applied when its render ends (setDiskRenderInProgress()).
+        if ( keepDiskRenders && (*it)->isDiskRenderNode() ) {
+            continue;
+        }
         //Abort and allow playback to restart but do not block, when this function returns any ongoing render may very
         //well not be finished. Also for a node deactivated (deleted, cut) during a playback: the playback goes on
         //without it.

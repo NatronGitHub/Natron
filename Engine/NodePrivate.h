@@ -88,6 +88,11 @@ public:
     // as in Natron 2.5) or the user or a script chooses a channel (Node::onEffectKnobValueChanged(); a reset to the
     // default keeps it).
     bool natron25Default;
+    // the checkbox was restored from a project or a copy saved by Natron 2.6 or later (Node::loadKnobs()): the inputs
+    // that the load connects don't change it (Node::refreshMaskEnabledNess()), so that a mask whose channel is None
+    // stays unchecked, as it was saved. Cleared when the load has finished (Node::forgetSavedChoiceOptions()). A
+    // project saved by Natron 2.5 checks every connected mask, as Natron 2.5 does. Not saved.
+    bool keepRestoredEnabled;
 
     MaskSelector()
         : enabled()
@@ -95,6 +100,7 @@ public:
         , compsMutex()
         , compsAvailable()
         , natron25Default(false)
+        , keepRestoredEnabled(false)
     {
     }
 
@@ -108,6 +114,7 @@ public:
         enabled = other.enabled;
         channel = other.channel;
         natron25Default = other.natron25Default;
+        keepRestoredEnabled = other.keepRestoredEnabled;
         QMutexLocker k(&compsMutex);
         compsAvailable = other.compsAvailable;
     }

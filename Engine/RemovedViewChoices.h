@@ -83,6 +83,17 @@ private:
     std::vector<Removal> _removed;
 };
 
+// The views change from oldViews to views: the new index of the view that index chose, or -1 if it stays (an index
+// that is not a view). With as many views as before, the views that are gone were renamed to the new names, in their
+// order. A chosen view that is removed gives the main view, 0, and its name in
+// *removed; memory remembers it, so that the undo of the removal chooses it again. Shared by the OpenFX view params
+// (OfxParamToKnob::onProjectViewsChanged()) and the OneView node, for their values and each of their keyframes.
+int remapChosenView(int index,
+                    const std::vector<std::string>& oldViews,
+                    const std::vector<std::string>& views,
+                    RemovedViewChoices* memory,
+                    std::string* removed);
+
 NATRON_NAMESPACE_EXIT
 
 #endif // Engine_RemovedViewChoices_h

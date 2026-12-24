@@ -624,6 +624,30 @@ An exception raised in *beforeRender*, *beforeFrameRender* or *afterFrameRender*
 They may run in a render thread, where :meth:`Effect.destroy()<NatronEngine.Effect.destroy>` and the other
 functions that edit the graph (see :doc:`Effect<PythonReference/NatronEngine/Effect>`) raise :class:`RuntimeError`:
 to delete a node there, use :meth:`Effect.destroyLater()<NatronEngine.Effect.destroyLater>`.
+A parameter value that they set (or that a Python thread sets during the render) doesn't stop the render. In
+background mode, the frames whose render starts a few milliseconds after the change use the new value; a frame that
+is rendering at that time may use the old value, the new one, or both, in different parts of its render (and a frame
+that starts just after it may still find the old image in the cache). In the Natron application,
+the nodes get the new value once none of their frames is rendering: when the frames render one at a time (**Number
+of parallel renders** set to 1, in the Threading tab of the Preferences), it comes during one of the next frames,
+which may then use both values; when several frames render at a time, it may come only after the render. To change
+a value at an exact frame, animate the parameter or give it an expression instead.
+
+A value set on the Write node being rendered (its file name, format or channels, for example) is set when its render
+ends, in both modes: every frame of the render is written with the settings that it started with. This also holds
+for a value set on a parameter that a parameter of the Write node follows: a parameter it is an alias of (as in a PyPlug),
+is linked to, or reads in an expression. Until the render ends, ``getValue()`` (or ``get()``) on these parameters
+returns the value that the render started with. The values are set by the main thread at the end of the render,
+before ``app.render()`` returns when it is called from the main thread; a script that calls ``app.render()`` from
+another thread may still read the old value just after it returns. Values set in *beforeRender* are set at once,
+before the first frame; values set in *afterRender* are set after those set during the render, so they win. The next
+render of the Write node, also one asked for while it renders (it waits for the first one), starts once these values
+are set and uses them (if a viewer shows the Write node at that time, once the viewer's render has ended). Since the
+main thread sets them, a Python thread that renders the same Write node again after values were held waits for the
+main thread to handle its events: the main thread should not wait for that thread in ``join()`` meanwhile. An
+expression that reads something other than a parameter (the time, a Python variable) is not held: it may change
+during the render. A change of the graph, such as a disconnected or deleted node, still aborts the render.
+
 These callbacks run in GUI and background modes; to run code in one mode only, test
 ``NatronEngine.natron.isBackground()``. They can be used, for example, to tell an external program
 (a render-farm manager) about the progress of a render::

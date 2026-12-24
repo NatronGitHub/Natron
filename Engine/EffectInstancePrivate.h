@@ -201,6 +201,11 @@ public:
     mutable QReadWriteLock duringInteractActionMutex; //< protects duringInteractAction
     bool duringInteractAction; //< true when we're running inside an interact action
 
+    // a render to disk of this node, or of the writer that it contains, is going on (setDiskRenderInProgress())
+    std::atomic<bool> diskRenderInProgress{false};
+    // this node's render to disk is counted in KnobHelper::countDiskRender()
+    std::atomic<bool> diskRenderCounted{false};
+
     ///Current chunks of memory held by the plug-in
     mutable QMutex pluginMemoryChunksMutex;
     std::list<PluginMemoryWPtr> pluginMemoryChunks;

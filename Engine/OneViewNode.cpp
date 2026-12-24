@@ -218,17 +218,24 @@ OneViewNode::onProjectViewsChanged()
 
     // as the OpenFX view params (OfxParamToKnob::onProjectViewsChanged()): the same view wherever it is now; a
     // renamed view keeps its index; a removed view is replaced by the main view, and chosen again when it comes back
-    const std::string restored = _imp->removedViews.onViewsChanged(oldViews, views, currentView);
-    const std::vector<std::string>::const_iterator found =
-        std::find( views.begin(), views.end(), restored.empty() ? currentView : restored );
-    int index = 0;
-    if ( found != views.end() ) {
-        index = static_cast<int>( found - views.begin() );
-    } else if ( ( views.size() == oldViews.size() ) && (currentIndex >= 0) &&
-                ( currentIndex < static_cast<int>( views.size() ) ) ) {
-        index = currentIndex;
+    if ( viewKnob->isAnimated(0) ) {
+        // the keyframes follow their views by name (KnobChoice::populateChoices(), as for any menu with option IDs);
+        // a set of the value would add a keyframe at the current time
+        _imp->removedViews.clear();
+
+        return;
+    }
+    int index = -1;
+    if ( (currentIndex >= 0) && ( currentIndex < static_cast<int>( oldViews.size() ) ) ) {
+        std::string removed;
+        index = remapChosenView(currentIndex, oldViews, views, &_imp->removedViews, &removed);
+        if (index < 0) {
+            index = currentIndex;
+        }
     } else {
-        _imp->removedViews.push(currentView, views[0]);
+        // not a view: the view of its name if there is one, else the main view
+        const std::vector<std::string>::const_iterator found = std::find(views.begin(), views.end(), currentView);
+        index = ( found != views.end() ) ? static_cast<int>( found - views.begin() ) : 0;
     }
     // a change even when the index stays (a removed view replaced by the main view at its index): the active entry,
     // the menu and the render follow the new view

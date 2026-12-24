@@ -113,4 +113,54 @@ RemovedViewChoices::onViewsChanged(const std::vector<std::string>& oldViews,
     return std::string();
 }
 
+int
+remapChosenView(int index,
+                const std::vector<std::string>& oldViews,
+                const std::vector<std::string>& views,
+                RemovedViewChoices* memory,
+                std::string* removed)
+{
+    if ( (index < 0) || ( index >= (int)oldViews.size() ) ) {
+        // not a view (read as the main view): it may become one
+        memory->clear();
+
+        return -1;
+    }
+    // a removed view that comes back (the undo of its removal) is chosen again
+    const std::string restored = memory->onViewsChanged(oldViews, views, oldViews[index]);
+    const std::vector<std::string>::const_iterator found =
+        std::find( views.begin(), views.end(), restored.empty() ? oldViews[index] : restored );
+    if ( found != views.end() ) {
+        // the same view, wherever it is now
+        return (int)( found - views.begin() );
+    }
+    if ( views.size() == oldViews.size() ) {
+        // renamed: the views that are gone are renamed to the new names, in their order (a view renamed in place
+        // keeps its index; renamed and moved, it takes the place of its new name)
+        int gone = 0;
+        for (int i = 0; i < index; ++i) {
+            if ( std::find(views.begin(), views.end(), oldViews[i]) == views.end() ) {
+                ++gone;
+            }
+        }
+        for (std::size_t i = 0; i < views.size(); ++i) {
+            if ( std::find(oldViews.begin(), oldViews.end(), views[i]) == oldViews.end() ) {
+                if (gone == 0) {
+                    return (int)i;
+                }
+                --gone;
+            }
+        }
+
+        return -1;
+    }
+    // removed: the main view
+    *removed = oldViews[index];
+    if ( !views.empty() ) {
+        memory->push(oldViews[index], views[0]);
+    }
+
+    return 0;
+}
+
 NATRON_NAMESPACE_EXIT

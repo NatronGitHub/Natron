@@ -38,6 +38,7 @@
 #include <cstring> // memcpy
 #include <iostream>
 #include <memory>
+#include <mutex>
 
 #include <QDataStream>
 #include <QEvent>
@@ -78,6 +79,18 @@
 #include "Engine/ViewerInstance.h"
 
 #include "Engine/EngineFwd.h"
+
+// ThreadSanitizer builds (NATRON_SANITIZE=thread): see postToHolderThread() below
+#if defined(__SANITIZE_THREAD__)
+#define NATRON_KNOB_TSAN_ANNOTATIONS
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define NATRON_KNOB_TSAN_ANNOTATIONS
+#endif
+#endif
+#ifdef NATRON_KNOB_TSAN_ANNOTATIONS
+#include <sanitizer/tsan_interface.h>
+#endif
 
 NATRON_NAMESPACE_ENTER
 
@@ -5735,6 +5748,148 @@ KnobHelper::getListeners(KnobI::ListenerDimsMap & listeners) const
     listeners = _imp->listeners;
 }
 
+namespace {
+bool
+listenedToByDiskRender(const KnobI* knob,
+                       std::set<const KnobI*>* visited)
+{
+    if ( !visited->insert(knob).second ) {
+        return false;
+    }
+    KnobI::ListenerDimsMap listeners;
+    knob->getListeners(listeners);
+    for (KnobI::ListenerDimsMap::const_iterator it = listeners.begin(); it != listeners.end(); ++it) {
+        bool listening = false;
+        for (const KnobI::ListenerDim& dim : it->second) {
+            listening |= dim.isListening;
+        }
+        const KnobIPtr listener = it->first.lock();
+        if (!listening || !listener) {
+            continue;
+        }
+        const KnobHolder* holder = listener->getHolder();
+        if ( ( holder && holder->isDiskRenderInProgress() ) || listenedToByDiskRender(listener.get(), visited) ) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// The parameters of holdForDiskRender(), with the number of holds of each (the sets and dequeues that found it held:
+// any change keeps the entry, takeKnobsHeldForDiskRender()). The weak pointers are compared by owner and locked outside
+// the mutex, so that no knob is destroyed (its last shared pointer released) while it is held (CP.22)
+struct KnobHeldForDiskRender
+{
+    KnobIWPtr knob;
+    unsigned holds;
+};
+
+std::mutex knobsHeldForDiskRenderMutex;
+std::vector<KnobHeldForDiskRender> knobsHeldForDiskRender;
+// The renders to disk in progress
+std::atomic<int> diskRendersInProgress(0);
+
+bool
+sameKnob(const KnobIWPtr& a,
+         const KnobIWPtr& b)
+{
+    return !a.owner_before(b) && !b.owner_before(a);
+}
+} // anonymous namespace
+
+// static
+void
+KnobHelper::countDiskRender(bool started)
+{
+    diskRendersInProgress += started ? 1 : -1;
+    assert(diskRendersInProgress >= 0);
+}
+
+bool
+KnobHelper::isListenedToByDiskRender() const
+{
+    if (diskRendersInProgress == 0) {
+        return false;
+    }
+    std::set<const KnobI*> visited;
+
+    return listenedToByDiskRender(this, &visited);
+}
+
+bool
+KnobHelper::holdForDiskRender()
+{
+    if ( !isListenedToByDiskRender() ) {
+        return false;
+    }
+    const KnobIWPtr self = shared_from_this();
+    std::lock_guard<std::mutex> l(knobsHeldForDiskRenderMutex);
+    for (KnobHeldForDiskRender& held : knobsHeldForDiskRender) {
+        if ( sameKnob(held.knob, self) ) {
+            ++held.holds;
+
+            return true;
+        }
+    }
+    knobsHeldForDiskRender.push_back( KnobHeldForDiskRender{self, 1} );
+
+    return true;
+}
+
+// static
+bool
+KnobHelper::hasKnobsHeldForDiskRender()
+{
+    std::lock_guard<std::mutex> l(knobsHeldForDiskRenderMutex);
+
+    return !knobsHeldForDiskRender.empty();
+}
+
+// static
+std::vector<KnobIPtr>
+KnobHelper::takeKnobsHeldForDiskRender()
+{
+    std::vector<KnobHeldForDiskRender> held;
+    {
+        std::lock_guard<std::mutex> l(knobsHeldForDiskRenderMutex);
+        held = knobsHeldForDiskRender;
+    }
+    // gone, or no longer listened to by a render to disk, with the knob (null when gone)
+    std::vector<std::pair<KnobHeldForDiskRender, KnobIPtr> > done;
+    for (const KnobHeldForDiskRender& entry : held) {
+        KnobIPtr knob = entry.knob.lock();
+        const KnobHelper* helper = dynamic_cast<const KnobHelper*>( knob.get() );
+        if ( helper && helper->isListenedToByDiskRender() ) {
+            continue;
+        }
+        if (!helper) {
+            knob.reset();
+        }
+        done.push_back( std::make_pair(entry, knob) );
+    }
+    std::vector<KnobIPtr> knobs;
+    {
+        std::lock_guard<std::mutex> l(knobsHeldForDiskRenderMutex);
+        for (const std::pair<KnobHeldForDiskRender, KnobIPtr>& d : done) {
+            std::vector<KnobHeldForDiskRender>::iterator it = std::find_if( knobsHeldForDiskRender.begin(), knobsHeldForDiskRender.end(), [&d](const KnobHeldForDiskRender & k) {
+                return sameKnob(k.knob, d.first.knob);
+            } );
+            // A value held since the copy above was held for a render to disk that started meanwhile: the entry stays,
+            // for the end of that render, and so do its values
+            if ( ( it == knobsHeldForDiskRender.end() ) || (it->holds != d.first.holds) ) {
+                continue;
+            }
+            knobsHeldForDiskRender.erase(it);
+            if (d.second) {
+                knobs.push_back(d.second);
+            }
+        }
+    }
+
+    return knobs;
+}
+
 double
 KnobHelper::getCurrentTime() const
 {
@@ -7135,6 +7290,31 @@ KnobHolder::incrHashAndEvaluate(bool isSignificant,
 }
 
 namespace {
+// The events below carry what the posting thread wrote (the changes, the call and its captures) to the holder's thread,
+// the main one. Qt orders the two with the mutex of its event queue, inside libQt5Core, which ThreadSanitizer doesn't see
+// (Global/QtThreadSanitizer.cpp annotates the events of queued signals only, in QObject::event(), which
+// KnobHolder::event() doesn't call for these): in a ThreadSanitizer build, the poster releases on the event, and
+// KnobHolder::event() acquires on it (eventPostedToHolderThread()) before reading it.
+void
+postToHolderThread(QObject* holder,
+                   QEvent* e)
+{
+#ifdef NATRON_KNOB_TSAN_ANNOTATIONS
+    __tsan_release(e);
+#endif
+    QCoreApplication::postEvent(holder, e);
+}
+
+void
+eventPostedToHolderThread(QEvent* e)
+{
+#ifdef NATRON_KNOB_TSAN_ANNOTATIONS
+    __tsan_acquire(e);
+#else
+    Q_UNUSED(e);
+#endif
+}
+
 // What KnobHolder::endChanges() posts to the holder on another thread than the main one: the changes that the outermost
 // bracket collected, and what it counted (KnobHolderPrivate::nbChangesDuringEvaluationBlock and
 // the others), so that the main thread handles them and makes the render request
@@ -7161,22 +7341,61 @@ public:
     int nbChangesRequiringMetadataRefresh = 0;
     const bool discardRendering;
 };
+
+// What KnobHolder::postToMainThread() posts: a call to run on the main thread
+class MainThreadCallEvent
+    : public QEvent
+{
+public:
+    static QEvent::Type eventType()
+    {
+        static const QEvent::Type type = static_cast<QEvent::Type>( QEvent::registerEventType() );
+
+        return type;
+    }
+
+    explicit MainThreadCallEvent(const std::function<void()>& call_)
+        : QEvent( eventType() )
+        , call(call_)
+    {
+    }
+
+    const std::function<void()> call;
+};
 } // anonymous namespace
 
 void
 KnobHolder::handleChangesPostedToMainThread()
 {
     assert( QThread::currentThread() == qApp->thread() );
+    // (each type in the order of posting)
     QCoreApplication::sendPostedEvents( nullptr, EndChangesEvent::eventType() );
+    QCoreApplication::sendPostedEvents( nullptr, MainThreadCallEvent::eventType() );
+}
+
+void
+KnobHolder::postToMainThread(const std::function<void()>& call)
+{
+    // The event is handled on the thread of the holder, which must be the main one
+    assert( thread() == qApp->thread() );
+    postToHolderThread( this, new MainThreadCallEvent(call) );
 }
 
 bool
 KnobHolder::event(QEvent* e)
 {
+    if ( e->type() == MainThreadCallEvent::eventType() ) {
+        assert( QThread::currentThread() == qApp->thread() );
+        eventPostedToHolderThread(e);
+        static_cast<MainThreadCallEvent*>(e)->call();
+
+        return true;
+    }
     if ( e->type() != EndChangesEvent::eventType() ) {
         return QObject::event(e);
     }
     assert( QThread::currentThread() == qApp->thread() );
+    eventPostedToHolderThread(e);
     EndChangesEvent* changes = static_cast<EndChangesEvent*>(e);
     // A bracket of this thread, as for a change made on it (beginChanges() reads canSetValue() now): the values that
     // the handlers set are evaluated with these changes, once.
@@ -7227,7 +7446,7 @@ KnobHolder::endChangesOnAnotherThread(bool discardRendering)
     }
     // The event is handled on the thread of the holder, which must be the main one
     assert( thread() == qApp->thread() );
-    QCoreApplication::postEvent( this, posted.release() );
+    postToHolderThread( this, posted.release() );
 }
 
 bool
@@ -7367,7 +7586,7 @@ KnobHolder::endChanges(bool discardRendering)
         }
     }
     if (leftOver) {
-        QCoreApplication::postEvent( this, leftOver.release() );
+        postToHolderThread( this, leftOver.release() );
     }
 
 

@@ -140,8 +140,12 @@ View parameters (Nuke extension)
     chosen view keeps its index when it is renamed and gets its new index
     when other views are added, removed or moved; a chosen view that is
     removed is replaced by the main view (index 0), with a warning in the log.
-    A parameter that is animated, driven by an expression or linked keeps its
-    indices when the views change. An index that is not a view of the
+    The keyframes of an animated parameter follow their views in the same
+    way, each keyframe its own view, and undoing the change of the views
+    gives them their views back, also the keyframes of a view that was
+    removed. A parameter driven by an expression or linked to another one
+    keeps its indices when the views change: an expression computes an index,
+    not a view. An index that is not a view of the
     project, e.g. a default of 1 in a single-view project, is kept (Python's
     ``getValue()`` returns it), and the plug-in reads it, and the menu shows
     it, as the main view. A project saves the name and the index of the

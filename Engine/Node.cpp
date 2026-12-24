@@ -1870,6 +1870,13 @@ Node::loadKnobs(const NodeSerialization & serialization,
                 it->second.natron25Default = !channel->hasModifications();
             }
         }
+    } else if ( app && app->isCreatingNodeTree() && serialization.isSavedByNatron26OrLater() ) {
+        // A project or a copy saved by Natron 2.6 or later has the checkbox of each mask as the user left it, e.g.
+        // unchecked by a channel set to None: the inputs connected next keep it (refreshMaskEnabledNess()), so that the
+        // node renders as it did when it was saved
+        for (std::map<int, MaskSelector>::iterator it = _imp->maskSelectors.begin(); it != _imp->maskSelectors.end(); ++it) {
+            it->second.keepRestoredEnabled = true;
+        }
     }
 
     setKnobsAge( serialization.getKnobsAge() );
@@ -5803,6 +5810,14 @@ Node::isMaskChannelKnob(const KnobI* knob) const
     return -1;
 }
 
+KnobBoolPtr
+Node::getMaskEnabledKnob(int inputNb) const
+{
+    std::map<int, MaskSelector >::const_iterator it = _imp->maskSelectors.find(inputNb);
+
+    return ( it != _imp->maskSelectors.end() ) ? it->second.enabled.lock() : KnobBoolPtr();
+}
+
 bool
 Node::isMaskEnabled(int inputNb) const
 {
@@ -7218,8 +7233,12 @@ Node::dequeueActions()
         _imp->nodeIsDequeuing = true;
     }
     bool hasChanged = false;
-    if (_imp->effect) {
+    // the values of a node rendering to disk are set when its render ends
+    // (EffectInstance::applyValuesQueuedDuringDiskRender()), not between two of its frames
+    if ( _imp->effect && !_imp->effect->isDiskRenderInProgress() ) {
         hasChanged |= _imp->effect->dequeueValuesSet();
+    }
+    if (_imp->effect) {
         NodeGroup* isGroup = dynamic_cast<NodeGroup*>( _imp->effect.get() );
         if (isGroup) {
             isGroup->dequeueConnexions();
@@ -7290,6 +7309,10 @@ Node::dequeueActions()
             //There might be multiple threads waiting
             _imp->nodeIsDequeuingCond.wakeAll();
         }
+    }
+    // a render to disk of this node that waited for its values set during the last one
+    if (_imp->effect) {
+        _imp->effect->startRenderWaitingForHeldValues();
     }
 } // Node::dequeueActions
 
@@ -7650,6 +7673,14 @@ Node::refreshMaskEnabledNess(int inputNb)
     bool changed = false;
 
     if ( found != _imp->maskSelectors.end() ) {
+        if (found->second.keepRestoredEnabled) {
+            const AppInstancePtr app = getApp();
+            if ( app && app->isCreatingNodeTree() ) {
+                // the load connects the input: the checkbox stays as it was saved
+                return false;
+            }
+            found->second.keepRestoredEnabled = false;
+        }
         KnobBoolPtr enabled = found->second.enabled.lock();
         assert(enabled);
         enabled->blockValueChanges();
@@ -7663,6 +7694,47 @@ Node::refreshMaskEnabledNess(int inputNb)
     }
 
     return changed;
+}
+
+void
+Node::onMaskChannelChosenByScript(const KnobIPtr& knob,
+                                  int chosenIndex)
+{
+    // the option chosen, not the value of the knob, which a set queued during a render doesn't change yet
+    if (chosenIndex != kMaskChannelNoneEntry) {
+        return;
+    }
+    if ( QThread::currentThread() != qApp->thread() ) {
+        // natron25Default and the checkbox are changed on the main thread only, as in onEffectKnobValueChanged():
+        // a script of a render thread (a render callback) or of a Python thread sets them there
+        const NodeWPtr weakThis = shared_from_this();
+        const KnobIWPtr weakKnob = knob;
+        QMetaObject::invokeMethod(qApp, [weakThis, weakKnob, chosenIndex]() {
+            const NodePtr node = weakThis.lock();
+            const KnobIPtr k = weakKnob.lock();
+            if (node && k) {
+                node->onMaskChannelChosenByScript(k, chosenIndex);
+            }
+        }, Qt::QueuedConnection);
+
+        return;
+    }
+    for (std::map<int, MaskSelector>::iterator it = _imp->maskSelectors.begin(); it != _imp->maskSelectors.end(); ++it) {
+        const KnobChoicePtr channel = it->second.channel.lock();
+        if (channel != knob) {
+            continue;
+        }
+        // A mask that a project of Natron 2.5 left at its default shows None, with its checkbox checked, where the
+        // menu has no 5th entry (refreshChannelSelectors()). In Natron 2.5 its value was the out-of-range default, so
+        // that a script that set None changed it, and the value-change handler unchecked the checkbox; here the value
+        // is already None, and the set changes nothing: do what that handler does (onEffectKnobValueChanged()). A set
+        // that changes the value has run it already, which cleared natron25Default.
+        if (it->second.natron25Default) {
+            it->second.natron25Default = false;
+            _imp->onMaskSelectorChanged(it->first, it->second);
+        }
+        break;
+    }
 }
 
 bool

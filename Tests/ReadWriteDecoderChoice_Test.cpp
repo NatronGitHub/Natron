@@ -21,7 +21,8 @@
 // isn't the default plug-in of the file extension is kept when the project is saved and loaded (#1783). The
 // parameters of a Read node set before its first file name are kept when that file creates its decoder (#1784). A Python
 // project loads when its ReadOIIO node has a layer that its file does not have (#2099), and keeps the defaults that
-// the decoder or the encoder set for its file (#2010).
+// the decoder or the encoder set for its file (#2010). Another thread reads the decoder or the encoder while the main
+// thread replaces it, as the scheduler and render threads do.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -31,7 +32,10 @@
 
 #include "Global/Macros.h"
 
+#include <atomic>
+#include <iostream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <QtCore/QFile>
@@ -1003,4 +1007,248 @@ TEST(ReadWriteDecoderChoice, PresetChoiceReplacesTheDecoder)
             EXPECT_EQ( defaultID, embeddedPluginID(node) );
         }
     }
+}
+
+namespace {
+// Sets the file of a Read (Write) node, as the user does
+bool
+setFile(const NodePtr& node,
+        const std::string& filename)
+{
+    KnobIPtr knob = node ? node->getKnobByName(kOfxImageEffectFileParamName) : KnobIPtr();
+    Knob<std::string>* file = dynamic_cast<Knob<std::string>*>( knob.get() );
+    if (!file) {
+        return false;
+    }
+    file->setValue(filename, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL);
+
+    return true;
+}
+
+// An extension that some decoder (encoder) reads (writes), but not pluginID, or an empty string
+std::string
+extensionWithout(bool reader,
+                 const std::string& pluginID)
+{
+    for (const char * ext : { "exr", "jpg", "tif", "dpx", "pfm", "mov", "mp4" }) {
+        IOPluginSetForFormat plugins;
+        if (reader) {
+            appPTR->getReadersForFormat(ext, &plugins);
+        } else {
+            appPTR->getWritersForFormat(ext, &plugins);
+        }
+        bool offered = false;
+        for (IOPluginSetForFormat::const_iterator it = plugins.begin(); it != plugins.end(); ++it) {
+            offered |= (it->pluginID == pluginID);
+        }
+        if ( !plugins.empty() && !offered ) {
+            return ext;
+        }
+    }
+
+    return std::string();
+}
+} // anonymous namespace
+
+// A decoder (encoder) chosen in the menu stays when the file changes and its extension still offers it, e.g. a new
+// version number: the file's change gave the node the default plug-in of the extension, also with the same extension
+// (as Natron 2.5.0 did). With an extension that it doesn't read (write), the node gets the default one of the
+// extension, and the menu shows Default.
+TEST(ReadWriteDecoderChoice, ChosenPluginKeptWhenTheFileChanges)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READPNG, PLUGINID_OFX_READOIIO, PLUGINID_OFX_WRITEPNG, PLUGINID_OFX_WRITEOIIO }, "openfx-io") ) {
+        return;
+    }
+    const std::string decoderID = nonDefaultPluginForPNG(true);
+    const std::string encoderID = nonDefaultPluginForPNG(false);
+    ASSERT_FALSE( decoderID.empty() );
+    ASSERT_FALSE( encoderID.empty() );
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    appPTR->getTopLevelInstance()->getProject()->resetProject();
+    const std::string dir = tmpDir.path().toStdString() + "/";
+    ASSERT_TRUE( writePNG( QString::fromUtf8( ( dir + "input_v001.png" ).c_str() ) ) );
+    ASSERT_TRUE( writePNG( QString::fromUtf8( ( dir + "input_v002.png" ).c_str() ) ) );
+
+    const struct
+    {
+        bool reader;
+        const char* nodeID;
+        const char* choiceName;
+        const char* idName;
+        std::string chosenID;
+        const char* file;
+        const char* renamed;
+    } cases[] = {
+        {   true, PLUGINID_NATRON_READ, kNatronReadNodeParamDecodingPluginChoice, kNatronReadNodeParamDecodingPluginID, decoderID,
+            "input_v001.png", "input_v002.png"
+        },
+        {   false, PLUGINID_NATRON_WRITE, kNatronWriteNodeParamEncodingPluginChoice, kNatronWriteNodeParamEncodingPluginID, encoderID,
+            "output_v001.png", "output_v002.png"
+        },
+    };
+    for (const auto& c : cases) {
+        SCOPED_TRACE(c.nodeID);
+        NodePtr node = createIONode( c.nodeID, dir + c.file );
+        ASSERT_TRUE(node);
+        KnobChoicePtr menu = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName(c.choiceName) );
+        ASSERT_TRUE(menu);
+        menu->setValueFromID(c.chosenID, 0); // as the user does in the menu
+        menu.reset();
+        ASSERT_EQ( c.chosenID, embeddedPluginID(node) );
+
+        // the same extension
+        ASSERT_TRUE( setFile(node, dir + c.renamed) );
+        EXPECT_EQ( c.chosenID, embeddedPluginID(node) );
+        EXPECT_EQ( c.chosenID, menuEntryID(node, c.choiceName) );
+        EXPECT_EQ( c.chosenID, pluginIDKnobValue(node, c.idName) );
+
+        // an extension that the chosen plug-in doesn't offer
+        const std::string ext = extensionWithout(c.reader, c.chosenID);
+        if ( ext.empty() ) {
+            std::cout << "no extension without " << c.chosenID << " among the installed plug-ins: fallback not tested" << std::endl;
+            continue;
+        }
+        SCOPED_TRACE(ext);
+        const std::string defaultID = c.reader ? appPTR->getReaderPluginIDForFileType(ext) : appPTR->getWriterPluginIDForFileType(ext);
+        ASSERT_TRUE( setFile(node, dir + "other." + ext) );
+        EXPECT_EQ( defaultID, embeddedPluginID(node) );
+        EXPECT_EQ( std::string("Default"), menuEntryID(node, c.choiceName) );
+        EXPECT_EQ( defaultID, pluginIDKnobValue(node, c.idName) );
+    }
+}
+
+// Tests/data/DecoderChoice-2.5.ntp, saved by Natron 2.5.0 (Tests/data/DecoderChoice-2.5.py): its Read and Write nodes
+// keep the decoder and the encoder chosen in their menu (ReadOIIO and WriteOIIO for .png files), which the menu and the
+// plug-in ID show, and keep them when their file changes to another .png file.
+TEST(ReadWriteDecoderChoice, Natron25ProjectKeepsTheChosenPlugins)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READPNG, PLUGINID_OFX_READOIIO, PLUGINID_OFX_WRITEPNG, PLUGINID_OFX_WRITEOIIO }, "openfx-io") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const QString name = QString::fromUtf8("DecoderChoice-2.5.ntp");
+    ASSERT_TRUE( QFile::copy(QString::fromUtf8(NATRON_TESTS_DATA_DIR "/") + name, dir + name) );
+    ASSERT_TRUE( writePNG( dir + QString::fromUtf8("input.png") ) );
+    ASSERT_TRUE( writePNG( dir + QString::fromUtf8("input2.png") ) );
+    ASSERT_TRUE( project->loadProject(dir, name) );
+
+    const struct
+    {
+        const char* nodeName;
+        const char* choiceName;
+        const char* idName;
+        const char* chosenID;
+        const char* renamed;
+    } cases[] = {
+        { "Read1", kNatronReadNodeParamDecodingPluginChoice, kNatronReadNodeParamDecodingPluginID, PLUGINID_OFX_READOIIO, "input2.png" },
+        { "Write1", kNatronWriteNodeParamEncodingPluginChoice, kNatronWriteNodeParamEncodingPluginID, PLUGINID_OFX_WRITEOIIO, "output2.png" },
+    };
+    for (const auto& c : cases) {
+        SCOPED_TRACE(c.nodeName);
+        NodePtr node = project->getNodeByName(c.nodeName);
+        ASSERT_TRUE(node);
+        EXPECT_EQ( std::string(c.chosenID), embeddedPluginID(node) );
+        EXPECT_EQ( std::string(c.chosenID), menuEntryID(node, c.choiceName) );
+        EXPECT_EQ( std::string(c.chosenID), pluginIDKnobValue(node, c.idName) );
+        ASSERT_TRUE( setFile(node, dir.toStdString() + c.renamed) );
+        EXPECT_EQ( std::string(c.chosenID), embeddedPluginID(node) );
+        EXPECT_EQ( std::string(c.chosenID), menuEntryID(node, c.choiceName) );
+    }
+}
+
+// The scheduler and render threads read the encoder (decoder) of a Write (Read) node, e.g. for its sequential
+// preference (OutputSchedulerThread.cpp) or to know if it writes a movie, while the main thread replaces it when the
+// file name or the choice in the Encoder (Decoder) menu changes. The nodes' accessors copy it under a lock: without
+// it, a ThreadSanitizer build (NATRON_SANITIZE=thread, the weekly ThreadSanitizer job) reports a data race on the
+// Write node's encoder here. Every build checks that the other thread sees one of the two plug-ins, or none while
+// one replaces the other.
+TEST(ReadWriteDecoderChoice, PluginReadOnAnotherThreadWhileTheMainThreadReplacesIt)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READPNG, PLUGINID_OFX_READOIIO, PLUGINID_OFX_WRITEPNG, PLUGINID_OFX_WRITEOIIO }, "openfx-io") ) {
+        return;
+    }
+    const std::string decoderID = nonDefaultPluginForPNG(true);
+    const std::string encoderID = nonDefaultPluginForPNG(false);
+    ASSERT_FALSE( decoderID.empty() );
+    ASSERT_FALSE( encoderID.empty() );
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    appPTR->getTopLevelInstance()->getProject()->resetProject();
+    const std::string dir = tmpDir.path().toStdString() + "/";
+    ASSERT_TRUE( writePNG( QString::fromUtf8( ( dir + "input.png" ).c_str() ) ) );
+
+    NodePtr read = createIONode( PLUGINID_NATRON_READ, dir + "input.png" );
+    NodePtr write = createIONode( PLUGINID_NATRON_WRITE, dir + "output.png" );
+    ASSERT_TRUE(read);
+    ASSERT_TRUE(write);
+    ReadNode* readNode = dynamic_cast<ReadNode*>( read->getEffectInstance().get() );
+    WriteNode* writeNode = dynamic_cast<WriteNode*>( write->getEffectInstance().get() );
+    ASSERT_TRUE(readNode);
+    ASSERT_TRUE(writeNode);
+    KnobChoicePtr decoderMenu = std::dynamic_pointer_cast<KnobChoice>( read->getKnobByName(kNatronReadNodeParamDecodingPluginChoice) );
+    KnobChoicePtr encoderMenu = std::dynamic_pointer_cast<KnobChoice>( write->getKnobByName(kNatronWriteNodeParamEncodingPluginChoice) );
+    ASSERT_TRUE(decoderMenu);
+    ASSERT_TRUE(encoderMenu);
+    const std::string defaultDecoderID = appPTR->getReaderPluginIDForFileType("png");
+    const std::string defaultEncoderID = appPTR->getWriterPluginIDForFileType("png");
+    ASSERT_EQ( defaultDecoderID, embeddedPluginID(read) );
+    ASSERT_EQ( defaultEncoderID, embeddedPluginID(write) );
+
+    std::atomic<bool> done(false);
+    std::atomic<int> reads(0);
+    std::atomic<int> unexpected(0);
+    {
+        // a lock held while a plug-in is destroyed would hang here: fail with a message instead
+        const NatronTest::Watchdog watchdog("PluginReadOnAnotherThreadWhileTheMainThreadReplacesIt");
+        const NatronTest::JoiningThread other([&] {
+            while (!done) {
+                const NodePtr encoder = writeNode->getEmbeddedWriter();
+                const NodePtr decoder = readNode->getEmbeddedReader();
+                if ( writeNode->isVideoWriter() ) {
+                    ++unexpected;
+                }
+                if ( encoder && (encoder->getPluginID() != defaultEncoderID) && (encoder->getPluginID() != encoderID) ) {
+                    ++unexpected;
+                }
+                if ( decoder && (decoder->getPluginID() != defaultDecoderID) && (decoder->getPluginID() != decoderID) ) {
+                    ++unexpected;
+                }
+                ++reads;
+            }
+        });
+        // destroyed before other, which then joins, on every exit path (a throw included: CP.23, CP.25); the watchdog last
+        struct StopOnExit
+        {
+            std::atomic<bool>& flag;
+            ~StopOnExit()
+            {
+                flag = true;
+            }
+        } const stop{done};
+
+        while (reads == 0) {
+            std::this_thread::yield();
+        }
+        const int kReplacements = 10;
+        for (int i = 0; i < kReplacements; ++i) {
+            const bool chosen = (i % 2 == 0);
+            if (chosen) {
+                encoderMenu->setValueFromID(encoderID, 0);
+                decoderMenu->setValueFromID(decoderID, 0);
+            } else {
+                encoderMenu->setValue(0); // Default
+                decoderMenu->setValue(0);
+            }
+            EXPECT_EQ( chosen ? encoderID : defaultEncoderID, embeddedPluginID(write) );
+            EXPECT_EQ( chosen ? decoderID : defaultDecoderID, embeddedPluginID(read) );
+        }
+    }
+    EXPECT_EQ(0, unexpected.load());
 }

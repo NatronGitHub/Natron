@@ -478,6 +478,11 @@ public:
     int isMaskChannelKnob(const KnobI* knob) const;
 
     /**
+     * @brief The checkbox of the mask (or channel selector) of the input inputNb, null if it has none
+     **/
+    KnobBoolPtr getMaskEnabledKnob(int inputNb) const;
+
+    /**
      * @brief Returns whether masking is enabled or not
      **/
     bool isMaskEnabled(int inputNb) const;
@@ -1249,8 +1254,9 @@ public:
 
     /**
      * @brief The load that restored the knobs (a project, a node tree created from a serialization) has finished:
-     * the menus restored by their saved index forget their saved option (KnobChoice::forgetSavedOption()). The plug-in
-     * is told of the menus whose value that changes (notifyMenusChangedAtLoadEnd()).
+     * the menus restored by their saved index forget their saved option (KnobChoice::forgetSavedOption()), and the
+     * mask checkboxes restored from a file of Natron 2.6 follow their inputs again (refreshMaskEnabledNess()). The
+     * plug-in is told of the menus whose value that changes (notifyMenusChangedAtLoadEnd()).
      **/
     void forgetSavedChoiceOptions();
 
@@ -1276,6 +1282,14 @@ public:
     ParallelRenderArgsSetterPtr createRenderArgsForInstanceChanged();
 
     bool onEffectKnobValueChanged(KnobI* what, ValueChangedReasonEnum reason);
+
+    /**
+     * @brief A script chose the option chosenIndex of the choice knob (ChoiceParam.set(), setValue(),
+     * setValueAtTime()), whether the value changed or not: a mask channel that a project of Natron 2.5 left at None
+     * with its checkbox checked is then unchecked when None is chosen, as a set of None did in Natron 2.5.0. Any
+     * thread; the change is made on the main thread.
+     **/
+    void onMaskChannelChosenByScript(const KnobIPtr& knob, int chosenIndex);
 
     // Not rendered at the current frame: disabled (its Disable parameter, or a disabled Group or Read or Write node
     // that contains it), or outside its lifetime

@@ -4480,47 +4480,65 @@ OfxParamToKnob::onProjectViewsChanged()
     }
     // the new index of the view chosen in each dimension, -1 if it doesn't change
     std::vector<int> newIndex(nDims, -1);
+    // the keyframes of an animated dimension follow their views as the value does: the time and the new index of
+    // each keyframe whose index changes
+    std::vector<std::vector<std::pair<double, int> > > newKeyIndex(nDims);
     std::vector<std::string> removed(nDims);
     _removedViews.resize(nDims);
+    _removedKeyframeViews.resize(nDims);
     for (int i = 0; i < nDims; ++i) {
-        // a dimension driven by keyframes, an expression or another param keeps its indices
-        if ( values->isAnimated(i) || !values->getExpression(i).empty() || values->isSlave(i) ) {
+        // a dimension driven by an expression or another param keeps its indices
+        if ( !values->getExpression(i).empty() || values->isSlave(i) ) {
             _removedViews[i].clear();
+            _removedKeyframeViews[i].clear();
             continue;
         }
-        const int index = values->getValue(i);
-        if ( (index < 0) || ( index >= (int)oldViews.size() ) ) {
-            // not a view (read as the main view): it may become one
+        if ( values->isAnimated(i) ) {
             _removedViews[i].clear();
-            continue;
-        }
-        // a removed view that comes back (the undo of its removal) is chosen again
-        const std::string restored = _removedViews[i].onViewsChanged(oldViews, views, oldViews[index]);
-        const std::vector<std::string>::const_iterator found =
-            std::find( views.begin(), views.end(), restored.empty() ? oldViews[index] : restored );
-        if ( found != views.end() ) {
-            // the same view, wherever it is now
-            newIndex[i] = (int)( found - views.begin() );
-        } else if ( views.size() == oldViews.size() ) {
-            // renamed: the same index
-        } else {
-            // removed: the main view
-            newIndex[i] = 0;
-            removed[i] = oldViews[index];
-            if ( !views.empty() ) {
-                _removedViews[i].push(oldViews[index], views[0]);
+            const CurvePtr curve = values->getCurve(ViewIdx(0), i, true);
+            const KeyFrameSet keys = curve ? curve->getKeyFrames_mt_safe() : KeyFrameSet();
+            // the memories of the keyframes that are still there
+            std::map<double, RemovedViewChoices> memories;
+            for (KeyFrameSet::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+                const double time = it->getTime();
+                RemovedViewChoices& memory = memories[time];
+                const std::map<double, RemovedViewChoices>::iterator kept = _removedKeyframeViews[i].find(time);
+                if ( kept != _removedKeyframeViews[i].end() ) {
+                    memory = kept->second;
+                }
+                const int index = (int)it->getValue();
+                std::string keyRemoved;
+                const int newKey = remapChosenView(index, oldViews, views, &memory, &keyRemoved);
+                if ( (newKey >= 0) && (newKey != index) ) {
+                    newKeyIndex[i].push_back( std::make_pair(time, newKey) );
+                }
+                if ( removed[i].empty() ) {
+                    removed[i] = keyRemoved;
+                }
             }
+            _removedKeyframeViews[i].swap(memories);
+            continue;
         }
+        _removedKeyframeViews[i].clear();
+        newIndex[i] = remapChosenView(values->getValue(i), oldViews, views, &_removedViews[i], &removed[i]);
     }
     knob->populateChoices( viewOptions(views) );
+    // one change of the holder for all the values and keyframes: one instance-changed action and one render
+    values->beginChanges();
     for (int i = 0; i < nDims; ++i) {
         if ( (newIndex[i] >= 0) && ( newIndex[i] != values->getValue(i) ) ) {
             values->setValue(newIndex[i], ViewSpec::all(), i, eValueChangedReasonNatronInternalEdited, NULL);
+        }
+        for (std::size_t k = 0; k < newKeyIndex[i].size(); ++k) {
+            KeyFrame key;
+            values->setValueAtTime(newKeyIndex[i][k].first, newKeyIndex[i][k].second, ViewSpec::all(), i,
+                                   eValueChangedReasonNatronInternalEdited, &key);
         }
         if ( !removed[i].empty() && !views.empty() ) {
             knob->warnMissingOption(removed[i], KnobChoice::eMissingOptionUsingMainView, ChoiceOption(views[0]));
         }
     }
+    values->endChanges();
 }
 
 template <class OFXPARAM>

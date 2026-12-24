@@ -3327,6 +3327,27 @@ exportUserKnobValues(int indentLevel,
     exportPagesOrder(indentLevel, node, ts);
 }
 
+// The checkboxes of the masks of node, whose script name is nodeName, after its connections (exportAllNodeKnobs()
+// doesn't write them): connecting a mask checks its checkbox (Node::refreshMaskEnabledNess()), so that a checkbox
+// written before, e.g. unchecked with the channel None, would be checked again, and the node would not render as it
+// did. The checkbox of a connected mask is written also at its default (unchecked), with its enabled state, which
+// exportKnobValues() always writes for it (Node::getStateDerivedFromSelectors()).
+static void
+exportMaskCheckboxes(int indentLevel,
+                     const NodePtr& node,
+                     const QString& nodeName,
+                     QTextStream& ts)
+{
+    for (int i = 0; i < node->getNInputs(); ++i) {
+        const KnobBoolPtr checkbox = node->getMaskEnabledKnob(i);
+        if (!checkbox) {
+            continue;
+        }
+        const QString param = nodeName + QString::fromUtf8(".getParam(") + ESC( checkbox->getName() ) + QLatin1Char(')');
+        exportKnobValues(indentLevel, checkbox, param, true, ts, node->getRealInput(i) ? eExportedValuesAll : eExportedValuesModified);
+    }
+}
+
 // inProject: see exportKnobValues()
 static void
 exportAllNodeKnobs(int indentLevel,
@@ -3349,8 +3370,21 @@ exportAllNodeKnobs(int indentLevel,
         }
     }
 
+    // the checkboxes of the masks are written after the connections (exportMaskCheckboxes()), except for the children
+    // of a multi-instance node, which are not connected
+    std::set<const KnobI*> maskCheckboxes;
+    if ( !node->getParentMultiInstance() ) {
+        for (int i = 0; i < node->getNInputs(); ++i) {
+            const KnobBoolPtr checkbox = node->getMaskEnabledKnob(i);
+            if (checkbox) {
+                maskCheckboxes.insert( checkbox.get() );
+            }
+        }
+    }
+
     for (KnobsVec::const_iterator it2 = knobs.begin(); it2 != knobs.end(); ++it2) {
-        if ( (exported != eExportedNodeKnobsUserDefinitions) && (*it2)->getIsPersistent() && !(*it2)->isUserKnob() ) {
+        if ( (exported != eExportedNodeKnobsUserDefinitions) && (*it2)->getIsPersistent() && !(*it2)->isUserKnob() &&
+             !maskCheckboxes.count( it2->get() ) ) {
             QString getParamStr  = QString::fromUtf8("lastNode.getParam(\"");
             const std::string& paramName =  (*it2)->getName();
             if ( paramName.empty() ) {
@@ -4104,6 +4138,7 @@ exportGroupInternal(int indentLevel,
                                                              QString::fromUtf8(", ") + inputQualifiedName + QString::fromUtf8(")") );
                 }
             }
+            exportMaskCheckboxes(indentLevel, *it, nodeQualifiedName, ts);
         }
     }
     // The Viewers: their positions, which a node with GUI data has (it has a colour), and their inputs

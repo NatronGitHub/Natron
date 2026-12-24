@@ -562,6 +562,12 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME RendererCallbacksTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_callbacks_test.py $<TARGET_FILE:NatronRenderer>)
     set_tests_properties(RendererCallbacksTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 660)
+    # a parameter set by a render callback during an app.render() of NatronRenderer doesn't abort the render: the frames
+    # that start after the change read the new value, and a change of the Write node itself is set when its render ends
+    # (#2480). Nine runs of a few seconds.
+    add_test(NAME RendererValueChangeTest
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_value_change_test.py $<TARGET_FILE:NatronRenderer>)
+    set_tests_properties(RendererValueChangeTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 420)
     # a Read whose file is missing ("On missing frame: Error") or whose filename is empty fails the render (exit status 1), instead of writing black (#1602, #1131)
     add_test(NAME RendererMissingReadTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_missing_read_test.py $<TARGET_FILE:NatronRenderer>)
