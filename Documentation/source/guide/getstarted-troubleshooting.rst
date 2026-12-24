@@ -41,7 +41,7 @@ What to include in a bug report
 
 Natron has no crash reporter: a crash is only known if you report it. Include:
 
-- The Natron version and the versions of its libraries, from Help → About Natron (Natron → About Natron on macOS), "About" and "Libraries" tabs, and your operating system.
+- The versions of Natron, of its libraries and of your operating system: in Help → About Natron (Natron → About Natron on macOS), click "Copy version info" and paste the list it copies into the report. It names no file path and no user name.
 - The console output. On Windows, use Display → Show/Hide Application Console. On Linux and macOS, start Natron from a terminal and copy what it prints.
 - The messages in Display → Show Project Errors Log..., if any.
 - Whether the bug also happens when Natron is started with default preferences, with ``Natron --no-settings`` (this does not change your saved preferences).

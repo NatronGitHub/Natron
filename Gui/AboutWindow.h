@@ -35,6 +35,7 @@ CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 
 #include "Gui/GuiFwd.h"
+#include "Gui/AboutInfo.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -54,6 +55,7 @@ class AboutWindow
     QTextBrowser* _thirdPartyBrowser;
     QWidget* _buttonContainer;
     QHBoxLayout* _buttonLayout;
+    Button* _copyVersionButton;
     Button* _closeButton;
     TableModel* _model;
     TableView* _view;
@@ -65,6 +67,13 @@ public:
 
     void updateLibrariesVersions();
 
+    /**
+     * @brief The version information for a bug report: Natron's version, commit and build, the OS, the libraries,
+     * the OpenGL renderers, the plug-ins and the OCIO configuration. No path, user name or environment value
+     * besides a built-in OCIO configuration's name.
+     **/
+    AboutInfo::VersionInfo versionInfo() const;
+
     virtual ~AboutWindow()
     {
     }
@@ -73,6 +82,9 @@ public Q_SLOTS:
 
     void onSelectionChanged(const QItemSelection & newSelection,
                             const QItemSelection & oldSelection);
+
+    /// puts versionInfo() in the clipboard, as a Markdown list (AboutInfo::toMarkdown())
+    void onCopyVersionInfoClicked();
 };
 
 NATRON_NAMESPACE_EXIT

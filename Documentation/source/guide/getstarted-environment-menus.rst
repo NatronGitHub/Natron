@@ -241,7 +241,9 @@ Issues
   Open the Natron issue tracker on GitHub, to report a bug.
 About Natron
   Show the version of Natron, its license and the libraries it uses (in the
-  :menuselection:`Natron` menu on macOS).
+  :menuselection:`Natron` menu on macOS). Its "Copy version info" button
+  copies the versions of Natron, of its libraries and of the system, to paste
+  into a bug report.
 
 Tools menu
 -----------

@@ -29,6 +29,7 @@
 
 #ifdef __APPLE__
 #include <AvailabilityMacros.h> // MAC_OS_X_VERSION_MIN_REQUIRED
+#include <sys/sysctl.h> // sysctlbyname
 #endif
 
 CLANG_DIAG_OFF(deprecated)
@@ -42,6 +43,9 @@ CLANG_DIAG_OFF(deprecated)
 #include <QHeaderView>
 #include <QDir>
 #include <QSysInfo>
+#include <QApplication>
+#include <QClipboard>
+#include <QThread>
 CLANG_DIAG_ON(deprecated)
 #include <qhttpserver.h>
 
@@ -50,6 +54,9 @@ CLANG_DIAG_ON(deprecated)
 
 #include "Engine/AppManager.h"
 #include "Engine/GPUContextPool.h"
+#include "Engine/KnobTypes.h"
+#include "Engine/MemoryInfo.h" // getSystemTotalRAM, printAsRAM
+#include "Engine/Settings.h"
 #include "Engine/Utils.h" // convertFromPlainText
 
 #include "Gui/Button.h"
@@ -77,9 +84,50 @@ compilerName()
     return QString::fromUtf8("unknown compiler");
 #endif
 }
+
+// "debug" in a debug build, "opt" in a release build with assertions, empty in a release build without them
+// (the real release)
+QString
+assertionsFlavour()
+{
+#ifdef DEBUG
+    return QString::fromUtf8("debug");
+#elif defined(NDEBUG)
+    return QString();
+#else
+    return QString::fromUtf8("opt");
+#endif
+}
 } // anon namespace
 
 NATRON_NAMESPACE_ENTER
+
+namespace {
+// the OCIO configuration that Natron uses, without its path (which may name the user): the name of a built-in
+// configuration (ocio://...), else that of the configuration chosen in the Preferences, else where the file comes from
+QString
+ocioConfigDescription()
+{
+    const QString ocio = QString::fromLocal8Bit( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+    if ( ocio.startsWith( QString::fromUtf8("ocio://") ) ) {
+        return ocio;
+    }
+    const SettingsPtr settings = appPTR->getCurrentSettings();
+    if (settings && settings->isOcioSetByEnvironment()) {
+        return QString::fromUtf8("a file, from the %1 environment variable").arg( QString::fromUtf8(NATRON_OCIO_ENV_VAR_NAME) );
+    }
+    const KnobChoicePtr config = settings ? std::dynamic_pointer_cast<KnobChoice>( settings->getKnobByName("ocioConfig") ) : KnobChoicePtr();
+    if (!config) {
+        return QString::fromUtf8("unknown");
+    }
+    // the custom file's entry is the last one (Settings.cpp)
+    if ( config->getValue() == config->getNumEntries() - 1 ) {
+        return QString::fromUtf8("a custom file, from the Preferences");
+    }
+
+    return QString::fromUtf8( config->getActiveEntry().id.c_str() );
+}
+} // anon namespace
 
 AboutWindow::AboutWindow(QWidget* parent)
     : QDialog(parent)
@@ -99,6 +147,13 @@ AboutWindow::AboutWindow(QWidget* parent)
 
     _buttonContainer = new QWidget(this);
     _buttonLayout = new QHBoxLayout(_buttonContainer);
+
+    _copyVersionButton = new Button(tr("Copy version info"), _buttonContainer);
+    _copyVersionButton->setToolTip( tr("Copy the versions of %1, of its libraries and of the system to the clipboard, "
+                                       "as a list to paste into a bug report.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) );
+    QObject::connect( _copyVersionButton, SIGNAL(clicked()), this, SLOT(onCopyVersionInfoClicked()) );
+    _buttonLayout->addWidget(_copyVersionButton);
+
     _buttonLayout->addStretch();
 
     _closeButton = new Button(tr("Close"), _buttonContainer);
@@ -118,33 +173,13 @@ AboutWindow::AboutWindow(QWidget* parent)
             aboutText = QString::fromUtf8("<p>%1 custom build for %2 %3.</p>")
                         .arg( QString::fromUtf8(NATRON_APPLICATION_NAME) )
                         .arg(customBuild)
-#ifdef DEBUG
-                        .arg( QString::fromUtf8("(debug)") );
-#else
-#ifdef NDEBUG
-                        // release with asserts disabled (should be the *real* release)
-                        .arg( QString() );
-#else
-                        // release with asserts enabled
-                        .arg( QString::fromUtf8("(opt)") );
-#endif
-#endif
+                        .arg( assertionsFlavour().isEmpty() ? QString() : QString::fromUtf8("(%1)").arg( assertionsFlavour() ) );
         } else {
             aboutText = QString::fromUtf8("<p>%1 version %2 %3%4.</p>")
                         .arg( QString::fromUtf8(NATRON_APPLICATION_NAME) )
                         .arg( QString::fromUtf8(NATRON_VERSION_STRING) )
                         .arg( QString::fromUtf8(NATRON_DEVELOPMENT_STATUS) )
-#ifdef DEBUG
-                        .arg( QString::fromUtf8(" (debug)") );
-#else
-#ifdef NDEBUG
-                        // release with asserts disabled (should be the *real* release)
-                        .arg( QString() );
-#else
-                        // release with asserts enabled
-                        .arg( QString::fromUtf8(" (opt)") );
-#endif
-#endif
+                        .arg( assertionsFlavour().isEmpty() ? QString() : QString::fromUtf8(" (%1)").arg( assertionsFlavour() ) );
         }
     }
     {
@@ -455,6 +490,106 @@ AboutWindow::updateLibrariesVersions()
     }
 
     _libsText->setText(libsText);
+}
+
+AboutInfo::VersionInfo
+AboutWindow::versionInfo() const
+{
+    AboutInfo::VersionInfo info;
+
+    // Natron
+    const QString status = QString::fromUtf8(NATRON_DEVELOPMENT_STATUS);
+    info.natron = QString::fromUtf8(NATRON_VERSION_STRING) + QLatin1Char(' ') + status;
+    // the build number of a pre-release (the splash screen shows it for an RC only, Natron -v never)
+    if ( (status == QString::fromUtf8(NATRON_DEVELOPMENT_ALPHA)) ||
+         (status == QString::fromUtf8(NATRON_DEVELOPMENT_BETA)) ||
+         (status == QString::fromUtf8(NATRON_DEVELOPMENT_RELEASE_CANDIDATE)) ) {
+        info.natron += QLatin1Char(' ') + QString::number(NATRON_BUILD_NUMBER);
+    }
+    const QString customBuild = QString::fromUtf8(NATRON_CUSTOM_BUILD_USER_NAME);
+    if ( !customBuild.isEmpty() ) {
+        info.natron += QString::fromUtf8(", custom build for ") + customBuild;
+    }
+    if ( !assertionsFlavour().isEmpty() ) {
+        info.natron += QString::fromUtf8(" (%1)").arg( assertionsFlavour() );
+    }
+    if ( !std::string(GIT_COMMIT).empty() ) {
+        info.natron += QString::fromUtf8(", commit " GIT_COMMIT);
+    }
+    if ( !std::string(GIT_BRANCH).empty() ) {
+        info.natron += QString::fromUtf8(" on branch " GIT_BRANCH);
+    }
+#if defined(NATRON_CONFIG_SNAPSHOT) || defined(DEBUG)
+    // The build date is wanted in snapshot and debug builds (-Wdate-time guards the others), as in Natron -v.
+    GCC_DIAG_OFF(date-time)
+    info.natron += QString::fromUtf8(", built on " __DATE__);
+    GCC_DIAG_ON(date-time)
+#endif
+
+    // the system
+    info.os = QString::fromUtf8("%1 (%2 %3), %4")
+              .arg( QSysInfo::prettyProductName(), QSysInfo::kernelType(), QSysInfo::kernelVersion(),
+                    QSysInfo::currentCpuArchitecture() );
+    if ( QSysInfo::buildCpuArchitecture() != QSysInfo::currentCpuArchitecture() ) {
+        // e.g. an i386 build on x86_64
+        info.os += QString::fromUtf8(", %1 build").arg( QSysInfo::buildCpuArchitecture() );
+    }
+#ifdef __APPLE__
+    {
+        // under Rosetta, the process sees an x86_64 machine (uname): ask the kernel whether it is translated
+        int translated = 0;
+        size_t size = sizeof(translated);
+        if ( (sysctlbyname("sysctl.proc_translated", &translated, &size, nullptr, 0) == 0) && (translated == 1) ) {
+            info.os += QString::fromUtf8(", under Rosetta");
+        }
+    }
+#endif
+
+    // the rest, as in the Libraries tab
+    typedef std::pair<QString, QString> Item;
+    info.details.push_back( Item( QString::fromUtf8("Qt (compiled / runtime)"), appPTR->getQtVersion() ) );
+    info.details.push_back( Item( QString::fromUtf8("Python"), QString::fromUtf8(PY_VERSION) ) );
+    info.details.push_back( Item( QString::fromUtf8(QT_VERSION >= QT_VERSION_CHECK(6, 0, 0) ? "PySide6" : "PySide2"), appPTR->getPySideVersion() ) );
+    info.details.push_back( Item( QString::fromUtf8("Cairo (compiled / runtime)"), appPTR->getCairoVersion() ) );
+    info.details.push_back( Item( QString::fromUtf8("Boost"), appPTR->getBoostVersion() ) );
+    info.details.push_back( Item( QString::fromUtf8("md4c"), appPTR->getMd4cVersion() ) );
+    info.details.push_back( Item( QString::fromUtf8("Ceres"), appPTR->getCeresVersion() ) );
+    info.details.push_back( Item( QString::fromUtf8("Compiler"), compilerName() ) );
+    info.details.push_back( Item( QString::fromUtf8("RAM"), printAsRAM( getSystemTotalRAM() ) ) );
+    info.details.push_back( Item( QString::fromUtf8("CPU threads"), QString::number( QThread::idealThreadCount() ) ) );
+    const std::vector<OpenGLRendererInfo>& openGLRenderers = appPTR->getOpenGLRenderers();
+    if ( openGLRenderers.empty() ) {
+        // (the list has only the usable renderers: say why there is none, e.g. only software renderers)
+        QString reason;
+        ignore_result( appPTR->hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering, &reason) );
+        info.details.push_back( Item( QString::fromUtf8("OpenGL"), reason.isEmpty() ? QString::fromUtf8("no usable renderer") : reason ) );
+    }
+    for (const OpenGLRendererInfo& r : openGLRenderers) {
+        info.details.push_back( Item( QString::fromUtf8("OpenGL"),
+                                      QString::fromUtf8("%1 from %2, OpenGL %3, GLSL %4")
+                                      .arg( QString::fromUtf8( r.rendererName.c_str() ), QString::fromUtf8( r.vendorName.c_str() ),
+                                            QString::fromUtf8( r.glVersionString.c_str() ), QString::fromUtf8( r.glslVersionString.c_str() ) ) ) );
+    }
+    info.details.push_back( Item( QString::fromUtf8("Plug-ins"),
+                                  QString::fromUtf8("%1 loaded").arg( appPTR->getPluginsList().size() ) ) );
+    const char* const bundled[][2] = {
+        { "openfx-io", IO_GIT_COMMIT }, { "openfx-misc", MISC_GIT_COMMIT },
+        { "openfx-arena", ARENA_GIT_COMMIT }, { "openfx-gmic", GMIC_GIT_COMMIT },
+    };
+    for (const auto& b : bundled) {
+        if (b[1][0] != '\0') {
+            info.details.push_back( Item( QString::fromUtf8(b[0]), QString::fromUtf8("commit %1").arg( QString::fromUtf8(b[1]) ) ) );
+        }
+    }
+    info.details.push_back( Item( QString::fromUtf8("OCIO configuration"), ocioConfigDescription() ) );
+
+    return info;
+} // AboutWindow::versionInfo
+
+void
+AboutWindow::onCopyVersionInfoClicked()
+{
+    QApplication::clipboard()->setText( AboutInfo::toMarkdown( versionInfo() ) );
 }
 
 NATRON_NAMESPACE_EXIT

@@ -1,0 +1,60 @@
+/* ***** BEGIN LICENSE BLOCK *****
+ * This file is part of Natron <https://natrongithub.github.io/>,
+ * (C) 2018-2027 The Natron developers
+ *
+ * Natron is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * Natron is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
+ * ***** END LICENSE BLOCK ***** */
+
+#ifndef Gui_AboutInfo_h
+#define Gui_AboutInfo_h
+
+// ***** BEGIN PYTHON BLOCK *****
+// from <https://docs.python.org/3/c-api/intro.html#include-files>:
+// "Since Python may define some pre-processor definitions which affect the standard headers on some systems, you must include Python.h before any standard headers are included."
+#include <Python.h>
+// ***** END PYTHON BLOCK *****
+
+#include "Global/Macros.h"
+
+#include <utility>
+#include <vector>
+
+#include <QtCore/QString>
+
+NATRON_NAMESPACE_ENTER
+
+/**
+ * @brief The texts of the About window that need no widget (Qt Core only, so that the Tests program checks them):
+ * the version information that "Copy version info" puts in the clipboard. AboutWindow gathers the information.
+ **/
+namespace AboutInfo {
+struct VersionInfo
+{
+    /// Natron: version, development status, commit, branch (one line)
+    QString natron;
+    /// the operating system: name, version, CPU architecture (one line)
+    QString os;
+    /// the rest (Qt, Python, OpenGL, plug-ins, OCIO...), as (label, value)
+    std::vector<std::pair<QString, QString> > details;
+};
+
+/**
+ * @brief The information as a Markdown list, one "- label: value" line per item, Natron and the OS first.
+ **/
+QString toMarkdown(const VersionInfo& info);
+} // namespace AboutInfo
+
+NATRON_NAMESPACE_EXIT
+
+#endif // Gui_AboutInfo_h

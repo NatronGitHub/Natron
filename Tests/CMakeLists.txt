@@ -19,6 +19,7 @@
 set(Tests_HEADERS BaseTest.h NaNGuards_FastMath.h OfxTestPlugin.h TestUtils.h)
 set(Tests_SOURCES
     BaseTest.cpp
+    AboutInfo_Test.cpp
     AbortableRenderInfo_Test.cpp
     AlphaToColor25_Test.cpp
     AppTLS_Test.cpp
@@ -212,6 +213,8 @@ set(Tests_SOURCES
 )
 # the viewer's shader sources (only strings, no Gui dependency): Lut_Test.cpp checks the shader's curves against the CPU's
 list(APPEND Tests_SOURCES ../Gui/Shaders.cpp)
+# the texts of the About window (Qt Core only, no Gui dependency): AboutInfo_Test.cpp
+list(APPEND Tests_SOURCES ../Gui/AboutInfo.cpp)
 if(WIN32)
     # the application manifest: long paths (#2039)
     list(APPEND Tests_SOURCES ../NatronManifest.rc)
