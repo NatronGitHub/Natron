@@ -1177,11 +1177,15 @@ Settings::initializeKnobsCurveEditorColors()
 
     _gridColor =  AppManager::createKnob<KnobColor>(this, tr("Grid color"), 3);
     _gridColor->setName("curveditorGrid");
+    _gridColor->setHintToolTip( tr("The color of the grid lines of the Curve Editor, vertical (frames) and horizontal "
+                                   "(values), and of its two axes. The finer lines fade out as the Curve Editor is zoomed out.") );
     _gridColor->setSimplified(true);
     _curveEditorColorsTab->addKnob(_gridColor);
 
     _curveEditorScaleColor =  AppManager::createKnob<KnobColor>(this, tr("Scale color"), 3);
     _curveEditorScaleColor->setName("curveeditorScale");
+    _curveEditorScaleColor->setHintToolTip( tr("The color of the numbers of the Curve Editor: the frames at the bottom "
+                                               "and the values on the left.") );
     _curveEditorScaleColor->setSimplified(true);
     _curveEditorColorsTab->addKnob(_curveEditorScaleColor);
 }
@@ -1209,11 +1213,14 @@ Settings::initializeKnobsDopeSheetColors()
 
     _dopeSheetEditorScaleColor = AppManager::createKnob<KnobColor>(this, tr("Sheet scale color"), 3);
     _dopeSheetEditorScaleColor->setName("dopesheetScale");
+    _dopeSheetEditorScaleColor->setHintToolTip( tr("The color of the frame numbers at the bottom of the Dope Sheet.") );
     _dopeSheetEditorScaleColor->setSimplified(true);
     _dopeSheetEditorColorsTab->addKnob(_dopeSheetEditorScaleColor);
 
     _dopeSheetEditorGridColor = AppManager::createKnob<KnobColor>(this, tr("Sheet grid color"), 3);
     _dopeSheetEditorGridColor->setName("dopesheetGrid");
+    _dopeSheetEditorGridColor->setHintToolTip( tr("The color of the vertical grid lines of the Dope Sheet, one per frame or "
+                                                  "group of frames. The finer lines fade out as the Dope Sheet is zoomed out.") );
     _dopeSheetEditorGridColor->setSimplified(true);
     _dopeSheetEditorColorsTab->addKnob(_dopeSheetEditorGridColor);
 }

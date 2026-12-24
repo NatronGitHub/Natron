@@ -889,6 +889,15 @@ DopeSheetViewPrivate::drawScale() const
 
     // Retrieve the appropriate settings for drawing
     SettingsPtr settings = appPTR->getCurrentSettings();
+    // the grid lines in the grid color, the frame numbers in the scale color (as in the Curve Editor)
+    double gridR, gridG, gridB;
+    settings->getDopeSheetEditorGridColor(&gridR, &gridG, &gridB);
+
+    QColor gridColor;
+    gridColor.setRgbF( Image::clamp(gridR, 0., 1.),
+                       Image::clamp(gridG, 0., 1.),
+                       Image::clamp(gridB, 0., 1.) );
+
     double scaleR, scaleG, scaleB;
     settings->getDopeSheetEditorScaleColor(&scaleR, &scaleG, &scaleB);
 
@@ -937,7 +946,7 @@ DopeSheetViewPrivate::drawScale() const
             const double tickSize = ticks[i - m1] * smallTickSize;
             const double alpha = ticks_alpha(smallestTickSize, largestTickSize, tickSize);
 
-            glColor4f(scaleColor.redF(), scaleColor.greenF(), scaleColor.blueF(), alpha);
+            glColor4f(gridColor.redF(), gridColor.greenF(), gridColor.blueF(), alpha);
 
             // Draw the vertical lines belonging to the grid
             glLineWidth(1. * _screenPixelRatio);
