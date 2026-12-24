@@ -31,6 +31,7 @@
 
 #include "Global/Macros.h"
 
+#include <algorithm>
 #include <functional>
 #include <list>
 #include <map>
@@ -38,8 +39,12 @@
 
 #include <gtest/gtest.h>
 
+#include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
+#include <QEvent>
 #include <QTemporaryDir>
+#include <QThread>
 
 
 #include "Engine/AppInstance.h"
@@ -64,6 +69,37 @@ const char* const kCounters[] = {
     "Params.error.unmatchedEnd", "Params.error.endReasonMismatch", "Params.error.noReason",
     "Params.error.offMainThread",
 };
+
+// Waits until the nodes of project that are not in before are gone, delivering the queued signals of the main thread
+// meanwhile, as its event loop would; false if some are left after timeoutMs. A node destroyed (Effect.destroy()) while
+// its renders have not quit yet, e.g. a Write's scheduler thread just after a blocking render returned, stays in the
+// project, deactivated, until they have (Node::destroyNode()): a watcher thread waits for them, and its end is a queued
+// signal (GenericWatcher::taskFinished()), whose slot completes the destruction.
+bool
+waitForDeferredDestructions(const ProjectPtr& project,
+                            const NodesList& before,
+                            int timeoutMs = 30000)
+{
+    QElapsedTimer timer;
+    timer.start();
+    for (;;) {
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        bool left = false;
+        for (const NodePtr& node : project->getNodes()) {
+            if ( std::find(before.begin(), before.end(), node) == before.end() ) {
+                left = true;
+                break;
+            }
+        }
+        if (!left) {
+            return true;
+        }
+        if (timer.elapsed() >= timeoutMs) {
+            return false;
+        }
+        QThread::msleep(1);
+    }
+}
 
 class OfxInstanceChangedTest
     : public NatronTestPlugin::ParamsNodeTest
@@ -537,6 +573,8 @@ TEST_F(OfxInstanceChangedTest, ValueSetByARenderCallbackInABlockingRender)
     ASSERT_TRUE( bool(k) );
     resetCounters();
 
+    const ProjectPtr project = _node->getApp()->getProject();
+    const NodesList nodesBefore = project->getNodes();
     // the test writer (Tests/OfxTestPlugin/NatronTestPluginVersions.cpp), which writes nothing
     const std::string path = QDir( dir.path() ).filePath( QString::fromUtf8("frame_####.natrontestversion") ).toStdString();
     EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
@@ -552,6 +590,11 @@ TEST_F(OfxInstanceChangedTest, ValueSetByARenderCallbackInABlockingRender)
                      "    natronTestGenerator.destroy()\n"
                      "assert natronTestThreadsAtReturn and all(natronTestThreadsAtReturn), natronTestThreadsAtReturn\n",
                      &error, 0) ) << error;
+    // The Write's threads may still run when destroy() is called: the nodes are then destroyed once they have quit. The
+    // test waits for it, so that neither the nodes nor the watcher's thread outlive it: the queued end of the destruction
+    // stayed in the main thread's queue until the program exited, where ThreadSanitizer reported its destruction as a data
+    // race with its construction on the watcher's thread (the queue's mutex, inside libQt5Core, orders them).
+    EXPECT_TRUE( waitForDeferredDestructions(project, nodesBefore) ) << "the generator and the writer are still in the project";
     EXPECT_EQ( 12, k->getValue() );
     EXPECT_LE( 1, delta("Params.instanceChanged") ) << "the change was not handled when the render returned";
     EXPECT_EQ( delta("Params.instanceChanged"), delta("Params.instanceChanged.intFrom") );
