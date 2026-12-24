@@ -305,7 +305,10 @@ Start each line with the component it is about (``Python:``, ``Viewer:``,
 A line without a ``#NNN`` reference gets the number of its pull request. The
 plug-in repositories' pull requests (openfx-io, openfx-misc, openfx-arena,
 openfx-gmic) carry the same section, with ``Plugins:`` lines such as
-``- ReadFFmpeg: ... (openfx-io#NNN)``. In them, a bare ``#NNN`` is an issue of
+``- ReadFFmpeg: ... (openfx-io#NNN)``; their lines under ``Changes`` or
+``New features`` (or an alias, such as ``Fixed`` or ``Added``) go to
+``Plugins`` too, and only their ``Known issues`` lines stay under that
+heading. In them, a bare ``#NNN`` is an issue of
 that repository and becomes ``openfx-io#NNN``: write a Natron reference as
 ``Natron#NNN``. openfx-gmic's ``CHANGELOG.md`` and openfx-arena's
 ``ChangeLog.md`` are updated from these lines when a pre-release is tagged;

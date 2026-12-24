@@ -40,7 +40,9 @@ parsed are reported.
 
 Natron's CHANGELOG.md also lists the plug-in repositories' changes: --extra-repo
 collects their merged PRs too (base branch master by default). Their lines
-go to the Plugins section unless they name another heading; a bare "#NNN"
+go to the Plugins section, those under Changes or New features (or an
+alias, such as Fixed or Added) too; their Known issues lines stay under Known
+issues, and a heading that CHANGELOG.md doesn't have is reported. A bare "#NNN"
 in them becomes "<repo>#NNN" (e.g. "openfx-io#343"; a Natron reference is
 written "Natron#NNN" there), and a line with no reference gets
 " (<repo>#<PR number>)" appended.
@@ -138,6 +140,10 @@ HEADING_ALIASES = {
     'behavior changes': 'Changes',
     'plug-ins': PLUGINS_HEADING,
 }
+# The headings whose lines go to the Plugins section when a plug-in
+# repository's PR names them: a plug-in's change or new feature is listed
+# with its plug-in. Its known issues stay under Known issues.
+_PLUGIN_REPO_TO_PLUGINS = ('changes', 'new features')
 
 
 @dataclasses.dataclass
@@ -620,7 +626,9 @@ def collect(prs: Sequence[PullRequest], changelog: str,
         for entry in section.entries:
             text = with_reference(entry.text, pr.repo, pr.number)
             heading = entry.heading
-            if heading is None and pr.repo != MAIN_REPO:
+            if pr.repo != MAIN_REPO and (
+                    heading is None or
+                    heading.casefold() in _PLUGIN_REPO_TO_PLUGINS):
                 heading = PLUGINS_HEADING
             if heading is None:
                 problems.append(Problem(pr.label,
