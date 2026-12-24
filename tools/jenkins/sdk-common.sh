@@ -141,7 +141,6 @@ fi
 # Natron mirror of the SDK source tarballs (on SourceForge): build-Linux-sdk.sh only uses it when
 # every other source of a package fails (see download_urls() there)
 THIRD_PARTY_SRC_URL=https://sourceforge.net/projects/natron/files/Third_Party/Sources
-THIRD_PARTY_BIN_URL=https://natrongithub.github.io/files/bin
 
 # pip, and the setuptools, wheel and packaging (which wheel needs) of the SDK's Python
 # (pkg/python3.sh) and of the Python bundled with Natron (build-{Linux,OSX,Windows}-installer.sh,
