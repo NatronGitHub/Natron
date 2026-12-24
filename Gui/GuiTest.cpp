@@ -2531,7 +2531,8 @@ PyMethodDef guiTestMethods[] = {
     { "restartRenderTask", py_restartRenderTask, METH_VARARGS,
       "restartRenderTask(nodeName)\n"
       "Restarts the Progress panel task of the render of the node of that fully qualified name, as its Restart button "
-      "does: a finished task renders its frame range again, a paused one goes on. ValueError if the node has no task." },
+      "does: a finished task renders its frame range again, a paused one goes on from the first frame of the task that "
+      "was not rendered. ValueError if the node has no task." },
     { "renderTaskMessage", py_renderTaskMessage, METH_VARARGS,
       "renderTaskMessage(nodeName) -> str\n"
       "The Task column of the Progress panel task of the render of the node of that fully qualified name: the file "

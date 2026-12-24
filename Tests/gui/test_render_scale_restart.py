@@ -1,7 +1,9 @@
 # Renders at a render scale in the GUI (#2413): GuiApp.renderBlocking() takes the render scale of App.render(), as an
 # argument, a keyword argument and the fifth item of a task; and the Restart button of the Progress panel renders a
 # task again at its own render scale, also when it rendered in a separate process (the scale used to be read from the
-# render engine of this process, which a separate process never uses: the restart then wrote full-size images).
+# render engine of this process, which a separate process never uses: the restart then wrote full-size images). The
+# Restart button of a finished task renders all its frames again (it used to go on from the last frame rendered, which
+# with a frame step is not the last frame of the task).
 # The test writer of Tests/OfxTestPlugin/NatronTestPluginScaledWriter.cpp writes the image it gets to a PGM file, whose
 # size the test reads back: its File at scale 1, its Proxy File at another scale (an empty Proxy File fails such a
 # render, renderBlocking() included). About 20 s (two render processes).
@@ -152,7 +154,22 @@ try:
     check(written == expected, "app.render(writer, -3, -1) with a separate process wrote %s, not %s"
           % (", ".join(written[:5]), ", ".join(expected)))
     p.set(False)
-    print("render scale: renderBlocking() and the restarts of the Progress panel keep the scale")
+
+    # the restart of a finished task renders all its frames again: with a frame step, the last frame rendered (7) is
+    # not the last frame of the task (9); a "#" in the file name of the test writer is the frame number
+    writer = make_writer("StepWriter")
+    writer.getParam("filename").set(os.path.join(tmpDir, "StepWriter.#.pgm"))
+    frames = [os.path.join(tmpDir, "StepWriter.%d.pgm" % frame) for frame in (1, 4, 7)]
+    app.render(writer, 1, 9, 3)
+    for path in frames:
+        wait_written(path, "app.render(writer, 1, 9, 3)")
+    for path in frames:
+        remove(path)
+    NatronGuiTest.restartRenderTask("StepWriter")
+    wait_written(frames[0], "the restart of a task with a frame step")
+    missing = [os.path.basename(path) for path in frames if not os.path.exists(path)]
+    check(not missing, "the restart of a finished task did not render %s again" % ", ".join(missing))
+    print("render scale: renderBlocking() and the restarts of the Progress panel keep the scale and the frames")
 finally:
     setting = natron.getSettings().getParam("renderNewProcess")
     if setting is not None:

@@ -427,7 +427,8 @@ during a test.
 
    Restart the Progress panel task of the render of the node *nodeName* (its fully qualified
    name), as its Restart button does: a finished task renders its frame range again, a paused one
-   goes on from the frame where it stopped. Raise :class:`ValueError` if the node has no task.
+   goes on from the first frame of the task that was not rendered. Raise :class:`ValueError` if
+   the node has no task.
 
 .. function:: renderTaskMessage(nodeName)
 
