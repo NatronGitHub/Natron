@@ -22,17 +22,19 @@ the lines may start with "*" instead of "-".
 
 The script finds the PRs merged into the base branch since the last
 collection, in merge order, with one paginated `gh pr list` query per
-repository, parses their CHANGELOG sections and adds the lines to the
-matching sections of the topmost version of CHANGELOG.md. A line with no
-"#NNN" reference gets " #<PR number>" appended. The lines of a PR whose
-section says "none", or that has an internal label (INTERNAL_LABELS), are
-dropped. Then, in every section of that version, the lines that differ only
-by their trailing references are merged into one, and the lines are grouped
-by component (the text before their first ":", see COMPONENTS), or by bundle
-and plug-in in the Plugins section; a section with sub-headings or
-paragraphs is left as it is, with the new lines at its end. PRs without a
-CHANGELOG section, lines under a heading that CHANGELOG.md doesn't have, and
-lines that can't be parsed are reported.
+repository, completed by the pull requests of the branch's commits (one
+paginated GraphQL query: GitHub's search index misses some PRs). It parses
+their CHANGELOG sections and adds the lines to the matching sections of the
+topmost version of CHANGELOG.md. A line with no "#NNN" reference gets
+" #<PR number>" appended. The lines of a PR whose section says "none", or
+that has an internal label (INTERNAL_LABELS), are dropped. Then, in every
+section of that version, the lines that differ only by their trailing
+references are merged into one, and the lines are grouped by component (the
+text before their first ":", see COMPONENTS), or by bundle and plug-in in
+the Plugins section; a section with sub-headings or paragraphs is left as it
+is, with the new lines at its end. PRs without a CHANGELOG section, lines
+under a heading that CHANGELOG.md doesn't have, and lines that can't be
+parsed are reported.
 
 Natron's CHANGELOG.md also lists the plug-in repositories' changes: --extra-repo
 collects their merged PRs too (base branch master by default). Their lines
@@ -731,11 +733,18 @@ def resolve_since(since: Optional[str], ref: str, changelog_path: str,
     return {repo: when for repo in repos}
 
 
-def fetch_merged_prs(repo: str, base: str, since: datetime.datetime,
-                     limit: int) -> List[PullRequest]:
-    """Returns the PRs of repo merged into base after since, in merge order.
+def _pull_request(raw: dict, repo: str) -> PullRequest:
+    return PullRequest(repo, raw['number'], raw['body'] or '',
+                       raw['mergedAt'],
+                       tuple(label['name'] for label in raw['labels']))
 
-    Uses a single `gh pr list` search, which gh paginates.
+
+def search_merged_prs(repo: str, base: str, since: datetime.datetime,
+                      limit: int) -> List[PullRequest]:
+    """Returns the PRs that GitHub's search finds merged into base after since.
+
+    Uses a single `gh pr list` search, which gh paginates. The search index
+    can miss PRs: see history_merged_prs().
     """
     stamp = since.strftime('%Y-%m-%dT%H:%M:%SZ')
     raw = json.loads(_run([
@@ -745,9 +754,91 @@ def fetch_merged_prs(repo: str, base: str, since: datetime.datetime,
     if len(raw) >= limit:
         print(f'warning: {repo}: got {limit} PRs, the --limit; some may be '
               'missing', file=sys.stderr)
-    prs = [PullRequest(repo, p['number'], p['body'] or '', p['mergedAt'],
-                       tuple(label['name'] for label in p['labels']))
-           for p in raw if to_utc(p['mergedAt']) > since]
+    return [_pull_request(p, repo) for p in raw
+            if to_utc(p['mergedAt']) > since]
+
+
+# How far before the starting point the history is read (history_merged_prs).
+HISTORY_MARGIN = datetime.timedelta(days=2)
+# The PRs of the commits of a branch, newest first, 100 commits a page.
+_HISTORY_QUERY = '''
+query($owner: String!, $name: String!, $ref: String!, $since: GitTimestamp!,
+      $endCursor: String) {
+  repository(owner: $owner, name: $name) {
+    ref(qualifiedName: $ref) {
+      target {
+        ... on Commit {
+          history(first: 100, since: $since, after: $endCursor) {
+            pageInfo { hasNextPage endCursor }
+            nodes {
+              associatedPullRequests(first: 25) {
+                nodes { number baseRefName state mergedAt }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+'''
+
+
+def history_merged_prs(repo: str, branch: str,
+                       since: datetime.datetime) -> List[int]:
+    """Returns the numbers of the PRs of branch's commits merged after since.
+
+    Reads the commits from HISTORY_MARGIN before since (a commit made before
+    its PR was merged, as a merge queue's, may be older than the merge) and
+    each one's pull requests, which also finds the rebase-merged PRs, whose
+    commits name none.
+    """
+    owner, name = repo.split('/')
+    stamp = (since - HISTORY_MARGIN).strftime('%Y-%m-%dT%H:%M:%SZ')
+    lines = _run([
+        'gh', 'api', 'graphql', '--paginate', '-F', f'owner={owner}',
+        '-F', f'name={name}', '-F', f'ref=refs/heads/{branch}',
+        '-F', f'since={stamp}', '-f', f'query={_HISTORY_QUERY}', '--jq',
+        '.data.repository.ref.target.history.nodes[]'
+        '.associatedPullRequests.nodes[]'
+        ' | "\\(.number)\\t\\(.baseRefName)\\t\\(.state)\\t\\(.mergedAt)"'])
+    numbers: List[int] = []
+    for line in lines.splitlines():
+        number, base, state, merged_at = line.split('\t')
+        if (state == 'MERGED' and base == branch and to_utc(merged_at) > since
+                and int(number) not in numbers):
+            numbers.append(int(number))
+    return numbers
+
+
+def view_pr(repo: str, number: int) -> PullRequest:
+    """Returns PR number of repo, as `gh pr view` gives it."""
+    try:
+        raw = json.loads(_run(['gh', 'pr', 'view', str(number), '-R', repo,
+                               '--json', 'number,body,mergedAt,labels']))
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(
+            f'error: {reference_prefix(repo)}#{number}: gh pr view failed: '
+            f'{(error.stderr or "").strip()}') from None
+    return _pull_request(raw, repo)
+
+
+def fetch_merged_prs(repo: str, base: str, since: datetime.datetime,
+                     limit: int) -> List[PullRequest]:
+    """Returns the PRs of repo merged into base after since, in merge order.
+
+    Takes GitHub's search results, and adds the PRs of the branch's commits
+    that the search left out (its index misses some), with a note.
+    """
+    prs = search_merged_prs(repo, base, since, limit)
+    found = {p.number for p in prs}
+    for number in history_merged_prs(repo, base, since):
+        if number not in found:
+            pr = view_pr(repo, number)
+            print(f'note: {pr.label}: not in GitHub\'s search results, '
+                  'taken from the history of the branch', file=sys.stderr)
+            prs.append(pr)
+            found.add(number)
     return sorted(prs, key=lambda p: to_utc(p.merged_at))
 
 
