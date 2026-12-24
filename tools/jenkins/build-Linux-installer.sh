@@ -705,6 +705,11 @@ done
 # installPlugin skips a missing bundle: the package must have them all (#2281)
 "$CWD"/check-plugin-bundles.sh "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron"
 
+# Nothing that the package ships may be past its VFX Reference Platform cap (G49: Python, Boost,
+# NumPy, OpenEXR, Imath, OpenColorIO), read from the names of its files,
+# the plug-ins' Libraries included
+python3 -I "$CWD"/../vfx_caps.py package --platform linux "${TMP_PORTABLE_DIR}"
+
 # Generate documentation
 bash "$CWD"/gen-natron-doc.sh
 

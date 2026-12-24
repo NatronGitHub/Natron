@@ -68,6 +68,9 @@ import traceback
 import urllib.request
 import zipfile
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import vfx_caps  # noqa: E402  (next to this file)
+
 TOOLS_DIR = pathlib.Path(__file__).resolve().parent
 MACPORTS_DIR = TOOLS_DIR / 'MacPorts'
 MINGW_DIR = TOOLS_DIR / 'MINGW-packages'
@@ -75,14 +78,16 @@ MACPORTS_URL = 'https://github.com/macports/macports-ports'
 MSYS2_URL = 'https://github.com/msys2/MINGW-packages'
 
 # The highest version series allowed by the VFX Reference Platform
-# (https://vfxplatform.com/#reference-platform) for the components that it lists and that the
-# overlays have, with the overlays they apply to. The year follows the calendar year of the
-# branch's next release (CY2027 for 2.6). Qt is not in the table: RB-2.6 keeps Qt 5, whose
-# packages (MacPorts qt5, MSYS2 qt5-base) stay on 5.15 for good.
-VFX_PLATFORM_YEAR = 'CY2027'
-VFX_CAPS = {
-    'OpenColorIO': ('2.6', ('MacPorts graphics/opencolorio',)),
-}
+# (https://vfxplatform.com/#reference-platform), from vfx_caps.CAPS, for the components that it
+# lists and that the overlays have, with the overlays they apply to. Qt is not in the table: RB-2.6
+# keeps Qt 5, whose packages (MacPorts qt5, MSYS2 qt5-base) stay on 5.15 for good.
+VFX_PLATFORM_YEAR = vfx_caps.VFX_PLATFORM_YEAR
+VFX_CAPS = {component: (vfx_caps.CAPS[component], overlays) for component, overlays in {
+    'OpenColorIO': ('MacPorts graphics/opencolorio',),
+    'NumPy': ('MacPorts python/py-numpy',),
+    'Python': ('MacPorts lang/python311', 'MacPorts lang/python313'),
+    'Boost': ('MSYS2 mingw-w64-boost',),
+}.items()}
 
 # The published package repositories that CI installs (natron_repo_install_overrides,
 # .github/workflows/install_natron_pacman_repo.sh), by MSYS2 environment: the zip name for the
@@ -201,14 +206,7 @@ def macports_vercmp(a: tuple[str, int], b: tuple[str, int]) -> int:
     return rpmvercmp(a[0], b[0]) or (a[1] > b[1]) - (a[1] < b[1])
 
 
-def exceeds_cap(version: str, cap: str) -> bool:
-    """Tells whether a version is past a version series ("2.6" caps 2.6.x, "2023" 2023.x).
-
-    A pacman epoch ("1:") is not part of the version series.
-    """
-    parts = re.findall(r'\d+', re.sub(r'^\d+:', '', version))
-    series = '.'.join(parts[:len(cap.split('.'))])
-    return bool(series) and rpmvercmp(series, cap) > 0
+exceeds_cap = vfx_caps.exceeds_cap
 
 
 def _expand(value: str, variables: dict[str, str]) -> str:
