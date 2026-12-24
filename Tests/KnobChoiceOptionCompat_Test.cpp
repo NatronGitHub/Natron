@@ -24,12 +24,26 @@
 
 #include "Global/Macros.h"
 
+#include <sstream>
 #include <string>
 
 #include <gtest/gtest.h>
 
+#include <boost/archive/xml_iarchive.hpp>
+#include <boost/archive/xml_oarchive.hpp>
+
+#include "Engine/AppInstance.h"
+#include "Engine/AppManager.h"
+#include "Engine/CreateNodeArgs.h"
 #include "Engine/ImagePlaneDesc.h"
 #include "Engine/KnobSerialization.h"
+#include "Engine/KnobTypes.h"
+#include "Engine/Node.h"
+#include "Engine/NodeSerialization.h"
+#include "Engine/Project.h"
+#include "Engine/ProjectSerialization.h"
+
+#include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
 
@@ -91,4 +105,69 @@ TEST(KnobChoiceOptionCompat, PremultUnpremultNonePre23)
     }
     EXPECT_EQ(std::string(), converted("net.sf.openfx.Premult", "maskChannel", "None") );
     EXPECT_EQ(std::string(), converted("net.sf.openfx.MergePlugin", "premultChannel", "None") );
+}
+
+// The conversions of the projects of Natron 2.2 and older also run outside a project load: a paste, a preset or a
+// PyPlug loads a node there, where the project version is unknown (-1, which every conversion matches) or that of the
+// last project loaded (2.2 after a Natron 2.2 project). An IDistort that Natron 2.6 saved with its Alpha Channel on a
+// layer of a file named "UV" ("UV.a", which the menu doesn't have without the input) keeps that option there, as in
+// the load of its project: before, it got the color plane's alpha.
+TEST(KnobChoiceOptionCompat, NodeOfNatron26KeepsItsOptionOutsideAProjectLoad)
+{
+    if ( !NatronTest::requirePlugins({ "net.sf.openfx.IDistort" }, "openfx-misc") ) {
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    // (the version of the last project loaded is restored at the end)
+    struct RestoreInfo
+    {
+        AppInstancePtr app;
+        ProjectBeingLoadedInfo info;
+        ~RestoreInfo() { app->setProjectBeingLoadedInfo(info); }
+    } restore { app, app->getProjectBeingLoadedInfo() };
+    NatronTest::NodeScope nodes;
+    std::string xml;
+    {
+        NodePtr node = nodes.create("net.sf.openfx.IDistort");
+        ASSERT_TRUE( bool(node) );
+        KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("channelA") );
+        ASSERT_TRUE( bool(knob) );
+        knob->setValue( (knob->getDefaultValue(0) == 0) ? 1 : 0 ); // (not the default, so that it is saved)
+        const std::string saved = knob->getActiveEntry().id;
+        ASSERT_FALSE( saved.empty() );
+        xml = NatronTest::saveNode(node);
+        // the option of a layer "UV" of a file
+        const std::size_t name = xml.find("<Name>channelA</Name>");
+        ASSERT_NE(std::string::npos, name);
+        const std::string label = "<ChoiceLabel>" + saved + "</ChoiceLabel>";
+        const std::size_t at = xml.find(label, name);
+        ASSERT_NE(std::string::npos, at) << xml;
+        xml.replace( at, label.size(), "<ChoiceLabel>UV.a</ChoiceLabel>" );
+    }
+    struct Case
+    {
+        const char* name;
+        int major, minor;
+    };
+    const Case cases[] = {
+        { "no project loaded", -1, -1 },
+        { "after a project of Natron 2.2", 2, 2 },
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        ProjectBeingLoadedInfo info;
+        info.vMajor = c.major;
+        info.vMinor = c.minor;
+        info.vRev = (c.major < 0) ? -1 : 0;
+        app->setProjectBeingLoadedInfo(info);
+        CreateNodeArgs args( "net.sf.openfx.IDistort", app->getProject() );
+        args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+        args.setProperty<NodeSerializationPtr>( kCreateNodeArgsPropNodeSerialization, NatronTest::loadNode(xml) );
+        args.setProperty<bool>(kCreateNodeArgsPropSilent, true);
+        NodePtr loaded = nodes.add( app->createNode(args) );
+        ASSERT_TRUE( bool(loaded) );
+        KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( loaded->getKnobByName("channelA") );
+        ASSERT_TRUE( bool(knob) );
+        EXPECT_EQ( std::string("UV.a"), knob->getActiveEntry().id );
+    }
 }

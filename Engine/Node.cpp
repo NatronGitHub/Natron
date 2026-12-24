@@ -2177,8 +2177,15 @@ Node::loadKnob(const KnobIPtr & knob,
                     int id = isChoice->choiceRestorationId(choiceSerialized, optionID);
                     if (id < 0) {
                         // no luck, try the filters, which know the saved name (e.g. "Source_channels" of a
-                        // channel selector, which filterKnobNameCompat() may have renamed)
-                        filterKnobChoiceOptionCompat(getPluginID(), pluginMajorVersion, pluginMinorVersion, projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, (*it)->getName(), &optionID);
+                        // channel selector, which filterKnobNameCompat() may have renamed). A knob that Natron 2.6
+                        // or later saved (its serialization version) doesn't get the filters of older projects: a
+                        // paste, a preset or a PyPlug loads it outside a project load, where the project version is
+                        // unknown (-1, which every filter matches) or that of the last project loaded
+                        const bool savedBy26 = ( (*it)->_version >= KNOB_SERIALIZATION_NATRON26 ) &&
+                                               ( (projectInfos.vMajor < 2) || ( (projectInfos.vMajor == 2) && (projectInfos.vMinor < 6) ) );
+                        filterKnobChoiceOptionCompat(getPluginID(), pluginMajorVersion, pluginMinorVersion,
+                                                     savedBy26 ? 2 : projectInfos.vMajor, savedBy26 ? 6 : projectInfos.vMinor,
+                                                     savedBy26 ? 0 : projectInfos.vRev, (*it)->getName(), &optionID);
                         id = isChoice->choiceRestorationId(choiceSerialized, optionID);
                     }
                     if ( ( (id < 0) || (isChoice->getEntryID_mt_safe(id) != optionID) ) && !optionID.empty() &&
