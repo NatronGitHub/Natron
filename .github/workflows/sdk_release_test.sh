@@ -355,7 +355,9 @@ case "$1 $2" in
         del "$n"
         [ "$n" != "${FAKE_FAIL_UPLOAD:-}" ] || exit 1
         echo "upload $n" >> "$FAKE_REL.log"
-        id=$(( $(wc -l < "$FAKE_REL") + 100 + RANDOM ))
+        # a new id, never given before (above the last one given and every id in the release)
+        id=$(awk -v c="$(cat "$FAKE_REL.id" 2> /dev/null || echo 100)" '$1 > c { c = $1 } END { print c + 1 }' "$FAKE_REL")
+        echo "$id" > "$FAKE_REL.id"
         echo "$id $n $(head -1 "$f")" >> "$FAKE_REL"
     done ;;
 "api -X")
