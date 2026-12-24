@@ -40,11 +40,13 @@ Overview
      - by hand; pushes to RB-2.6 that change ``tools/sdk-pins.txt``
      - the Rocky Linux 9 SDK image and its pin lines; on a pin change, the
        ``linux-sdk`` release (`The SDK image`_)
-   * - *macOS x86_64 DMG* (``macos_x86_64.yml``, ``macos_dmg.yml``)
+   * - *macOS x86_64 DMG* (``macos_x86_64.yml``, ``macos_dmg.yml``,
+       ``macos_dmg_publish.yml``)
      - Sunday 05:17 UTC; by hand; pre-release tags
      - the x86_64 DMG with the pinned SDK, Natron-Tests on it, the
        ``natron_testing`` pre-release
-   * - *macOS arm64 DMG* (``macos_arm64.yml``, ``macos_dmg.yml``)
+   * - *macOS arm64 DMG* (``macos_arm64.yml``, ``macos_dmg.yml``,
+       ``macos_dmg_publish.yml``)
      - Sunday 05:47 UTC; by hand; pre-release tags
      - the arm64 DMG with the pinned SDK, Natron-Tests on it, the
        ``natron_testing`` pre-release
@@ -599,7 +601,7 @@ each manual run, each package workflow replaces its own assets
   and aarch64), ``Natron-RB-2.6-Linux-<arch>-commits.txt`` (the commits of
   Natron and of the bundled plug-ins) and, last, ``natron_testing-commit.txt``
   (the Natron commit; the tag itself doesn't move);
-- ``macos_arm64.yml`` and ``macos_x86_64.yml``:
+- ``macos_arm64.yml`` and ``macos_x86_64.yml`` (through ``macos_dmg_publish.yml``):
   ``Natron-RB-2.6-macOS-arm64.dmg`` and ``Natron-RB-2.6-macOS-x86_64.dmg``;
 - ``build_installer.yml``: ``Natron-RB-2.6-Windows-<arch>-Setup.exe`` and
   ``Natron-RB-2.6-Windows-<arch>.zip`` (x86_64 and arm64);
@@ -988,7 +990,10 @@ Every macOS release DMG is built on GitHub: ``macos_arm64.yml`` builds the
 arm64 DMG on ``macos-15`` runners and ``macos_x86_64.yml`` the x86_64 DMG on
 ``macos-15-intel`` runners, both for macOS 14.0, with a MacPorts and OSMesa
 SDK built for macOS 14.0. Both call ``macos_dmg.yml`` with their architecture
-and runners:
+and runners (steps 1 to 3 below), then ``macos_dmg_publish.yml`` with their
+architecture (the macOS 15 tests of step 3, and steps 4 and 5), apart from
+``macos_dmg.yml`` because ``macos_sdk_build.yml`` also calls that one, and its
+DMGs are never published:
 
 - *Runners.* The build runner is pinned (``macos-15``, never ``macos-latest``)
   and is at most one macOS release above the deployment target, with Xcode
@@ -1070,18 +1075,21 @@ and runners:
    agent can't reach the window server, and restarting it doesn't help. The
    GUI job's results are the artifact ``Natron-macOS-x86_64-gui-tests``
    (``<dmg>-gui-plugins-<repository>.*``); both jobs must pass.
-   ``test-macos15`` (in ``macos_arm64.yml`` and ``macos_x86_64.yml``) then runs
-   the same tests on macOS 15, with results named ``<dmg>-macos15-tests.txt``
-   etc., once the DMG is built, even when the tests on the latest macOS
-   failed. The ``macos15`` job (``wait_for_job.sh``, on a Linux runner) is its
-   verdict: it fails if the tests ran on a runner and failed, and passes if
-   they passed or if the job got no runner (none assigned after 3 hours on
-   arm64, 2.5 hours on x86_64, which leaves the tests time to run within the
-   gate's 350 minutes, under GitHub's 6-hour job limit; or the job ended without one). It polls the job instead of
-   needing it, so publishing doesn't wait for a job queued for want of a
-   runner; its late result, if any, is ignored. The run itself stays open
-   until that job runs or GitHub drops it (up to 24 hours), which only delays
-   the next run of the same event on the same ref (``concurrency``).
+   ``test-macos15`` (in ``macos_dmg_publish.yml``, which ``macos_arm64.yml``
+   and ``macos_x86_64.yml`` call with their architecture after
+   ``macos_dmg.yml``) then runs the same tests on macOS 15, with results
+   named ``<dmg>-macos15-tests.txt`` etc., once the DMG is built, even when
+   the tests on the latest macOS failed. The ``macos15`` job
+   (``wait_for_job.sh``, on a Linux runner) is its verdict: it fails if the
+   tests ran on a runner and failed, and passes if they passed or if the job
+   got no runner (none assigned after 3 hours on arm64, 2.5 hours on x86_64,
+   which leaves the tests time to run within the gate's 350 minutes, under
+   GitHub's 6-hour job limit; or the job ended without one). It polls the job
+   instead of needing it, so publishing doesn't wait for a job queued for
+   want of a runner; its late result, if any, is ignored. The run itself
+   stays open until that job runs or GitHub drops it (up to 24 hours), which
+   only delays the next run of the same event on the same ref
+   (``concurrency``).
 4. **release**: on pre-release tags only, if ``macos15`` passed, the DMG and
    the test results are attached to the GitHub pre-release.
 5. **natron_testing**: on RB-2.6, weekly and by hand, if ``macos15`` passed,

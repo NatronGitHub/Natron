@@ -1,0 +1,215 @@
+name: macOS DMG publishing
+
+# What follows the build of the macOS DMG of one architecture (macos_dmg.yml), once it is built:
+# its tests on macOS 15, and its publishing. Called by macos_arm64.yml and macos_x86_64.yml with
+# their architecture, after their build job (macos_dmg.yml), whatever its tests gave, as long as
+# the DMG was built. Not part of macos_dmg.yml, which macos_sdk_build.yml also calls, with read
+# permissions only: these jobs need contents: write, and must never run for an SDK build.
+#
+# test-macos15, macos15: Natron-Tests on macOS 15 as well, after the latest runner's (in
+#   macos_dmg.yml): nice-to-have when GitHub has no runner for it, blocking when it runs. The
+#   macos15 job is its verdict, which release and natron_testing need: it fails if the tests
+#   failed (known failures excepted, as in macos_dmg.yml), and passes if they passed or if the job
+#   got no runner (none assigned after queue_minutes, or completed without one; wait_for_job.sh).
+#   It polls the job instead of needing it: a job that needs a queued job waits for it, up to
+#   GitHub's 24 hours.
+# release (pre-release tags only): the DMG and the test results attached to the GitHub release.
+# natron_testing (RB-2.6, weekly and on-demand runs whose tests passed): the DMG and the test
+#   results replace those of the rolling natron_testing pre-release, and are added, dated, to
+#   the natron-weekly pre-release (30 days, #2156).
+on:
+  workflow_call:
+    inputs:
+      arch:
+        description: 'x86_64 or arm64'
+        type: string
+        required: true
+      runner:
+        description: 'The macOS 15 runner of the tests on macOS 15'
+        type: string
+        required: true
+      queue_minutes:
+        description: 'How long the macOS 15 tests may wait for a runner before they count as having none (wait_for_job.sh); the tests must still fit in the 350 minutes of macos15'
+        type: number
+        required: true
+      build_ok:
+        description: 'Whether the build job (macos_dmg.yml: the DMG and its tests on the latest runner) succeeded: release and natron_testing need it'
+        type: boolean
+        required: true
+      sdk:
+        description: 'The SDK that built the DMG (macos_dmg.yml), for the build key'
+        type: string
+        required: true
+      key_inputs:
+        description: 'The NAME=VALUE lines of the build key (natron_key.yml)'
+        type: string
+        required: true
+      build_date:
+        description: 'The date of the build key (natron_key.yml, YYYYMMDD), for publish_weekly.sh'
+        type: string
+        required: true
+      natron_tests_ref:
+        description: 'The Natron-Tests branch, tag or full commit SHA to test with on macOS 15 (natron_key.yml resolves it)'
+        type: string
+        required: true
+      natron_tests_master:
+        description: 'Whether the caller tests with Natron-Tests master (not a natron_tests_ref under test): natron_testing publishes only then'
+        type: boolean
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  # (both: run whatever the caller's build gave, as the caller's publish job does)
+  test-macos15:
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/macos_dmg_tests.yml
+    with:
+      artifact: Natron-macOS-${{ inputs.arch }}-dmg
+      runner: ${{ inputs.runner }}
+      results: Natron-macOS-${{ inputs.arch }}-macos15-tests
+      name_suffix: -macos15
+      natron_tests_ref: ${{ inputs.natron_tests_ref }}
+
+  macos15:
+    name: Natron-Tests on macOS 15 (or no runner)
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    # below GitHub's 6 hours: queue_minutes in the queue at most (see the callers), then the rest
+    # for the tests; a gate that times out blocks, as a failure does
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/workflows/wait_for_job.sh
+          sparse-checkout-cone-mode: false
+      - name: Wait for Natron-Tests on ${{ inputs.runner }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          JOB: Natron-Tests on the DMG (${{ inputs.runner }})
+          QUEUE_MINUTES: ${{ inputs.queue_minutes }}
+        run: .github/workflows/wait_for_job.sh "$JOB" "$QUEUE_MINUTES"
+
+  release:
+    name: Attach to the release
+    needs: macos15
+    # pre-release tags only (the push trigger), not a workflow_dispatch run on a tag
+    if: ${{ !cancelled() && inputs.build_ok && needs.macos15.result == 'success' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows/attach_to_prerelease.sh
+            tools/license/source-archive.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: Natron-macOS-${{ inputs.arch }}-{dmg,tests,macos15-tests}
+          merge-multiple: true
+          path: assets
+      # the directions to the DMG's source (macos_dmg.yml), apart: source-archive.sh archives the directory
+      - uses: actions/download-artifact@v8
+        with:
+          name: Natron-macOS-${{ inputs.arch }}-sources
+          path: sources
+
+      - name: Upload the assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -l assets
+          # as linux_packages.yml: the DMG, <dmg>-tests.txt, -tests-summary.txt and -unit_tests_failures.zip
+          shopt -s nullglob
+          .github/workflows/attach_to_prerelease.sh -S sources "$TAG" assets/*.dmg assets/*-tests.txt assets/*-tests-summary.txt assets/*-unit_tests_failures.zip
+
+  # RB-2.6, weekly and on demand only (never pull requests, tags or other branches): replace the
+  # macOS assets of this architecture on the rolling natron_testing pre-release under stable names
+  # (attach_to_prerelease.sh -r; see "The natron_testing pre-release" in
+  # Documentation/source/maintainers/github-builds.rst): Natron-<branch>-macOS-<arch>.dmg, its
+  # .sha256 and -commit.txt, and its Natron-Tests results, -tests-summary.txt, -tests.txt and
+  # -tests-failures.zip (with its .sha256). The DMG is published only if its tests passed (known
+  # failures excepted) with Natron-Tests master (not a natron_tests_ref under test), and always
+  # with its test results, so that the results on the release are those of the DMG there. The
+  # release notes are never changed.
+  natron_testing:
+    name: Publish to natron_testing
+    needs: macos15
+    # build_ok: macos_dmg.yml succeeds only if its dmg and test jobs (and test-gui, for x86_64)
+    # passed; macos15, if the macOS 15 tests passed or got no runner
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/RB-2.6' && inputs.natron_tests_master && inputs.build_ok && needs.macos15.result == 'success' }}
+    runs-on: ubuntu-latest
+    # one natron_testing publish of the calling workflow at a time (github.workflow is the
+    # caller's; never a group shared with the other package workflows, which publish other assets)
+    concurrency:
+      group: natron_testing-${{ github.workflow }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows/attach_to_prerelease.sh
+            .github/workflows/publish_weekly.sh
+            .github/workflows/version_feed.sh
+            Global/Macros.h
+            .github/workflows/sdk_release.sh
+            tools/jenkins/macos-release.sh
+            tools/license/source-archive.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: Natron-macOS-${{ inputs.arch }}-{dmg,tests,macos15-tests}
+          merge-multiple: true
+          path: assets
+      - uses: actions/download-artifact@v8
+        with:
+          name: Natron-macOS-${{ inputs.arch }}-sources
+          path: sources
+
+      - name: Replace the natron_testing assets, add the dated ones to natron-weekly
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ARCH: ${{ inputs.arch }}
+          SDK: ${{ inputs.sdk }}
+          KEY_INPUTS: ${{ inputs.key_inputs }}
+          BUILD_DATE: ${{ inputs.build_date }}
+        run: |
+          ls -l assets
+          shopt -s nullglob
+          dmgs=(assets/*-"$ARCH".dmg)
+          [ ${#dmgs[@]} = 1 ] || { echo "Error: ${#dmgs[@]} $ARCH DMGs, not 1"; exit 1; }
+          build=$(basename "${dmgs[0]}" .dmg)
+          for f in "assets/$build-tests-summary.txt" "assets/$build-tests.txt"; do
+            [ -f "$f" ] || { echo "Error: no $f"; exit 1; }
+          done
+          failures=()
+          [ ! -f "assets/$build-unit_tests_failures.zip" ] || failures=("assets/$build-unit_tests_failures.zip")
+          # the build key, recorded only (the callers never skip), uploaded last
+          # (the inputs of the key job, plus the SDK and osmesa-install)
+          printf '%s\n' "$KEY_INPUTS" "sdk.macos-$ARCH=$SDK" \
+            "osmesa=$(sed -n 's/^NATRON_OSMESA_INSTALL_COMMIT=//p' tools/jenkins/macos-release.sh)" |
+            .github/workflows/sdk_release.sh key -i "assets/$build-build-inputs.txt" > "assets/$build-build-key.txt"
+          key=("assets/$build-build-inputs.txt" "assets/$build-build-key.txt")
+          # the macOS 15 results (none if that job got no runner)
+          m15=()
+          for f in "assets/$build-macos15-tests-summary.txt" "assets/$build-macos15-tests.txt" "assets/$build-macos15-unit_tests_failures.zip"; do
+            [ ! -f "$f" ] || m15+=(-m "$f")
+          done
+          # natron_testing and natron-weekly (Natron-<branch>-macOS-<arch>-<date>-<commit><suffix>)
+          .github/workflows/publish_weekly.sh "${m15[@]}" -S sources "$build" "macOS-$ARCH" \
+            "${dmgs[0]}" "assets/$build-tests-summary.txt" "assets/$build-tests.txt" "${failures[@]}" "${key[@]}"
