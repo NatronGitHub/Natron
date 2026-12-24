@@ -4095,6 +4095,11 @@ ViewerCurrentFrameRequestScheduler::renderCurrentFrame(bool enableRenderStats,
     functorArgs->args[1] = args[1];
 
     if (appPTR->getCurrentSettings()->getNumberOfThreads() == -1) {
+        // Multi-threading off: the frame renders here, on the main thread, which holds the Python GIL when a script
+        // triggered the render (a param.set(), a frame change). The render may wait for other threads (the render lock
+        // of a node, the pixels that another render computes) that need the GIL, e.g. for a Python expression: release it
+        // while it renders, as clipGetImage() does (#2700). The render takes it again where it runs Python.
+        PythonGILUnlocker gilUnlocker; // if this thread holds the GIL
         RenderCurrentFrameFunctorRunnable task(functorArgs);
         task.run();
     } else {

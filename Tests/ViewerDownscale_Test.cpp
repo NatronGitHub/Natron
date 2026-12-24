@@ -43,6 +43,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <QCoreApplication>
@@ -66,6 +67,7 @@
 #include "Engine/Project.h"
 #include "Engine/RenderStats.h"
 #include "Engine/Settings.h"
+#include "Engine/TLSHolder.h"
 #include "Engine/TimeLine.h"
 #include "Engine/ViewerInstance.h"
 #include "Engine/ViewerInstancePrivate.h"
@@ -1610,4 +1612,115 @@ TEST(ViewerPlayback, NoCurrentFrameRenderAfterTheQuitWithoutRestarts)
     engine->renderCurrentFrameNotAsPlayback(false, true);
     EXPECT_FALSE( graph.slow->isNodeRendering() ) << "a render started after the quit without restarts";
     EXPECT_FALSE( engine->hasThreadsAlive() ) << "a thread started after the quit without restarts";
+}
+
+namespace {
+#define kGILWaitSource "net.natron.test.GILWaitSource"
+
+// The number of render threads of the preferences (Settings::getNumberOfThreads()) during the test, restored at its end
+class NumberOfThreads
+{
+public:
+    explicit NumberOfThreads(int n)
+        : _previous( appPTR->getCurrentSettings()->getNumberOfThreads() )
+    {
+        appPTR->getCurrentSettings()->setNumberOfThreads(n);
+    }
+
+    NumberOfThreads(const NumberOfThreads&) = delete;
+    NumberOfThreads& operator=(const NumberOfThreads&) = delete;
+
+    ~NumberOfThreads()
+    {
+        appPTR->getCurrentSettings()->setNumberOfThreads(_previous);
+    }
+
+private:
+    const int _previous;
+};
+
+// Destroys a node at the end of the test, also when an ASSERT_* returns early, so that no node with a Python expression
+// stays in the shared project (E.19)
+class DestroyedAtEnd
+{
+public:
+    explicit DestroyedAtEnd(const NodePtr& node)
+        : _node(node)
+    {
+    }
+
+    DestroyedAtEnd(const DestroyedAtEnd&) = delete;
+    DestroyedAtEnd& operator=(const DestroyedAtEnd&) = delete;
+
+    ~DestroyedAtEnd()
+    {
+        if (_node) {
+            _node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+        }
+    }
+
+private:
+    const NodePtr _node;
+};
+} // anon namespace
+
+// With multi-threading off (-1 render threads in the preferences; 0 is the automatic number), the Viewer renders the
+// current frame on the main thread (ViewerCurrentFrameRequestScheduler::renderCurrentFrame()), which holds the Python
+// GIL when a script triggered the render. Another thread renders the Viewer's input, an InstanceSafe plug-in, at another frame: it holds the input's
+// render lock and needs the GIL to read a parameter with a Python expression (net.natron.test.GILWaitSource, see
+// Tests/OfxTestPlugin/NatronTestPluginGILWait.cpp). The Viewer's render waits for that lock: it held the GIL
+// meanwhile, and both threads waited for each other (#2700). The watchdog ends the test program after 60 s.
+TEST(ViewerPlayback, CurrentFrameRenderedOnTheMainThreadLetsOtherThreadsTakeTheGIL)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kGILWaitSource }) ) {
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    NodePtr source = NatronTestPlugin::createNode(kGILWaitSource);
+    ASSERT_TRUE( bool(source) );
+    DestroyedAtEnd destroySource(source);
+    KnobDoublePtr value = std::dynamic_pointer_cast<KnobDouble>( source->getKnobByName("value") );
+    ASSERT_TRUE( bool(value) );
+    value->setExpression(0, "frame * 2", false /*hasRetVariable*/, true /*failIfInvalid*/);
+    // the Viewer must render another frame than the other thread, and both must render; before the Viewer exists, so
+    // that the seek renders nothing
+    const SequenceTime previousTime = app->getTimeLine()->currentFrame();
+    app->getTimeLine()->seekFrame(10, false, NULL, eTimelineChangeReasonOtherSeek);
+    {
+        TestViewer viewer(app, source);
+        ASSERT_TRUE( viewer.isValid() );
+        RenderEnginePtr engine = viewer.viewer()->getRenderEngine();
+        ASSERT_TRUE( bool(engine) );
+        NumberOfThreads noMultiThreading(-1);
+        appPTR->clearAllCaches();
+
+        const int sourceRenders = NatronTestPlugin::counter("GILWait.sourceRender");
+        NatronTestPlugin::setCounter("GILWait.go", 0);
+        NatronTestPlugin::setCounter("GILWait.inRender", 0);
+        NatronTestPlugin::setCounter("GILWait.holdRender", 1);
+        {
+            NatronTest::Watchdog watchdog("ViewerPlayback.CurrentFrameRenderedOnTheMainThreadLetsOtherThreadsTakeTheGIL");
+            std::atomic<bool> rendered(false);
+            std::unique_ptr<NatronTest::JoiningThread> renderThread( new NatronTest::JoiningThread([&source, &rendered]() {
+                rendered = bool( NatronTestPlugin::renderFrame(source, 50.) );
+                // as Natron's render threads do: no thread-local data stays keyed by this thread once it has exited
+                appPTR->getAppTLS()->cleanupTLSForThread();
+            }) );
+            for (int i = 0; i < 2000 && NatronTestPlugin::counter("GILWait.inRender") == 0; ++i) {
+                std::this_thread::sleep_for( std::chrono::milliseconds(10) );
+            }
+            EXPECT_EQ( 1, NatronTestPlugin::counter("GILWait.inRender") ) << "the render on the other thread did not start";
+            {
+                PythonGILLocker pgl; // the script runs
+                NatronTestPlugin::setCounter("GILWait.go", 1); // the other render now waits for the GIL
+                engine->renderCurrentFrameNotAsPlayback(false, true);
+            }
+            renderThread.reset(); // join
+            EXPECT_TRUE(rendered);
+        }
+        EXPECT_EQ( sourceRenders + 2, NatronTestPlugin::counter("GILWait.sourceRender") ) << "the Viewer did not render its input";
+    }
+    app->getTimeLine()->seekFrame(previousTime, false, NULL, eTimelineChangeReasonOtherSeek);
+    EXPECT_FALSE( PyGILState_Check() );
 }
