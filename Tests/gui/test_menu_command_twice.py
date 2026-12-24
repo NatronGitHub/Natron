@@ -1,6 +1,8 @@
 # A menu entry registered twice with addMenuCommand() (by Tests/data/menu_commands/initGui.py) runs the function of
 # the second registration, with app set to the window's app. The second registration used to store the bare function
-# name as the entry's script, so the entry neither set app nor called the function.
+# name as the entry's script, so the entry neither set app nor called the function. The entry keeps the shortcut of
+# its keybind (the first registration's default, Shift+F7, or the user's from the Shortcut Editor): each registration
+# used to set its own default on the entry, here none.
 import __main__
 import os
 
@@ -31,6 +33,8 @@ def find_action(widget, path):
 
 action = find_action(windows[0].menuBar(), ["NatronTest", "Menu Command Twice"])
 check(action is not None, "no NatronTest > Menu Command Twice entry in the menu bar")
+shortcut = action.shortcut().toString(QtGui.QKeySequence.PortableText)
+check(shortcut == "Shift+F7", "the entry's shortcut is %r, not the first registration's Shift+F7" % shortcut)
 action.trigger()
 wait_idle()
 check([name for name, _ in menu_command_calls] == ["second"],

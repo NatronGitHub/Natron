@@ -486,7 +486,7 @@ public:
 
     void exportGroupAsPythonScript(NodeCollection* collection);
 
-    void addMenuEntry(const QString& menuGrouping, const std::string& pythonFunction, Qt::Key key, const Qt::KeyboardModifiers& modifiers);
+    void addMenuEntry(const QString& menuGrouping, const std::string& pythonFunction);
 
     void setTripleSyncEnabled(bool enabled);
     bool isTripleSyncEnabled() const;

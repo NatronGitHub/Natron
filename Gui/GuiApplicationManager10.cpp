@@ -1426,8 +1426,6 @@ GuiApplicationManager::addCommand(const QString& grouping,
     PythonUserCommand c;
     c.grouping = grouping;
     c.pythonFunction = pythonFunction;
-    c.key = key;
-    c.modifiers = modifiers;
     _imp->pythonCommands.push_back(c);
 
 

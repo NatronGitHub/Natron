@@ -1084,9 +1084,7 @@ Gui::onUserCommandTriggered()
 
 void
 Gui::addMenuEntry(const QString & menuGrouping,
-                  const std::string & pythonFunction,
-                  Qt::Key key,
-                  const Qt::KeyboardModifiers & modifiers)
+                  const std::string & pythonFunction)
 {
     QStringList grouping = menuGrouping.split( QLatin1Char('/') );
 
@@ -1103,7 +1101,8 @@ Gui::addMenuEntry(const QString & menuGrouping,
     QAction* action = _imp->findActionRecursive(0, _imp->menubar, grouping);
     ActionWithShortcut* aws = dynamic_cast<ActionWithShortcut*>(action);
     if (aws) {
-        aws->setShortcut( makeKeySequence(modifiers, key) );
+        // the action has the shortcut of the keybind that addMenuCommand() registered, or the user's one from the
+        // Shortcut Editor (ActionWithShortcut's constructor)
         // a grouping registered again (e.g. by two initGui.py scripts) calls the function of the last registration
         _imp->pythonCommands[aws] = script;
     }

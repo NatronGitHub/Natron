@@ -68,9 +68,7 @@ NATRON_NAMESPACE_ENTER
 struct PythonUserCommand
 {
     QString grouping;
-    Qt::Key key;
-    Qt::KeyboardModifiers modifiers;
-    std::string pythonFunction;
+    std::string pythonFunction; // the shortcut is a keybind (addCommand())
 };
 
 struct GuiApplicationManagerPrivate;

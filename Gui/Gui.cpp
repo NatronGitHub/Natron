@@ -798,7 +798,7 @@ Gui::createMenuActions()
     ///Create custom menu
     const std::list<PythonUserCommand> & commands = appPTR->getUserPythonCommands();
     for (std::list<PythonUserCommand>::const_iterator it = commands.begin(); it != commands.end(); ++it) {
-        addMenuEntry(it->grouping, it->pythonFunction, it->key, it->modifiers);
+        addMenuEntry(it->grouping, it->pythonFunction);
     }
 } // createMenuActions
 
