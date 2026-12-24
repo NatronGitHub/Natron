@@ -31,16 +31,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cassert>
-#include <iostream>
 #include <map>
 #include <mutex>
 #include <set>
 #include <vector>
 
 #include <QtCore/QCoreApplication>
-#include <QtCore/QDateTime>
 #include <QtCore/QThread>
-#include <QtCore/QDebug>
 #include <QtCore/QMetaObject>
 #include <QtCore/QString>
 
@@ -105,55 +102,6 @@ usable(const std::vector<OpenGLRendererInfo>& listed,
     return ret;
 }
 
-std::vector<int>
-enabled(const std::vector<OpenGLRendererInfo>& usable,
-        const std::vector<std::string>& stored,
-        std::vector<std::string>* missing)
-{
-    std::vector<int> ret;
-    const auto add = [&ret](int i) {
-        if ( std::find(ret.begin(), ret.end(), i) == ret.end() ) {
-            ret.push_back(i);
-        }
-    };
-    for (const std::string& key : stored) {
-        int found = -1;
-        for (int i = 0; i < (int)usable.size() && found < 0; ++i) {
-            if (usable[i].key() == key) {
-                found = i;
-            }
-        }
-        // the same renderer of the backend with another id: "backend:<id>:name"
-        const std::size_t c1 = key.find(':');
-        const std::size_t c2 = (c1 == std::string::npos) ? std::string::npos : key.find(':', c1 + 1);
-        if ( (found < 0) && (c2 != std::string::npos) ) {
-            const std::string backend = key.substr(0, c1);
-            const std::string name = key.substr(c2 + 1);
-            for (int i = 0; i < (int)usable.size() && found < 0; ++i) {
-                if ( (usable[i].backend == backend) && (usable[i].vendorName + ' ' + usable[i].rendererName == name) ) {
-                    found = i;
-                }
-            }
-        }
-        // Natron 2.5's choice: the label of the renderer
-        for (int i = 0; i < (int)usable.size() && found < 0; ++i) {
-            if (usable[i].label() == key) {
-                found = i;
-            }
-        }
-        if (found >= 0) {
-            add(found);
-        } else if (missing) {
-            missing->push_back(key);
-        }
-    }
-    if ( ret.empty() && !usable.empty() ) {
-        ret.push_back(0);
-    }
-
-    return ret;
-}
-
 std::string
 noUsableRendererReason(const std::vector<OpenGLRendererInfo>& listed,
                        bool allowSoftware)
@@ -197,28 +145,6 @@ toNatron(const GL::RendererInfo& r)
     return ret;
 }
 
-void
-logOpenGLMessage(OFX::Host::LogLevel level,
-                 const std::string& message)
-{
-    // HostSupportOpenGL's messages start with "OpenGL: ", Natron's don't: one prefix for both (#2202)
-    const std::string prefix("OpenGL: ");
-    const std::string text = (message.compare(0, prefix.size(), prefix) == 0) ? message.substr( prefix.size() ) : message;
-
-    switch (level) {
-    case OFX::Host::LogLevel::Error:
-    case OFX::Host::LogLevel::Warning:
-        if (appPTR) {
-            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8("OpenGL"), QDateTime::currentDateTime(), QString::fromUtf8( text.c_str() ), false, LogEntry::LogEntryColor(), true /*printed*/ );
-        }
-        std::cerr << prefix << text << std::endl;
-        break;
-    case OFX::Host::LogLevel::Info:
-    case OFX::Host::LogLevel::Debug:
-        qDebug() << "OpenGL:" << text.c_str();
-        break;
-    }
-}
 } // anon namespace
 
 typedef std::multimap<const GL::Context*, std::pair<const EffectInstance*, EffectInstancePtr> > DeferredMap;
@@ -321,7 +247,9 @@ struct GPUContextPoolPrivate
 GPUContextPool::GPUContextPool()
     : _imp( new GPUContextPoolPrivate() )
 {
-    _imp->hooks.log = logOpenGLMessage;
+    _imp->hooks.log = [](OFX::Host::LogLevel level, const std::string& message) {
+        logGPUMessage(GPUApi::OpenGL, level, message);
+    };
 #ifdef DEBUG
     // the render threads trap floating-point exceptions in debug builds; drivers raise them (e.g. Mesa's
     // llvmpipe while it creates a context)
@@ -361,7 +289,7 @@ GPUContextPool::probe(std::string* error)
         GL::backendFromName(r.backend, b);
         std::string why;
         if ( !meetsRenderingRequirements(_imp->hooks, b, r, &why) ) {
-            logOpenGLMessage( OFX::Host::LogLevel::Warning, r.label() + ": not used for OpenGL rendering (" + why + ")" );
+            logGPUMessage( GPUApi::OpenGL, OFX::Host::LogLevel::Warning, r.label() + ": not used for OpenGL rendering (" + why + ")" );
             continue;
         }
         _imp->renderers.push_back(r);
@@ -590,9 +518,9 @@ GPUContextPool::detachDeferred(const GL::Context* context) noexcept
             // on this render thread, which holds no context: kOfxActionOpenGLContextDetached on the leased context
             instance.second->dettachAllOpenGLContexts();
         } catch (const std::exception& e) {
-            logOpenGLMessage( OFX::Host::LogLevel::Error, std::string("detaching a render clone: ") + e.what() );
+            logGPUMessage( GPUApi::OpenGL, OFX::Host::LogLevel::Error, std::string("detaching a render clone: ") + e.what() );
         } catch (...) {
-            logOpenGLMessage( OFX::Host::LogLevel::Error, "detaching a render clone failed" );
+            logGPUMessage( GPUApi::OpenGL, OFX::Host::LogLevel::Error, "detaching a render clone failed" );
         }
     }
     // destroyed on the main thread, which destroys the effects (kOfxActionDestroyInstance): moved, so that this

@@ -1951,8 +1951,8 @@ private:
             if (!removeAll) {
                 nodeHash = _cleanerThread.latestNodeHash(holderID, nodeHash);
             }
-            // Erase the entries in place: rebuilding the containers by iterating them would lose their LRU order,
-            // since begin() iterates in hash order (#1130). This is called on every change of a node hash.
+            // Erase the entries in place, which keeps the LRU order of the others (#1130). This is called on every
+            // change of a node hash.
             removeEntriesOfHolder(_memoryCache, holderID, nodeHash, removeAll, &toDelete);
             removeEntriesOfHolder(_diskCache, holderID, nodeHash, removeAll, &toDelete);
         } // QMutexLocker locker(&_lock);

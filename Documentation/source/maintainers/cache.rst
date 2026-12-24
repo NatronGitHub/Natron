@@ -25,11 +25,11 @@ how the cache stays within its size limits. The render side (when
 
    flowchart TD
        A["renderRoI: getImageFromCacheAndConvertIfNeeded()"] --> L["Cache::get(key)"]
-       L --> D{"hash in _memoryCache?"}
-       D -- yes --> H["entries with this hash:<br/>pick the mip-map level,<br/>downscale or convert if needed"]
-       D -- no --> E{"hash in _diskCache?"}
-       E -- yes --> F["map the file again,<br/>move the entry back to RAM"] --> H
-       E -- no --> M["miss: allocate the output image"]
+       L --> D["entries with this hash<br/>in _memoryCache"] --> E{"entries with this hash<br/>in _diskCache?"}
+       E -- yes --> F["map their files again,<br/>move them back to RAM"] --> Q
+       E -- no --> Q{"any entry?"}
+       Q -- yes --> H["pick the mip-map level,<br/>downscale or convert if needed"]
+       Q -- no --> M["miss: allocate the output image"]
        M --> B{"shouldCacheOutput()?"}
        B -- no --> X["new Image, outside the cache"]
        B -- yes --> C["Cache::getOrCreate(key, params)<br/>→ createInternal()"]
@@ -94,9 +94,10 @@ to a *list* of entries: several entries can share a hash and differ by their
 parameters.
 
 ``get(key, &entries)``
-    Looks the key up in RAM, then on disk. An entry found on disk is mapped
-    into memory again and moved back to the RAM part (which may push other
-    entries out of RAM).
+    Returns the entries of the key in both parts. Those found on disk are
+    mapped into memory again and moved back to the RAM part (which may push
+    other entries out of RAM), except in the tiled viewer cache, whose entries
+    stay in its disk part.
 
 ``getOrCreate(key, params, locker, &entry)``
     Returns the entry whose parameters match, or creates one. Before creating

@@ -39,8 +39,8 @@ NATRON_NAMESPACE_ENTER
  * @brief The CUDA backend (Linux and Windows; nothing is built on macOS, which has no CUDA): openfx's
  * HostSupportCUDA (ofxhCUDADevice.h, ofxhCUDARender.h), with the driver loaded at run time.
  * - Devices: those CUDA enumerates (after CUDA_VISIBLE_DEVICES), MIG instances included, each stored in the
- *   Preferences by its UUID ("GPU-..."); no fallback match: a UUID that is gone is a warning, and the default device
- *   (the first in CUDA's order) renders.
+ *   Preferences by its UUID ("GPU-..."); no fallback match: a UUID that is gone is a warning; the other stored
+ *   devices render, or the default device (the first in CUDA's order) when none of them is left.
  * - Queues: a frame's CUDA::Stream on the frame's device; the device's primary context is current during the actions
  *   (the session) and on the threads of the multi-thread suite (threadScope()).
  * - A sticky error (the device's context is unusable, e.g. after a faulty kernel) disables the device for the
