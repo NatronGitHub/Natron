@@ -54,6 +54,7 @@
 #include "Engine/NodeSerialization.h"
 #include "Engine/Plugin.h"
 #include "Engine/ProcessHandler.h"
+#include "Engine/ProjectGuiSerialization.h"
 #include "Engine/Settings.h"
 #include "Engine/DiskCacheNode.h"
 #include "Engine/KnobFile.h"
@@ -827,6 +828,25 @@ void
 GuiAppInstance::loadProjectGui(bool isAutosave, PortableBinaryIArchive & archive) const
 {
     _imp->_gui->loadProjectGui(isAutosave, archive);
+}
+
+void
+GuiAppInstance::loadProjectGui(const ProjectGuiSerialization& obj) const
+{
+    if (_imp->_gui) {
+        _imp->_gui->loadProjectGui(obj);
+    }
+}
+
+bool
+GuiAppInstance::getProjectGuiSerialization(ProjectGuiSerialization* obj) const
+{
+    if (!_imp->_gui) {
+        return false;
+    }
+    _imp->_gui->saveProjectGui(obj);
+
+    return true;
 }
 
 void

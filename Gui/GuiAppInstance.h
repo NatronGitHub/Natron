@@ -134,6 +134,8 @@ public:
                                               bool* stopAsking) OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual void loadProjectGui(bool isAutosave,  boost::archive::xml_iarchive & archive) const OVERRIDE FINAL;
     virtual void loadProjectGui(bool isAutosave,  PortableBinaryIArchive & archive) const OVERRIDE FINAL;
+    virtual void loadProjectGui(const ProjectGuiSerialization& obj) const OVERRIDE FINAL;
+    virtual bool getProjectGuiSerialization(ProjectGuiSerialization* obj) const OVERRIDE FINAL;
     virtual void saveProjectGui(boost::archive::xml_oarchive & archive) OVERRIDE FINAL;
     virtual void saveProjectGui(PortableBinaryOArchive & archive) OVERRIDE FINAL;
     virtual void notifyRenderStarted(const QString & sequenceName,

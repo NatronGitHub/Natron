@@ -454,6 +454,29 @@ Project::onGuiDataSet()
     }
 }
 
+bool
+Project::hasGuiDataFromCode() const
+{
+    return _imp->guiDataLoadedFromCode;
+}
+
+void
+Project::loadGuiData(const std::shared_ptr<ProjectGuiSerialization>& obj)
+{
+    assert(obj);
+    // once per project (see hasGuiDataFromCode()): a second restore would add its histograms and Python panels again
+    assert(!_imp->guiDataLoadedFromCode);
+    _imp->guiDataLoadedFromCode = true;
+    onGuiDataSet();
+    if ( getApp()->isBackground() ) {
+        // the nodes keep their own GUI data (a Python project sets them with the nodes)
+        assert( obj->getSerializedNodesGui().empty() );
+        _imp->guiDataWithoutGui = obj;
+    } else {
+        getApp()->loadProjectGui(*obj);
+    }
+}
+
 NATRON_NAMESPACE_ANONYMOUS_ENTER
 // In background mode, gives the GUI data of the nodes of a project file (the entries of its ProjectGui part, see
 // ProjectGui::load()) to the nodes, or to the groups that keep the Viewers. The entries of the nodes that weren't
@@ -878,6 +901,7 @@ Project::loadProjectInternal(const QString & path,
             getApp()->loadProjectGui(isAutoSave, iArchive);
         }
         _imp->guiDataWithoutGui = guiDataWithoutGui;
+        _imp->guiDataLoadedFromCode = false;
     };
 
     try {
@@ -1097,6 +1121,7 @@ Project::loadPythonProjectInternal(const QString & path,
     onOCIOConfigPathChanged(appPTR->getOCIOConfigPath(), false);
 
     _imp->guiDataWithoutGui.reset();
+    _imp->guiDataLoadedFromCode = false;
     // the script sets the GUI data of the nodes (see onGuiDataSet())
     _imp->pythonProjectSetGuiData = false;
     std::string error;
@@ -3876,6 +3901,7 @@ Project::doResetEnd(bool aboutToQuit)
             _imp->fileHasGuiData = false;
             _imp->fileLoadedWithErrors = false;
             _imp->guiDataWithoutGui.reset();
+            _imp->guiDataLoadedFromCode = false;
             _imp->projectCreationTime = QDateTime::currentDateTime();
             _imp->setProjectFilename(NATRON_PROJECT_UNTITLED);
             _imp->setProjectPath("");

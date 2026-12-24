@@ -638,6 +638,7 @@ add_custom_target(NatronGitVersion
 include_directories(BEFORE "${NATRON_GIT_VERSION_DIR}")
 
 add_subdirectory(Engine)
+add_subdirectory(GuiRecorder)
 
 add_subdirectory(PythonBin)
 

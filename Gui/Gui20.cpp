@@ -28,6 +28,7 @@
 #include <cassert>
 #include <sstream> // stringstream
 #include <algorithm> // min, max, find
+#include <cstdlib> // atoi
 #include <map>
 #include <vector>
 #include <list>
@@ -51,6 +52,7 @@
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h" // NodeGroup, NodeCollection, NodesList
 #include "Engine/Project.h"
+#include "Engine/ProjectGuiSerialization.h"
 #include "Engine/Settings.h"
 #include "Engine/Utils.h" // convertFromPlainText
 #include "Engine/ViewerInstance.h"
@@ -634,17 +636,34 @@ Gui::removeViewerTab(ViewerTab* tab,
 } // Gui::removeViewerTab
 
 Histogram*
-Gui::addNewHistogram()
+Gui::addNewHistogram(const std::string& scriptName)
 {
     Histogram* h = new Histogram(this);
     QMutexLocker l(&_imp->_histogramsMutex);
-    std::stringstream ss;
+    // the name of another histogram, or of any tab (a Viewer, the node graph...), is taken: registerTab() wouldn't
+    // register it
+    bool used = scriptName.empty() || findExistingTab(scriptName);
 
-    ss << _imp->_nextHistogramIndex;
-
-    h->setScriptName( "histogram" + ss.str() );
-    h->setLabel( "Histogram" + ss.str() );
-    ++_imp->_nextHistogramIndex;
+    for (std::list<Histogram*>::const_iterator it = _imp->_histograms.begin(); !used && it != _imp->_histograms.end(); ++it) {
+        used = (*it)->getScriptName() == scriptName;
+    }
+    if (used) {
+        std::stringstream ss;
+        ss << _imp->_nextHistogramIndex;
+        h->setScriptName( "histogram" + ss.str() );
+        h->setLabel( "Histogram" + ss.str() );
+        ++_imp->_nextHistogramIndex;
+    } else {
+        // the label of histogramN is HistogramN, and the next new histogram is named after it
+        const std::string prefix("histogram");
+        const std::string suffix = scriptName.compare(0, prefix.size(), prefix) == 0 ? scriptName.substr( prefix.size() ) : std::string();
+        const bool numbered = !suffix.empty() && suffix.size() < 9 && suffix.find_first_not_of("0123456789") == std::string::npos;
+        h->setScriptName(scriptName);
+        h->setLabel( numbered ? "Histogram" + suffix : scriptName );
+        if (numbered) {
+            _imp->_nextHistogramIndex = std::max( _imp->_nextHistogramIndex, std::atoi( suffix.c_str() ) + 1 );
+        }
+    }
     _imp->_histograms.push_back(h);
 
     return h;
@@ -1584,6 +1603,20 @@ Gui::loadProjectGui(bool isAutosave, PortableBinaryIArchive & obj) const
 {
     assert(_imp->_projectGui);
     _imp->_projectGui->load(isAutosave, obj);
+}
+
+void
+Gui::loadProjectGui(const ProjectGuiSerialization& obj) const
+{
+    assert(_imp->_projectGui);
+    _imp->_projectGui->restore(false, obj);
+}
+
+void
+Gui::saveProjectGui(ProjectGuiSerialization* obj) const
+{
+    assert(_imp->_projectGui);
+    obj->initialize(_imp->_projectGui);
 }
 
 void

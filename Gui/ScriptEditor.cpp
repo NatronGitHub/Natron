@@ -525,6 +525,9 @@ void
 ScriptEditor::setInputScript(const QString& script)
 {
     _imp->inputEdit->setPlainText(script);
+    // a project saved at once (e.g. just after it was loaded) keeps it: the text typed in is kept 5 s after it changes
+    QMutexLocker k(&_imp->autoSavedScriptMutex);
+    _imp->autoSavedScript = script;
 }
 
 QString

@@ -135,7 +135,9 @@ public:
     void removeViewerTab(ViewerTab* tab, bool initiatedFromNode, bool deleteData);
 
 
-    Histogram* addNewHistogram();
+    /// a new histogram, named scriptName (a project restores it under the name it saved), or histogram1, histogram2...
+    /// if it is empty or the name of another histogram
+    Histogram* addNewHistogram(const std::string& scriptName = std::string());
 
     void removeHistogram(Histogram* h);
 
@@ -315,6 +317,10 @@ public:
 
     void loadProjectGui(bool isAutosave, boost::archive::xml_iarchive & obj) const;
     void loadProjectGui(bool isAutosave, PortableBinaryIArchive & obj) const;
+
+    void loadProjectGui(const ProjectGuiSerialization& obj) const;
+
+    void saveProjectGui(ProjectGuiSerialization* obj) const;
 
     void saveProjectGui(boost::archive::xml_oarchive & archive);
     void saveProjectGui(PortableBinaryOArchive & archive);

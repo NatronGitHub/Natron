@@ -33,6 +33,12 @@ Functions
 - def :meth:`setNextTabCurrent<NatronGui.PyTabWidget.setNextTabCurrent>` ()
 - def :meth:`splitHorizontally<NatronGui.PyTabWidget.splitHorizontally>` ()
 - def :meth:`splitVertically<NatronGui.PyTabWidget.splitVertically>` ()
+- def :meth:`getSplitterOrientation<NatronGui.PyTabWidget.getSplitterOrientation>` ()
+- def :meth:`getSplitterSizes<NatronGui.PyTabWidget.getSplitterSizes>` ()
+- def :meth:`setSplitterSizes<NatronGui.PyTabWidget.setSplitterSizes>` (sizes)
+- def :meth:`isFloating<NatronGui.PyTabWidget.isFloating>` ()
+- def :meth:`getWindowGeometry<NatronGui.PyTabWidget.getWindowGeometry>` ()
+- def :meth:`setWindowGeometry<NatronGui.PyTabWidget.setWindowGeometry>` (x,y,width,height)
 
 .. _pyTabWidget.details:
 
@@ -240,3 +246,64 @@ Splits this pane into 2 horizontally-separated panes. The new pane will be retur
     :rtype: :class:`PyTabWidget<NatronGui.PyTabWidget>`
 
 Splits this pane into 2 vertically-separated panes. The new pane will be returned.
+
+.. method:: PyTabWidget.getSplitterOrientation()
+
+    :rtype: :class:`NatronEngine.Natron.OrientationEnum`
+
+    Returns the orientation of the splitter that holds this pane and the pane beside it:
+    *eOrientationHorizontal* when they are side by side (after
+    :meth:`splitHorizontally()<NatronGui.PyTabWidget.splitHorizontally>`), *eOrientationVertical* when one is
+    above the other. Raises :class:`RuntimeError` if the pane fills its window (it is not in a splitter).
+
+    .. versionadded:: 2.6
+
+.. method:: PyTabWidget.getSplitterSizes()
+
+    :rtype: :class:`list` of :class:`int`
+
+    Returns the sizes, in pixels, of the two sides of the splitter that holds this pane (the left side
+    or the top one first). Raises :class:`RuntimeError` if the pane fills its window (it is not in a
+    splitter).
+
+    .. versionadded:: 2.6
+
+.. method:: PyTabWidget.setSplitterSizes(sizes)
+
+    :param sizes: :class:`list` of :class:`int`
+
+    Sets the sizes of the two sides of the splitter that holds this pane (see
+    :meth:`getSplitterSizes()<NatronGui.PyTabWidget.getSplitterSizes>`): the splitter shares its size in
+    their ratio. Raises :class:`ValueError` unless *sizes* has two positive sizes, and :class:`RuntimeError`
+    if the pane fills its window.
+
+    .. versionadded:: 2.6
+
+.. method:: PyTabWidget.isFloating()
+
+    :rtype: :class:`bool`
+
+    Returns whether this pane is in a floating window (see :meth:`floatPane()<NatronGui.PyTabWidget.floatPane>`).
+
+    .. versionadded:: 2.6
+
+.. method:: PyTabWidget.getWindowGeometry()
+
+    :rtype: :class:`list` of :class:`int`
+
+    Returns the position and the size of the window of this pane, the main window or a floating
+    window, as ``[x, y, width, height]``.
+
+    .. versionadded:: 2.6
+
+.. method:: PyTabWidget.setWindowGeometry(x, y, width, height)
+
+    :param x: :class:`int`
+    :param y: :class:`int`
+    :param width: :class:`int`
+    :param height: :class:`int`
+
+    Moves and resizes the window of this pane (see :meth:`getWindowGeometry()<NatronGui.PyTabWidget.getWindowGeometry>`).
+    Raises :class:`ValueError` if the size is not positive.
+
+    .. versionadded:: 2.6

@@ -277,6 +277,17 @@ public:
     {
     }
 
+    /// applies the GUI data of a project (see Project::loadGuiData()): the GUI restores them, as from a .ntp file
+    virtual void loadProjectGui(const ProjectGuiSerialization& /*obj*/) const
+    {
+    }
+
+    /// fills obj with the GUI data of the project, as a .ntp file saves them; false without a GUI
+    virtual bool getProjectGuiSerialization(ProjectGuiSerialization* /*obj*/) const
+    {
+        return false;
+    }
+
     virtual void saveProjectGui(boost::archive::xml_oarchive & /*archive*/)
     {
     }
