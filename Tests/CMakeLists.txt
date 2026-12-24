@@ -45,9 +45,11 @@ set(Tests_SOURCES
     GenericSchedulerThread_Test.cpp
     GPURender_Test.cpp
     Hash64_Test.cpp
+    IdentityFramesNeeded_Test.cpp
     ImageCache_Test.cpp
     Image_Test.cpp
     InOrderRender_Test.cpp
+    InputImagesLookup_Test.cpp
     KnobChangeOnAnotherThread_Test.cpp
     KnobCopy_Test.cpp
     KnobDimensionRange_Test.cpp

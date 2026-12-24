@@ -430,6 +430,8 @@ user interaction. The signature is::
 .. warning::
 
         This function should return the filename under which the project should really be saved.
+        If it returns anything other than a string or bytes (for example ``None``, when it has no ``return``
+        statement), the project is saved under its initial file name, and the Script Editor says so.
 
 You can set the callback from the project settings:
 

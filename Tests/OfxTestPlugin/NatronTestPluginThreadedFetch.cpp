@@ -29,6 +29,9 @@
 // - "pluginThread.image.<x1>_<y1>_<x2>_<y2>", "pluginThread.noImage": the render action also fetches the Source
 //   image on a thread of its own, which the host doesn't know (not one of the multithread suite): whether it got an
 //   image, and its bounds.
+// - "render.image.<x1>_<y1>_<x2>_<y2>", "render.noImage": the Source image that the render action itself fetches,
+//   before it calls multiThread(): the image of the view and mipmap level of the render, which the thread functions
+//   must get too (#2603).
 
 #include <cstring>
 #include <sstream>
@@ -166,9 +169,13 @@ threadedFetchMain(const char* action,
         call.effect = effect;
         call.time = 0.;
         call.callingThread = std::this_thread::get_id();
-        if ( (gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &call.time) != kOfxStatOK) ||
-             (gThreadSuite->multiThread(fetchFunction, 2, &call) != kOfxStatOK) ) {
+        if (gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &call.time) != kOfxStatOK) {
             natronTestIncrementCounter(kPrefix + "multiThread.failed");
+        } else {
+            (void)fetchSource(&call, "render.");
+            if (gThreadSuite->multiThread(fetchFunction, 2, &call) != kOfxStatOK) {
+                natronTestIncrementCounter(kPrefix + "multiThread.failed");
+            }
         }
         std::thread pluginThread([&call]() {
             (void)fetchSource(&call, "pluginThread.");

@@ -45,6 +45,7 @@
 #include <atomic>
 #include <chrono>
 #include <future>
+#include <string>
 #include <thread>
 
 #include <gtest/gtest.h>
@@ -54,10 +55,15 @@
 #include <ofxCore.h>
 #include <ofxMultiThread.h>
 
+#include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/EffectInstance.h"
 #include "Engine/GPUContextPool.h"
+#include "Engine/KnobFile.h"
 #include "Engine/KnobTypes.h"
+#include "Engine/Node.h"
 #include "Engine/OfxHost.h"
+#include "Engine/Project.h"
 
 #include "OfxTestPlugin.h"
 
@@ -453,6 +459,104 @@ TEST(OfxMultiThreadSuite, ThreadFunctionsReadTheStorageOfTheRender)
     appPTR->setNThreadsPerEffect(nThreadsPerEffect);
     pool->setMaxThreadCount(maxThreadCount);
     app->getTimeLine()->seekFrame(savedTimelineTime, false, NULL, eTimelineChangeReasonOtherSeek);
+
+    if (nCPUs != 2) {
+        GTEST_SKIP() << "multiThreadNumCPUs gives " << nCPUs << ", not 2: the global thread pool is busy";
+    }
+}
+
+// The thread functions of multiThread() in a render action fetch the image of the view and mipmap level of the
+// render, as the render action itself does: the copy of the render's thread-local storage includes the clip thread
+// storage (TLSHolder<OfxClipInstance::ClipTLSData>::copyTLS()). That copy was missing, so that a thread function that
+// ran on another thread than the render action got view 0 at full scale in a proxy or stereo render
+// (https://github.com/NatronGitHub/Natron/issues/2603). In a stereo project, ThreadedFetch reads a JoinViews of two
+// generators of different sizes, one per view, and is rendered at each view and at mipmap levels 0 and 1, on both
+// paths of multiThread(): the bounds of the image that each thread function gets are those of the view and level.
+TEST(OfxMultiThreadSuite, ThreadFunctionsFetchTheViewAndLevelOfTheRender)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginThreadedFetch, kNatronTestPluginParamRoD }) ) {
+        return;
+    }
+    const OfxMultiThreadSuiteV1* suite = fetchMultiThreadSuite();
+    ASSERT_TRUE(suite != 0);
+    const double kTime = 1.;
+    const int kSizes[2] = { 24, 16 }; // Left, Right
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    KnobPathPtr viewsList = std::dynamic_pointer_cast<KnobPath>( app->getProject()->getKnobByName("viewsList") );
+    ASSERT_TRUE( bool(viewsList) );
+    // the settings, the thread pool and the views are restored also if an assertion fails, the nodes deleted before
+    // the views change
+    struct Restore
+    {
+        KnobPathPtr viewsList;
+        std::string savedViewsList;
+        int nThreadsPerEffect = 0;
+        int maxThreadCount = 0;
+        bool useThreadPool = false;
+        ~Restore()
+        {
+            appPTR->setUseThreadPool(useThreadPool);
+            appPTR->setNThreadsPerEffect(nThreadsPerEffect);
+            QThreadPool::globalInstance()->setMaxThreadCount(maxThreadCount);
+            viewsList->setValue(savedViewsList);
+        }
+    } restore;
+    restore.viewsList = viewsList;
+    restore.savedViewsList = viewsList->getValue();
+    int nThreadsToRender = 0;
+    appPTR->getNThreadsSettings(&nThreadsToRender, &restore.nThreadsPerEffect);
+    restore.maxThreadCount = QThreadPool::globalInstance()->maxThreadCount();
+    restore.useThreadPool = appPTR->getUseThreadPool();
+    app->getProject()->setupProjectForStereo();
+    appPTR->setNThreadsPerEffect(2);
+    QThreadPool::globalInstance()->setMaxThreadCount( std::max(restore.maxThreadCount, 4) );
+    unsigned int nCPUs = 0;
+    EXPECT_EQ( kOfxStatOK, suite->multiThreadNumCPUs(&nCPUs) );
+    {
+        NatronTest::NodeScope nodes;
+        NodePtr join = nodes.create(PLUGINID_NATRON_JOINVIEWS);
+        NodePtr fetch = nodes.create(kNatronTestPluginThreadedFetch);
+        ASSERT_TRUE(join && fetch);
+        ASSERT_EQ( 2, app->getProject()->getProjectViewsCount() );
+        ASSERT_EQ( 2, join->getNInputs() );
+        for (int inputNb = 0; inputNb < 2; ++inputNb) {
+            const int view = (join->getInputLabel(inputNb) == "Left") ? 0 : 1;
+            NodePtr generator = nodes.create(kNatronTestPluginParamRoD);
+            ASSERT_TRUE( bool(generator) );
+            KnobDoublePtr size = std::dynamic_pointer_cast<KnobDouble>( generator->getKnobByName("size") );
+            ASSERT_TRUE( bool(size) );
+            size->setValue(kSizes[view]);
+            ASSERT_TRUE( join->connectInput(generator, inputNb) );
+        }
+        ASSERT_TRUE( fetch->connectInput(join, 0) );
+
+        const std::string prefix = "ThreadedFetch.";
+        for (int useThreadPool = 1; (nCPUs == 2) && (useThreadPool >= 0); --useThreadPool) {
+            appPTR->setUseThreadPool( (bool)useThreadPool );
+            for (int view = 0; view < 2; ++view) {
+                for (unsigned int level = 0; level < 2; ++level) {
+                    SCOPED_TRACE( std::string(useThreadPool ? "thread pool" : "threads of their own") + ", view " +
+                                  std::to_string(view) + ", mipmap level " + std::to_string(level) );
+                    const int side = kSizes[view] >> level;
+                    const std::string bounds = "image.0_0_" + std::to_string(side) + "_" + std::to_string(side);
+                    const int images = NatronTestPlugin::counter(prefix + bounds);
+                    const int renderImages = NatronTestPlugin::counter(prefix + "render." + bounds);
+                    const int noImage = NatronTestPlugin::counter(prefix + "noImage");
+                    const int otherThread = NatronTestPlugin::counter(prefix + "otherThread");
+                    appPTR->clearAllCaches(); // the render action runs at each pass
+                    EXPECT_TRUE( bool( NatronTestPlugin::renderFrame(fetch, kTime, true, AbortableRenderInfoPtr(), nullptr, view,
+                                                                     true, false, level) ) );
+                    // the render action's own fetch: the image of the view and level
+                    EXPECT_EQ( renderImages + 1, NatronTestPlugin::counter(prefix + "render." + bounds) );
+                    EXPECT_EQ( noImage, NatronTestPlugin::counter(prefix + "noImage") ) << "a thread function got no Source image";
+                    // both thread functions, the one on another thread included, got the same image
+                    EXPECT_EQ( images + 2, NatronTestPlugin::counter(prefix + bounds) ) << "the Source image of the view and level";
+                    EXPECT_LE( otherThread + 1, NatronTestPlugin::counter(prefix + "otherThread") );
+                }
+            }
+        }
+    }
 
     if (nCPUs != 2) {
         GTEST_SKIP() << "multiThreadNumCPUs gives " << nCPUs << ", not 2: the global thread pool is busy";
