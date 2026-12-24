@@ -40,6 +40,7 @@
 #include <string>
 #include <cstring> // for std::memcpy, std::memset, std::strcmp
 #include <set>
+#include <sstream>
 #include <utility> // pair
 #include <vector>
 
@@ -59,7 +60,7 @@ CLANG_DIAG_OFF(deprecated-register) //'register' storage class specifier is depr
 #include <QDebug>
 #include <QRegularExpression>
 #include <QRegularExpressionMatch>
-#include <QTemporaryFile>
+#include <QSaveFile>
 CLANG_DIAG_ON(deprecated-register)
 // clang-format on
 #ifdef OFX_SUPPORTS_MULTITHREAD
@@ -1438,29 +1439,32 @@ OfxHost::writeOFXCache()
 {
     /// and write a new cache, long version with everything in there
     QString ofxCachePath = getOFXCacheDirPath();
-    QDir().mkpath(ofxCachePath);
     QString ofxCacheFilePath = getCacheFilePath();
-
-    QTemporaryFile tmpf;
-    tmpf.open();
-    QString tmpFileName = tmpf.fileName();
-    tmpf.remove();
-
-    FStreamsSupport::ofstream ofile;
-    FStreamsSupport::open( &ofile, tmpFileName.toStdString() );
-    if (!ofile) {
-        return;
-    }
     OFX::Host::PluginCache* pluginCache = OFX::Host::PluginCache::getPluginCache();
     assert(pluginCache);
-    pluginCache->writePluginCache(ofile);
+    std::ostringstream os;
+    pluginCache->writePluginCache(os);
+    const std::string cache = os.str();
 
-    ofile.close();
-    if (QFile::exists(ofxCacheFilePath)) {
-        QFile::remove(ofxCacheFilePath);
+    // QSaveFile writes a temporary file next to the cache, and replaces the cache with it only once it is complete:
+    // TMPDIR is not needed, and a failure keeps the previous cache
+    QString error;
+    if ( !QDir().mkpath(ofxCachePath) ) {
+        error = tr("cannot create the folder %1").arg( QDir::toNativeSeparators(ofxCachePath) );
+    } else {
+        QSaveFile file(ofxCacheFilePath);
+        if ( !file.open(QIODevice::WriteOnly) ||
+             ( file.write( cache.data(), static_cast<qint64>( cache.size() ) ) != static_cast<qint64>( cache.size() ) ) ||
+             !file.commit() ) {
+            error = file.errorString();
+        }
     }
-    QFile::copy(tmpFileName, ofxCacheFilePath);
-    QFile::remove(tmpFileName);
+    if ( !error.isEmpty() ) {
+        // the plug-ins are scanned again at the next launch; printed on stderr too in background mode
+        appPTR->writeToErrorLog_mt_safe( QString::fromUtf8("OpenFX"), QDateTime::currentDateTime(),
+                                         tr("Cannot write the OpenFX plug-ins cache %1: %2")
+                                         .arg( QDir::toNativeSeparators(ofxCacheFilePath), error ) );
+    }
 }
 
 void
