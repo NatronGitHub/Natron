@@ -997,13 +997,18 @@ fetch() {
     shift
     mkdir -p "$(dirname "$dest")"
     for url in "$@"; do
+        # (a download that leaves no file, or an empty one, fails too, whatever curl's status: a
+        # second safeguard behind --retry-all-errors, which makes Apple's curl 8.14.1 exit 22 on
+        # an HTTP 404 with -f --retry; it also covers an empty 200, or any curl that exits 0
+        # without a file)
+        : > "$dest.part"
         # (a stalled server: the next URL)
         if curl -fsSL --retry 3 --retry-delay 10 --retry-all-errors --connect-timeout 30 --speed-limit 1024 --speed-time 120 -o "$dest.part" "$url"; then
             mv "$dest.part" "$dest"
-            return 0
+            [ ! -s "$dest" ] || return 0
         fi
     done
-    rm -f "$dest.part"
+    rm -f "$dest.part" "$dest"
     return 1
 }
 

@@ -668,6 +668,24 @@ else
     fail "stage: unpinned file on the mirror: status $s" "$(cat "$tmp/log")" "$(cat "$tmp/st8/Third_Party/Sources/Natron-$c/SOURCES-MANIFEST-windows-x86_64.txt")"
 fi
 
+# a URL whose download leaves no file is a failure, even when curl exits 0 (a second safeguard
+# behind --retry-all-errors: an empty 200, or a curl that exits 0 without a file): the next URL
+# is tried
+mkdir -p "$tmp/bin-curl0"
+# shellcheck disable=SC2016 # the stub's own $a, $u and $@
+printf '#!/bin/sh\nfor a; do u=$a; done\ncase $u in */nothing/*) exit 0 ;; esac\nexec "%s" "$@"\n' "$(command -v curl)" > "$tmp/bin-curl0/curl"
+chmod +x "$tmp/bin-curl0/curl"
+echo seven > "$tmp/up/seven.tar.gz"
+manifest "$tmp/m10" linux-x86_64 "Natron-$c" \
+    "$(printf 'file\tseven.tar.gz\t%s\tfile://%s/nothing/seven.tar.gz file://%s/up/seven.tar.gz' "$(sha "$tmp/up/seven.tar.gz")" "$tmp" "$tmp")"
+s=0; PATH="$tmp/bin-curl0:$PATH" "$script" stage -n "$tmp/nat" -o "$tmp/st10" -L "$tmp/listing" "$tmp/m10" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 0 ] && cmp -s "$tmp/st10/Third_Party/Sources/seven.tar.gz" "$tmp/up/seven.tar.gz" &&
+    grep -q -x seven.tar.gz "$tmp/st10/upload-upstream.txt"; then
+    pass "stage: a download that left no file tries the next URL"
+else
+    fail "stage: a download that left no file: status $s" "$(cat "$tmp/log")"
+fi
+
 # stage, a plug-in repository's bundle: its folder, and the plug-in with its submodules (-n: its clone)
 git init -q "$tmp/plug" && echo plug > "$tmp/plug/p.txt" && git -C "$tmp/plug" add p.txt &&
     git -C "$tmp/plug" -c protocol.file.allow=always submodule -q add "$tmp/sub" SupportExt &&
