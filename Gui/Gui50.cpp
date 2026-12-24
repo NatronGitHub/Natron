@@ -1104,12 +1104,8 @@ Gui::addMenuEntry(const QString & menuGrouping,
     ActionWithShortcut* aws = dynamic_cast<ActionWithShortcut*>(action);
     if (aws) {
         aws->setShortcut( makeKeySequence(modifiers, key) );
-        std::map<ActionWithShortcut*, std::string>::iterator found = _imp->pythonCommands.find(aws);
-        if ( found != _imp->pythonCommands.end() ) {
-            found->second = pythonFunction;
-        } else {
-            _imp->pythonCommands.insert( std::make_pair(aws, script) );
-        }
+        // a grouping registered again (e.g. by two initGui.py scripts) calls the function of the last registration
+        _imp->pythonCommands[aws] = script;
     }
 }
 

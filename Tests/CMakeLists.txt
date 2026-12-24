@@ -756,6 +756,11 @@ if(TEST gui.about_window)
     set_property(TEST gui.about_window APPEND PROPERTY ENVIRONMENT
         "NATRON_TEST_BUG_FORM=${PROJECT_SOURCE_DIR}/.github/ISSUE_TEMPLATE/bug.yml")
 endif()
+# the initGui.py that registers a menu entry twice, for test_menu_command_twice.py
+if(TEST gui.menu_command_twice)
+    set_property(TEST gui.menu_command_twice APPEND PROPERTY ENVIRONMENT
+        "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/menu_commands;PYTHONDONTWRITEBYTECODE=1")
+endif()
 # fails on the error that Python printed at each evaluation of a selected shape's parameter before #3141: the shape got
 # a copy of the node's expression (0.25), which it ran as a function call
 if(TEST gui.roto_selected_shapes_key_undo)

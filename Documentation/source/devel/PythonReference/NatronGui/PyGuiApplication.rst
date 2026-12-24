@@ -50,6 +50,8 @@ from its parent menu with a */*::
     MyStudio/Scripts/Our special trick
 
 The *function* is the name of a python defined function.
+If the same *grouping* is registered again, for example by two *initGui.py* scripts, the
+menu entry calls the function of the last registration.
 
 .. warning::
 
