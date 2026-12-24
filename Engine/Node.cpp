@@ -2003,6 +2003,19 @@ Node::loadKnob(const KnobIPtr & knob,
     ///try to find a serialized value for this knob
     const ProjectBeingLoadedInfo projectInfos = getApp()->getProjectBeingLoadedInfo();
 
+    const KnobSerializationPtr caseVariant = getSavedCaseVariant(knob, knobsValues);
+    // whether saved is the serialization of knob: by its name, by its letter case, or by its name before a rename
+    auto savesKnob = [&](const KnobSerializationPtr& saved) {
+        std::string serializedName = saved->getName();
+        if ( (serializedName == knob->getName()) || (saved == caseVariant) ) {
+            return true;
+        }
+
+        return filterKnobNameCompat(getPluginID(), getMajorVersion(), getMinorVersion(), projectInfos.vMajor,
+                                    projectInfos.vMinor, projectInfos.vRev, &serializedName) &&
+               (serializedName == knob->getName());
+    };
+
     KnobChoice* isChoice = dynamic_cast<KnobChoice*>( knob.get() );
     if (isChoice) {
 
@@ -2020,32 +2033,31 @@ Node::loadKnob(const KnobIPtr & knob,
                 if ((*it)->_version < KNOB_SERIALIZATION_CHANGE_PLANES_SERIALIZATION) {
                     filterKnobChoiceOptionCompat(getPluginID(), getMajorVersion(), getMinorVersion(), projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, savedChoiceName, &serializedString);
                 }
-                isChoice->setActiveEntry( ChoiceOption(serializedString) );
+                const ChoiceOption savedOption(serializedString);
+                if ( isChoice->appendsMissingOptionAtLoad() && !isChoice->hasOption_mt_safe(serializedString) &&
+                     std::none_of(knobsValues.begin(), knobsValues.end(), savesKnob) ) {
+                    // a layer menu that keeps a missing option (kNatronOfxParamPropChoiceKeepsMissingOption), whose
+                    // input doesn't have the layer, and which the file saved only as its helper (Natron 2.0.0, 2.1,
+                    // 2.2): the option is appended and selected, as a load of a newer file
+                    // (KnobChoice::choiceRestoration()) and a Python project (the same call) give it, so that the
+                    // plug-in reads it and keeps it. A file that saved the menu too (Natron 2.0.5) restores it below,
+                    // which appends its own option if it is missing.
+                    isChoice->setMissingOptionFromScript(savedOption);
+                } else {
+                    isChoice->setActiveEntry(savedOption);
+                }
                 break;
             }
         }
     }
 
-    const KnobSerializationPtr caseVariant = getSavedCaseVariant(knob, knobsValues);
-
     bool loaded = false;
     for (NodeSerialization::KnobValues::const_iterator it = knobsValues.begin(); it != knobsValues.end(); ++it) {
 
-        std::string serializedName = (*it)->getName();
-        bool foundMatch = false;
-        if ( (serializedName == knob->getName()) || (*it == caseVariant) ) {
-            foundMatch = true;
-        } else {
-            if (filterKnobNameCompat(getPluginID(), getMajorVersion(), getMinorVersion(), projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, &serializedName)) {
-                if (serializedName == knob->getName()) {
-                    foundMatch = true;
-                }
-            }
-
-        }
-        if (!foundMatch) {
+        if ( !savesKnob(*it) ) {
             continue;
         }
+        const std::string& serializedName = (*it)->getName();
 
         // don't load the value if the Knob is not persistent! (it is just the default value in this case)
         ///EDIT: Allow non persistent params to be loaded if we found a valid serialization for them

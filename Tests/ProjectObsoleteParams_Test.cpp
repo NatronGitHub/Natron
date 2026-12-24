@@ -40,6 +40,7 @@
 
 #include <list>
 #include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -57,6 +58,7 @@
 #include "Engine/Node.h"
 #include "Engine/Project.h"
 
+#include "OfxTestPlugin.h"
 #include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
@@ -131,12 +133,35 @@ activeOption(const char* node,
     return choice ? choice->getActiveEntry().id : std::string("(no ") + node + "." + name + ")";
 }
 
+// the value of a menu that keeps a missing option (kNatronOfxParamPropChoiceKeepsMissingOption, as openfx-misc's layer
+// menus since its version of 2026-12-23) is the saved option, which the load appended, so that the plug-in reads it:
+// after the load of a file of Natron 2.0 too, whose layer is the string of a helper parameter, as after the load of a
+// newer file (the menu of the same node loaded from a Python project or a newer .ntp had another value,
+// NtpPythonRoundTripTest); a menu that doesn't keep it stays at its value, with the option pending
+void
+expectKeptIfKeeping(const char* node,
+                    const char* name,
+                    const char* when)
+{
+    NodePtr n = appPTR->getTopLevelInstance()->getProject()->getNodeByName(node);
+    KnobChoicePtr choice = n ? std::dynamic_pointer_cast<KnobChoice>( n->getKnobByName(name) ) : KnobChoicePtr();
+    ASSERT_TRUE( bool(choice) ) << when;
+    if ( !choice->appendsMissingOptionAtLoad() ) {
+        return;
+    }
+    const int value = choice->getValue();
+    ASSERT_TRUE( value >= 0 && value < choice->getNumEntries() ) << when;
+    EXPECT_EQ( choice->getActiveEntry().id, choice->getEntry(value).id ) << node << "." << name << ", " << when;
+}
+
 // Shuffle2's output layer and Premult1's plane of ObsoleteParams-2.0.ntp, layers of an input that is not there
 void
 expectPendingLayers(const char* when)
 {
     EXPECT_EQ( std::string(kNatronBackwardMotionVectorsPlaneID "." kNatronMotionComponentsLabel), activeOption("Shuffle2", "outputLayer") ) << when;
     EXPECT_EQ( std::string("RenderLayer.DiffCol"), activeOption("Premult1", "inputPlane") ) << when;
+    expectKeptIfKeeping("Shuffle2", "outputLayer", when);
+    expectKeptIfKeeping("Premult1", "inputPlane", when);
 }
 } // anonymous namespace
 
@@ -178,6 +203,83 @@ TEST(ProjectObsoleteParams, Natron20ParamsLoadWithoutErrors)
         ASSERT_TRUE( app->getProject()->loadProject(dir, saved) );
         expectPendingLayers("saved as .ntp");
     }
+}
+
+// Natron 2.0 to 2.2 saved the layer of a multi-plane menu in a helper string parameter ("<menu>Choice"), with or
+// without the menu itself. Tests/data/LayerHelpers-2.0.ntp, written by hand in the format of Natron 2.0.5, has a node
+// of the test plug-in ChoiceRestore without input (Tests/OfxTestPlugin/NatronTestPluginChoice.cpp), with the helpers
+// of:
+// - keptLayers, layer z, which the menu lacks (options x, y, w) and keeps
+//   (kNatronOfxParamPropChoiceKeepsMissingOption): z is appended and selected, as a newer file and a Python project
+//   give it, so that the plug-in reads it and keeps it; the load left the menu at its default (y) with z pending,
+//   which the plug-in didn't read;
+// - unkeptLayers, the same without the property: its default, with z pending (not an option), as before;
+// - firstLayer, layer w, one of its options: w, as before;
+// - keptOnDemand, layer z, saved with the menu (2, z) as Natron 2.0.5 saved both: z appended once, and selected;
+// - keptEmpty (no options in its describe, as the Support library's layer menus), layer z, saved with the menu at
+//   another option (0, x): the menu's option x, and no z among its options (the helper's layer was appended, an
+//   option that nobody selected, which a newer file can't give).
+// Once the input is connected, z is an option: the menus that kept it select it there.
+TEST(ProjectObsoleteParams, Natron20LayerHelperOfAMenuThatKeepsAMissingOption)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginChoiceRestore, kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const ProjectCloser closer;
+    bool loaded = false;
+    const std::list<LogEntry> log = loadCopy(tmpDir, "LayerHelpers-2.0.ntp", &loaded);
+
+    ASSERT_TRUE(loaded);
+    EXPECT_EQ( std::list<std::string>(), missingParams(log, "ChoiceRestore1") );
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    NodePtr node = app->getProject()->getNodeByName("ChoiceRestore1");
+    ASSERT_TRUE( bool(node) );
+    auto menu = [&node](const char* name) {
+        return std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName(name) );
+    };
+    const KnobChoicePtr kept = menu("keptLayers"), unkept = menu("unkeptLayers"), first = menu("firstLayer"),
+                        keptEmpty = menu("keptEmpty"), keptOnDemand = menu("keptOnDemand");
+    ASSERT_TRUE(kept && unkept && first && keptEmpty && keptOnDemand);
+    for (const KnobChoicePtr& k : { kept, keptOnDemand }) {
+        SCOPED_TRACE( k->getName() );
+        ASSERT_EQ( 4, k->getNumEntries() );
+        EXPECT_EQ( std::string("w"), k->getEntry(2).id );
+        EXPECT_EQ( std::string("z"), k->getEntry(3).id );
+        EXPECT_EQ( 3, k->getValue() );
+        EXPECT_EQ( std::string("z"), k->getActiveEntry().id );
+        EXPECT_TRUE( k->isActiveEntryPresentInEntries() );
+    }
+    ASSERT_EQ( 3, unkept->getNumEntries() );
+    EXPECT_EQ( 1, unkept->getValue() );
+    EXPECT_EQ( std::string("z"), unkept->getActiveEntry().id );
+    EXPECT_FALSE( unkept->isActiveEntryPresentInEntries() );
+    ASSERT_EQ( 3, first->getNumEntries() );
+    EXPECT_EQ( 2, first->getValue() );
+    EXPECT_EQ( std::string("w"), first->getActiveEntry().id );
+    {
+        std::vector<std::string> ids;
+        for (const ChoiceOption& o : keptEmpty->getEntries_mt_safe()) {
+            ids.push_back(o.id);
+        }
+        EXPECT_EQ( (std::vector<std::string> { "x", "y", "w" }), ids );
+    }
+    EXPECT_EQ( 0, keptEmpty->getValue() );
+    EXPECT_EQ( std::string("x"), keptEmpty->getActiveEntry().id );
+
+    NodePtr generator = NatronTest::createNode(kNatronTestPluginGenerator);
+    ASSERT_TRUE( bool(generator) );
+    ASSERT_TRUE( node->connectInput(generator, 0) );
+    for (const KnobChoicePtr& k : { kept, keptOnDemand }) {
+        SCOPED_TRACE( k->getName() );
+        ASSERT_EQ( 3, k->getNumEntries() );
+        EXPECT_EQ( 2, k->getValue() );
+        EXPECT_EQ( std::string("z"), k->getActiveEntry().id );
+    }
+    EXPECT_EQ( 3, keptEmpty->getNumEntries() );
+    EXPECT_EQ( 0, keptEmpty->getValue() );
+    EXPECT_EQ( std::string("x"), keptEmpty->getActiveEntry().id );
 }
 
 TEST(ProjectObsoleteParams, Natron200WriterWritesTheComponentsOfItsLayer)
