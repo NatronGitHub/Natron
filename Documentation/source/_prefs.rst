@@ -332,6 +332,10 @@ When checked the Turbo-mode will be enabled automatically when playback is start
 
 When moving nodes on the node graph, snap to positions where they are lined up with the inputs and output nodes.
 
+**Connection hints without Ctrl**
+
+When checked, dragging a node near another node or onto a link shows the connection hints, and releasing it makes the connection, without holding Ctrl (Cmd on macOS). When unchecked, the hints show only while Ctrl is held. The merge hint always needs Ctrl+Shift.
+
 **Maximum undo/redo for the node graph**
 
 Set the maximum of events related to the node graph Natron remembers. Past this limit, older events will be deleted forever, allowing to re-use the RAM for other purposes.
@@ -349,6 +353,10 @@ When checked, any diconnected mask input of a node in the nodegraph will be visi
 **Merge node connect to A input**
 
 If checked, upon creation of a new Merge node, or any other node with inputs named A and B, input A is preferred for auto-connection. Shuffle ignores this setting: it connects the input it outputs by default (B). When the node is disabled, B is always output, whether this is checked or not.
+
+**Single click opens the settings panel**
+
+When checked, a click on a node in the node graph also opens its settings panel, as a double click does. A Shift+click only changes the selection.
 
 Plug-ins
 --------
@@ -451,8 +459,24 @@ When checked, the tools icons in the left toolbar are greyscale. Changing this t
 Curve Editor
 ~~~~~~~~~~~~
 
+**Grid color**
+
+The color of the grid lines of the Curve Editor, vertical (frames) and horizontal (values), and of its two axes. The finer lines fade out as the Curve Editor is zoomed out.
+
+**Scale color**
+
+The color of the numbers of the Curve Editor: the frames at the bottom and the values on the left.
+
 Dope Sheet
 ~~~~~~~~~~
+
+**Sheet scale color**
+
+The color of the frame numbers at the bottom of the Dope Sheet.
+
+**Sheet grid color**
+
+The color of the vertical grid lines of the Dope Sheet, one per frame or group of frames. The finer lines fade out as the Dope Sheet is zoomed out.
 
 Node Graph
 ~~~~~~~~~~
@@ -464,6 +488,18 @@ When checked, each node that has a plug-in icon will display it in the node-grap
 **Anti-Aliasing**
 
 When checked, the node graph will be painted using anti-aliasing. Unchecking it may increase performance. Changing this requires a restart of Natron
+
+**Link color**
+
+The color of the links (the arrows that connect the nodes) in the node graph. Selected, highlighted and rendering links keep their own colors.
+
+**Link thickness**
+
+The width of the links in the node graph, in pixels at zoom 1, scaled with the interface on high-DPI screens like the nodes.
+
+**Dot diameter**
+
+The diameter of the Dot nodes in the node graph, in pixels at zoom 1, scaled with the interface on high-DPI screens like the nodes. Their click area and their links follow it. A change never moves the centre of a Dot, so the links that were straight stay straight.
 
 **Default node color**
 
