@@ -1,0 +1,21 @@
+Subject: cmake: exclude locale.hpp from the source_group tree
+
+Boost.Locale's CMakeLists.txt fails to configure with CMake 4.5 ("source_group ...
+include/boost/locale is not a prefix of file ... include/boost/locale.hpp").
+Upstream fix, boostorg/locale 1d070743d984 and f51b58cd34a2 (Boost 1.93.0),
+for https://github.com/boostorg/boost/issues/1162.
+
+--- a/libs/locale/CMakeLists.txt
++++ b/libs/locale/CMakeLists.txt
+@@ -232,9 +232,10 @@
+ list(FILTER sources_src INCLUDE REGEX "^src/")
+ set(sources_inc ${sources})
+ list(FILTER sources_inc EXCLUDE REGEX "^src/")
++list(REMOVE_ITEM sources_inc "${CMAKE_CURRENT_SOURCE_DIR}/include/boost/locale.hpp")
++source_group("headers" FILES "include/boost/locale.hpp")
+ source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/src" PREFIX "sources" FILES ${sources_src})
+ source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/include/boost/locale" PREFIX "headers" FILES ${sources_inc})
+-source_group("headers" FILES "include/boost/locale.hpp")
+ 
+ message(STATUS "Boost.Locale: "
+   "iconv ${BOOST_LOCALE_ENABLE_ICONV}, "
