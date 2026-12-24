@@ -313,11 +313,13 @@ NATRON_NAMESPACE_ENTER
     "number of the source, when in relative mode, this is an offset relative " \
     "to the current frame"
 
-#define kRotoUIParamTimeOffsetMode "timeOffsetModeChoice"
+// The name that Natron 2.5 gave the menu (KnobHelper::setName() appended "2" to the name of the Time Offset, which the
+// menu had), which its projects and scripts use
+#define kRotoUIParamTimeOffsetMode "timeOffsetSpinbox2"
 #define kRotoUIParamTimeOffsetModeLabel "Time Offset Mode"
 #define kRotoUIParamTimeOffsetModeHint "When in absolute mode, this is the frame number of the source, " \
     "when in relative mode, this is an offset relative to " \
-    "the current frame" \
+    "the current frame"
 
 #define kRotoUIParamSourceType "sourceTypeChoice"
 #define kRotoUIParamSourceTypeLabel "Source"

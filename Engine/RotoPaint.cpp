@@ -595,15 +595,16 @@ RotoPaint::initializeKnobs()
     generalPage->addKnob(timeOffsetSb);
     _imp->ui->timeOffsetSpinBox = timeOffsetSb;
 
-    KnobChoicePtr timeOffsetMode = AppManager::createKnob<KnobChoice>( this, tr(kRotoUIParamTimeOffsetLabel) );
-    timeOffsetMode->setName(kRotoUIParamTimeOffset);
-    timeOffsetMode->setHintToolTip( tr(kRotoUIParamTimeOffsetHint) );
+    // its own label and tooltip, not the Time Offset's
+    KnobChoicePtr timeOffsetMode = AppManager::createKnob<KnobChoice>( this, tr(kRotoUIParamTimeOffsetModeLabel) );
+    timeOffsetMode->setName(kRotoUIParamTimeOffsetMode);
+    timeOffsetMode->setHintToolTip( tr(kRotoUIParamTimeOffsetModeHint) );
     timeOffsetMode->setEvaluateOnChange(false);
     timeOffsetMode->setSecretByDefault(true);
     {
         std::vector<ChoiceOption> choices;
-        choices.push_back(ChoiceOption("Relative", "", tr("The time offset is a frame number in the source").toStdString()));
-        choices.push_back(ChoiceOption("Absolute", "", tr("The time offset is a relative amount of frames relative to the current frame").toStdString()));
+        choices.push_back(ChoiceOption("Relative", "", tr("The time offset is a number of frames relative to the current frame").toStdString()));
+        choices.push_back(ChoiceOption("Absolute", "", tr("The time offset is a frame number in the source").toStdString()));
         timeOffsetMode->populateChoices(choices);
     }
     timeOffsetMode->setDefaultValue(0);
