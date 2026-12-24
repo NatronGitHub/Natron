@@ -110,7 +110,8 @@
 // The binary counts the calls of OfxGetNumberOfPlugins and OfxGetPlugin ("Binary.getNumberOfPlugins",
 // "Binary.getPlugin"). It exports OfxSetHost (OFX 1.5), and counts its calls ("Binary.setHost"), whether it came
 // before OfxGetNumberOfPlugins ("Binary.setHostBeforeGetNumberOfPlugins") and the kOfxPropAPIVersion
-// of the host it gets ("Binary.setHostAPIVersion0", "Binary.setHostAPIVersion1"). ParamInteract
+// of the host it gets ("Binary.setHostAPIVersion0", "Binary.setHostAPIVersion1"); with the environment variable
+// NATRON_TEST_PLUGIN_DECLINE_HOST set, it declines the host (Tests/OfxCacheDecline.cmake). ParamInteract
 // calls clipGetHandle() in kOfxImageEffectActionDescribeInContext, where it is not valid, and records
 // the status and whether the clip was set to NULL ("ParamInteract.describeClipGetHandle*").
 //
@@ -2047,6 +2048,12 @@ OfxSetHost(const OfxHost* host)
     }
     gCounters["Binary.setHostAPIVersion0"] = apiVersion[0];
     gCounters["Binary.setHostAPIVersion1"] = apiVersion[1];
+
+    // Tests/OfxCacheDecline.cmake: "Plug-in can return kOfxStatFailed to indicate it has nothing to do here, it's not
+    // for this Host and it should be skipped silently" (ofxCore.h)
+    if ( std::getenv("NATRON_TEST_PLUGIN_DECLINE_HOST") ) {
+        return kOfxStatFailed;
+    }
 
     return kOfxStatOK;
 }

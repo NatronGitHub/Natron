@@ -173,6 +173,13 @@ public:
     /// isn't "true". Main thread, while the host properties don't change.
     static bool canOfferPlugin(const OFX::Host::ImageEffect::ImageEffectPlugin& plugin, std::string* reason);
 
+    /**
+     * @brief Writes the OFX plug-in cache again if it changed since the scan (PluginCache::dirty()): a binary that the
+     * cache listed with plug-ins and that declined the host (OfxSetHost) when a plug-in of it was first used is then
+     * written with none, so that the next scan doesn't load it. Main thread, before unloadPlugins() (nothing after).
+     **/
+    void writeOFXCacheIfDirty();
+
     /// A plug-in that the last scan found but did not register (loadOFXPlugins())
     struct LeftOutPlugin
     {

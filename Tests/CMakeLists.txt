@@ -339,6 +339,13 @@ add_test(NAME TestsOfxCacheWrite COMMAND ${CMAKE_COMMAND}
     "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-write"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/OfxCacheWrite.cmake")
 set_tests_properties(TestsOfxCacheWrite PROPERTIES TIMEOUT 600)
+# The OFX plug-in cache is written again before Natron quits when a binary declined the host after the scan (see
+# OfxCacheDecline.cmake). Its own caches.
+add_test(NAME TestsOfxCacheDecline COMMAND ${CMAKE_COMMAND}
+    "-DTESTS=$<TARGET_FILE:Tests>"
+    "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-decline"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/OfxCacheDecline.cmake")
+set_tests_properties(TestsOfxCacheDecline PROPERTIES TIMEOUT 600)
 
 # RotoRenderTest.FullScaleThenDownscaleBgStartsOnOddPixel (#2199) checks that memory is cleared before it is read: with
 # the allocator filling new memory with garbage (macOS: MallocScribble; Linux glibc: MALLOC_PERTURB_), it fails without

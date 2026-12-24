@@ -1506,6 +1506,20 @@ OfxHost::clearPluginsLoadedCache()
 }
 
 void
+OfxHost::writeOFXCacheIfDirty()
+{
+    // after unloadPlugins(), getPluginCache() would make a new, empty, cache
+    if (_imp->pluginsUnloaded) {
+        return;
+    }
+    // also true if the cache was already dirty at the scan, which wrote it (loadOFXPlugins()): then it is written again
+    if ( OFX::Host::PluginCache::getPluginCache()->dirty() ) {
+        qDebug() << "OpenFX: the plug-in cache changed since the scan: writing it again";
+        writeOFXCache();
+    }
+}
+
+void
 OfxHost::unloadPlugins()
 {
     // clearPluginCache() deletes the plug-in cache and forgets it: a second call deletes nothing, so the plug-ins
