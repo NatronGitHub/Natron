@@ -185,10 +185,8 @@ than a graphics card.
 - If you installed Natron: run ``Setup.exe`` again and select the *OpenGL
   Software Renderer (FOR LEGACY HARDWARE ONLY)* component. To use the graphics
   card again, run it again without that component.
-- With the portable zip: copy every DLL of ``bin\mesa\`` to ``bin\`` in the
-  Natron folder (``opengl32.dll`` and the other DLLs that it needs). To use
-  the graphics card again, delete those DLLs from ``bin\``.
+- With the portable zip: copy the DLLs of ``bin\mesa\``, ``opengl32.dll``
+  and ``libgallium_wgl.dll``, to ``bin\`` in the Natron folder. To use the
+  graphics card again, delete them from ``bin\``.
 
-This renderer always runs on the CPU (Mesa's llvmpipe): Natron sets the
-environment variable ``GALLIUM_DRIVER=llvmpipe`` when ``bin\`` has an
-``opengl32.dll``, unless you set ``GALLIUM_DRIVER`` yourself.
+This renderer runs on the CPU (Mesa's llvmpipe).
