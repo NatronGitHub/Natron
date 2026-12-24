@@ -1,7 +1,7 @@
 TRE (https://github.com/laurikari/tre), a regex matching library, and libsystre
 (https://github.com/msys2/MINGW-packages/tree/master/mingw-w64-libsystre), its POSIX
 <regex.h> interface for Windows, as MSYS2's libtre and libsystre packages build them;
-used by Mesa's software OpenGL renderer in bin\mesa (Windows arm64 packages).
+used by Mesa's software OpenGL renderer in bin\mesa (Windows packages).
 
 ========================================================================
 TRE: LICENSE

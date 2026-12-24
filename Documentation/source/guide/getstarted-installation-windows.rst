@@ -186,8 +186,8 @@ than a graphics card.
   Software Renderer (FOR LEGACY HARDWARE ONLY)* component. To use the graphics
   card again, run it again without that component.
 - With the portable zip: copy every DLL of ``bin\mesa\`` to ``bin\`` in the
-  Natron folder (``opengl32.dll``, and on Windows on Arm the other DLLs that
-  it needs). To use the graphics card again, delete those DLLs from ``bin\``.
+  Natron folder (``opengl32.dll`` and the other DLLs that it needs). To use
+  the graphics card again, delete those DLLs from ``bin\``.
 
 This renderer always runs on the CPU (Mesa's llvmpipe): Natron sets the
 environment variable ``GALLIUM_DRIVER=llvmpipe`` when ``bin\`` has an
